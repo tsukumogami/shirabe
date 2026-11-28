@@ -26,12 +26,14 @@
 #    is pending. Not green is exit 1, each relevant check not passed named on
 #    stderr, and so is a check read that fails.
 #    A workflow the change edits is in the set as one `*` line (every check
-#    of it). Its checks may also be skipped (RELEVANT_GREEN_JQ). When none of
-#    its checks is reported, the runs at the head decide: a run of it there,
-#    or no run at the head yet, keeps it pending; runs of other workflows
-#    only, the oldest ten minutes old, mean it doesn't run on this pull
-#    request, and it is dropped with a note on stderr, so a path-filtered
-#    workflow holds the run ten minutes at most, never forever.
+#    of it). Its checks may also be skipped (RELEVANT_GREEN_JQ). Its runs at
+#    the head are read too (step 2b): a run not completed holds the set, and
+#    one that completed without success fails it, so a job not reported yet
+#    can't let it pass. When none of its checks is reported and it has no run
+#    at the head, runs of other workflows only, the newest ten minutes old,
+#    mean it doesn't run on this pull request, and it is dropped with a note
+#    on stderr, so a path-filtered workflow holds the run ten minutes at
+#    most, never forever.
 # 3. Green: the checks outside the set that failed are noted, then exit 0.
 #    A failing check outside the set never holds the green edge. Each one
 #    gets one pull request comment per head, carrying only its name and its
@@ -97,49 +99,89 @@ fi
 jq -Rn '[inputs | select(test("\\S")) | split("\t") | {workflow: .[0], job: .[1], display: .[2]}]' "$TMP/set" >"$TMP/set.json" \
     || { note "the relevant set could not be read back"; exit 1; }
 
-# ---- 2b. a workflow the change edits with no check reported -------------------
-# pr-checks.sh lists such a workflow as one pending entry named `*`. A run of
-# it at the head means its checks are coming: the entry stays pending. A head
-# whose oldest run is RUNS_SETTLE_SECONDS old and still has none of this
+# ---- 2b. the runs of a workflow the change edits -------------------------------
+# A workflow's checks are what GitHub has reported so far: a job that needs:
+# another, or a matrix leg, may have no check until its turn comes, so the
+# checks alone can be all green while the workflow is still running. A
+# workflow run completes only once every job has. So for each workflow the
+# change edits (a `*` line), the runs at the head are read too:
+#
+#   - a run of it not completed adds a pending entry, and the set holds;
+#   - a completed run whose conclusion is not success, skipped or neutral
+#     adds a failed entry, and the set is not green, as with any failed
+#     relevant check (exit 1, named on stderr with the bucket `fail`);
+#   - completed runs that all succeeded add nothing, and its checks decide.
+#
+# pr-checks.sh lists a workflow with no check reported as one pending entry
+# named `*`. It stays pending while the workflow has a run at the head (the
+# run's own entry then stands for it) or the head has no runs yet. A head
+# whose newest run is RUNS_SETTLE_SECONDS old and still has none of this
 # workflow's is a head the workflow doesn't run on (a path filter, or no pull
 # request trigger): the entry is dropped, said on stderr, and the run doesn't
-# wait on it forever. Before then it stays pending, as it does with no run at
-# the head yet or a read that fails.
+# wait on it forever.
 #
 # The settle time is there because GitHub doesn't create an event's runs at
 # once: the edited workflow's run can be queued after the others, and
-# dropping it then would pass the gate before it ran. Ten minutes is far past
-# the usual few seconds between them; a path-filtered edited workflow costs
-# the run at most that long.
+# dropping it then would pass the gate before it ran. The clock is the newest
+# run, so a run of another event at the same head (an earlier push) can't
+# start it early: ten minutes with no new run at the head. Ten minutes is far
+# past the usual few seconds between runs; a path-filtered edited workflow
+# costs the run at most that long.
+#
+# A reusable workflow reports under its caller: its jobs are the caller's
+# checks and its runs carry the caller's path, so an edited reusable file has
+# no run of its own and, with no check either, is dropped after the settle
+# time. What it changes is judged through its callers' checks only when the
+# set names them.
+#
+# When the runs can't be read, an edited workflow with no check reported
+# stays pending until they can, and one with checks reported is judged on
+# those checks alone, as before this read existed: a host that can't read
+# Actions runs then waits on what it can see rather than forever.
 RUNS_SETTLE_SECONDS=600
-unreported() {
-    local head pr_url
-    jq -e 'any(.[]; .name == "*")' "$TMP/rel.json" >/dev/null || return 0
+edited_runs() {
+    local head pr_url placeholders
+    jq -e 'any(.[]; .job == "*")' "$TMP/set.json" >/dev/null || return 0
+    placeholders=$(jq -r 'any(.[]; .name == "*")' "$TMP/rel.json")
+    unread() {
+        if [ "$placeholders" = true ]; then note "$1, so an edited workflow with no check stays pending"
+        else note "$1, so an edited workflow is judged on its reported checks alone"; fi
+    }
     gh pr view ${SEL:+"$SEL"} --json headRefOid,url --jq '[.headRefOid, .url] | @tsv' </dev/null >"$TMP/pr.head" \
-        || { note "the pull request could not be read, so an edited workflow with no check stays pending"; return 0; }
+        || { unread "the pull request could not be read"; return 0; }
     IFS=$'\t' read -r head pr_url <"$TMP/pr.head"
-    [[ ${head:-} =~ ^[0-9a-f]{40}$ ]] || { note "the pull request's head [${head:-}] is not a sha, so an edited workflow with no check stays pending"; return 0; }
+    [[ ${head:-} =~ ^[0-9a-f]{40}$ ]] || { unread "the pull request's head [${head:-}] is not a sha"; return 0; }
     # shellcheck source=pr-url.sh
-    . "$HERE/pr-url.sh" || { note "cannot load pr-url.sh, so an edited workflow with no check stays pending"; return 0; }
-    pr_url_parse "${pr_url:-}" || { note "the pull request's URL can't be read, so an edited workflow with no check stays pending"; return 0; }
+    . "$HERE/pr-url.sh" || { unread "cannot load pr-url.sh"; return 0; }
+    pr_url_parse "${pr_url:-}" || { unread "the pull request's URL can't be read"; return 0; }
     gh api "repos/$PR_OWNER/$PR_REPO/actions/runs?head_sha=$head&per_page=100" --hostname "$PR_HOST" --paginate \
-        --jq '.workflow_runs[] | [.path, .created_at] | @tsv' </dev/null >"$TMP/runs" \
-        || { note "the runs at the head could not be read, so an edited workflow with no check stays pending"; return 0; }
-    [ -s "$TMP/runs" ] || { note "no run at the head yet, so an edited workflow with no check stays pending"; return 0; }
+        --jq '.workflow_runs[] | [.path, .created_at, .status, (.conclusion // ""), (.html_url // "")] | @tsv' </dev/null >"$TMP/runs" \
+        || { unread "the runs at the head could not be read"; return 0; }
     jq -c --rawfile runs "$TMP/runs" --slurpfile set "$TMP/set.json" --argjson settle "$RUNS_SETTLE_SECONDS" '
-        ($runs | split("\n") | map(select(length > 0) | split("\t"))) as $rows
-        | ($rows | map(.[0])) as $paths
-        | ((now - ($rows | map(.[1] | fromdateiso8601) | min)) >= $settle) as $settled
-        | def runs_at_head($d): any($set[0][]; .job == "*" and .display == $d
-              and (.workflow as $f | any($paths[]; . == $f or startswith($f + "@"))));
-          [ .[] | select(.name != "*" or ($settled | not) or runs_at_head(.workflow)) ]' "$TMP/rel.json" >"$TMP/rel.next" \
-        || { note "the runs at the head could not be compared, so an edited workflow with no check stays pending"; return 0; }
-    jq -r --slurpfile kept "$TMP/rel.next" '.[] | select(.name == "*") | .workflow as $w
-        | select(any($kept[0][]; .name == "*" and .workflow == $w) | not) | $w' "$TMP/rel.json" \
+        ($runs | split("\n") | map(select(length > 0) | split("\t")
+            | {path: .[0], created: (.[1] | fromdateiso8601), status: .[2], conclusion: .[3], link: (.[4] // "")})) as $rows
+        | (($rows | length) > 0 and (now - ($rows | map(.created) | max)) >= $settle) as $settled
+        | [$set[0][] | select(.job == "*")] as $edited
+        | def runs_of($f): [$rows[] | select(.path == $f or (.path | startswith($f + "@")))];
+          def ran($d): any($edited[]; .display == $d and (runs_of(.workflow) | length) > 0);
+          def entry($d; $bucket; $r): {name: "*", workflow: $d, bucket: $bucket, link: ($r[0].link // "")};
+          def verdict($e): runs_of($e.workflow) as $r
+              | ($r | map(select(.status != "completed"))) as $open
+              | ($r | map(select(.status == "completed"
+                    and (.conclusion as $c | ["success", "skipped", "neutral"] | index([$c]) | not)))) as $bad
+              | if ($open | length) > 0 then entry($e.display; "pending"; $open)
+                elif ($bad | length) > 0 then entry($e.display; "fail"; $bad)
+                else empty end;
+          {dropped: [.[] | select(.name == "*" and (ran(.workflow) | not) and $settled) | .workflow] | unique,
+           rel: ([.[] | select(.name != "*" or ((ran(.workflow) | not) and ($settled | not)))]
+                 + [$edited[] | verdict(.)] | unique_by([.name, .workflow, .bucket]))}' "$TMP/rel.json" >"$TMP/rel.next" \
+        || { unread "the runs at the head could not be compared"; return 0; }
+    [ -s "$TMP/runs" ] || { [ "$placeholders" = true ] && note "no run at the head yet, so an edited workflow with no check stays pending"; }
+    jq -r '.dropped[]' "$TMP/rel.next" \
         | sed "s/^/$PROG: edited by this change, but it has no run at the head, so it is not waited on: /" >&2
-    mv "$TMP/rel.next" "$TMP/rel.json"
+    jq '.rel' "$TMP/rel.next" >"$TMP/rel.json"
 }
-unreported
+edited_runs
 
 GREEN=$(jq -r --slurpfile set "$TMP/set.json" "$RELEVANT_GREEN_JQ" "$TMP/rel.json") || { note "the relevant checks are not a list"; exit 1; }
 if [ "$GREEN" != true ]; then

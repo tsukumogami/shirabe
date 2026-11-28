@@ -32,10 +32,12 @@
 #            CI_WAIT=all, a pending coordinate check holds; a change editing
 #            a workflow waits on every check of it (pending, failed and
 #            cancelled hold, passed and skipped-by-if are green, a skipped
-#            twin still holds), and one with no check reported holds while it
-#            has a run at the head, the head has none, or the head's runs are
-#            under ten minutes old, and is dropped when other workflows ran
-#            ten minutes ago and it didn't; and /execute's merge
+#            twin still holds), its run at the head not completed holds and
+#            completed without success fails though every reported check
+#            passed, one with no check reported holds while it has a run at
+#            the head, the head has none, or the head's newest run is under
+#            ten minutes old, and is dropped when it has no run ten minutes
+#            after the newest; and /execute's merge
 #            readiness still reads every check.
 #   koto     the SHIPPED ci_monitor block under real koto, its other gates
 #            stubbed to pass: a docs change with a coordinate-only check
@@ -515,30 +517,56 @@ eq "gate: an edited workflow with no check and the runs unreadable holds" 1 "$GO
 echo '{"workflow_runs": []}' > "$FIX/runs.json"
 run_gate g12
 eq "gate: an edited workflow with no check and no run at the head yet holds" 1 "$GOT"
-# runs_at <seconds ago> <workflow path>...: the head's runs, created then.
-runs_at() {
-    local ago=$1; shift
-    jq -n --argjson ago "$ago" '{workflow_runs: [$ARGS.positional[]
-        | {path: ., created_at: (now - $ago | floor | todateiso8601)}]}' --args "$@" > "$FIX/runs.json"
+# run_row <path> <seconds ago> [status [conclusion]]: one run at the head,
+# created then; completed and successful unless said. runs: the rows on stdin
+# become the head's runs.
+run_row() {
+    jq -n --arg p "$1" --argjson ago "$2" --arg s "${3:-completed}" --arg c "${4-success}" \
+        '{path: $p, created_at: (now - $ago | floor | todateiso8601), status: $s,
+          conclusion: (if $c == "" then null else $c end), html_url: "https://github.com/acme/widgets/actions/runs/1"}'
 }
-runs_at 660 .github/workflows/lint.yml .github/workflows/coord.yml
+runs() { jq -s '{workflow_runs: .}' > "$FIX/runs.json"; }
+{ run_row .github/workflows/lint.yml 660; run_row .github/workflows/coord.yml 660 in_progress ""; } | runs
 run_gate g12
 eq "gate: an edited workflow with a run at the head but no check yet holds" 1 "$GOT"
-runs_at 5 .github/workflows/lint.yml .github/workflows/scan.yml
+{ run_row .github/workflows/lint.yml 5; run_row .github/workflows/scan.yml 5; } | runs
 run_gate g12
 eq "gate: an edited workflow with no run while the head's runs are just created holds (it may be queued next)" 1 "$GOT"
-runs_at 660 .github/workflows/lint.yml .github/workflows/scan.yml
+{ run_row .github/workflows/lint.yml 900 completed success; run_row .github/workflows/scan.yml 5; } | runs
 run_gate g12
-eq "gate: an edited workflow with no run eleven minutes after the head's first (path-filtered) doesn't hang the run" 0 "$GOT"
+eq "gate: the settle clock is the head's newest run, not an older run of another event" 1 "$GOT"
+{ run_row .github/workflows/lint.yml 660; run_row .github/workflows/scan.yml 660; } | runs
+run_gate g12
+eq "gate: an edited workflow with no run ten minutes after the head's newest (path-filtered) doesn't hang the run" 0 "$GOT"
 case "$ERR" in *"has no run at the head, so it is not waited on: Check coordinate scripts"*) pass "gate: stderr says the edited workflow isn't waited on" ;; *) fail "gate: stderr: $ERR" ;; esac
-echo '{"workflow_runs": [{"path": ".github/workflows/lint.yml", "created_at": "not a time"}]}' > "$FIX/runs.json"
+echo '{"workflow_runs": [{"path": ".github/workflows/lint.yml", "created_at": "not a time", "status": "completed", "conclusion": "success"}]}' > "$FIX/runs.json"
 run_gate g12
 eq "gate: a run whose creation time can't be read holds" 1 "$GOT"
-runs_at 660 .github/workflows/lint.yml .github/workflows/scan.yml
+{ run_row .github/workflows/lint.yml 660; run_row .github/workflows/scan.yml 660; } | runs
 checks "$(ck lint Lint pending)" "$C_SCAN_PASS"
 run_gate g12
 eq "gate: the always-required checks still hold when the edited workflow doesn't run" 1 "$GOT"
+
+# Its checks reported and passed: the run decides whether the workflow is done.
+# A job that needs: another has no check until its turn.
+checks "$C_LINT_PASS" "$C_SCAN_PASS" "$(ck test-coordinate-scripts "Check coordinate scripts" pass)"
+{ run_row .github/workflows/lint.yml 60; run_row .github/workflows/coord.yml 60 in_progress ""; } | runs
+run_gate g12
+eq "gate: the edited workflow's run still in progress holds, though every reported check passed" 1 "$GOT"
+{ run_row .github/workflows/lint.yml 60; run_row .github/workflows/coord.yml 60 completed failure; } | runs
+run_gate g12
+eq "gate: the edited workflow's run completed in failure fails, though every reported check passed" 1 "$GOT"
+case "$ERR" in *"relevant, not passed: * (Check coordinate scripts): fail"*) pass "gate: stderr names the failed run as a failed relevant check" ;; *) fail "gate: stderr: $ERR" ;; esac
+{ run_row .github/workflows/lint.yml 60; run_row .github/workflows/coord.yml 60 completed cancelled; } | runs
+run_gate g12
+eq "gate: the edited workflow's run cancelled is not green" 1 "$GOT"
+{ run_row .github/workflows/lint.yml 60; run_row .github/workflows/coord.yml 60 completed success; } | runs
+run_gate g12
+eq "gate: the edited workflow's run completed in success, and its checks passed, is green" 0 "$GOT"
 rm -f "$FIX/runs.json"
+run_gate g12
+eq "gate: runs unreadable, the edited workflow is judged on its reported checks" 0 "$GOT"
+case "$ERR" in *"judged on its reported checks alone"*) pass "gate: stderr says the runs weren't read" ;; *) fail "gate: stderr: $ERR" ;; esac
 
 # A twin the change selects is still named: skipped holds it, edit or not.
 git checkout -q -B g-wf-plan "$(git rev-list --max-parents=0 HEAD)"

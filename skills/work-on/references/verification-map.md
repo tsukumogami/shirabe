@@ -589,13 +589,27 @@ line whose job is `*`, standing for every check of that workflow under its displ
 HEAD. Each of those checks must finish without failing: pending, failed and cancelled hold the
 run, and one skipped by its own `if:` counts as finished, unless a twin or `always_required`
 line names it, which still needs it passed. An edited workflow with no check reported yet is
-pending while it has a run at the head, or while the head has no runs yet. When the head
-has runs, none of them is the edited workflow's, and the oldest was created ten minutes ago
-or more, the workflow doesn't run on this pull request (a `paths:` filter left it out, or it
-has no pull request trigger), so the run says so on stderr and stops waiting on it rather
-than waiting forever. The ten minutes cover a run GitHub queues after the others; a
-path-filtered edited workflow holds the run that long at most. A reusable workflow reports under its
-caller's name, so editing one adds only what its own path runs.
+pending while it has a run at the head, or while the head has no runs yet.
+
+The edited workflow's runs at the head are read too, since its checks are only what GitHub
+has reported so far: a job that `needs:` another, or a matrix leg, has no check until its
+turn. A run of it not completed holds the run, and one completed without success (a
+failure, a cancellation, a timeout) fails it like a failed relevant check, though every
+reported check passed.
+
+When the head has runs, none of them is the edited workflow's, and the newest was created
+ten minutes ago or more, the workflow doesn't run on this pull request (a `paths:` filter
+left it out, or it has no pull request trigger), so the run says so on stderr and stops
+waiting on it rather than waiting forever. The ten minutes cover a run GitHub queues after
+the others, counted from the newest run so an older run of another event at the same head
+can't start the clock early; a path-filtered edited workflow holds the run that long at
+most. When the runs can't be read, an edited workflow with no check stays pending until they
+can, and one with checks is judged on those checks alone.
+
+A reusable workflow reports under its caller: its jobs are the caller's checks and its runs
+carry the caller's path. An edited reusable file has no run or check of its own, so it is
+dropped after the ten minutes, and its effect is waited on only through callers the set
+names.
 
 A check outside the set doesn't hold the run's green edge. When one has failed by the time the
 relevant set is green, the run posts one pull request comment carrying only its name and
