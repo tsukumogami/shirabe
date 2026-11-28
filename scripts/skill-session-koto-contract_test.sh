@@ -31,6 +31,8 @@
 #             empty prefix), which koto's sweep of other workspace prefixes
 #             needs; forward the rest
 #   own:<p>   answer 503 to any listing whose prefix starts with <p>/
+#   listings  answer 503 to every listing in the bucket, whatever its prefix;
+#             forward the rest, object PUTs and GETs included
 #   all       answer 503 to everything
 # A host is a HOME. Per release, host A (a HOME and a git repository) runs
 # koto and skill-session.sh; host B (another HOME and repository) only holds
@@ -55,9 +57,12 @@
 #   held elsewhere, sweep finishes    a KNOWN GAP: printed, not failed (koto
 #                                     refuses where the plan expects a state)
 #   held elsewhere, sweep can't finish  not a parent here: adopted=none
-#   own prefix failing, whole bucket failing, on both parents; with every
-#                                     request failing, adopt of the parent
-#                                     held here fails closed (koto_error)
+#   own prefix failing, every listing failing, whole bucket failing, on both
+#                                     parents; with every listing failing and
+#                                     object writes landing, adopt of the
+#                                     parent held here reports it and stores
+#                                     chain/parent; with every request
+#                                     failing, it fails closed (koto_error)
 #   reads write nothing               no PUT, POST or DELETE from a read-only
 #                                     call, adopt's writes to its own child
 #                                     excepted
@@ -281,6 +286,8 @@ def faulted(method, path, query, mode):
         return params.get("delimiter", [""])[0] == "/" and prefix == ""
     if mode.startswith("own:"):
         return prefix.startswith(mode[4:] + "/")
+    if mode == "listings":
+        return True
     return False
 
 
@@ -777,6 +784,7 @@ case_held_elsewhere_sweep() {
 # case_widened <mode> <label>: the two shapes the releases refuse with
 # session_lookup_failed, on the parent held elsewhere and the one held here.
 case_widened() {
+    local mark key
     case_start "$2, held elsewhere"
     set_mode "$1"
     kread "scope-$TE" status "scope-$TE"
@@ -796,6 +804,7 @@ case_widened() {
         bad "koto status scope-$TH: exit 3 session_lookup_failed for a session held on this host"
     fi
     expect_rc 0 "koto status scope-$TH"
+    mark=$(log_lines)
     sread "design-$TH" "design-$TH" adopt design "$TH"
     if [ "$1" = all ]; then
         # The proxy's `all` mode fails every request, object writes included,
@@ -812,9 +821,27 @@ case_widened() {
         expect_rc 0 "skill-session.sh adopt design $TH"
         expect_line "adopted=scope-$TH" "skill-session.sh adopt design $TH"
     fi
+    if [ "$1" = listings ]; then
+        # Every listing fails but object reads and writes still reach the
+        # bucket, so adopt's write of chain/parent has to land: the bucket
+        # answers its PUT with a 2xx (the query, if any, left off the path).
+        key="/$CONTRACT_S3_BUCKET/$PREFIX_A/design-$TH/ctx/chain/parent"
+        if ! tail -n +"$((mark + 1))" "$PLOG" | awk -v k="$key" '
+            $1 == "PUT" { p = $2; sub(/\?.*$/, "", p); if (p == k && $3 ~ /^2/) found = 1 }
+            END { exit !found }'; then
+            bad "skill-session.sh adopt design $TH: no PUT of $key answered 2xx with every listing failing; proxy log since adopt [$(oneline "$(tail -n +"$((mark + 1))" "$PLOG")")]"
+        fi
+    fi
     sread "" "scope-$TH" status "scope-$TH"
     expect_not_absent "skill-session.sh status scope-$TH"
     set_mode pass
+    if [ "$1" = listings ]; then
+        # And it reads back as the parent adopt reported.
+        kread "design-$TH" context get "design-$TH" chain/parent
+        expect_rc 0 "koto context get design-$TH chain/parent"
+        [ "$OUT" = "scope-$TH" ] ||
+            bad "koto context get design-$TH chain/parent: printed [$(oneline "$OUT")], want [scope-$TH]"
+    fi
     case_end
 }
 
@@ -837,6 +864,7 @@ run_release() {
         case_held_elsewhere_pass
         case_held_elsewhere_sweep
         case_widened "own:$PREFIX_A" "this directory's prefix failing"
+        case_widened listings "every listing in the bucket failing"
         case_widened all "the whole bucket failing"
         case_writes
     else
