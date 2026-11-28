@@ -176,7 +176,11 @@ fn deny_reason_names_raise_and_pending() {
     let out = h.run(&h.input("background-notification"), &[ATT]);
     assert_deny(&out, "background-notification");
     let reason = out.split("\"permissionDecisionReason\":\"").nth(1).unwrap();
-    assert_eq!(reason.matches("shirabe question raise").count(), 1, "{reason}");
+    assert_eq!(
+        reason.matches("shirabe question raise").count(),
+        1,
+        "{reason}"
+    );
     assert_eq!(reason.matches("/shirabe:pending").count(), 1, "{reason}");
     let raise = reason.find("shirabe question raise").unwrap();
     let pending = reason.find("/shirabe:pending").unwrap();

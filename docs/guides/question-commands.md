@@ -195,11 +195,12 @@ the check the question guard makes before a prompt opens. In a session that
 reads as unattended (`KOTO_RUN_MODE` or `CLAUDE_CODE_SESSION_ATTENDED`), or
 when the harness session's own record shows that the turn's latest message
 wasn't typed by a person (a background notification, a message from another
-session, a scheduled wake, a dispatch brief), they exit 9 with a message saying
-the questions wait on the record, and print no `questions`. The check reads
-the record at `<CLAUDE_CONFIG_DIR or ~/.claude>/projects/*/<harness id>.jsonl`;
-when there's no harness session or no record to read, it doesn't refuse, and
-the question guard stays the check at the prompt itself.
+session, a scheduled wake, a dispatch brief), they exit 9 with a message
+saying the questions wait on the record, and print no `questions`. The check
+reads the harness session's record under the `projects` folder of the Claude
+configuration directory (`CLAUDE_CONFIG_DIR`, else `.claude` in the home
+directory); when there's no harness session or no record to read, it doesn't
+refuse, and the question guard stays the check at the prompt itself.
 
 `--need` renders one open need addressed to the owner as a prompt of one
 question: the stored question text, with two constant options, `Provided`

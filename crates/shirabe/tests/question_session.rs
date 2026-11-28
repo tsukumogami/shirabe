@@ -26,7 +26,8 @@ fn listed_anchor(s: &Standin) {
 
 fn holds(s: &Standin, sessions: &[&str]) {
     let anchor = format!("anchor-{HID}");
-    let mut members = vec![json!({"name": anchor, "kind": "anchor", "alive": true, "joined_by": []})];
+    let mut members =
+        vec![json!({"name": anchor, "kind": "anchor", "alive": true, "joined_by": []})];
     for m in sessions {
         members.push(json!({
             "name": m, "kind": "koto_session", "alive": true,
@@ -58,7 +59,10 @@ fn attempt(s: &Standin, extra: &[&str]) -> assert_cmd::Command {
 
 fn recorded_in(s: &Standin) -> String {
     let w = s.writes();
-    let rec: Vec<&String> = w.iter().filter(|l| l.starts_with("decisions record")).collect();
+    let rec: Vec<&String> = w
+        .iter()
+        .filter(|l| l.starts_with("decisions record"))
+        .collect();
     assert_eq!(rec.len(), 1, "{w:?}");
     rec[0].split_whitespace().nth(2).unwrap().to_string()
 }
@@ -89,7 +93,11 @@ fn an_explicit_in_always_wins() {
     let j = json(&out.stdout);
     assert_eq!(recorded_in(&s), "solo");
     assert!(j.get("recorded_in").is_none(), "{j}");
-    assert!(!s.log().iter().any(|l| l.starts_with("session ")), "{:?}", s.log());
+    assert!(
+        !s.log().iter().any(|l| l.starts_with("session ")),
+        "{:?}",
+        s.log()
+    );
 }
 
 #[test]
@@ -118,7 +126,9 @@ fn no_session_at_all_opens_the_anchor_once_and_reuses_it() {
         .collect();
     assert_eq!(
         opens,
-        vec![format!("session anchor open --harness-session={HID} --source=other")]
+        vec![format!(
+            "session anchor open --harness-session={HID} --source=other"
+        )]
     );
     // A second command in the same harness session: koto continues the anchor.
     attempt(&s, &[]).assert().success();
@@ -154,8 +164,18 @@ fn koto_anchor_naming_another_harness_session_is_not_used() {
         .env("KOTO_ANCHOR", &succ)
         .assert()
         .success();
-    assert!(s.log().iter().any(|l| l == &format!("session hierarchy {succ} --json")), "{:?}", s.log());
-    assert!(!s.log().iter().any(|l| l == "session list"), "{:?}", s.log());
+    assert!(
+        s.log()
+            .iter()
+            .any(|l| l == &format!("session hierarchy {succ} --json")),
+        "{:?}",
+        s.log()
+    );
+    assert!(
+        !s.log().iter().any(|l| l == "session list"),
+        "{:?}",
+        s.log()
+    );
 }
 
 #[test]
@@ -176,7 +196,10 @@ fn a_read_with_no_in_opens_nothing() {
     let p = json(&out.stdout);
     assert_eq!(p["in"], Value::Null);
     assert_eq!(p["provisional"], json!([]));
-    assert!(s.log().iter().any(|l| l.starts_with("decisions open --person")));
+    assert!(s
+        .log()
+        .iter()
+        .any(|l| l.starts_with("decisions open --person")));
     assert!(!s.log().iter().any(|l| l.starts_with("decisions open --at")));
     // A harness session with no anchor yet: still nothing opened.
     let s = Standin::new();
@@ -207,7 +230,11 @@ fn pending_with_no_in_reads_from_the_driven_session() {
     let p = json(&out.stdout);
     assert_eq!(p["in"], json!("worker"));
     assert_eq!(p["resolved"], json!("driven"));
-    assert!(s.log().iter().any(|l| l == "decisions open --at worker"), "{:?}", s.log());
+    assert!(
+        s.log().iter().any(|l| l == "decisions open --at worker"),
+        "{:?}",
+        s.log()
+    );
     assert!(s.writes().is_empty());
 }
 
@@ -262,7 +289,10 @@ fn render_for_the_owner_in_a_turn_no_person_typed_prints_no_prompt_input() {
         let j = json(&out.stdout);
         assert_eq!(j["error"]["code"], json!("no_person_turn"), "{fixture}");
         assert!(j.get("prompts").is_none(), "{fixture}: {j}");
-        assert!(!String::from_utf8_lossy(&out.stdout).contains("\"questions\""), "{fixture}");
+        assert!(
+            !String::from_utf8_lossy(&out.stdout).contains("\"questions\""),
+            "{fixture}"
+        );
         let msg = j["error"]["message"].as_str().unwrap();
         assert!(msg.contains("wait on the record"), "{msg}");
     }
@@ -311,7 +341,10 @@ fn owner_need(s: &Standin) -> String {
     let o = v.as_object_mut().unwrap();
     o.remove("options");
     o.insert("need".into(), json!("credential"));
-    o.insert("needed".into(), json!("A deploy token for the staging account."));
+    o.insert(
+        "needed".into(),
+        json!("A deploy token for the staging account."),
+    );
     let identity = s.serve("solo", "000000000004", &stored_of(&v), "");
     s.write(
         "open-person.json",
@@ -360,6 +393,9 @@ fn the_need_prompt_refuses_a_decision_question_and_one_not_for_the_owner() {
         .code(1);
     let s = Standin::new();
     let identity = owner_need(&s);
-    s.write("open-person.json", r#"{"v":1,"person":"owner","questions":[]}"#);
+    s.write(
+        "open-person.json",
+        r#"{"v":1,"person":"owner","questions":[]}"#,
+    );
     s.cmd(&["render", "--need", &identity]).assert().code(1);
 }

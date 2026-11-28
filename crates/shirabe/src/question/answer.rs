@@ -188,7 +188,10 @@ mod tests {
         ];
         std::fs::write(&path, rows.join("\n")).unwrap();
         assert_eq!(reply_text(&path, "call1", 1).as_deref(), Some("SQLite"));
-        assert_eq!(reply_text(&path, "call1", 2).as_deref(), Some("my own words"));
+        assert_eq!(
+            reply_text(&path, "call1", 2).as_deref(),
+            Some("my own words")
+        );
         assert_eq!(reply_text(&path, "call1", 3), None);
         assert_eq!(reply_text(&path, "call2", 1), None);
         assert_eq!(reply_text(&path, "call1", 0), None);

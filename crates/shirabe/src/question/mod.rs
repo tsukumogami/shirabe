@@ -463,10 +463,7 @@ pub fn run(args: QuestionArgs) -> ExitCode {
         QuestionCommands::Pending(a) => ("pending", pending_cmd(&a)),
         QuestionCommands::Render(a) => ("render", render_cmd(&a)),
         QuestionCommands::Answer(a) => ("answer", answer_cmd(&a)),
-        QuestionCommands::Attempt(a) => (
-            "attempt",
-            with_in(&a.in_, None, |s| attempt_cmd(&a, s)),
-        ),
+        QuestionCommands::Attempt(a) => ("attempt", with_in(&a.in_, None, |s| attempt_cmd(&a, s))),
         QuestionCommands::PassUp(a) => (
             "pass-up",
             with_in(&a.in_, None, |s| {
@@ -503,10 +500,9 @@ pub fn run(args: QuestionArgs) -> ExitCode {
             }),
         ),
         QuestionCommands::Precedent(a) => ("precedent", precedent_resolved(&a)),
-        QuestionCommands::Withdraw(a) => (
-            "withdraw",
-            with_in(&a.in_, None, |s| withdraw_cmd(&a, s)),
-        ),
+        QuestionCommands::Withdraw(a) => {
+            ("withdraw", with_in(&a.in_, None, |s| withdraw_cmd(&a, s)))
+        }
         QuestionCommands::Provisional(a) => ("provisional", provisional_cmd(&a)),
     };
     match result {
@@ -1017,15 +1013,7 @@ fn record_question(
     })?;
     let path = file.0.to_string_lossy().to_string();
     let file_arg = format!("--file={path}");
-    let written = koto::run(&[
-        "decisions",
-        "content",
-        "write",
-        &file_arg,
-        "--",
-        in_,
-        &id,
-    ]);
+    let written = koto::run(&["decisions", "content", "write", &file_arg, "--", in_, &id]);
     drop(file);
     let written = match written {
         Ok(w) => w,
@@ -1085,11 +1073,7 @@ fn record_question(
         }
     }
     if back.as_deref().ok() != Some(stored.as_slice()) {
-        let withdrawn = withdraw(
-            in_,
-            &id,
-            "the stored content did not read back as written",
-        );
+        let withdrawn = withdraw(in_, &id, "the stored content did not read back as written");
         return Err(Failure::unpresentable(
             "content_mismatch",
             format!("the content koto stored for {identity} does not read back as written; the question was {}", if withdrawn { "withdrawn" } else { "left in place" }),

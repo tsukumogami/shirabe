@@ -73,7 +73,10 @@ fn element(a: &Value, now: i64) -> Result<Option<(String, Value)>, Failure> {
     e.insert("entry".into(), json!(format!("{session}:{id}")));
     e.insert("session".into(), json!(session));
     e.insert("id".into(), json!(id));
-    e.insert("identity".into(), a.get("identity").cloned().unwrap_or(Value::Null));
+    e.insert(
+        "identity".into(),
+        a.get("identity").cloned().unwrap_or(Value::Null),
+    );
     e.insert("what".into(), a.get("what").cloned().unwrap_or(Value::Null));
     e.insert("chosen".into(), json!(chosen));
     e.insert("undo_reason".into(), json!(undo_reason));
@@ -96,8 +99,8 @@ fn element(a: &Value, now: i64) -> Result<Option<(String, Value)>, Failure> {
     // (`Overturn`, or the owner's own words) overturns it. A `reversed`
     // review, the judgment reversed on koto's side, overturns it too.
     let answer = review.pointer("/answer/text").and_then(Value::as_str);
-    let overturned =
-        state == "reversed" || (state == "reviewed" && answer.is_some_and(|t| t != REVIEW_OPTIONS[0].0));
+    let overturned = state == "reversed"
+        || (state == "reviewed" && answer.is_some_and(|t| t != REVIEW_OPTIONS[0].0));
     e.insert("overturned".into(), json!(overturned));
     e.insert("review".into(), review);
     Ok(Some((time.to_string(), Value::Object(e))))
@@ -131,7 +134,11 @@ pub fn list(at: &str, awaiting: bool) -> Result<Value, Failure> {
             continue;
         }
         if let Some((time, e)) = element(a, now)? {
-            let key = e.get("entry").and_then(Value::as_str).unwrap_or("").to_string();
+            let key = e
+                .get("entry")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             rows.push((time, key, e));
         }
     }
@@ -159,16 +166,9 @@ pub fn review(in_: &str, target: &str) -> Result<Value, Failure> {
     super::check_name("in", "--in", in_)?;
     koto::check_version()?;
     let (session, id) = ladder::parse_ref("review", "--review", target)?;
-    let refuse = |why: String| {
-        Failure::refused("review", why).with("entry", json!(target))
-    };
+    let refuse = |why: String| Failure::refused("review", why).with("entry", json!(target));
     let at_arg = format!("--at={in_}");
-    let listed = koto::run(&[
-        "decisions",
-        "attempts",
-        &at_arg,
-        "--result=provisional",
-    ])?;
+    let listed = koto::run(&["decisions", "attempts", &at_arg, "--result=provisional"])?;
     let found = listed
         .get("attempts")
         .and_then(Value::as_array)
@@ -188,7 +188,9 @@ pub fn review(in_: &str, target: &str) -> Result<Value, Failure> {
             Ok(shown) => {
                 let provisional = shown.pointer("/decision/kind").and_then(Value::as_str)
                     == Some("judgment")
-                    && shown.pointer("/decision/subject/result").and_then(Value::as_str)
+                    && shown
+                        .pointer("/decision/subject/result")
+                        .and_then(Value::as_str)
                         == Some("provisional");
                 if provisional {
                     refuse(format!(

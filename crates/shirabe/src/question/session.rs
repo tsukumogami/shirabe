@@ -320,7 +320,8 @@ pub fn no_person_turn() -> Option<&'static str> {
         BufReader::with_capacity(1 << 16, File::open(&path).ok()?),
         &pid,
     );
-    (turn.origin == Origin::NotTyped).then_some("no person typed the message that started this turn")
+    (turn.origin == Origin::NotTyped)
+        .then_some("no person typed the message that started this turn")
 }
 
 /// Refuse prompt input when no person can answer it now.
