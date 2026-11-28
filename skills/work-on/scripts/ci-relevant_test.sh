@@ -434,6 +434,21 @@ checks "$C_LINT_PASS" "$C_SCAN_PASS" "$C_GATE_PASS" "$(ck "skill-gate-suites (ub
 run_gate g9 all
 eq "gate: CI_WAIT=all reads skipped as green, as before" 0 "$GOT"
 
+# A change that edits a workflow (#2244): verification runs locally for the ci
+# class, so no twin is selected, and the edited workflow's own check is the
+# one that runs the edit. The gate waits on it.
+git checkout -q -B g-wf "$(git rev-list --max-parents=0 HEAD)"
+change .github/workflows/coord.yml
+checks "$C_LINT_PASS" "$C_SCAN_PASS" "$C_COORD_PENDING"
+run_gate g11
+eq "gate: ci_passing passed while a check of the edited workflow was still in progress" 1 "$GOT"
+checks "$C_LINT_PASS" "$C_SCAN_PASS" "$(ck test-coordinate-scripts "Check coordinate scripts" fail)"
+run_gate g11
+eq "gate: a failed check of the edited workflow is not green" 1 "$GOT"
+checks "$C_LINT_PASS" "$C_SCAN_PASS" "$(ck test-coordinate-scripts "Check coordinate scripts" pass)"
+run_gate g11
+eq "gate: the edited workflow's check passes, and the gate with it" 0 "$GOT"
+
 cd "$WORKDIR/r-b" || exit 2
 checks "$C_LINT_PASS" "$C_GATE_PASS" "$C_COORD_PENDING"
 run_gate g10
