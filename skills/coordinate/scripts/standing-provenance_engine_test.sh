@@ -8,8 +8,9 @@
 # judgment and a session judgment; pred is superseded by succ, which reverses
 # pred's session decision through the fence; w1, dispatched by dir1, has its
 # decision reversed from dir1 with no supersede hop; director (no
-# dispatcher), manager (dispatched by director) and wk (dispatched by
-# manager) hold the questions and answers of criterion 4; cc holds text with
+# dispatcher), manager (dispatched by director) and the workers wk and wk2
+# (each dispatched by manager) hold the questions and answers of criterion 4;
+# cc holds text with
 # control characters. Prints one line per criterion:
 #   1. a person judgment and a session judgment read as the objects held
 #      below, koto's time in each (jq -S), reading null, governs null,
@@ -23,7 +24,7 @@
 #      a row whose What is the Yes option's rule: the owner's verified answer
 #      Yes to a question marked standing (given in director, and again in
 #      manager) and to one whose chosen option is marked (given in the
-#      worker wk) read owner-said, governing, with the Yes option's rule; the
+#      worker wk2) read owner-said, governing, with the Yes option's rule; the
 #      owner's verified answer No to the marked question (given in manager),
 #      whose option sets no rule, the owner's verified answer to an unmarked
 #      question (given in manager), one choosing an option other than the
@@ -265,8 +266,10 @@ crit "3. a reversal from a dispatching session, with no supersede hop, reads hop
 
 # ---- 4 ----------------------------------------------------------------------
 # The owner's answers come from recorded harness sessions (see the header).
-# director has no dispatcher, manager is dispatched by director and wk by
-# manager; every question is raised in wk.
+# director has no dispatcher, manager is dispatched by director, and wk and
+# wk2 by manager; every question is raised in wk. koto records an answer in
+# the session it is given in and never in the asker's, so the worker's answer
+# is given in its sibling wk2.
 # cls <name> [what]: the class rule_class gives a decision row citing
 # $T/out/<name>, its What the Yes option's rule unless another is given.
 RULE_YES="Merge nothing after Friday noon."
@@ -355,6 +358,8 @@ else
     koto session link manager --dispatched-by director > /dev/null 2> "$T/link.err" || needf "koto session link manager failed: $(cat "$T/link.err")"
     new_session wk
     koto session link wk --dispatched-by manager > /dev/null 2> "$T/link.err" || needf "koto session link wk failed: $(cat "$T/link.err")"
+    new_session wk2
+    koto session link wk2 --dispatched-by manager > /dev/null 2> "$T/link.err" || needf "koto session link wk2 failed: $(cat "$T/link.err")"
     # owner-said: the question marked, answered in director.
     if oraise marked true "" --to person:owner && oanswer "$QID" Yes director; then
         OS_Q=$ANS_S OS_QID=$ANS_ID MARKED_QID=$QID
@@ -383,10 +388,10 @@ else
         need "  ... governing, and No sets no rule" "[true,null]" "$(rulef in-no)"
         need "  ... and it reads inferred, whatever the row's What" "inferred inferred" "$(cls in-no) $(cls in-no "Merges land whenever checks pass.")"
     fi
-    # owner-said: the option chosen is the marked one, answered in the worker.
-    if oraise option-chosen false Yes --to person:owner && oanswer "$QID" Yes wk; then
+    # owner-said: the option chosen is the marked one, answered in a worker.
+    if oraise option-chosen false Yes --to person:owner && oanswer "$QID" Yes wk2; then
         sp os-option "$ANS_S" "$ANS_ID"
-        need "the answer choosing the marked option, given in wk: verified and marked" \
+        need "the answer choosing the marked option, given in the worker wk2: verified and marked" \
             '["in-effect","person","verified",true,true]' "$(facts os-option)"
         need "  ... and it reads owner-said" owner-said "$(cls os-option)"
     fi
