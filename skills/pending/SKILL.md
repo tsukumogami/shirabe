@@ -25,10 +25,12 @@ follows is in `${CLAUDE_PLUGIN_ROOT}/references/question-procedure.md`: read
 it before the first step, and take each rule from there. This file holds the
 order and the commands, nothing more.
 
-Pass `--in <session>` to every command when the argument names a session or
-this session runs a workflow session of its own. Leave it off otherwise: the
-command resolves the session for this harness session, and its output says
-where it recorded (`recorded_in`).
+Pass `--in <session>` to every command but `answer` when the argument names a
+session or this session runs a workflow session of its own. Leave it off
+otherwise: the command resolves the session for this harness session, and its
+output says where it recorded (`recorded_in`). `answer` never takes it: koto
+records an answer beside the session that raised the question, never in it,
+and the command picks that place itself.
 
 ## 1. List
 
@@ -36,22 +38,26 @@ where it recorded (`recorded_in`).
 shirabe question pending [--in <session>]
 ```
 
+A non-zero exit is a failed listing, not an empty one: report its error and
+stop the pass. Never say nothing is pending.
+
 Print what it returns, each part under its own heading and each marked empty
 when there is nothing: the open questions (`questions`, each with its age,
 who it waits on, the session that raised it, its label, its waiting work
 items, its standing mark and whether it comes from below), `needs`, `held`,
 `provisional`, `unseen` and `incomplete`. Flag any question whose
-`other_person` is true: it waits on a person other than `owner`. When `unseen_error` is set, say the owner's
-answers are unknown.
+`other_person` is true: it waits on a person other than `owner`. When
+`provisional_error` or `unseen_error` is set, say that part is unknown, not
+empty.
 
-The listing writes nothing. When the pass can go no further (the next step
+The listing writes nothing. When the pass can go no further (a later step
 says when), the list is the whole of it.
 
 ## 2. Settle or pass up what is addressed to this session
 
 For each listed question whose `addressee` is this session
-(`session:<name>`, or `anchor:<name>` for a session no workflow drives), the procedure's
-steps 3 and 4 decide between the two records:
+(`session:<name>`, or `anchor:<name>` for a session no workflow drives), the
+procedure's steps 3 and 4 decide between the two records:
 
 ```bash
 shirabe question settle <identity> --in <session> --chosen <choice> --reason <why>
@@ -61,47 +67,54 @@ shirabe question pass-up <identity> --in <session> --ground <ground> --attempt <
 
 This step opens no prompt.
 
-## 3. Present what waits on the owner
+## 3. Raise the provisional reviews
 
-```bash
-shirabe question render --person owner
-```
-
-Exit 9 means no person can answer in this turn: the questions wait on the
-record. Say so and stop the pass here. Otherwise put each prompt's
-`questions` to the question tool exactly as printed, one prompt at a time, in
-the order printed. Then record each of its `identities` from the prompt
-that was answered:
-
-```bash
-shirabe question answer <identity> [--in <session>]
-```
-
-Exit 4 means koto refused the check of the reply: report the check it names,
-leave the question open and go on to the next. Run `render --person owner`
-again after each prompt, since an answer can free a question `held` behind
-it, and stop when it prints no prompt.
-
-For each entry under `requests`, a need, render its own two-option prompt and
-record the reply the same way:
-
-```bash
-shirabe question render --need <identity>
-```
-
-## 4. Provisional decisions
-
-For each provisional decision listed as awaiting review, raise its review
-question, which waits on the owner like any other and is presented in step 3:
+Before anything is presented, raise the review question of each provisional
+decision listed as awaiting review, so step 4 presents it with the rest:
 
 ```bash
 shirabe question provisional --review <session>:<id> [--in <session>]
 ```
 
-A second `--review` of the same decision returns the same question. To see
-reviewed and reversed ones with their answers, run
+A second `--review` of the same decision returns the same question. A run
+holds at most twenty open questions waiting on a person: past that, the
+review is refused. Report the refusal and leave the decision for a later
+pass. To see reviewed and reversed ones with their answers, run
 `shirabe question provisional [--in <session>]`, and name each session whose
 decision an answer overturned (`overturned` is true).
+
+## 4. Present what waits on the owner
+
+```bash
+shirabe question render --person owner [--in <session>]
+```
+
+It presents the questions waiting on the owner and those this session sent
+up, wherever they wait now. Exit 9 means no person can answer in this turn:
+the questions wait on the record. Say so and stop the pass here. Otherwise
+put each prompt's `questions` to the question tool exactly as printed, one
+prompt at a time, in the order printed. Then record each of its `identities`
+from the prompt that was answered:
+
+```bash
+shirabe question answer <identity>
+```
+
+A pick, or a reply typed as "Other", is recorded as the owner's own words,
+verified. A reply typed in chat after the prompt was dismissed is not: tell
+the person it can only be noted beside a session's settle
+(`settle --owner-note`), never recorded as their answer, and offer the prompt
+again. Exit 4 means koto refused the answer: report koto's `error.code` and
+message as printed, leave the question open and go on to the next. Run
+`render --person owner` again after each prompt, since an answer can free a
+question `held` behind it, and stop when it prints no prompt.
+
+For each entry under `needs`, render its own two-option prompt and record
+the reply the same way:
+
+```bash
+shirabe question render --need <identity>
+```
 
 ## 5. Answers not yet seen
 

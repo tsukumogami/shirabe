@@ -465,57 +465,76 @@ fn emit(v: &Value) {
 
 pub fn run(args: QuestionArgs) -> ExitCode {
     let (name, result) = match args.command {
-        QuestionCommands::Raise(a) => ("raise", with_in(&a.in_, || raise_pre(&a), |s| raise(&a, s))),
+        QuestionCommands::Raise(a) => {
+            ("raise", with_in(&a.in_, || raise_pre(&a), |s| raise(&a, s)))
+        }
         QuestionCommands::Pending(a) => ("pending", pending_cmd(&a)),
         QuestionCommands::Render(a) => ("render", render_cmd(&a)),
         QuestionCommands::Answer(a) => ("answer", answer_cmd(&a)),
-        QuestionCommands::Attempt(a) => ("attempt", with_in(&a.in_, koto::check_version, |s| attempt_cmd(&a, s))),
+        QuestionCommands::Attempt(a) => (
+            "attempt",
+            with_in(&a.in_, koto::check_version, |s| attempt_cmd(&a, s)),
+        ),
         QuestionCommands::PassUp(a) => (
             "pass-up",
-            with_existing(&a.in_, "a pass-up is recorded by the question's raiser or the session it waits on", |s| {
-                ladder::pass_up(&ladder::PassUp {
-                    identity: &a.identity,
-                    session: s,
-                    ground: a.ground.as_deref(),
-                    attempt: a.attempt.as_deref(),
-                    to: a.to.as_deref(),
-                })
-            }),
-        ),
-        QuestionCommands::Settle(a) => (
-            "settle",
-            {
-                let f = |s: &str| {
-                    ladder::settle(&ladder::Settle {
-                        identity: a.identity.as_deref(),
+            with_existing(
+                &a.in_,
+                "a pass-up is recorded by the question's raiser or the session it waits on",
+                |s| {
+                    ladder::pass_up(&ladder::PassUp {
+                        identity: &a.identity,
                         session: s,
-                        what: a.what.as_deref(),
-                        chosen: a.chosen.as_deref(),
-                        reason: a.reason.as_deref(),
-                        basis: &a.basis,
-                        owner_note: a.owner_note.as_deref(),
+                        ground: a.ground.as_deref(),
+                        attempt: a.attempt.as_deref(),
+                        to: a.to.as_deref(),
                     })
-                };
-                if a.identity.is_some() {
-                    with_existing(&a.in_, "a question is settled by the session it waits on or its raiser", f)
-                } else {
-                    with_in(&a.in_, koto::check_version, f)
-                }
-            },
+                },
+            ),
         ),
+        QuestionCommands::Settle(a) => ("settle", {
+            let f = |s: &str| {
+                ladder::settle(&ladder::Settle {
+                    identity: a.identity.as_deref(),
+                    session: s,
+                    what: a.what.as_deref(),
+                    chosen: a.chosen.as_deref(),
+                    reason: a.reason.as_deref(),
+                    basis: &a.basis,
+                    owner_note: a.owner_note.as_deref(),
+                })
+            };
+            if a.identity.is_some() {
+                with_existing(
+                    &a.in_,
+                    "a question is settled by the session it waits on or its raiser",
+                    f,
+                )
+            } else {
+                with_in(&a.in_, koto::check_version, f)
+            }
+        }),
         QuestionCommands::Seen(a) => (
             "seen",
-            with_existing(&a.in_, "an answer is marked seen by the session it arrived for", |s| {
-                ladder::seen(&ladder::Seen {
-                    answer: &a.answer,
-                    session: s,
-                })
-            }),
+            with_existing(
+                &a.in_,
+                "an answer is marked seen by the session it arrived for",
+                |s| {
+                    ladder::seen(&ladder::Seen {
+                        answer: &a.answer,
+                        session: s,
+                    })
+                },
+            ),
         ),
         QuestionCommands::Precedent(a) => ("precedent", precedent_resolved(&a)),
-        QuestionCommands::Withdraw(a) => {
-            ("withdraw", with_existing(&a.in_, "a question is withdrawn by its raiser or a session continuing it", |s| withdraw_cmd(&a, s)))
-        }
+        QuestionCommands::Withdraw(a) => (
+            "withdraw",
+            with_existing(
+                &a.in_,
+                "a question is withdrawn by its raiser or a session continuing it",
+                |s| withdraw_cmd(&a, s),
+            ),
+        ),
         QuestionCommands::Provisional(a) => ("provisional", provisional_cmd(&a)),
     };
     match result {
@@ -615,7 +634,11 @@ fn provisional_cmd(a: &ProvisionalArgs) -> Result<Value, Failure> {
             let v = provisional::list(&r.name, a.awaiting_review)?;
             Ok(annotate(v, &r))
         }
-        Some(target) => with_existing(&a.in_, "a review is raised from the session whose position holds the provisional decision", |s| provisional::review(s, target)),
+        Some(target) => with_existing(
+            &a.in_,
+            "a review is raised from the session whose position holds the provisional decision",
+            |s| provisional::review(s, target),
+        ),
     }
 }
 
@@ -1807,7 +1830,10 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
 /// session wherever it waits; koto records the answer away from the raiser
 /// and closes it for every session it passed through.
 fn sent_up_from(element: &Map<String, Value>, session: &str) -> bool {
-    let addressee = element.get("addressee").and_then(Value::as_str).unwrap_or("");
+    let addressee = element
+        .get("addressee")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     if addressee == format!("session:{session}") || addressee == format!("anchor:{session}") {
         return false;
     }

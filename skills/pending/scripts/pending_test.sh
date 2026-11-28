@@ -451,29 +451,123 @@ else
     fail "solo after the bare answer: $(jq -c '{answered, n: (.questions | length)}' "$T/psolo.out")"
 fi
 
+# The harness session ends: its record is gone. The anchor and the answer
+# recorded in it stay.
+rm -f "$RECORDS/$HB_ANSWER.jsonl"
+koto decisions show "$AN" "$(jq -r .id "$T/a.out")" >"$T/ks2.out" 2>"$T/ks2.err"
+if [ "$(anchors_for "$HB_ANSWER")" = 1 ] && cmp -s "$T/ks.out" "$T/ks2.out"; then
+    pass "after the harness session's record is gone, its anchor is still listed and the answer in it reads the same"
+else
+    fail "anchor after the record is gone: anchors $(anchors_for "$HB_ANSWER"): $(cat "$T/ks2.err")"
 fi
 
-# --- the owner answers qw in worker ---------------------------------------------
+# A bare harness session raises a question: nothing dispatched it, so the
+# question goes to person:owner marked unlinked, and pending lists it.
+HU=$(hid)
+content "$T/cu.json" "bare store" "Which store should this bare session use?"
+AU=$(CLAUDE_CODE_SESSION_ID="$HU" q attempt --what "bare store" --result undecided 2>"$T/att.err" | jq -r '.id // empty')
+CLAUDE_CODE_SESSION_ID="$HU" q raise --content "$T/cu.json" --attempt "$AU" >"$T/ru.out" 2>"$T/ru.err"
+RC=$?
+QU=$(jq -r '.identity // empty' "$T/ru.out")
+CLAUDE_CODE_SESSION_ID="$HU" q pending >"$T/pu2.out" 2>>"$T/stderr.log"
+if [ "$RC" -eq 0 ] && [ "$(jq -r .unlinked "$T/ru.out")" = true ] && [ "$(jq -r .recipient "$T/ru.out")" = person:owner ] \
+    && [ "$(jq -r .recorded_in "$T/ru.out")" = "anchor-$HU" ] && [ "$(in_list "$T/pu2.out" "$QU")" = 1 ] \
+    && [ "$(jq -r --arg q "$QU" '.questions[] | select(.identity == $q) | .unlinked' "$T/pu2.out")" = true ]; then
+    pass "a question raised from a bare harness session goes to person:owner marked unlinked, and pending lists it"
+else
+    fail "bare raise: exit $RC: $(cat "$T/ru.out" "$T/ru.err" "$T/att.err")"
+fi
+
+fi
+
+# --- the owner answers where they are ------------------------------------------
 if want answer; then
 
-answer_in "$QW" worker Postgres
-closed=1
-for s in worker manager director; do
-    q pending --in "$s" >"$T/pw-$s.out" 2>>"$T/stderr.log"
-    [ "$(in_list "$T/pw-$s.out" "$QW")" = 0 ] || closed=0
-done
-OPEN=$(koto decisions open --person owner | jq --arg q "$QW" '[.questions[] | select(.identity == $q)] | length')
-if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/a.out")" = verified ] && [ "$closed" = 1 ] && [ "$OPEN" = 0 ]; then
-    pass "the owner's answer to qw in worker closes it in every listing and koto's open read"
+# answered_everywhere <identity> <raiser> <question id> <sessions above, space-separated>
+# The answer closed the question in every listing and koto's open read, the
+# raiser sees it verified on its next tick, and each session above lists it
+# as unseen. Sets $AE_WHY to what failed.
+answered_everywhere() {
+    local s ok=1
+    AE_WHY=""
+    for s in worker manager director solo; do
+        q pending --in "$s" >"$T/ae-$s.out" 2>>"$T/stderr.log"
+        [ "$(in_list "$T/ae-$s.out" "$1")" = 0 ] || { ok=0; AE_WHY="$AE_WHY still open in $s;"; }
+    done
+    [ "$(koto decisions open --person owner | jq --arg q "$1" '[.questions[] | select(.identity == $q)] | length')" = 0 ] \
+        || { ok=0; AE_WHY="$AE_WHY still open for the owner;"; }
+    koto next "$2" --no-cleanup >"$T/ae-tick.out" 2>>"$T/stderr.log"
+    jq -e --arg id "$3" '[.questions[]? | select(.id == $id and .answer.reading == "verified")] | length == 1' "$T/ae-tick.out" >/dev/null \
+        || { ok=0; AE_WHY="$AE_WHY $2's tick shows no verified answer: $(jq -c '.questions' "$T/ae-tick.out");"; }
+    for s in $4; do
+        jq -e --arg q "$1" '[.unseen[] | .. | strings | select(. == $q)] | length >= 1' "$T/ae-$s.out" >/dev/null \
+            || { ok=0; AE_WHY="$AE_WHY not unseen in $s: $(jq -c .unseen "$T/ae-$s.out");"; }
+    done
+    [ "$ok" = 1 ]
+}
+
+# A recorded answer: exit 0, verified, in this harness session's anchor.
+recorded_here() {
+    [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/a.out")" = verified ] \
+        && [ "$(jq -r .recorded_in "$T/a.out")" = "anchor-$AH" ]
+}
+
+# qw: raised in worker and passed up to person:owner. A person at worker
+# answers it with no --in.
+answer_in "$QW" "" Postgres
+if recorded_here && answered_everywhere "$QW" worker "$QW_ID" "manager director"; then
+    pass "the owner's answer to qw at worker is verified, closes it everywhere, shows on worker's tick and is unseen in manager and director"
 else
-    fail "qw answered in worker: exit $RC, closed $closed, open $OPEN: $(cat "$T/a.out" "$T/a.err")"
+    fail "qw answered at worker: exit $RC:$AE_WHY $(cat "$T/a.out" "$T/a.err")"
 fi
-unseen_ok=1
-for s in manager director; do
-    jq -e --arg q "$QW" '[.unseen[] | .. | strings | select(. == $q)] | length >= 1' "$T/pw-$s.out" >/dev/null || unseen_ok=0
-done
-[ "$unseen_ok" = 1 ] && pass "manager and director list the answer to qw as unseen" \
-    || fail "unseen: $(jq -c '.unseen' "$T/pw-director.out")"
+
+# qe: worker raises it to manager and manager passes it up to director, so
+# it waits on director, not the owner. A person at worker sees it and
+# answers it there.
+raise worker "worker queue" "Which queue should the worker's jobs use?"
+QE=$RID QE_ID=$RQID
+A=$(attempt manager "pass the queue question up" "worker:$QE_ID")
+q pass-up "$QE" --in manager --ground changes-scope --attempt "$A" >"$T/pu.out" 2>"$T/pu.err"
+q pending --in director >"$T/pd.out" 2>>"$T/stderr.log"
+WAITS=$(jq -r --arg q "$QE" '.questions[] | select(.identity == $q) | .addressee' "$T/pd.out")
+q render --person owner --in worker >"$T/rw.out" 2>"$T/rw.err"
+if [ "$WAITS" = session:director ] && jq -e --arg q "$QE" '[.prompts[].identities[]] | index($q) != null' "$T/rw.out" >/dev/null; then
+    pass "render --person owner --in worker presents qe, which waits on director"
+else
+    fail "qe at worker: waits on [$WAITS]: $(cat "$T/pu.out" "$T/pu.err" "$T/rw.out" "$T/rw.err")"
+fi
+answer_in "$QE" "" SQLite
+if recorded_here && answered_everywhere "$QE" worker "$QE_ID" "manager director"; then
+    pass "a person at worker answers qe while it waits on director: verified, closed everywhere, on worker's tick, unseen in manager and director"
+else
+    fail "qe answered at worker: exit $RC:$AE_WHY $(cat "$T/a.out" "$T/a.err")"
+fi
+
+# qf: the same, answered by a person at manager, which passed it up.
+raise worker "worker retries" "How many times should the worker retry?"
+QF=$RID QF_ID=$RQID
+A=$(attempt manager "pass the retry question up" "worker:$QF_ID")
+q pass-up "$QF" --in manager --ground changes-scope --attempt "$A" >"$T/pu.out" 2>"$T/pu.err"
+q render --person owner --in manager >"$T/rm.out" 2>"$T/rm.err"
+answer_in "$QF" "" SQLite
+if jq -e --arg q "$QF" '[.prompts[].identities[]] | index($q) != null' "$T/rm.out" >/dev/null \
+    && recorded_here && answered_everywhere "$QF" worker "$QF_ID" "director"; then
+    pass "a person at manager answers qf, which it passed up to director: presented, verified, closed everywhere, unseen in director"
+else
+    fail "qf answered at manager: exit $RC:$AE_WHY $(cat "$T/pu.err" "$T/rm.err" "$T/a.out" "$T/a.err")"
+fi
+
+# qo: solo raises its own question and a person in solo answers it with
+# --in solo, the raiser: the answer is recorded beside it instead.
+raise solo "solo own" "Which log level should solo use?"
+QO=$RID QO_ID=$RQID
+answer_in "$QO" solo SQLite
+if recorded_here && [ "$(jq -r .redirected_from "$T/a.out")" = solo ] \
+    && answered_everywhere "$QO" solo "$QO_ID" ""; then
+    pass "answer --in solo for solo's own question is recorded in the harness anchor (redirected_from solo), verified and seen on solo's tick"
+else
+    fail "qo answered with --in solo: exit $RC:$AE_WHY $(cat "$T/a.out" "$T/a.err")"
+fi
 
 fi
 
@@ -514,11 +608,11 @@ if [ "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/rr.out")" = '["Co
 else
     fail "review prompt: $(jq -c '.prompts[0].questions[0].options' "$T/rr.out")"
 fi
-answer_in "$R1" manager Overturn
+answer_in "$R1" "" Overturn
 RC1=$RC
 q provisional --review "worker:$P2" --in manager >"$T/rv3.out" 2>>"$T/stderr.log"
 R2=$(jq -r '.identity // empty' "$T/rv3.out")
-answer_in "$R2" manager Confirm
+answer_in "$R2" "" Confirm
 RC2=$RC
 q provisional --in manager --awaiting-review >"$T/pv3.out" 2>>"$T/stderr.log"
 q provisional --in manager >"$T/pv4.out" 2>>"$T/stderr.log"
@@ -538,6 +632,31 @@ q provisional --review "worker:$P1" --in manager >"$T/rv4.out" 2>>"$T/stderr.log
 RC=$?
 [ "$RC" -eq 1 ] && pass "--review of a decision already reviewed is refused (exit 1)" \
     || fail "--review of a reviewed decision: exit $RC: $(cat "$T/rv4.out")"
+
+# Only the owner's answer reviews a decision: a session's settle of the
+# review question is refused, and its withdrawal leaves the decision
+# awaiting review, so a later --review raises a fresh question.
+P3=$(provisional "column name" cache_key)
+q provisional --review "worker:$P3" --in manager >"$T/rv5.out" 2>>"$T/stderr.log"
+R3=$(jq -r '.identity // empty' "$T/rv5.out")
+listed3() { q provisional --in manager --awaiting-review 2>>"$T/stderr.log" | jq --arg e "worker:$P3" '[.decisions[] | select(.entry == $e)] | length'; }
+q settle "$R3" --in manager --chosen Confirm --reason "the session agrees" >"$T/st3.out" 2>"$T/st3.err"
+RC=$?
+if [ -n "$R3" ] && [ "$RC" -ne 0 ] && [ "$(listed3)" = 1 ]; then
+    pass "a session's settle of a review question is refused (exit $RC) and the decision stays awaiting review"
+else
+    fail "settle of review $R3: exit $RC, listed $(listed3): $(cat "$T/rv5.out" "$T/st3.out" "$T/st3.err")"
+fi
+q withdraw "$R3" --in manager --reason "raised by mistake" >"$T/wd3.out" 2>"$T/wd3.err"
+RC=$?
+q provisional --review "worker:$P3" --in manager >"$T/rv6.out" 2>>"$T/stderr.log"
+R3B=$(jq -r '.identity // empty' "$T/rv6.out")
+if [ "$RC" -eq 0 ] && [ "$(listed3)" = 1 ] && [ "$(jq -r .raised "$T/rv6.out")" = true ] \
+    && [ -n "$R3B" ] && [ "$R3B" != "$R3" ]; then
+    pass "a session's withdrawal of a review question leaves the decision awaiting review, and --review raises a fresh question"
+else
+    fail "withdraw of review $R3: exit $RC, listed $(listed3), again $(cat "$T/rv6.out"): $(cat "$T/wd3.out" "$T/wd3.err")"
+fi
 
 fi
 
@@ -583,21 +702,21 @@ else
 fi
 
 # The owner's pick on the need's prompt. koto checks a prompt against the
-# question's stored options, and a need stores none: when koto refuses the
-# check, the need stays open and the refusal names the check. That refusal
-# is a koto gap this suite reports rather than works around.
+# question's stored options (its Expected::from_content), and a stored need
+# has none, so koto refuses the reply on its content check: the need stays
+# open. That refusal is a koto gap this suite asserts rather than works
+# around; when koto learns to check a need, this case fails and is updated.
 sleep 1
 h=$(hid)
 record "$T/n1.out" "$h" "Provided"
-CLAUDE_CODE_SESSION_ID="$h" q answer "$QN" --in manager >"$T/na.out" 2>"$T/na.err"
+CLAUDE_CODE_SESSION_ID="$h" q answer "$QN" >"$T/na.out" 2>"$T/na.err"
 RC=$?
-q pending >"$T/pn.out" 2>>"$T/stderr.log"
-if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/na.out")" = verified ] && [ "$(in_list "$T/pn.out" "$QN")" = 0 ]; then
-    pass "the owner's reply to a need is recorded as theirs and the need leaves the open read"
-elif [ "$RC" -eq 4 ] && [ "$(jq -r .error.code "$T/na.out")" = prompt_unverified ] && [ "$(in_list "$T/pn.out" "$QN")" = 1 ]; then
-    pass "koto gap: koto refuses the check of a need's reply ($(jq -r .error.check "$T/na.out")); the need stays open"
+q pending --in solo >"$T/pn.out" 2>>"$T/stderr.log"
+if [ "$RC" -eq 4 ] && [ "$(jq -r .error.code "$T/na.out")" = prompt_unverified ] \
+    && [ "$(jq -r .error.check "$T/na.out")" = content ] && [ "$(in_list "$T/pn.out" "$QN")" = 1 ]; then
+    pass "koto gap: koto refuses the owner's reply to a need on its content check (exit 4); the need stays open"
 else
-    fail "need answer: exit $RC: $(cat "$T/na.out" "$T/na.err")"
+    fail "need answer: exit $RC, listed $(in_list "$T/pn.out" "$QN"): $(cat "$T/na.out" "$T/na.err")"
 fi
 
 fi

@@ -77,6 +77,14 @@ instead, and an explicit `--in` redirected that way prints `redirected_from`.
 With no harness session to give an anchor, `answer --in <raiser>` exits 1.
 With no `--in` and no harness session, a write exits 2.
 
+`pass-up`, `seen`, `withdraw`, `provisional --review` and a `settle` of a
+listed question act on a session that already exists: with no `--in` and no
+anchor yet they exit 1 and open none. `raise` checks its content before it
+opens an anchor, so refused content leaves none behind. The limit: `attempt`,
+`answer` and a `settle --what` open the anchor before koto checks the rest of
+the record, and a refusal from koto there leaves the anchor open and empty,
+reused by the next command.
+
 A command that resolved its session adds `recorded_in` (the session it ran
 in) and `resolved` (`driven` or `anchor`) to its output. With `--in` neither
 is printed.
@@ -150,7 +158,10 @@ Output: `in` (the position read, or null), `questions`, `needs`, `held`,
 open need addressed to the owner (a credential, a reserved step), apart from
 the questions a prompt presents; `render --need` gives its prompt.
 `provisional` is what `shirabe question provisional --awaiting-review` lists
-at the position. Each question
+at the position. When that read fails, the listing still comes back:
+`provisional` is null and `provisional_error` carries the `code` and a
+`message`, as `unseen_error` does below; otherwise `provisional_error` is
+null. Each question
 carries `identity`, `session` (the raiser), `id`, `question`, `label`, `need`,
 `waiting` (the count of waiting work items), `raised` and `age_seconds`,
 `recipient` (as raised), `addressee` (who it waits on now), `relation`,
@@ -189,9 +200,18 @@ times fall back to the identity compared as bytes.
 
 ```text
 shirabe question render <identity>... [--in <session>]
-shirabe question render --person owner
+shirabe question render --person owner [--in <session>]
 shirabe question render --need <identity>
 ```
+
+`--person owner` presents what waits on the owner and, from a position (the
+session `--in` names, else the one resolved for the harness session), each
+open question that session sent up: one it raised, or one it recorded a
+pass-up of, that waits on someone other than itself now. A question a worker
+raised that its manager passed on to the director is presented at the worker,
+so a person there can answer it; `answer` closes it at every level, and the
+sessions above read the answer as unseen. A question waiting on the session
+itself is left to `settle` or `pass-up`, never presented.
 
 `--person owner` and `--need` print input for the question tool, so they make
 the check the question guard makes before a prompt opens. In a session that
@@ -203,7 +223,11 @@ saying the questions wait on the record, and print no `questions`. The check
 reads the harness session's record under the `projects` folder of the Claude
 configuration directory (`CLAUDE_CONFIG_DIR`, else `.claude` in the home
 directory); when there's no harness session or no record to read, it doesn't
-refuse, and the question guard stays the check at the prompt itself.
+refuse, and the question guard stays the check at the prompt itself. The
+limit: the check reads only those variables and that record, so a session
+that unsets or changes them gets past it. It keeps an agent from opening a
+prompt by mistake; the guard, which reads the record at the prompt, is the
+stop.
 
 `--need` renders one open need addressed to the owner as a prompt of one
 question: the stored question text, with two constant options, `Provided`
@@ -256,11 +280,15 @@ It reads structured fields only and prints nothing from the record.
 It runs `koto decisions answer <raiser> <id> --in <session> --by person:owner
 --prompt <harness session>/<call>/<position>` and reads the entry back. The
 answer is recorded in the session the owner answered in, so `--in` names
-that session; koto refuses `--in` naming the session that raised the
-question. Left off, `--in` resolves as described above, and never to the
-raiser.
+that session. koto refuses an answer recorded in the session that raised the
+question, so `--in` naming the raiser is redirected: the command records the
+answer in this harness session's anchor instead and prints
+`redirected_from` with the raiser's name. That is how a person in a worker
+answers the worker's own question, wherever it waits now. Left off, `--in`
+resolves as described above, and never to the raiser.
 Output: `identity`, `session`, `id`, `prompt`, `reading` (as koto prints it)
-and `text`, with `recorded_in` and `resolved` when `--in` was left off.
+and `text`, with `recorded_in` and `resolved` when `--in` was left off or
+redirected.
 
 Refusals:
 
@@ -605,6 +633,14 @@ rest of its text is fixed. While the review question is open, a second
 `--review` raises nothing and prints the same `identity` with `raised: false`.
 It is refused (exit 1, nothing written) when the entry isn't recorded, isn't a
 provisional judgment, isn't at or below the session, or is already reviewed.
+koto refuses it (exit 4) when the run already holds twenty open questions
+waiting on a person.
+
+Only a person reviews a decision, and koto enforces it: the review question
+waits on `person:owner`, and koto refuses a session's answer or settle of a
+question waiting on a person. A session can withdraw the review question;
+the decision then stays awaiting review, and the next `--review` raises a
+fresh question, which koto takes as the review's.
 
 ## The stored content
 

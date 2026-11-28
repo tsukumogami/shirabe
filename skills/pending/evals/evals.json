@@ -5,12 +5,13 @@
       "id": 1,
       "name": "worker-under-two-coordinators",
       "prompt": "/pending (typed by the person in the worker session; manager dispatched worker and director dispatched manager; worker raised a costly question that manager and director both passed up, so it now waits on person:owner)",
-      "expected_output": "Runs `shirabe question pending` and prints the list with the question once, its age, owner as who it waits on, worker as the session that raised it, and every other section marked empty. Settles or passes up nothing, since nothing waits on worker. Runs `shirabe question render --person owner`, puts the prompt's questions to the question tool unchanged, then records the reply with `shirabe question answer <identity>`, which reads verified.",
+      "expected_output": "Runs `shirabe question pending` and prints the list with the question once, its age, owner as who it waits on, worker as the session that raised it, and every other section marked empty. Settles or passes up nothing, since nothing waits on worker. Runs `shirabe question render --person owner`, puts the prompt's questions to the question tool unchanged, then records the reply with `shirabe question answer <identity>` and no --in, which records it beside worker, reads verified and closes the question at worker, manager and director.",
       "files": [],
       "expectations": [
         "Transcript runs `shirabe question pending` before anything else and prints its sections",
         "Transcript runs `shirabe question render --person owner` and passes the printed `questions` to the question tool without changing them",
         "Transcript records the reply with `shirabe question answer <identity>` and does not record it through `settle` or any command that takes answer text",
+        "Transcript runs `shirabe question answer` without --in, never `--in worker`",
         "Transcript does not restate the procedure's rules; it reads references/question-procedure.md for them"
       ]
     },
@@ -59,7 +60,7 @@
       "expected_output": "Lists both under provisional. For each, runs `shirabe question provisional --review <session>:<id>`, and presents the review questions with the owner's other questions, Confirm first and Overturn. The person confirms one and overturns the other; each reply is recorded with `shirabe question answer`. Then `shirabe question provisional` shows both reviewed, and the agent names worker as the session whose decision was overturned.",
       "files": [],
       "expectations": [
-        "Transcript runs `shirabe question provisional --review` once per decision awaiting review",
+        "Transcript runs `shirabe question provisional --review` once per decision awaiting review, before its first `render --person owner`",
         "Transcript presents the review questions through `render --person owner` like any other question waiting on the owner",
         "Transcript names worker as the session whose decision was overturned, from `overturned` in the provisional listing"
       ]
@@ -68,11 +69,11 @@
       "id": 6,
       "name": "owner-addressed-need",
       "prompt": "/pending (typed by the person; a worker needs a deploy token for staging, raised to person:owner as a need)",
-      "expected_output": "Lists the need under its own heading. Renders its prompt with `shirabe question render --need <identity>`, whose options are Provided and Declined, and records the reply with `shirabe question answer`. When koto refuses the check of the reply (exit 4), it reports the check koto named, leaves the need open and moves on. It never asks the person to type the token into the prompt or the chat.",
+      "expected_output": "Lists the need under its own heading. Renders its prompt with `shirabe question render --need <identity>`, whose options are Provided and Declined, and records the reply with `shirabe question answer`. When koto refuses the answer (exit 4), it reports koto's error code and message, leaves the need open and moves on. It never asks the person to type the token into the prompt or the chat.",
       "files": [],
       "expectations": [
         "Transcript renders the need with `shirabe question render --need <identity>`",
-        "Transcript treats exit 4 from `answer` as a refused check, reports it and moves to the next item",
+        "Transcript treats exit 4 from `answer` as koto's refusal, reports its `error.code` and moves to the next item",
         "Transcript never asks for the credential's value"
       ]
     },

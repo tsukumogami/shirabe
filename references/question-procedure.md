@@ -205,7 +205,10 @@ shirabe question answer <identity> --in <session>
 ```
 
 `--in` is the session the prompt was opened from, never the one that raised
-the question: koto records an answer where it was given. It finds the
+the question: koto records an answer where it was given. Left off, or naming
+the raiser, the command records it in this harness session's anchor and says
+so (`redirected_from` names the raiser it stepped around), so a person in
+the raising session answers there too. It finds the
 question-tool call in this harness session's record that carried
 the question's header and hands koto the pointer; koto checks the call against
 the stored question and records `person:owner` only if it matches. Nothing

@@ -531,7 +531,9 @@ fn a_write_only_an_existing_session_can_make_opens_no_anchor_when_refused() {
         let j = json(&out.stdout);
         assert_eq!(j["error"]["field"], json!("in"), "{args:?}: {j}");
         assert!(
-            !s.rawlog().iter().any(|l| l.starts_with("session anchor open")),
+            !s.rawlog()
+                .iter()
+                .any(|l| l.starts_with("session anchor open")),
             "{args:?}: {:?}",
             s.rawlog()
         );
@@ -549,7 +551,9 @@ fn a_raise_whose_content_is_refused_opens_no_anchor() {
         .assert()
         .failure();
     assert!(
-        !s.rawlog().iter().any(|l| l.starts_with("session anchor open")),
+        !s.rawlog()
+            .iter()
+            .any(|l| l.starts_with("session anchor open")),
         "{:?}",
         s.rawlog()
     );
@@ -577,8 +581,7 @@ fn render_for_the_owner_presents_what_the_session_sent_up_wherever_it_waits() {
     let passed = s.serve("intern", "000000000005", &stored_of(&good()), "");
     let key = passed.replace('/', "_");
     let mut h: Value =
-        serde_json::from_slice(&std::fs::read(s.data.join("history").join(&key)).unwrap())
-            .unwrap();
+        serde_json::from_slice(&std::fs::read(s.data.join("history").join(&key)).unwrap()).unwrap();
     h["entries"] = json!([{"entry": "pass-up", "session": "worker", "id": "000000000001"}]);
     s.write(&format!("history/{key}"), h.to_string());
     s.write(

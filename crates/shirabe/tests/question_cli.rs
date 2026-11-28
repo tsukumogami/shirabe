@@ -428,6 +428,31 @@ fn answer_to_an_identity_koto_does_not_hold_passes_decision_not_found() {
     );
 }
 
+#[test]
+fn a_reply_koto_refuses_leaves_the_question_open_and_names_kotos_code() {
+    let s = Standin::new();
+    let identity = s.serve("solo", "000000000001", &stored_of(&good()), "");
+    let key = format!("history/{}", identity.replace('/', "_"));
+    let before = std::fs::read(s.data.join(&key)).unwrap();
+    s.write(
+        "fail",
+        "decisions answer|prompt_unverified|the question-prompt evidence fails the 'options' check\n",
+    );
+    let out = answer_cmd(&s).assert().code(4).get_output().clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["code"], json!("prompt_unverified"), "{j}");
+    assert!(
+        j["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("'options' check"),
+        "{j}"
+    );
+    assert_eq!(std::fs::read(s.data.join(&key)).unwrap(), before);
+    let h: Value = serde_json::from_slice(&before).unwrap();
+    assert_eq!(h["open"], json!(true));
+}
+
 fn answer_cmd(s: &Standin) -> assert_cmd::Command {
     let mut c = s.cmd(&[
         "answer",
