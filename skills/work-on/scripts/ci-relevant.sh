@@ -29,8 +29,9 @@
 #    of it). Its checks may also be skipped (RELEVANT_GREEN_JQ). When none of
 #    its checks is reported, the runs at the head decide: a run of it there,
 #    or no run at the head yet, keeps it pending; runs of other workflows
-#    only mean it doesn't run on this pull request, and it is dropped with a
-#    note on stderr, so a path-filtered workflow never holds the run forever.
+#    only, the oldest ten minutes old, mean it doesn't run on this pull
+#    request, and it is dropped with a note on stderr, so a path-filtered
+#    workflow holds the run ten minutes at most, never forever.
 # 3. Green: the checks outside the set that failed are noted, then exit 0.
 #    A failing check outside the set never holds the green edge. Each one
 #    gets one pull request comment per head, carrying only its name and its
@@ -98,12 +99,19 @@ jq -Rn '[inputs | select(test("\\S")) | split("\t") | {workflow: .[0], job: .[1]
 
 # ---- 2b. a workflow the change edits with no check reported -------------------
 # pr-checks.sh lists such a workflow as one pending entry named `*`. A run of
-# it at the head means its checks are coming: the entry stays pending. The
-# runs of one event at a head are created together, so a head that has runs
-# but none of this workflow's is a head the workflow doesn't run on (a path
-# filter, or no pull_request trigger): the entry is dropped, said on stderr,
-# and the run doesn't wait on it forever. No run at the head yet, or a read
-# that fails, keeps it pending.
+# it at the head means its checks are coming: the entry stays pending. A head
+# whose oldest run is RUNS_SETTLE_SECONDS old and still has none of this
+# workflow's is a head the workflow doesn't run on (a path filter, or no pull
+# request trigger): the entry is dropped, said on stderr, and the run doesn't
+# wait on it forever. Before then it stays pending, as it does with no run at
+# the head yet or a read that fails.
+#
+# The settle time is there because GitHub doesn't create an event's runs at
+# once: the edited workflow's run can be queued after the others, and
+# dropping it then would pass the gate before it ran. Ten minutes is far past
+# the usual few seconds between them; a path-filtered edited workflow costs
+# the run at most that long.
+RUNS_SETTLE_SECONDS=600
 unreported() {
     local head pr_url
     jq -e 'any(.[]; .name == "*")' "$TMP/rel.json" >/dev/null || return 0
@@ -115,14 +123,16 @@ unreported() {
     . "$HERE/pr-url.sh" || { note "cannot load pr-url.sh, so an edited workflow with no check stays pending"; return 0; }
     pr_url_parse "${pr_url:-}" || { note "the pull request's URL can't be read, so an edited workflow with no check stays pending"; return 0; }
     gh api "repos/$PR_OWNER/$PR_REPO/actions/runs?head_sha=$head&per_page=100" --hostname "$PR_HOST" --paginate \
-        --jq '.workflow_runs[].path' </dev/null >"$TMP/runs" \
+        --jq '.workflow_runs[] | [.path, .created_at] | @tsv' </dev/null >"$TMP/runs" \
         || { note "the runs at the head could not be read, so an edited workflow with no check stays pending"; return 0; }
     [ -s "$TMP/runs" ] || { note "no run at the head yet, so an edited workflow with no check stays pending"; return 0; }
-    jq -c --rawfile runs "$TMP/runs" --slurpfile set "$TMP/set.json" '
-        ($runs | split("\n") | map(select(length > 0))) as $paths
+    jq -c --rawfile runs "$TMP/runs" --slurpfile set "$TMP/set.json" --argjson settle "$RUNS_SETTLE_SECONDS" '
+        ($runs | split("\n") | map(select(length > 0) | split("\t"))) as $rows
+        | ($rows | map(.[0])) as $paths
+        | ((now - ($rows | map(.[1] | fromdateiso8601) | min)) >= $settle) as $settled
         | def runs_at_head($d): any($set[0][]; .job == "*" and .display == $d
               and (.workflow as $f | any($paths[]; . == $f or startswith($f + "@"))));
-          [ .[] | select(.name != "*" or runs_at_head(.workflow)) ]' "$TMP/rel.json" >"$TMP/rel.next" \
+          [ .[] | select(.name != "*" or ($settled | not) or runs_at_head(.workflow)) ]' "$TMP/rel.json" >"$TMP/rel.next" \
         || { note "the runs at the head could not be compared, so an edited workflow with no check stays pending"; return 0; }
     jq -r --slurpfile kept "$TMP/rel.next" '.[] | select(.name == "*") | .workflow as $w
         | select(any($kept[0][]; .name == "*" and .workflow == $w) | not) | $w' "$TMP/rel.json" \

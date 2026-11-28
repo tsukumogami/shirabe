@@ -590,9 +590,11 @@ HEAD. Each of those checks must finish without failing: pending, failed and canc
 run, and one skipped by its own `if:` counts as finished, unless a twin or `always_required`
 line names it, which still needs it passed. An edited workflow with no check reported yet is
 pending while it has a run at the head, or while the head has no runs yet. When the head
-has runs and none of them is the edited workflow's (a `paths:` filter left it out, or it has
-no pull request trigger), it doesn't run on this pull request, so the run says so on stderr
-and stops waiting on it rather than waiting forever. A reusable workflow reports under its
+has runs, none of them is the edited workflow's, and the oldest was created ten minutes ago
+or more, the workflow doesn't run on this pull request (a `paths:` filter left it out, or it
+has no pull request trigger), so the run says so on stderr and stops waiting on it rather
+than waiting forever. The ten minutes cover a run GitHub queues after the others; a
+path-filtered edited workflow holds the run that long at most. A reusable workflow reports under its
 caller's name, so editing one adds only what its own path runs.
 
 A check outside the set doesn't hold the run's green edge. When one has failed by the time the

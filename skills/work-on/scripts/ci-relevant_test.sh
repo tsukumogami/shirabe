@@ -33,8 +33,9 @@
 #            a workflow waits on every check of it (pending, failed and
 #            cancelled hold, passed and skipped-by-if are green, a skipped
 #            twin still holds), and one with no check reported holds while it
-#            has a run at the head or the head has none, and is dropped when
-#            other workflows ran and it didn't; and /execute's merge
+#            has a run at the head, the head has none, or the head's runs are
+#            under ten minutes old, and is dropped when other workflows ran
+#            ten minutes ago and it didn't; and /execute's merge
 #            readiness still reads every check.
 #   koto     the SHIPPED ci_monitor block under real koto, its other gates
 #            stubbed to pass: a docs change with a coordinate-only check
@@ -514,13 +515,26 @@ eq "gate: an edited workflow with no check and the runs unreadable holds" 1 "$GO
 echo '{"workflow_runs": []}' > "$FIX/runs.json"
 run_gate g12
 eq "gate: an edited workflow with no check and no run at the head yet holds" 1 "$GOT"
-echo '{"workflow_runs": [{"path": ".github/workflows/lint.yml"}, {"path": ".github/workflows/coord.yml"}]}' > "$FIX/runs.json"
+# runs_at <seconds ago> <workflow path>...: the head's runs, created then.
+runs_at() {
+    local ago=$1; shift
+    jq -n --argjson ago "$ago" '{workflow_runs: [$ARGS.positional[]
+        | {path: ., created_at: (now - $ago | floor | todateiso8601)}]}' --args "$@" > "$FIX/runs.json"
+}
+runs_at 660 .github/workflows/lint.yml .github/workflows/coord.yml
 run_gate g12
 eq "gate: an edited workflow with a run at the head but no check yet holds" 1 "$GOT"
-echo '{"workflow_runs": [{"path": ".github/workflows/lint.yml"}, {"path": ".github/workflows/scan.yml"}]}' > "$FIX/runs.json"
+runs_at 5 .github/workflows/lint.yml .github/workflows/scan.yml
 run_gate g12
-eq "gate: an edited workflow that doesn't run on the pull request (path-filtered) doesn't hang the run" 0 "$GOT"
+eq "gate: an edited workflow with no run while the head's runs are just created holds (it may be queued next)" 1 "$GOT"
+runs_at 660 .github/workflows/lint.yml .github/workflows/scan.yml
+run_gate g12
+eq "gate: an edited workflow with no run eleven minutes after the head's first (path-filtered) doesn't hang the run" 0 "$GOT"
 case "$ERR" in *"has no run at the head, so it is not waited on: Check coordinate scripts"*) pass "gate: stderr says the edited workflow isn't waited on" ;; *) fail "gate: stderr: $ERR" ;; esac
+echo '{"workflow_runs": [{"path": ".github/workflows/lint.yml", "created_at": "not a time"}]}' > "$FIX/runs.json"
+run_gate g12
+eq "gate: a run whose creation time can't be read holds" 1 "$GOT"
+runs_at 660 .github/workflows/lint.yml .github/workflows/scan.yml
 checks "$(ck lint Lint pending)" "$C_SCAN_PASS"
 run_gate g12
 eq "gate: the always-required checks still hold when the edited workflow doesn't run" 1 "$GOT"

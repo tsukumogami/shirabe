@@ -228,8 +228,8 @@ on workflow and job together, never on a bare name. Every one must pass: a skipp
 twin isn't passed, since a twin that `needs:` its slices is skipped when one fails,
 and one not reported yet is pending. A workflow file the change edits adds every
 check of that workflow to the set: each has to finish without failing, and a
-workflow that has no run at the head while other workflows do (path-filtered
-away) is said on stderr and not waited on.
+workflow that has no run at the head ten minutes after the head's first run
+(path-filtered away) is said on stderr and not waited on.
 
 A failing check outside that set doesn't hold the green edge. The gate posts one pull
 request comment carrying only the check's name and link, mentions and markup
