@@ -5079,7 +5079,9 @@ It runs the command in a temporary worktree of the committed HEAD, records the
 result, and exits 0 when the check passed. A green recorded before a later commit
 no longer counts; record it again. When the green exits non-zero (`failed:`), the
 fix doesn't pass its own check: submit `counting_status: green_failed` and the run
-returns to `implementation`.
+returns to `implementation`. When it ran past its bound (`timed out:`), it was killed
+before it finished and says nothing about the fix: record it again with the longer
+`--timeout` it names, and don't submit `green_failed` for it.
 
 `tests_counted` passes when no test file in the unit's committed diff was edited
 (only added tests, or none) and no observation is recorded, or when the review
@@ -5644,8 +5646,10 @@ on the passing path you submit nothing.
 
 - `fix_green`: a fix whose green ran at an earlier HEAD holds. Record it again
   with `"{{PLUGIN_ROOT}}/skills/work-on/scripts/red-first.sh" green "{{SESSION_NAME}}"`
-  and tick; a green that exits non-zero is `counting_status: green_failed`, which
-  returns the run to `ci_monitor` to fix and push.
+  and tick; a green that exits non-zero (`failed:`) is `counting_status: green_failed`, which
+  returns the run to `ci_monitor` to fix and push. A green that ran past its bound
+  (`timed out:`) never finished and says nothing about the fix: record it again with
+  the longer `--timeout` it names, not `green_failed`.
 - `tests_counted`: `"{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}"`.
   It holds an edited test or observation pair exactly as at `pass_counting`: due
   for a panel that hasn't judged it at its content now, or under an open

@@ -134,6 +134,14 @@ red-first.sh green <session>
 The fix is counted only when that green exited 0 at the current HEAD. A green
 that exits non-zero is recorded too, and the run goes back to implementation.
 
+The green is bounded like the red, by `--timeout` (600 seconds unless given).
+A green killed at that bound never finished, so it shows neither a pass nor a
+failure: a passing check on a busy host is killed the same way. `green` then
+prints `timed out:` rather than `failed:`, and `check-green` holds it the same
+way; record the green again with a longer `--timeout` rather than changing the
+code. The green record keeps `timed_out`, `timeout_secs` and `duration_secs`,
+as the red's keeps its bound and duration, so the margin can be read back.
+
 ## Held test changes
 
 A pass that came with an edited test, or a fix that rests on observations, is
