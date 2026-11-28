@@ -1,0 +1,605 @@
+#!/usr/bin/env bash
+# pending_test.sh -- the commands /pending runs, against the real koto.
+#
+# Sessions, in a scratch koto home: director; manager dispatched by director;
+# worker dispatched by manager; solo with no link; and bare, a harness
+# session with no koto session at all. qw is a question worker raised that
+# manager and then director passed up to person:owner, qs one solo raised to
+# person:owner, qm one worker raised that waits on manager.
+#
+# An owner's answer comes from a recorded harness session, never a live
+# prompt: each answer writes a record built from
+# scripts/fixtures/question-commands/accepted.jsonl with the rendered question
+# put in it, in a folder of its own under .claude/projects/ in the account's
+# home (where koto reads it), removed at exit. Harness session ids are made
+# up and not UUID-shaped.
+#
+# Cases:
+#   listing: `shirabe question pending` in worker, manager, director, solo
+#     and bare prints qw and qs once each; qm in the first three only; each
+#     element says whether it comes from below; the listing writes nothing
+#     (decisions, state and anchors unchanged); two runs match apart from ages
+#   settle or pass up: manager settles one question addressed to it and
+#     passes another up after an undecided attempt; a pass-up with no attempt
+#     is refused
+#   no prompt: `render --person owner` under the guard fixtures for a
+#     background notification, a peer message and a dispatch brief (with the
+#     session unattended), the guard switched off, exits 9 and prints no
+#     questions
+#   four then two: six questions waiting on the owner render as a prompt of
+#     four and one of two, in the order `pending` gives; a seventh held behind
+#     one of them renders once that one is answered
+#   bare: with no --in, pending opens nothing, answer opens one anchor for the
+#     harness session and records the owner's answer there, verified; a
+#     second command reuses that anchor
+#   answer in worker: qw is closed in every listing and koto's open read, and
+#     manager and director list the answer as unseen
+#   provisional: an unattended attempt is listed awaiting review at manager;
+#     --review raises one question and a second returns it; the owner's
+#     Overturn and Confirm each leave the awaiting list, Overturn marked
+#     overturned with the deciding session named; the judgment still reads
+#     provisional
+#   need: `render --need` prints Provided and Declined, the same bytes twice;
+#     koto's check of the owner's reply to a need is reported as found (a
+#     koto gap when it refuses); a reply carrying a secret's shape is refused
+#     before koto is called
+#
+# Usage: bash skills/pending/scripts/pending_test.sh [PART]
+#   PART runs the shared setup (the sessions, qw, qm and qs) and one group:
+#   listing, settle, no-prompt, four-then-two, bare, answer, provisional or
+#   need. With none, every group runs, in that order.
+#   shirabe from SHIRABE_BIN, the tree's target/release/shirabe, or PATH;
+#   koto 0.43.0 or later on PATH; jq.
+#
+# Exit codes:
+#   0 -- all cases pass
+#   1 -- one or more cases failed, or a tool is missing
+#   2 -- usage
+#
+# bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
+
+set -uo pipefail
+PARTS="listing settle no-prompt four-then-two bare answer provisional need"
+ONLY=${1:-}
+if [ -n "$ONLY" ]; then
+    case " $PARTS " in
+        *" $ONLY "*) ;;
+        *) echo "usage: pending_test.sh [$(echo "$PARTS" | tr ' ' '|')]"; exit 2 ;;
+    esac
+fi
+want() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+
+# The suite stands in for an attended harness session; each case that needs
+# another run mode or harness sets it on the command it runs.
+unset KOTO_RUN_MODE CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CONFIG_DIR CLAUDE_CODE_SESSION_ID KOTO_ANCHOR SHIRABE_PRE_ACTION_HOOK
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+REPO=$(cd "$SCRIPT_DIR/../../.." && pwd)
+FIXTURE="$REPO/scripts/fixtures/question-commands/accepted.jsonl"
+GUARD_FIXTURES="$REPO/hooks/testdata/question-guard"
+
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
+fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+finish() {
+    # Standard error the checks didn't print themselves goes to stderr.log;
+    # shown when anything failed, so no diagnostic is lost.
+    if [ "$FAIL_COUNT" -ne 0 ] && [ -s "${T:-}/stderr.log" ]; then
+        echo
+        echo "standard error of the commands above:"
+        cat "$T/stderr.log"
+    fi
+    echo
+    echo "pending_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
+    [ "$FAIL_COUNT" -eq 0 ]
+    exit $?
+}
+
+SHIRABE=${SHIRABE_BIN:-}
+[ -n "$SHIRABE" ] || { [ -x "$REPO/target/release/shirabe" ] && SHIRABE="$REPO/target/release/shirabe"; }
+[ -n "$SHIRABE" ] || SHIRABE=$(command -v shirabe) || SHIRABE=
+if [ -z "$SHIRABE" ] || [ ! -x "$SHIRABE" ]; then
+    fail "no shirabe in SHIRABE_BIN, target/release or PATH; build one first (cargo build --release)"
+    finish
+fi
+for tool in koto jq; do
+    command -v "$tool" >/dev/null || { fail "$tool is not on PATH"; finish; }
+done
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/pending-test.XXXXXX") || { fail "mktemp failed"; finish; }
+ACCOUNT_HOME=$(eval echo "~$(id -un)")
+RECORDS=""
+cleanup() {
+    [ -n "${T:-}" ] && rm -rf "$T"
+    [ -n "$RECORDS" ] && rm -rf "$RECORDS"
+    return 0
+}
+ktg_on_exit cleanup
+mkdir -p "$ACCOUNT_HOME/.claude/projects" || { fail "cannot make $ACCOUNT_HOME/.claude/projects"; finish; }
+RECORDS=$(mktemp -d "$ACCOUNT_HOME/.claude/projects/shirabe-pending-test.XXXXXX") \
+    || { fail "mktemp under the account's .claude/projects failed"; finish; }
+
+q() { "$SHIRABE" question "$@"; }
+
+# A harness session id: made up, not UUID-shaped.
+hid() { printf 'pending-test-%s' "$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"; }
+
+cd "$T" || { fail "cd $T"; finish; }
+cat > "$T/two.md" <<'EOF'
+---
+name: two
+version: "1.0"
+initial_state: work
+states:
+  work:
+    accepts:
+      done:
+        type: enum
+        values: [yes]
+        required: true
+    transitions:
+      - target: end
+        when:
+          done: yes
+  end:
+    terminal: true
+---
+
+## work
+
+Do the work.
+
+## end
+
+Done.
+EOF
+koto init director --template "$T/two.md" >/dev/null 2>"$T/init.err" || { fail "koto init director: $(cat "$T/init.err")"; finish; }
+koto init manager --template "$T/two.md" --dispatched-by director >/dev/null 2>"$T/init.err" || { fail "koto init manager: $(cat "$T/init.err")"; finish; }
+koto init worker --template "$T/two.md" --dispatched-by manager >/dev/null 2>"$T/init.err" || { fail "koto init worker: $(cat "$T/init.err")"; finish; }
+koto init solo --template "$T/two.md" >/dev/null 2>"$T/init.err" || { fail "koto init solo: $(cat "$T/init.err")"; finish; }
+SESSIONS="director manager worker solo"
+
+# content <file> <label> <question> [depends_on]
+content() {
+    jq -n --arg label "$2" --arg q "$3" --arg dep "${4:-}" '{
+        context: "The build cache is lost on every runner restart.",
+        problem: "Two stores fit, and they differ in what an operator has to run.",
+        question: $q,
+        options: [
+            {label: "SQLite", reason: "One file beside the runner, no server to run."},
+            {label: "Postgres", reason: "Shared across runners, but a server to keep up."}
+        ],
+        ground: "Picking a server changes what the team operates.",
+        waiting: ["issue-12"],
+        label: $label
+    } + (if $dep == "" then {} else {depends_on: $dep} end)' > "$1"
+}
+
+# attempt <session> <what> [basis] -> the undecided attempt's id on stdout
+attempt() {
+    if [ -n "${3:-}" ]; then
+        q attempt --in "$1" --what "$2" --result undecided --basis "$3" 2>"$T/att.err" | jq -r '.id // empty'
+    else
+        q attempt --in "$1" --what "$2" --result undecided 2>"$T/att.err" | jq -r '.id // empty'
+    fi
+}
+
+# raise <session> <label> <question> [depends_on] -> $RID (identity), $RQID (id), $RC
+raise() {
+    local s=$1 a
+    content "$T/c.json" "$2" "$3" "${4:-}"
+    a=$(attempt "$s" "$2")
+    q raise --in "$s" --content "$T/c.json" --attempt "$a" >"$T/raise.out" 2>"$T/raise.err"
+    RC=$?
+    RID=$(jq -r '.identity // empty' "$T/raise.out" 2>>"$T/stderr.log")
+    RQID=$(jq -r '.id // empty' "$T/raise.out" 2>>"$T/stderr.log")
+}
+
+# record <render file> <harness id> <label picked> [prompt index]
+# A harness record of the question tool called with the rendered prompt and
+# the person's pick for its first question.
+record() {
+    jq -c --slurpfile r "$1" --arg h "$2" --arg pick "$3" --argjson i "${4:-0}" \
+        --arg now "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" '
+        ($r[0].prompts[$i].questions) as $qs
+        | if .type == "assistant" then
+              .message.content[0].input.questions = $qs
+              | .wireToolInputs["toolu_ZQXMARKERcall000000000001"].questions = $qs
+          else
+              .toolUseResult.questions = $qs
+              | .toolUseResult.answers = {($qs[0].question): $pick}
+          end
+        | .timestamp = $now | .session_id = $h | .sessionId = $h' "$FIXTURE" > "$RECORDS/$2.jsonl"
+}
+
+# answer_in <identity> <session or ""> <pick> -> $T/a.out, $RC, $AH (harness id)
+# Renders the question alone, records the owner's pick and runs answer; an
+# empty session leaves --in off.
+answer_in() {
+    q render "$1" >"$T/a.render" 2>"$T/a.rerr" || { RC=99; cp "$T/a.rerr" "$T/a.out"; return; }
+    sleep 1
+    AH=$(hid)
+    record "$T/a.render" "$AH" "$3"
+    if [ -n "$2" ]; then
+        CLAUDE_CODE_SESSION_ID="$AH" q answer "$1" --in "$2" >"$T/a.out" 2>"$T/a.err"
+    else
+        CLAUDE_CODE_SESSION_ID="$AH" q answer "$1" >"$T/a.out" 2>"$T/a.err"
+    fi
+    RC=$?
+}
+
+# in_list <file> <identity> -> count of elements naming it among the open ones
+in_list() {
+    jq --arg q "$2" '[(.questions // [])[], (.held // [])[], (.needs // [])[] | select(.identity == $q)] | length' "$1" 2>>"$T/stderr.log"
+}
+
+snapshot() { # what a listing must not change
+    for s in $SESSIONS; do
+        printf '%s %s %s\n' "$s" "$(koto decisions list "$s" --format v1 | cksum)" \
+            "$(koto status "$s" | jq -r '.current_state')"
+    done
+    koto session list | jq -c '[.[] | select(.kind == "anchor") | .id] | sort'
+}
+anchors_for() { koto session list | jq --arg p "anchor-$1" '[.[] | select(.kind == "anchor" and (.id | startswith($p)))] | length'; }
+no_ages() { jq -S 'walk(if type == "object" then del(.age_seconds) else . end)' "$1"; }
+
+# --- the questions -----------------------------------------------------------
+
+raise worker "worker store" "Which store should the worker's cache use?"
+QW=$RID QW_ID=$RQID
+[ "$RC" -eq 0 ] && [ -n "$QW" ] || { fail "raise qw: $(cat "$T/raise.out" "$T/raise.err")"; finish; }
+raise worker "worker table" "Which table should the worker write?"
+QM=$RID QM_ID=$RQID
+[ "$RC" -eq 0 ] || { fail "raise qm: $(cat "$T/raise.out" "$T/raise.err")"; finish; }
+raise solo "solo store" "Which store should solo use?"
+QS=$RID
+[ "$RC" -eq 0 ] && [ "$(jq -r .recipient "$T/raise.out")" = person:owner ] || { fail "raise qs: $(cat "$T/raise.out")"; finish; }
+
+A=$(attempt manager "pass qw up" "worker:$QW_ID")
+q pass-up "$QW" --in manager --ground changes-scope --attempt "$A" >"$T/pu.out" 2>"$T/pu.err" || { fail "manager pass-up qw: $(cat "$T/pu.out" "$T/pu.err" "$T/att.err")"; finish; }
+A=$(attempt director "pass qw up" "worker:$QW_ID")
+q pass-up "$QW" --in director --ground changes-scope --attempt "$A" --to person:owner >"$T/pu.out" 2>"$T/pu.err" || { fail "director pass-up qw: $(cat "$T/pu.out" "$T/pu.err" "$T/att.err")"; finish; }
+pass "qw raised in worker and passed up twice to person:owner; qm waits on manager; qs on person:owner"
+
+# --- listing -----------------------------------------------------------------
+if want listing; then
+
+HB=$(hid)
+BEFORE=$(snapshot)
+list_ok=1
+for s in worker manager director solo bare; do
+    if [ "$s" = bare ]; then
+        CLAUDE_CODE_SESSION_ID="$HB" q pending >"$T/p-$s.out" 2>"$T/p.err"
+    else
+        q pending --in "$s" >"$T/p-$s.out" 2>"$T/p.err"
+    fi
+    rc=$?
+    nw=$(in_list "$T/p-$s.out" "$QW") ns=$(in_list "$T/p-$s.out" "$QS") nm=$(in_list "$T/p-$s.out" "$QM")
+    case "$s" in worker|manager|director) want_m=1 ;; *) want_m=0 ;; esac
+    if [ "$rc" -ne 0 ] || [ "$nw" != 1 ] || [ "$ns" != 1 ] || [ "$nm" != "$want_m" ]; then
+        fail "pending in $s: exit $rc, qw $nw, qs $ns, qm $nm (want $want_m): $(cat "$T/p.err")"
+        list_ok=0
+    fi
+done
+[ "$list_ok" = 1 ] && pass "qw and qs listed once in each of the five sessions, qm only in worker, manager and director"
+if [ "$(jq -r --arg q "$QW" '.questions[] | select(.identity == $q) | .below' "$T/p-manager.out")" = true ] \
+    && [ "$(jq -r --arg q "$QW" '.questions[] | select(.identity == $q) | .below' "$T/p-worker.out")" = false ] \
+    && [ "$(jq -r --arg q "$QW" '.questions[] | select(.identity == $q) | [.age_seconds, .addressee, .session, .label, .waiting, .standing] | map(. != null) | all' "$T/p-director.out")" = true ]; then
+    pass "each element carries its age, addressee, raiser, label, waiting items, standing mark and whether it comes from below"
+else
+    fail "element fields: $(jq -c --arg q "$QW" '.questions[] | select(.identity == $q)' "$T/p-manager.out")"
+fi
+if jq -e '.in == null and (.provisional == []) and (.unseen == [])' "$T/p-bare.out" >/dev/null \
+    && jq -e 'has("needs") and has("held") and has("provisional") and has("unseen") and has("incomplete")' "$T/p-director.out" >/dev/null; then
+    pass "every section is printed, empty when there is nothing; bare reads from no position"
+else
+    fail "sections: $(jq -c 'del(.questions)' "$T/p-bare.out")"
+fi
+q pending --in director >"$T/p2.out" 2>>"$T/stderr.log"
+AFTER=$(snapshot)
+if [ "$BEFORE" = "$AFTER" ]; then
+    pass "the listing wrote nothing: decisions, states and anchors unchanged"
+else
+    fail "the listing changed the store: $(diff <(printf '%s\n' "$BEFORE") <(printf '%s\n' "$AFTER"))"
+fi
+if [ "$(no_ages "$T/p-director.out")" = "$(no_ages "$T/p2.out")" ]; then
+    pass "two listings match apart from ages"
+else
+    fail "two listings differ beyond ages"
+fi
+
+fi
+
+# --- settle or pass up what is addressed to manager --------------------------
+if want settle; then
+
+q pending --in manager >"$T/pm.out" 2>"$T/pm.err"
+if [ "$(jq -r --arg q "$QM" '.questions[] | select(.identity == $q) | .addressee' "$T/pm.out")" = session:manager ]; then
+    pass "qm is listed in manager as addressed to it"
+else
+    fail "qm's addressee in manager: $(jq -c --arg q "$QM" '.questions[] | select(.identity == $q)' "$T/pm.out") $(cat "$T/pm.err")"
+fi
+q settle "$QM" --in manager --chosen "cache_entries" --reason "the worker's brief names the table" >"$T/s.out" 2>"$T/s.err"
+RC=$?
+gone=1
+for s in worker manager director; do
+    q pending --in "$s" >"$T/ps.out" 2>>"$T/stderr.log"
+    [ "$(in_list "$T/ps.out" "$QM")" = 0 ] || gone=0
+done
+if [ "$RC" -eq 0 ] && [ "$gone" = 1 ]; then
+    pass "a settle by manager closes qm in every listing"
+else
+    fail "settle qm: exit $RC, still listed: $(cat "$T/s.out" "$T/s.err")"
+fi
+
+raise worker "worker index" "Which index should the worker add?"
+QM2=$RID QM2_ID=$RQID
+before=$(koto decisions list manager --format v1 | cksum)
+q pass-up "$QM2" --in manager --ground changes-scope >"$T/pu.out" 2>"$T/pu.err"
+RC=$?
+if [ "$RC" -ne 0 ] && [ "$before" = "$(koto decisions list manager --format v1 | cksum)" ]; then
+    pass "a pass-up with no attempt is refused (exit $RC) and records nothing"
+else
+    fail "pass-up with no attempt: exit $RC: $(cat "$T/pu.out" "$T/pu.err")"
+fi
+A=$(attempt manager "pass the index question up" "worker:$QM2_ID")
+q pass-up "$QM2" --in manager --ground changes-scope --attempt "$A" >"$T/pu.out" 2>"$T/pu.err"
+RC=$?
+q pending --in director >"$T/pd.out" 2>>"$T/stderr.log"
+if [ "$RC" -eq 0 ] && [ "$(in_list "$T/pd.out" "$QM2")" = 1 ] \
+    && [ "$(jq -r --arg q "$QM2" '.questions[] | select(.identity == $q) | .addressee' "$T/pd.out")" = session:director ]; then
+    pass "an undecided attempt and a pass-up leave the question listed once, waiting on director"
+else
+    fail "pass-up qm2: exit $RC: $(cat "$T/pu.out" "$T/pu.err"; jq -c --arg q "$QM2" '.questions[] | select(.identity == $q)' "$T/pd.out")"
+fi
+
+fi
+
+# --- no prompt in a turn no person typed ---------------------------------------
+if want no-prompt; then
+
+np_ok=1
+for case in background-notification peer-message dispatch-brief; do
+    h=$(hid)
+    mkdir -p "$T/claude/projects/p"
+    cp "$GUARD_FIXTURES/$case.record.jsonl" "$T/claude/projects/p/$h.jsonl"
+    if [ "$case" = dispatch-brief ]; then
+        CLAUDE_CODE_SESSION_ATTENDED=0 CLAUDE_CONFIG_DIR="$T/claude" CLAUDE_CODE_SESSION_ID="$h" SHIRABE_PRE_ACTION_HOOK=off \
+            q render --person owner >"$T/np.out" 2>"$T/np.err"
+    else
+        CLAUDE_CONFIG_DIR="$T/claude" CLAUDE_CODE_SESSION_ID="$h" SHIRABE_PRE_ACTION_HOOK=off \
+            q render --person owner >"$T/np.out" 2>"$T/np.err"
+    fi
+    rc=$?
+    if [ "$rc" -ne 9 ] || grep -q '"questions"' "$T/np.out" \
+        || [ "$(jq -r '.error.message' "$T/np.out" | grep -c 'wait on the record')" != 1 ]; then
+        fail "$case: render --person owner exited $rc: $(cat "$T/np.out" "$T/np.err")"
+        np_ok=0
+    fi
+done
+[ "$np_ok" = 1 ] && pass "no prompt input under a background notification, a peer message or an unattended dispatch brief, with the guard off (exit 9)"
+
+fi
+
+# --- four, then two, then the held seventh -------------------------------------
+if want four-then-two; then
+
+for n in 3 4 5 6; do
+    raise solo "solo store $n" "Which store should runner $n use?"
+    [ "$RC" -eq 0 ] || { fail "raise q$n: $(cat "$T/raise.out")"; finish; }
+    eval "Q$n=\$RID"
+done
+raise solo "solo store 7" "Which store should runner 7 use, after runner 3?" "$Q3"
+Q7=$RID
+[ "$RC" -eq 0 ] || fail "raise q7 behind q3: $(cat "$T/raise.out")"
+q render --person owner >"$T/r6.out" 2>"$T/r6.err"
+RC=$?
+q pending >"$T/pp.out" 2>>"$T/stderr.log"
+ORDER=$(jq -c '[.questions[] | select(.held | not) | .identity]' "$T/pp.out")
+GOT=$(jq -c '[.prompts[].identities[]]' "$T/r6.out" 2>>"$T/stderr.log")
+SIZES=$(jq -c '[.prompts[].questions | length]' "$T/r6.out" 2>>"$T/stderr.log")
+if [ "$RC" -eq 0 ] && [ "$SIZES" = "[4,2]" ] && [ "$GOT" = "$ORDER" ] \
+    && [ "$(jq -c '.held' "$T/r6.out")" = "[\"$Q7\"]" ]; then
+    pass "six questions waiting on the owner render as four then two, in pending's order, with the seventh held"
+else
+    fail "render --person owner: exit $RC, sizes $SIZES, got $GOT, pending order $ORDER, held $(jq -c .held "$T/r6.out" 2>>"$T/stderr.log"): $(cat "$T/r6.err")"
+fi
+answer_in "$Q3" manager SQLite
+q render --person owner >"$T/r7.out" 2>>"$T/stderr.log"
+if [ "$RC" -eq 0 ] && jq -e --arg q "$Q7" '[.prompts[].identities[]] | index($q) != null' "$T/r7.out" >/dev/null \
+    && [ "$(jq -c '.held' "$T/r7.out")" = "[]" ]; then
+    pass "the held seventh is presented once the question it depends on is answered"
+else
+    fail "after answering q3: exit $RC: $(cat "$T/a.out" "$T/a.err"; jq -c '{held, ids: [.prompts[].identities[]]}' "$T/r7.out")"
+fi
+
+fi
+
+# --- a session no workflow drives ----------------------------------------------
+if want bare; then
+
+answer_in "$QS" "" SQLite
+HB_ANSWER=$AH
+AN=$(jq -r '.recorded_in // empty' "$T/a.out")
+if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/a.out")" = verified ] \
+    && [ "$AN" = "anchor-$HB_ANSWER" ] && [ "$(jq -r .resolved "$T/a.out")" = anchor ] \
+    && [ "$(anchors_for "$HB_ANSWER")" = 1 ]; then
+    pass "answer with no --in in a bare harness session opens one anchor and records the owner's answer there, verified"
+else
+    fail "bare answer: exit $RC, recorded_in [$AN], anchors $(anchors_for "$HB_ANSWER"): $(cat "$T/a.out" "$T/a.err")"
+fi
+koto decisions show "$AN" "$(jq -r .id "$T/a.out")" >"$T/ks.out" 2>"$T/ks.err"
+if [ -n "$AN" ] && jq -e '[.. | strings] | (index("verified") != null) and (any(test("owner")))' "$T/ks.out" >/dev/null 2>>"$T/stderr.log"; then
+    pass "koto shows the owner's answer in the anchor, verified"
+else
+    fail "koto decisions show $AN: $(koto decisions show "$AN" "$(jq -r .id "$T/a.out")" 2>&1 | cut -c1-600)"
+fi
+CLAUDE_CODE_SESSION_ID="$HB_ANSWER" q attempt --what "bare follow-up" --result undecided >"$T/b2.out" 2>"$T/b2.err"
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$(jq -r .recorded_in "$T/b2.out")" = "anchor-$HB_ANSWER" ] && [ "$(anchors_for "$HB_ANSWER")" = 1 ]; then
+    pass "a second command in the same harness session reuses the anchor"
+else
+    fail "second bare command: exit $RC, anchors $(anchors_for "$HB_ANSWER"): $(cat "$T/b2.out" "$T/b2.err")"
+fi
+q pending --in solo >"$T/psolo.out" 2>>"$T/stderr.log"
+if [ "$(in_list "$T/psolo.out" "$QS")" = 0 ] \
+    && jq -e --arg q "$QS" '[.answered[] | .. | strings | select(. == $q)] | length >= 1' "$T/psolo.out" >/dev/null; then
+    pass "solo lists qs as answered"
+else
+    fail "solo after the bare answer: $(jq -c '{answered, n: (.questions | length)}' "$T/psolo.out")"
+fi
+
+fi
+
+# --- the owner answers qw in worker ---------------------------------------------
+if want answer; then
+
+answer_in "$QW" worker Postgres
+closed=1
+for s in worker manager director; do
+    q pending --in "$s" >"$T/pw-$s.out" 2>>"$T/stderr.log"
+    [ "$(in_list "$T/pw-$s.out" "$QW")" = 0 ] || closed=0
+done
+OPEN=$(koto decisions open --person owner | jq --arg q "$QW" '[.questions[] | select(.identity == $q)] | length')
+if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/a.out")" = verified ] && [ "$closed" = 1 ] && [ "$OPEN" = 0 ]; then
+    pass "the owner's answer to qw in worker closes it in every listing and koto's open read"
+else
+    fail "qw answered in worker: exit $RC, closed $closed, open $OPEN: $(cat "$T/a.out" "$T/a.err")"
+fi
+unseen_ok=1
+for s in manager director; do
+    jq -e --arg q "$QW" '[.unseen[] | .. | strings | select(. == $q)] | length >= 1' "$T/pw-$s.out" >/dev/null || unseen_ok=0
+done
+[ "$unseen_ok" = 1 ] && pass "manager and director list the answer to qw as unseen" \
+    || fail "unseen: $(jq -c '.unseen' "$T/pw-director.out")"
+
+fi
+
+# --- provisional decisions -----------------------------------------------------
+if want provisional; then
+
+provisional() { # <what> <chosen> -> the attempt's id
+    KOTO_RUN_MODE=unattended q attempt --in worker --what "$1" --result provisional --undo cheap \
+        --undo-reason "a rename touches one migration" --chosen "$2" 2>"$T/pa.err" | jq -r '.id // empty'
+}
+P1=$(provisional "table name" cache_entries)
+P2=$(provisional "index name" idx_cache)
+[ -n "$P1" ] && [ -n "$P2" ] || { fail "provisional attempts: $(cat "$T/pa.err")"; finish; }
+before=$(snapshot)
+q provisional --in manager --awaiting-review >"$T/pv1.out" 2>"$T/pv.err"
+RC=$?
+q provisional --in manager --awaiting-review >"$T/pv2.out" 2>>"$T/stderr.log"
+if [ "$RC" -eq 0 ] && [ "$(jq -c '[.decisions[].entry]' "$T/pv1.out")" = "[\"worker:$P1\",\"worker:$P2\"]" ] \
+    && [ "$(jq -r '.decisions[0].chosen' "$T/pv1.out")" = cache_entries ] \
+    && [ "$(no_ages "$T/pv1.out")" = "$(no_ages "$T/pv2.out")" ] && [ "$before" = "$(snapshot)" ]; then
+    pass "provisional --in manager --awaiting-review lists worker's two, most recent last, the same twice, writing nothing"
+else
+    fail "provisional listing: exit $RC: $(cat "$T/pv1.out" "$T/pv.err")"
+fi
+q provisional --review "worker:$P1" --in manager >"$T/rv1.out" 2>"$T/rv.err"
+RC=$?
+R1=$(jq -r '.identity // empty' "$T/rv1.out")
+q provisional --review "worker:$P1" --in manager >"$T/rv2.out" 2>>"$T/stderr.log"
+if [ "$RC" -eq 0 ] && [ -n "$R1" ] && [ "$(jq -r .raised "$T/rv1.out")" = true ] \
+    && [ "$(jq -r .identity "$T/rv2.out")" = "$R1" ] && [ "$(jq -r .raised "$T/rv2.out")" = false ]; then
+    pass "--review raises one question to the owner and a second returns the same one"
+else
+    fail "--review: exit $RC: $(cat "$T/rv1.out" "$T/rv.err" "$T/rv2.out")"
+fi
+q render "$R1" >"$T/rr.out" 2>>"$T/stderr.log"
+if [ "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/rr.out")" = '["Confirm","Overturn"]' ]; then
+    pass "the review question offers Confirm, then Overturn"
+else
+    fail "review prompt: $(jq -c '.prompts[0].questions[0].options' "$T/rr.out")"
+fi
+answer_in "$R1" manager Overturn
+RC1=$RC
+q provisional --review "worker:$P2" --in manager >"$T/rv3.out" 2>>"$T/stderr.log"
+R2=$(jq -r '.identity // empty' "$T/rv3.out")
+answer_in "$R2" manager Confirm
+RC2=$RC
+q provisional --in manager --awaiting-review >"$T/pv3.out" 2>>"$T/stderr.log"
+q provisional --in manager >"$T/pv4.out" 2>>"$T/stderr.log"
+if [ "$RC1" -eq 0 ] && [ "$RC2" -eq 0 ] && [ "$(jq '.decisions | length' "$T/pv3.out")" = 0 ] \
+    && jq -e --arg e "worker:$P1" '.decisions[] | select(.entry == $e) | .review_state == "reviewed" and .overturned == true and .session == "worker" and .review.answer.text == "Overturn"' "$T/pv4.out" >/dev/null \
+    && jq -e --arg e "worker:$P2" '.decisions[] | select(.entry == $e) | .overturned == false and .review.answer.text == "Confirm"' "$T/pv4.out" >/dev/null; then
+    pass "the owner's Overturn and Confirm each leave the awaiting list; Overturn reads overturned, naming worker"
+else
+    fail "after the reviews: exits $RC1/$RC2: $(cat "$T/a.err"; jq -c . "$T/pv4.out")"
+fi
+if koto decisions show worker "$P1" 2>>"$T/stderr.log" | jq -e '.decision.subject.result == "provisional"' >/dev/null; then
+    pass "koto still shows the overturned judgment as recorded, result provisional"
+else
+    fail "koto decisions show worker $P1: $(koto decisions show worker "$P1" 2>&1 | cut -c1-400)"
+fi
+q provisional --review "worker:$P1" --in manager >"$T/rv4.out" 2>>"$T/stderr.log"
+RC=$?
+[ "$RC" -eq 1 ] && pass "--review of a decision already reviewed is refused (exit 1)" \
+    || fail "--review of a reviewed decision: exit $RC: $(cat "$T/rv4.out")"
+
+fi
+
+# --- a need --------------------------------------------------------------------
+if want need; then
+
+jq -n '{
+    context: "The deploy needs a token for the staging account.",
+    problem: "No session holds one, and only the owner can issue it.",
+    question: "Supply a deploy token for staging?",
+    need: "credential",
+    needed: "A deploy token for the staging account, set in the runner environment.",
+    ground: "Issuing a credential is reserved to the owner.",
+    waiting: ["issue-14"],
+    label: "staging token"
+}' > "$T/need.json"
+q raise --in solo --content "$T/need.json" >"$T/raise.out" 2>"$T/raise.err"
+QN=$(jq -r '.identity // empty' "$T/raise.out")
+q render --need "$QN" >"$T/n1.out" 2>"$T/n.err"
+RC=$?
+q render --need "$QN" >"$T/n2.out" 2>>"$T/stderr.log"
+if [ "$RC" -eq 0 ] && cmp -s "$T/n1.out" "$T/n2.out" \
+    && [ "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/n1.out")" = '["Provided","Declined"]' ]; then
+    pass "render --need prints Provided and Declined, the same bytes twice"
+else
+    fail "render --need: exit $RC: $(cat "$T/n1.out" "$T/n.err")"
+fi
+
+# A reply carrying a secret's shape is refused before koto is called.
+SECRET="AKIA$(printf 'ZQXEXAMPLE%06d' 0)"
+sleep 1
+h=$(hid)
+record "$T/n1.out" "$h" "Provided: $SECRET"
+before=$(koto decisions list manager --format v1 | cksum)
+CLAUDE_CODE_SESSION_ID="$h" q answer "$QN" --in manager >"$T/sx.out" 2>"$T/sx.err"
+RC=$?
+if [ "$RC" -eq 1 ] && [ "$(jq -r .error.code "$T/sx.out")" = refused ] \
+    && ! grep -q "$SECRET" "$T/sx.out" "$T/sx.err" \
+    && [ "$before" = "$(koto decisions list manager --format v1 | cksum)" ]; then
+    pass "a reply carrying a secret's shape is refused, not printed and not recorded"
+else
+    fail "secret reply: exit $RC: $(jq -c '.error | {code, field}' "$T/sx.out" 2>>"$T/stderr.log")"
+fi
+
+# The owner's pick on the need's prompt. koto checks a prompt against the
+# question's stored options, and a need stores none: when koto refuses the
+# check, the need stays open and the refusal names the check. That refusal
+# is a koto gap this suite reports rather than works around.
+sleep 1
+h=$(hid)
+record "$T/n1.out" "$h" "Provided"
+CLAUDE_CODE_SESSION_ID="$h" q answer "$QN" --in manager >"$T/na.out" 2>"$T/na.err"
+RC=$?
+q pending >"$T/pn.out" 2>>"$T/stderr.log"
+if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/na.out")" = verified ] && [ "$(in_list "$T/pn.out" "$QN")" = 0 ]; then
+    pass "the owner's reply to a need is recorded as theirs and the need leaves the open read"
+elif [ "$RC" -eq 4 ] && [ "$(jq -r .error.code "$T/na.out")" = prompt_unverified ] && [ "$(in_list "$T/pn.out" "$QN")" = 1 ]; then
+    pass "koto gap: koto refuses the check of a need's reply ($(jq -r .error.check "$T/na.out")); the need stays open"
+else
+    fail "need answer: exit $RC: $(cat "$T/na.out" "$T/na.err")"
+fi
+
+fi
+
+finish

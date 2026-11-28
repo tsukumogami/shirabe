@@ -64,8 +64,7 @@ workers before nothing new is dispatched (default 3), `--rotation-days <n>`
 (default 7), `--role manager|director`. A setting the human's decisions state
 in words ("at most three workers") is their answer: pass it as its flag and
 don't ask again. A role this run's decisions state is passed as `--role`; a
-mention of another session's role doesn't count. A dispatched coordinator
-passes the `--role` on its brief's invocation line and infers none.
+mention of another session's role doesn't count.
 `--import <session> --from <workspace path>` moves a run here from another
 host; add `--trust-template` only when the operator says so.
 
@@ -138,7 +137,8 @@ holds your role; read its list and the shared one.
   involved and in your next report.
 - Decide which of your lanes advance, within your worker budget, and say so.
 - Be the owner funnel: route and verify what reaches the owner. Never block
-  on the owner from a turn the owner didn't start.
+  on the owner from a turn the owner didn't start. When a person asks what is
+  waiting, run `/shirabe:pending`.
 
 ## Reporting
 

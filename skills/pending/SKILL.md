@@ -1,0 +1,113 @@
+---
+name: pending
+description: >-
+  List and resolve what is waiting on a decision in this session: the
+  questions open at and below it and those waiting on the owner, owner
+  requests, provisional decisions awaiting review and answers not yet seen.
+  It settles or passes up what is addressed to the session and, in a turn a
+  person typed, puts the owner's questions to them and records each reply as
+  theirs. Use it when someone asks "what is waiting on me?", "what's
+  pending?", "any open questions?", "answer the questions", when a brief's
+  standing rule names it, or in a session no workflow drives. Do NOT use it
+  to raise a new question (`shirabe question raise`, under the procedure in
+  `references/question-procedure.md`), to settle one contested choice from
+  scratch (`/decision`), or to report pull requests in flight (`/inflight`).
+argument-hint: '[--in <session>]'
+allowed-tools: Bash(shirabe question:*), AskUserQuestion, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh *), Bash(true)
+---
+
+!`${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh pending 2>&1 || true`
+
+# Pending
+
+One pass over what is waiting, in the order below. Every rule the pass
+follows is in `${CLAUDE_PLUGIN_ROOT}/references/question-procedure.md`: read
+it before the first step, and take each rule from there. This file holds the
+order and the commands, nothing more.
+
+Pass `--in <session>` to every command when the argument names a session or
+this session runs a workflow session of its own. Leave it off otherwise: the
+command resolves the session for this harness session, and its output says
+where it recorded (`recorded_in`).
+
+## 1. List
+
+```bash
+shirabe question pending [--in <session>]
+```
+
+Print what it returns, each part under its own heading and each marked empty
+when there is nothing: the open questions (`questions`, each with its age,
+who it waits on, the session that raised it, its label, its waiting work
+items, its standing mark and whether it comes from below), `needs`, `held`,
+`provisional`, `unseen` and `incomplete`. Flag any question whose
+`other_person` is true: it waits on a person other than `owner`. When `unseen_error` is set, say the owner's
+answers are unknown.
+
+The listing writes nothing. When the pass can go no further (the next step
+says when), the list is the whole of it.
+
+## 2. Settle or pass up what is addressed to this session
+
+For each listed question whose `addressee` is this session
+(`session:<name>`, or `anchor:<name>` for a session no workflow drives), the procedure's
+steps 3 and 4 decide between the two records:
+
+```bash
+shirabe question settle <identity> --in <session> --chosen <choice> --reason <why>
+shirabe question attempt --in <session> --what <question> --result undecided --basis <raiser>:<question id>
+shirabe question pass-up <identity> --in <session> --ground <ground> --attempt <attempt id>
+```
+
+This step opens no prompt.
+
+## 3. Present what waits on the owner
+
+```bash
+shirabe question render --person owner
+```
+
+Exit 9 means no person can answer in this turn: the questions wait on the
+record. Say so and stop the pass here. Otherwise put each prompt's
+`questions` to the question tool exactly as printed, one prompt at a time, in
+the order printed. Then record each of its `identities` from the prompt
+that was answered:
+
+```bash
+shirabe question answer <identity> [--in <session>]
+```
+
+Exit 4 means koto refused the check of the reply: report the check it names,
+leave the question open and go on to the next. Run `render --person owner`
+again after each prompt, since an answer can free a question `held` behind
+it, and stop when it prints no prompt.
+
+For each entry under `requests`, a need, render its own two-option prompt and
+record the reply the same way:
+
+```bash
+shirabe question render --need <identity>
+```
+
+## 4. Provisional decisions
+
+For each provisional decision listed as awaiting review, raise its review
+question, which waits on the owner like any other and is presented in step 3:
+
+```bash
+shirabe question provisional --review <session>:<id> [--in <session>]
+```
+
+A second `--review` of the same decision returns the same question. To see
+reviewed and reversed ones with their answers, run
+`shirabe question provisional [--in <session>]`, and name each session whose
+decision an answer overturned (`overturned` is true).
+
+## 5. Answers not yet seen
+
+Report each `unseen` answer with the question it answers. Once this session
+has acted on one, mark it:
+
+```bash
+shirabe question seen <session>:<answer id> [--in <session>]
+```

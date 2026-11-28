@@ -29,11 +29,12 @@ fn show_judgment(s: &Standin, session: &str, id: &str, result: &str) {
 }
 
 /// worker's three provisional decisions as manager's position reads them:
-/// one awaiting review, one reviewed, one reversed.
+/// one awaiting review, one confirmed, one overturned. koto reads both
+/// answered reviews as `reviewed`, whatever the owner chose.
 fn three(s: &Standin) {
     let awaiting = provisional("worker", "000000000003", "2026-11-27T10:00:00Z", json!({"state": "awaiting", "question": null}), "below");
     let reviewed = provisional("worker", "000000000001", "2026-11-27T08:00:00Z", json!({"state": "reviewed", "question": "sid-manager/000000000007", "answer": {"text": "Confirm", "reading": "verified", "decider": {"kind": "person", "handle": "owner"}}}), "below");
-    let reversed = provisional("worker", "000000000002", "2026-11-27T09:00:00Z", json!({"state": "reversed", "question": "sid-manager/000000000008", "answer": {"text": "Overturn", "reading": "verified", "decider": {"kind": "person", "handle": "owner"}}}), "below");
+    let reversed = provisional("worker", "000000000002", "2026-11-27T09:00:00Z", json!({"state": "reviewed", "question": "sid-manager/000000000008", "answer": {"text": "Overturn", "reading": "verified", "decider": {"kind": "person", "handle": "owner"}}}), "below");
     s.write(
         "attempts/manager",
         json!({"v": 1, "at": "manager", "attempts": [reversed, awaiting, reviewed], "unreadable": []}).to_string(),
@@ -81,7 +82,7 @@ fn the_awaiting_listing_prints_each_decision_with_its_fields() {
 }
 
 #[test]
-fn the_full_listing_prints_reviewed_and_reversed_most_recent_last() {
+fn the_full_listing_prints_confirmed_and_overturned_most_recent_last() {
     let s = Standin::new();
     three(&s);
     let run = || {
@@ -109,10 +110,11 @@ fn the_full_listing_prints_reviewed_and_reversed_most_recent_last() {
     assert_eq!(reviewed["review_state"], json!("reviewed"));
     assert_eq!(reviewed["review"]["answer"]["text"], json!("Confirm"));
     assert_eq!(reviewed["overturned"], json!(false));
-    let reversed = &a["decisions"][1];
-    assert_eq!(reversed["review_state"], json!("reversed"));
-    assert_eq!(reversed["overturned"], json!(true));
-    assert_eq!(reversed["session"], json!("worker"));
+    let overturned = &a["decisions"][1];
+    assert_eq!(overturned["review_state"], json!("reviewed"));
+    assert_eq!(overturned["review"]["answer"]["text"], json!("Overturn"));
+    assert_eq!(overturned["overturned"], json!(true));
+    assert_eq!(overturned["session"], json!("worker"));
     assert!(s.writes().is_empty());
 }
 

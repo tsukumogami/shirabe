@@ -54,6 +54,7 @@ in one sitting, plus the child skills you can also reach for directly.
 | `/decision` | Settle one contested choice on the record -- three or more live options, evidence pointing both ways, or a call that is expensive to undo (also callable from inside `/design`) |
 | `/release` | Recommend a version from what landed, check for blockers, generate release notes, draft a GitHub release, dispatch the release workflow, and monitor it |
 | `/inflight` | Report this session's in-flight PRs across repos: number, state, CI and review status |
+| `/pending` | List what waits at and below this session and on the owner, settle or pass up what is addressed to it, put the owner's questions to them in a turn they typed, and raise review questions for provisional decisions |
 
 `/writing-style` runs automatically whenever shirabe drafts prose, so you don't
 need to invoke it directly.
@@ -510,7 +511,13 @@ to the session's own dispatcher or the owner, keeping its identity, and only
 on that session's own undecided attempt at it; `question settle` answers it as
 the session, and records a relayed "the owner said" as the session's own
 decision with `--owner-note`, never as the owner's; and `question seen` marks
-an owner's answer given below the session as read. The
+an owner's answer given below the session as read. `question provisional`
+lists the provisional decisions at and below a session with their review, and
+with `--review` raises the question that asks the owner to confirm or
+overturn one. `render --need` gives a need addressed to the owner its prompt,
+`Provided` or `Declined`. `--in` can be left off: a command then runs in the
+one workflow session the harness session drives, or in the harness session's
+anchor, and says which. `/pending` runs these commands as one pass. The
 arguments, output fields, exit codes and stored format are in
 [docs/guides/question-commands.md](docs/guides/question-commands.md), and
 what a session does with a question is in

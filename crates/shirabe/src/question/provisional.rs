@@ -5,8 +5,9 @@
 //! `result` `provisional` (see `attempt.rs`): it stands until a person
 //! reviews it. koto lists such judgments with their review, and a question
 //! whose basis names one is its review question: when the owner answers it,
-//! koto moves the review from `awaiting` to `reviewed`, or to `reversed` when
-//! the answer overturns it. This module reads that state and never writes it.
+//! koto moves the review from `awaiting` to `reviewed`, whatever the answer
+//! says. The decision is overturned when that answer is anything but
+//! `Confirm`. This module reads that state and never writes it.
 //!
 //! The review question is laid out from the judgment's stored fields, its
 //! session, id, `what` and recorded reason, with two constant options,
@@ -87,9 +88,17 @@ fn element(a: &Value, now: i64) -> Result<Option<(String, Value)>, Failure> {
         json!(a.get("relation").and_then(Value::as_str) == Some("below")),
     );
     e.insert("review_state".into(), json!(state));
-    // A reversed review names the session whose decision was overturned:
-    // koto does not report it to that session (it raised no question).
-    e.insert("overturned".into(), json!(state == "reversed"));
+    // Whether the review overturned the decision, so the output names the
+    // session whose decision it was: koto does not report it to that
+    // session (it raised no question). koto records the owner's answer and
+    // moves the review to `reviewed` whatever the answer says, so the answer
+    // is read here: anything but the constant `Confirm` this module offered
+    // (`Overturn`, or the owner's own words) overturns it. A `reversed`
+    // review, the judgment reversed on koto's side, overturns it too.
+    let answer = review.pointer("/answer/text").and_then(Value::as_str);
+    let overturned =
+        state == "reversed" || (state == "reviewed" && answer.is_some_and(|t| t != REVIEW_OPTIONS[0].0));
+    e.insert("overturned".into(), json!(overturned));
     e.insert("review".into(), review);
     Ok(Some((time.to_string(), Value::Object(e))))
 }

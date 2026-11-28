@@ -107,5 +107,15 @@ jobs:
       - name: Question commands suite
         run: PATH="$PWD/target/release:$PATH" bash scripts/question-commands_test.sh
 
+      # The commands /pending runs, against the real koto: the listing in
+      # five sessions, settle and pass-up, no prompt input in a turn no
+      # person typed, four then two, the anchor of a session no workflow
+      # drives, provisional review and a need. Then the check that the
+      # skill points at the question procedure and restates none of it.
+      - name: Pending skill suites
+        run: |
+          SHIRABE_BIN="$PWD/target/release/shirabe" bash skills/pending/scripts/pending_test.sh
+          bash skills/pending/scripts/thin-skill_test.sh
+
       - name: Cargo test (workspace)
         run: cargo test --workspace

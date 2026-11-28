@@ -26,6 +26,7 @@ standard error.
 | 6 | a koto call ran past its time bound and was stopped (`code: koto_timeout`) |
 | 7 | `answer`: koto recorded the owner's answer, but reading it back failed |
 | 8 | `render`: the question given is no longer open |
+| 9 | `render --person owner` or `render --need`: no person typed the turn, or the session reads as unattended; nothing is printed for a prompt |
 
 A failure prints `{"v":1,"error":{"exit","code","field","check","message",...}}`,
 with `field` and `check` present only when known.
@@ -49,6 +50,33 @@ then letters, digits, `.`, `_` and `-`. Anything else exits 1 before any koto
 call, so a value such as `--help` never reaches koto as an option. Every koto
 call puts its options first, caller values as `--option=value`, and its
 positionals after `--`.
+
+## Where a command records when `--in` is left off
+
+`--in` is optional on every subcommand. Given, it always wins. Left off, the
+command works out a session from the harness session it runs in, named by
+`CLAUDE_CODE_SESSION_ID`:
+
+1. The harness session's anchor is the one `KOTO_ANCHOR` names when that is
+   `anchor-<harness id>` or `anchor-<harness id>-s<n>`. A `KOTO_ANCHOR` naming
+   another harness session is not used. Otherwise it is the best-ranked such
+   anchor `koto session list` shows.
+2. When that anchor holds exactly one live workflow session
+   (`koto session hierarchy`), the command runs there (`resolved: driven`).
+3. Otherwise a command that writes runs in the anchor, and opens it with
+   `koto session anchor open` when there is none yet (`resolved: anchor`). A
+   session that runs no workflow needs nothing created by hand: the anchor is
+   opened once and reused by every later command in the same harness session.
+
+A command that only reads (`pending`, `precedent`, `provisional` without
+`--review`) opens nothing; with no anchor yet, `pending` lists what waits on
+the owner and reads from no position (`in` is null). `answer` never records
+in the question's own raiser: when the resolution lands there, it records in
+the anchor instead. With no `--in` and no harness session, a write exits 2.
+
+A command that resolved its session adds `recorded_in` (the session it ran
+in) and `resolved` (`driven` or `anchor`) to its output. With `--in` neither
+is printed.
 
 ## `shirabe question raise`
 
@@ -106,17 +134,24 @@ just recorded, with a reason naming the failed write, and exits 4.
 ## `shirabe question pending`
 
 ```text
-shirabe question pending --in <session> [--person owner | --at <session-or-anchor>]
+shirabe question pending [--in <session>] [--person owner | --at <session-or-anchor>]
 ```
 
 With neither flag it lists both sets, each question once. It reads only: it
 runs one `koto decisions open --person` and one `koto decisions open --at`, and
-never `koto next`.
+never `koto next`. With no position at all (no `--in` and no anchor for the
+harness session yet) it lists what waits on the owner alone.
 
-Output: `questions`, `held`, `incomplete`, `answered` and `unseen`. Each question
+Output: `in` (the position read, or null), `questions`, `needs`, `held`,
+`incomplete`, `provisional`, `answered` and `unseen`. `needs` holds each
+open need addressed to the owner (a credential, a reserved step), apart from
+the questions a prompt presents; `render --need` gives its prompt.
+`provisional` is what `shirabe question provisional --awaiting-review` lists
+at the position. Each question
 carries `identity`, `session` (the raiser), `id`, `question`, `label`, `need`,
 `waiting` (the count of waiting work items), `raised` and `age_seconds`,
 `recipient` (as raised), `addressee` (who it waits on now), `relation`,
+`below` (it was raised in a session below the position),
 `for_owner`, `other_person` (waits on a person other than `owner`), `standing`,
 `unlinked`, `depends_on`, `held`, `passed_up` (the session given with `--at`,
 or `--in` with neither flag, recorded a pass-up of it) and `stored`. The order is most waiting work
@@ -152,7 +187,24 @@ times fall back to the identity compared as bytes.
 ```text
 shirabe question render <identity>... [--in <session>]
 shirabe question render --person owner
+shirabe question render --need <identity>
 ```
+
+`--person owner` and `--need` print input for the question tool, so they make
+the check the question guard makes before a prompt opens. In a session that
+reads as unattended (`KOTO_RUN_MODE` or `CLAUDE_CODE_SESSION_ATTENDED`), or
+when the harness session's own record shows that the turn's latest message
+wasn't typed by a person (a background notification, a message from another
+session, a scheduled wake, a dispatch brief), they exit 9 with a message saying
+the questions wait on the record, and print no `questions`. The check reads
+the record at `<CLAUDE_CONFIG_DIR or ~/.claude>/projects/*/<harness id>.jsonl`;
+when there's no harness session or no record to read, it doesn't refuse, and
+the question guard stays the check at the prompt itself.
+
+`--need` renders one open need addressed to the owner as a prompt of one
+question: the stored question text, with two constant options, `Provided`
+and `Declined`. The same need renders the same bytes every time. A decision
+question, or a need addressed to anyone but the owner, is refused (exit 1).
 
 Output: `prompts`, `requests` and `held`. Each prompt holds `questions`, the
 question tool's input as it stands, `identities`, and `text`, a plain rendering
@@ -186,7 +238,7 @@ hash to its `packet` exits 5 and prints nothing from the content.
 ## `shirabe question answer`
 
 ```text
-shirabe question answer <identity> --in <session> [--call <call-id> --position <n>]
+shirabe question answer <identity> [--in <session>] [--call <call-id> --position <n>]
 ```
 
 It takes no answer text: the answer is what the owner chose in the prompt.
@@ -201,9 +253,10 @@ It runs `koto decisions answer <raiser> <id> --in <session> --by person:owner
 --prompt <harness session>/<call>/<position>` and reads the entry back. The
 answer is recorded in the session the owner answered in, so `--in` names
 that session; koto refuses `--in` naming the session that raised the
-question.
+question. Left off, `--in` resolves as described above, and never to the
+raiser.
 Output: `identity`, `session`, `id`, `prompt`, `reading` (as koto prints it)
-and `text`.
+and `text`, with `recorded_in` and `resolved` when `--in` was left off.
 
 Refusals:
 
@@ -218,6 +271,12 @@ Refusals:
   `check: record` when `CLAUDE_CONFIG_DIR` is set, since koto reads the record
   only from the default place. Either message says the question is still open
   and how a relayed claim is recorded instead;
+- exit 1 with `field: reply` when the reply the owner typed in their own
+  words has the shape of a secret (the shapes `shirabe question raise`
+  refuses). Nothing is recorded, the question stays open and the reply is
+  not printed. The check reads the reply from the harness session's record,
+  so it doesn't run when there's no harness session id or `CLAUDE_CONFIG_DIR`
+  is set;
 - exit 4 with koto's `prompt_unverified` and the check that failed:
   `call`, `question-text`, `options`, `result`, `call-position-reused`, `time`,
   `session`, `sidechain`, `identity` and the others koto names;
@@ -505,6 +564,43 @@ then be cleaned up, which koto refuses while it is open.
 
 Output: `{"v":1,"identity","in","outcome":"withdrawn","entry","reason"}`,
 `entry` being `<session>:<id>` of the withdrawal.
+
+## `shirabe question provisional`
+
+```text
+shirabe question provisional [--in <session>] [--awaiting-review]
+shirabe question provisional --review <session>:<id> [--in <session>]
+```
+
+Without `--review` it reads only: one `koto decisions attempts --at <session>
+--result provisional` read, plus a `koto decisions show` per decision for its
+recorded reason. It lists the provisional decisions an unattended run
+recorded at and below the session, most recent last, and with
+`--awaiting-review` only those no person has reviewed yet.
+
+Output: `at`, `awaiting_review`, `decisions` and `unreadable`. Each decision
+carries `entry` (`<session>:<id>`), `session` (the session that decided it),
+`id`, `identity`, `what`, `chosen` and `undo_reason` (read from the recorded
+reason, null when it isn't in the layout `attempt` writes), `reason`, `time`,
+`age_seconds`, `below`, `review_state` and `review` as koto prints them, and
+`overturned`.
+
+koto moves a review from `awaiting` to `reviewed` when the owner answers the
+review question, whatever the answer says, so `overturned` is read from the
+answer: it is true when the answer is anything but `Confirm` (`Overturn`, or
+the owner's own words), and when koto shows the review `reversed`. koto sends
+no message to the session whose decision was overturned, since that session
+raised no question; the listing names it in `session`, and whoever runs the
+listing tells it. The judgment itself still reads `provisional` in koto.
+
+`--review <session>:<id>` raises the review question to `person:owner` from
+the session `--in` names, which must hold the decision at or below it. The
+question quotes the decision's `what` and recorded reason, offers `Confirm`
+first and `Overturn`, and is labelled `provisional review <identity>`; the
+rest of its text is fixed. While the review question is open, a second
+`--review` raises nothing and prints the same `identity` with `raised: false`.
+It is refused (exit 1, nothing written) when the entry isn't recorded, isn't a
+provisional judgment, isn't at or below the session, or is already reviewed.
 
 ## The stored content
 
