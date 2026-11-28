@@ -449,7 +449,8 @@ else
     # No read opens a harness record: with them unreadable, the owner's
     # answer still reads verified and marked.
     if [ -n "$RECORDS" ] && [ -n "${OS_QID:-}" ]; then
-        chmod -R a-rwx "$RECORDS"
+        # The files first: a directory stripped of x can't be descended into.
+        chmod a-rwx "$RECORDS"/* && chmod a-rwx "$RECORDS" || needf "cannot lock the harness records"
         sp os-norecord "$OS_Q" "$OS_QID"
         chmod -R u+rwx "$RECORDS"
         need "with the harness records unreadable, the marked answer reads as before" "$(jq -cS . "$T/out/os-question")" "$(jq -cS . "$T/out/os-norecord")"
@@ -610,7 +611,7 @@ need "  ... the one koto doesn't hold unreadable, with koto's why, and only it" 
     "$(jq -r '[.["manager-a 000000000099"].status, .["manager-a 000000000099"].why, .["director-a 000000000004"].status, .["director-a 000000000006"].status] | join("|")' "$T/out/rec9" 2>&1)"
 KOTO_BIN="$HERE/testdata/koto" bash "$SP" director-a 000000000004 > "$T/out/one9" 2> "$T/out/one9.err"
 need "  ... each read as the one-decision read prints it" "$(jq -cS . "$T/out/one9")" "$(jq -cS '.["director-a 000000000004"]' "$T/out/rec9" 2>&1)"
-jq -n '{standing: [{source: "inferred"}, {source: "pinned charter sha256:'"$(printf '1%.0s' $(seq 64))"'"}]}' > "$T/rec9b.json"
+jq -n '{standing: [{source: "inferred"}, {source: ("pinned charter sha256:" + ("1" * 64))}]}' > "$T/rec9b.json"
 : > "$KOTO_STORE/calls"
 KOTO_BIN="$HERE/testdata/koto" bash "$SP" --record "$T/rec9b.json" > "$T/out/rec9b" 2> "$T/out/rec9b.err"
 need "a record citing no decision: {}, exit 0, no koto call" "0 {} 0" "$? $(cat "$T/out/rec9b") $(wc -l < "$KOTO_STORE/calls" | tr -d ' ')"
