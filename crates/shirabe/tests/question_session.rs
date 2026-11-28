@@ -140,7 +140,7 @@ fn no_session_at_all_opens_the_anchor_once_and_reuses_it() {
 }
 
 #[test]
-fn koto_anchor_naming_another_harness_session_is_not_used() {
+fn koto_anchor_is_not_consulted_and_the_listing_decides() {
     let s = Standin::new();
     listed_anchor(&s);
     holds(&s, &["worker"]);
@@ -153,15 +153,44 @@ fn koto_anchor_naming_another_harness_session_is_not_used() {
         .get_output()
         .clone();
     assert_eq!(json(&out.stdout)["recorded_in"], json!("worker"));
-    // KOTO_ANCHOR naming this harness session's successor is taken as is.
+    // KOTO_ANCHOR naming a successor the store does not list is stale: the
+    // listed anchor is used, and the named one is never read.
     let s = Standin::new();
+    listed_anchor(&s);
+    holds(&s, &["worker"]);
     let succ = format!("anchor-{HID}-s2");
+    let out = attempt(&s, &[])
+        .env("KOTO_ANCHOR", &succ)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    assert_eq!(json(&out.stdout)["recorded_in"], json!("worker"));
+    assert!(
+        !s.log()
+            .iter()
+            .any(|l| l == &format!("session hierarchy {succ} --json")),
+        "{:?}",
+        s.log()
+    );
+    // KOTO_ANCHOR naming the anchor a listed successor replaced: the
+    // successor is used.
+    let s = Standin::new();
+    let anchor = format!("anchor-{HID}");
+    s.write(
+        "session-list.json",
+        json!([
+            {"id": anchor, "kind": "anchor", "session_id": "sid-a", "execution_dir": "/x"},
+            {"id": succ, "kind": "anchor", "session_id": "sid-a2", "execution_dir": "/x"},
+        ])
+        .to_string(),
+    );
     s.write(
         &format!("hierarchy/{succ}"),
         json!({"v": 1, "root": succ, "members": []}).to_string(),
     );
     attempt(&s, &[])
-        .env("KOTO_ANCHOR", &succ)
+        .env("KOTO_ANCHOR", &anchor)
         .assert()
         .success();
     assert!(
@@ -172,7 +201,9 @@ fn koto_anchor_naming_another_harness_session_is_not_used() {
         s.log()
     );
     assert!(
-        !s.log().iter().any(|l| l == "session list"),
+        !s.log()
+            .iter()
+            .any(|l| l == &format!("session hierarchy {anchor} --json")),
         "{:?}",
         s.log()
     );
@@ -398,4 +429,193 @@ fn the_need_prompt_refuses_a_decision_question_and_one_not_for_the_owner() {
         r#"{"v":1,"person":"owner","questions":[]}"#,
     );
     s.cmd(&["render", "--need", &identity]).assert().code(1);
+}
+
+#[test]
+fn an_answer_whose_in_names_the_raiser_records_in_the_harness_anchor() {
+    let s = Standin::new();
+    s.serve("solo", "000000000001", &stored_of(&good()), "");
+    let anchor = format!("anchor-{HID}");
+    s.write(
+        "show-answer.json",
+        json!({"v": 1, "id": "000000000009", "session": anchor, "reading": "verified", "decision": {"text": "Postgres"}}).to_string(),
+    );
+    let out = s
+        .cmd(&[
+            "answer",
+            "sid-solo/000000000001",
+            "--in",
+            "solo",
+            "--call",
+            "toolu_1",
+            "--position",
+            "1",
+        ])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["recorded_in"], json!(anchor), "{j}");
+    assert_eq!(j["resolved"], json!("anchor"), "{j}");
+    assert_eq!(j["redirected_from"], json!("solo"), "{j}");
+    let w = s.writes();
+    let answers: Vec<&String> = w
+        .iter()
+        .filter(|l| l.starts_with("decisions answer"))
+        .collect();
+    assert_eq!(answers.len(), 1, "{w:?}");
+    assert!(answers[0].contains(&format!("--in {anchor}")), "{w:?}");
+    assert!(answers[0].contains("--by person:owner"), "{w:?}");
+}
+
+#[test]
+fn an_answer_naming_the_raiser_with_no_harness_session_is_refused_and_records_nothing() {
+    let s = Standin::new();
+    s.serve("solo", "000000000001", &stored_of(&good()), "");
+    let out = s
+        .cmd(&[
+            "answer",
+            "sid-solo/000000000001",
+            "--in",
+            "solo",
+            "--call",
+            "toolu_1",
+            "--position",
+            "1",
+        ])
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["field"], json!("in"), "{j}");
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("raiser"), "{msg}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn a_write_only_an_existing_session_can_make_opens_no_anchor_when_refused() {
+    for args in [
+        vec![
+            "pass-up",
+            "sid-solo/000000000001",
+            "--ground",
+            "changes-scope",
+            "--attempt",
+            "000000000002",
+        ],
+        vec!["seen", "solo:000000000009"],
+        vec!["withdraw", "sid-solo/000000000001", "--reason", "gone"],
+        vec![
+            "settle",
+            "sid-solo/000000000001",
+            "--chosen",
+            "a",
+            "--reason",
+            "b",
+        ],
+        vec!["provisional", "--review", "solo:000000000004"],
+    ] {
+        let s = Standin::new();
+        s.serve("solo", "000000000001", &stored_of(&good()), "");
+        let out = s
+            .cmd(&args)
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .assert()
+            .code(1)
+            .get_output()
+            .clone();
+        let j = json(&out.stdout);
+        assert_eq!(j["error"]["field"], json!("in"), "{args:?}: {j}");
+        assert!(
+            !s.rawlog().iter().any(|l| l.starts_with("session anchor open")),
+            "{args:?}: {:?}",
+            s.rawlog()
+        );
+        assert!(s.writes().is_empty(), "{args:?}: {:?}", s.writes());
+    }
+}
+
+#[test]
+fn a_raise_whose_content_is_refused_opens_no_anchor() {
+    let s = Standin::new();
+    let bad = s.root.join("bad.json");
+    std::fs::write(&bad, "{\"question\": 1}").unwrap();
+    s.cmd(&["raise", "--content", bad.to_str().unwrap()])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .assert()
+        .failure();
+    assert!(
+        !s.rawlog().iter().any(|l| l.starts_with("session anchor open")),
+        "{:?}",
+        s.rawlog()
+    );
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+/// An open question as `koto decisions open --at` lists it.
+fn open_at(identity: &str, raiser: &str, id: &str, addressee: &str, time: &str) -> Value {
+    json!({
+        "identity": identity, "session": raiser, "id": id, "need": "decision",
+        "time": time, "relation": "raised",
+        "recipient": {"kind": "session", "name": "manager"},
+        "addressee": {"kind": "session", "name": addressee},
+    })
+}
+
+#[test]
+fn render_for_the_owner_presents_what_the_session_sent_up_wherever_it_waits() {
+    let s = Standin::new();
+    // Raised by worker, passed up by manager, now waiting on director.
+    let up = s.serve("worker", "000000000002", &stored_of(&good()), "");
+    // Raised below worker and waiting on worker: worker's to settle.
+    let mine = s.serve("intern", "000000000003", &stored_of(&good()), "");
+    // Raised below worker and passed up by worker: waits on manager.
+    let passed = s.serve("intern", "000000000005", &stored_of(&good()), "");
+    let key = passed.replace('/', "_");
+    let mut h: Value =
+        serde_json::from_slice(&std::fs::read(s.data.join("history").join(&key)).unwrap())
+            .unwrap();
+    h["entries"] = json!([{"entry": "pass-up", "session": "worker", "id": "000000000001"}]);
+    s.write(&format!("history/{key}"), h.to_string());
+    s.write(
+        "open-at.json",
+        json!({"v": 1, "at": "worker", "questions": [
+            open_at(&up, "worker", "000000000002", "director", "2026-11-27T09:00:00Z"),
+            open_at(&mine, "intern", "000000000003", "worker", "2026-11-27T09:01:00Z"),
+            open_at(&passed, "intern", "000000000005", "manager", "2026-11-27T09:02:00Z"),
+        ]})
+        .to_string(),
+    );
+    let dir = harness(&s, "later-skill-three-prompts");
+    let out = s
+        .cmd(&["render", "--person", "owner", "--in", "worker"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .env("CLAUDE_CONFIG_DIR", &dir)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    let ids: Vec<String> = j["prompts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|p| p["identities"].as_array().unwrap().clone())
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, vec![up.clone(), passed.clone()], "{j}");
+    // With no position, only what waits on the owner is presented.
+    let out = s
+        .cmd(&["render", "--person", "owner"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .env("CLAUDE_CONFIG_DIR", &dir)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    assert_eq!(json(&out.stdout)["prompts"], json!([]));
 }

@@ -8,10 +8,10 @@
 //! `koto session anchor open` when none exists. An explicit `--in` always
 //! wins.
 //!
-//! The harness session is `CLAUDE_CODE_SESSION_ID`. Its anchor is the one
-//! `KOTO_ANCHOR` names when that is this harness session's anchor
-//! (`anchor-<id>`, or a successor `anchor-<id>-s<n>`), else the newest such
-//! anchor `koto session list` shows. The workflow sessions it drives are the
+//! The harness session is `CLAUDE_CODE_SESSION_ID`. Its anchor is the
+//! newest of its anchors (`anchor-<id>`, or a successor `anchor-<id>-s<n>`)
+//! that `koto session list` shows; `KOTO_ANCHOR` is not consulted, since a
+//! stale value would name a replaced anchor. The workflow sessions it drives are the
 //! live koto sessions holding a held-by link to that anchor, as
 //! `koto session hierarchy` reports them. A command that only reads opens
 //! no anchor: with none, it has no position of its own.
@@ -84,13 +84,11 @@ fn anchor_rank(name: &str, id: &str) -> Option<u64> {
     n.parse().ok()
 }
 
-/// The harness session's anchor, when one exists: read only.
+/// The harness session's anchor, when one exists: read only. The store's
+/// listing decides, taking the highest-ranked anchor of this harness session
+/// it lists, so `KOTO_ANCHOR` is not consulted: a stale value (an anchor a
+/// successor replaced, or one no longer listed) would otherwise be taken.
 fn existing_anchor(id: &str) -> Result<Option<String>, Failure> {
-    if let Ok(a) = std::env::var("KOTO_ANCHOR") {
-        if name_ok(&a) && anchor_rank(&a, id).is_some() {
-            return Ok(Some(a));
-        }
-    }
     let listed = koto::run(&["session", "list"])?;
     let mut best: Option<(u64, String)> = None;
     for s in listed.as_array().map(Vec::as_slice).unwrap_or_default() {
@@ -199,6 +197,17 @@ pub fn for_write(given: Option<&str>, avoid: Option<&str>) -> Result<Resolved, F
         name: open_anchor(&id)?,
         how: How::Anchor,
     })
+}
+
+/// Where a write that only an existing session can make records: `--in`
+/// when given, else the one workflow session the harness session drives,
+/// else its anchor when one exists. `None` when there is neither: it opens
+/// nothing, since a new anchor is not the session such a write needs.
+pub fn for_write_existing(given: Option<&str>) -> Result<Option<Resolved>, Failure> {
+    if given.is_none() && harness_id().is_none() {
+        return Err(no_harness());
+    }
+    for_read(given)
 }
 
 /// Where a command that only reads stands: `--in` when given, else the one

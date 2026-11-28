@@ -333,6 +333,9 @@ eq "  ... only that one passed up" "question pass-up $(QN 6) --in $S --ground ch
 four_and_two "{\"questions\":[{\"identity\":\"$(QN 5)\",\"waiting\":2,\"raised\":\"2026-09-26T06:00:00Z\"},{\"identity\":\"$(QN 6)\",\"waiting\":2,\"raised\":\"2026-09-26T05:00:00Z\"}]}"
 ev
 eq "release: with as many waiting work items, the oldest goes first" "coordinator-verdict|escalated" "$(f 5 state)|$(f 6 state)"
+four_and_two "{\"questions\":[{\"identity\":\"$(QN 5)\",\"waiting\":1,\"raised\":\"2026-09-26T06:00:00Z\"}],\"needs\":[{\"identity\":\"$(QN 6)\",\"waiting\":3,\"raised\":\"2026-09-26T06:30:00Z\"}]}"
+ev
+eq "release: one pending lists under needs counts its waiting work items too" "coordinator-verdict|escalated" "$(f 5 state)|$(f 6 state)"
 four_and_two '{"questions":[]}'
 ev
 eq "release: with neither listed by pending, the lower identity goes first" "escalated|coordinator-verdict" "$(f 5 state)|$(f 6 state)"

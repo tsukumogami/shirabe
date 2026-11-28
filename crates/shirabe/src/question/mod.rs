@@ -244,16 +244,19 @@ struct RenderArgs {
         conflicts_with_all = ["person", "need"]
     )]
     identities: Vec<String>,
-    /// Render every question open for this person (only `owner`), in
-    /// pending order. Refused (exit 9) in a turn no person typed or in a
-    /// session that reads as unattended.
+    /// Render every question open for this person (only `owner`), and every
+    /// one the session sent up that waits above it, in pending order.
+    /// Refused (exit 9) in a turn no person typed or in a session that reads
+    /// as unattended.
     #[arg(long, value_name = "HANDLE", conflicts_with = "need")]
     person: Option<String>,
     /// Render the two-option prompt, `Provided` or `Declined`, for this
     /// owner-addressed need. Refused (exit 9) as --person is.
     #[arg(long, value_name = "IDENTITY")]
     need: Option<String>,
-    /// The session running the command. Does not change the output.
+    /// The session the person is in. With --person, the questions it sent
+    /// up are presented too; without --in, the session resolved for the
+    /// harness session, and with none, only what waits on the owner.
     #[arg(long = "in", value_name = "SESSION")]
     in_: Option<String>,
 }
@@ -264,7 +267,10 @@ struct AnswerArgs {
     #[arg(value_name = "IDENTITY")]
     identity: String,
     /// The koto session or anchor recording the answer.
-    /// Without it, the session resolved for the harness session.
+    /// Without it, the session resolved for the harness session. koto never
+    /// records an answer in the question's raiser, so an --in naming the
+    /// raiser records it in the harness session's anchor instead and says so
+    /// (`redirected_from`).
     #[arg(long = "in", value_name = "SESSION")]
     in_: Option<String>,
     /// The question-tool call's id in this harness session's record. Without
@@ -459,14 +465,14 @@ fn emit(v: &Value) {
 
 pub fn run(args: QuestionArgs) -> ExitCode {
     let (name, result) = match args.command {
-        QuestionCommands::Raise(a) => ("raise", with_in(&a.in_, None, |s| raise(&a, s))),
+        QuestionCommands::Raise(a) => ("raise", with_in(&a.in_, || raise_pre(&a), |s| raise(&a, s))),
         QuestionCommands::Pending(a) => ("pending", pending_cmd(&a)),
         QuestionCommands::Render(a) => ("render", render_cmd(&a)),
         QuestionCommands::Answer(a) => ("answer", answer_cmd(&a)),
-        QuestionCommands::Attempt(a) => ("attempt", with_in(&a.in_, None, |s| attempt_cmd(&a, s))),
+        QuestionCommands::Attempt(a) => ("attempt", with_in(&a.in_, koto::check_version, |s| attempt_cmd(&a, s))),
         QuestionCommands::PassUp(a) => (
             "pass-up",
-            with_in(&a.in_, None, |s| {
+            with_existing(&a.in_, "a pass-up is recorded by the question's raiser or the session it waits on", |s| {
                 ladder::pass_up(&ladder::PassUp {
                     identity: &a.identity,
                     session: s,
@@ -478,21 +484,28 @@ pub fn run(args: QuestionArgs) -> ExitCode {
         ),
         QuestionCommands::Settle(a) => (
             "settle",
-            with_in(&a.in_, None, |s| {
-                ladder::settle(&ladder::Settle {
-                    identity: a.identity.as_deref(),
-                    session: s,
-                    what: a.what.as_deref(),
-                    chosen: a.chosen.as_deref(),
-                    reason: a.reason.as_deref(),
-                    basis: &a.basis,
-                    owner_note: a.owner_note.as_deref(),
-                })
-            }),
+            {
+                let f = |s: &str| {
+                    ladder::settle(&ladder::Settle {
+                        identity: a.identity.as_deref(),
+                        session: s,
+                        what: a.what.as_deref(),
+                        chosen: a.chosen.as_deref(),
+                        reason: a.reason.as_deref(),
+                        basis: &a.basis,
+                        owner_note: a.owner_note.as_deref(),
+                    })
+                };
+                if a.identity.is_some() {
+                    with_existing(&a.in_, "a question is settled by the session it waits on or its raiser", f)
+                } else {
+                    with_in(&a.in_, koto::check_version, f)
+                }
+            },
         ),
         QuestionCommands::Seen(a) => (
             "seen",
-            with_in(&a.in_, None, |s| {
+            with_existing(&a.in_, "an answer is marked seen by the session it arrived for", |s| {
                 ladder::seen(&ladder::Seen {
                     answer: &a.answer,
                     session: s,
@@ -501,7 +514,7 @@ pub fn run(args: QuestionArgs) -> ExitCode {
         ),
         QuestionCommands::Precedent(a) => ("precedent", precedent_resolved(&a)),
         QuestionCommands::Withdraw(a) => {
-            ("withdraw", with_in(&a.in_, None, |s| withdraw_cmd(&a, s)))
+            ("withdraw", with_existing(&a.in_, "a question is withdrawn by its raiser or a session continuing it", |s| withdraw_cmd(&a, s)))
         }
         QuestionCommands::Provisional(a) => ("provisional", provisional_cmd(&a)),
     };
@@ -538,12 +551,43 @@ pub fn run(args: QuestionArgs) -> ExitCode {
 /// for the harness session ([`session::for_write`]). A resolved session is
 /// named in the output as `recorded_in`, with how it was found as
 /// `resolved`; with `--in` the output is what `f` printed.
+/// Run a write in the session `--in` names, else the one resolved for the
+/// harness session, opening its anchor when it has none. `pre` runs first,
+/// so a write refused for its own arguments or koto's version opens nothing.
 fn with_in(
     given: &Option<String>,
-    avoid: Option<&str>,
+    pre: impl FnOnce() -> Result<(), Failure>,
     f: impl FnOnce(&str) -> Result<Value, Failure>,
 ) -> Result<Value, Failure> {
-    let r = session::for_write(given.as_deref(), avoid)?;
+    if let Some(g) = given {
+        check_name("in", "--in", g)?;
+    }
+    pre()?;
+    let r = session::for_write(given.as_deref(), None)?;
+    let v = f(&r.name)?;
+    Ok(annotate(v, &r))
+}
+
+/// Run a write only an existing session can make: one recorded by the
+/// question's raiser or addressee, or about what is at and below the
+/// session. Without --in and with no session or anchor yet for the harness
+/// session, it is refused before anything is opened, since a new anchor could
+/// be none of those.
+fn with_existing(
+    given: &Option<String>,
+    what: &str,
+    f: impl FnOnce(&str) -> Result<Value, Failure>,
+) -> Result<Value, Failure> {
+    if let Some(g) = given {
+        check_name("in", "--in", g)?;
+    }
+    koto::check_version()?;
+    let Some(r) = session::for_write_existing(given.as_deref())? else {
+        return Err(Failure::refused(
+            "in",
+            format!("--in was left off and this harness session has no koto session or anchor yet; {what}, so none was opened and nothing was recorded. Give --in <session>"),
+        ));
+    };
     let v = f(&r.name)?;
     Ok(annotate(v, &r))
 }
@@ -571,7 +615,7 @@ fn provisional_cmd(a: &ProvisionalArgs) -> Result<Value, Failure> {
             let v = provisional::list(&r.name, a.awaiting_review)?;
             Ok(annotate(v, &r))
         }
-        Some(target) => with_in(&a.in_, None, |s| provisional::review(s, target)),
+        Some(target) => with_existing(&a.in_, "a review is raised from the session whose position holds the provisional decision", |s| provisional::review(s, target)),
     }
 }
 
@@ -892,6 +936,17 @@ fn withdraw(session: &str, id: &str, reason: &str) -> bool {
         id,
     ])
     .is_ok()
+}
+
+/// What `raise` can check before it knows its session: koto's version and,
+/// for content read from a file, that the content parses. Content on
+/// standard input is read once, by `raise` itself.
+fn raise_pre(a: &RaiseArgs) -> Result<(), Failure> {
+    koto::check_version()?;
+    if a.content != "-" {
+        content::parse_input(&read_content(&a.content)?)?;
+    }
+    Ok(())
 }
 
 fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
@@ -1560,16 +1615,28 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
         out.insert("provisional".into(), json!([]));
         out.insert("answered".into(), json!([]));
         out.insert("unseen".into(), json!([]));
+        out.insert("provisional_error".into(), Value::Null);
         out.insert("unseen_error".into(), Value::Null);
         return Ok(Value::Object(out));
     };
-    out.insert(
-        "provisional".into(),
-        provisional::list(&here, true)?
-            .get("decisions")
-            .cloned()
-            .unwrap_or_else(|| json!([])),
-    );
+    // A failed provisional read degrades as `unseen` does: the questions are
+    // still listed, `provisional` is null and `provisional_error` carries the
+    // code and message. A caller reads the error, never a null as "none".
+    let (prov, prov_error) = match provisional::list(&here, true) {
+        Ok(v) => (
+            v.get("decisions").cloned().unwrap_or_else(|| json!([])),
+            Value::Null,
+        ),
+        Err(f) => (
+            Value::Null,
+            json!({
+                "code": f.code,
+                "message": format!("the provisional read at {here} failed: {}", f.message),
+            }),
+        ),
+    };
+    out.insert("provisional".into(), prov);
+    out.insert("provisional_error".into(), prov_error);
     // One owner-precedent read serves `answered` and `unseen`. When it fails,
     // the listing still comes back: `unseen` is null and `unseen_error`
     // carries koto's code and message, and `answered` holds only the answers
@@ -1671,13 +1738,24 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         return render_need(n);
     }
     if person {
-        let p = gather(true, None)?;
+        // The position: --in, else the session resolved for the harness
+        // session. A read, so it opens nothing; with no position only what
+        // waits on the owner is presented.
+        let here = session::for_read(a.in_.as_deref())?.map(|r| r.name);
+        let p = gather(true, here.as_deref())?;
         let mut items = Vec::new();
         let mut held = Vec::new();
         // The open questions that cannot be presented, listed as `pending`
         // lists them rather than dropped without a word.
         let mut incomplete = p.incomplete;
         for mut q in p.questions {
+            // Presented: what waits on the owner, and what this session sent
+            // up and still waits above it. A question waiting on this session
+            // or one below it is that session's to settle or pass up.
+            let for_owner = q.element.get("for_owner") == Some(&Value::Bool(true));
+            if !for_owner && !here.as_deref().is_some_and(|h| sent_up_from(&q.element, h)) {
+                continue;
+            }
             if q.held {
                 held.push(q.identity);
                 continue;
@@ -1721,6 +1799,20 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         items.push(render_item(identity)?);
     }
     Ok(render::render(&items, &[]))
+}
+
+/// Whether `session` sent this listed question up and it waits above it
+/// now: the session raised it or recorded a pass-up of it, and its addressee
+/// is not the session itself. The owner may answer such a question from that
+/// session wherever it waits; koto records the answer away from the raiser
+/// and closes it for every session it passed through.
+fn sent_up_from(element: &Map<String, Value>, session: &str) -> bool {
+    let addressee = element.get("addressee").and_then(Value::as_str).unwrap_or("");
+    if addressee == format!("session:{session}") || addressee == format!("anchor:{session}") {
+        return false;
+    }
+    element.get("session").and_then(Value::as_str) == Some(session)
+        || element.get("passed_up") == Some(&Value::Bool(true))
 }
 
 /// The two-option prompt for one need open for the owner. "Open for the
@@ -2014,8 +2106,19 @@ fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
     // Where the answer is recorded: --in, else the session resolved for the
     // harness session. An answer is never recorded in the raiser's own
     // session (koto refuses it), so a resolution that lands there falls back
-    // to the harness session's anchor.
-    let resolved = session::for_write(a.in_.as_deref(), Some(&raiser))?;
+    // to the harness session's anchor, and so does an --in naming the
+    // raiser: a person answering a question in the session that raised it
+    // records the answer beside that session, never in it.
+    let redirected = a.in_.as_deref() == Some(raiser.as_str());
+    if redirected && session::harness_id().is_none() {
+        return Err(Failure::refused(
+            "in",
+            format!("{raiser} raised {}, and koto records no answer in the raiser's session; with no harness session (CLAUDE_CODE_SESSION_ID) there is no anchor to record it in instead. Run it from the harness session the person answered in, with --in left off or naming a session other than {raiser}", a.identity),
+        )
+        .with("identity", json!(a.identity)));
+    }
+    let given = if redirected { None } else { a.in_.as_deref() };
+    let resolved = session::for_write(given, Some(&raiser))?;
     let pointer = format!("{sid}/{call}/{position}");
     let in_arg = format!("--in={}", resolved.name);
     let by_arg = format!("--by=person:{OWNER}");
@@ -2089,7 +2192,11 @@ fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
         "reading": reading,
         "text": shown.pointer("/decision/text").or_else(|| shown.pointer("/decision/subject/text")).cloned().unwrap_or(Value::Null),
     });
-    Ok(annotate(out, &resolved))
+    let mut out = annotate(out, &resolved);
+    if redirected {
+        out["redirected_from"] = json!(raiser);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

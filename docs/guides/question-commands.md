@@ -57,10 +57,10 @@ positionals after `--`.
 command works out a session from the harness session it runs in, named by
 `CLAUDE_CODE_SESSION_ID`:
 
-1. The harness session's anchor is the one `KOTO_ANCHOR` names when that is
-   `anchor-<harness id>` or `anchor-<harness id>-s<n>`. A `KOTO_ANCHOR` naming
-   another harness session is not used. Otherwise it is the best-ranked such
-   anchor `koto session list` shows.
+1. The harness session's anchor is the newest `anchor-<harness id>` or
+   `anchor-<harness id>-s<n>` that `koto session list` shows. `KOTO_ANCHOR`
+   is not consulted: a stale value, naming an anchor a successor replaced,
+   would otherwise be taken.
 2. When that anchor holds exactly one live workflow session
    (`koto session hierarchy`), the command runs there (`resolved: driven`).
 3. Otherwise a command that writes runs in the anchor, and opens it with
@@ -71,8 +71,11 @@ command works out a session from the harness session it runs in, named by
 A command that only reads (`pending`, `precedent`, `provisional` without
 `--review`) opens nothing; with no anchor yet, `pending` lists what waits on
 the owner and reads from no position (`in` is null). `answer` never records
-in the question's own raiser: when the resolution lands there, it records in
-the anchor instead. With no `--in` and no harness session, a write exits 2.
+in the question's own raiser, since koto refuses it: when the resolution lands
+there, or `--in` names the raiser, it records in the harness session's anchor
+instead, and an explicit `--in` redirected that way prints `redirected_from`.
+With no harness session to give an anchor, `answer --in <raiser>` exits 1.
+With no `--in` and no harness session, a write exits 2.
 
 A command that resolved its session adds `recorded_in` (the session it ran
 in) and `resolved` (`driven` or `anchor`) to its output. With `--in` neither

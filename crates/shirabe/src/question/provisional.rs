@@ -210,13 +210,18 @@ pub fn review(in_: &str, target: &str) -> Result<Value, Failure> {
         )));
     }
     if let Some(q) = review.get("question").and_then(Value::as_str) {
-        // A review question is already open: return it, raise nothing.
-        return Ok(json!({
-            "v": 1,
-            "identity": q,
-            "entry": target,
-            "raised": false,
-        }));
+        // A review question is already open: return it, raise nothing. One a
+        // session withdrew leaves the decision awaiting review with koto
+        // still naming that question, so a closed one is replaced: koto takes
+        // the new question as the review's.
+        if koto::History::read(q)?.open() {
+            return Ok(json!({
+                "v": 1,
+                "identity": q,
+                "entry": target,
+                "raised": false,
+            }));
+        }
     }
     let what = attempt.get("what").and_then(Value::as_str).unwrap_or("");
     let shown = koto::run(&["decisions", "show", "--", session, id])?;

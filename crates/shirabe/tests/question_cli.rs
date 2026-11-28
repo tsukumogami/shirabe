@@ -161,6 +161,32 @@ fn pending_degrades_with_a_marker_when_the_precedent_read_fails() {
 }
 
 #[test]
+fn pending_degrades_with_a_marker_when_the_provisional_read_fails() {
+    // The open questions still list; provisional is null, not an empty
+    // list, and provisional_error carries koto's code.
+    let s = Standin::new();
+    s.write("history/sid-x_000000000001", r#"{"v":1,"raiser":{"name":"x","id":"sid-x"},"question":{"id":"000000000001","label":"other"},"open":true,"answer":null,"entries":[]}"#);
+    s.write("open-at.json", json!({"v": 1, "questions": [element("sid-x/000000000001", "x", "session:x", Some("raised"))]}).to_string());
+    s.write(
+        "fail",
+        "decisions attempts|koto_failed|the attempts read failed\n",
+    );
+    let out = s
+        .cmd(&["pending", "--in", "x", "--at", "x"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let p = json(&out.stdout);
+    assert_eq!(p["questions"].as_array().unwrap().len(), 1, "{p}");
+    assert_eq!(p["provisional"], Value::Null, "{p}");
+    assert_eq!(p["provisional_error"]["code"], json!("koto_failed"), "{p}");
+    let msg = p["provisional_error"]["message"].as_str().unwrap();
+    assert!(msg.contains("the attempts read failed"), "{msg}");
+    assert_eq!(p["unseen_error"], Value::Null, "{p}");
+}
+
+#[test]
 fn question_usage_errors_exit_2() {
     let s = Standin::new();
     s.cmd(&["raise"]).assert().code(2);
