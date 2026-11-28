@@ -228,7 +228,8 @@ on workflow and job together, never on a bare name. Every one must pass: a skipp
 twin isn't passed, since a twin that `needs:` its slices is skipped when one fails,
 and one not reported yet is pending. A workflow file the change edits adds every
 check of that workflow to the set: each has to finish without failing, and so
-does the workflow's run at the head, which covers jobs not reported yet. A
+does the workflow's newest run at the head, which covers jobs not reported yet
+(any of its runs still open holds the set). A
 workflow that has no run at the head ten minutes after the head's newest run
 (path-filtered away) is said on stderr and not waited on.
 

@@ -28,12 +28,13 @@
 #    A workflow the change edits is in the set as one `*` line (every check
 #    of it). Its checks may also be skipped (RELEVANT_GREEN_JQ). Its runs at
 #    the head are read too (step 2b): a run not completed holds the set, and
-#    one that completed without success fails it, so a job not reported yet
-#    can't let it pass. When none of its checks is reported and it has no run
-#    at the head, runs of other workflows only, the newest ten minutes old,
-#    mean it doesn't run on this pull request, and it is dropped with a note
-#    on stderr, so a path-filtered workflow holds the run ten minutes at
-#    most, never forever.
+#    when the newest completed with a conclusion other than success, skipped
+#    or neutral the set fails, so a job not reported yet can't let it pass.
+#    When none of its checks is reported and it has no run at the head, runs
+#    of other workflows only, the newest ten minutes old, mean it doesn't run
+#    on this pull request, and it is dropped with a note on stderr, so a
+#    path-filtered workflow holds the run ten minutes at most once the head
+#    has any run; a head with no runs at all holds it until one appears.
 # 3. Green: the checks outside the set that failed are noted, then exit 0.
 #    A failing check outside the set never holds the green edge. Each one
 #    gets one pull request comment per head, carrying only its name and its
@@ -61,8 +62,9 @@ OUTSIDE_KEY=ci_outside_failures.txt
 # Green for the relevant set: at least one check, every one passed. A check
 # the set names only through a workflow the change edits (job `*`) may also be
 # skipped: a job its own `if:` skipped has finished and failed nothing. A
-# check a twin or always_required line names still has to pass. $set is the
-# set as {workflow, job, display} objects.
+# check a twin or always_required line names still has to pass. $set comes
+# from --slurpfile, so $set[0] is the set: an array of {workflow, job,
+# display} objects.
 RELEVANT_GREEN_JQ='
     def named($c): any($set[0][]; .job != "*" and .job == $c.name and .display == ($c.workflow // ""));
     length > 0 and all(.[]; .bucket == "pass"
@@ -106,19 +108,29 @@ jq -Rn '[inputs | select(test("\\S")) | split("\t") | {workflow: .[0], job: .[1]
 # workflow run completes only once every job has. So for each workflow the
 # change edits (a `*` line), the runs at the head are read too:
 #
-#   - a run of it not completed adds a pending entry, and the set holds;
-#   - a completed run whose conclusion is not success, skipped or neutral
-#     adds a failed entry, and the set is not green, as with any failed
-#     relevant check (exit 1, named on stderr with the bucket `fail`);
-#   - completed runs that all succeeded add nothing, and its checks decide.
+#   - any run of it not completed adds a pending entry, and the set holds;
+#   - with every run completed, the newest (by creation time, then id)
+#     decides: a conclusion other than success, skipped or neutral adds a
+#     failed entry, and the set is not green, as with any failed relevant
+#     check (exit 1, named on stderr with the bucket `fail`). Skipped and
+#     neutral are tolerated as a skipped check is: the run finished and
+#     failed nothing. Only the newest counts because an older run at the
+#     same head can be cancelled by a newer one (a concurrency group), and
+#     that cancellation says nothing about the workflow; a newest run that
+#     was cancelled is still not green;
+#   - otherwise it adds nothing, and its checks decide.
 #
 # pr-checks.sh lists a workflow with no check reported as one pending entry
-# named `*`. It stays pending while the workflow has a run at the head (the
-# run's own entry then stands for it) or the head has no runs yet. A head
-# whose newest run is RUNS_SETTLE_SECONDS old and still has none of this
-# workflow's is a head the workflow doesn't run on (a path filter, or no pull
-# request trigger): the entry is dropped, said on stderr, and the run doesn't
-# wait on it forever.
+# named `*`. Once the workflow has a run at the head, that entry is replaced
+# by what the run says: pending while one is open, failed as above, and
+# nothing at all once the newest has succeeded, since a completed run has
+# reported its checks. With no run of it, the entry stays pending while the
+# head has no runs yet. A head whose newest run is RUNS_SETTLE_SECONDS old
+# and still has none of this workflow's is a head the workflow doesn't run
+# on (a path filter, or no pull request trigger): the entry is dropped, said
+# on stderr, and the run doesn't wait on it. The exception is a head with no
+# runs at all, which leaves the clock unstarted and the entry pending until
+# a run appears.
 #
 # The settle time is there because GitHub doesn't create an event's runs at
 # once: the edited workflow's run can be queued after the others, and
@@ -155,22 +167,26 @@ edited_runs() {
     . "$HERE/pr-url.sh" || { unread "cannot load pr-url.sh"; return 0; }
     pr_url_parse "${pr_url:-}" || { unread "the pull request's URL can't be read"; return 0; }
     gh api "repos/$PR_OWNER/$PR_REPO/actions/runs?head_sha=$head&per_page=100" --hostname "$PR_HOST" --paginate \
-        --jq '.workflow_runs[] | [.path, .created_at, .status, (.conclusion // ""), (.html_url // "")] | @tsv' </dev/null >"$TMP/runs" \
+        --jq '.workflow_runs[] | [.path, .created_at, .status, (.conclusion // ""), (.html_url // ""), (.id // 0)] | @tsv' </dev/null >"$TMP/runs" \
         || { unread "the runs at the head could not be read"; return 0; }
+    # runs_of also takes a path with an @ suffix: a run's path names the
+    # workflow file and, when GitHub adds one, the ref it ran from
+    # (.github/workflows/ci.yml@refs/heads/main), while the set names the file.
     jq -c --rawfile runs "$TMP/runs" --slurpfile set "$TMP/set.json" --argjson settle "$RUNS_SETTLE_SECONDS" '
         ($runs | split("\n") | map(select(length > 0) | split("\t")
-            | {path: .[0], created: (.[1] | fromdateiso8601), status: .[2], conclusion: .[3], link: (.[4] // "")})) as $rows
+            | {path: .[0], created: (.[1] | fromdateiso8601), status: .[2], conclusion: .[3],
+               link: (.[4] // ""), id: ((.[5] // "0") | tonumber)})) as $rows
         | (($rows | length) > 0 and (now - ($rows | map(.created) | max)) >= $settle) as $settled
         | [$set[0][] | select(.job == "*")] as $edited
         | def runs_of($f): [$rows[] | select(.path == $f or (.path | startswith($f + "@")))];
           def ran($d): any($edited[]; .display == $d and (runs_of(.workflow) | length) > 0);
-          def entry($d; $bucket; $r): {name: "*", workflow: $d, bucket: $bucket, link: ($r[0].link // "")};
+          def entry($d; $bucket; $r): {name: "*", workflow: $d, bucket: $bucket, link: ($r.link // "")};
           def verdict($e): runs_of($e.workflow) as $r
               | ($r | map(select(.status != "completed"))) as $open
-              | ($r | map(select(.status == "completed"
-                    and (.conclusion as $c | ["success", "skipped", "neutral"] | index([$c]) | not)))) as $bad
-              | if ($open | length) > 0 then entry($e.display; "pending"; $open)
-                elif ($bad | length) > 0 then entry($e.display; "fail"; $bad)
+              | ($r | max_by([.created, .id])) as $newest
+              | if ($open | length) > 0 then entry($e.display; "pending"; $open[0])
+                elif $newest != null and ($newest.conclusion as $c | ["success", "skipped", "neutral"] | index([$c]) | not)
+                then entry($e.display; "fail"; $newest)
                 else empty end;
           {dropped: [.[] | select(.name == "*" and (ran(.workflow) | not) and $settled) | .workflow] | unique,
            rel: ([.[] | select(.name != "*" or ((ran(.workflow) | not) and ($settled | not)))]

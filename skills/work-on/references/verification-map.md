@@ -588,23 +588,28 @@ only ones that run the edit. When the set isn't empty, each such file still at H
 line whose job is `*`, standing for every check of that workflow under its display name at
 HEAD. Each of those checks must finish without failing: pending, failed and cancelled hold the
 run, and one skipped by its own `if:` counts as finished, unless a twin or `always_required`
-line names it, which still needs it passed. An edited workflow with no check reported yet is
-pending while it has a run at the head, or while the head has no runs yet.
+line names it, which still needs it passed.
 
 The edited workflow's runs at the head are read too, since its checks are only what GitHub
 has reported so far: a job that `needs:` another, or a matrix leg, has no check until its
-turn. A run of it not completed holds the run, and one completed without success (a
-failure, a cancellation, a timeout) fails it like a failed relevant check, though every
-reported check passed.
+turn. Any run of it not completed holds the run. Once every run of it has completed, the
+newest (by creation time, then id) decides: a conclusion other than success, skipped or
+neutral (a failure, a cancellation, a timeout) fails the run like a failed relevant check,
+though every reported check passed. Only the newest counts, because a newer run at the same
+head can cancel an older one through a concurrency group, and that cancellation says nothing
+about the workflow; a newest run that was cancelled is still not green. An edited workflow
+with no check reported yet is judged by its runs the same way, and needs nothing more once
+its newest run has succeeded.
 
 When the head has runs, none of them is the edited workflow's, and the newest was created
 ten minutes ago or more, the workflow doesn't run on this pull request (a `paths:` filter
 left it out, or it has no pull request trigger), so the run says so on stderr and stops
-waiting on it rather than waiting forever. The ten minutes cover a run GitHub queues after
-the others, counted from the newest run so an older run of another event at the same head
-can't start the clock early; a path-filtered edited workflow holds the run that long at
-most. When the runs can't be read, an edited workflow with no check stays pending until they
-can, and one with checks is judged on those checks alone.
+waiting on it. The ten minutes cover a run GitHub queues after the others, counted from the
+newest run so an older run of another event at the same head can't start the clock early; a
+path-filtered edited workflow holds the run that long at most. A head with no runs at all
+starts no clock, so the workflow stays pending until a run appears. When the runs can't be
+read, an edited workflow with no check stays pending until they can, and one with checks is
+judged on those checks alone.
 
 A reusable workflow reports under its caller: its jobs are the caller's checks and its runs
 carry the caller's path. An edited reusable file has no run or check of its own, so it is

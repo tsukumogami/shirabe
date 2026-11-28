@@ -32,12 +32,15 @@
 #            CI_WAIT=all, a pending coordinate check holds; a change editing
 #            a workflow waits on every check of it (pending, failed and
 #            cancelled hold, passed and skipped-by-if are green, a skipped
-#            twin still holds), its run at the head not completed holds and
-#            completed without success fails though every reported check
-#            passed, one with no check reported holds while it has a run at
-#            the head, the head has none, or the head's newest run is under
-#            ten minutes old, and is dropped when it has no run ten minutes
-#            after the newest; and /execute's merge
+#            twin still holds), any run of it at the head not completed
+#            holds, and once all have completed the newest (by time, then
+#            id) decides: failed or cancelled fails though every reported
+#            check passed, success, skipped and neutral don't, and an older
+#            cancelled run doesn't count; one with no check reported holds
+#            while its run is open, the head has none, or the head's newest
+#            run is under ten minutes old, needs nothing once its newest run
+#            succeeded, and is dropped when it has no run ten minutes after
+#            the newest; and /execute's merge
 #            readiness still reads every check.
 #   koto     the SHIPPED ci_monitor block under real koto, its other gates
 #            stubbed to pass: a docs change with a coordinate-only check
@@ -517,13 +520,13 @@ eq "gate: an edited workflow with no check and the runs unreadable holds" 1 "$GO
 echo '{"workflow_runs": []}' > "$FIX/runs.json"
 run_gate g12
 eq "gate: an edited workflow with no check and no run at the head yet holds" 1 "$GOT"
-# run_row <path> <seconds ago> [status [conclusion]]: one run at the head,
-# created then; completed and successful unless said. runs: the rows on stdin
-# become the head's runs.
+# run_row <path> <seconds ago> [status [conclusion [id]]]: one run at the
+# head, created then; completed and successful unless said, id 1. runs: the
+# rows on stdin become the head's runs.
 run_row() {
-    jq -n --arg p "$1" --argjson ago "$2" --arg s "${3:-completed}" --arg c "${4-success}" \
-        '{path: $p, created_at: (now - $ago | floor | todateiso8601), status: $s,
-          conclusion: (if $c == "" then null else $c end), html_url: "https://github.com/acme/widgets/actions/runs/1"}'
+    jq -n --arg p "$1" --argjson ago "$2" --arg s "${3:-completed}" --arg c "${4-success}" --argjson id "${5:-1}" \
+        '{id: $id, path: $p, created_at: (now - $ago | floor | todateiso8601), status: $s,
+          conclusion: (if $c == "" then null else $c end), html_url: "https://github.com/acme/widgets/actions/runs/\($id)"}'
 }
 runs() { jq -s '{workflow_runs: .}' > "$FIX/runs.json"; }
 { run_row .github/workflows/lint.yml 660; run_row .github/workflows/coord.yml 660 in_progress ""; } | runs
@@ -563,6 +566,38 @@ eq "gate: the edited workflow's run cancelled is not green" 1 "$GOT"
 { run_row .github/workflows/lint.yml 60; run_row .github/workflows/coord.yml 60 completed success; } | runs
 run_gate g12
 eq "gate: the edited workflow's run completed in success, and its checks passed, is green" 0 "$GOT"
+{ run_row .github/workflows/lint.yml 60; run_row .github/workflows/coord.yml 60 completed neutral; } | runs
+run_gate g12
+eq "gate: the edited workflow's run completed neutral is tolerated, as a skipped check is" 0 "$GOT"
+{ run_row .github/workflows/lint.yml 60; run_row .github/workflows/coord.yml 60 completed skipped; } | runs
+run_gate g12
+eq "gate: the edited workflow's run completed skipped is tolerated" 0 "$GOT"
+
+# Only the newest run decides once all have completed: a newer run at the same
+# head can cancel an older one (a concurrency group).
+{ run_row .github/workflows/coord.yml 120 completed cancelled 7; run_row .github/workflows/coord.yml 60 completed success 8; } | runs
+run_gate g12
+eq "gate: an older cancelled run of the edited workflow followed by a newer successful one is green" 0 "$GOT"
+{ run_row .github/workflows/coord.yml 120 completed success 7; run_row .github/workflows/coord.yml 60 completed cancelled 8; } | runs
+run_gate g12
+eq "gate: the edited workflow's newest run cancelled is not green, though an older one succeeded" 1 "$GOT"
+{ run_row .github/workflows/coord.yml 60 completed cancelled 7; run_row .github/workflows/coord.yml 60 completed success 8; } | runs
+run_gate g12
+eq "gate: runs created the same second are ordered by id, the higher newer" 0 "$GOT"
+{ run_row .github/workflows/coord.yml 60 completed failure 8; run_row .github/workflows/coord.yml 60 completed success 7; } | runs
+run_gate g12
+eq "gate: the higher id decides among runs created the same second, in either order" 1 "$GOT"
+{ run_row .github/workflows/coord.yml 120 in_progress "" 7; run_row .github/workflows/coord.yml 60 completed success 8; } | runs
+run_gate g12
+eq "gate: an older run of the edited workflow still open holds, though the newest succeeded" 1 "$GOT"
+
+# No check reported, newest run succeeded: a completed run has reported its
+# checks, so nothing is left to wait on.
+checks "$C_LINT_PASS" "$C_SCAN_PASS"
+{ run_row .github/workflows/lint.yml 60; run_row .github/workflows/coord.yml 60 completed success; } | runs
+run_gate g12
+eq "gate: an edited workflow with no check whose newest run succeeded is not waited on" 0 "$GOT"
+checks "$C_LINT_PASS" "$C_SCAN_PASS" "$(ck test-coordinate-scripts "Check coordinate scripts" pass)"
 rm -f "$FIX/runs.json"
 run_gate g12
 eq "gate: runs unreadable, the edited workflow is judged on its reported checks" 0 "$GOT"
