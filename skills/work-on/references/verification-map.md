@@ -581,6 +581,20 @@ reported yet is pending, and an empty filtered list is never green. When nothing
 at all (no selected command has a twin and `always_required` is empty), the run waits on every
 check.
 
+A workflow the change edits is reached by the change too, whatever the map says: a change to
+a `.yml` or `.yaml` file directly under `.github/workflows/` is in the ci class, so its
+verification runs locally and selects no twin, and the edited workflow's own checks are the
+only ones that run the edit. When the set isn't empty, each such file still at HEAD adds one
+line whose job is `*`, standing for every check of that workflow under its display name at
+HEAD. Each of those checks must finish without failing: pending, failed and cancelled hold the
+run, and one skipped by its own `if:` counts as finished, unless a twin or `always_required`
+line names it, which still needs it passed. An edited workflow with no check reported yet is
+pending while it has a run at the head, or while the head has no runs yet. When the head
+has runs and none of them is the edited workflow's (a `paths:` filter left it out, or it has
+no pull request trigger), it doesn't run on this pull request, so the run says so on stderr
+and stops waiting on it rather than waiting forever. A reusable workflow reports under its
+caller's name, so editing one adds only what its own path runs.
+
 A check outside the set doesn't hold the run's green edge. When one has failed by the time the
 relevant set is green, the run posts one pull request comment carrying only its name and
 link, both neutralised so they mention, reference and link nothing, once per check per head,

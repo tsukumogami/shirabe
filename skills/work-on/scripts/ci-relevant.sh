@@ -25,6 +25,12 @@
 #    so a failed slice leaves it skipped. A relevant check not reported yet
 #    is pending. Not green is exit 1, each relevant check not passed named on
 #    stderr, and so is a check read that fails.
+#    A workflow the change edits is in the set as one `*` line (every check
+#    of it). Its checks may also be skipped (RELEVANT_GREEN_JQ). When none of
+#    its checks is reported, the runs at the head decide: a run of it there,
+#    or no run at the head yet, keeps it pending; runs of other workflows
+#    only mean it doesn't run on this pull request, and it is dropped with a
+#    note on stderr, so a path-filtered workflow never holds the run forever.
 # 3. Green: the checks outside the set that failed are noted, then exit 0.
 #    A failing check outside the set never holds the green edge. Each one
 #    gets one pull request comment per head, carrying only its name and its
@@ -49,8 +55,15 @@ set -uo pipefail
 
 PROG=ci-relevant
 OUTSIDE_KEY=ci_outside_failures.txt
-# Green for the relevant set: at least one check, every one passed.
-RELEVANT_GREEN_JQ='length > 0 and all(.[]; .bucket == "pass")'
+# Green for the relevant set: at least one check, every one passed. A check
+# the set names only through a workflow the change edits (job `*`) may also be
+# skipped: a job its own `if:` skipped has finished and failed nothing. A
+# check a twin or always_required line names still has to pass. $set is the
+# set as {workflow, job, display} objects.
+RELEVANT_GREEN_JQ='
+    def named($c): any($set[0][]; .job != "*" and .job == $c.name and .display == ($c.workflow // ""));
+    length > 0 and all(.[]; .bucket == "pass"
+        or (.bucket == "skipping" and .name != "*" and (named(.) | not)))'
 
 usage() { echo "$PROG: $*" >&2; echo "usage: ci-relevant.sh --session <s> [--ci-wait <all|>] [<pr>]" >&2; exit 2; }
 note() { echo "$PROG: $*" >&2; }
@@ -80,7 +93,45 @@ fi
 # ---- 2. the relevant checks ---------------------------------------------------
 "$HERE/pr-checks.sh" ${SEL:+"$SEL"} --relevant "$TMP/set" --json name,workflow,bucket,link >"$TMP/rel.json" \
     || { note "the relevant checks could not be read"; exit 1; }
-GREEN=$(jq -r "$RELEVANT_GREEN_JQ" "$TMP/rel.json") || { note "the relevant checks are not a list"; exit 1; }
+jq -Rn '[inputs | select(test("\\S")) | split("\t") | {workflow: .[0], job: .[1], display: .[2]}]' "$TMP/set" >"$TMP/set.json" \
+    || { note "the relevant set could not be read back"; exit 1; }
+
+# ---- 2b. a workflow the change edits with no check reported -------------------
+# pr-checks.sh lists such a workflow as one pending entry named `*`. A run of
+# it at the head means its checks are coming: the entry stays pending. The
+# runs of one event at a head are created together, so a head that has runs
+# but none of this workflow's is a head the workflow doesn't run on (a path
+# filter, or no pull_request trigger): the entry is dropped, said on stderr,
+# and the run doesn't wait on it forever. No run at the head yet, or a read
+# that fails, keeps it pending.
+unreported() {
+    local head pr_url
+    jq -e 'any(.[]; .name == "*")' "$TMP/rel.json" >/dev/null || return 0
+    gh pr view ${SEL:+"$SEL"} --json headRefOid,url --jq '[.headRefOid, .url] | @tsv' </dev/null >"$TMP/pr.head" \
+        || { note "the pull request could not be read, so an edited workflow with no check stays pending"; return 0; }
+    IFS=$'\t' read -r head pr_url <"$TMP/pr.head"
+    [[ ${head:-} =~ ^[0-9a-f]{40}$ ]] || { note "the pull request's head [${head:-}] is not a sha, so an edited workflow with no check stays pending"; return 0; }
+    # shellcheck source=pr-url.sh
+    . "$HERE/pr-url.sh" || { note "cannot load pr-url.sh, so an edited workflow with no check stays pending"; return 0; }
+    pr_url_parse "${pr_url:-}" || { note "the pull request's URL can't be read, so an edited workflow with no check stays pending"; return 0; }
+    gh api "repos/$PR_OWNER/$PR_REPO/actions/runs?head_sha=$head&per_page=100" --hostname "$PR_HOST" --paginate \
+        --jq '.workflow_runs[].path' </dev/null >"$TMP/runs" \
+        || { note "the runs at the head could not be read, so an edited workflow with no check stays pending"; return 0; }
+    [ -s "$TMP/runs" ] || { note "no run at the head yet, so an edited workflow with no check stays pending"; return 0; }
+    jq -c --rawfile runs "$TMP/runs" --slurpfile set "$TMP/set.json" '
+        ($runs | split("\n") | map(select(length > 0))) as $paths
+        | def runs_at_head($d): any($set[0][]; .job == "*" and .display == $d
+              and (.workflow as $f | any($paths[]; . == $f or startswith($f + "@"))));
+          [ .[] | select(.name != "*" or runs_at_head(.workflow)) ]' "$TMP/rel.json" >"$TMP/rel.next" \
+        || { note "the runs at the head could not be compared, so an edited workflow with no check stays pending"; return 0; }
+    jq -r --slurpfile kept "$TMP/rel.next" '.[] | select(.name == "*") | .workflow as $w
+        | select(any($kept[0][]; .name == "*" and .workflow == $w) | not) | $w' "$TMP/rel.json" \
+        | sed "s/^/$PROG: edited by this change, but it has no run at the head, so it is not waited on: /" >&2
+    mv "$TMP/rel.next" "$TMP/rel.json"
+}
+unreported
+
+GREEN=$(jq -r --slurpfile set "$TMP/set.json" "$RELEVANT_GREEN_JQ" "$TMP/rel.json") || { note "the relevant checks are not a list"; exit 1; }
 if [ "$GREEN" != true ]; then
     jq -r '.[] | select(.bucket != "pass") | "\(.name) (\(.workflow)): \(.bucket)"' "$TMP/rel.json" \
         | sed "s/^/$PROG: relevant, not passed: /" >&2

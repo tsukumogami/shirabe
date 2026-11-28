@@ -16,7 +16,8 @@
 #            (an entry added on the remote is fetched and kept, one dropped
 #            there is kept from the merge-base); `off`, with nothing recorded,
 #            for a map with no always_required, CI_WAIT=all, a malformed
-#            always_required, and an empty set.
+#            always_required, and an empty set; a workflow the change edits
+#            adds a `*` line under its name at HEAD, and nothing else does.
 #   gate     the ci_passing command EXTRACTED FROM work-on.md, with
 #            {{PLUGIN_ROOT}}, {{SESSION_NAME}} and {{CI_WAIT}} substituted as
 #            koto would, against a gh stub: a change that selects no
@@ -28,8 +29,13 @@
 #            and is commented on once per head, its name and link neutral,
 #            and recorded in ci_outside_failures.txt; a comment that can't be
 #            posted is tried again; with no always_required, and under
-#            CI_WAIT=all, a pending coordinate check holds; and /execute's
-#            merge readiness still reads every check.
+#            CI_WAIT=all, a pending coordinate check holds; a change editing
+#            a workflow waits on every check of it (pending, failed and
+#            cancelled hold, passed and skipped-by-if are green, a skipped
+#            twin still holds), and one with no check reported holds while it
+#            has a run at the head or the head has none, and is dropped when
+#            other workflows ran and it didn't; and /execute's merge
+#            readiness still reads every check.
 #   koto     the SHIPPED ci_monitor block under real koto, its other gates
 #            stubbed to pass: a docs change with a coordinate-only check
 #            pending reaches ci_pass_counting in one tick and records
@@ -105,7 +111,9 @@ mkdir -p "$KOTO_STUB_STORE"
 # gh: pr list (pull request 7), pr checks ($FIX/checks.json, --jq applied),
 # pr view ($FIX/head and the pull request's URL), pr comment (the body
 # appended to $FIX/comments, one record per comment; $FIX/comment.fail makes
-# it fail), api repos/<r>/contents/... (404: no hosted-CI declaration). Every
+# it fail), api repos/acme/widgets/actions/runs?head_sha=... ($FIX/runs.json,
+# --jq applied; a 502 without it), api repos/<r>/contents/... (404: no
+# hosted-CI declaration). Every
 # call is logged to $FIX/gh.log. The fixture's path is written in, since koto
 # runs a gate in a cleared environment.
 FIX="$WORKDIR/fix"
@@ -129,6 +137,8 @@ case "$1 ${2:-}" in
     "pr comment")
         if [ -f "$FIX/comment.fail" ]; then echo "gh: HTTP 502" >&2; exit 1; fi
         { cat "$body"; echo "----"; } >> "$FIX/comments" ;;
+    "api repos/acme/widgets/actions/runs?head_sha="*)
+        if [ -f "$FIX/runs.json" ]; then out < "$FIX/runs.json"; else echo "gh: HTTP 502" >&2; exit 1; fi ;;
     "api repos/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
     *) echo "gh stub: unexpected call: $*" >&2; exit 1 ;;
 esac
@@ -300,6 +310,35 @@ change docs/x.md
 rel s-malformed2
 eq "set: an always_required that isn't an array is off" off "$OUT"
 
+# A workflow the change edits: every check of it, under its name at HEAD.
+mkrepo f
+L_COORD_ALL=$(line .github/workflows/coord.yml '*' "Check coordinate scripts")
+change .github/workflows/coord.yml
+rel s-wf
+eq "set: an edited workflow adds a line for every check of it" "$(printf '%s\n%s' "$L_COORD_ALL" "$L_LINT")" "$OUT"
+eq "set: and it is recorded" "$(printf '%s\n%s' "$L_COORD_ALL" "$L_LINT")" "$(key_of s-wf relevant_checks.txt)"
+git checkout -q -B wf-name origin/main
+printf 'name: Renamed coordinate\non:\n  pull_request:\njobs:\n  test-coordinate-scripts:\n    runs-on: ubuntu-latest\n' > .github/workflows/coord.yml
+git commit -q -am "rename the workflow"
+rel s-wf-name
+eq "set: the edited workflow goes under its display name at HEAD" \
+    "$(printf '%s\n%s' "$(line .github/workflows/coord.yml '*' "Renamed coordinate")" "$L_LINT")" "$OUT"
+git checkout -q -B wf-other origin/main
+change .github/workflows/sub/x.yml .github/workflows/README.md .github/actions/a/action.yml
+rel s-wf-other
+eq "set: a file GitHub doesn't run as a workflow adds nothing" "$L_LINT" "$OUT"
+git checkout -q -B wf-gone origin/main
+git rm -q .github/workflows/scan.yml && git commit -q -m "drop scan"
+rel s-wf-gone
+eq "set: a workflow the change deletes adds nothing" "$L_LINT" "$OUT"
+git checkout -q -B wf-docs origin/main && change docs/x.md
+rel s-wf-docs
+case "$OUT" in *"${TAB}*${TAB}"*) fail "set: a change with no workflow edit has a workflow line: $OUT" ;; *) pass "set: a change that edits no workflow adds no workflow line" ;; esac
+cd "$WORKDIR/r-c" || exit 2
+git checkout -q -B wf-empty origin/main && change .github/workflows/coord.yml
+rel s-wf-empty
+eq "set: an empty set stays off with an edited workflow, which then waits on every check" off "$OUT"
+
 # ---------------------------------------------------------------------------
 # Part 2: the gate as work-on.md ships it
 # ---------------------------------------------------------------------------
@@ -448,6 +487,51 @@ eq "gate: a failed check of the edited workflow is not green" 1 "$GOT"
 checks "$C_LINT_PASS" "$C_SCAN_PASS" "$(ck test-coordinate-scripts "Check coordinate scripts" pass)"
 run_gate g11
 eq "gate: the edited workflow's check passes, and the gate with it" 0 "$GOT"
+case "$(key_of g11 relevant_checks.txt)" in
+    *".github/workflows/coord.yml${TAB}*${TAB}Check coordinate scripts"*) pass "gate: the edited workflow is recorded in relevant_checks.txt as every check of it" ;;
+    *) fail "gate: relevant_checks.txt: $(key_of g11 relevant_checks.txt)" ;;
+esac
+checks "$C_LINT_PASS" "$C_SCAN_PASS" "$(ck test-coordinate-scripts "Check coordinate scripts" pass)" \
+    "$(ck push-only "Check coordinate scripts" skipping)"
+run_gate g11
+eq "gate: a job of the edited workflow skipped by its own if: is finished, and green" 0 "$GOT"
+checks "$C_LINT_PASS" "$C_SCAN_PASS" "$(ck test-coordinate-scripts "Check coordinate scripts" pass)" \
+    "$(ck second-job "Check coordinate scripts" pending)"
+run_gate g11
+eq "gate: every check of the edited workflow is waited on, not one" 1 "$GOT"
+checks "$C_LINT_PASS" "$C_SCAN_PASS" "$(ck test-coordinate-scripts "Check coordinate scripts" cancel)"
+run_gate g11
+eq "gate: a cancelled check of the edited workflow is not green" 1 "$GOT"
+checks
+run_gate g11
+eq "gate: no checks at all is still not green with an edited workflow" 1 "$GOT"
+
+# The edited workflow reports no check: the runs at the head decide.
+checks "$C_LINT_PASS" "$C_SCAN_PASS"
+rm -f "$FIX/runs.json"
+run_gate g12
+eq "gate: an edited workflow with no check and the runs unreadable holds" 1 "$GOT"
+echo '{"workflow_runs": []}' > "$FIX/runs.json"
+run_gate g12
+eq "gate: an edited workflow with no check and no run at the head yet holds" 1 "$GOT"
+echo '{"workflow_runs": [{"path": ".github/workflows/lint.yml"}, {"path": ".github/workflows/coord.yml"}]}' > "$FIX/runs.json"
+run_gate g12
+eq "gate: an edited workflow with a run at the head but no check yet holds" 1 "$GOT"
+echo '{"workflow_runs": [{"path": ".github/workflows/lint.yml"}, {"path": ".github/workflows/scan.yml"}]}' > "$FIX/runs.json"
+run_gate g12
+eq "gate: an edited workflow that doesn't run on the pull request (path-filtered) doesn't hang the run" 0 "$GOT"
+case "$ERR" in *"has no run at the head, so it is not waited on: Check coordinate scripts"*) pass "gate: stderr says the edited workflow isn't waited on" ;; *) fail "gate: stderr: $ERR" ;; esac
+checks "$(ck lint Lint pending)" "$C_SCAN_PASS"
+run_gate g12
+eq "gate: the always-required checks still hold when the edited workflow doesn't run" 1 "$GOT"
+rm -f "$FIX/runs.json"
+
+# A twin the change selects is still named: skipped holds it, edit or not.
+git checkout -q -B g-wf-plan "$(git rev-list --max-parents=0 HEAD)"
+change .github/workflows/gate.yml skills/plan/a.md
+checks "$C_LINT_PASS" "$C_SCAN_PASS" "$(ck "skill-gate (ubuntu-latest)" "Check skill gate" skipping)"
+run_gate g13
+eq "gate: a skipped twin in an edited workflow still holds" 1 "$GOT"
 
 cd "$WORKDIR/r-b" || exit 2
 checks "$C_LINT_PASS" "$C_GATE_PASS" "$C_COORD_PENDING"
