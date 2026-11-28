@@ -529,11 +529,13 @@ pub fn run(args: QuestionArgs) -> ExitCode {
         QuestionCommands::Precedent(a) => ("precedent", precedent_resolved(&a)),
         QuestionCommands::Withdraw(a) => (
             "withdraw",
-            with_existing(
-                &a.in_,
-                "a question is withdrawn by its raiser or a session continuing it",
-                |s| withdraw_cmd(&a, s),
-            ),
+            withdraw_args(&a).and_then(|_| {
+                with_existing(
+                    &a.in_,
+                    "a question is withdrawn by its raiser or a session continuing it",
+                    |s| withdraw_cmd(&a, s),
+                )
+            }),
         ),
         QuestionCommands::Provisional(a) => ("provisional", provisional_cmd(&a)),
     };
@@ -2001,16 +2003,22 @@ fn precedent_cmd(a: &PrecedentArgs, in_: &str) -> Result<Value, Failure> {
 // ---------------------------------------------------------------------------
 // withdraw
 
-fn withdraw_cmd(a: &WithdrawArgs, in_: &str) -> Result<Value, Failure> {
-    check_name("in", "--in", in_)?;
+/// Withdraw's own argument checks, run before koto is asked anything, so a
+/// malformed identity or a missing reason calls no koto command.
+fn withdraw_args(a: &WithdrawArgs) -> Result<String, Failure> {
     check_identity(&a.identity)?;
-    let reason = match a.reason.as_deref().map(str::trim) {
-        Some(r) if !r.is_empty() => r.to_string(),
-        _ => return Err(Failure::refused(
+    match a.reason.as_deref().map(str::trim) {
+        Some(r) if !r.is_empty() => Ok(r.to_string()),
+        _ => Err(Failure::refused(
             "reason",
             "withdraw needs --reason: say why the answer is no longer needed; nothing was recorded",
         )),
-    };
+    }
+}
+
+fn withdraw_cmd(a: &WithdrawArgs, in_: &str) -> Result<Value, Failure> {
+    check_name("in", "--in", in_)?;
+    let reason = withdraw_args(a)?;
     koto::check_version()?;
     // The identity names the raiser by session id; koto's answer takes the
     // raiser's name and the decision id, which its history gives. An identity
