@@ -1463,12 +1463,14 @@ fn epoch_nanos(t: &str) -> Option<i128> {
 }
 
 /// The answers that have arrived for `session` and that no decision in its
-/// run cites yet: to questions it raised, and owner answers given at or below
+/// run cites yet: to questions it raised, and owner answers that reached it
+/// from below (`ladder::reached_from_below`): given at or below
 /// it. `prec` is koto's owner-precedent read for the session's chain; with
 /// `None` (that read failed) only the answers to questions it raised are
 /// listed.
 fn answered(session: &str, prec: Option<&Value>) -> Result<Vec<Value>, Failure> {
     let mut out: BTreeMap<String, Value> = BTreeMap::new();
+    let mut cache = BTreeMap::new();
     let listed = koto::run(&[
         "decisions",
         "list",
@@ -1517,9 +1519,9 @@ fn answered(session: &str, prec: Option<&Value>) -> Result<Vec<Value>, Failure> 
         .cloned()
         .unwrap_or_default()
     {
-        let below = a.get("below").and_then(Value::as_bool) == Some(true);
-        let here = a.get("session").and_then(Value::as_str) == Some(session);
-        if a.get("cited").and_then(Value::as_bool) != Some(false) || !(below || here) {
+        if a.get("cited").and_then(Value::as_bool) != Some(false)
+            || !ladder::reached_from_below(&a, session, &mut cache)?
+        {
             continue;
         }
         let Some(identity) = a.get("identity").and_then(Value::as_str) else {
@@ -1531,23 +1533,25 @@ fn answered(session: &str, prec: Option<&Value>) -> Result<Vec<Value>, Failure> 
     Ok(out.into_values().collect())
 }
 
-/// The owner's answers in effect at or below `session` that no decision in
-/// its run cites yet: what reached it as knowledge and that it has not marked
+/// The owner's answers in effect that reached `session` from below
+/// (`ladder::reached_from_below`) and that no decision in its run cites yet:
+/// what reached it as knowledge and that it has not marked
 /// seen (`shirabe question seen`). Each carries the question it answers, its
 /// label, the answer's text, the session it was given in and koto's
 /// `reading`, as koto prints them. `prec` is koto's owner-precedent read for
 /// the session's chain.
 fn unseen(session: &str, prec: &Value) -> Result<Vec<Value>, Failure> {
     let mut out = Vec::new();
+    let mut cache = BTreeMap::new();
     for a in prec
         .get("answers")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default()
     {
-        let below = a.get("below").and_then(Value::as_bool) == Some(true);
-        let here = a.get("session").and_then(Value::as_str) == Some(session);
-        if a.get("cited").and_then(Value::as_bool) != Some(false) || !(below || here) {
+        if a.get("cited").and_then(Value::as_bool) != Some(false)
+            || !ladder::reached_from_below(&a, session, &mut cache)?
+        {
             continue;
         }
         let Some(identity) = a.get("identity").and_then(Value::as_str) else {

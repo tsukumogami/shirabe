@@ -382,6 +382,36 @@ fn at_or_below(
     Ok(found)
 }
 
+/// Whether an owner answer koto's precedent read lists for `session`'s chain
+/// reached `session` from below: koto marks it `below`, it was given in
+/// `session`, or the question it answers was raised at or below `session`.
+/// The last is an answer the person gave beside the raiser, in a harness
+/// session's anchor, which koto does not count as below anything. `pending`'s
+/// `unseen` and `seen` both apply it, so `seen` takes what `unseen` lists.
+pub(crate) fn reached_from_below(
+    row: &Value,
+    session: &str,
+    cache: &mut BTreeMap<String, bool>,
+) -> Result<bool, Failure> {
+    if row.get("below").and_then(Value::as_bool) == Some(true)
+        || row.get("session").and_then(Value::as_str) == Some(session)
+    {
+        return Ok(true);
+    }
+    let Some(identity) = row.get("identity").and_then(Value::as_str) else {
+        return Ok(false);
+    };
+    let raiser = match History::read(identity) {
+        Ok(h) => h.raiser(),
+        Err(r) if r.not_found() => return Ok(false),
+        Err(r) => return Err(r.into()),
+    };
+    if raiser.is_empty() {
+        return Ok(false);
+    }
+    at_or_below(&raiser, session, cache)
+}
+
 /// A ground that reserves `h`'s question for the owner, recorded by
 /// `session` or a session below it: the `ground: <g>` part of the reason of
 /// an attempt tied to the question or of a pass-up of it, read with
@@ -708,10 +738,9 @@ pub fn seen(i: &Seen) -> Result<Value, Failure> {
         ));
     };
     // The same answers `pending`'s `unseen` lists: given in the session or
-    // below it. One given above reached the session as precedent, not as
-    // something it was waiting to read.
-    let below = row.get("below").and_then(Value::as_bool) == Some(true);
-    if !below && s != i.session {
+    // below it, or to a question raised there. One given above reached the
+    // session as precedent, not as something it was waiting to read.
+    if !reached_from_below(&row, i.session, &mut BTreeMap::new())? {
         return Err(Failure::refused(
             "answer",
             format!("{} was given in {s}, above {} in its chain: seen marks only an answer given at or below the session, the ones its unseen listing holds. It is listed unseen in {s} and the sessions above it, and is marked seen there", i.answer, i.session),

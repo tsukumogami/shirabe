@@ -461,8 +461,10 @@ else
     fail "anchor after the record is gone: anchors $(anchors_for "$HB_ANSWER"): $(cat "$T/ks2.err")"
 fi
 
-# A bare harness session raises a question: nothing dispatched it, so the
-# question goes to person:owner marked unlinked, and pending lists it.
+# A bare harness session raises a question: nothing dispatched its anchor,
+# and koto reads that origin as none, not unrecorded. So the question goes to
+# person:owner with unlinked false, as for any session nothing dispatched, and
+# pending lists it.
 HU=$(hid)
 content "$T/cu.json" "bare store" "Which store should this bare session use?"
 AU=$(CLAUDE_CODE_SESSION_ID="$HU" q attempt --what "bare store" --result undecided 2>"$T/att.err" | jq -r '.id // empty')
@@ -470,10 +472,10 @@ CLAUDE_CODE_SESSION_ID="$HU" q raise --content "$T/cu.json" --attempt "$AU" >"$T
 RC=$?
 QU=$(jq -r '.identity // empty' "$T/ru.out")
 CLAUDE_CODE_SESSION_ID="$HU" q pending >"$T/pu2.out" 2>>"$T/stderr.log"
-if [ "$RC" -eq 0 ] && [ "$(jq -r .unlinked "$T/ru.out")" = true ] && [ "$(jq -r .recipient "$T/ru.out")" = person:owner ] \
+if [ "$RC" -eq 0 ] && [ "$(jq -r .unlinked "$T/ru.out")" = false ] && [ "$(jq -r .recipient "$T/ru.out")" = person:owner ] \
     && [ "$(jq -r .recorded_in "$T/ru.out")" = "anchor-$HU" ] && [ "$(in_list "$T/pu2.out" "$QU")" = 1 ] \
-    && [ "$(jq -r --arg q "$QU" '.questions[] | select(.identity == $q) | .unlinked' "$T/pu2.out")" = true ]; then
-    pass "a question raised from a bare harness session goes to person:owner marked unlinked, and pending lists it"
+    && [ "$(jq -r --arg q "$QU" '.questions[] | select(.identity == $q) | .unlinked' "$T/pu2.out")" = false ]; then
+    pass "a question raised from a bare harness session goes to person:owner, not marked unlinked, and pending lists it"
 else
     fail "bare raise: exit $RC: $(cat "$T/ru.out" "$T/ru.err" "$T/att.err")"
 fi

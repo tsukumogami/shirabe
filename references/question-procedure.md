@@ -252,7 +252,8 @@ the rest. A need goes to `person:owner` directly.
 it and those waiting on the owner, each once, ordered by how many work items
 wait on it, then oldest first. A question held behind another (`depends_on`)
 comes after the ones that can be presented. An owner answer given at or below
-the coordinator is listed under `unseen`, with the question it answers, its
+the coordinator, or to a question raised there, is listed under `unseen`,
+with the question it answers, its
 label, the answer's text, the session it was given in and koto's `reading`,
 until a decision in its run cites it. Marking it read is
 

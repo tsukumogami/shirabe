@@ -176,9 +176,10 @@ items first, then oldest, then identity compared as bytes. A question whose
 content behind it, or content that doesn't hash to it, with the `koto` command
 that withdraws it. `answered` lists, with koto's answer entry unchanged
 (`text`, `decider`, `session`, `reading`), each answer to a question this
-session raised and each owner answer given at or below it, until a decision in
-its run cites the answer. `unseen` lists the owner answers alone, the ones
-given at or below the session that no decision in its run cites yet, each with
+session raised and each owner answer given at or below it or to a question
+raised at or below it, until a decision in its run cites the answer. `unseen`
+lists the owner answers alone, the ones given at or below the session or to a
+question raised there, that no decision in its run cites yet, each with
 `identity`, `question` (the question's text), `label`, `text`, `session`, `id`,
 `answer` (`<session>:<id>`), `reading` and `time` as koto prints them.
 `shirabe question seen` takes one off the list.
@@ -538,7 +539,11 @@ session's `unseen` listing, and stays in the listing of a session above it
 until that session marks it too. A second `seen` adds nothing and exits 0.
 `seen` takes exactly the answers `unseen` can list: one given in the session
 or below it (the precedent row's `below` is true, or its `session` is this
-one). An owner answer given above the session is in effect there as
+one), or one to a question raised at or below it, which covers an answer the
+person gave beside the raiser, in a harness session's anchor. koto counts an
+anchor as below nothing, so shirabe follows the raiser's dispatch links up
+with `koto session origin`. Any other owner answer given above the session
+is in effect there as
 precedent, but it is refused: it is marked seen in the session it was given
 in, or one above that.
 
