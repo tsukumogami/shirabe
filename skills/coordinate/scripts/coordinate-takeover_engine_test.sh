@@ -599,7 +599,8 @@ cinput() { # cinput <topic> <unit> <roadmap name> [jq]: a coordinate brief input
         dispatcher_session: "coord-x"}' | jq -c "${4:-.}"
 }
 # A successor: its predecessor P, recorded director, renders its brief with
-# dispatch-worker.sh, and the successor opens from it.
+# dispatch-worker.sh --successor from successor_input.json, the one route to
+# a successor, and the successor opens from it.
 export CLAUDE_CODE_SESSION_ID=$A_ID
 WD=$T/work
 three_features tk-p
@@ -607,7 +608,11 @@ RAW_RECORD=1 seed_record tk-p "$(record_json roadmap tk-p | jq -c --argjson r "[
 if OPEN_ROLE=director open_run tk-p && [ "$(at)" = reconcile ] && [ "$(at --with-data '{"reconciled":"reported"}')" = pick ] \
     && [ "$(at --with-data '{"choice":"dispatch","unit":"succ-p"}')" = dispatch ]; then
     P=$S
-    dispatch_as_agent "$(cinput succ-p "Feature 3" tk-p '.grant = "own"')"
+    cinput succ-p "Feature 3" tk-p > "$T/succ.json"
+    (cd "$WD" && koto context add "$S" successor_input.json --from-file "$T/succ.json" >/dev/null)
+    : > "$T/work/.niwa/workspace.toml"
+    (cd "$WD" && NIWA="$T/niwa-bin/niwa" bash "$PS/dispatch-worker.sh" --session "$S" --successor >"$T/dw.out" 2>"$T/dw.err"); DW_RC=$?
+    rm -f "$T/work/.niwa/workspace.toml"
     eq "11: a predecessor recorded director renders its successor's brief" 0 "$DW_RC"
     SBF="$T/work/.niwa/dispatch-briefs/succ-p.md"
     eq "11:   ... whose invocation line carries --role director" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-tk-p.md --role director` in acme/widgets.' "$(grep -F -- '--role' "$SBF")"

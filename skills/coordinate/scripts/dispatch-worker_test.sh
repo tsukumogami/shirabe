@@ -51,15 +51,23 @@
 # --no-profile, nor --profile named in another flag's text); a name outside
 # niwa's profile-name grammar is refused before anything is written or
 # launched.
-# The role on a coordinator's brief: a successor, its positional this run's
-# own roadmap, gets the record's role row (director, or manager whatever its
-# Goal and input say; none exits 1 naming the command that sets it); a lane
-# gets manager whatever the run records; a worker gets none; the grant and
-# niwa's own arguments are the same whatever the role, with no --role among
-# them; a role_change --rebrief of a held lane renders --role <new> and the
-# change flags naming this run's address, and a plain one renders no --role;
-# role_change is refused on a new dispatch, a successor, --releg, a worker
-# holding and a bad value, and an address over 80 characters at render; and
+# The role on a coordinator's brief: the worker path reads no Run role row.
+# A coordinate brief naming this run's own scope, as coord-log.sh run-facts
+# reports it and never the session name (the roadmap, with a director row
+# and with none; the discipline's name and host in either order, with or
+# without successor in the input), is refused, exit 1 naming --successor,
+# with no holding, leg, record write, brief, lock file or launch, even for a
+# paused or verdict-owed unit; a brief differing in name or host isn't its
+# own; facts that can't be read exit 2 for a coordinate brief and are never
+# asked for a worker's; a lane gets manager whatever the run records; a
+# worker gets none, its brief and prompt the same with role fields in its
+# input or run-facts failing; a plain --rebrief and a --releg read neither
+# the role row nor run-facts; niwa's own arguments are the same whatever the
+# role, with no --role among them; a role_change --rebrief of a held lane
+# renders --role <new> and the change flags naming this run's address, and a
+# plain one renders no --role; role_change is refused on a new dispatch, a
+# successor, --releg, a worker holding, a bad value and a seeded holding of
+# the run's own roadmap, and an address over 80 characters at render; and
 # /deliver and /work-on re-briefs render as before.
 #
 # Each section names the hand-offs it walks: `deliver`, `execute`, `scope` or
@@ -393,8 +401,31 @@ reset() {
     rm -rf "$W/.niwa/dispatch-briefs"
     export NIWA_MODE=ok NIWA_NAME=plugin_api-1a2b3c4d
     unset NIWA_LIST_FAIL KOTO_CREATE_FAIL RECORD_READ_MODE RECORD_WRITE_MODE DISPATCH_DEADLINE_SECS NIWA_HELP RECORD_ADDRESS RECORD_ROLE RECORD_STATE_MODE RECORD_WORK RECORD_DONE_MODE KOTO_LEG_PUT_FAIL KOTO_ATTACH_FAIL KOTO_ABANDON_FAIL
+    unset CL_SCOPE CL_NAME CL_REPO CL_FACTS_RC
 }
-run() { (cd "$W/inst" && bash "$S" --session coord "$@"); }
+# The coord-log.sh `run` and `rrun` reach (DC_COORD_LOG): run-facts answers
+# from CL_SCOPE, CL_NAME and CL_REPO (roadmap, plugin-system and acme/widgets
+# unless a case sets one), or exits CL_FACTS_RC when a case sets it non-zero;
+# every other subcommand goes to the copied skill's own coord-log.sh. Each
+# call is logged to calls.log as `coord-log <args>`, so a case can read
+# whether run-facts was asked.
+CL_RUN="$T/coord-log-run.sh"
+export COORD_LOG_COPY="$DW/skills/coordinate/scripts/coord-log.sh"
+cat >"$CL_RUN" <<'EOF'
+#!/usr/bin/env bash
+printf 'coord-log %s\n' "$*" >>"$ST/calls.log"
+if [ "${1-}" = run-facts ]; then
+    if [ "${CL_FACTS_RC:-0}" != 0 ]; then
+        echo "coord-log: the stand-in's run-facts fails" >&2
+        exit "$CL_FACTS_RC"
+    fi
+    printf '{"scope":"%s","name":"%s","repo":"%s"}\n' "${CL_SCOPE:-roadmap}" "${CL_NAME:-plugin-system}" "${CL_REPO:-acme/widgets}"
+    exit 0
+fi
+exec bash "$COORD_LOG_COPY" "$@"
+EOF
+chmod +x "$CL_RUN"
+run() { (cd "$W/inst" && DC_COORD_LOG="$CL_RUN" bash "$S" --session coord "$@"); }
 row() { jq -r ".$1" "$ST/rows/plugin-api.json"; }
 calls() { cat "$ST/calls.log"; }
 
@@ -2158,46 +2189,121 @@ fi
 
 # --- the role on a coordinator's brief ---------------------------------------------------------------------
 #
-# docs/designs/DESIGN-coordinator-named-roles.md, Decision 2; PRD R5 and R7.
-# dispatch-worker.sh writes the input's role itself: the record's Run role
-# row for a successor (a positional naming this run's own roadmap, compared
-# through coord-log.sh slug with the scope slug this run's session name
-# carries), manager for a lane on a new dispatch, nothing for a worker or a
-# --rebrief of a held lane unless its input has role_change. The run here is
-# a real coordinator session name, so its scope slug is roadmap-plugin-system.
+# docs/designs/DESIGN-coordinator-named-roles.md, Decision 2; PRD R5 and R7;
+# docs/designs/DESIGN-coordinate-successor-role.md. dispatch-worker.sh writes
+# the input's role itself and reads no Run role row on the worker path:
+# manager for a lane on a new dispatch, nothing for a worker or a --rebrief
+# of a held lane unless its input has role_change. A coordinate brief naming
+# this run's own scope, as coord-log.sh run-facts reports it (the stand-in
+# above), would start this run's successor, and is refused naming
+# --successor, the one route to a successor. The run here has a real
+# coordinator session name, whose scope slug is roadmap-plugin-system; the
+# test reads the facts, never that name.
 RS=coordinate-roadmap-plugin-system-20261101T090000Z
-rrun() { (cd "$W/inst" && bash "$S" --session "$RS" "$@"); }
+rrun() { (cd "$W/inst" && DC_COORD_LOG="$CL_RUN" bash "$S" --session "$RS" "$@"); }
 CBRIEF="$W/.niwa/dispatch-briefs/plugin-api.md"
 role_line() { grep -F -- '--role' "$CBRIEF"; }
-INPUT_SUCC=$(jq -c '.entry_point = "coordinate" | .entry_args = ["docs/roadmaps/ROADMAP-plugin-system.md"] | .run_mode = "" | .grant = "own"' <<<"$INPUT_DELIVER")
+INPUT_OWN=$(jq -c '.entry_point = "coordinate" | .entry_args = ["docs/roadmaps/ROADMAP-plugin-system.md"] | .run_mode = ""' <<<"$INPUT_DELIVER")
 INPUT_LANE=$(jq -c '.entry_point = "coordinate" | .entry_args = ["docs/roadmaps/ROADMAP-sub.md"] | .run_mode = ""' <<<"$INPUT_DELIVER")
 POSTURE='{"grant_check":{"lookup":"answered","state":"bound","binding":"mapping","level":"autonomous","grant":["merge-pr","close-issue"],"parent":{"instance":"ws+root-coord"}}}'
+FIRST_TOKEN="entry_args: the first token must be the positional argument, one line, not a flag"
+# own_untouched <label>: the dispatch just run wrote, rendered and launched
+# nothing for the topic: no holding row, no request, no legs/ key, no record
+# write, no --successor write, no brief or lock file, no niwa dispatch.
+own_untouched() {
+    if [ -n "$(ls -A "$ST/rows" 2>/dev/null)" ]; then bad "$1: no holding row" "$(ls "$ST/rows")"; else ok "$1: no holding row"; fi
+    eq  "$1: no request, record write, --successor write or launch" "" "$(grep -E '^niwa dispatch|record write|request create|state-stored-set|--successor' "$ST/calls.log")"
+    if [ -e "$ST/ctx/legs" ]; then bad "$1: no legs/ key" "$(cd "$ST/ctx" && find legs -type f)"; else ok "$1: no legs/ key"; fi
+    if [ -e "$CBRIEF" ] || [ -e "$W/.niwa/dispatch-briefs/.plugin-api.lock" ]; then
+        bad "$1: no brief or lock file for the topic" "$(ls -A "$W/.niwa/dispatch-briefs")"
+    else
+        ok "$1: no brief or lock file for the topic"
+    fi
+}
+# own_refused <label> <exit> <run> <scope words>: refused as this run's own
+# scope, naming the --successor mode, with nothing written.
+own_refused() {
+    eq  "$1: exit 1" 1 "$2"
+    has "$1: names the --successor mode" "$(cat "$T/err")" "dispatch-worker.sh --session $3 --successor"
+    has "$1: ... and successor_input.json" "$(cat "$T/err")" "and its input in successor_input.json"
+    has "$1: ... naming the run's own scope" "$(cat "$T/err")" "this coordinate brief names this run's own $4, so it would start this run's successor"
+    lacks "$1: ... and no role row command" "$(cat "$T/err")" "--run role"
+    own_untouched "$1"
+}
 if section "" "the role on a coordinator's brief"; then
-# A successor, the fixture run recorded director: --role director.
-reset "$INPUT_SUCC"; export RECORD_ROLE=director NIWA_HELP=grant; printf '%s' "$POSTURE" >"$ST/ctx/coord/posture.json"
-rrun >/dev/null 2>"$T/err"; eq "role: a successor dispatch exits 0" 0 "$?"
-eq  "role: the successor's brief carries the record's role" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role director` in acme/widgets.' "$(role_line)"
-eq  "role: ... and the dispatch prompt starts with the same invocation" '/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role director' "$(head -1 "$ST/prompt")"
-eq  "role: ... and the holding's mode none of it" "" "$(row mode)"
-SUCC_DIRECTOR=$(grep '^niwa dispatch' "$ST/calls.log" | sed 's/^niwa dispatch \[[^]]*\]//')
-# The same successor with the run recorded manager, its input naming director
-# in its Goal and its role field: the record's role, never the input's.
-reset "$(jq -c '.role = "director" | .goal = "You are the director now."' <<<"$INPUT_SUCC")"; export RECORD_ROLE=manager NIWA_HELP=grant
-printf '%s' "$POSTURE" >"$ST/ctx/coord/posture.json"
-rrun >/dev/null 2>&1; eq "role: a successor recorded manager exits 0" 0 "$?"
-eq  "role: ... renders --role manager whatever its Goal and role field say" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role manager` in acme/widgets.' "$(role_line)"
-SUCC_MANAGER=$(grep '^niwa dispatch' "$ST/calls.log" | sed 's/^niwa dispatch \[[^]]*\]//')
-# The role reaches niwa only in the prompt: niwa dispatch's own --role grants
-# authorities, and this script passes none, so the grant is the same either
-# way.
-eq  "role: the successor's niwa arguments, prompt aside, are byte-identical for manager and director" "$SUCC_DIRECTOR" "$SUCC_MANAGER"
-has "role: ... the grant among them" "$SUCC_MANAGER" "[--grant] [merge-pr]"
-lacks "role: ... and no --role" "$SUCC_MANAGER" "[--role]"
-# No row: refused, naming the command that sets it, with nothing written.
-reset "$INPUT_SUCC"; export NIWA_HELP=grant
-rrun >/dev/null 2>"$T/err"; eq "role: a successor whose run records no role exits 1" 1 "$?"
-has "role: ... naming the command that sets it" "$(cat "$T/err")" "state-stored-set.sh --session $RS --run role <manager|director>"
-eq  "role: ... nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create' "$ST/calls.log")"
+# The run's own roadmap, its record holding director, and holding no role row:
+# refused either way, before anything is written, read or locked.
+for rec in director ""; do
+    reset "$INPUT_OWN"; export RECORD_ROLE=$rec NIWA_HELP=grant; printf '%s' "$POSTURE" >"$ST/ctx/coord/posture.json"
+    run >/dev/null 2>"$T/err"
+    own_refused "own scope, role row [${rec:-none}]" "$?" coord "roadmap docs/roadmaps/ROADMAP-plugin-system.md"
+    has "own scope, role row [${rec:-none}]: run-facts was read" "$(calls)" "coord-log run-facts --session coord"
+done
+# Whatever the input's role, successor and grant fields say.
+reset "$(jq -c '.role = "director" | .successor = true | .grant = "own" | .goal = "You are the director now."' <<<"$INPUT_OWN")"
+export RECORD_ROLE=manager NIWA_HELP=grant; printf '%s' "$POSTURE" >"$ST/ctx/coord/posture.json"
+run >/dev/null 2>"$T/err"
+own_refused "own scope, the input naming a role, successor and own" "$?" coord "roadmap docs/roadmaps/ROADMAP-plugin-system.md"
+# Before pick's unit checks: a unit pick marked paused or verdict owed exits
+# 1, not 10.
+for mark in '.paused = "s4"' '.verdict_owed = true'; do
+    reset "$INPUT_OWN"; export RECORD_ROLE=director
+    printf '%s' "$PICK_ROADMAP" | jq -c "(.units[] | select(.unit == \"Feature 2\")) |= ($mark)" >"$ST/ctx/coord/pick.json"
+    run >/dev/null 2>"$T/err"
+    own_refused "own scope, the unit marked [$mark]" "$?" coord "roadmap docs/roadmaps/ROADMAP-plugin-system.md"
+done
+
+# The facts, not the session name. A run named for plugin-system whose facts
+# name sub: the plugin-system brief is a lane, the sub brief its own.
+reset "$INPUT_OWN"; export RECORD_ROLE=director CL_NAME=sub
+rrun >/dev/null 2>"$T/err"; eq "facts over name: a brief naming the session name's roadmap is a lane, exit 0" 0 "$?"
+eq  "facts over name: ... rendering --role manager" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role manager` in acme/widgets.' "$(role_line)"
+eq  "facts over name: ... and writing its holding" dispatched "$(row dispatch_status)"
+reset "$INPUT_LANE"; export RECORD_ROLE=director CL_NAME=sub
+rrun >/dev/null 2>"$T/err"
+own_refused "facts over name: a brief naming the facts' roadmap" "$?" "$RS" "roadmap docs/roadmaps/ROADMAP-sub.md"
+# A run named coord carries no scope slug; its facts name plugin-system.
+reset "$INPUT_OWN"; export RECORD_ROLE=manager
+run >/dev/null 2>"$T/err"
+own_refused "facts over name: a run named coord" "$?" coord "roadmap docs/roadmaps/ROADMAP-plugin-system.md"
+
+# A discipline run's own scope: the tokens in either order, with or without
+# successor in the input.
+for args in '["--discipline", "ci-health", "--host", "acme/widgets"]' '["--host", "acme/widgets", "--discipline", "ci-health"]'; do
+    for succ in false true; do
+        reset "$(jq -c --argjson a "$args" --argjson s "$succ" '.entry_point = "coordinate" | .entry_args = $a | .run_mode = "" | if $s then .successor = true else . end' <<<"$INPUT_DELIVER")"
+        export RECORD_ROLE=director CL_SCOPE=discipline CL_NAME=ci-health CL_REPO=acme/widgets
+        run >/dev/null 2>"$T/err"
+        own_refused "own discipline $args, successor $succ" "$?" coord "discipline ci-health on acme/widgets"
+        lacks "own discipline $args, successor $succ: no first-token refusal" "$(cat "$T/err")" "$FIRST_TOKEN"
+    done
+done
+# Not its own: another name or another host keeps the first-token refusal; a
+# lane on a discipline run is a manager.
+for args in '["--discipline", "release", "--host", "acme/widgets"]' '["--discipline", "ci-health", "--host", "acme/other"]'; do
+    reset "$(jq -c --argjson a "$args" '.entry_point = "coordinate" | .entry_args = $a | .run_mode = ""' <<<"$INPUT_DELIVER")"
+    export RECORD_ROLE=director CL_SCOPE=discipline CL_NAME=ci-health CL_REPO=acme/widgets
+    run >/dev/null 2>"$T/err"; eq "not own, discipline $args: exit 1" 1 "$?"
+    has "not own, discipline $args: the first-token refusal" "$(cat "$T/err")" "$FIRST_TOKEN"
+    lacks "not own, discipline $args: no --successor" "$(cat "$T/err")" "--successor"
+done
+reset "$INPUT_LANE"; export RECORD_ROLE=director CL_SCOPE=discipline CL_NAME=ci-health CL_REPO=acme/widgets
+run >/dev/null 2>"$T/err"; eq "not own: a lane on a discipline run exits 0" 0 "$?"
+eq  "not own: ... rendering --role manager" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-sub.md --role manager` in acme/widgets.' "$(role_line)"
+# The discipline tokens on a roadmap run: the first-token refusal.
+reset "$(jq -c '.entry_point = "coordinate" | .entry_args = ["--discipline", "ci-health", "--host", "acme/widgets"] | .run_mode = ""' <<<"$INPUT_DELIVER")"
+export RECORD_ROLE=director
+run >/dev/null 2>"$T/err"; eq "not own: discipline tokens on a roadmap run exit 1" 1 "$?"
+has "not own: ... with the first-token refusal" "$(cat "$T/err")" "$FIRST_TOKEN"
+lacks "not own: ... and no --successor" "$(cat "$T/err")" "--successor"
+
+# Facts that can't be read: a lane isn't launched, exit 2, nothing written.
+for frc in 1 2; do
+    reset "$INPUT_LANE"; export RECORD_ROLE=manager CL_FACTS_RC=$frc
+    run >/dev/null 2>"$T/err"; eq "facts unreadable ($frc): a lane exits 2" 2 "$?"
+    has "facts unreadable ($frc): names coord-log.sh run-facts and its exit" "$(cat "$T/err")" "coord-log.sh run-facts exit $frc"
+    own_untouched "facts unreadable ($frc)"
+done
 
 # A lane: manager, whatever the run records and whatever the input says.
 for rec in manager director; do
@@ -2360,6 +2466,16 @@ cmp -s "$CBRIEF" "$T/before.md" && cmp -s "$ST/rows/plugin-api.json" "$T/before-
 eq  "role_change: ... no record write" "" "$(grep 'record write' "$ST/calls.log")"
 fi
 
+# seed_own_holding: a held coordinate lane on the run's own roadmap, written
+# straight into the record as a holding from before the --successor mode
+# would leave it (the worker path no longer dispatches one), with the topic
+# in report_topic for a --rebrief.
+seed_own_holding() {
+    jq -nc --arg d "$(date -u +%Y-%m-%d)" '{dispatch_status: "dispatched", return_path: "message", worker: "plugin-api",
+        repo: "acme/widgets", entry_point: "coordinate", mode: "", phase: "executing",
+        unit: "Feature 2: the plugin API", branch: "", verified_head: "", pull_request: "", dispatched: $d}' >"$ST/rows/plugin-api.json"
+    printf 'plugin-api' >"$ST/ctx/report_topic"
+}
 # role_change anywhere else: exit 1, the field named, nothing written or launched.
 rc_refused() { # rc_refused <label> <want in stderr> <args...>
     local label=$1 want=$2
@@ -2373,8 +2489,7 @@ rc_refused() { # rc_refused <label> <want in stderr> <args...>
 if section "" "role_change refused"; then
 reset "$(jq -c '.role_change = "director"' <<<"$INPUT_LANE")"
 rc_refused "a new dispatch of a lane" "role_change: \"director\" on a new dispatch"
-reset "$INPUT_SUCC"; export RECORD_ROLE=director; rrun >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
-jq -c '.role_change = "manager"' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+reset "$(jq -c '.role_change = "manager"' <<<"$INPUT_OWN")"; export RECORD_ROLE=director; seed_own_holding
 rc_refused "a successor's re-brief" "role_change: \"manager\" on a brief whose positional names this run's own roadmap" --rebrief
 reset "$INPUT_LANE"; rrun >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
 jq -c '.role_change = "director"' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
@@ -2408,6 +2523,118 @@ for ep in deliver work-on; do
     cmp -s "$CBRIEF" "$T/today.md" && ok "role: ... and renders byte-identical too" || bad "role: ... and renders byte-identical too" "$(diff "$T/today.md" "$CBRIEF")"
 done
 fi
+if section "deliver work-on" "the role: a worker brief reads neither the role row nor the run's facts"; then
+# A /deliver and a /work-on dispatch render the same brief and prompt with
+# role fields in their input on a run recorded director, and with run-facts
+# failing, and neither asks run-facts.
+for ep in deliver work-on; do
+    case $ep in deliver) IN=$INPUT_DELIVER ;; work-on) IN=$(jq -c '.entry_point = "work-on" | .entry_args = ["#12"]' <<<"$INPUT_DELIVER") ;; esac
+    reset "$IN"; run >/dev/null 2>&1; eq "worker /$ep: dispatched" 0 "$?"
+    cp "$CBRIEF" "$T/w-plain.md"; cp "$ST/prompt" "$T/w-plain.prompt"
+    reset "$(jq -c '.role = "manager" | .held_rerender = true | .role_change_by = "lane-coord"' <<<"$IN")"; export RECORD_ROLE=director
+    run >/dev/null 2>&1; eq "worker /$ep: role fields in its input, a run recorded director: exit 0" 0 "$?"
+    cmp -s "$CBRIEF" "$T/w-plain.md" && ok "worker /$ep: ... its brief byte-identical" || bad "worker /$ep: ... its brief byte-identical" "$(diff "$T/w-plain.md" "$CBRIEF")"
+    cmp -s "$ST/prompt" "$T/w-plain.prompt" && ok "worker /$ep: ... and its prompt" || bad "worker /$ep: ... and its prompt" "$(diff "$T/w-plain.prompt" "$ST/prompt")"
+    lacks "worker /$ep: ... no run-facts call" "$(calls)" "coord-log run-facts"
+    for frc in 1 2; do
+        reset "$IN"; export CL_FACTS_RC=$frc
+        OUT=$(run 2>"$T/err"); eq "worker /$ep, run-facts exit $frc: exit 0" "0 session=$NIWA_NAME" "$? $OUT"
+        cmp -s "$CBRIEF" "$T/w-plain.md" && ok "worker /$ep, run-facts exit $frc: ... its brief byte-identical" || bad "worker /$ep, run-facts exit $frc: ... its brief byte-identical" "$(diff "$T/w-plain.md" "$CBRIEF")"
+        cmp -s "$ST/prompt" "$T/w-plain.prompt" && ok "worker /$ep, run-facts exit $frc: ... and its prompt" || bad "worker /$ep, run-facts exit $frc: ... and its prompt" "$(diff "$T/w-plain.prompt" "$ST/prompt")"
+        lacks "worker /$ep, run-facts exit $frc: ... no run-facts call" "$(calls)" "coord-log run-facts"
+    done
+done
+fi
+
+if section "deliver" "--rebrief and --releg read neither the role row nor the run's facts"; then
+# Each case starts from one saved state ($ST copied after the dispatch), so
+# the three readings (a record holding director, no role row, run-facts
+# exiting 2) re-brief or re-leg the same holding.
+snap_save() { rm -rf "$T/snap"; cp -R "$ST" "$T/snap"; }
+snap_load() { rm -rf "$ST"; cp -R "$T/snap" "$ST"; : >"$ST/calls.log"; }
+# A plain --rebrief of a held coordinate lane.
+reset "$INPUT_LANE"; run >/dev/null 2>&1; eq "rebrief: the lane is dispatched" 0 "$?"
+printf 'plugin-api' >"$ST/ctx/report_topic"
+snap_save
+n=0
+for reading in director none facts; do
+    snap_load
+    case $reading in
+        director) export RECORD_ROLE=director; unset CL_FACTS_RC ;;
+        none) unset RECORD_ROLE CL_FACTS_RC ;;
+        facts) unset RECORD_ROLE; export CL_FACTS_RC=2 ;;
+    esac
+    OUT=$(run --rebrief 2>"$T/err"); eq "rebrief [$reading]: exit 0" 0 "$?"
+    has "rebrief [$reading]: ... writes the brief" "$OUT" "brief=$CBRIEF"
+    has "rebrief [$reading]: ... the positional alone, no --role" "$(cat "$CBRIEF")" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-sub.md` in acme/widgets.'
+    lacks "rebrief [$reading]: ... no --role anywhere" "$(cat "$CBRIEF")" "--role"
+    has "rebrief [$reading]: ... the fresh-args clause" "$(cat "$CBRIEF")" 'into a fresh `$ARGS_DIR/args.json` first'
+    lacks "rebrief [$reading]: ... no run-facts call" "$(calls)" "coord-log run-facts"
+    n=$((n + 1)); cp "$CBRIEF" "$T/rb-$n.md"
+done
+cmp -s "$T/rb-1.md" "$T/rb-2.md" && cmp -s "$T/rb-1.md" "$T/rb-3.md" && ok "rebrief: the three briefs are byte-identical" ||
+    bad "rebrief: the three briefs are byte-identical" "$(diff "$T/rb-1.md" "$T/rb-2.md"; diff "$T/rb-1.md" "$T/rb-3.md")"
+unset RECORD_ROLE CL_FACTS_RC
+
+# A --releg of a /shirabe:deliver holding whose leg was spent.
+reset "$INPUT_DELIVER"; run >/dev/null 2>&1; eq "releg: the worker is dispatched" 0 "$?"
+printf 'plugin-api' >"$ST/ctx/report_topic"
+rm -f "$ST/ctx/coord/pick.json"
+jq -nc '{request_id: "req_1", request_state: "closed", legs: {deliver: {name: "deliver", disposition: "resolved",
+    result: {status: "failure"}, result_source: "explicit"}}}' >"$ST/request_get.json"
+printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
+snap_save
+n=0
+for reading in director none facts; do
+    snap_load
+    case $reading in
+        director) export RECORD_ROLE=director; unset CL_FACTS_RC ;;
+        none) unset RECORD_ROLE CL_FACTS_RC ;;
+        facts) unset RECORD_ROLE; export CL_FACTS_RC=2 ;;
+    esac
+    OUT=$(run --releg 2>"$T/err"); eq "releg [$reading]: exit 0" 0 "$?"
+    has "releg [$reading]: ... a new leg" "$OUT" "leg=req_2:deliver"
+    lacks "releg [$reading]: ... no --role" "$(cat "$CBRIEF")" "--role"
+    lacks "releg [$reading]: ... no run-facts call" "$(calls)" "coord-log run-facts"
+    n=$((n + 1)); cp "$CBRIEF" "$T/rl-$n.md"; printf '%s\n' "$OUT" >"$T/rl-$n.out"
+done
+cmp -s "$T/rl-1.md" "$T/rl-2.md" && cmp -s "$T/rl-1.md" "$T/rl-3.md" && ok "releg: the three briefs are byte-identical" ||
+    bad "releg: the three briefs are byte-identical" "$(diff "$T/rl-1.md" "$T/rl-2.md"; diff "$T/rl-1.md" "$T/rl-3.md")"
+cmp -s "$T/rl-1.out" "$T/rl-2.out" && cmp -s "$T/rl-1.out" "$T/rl-3.out" && ok "releg: ... and so are the leg and output" ||
+    bad "releg: ... and so are the leg and output" "$(cat "$T/rl-1.out" "$T/rl-2.out" "$T/rl-3.out")"
+unset RECORD_ROLE CL_FACTS_RC
+fi
+
+if section "" "role_change on a seeded holding of the run's own roadmap"; then
+# A held coordinate holding whose positional is the run's own roadmap, as a
+# holding from before the --successor mode could leave it, on a run named
+# coord whose facts name that roadmap: a role_change --rebrief is refused,
+# naming the run's own roadmap, with nothing written.
+reset "$(jq -c '.role_change = "director"' <<<"$INPUT_OWN")"; export RECORD_ROLE=manager
+seed_own_holding; cp "$ST/rows/plugin-api.json" "$T/seeded-row.json"
+OUT=$(run --rebrief 2>"$T/err"); RC=$?
+eq  "seeded own holding: a role_change --rebrief on a run named coord exits 1" 1 "$RC"
+has "seeded own holding: ... naming the run's own roadmap" "$(cat "$T/err")" "role_change: \"director\" on a brief whose positional names this run's own roadmap"
+has "seeded own holding: ... having read run-facts" "$(calls)" "coord-log run-facts --session coord"
+cmp -s "$ST/rows/plugin-api.json" "$T/seeded-row.json" && ok "seeded own holding: ... the holding unchanged" || bad "seeded own holding: ... the holding unchanged" "$(cat "$ST/rows/plugin-api.json")"
+eq  "seeded own holding: ... nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create|abandon|state-stored-set' "$ST/calls.log")"
+if [ -e "$CBRIEF" ]; then bad "seeded own holding: ... no brief" "$CBRIEF"; else ok "seeded own holding: ... no brief"; fi
+# The same re-brief with run-facts failing: exit 2, nothing written.
+reset "$(jq -c '.role_change = "director"' <<<"$INPUT_OWN")"; export RECORD_ROLE=manager CL_FACTS_RC=2
+seed_own_holding
+run --rebrief >/dev/null 2>"$T/err"; eq "seeded own holding, run-facts exit 2: a role_change --rebrief exits 2" 2 "$?"
+has "seeded own holding, run-facts exit 2: ... naming run-facts and its exit" "$(cat "$T/err")" "coord-log.sh run-facts exit 2"
+cmp -s "$ST/rows/plugin-api.json" "$T/seeded-row.json" && ok "seeded own holding, run-facts exit 2: ... the holding unchanged" || bad "seeded own holding, run-facts exit 2: ... the holding unchanged" "$(cat "$ST/rows/plugin-api.json")"
+if [ -e "$CBRIEF" ]; then bad "seeded own holding, run-facts exit 2: ... no brief" "$CBRIEF"; else ok "seeded own holding, run-facts exit 2: ... no brief"; fi
+# A held lane, another roadmap: the role_change re-brief goes through.
+reset "$(jq -c '.role_change = "director" | .entry_args = ["docs/roadmaps/ROADMAP-sub.md"]' <<<"$INPUT_OWN")"; export RECORD_ROLE=manager
+seed_own_holding
+run --rebrief >/dev/null 2>"$T/err"; eq "seeded lane: a role_change --rebrief of another roadmap exits 0" 0 "$?"
+eq  "seeded lane: ... rendering --role director and the change flags" \
+    'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-sub.md --role director --role-change-by lane-coord --role-change-source dispatcher` in acme/widgets.' "$(role_line)"
+unset CL_FACTS_RC
+fi
+
 
 unset RECORD_ROLE RECORD_ADDRESS NIWA_HELP
 
