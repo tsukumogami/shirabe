@@ -500,7 +500,12 @@ the prompt the owner answered. It never takes the answer as text.
 `undecided` or `provisional`. It takes `provisional` only from a session that
 declares itself unattended and calls the choice cheap to undo; it checks that
 those declarations are consistent, not that they are true. An undecided attempt is what `raise --attempt` rests a question
-on. A session holding a question has three more: `question pass-up` hands it
+on. `question precedent` lists the owner's answers in effect in a session's
+chain, optionally for one label, each in the form `--basis` takes, so a
+session settles a matter the owner already answered without raising it
+again; it writes nothing. `question withdraw` closes a question the raiser,
+or a session continuing it, no longer needs answered, and takes a reason. A
+session holding a question has three more: `question pass-up` hands it
 to the session's own dispatcher or the owner, keeping its identity, and only
 on that session's own undecided attempt at it; `question settle` answers it as
 the session, and records a relayed "the owner said" as the session's own
