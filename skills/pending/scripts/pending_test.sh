@@ -49,7 +49,7 @@
 #   listing, settle, no-prompt, four-then-two, bare, answer, provisional or
 #   need. With none, every group runs, in that order.
 #   shirabe from SHIRABE_BIN, the tree's target/release/shirabe, or PATH;
-#   koto 0.43.0 or later on PATH; jq.
+#   koto on PATH, at least the minimum assert-koto-floor.sh names; jq.
 #
 # Exit codes:
 #   0 -- all cases pass
