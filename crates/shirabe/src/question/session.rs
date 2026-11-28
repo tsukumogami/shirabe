@@ -291,7 +291,7 @@ pub fn latest_turn<R: BufRead>(mut reader: R) -> Option<String> {
         if n as u64 > MAX_LINE && line.last() != Some(&b'\n') {
             // An over-long line: skip the rest of it.
             let mut sink = Vec::new();
-            (&mut reader).read_until(b'\n', &mut sink).ok()?;
+            reader.read_until(b'\n', &mut sink).ok()?;
             continue;
         }
         let Ok(e) = serde_json::from_slice::<Value>(&line) else {
