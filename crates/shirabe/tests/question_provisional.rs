@@ -252,6 +252,15 @@ fn a_second_review_returns_the_same_question_and_raises_nothing() {
         "attempts/manager",
         json!({"v": 1, "at": "manager", "attempts": [awaiting], "unreadable": []}).to_string(),
     );
+    // The review question koto names is still open: nobody withdrew it.
+    s.write(
+        "history/sid-manager_000000000009",
+        json!({"v": 1, "identity": "sid-manager/000000000009",
+               "raiser": {"name": "manager", "id": "sid-manager"},
+               "question": {"id": "000000000009"}, "open": true,
+               "answer": null, "entries": []})
+        .to_string(),
+    );
     let out = s
         .cmd(&[
             "provisional",
