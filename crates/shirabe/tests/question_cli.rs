@@ -164,7 +164,9 @@ fn pending_degrades_with_a_marker_when_the_precedent_read_fails() {
 fn question_usage_errors_exit_2() {
     let s = Standin::new();
     s.cmd(&["raise"]).assert().code(2);
-    s.cmd(&["pending"]).assert().code(2);
+    // `pending` alone is valid now that --in may be left off; an unknown flag
+    // is still a usage error.
+    s.cmd(&["pending", "--frobnicate"]).assert().code(2);
     s.cmd(&["frobnicate"]).assert().code(2);
     assert!(s.log().is_empty());
 }

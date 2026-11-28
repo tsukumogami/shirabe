@@ -78,7 +78,11 @@ fn decision_id_ok(s: &str) -> bool {
 }
 
 /// `<session>:<decision id>`, both in koto's shape.
-fn parse_ref<'a>(field: &str, flag: &str, s: &'a str) -> Result<(&'a str, &'a str), Failure> {
+pub(super) fn parse_ref<'a>(
+    field: &str,
+    flag: &str,
+    s: &'a str,
+) -> Result<(&'a str, &'a str), Failure> {
     match s.split_once(':') {
         Some((sess, id)) if name_ok(sess) && decision_id_ok(id) => Ok((sess, id)),
         _ => Err(Failure::refused(

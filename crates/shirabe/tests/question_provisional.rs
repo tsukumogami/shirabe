@@ -1,0 +1,268 @@
+//! `shirabe question provisional`: the listing of provisional decisions at
+//! and below a session, and the review question for one.
+
+mod question_support;
+
+use question_support::{json, Standin};
+use serde_json::{json, Value};
+
+const REASON: &str = "chosen: cache_entries; undo: cheap: a rename touches one migration; ground: ";
+
+fn provisional(session: &str, id: &str, time: &str, review: Value, relation: &str) -> Value {
+    json!({
+        "id": id, "session": session, "identity": format!("sid-{session}/{id}"),
+        "result": "provisional", "what": "table name", "time": time,
+        "relation": relation, "question": null, "questions": [],
+        "review": review, "status": "in-effect",
+    })
+}
+
+fn show_judgment(s: &Standin, session: &str, id: &str, result: &str) {
+    s.write(
+        &format!("show/{session}_{id}"),
+        json!({"v": 1, "id": id, "session": session, "decision": {
+            "id": id, "kind": "judgment", "outcome": "settled", "reason": REASON,
+            "subject": {"what": "table name", "result": result},
+        }})
+        .to_string(),
+    );
+}
+
+/// worker's three provisional decisions as manager's position reads them:
+/// one awaiting review, one reviewed, one reversed.
+fn three(s: &Standin) {
+    let awaiting = provisional("worker", "000000000003", "2026-11-27T10:00:00Z", json!({"state": "awaiting", "question": null}), "below");
+    let reviewed = provisional("worker", "000000000001", "2026-11-27T08:00:00Z", json!({"state": "reviewed", "question": "sid-manager/000000000007", "answer": {"text": "Confirm", "reading": "verified", "decider": {"kind": "person", "handle": "owner"}}}), "below");
+    let reversed = provisional("worker", "000000000002", "2026-11-27T09:00:00Z", json!({"state": "reversed", "question": "sid-manager/000000000008", "answer": {"text": "Overturn", "reading": "verified", "decider": {"kind": "person", "handle": "owner"}}}), "below");
+    s.write(
+        "attempts/manager",
+        json!({"v": 1, "at": "manager", "attempts": [reversed, awaiting, reviewed], "unreadable": []}).to_string(),
+    );
+    s.write(
+        "attempts-awaiting/manager",
+        json!({"v": 1, "at": "manager", "attempts": [awaiting], "unreadable": []}).to_string(),
+    );
+    for id in ["000000000001", "000000000002", "000000000003"] {
+        show_judgment(s, "worker", id, "provisional");
+    }
+}
+
+fn without_ages(mut v: Value) -> Value {
+    for d in v["decisions"].as_array_mut().unwrap() {
+        d.as_object_mut().unwrap().remove("age_seconds");
+    }
+    v
+}
+
+#[test]
+fn the_awaiting_listing_prints_each_decision_with_its_fields() {
+    let s = Standin::new();
+    three(&s);
+    let out = s
+        .cmd(&["provisional", "--in", "manager", "--awaiting-review"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    let ds = j["decisions"].as_array().unwrap();
+    assert_eq!(ds.len(), 1, "{j}");
+    let d = &ds[0];
+    assert_eq!(d["entry"], json!("worker:000000000003"));
+    assert_eq!(d["session"], json!("worker"));
+    assert_eq!(d["what"], json!("table name"));
+    assert_eq!(d["chosen"], json!("cache_entries"));
+    assert_eq!(d["undo_reason"], json!("a rename touches one migration"));
+    assert_eq!(d["review_state"], json!("awaiting"));
+    assert_eq!(d["below"], json!(true));
+    assert!(d["age_seconds"].as_i64().unwrap() > 0);
+    assert!(s.log().iter().any(|l| l == "decisions attempts --at manager --result provisional --awaiting-review"), "{:?}", s.log());
+    assert!(s.writes().is_empty());
+}
+
+#[test]
+fn the_full_listing_prints_reviewed_and_reversed_most_recent_last() {
+    let s = Standin::new();
+    three(&s);
+    let run = || {
+        json(
+            &s.cmd(&["provisional", "--in", "manager"])
+                .assert()
+                .success()
+                .get_output()
+                .stdout,
+        )
+    };
+    let (a, b) = (run(), run());
+    assert_eq!(without_ages(a.clone()), without_ages(b), "same apart from ages");
+    let entries: Vec<&str> = a["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["entry"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        entries,
+        ["worker:000000000001", "worker:000000000002", "worker:000000000003"]
+    );
+    let reviewed = &a["decisions"][0];
+    assert_eq!(reviewed["review_state"], json!("reviewed"));
+    assert_eq!(reviewed["review"]["answer"]["text"], json!("Confirm"));
+    assert_eq!(reviewed["overturned"], json!(false));
+    let reversed = &a["decisions"][1];
+    assert_eq!(reversed["review_state"], json!("reversed"));
+    assert_eq!(reversed["overturned"], json!(true));
+    assert_eq!(reversed["session"], json!("worker"));
+    assert!(s.writes().is_empty());
+}
+
+#[test]
+fn the_listing_reads_at_the_position_it_is_given() {
+    let s = Standin::new();
+    s.write(
+        "attempts/worker",
+        json!({"v": 1, "at": "worker", "attempts": [provisional("worker", "000000000003", "2026-11-27T10:00:00Z", json!({"state": "awaiting", "question": null}), "at")], "unreadable": []}).to_string(),
+    );
+    show_judgment(&s, "worker", "000000000003", "provisional");
+    let out = s
+        .cmd(&["provisional", "--in", "worker"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["at"], json!("worker"));
+    assert_eq!(j["decisions"][0]["below"], json!(false));
+}
+
+#[test]
+fn an_unknown_session_exits_4_and_an_old_koto_exits_3() {
+    let s = Standin::new();
+    s.write(
+        "fail",
+        "decisions attempts|session_not_found|no session named nobody|at\n",
+    );
+    s.cmd(&["provisional", "--in", "nobody"]).assert().code(4);
+    let s = Standin::new();
+    s.write("version", "0.41.0");
+    s.cmd(&["provisional", "--in", "manager"]).assert().code(3);
+}
+
+#[test]
+fn review_raises_one_owner_question_with_confirm_and_overturn() {
+    let s = Standin::new();
+    three(&s);
+    let out = s
+        .cmd(&["provisional", "--review", "worker:000000000003", "--in", "manager"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["raised"], json!(true));
+    assert_eq!(j["recipient"], json!("person:owner"));
+    assert_eq!(j["entry"], json!("worker:000000000003"));
+    let identity = j["identity"].as_str().unwrap();
+    let w = s.writes();
+    let rec: Vec<&String> = w.iter().filter(|l| l.starts_with("decisions record")).collect();
+    assert_eq!(rec.len(), 1, "{w:?}");
+    assert!(rec[0].starts_with("decisions record manager "), "{}", rec[0]);
+    assert!(rec[0].contains("--basis worker:000000000003"), "{}", rec[0]);
+    assert!(rec[0].contains("--subject recipient=person:owner"), "{}", rec[0]);
+    let stored: Value = serde_json::from_slice(
+        &std::fs::read(s.data.join("content").join(identity.replace('/', "_"))).unwrap(),
+    )
+    .unwrap();
+    let labels: Vec<&str> = stored["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["Confirm", "Overturn"]);
+    let text = stored.to_string();
+    assert!(text.contains("table name") && text.contains("cache_entries"), "{text}");
+}
+
+#[test]
+fn a_second_review_returns_the_same_question_and_raises_nothing() {
+    let s = Standin::new();
+    let awaiting = provisional("worker", "000000000003", "2026-11-27T10:00:00Z", json!({"state": "awaiting", "question": "sid-manager/000000000009"}), "below");
+    s.write(
+        "attempts/manager",
+        json!({"v": 1, "at": "manager", "attempts": [awaiting], "unreadable": []}).to_string(),
+    );
+    let out = s
+        .cmd(&["provisional", "--review", "worker:000000000003", "--in", "manager"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["identity"], json!("sid-manager/000000000009"));
+    assert_eq!(j["raised"], json!(false));
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn review_refuses_a_reviewed_a_non_provisional_and_an_outside_entry() {
+    // Already reviewed.
+    let s = Standin::new();
+    three(&s);
+    s.cmd(&["provisional", "--review", "worker:000000000001", "--in", "manager"])
+        .assert()
+        .code(1);
+    assert!(s.writes().is_empty());
+    // Not a provisional judgment: koto lists no such attempt, and its show
+    // reads as decided.
+    let s = Standin::new();
+    show_judgment(&s, "worker", "000000000005", "decided");
+    let out = s
+        .cmd(&["provisional", "--review", "worker:000000000005", "--in", "manager"])
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    assert!(json(&out.stdout)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("not a provisional judgment"));
+    assert!(s.writes().is_empty());
+    // Provisional, but outside manager's position.
+    let s = Standin::new();
+    show_judgment(&s, "elsewhere", "000000000005", "provisional");
+    let out = s
+        .cmd(&["provisional", "--review", "elsewhere:000000000005", "--in", "manager"])
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    assert!(json(&out.stdout)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("not at or below manager"));
+    assert!(s.writes().is_empty());
+    // Malformed.
+    let s = Standin::new();
+    s.cmd(&["provisional", "--review", "worker", "--in", "manager"])
+        .assert()
+        .code(1);
+}
+
+#[test]
+fn raise_still_refuses_a_provisional_attempt() {
+    let s = Standin::new();
+    s.write(
+        "attempts/solo",
+        json!({"v": 1, "in": "solo", "attempts": [{"id": "000000000001", "session": "solo", "result": "provisional", "what": "table name"}], "unreadable": []}).to_string(),
+    );
+    s.write("counter", "1");
+    let path = s.file(
+        "content.json",
+        std::fs::read(question_support::fixture("good.json")).unwrap(),
+    );
+    s.cmd(&["raise", "--in", "solo", "--content", &path, "--attempt", "000000000001"])
+        .assert()
+        .code(1);
+    assert!(s.writes().is_empty());
+}

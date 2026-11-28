@@ -328,15 +328,21 @@ REASON=$(printf '%s' "$LAST_REASON" | sed 's/.*"permissionDecisionReason":"\(.*\
 pos() { printf '%s' "$REASON" | awk -v s="$1" '{ print index($0, s) }'; }
 p1=$(pos "$REASON_FIRST")
 p2=$(pos "Do not open a question prompt again in this turn.")
-p3=$(pos "Hand the question to whoever dispatched this session, or record it by the means you already have, then continue with work that does not depend on the answer.")
-p4=$(pos "turn this guard off by setting SHIRABE_PRE_ACTION_HOOK to off")
-if [ "$p1" = 1 ] && [ "$p2" -gt "$p1" ] && [ "$p3" -gt "$p2" ] && [ "$p4" -gt "$p3" ]; then
-    pass "reason: denial, do not ask again, hand off and continue, the off switch, in that order"
+p3=$(pos "Record the question with shirabe question raise after recording your attempt to decide it, then continue with work that does not depend on the answer.")
+p4=$(pos "The person resolves what is waiting by typing /shirabe:pending in any session.")
+p5=$(pos "turn this guard off by setting SHIRABE_PRE_ACTION_HOOK to off")
+if [ "$p1" = 1 ] && [ "$p2" -gt "$p1" ] && [ "$p3" -gt "$p2" ] && [ "$p4" -gt "$p3" ] && [ "$p5" -gt "$p4" ]; then
+    pass "reason: denial, do not ask again, raise and continue, /shirabe:pending, the off switch, in that order"
 else
-    fail "reason: order" "positions $p1 $p2 $p3 $p4 in [$REASON]"
+    fail "reason: order" "positions $p1 $p2 $p3 $p4 $p5 in [$REASON]"
 fi
-n=$(printf '%s\n' "$REASON" | grep -c 'shirabe question\|shirabe:pending')
-[ "$n" = 0 ] && pass "reason: names no command that does not exist yet" || fail "reason: commands" "$n"
+n_raise=$(printf '%s\n' "$REASON" | grep -c 'shirabe question raise')
+n_pending=$(printf '%s\n' "$REASON" | grep -c 'shirabe:pending')
+if [ "$n_raise" = 1 ] && [ "$n_pending" = 1 ]; then
+    pass "reason: names shirabe question raise and /shirabe:pending"
+else
+    fail "reason: commands" "raise $n_raise, pending $n_pending"
+fi
 if grep -qF "$REASON" "$REPO_ROOT/README.md"; then
     pass "reason: README.md quotes it in full"
 else

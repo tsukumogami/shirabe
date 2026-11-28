@@ -1,0 +1,258 @@
+//! `shirabe question provisional`: the provisional decisions at and below a
+//! session, and the question that asks the owner to review one.
+//!
+//! A provisional decision is a judgment an unattended run recorded with
+//! `result` `provisional` (see `attempt.rs`): it stands until a person
+//! reviews it. koto lists such judgments with their review, and a question
+//! whose basis names one is its review question: when the owner answers it,
+//! koto moves the review from `awaiting` to `reviewed`, or to `reversed` when
+//! the answer overturns it. This module reads that state and never writes it.
+//!
+//! The review question is laid out from the judgment's stored fields, its
+//! session, id, `what` and recorded reason, with two constant options,
+//! `Confirm` first and `Overturn`. The other text is fixed: the command
+//! composes nothing from the decision beyond quoting those fields.
+
+use serde_json::{json, Map, Value};
+
+use super::{content, epoch_seconds, koto, ladder, now_seconds, record_question, Failure, OWNER};
+
+/// The review question's two options, in order, with their reasons.
+pub const REVIEW_OPTIONS: [(&str, &str); 2] = [
+    ("Confirm", "The decision stands as recorded."),
+    (
+        "Overturn",
+        "The decision is undone. Choose this, or answer in your own words with what to do instead.",
+    ),
+];
+
+/// The review question's fixed ask.
+pub const REVIEW_ASK: &str = "Confirm this provisional decision, or overturn it?";
+
+/// Why a session does not settle the review itself: fixed text.
+pub const REVIEW_GROUND: &str =
+    "A provisional decision stands only until a person reviews it; no session settles its review.";
+
+/// The parts of a provisional judgment's reason, as `attempt` lays it out:
+/// `chosen: <c>; undo: <u>: <reason>; ground: <g>`. A reason that does not
+/// read in that layout yields none of them; the reason is still printed.
+fn reason_parts(reason: &str) -> (Option<String>, Option<String>) {
+    let Some(rest) = reason.strip_prefix("chosen: ") else {
+        return (None, None);
+    };
+    let Some((chosen, rest)) = rest.split_once("; undo: ") else {
+        return (None, None);
+    };
+    let undo = rest
+        .rsplit_once("; ground: ")
+        .map_or(rest, |(u, _)| u)
+        .split_once(": ")
+        .map(|(_, r)| r.to_string());
+    (Some(chosen.to_string()), undo)
+}
+
+/// One listed decision, from an element of `koto decisions attempts` and the
+/// judgment's own reason read with `koto decisions show`.
+fn element(a: &Value, now: i64) -> Result<Option<(String, Value)>, Failure> {
+    let s = |k: &str| a.get(k).and_then(Value::as_str);
+    let (Some(session), Some(id)) = (s("session"), s("id")) else {
+        return Ok(None);
+    };
+    let time = s("time").unwrap_or("");
+    let shown = koto::run(&["decisions", "show", "--", session, id])?;
+    let reason = shown
+        .pointer("/decision/reason")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let (chosen, undo_reason) = reason_parts(&reason);
+    let review = a.get("review").cloned().unwrap_or(Value::Null);
+    let state = review.get("state").and_then(Value::as_str).unwrap_or("");
+    let mut e = Map::new();
+    e.insert("entry".into(), json!(format!("{session}:{id}")));
+    e.insert("session".into(), json!(session));
+    e.insert("id".into(), json!(id));
+    e.insert("identity".into(), a.get("identity").cloned().unwrap_or(Value::Null));
+    e.insert("what".into(), a.get("what").cloned().unwrap_or(Value::Null));
+    e.insert("chosen".into(), json!(chosen));
+    e.insert("undo_reason".into(), json!(undo_reason));
+    e.insert("reason".into(), json!(reason));
+    e.insert("time".into(), json!(time));
+    e.insert(
+        "age_seconds".into(),
+        json!(epoch_seconds(time).map(|t| (now - t).max(0))),
+    );
+    e.insert(
+        "below".into(),
+        json!(a.get("relation").and_then(Value::as_str) == Some("below")),
+    );
+    e.insert("review_state".into(), json!(state));
+    // A reversed review names the session whose decision was overturned:
+    // koto does not report it to that session (it raised no question).
+    e.insert("overturned".into(), json!(state == "reversed"));
+    e.insert("review".into(), review);
+    Ok(Some((time.to_string(), Value::Object(e))))
+}
+
+/// The provisional decisions at and below `at`, most recent last; with
+/// `awaiting`, only those still awaiting review. Reads only.
+pub fn list(at: &str, awaiting: bool) -> Result<Value, Failure> {
+    super::check_name("in", "--in", at)?;
+    koto::check_version()?;
+    let at_arg = format!("--at={at}");
+    let mut args = vec![
+        "decisions",
+        "attempts",
+        at_arg.as_str(),
+        "--result=provisional",
+    ];
+    if awaiting {
+        args.push("--awaiting-review");
+    }
+    let listed = koto::run(&args)?;
+    let now = now_seconds();
+    let mut rows: Vec<(String, String, Value)> = Vec::new();
+    for a in listed
+        .get("attempts")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    {
+        if a.get("result").and_then(Value::as_str) != Some("provisional") {
+            continue;
+        }
+        if let Some((time, e)) = element(a, now)? {
+            let key = e.get("entry").and_then(Value::as_str).unwrap_or("").to_string();
+            rows.push((time, key, e));
+        }
+    }
+    // Oldest first, so the most recent is last; ties by entry, for output
+    // that is the same from run to run.
+    rows.sort_by(|x, y| {
+        super::epoch_order(&x.0)
+            .cmp(&super::epoch_order(&y.0))
+            .then_with(|| x.1.cmp(&y.1))
+    });
+    Ok(json!({
+        "v": 1,
+        "at": at,
+        "awaiting_review": awaiting,
+        "decisions": rows.into_iter().map(|r| r.2).collect::<Vec<_>>(),
+        "unreadable": listed.get("unreadable").cloned().unwrap_or_else(|| json!([])),
+    }))
+}
+
+/// Raise, in `in_`, the question asking the owner to review the provisional
+/// judgment `target` (`<session>:<decision id>`), or return the one already
+/// raised. Refused (exit 1, nothing written) when `target` is not a
+/// provisional judgment, is already reviewed, or is not at or below `in_`.
+pub fn review(in_: &str, target: &str) -> Result<Value, Failure> {
+    super::check_name("in", "--in", in_)?;
+    koto::check_version()?;
+    let (session, id) = ladder::parse_ref("review", "--review", target)?;
+    let refuse = |why: String| {
+        Failure::refused("review", why).with("entry", json!(target))
+    };
+    let at_arg = format!("--at={in_}");
+    let listed = koto::run(&[
+        "decisions",
+        "attempts",
+        &at_arg,
+        "--result=provisional",
+    ])?;
+    let found = listed
+        .get("attempts")
+        .and_then(Value::as_array)
+        .and_then(|v| {
+            v.iter().find(|a| {
+                a.get("session").and_then(Value::as_str) == Some(session)
+                    && a.get("id").and_then(Value::as_str) == Some(id)
+            })
+        })
+        .cloned();
+    let Some(attempt) = found else {
+        // Say which refusal it is: no such entry, not provisional, or
+        // provisional but outside this session's position.
+        return Err(match koto::run(&["decisions", "show", "--", session, id]) {
+            Err(r) if r.not_found() => refuse(format!("{target} names no recorded entry")),
+            Err(r) => Failure::koto(&r),
+            Ok(shown) => {
+                let provisional = shown.pointer("/decision/kind").and_then(Value::as_str)
+                    == Some("judgment")
+                    && shown.pointer("/decision/subject/result").and_then(Value::as_str)
+                        == Some("provisional");
+                if provisional {
+                    refuse(format!(
+                        "{target} is not at or below {in_}; a review question is raised by a session whose position holds the decision"
+                    ))
+                } else {
+                    refuse(format!("{target} is not a provisional judgment"))
+                }
+            }
+        });
+    };
+    let review = attempt.get("review").cloned().unwrap_or(Value::Null);
+    let state = review.get("state").and_then(Value::as_str).unwrap_or("");
+    if state != "awaiting" {
+        return Err(refuse(format!(
+            "{target} is already reviewed (its review reads {state:?}); nothing was raised"
+        )));
+    }
+    if let Some(q) = review.get("question").and_then(Value::as_str) {
+        // A review question is already open: return it, raise nothing.
+        return Ok(json!({
+            "v": 1,
+            "identity": q,
+            "entry": target,
+            "raised": false,
+        }));
+    }
+    let what = attempt.get("what").and_then(Value::as_str).unwrap_or("");
+    let shown = koto::run(&["decisions", "show", "--", session, id])?;
+    let reason = shown
+        .pointer("/decision/reason")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let label = format!(
+        "provisional review {}",
+        attempt
+            .get("identity")
+            .and_then(Value::as_str)
+            .unwrap_or(target)
+    );
+    let input = json!({
+        "context": format!("A provisional decision recorded in an unattended run, {target}: {what}"),
+        "problem": format!("Recorded reason: {reason}"),
+        "question": REVIEW_ASK,
+        "options": REVIEW_OPTIONS
+            .iter()
+            .map(|(label, reason)| json!({"label": label, "reason": reason}))
+            .collect::<Vec<_>>(),
+        "ground": REVIEW_GROUND,
+        "waiting": [],
+        "label": label,
+    });
+    let bytes = serde_json::to_vec(&input).expect("JSON serializes");
+    let content = content::parse_input(&bytes)?;
+    let owner = format!("person:{OWNER}");
+    let mut out = record_question(in_, &content, &owner, false, Some(target), None)?;
+    if let Some(o) = out.as_object_mut() {
+        o.remove("attempt");
+        o.insert("entry".into(), json!(target));
+        o.insert("raised".into(), json!(true));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_reason_reads_back_in_attempt_layout() {
+        let (c, u) = reason_parts("chosen: cache_entries; undo: cheap: a rename; ground: ");
+        assert_eq!(c.as_deref(), Some("cache_entries"));
+        assert_eq!(u.as_deref(), Some("a rename"));
+        assert_eq!(reason_parts("free text"), (None, None));
+    }
+}

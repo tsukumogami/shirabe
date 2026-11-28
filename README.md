@@ -455,7 +455,7 @@ the session as the denied question call, with this reason, and searching a
 session's record for the reason's first sentence finds every denial. The
 reason, in full:
 
-> A question prompt was denied because no person typed the message that started this turn. Do not open a question prompt again in this turn. Hand the question to whoever dispatched this session, or record it by the means you already have, then continue with work that does not depend on the answer. The person running this host can turn this guard off by setting SHIRABE_PRE_ACTION_HOOK to off in the env block of their Claude Code settings.
+> A question prompt was denied because no person typed the message that started this turn. Do not open a question prompt again in this turn. Record the question with shirabe question raise after recording your attempt to decide it, then continue with work that does not depend on the answer. The person resolves what is waiting by typing /shirabe:pending in any session. The person running this host can turn this guard off by setting SHIRABE_PRE_ACTION_HOOK to off in the env block of their Claude Code settings.
 
 `hooks/question-guard_test.sh` runs the guard against fixtures copied from the
 harness's own hook inputs and session records. Each fixture's
