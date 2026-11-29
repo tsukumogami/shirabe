@@ -253,6 +253,22 @@ Two choices are settled here. Facts that can't be read exit 2, not 1: it is a fa
 
 **Files**: `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/dispatch-worker_test.sh`, `skills/coordinate/scripts/coordinate-takeover_engine_test.sh`, `skills/coordinate/references/brief-template.md`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`
 
+**How each criterion behaves on the base commit**:
+
+1. Own roadmap, role row: base exits 0 and launches; fails on base.
+2. Own roadmap, no row: base names `state-stored-set.sh`; fails on base.
+3. Facts over session name: base reads the name; all three halves fail on base.
+4. Own discipline, both orders: base gives the first-token message; fails on base.
+5. Not-own discipline and lanes: regression guard, passes on both.
+6. Unreadable facts: lane half fails on base; worker half is a guard.
+7. Worker and lane roles: regression guard.
+8. Re-brief and re-leg read neither: regression guard.
+9. `role_change`: the seeded own-scope re-brief fails on base; the rest are guards.
+10. Docs: each grep fails on base.
+11. Compat and suites: the compat check fails until the digest is re-recorded.
+
+R10 is by definition "unchanged", so criteria 5, 7 and 8 can't fail on the base commit; they're the guards the earlier steps also carry. The failing cases R11 asks for are 1 to 4, 6, 9 and 10.
+
 ## Implementation Sequence
 
 The steps run in order where they depend on each other, and in parallel where
