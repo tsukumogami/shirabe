@@ -57,7 +57,9 @@
 # Usage: bash skills/execute/scripts/decide-first-routes_test.sh
 #   The merge-base is taken with DECIDE_FIRST_BASE, else origin/$GITHUB_BASE_REF,
 #   else origin/main; the comparisons are skipped, saying so, when it or
-#   execute.md at it can't be read.
+#   execute.md at it can't be read. Under CI a shallow clone, or one with no
+#   merge-base, is first fetched with the base ref's full history, so the pin
+#   to the commit that added decide_first can read it on a push to main.
 #
 # Exit codes: 0 all cases pass (or jq is absent, every case skipped); 1 a
 # case failed.

@@ -35,7 +35,9 @@
 #               decide_first, the comparison is pinned to history: the commit
 #               that added decide_first to scope.md against its parent. With
 #               neither it is skipped with a reason, and under CI
-#               (GITHUB_ACTIONS) it fails.
+#               (GITHUB_ACTIONS) it fails. Under CI a shallow clone, or one
+#               with no merge-base, is first fetched with the base ref's full
+#               history, so the pin can read it on a push to main.
 #   one script  the attempt_recorded gates of work-on.md, execute.md and
 #               scope.md run the same script path.
 #   earlier     a session opened on the merge-base's scope.md, with the
