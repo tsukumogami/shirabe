@@ -632,7 +632,7 @@ own_scope() {
     [ -n "$name" ] || die 2 "coord-log.sh run-facts names no scope name"
     case "$scope" in
         roadmap)
-            pos=$(jq -r '(.entry_args // [])[0] // "" | strings' "$INPUT" 2>/dev/null) || pos=""
+            pos=$(jq -r '(.entry_args // [])[0] // "" | strings' "$INPUT") || pos=""
             case "$pos" in '' | -*) return 0 ;; esac
             slug=$(basename -- "$pos" .md)
             slug=$(bash "$HERE/coord-log.sh" slug --scope roadmap --name "${slug#ROADMAP-}") || die 2 "cannot derive the scope slug of $pos"
