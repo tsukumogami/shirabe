@@ -209,9 +209,15 @@ name could be read.
 
 **R3. Whose sessions are read.** Every command in this PRD finds sessions in
 two steps. First, a name-shape filter over the store's list of session names
-picks the candidates; this step opens no session file. Second, the command
-reads a candidate's recorded koto machine id, and reads further only a
-candidate whose machine id is the host's. So a session whose name isn't
+picks the candidates; this step opens no session file. Second, for each
+candidate the command needs, it reads the candidate's recorded koto machine
+id, and reads further only a candidate whose machine id is the host's. The
+listing and completion need every candidate. The seat view needs only the
+named seat's holder and the candidates the seat reader links into its tree,
+so it reads no machine id for a candidate outside the tree (R6). `--session`
+needs only the named session, which must itself be a candidate of this host:
+a name that isn't seat-shaped, or whose machine id isn't the host's, exits 4
+with `unknown_name` exactly as a name the store doesn't hold (R25). So a session whose name isn't
 seat-shaped, which includes every anchor session and a session from a koto
 template that isn't shirabe's under its default name, adds no file read and
 never appears; a candidate whose machine id isn't the host's adds only the
@@ -326,7 +332,13 @@ reports-to row, when present, is shown as a recorded fact on that lane and
 not drawn as a tree edge.
 
 **R12. "No recorded parent".** A seat whose seat reader reports no parent
-reads "no recorded parent". No output of any command in this PRD contains
+reads "no recorded parent". In the document, such a seat's `seat_parent`
+holds the seat reader's own value, the string `none`, which is a recorded
+answer and not a missing fact, and the print renders it as "no recorded
+parent". A seat with no direct reports has an empty `direct_reports` list.
+A lane's reports-to row (R11) is a fact named `reports_to` whose value is
+the recorded text, null with "not recorded" when the lane's record holds
+none, and it never sets `seat_parent`. No output of any command in this PRD contains
 "dispatched by hand" or "started by a person", and the view doesn't imply who
 started a seat.
 
@@ -436,8 +448,8 @@ the shape changed; the document never uses one for the other.
 `seat_` field the seat reader prints for that seat (`seat_name`,
 `seat_role`, `seat_parent`, `seat_holder`, `seat_unit` and `seat_kind`),
 under the same names and with the same values, except where R13 or R14 makes
-one null with a reason; the facts R7, R8, R9, R10 and R11 show; its direct
-reports by seat name; `visibility` (R24); `withheld` (R36), false for every
+one null with a reason; the facts R7, R8, R9, R10 and R11 show;
+`direct_reports`, its direct reports' seat names in seat name order (R12); `visibility` (R24); `withheld` (R36), false for every
 entry that isn't withheld; `position`, the entry's 0-based index in the
 document's order; and `depth`. In a seat view, `depth` follows the Terms
 (the named seat 0, each level under it 1 more). In a listing, which draws no
@@ -1143,6 +1155,32 @@ the store between two of them.
       null exactly when `value` is; and a composed line's fact has the
       source "composed by shirabe" and the newest `recorded_at` of the facts
       it's composed from. (R34)
+- [ ] AC73. With the completion script sourced and the koto store root made
+      unreadable, pressing the completion key after `shirabe dashboard `
+      offers no names, leaves the command line byte-identical to what was
+      typed, prints nothing to the terminal, and changes no file under the
+      store root. (R5)
+- [ ] AC74. In a seat-view document of the fixture: the hand-started seat's
+      `seat_parent` is the string `none` and its print reads "no recorded
+      parent"; a worker seat with no reports has `direct_reports` equal to
+      `[]`; a lane whose record holds a reports-to row has a `reports_to`
+      fact holding that text and `seat_parent` `none`; and a lane whose
+      record holds none has `reports_to` null with "not recorded". (R11, R12,
+      R20)
+- [ ] AC75. A coordinator record holding a settled decision, a work item a
+      holding already holds, a holding with a verified head but no kept pull
+      request link, and a holding with a kept link but an empty verified
+      head prints a table where the settled decision has no row, the held
+      work item appears only in the ongoing pile and not in not yet
+      assigned, and both partial holdings appear in ongoing and not in ready
+      to merge. (R10)
+- [ ] AC76. `shirabe dashboard --session <name>` for a session of this host
+      whose name isn't seat-shaped, and for a seat-shaped session whose
+      machine id isn't the host's, each exits 4 with an error document whose
+      `code` is `unknown_name`, identical apart from the name to the one for
+      a name the store doesn't hold; and a seat view run under a logging
+      koto stand-in reads no machine id for the fixture's candidate sessions
+      outside the named seat's tree. (R3, R22, R25)
 
 ## Out of Scope
 
