@@ -745,10 +745,13 @@ eq "age_minutes: whole minutes since, null when the time doesn't read" "[90,null
 probs() { jq -nc -L "$HERE" --argjson e "$1" --arg t "${2:-a person}" "include \"state-schema\"; \$e | escalation_problems(\$t) | length"; }
 eq "escalation_problems: an old entry passing the old checks passes" 0 "$(probs "$(entry 1 coordinator-verdict "$ESC")")"
 for k in recommendation reason context problem grounds; do
-    eq "escalation_problems: an old entry with a blank $k fails, as before" true "$(probs "$(entry 1 coordinator-verdict "$ESC + {$k: \" \"}")" | jq '. > 0')"
+    M_BLANK="$ESC + {$k: \" \"}"
+    eq "escalation_problems: an old entry with a blank $k fails, as before" true "$(probs "$(entry 1 coordinator-verdict "$M_BLANK")" | jq '. > 0')"
 done
-eq "escalation_problems: an old entry whose recommendation isn't an option fails" true "$(probs "$(entry 1 coordinator-verdict "$ESC + {recommendation: \"ship later\"}")" | jq '. > 0')"
-eq "escalation_problems: an old entry with an option unexplained fails" true "$(probs "$(entry 1 coordinator-verdict "$ESC + {options: \"keep option d and ship\nswitch to option c -- versions pin\"}")" | jq '. > 0')"
+M_REC_LATER="$ESC + {recommendation: \"ship later\"}"
+eq "escalation_problems: an old entry whose recommendation isn't an option fails" true "$(probs "$(entry 1 coordinator-verdict "$M_REC_LATER")" | jq '. > 0')"
+M_OPT_UNEXPLAINED="$ESC + {options: \"keep option d and ship\nswitch to option c -- versions pin\"}"
+eq "escalation_problems: an old entry with an option unexplained fails" true "$(probs "$(entry 1 coordinator-verdict "$M_OPT_UNEXPLAINED")" | jq '. > 0')"
 eq "escalation_problems: an old entry for another target fails" true "$(probs "$(entry 1 coordinator-verdict "$ESC")" "coordinator ws" | jq '. > 0')"
 # Built outside the command substitutions: bash 3.2 mis-parses an escaped
 # quote inside "$(cmd "...")" written inline.
