@@ -134,6 +134,10 @@ PENDING="{\"questions\":[{\"identity\":\"$QD\",\"waiting\":5},{\"identity\":\"$Q
 case_run "[$(HELD 3 "$QA"), $(HELD 4 "$QB"), $(HELD 5 "$QC"), $(HELD 6 "$QD"), $(HELD 7 "$QE")]" "escalate 5" escalate escalation
 eq "escalation: the routed entry and the next lowest, four at most" "entries:5@1.3@1.4@1.6@1" "$(printf '%s' "$OUT" | tr ' ' '\n' | grep '^entries:')"
 eq "escalation: rendered in pending's order, the unlisted after by identity" "question render $QD $QB $QA $QC --in $S" "$(calls render)"
+# A question pending lists under needs keeps its place in the order.
+PENDING="{\"questions\":[{\"identity\":\"$QB\",\"waiting\":2}],\"needs\":[{\"identity\":\"$QD\",\"waiting\":5}],\"v\":1}"
+case_run "[$(HELD 3 "$QA"), $(HELD 4 "$QB"), $(HELD 5 "$QC"), $(HELD 6 "$QD"), $(HELD 7 "$QE")]" "escalate 5" escalate escalation
+eq "escalation: one pending lists under needs follows its questions, before the unlisted" "question render $QB $QD $QA $QC --in $S" "$(calls render)"
 PENDING=
 
 refused() { # refused <name> <entry-json-array> <token> <state> <kind> [reports-to]

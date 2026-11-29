@@ -1729,6 +1729,7 @@ for c in \
     "scope|scope 72 decide-first-routes;coordinate 72 handoff-scope-contract;deliver 35 handoff-scope-contract" \
     "deliver|deliver 34 handoff-execute-contract;deliver 35 handoff-scope-contract;coordinate 70 handoff-deliver-contract" \
     "coordinate|coordinate 70 handoff-deliver-contract;coordinate 71 handoff-execute-contract;coordinate 72 handoff-scope-contract;coordinate 73 handoff-work-on-contract" \
+    "pending|pending 7 listing-five-sessions;pending 8 no-prompt-path;pending 9 bare-session-anchor;pending 10 provisional-review;pending 11 thin-skill" \
     "plan|"; do
     skill=${c%%|*}
     want=${c#*|}

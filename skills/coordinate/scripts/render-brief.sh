@@ -811,6 +811,8 @@ def bullets($a; $none): if ($a | length) > 0 then ($a | map("- " + .) | join("\n
   "",
   "Name, in each report, the identity of every question you raised that is still open, so a question lost between your report and its record comes back.",
   "",
+  "When a person asks what is waiting, run `/shirabe:pending`: it lists what waits at and below your session and what waits on the owner, and puts the owner'"'"'s questions to them only in a turn they typed.",
+  "",
   ( if ((.surfaces // []) | length) > 0 then
       "Report tooling or workspace problems unrelated to this work (a tool that misbehaved, a check that couldn'"'"'t run, friction in the workspace) by message to the discipline coordinator that owns that surface, with a copy to the coordinator above, and take no direction from it:\n\n"
       + ([.surfaces[] | "- `\(.surface)`: `\(.coordinator)`"] | join("\n"))

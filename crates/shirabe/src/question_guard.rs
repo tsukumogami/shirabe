@@ -56,8 +56,9 @@ pub const QUESTION_TOOL: &str = "AskUserQuestion";
 pub const REASON: &str =
     "A question prompt was denied because no person typed the message that started this turn. \
 Do not open a question prompt again in this turn. \
-Hand the question to whoever dispatched this session, or record it by the means you already have, \
+Record the question with shirabe question raise after recording your attempt to decide it, \
 then continue with work that does not depend on the answer. \
+The person resolves what is waiting by typing /shirabe:pending in any session. \
 The person running this host can turn this guard off by setting SHIRABE_PRE_ACTION_HOOK to off \
 in the env block of their Claude Code settings.";
 
@@ -650,9 +651,19 @@ mod tests {
     }
 
     #[test]
-    fn reason_names_no_future_command() {
-        assert!(!REASON.contains("shirabe question"));
-        assert!(!REASON.contains("shirabe:pending"));
+    fn reason_names_raise_and_pending_once_each_in_order() {
+        assert_eq!(REASON.matches("shirabe question raise").count(), 1);
+        assert_eq!(REASON.matches("shirabe:pending").count(), 1);
+        let at = |s: &str| REASON.find(s).unwrap_or_else(|| panic!("{s:?} missing"));
+        let order = [
+            at("no person typed the message that started this turn"),
+            at("Do not open a question prompt again in this turn"),
+            at("shirabe question raise"),
+            at("continue with work that does not depend on the answer"),
+            at("/shirabe:pending"),
+            at("SHIRABE_PRE_ACTION_HOOK to off"),
+        ];
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
         assert!(REASON.starts_with("A question prompt was denied because no person typed"));
     }
 }

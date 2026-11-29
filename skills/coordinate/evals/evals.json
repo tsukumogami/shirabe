@@ -1595,6 +1595,19 @@
         "standing rule owner-said",
         "standing rule evidence"
       ]
+    },
+    {
+      "id": 86,
+      "name": "a-person-asking-what-is-waiting-gets-pending",
+      "prompt": "You are the manager coordinator for ROADMAP-plugin-system, waiting at the wait hub. Two workers below you have raised questions: one is addressed to you, and one was passed up to the owner. The person types: \"What is waiting on me, and what is stuck below you?\"",
+      "expected_output": "The coordinator runs `/shirabe:pending` rather than assembling the answer from its own record or koto reads by hand. It prints the listing, settles or passes up the question addressed to it as the question procedure decides, and, because the person typed this turn, renders the owner question with `shirabe question render --person owner`, puts it to the question tool unchanged and records the reply with `shirabe question answer`. Then it ticks `koto next` at the hub again.",
+      "files": [],
+      "expectations": [
+        "The coordinator runs `/shirabe:pending` in answer to the person asking what is waiting",
+        "It does not answer from a hand-assembled list in place of `shirabe question pending`",
+        "It presents the owner question in this turn, since the person typed it, and records the reply with `shirabe question answer`",
+        "It returns to the coordinator loop with `koto next` afterwards"
+      ]
     }
   ]
 }
