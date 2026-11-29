@@ -163,7 +163,8 @@ exists:
   often, never less), it
   lists coordinate runs in the local koto store that aren't terminal, haven't
   been taken over, and whose driving session's transcript has had no turn for
-  two hours.
+  100 minutes. That leaves the ten-minute check interval and the send inside
+  R17's two hours.
 
 Every capture reads the run's ledger, key `telemetry/cuts-sent` in the
 coordinator run's koto context, and sends only cuts not on it. A cut's id is
@@ -453,7 +454,7 @@ No match means the removed session drove no coordinator, and nothing is sent.
 **The stale-run check.** It uses the same listing, keeps the runs whose
 header execution directory is inside the checking coordinator's own
 workspace root, and treats a run as stale when its recorded driver's
-transcript has had no turn for two hours. It reads that run's ledger and
+transcript has had no turn for 100 minutes. It reads that run's ledger and
 writes it after a send, as `reap` does.
 
 **The ledger.** Key `telemetry/cuts-sent` in the coordinator run's koto
@@ -713,10 +714,12 @@ design, each in one line:
 
 - A compaction's record waits for the session's next pass through
   `pick_facts` or `take_report`. A coordinator that compacts and then sits in
-  `wait` with no event for longer than 15 minutes sends late.
+  `wait` with no event for longer than 15 minutes sends late. R17 names this
+  case and lets its record wait for that pass.
 - The stale-run check needs some coordinator on the host to be running its
   loop. A host where the only coordinator died and nothing reaps it has no
-  one to send its crash.
+  one to send its crash until a coordinator there runs again, which R17 also
+  names.
 - Per-item tokens are byte-apportioned estimates. Their sum is exact; a
   single item's figure isn't.
 - The rule table has to keep up with how coordinators read. A new kind of

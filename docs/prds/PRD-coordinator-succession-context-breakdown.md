@@ -200,7 +200,13 @@ home-directory path.
 
 **R17. Delay.** A record reaches the backend within 15 minutes of its
 cut. A crash's record arrives within 15 minutes of the session's removal,
-or within two hours of its last turn when it is never removed.
+or within two hours of its last turn when it is never removed and another
+coordinator on the same machine is running its loop. Two cases are
+exempt from these limits and are sent at the next chance instead: a
+compaction followed by a wait that receives no event, sent on the
+session's next pass through its loop, and a never-removed crash on a
+machine where no other coordinator is running, sent when one next runs
+there.
 
 **R18. Fails quietly.** A capture that fails, or a backend that's
 unreachable, makes a handover, compaction or teardown take at most 5
@@ -267,11 +273,13 @@ ran the lineage.
 - [ ] A coordinator killed with a signal and removed has a `crash`
   record within 15 minutes of removal, with timing, sizes and a
   breakdown that meets R6 when its transcript survives. One killed and
-  never removed has a record within two hours of its last turn. One
+  never removed, while another coordinator on the same machine runs its
+  loop, has a record within two hours of its last turn. One
   whose transcript is deleted before capture still has timing and cause
   (R11, R17).
 - [ ] Every non-crash record in a day's test run arrives within 15
-  minutes of its cut (R17).
+  minutes of its cut, apart from a compaction followed by a wait with no
+  event, which arrives on the session's next loop pass (R17).
 - [ ] A query joining one record to a succession event fixture on
   session and time within one minute returns exactly one match (R12).
 - [ ] Running the capture twice over the same saved transcript gives
@@ -315,7 +323,8 @@ ran the lineage.
 - **The BRIEF's question on crash timing** is settled by R3 and R17: a
   crash is any stop with no handover, compaction or finish, and its
   record is due 15 minutes after removal, or two hours after the last
-  turn for a session never removed. A longer window was
+  turn for a session never removed, with the two exempt cases R17
+  names. A longer window was
   rejected because a lineage's day would stay incomplete too long.
 - **The BRIEF's question on what to join to** is settled by R12: the
   record stands on its own and joins by session and time once the
