@@ -51,54 +51,17 @@ loop. The runtime's own telemetry has neither per-item sizes nor cut markers,
 so the breakdown has to be computed on the host from these two sources and
 leave as content-free numbers and labels.
 
-What the requirements ask of the technical approach:
-
-- **One record per cut, whichever path sees it.** Each cut produces exactly
-  one record; a second capture path that sees the same cut adds nothing.
-- **Identity without names.** Each record names the session it ends, the role
-  (director or manager), a lineage key shared by every session of the run and
-  built from no instance or session name, and, for a handover, the
-  successor's session once it starts.
-- **One cause per cut.** `finish` for a run that reached its end and `crash`
-  for a session that stopped with no handover, compaction or finish, even
-  after a context-limit notice; otherwise `context-limit` when the runtime's
-  context-limit notice is in one of the interval's last five turns, the cut's
-  own turn counting as the last; otherwise `compaction` or `handover`.
-- **Timing and sizes.** The interval's wall time, ticks and turns, the context
-  at its last turn, and the context at the first turn after the cut (the
-  compacted session's next turn, or the successor's first), marked absent
-  rather than zero for a finish or a crash.
-- **A breakdown by source.** The context at the interval's last turn split
-  into fixed classes, each item in exactly one: `read-in` (with parts
-  `harness-baseline`, `skill-file`, `brief-and-rules` and `record-copy`, or a
-  single `compaction-carry` part after a compaction in place),
-  `koto-directive`, `peer-message`, `record-read`, `pr-and-doc-read`,
-  `hook-and-system`, `own-writing`, `other` and `unattributed`, summing to the
-  context. Per-item tokens are apportioned from each turn's measured growth.
-  The named classes must reach 90% of the context whenever the transcript
-  survives.
-- **Largest items.** Up to ten items by tokens, each with its class and a
-  label: tool and target for a tool result, sender for a message, hook name
-  for hook output.
-- **Idle wait ticks.** The tokens re-read on `wait` ticks that returned no
-  event, that sum's share of the interval's total, and the count of such
-  ticks.
-- **Read-in end.** A fixed point, defined here, at which a session's read-in
-  is measured, with the read-in parts at that point.
-- **Readable off the host.** A reader on another machine lists a lineage's
-  cuts, counts them by cause, takes the median time between cuts and compares
-  classes across consecutive cuts from the backend alone, and joins a record
-  to the planned succession event and compaction figure on session and time.
-- **Deterministic, free to the coordinator, content-free.** A script computes
-  every figure from the transcript and the event log with no model call; the
-  coordinator spends no turn on it; no record holds message text, file
-  contents, command output or prompt text, and a path outside the repository
-  is a kind from a fixed list plus a file name.
-- **On time, and harmless when it fails.** A record arrives within 15 minutes
-  of its cut, a crash's within 15 minutes of removal or two hours after its
-  last turn when the session is never removed, and a failing capture or an
-  unreachable backend adds at most 5 seconds to a handover, compaction or
-  teardown and never blocks it.
+The requirements are in
+`docs/prds/PRD-coordinator-succession-context-breakdown.md`, and this design
+answers them by number: one record per cut (R1), with identity (R2), one
+cause in a fixed order (R3), timing and sizes (R4), a breakdown by source
+class (R5) that reaches its coverage floor (R6), the largest items (R7), idle
+wait-tick re-reads (R8) and a read-in end this design defines (R9), all
+readable off the host (R10, R13) and joinable on session and time (R12). A
+crash still gets a record (R11). A script computes it with no model call and
+no coordinator turn (R14, R15), it carries no content (R16), it arrives within
+the stated delay (R17), and a failure adds at most five seconds and blocks
+nothing (R18).
 
 ## Decision Drivers
 
@@ -173,8 +136,10 @@ exists:
 - **Crash**: the on-reap step niwa already runs, `unit-removed.sh record`,
   which calls the capture for a coordinator session it removes. A session
   that's never removed is found by a stale-run check inside other
-  coordinators' `pick_facts` gate: at most once every ten minutes per host
-  (the time of the last check kept in that coordinator's own run context), it
+  coordinators' `pick_facts` gate: at most once every ten minutes per
+  coordinator (the time of its last check kept in that coordinator's own run
+  context, so a host with several live coordinators checks a little more
+  often, never less), it
   lists coordinate runs in the local koto store that aren't terminal, haven't
   been taken over, and whose driving session's transcript has had no turn for
   two hours.
@@ -395,15 +360,18 @@ niwa's on-reap step. It finds the run's transcripts, works out which cuts
 aren't on the run's ledger yet and whose after-turn exists, computes each
 one's record with a jq program and a rule table, sends it through
 `scripts/emit-event.sh`, and adds its id to the ledger. Nothing else changes
-in the coordinator's loop, and nothing is kept on the host except that
-ledger key.
+in the coordinator's loop, and nothing is kept on the host except three keys
+in the coordinator run's koto context: the ledger, the stale-run check's last
+time and the retry record (Key Interfaces).
 
 ### Components
 
 - **`skills/coordinate/scripts/cut-capture.sh`**, the entry point, with three
   modes:
-  - `cut-capture.sh gate --session <run>`: run by the `cut_capture` gates.
-    Sends the pending compaction cuts of the session driving the run (in
+  - `cut-capture.sh gate --session <koto session>`: run by the `cut_capture`
+    gates. `--session` is the coordinator's koto session name, which the
+    gate's template variable already holds; the agent session driving it is
+    `CLAUDE_CODE_SESSION_ID`, checked as Key Interfaces says. Sends the pending compaction cuts of the session driving the run (in
     `pick_facts`, `take_report`), its handover cut from the predecessor (in
     `reconcile_pass`) or its finish (in `rotation_end`,
     `roadmap_close_step`). In `pick_facts` it also runs the stale-run check
@@ -413,16 +381,22 @@ ledger key.
     `NIWA_SESSION_ID`. When the removed session drove a coordinate run that
     isn't terminal and wasn't taken over, sends its last interval as a
     `crash`, plus any compaction cut it hadn't sent.
-  - `cut-capture.sh compute --transcript <file> --events <file> [...]`: prints
-    the records for a saved transcript and event log as NDJSON and sends
-    nothing. Tests and the determinism check use it; the other modes call it.
+  - `cut-capture.sh compute --transcript <file> --events <file> --capture
+    <loop|takeover|close|reap|stale> [--after <transcript>]`: prints the
+    records for a saved transcript and event log as NDJSON and sends nothing.
+    `--capture` names the step the records are computed for, which sets
+    `cut.capture` and decides `finish` and `crash` in the cause order;
+    `--after` is the successor's transcript on a handover. Tests and the
+    determinism check use it; the other modes call it.
 - **`skills/coordinate/scripts/cut-breakdown.jq`**: the pure computation.
   Input: the transcript's entries and the run's event log. Output: one object
   per cut with every field in the table below.
 - **`skills/coordinate/scripts/cut-classes.tsv`**: the rule table from
   Decision 2, one row per match rule (class, part, item kind, pattern on the
   tool name, the target or the origin), in the order they're tried. It also
-  holds the fixed patterns that recognize the runtime's context-limit notice.
+  holds the fixed patterns that recognize the runtime's context-limit notice,
+  the list of known programs a command label may name, and the deny patterns
+  for secret-looking file names.
 - **`skills/coordinate/koto-templates/coordinate.md`**: an informational
   `cut_capture` command gate on `pick_facts`, `take_report`,
   `reconcile_pass`, `rotation_end` and `roadmap_close_step`. `wait` is left
@@ -431,24 +405,45 @@ ledger key.
   `cut-capture.sh reap` after its existing checks, under the same
   deadline as every other caller, and still exits 0.
 - **`scripts/emit-event.sh`**: the scope `coordinator-cut`, the kind `cut`
-  and the field table below added to `ee_kind_ok` and `ee_shape`.
+  and the field table below added to `ee_kind_ok` and `ee_shape`, and, for
+  this scope, a refusal to run a sender file that isn't owned by the user or
+  is writable by group or others.
   `check-event-sender-names.sh` keeps passing because the capture calls the
   helper and never the sender.
 
 ### Key Interfaces
 
 **Finding the transcripts.** The session driving the run is the gate's
-`CLAUDE_CODE_SESSION_ID`. Earlier sessions of the run come from the event
-log's driver changes (the takeovers and rebinds koto records). Each session's
-transcript is the one file named `<session id>.jsonl` under
-`$HOME/.claude/projects/`; a missing file means no breakdown for that
-session's cuts, never a failure.
+`CLAUDE_CODE_SESSION_ID`, used only when it equals the driver koto recorded
+for the run's latest takeover or creation; any other value sends nothing.
+Earlier sessions of the run come from the event log's driver changes (the
+takeovers and rebinds koto records). Each session's transcript is the one
+file named `<session id>.jsonl` under `$HOME/.claude/projects/`; a missing
+file means no breakdown for that session's cuts, never a failure.
+
+**From a removed session to its run.** niwa's `NIWA_SESSION_ID` in the reap
+step is the agent session id the runtime names its transcript by, the same
+id koto records as a run's driver. `reap` lists the local koto store's
+coordinate runs (`koto workflows`, then `koto status` on each) and keeps the
+one whose recorded driver is that id and that isn't terminal or taken over.
+Its role comes from that run's record and its ledger from that run's context.
+No match means the removed session drove no coordinator, and nothing is sent.
+
+**The stale-run check.** It uses the same listing, keeps the runs whose
+header execution directory is inside the checking coordinator's own
+workspace root, and treats a run as stale when its recorded driver's
+transcript has had no turn for two hours. It reads that run's ledger and
+writes it after a send, as `reap` does.
 
 **The ledger.** Key `telemetry/cuts-sent` in the coordinator run's koto
 context, one line per sent cut holding its id and its `cut.at`, rewritten
 whole with `koto context add` after a send returns. The newest `cut.at` tells
-the next capture where in the transcript to start reading. The stale-run check keeps its last run time in key
-`telemetry/stale-check` of the coordinator that ran it.
+the next capture where in the transcript to start reading. The stale-run
+check keeps its last run time in key `telemetry/stale-check` of the
+coordinator that ran it. Key `telemetry/cut-retries` holds one line per cut
+that overran its deadline: its id and the number of tries so far. A cut is
+tried again on each later pass until it has had three tries, then it's
+dropped from the retries and never sent.
 
 **Cause.** Per cut, from the transcript and the event log, in this order:
 `finish` when the cut is a closing state's capture; `crash` when the capture
@@ -456,17 +451,33 @@ is a reap or a stale-run check; `context-limit` when a context-limit notice
 appears in one of the interval's last five turns, counting the cut's own
 turn; `compaction` for a `compact_boundary`; `handover` for a takeover.
 
-**Out-of-repository labels.** A path outside the repository is labelled
-`<kind>/<file name>`, the kind one of: `plugin-file` (under the runtime's
-plugin directory), `runtime-file` (elsewhere under `$HOME/.claude`),
-`koto-store` (under `$HOME/.koto`), `brief-file` (a niwa dispatch brief),
-`temp-file` (under the system temporary directory or a job's `tmp`),
-`home-file` (anything else under `$HOME`) and `system-file` (anything else).
-A path inside the repository is its repository-relative path. A command is
-labelled by its program name, a pull request by `pr/<number>`, a message by
-the sending session's id and hook output by the hook's event name. Every
-label is mapped to the sender's `name` alphabet and cut at 128 characters, so
-no home-directory path, file content or command argument can reach it.
+**Labels.** Every label is made by one algorithm, tried in this order, and
+the Security Considerations rely on it:
+
+1. A tool result's path is resolved (`~`, `..` and relative parts, against
+   the entry's working directory). The repository set is every clone the
+   workspace lists, each with its visibility; a clone whose visibility can't
+   be read counts as private.
+2. A path inside a private clone is `private-repo/<file name>`.
+3. A path inside a public clone is its clone-relative path. A path outside
+   every clone is `<kind>/<file name>`, the kind one of `plugin-file` (under
+   the runtime's plugin directory), `runtime-file` (elsewhere under
+   `$HOME/.claude`), `koto-store` (under `$HOME/.koto`), `brief-file` (a niwa
+   dispatch brief), `temp-file` (under the system temporary directory or a
+   job's `tmp`), `home-file` (anything else under `$HOME`) and `system-file`
+   (anything else).
+4. In every path label the file name is cut at 64 characters, and a name
+   matching a deny pattern in `cut-classes.tsv` (`.env*`, keys, certificates,
+   credential and token files) is replaced by `redacted`.
+5. A command is labelled by its program when the program is on the known
+   list in `cut-classes.tsv`, and `command/other` otherwise.
+6. A tool with no rule (web fetches, searches, agent calls, MCP tools) is its
+   tool name. A pull request is `pr/<number>`, a message is the sending
+   session's id from the delivery envelope (or `unknown`), and hook output is
+   the hook's event name.
+7. The result is mapped to the sender's `name` alphabet and cut at 128
+   characters, so no home-directory path, file content or command argument
+   can reach it.
 
 **The event.** Scope `coordinator-cut`, kind `cut`. Every field is optional on
 the wire; a value the capture doesn't have is left out and the reader treats
@@ -488,7 +499,7 @@ it as absent. That is how a crash or a finish marks its after figure absent.
 | `cut.turns` | int | turns in the interval |
 | `cut.context_before` | int | context at the interval's last turn |
 | `cut.context_after` | int | context at the first turn after the cut; absent for a finish or a crash |
-| `cut.readin_end` | int | context at read-in end, on a session's first interval |
+| `cut.readin_total` | int | context at read-in end, on a session's first interval |
 | `cut.readin.harness_baseline`, `.skill_file`, `.brief_and_rules`, `.record_copy`, `.compaction_carry` | int | the `read-in` parts at the interval's last turn |
 | `cut.readin_end.harness_baseline`, `.skill_file`, `.brief_and_rules`, `.record_copy` | int | the same parts at read-in end |
 | `cut.class.read_in`, `.koto_directive`, `.peer_message`, `.record_read`, `.pr_and_doc_read`, `.hook_and_system`, `.own_writing`, `.other`, `.unattributed` | int | the classes, summing to `cut.context_before` |
@@ -527,7 +538,10 @@ it as absent. That is how a crash or a finish marks its after figure absent.
 fixtures built from saved transcripts and event logs: a fresh session, a
 takeover, a compaction, a context-limit handover, a kill with and without its
 transcript, idle and event-bearing wait ticks, a file with a marker string
-and a home-directory read. This phase sends nothing and changes no
+and a home-directory read, and one fixture per label rule: a symbolic-link
+escape, a `..` path, a file in a private sibling clone, a `.env` file, a name
+over 64 characters, a command with an environment assignment and an MCP
+tool. This phase sends nothing and changes no
 template, so it can land and be checked against hand-computed figures first.
 
 Deliverables:
@@ -549,7 +563,9 @@ Deliverables:
 
 The `gate` and `reap` modes with the ledger and the stale-run check; the
 `cut_capture` gates in the coordinate template; the call from
-`unit-removed.sh record`. Depends on phases 1 and 2.
+`unit-removed.sh record`. Depends on phases 1 and 2; its live sends also
+wait on the allow-list rows Phase 2 names, which land outside this
+repository, though its engine tests don't.
 
 Deliverables:
 - `skills/coordinate/scripts/cut-capture.sh` (`gate`, `reap` modes)
@@ -582,24 +598,25 @@ checks apply unchanged, and the sender runs under `env -i`.
 
 **Labels are built from rules, never from text.** The sender's shapes bound a
 label's alphabet and length, not its meaning, so the content-free guarantee
-rests on how labels are made:
+rests on the one label algorithm in Key Interfaces:
 
-- A path is resolved (`~`, `..` and relative parts, against the entry's own
-  working directory) before the inside-the-repository test; a result that
-  escapes the repository counts as outside it.
-- A path inside a private repository is sent as `private-repo/<file name>`.
-- An out-of-repository path is one of the fixed kinds plus a file name of at
-  most 64 characters. A name that looks like a secret (`.env*`, keys,
-  certificates, credential and token files) is sent as `<kind>/redacted`.
-- A command is labelled by its program only when the program is on a fixed
-  list of known programs, and as `command/other` otherwise, so an
-  environment assignment or an argument can't reach a label.
-- A tool with no rule (web fetches, searches, agent calls, MCP tools) is
-  labelled by its tool name alone, never by an argument.
-- A message is labelled by the sender's session id from the delivery
-  envelope, or `unknown` when that isn't an id.
+- A path is resolved before any test, so a symbolic link, `~` or `..` that
+  escapes a clone counts as outside it.
+- The repository set is the workspace's own list of clones, so a coordinator
+  in a public clone that reads a file in a private sibling clone sends
+  `private-repo/<file name>`, and a clone whose visibility can't be read is
+  treated as private.
+- The 64-character cap and the secret-name deny list apply to every path
+  label, inside a clone or outside, so a `.env` file in a public clone is
+  sent as `<path>/redacted`, not by name.
+- A command is labelled by its program only when the program is on the known
+  list, and as `command/other` otherwise, so an environment assignment or an
+  argument can't reach a label.
+- A tool with no rule is labelled by its tool name alone, never by an
+  argument, and a message by the sender's session id or `unknown`.
 - The helper checks every closed-list field against its list and drops a
-  value that isn't on it.
+  value that isn't on it. A label is stored in the backend as data; any
+  reader that renders it treats it as text, never as markup or a query.
 
 **Inputs the capture doesn't trust.** Transcript text can hold anything a
 worker, a fetched page or a file put there. Values reach jq only as arguments
@@ -607,8 +624,14 @@ and the sender only as separate arguments, never as program text. Cuts and
 context-limit notices are recognized from an entry's own type and origin, so
 a file that quotes a notice changes no cause and creates no cut. A session id,
 from the environment, the reap step or the event log, must match the sender's
-`id` shape before it's used in a path, and the transcript must be a regular
-file, not a symbolic link, that records the same session id. Earlier sessions
+`id` shape before it's used in a path, and must be a driver koto recorded for
+the run being captured: the gate uses `CLAUDE_CODE_SESSION_ID` only when it
+equals the run's current driver, and `reap` acts only on an id recorded as
+the driver of a non-terminal coordinate run in this workspace. A forged id
+therefore can't point the capture at another session's transcript. The
+transcript is opened once, and the regular-file check (not a symbolic link)
+and the session-id check both run on that open file, so a swap between check
+and read changes nothing. Earlier sessions
 of a lineage come from koto's own driver-change events, never from context
 keys a worker can write. Ledger lines are checked against a strict shape and
 ignored when they don't match. The gates print nothing, so a capture can't put
@@ -617,27 +640,38 @@ text into the coordinator's context.
 **Reach.** The capture could read any transcript under
 `$HOME/.claude/projects/`, but it opens only the files it names by validated
 id for the run it serves. The stale-run check looks only at non-terminal
-coordinate runs of the same workspace and writes only its own key. The reap
+coordinate runs whose execution directory is inside the checking
+coordinator's own workspace root, and writes only its own key and the
+ledger of a run it sends for. The reap
 step evaluates nothing from the transcript, and the sender still gets only the
 allow-listed environment.
 
 **Time and failure.** Every capture runs under one deadline, enforced by a
-watcher that kills the whole process group as the sender helper does, so a
+watcher that kills the whole process group as the sender helper does. The
+capture starts in a process group of its own, so the kill reaches only its
+own children and never the gate or the reap step that called it, and a
 slow jq or a stuck read leaves nothing running. A failure sends nothing and
-never blocks the step. A cut whose breakdown keeps overrunning is retried with
-a back-off kept in the coordinator's own run context and given up after a
-fixed number of tries, so one large transcript doesn't slow every pass for
+never blocks the step. A cut whose breakdown keeps overrunning is retried on later
+passes through `telemetry/cut-retries` and given up after three tries, so one large transcript doesn't slow every pass for
 the rest of the run.
 
-**Residual risks.** A planted sender in the user's `libexec` directory would
-receive these events, which carry more than the unit-cost events (file-name
-labels and session ids); preventing that is the sender installation's job, as
-in the fleet-cost design. A repository path or a file name can still disclose
-a sensitive name the deny list misses; that's accepted because the
-requirements name kind plus file name as the allowed form and sending is
-gated on the host's consent. Sizes and times show how large things were and
-when a session was active. A forged session id in the environment can
-misattribute a record but can't expose content.
+**Residual risks.** These are the ones the maintainer accepts by taking the
+design, each in one line:
+
+- A planted sender: these events carry more than the unit-cost events
+  (file-name labels and session ids), so the helper refuses, for this scope,
+  a sender file that isn't owned by the user or is writable by group or
+  others. A sender planted by the user's own account still receives them.
+- A public file's name: a clone-relative path in a public clone is sent as
+  it stands, and a sensitive name the deny list misses is disclosed. The
+  requirements allow path and file-name labels, and sending is gated on the
+  host's consent.
+- A tampered ledger: the ledger and retry keys sit in a koto context that
+  another session on the host can write. A forged line can suppress or delay
+  a record, never expose content or forge one, since every record is
+  computed from the transcript and the event log.
+- Activity timing: sizes and times show how large things were and when a
+  session was active.
 
 ## Consequences
 
