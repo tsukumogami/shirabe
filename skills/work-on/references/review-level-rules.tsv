@@ -123,6 +123,7 @@ class	engine	skills/coordinate/scripts/report-facts.sh
 class	engine	skills/coordinate/scripts/report-pr.sh
 class	engine	skills/coordinate/scripts/report-questions.sh
 class	engine	skills/coordinate/scripts/report-source.sh
+class	engine	skills/coordinate/scripts/standing-provenance.sh
 class	engine	skills/coordinate/scripts/start-check.sh
 class	engine	skills/coordinate/scripts/teardown-handoff.sh
 class	engine	skills/coordinate/scripts/teardown-inventory.sh
