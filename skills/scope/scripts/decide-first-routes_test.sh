@@ -168,17 +168,25 @@ holds "done_waiting's directive prints the exit through print-scope-exit.sh" \
 BASE_REF="${DECIDE_FIRST_BASE:-}"
 [ -n "$BASE_REF" ] || { [ -n "${GITHUB_BASE_REF:-}" ] && BASE_REF="origin/$GITHUB_BASE_REF"; }
 [ -n "$BASE_REF" ] || BASE_REF=origin/main
-# Under CI the checkout is one commit deep, which has no merge-base with
-# anything. The suite fetches the one ref it compares against, with the
-# history a merge-base needs, before looking; nowhere else does it fetch.
-if [ "${GITHUB_ACTIONS:-}" = true ] && [ -z "${DECIDE_FIRST_BASE:-}" ] && command -v git > /dev/null \
-    && ! git -C "$SRC_ROOT" merge-base HEAD "$BASE_REF" > /dev/null 2>&1; then
-    FETCH_REF="${BASE_REF#origin/}"
-    if [ "$(git -C "$SRC_ROOT" rev-parse --is-shallow-repository 2> /dev/null)" = true ]; then
-        git -C "$SRC_ROOT" fetch --no-tags --unshallow origin "+refs/heads/$FETCH_REF:refs/remotes/origin/$FETCH_REF" > "$WORK/fetch.out" 2>&1
-    else
-        git -C "$SRC_ROOT" fetch --no-tags origin "+refs/heads/$FETCH_REF:refs/remotes/origin/$FETCH_REF" > "$WORK/fetch.out" 2>&1
-    fi || echo "note: fetching $BASE_REF failed: $(tail -2 "$WORK/fetch.out")"
+# Under CI the checkout is one commit deep. On a pull request it has no
+# merge-base with anything; on a push to main HEAD is origin/main, so the
+# merge-base exists but the pin below needs the commits before it. The suite
+# fetches the one ref it compares against, with its whole history, whenever
+# the clone is shallow or has no merge-base, before looking; nowhere else
+# does it fetch. A fetch that fails is named in BASE_WHY if a case then
+# can't run.
+FETCH_WHY=""
+if [ "${GITHUB_ACTIONS:-}" = true ] && [ -z "${DECIDE_FIRST_BASE:-}" ] && command -v git > /dev/null; then
+    SHALLOW=$(git -C "$SRC_ROOT" rev-parse --is-shallow-repository 2> /dev/null)
+    if [ "$SHALLOW" = true ] || ! git -C "$SRC_ROOT" merge-base HEAD "$BASE_REF" > /dev/null 2>&1; then
+        FETCH_REF="${BASE_REF#origin/}"
+        if [ "$SHALLOW" = true ]; then
+            git -C "$SRC_ROOT" fetch --no-tags --unshallow origin "+refs/heads/$FETCH_REF:refs/remotes/origin/$FETCH_REF" > "$WORK/fetch.out" 2>&1
+        else
+            git -C "$SRC_ROOT" fetch --no-tags origin "+refs/heads/$FETCH_REF:refs/remotes/origin/$FETCH_REF" > "$WORK/fetch.out" 2>&1
+        fi || FETCH_WHY="fetching $BASE_REF failed: $(tail -2 "$WORK/fetch.out")"
+        [ -z "$FETCH_WHY" ] || echo "note: $FETCH_WHY"
+    fi
 fi
 BASE_WHY=""
 mkdir -p "$WORK/base"
@@ -220,6 +228,7 @@ if [ -n "$BASE_WHY" ] && command -v git > /dev/null; then
         BASE_WHY="$BASE_WHY, and git log failed: $(cat "$WORK/pin.err")"
     fi
 fi
+[ -z "$BASE_WHY" ] || [ -z "$FETCH_WHY" ] || BASE_WHY="$BASE_WHY ($FETCH_WHY)"
 # skip_or_fail <what>: a comparison that could not run skips, and fails under CI.
 skip_or_fail() {
     if [ "${GITHUB_ACTIONS:-}" = true ]; then fail "$1 can't run under CI: $BASE_WHY"; else echo "SKIP: $1: $BASE_WHY"; fi
