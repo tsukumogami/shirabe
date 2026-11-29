@@ -62,10 +62,9 @@ took 20 seconds for one session; `koto session list` reads every log to
 filter by state. Each of them either scans the store or reaches the cloud
 bucket, so a view built on them gets slower as the store grows.
 
-This matters now for two reasons. The owner ruled on 2026-11-29 that
-shirabe's interactive terminal view and its loopback page are built in
-shirabe as clients of this read, and that the bunki Desktop app is one more
-client. If this PRD specifies only a terminal table, each of those clients
+This matters now for two reasons. shirabe's interactive terminal view and
+its loopback page are built in shirabe as clients of this read, and the bunki
+Desktop app is one more client. If this PRD specifies only a terminal table, each of those clients
 will define for itself what a seat is, what an unreadable fact looks like and
 when the shape changed, and the views will disagree. And bunki Desktop plans
 to read what a single session produced (its documents and pull requests)

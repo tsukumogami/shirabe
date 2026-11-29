@@ -13,9 +13,9 @@ outcome: |
   agent is asked anything.
 motivating_context: |
   Issues #789 and #1002 record the coordinator's hand-composed table and
-  its disagreements between renders. The owner has ruled that shirabe's
-  later terminal view and loopback page, and the bunki Desktop app, are all
-  clients of this one read, so its machine-readable form has to be a
+  its disagreements between renders. shirabe's later terminal view, its
+  loopback page and the bunki Desktop app are all clients of this one
+  read, so its machine-readable form has to be a
   contract rather than an afterthought of the table.
 ---
 
