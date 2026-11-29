@@ -643,7 +643,7 @@ own_scope() {
     facts=$(bash "$DC_COORD_LOG" run-facts --session "$SESSION" 2>"$WORK/facts.err")
     rc=$?
     [ "$rc" = 0 ] || die 2 "this run's facts can't be read (coord-log.sh run-facts exit $rc: $(head -1 "$WORK/facts.err")), so whether this coordinate brief starts this run's successor can't be told; nothing is written or launched"
-    scope=$(jq -r '.scope // "" | strings' <<<"$facts" 2>/dev/null) || die 2 "coord-log.sh run-facts printed no JSON"
+    scope=$(jq -r '.scope // "" | strings' <<<"$facts") || die 2 "coord-log.sh run-facts printed no JSON"
     name=$(jq -r '.name // "" | strings' <<<"$facts")
     host=$(jq -r '.repo // "" | strings' <<<"$facts")
     [ -n "$name" ] || die 2 "coord-log.sh run-facts names no scope name"
