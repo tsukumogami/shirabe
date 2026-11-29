@@ -161,6 +161,26 @@ ktg_on_exit cleanup
 BASE_REF="${DECIDE_FIRST_BASE:-}"
 [ -n "$BASE_REF" ] || { [ -n "${GITHUB_BASE_REF:-}" ] && BASE_REF="origin/$GITHUB_BASE_REF"; }
 [ -n "$BASE_REF" ] || BASE_REF=origin/main
+# Under CI a checkout one commit deep has either no merge-base (a pull
+# request) or a merge-base whose history the pin below can't read (a push to
+# main, where HEAD is origin/main). As the /scope and /execute routes suites
+# do, the suite fetches the one ref it compares against, with its whole
+# history, whenever the clone is shallow or has no merge-base; nowhere else
+# does it fetch. A fetch that fails is named in PIN_WHY if the pin then
+# can't be read.
+FETCH_WHY=""
+if [ "${GITHUB_ACTIONS:-}" = true ] && [ -z "${DECIDE_FIRST_BASE:-}" ]; then
+    SHALLOW=$(git -C "$SRC_ROOT" rev-parse --is-shallow-repository 2> /dev/null)
+    if [ "$SHALLOW" = true ] || ! git -C "$SRC_ROOT" merge-base HEAD "$BASE_REF" > /dev/null 2>&1; then
+        FETCH_REF="${BASE_REF#origin/}"
+        if [ "$SHALLOW" = true ]; then
+            git -C "$SRC_ROOT" fetch --no-tags --unshallow origin "+refs/heads/$FETCH_REF:refs/remotes/origin/$FETCH_REF" > "$WORKDIR/fetch.out" 2>&1
+        else
+            git -C "$SRC_ROOT" fetch --no-tags origin "+refs/heads/$FETCH_REF:refs/remotes/origin/$FETCH_REF" > "$WORKDIR/fetch.out" 2>&1
+        fi || FETCH_WHY="fetching $BASE_REF failed: $(tail -2 "$WORKDIR/fetch.out")"
+        [ -z "$FETCH_WHY" ] || echo "note: $FETCH_WHY"
+    fi
+fi
 BASE_TEMPLATE=""
 BASE_WHY=""
 mkdir -p "$WORKDIR/base"
@@ -202,6 +222,7 @@ if [ -z "$BASE_TEMPLATE" ]; then
         PIN_WHY="git log failed: $(cat "$PIN/err")"
     fi
 fi
+[ -z "$PIN_WHY" ] || [ -z "$FETCH_WHY" ] || PIN_WHY="$PIN_WHY ($FETCH_WHY)"
 
 export HOME="$WORKDIR/home"
 mkdir -p "$HOME"
