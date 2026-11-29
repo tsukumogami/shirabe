@@ -569,7 +569,75 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**What is read and what leaves.** The capture reads the session's transcript
+and the koto run's event log and context on the host, as the user, inside
+steps that already run. The transcript holds everything the session saw,
+including message text, file contents and command output, and none of that
+leaves. A record carries integers (sizes, counts, times), names from closed
+lists (class, cause, form, role, capture), session ids, the koto run id as the
+lineage key (an opaque UUID koto mints, not a name anyone picks), and up to
+ten item labels. Everything goes through `scripts/emit-event.sh`, so the
+host's consent, the off switch, the date gate and the sender's discovery
+checks apply unchanged, and the sender runs under `env -i`.
+
+**Labels are built from rules, never from text.** The sender's shapes bound a
+label's alphabet and length, not its meaning, so the content-free guarantee
+rests on how labels are made:
+
+- A path is resolved (`~`, `..` and relative parts, against the entry's own
+  working directory) before the inside-the-repository test; a result that
+  escapes the repository counts as outside it.
+- A path inside a private repository is sent as `private-repo/<file name>`.
+- An out-of-repository path is one of the fixed kinds plus a file name of at
+  most 64 characters. A name that looks like a secret (`.env*`, keys,
+  certificates, credential and token files) is sent as `<kind>/redacted`.
+- A command is labelled by its program only when the program is on a fixed
+  list of known programs, and as `command/other` otherwise, so an
+  environment assignment or an argument can't reach a label.
+- A tool with no rule (web fetches, searches, agent calls, MCP tools) is
+  labelled by its tool name alone, never by an argument.
+- A message is labelled by the sender's session id from the delivery
+  envelope, or `unknown` when that isn't an id.
+- The helper checks every closed-list field against its list and drops a
+  value that isn't on it.
+
+**Inputs the capture doesn't trust.** Transcript text can hold anything a
+worker, a fetched page or a file put there. Values reach jq only as arguments
+and the sender only as separate arguments, never as program text. Cuts and
+context-limit notices are recognized from an entry's own type and origin, so
+a file that quotes a notice changes no cause and creates no cut. A session id,
+from the environment, the reap step or the event log, must match the sender's
+`id` shape before it's used in a path, and the transcript must be a regular
+file, not a symbolic link, that records the same session id. Earlier sessions
+of a lineage come from koto's own driver-change events, never from context
+keys a worker can write. Ledger lines are checked against a strict shape and
+ignored when they don't match. The gates print nothing, so a capture can't put
+text into the coordinator's context.
+
+**Reach.** The capture could read any transcript under
+`$HOME/.claude/projects/`, but it opens only the files it names by validated
+id for the run it serves. The stale-run check looks only at non-terminal
+coordinate runs of the same workspace and writes only its own key. The reap
+step evaluates nothing from the transcript, and the sender still gets only the
+allow-listed environment.
+
+**Time and failure.** Every capture runs under one deadline, enforced by a
+watcher that kills the whole process group as the sender helper does, so a
+slow jq or a stuck read leaves nothing running. A failure sends nothing and
+never blocks the step. A cut whose breakdown keeps overrunning is retried with
+a back-off kept in the coordinator's own run context and given up after a
+fixed number of tries, so one large transcript doesn't slow every pass for
+the rest of the run.
+
+**Residual risks.** A planted sender in the user's `libexec` directory would
+receive these events, which carry more than the unit-cost events (file-name
+labels and session ids); preventing that is the sender installation's job, as
+in the fleet-cost design. A repository path or a file name can still disclose
+a sensitive name the deny list misses; that's accepted because the
+requirements name kind plus file name as the allowed form and sending is
+gated on the host's consent. Sizes and times show how large things were and
+when a session was active. A forged session id in the environment can
+misattribute a record but can't expose content.
 
 ## Consequences
 
