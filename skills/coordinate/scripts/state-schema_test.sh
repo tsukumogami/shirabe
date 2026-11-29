@@ -339,12 +339,16 @@ rev() {
     jq -r -L "$HERE" --arg s "$SESS" 'include "state-schema"; .[] | rule_view($s; [])
         | "\(.class)|\(.status)|\(.confirm)|\(.reversal.id) \(.reversal.standing) \(.reversal.reason)"' <<< "$1"
 }
+# The jq edits are built outside "$(...)": bash 3.2 mis-parses an escaped
+# quote inside one.
+REV_VERIFIED=".cited.status = \"reversed\" | .cited.governs = false | .cited.reversal = $REVV
+        | .cited.quoted.reversal_reason = \"the rule is dropped\""
+REV_ASSERTED=".cited.status = \"reversed\" | .cited.reversal = ($REVV | .standing = \"asserted\")"
 eq "  ... one a verified reversal reversed keeps owner-said and reads superseded, nothing to confirm, its reversal and reason shown" \
     "owner-said|superseded|false|000000000009 verified the rule is dropped" \
-    "$(rev "$(cited person '"verified"' true director ".cited.status = \"reversed\" | .cited.governs = false | .cited.reversal = $REVV
-        | .cited.quoted.reversal_reason = \"the rule is dropped\"")")"
+    "$(rev "$(cited person '"verified"' true director "$REV_VERIFIED")")"
 eq "  ... one an asserted reversal names reads owner-said and in force, the reversal shown" "owner-said|in-force|false|000000000009 asserted null" \
-    "$(rev "$(cited person '"verified"' true director ".cited.status = \"reversed\" | .cited.reversal = ($REVV | .standing = \"asserted\")")")"
+    "$(rev "$(cited person '"verified"' true director "$REV_ASSERTED")")"
 # why: what tells a koto failure from a session's decision.
 why() { jq -r -L "$HERE" --arg s "$SESS" 'include "state-schema"; .[] | rule_view($s; []) | .why // "null"' <<< "$1"; }
 eq "why is null for an owner-said row" null "$(why "$(cited person '"verified"' true)")"
