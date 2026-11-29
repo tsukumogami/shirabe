@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A long-running coordinator cuts its context many times a day, by
   compacting in place or by handing over to a successor, and nobody can
@@ -23,7 +23,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -146,16 +146,6 @@ think about.
   inform.
 - Storing the breakdown on the host as the place it's read from. A local
   copy may exist on the way, but the read happens in the backend.
-
-## Open Questions
-
-- Which source classes beyond the named seven are worth separating, and
-  how is a tool result attributed when one call reads several kinds of
-  thing?
-- Which endings count as a crash, and how late may a crashed session's
-  figures arrive before the series counts them as missing?
-- If the succession event or the compaction figure isn't available when
-  this is built, what does the breakdown join to?
 
 ## References
 
