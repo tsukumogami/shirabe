@@ -2535,3 +2535,5 @@ Every read of a row's class reads the cited decisions the same way: `--rules`,
 which now fills its superseded and asserted-reversal lists. The verified mark
 is local to the machine: the same answer read from a store on another host
 reads a remote session's answer, so the row reads inferred there.
+
+Amended 2026-11-29: the writer accepts a citation that reads owner-said or dispatcher-said, in effect, and refuses every other; the sentence above was written while every session decision read unreadable, and Components' writer entry, the dispatcher-said class and a manager successor's carry acknowledgement all need a dispatcher-said citation to be writable.
