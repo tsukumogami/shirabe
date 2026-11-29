@@ -17,6 +17,8 @@
 #   history/<key>      the JSON `decisions history <identity>` prints
 #   content/<key>      the bytes `decisions content read <identity>` prints
 #   answer.json        the JSON `decisions answer` (not a withdrawal) prints
+#   precedent.json     the JSON `decisions precedent` prints; with --label,
+#                      precedent/<label>.json when it exists (default: none)
 #   show-answer.json   the JSON `decisions show` of an answer entry prints
 #   show/<session>_<id> the JSON `decisions show <session> <id>` prints, ahead
 #                      of the other `show` answers
@@ -193,7 +195,15 @@ case "${1:-} ${2:-}" in
         printf '{"v":1,"session":"%s","decisions":[]}\n' "$3"
         ;;
     "decisions precedent")
-        cat "$D/precedent.json" 2>/dev/null || echo '{"v":1,"person":"owner","answers":[]}'
+        label=""
+        while [ "$#" -gt 0 ]; do
+            case "$1" in --label) label="$2"; shift ;; esac
+            shift
+        done
+        if [ -n "$label" ] && [ -f "$D/precedent/$label.json" ]; then cat "$D/precedent/$label.json"
+        elif [ -f "$D/precedent.json" ]; then cat "$D/precedent.json"
+        else echo '{"v":1,"person":"owner","answers":[]}'
+        fi
         ;;
     "decisions readdress")
         if [ -f "$D/readdress.json" ]; then cat "$D/readdress.json"; exit 0; fi

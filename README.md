@@ -505,7 +505,11 @@ to the session's own dispatcher or the owner, keeping its identity, and only
 on that session's own undecided attempt at it; `question settle` answers it as
 the session, and records a relayed "the owner said" as the session's own
 decision with `--owner-note`, never as the owner's; and `question seen` marks
-an owner's answer given below the session as read. The
+an owner's answer given below the session as read. `question precedent` lists the owner's answers in effect in a session's
+chain, optionally for one label, each in the form `--basis` takes, so a
+session settles a matter the owner already answered without raising it
+again; it writes nothing. `question withdraw` closes a question the raiser,
+or a session continuing it, no longer needs answered, and takes a reason. The
 arguments, output fields, exit codes and stored format are in
 [docs/guides/question-commands.md](docs/guides/question-commands.md), and
 what a session does with a question is in
