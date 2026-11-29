@@ -5,7 +5,8 @@
 # Proves the check-state contract holds for every state with a default action:
 # no accepts block (evidence can't skip the read), no polling or confirmation,
 # every gate overridable: false, the only command gate is coord-verdict.sh over
-# the state's own capture, and a context gate appears only on a decider
+# the state's own capture (save the informational cut_capture gate, which sits
+# on pick_facts and take_report only and no transition reads), and a context gate appears only on a decider
 # input's key (context-exists), or on coord/pick.json, the facts pick_facts
 # cuts the pick decider's input, coord/pick_slice.json, from. One command gate
 # reads another state's capture on purpose:
@@ -95,11 +96,22 @@ BADCHECK=$(jq -r --argjson skip "$DISPATCH_STATES" '.states | to_entries[] | sel
           elif $s == "report_questions" and .key == "report_holding" then
             (if (.value.command | test("coord-verdict\\.sh\" --session \"\\{\\{SESSION_NAME\\}\\}\" --state report_facts --capture \"\\{\\{REPORT\\}\\}\"")) then empty
              else "\($s).\(.key): not coord-verdict over report_facts\u0027 capture" end)
+          elif .key == "cut_capture" then
+            (if .value.type == "command" and (.value.command | test("^\"\\{\\{PLUGIN_ROOT\\}\\}/skills/coordinate/scripts/cut-capture\\.sh\" gate --session \"\\{\\{SESSION_NAME\\}\\}\"$")) then empty
+             else "\($s).\(.key): not cut-capture.sh gate over its own session" end)
           elif .value.type == "command" and ((.value.command | test("coord-verdict\\.sh\" --session \"\\{\\{SESSION_NAME\\}\\}\" --state " + $s + " --capture \"\\{\\{" + $cap + "\\}\\}\"")) | not) then "\($s).\(.key): not coord-verdict over its own capture"
           elif .value.type == "context-matches" then "\($s).\(.key): a context-matches gate"
           elif .value.type == "context-exists" and ((.value.key | test("^coord/(pick|pick_slice|report|decision)\\.json$")) | not) then "\($s).\(.key): a context gate that is not a decider input"
           else empty end) ] | .[]' "$J")
 [ -z "$BADCHECK" ] && pass "every check state keeps the contract" || fail "every check state keeps the contract" "$BADCHECK"
+
+# The cut_capture gate is informational: it sits on exactly the two loop read
+# states, and no transition anywhere reads it, so it can't move a run.
+CUTGATE=$(jq -r '[.states | to_entries[] | select(.value.gates.cut_capture != null) | .key] | sort | join(" ")' "$J")
+[ "$CUTGATE" = "pick_facts take_report" ] && pass "cut_capture sits on pick_facts and take_report only" \
+    || fail "cut_capture sits on pick_facts and take_report only" "$CUTGATE"
+CUTREAD=$(jq -r '[.states | to_entries[] | .key as $s | (.value.transitions // [])[] | select((.when // {}) | keys | any(startswith("gates.cut_capture"))) | $s] | join(" ")' "$J")
+[ -z "$CUTREAD" ] && pass "no transition reads cut_capture" || fail "no transition reads cut_capture" "$CUTREAD"
 
 # The dispatch path's action states: no polling or confirmation, every gate
 # overridable: false, and each gate the one the design names.

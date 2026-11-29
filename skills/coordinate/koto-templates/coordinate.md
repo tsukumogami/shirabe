@@ -450,6 +450,12 @@ states:
         type: context-exists
         key: coord/pick_slice.json
         overridable: false
+      # Informational: sends a context cut the session hasn't sent yet. It
+      # always exits 0 and prints nothing, and no transition reads it.
+      cut_capture:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}"'
+        overridable: false
     transitions:
       - target: pick
         when:
@@ -940,6 +946,11 @@ states:
       report_source_ok:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/report-source.sh" --session "{{SESSION_NAME}}"'
+        overridable: false
+      # Informational, as on pick_facts: no transition reads it.
+      cut_capture:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}"'
         overridable: false
     accepts:
       withdrawn:

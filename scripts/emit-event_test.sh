@@ -358,6 +358,66 @@ new_home
 run "$AFTER" send --scope unit-cost unit.request=req-1
 sent && bad "only the event form is taken" || ok "only the event form is taken"
 
+echo "== the coordinator-cut scope =="
+CUTF=(cut.id=0b1c2d3e-aaaa-4bbb-8ccc-0123456789ab:1 cut.lineage=7f3e9a10-1111-4222-8333-444455556666
+    cut.session=0b1c2d3e-aaaa-4bbb-8ccc-0123456789ab cut.cause=compaction cut.form=compaction
+    cut.capture=loop cut.at=1794200000 cut.context_before=181234 cut.context_after=24310)
+new_home
+run "$AFTER" event --scope coordinator-cut --kind cut "${CUTF[@]}"
+for want in event --scope coordinator-cut --kind cut "${CUTF[@]}"; do
+    has_arg "$want" && ok "coordinator-cut sends [$want]" || bad "coordinator-cut sends [$want]" "$(tr '\n' ' ' <"$H/sent.args" 2>/dev/null)"
+done
+[ "$(wc -l <"$H/sent.args" | tr -d ' ')" = $((5 + ${#CUTF[@]})) ] && ok "coordinator-cut sends nothing else" || bad "coordinator-cut sends nothing else" "$(cat "$H/sent.args")"
+new_home
+run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1 \
+    "cut.session=/home/u/.claude/projects/x y.jsonl" "cut.cause=\"compaction\"" cut.context_before=1.5 \
+    cut.secret=abc unit.request=req-1 "cut.at=-1" cut.breakdown=true
+for gone in "cut.session=" "cut.cause=" "cut.context_before=" "cut.secret=" "unit.request=" "cut.at="; do
+    grep -q "^$gone" "$H/sent.args" && bad "coordinator-cut drops [$gone...]" "$(cat "$H/sent.args")" || ok "coordinator-cut drops [$gone...]"
+done
+has_arg "cut.id=s-1:1" && has_arg "cut.breakdown=true" && ok "coordinator-cut keeps the fields that pass" || bad "coordinator-cut keeps the fields that pass"
+new_home
+run "$AFTER" event --scope unit-cost --kind cut cut.id=s-1:1
+sent && bad "kind cut under unit-cost sends nothing" || ok "kind cut under unit-cost sends nothing"
+new_home
+run "$AFTER" event --scope coordinator-cut --kind landed cut.id=s-1:1
+sent && bad "kind landed under coordinator-cut sends nothing" || ok "kind landed under coordinator-cut sends nothing"
+new_home
+run "$AFTER" event --scope unit-cost --kind landed unit.request=req-1 cut.id=s-1:1
+grep -q '^cut.id=' "$H/sent.args" && bad "a cut.* key under unit-cost is dropped" || ok "a cut.* key under unit-cost is dropped"
+new_home
+run "$AFTER" event --scope coordinator-cut --kind cut --koto-dir "$T" cut.id=s-1:1 unit.koto_session=issue_7
+grep -q '^unit\.' "$H/sent.args" && bad "coordinator-cut makes no koto lookup and sends no unit.* key" "$(cat "$H/sent.args")" || ok "coordinator-cut makes no koto lookup and sends no unit.* key"
+
+echo "== --status =="
+new_home
+run "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
+[ "$rc" = 0 ] && sent && ok "--status: 0 once the sender ran" || bad "--status: 0 once the sender ran" "rc=$rc"
+grep -qx -- '--status' "$H/sent.args" && bad "--status is not passed to the sender" || ok "--status is not passed to the sender"
+new_home
+echo fail >"$H/mode"
+run "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
+[ "$rc" = 0 ] && ok "--status: 0 when the sender ran and failed" || bad "--status: 0 when the sender ran and failed" "rc=$rc"
+new_home
+( FLEET_EVENT_SINK=off run "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1 ); rc=$?
+[ "$rc" = 1 ] && ! sent && ok "--status: 1 at the off switch" || bad "--status: 1 at the off switch" "rc=$rc"
+new_home
+rm -f "$SINK"
+run "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
+[ "$rc" = 1 ] && ok "--status: 1 with no sender" || bad "--status: 1 with no sender" "rc=$rc"
+new_home
+run $((CUT - 1)) event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
+[ "$rc" = 1 ] && ok "--status: 1 before the date gate" || bad "--status: 1 before the date gate" "rc=$rc"
+new_home
+( FLEET_EVENT_SINK=off run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1 ); rc=$?
+[ "$rc" = 0 ] && ok "without --status a stop still returns 0" || bad "without --status a stop still returns 0" "rc=$rc"
+new_home
+( export HOME="$H" PATH="$BIN" FLEET_EVENT_SINK=off; "$BASH_BIN" "$HELPER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1 ); rc=$?
+[ "$rc" = 1 ] && ok "--status: the command line exits 1 at a stop" || bad "--status: the command line exits 1 at a stop" "rc=$rc"
+new_home
+( export HOME="$H" PATH="$BIN" FLEET_EVENT_SINK=off; "$BASH_BIN" "$HELPER" event --scope coordinator-cut --kind cut cut.id=s-1:1 ); rc=$?
+[ "$rc" = 0 ] && ok "the command line exits 0 at a stop without --status" || bad "the command line exits 0 at a stop without --status" "rc=$rc"
+
 echo "== the scrubbed environment =="
 new_home
 (
