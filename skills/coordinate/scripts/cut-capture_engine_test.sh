@@ -32,14 +32,15 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-REPO=$(cd "$HERE/../../.." && pwd -P)
+# Not REPO: testdata/test-lib.sh sets that to the fixture repository's slug.
+SRC=$(cd "$HERE/../../.." && pwd -P)
 
 # The sender's discovery refuses a path with an other-writable directory
 # above it (/tmp on most hosts), so the scratch goes where that holds: the
 # caller's TMPDIR, else the repository's git directory, as
 # scripts/emit-event_test.sh picks its own.
 chain_ok() (
-    . "$REPO/scripts/emit-event.sh"
+    . "$SRC/scripts/emit-event.sh"
     d=$(cd -P -- "$1" && pwd -P) || exit 1
     while :; do
         ee_mode_ok "$d" dir || exit 1
@@ -93,14 +94,17 @@ put_transcript() { # put_transcript [lines]: the fixture, whole or its first <li
     if [ -n "${1-}" ]; then head -n "$1" "$FX/transcript.jsonl"; else cat "$FX/transcript.jsonl"; fi \
         >"$HOME/.claude/projects/$SID.jsonl"
 }
-sent_count() { if [ -f "$SENT" ]; then wc -l <"$SENT" | tr -d ' '; else echo 0; fi; }
-# sent_record <n>: the n-th received event's fields as one object, keys sorted.
+# Opening a run sends its own unit-cost session_opened event through the same
+# sender, so the cases read only the coordinator-cut records.
+cuts_sent() { if [ -f "$SENT" ]; then grep -F -- '--scope coordinator-cut ' "$SENT"; fi; }
+sent_count() { cuts_sent | wc -l | tr -d ' '; }
+# sent_record <n>: the n-th received cut's fields as one object, keys sorted.
 sent_record() {
-    sed -n "${1}p" "$SENT" | tr ' ' '\n' | grep '=' \
+    cuts_sent | sed -n "${1}p" | tr ' ' '\n' | grep '=' \
         | jq -R -s -c -S 'split("\n") | map(select(length > 0) | capture("^(?<k>[^=]+)=(?<v>.*)$"))
             | map({(.k): (if (.v | test("^[0-9]+$")) then (.v | tonumber) else .v end)}) | add'
 }
-sent_head() { sed -n "${1}p" "$SENT" | cut -d' ' -f1-5; }
+sent_head() { cuts_sent | sed -n "${1}p" | cut -d' ' -f1-5; }
 ledger() { (cd "$WD" && koto context get "$S" telemetry/cuts-sent 2>/dev/null); }
 has_ledger() { (cd "$WD" && koto context exists "$S" telemetry/cuts-sent >/dev/null 2>&1); }
 lineage() { head -n 1 "$(logf)" | jq -r .session_id; }
@@ -229,7 +233,7 @@ fi
 unset CLAUDE_CODE_SESSION_ID
 
 echo "== the sender is named only by the helper =="
-bash "$REPO/scripts/check-event-sender-names.sh" "$REPO" >"$T/names.out" 2>&1
+bash "$SRC/scripts/check-event-sender-names.sh" "$SRC" >"$T/names.out" 2>&1
 eq "check-event-sender-names.sh exits 0" 0 "$?"
 grep -l 'emit-event\.sh' "$HERE"/cut-*.sh >/dev/null && ok "the capture sends through emit-event.sh" || bad "the capture sends through emit-event.sh"
 
