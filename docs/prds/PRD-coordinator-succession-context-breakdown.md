@@ -108,24 +108,32 @@ session of the lineage and doesn't use instance or session names. A
 succession record also carries the successor's session once it starts.
 
 **R3. Cause.** Each record carries exactly one cause:
-- `context-limit` when the runtime's context-limit notice appeared in
-  the interval's last five turns, whatever cut followed it;
-- otherwise `compaction` for a compaction in place, `handover` for a
-  handover the coordinator chose, `finish` for a run that reached its
-  end, and `crash` for a session that stopped with none of those.
+- `finish` for a run that reached its end, and `crash` for a session
+  that stopped with no handover, no compaction and no finish, whether or
+  not a context-limit notice came before;
+- otherwise `context-limit` when the runtime's context-limit notice
+  appeared in one of the interval's last five turns, counting the cut's
+  own turn as the last;
+- otherwise `compaction` for a compaction in place and `handover` for a
+  handover the coordinator chose.
 
 **R4. Timing and size.** Each record carries the interval's wall time,
 its ticks and its turns, the context at the interval's last turn, and
 the context at the first turn after the cut: the compacted session's
 next turn or the successor's first. A crash or a finish has no after
-figure, and the record says so rather than leaving it blank.
+figure, and the record marks it absent rather than leaving it blank or
+zero. A `context-limit` cut has the after figure of the compaction or
+handover it took.
 
 **R5. Breakdown by source.** Each record splits the context at the
 interval's last turn into these classes, in tokens, each item in exactly
 one class:
 - `read-in`, with parts `harness-baseline` (the context at the session's
   first turn), `skill-file`, `brief-and-rules` and `record-copy`; the
-  parts sum to the class;
+  parts sum to the class. In an interval that starts with a compaction
+  in place, `read-in` holds what the compaction left, the context at the
+  interval's first turn, as one part `compaction-carry`, and the four
+  parts above are zero;
 - `koto-directive`, `peer-message`, `record-read`, `pr-and-doc-read`,
   `hook-and-system`, `own-writing`;
 - `other` for an item that fits none of these, and `unattributed` for
@@ -149,7 +157,8 @@ output. When fewer than ten items exist, all are listed.
 idle wait ticks: the sum of the context at every turn spent between a
 `wait` tick that returned no event and the next tick. It also carries
 that sum's share of the sum of the context at every turn in the
-interval.
+interval, and the count of idle wait ticks, so a reader can set the
+tokens per idle tick beside the estimate in shirabe#1232.
 
 **R9. Read-in end.** Each record whose interval starts a session carries
 the context at the end of read-in, a point the design defines and holds
@@ -161,7 +170,7 @@ count cuts by cause; take the median minutes between cuts; and compare
 each class between consecutive cuts.
 
 **R11. Crash coverage.** A session that stops without a handover, a
-compaction or a finish gets a record with cause `crash`. Its timing and
+compaction or a finish gets a record with cause `crash` (R3). Its timing and
 sizes come from whatever survives, and its breakdown too when the
 transcript does.
 
@@ -175,8 +184,9 @@ defines neither. R1 to R11 hold whether or not they exist yet.
 **R13. Off the host.** Every figure R10 lists is answerable from the
 backend with nothing on the host that ran the session.
 
-**R14. Deterministic.** A script computes every figure from recorded
-data. The same transcript gives the same record.
+**R14. Deterministic.** A script computes every figure from the
+session's transcript and its workflow's event log, with no model call.
+The same transcript and log give the same record.
 
 **R15. No coordinator cost.** Capture runs outside the coordinator's
 turns, on a workflow transition, a runtime hook or a session-removal
@@ -184,15 +194,18 @@ step. The coordinator writes nothing and spends no turn to produce it.
 
 **R16. Content-free.** No record carries message text, file contents,
 command output or prompt text. A path outside the repository is labelled
-by its kind and file name only, never by a home-directory path.
+by a kind from a fixed list the design sets (such as plugin file,
+temporary file, other home file) and its file name only, never by a
+home-directory path.
 
 **R17. Delay.** A record reaches the backend within 15 minutes of its
 cut. A crash's record arrives within 15 minutes of the session's removal,
 or within two hours of its last turn when it is never removed.
 
 **R18. Fails quietly.** A capture that fails, or a backend that's
-unreachable, adds at most 5 seconds to a handover, compaction or
-teardown and never blocks it.
+unreachable, makes a handover, compaction or teardown take at most 5
+seconds longer than the same step with capture working and the backend
+reachable, and never blocks it.
 
 ## Acceptance Criteria
 
@@ -204,38 +217,59 @@ ran the lineage.
   day returns, for each, the count of cuts by cause, the median minutes
   between cuts and the context at each cut, and the counts match the
   cuts the test drove (R4, R10, R13).
-- [ ] A lineage driven through three sessions shows one lineage key on
-  all their records, the role on each, and each succession record's
-  successor session equal to the next session (R2).
+- [ ] A lineage driven through three sessions in instances with
+  different names shows one lineage key on all their records, a key that
+  contains none of the instance or session names, the role on each, and
+  each succession record's successor session equal to the next session
+  (R2).
 - [ ] Driving one compaction, one chosen handover, one finish and one
   kill gives four records with causes `compaction`, `handover`, `finish`
-  and `crash`; a handover driven within five turns of a context-limit
-  notice gives `context-limit` (R3).
+  and `crash`. A handover whose fifth-from-last turn holds a
+  context-limit notice gives `context-limit`; one whose notice is in the
+  sixth-from-last turn gives `handover`; a kill right after a notice
+  gives `crash` (R3).
 - [ ] With both a transition and a removal step able to see one handover,
-  the backend holds one record for it (R1).
+  and with both a runtime hook and a removal step able to see one
+  compaction, the backend holds one record for each (R1).
 - [ ] One record's interval wall time, ticks, turns, and before and after
-  context match the same figures computed by hand from its transcript
+  context match the same figures computed by hand from its transcript,
+  and the `finish` and `crash` records mark the after figure absent
   (R4).
+- [ ] For the interval after a driven compaction, the `read-in` class
+  holds only `compaction-carry`, equal to the context at the interval's
+  first turn, and the classes still sum to the context at its last turn
+  (R5).
 - [ ] For one succession, the classes sum to its context at the last
   turn, and the classes other than `other` and `unattributed` reach at
   least 90% of it (R5, R6).
-- [ ] The same succession lists ten items with class and label, and a
-  session with fewer than ten items lists all of them (R7).
+- [ ] The same succession lists ten items in descending order of
+  tokens, each with class and label, and a session with fewer than ten
+  items lists all of them (R7).
+- [ ] The `read-in` parts of every record in a day's test run sum to the
+  `read-in` class (R5).
 - [ ] A test session that reads a file holding a unique marker string,
   and receives a message holding another, produces a record in which
-  neither string appears, and no label holds a home-directory path
-  (R16).
-- [ ] One day's director successions show context at read-in end and its
-  four parts, readable beside the baseline stated in the Problem
-  Statement: 59K harness baseline, 33K skill file, 172K median read-in
-  end; and one day's manager successions beside 85K to 117K (R9).
+  neither string appears. The same session reads a file under the home
+  directory outside the repository, and its label holds a kind from the
+  design's list and the file name, with no home-directory path (R16).
+- [ ] One query for one day returns, per role, the median context at
+  read-in end and the median of each of its four parts, in tokens, in
+  one result set, so the director row can be set beside the Problem
+  Statement's 59K, 33K and 172K and the manager row beside 85K to 117K
+  (R9, R10).
 - [ ] A session with three idle wait ticks and one wait tick that
   delivered an event shows wait-tick re-reads equal to the hand-computed
-  sum over the idle ticks' turns only, and its share (R8).
+  sum over the idle ticks' turns only, its share, and an idle-tick count
+  of three. A session with no wait ticks shows zero for all three (R8).
+- [ ] A query over a lineage with three cuts returns each class's tokens
+  at each cut beside the previous cut's, for the second and third cuts
+  (R10).
 - [ ] A coordinator killed with a signal and removed has a `crash`
-  record within 15 minutes of removal; one killed and never removed has
-  one within two hours of its last turn; one whose transcript is deleted
-  before capture still has timing and cause (R11, R17).
+  record within 15 minutes of removal, with timing, sizes and a
+  breakdown that meets R6 when its transcript survives. One killed and
+  never removed has a record within two hours of its last turn. One
+  whose transcript is deleted before capture still has timing and cause
+  (R11, R17).
 - [ ] Every non-crash record in a day's test run arrives within 15
   minutes of its cut (R17).
 - [ ] A query joining one record to a succession event fixture on
@@ -245,10 +279,12 @@ ran the lineage.
 - [ ] A test step's full document read is replaced by a one-line summary
   between two otherwise identical driven runs. The `pr-and-doc-read`
   class falls by at least 80% of the removed read's tokens, and every
-  other class differs by less than 5% (R5, R10).
+  other class differs by less than 5% of its own tokens in the unchanged
+  run (R5, R10).
 - [ ] With the backend unreachable, and again with the capture made to
-  fail, a handover and a compaction each finish within 5 seconds of
-  their time with both working (R18).
+  fail, a handover and a compaction each take no more than 5 seconds
+  longer than the same step with capture working and the backend
+  reachable (R18).
 - [ ] The test lineage's transcripts contain no turn whose tool calls
   produce a cut record (R15).
 
@@ -285,9 +321,11 @@ ran the lineage.
   record stands on its own and joins by session and time once the
   succession event and compaction figure exist, so this feature doesn't
   wait for them.
-- **A context-limit notice takes precedence.** A cut the notice forced
-  is counted as `context-limit` whatever form it took, so one cut has one
-  cause.
+- **A context-limit notice takes precedence over the cut's form, not
+  over how the session ended.** A compaction or handover the notice
+  forced counts as `context-limit`. A finish or a crash keeps its own
+  cause even after a notice, since a reader auditing gaps needs crashes
+  counted as crashes. One cut has one cause.
 - **Tokens per item are apportioned.** Requests report exact totals, not
   per-item tokens, so per-item figures are an estimate whose sum matches
   the measured total. Exact per-item counting was rejected because the
