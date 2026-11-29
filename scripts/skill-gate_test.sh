@@ -390,6 +390,7 @@ run_gate_cargo
 expect "a scripts-only change builds the tree's shirabe once and hands script cases SHIRABE_BIN" 0 \
     "$BUILD|script-cases --all SHIRABE_BIN=tree" "skill-gate: 1 of 1 checks passed"
 
+commit_case edit:crates/shirabe/Cargo.toml edit:scripts/check-handoff.sh
 SKILL_GATE_BASE=""
 run_gate_cargo
 expect "an empty base builds the tree's shirabe and hands script cases SHIRABE_BIN" 0 \
