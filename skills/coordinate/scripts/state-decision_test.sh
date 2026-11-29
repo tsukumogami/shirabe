@@ -699,7 +699,10 @@ eq "release: raise times compared as times, a fraction of a second later is late
 # open/<S>.json: what koto decisions open --at S lists
 koto_open() { mkdir -p "$KOTO_STORE/decisions/open"; printf '%s' "$1" > "$KOTO_STORE/decisions/open/$S.json"; }
 oq() { OUT=$(bash "$RD" --session "$S" --open-questions 2>"$T/err"); RC=$?; }
-setup "[$(E 1 escalated "$HELD_ESC"), $(E 2 coordinator-verdict "$HELD_B + {verdict: \"hold\", reason: \"r\"}")]"
+# Built outside the command substitution: bash 3.2 mangles a quoted
+# `{a, b}` merge written inline in "$(E ...)".
+HELD_B_HOLD="$HELD_B + {verdict: \"hold\", reason: \"r\"}"
+setup "[$(E 1 escalated "$HELD_ESC"), $(E 2 coordinator-verdict "$HELD_B_HOLD")]"
 oq
 eq "--open-questions: none open, exit 0" '0 {"questions":[],"unhandled":[]}' "$RC $OUT"
 QC=0a1b2c3d-c/000000000004
