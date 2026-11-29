@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A coordinator lineage cuts its context many times a day, by compaction
   or by handing over, and nothing in shared telemetry says what filled
@@ -20,7 +20,7 @@ upstream: docs/briefs/BRIEF-coordinator-succession-context-breakdown.md
 
 ## Status
 
-Accepted
+In Progress
 
 ## Problem Statement
 
