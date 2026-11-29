@@ -118,6 +118,38 @@ fn an_answer_given_above_the_session_is_refused() {
 }
 
 #[test]
+fn an_answer_given_beside_a_raiser_below_the_session_is_marked() {
+    // The person answered w3's question from a harness session's anchor,
+    // which koto counts as below nothing: `below` is false. The question was
+    // raised in w3, dispatched by manager, so the answer reached manager from
+    // below and `unseen` there lists it.
+    let s = Standin::new();
+    s.write(
+        "show/anchor-h_000000000003",
+        show(OWNER, "answer", "verified").replace("\"session\":\"w1\"", "\"session\":\"anchor-h\""),
+    );
+    s.write(
+        "precedent.json",
+        r#"{"v":1,"person":"owner","chain":"manager","answers":[{"below":false,"cited":false,"id":"000000000003","identity":"sid-w3/000000000002","label":"cache","reading":"verified","session":"anchor-h","text":"SQLite"}]}"#,
+    );
+    s.write(
+        "history/sid-w3_000000000002",
+        r#"{"v":1,"identity":"sid-w3/000000000002","raiser":{"name":"w3","id":"sid-w3"},"question":{"id":"000000000002"},"open":false,"entries":[]}"#,
+    );
+    s.write(
+        "origin/w3",
+        r#"{"session":"w3","via":"init","origin":{"state":"dispatched","dispatcher":"manager","dispatcher_kind":"session"}}"#,
+    );
+    let out = s
+        .cmd(&["seen", "anchor-h:000000000003", "--in", "manager"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    assert_eq!(json(&out.stdout)["recorded"], json!(true));
+}
+
+#[test]
 fn an_answer_given_in_the_session_itself_is_marked() {
     // `below` is false for the session's own answers; the session is
     // included, as `unseen` includes it.

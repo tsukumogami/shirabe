@@ -171,6 +171,24 @@ fn deny_carries_no_text_from_the_input() {
 }
 
 #[test]
+fn deny_reason_names_raise_and_pending() {
+    let h = Host::new();
+    let out = h.run(&h.input("background-notification"), &[ATT]);
+    assert_deny(&out, "background-notification");
+    let reason = out.split("\"permissionDecisionReason\":\"").nth(1).unwrap();
+    assert_eq!(
+        reason.matches("shirabe question raise").count(),
+        1,
+        "{reason}"
+    );
+    assert_eq!(reason.matches("/shirabe:pending").count(), 1, "{reason}");
+    let raise = reason.find("shirabe question raise").unwrap();
+    let pending = reason.find("/shirabe:pending").unwrap();
+    let off = reason.find("SHIRABE_PRE_ACTION_HOOK").unwrap();
+    assert!(raise < pending && pending < off, "{reason}");
+}
+
+#[test]
 fn record_outside_the_harness_directory_is_not_read() {
     let h = Host::new();
     let input = h.input_at("background-notification", "outside/r.jsonl");

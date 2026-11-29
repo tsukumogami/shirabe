@@ -110,3 +110,91 @@ pub fn find_call(path: &std::path::Path, header: &str) -> Option<(String, usize)
     }
     latest
 }
+
+/// The person's reply to the question at `position` (1-based) of
+/// question-tool call `call`: the answer the harness recorded for that
+/// question's text in the call's result. `None` when the record holds no
+/// result for the call. Read only to refuse a reply that carries a secret's
+/// shape; never printed.
+pub fn reply_text(path: &std::path::Path, call: &str, position: usize) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let mut reader = BufReader::new(file);
+    let mut reply = None;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let n = (&mut reader)
+            .take(MAX_LINE + 1)
+            .read_until(b'\n', &mut line)
+            .ok()?;
+        if n == 0 {
+            break;
+        }
+        if n as u64 > MAX_LINE {
+            return None;
+        }
+        let Ok(entry) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        if entry.get("type").and_then(Value::as_str) != Some("user") {
+            continue;
+        }
+        let answers_call = entry
+            .pointer("/message/content")
+            .and_then(Value::as_array)
+            .is_some_and(|parts| {
+                parts.iter().any(|p| {
+                    p.get("type").and_then(Value::as_str) == Some("tool_result")
+                        && p.get("tool_use_id").and_then(Value::as_str) == Some(call)
+                })
+            });
+        if !answers_call {
+            continue;
+        }
+        let Some(result) = entry.get("toolUseResult") else {
+            continue;
+        };
+        let question = result
+            .get("questions")
+            .and_then(Value::as_array)
+            .and_then(|qs| qs.get(position.checked_sub(1)?))
+            .and_then(|q| q.get("question"))
+            .and_then(Value::as_str);
+        if let Some(a) = question.and_then(|q| {
+            result
+                .get("answers")
+                .and_then(|a| a.get(q))
+                .and_then(Value::as_str)
+        }) {
+            reply = Some(a.to_string());
+        }
+    }
+    reply
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_reply_is_read_from_the_calls_result_by_position() {
+        let mut rnd = [0u8; 8];
+        getrandom::getrandom(&mut rnd).unwrap();
+        let hex: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
+        let path = std::env::temp_dir().join(format!("shirabe-reply-{hex}.jsonl"));
+        let rows = [
+            r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"call1","name":"AskUserQuestion","input":{"questions":[{"question":"Q1","header":"#a"},{"question":"Q2","header":"#b"}]}}]}}"##,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"call1"}]},"toolUseResult":{"questions":[{"question":"Q1"},{"question":"Q2"}],"answers":{"Q1":"SQLite","Q2":"my own words"}}}"#,
+        ];
+        std::fs::write(&path, rows.join("\n")).unwrap();
+        assert_eq!(reply_text(&path, "call1", 1).as_deref(), Some("SQLite"));
+        assert_eq!(
+            reply_text(&path, "call1", 2).as_deref(),
+            Some("my own words")
+        );
+        assert_eq!(reply_text(&path, "call1", 3), None);
+        assert_eq!(reply_text(&path, "call2", 1), None);
+        assert_eq!(reply_text(&path, "call1", 0), None);
+        std::fs::remove_file(&path).unwrap();
+    }
+}

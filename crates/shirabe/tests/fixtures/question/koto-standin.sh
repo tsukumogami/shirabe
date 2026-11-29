@@ -11,7 +11,13 @@
 #                      "|<code>|<error>" and "|<field>"; a matching call
 #                      prints a koto-shaped refusal and exits 2
 #   origin/<session>   the JSON `session origin <session>` prints
-#   attempts/<session> the JSON `decisions attempts --in <session>` prints
+#   attempts/<session> the JSON `decisions attempts --in|--at <session>` prints
+#   attempts-awaiting/<session> the same with --awaiting-review, when given
+#   session-list.json  the JSON `session list` prints (default: [])
+#   hierarchy/<name>   the JSON `session hierarchy --json <name>` prints
+#   anchors/<name>     made by `session anchor open`, which prints
+#                      anchor=anchor-<harness id> and opened=new, or
+#                      opened=continued when the file already exists
 #   open-person.json   the JSON `decisions open --person owner` prints
 #   open-at.json       the JSON `decisions open --at <x>` prints
 #   history/<key>      the JSON `decisions history <identity>` prints
@@ -22,7 +28,6 @@
 #   show-answer.json   the JSON `decisions show` of an answer entry prints
 #   show/<session>_<id> the JSON `decisions show <session> <id>` prints, ahead
 #                      of the other `show` answers
-#   precedent.json     the JSON `decisions precedent` prints
 #   readdress.json     the JSON `decisions readdress` prints; without it, a
 #                      pass-up numbered from the counter
 #   sleep              one line per call prefix that hangs (sleeps 60 seconds),
@@ -123,8 +128,32 @@ case "${1:-} ${2:-}" in
             printf '{"session":"%s","via":null,"origin":{"state":"none"}}\n' "$3"
         fi
         ;;
+    "session list")
+        cat "$D/session-list.json" 2>/dev/null || echo '[]'
+        ;;
+    "session hierarchy")
+        if [ -f "$D/hierarchy/$3" ]; then cat "$D/hierarchy/$3"; else
+            printf '{"v":1,"root":"%s","members":[]}\n' "$3"
+        fi
+        ;;
+    "session anchor")
+        # `session anchor open --harness-session <id> --source other`: the
+        # name koto gives, and whether it was new or continued.
+        hid=""
+        while [ "$#" -gt 0 ]; do
+            case "$1" in --harness-session) hid="$2"; shift ;; esac
+            shift
+        done
+        mkdir -p "$D/anchors"
+        if [ -f "$D/anchors/anchor-$hid" ]; then opened=continued; else opened=new; : > "$D/anchors/anchor-$hid"; fi
+        printf 'anchor=anchor-%s\nopened=%s\nobserved=\norigin=other\n' "$hid" "$opened"
+        ;;
     "decisions attempts")
-        if [ -f "$D/attempts/$4" ]; then cat "$D/attempts/$4"; else
+        awaiting=0
+        case " $* " in *" --awaiting-review "*) awaiting=1 ;; esac
+        if [ "$awaiting" = 1 ] && [ -f "$D/attempts-awaiting/$4" ]; then
+            cat "$D/attempts-awaiting/$4"
+        elif [ -f "$D/attempts/$4" ]; then cat "$D/attempts/$4"; else
             printf '{"v":1,"in":"%s","attempts":[],"unreadable":[]}\n' "$4"
         fi
         ;;
