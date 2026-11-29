@@ -501,23 +501,22 @@ the prompt the owner answered. It never takes the answer as text.
 `undecided` or `provisional`. It takes `provisional` only from a session that
 declares itself unattended and calls the choice cheap to undo; it checks that
 those declarations are consistent, not that they are true. An undecided attempt is what `raise --attempt` rests a question
-on. `question precedent` lists the owner's answers in effect in a session's
-chain, optionally for one label, each in the form `--basis` takes, so a
-session settles a matter the owner already answered without raising it
-again; it writes nothing. `question withdraw` closes a question the raiser,
-or a session continuing it, no longer needs answered, and takes a reason. A
-session holding a question has three more: `question pass-up` hands it
+on. A session holding a question has three more: `question pass-up` hands it
 to the session's own dispatcher or the owner, keeping its identity, and only
 on that session's own undecided attempt at it; `question settle` answers it as
 the session, and records a relayed "the owner said" as the session's own
 decision with `--owner-note`, never as the owner's; and `question seen` marks
-an owner's answer given below the session as read. `question provisional`
-lists the provisional decisions at and below a session with their review, and
-with `--review` raises the question that asks the owner to confirm or
-overturn one. `render --need` gives a need addressed to the owner its prompt,
-`Provided` or `Declined`. `--in` can be left off: a command then runs in the
-one workflow session the harness session drives, or in the harness session's
-anchor, and says which. `/pending` runs these commands as one pass. The
+an owner's answer given below the session as read. `question precedent` lists the owner's answers in effect in a session's
+chain, optionally for one label, each in the form `--basis` takes, so a
+session settles a matter the owner already answered without raising it
+again; it writes nothing. `question withdraw` closes a question the raiser,
+or a session continuing it, no longer needs answered, and takes a reason.
+`question provisional` lists the provisional decisions at and below a session
+with their review, and with `--review` raises the question that asks the owner
+to confirm or overturn one. `render --need` gives a need addressed to the owner
+its prompt, `Provided` or `Declined`. `--in` can be left off: a command then
+runs in the one workflow session the harness session drives, or in the harness
+session's anchor, and says which. `/pending` runs these commands as one pass. The
 arguments, output fields, exit codes and stored format are in
 [docs/guides/question-commands.md](docs/guides/question-commands.md), and
 what a session does with a question is in

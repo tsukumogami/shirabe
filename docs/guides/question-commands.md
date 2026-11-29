@@ -559,6 +559,7 @@ Refusals:
   or lists as given above the session;
 - exit 2 on an answer not in `<session>:<id>` form;
 - exit 4 with `decision_not_found` for an answer koto doesn't hold.
+
 ## `shirabe question precedent`
 
 ```text

@@ -560,7 +560,8 @@ setup "[]" 1
 listed '[{"index":1,"kind":"escalation","text":"Merge first?","source":"coordinator rr #4 round 1","addressed":false,"cite":null,"n":4,"round":1,"options":["wait -- one upgrade","merge now -- this week"],"recommended":"wait"}]'
 words '{"1":{"question":"Merge before the release?","options":["wait -- one upgrade","merge now -- this week"]}}'
 eq "--open-from-report: a coordinator's escalation opens with that coordinator's entry as its source" "coordinator rr #4 round 1 [$RUN report $RSEQ.1]" "$(f 1 source)"
-setup "[$(E 1 escalated "$ESCALATED + {source: \"coordinator rr #4 round 1 [20260926T070000Z report 3.1]\"}")]" 2
+M_ESC_RR="$ESCALATED + {source: \"coordinator rr #4 round 1 [20260926T070000Z report 3.1]\"}"
+setup "[$(E 1 escalated "$M_ESC_RR")]" 2
 listed '[{"index":1,"kind":"withdrawal","text":"Withdrawn: decision 4 round 1.","source":"coordinator rr #4 round 1","addressed":false,"cite":null,"n":4,"round":1}]'
 words '{}'
 eq "--open-from-report: a withdrawal reopens the entry from that source and owes a withdrawal upward" "coordinator-verdict|withdrawal" "$(f 1 state)|$(f 1 owed)"
@@ -581,7 +582,8 @@ eq "--open-from-report: a wording for an item held by an identity is refused" 65
 grep -q "item 1 is question $QA" "$T/err" && ok "  ... naming the item" || bad "  ... naming the item" "$(cat "$T/err")"
 words '{}'
 eq "--open-from-report: the identity item opens a proposed entry whose source is the question" "proposed|question $QA [$RUN report $RSEQ.1]" "$(f 1 state)|$(f 1 source)"
-setup "[$(E 1 proposed "{source: \"question $QA [20260926T070000Z report 3.1]\"}")]" 2
+M_PROPOSED_Q="{source: \"question $QA [20260926T070000Z report 3.1]\"}"
+setup "[$(E 1 proposed "$M_PROPOSED_Q")]" 2
 listed "[$QITEM]"
 words '{}'
 eq "--open-from-report: an identity already held adds no entry" "1|2" "$(sec | jq -r '"\(.entries | length)|\(.next)"')"
@@ -612,11 +614,12 @@ eq "  ... with no pass-up" "" "$(shirabe_calls pass-up)"
 setup "[$(E 1 escalated "$ESCALATED"), $(E 2 coordinator-verdict "$QUEUED")]"
 ans 1 --outcome wait
 eq "--answer: freeing the slot releases an old queued escalation, as before" "settled escalated" "$(f 1 state) $(f 2 state)"
-setup "[$(E 1 escalated "$ESCALATED + {source: \"coordinator rr #4 round 1 [20260926T070000Z report 3.1]\"}"), $(E 2 coordinator-verdict "$QUEUED")]" 3
+setup "[$(E 1 escalated "$M_ESC_RR"), $(E 2 coordinator-verdict "$QUEUED")]" 3
 listed '[{"index":1,"kind":"withdrawal","text":"Withdrawn: decision 4 round 1.","source":"coordinator rr #4 round 1","addressed":false,"cite":null,"n":4,"round":1}]'
 words '{}'
 eq "--open-from-report: a withdrawal that frees the slot releases an old queued escalation, as before" "coordinator-verdict escalated" "$(f 1 state) $(f 2 state)"
-setup "[$(E 1 escalated "$ESCALATED"), $(E 2 coordinator-verdict "$QUEUED + {options: \"ship now\\nwait\"}"), $(E 3 coordinator-verdict "$QUEUED")]"; ev
+M_QUEUED_TWO="$QUEUED + {options: \"ship now\\nwait\"}"
+setup "[$(E 1 escalated "$ESCALATED"), $(E 2 coordinator-verdict "$M_QUEUED_TWO"), $(E 3 coordinator-verdict "$QUEUED")]"; ev
 eq "release: the lowest old queued entry is the one, and one that no longer passes is cleared, not escalated" "coordinator-verdict||escalate" \
     "$(f 2 state)|$(f 2 verdict)|$(f 3 verdict)"
 # An old entry escalates only once its question is raised here and held.
@@ -659,7 +662,8 @@ answered "$QA" answered SQLite; by_me
 route "verdict 1" decision_verdict
 refused "--settle: this session's own answer to a question passed up to it on a reserved ground is refused" --settle
 grep -q "reserved ground outward-facing" "$T/err" && ok "  ... the ground read from koto's pass-up" || bad "  ... the ground read from koto's pass-up" "$(cat "$T/err")"
-setup "[$(E 1 coordinator-verdict "$HELD_A + {grounds: \"reserved-step\"}")]"
+M_HELD_RESERVED="$HELD_A + {grounds: \"reserved-step\"}"
+setup "[$(E 1 coordinator-verdict "$M_HELD_RESERVED")]"
 qready; answered "$QA" withdrawn ""; by_me
 route "verdict 1" decision_verdict
 rd --settle
@@ -692,7 +696,8 @@ eq "--escalate: shirabe is SHIRABE_BIN when it is set" "0 escalated|1" "$RC $(f 
 # --- --list's ages, release order by time, --open-questions -------------------------------------
 
 echo "== ages and --open-questions =="
-setup "[$(E 1 escalated "$ESCALATED"), $(E 2 coordinator-verdict "$QUEUED + {updated: \"\"}")]"
+M_QUEUED_NO_TIME="$QUEUED + {updated: \"\"}"
+setup "[$(E 1 escalated "$ESCALATED"), $(E 2 coordinator-verdict "$M_QUEUED_NO_TIME")]"
 bash "$RD" --session "$S" --list > "$T/list.out" 2> "$T/err"; RC=$?
 eq "--list: a queued entry with no Updated time is refused by the schema, never printed without its age" "10|" "$RC|$(cat "$T/list.out")"
 # Raise times are instants: 06:00:00.5 is after 06:00:00, though it sorts first as a string.
@@ -702,7 +707,10 @@ eq "release: raise times compared as times, a fraction of a second later is late
 # open/<S>.json: what koto decisions open --at S lists
 koto_open() { mkdir -p "$KOTO_STORE/decisions/open"; printf '%s' "$1" > "$KOTO_STORE/decisions/open/$S.json"; }
 oq() { OUT=$(bash "$RD" --session "$S" --open-questions 2>"$T/err"); RC=$?; }
-setup "[$(E 1 escalated "$HELD_ESC"), $(E 2 coordinator-verdict "$HELD_B + {verdict: \"hold\", reason: \"r\"}")]"
+# Built outside the command substitution: bash 3.2 mangles a quoted
+# `{a, b}` merge written inline in "$(E ...)".
+HELD_B_HOLD="$HELD_B + {verdict: \"hold\", reason: \"r\"}"
+setup "[$(E 1 escalated "$HELD_ESC"), $(E 2 coordinator-verdict "$HELD_B_HOLD")]"
 oq
 eq "--open-questions: none open, exit 0" '0 {"questions":[],"unhandled":[]}' "$RC $OUT"
 QC=0a1b2c3d-c/000000000004
@@ -763,7 +771,7 @@ route "take 2" decision_take
 rd --take
 eq "compaction keeps this run's stamped lines and drops another run's" "2026-09-26T07:41Z dispatcher [$RUN wait 3]: this run" "$(f 1 evidence)"
 # A withdrawal that frees the escalated slot releases the queued escalation.
-setup "[$(E 1 escalated "$ESCALATED + {source: \"coordinator rr #4 round 1 [20260926T070000Z report 3.1]\"}"), $(E 2 coordinator-verdict "$QUEUED_HELD")]" 3
+setup "[$(E 1 escalated "$M_ESC_RR"), $(E 2 coordinator-verdict "$QUEUED_HELD")]" 3
 qb_ready
 listed '[{"index":1,"kind":"withdrawal","text":"Withdrawn: decision 4 round 1.","source":"coordinator rr #4 round 1","addressed":false,"cite":null,"n":4,"round":1}]'
 words '{}'
@@ -800,7 +808,7 @@ put_decisions "[$(E 1 proposed "{source: \"worker w1 [20260925T080000Z report $R
 words '{"1":{"question":"This run'"'"'s question?","options":["a -- b"]}}'
 eq "--open-from-report: another run's stamp with this very sequence doesn't block this run's" "0 2" "$RC $(sec | jq -r '.entries | length')"
 # A queued verdict that no longer passes is cleared when the slot frees.
-setup "[$(E 1 escalated "$ESCALATED"), $(E 2 coordinator-verdict "$QUEUED + {options: \"ship now\\nwait\"}")]"
+setup "[$(E 1 escalated "$ESCALATED"), $(E 2 coordinator-verdict "$M_QUEUED_TWO")]"
 ev
 eq "release: a queued verdict that no longer passes is cleared, not escalated" "coordinator-verdict|" "$(f 2 state)|$(f 2 verdict)"
 # An owed reply for a coordinator's entry and for the dispatcher's.
@@ -813,7 +821,8 @@ done
 # --sent reads the render's kind and round, and holds the entry to them.
 setup "[$(E 1 escalated "$UNSENT_HELD")]"; qready
 render_msg escalate escalation "escalate 1" ESCALATE_MESSAGE
-put_decisions "[$(E 1 escalated "$UNSENT_HELD + {round: \"2\"}")]" 10
+M_UNSENT_R2="$UNSENT_HELD + {round: \"2\"}"
+put_decisions "[$(E 1 escalated "$M_UNSENT_R2")]" 10
 to escalate_send
 refused "--sent: an entry whose round moved since the render is refused" --sent --route message
 setup "[$(E 1 settled '{outcome: "wait; reason: r", decided_by: "a person", owed: "reply", source: "worker w1 [20260926T080000Z report 4.1]"}')]"
