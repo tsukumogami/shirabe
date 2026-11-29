@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   A coordinator's context is cut by a compaction in place, a handover to a
   successor, the run finishing, or the session dying, and no shirabe code
@@ -8,14 +8,35 @@ problem: |
   the runtime's token totals, which carry no source class and mark no cut, so
   nothing in the telemetry backend can say what filled a context before a cut,
   why it was cut, or which sources grow from one cut to the next.
+decision: |
+  Each cut is sent by the first step that runs after it and owns its cause:
+  informational `cut_capture` gates in the coordinator's read states for a
+  compaction, the successor's takeover for a handover, the closing states for
+  a finish, and niwa's reap or a stale-run check for a crash. One script,
+  `cut-capture.sh`, computes every cut not yet on the run's ledger from the
+  transcript and the koto event log with a jq program and a rule table, and
+  sends it as one content-free `coordinator-cut` event with flat fields
+  through `scripts/emit-event.sh`. The ledger key and a stable cut id keep one
+  record per cut.
+rationale: |
+  Owning each cut by its cause means the after figure exists when the record
+  is sent, so no cut needs a second event. The ledger lives in the koto run,
+  the one local store the fleet telemetry rules allow, and every session of
+  the lineage shares it. The breakdown is a pure function of two files already
+  on the host, so fixtures can pin every figure without a live lineage. A
+  runtime compaction hook was rejected because it runs before the next turn
+  and can't know the context after the cut, a detached waiter or host timer
+  because it's the host job the telemetry rules retired, and a nested event
+  shape because the sender takes only flat scalar fields.
 upstream: docs/prds/PRD-coordinator-succession-context-breakdown.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Coordinator Succession Context Breakdown
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
