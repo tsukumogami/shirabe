@@ -10,9 +10,11 @@ name: Check skill gate
 # when a shared path changes (scripts/, references/ or koto-templates/ at the
 # root), every skill's script cases, scripts/lib/script-cases.py --all. Both
 # compare HEAD against the pull request's base, or the commit before the
-# push, so they check out full history. Nothing sets SHIRABE_BIN, so
+# push, so they check out full history. The workflow sets no SHIRABE_BIN:
 # check-skill.sh builds the tree's own shirabe with cargo on each leg that
-# checks a skill, every slice included. The Linux legs run it under bash 5,
+# checks a skill, every slice included, and skill-gate.sh finds that build,
+# or makes it, before script-cases.py --all, so a leg that checks no skill
+# runs the cases against the tree's shirabe too. The Linux legs run it under bash 5,
 # the macOS legs as the skill-gate floor suite on bash 3.2.
 #
 # test-check-skill runs the suites of check-skill.sh and skill-gate.sh, which
