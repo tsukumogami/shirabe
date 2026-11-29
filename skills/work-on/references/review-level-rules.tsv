@@ -136,6 +136,9 @@ class	engine	skills/deliver/scripts/deliver-probe.sh
 class	engine	skills/execute/scripts/ci-fix-tests.sh
 class	engine	skills/execute/scripts/drift-facts.sh
 class	engine	skills/execute/scripts/owned-pr.sh
+class	engine	skills/execute/scripts/park-lib.sh
+class	engine	skills/execute/scripts/park.sh
+class	engine	skills/execute/scripts/parked-state.sh
 class	engine	skills/execute/scripts/record-coordination-verdict.sh
 class	engine	skills/execute/scripts/record-merge-verdict.sh
 class	engine	skills/execute/scripts/record-settled-branch.sh
@@ -163,6 +166,7 @@ class	engine	skills/work-on/scripts/check-verification.sh
 class	engine	skills/work-on/scripts/ci-cancel-after-merge.sh
 class	engine	skills/work-on/scripts/ci-relevant.sh
 class	engine	skills/work-on/scripts/ci-none-declared.sh
+class	engine	skills/work-on/scripts/decide-first-gate.sh
 class	engine	skills/work-on/scripts/decision-reasons.sh
 class	engine	skills/work-on/scripts/find-anchor-plan.sh
 class	engine	skills/work-on/scripts/fix-kind.sh
