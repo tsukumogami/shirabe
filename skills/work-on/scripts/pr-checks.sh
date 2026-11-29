@@ -101,9 +101,12 @@
 # check name, so a same-named job in another workflow is not relevant, and a
 # sliced or matrix job is relevant only under its exact name
 # (`skill-gate (ubuntu-latest)`, not `skill-gate-suites (ubuntu-latest, 2)`).
+# A line whose job is `*` stands for every check of its workflow (a workflow
+# the change edits): any check whose workflow is that line's display name.
 # Under --relevant, a check of the file that is not reported at all is listed
 # as pending (state EXPECTED, workflow its first display name), so a check
-# that hasn't started yet never reads as absent. An empty file keeps nothing,
+# that hasn't started yet never reads as absent; for a `*` line with no check
+# of its workflow reported, that entry is named `*`. An empty file keeps nothing,
 # which no gate reads as green. Blank lines are ignored; a line without three
 # non-empty tab-separated fields is a usage error.
 #
@@ -411,15 +414,16 @@ fi
 if [ -n "$REL_MODE" ]; then
     jq -c --arg mode "$REL_MODE" --slurpfile rel "$TMP/rel.json" '
         $rel[0] as $R
-        | def hit($c): any($R[]; .job == $c.name and .display == ($c.workflow // ""));
+        | def hit($c): any($R[]; (.job == "*" or .job == $c.name) and .display == ($c.workflow // ""));
           ([ .[] | select(hit(.)) ]) as $kept
         | if $mode == "outside" then [ .[] | select(hit(.) | not) ]
           else $kept
             + [ $R | map({workflow, job}) | unique | .[] | . as $g
                 | [ $R[] | select(.workflow == $g.workflow and .job == $g.job) | .display ] as $names
-                | select(any($kept[]; .name == $g.job and ((.workflow // "") as $w | $names | index([$w]) != null)) | not)
+                | select(any($kept[]; ($g.job == "*" or .name == $g.job) and ((.workflow // "") as $w | $names | index([$w]) != null)) | not)
                 | {name: $g.job, workflow: $names[0], link: "", state: "EXPECTED", bucket: "pending",
-                   description: "relevant to this change (\($g.workflow)), and not reported yet",
+                   description: (if $g.job == "*" then "every check of \($g.workflow), which this change edits, and none reported yet"
+                                 else "relevant to this change (\($g.workflow)), and not reported yet" end),
                    event: "", startedAt: "", completedAt: ""} ]
           end' "$TMP/list.json" >"$TMP/filtered.json" \
         || no "internal: the relevant filter could not be applied"

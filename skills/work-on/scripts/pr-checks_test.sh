@@ -725,6 +725,30 @@ pc 7 --relevant "$T/rel-renamed.txt" --json name,workflow,bucket
 expect_list "relevant: a check reported under another of its display names answers its line" \
     'length == 2 and all(.[]; .bucket == "pass")'
 
+# A `*` line (a workflow the change edits) stands for every check of its
+# workflow, and only of its workflow.
+{ cat "$REL"; printf '%s\t%s\t%s\n' .github/workflows/check-coordinate.yml '*' "Check coordinate scripts"; } > "$T/rel-every.txt"
+fixture
+jq -n '[{name: "skill-gate (ubuntu-latest)", workflow: "Check skill gate", bucket: "pass"},
+        {name: "shipped-paths", workflow: "Check public content", bucket: "pass"},
+        {name: "test-coordinate-scripts", workflow: "Check coordinate scripts", bucket: "pending"},
+        {name: "lint-coordinate", workflow: "Check coordinate scripts", bucket: "skipping"},
+        {name: "test-coordinate-scripts", workflow: "Another workflow", bucket: "fail"}]' > "$FIX/checks.json"
+pc 7 --relevant "$T/rel-every.txt" --json name,workflow,bucket
+expect_list "relevant: a * line keeps every check of its workflow" \
+    'length == 4 and ([.[] | select(.workflow == "Check coordinate scripts") | .name] | sort) == ["lint-coordinate", "test-coordinate-scripts"]'
+expect_list "relevant: a * line keeps no check of another workflow" \
+    'all(.[]; .workflow != "Another workflow")'
+pc 7 --outside "$T/rel-every.txt" --json name,workflow,bucket
+expect_list "outside: a * line's workflow is not outside" \
+    'length == 1 and .[0].workflow == "Another workflow"'
+fixture
+jq -n '[{name: "skill-gate (ubuntu-latest)", workflow: "Check skill gate", bucket: "pass"},
+        {name: "shipped-paths", workflow: "Check public content", bucket: "pass"}]' > "$FIX/checks.json"
+pc 7 --relevant "$T/rel-every.txt" --json name,workflow,bucket,state
+expect_list "relevant: a * line with no check reported is one pending entry named *" \
+    'length == 3 and any(.[]; .name == "*" and .workflow == "Check coordinate scripts" and .bucket == "pending" and .state == "EXPECTED")'
+
 fixture; rel_checks
 : > "$T/rel-empty.txt"
 pc 7 --relevant "$T/rel-empty.txt" --json bucket

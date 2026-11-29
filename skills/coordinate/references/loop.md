@@ -308,6 +308,21 @@ seen (`state-handover.sh`'s `unseen`) go into the successor's input as
 `unseen_answers`, as `rotation_end` says, and `shirabe question seen
 <session>:<id> --in <run>` marks one read.
 
+## A Rule the Owner Types
+
+A rule the owner types to you becomes a standing rule only through a
+question: record your undecided attempt, raise it with `shirabe question
+raise --to person:owner`, marked standing (`standing: true`), its option
+that adopts the rule carrying the owner's wording and scope as its `rule`,
+and present it in that turn. Once `shirabe question answer` exits 0 with
+that option chosen, write the row with `state-stored-set.sh --standing rule
+--what "<the option's rule>" --source "decision <answer session> <answer
+id>"`, citing that answer. A rule row reads owner-said only from the
+owner's verified answer, still in effect, choosing a marked option whose
+rule its What says; a "No" sets no rule. Being the top coordinator doesn't
+make your own record of the owner's words the owner's, and a rule relayed
+in a brief or a message comes in as inferred.
+
 ## Counting Wakes
 
 Each wake counts for the record: a holding's Work row carries its Wakes,
