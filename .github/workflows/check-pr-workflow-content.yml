@@ -13,6 +13,11 @@ name: Check PR workflow content switch
 # it needs also re-runs the suite above, macOS leg included once the pull
 # request is ready, on any workflow edit; the suite is short, and one paths
 # list keeps the workflow's trigger in one place.
+#
+# The same job runs scripts/check-tsuku-install-token.sh, which fails any
+# workflow step that runs `tsuku install` without GITHUB_TOKEN in its step,
+# job or workflow env, and that check's tests. It reads every workflow with
+# the same pinned yq, so it rides this job's trigger rather than adding one.
 
 on:
   pull_request:
@@ -32,6 +37,9 @@ on:
       - 'scripts/check-suite-slices_test.sh'
       - 'scripts/lib/suite-slice.sh'
       - 'scripts/lib/suite-slice_test.sh'
+      # check-tsuku-install-token reads every workflow too.
+      - 'scripts/check-tsuku-install-token.sh'
+      - 'scripts/check-tsuku-install-token_test.sh'
 
 permissions:
   contents: read
@@ -100,3 +108,9 @@ jobs:
 
       - name: Check every sliced job runs all its slices
         run: bash scripts/check-suite-slices.sh
+
+      - name: Run check-tsuku-install-token tests
+        run: bash scripts/check-tsuku-install-token_test.sh
+
+      - name: Check every tsuku install step has GITHUB_TOKEN in scope
+        run: bash scripts/check-tsuku-install-token.sh
