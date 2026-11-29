@@ -50,6 +50,7 @@ impl Standin {
             .env_remove("CLAUDE_CODE_SESSION_ATTENDED")
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("KOTO_ANCHOR")
             .arg("question")
             .args(args);
         c
@@ -108,6 +109,7 @@ impl Standin {
                     || l.starts_with("decisions content write")
                     || l.starts_with("decisions answer")
                     || l.starts_with("decisions readdress")
+                    || l.starts_with("session anchor")
                     || l.starts_with("next")
             })
             .collect()

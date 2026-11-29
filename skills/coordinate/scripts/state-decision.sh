@@ -539,7 +539,7 @@ release_queued() {
         # orders them, never as strings.
         "$SHIRABE" question pending --in "$SESSION" > "$WD/pending.json" 2> "$WD/pending.err" \
             || { lib_scrub < "$WD/pending.err" >&2; echo >&2; lib_die2 "cannot read shirabe question pending"; }
-        jq -c -L "$HERE" --slurpfile p "$WD/pending.json" 'include "state-schema"; ($p[0].questions // []) as $pq
+        jq -c -L "$HERE" --slurpfile p "$WD/pending.json" 'include "state-schema"; (($p[0].questions // []) + ($p[0].needs // [])) as $pq
           | map(. as $c | ([$pq[] | select(.identity == $c.id)] | first // {}) as $r
                 | . + {w: ($r.waiting // 0), r: ($r.raised // null | time_key)})
           | sort_by(-.w, .r, .id)' "$WD/queued.json" > "$WD/queued.sorted" || lib_die2 "cannot order the queued escalations"

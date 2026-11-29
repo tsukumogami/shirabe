@@ -175,6 +175,33 @@ Do not rely on a grep for `declare -A` and friends. A pattern list only catches
 what its author remembered - the sweep that fixed `plan-to-tasks.sh` found
 `declare -A` by grep and missed a bash 4.3 nameref entirely. Run the suite.
 
+## Suites That Ask the Owner
+
+A skill that puts questions to the owner, such as `/pending`, is tested
+without a person. Its suite runs `shirabe question` against the real koto in a
+scratch store, and every owner answer comes from a recorded harness session:
+a record built from `scripts/fixtures/question-commands/accepted.jsonl` with
+the rendered prompt put in it, written under `.claude/projects/` in the
+account's home, where koto reads it, and removed when the suite exits. Such a
+suite:
+
+- sources `scripts/lib/koto-test-guard.sh` and gives every koto answer,
+  settle and record an explicit `--by=`;
+- unsets `CLAUDE_CODE_SESSION_ATTENDED` and `KOTO_RUN_MODE`, and sets either
+  only on the command a case runs;
+- makes up harness session ids that are not UUID-shaped
+  (`pending-test-<hex>`), so a scratch id can't be mistaken for a real one;
+- builds a refusal case on what koto really does: koto refuses an answer from
+  anyone but the question's addressee, and refuses a prompt it can't match to
+  the stored question.
+
+The path where no person typed the turn is tested with the question guard's
+fixtures under `hooks/testdata/question-guard/` and the guard switched off
+(`SHIRABE_PRE_ACTION_HOOK=off`), so the result doesn't rest on the guard's
+deny. A skill that opens a prompt states, in its `SKILL.md`, that it opens one
+only in a turn the person typed; the model-graded scenarios cover the agent's
+side of that, and no path runs them automatically.
+
 ## Skill Quality Standards
 
 Skills in this repo follow the patterns documented in the skill-creator skill:

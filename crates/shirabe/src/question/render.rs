@@ -107,6 +107,46 @@ pub fn text(item: &Item) -> String {
     parts.join(PARAGRAPH)
 }
 
+/// The two constant options of a need's prompt, in order. A need is stored
+/// with no options, so the prompt adds these and nothing else: the person
+/// says whether what was needed was supplied, never the thing itself.
+pub const NEED_OPTIONS: [(&str, &str); 2] = [
+    (
+        "Provided",
+        "What is needed was supplied, outside this prompt.",
+    ),
+    ("Declined", "What is needed will not be supplied."),
+];
+
+/// The prompt input for one owner-addressed need: its stored question text
+/// with the constant options [`NEED_OPTIONS`], in the shape `render` prints.
+/// `None` when the item is not a need.
+pub fn need_prompt(item: &Item) -> Option<Value> {
+    if !matches!(item.content.body, Body::Need { .. }) {
+        return None;
+    }
+    let options: Vec<Value> = NEED_OPTIONS
+        .iter()
+        .map(|(label, description)| json!({"label": label, "description": description}))
+        .collect();
+    let question = json!({
+        "question": item.content.question_text(),
+        "header": item.header,
+        "multiSelect": false,
+        "options": options,
+    });
+    Some(json!({
+        "v": 1,
+        "prompts": [{
+            "questions": [question],
+            "identities": [item.identity],
+            "text": text(item),
+        }],
+        "requests": [],
+        "held": [],
+    }))
+}
+
 /// The whole render: prompts of at most four questions, in the order given,
 /// needs as requests, and the identities held back.
 pub fn render(items: &[Item], held: &[String]) -> Value {

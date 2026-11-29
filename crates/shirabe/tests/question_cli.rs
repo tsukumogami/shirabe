@@ -161,10 +161,38 @@ fn pending_degrades_with_a_marker_when_the_precedent_read_fails() {
 }
 
 #[test]
+fn pending_degrades_with_a_marker_when_the_provisional_read_fails() {
+    // The open questions still list; provisional is null, not an empty
+    // list, and provisional_error carries koto's code.
+    let s = Standin::new();
+    s.write("history/sid-x_000000000001", r#"{"v":1,"raiser":{"name":"x","id":"sid-x"},"question":{"id":"000000000001","label":"other"},"open":true,"answer":null,"entries":[]}"#);
+    s.write("open-at.json", json!({"v": 1, "questions": [element("sid-x/000000000001", "x", "session:x", Some("raised"))]}).to_string());
+    s.write(
+        "fail",
+        "decisions attempts|koto_failed|the attempts read failed\n",
+    );
+    let out = s
+        .cmd(&["pending", "--in", "x", "--at", "x"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let p = json(&out.stdout);
+    assert_eq!(p["questions"].as_array().unwrap().len(), 1, "{p}");
+    assert_eq!(p["provisional"], Value::Null, "{p}");
+    assert_eq!(p["provisional_error"]["code"], json!("koto_failed"), "{p}");
+    let msg = p["provisional_error"]["message"].as_str().unwrap();
+    assert!(msg.contains("the attempts read failed"), "{msg}");
+    assert_eq!(p["unseen_error"], Value::Null, "{p}");
+}
+
+#[test]
 fn question_usage_errors_exit_2() {
     let s = Standin::new();
     s.cmd(&["raise"]).assert().code(2);
-    s.cmd(&["pending"]).assert().code(2);
+    // `pending` alone is valid now that --in may be left off; an unknown flag
+    // is still a usage error.
+    s.cmd(&["pending", "--frobnicate"]).assert().code(2);
     s.cmd(&["frobnicate"]).assert().code(2);
     assert!(s.log().is_empty());
 }
@@ -398,6 +426,31 @@ fn answer_to_an_identity_koto_does_not_hold_passes_decision_not_found() {
         json(&out.stdout)["error"]["code"],
         json!("decision_not_found")
     );
+}
+
+#[test]
+fn a_reply_koto_refuses_leaves_the_question_open_and_names_kotos_code() {
+    let s = Standin::new();
+    let identity = s.serve("solo", "000000000001", &stored_of(&good()), "");
+    let key = format!("history/{}", identity.replace('/', "_"));
+    let before = std::fs::read(s.data.join(&key)).unwrap();
+    s.write(
+        "fail",
+        "decisions answer|prompt_unverified|the question-prompt evidence fails the 'options' check\n",
+    );
+    let out = answer_cmd(&s).assert().code(4).get_output().clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["code"], json!("prompt_unverified"), "{j}");
+    assert!(
+        j["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("'options' check"),
+        "{j}"
+    );
+    assert_eq!(std::fs::read(s.data.join(&key)).unwrap(), before);
+    let h: Value = serde_json::from_slice(&before).unwrap();
+    assert_eq!(h["open"], json!(true));
 }
 
 fn answer_cmd(s: &Standin) -> assert_cmd::Command {

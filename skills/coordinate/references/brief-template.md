@@ -435,6 +435,10 @@ with the work that doesn't depend on the answer; it reaches your session on
 its next `koto next`. Name, in each report, the identity of every question
 you raised that is still open.
 
+When a person asks what is waiting, run `/shirabe:pending`: it lists what
+waits at and below your session and what waits on the owner, and puts the
+owner's questions to them only in a turn they typed.
+
 <On a successor's coordinate brief with unseen owner answers: an "Owner
 answers not yet marked seen" section, one line per answer.>
 

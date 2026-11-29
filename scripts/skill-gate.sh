@@ -21,6 +21,12 @@
 #     since any skill's cases can depend on those. The suites part leaves
 #     this out.
 #
+# Before `script-cases --all` it finds the tree's shirabe, building it when it
+# has to, and hands it to the cases as SHIRABE_BIN (resolve_tree_shirabe,
+# below), since the cases that run `shirabe question` need the tree's build
+# and check-skill.sh, which builds it too, may not have run. A failed build
+# is said and the cases still run.
+#
 # Both are the checked tree's own copies. Every selected check runs even after
 # one fails, and the run ends with the list of those that failed, each with
 # its exit code when that code is not 1.
@@ -185,6 +191,43 @@ if [ -z "$PLAN" ]; then
     exit 0
 fi
 
+# resolve_tree_shirabe: the shirabe `script-cases --all` hands its cases as
+# SHIRABE_BIN, which they read before target/release/shirabe and PATH
+# (shirabe#2264). The twin of resolve_shirabe in scripts/check-skill.sh,
+# which builds the binary only for a run that checks a skill: a change to
+# the order or the build in one belongs in the other. In order:
+#   1. SHIRABE_BIN, when it names an executable file;
+#   2. the tree's target/release/shirabe, when nothing under crates,
+#      Cargo.toml or Cargo.lock is newer than it;
+#   3. a build of it (cargo build --release --locked -p shirabe), once, when
+#      the tree is shirabe's source and cargo is on PATH.
+# Sets TREE_SHIRABE and returns 0, or returns 1, and the cases then run as
+# they always did, against whatever shirabe they find.
+TREE_SHIRABE=""
+resolve_tree_shirabe() {
+    local bin="target/release/shirabe" newer
+    if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then
+        TREE_SHIRABE=$SHIRABE_BIN
+        return 0
+    fi
+    [ -f crates/shirabe/Cargo.toml ] || return 1
+    if [ -x "$bin" ]; then
+        newer=$(find crates Cargo.toml Cargo.lock -newer "$bin" -type f 2>/dev/null)
+        if [ -z "$newer" ]; then
+            TREE_SHIRABE="$REPO_ROOT/$bin"
+            return 0
+        fi
+    fi
+    command -v cargo >/dev/null || return 1
+    echo "skill-gate: building shirabe from the tree (cargo build --release --locked -p shirabe)"
+    if cargo build --release --locked -p shirabe </dev/null >&2 && [ -x "$bin" ]; then
+        TREE_SHIRABE="$REPO_ROOT/$bin"
+        return 0
+    fi
+    echo "skill-gate: the build of shirabe failed; running the script cases without it"
+    return 1
+}
+
 TOTAL=0
 PASSED=0
 FAILED=""
@@ -199,7 +242,11 @@ while IFS= read -r check <&3; do
             rc=$?
             ;;
         *)
-            python3 scripts/lib/script-cases.py --all </dev/null
+            if resolve_tree_shirabe; then
+                SHIRABE_BIN="$TREE_SHIRABE" python3 scripts/lib/script-cases.py --all </dev/null
+            else
+                python3 scripts/lib/script-cases.py --all </dev/null
+            fi
             rc=$?
             ;;
     esac

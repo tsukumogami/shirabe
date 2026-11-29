@@ -1,0 +1,20 @@
+# Rule sentences of references/question-procedure.md that /pending relies on
+# and points at instead of restating. Each line is a phrase that must appear
+# in the reference and must not appear in skills/pending/SKILL.md. Both are
+# compared with line breaks and runs of spaces folded to one space, and the
+# skill case-insensitively. One phrase per rule:
+#
+#   who may settle a question
+settles a question itself when its evidence
+#   the four grounds
+Those are the grounds
+#   four questions per prompt
+up to four at a time
+#   the order questions are presented in
+ordered by how many work items
+#   present only in a turn a person typed
+opens only in an attended session
+#   the standing mark
+The mark is set when the question is raised
+#   a relayed claim
+is a relayed claim

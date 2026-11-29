@@ -1,0 +1,11 @@
+# check-skill.tsv -- how scripts/check-skill.sh orders this skill's suites.
+# scripts/check-skill.sh's header defines each kind of row;
+# .claude/shirabe-extensions/README.md has the rule for keeping them current.
+# Tab-separated.
+#
+# cost <suite> <seconds>: the suite's CPU seconds (user plus system). Suites
+# launch costliest first. pending_test.sh drives the real koto through every
+# group; thin-skill_test.sh reads two files. Both rows are estimates from the
+# work each suite does, to be replaced by a measured run.
+cost	pending_test.sh	90
+cost	thin-skill_test.sh	1

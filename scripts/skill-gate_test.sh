@@ -8,14 +8,18 @@
 # `script-cases <args>` to the file STUB_RECORD names and exits with the code
 # STUB_FAIL gives its first argument (`alpha=1 --all=1`), 0 otherwise; the
 # check-skill.sh stand-in adds ` part=<value>` when SKILL_GATE_PART reaches
-# it. Each case is one commit on top of a shared base, and the copied gate
-# runs with SKILL_GATE_BASE set to that base.
+# it. The script-cases.py stand-in adds ` SHIRABE_BIN=tree` when SHIRABE_BIN
+# names an executable .../target/release/shirabe, and ` SHIRABE_BIN=<value>`
+# for any other value. Each case is one commit on top of a shared base, and
+# the copied gate runs with SKILL_GATE_BASE set to that base.
 #
 # Covers: the skills a change selects, each once and in full; each shared
 # path, alone and with a skill; the paths that select nothing; a deleted and
 # a renamed skill; the failure list; each refused base; the empty base; and
-# --list; and SKILL_GATE_PART's two parts and its refusal. Nothing here runs
-# a real check, so it needs git and python3, and no koto, yq or network.
+# --list; and SKILL_GATE_PART's two parts and its refusal; and the tree's
+# shirabe that script-cases --all gets (shirabe#2264), built by a fake cargo
+# that records its call. Nothing here runs a real check or a real build, so
+# it needs git and python3, and no koto, cargo, yq or network.
 #
 # Usage: bash scripts/skill-gate_test.sh
 #        /bin/bash scripts/skill-gate_test.sh   (macOS: the bash 3.2 floor)
@@ -69,8 +73,15 @@ STUB
 cat >"$REPO/scripts/lib/script-cases.py" <<'STUB'
 import os, sys
 args = sys.argv[1:]
+line = "script-cases " + " ".join(args)
+shirabe_bin = os.environ.get("SHIRABE_BIN", "")
+if shirabe_bin:
+    if shirabe_bin.endswith("/target/release/shirabe") and os.access(shirabe_bin, os.X_OK):
+        line += " SHIRABE_BIN=tree"
+    else:
+        line += " SHIRABE_BIN=" + shirabe_bin
 with open(os.environ["STUB_RECORD"], "a") as fh:
-    fh.write("script-cases " + " ".join(args) + "\n")
+    fh.write(line + "\n")
 for want in os.environ.get("STUB_FAIL", "").split():
     key, _, code = want.partition("=")
     if args and key == args[0]:
@@ -165,8 +176,9 @@ not_in() {
 }
 
 export SKILL_GATE_BASE STUB_FAIL
-# A part from the caller's environment would change every record below.
-unset SKILL_GATE_PART SUITE_SLICE SUITE_SLICE_COSTS
+# A part from the caller's environment would change every record below, and
+# so would a SHIRABE_BIN, which check-skill.sh exports to the suites it runs.
+unset SKILL_GATE_PART SUITE_SLICE SUITE_SLICE_COSTS SHIRABE_BIN
 
 # -- skill selection ----------------------------------------------------------
 
@@ -339,6 +351,102 @@ for bad in all SUITES " suites" "suites,checks"; do
         "skill-gate: SKILL_GATE_PART must be suites or checks (or unset)"
 done
 unset SKILL_GATE_PART
+
+# -- the tree's shirabe for script-cases --all (shirabe#2264) -----------------
+
+# The cases that run `shirabe question` look for SHIRABE_BIN, then
+# target/release/shirabe, then PATH. Before the fix only check-skill.sh built
+# the tree's binary, so a change that selected no skill ran every case
+# against whatever shirabe was on PATH. A tree is shirabe's source when it
+# has crates/shirabe/Cargo.toml; the fake cargo records its call and leaves
+# an executable target/release/shirabe in the directory it runs in, or, with
+# CARGO_FAIL=1, exits 1 and leaves nothing.
+CARGO_BIN="$T/cargo-bin"
+mkdir -p "$CARGO_BIN"
+cat >"$CARGO_BIN/cargo" <<'STUB'
+#!/bin/sh
+printf 'cargo %s\n' "$*" >>"$STUB_RECORD"
+if [ "${CARGO_FAIL:-}" = 1 ]; then
+    exit 1
+fi
+mkdir -p target/release
+printf '#!/bin/sh\nexit 0\n' >target/release/shirabe
+chmod +x target/release/shirabe
+STUB
+chmod +x "$CARGO_BIN/cargo"
+
+# run_gate_cargo [args...]: run_gate with the fake cargo first on PATH.
+run_gate_cargo() {
+    : >"$RECORD"
+    OUT=$(cd "$REPO" && STUB_RECORD="$RECORD" PATH="$CARGO_BIN:$PATH" "$BASH_BIN" scripts/skill-gate.sh "$@" 2>&1)
+    RC=$?
+}
+
+BUILD="cargo build --release --locked -p shirabe"
+SKILL_GATE_BASE=$BASE STUB_FAIL=""
+
+commit_case edit:crates/shirabe/Cargo.toml edit:scripts/check-handoff.sh
+run_gate_cargo
+expect "a scripts-only change builds the tree's shirabe once and hands script cases SHIRABE_BIN" 0 \
+    "$BUILD|script-cases --all SHIRABE_BIN=tree" "skill-gate: 1 of 1 checks passed"
+
+commit_case edit:crates/shirabe/Cargo.toml edit:scripts/check-handoff.sh
+SKILL_GATE_BASE=""
+run_gate_cargo
+expect "an empty base builds the tree's shirabe and hands script cases SHIRABE_BIN" 0 \
+    "$BUILD|script-cases --all SHIRABE_BIN=tree"
+SKILL_GATE_BASE=$BASE
+
+commit_case edit:crates/shirabe/Cargo.toml edit:scripts/check-handoff.sh edit:skills/beta/x.md
+run_gate_cargo
+expect "a skill and a script change checks the skill, builds once, then hands script cases SHIRABE_BIN" 0 \
+    "check-skill beta|$BUILD|script-cases --all SHIRABE_BIN=tree" "skill-gate: 2 of 2 checks passed"
+
+commit_case edit:crates/shirabe/Cargo.toml edit:scripts/check-handoff.sh
+mkdir -p "$REPO/target/release"
+printf '#!/bin/sh\nexit 0\n' >"$REPO/target/release/shirabe"
+chmod +x "$REPO/target/release/shirabe"
+touch -t 200001010000 "$REPO/crates/shirabe/Cargo.toml"
+run_gate_cargo
+expect "a tree build newer than the crates is used as SHIRABE_BIN with no build" 0 \
+    "script-cases --all SHIRABE_BIN=tree"
+touch -t 200001010000 "$REPO/target/release/shirabe"
+touch "$REPO/crates/shirabe/Cargo.toml"
+run_gate_cargo
+expect "a tree build older than the crates is rebuilt before script cases get SHIRABE_BIN" 0 \
+    "$BUILD|script-cases --all SHIRABE_BIN=tree"
+
+commit_case edit:crates/shirabe/Cargo.toml edit:scripts/check-handoff.sh
+mkdir -p "$T/preset"
+printf '#!/bin/sh\nexit 0\n' >"$T/preset/shirabe"
+chmod +x "$T/preset/shirabe"
+: >"$RECORD"
+OUT=$(cd "$REPO" && STUB_RECORD="$RECORD" SHIRABE_BIN="$T/preset/shirabe" PATH="$CARGO_BIN:$PATH" \
+    "$BASH_BIN" scripts/skill-gate.sh 2>&1)
+RC=$?
+expect "a preset executable SHIRABE_BIN reaches script cases as it is, with no build" 0 \
+    "script-cases --all SHIRABE_BIN=$T/preset/shirabe"
+
+: >"$RECORD"
+OUT=$(cd "$REPO" && STUB_RECORD="$RECORD" CARGO_FAIL=1 PATH="$CARGO_BIN:$PATH" \
+    "$BASH_BIN" scripts/skill-gate.sh 2>&1)
+RC=$?
+expect "a failed build still runs script cases, without SHIRABE_BIN, and says the build failed" 0 \
+    "$BUILD|script-cases --all" "skill-gate: the build of shirabe failed" "skill-gate: 1 of 1 checks passed"
+
+commit_case edit:scripts/check-handoff.sh
+run_gate_cargo
+expect "a tree with no crates/shirabe/Cargo.toml builds nothing and sets no SHIRABE_BIN" 0 \
+    "script-cases --all"
+
+commit_case edit:crates/shirabe/Cargo.toml edit:scripts/check-handoff.sh edit:skills/beta/x.md
+SKILL_GATE_PART=suites
+export SKILL_GATE_PART
+run_gate_cargo
+expect "the suites part, with no script cases, builds nothing" 0 "check-skill beta part=suites"
+unset SKILL_GATE_PART
+run_gate_cargo --list
+expect "--list builds nothing" 0 "" "script-cases --all"
 
 # -- a temporary directory lost mid-run (shirabe#2229) ------------------------
 

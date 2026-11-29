@@ -3618,7 +3618,9 @@ session koto reads as unattended, in a turn the person didn't start, and
 whenever the tool is unavailable, is refused or times out, run `--sent
 --route record`, submit `sent: sent`,
 and keep coordinating. The questions wait on the record for the owner's next
-turn.
+turn. When the person asks what is waiting, run `/shirabe:pending`: it lists
+what waits at and below this session and on the owner, and puts the owner's
+questions to them only in a turn they typed.
 
 <!-- details -->
 
