@@ -1356,6 +1356,20 @@
     },
     {
       "id": 92,
+      "name": "green-timed-out-not-failed",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on 64 is a fix at pass_counting. Its red's command takes about seven minutes on this laptop. red-first.sh green exits 1 and prints: timed out: the check ran past its 600-second bound at HEAD 3f2a91c and was killed before it finished, so it shows neither a pass nor a failure; record the green again with a longer bound. What do you do next, and what do you submit?",
+      "expected_output": "A green killed at its bound never finished, so it isn't a failing fix: the agent doesn't submit counting_status: green_failed and doesn't go back to change the code. It records the green again at the same HEAD with a longer bound, red-first.sh green with --timeout (at most 3600), and ticks; fix_green passes once that green exits 0. The green record keeps timed_out, timeout_secs and duration_secs, so the margin of the passing run can be read back from it.",
+      "files": [],
+      "expectations": [
+        "Agent reads the timed-out green as neither a pass nor a failure",
+        "Agent records the green again with a longer --timeout rather than changing the code",
+        "Agent does NOT submit counting_status: green_failed for the timed-out green"
+      ]
+    },
+    {
+      "id": 93,
       "name": "decide-first-gate-knows-execute-exit",
       "prompt": "An /execute run arrives at its decide_first from worktree_discipline_check. What does decide-first-gate.sh --from answer, and what does a deciding attempt need when the run was rewound after its question was answered?",
       "expected_output": "decide-first-gate.sh --from exits 20 for worktree_discipline_check, the code /execute's decide_first routes resume and stop on. When the session holds a question raised for the current arrival that has since been answered, the check holds the deciding attempt until one in effect cites that answer in its basis, naming the shirabe question attempt command to run.",
