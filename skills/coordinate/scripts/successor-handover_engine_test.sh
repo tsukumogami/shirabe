@@ -19,7 +19,7 @@
 #      line naming manager or director, and its keep-alive line names niwa;
 #      `--run successor` is still a usage error that leaves the Run section
 #      as it was, and the record holding the row reads back; the run's compat
-#      reads 2;
+#      reads 4;
 #   2. the successor's opener, started from another Claude session with the
 #      brief's tokens in its args file and --dispatched-by naming the
 #      predecessor, prints outcome=continued and predecessor=<run>, only
@@ -288,7 +288,7 @@ ns_reset
 if mrun handover owed; then
     A=$S
     eq "1: pick reads MV1, the only milestone, verdict_owed" "MV1 true" "$(pickf | jq -r '.units | map("\(.unit) \(.verdict_owed)") | join(",")')"
-    eq "1: the run's compat reads 3" 3 "$(cd "$WD" && bash "$PS/coord-log.sh" compat --session "$A" 2>/dev/null | cut -d' ' -f1)"
+    eq "1: the run's compat reads 4" 4"$(cd "$WD" && bash "$PS/coord-log.sh" compat --session "$A" 2>/dev/null | cut -d' ' -f1)"
     BEFORE=$(shape)
     worker MV1
     eq "4 verdict: a worker dispatch of MV1 exits 10" 10 "$WRC"
@@ -523,7 +523,7 @@ if drun ci-health director open; then
     D=$S
     eq "7: run-facts reads the discipline and host" "discipline ci-health acme/widgets" \
         "$(cd "$WD" && bash "$PS/coord-log.sh" run-facts --session "$D" | jq -r '"\(.scope) \(.name) \(.repo)"')"
-    eq "7: the run's compat reads 3" 3 "$(cd "$WD" && bash "$PS/coord-log.sh" compat --session "$D" 2>/dev/null | cut -d' ' -f1)"
+    eq "7: the run's compat reads 4" 4"$(cd "$WD" && bash "$PS/coord-log.sh" compat --session "$D" 2>/dev/null | cut -d' ' -f1)"
     successor ci-health-successor-1
     eq "7: --successor exits 0" 0 "$SRC"
     eq "7: ... and prints session=<name>" "session=ci_health_successor_1-""1a2b3c4d" "$SO"

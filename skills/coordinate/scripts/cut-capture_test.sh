@@ -23,7 +23,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/cut-capture-test.XXXXXX") || exit 1
 cleanup() { rm -rf "$T"; }
 ktg_on_exit cleanup
 
-SID=0b1c2d3e-aaaa-4bbb-8ccc-0123456789ab
+SID=0b1c2d3e-aaaa-4bbb-8ccc-01234567
 cp "$FX/transcript.jsonl" "$T/$SID.jsonl"
 
 echo "== one compaction =="
@@ -32,7 +32,7 @@ bash "$CC" compute --transcript "$T/$SID.jsonl" --events "$FX/events.jsonl" --ca
 [ "$(wc -l <"$T/out1" | tr -d ' ')" = 1 ] && ok "prints exactly one line" || bad "prints exactly one line" "$(cat "$T/out1")"
 cmp -s "$T/out1" "$FX/expected.ndjson" && ok "the record equals the hand-computed fixture" || bad "the record equals the hand-computed fixture" "$(cat "$T/out1")"
 for f in cut.id:"$SID:1" cut.cause:compaction cut.form:compaction cut.capture:loop \
-    cut.lineage:7f3e9a10-1111-4222-8333-444455556666 cut.session:"$SID" \
+    cut.lineage:7f3e9a10-1111-4222-8333-44445555 cut.session:"$SID" \
     cut.at:1795946700 cut.context_before:153005 cut.context_after:21003; do
     k=${f%%:*}
     v=${f#*:}

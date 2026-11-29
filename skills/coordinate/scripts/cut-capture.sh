@@ -94,19 +94,16 @@ cmd_compute() {
 }
 
 # cc_driver <koto session> <file>: the run's recorded driver into <file>,
-# empty when none is recorded. Fails when record/meta exists but can't be
-# read, so an unreadable record sends nothing.
+# empty when none is recorded. record/meta is read through the record's seam
+# (state-read.sh --meta, which prints {} when the run holds none), so this
+# script reads no record/ key itself. Fails when record/meta exists but can't
+# be read, so an unreadable record sends nothing.
 cc_driver() {
-    if "$KOTO" context get "$1" record/meta </dev/null >"$2.meta" 2>/dev/null; then
-        jq -r 'if type != "object" then error("meta")
-            elif (.driver // "") == "" then ""
-            elif (.driver | type) == "string" then .driver
-            else error("driver") end' "$2.meta" >"$2" 2>/dev/null
-        return
-    fi
-    "$KOTO" context exists "$1" record/meta </dev/null >/dev/null 2>&1
-    [ "$?" = 1 ] || return 1
-    : >"$2"
+    bash "$HERE/state-read.sh" --session "$1" --meta </dev/null >"$2.meta" 2>/dev/null || return 1
+    jq -r 'if type != "object" then error("meta")
+        elif (.driver // "") == "" then ""
+        elif (.driver | type) == "string" then .driver
+        else error("driver") end' "$2.meta" >"$2" 2>/dev/null
 }
 
 # cc_transcript <id>: the path of the session's transcript, if there is one.
