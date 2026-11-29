@@ -171,9 +171,18 @@ These words carry one meaning throughout the requirements and criteria.
   `session_superseded` event naming a successor.
 - **Ready to merge.** A holding in a coordinator's record whose verified head
   and pull request link are both non-empty.
-- **Fact.** A value in a seat entry, a progress-table row or a session
-  section, carried as R34's fact object. The envelope's fields (R19) aren't
-  facts and carry no time or source.
+- **Fact.** A value read from koto or from the seat reader, in a seat
+  entry, a progress-table row, a session section or a produced entry,
+  carried as R34's fact object. The `seat_` fields, `reports_to` and every
+  column of a table row are facts. A plain field is a value shirabe
+  computes or a document's own structure, carried as a bare JSON value with
+  no time or source, and the plain fields are exactly these: in a seat
+  entry, `visibility`, `withheld`, `position`, `depth`, `direct_reports`
+  and `figures`; in a session section, `name` and `visibility`; in a
+  document entry, `path_reduced`, `source_key` and `relation`; in a pull
+  request entry, `source_key`; and every field of a withheld entry (R36).
+  The envelope's fields (R19) aren't facts either. Every other value in a
+  document is a fact.
 - **Byte order.** "Ascending by name" means ascending by the name's UTF-8
   bytes, so `Zeta` sorts before `alpha`.
 - **Depth.** In a seat view the named seat has depth 0, and each level under
@@ -1154,17 +1163,19 @@ the store between two of them.
       of `value`, `absent` and `unreadable` is non-null; `recorded_at` is
       null exactly when `value` is; and a composed line's fact has the
       source "composed by shirabe" and the newest `recorded_at` of the facts
-      it's composed from. (R34)
+      it's composed from; and every plain field the Terms list is a bare
+      JSON value, not an object with those keys. (R34)
 - [ ] AC73. With the completion script sourced and the koto store root made
       unreadable, pressing the completion key after `shirabe dashboard `
       offers no names, leaves the command line byte-identical to what was
       typed, prints nothing to the terminal, and changes no file under the
       store root. (R5)
 - [ ] AC74. In a seat-view document of the fixture: the hand-started seat's
-      `seat_parent` is the string `none` and its print reads "no recorded
-      parent"; a worker seat with no reports has `direct_reports` equal to
-      `[]`; a lane whose record holds a reports-to row has a `reports_to`
-      fact holding that text and `seat_parent` `none`; and a lane whose
+      `seat_parent` fact's value is the string `none` and its print reads
+      "no recorded parent"; a worker seat with no reports has the plain
+      field `direct_reports` equal to `[]`; a lane whose record holds a
+      reports-to row has a `reports_to` fact whose value is that text and a
+      `seat_parent` fact whose value is `none`; and a lane whose
       record holds none has `reports_to` null with "not recorded". (R11, R12,
       R20)
 - [ ] AC75. A coordinator record holding a settled decision, a work item a
