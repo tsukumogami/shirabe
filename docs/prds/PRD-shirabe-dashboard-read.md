@@ -173,12 +173,12 @@ These words carry one meaning throughout the requirements and criteria.
   and pull request link are both non-empty.
 - **Fact.** A value read from koto or from the seat reader, in a seat
   entry, a progress-table row, a session section or a produced entry,
-  carried as R34's fact object. The `seat_` fields, `reports_to` and every
-  column of a table row are facts. A plain field is a value shirabe
+  carried as R34's fact object. The `seat_` fields, `reports_to`,
+  `direct_reports` (whose value is a list of seat names, and which R13 can
+  make null with a reason) and every column of a table row are facts. A plain field is a value shirabe
   computes or a document's own structure, carried as a bare JSON value with
   no time or source, and the plain fields are exactly these: in a seat
-  entry, `visibility`, `withheld`, `position`, `depth`, `direct_reports`
-  and `figures`; in a session section, `name` and `visibility`; in a
+  entry, `visibility`, `withheld`, `position`, `depth` and `figures`; in a session section, `name` and `visibility`; in a
   document entry, `path_reduced`, `source_key` and `relation`; in a pull
   request entry, `source_key`; and every field of a withheld entry (R36).
   The envelope's fields (R19) aren't facts either. Every other value in a
@@ -201,7 +201,11 @@ a checkout, and needs no niwa installation. Each row shows the seat's name,
 its role, its parent seat or the words "no recorded parent", its current
 holder by koto session name, its unit when one is recorded, and when its
 holder last wrote to koto. A host with no active seat prints an empty
-listing.
+listing. A `seat-list` document holds one seat entry per row, with the same
+fields a seat-view entry holds (R20) apart from the progress table and the
+manager and director blocks (R9, R10, R11), which only a seat view carries,
+and with `depth` as R20 defines it for a listing. It carries no `sessions`
+section.
 
 **R2. Which seats are active, and their order.** Until Milestone 6 supplies a
 liveness signal, a seat is active when its current holder is neither terminal
@@ -290,7 +294,10 @@ koto <age> ago" from those two facts. Each entry also carries
 session, or null with the reason "not recorded". Each fact shows its age.
 With `--sources`, the human print also shows each fact's source beside its
 age; without it, the print shows ages only. The document carries both either
-way (R15).
+way (R15). All three commands (`shirabe seats`, `shirabe dashboard <seat>`
+and `shirabe dashboard --session <name>`) accept `--sources`; it changes the
+human print only, and with `--json` it's accepted and changes no byte of the
+document.
 
 **R8. No liveness claim.** Each seat entry carries a `liveness` fact, null
 with the absent reason "waits on later work" in this revision, and the print
@@ -344,7 +351,8 @@ not drawn as a tree edge.
 reads "no recorded parent". In the document, such a seat's `seat_parent`
 holds the seat reader's own value, the string `none`, which is a recorded
 answer and not a missing fact, and the print renders it as "no recorded
-parent". A seat with no direct reports has an empty `direct_reports` list.
+parent". A seat with no direct reports has a `direct_reports` fact whose
+value is the empty list.
 A lane's reports-to row (R11) is a fact named `reports_to` whose value is
 the recorded text, null with "not recorded" when the lane's record holds
 none, and it never sets `seat_parent`. No output of any command in this PRD contains
@@ -458,7 +466,8 @@ the shape changed; the document never uses one for the other.
 `seat_role`, `seat_parent`, `seat_holder`, `seat_unit` and `seat_kind`),
 under the same names and with the same values, except where R13 or R14 makes
 one null with a reason; the facts R7, R8, R9, R10 and R11 show;
-`direct_reports`, its direct reports' seat names in seat name order (R12); `visibility` (R24); `withheld` (R36), false for every
+the `direct_reports` fact, its direct reports' seat names in seat name
+order (R12); `visibility` (R24); `withheld` (R36), false for every
 entry that isn't withheld; `position`, the entry's 0-based index in the
 document's order; and `depth`. In a seat view, `depth` follows the Terms
 (the named seat 0, each level under it 1 more). In a listing, which draws no
@@ -1172,8 +1181,8 @@ the store between two of them.
       store root. (R5)
 - [ ] AC74. In a seat-view document of the fixture: the hand-started seat's
       `seat_parent` fact's value is the string `none` and its print reads
-      "no recorded parent"; a worker seat with no reports has the plain
-      field `direct_reports` equal to `[]`; a lane whose record holds a
+      "no recorded parent"; a worker seat with no reports has a
+      `direct_reports` fact whose value is `[]`; a lane whose record holds a
       reports-to row has a `reports_to` fact whose value is that text and a
       `seat_parent` fact whose value is `none`; and a lane whose
       record holds none has `reports_to` null with "not recorded". (R11, R12,
@@ -1192,6 +1201,15 @@ the store between two of them.
       a name the store doesn't hold; and a seat view run under a logging
       koto stand-in reads no machine id for the fixture's candidate sessions
       outside the named seat's tree. (R3, R22, R25)
+- [ ] AC77. `shirabe seats --json` on the fixture prints a `seat-list`
+      document whose every entry holds the `seat_` facts, `last_write`,
+      `last_write_status`, `assistant_session_id`, `visibility`, `withheld`, `position`, `depth`,
+      `direct_reports` and `figures`, and holds no progress table, manager
+      block, director block or `sessions` section. (R1, R20)
+- [ ] AC78. Each of the three commands run with `--sources` prints each
+      fact's source beside its age, and without it prints no source; and
+      each run with `--json --sources` prints a document byte-identical to
+      the one `--json` alone prints, once `read_at` is removed. (R7, R15)
 
 ## Out of Scope
 
