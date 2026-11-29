@@ -750,7 +750,11 @@ done
 eq "escalation_problems: an old entry whose recommendation isn't an option fails" true "$(probs "$(entry 1 coordinator-verdict "$ESC + {recommendation: \"ship later\"}")" | jq '. > 0')"
 eq "escalation_problems: an old entry with an option unexplained fails" true "$(probs "$(entry 1 coordinator-verdict "$ESC + {options: \"keep option d and ship\nswitch to option c -- versions pin\"}")" | jq '. > 0')"
 eq "escalation_problems: an old entry for another target fails" true "$(probs "$(entry 1 coordinator-verdict "$ESC")" "coordinator ws" | jq '. > 0')"
+# Built outside the command substitutions: bash 3.2 mis-parses an escaped
+# quote inside "$(cmd "...")" written inline.
+HELD_OK="$ESC + {source: \"question w1/000000000002 [20260926T070000Z report 3.1]\", options: \"\", recommendation: \"\", context: \"\", grounds: \"changes-scope\"}"
+HELD_BAD="$ESC + {source: \"question w1/000000000002 [20260926T070000Z report 3.1]\", grounds: \"scope\"}"
 eq "escalation_problems: a held entry needs only its pass-up ground and target" "0|true" \
-    "$(probs "$(entry 1 coordinator-verdict "$ESC + {source: \"question w1/000000000002 [20260926T070000Z report 3.1]\", options: \"\", recommendation: \"\", context: \"\", grounds: \"changes-scope\"}")")|$(probs "$(entry 1 coordinator-verdict "$ESC + {source: \"question w1/000000000002 [20260926T070000Z report 3.1]\", grounds: \"scope\"}")" | jq '. > 0')"
+    "$(probs "$(entry 1 coordinator-verdict "$HELD_OK")")|$(probs "$(entry 1 coordinator-verdict "$HELD_BAD")" | jq '. > 0')"
 
 done_tests state-schema
