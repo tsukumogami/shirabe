@@ -53,9 +53,14 @@
 #                needs a `before`. The file's blob id is its digest.
 #   green        runs the red's command at HEAD, in a detached temporary
 #                worktree (committed changes only), and records the result:
-#                head, exit, output tail, time. Exit 0 when the command
-#                passed; exit 1 (`failed:`) when it didn't, with the failing
-#                green recorded.
+#                head, exit, output tail, bound, duration, time. It bounds the
+#                command as the red does (--timeout, default 600). Exit 0
+#                when the command passed; exit 1 (`failed:`) when it ran and
+#                failed, with the failing green recorded; exit 1 (`timed
+#                out:`) when it was killed at its bound before it finished,
+#                recorded with exit 124 and timed_out, which says nothing
+#                about the fix: record the green again with a longer
+#                --timeout.
 #   check-red    reproduce's red_recorded gate. Passes for a unit that isn't a
 #                fix, and for a fix with a red or a before-observation.
 #                Otherwise holds with finding red-first/no-red.
@@ -69,7 +74,9 @@
 #                for implementation.
 #   check-green  pass_counting's fix_green gate. Passes for a unit that isn't
 #                a fix, for a fix whose green ran the red's command at HEAD
-#                and exited 0, and for a fix recorded by an observation pair
+#                and exited 0 (a green that timed out holds, naming
+#                --timeout, apart from one that failed), and for a fix
+#                recorded by an observation pair
 #                that test-change.sh covered counts: a pair the review panels
 #                judged at its current digests, with no open not-shown
 #                finding. A pair no panel has judged yet is due, and a pair
@@ -87,7 +94,8 @@
 #                 marker, report_source, timeout_secs, duration_secs, ran_at
 #   observations  before and after: digest, text, head, recorded_at (and
 #                 passage and marker on before)
-#   green         command, head, exit, output_tail, ran_at
+#   green         command, head, exit (124 when killed at its bound),
+#                 timed_out, output_tail, timeout_secs, duration_secs, ran_at
 #
 # The red's command is the agent's; this script doesn't sandbox it. The
 # temporary worktree shares the repository's object store and the network;
@@ -97,7 +105,8 @@
 # Exit codes:
 #   0   recorded, or the gate passes (has-red: check-red would pass)
 #   1   refused (a `refused:` line names the condition), a failing green
-#       (`failed:`), or the gate holds (`hold:`, then a finding; has-red: it would hold, nothing printed)
+#       (`failed:`), a green killed at its bound (`timed out:`), or the gate
+#       holds (`hold:`, then a finding; has-red: it would hold, nothing printed)
 #   2   could not decide: no impl_base, no rules copy, the worktree could not
 #       be built, the record doesn't parse, or the gate's rules don't resolve
 #   64  usage
@@ -615,17 +624,21 @@ cmd_green() {
     local code="$RUN_EXIT"
     [ "$RUN_TIMED_OUT" = false ] || code=124
     jq --arg head "$head" --argjson exit "$code" --rawfile tail "$TMP/tail" --arg ts "$(now)" \
-        --argjson to "$RUN_TIMED_OUT" '
+        --argjson to "$RUN_TIMED_OUT" --argjson timeout "$timeout" --argjson secs "$RUN_SECS" '
         .green = {command: .red.command, head: $head, exit: $exit, timed_out: $to,
-                  output_tail: $tail, ran_at: $ts}' "$TMP/record" > "$TMP/record.next" \
+                  output_tail: $tail, timeout_secs: $timeout, duration_secs: $secs,
+                  ran_at: $ts}' "$TMP/record" > "$TMP/record.next" \
         || undecided "could not build the record"
     save_record "$s"
     if [ "$code" -eq 0 ]; then
-        echo "recorded: green at HEAD $head, exit 0"
+        echo "recorded: green at HEAD $head, exit 0, in ${RUN_SECS}s of a ${timeout}s bound"
         exit 0
     fi
+    # A run killed at its bound never finished, so it says nothing about the
+    # fix: a passing check on a busy host is killed the same way. Say so, and
+    # name the way to give it more time, rather than read it as a failure.
     if [ "$RUN_TIMED_OUT" = true ]; then
-        echo "failed: the check ran past $timeout seconds at HEAD $head and was killed; the fix's check doesn't pass"
+        echo "timed out: the check ran past its ${timeout}-second bound at HEAD $head and was killed before it finished, so it shows neither a pass nor a failure; record the green again with a longer bound: red-first.sh green $s --timeout <secs> (at most $TIMEOUT_MAX)"
     else
         echo "failed: the check exited $code at HEAD $head; the fix's check doesn't pass yet"
     fi
@@ -718,11 +731,17 @@ cmd_check_green() {
             || gate_hold red-first/no-green "no green is recorded; run red-first.sh green $s to re-run the red's command at HEAD"
         jq -e '.green.command == .red.command' "$TMP/record" >/dev/null \
             || gate_hold red-first/no-green "the green ran a different command from the red's; run red-first.sh green $s"
-        local gh gx
+        local gh gx gt gb
         gh=$(jq -r '.green.head' "$TMP/record")
         gx=$(jq -r '.green.exit' "$TMP/record")
+        gt=$(jq -r '.green.timed_out // false' "$TMP/record")
+        gb=$(jq -r '.green.timeout_secs // empty' "$TMP/record")
         [ "$gh" = "$head" ] \
             || gate_hold red-first/no-green "the green was recorded at $gh, not HEAD $head; run red-first.sh green $s again"
+        # A green killed at its bound (a record from before timeout_secs was
+        # kept still says timed_out) never finished: it isn't a failing fix.
+        [ "$gt" != true ] \
+            || gate_hold red-first/no-green "the green at HEAD timed out${gb:+ at its ${gb}-second bound} and was killed before it finished, so it shows neither a pass nor a failure; record it again with a longer bound: red-first.sh green $s --timeout <secs>"
         [ "$gx" = 0 ] \
             || gate_hold red-first/no-green "the green at HEAD exited $gx; the fix's check doesn't pass, so change the code and record the green again"
         echo "pass: the red's command passed at HEAD $head"

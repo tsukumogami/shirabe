@@ -19,7 +19,10 @@
 #              timeout; credential variables don't reach the command
 #   observe    a before-observation missing sections is refused naming them;
 #              a complete one is recorded; an after needs a before
-#   green      a failing green is recorded and exits 1; a passing one exits 0
+#   green      a failing green is recorded and exits 1; a passing one exits 0;
+#              one killed at its bound exits 1 saying it timed out and naming
+#              --timeout, not that the fix's check doesn't pass; the record
+#              keeps timeout_secs and duration_secs as the red's does
 #   argv       a red and a green whose command has dash-leading words (-c,
 #              --flag=value, a lone --) record it as given
 #   check-red  passes for a non-fix, a red or a before-observation; holds a
@@ -27,7 +30,8 @@
 #   has-red    check-red's decision with nothing printed: 1 where it holds,
 #              0 for a red and for a change
 #   check-green  passes for a non-fix and for a green at HEAD; holds with no
-#              green, a failed green, and a green at an older head; holds an
+#              green, a failed green, a timed-out green (naming --timeout,
+#              apart from a failed one), and a green at an older head; holds an
 #              observation pair with a `refused:` line saying the pair is
 #              not counted; a legacy seat's acceptance of both digests
 #              leaves it held, and a panel's `shown` judgment of the pair at
@@ -278,7 +282,10 @@ has "check-green holds with finding red-first/no-green" '"rule_id":"red-first/no
 run green g1
 eq "a green before the fix: exit 1" 1 "$RC"
 has "a green before the fix: failed" "failed: the check exited 1 at HEAD" "$OUT"
+has "a green that ran and failed: says the fix's check doesn't pass" "the fix's check doesn't pass" "$OUT"
+hasnt "a green that ran and failed: not reported as a timeout" "timed out" "$OUT"
 eq "a failing green is recorded" 1 "$(record g1 | jq -r .green.exit)"
+eq "a failing green: not recorded as timed out" false "$(record g1 | jq -r .green.timed_out)"
 run check-green g1
 has "check-green after a failed green: holds naming the exit" "exited 1" "$OUT"
 git checkout -q main -- greet.sh
@@ -288,11 +295,46 @@ has "check-green with a green at an older head: holds" "not HEAD" "$OUT"
 run green g1
 eq "a green after the fix: exit 0" 0 "$RC"
 eq "the green's head is HEAD" "$(git rev-parse HEAD)" "$(record g1 | jq -r .green.head)"
+eq "a passing green: the record keeps its bound, the default" 600 "$(record g1 | jq -r .green.timeout_secs)"
+eq "a passing green: the record keeps duration_secs" number "$(record g1 | jq -r '.green.duration_secs | type')"
 run check-green g1
 eq "check-green with a green at HEAD: exit 0" 0 "$RC"
 git commit -q --allow-empty -m later
 run check-green g1
 eq "a commit after the green: check-green holds again" 1 "$RC"
+git checkout -q main
+
+# A green killed at its bound never finished, so it shows neither a pass nor a
+# failure. The green and check-green say it timed out and name --timeout,
+# apart from a check that ran and failed, and the record keeps the bound and
+# how long the run took, as the red's does (#2226). The fix here passes its
+# test but takes 8 seconds, against a 1-second bound.
+new_session gt1
+git checkout -q -b green-timeout "$BASE"
+git checkout -q main -- tests/empty_name_test.sh
+git commit -q -m "test: reproduce"
+run red gt1 --marker "$MARKER" --passage-file "$W/passage" -- sh tests/run.sh
+eq "a red on the timeout branch" 0 "$RC"
+cat > greet.sh <<'EOF'
+#!/bin/sh
+sleep 8
+[ -n "$1" ] || { echo "error: name required"; exit 1; }
+echo "Hello, $1!"
+EOF
+git commit -q -am "fix: refuse an empty name, slowly"
+run green gt1 --timeout 1
+eq "a green killed at its bound: exit 1" 1 "$RC"
+has "a green killed at its bound: says the run timed out" "timed out" "$OUT"
+has "a green killed at its bound: names --timeout" "--timeout" "$OUT"
+hasnt "a green killed at its bound: doesn't say the fix's check doesn't pass" "doesn't pass" "$OUT"
+eq "a green killed at its bound: recorded as timed out, with its bound" "true|1" "$(record gt1 | jq -r '"\(.green.timed_out)|\(.green.timeout_secs)"')"
+eq "a green killed at its bound: the record keeps duration_secs" number "$(record gt1 | jq -r '.green.duration_secs | type')"
+run check-green gt1
+eq "check-green after a timed-out green: exit 1" 1 "$RC"
+has "check-green after a timed-out green: says it timed out" "timed out" "$OUT"
+has "check-green after a timed-out green: names --timeout" "--timeout" "$OUT"
+hasnt "check-green after a timed-out green: doesn't say the fix's check doesn't pass" "doesn't pass" "$OUT"
+has "check-green after a timed-out green: finding red-first/no-green" '"rule_id":"red-first/no-green"' "$OUT"
 git checkout -q main
 
 # A command whose words start with a dash: jq reads none of them as its own
