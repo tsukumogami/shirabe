@@ -195,6 +195,13 @@
 #       merge-base or the default branch (`name:`, or the file's path when it
 #       has none, which is what GitHub shows): `<workflow file>\t<job>\t
 #       <display name>`, sorted, the format pr-checks.sh --relevant reads.
+#       A non-empty set also gets one line per workflow the change edits (a
+#       changed .yml or .yaml directly under .github/workflows/, still at
+#       HEAD): `<workflow file>\t*\t<display name at HEAD>`, the job `*`
+#       standing for every check of that workflow. Verification of such a
+#       change runs locally (the ci class), so no twin covers it, and the
+#       edited workflow's own checks are the ones that run the edit (#2244).
+#       An empty set stays `off`, which already waits on every check.
 #       The lines go to the koto key `relevant_checks.txt` and to stdout.
 #       Exit 2: usage, koto, the fetch or git failing.
 #   --await-removals
@@ -380,6 +387,8 @@ GONE_KEY=verification_twin_gone
 HOSTED_REASON="hosted twins cover every selected command"
 # ci_monitor's relevant set (--relevant).
 REL_KEY=relevant_checks.txt
+# The job of a relevant line that stands for every check of its workflow.
+REL_EVERY_JOB='*'
 PLAN_RISKY_CLASSES="ci security template engine"
 # The top-level directory a hosted twin's job runs from the branch itself: the
 # skill gate plans and runs its suites with scripts/skill-gate.sh,
@@ -1965,6 +1974,17 @@ if [ "$MODE" = --relevant ]; then
         fi
     done <<EOF
 $(jq -r '.[] | [.workflow, .job] | @tsv' <<<"$UNION")
+EOF
+    # A workflow the change edits: every check of it, under its display name
+    # at HEAD, which is the file the pull request's run reads. Only a file
+    # GitHub runs (directly under .github/workflows/, .yml or .yaml) and only
+    # one still at HEAD; a deleted workflow has nothing left to run.
+    while IFS= read -r wf; do
+        [ -n "$wf" ] || continue
+        name=$(wf_display HEAD "$wf") || continue
+        printf '%s\t%s\t%s\n' "$wf" "$REL_EVERY_JOB" "$name" >> "$REL_TMP.lines"
+    done <<EOF
+$(jq -r '.[] | select(test("^\\.github/workflows/[^/\\t\\n\\r]+\\.ya?ml$"))' <<<"$CHANGED")
 EOF
     LC_ALL=C sort -u "$REL_TMP.lines" > "$REL_TMP" || die "could not sort the relevant set"
     koto context add "$SESSION" "$REL_KEY" --from-file "$REL_TMP" >/dev/null \
