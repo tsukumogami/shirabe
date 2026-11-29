@@ -54,6 +54,7 @@ in one sitting, plus the child skills you can also reach for directly.
 | `/decision` | Settle one contested choice on the record -- three or more live options, evidence pointing both ways, or a call that is expensive to undo (also callable from inside `/design`) |
 | `/release` | Recommend a version from what landed, check for blockers, generate release notes, draft a GitHub release, dispatch the release workflow, and monitor it |
 | `/inflight` | Report this session's in-flight PRs across repos: number, state, CI and review status |
+| `/pending` | List what waits at and below this session and on the owner, settle or pass up what is addressed to it, put the owner's questions to them in a turn they typed, and raise review questions for provisional decisions |
 
 `/writing-style` runs automatically whenever shirabe drafts prose, so you don't
 need to invoke it directly.
@@ -455,7 +456,7 @@ the session as the denied question call, with this reason, and searching a
 session's record for the reason's first sentence finds every denial. The
 reason, in full:
 
-> A question prompt was denied because no person typed the message that started this turn. Do not open a question prompt again in this turn. Hand the question to whoever dispatched this session, or record it by the means you already have, then continue with work that does not depend on the answer. The person running this host can turn this guard off by setting SHIRABE_PRE_ACTION_HOOK to off in the env block of their Claude Code settings.
+> A question prompt was denied because no person typed the message that started this turn. Do not open a question prompt again in this turn. Record the question with shirabe question raise after recording your attempt to decide it, then continue with work that does not depend on the answer. The person resolves what is waiting by typing /shirabe:pending in any session. The person running this host can turn this guard off by setting SHIRABE_PRE_ACTION_HOOK to off in the env block of their Claude Code settings.
 
 `hooks/question-guard_test.sh` runs the guard against fixtures copied from the
 harness's own hook inputs and session records. Each fixture's
@@ -509,7 +510,13 @@ an owner's answer given below the session as read. `question precedent` lists th
 chain, optionally for one label, each in the form `--basis` takes, so a
 session settles a matter the owner already answered without raising it
 again; it writes nothing. `question withdraw` closes a question the raiser,
-or a session continuing it, no longer needs answered, and takes a reason. The
+or a session continuing it, no longer needs answered, and takes a reason.
+`question provisional` lists the provisional decisions at and below a session
+with their review, and with `--review` raises the question that asks the owner
+to confirm or overturn one. `render --need` gives a need addressed to the owner
+its prompt, `Provided` or `Declined`. `--in` can be left off: a command then
+runs in the one workflow session the harness session drives, or in the harness
+session's anchor, and says which. `/pending` runs these commands as one pass. The
 arguments, output fields, exit codes and stored format are in
 [docs/guides/question-commands.md](docs/guides/question-commands.md), and
 what a session does with a question is in

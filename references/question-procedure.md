@@ -60,8 +60,10 @@ other session, person or published artifact has seen. Every other choice is
   continue. `shirabe question attempt --result provisional --undo cheap
   --undo-reason "<what undoing would take>" --chosen "<option>"`. A
   provisional decision is no question: nobody is asked, and it is listed for
-  review (`koto decisions attempts --in <session> --result provisional
-  --awaiting-review`). A document records it as an `assumed` block.
+  review (`shirabe question provisional --in <session> --awaiting-review`).
+  `shirabe question provisional --review <session>:<id>` puts it to the owner
+  as a question offering Confirm and Overturn; any answer but Confirm reads
+  as overturned. A document records it as an `assumed` block.
 - **Costly**, in an unattended run: record the attempt `undecided` with
   `--undo costly` and the reason, raise the question (step 4) and continue with
   work that does not depend on the answer.
@@ -183,9 +185,11 @@ with a message the person typed. List what is open with
 `shirabe question render --person owner`. Put each prompt's `questions` to
 the question tool as they stand, up to four at a time, and change nothing in
 them: koto compares them with the stored question when the answer is
-recorded. A session that cannot open a prompt leaves the question waiting and
-carries on with work that does not depend on it; the `text` form is for
-reading, not for asking.
+recorded. A need renders with `shirabe question render --need <identity>`,
+whose options are Provided and Declined. A session that cannot open a prompt
+leaves the question waiting and carries on with work that does not depend on
+it; the `text` form is for reading, not for asking. `/shirabe:pending` runs
+this step, with the listing and the provisional review, as one pass.
 
 A question whose answer is no longer needed is closed, not left open:
 `shirabe question withdraw <identity> --in <session> --reason <why>`. koto
@@ -201,7 +205,10 @@ shirabe question answer <identity> --in <session>
 ```
 
 `--in` is the session the prompt was opened from, never the one that raised
-the question: koto records an answer where it was given. It finds the
+the question: koto records an answer where it was given. Left off, or naming
+the raiser, the command records it in this harness session's anchor and says
+so (`redirected_from` names the raiser it stepped around), so a person in
+the raising session answers there too. It finds the
 question-tool call in this harness session's record that carried
 the question's header and hands koto the pointer; koto checks the call against
 the stored question and records `person:owner` only if it matches. Nothing
@@ -245,7 +252,8 @@ the rest. A need goes to `person:owner` directly.
 it and those waiting on the owner, each once, ordered by how many work items
 wait on it, then oldest first. A question held behind another (`depends_on`)
 comes after the ones that can be presented. An owner answer given at or below
-the coordinator is listed under `unseen`, with the question it answers, its
+the coordinator, or to a question raised there, is listed under `unseen`,
+with the question it answers, its
 label, the answer's text, the session it was given in and koto's `reading`,
 until a decision in its run cites it. Marking it read is
 

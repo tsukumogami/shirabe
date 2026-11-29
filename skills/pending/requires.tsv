@@ -1,0 +1,17 @@
+#schema	skill-requires/v1
+# Split rule: references/tool-declaration-policy.md
+#
+# /pending runs the question procedure on demand through `shirabe question`
+# alone: it lists, settles or passes up what is addressed to the session,
+# renders and records the owner's prompts, raises provisional reviews and
+# marks answers seen. It makes no koto call of its own; the subcommands call
+# koto inside themselves. `--in` is optional on every one: left off, the
+# command resolves the session for the harness session.
+shirabe	question pending	--in	always
+shirabe	question settle	--in,--chosen,--reason	always
+shirabe	question attempt	--in,--what,--result,--basis	always
+shirabe	question pass-up	--in,--ground,--attempt	always
+shirabe	question render	--person,--need	always
+shirabe	question answer	--in	always
+shirabe	question provisional	--in,--review	always
+shirabe	question seen	--in	always

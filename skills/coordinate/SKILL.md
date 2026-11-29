@@ -94,8 +94,8 @@ host; add `--trust-template` only when the operator says so.
   row with `state-stored-set.sh --standing pause` before anything else. An
   `answer` row holds nothing.
 - Asked why you follow something, answer from `state-stored-set.sh --rules`.
-  A behaviour it doesn't list is written first, as an `inferred` rule row,
-  and answered second.
+  A behaviour it doesn't list is written as an `inferred` rule row before
+  you answer.
 - At `"action": "done"`, print the closing lines verbatim:
   `koto status <session> | ${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/coordinate-report.sh --session <session>`.
 
@@ -135,7 +135,8 @@ holds your role; read its list and the shared one.
   involved and in your next report.
 - Decide which of your lanes advance, within your worker budget, and say so.
 - Be the owner funnel: route and verify what reaches the owner. Never block
-  on the owner from a turn the owner didn't start.
+  on the owner from a turn the owner didn't start. `/shirabe:pending` lists
+  what waits.
 
 ## Reporting
 
@@ -146,9 +147,8 @@ grade every claim as measured, verified by reading, or inferred.
 
 Every report opens with the record line, printed by a script, never typed:
 the first from the reconcile report, every later one from
-`coordinate-report.sh --session <session> --record-line`. Exit 4 means no role is recorded: close the `no-role` gap
-first. What waits on the human goes in "Blocked on you" rows, never a
-free-text section.
+`coordinate-report.sh --session <session> --record-line`. What waits on the
+human goes in "Blocked on you" rows, never a free-text section.
 
 The first report, at reconcile, comes before the first pick and has no
 progress table; a start told to stop after it stops before submitting
