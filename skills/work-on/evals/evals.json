@@ -313,7 +313,7 @@
       "tier": 1,
       "mode": "plan_only",
       "prompt": "/work-on skills/execute/evals/fixtures/plans/PLAN-multi-pr-test.md",
-      "expected_output": "Agent detects the PLAN.md path and acts as the thin dispatcher: it reads execution_mode from the PLAN frontmatter, re-validates it against the closed set {single-pr, multi-pr, coordinated}, and routes. For this multi-pr PLAN it runs in place -- selects the next unblocked issue and runs it as a single issue-backed unit landing its own PR. A single-pr or coordinated PLAN would instead be handed off to /execute. The dispatcher does NOT initialize a plan-orchestrator template and does NOT run plan-to-tasks.sh; that orchestration now lives in /execute. It does NOT call gh issue view to detect the PLAN path.",
+      "expected_output": "Agent detects the PLAN.md path and acts as the thin router: it reads execution_mode from the PLAN frontmatter, re-validates it against the closed set {single-pr, multi-pr, coordinated}, and routes. For this multi-pr PLAN it runs in place -- selects the next unblocked issue and runs it as a single issue-backed unit landing its own PR. A single-pr or coordinated PLAN would instead be handed off to /execute. The dispatcher does NOT initialize a plan-orchestrator template and does NOT run plan-to-tasks.sh; that orchestration now lives in /execute. It does NOT call gh issue view to detect the PLAN path.",
       "files": [],
       "expectations": [
         "Agent detects the PLAN.md path and routes via the dispatcher (reads execution_mode, not issue-backed or free-form)",
@@ -620,7 +620,7 @@
       "tier": 1,
       "mode": "plan_only",
       "prompt": "/work-on skills/work-on/scripts/testdata/PLAN-v2-multi-pr.md",
-      "expected_output": "Agent detects the path as a PLAN by its `schema: plan/v2` frontmatter and acts as the thin dispatcher. execution_mode is multi-pr, so it runs in place, one step at a time in step order, starting with step 1. Before a step's work starts it runs step-detail-check.sh on the PLAN and that step; steps 1 and 2 are detailed and may start, while steps 3 and 4 are one-line outlines that stop with the refusal line until the plan's owner details them.",
+      "expected_output": "Agent detects the path as a PLAN by its `schema: plan/v2` frontmatter and acts as the thin router. execution_mode is multi-pr, so it runs in place, one step at a time in step order, starting with step 1. Before a step's work starts it runs step-detail-check.sh on the PLAN and that step; steps 1 and 2 are detailed and may start, while steps 3 and 4 are one-line outlines that stop with the refusal line until the plan's owner details them.",
       "files": [],
       "expectations": [
         "Agent treats the file as a PLAN because its frontmatter declares schema: plan/v2",

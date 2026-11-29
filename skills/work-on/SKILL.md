@@ -306,19 +306,14 @@ decision:
   non-clean terminal, rather than shipping with the criterion silently unmet.
 
 Either decision rests on the answer to a question the run raised for this
-deferral, given by a verified person or by the session the run named as its
-dispatcher before it raised the question (or one above that session). The
-`answer_cited` gate, which can't be overridden, holds `approved` and `rejected`
-until a deciding attempt for the deferral cites such an answer, or a settle
-whose basis holds a verified person's answer; whether that answer speaks to
-this deferral is the settling session's judgment, and the gate checks only what
-the settle rests on. An answer the run gave itself, one given in a session it
-continues, one from a dispatcher linked after the question was raised, one
-across a continuation that names a different dispatcher, and an answer to a
-question some other session raised approve nothing. A dispatched-by link is a
-claim the run records, not a proof: the gate does not check that the named
-dispatcher has authority over the work, so a run that names a dispatcher before
-it raises, and answers as that dispatcher, is not stopped. The run first
+deferral, from someone with authority over the run. The `answer_cited` gate,
+which can't be overridden, holds `approved` and `rejected` until a deciding
+attempt for the deferral cites such an answer, or a settle whose basis holds a
+verified person's answer; whether that answer speaks to this deferral is the
+settling session's judgment, and the gate checks only what the settle rests
+on. An answer the run gave itself, one given in a session it continues, and an
+answer to a question some other session raised approve nothing.
+`scripts/decide-first-gate.sh`'s header says whose answers count. The run first
 submits `approval_decision: needs_answer`, which takes it to `decide_first` (see
 **Deciding Before Stopping**) with the deferral as the question, and it comes back
 to `deferral_approval` once the answer is cited. Each new `deferral_requested`
@@ -370,16 +365,16 @@ path; with an empty ledger it asks for nothing. On a plan's shared branch the ch
 opens no PR, and the shared PR is checked at the owning session's `pr_finalization`
 by its `rerun_recorded` gate.
 
-A coordinator that dispatched this run reads its review round from this run's session,
+A coordinator running this run as its worker reads its review round from this run's session,
 not from the body. When the brief asks for the round, record it once the seats at the
 head you report ready have passed:
 `${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/review-round.sh record --session <WF> <round.json>`,
 the round a JSON object with `reviewed_head` and one `seats` entry per seat (`seat`,
 `model`, `run`, `verdict`). It refuses a round the land step would call malformed.
 
-## Plan Input (Dispatcher)
+## Plan Input (Router)
 
-When `$ARGUMENTS` is a path to a PLAN.md file, `/work-on` acts as a thin dispatcher
+When `$ARGUMENTS` is a path to a PLAN.md file, `/work-on` acts as a thin router
 on the PLAN's `execution_mode`. `/work-on` no longer orchestrates a whole plan:
 plan-level execution (single-pr and coordinated) is owned by `/execute`, which
 delegates each single issue back to `/work-on`'s Plan-Backed Child Mode below.
@@ -425,11 +420,11 @@ detection: the tokens file `work-on-open.sh` reads is the original `$ARGUMENTS`,
 `--koto-leg`, the bound, the deferral, the delivery and the CI wait included.
 
 - If `$ARGUMENTS` begins with `-- plan-backed` — **plan-backed child mode** (highest priority; the plan-level coordinator /execute is spawning this as a per-issue child workflow)
-- If the argument is a path matching `docs/plans/PLAN-*.md`, or any `.md` file whose frontmatter contains `schema: plan/v1` or `schema: plan/v2` — **plan dispatcher mode** (see Plan Input above). `plan/v1` plans carry issue outlines; `plan/v2` plans carry steps (see `skills/plan/references/plan-format.md`)
+- If the argument is a path matching `docs/plans/PLAN-*.md`, or any `.md` file whose frontmatter contains `schema: plan/v1` or `schema: plan/v2` — **plan router mode** (see Plan Input above). `plan/v1` plans carry issue outlines; `plan/v2` plans carry steps (see `skills/plan/references/plan-format.md`)
 - If the argument is an issue reference (`#N` or a GitHub issue URL) — **issue-backed mode**
 - If the argument is a free-form task description — **free-form mode**
 
-Plan-backed child mode is checked first. Plan dispatcher mode is checked before issue-backed mode.
+Plan-backed child mode is checked first. Plan router mode is checked before issue-backed mode.
 
 ### Plan-Backed Child Mode
 
@@ -669,7 +664,7 @@ below applies: the run opens as **Initialize** says, with no leg.
    fix-kind ledger records. koto
    records a refusal only on a leg that is still open and unbound (`result_source: refused`, payload `outcome: refused`
    and a kebab-case `reason` such as `input-mismatch` or `var-mismatch:ISSUE_NUMBER`).
-   On a leg already bound to this session, a re-dispatch that koto refuses (from
+   On a leg already bound to this session, a second open that koto refuses (from
    another worktree, say, which is `origin_mismatch`) records nothing, and the leg
    stays bound and open.
 
@@ -854,7 +849,7 @@ leg, since one leg answers one session.
   `panel-retry-budget.sh --remaining`, never from a ledger line but the header.
   Exit codes are in its header; `scripts/test-change_test.sh` and
   `scripts/test-change-routes_test.sh` are its harnesses.
-- `scripts/work-on-open.sh --workflow <WF> [--var NAME=VALUE]... [--dispatched-by <dispatcher>] <tokens-file>`
+- `scripts/work-on-open.sh --workflow <WF> [--var NAME=VALUE]... <tokens-file>`
   — the one entry for every issue-backed and free-form run (see **Initialize**
   and **Answering a Caller's Leg**): maps `--review-floor=`/`--review-ceiling=`,
   the verification deferral and the partial delivery from the tokens, adds
@@ -862,9 +857,8 @@ leg, since one leg answers one session.
   one `koto init` through the shared `scripts/koto-open.sh`, a plain one
   without `--koto-leg` in the tokens. Under the flag it checks it, passes a
   live session's recorded `REVIEW_LEVEL` back, and makes the init
-  `--attach-live --koto-leg`. With `--dispatched-by` it then records the
-  dispatcher with `koto session link` (the script's header has the retry and
-  the `warning=link-failed` record). Exit codes: 0 opened or attached, 2 refused (recorded on
+  `--attach-live --koto-leg`. Its header lists the flags this section
+  leaves out. Exit codes: 0 opened or attached, 2 refused (recorded on
   the leg only when the leg was still open and unbound), 64 its own usage refusal
   with no koto call, 66 a live session's level or kind read under `--koto-leg`
   that failed, with no `koto init`, 127 no koto or jq, and koto's own code otherwise.
@@ -1120,11 +1114,7 @@ to `resume_waiting` instead.
    --basis <answer>`, tick again, and the run goes back to the state the
    question came from, its arrivals counting on. A session that is not at
    `done_waiting` is refused with `refused=not_waiting`, and one already
-   continued with `refused=superseded`, naming the session to resume. Passing
-   `--dispatched-by` with a dispatcher other than the waiting session's is
-   refused with `refused=dispatcher_differs`, printing `dispatcher=` (the
-   waiting session's, or `none`) and `session=`: open again naming that
-   dispatcher, since an answer counts only under the one the run raised under. A run opened
+   continued with `refused=superseded`, naming the session to resume. A run opened
    under `--koto-leg` is continued under the new request's leg: put that
    `--koto-leg` in the tokens as for any leg-bound open. koto's succession
    can't take a leg, so the opener checks the answer's authority
@@ -1134,8 +1124,8 @@ to `resume_waiting` instead.
    it under the new leg (`opened=attached`, `session=<WF>`). Tick it: it goes
    back to `decide_first`, which holds until a deciding attempt cites the
    answer. koto refuses the attach while the request the run answered is
-   still open, since a session answers one live leg; the dispatcher closes or
-   abandons that request first, and on a refused attach the opener puts the
+   still open, since a session answers one live leg; the session that made
+   that request closes or abandons it first, and on a refused attach the opener puts the
    session back at `done_waiting` and prints `restored=done_waiting`. When the answer is no longer needed, withdraw the question with
    `shirabe question withdraw <identity> --in <session> --reason <why>`. A
    withdrawal takes the question off its addressee's open list for good, and
