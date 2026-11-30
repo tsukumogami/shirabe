@@ -86,17 +86,19 @@ bash "$CC" compute --transcript "$FX/transcript.jsonl" --events "$FX/events.json
 [ "$rc" = 64 ] && ok "a capture outside the list exits 64" || bad "a capture outside the list exits 64" "rc=$rc"
 
 echo "== class breakdown =="
-# Each fixture's records equal its hand-computed ones with labels dropped, the
-# nine classes sum to cut.context_before, and other plus unattributed stay
-# within 10% of it. Labels are pinned elsewhere, not here.
-nolabel='with_entries(select(.key | endswith(".label") | not))'
+# Each fixture's records equal its hand-computed ones whole, labels included,
+# the nine classes sum to cut.context_before, and other plus unattributed stay
+# within 10% of it. The home and temporary directory are fixed, so a path
+# label never depends on the host running the test.
 for f in one-compaction fresh-compaction takeover-compaction compaction compaction-one-read wait-ticks; do
     d="$HERE/testdata/cuts/$f"
-    bash "$CC" compute --transcript "$d/transcript.jsonl" --events "$d/events.jsonl" --capture loop >"$T/$f.1"
-    bash "$CC" compute --transcript "$d/transcript.jsonl" --events "$d/events.jsonl" --capture loop >"$T/$f.2"
+    bash "$CC" compute --transcript "$d/transcript.jsonl" --events "$d/events.jsonl" --capture loop \
+        --home /home/u --tmpdir /tmp-fixture >"$T/$f.1"
+    bash "$CC" compute --transcript "$d/transcript.jsonl" --events "$d/events.jsonl" --capture loop \
+        --home /home/u --tmpdir /tmp-fixture >"$T/$f.2"
     cmp -s "$T/$f.1" "$T/$f.2" && ok "$f: two runs print byte-identical output" || bad "$f: two runs print byte-identical output"
-    got=$(jq -cS "$nolabel" "$T/$f.1")
-    want=$(jq -cS "$nolabel" "$d/expected.ndjson")
+    got=$(jq -cS . "$T/$f.1")
+    want=$(jq -cS . "$d/expected.ndjson")
     [ "$got" = "$want" ] && ok "$f: the records equal the hand-computed ones" \
         || bad "$f: the records equal the hand-computed ones" "$(diff <(printf '%s\n' "$want") <(printf '%s\n' "$got"))"
     jq -se 'length > 0 and all(.[]; . as $r
@@ -113,13 +115,110 @@ jq -se '.[1] | .["cut.readin.compaction_carry"] == 8000 and .["cut.class.unattri
     "$T/compaction.1" >/dev/null \
     && ok "the second in-place record carries the compaction and no read-in end" \
     || bad "the second in-place record carries the compaction and no read-in end"
-# The one-read variant differs only in that read's class, its item entries,
-# the context before, and nothing else.
+# The one-read variant differs only in that read's class, its item entries
+# (the read moves from item 2 to item 1, so both ranks' labels swap), the
+# context before, and nothing else.
 changed=$(jq -nc --slurpfile a "$T/compaction.1" --slurpfile b "$T/compaction-one-read.1" \
     '[range($a | length) as $i | ($a[$i] | keys[]) as $k | select($a[$i][$k] != $b[$i][$k]) | "\($i):\($k)"]')
-want_changed='["1:cut.class.pr_and_doc_read","1:cut.context_before","1:cut.item1.class","1:cut.item1.tokens","1:cut.item2.class","1:cut.item2.tokens"]'
+want_changed='["1:cut.class.pr_and_doc_read","1:cut.context_before","1:cut.item1.class","1:cut.item1.label","1:cut.item1.tokens","1:cut.item2.class","1:cut.item2.label","1:cut.item2.tokens"]'
 [ "$changed" = "$want_changed" ] && ok "a larger read changes only its class, its items and the context" \
     || bad "a larger read changes only its class, its items and the context" "$changed"
+
+echo "== labels =="
+# Every fixture's tree is built under a fresh physical root, its @ROOT@
+# placeholders filled in, and its records compared whole, labels included.
+# Every listed item carries a label, and no label holds the root, the
+# marker string, or a character outside the sender's name alphabet.
+for f in one-compaction fresh-compaction takeover-compaction compaction compaction-one-read wait-ticks \
+    label-symlink-escape label-dotdot label-private-sibling label-dotenv label-long-name \
+    label-command-env label-mcp-tool label-marker-home label-job-tmp; do
+    d="$HERE/testdata/cuts/$f"
+    r=$(cd "$(mktemp -d "$T/root.XXXXXX")" && pwd -P) || { bad "$f: a fresh root"; continue; }
+    mkdir -p "$r/home/u" "$r/tmp"
+    [ -f "$d/tree.sh" ] && bash "$d/tree.sh" "$r"
+    for x in transcript.jsonl workspace.tsv; do
+        [ -f "$d/$x" ] && sed "s|@ROOT@|$r|g" "$d/$x" >"$r/$x"
+    done
+    case $f in
+        label-*) args=(--home "$r/home/u" --tmpdir "$r/tmp" --workspace "$r/workspace.tsv") ;;
+        *) args=(--home /home/u --tmpdir /tmp-fixture) ;;
+    esac
+    bash "$CC" compute --transcript "$r/transcript.jsonl" --events "$d/events.jsonl" --capture loop "${args[@]}" >"$T/lab-$f.1"; rc=$?
+    bash "$CC" compute --transcript "$r/transcript.jsonl" --events "$d/events.jsonl" --capture loop "${args[@]}" >"$T/lab-$f.2"
+    [ "$rc" = 0 ] && cmp -s "$T/lab-$f.1" "$T/lab-$f.2" && ok "$f: compute exits 0 and two runs print byte-identical output" \
+        || bad "$f: compute exits 0 and two runs print byte-identical output" "rc=$rc"
+    got=$(jq -cS . "$T/lab-$f.1")
+    want=$(jq -cS . "$d/expected.ndjson")
+    [ "$got" = "$want" ] && ok "$f: the records equal the hand-computed ones, labels included" \
+        || bad "$f: the records equal the hand-computed ones, labels included" "$(diff <(printf '%s\n' "$want") <(printf '%s\n' "$got"))"
+    jq -se --arg r "$r" 'length > 0 and all(.[];
+        ([keys[] | select(test("^cut\\.item[0-9]+\\.tokens$"))] | length)
+          == ([keys[] | select(test("^cut\\.item[0-9]+\\.label$"))] | length)
+        and all(to_entries[] | select(.key | endswith(".label")) | .value;
+          test("^[A-Za-z0-9._:/@-]{1,128}$") and (contains($r) | not) and (contains("MARKER-7f3e") | not)))' \
+        "$T/lab-$f.1" >/dev/null \
+        && ok "$f: every listed item has a label, and no label holds the root, the marker or a character outside the alphabet" \
+        || bad "$f: every listed item has a label, and no label holds the root, the marker or a character outside the alphabet"
+done
+
+echo "== repos =="
+# repos --from walks up to the nearest workspace-context.md and prints one
+# `<visibility><TAB><clone path>` line per clone listed there, sorted by path.
+# A clone is public only when it is listed under `### public/` and its
+# CLAUDE.md doesn't declare itself private; an entry holding `..` is skipped.
+W=$(mkdir -p "$T/inst" && cd "$T/inst" && pwd -P)
+mkdir -p "$W/public/pub/docs" "$W/public/flip" "$W/private/priv" "$W/vendored/lib" "$W/escape"
+printf '# pub\n\n## Repo Visibility: Public\n' >"$W/public/pub/CLAUDE.md"
+printf '# flip\n\n## Repo Visibility: Private\n\nListed as public, declared private.\n' >"$W/public/flip/CLAUDE.md"
+cat >"$W/workspace-context.md" <<'EOF'
+# Workspace: fixture
+
+You are at the root of a multi-repo workspace managed by niwa. This is NOT
+a single git repository -- each subdirectory under the group folders is a
+separate git repo.
+
+## Repos
+
+### private/
+
+- `private/priv/`
+
+### public/
+
+- `public/pub/`
+- `public/flip/`
+- `public/../escape/`
+
+### vendored/
+
+- `vendored/lib/`
+
+## Working in this workspace
+
+- Each repo is a separate git repo at `{group}/{repo}/`
+- To search across repos, use tools from this directory
+EOF
+out=$(bash "$CC" repos --from "$W/public/pub/docs"); rc=$?
+[ "$rc" = 0 ] && ok "repos exits 0" || bad "repos exits 0" "rc=$rc"
+printf '%s\n' "$out" | grep -qxF "public	$W/public/pub" \
+    && ok "a clone listed under public/ is public" || bad "a clone listed under public/ is public" "$out"
+printf '%s\n' "$out" | grep -qxF "private	$W/private/priv" \
+    && ok "a clone listed under private/ is private" || bad "a clone listed under private/ is private" "$out"
+printf '%s\n' "$out" | grep -qxF "private	$W/public/flip" \
+    && ok "a public-listed clone whose CLAUDE.md says Private is private" \
+    || bad "a public-listed clone whose CLAUDE.md says Private is private" "$out"
+printf '%s\n' "$out" | grep -qxF "private	$W/vendored/lib" \
+    && ok "a clone listed under another heading is private" || bad "a clone listed under another heading is private" "$out"
+printf '%s\n' "$out" | grep -q 'escape' \
+    && bad "an entry holding .. is skipped" "$out" || ok "an entry holding .. is skipped"
+want=$(printf 'private\t%s\nprivate\t%s\npublic\t%s\nprivate\t%s' \
+    "$W/private/priv" "$W/public/flip" "$W/public/pub" "$W/vendored/lib")
+[ "$out" = "$want" ] && ok "repos prints exactly one line per clone, sorted by path" \
+    || bad "repos prints exactly one line per clone, sorted by path" "$(diff <(printf '%s\n' "$want") <(printf '%s\n' "$out"))"
+mkdir -p "$T/nowhere/a/b"
+out=$(bash "$CC" repos --from "$T/nowhere/a/b"); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && ok "no workspace-context.md above the directory prints nothing and exits 0" \
+    || bad "no workspace-context.md above the directory prints nothing and exits 0" "rc=$rc out=$out"
 
 echo
 echo "cut-capture: $PASS passed, $FAIL failed"

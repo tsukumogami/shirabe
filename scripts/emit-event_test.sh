@@ -404,6 +404,54 @@ new_home
 run "$AFTER" event --scope coordinator-cut --kind cut --koto-dir "$T" cut.id=s-1:1 unit.koto_session=issue_7
 grep -q '^unit\.' "$H/sent.args" && bad "coordinator-cut makes no koto lookup and sends no unit.* key" "$(cat "$H/sent.args")" || ok "coordinator-cut makes no koto lookup and sends no unit.* key"
 
+# A cut carries item labels, so its sender must be one only the user can
+# change: owned by the user, writable by no group, private or not, and by no
+# one else. unit-cost keeps the wider discovery rule. The check is
+# ee_cut_sender_ok <path>; a case that calls it fails while it is undefined
+# rather than reading a missing function's 127 as a refusal.
+cut_check() { declare -F ee_cut_sender_ok >/dev/null || return 2; EE_PG_GID=''; EE_PG_OK=''; ee_cut_sender_ok "$@"; }
+new_home
+chmod 0775 "$SINK"
+run "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
+! sent && [ "$rc" = 1 ] && ok "coordinator-cut refuses a sender writable by the user's private group" \
+    || bad "coordinator-cut refuses a sender writable by the user's private group" "rc=$rc"
+new_home
+chmod 0775 "$SINK"
+run "$AFTER" "${EV[@]}"
+sent && ok "unit-cost still sends to a sender writable by the user's private group" \
+    || bad "unit-cost still sends to a sender writable by the user's private group"
+new_home
+chmod 0757 "$SINK"
+run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1
+sent && bad "coordinator-cut refuses an other-writable sender" "$(cat "$H/sent.args")" \
+    || ok "coordinator-cut refuses an other-writable sender"
+new_home
+chmod 0775 "$SINK"
+cut_check "$SINK"; rc=$?
+[ "$rc" != 0 ] && [ "$rc" != 2 ] && ok "the coordinator-cut check refuses a group-writable file" \
+    || bad "the coordinator-cut check refuses a group-writable file" "rc=$rc"
+new_home
+chmod 0757 "$SINK"
+cut_check "$SINK"; rc=$?
+[ "$rc" != 0 ] && [ "$rc" != 2 ] && ok "the coordinator-cut check refuses an other-writable file" \
+    || bad "the coordinator-cut check refuses an other-writable file" "rc=$rc"
+LS=$(cd "$(dirname "$(readlink -f /bin/ls)")" && pwd -P)/$(basename "$(readlink -f /bin/ls)")
+if [ "$EUID" = 0 ]; then
+    echo "SKIP: the coordinator-cut check refuses a file not owned by the user (running as root)"
+elif [ "$(/bin/ls -ldn "$LS" | awk '{print $3}')" != 0 ]; then
+    echo "SKIP: the coordinator-cut check refuses a file not owned by the user ($LS isn't owned by uid 0)"
+else
+    cut_check "$LS"; rc=$?
+    pg_ok "$LS" file && [ "$rc" != 0 ] && [ "$rc" != 2 ] \
+        && ok "the coordinator-cut check refuses a file not owned by the user" \
+        || bad "the coordinator-cut check refuses a file not owned by the user" "rc=$rc on $LS"
+fi
+new_home
+chmod 0755 "$SINK"
+run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1
+sent && has_arg "cut.id=s-1:1" && ok "coordinator-cut sends to a sender owned by the user with mode 0755" \
+    || bad "coordinator-cut sends to a sender owned by the user with mode 0755"
+
 echo "== --status =="
 new_home
 run "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
