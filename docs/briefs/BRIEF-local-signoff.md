@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A test run on a contributor's own machine can't predict what hosted CI will
   say about a pushed commit in koto or shirabe, so deterministic failures are
@@ -23,7 +23,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
