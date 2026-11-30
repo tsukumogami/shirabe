@@ -59,8 +59,9 @@ hosted CI will say. Today it can't, for four reasons:
   are in CI.
 
 Because the local result can't be trusted, it also can't stand in for anything.
-Other projects let a maintainer post a `signoff` commit status after a local run
-and skip hosted suites for that commit. Doing so here today would lower the bar:
+Projects such as spiceai/spiceai and taranis-ai/taranis-ai let a maintainer post
+a `signoff` commit status after a local run, and taranis-ai's hosted suites skip
+for a commit that carries one. Doing so here today would lower the bar:
 the status would vouch for a run that doesn't equal the one it replaces.
 
 ## User Outcome
