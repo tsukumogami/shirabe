@@ -383,7 +383,9 @@ REASON_E="Rebase every lane before review"
 REASON_O="Run the linter on every push"
 REASON_M="Keep one lane per feature"
 # 300 bytes, no punctuation: lane001 lane002 ... lane038 cut to 300.
-REASON_LONG=$(printf 'lane%03d ' $(seq 1 40) | cut -c1-300)
+REASON_LONG=
+for ((i = 1; i <= 40; i++)); do printf -v REASON_LONG '%slane%03d ' "$REASON_LONG" "$i"; done
+REASON_LONG=${REASON_LONG:0:300}
 
 db_init
 koto_store_ready || stop "this koto has the session store's features" "koto lacks context list --prefix or session import"
@@ -458,7 +460,7 @@ need "  ... it reads dispatcher-said, in force, owner D2, as D's does" "dispatch
 # Real koto writes no marker for a plain --continues, so the hop past D2 to
 # D3 is the wrapper's: one koto would follow and can't confirm.
 mode_clear
-jq -nc --arg d "$D" --arg d3 "$D3" '{successor: {name: $d3, id: "00000000-0000-0000-0000-000000000000"}, confirmed: false,
+jq -nc --arg d "$D" --arg d3 "$D3" '{successor: {name: $d3, id: "stand-in-successor"}, confirmed: false,
     actor: "stand-in", time: "2026-10-20T09:30:00Z"}' > "$T/hop.json"
 printf '.links |= map(if .session == %s then .hops += [%s] else . end)\n' "$(jstr "$D")" "$(cat "$T/hop.json")" > "$T/mode/chain-$M.jq"
 KB=$KB_PATH
