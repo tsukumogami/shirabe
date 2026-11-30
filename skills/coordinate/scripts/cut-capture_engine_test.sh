@@ -114,14 +114,17 @@ set_driver() {
         && (cd "$WD" && koto context add "$S" record/meta --from-file "$T/meta.json" >/dev/null 2>&1)
 }
 # open_to_reconcile <name>: a run with one message-bound holding, its driver
-# the fixture session, ticked to reconcile with no caller id set.
+# the fixture session, ticked to reconcile with no caller id set. A failing
+# step appends why to open.err, which each case's FAIL line prints.
 open_to_reconcile() {
+    local st
     unset CLAUDE_CODE_SESSION_ID
     seed_roadmap "$1"
     seed_record "$1" "$(record_json roadmap "$1" | jq -c --argjson h "$(holding feat-1 '{"unit": "Feature 1", "branch": "", "verified_head": "", "pull_request": "", "return_path": "message"}')" '.holdings = [$h]')"
-    open_run "$1" || return 1
-    set_driver "$SID" || return 1
-    [ "$(at)" = reconcile ]
+    open_run "$1" || { echo "open_run failed: $OPEN_OUT" >> "$T/open.err"; return 1; }
+    set_driver "$SID" || { echo "set_driver failed on $S" >> "$T/open.err"; return 1; }
+    st=$(at)
+    [ "$st" = reconcile ] || { echo "the run is at [$st], not reconcile" >> "$T/open.err"; return 1; }
 }
 PROGRESS='{"event":"progress","unit":"feat-1","report":"Checkpoint 1 reached."}'
 # The expected record's fields, but for the lineage, which is each run's own.
