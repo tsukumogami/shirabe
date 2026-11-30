@@ -7,9 +7,9 @@ problem: |
   profile, so whether a worker, a lane coordinator or a successor compacts
   in place depends on a sentence somebody remembered to write. Without the
   window a session hands over to a successor at a context size its brief
-  states, which costs an instance and a cold start each time. The workspace
-  owner has ruled that every session compacts in place and that this must
-  be how /coordinate dispatches, not something a brief turns on.
+  states, which costs an instance and a cold start each time. Every session
+  should compact in place, and that should be how /coordinate dispatches,
+  not something a brief turns on.
 decision: |
   The workspace configuration carries the window: dot-niwa's `coordinator`
   profile gains `auto_compact_window = 280000` beside its turn-0 trim, and
@@ -30,10 +30,10 @@ rationale: |
   user. One value for every role follows the recorded cuts (about 88% to 90%
   of 280000, all recovered) and keeps a fallback from changing a session's
   numbers. Stating the handover rule in the dispatch path rather than in
-  briefs is what the owner's ruling asks for, and the gate answers the risk
-  that one file change breaks every dispatch at once. The ledger gaps and
-  worker continuation stay follow-ups, since the owner ruled they don't
-  gate compaction.
+  briefs is what keeps compaction from depending on a brief, and the gate
+  answers the risk that one file change breaks every dispatch at once. The
+  ledger gaps and worker continuation stay follow-ups: they make recovery
+  weaker but have lost no work, so they don't gate compaction.
 ---
 
 # DESIGN: Compaction by default for every /coordinate dispatch
@@ -84,13 +84,10 @@ trial of one lane coordinator at the same window took eight cuts at about
 247K to 251K, each landing at 92K to 98K, with no work lost (the step 8
 amendment in `PLAN-handoff-brief.md`).
 
-The workspace owner ruled on 2026-11-21 that every session, workers first,
-then lane coordinators, then supervising sessions, compacts in place by
-default, and that a dispatched successor is only the fallback for a session
-that can't continue. On 2026-11-29 the owner made it concrete: every session
-should be running compaction, it should not depend on a brief, and it should
-be the way the coordinate workflow dispatches new sessions. Context-size
-handovers have already stopped on every lane under that ruling.
+The requirement this design meets: every session compacts in place by
+default, and a dispatched successor is only the fallback for a session that
+can't continue. Compaction doesn't depend on a brief; it's the way the
+coordinate workflow dispatches new sessions.
 
 This design settles how that becomes the dispatch path's behaviour: where the
 default lives, how a coordinator gets the window and the trim together, what
@@ -201,8 +198,8 @@ one-line configuration change.
 
 **The workspace default alone, with the coordinator profile unchanged.**
 Lanes and successors would still have no window unless a brief named
-`coordinator-window` and gave up the trim. That's the per-brief opt-in the
-ruling removes.
+`coordinator-window` and gave up the trim. That's the per-brief opt-in this
+design removes.
 
 **shirabe alone.** shirabe can't set the window, since niwa strips an
 inherited one, and no single existing profile gives the trim and the window
@@ -265,7 +262,7 @@ coordinator the worker's window.
 Briefs carry hand-written lines: hand over at about 180K, stop all work at
 210K. A session that follows a line below its cut point hands over before
 the harness ever compacts it. A line below the window stops a session
-from compacting, which is the opposite of the ruling. The coordinate skill
+from compacting, which is the opposite of the requirement. The coordinate skill
 itself has no size rule: it hands over from `wait`, `roadmap_close_step` and
 `rotation_end` whenever the coordinator decides to. The handoff brief work
 already defines when a session can't continue, and
@@ -329,9 +326,9 @@ The reviewer of a session judges the five post-cut failures: acting against
 its record after a cut, missing something that arrived during one, landing
 above about 65% of the window one turn after one (180K under 280000),
 thrashing, or ignoring a stale-note flag. One of them makes that session
-hand over. Sending a whole role back to handing over is the workspace
-owner's call, made by editing the coordinate rule, never by putting size
-lines back in briefs.
+hand over. Sending a whole role back to handing over is a maintainer
+decision, made by editing the coordinate rule, never by putting size lines
+back in briefs.
 
 #### Alternatives Considered
 
@@ -420,7 +417,7 @@ reaches each host only on that host's next refresh.
 coordinator statement would rest on nothing, and a misspelled key passes.
 
 **A small niwa addition that prints a dispatch's resolved profile.** It's
-ruled out by the no-niwa-change scope, and it would hold the dot-niwa change
+outside the no-niwa-change scope, and it would hold the dot-niwa change
 behind a niwa release and a fleet upgrade. It's worth filing as its own niwa
 issue, so a later gate can read the resolution instead of stating it.
 
@@ -453,7 +450,7 @@ Key assumptions:
 #### Chosen: Gate on the coordinator identity read only; the ledger gaps are follow-ups; #1785 keeps its mechanism with a narrower trigger
 
 The coordinator identity read is the one precondition in shirabe's own text
-that no ruling waives, and it's cheap: the job state file's `sessionId`,
+that nothing in this design's requirement waives, and it's cheap: the job state file's `sessionId`,
 `state` and `firstTerminalAt` read before and after one cut of a windowed
 coordinator, with the transcript checks the worker read used. It's recorded
 in `references/handoff-brief.md` before the dot-niwa change merges.
@@ -464,8 +461,8 @@ state file's `sessionId` and `resumeSessionId` were both the launch id,
 `state` was `working` and `firstTerminalAt` was unset. That's one more worker
 read, not the coordinator read, so it doesn't close the gate.
 
-The ledger gaps make recovery after a cut weaker; none has lost work, and the
-owner ruled that ledger fixes don't gate compaction. They ship on their own:
+The ledger gaps make recovery after a cut weaker, but none has lost work, so
+ledger fixes don't gate compaction. They ship on their own:
 #2265, #2193, #2140, a note re-registered on a branch move or a fix round, and
 a new issue for keying the re-anchor to the session that registered rather
 than to every session sharing its id.
@@ -482,11 +479,11 @@ that pull request.
 It deletes the reference's own switch-on rule and puts a fleet-wide default on
 a launch nobody has read, to save almost no time.
 
-**Gate on the #2265 and #2193 fixes.** That contradicts the ruling, one
-cause is still unknown, and both issues weaken recovery text without losing
-work.
+**Gate on the #2265 and #2193 fixes.** That puts compaction behind fixes
+that lose no work, one cause is still unknown, and both issues weaken
+recovery text without losing work.
 
-**Treat #1785 as superseded.** The ruling names a successor as the fallback,
+**Treat #1785 as superseded.** The requirement names a successor as the fallback,
 and something has to carry a worker that can't continue.
 
 ## Decision Outcome
@@ -574,7 +571,7 @@ says it can't continue.
 - **shirabe `references/handoff-brief.md` and `docs/plans/PLAN-handoff-brief.md`**
   (change). One window and stop for every role (replacing "coordinators 375K
   over 300K"); the measured cut point; the Workers paragraph and the step 8
-  amendment's "never from a default" amended to cite the rulings, along with
+  amendment's "never from a default" amended to cite this design, along with
   the rollback rule's "sends coordinators back to handing over", which now
   sends back only the session that failed; the coordinator identity read
   recorded; the first-read wording of the context reader corrected to say a
@@ -618,8 +615,8 @@ window is a Claude Code setting, and an explicit `--profile coordinator` for
 Codex is the "does not apply" refusal that `launch_niwa` retries without a
 profile. A profile the input names in `launch.profile` is still never
 dropped, and its refusal still fails the launch. `--no-profile` isn't in a
-release yet, so on 0.45.0 nothing opts out of the default, and nothing under
-the ruling needs to.
+release yet, so on 0.45.0 nothing opts out of the default, and nothing this
+design covers needs to.
 
 **The fixed brief section** `render-brief.sh` writes into a worker brief
 (wording to settle in the implementation; the content is fixed here). The
@@ -741,8 +738,8 @@ Deliverables:
 
 In tsukumogami/dot-niwa: the default, the coordinator window, the comments
 and the shape test, in one PR carrying the gate. It merges after Phase 1 is
-recorded and after the owner accepts the residual risks in Security
-Considerations. Then a dispatching host refreshes its workspace
+recorded and after the residual risks in Security Considerations are
+accepted at review. Then a dispatching host refreshes its workspace
 configuration, the first lane is dispatched there, and the live check is
 read; a wrong result reverts the commit, and every dispatching host
 refreshes again.
@@ -816,7 +813,7 @@ a session that compacts across a release keeps the older scripts. A new
 shirabe release that a session needs is already a handover reason
 (Decision 3). The `.niwa/workspace.toml` change sets the default for every
 dispatch, and the same file installs the hooks every session runs, so it
-needs an owner review of the full diff beside the gate in Decision 4. The
+needs a maintainer review of the full diff beside the gate in Decision 4. The
 gate itself runs offline on the PR's file: it parses it, validates it before
 any secret is resolved, calls no secret provider and writes nothing. An
 older niwa that refuses the new keys fails at config load before anything is
@@ -834,7 +831,7 @@ post-merge live check reads the single `CLAUDE_CODE_AUTO_COMPACT_WINDOW` key
 from the launch record's settings with a filter, and never prints or pastes
 the settings document, which can hold other environment values.
 
-**Residual risks the owner accepts before the dot-niwa change merges.**
+**Residual risks the maintainer accepts before the dot-niwa change merges.**
 
 - The re-anchor path ships fleet-wide with its known gaps open, so injected
   text that reaches a summary or note can outlast a cut.
@@ -891,7 +888,7 @@ the settings document, which can hold other environment values.
 - The re-anchor hooks and the reviewer's five post-cut checks cover recovery
   until the ledger follow-ups land; any one failure makes that session hand
   over.
-- Nothing under the ruling needs to opt out of the default; `--no-profile`
+- Nothing this design covers needs to opt out of the default; `--no-profile`
   arrives with the next niwa release for any case that does.
 - The cost reasoning uses the measured cut point; the measured cuts so far
   cost about the same as a dispatched continuation.
