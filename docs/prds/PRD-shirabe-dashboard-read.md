@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 upstream: docs/briefs/BRIEF-shirabe-dashboard-read.md
 problem: |
   The operator of a shirabe fleet finds out where things stand by asking a
@@ -29,7 +29,7 @@ source_issue: 789
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
