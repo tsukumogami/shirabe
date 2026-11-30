@@ -19,9 +19,11 @@ decision: |
   session compacts in place and hands over only when the thrash check says it
   can't continue or for a reason that isn't size, a rule shirabe states once
   in the coordinate skill for coordinators and in a fixed section of every
-  worker brief. The dot-niwa change merges only after a coordinator identity
-  read is recorded and its PR carries an offline load check, a pinned shape
-  test and the stated resolution of every launch kind.
+  worker brief. The dot-niwa change lands in three steps: the coordinator
+  window alone, once a coordinator identity read is recorded; then one lane
+  coordinator measured through a cut in place with trim and window; then the
+  default line. Each dot-niwa PR carries an offline load check, a pinned
+  shape test and the stated resolution of every launch kind.
 rationale: |
   One configuration change reaches every launch kind, including dispatches
   made by hand, keeps the coordinator's trim, and reuses the retry path
@@ -146,7 +148,8 @@ Key assumptions:
 - Nothing needs a trimmed coordinator with no window.
 - The trim doesn't get in the way of re-anchoring after a cut, which uses
   hooks, Read and koto, not the Skill tool. Trim and window together haven't
-  been measured, so the first lane dispatched under them is that check.
+  been measured, so one lane coordinator's first cut under them is that
+  check, taken before the default ships (Phase 4).
 
 #### Chosen: The workspace configuration carries the default, and shirabe's launch code doesn't change
 
@@ -171,8 +174,9 @@ role's window comes from, and that a coordinate input leaves `launch.profile`
 unset, since a leftover `coordinator-window` there would give the window
 without the trim.
 
-This meets "no brief turns it on" for every launch kind with a single
-configuration change, keeps the coordinator's trim, and sends every fallback
+This meets "no brief turns it on" for every launch kind with configuration
+alone, landed in two pull requests with a measured cut between them
+(Implementation Approach), keeps the coordinator's trim, and sends every fallback
 through retry code that already ships (Solution Architecture lists them).
 Rolling back is one line, and running sessions aren't affected, because
 resume and retask keep the window they launched with.
@@ -371,7 +375,10 @@ Key assumptions:
 
 #### Chosen: The existing load command before merge, a key-shape check and a stated resolution in the PR, and a live check after merge
 
-Before merge, the dot-niwa PR carries:
+The rollout splits the dot-niwa change into two PRs, the coordinator window
+and then the default line (Implementation Approach), and each carries the
+whole gate below for its own changed file; the second's shape test and
+resolution cover both changes. Before merge, each dot-niwa PR carries:
 
 1. **The load check.** From the directory that holds the PR's
    `.niwa/workspace.toml` (the PR checkout's root, or a scratch directory
@@ -454,7 +461,9 @@ The coordinator identity read is the one precondition in shirabe's own text
 that nothing in this design's requirement waives, and it's cheap: the job state file's `sessionId`,
 `state` and `firstTerminalAt` read before and after one cut of a windowed
 coordinator, with the transcript checks the worker read used. It's recorded
-in `references/handoff-brief.md` before the dot-niwa change merges.
+in `references/handoff-brief.md` before the first dot-niwa change merges.
+The other precondition is the measured cut of Phase 4, which retires the
+one residual risk this design adds before the default line ships.
 
 The session that wrote this design took the job-state half of that read on
 itself, a windowed worker: before its first cut and again after it, the job
@@ -503,10 +512,14 @@ over. Size lines leave the briefs, the coordinate skill states the
 can't-continue rule for coordinators and a fixed section of every worker
 brief states it for workers, and a successor or
 continuation is dispatched only past the hard stop, on thrash, or for a
-reason that isn't about size. The dot-niwa change merges only after a
-coordinator identity read is recorded and its PR carries the load check, the
-shape test and the resolution statement, and the first lane dispatched after
-it confirms the window. The ledger gaps and #1785 proceed on their own.
+reason that isn't about size. The dot-niwa change lands in three steps. The
+coordinator window merges alone once a coordinator identity read is
+recorded. One lane coordinator then goes through its first cut in place with
+trim and window, and the cut and its re-read are reported. Only then does the
+default line merge. Each dot-niwa PR carries the load check, the shape test
+and the resolution statement, and the first lane dispatched after each
+confirms what it launched with. The ledger gaps and #1785 proceed on their
+own.
 
 ## Solution Architecture
 
@@ -584,7 +597,11 @@ says it can't continue.
 
 ### Key Interfaces
 
-**What each launch kind resolves to**, on niwa 0.45.0 with the dot-niwa change:
+**What each launch kind resolves to**, on niwa 0.45.0 with both dot-niwa
+changes merged. Between the first and the second, a lane coordinator or
+successor already resolves as below, while a worker and a dispatch made by
+hand resolve as they do today: to `worker` only when a brief or the
+dispatcher names it, and otherwise to no profile and no window.
 
 | Launch | How it's made | Profile | Window | Trim |
 |--------|---------------|---------|--------|------|
@@ -658,7 +675,7 @@ last step: dispatch the successor from `wait` with
 `niwa dispatch --profile coordinator` with the invocation on the prompt's
 first line.
 
-**The dot-niwa gate**, carried in that PR's body before it merges:
+**The dot-niwa gate**, carried in each dot-niwa PR's body before it merges:
 
 ```bash
 # from the directory holding the PR's .niwa/workspace.toml, niwa 0.45.0
@@ -707,7 +724,7 @@ needs no workspace change: a lane dispatched today with
 `launch.profile = "coordinator-window"` carries the window (without the
 trim, which Decision 5 assumes doesn't affect the id). Record the read in
 that reference beside the worker read. This is the first step because the
-dot-niwa change waits on it.
+first dot-niwa change (Phase 3) waits on it.
 
 Deliverables:
 - `references/handoff-brief.md`: the coordinator read under "Switching roles on".
@@ -719,7 +736,7 @@ rule and the `cant_continue` route to `SKILL.md` and the `wait` state, the two
 comment lines in `dispatch-worker.sh`, and the docs changes to
 `brief-template.md`, `references/handoff-brief.md` (one window and stop, the
 cut point, the reader's first-read wording, the Workers paragraph) and the
-PLAN amendments. This can land before or after Phase 3. It doesn't change
+PLAN amendments. This can land at any point in Phases 3 to 5. It doesn't change
 what any session launches with, and the section's `window: unset` branch
 keeps it true for a worker that launches before the default exists.
 
@@ -735,20 +752,74 @@ Deliverables:
   illustrative section block and its section prose)
 - `references/handoff-brief.md`, `docs/plans/PLAN-handoff-brief.md`
 
-### Phase 3: The dot-niwa change
+The dot-niwa change rolls out in the next three phases, in order. The split
+exists because today's `coordinator-window` profile has the window without
+the trim, and a launch takes one profile, so no lane can run trim and window
+together until the `coordinator` profile itself carries the window.
 
-In tsukumogami/dot-niwa: the default, the coordinator window, the comments
-and the shape test, in one PR carrying the gate. It merges after Phase 1 is
-recorded and after the residual risks in Security Considerations are
-accepted at review. Then a dispatching host refreshes its workspace
-configuration, the first lane is dispatched there, and the live check is
-read; a wrong result reverts the commit, and every dispatching host
-refreshes again.
+### Phase 3: The coordinator window
+
+In tsukumogami/dot-niwa: `auto_compact_window = 280000` on
+`[session.dispatch_profiles.coordinator]` alone, its comment, and the shape
+test pinning it, in one PR carrying the Decision 4 gate. No
+`default_dispatch_profile` yet. It merges after Phase 1 is recorded and
+after the four existing risks in Security Considerations are accepted at
+review.
+
+A lane coordinator or successor launched from a host after that host
+refreshes then resolves to `coordinator` with the trim and the window. A
+worker and a dispatch made by hand resolve as they do today, and a
+coordinator that niwa refuses relaunches with no profile, as today. Until
+Phase 4 passes, one dispatching host refreshes, so the measured lane is the
+only new coordinator under trim and window; coordinators already running
+keep the launch they were recorded with.
+
+Deliverables:
+- dot-niwa `.niwa/workspace.toml` (the coordinator window and its comment)
+- dot-niwa `tests/session-config.test.sh` (the window pinned on
+  `coordinator`, and no default)
+
+### Phase 4: The measured cut
+
+On the refreshed host, one lane coordinator is dispatched with entry point
+`coordinate` and no `launch.profile`, so it resolves to `coordinator` with
+the trim and the 280000 window. Its live check is the Decision 4 one:
+`niwa list` names `coordinator`, its launch record's settings hold the
+window, and its first-turn check reports `window: 280000`. It then goes
+through its first cut in place. Its report carries the cut (the boundary and
+the size it came back at), the re-read it did after it (its resume note,
+`git status`, `git log`, its unanswered messages, and the size check one turn
+later), and the reviewer's five post-cut checks. A failure on any of them
+ends the measurement: the lane hands over, the Phase 3 commit is reverted,
+and the refreshed host refreshes again. A clean report retires the one
+residual risk this design adds, that trim and window had never run
+together.
+
+This needs no new shirabe code. The lane uses `context-size.sh`,
+`thrash-check.sh`, the re-anchor hooks the configuration already installs,
+and the reviewer's post-cut checks, all shipped. Its brief carries no
+context-size handover line below the hard stop: until Phase 2 lands the
+coordinate skill doesn't state the can't-continue rule, and a brief size
+line would hand the lane over before its cut. Once Phase 2 has landed the
+brief needs nothing.
+
+Deliverables:
+- `references/handoff-brief.md`: the measured cut, beside the identity reads
+
+### Phase 5: The default line
+
+In tsukumogami/dot-niwa: `[session] default_dispatch_profile = "worker"`
+under a new `[session]` table, the profile comments rewritten, and the shape
+test pinning the default's value, in a second PR carrying the gate. It merges
+only after Phase 4's cut is reported clean. Then a dispatching host
+refreshes, the first lane dispatched there takes the live check, and a wrong
+result reverts this commit alone, leaving the coordinator window in place;
+each other host takes the change on its own refresh.
 
 Deliverables:
 - dot-niwa `.niwa/workspace.toml`, `tests/session-config.test.sh`
 
-### Phase 4: Follow-ups, each on its own
+### Phase 6: Follow-ups, each on its own
 
 A niwa issue for a read-only print of what a dispatch resolves to; a shirabe
 issue for keying the re-anchor to the session that registered its note
@@ -832,7 +903,11 @@ post-merge live check reads the single `CLAUDE_CODE_AUTO_COMPACT_WINDOW` key
 from the launch record's settings with a filter, and never prints or pastes
 the settings document, which can hold other environment values.
 
-**Residual risks the maintainer accepts before the dot-niwa change merges.**
+**Residual risks, and how each is handled before the default ships.**
+
+Four are accepted at review before the first dot-niwa change merges. Each
+exists today for windowed workers and trial coordinators, and this design
+only widens how many sessions carry it:
 
 - The re-anchor path ships fleet-wide with its known gaps open, so injected
   text that reaches a summary or note can outlast a cut.
@@ -841,7 +916,12 @@ the settings document, which can hold other environment values.
   workspace declares a default but no `coordinator`.
 - The one configuration file that sets the default and installs the hooks
   is protected by its gate and by review, not by anything mechanical.
-- Trim and window together are unmeasured until the first lane's cut.
+
+The fifth is new, and it's retired by measurement rather than accepted: trim
+and window have never run together. Phase 4 measures it on one lane
+coordinator through its first cut in place, after the coordinator window
+merges and before the default line does, and the default merges only on a
+clean report.
 
 ## Consequences
 
@@ -870,7 +950,9 @@ the settings document, which can hold other environment values.
   the key names.
 - Sessions running today keep the launch they were recorded with, so a
   coordinator already running gets no window until it's redispatched.
-- Trim and window together haven't been measured on a lane.
+- Trim and window together haven't run on a lane, and the default waits on
+  one lane's measured cut, so the rollout takes two dot-niwa PRs and that
+  lane's time to its first cut.
 - The ledger gaps stay open for now, so a session's recovery after a cut can
   still lean on its summary rather than its note (#2265, #2193, the stale
   note on a branch move or fix round, the shared session id of subagents).
@@ -880,12 +962,13 @@ the settings document, which can hold other environment values.
 
 ### Mitigations
 
-- The dot-niwa change is gated: the load check, the shape test in CI, the
+- Each dot-niwa PR is gated: the load check, the shape test in CI, the
   stated resolution, and a live check on the first lane dispatched, with a
-  revert of one commit if it's wrong. `worker` and `coordinator-window` stay
+  revert of that one commit if it's wrong. `worker` and `coordinator-window` stay
   declared so a rollback doesn't break the resume of a recorded session.
-- The coordinator identity read is recorded before the change merges, and
-  the first lane under trim and window is watched through its first cut.
+- The coordinator identity read is recorded before the coordinator window
+  merges, and one lane coordinator under trim and window is measured
+  through its first cut before the default line merges.
 - The re-anchor hooks and the reviewer's five post-cut checks cover recovery
   until the ledger follow-ups land; any one failure makes that session hand
   over.
