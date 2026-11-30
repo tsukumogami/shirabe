@@ -124,7 +124,140 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
 
 ### Step 3: Item labels carry no content
 
-Labels follow the one label algorithm (resolved paths, private-clone and kind labels, the 64-character cap, the secret-name deny list, known programs, tool names), and the sender refuses, for this scope, a sender file that isn't owned by the user or is writable by group or others.
+**Goal**: Each of a record's ten largest items now carries `cut.itemN.label`, built by the design's one label algorithm and never from text. A tool result's path is resolved first (`~`, `..`, relative parts against the working directory of the entry that made the call, and symbolic links), then labelled by where it lands. A path in a public clone gets its clone-relative path. A path in a private clone, or in a clone whose visibility can't be read, gets `private-repo/<file name>`. A path outside every clone gets `<kind>/<file name>`. File names are cut at 64 characters, and a name matching a deny pattern becomes `redacted`. A command gets `command/<program>` when its program is on the known list in `cut-classes.tsv`, and `command/other` otherwise. A tool with no rule gets its tool name. A pull request gets `pr/<number>`, a message gets the sending session's id or `unknown`, and hook output gets the hook's event name. Every label is mapped to the sender's `name` alphabet and cut at 128 characters. The repository set comes from the instance's `workspace-context.md`, read offline. `scripts/emit-event.sh` also refuses, for scope `coordinator-cut` only, a sender file that isn't owned by the user or is writable by group or others. One fixture per label rule pins every label exactly, and the step 2 fixtures' expected records gain their labels.
+
+**Acceptance Criteria**:
+
+- [ ] `cut-classes.tsv` gains two kinds of two-column row that the class rules ignore:
+  - `program<TAB><name>` rows hold the known programs: at least `bash`, `sh`, `git`, `gh`, `koto`, `niwa`, `shirabe`, `jq`, `cat`, `head`, `tail`, `ls`, `grep`, `rg`, `find`, `sed`, `awk`, `wc`, `go` and `make`.
+  - `deny<TAB><pattern>` rows hold jq regular expressions over a file name. They cover:
+    - `.env` and every `.env*` name;
+    - private keys: `id_rsa`, `id_ed25519` and the other `id_*` key names, `*.pem`, `*.key`, `*.p12` and `*.pfx`;
+    - certificates: `*.crt`, `*.cer` and `*.der`;
+    - credential and token files: `.netrc`, `.npmrc`, `.pypirc`, and any name containing `credential`, `secret` or `token`, in any case.
+
+  Adding these rows changes no `cut.class.*` or `cut.itemN.class` figure on any step 2 fixture.
+- [ ] `cut-capture.sh compute` takes `--workspace <file>`, `--home <dir>` and `--tmpdir <dir>`, defaulting to an empty repository set, `$HOME` and `${TMPDIR:-/tmp}`. The workspace file holds one `<visibility><TAB><absolute clone path>` line per clone.
+  - `compute` resolves `--home`, `--tmpdir` and each clone path physically. It then resolves every distinct (calling entry's `cwd`, tool path) pair the transcript holds: physically up to the deepest part that exists and lexically after that, following a symbolic link on the last part up to 8 levels.
+  - It passes the results, the workspace lines, the home and the temporary directory to `cut-breakdown.jq` only through `--rawfile` and `--arg`.
+  - A relative path whose entry has no absolute `cwd` resolves to nothing and is labelled `system-file/<file name>`.
+- [ ] `cut-capture.sh repos --from <dir>` walks up from `<dir>` to the nearest directory holding `workspace-context.md` and prints one workspace line per clone listed there, sorted by path.
+  - A clone is `public` only when it is listed under `### public/` and its `CLAUDE.md`, if readable, doesn't declare `## Repo Visibility: Private`. A clone listed under any other heading, or whose visibility can't be read, is `private`.
+  - An entry holding a control character or `..` is skipped.
+  - With no `workspace-context.md` above `<dir>`, it prints nothing and exits 0.
+  - `gate` passes the `repos --from "$PWD"` output to `compute` as `--workspace`.
+- [ ] Every item a record lists has a label: on every fixture, each record has as many `cut.itemN.label` fields as `cut.itemN.tokens` fields. Labels follow the design's rules 1-7, in order:
+  - **Paths:**
+    - A path in a public clone (the longest matching clone path) is its clone-relative path.
+    - A path in a private clone is `private-repo/<file name>`.
+    - A path outside every clone is `<kind>/<file name>`, with the first kind that matches:
+      - `plugin-file`: under `<home>/.claude/plugins`;
+      - `runtime-file`: elsewhere under `<home>/.claude`;
+      - `koto-store`: under `<home>/.koto`;
+      - `brief-file`: a path with a `dispatch-briefs` directory part;
+      - `temp-file`: under the temporary directory, or a path with a `tmp` directory part;
+      - `home-file`: elsewhere under `<home>`;
+      - `system-file`: anything else.
+    - The file name is tested against the deny patterns whole, then cut at 64 characters. A denied name is replaced by `redacted`.
+    - Path labels apply only to the file tools: `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Grep` and `Glob`.
+  - **Commands:**
+    - A `Bash` call is labelled by its program: the first word after any leading `NAME=value` words, reduced to its base name. The label is `command/<program>` when the program is on the known list, and `command/other` otherwise.
+    - A command whose words 1-4 are `gh`, `pr`, a subcommand and a bare positive integer of at most 10 digits is `pr/<number>`.
+  - **Other tools:** every tool other than the file tools and `Bash`, MCP tools included, is its tool name, whatever its input holds.
+  - **Messages, system entries and the coordinator's own text:**
+    - A `<cross-session-message` line is the opening tag's `from` value when that matches the `id` shape, and `unknown` otherwise.
+    - A system entry or attachment is its `hookEvent` when that is a string, else its `subtype` or attachment type, else `system`.
+    - The coordinator's own blocks are `own/<block type>`: `own/text`, `own/tool_use` or `own/thinking`.
+    - The session's first user line is `first-user-line`, and any other user text is `user-text`.
+  - **Final mapping:** each result is mapped to `[A-Za-z0-9._:/@-]`, with any other character becoming `_`, and cut at 128 characters.
+- [ ] Eight new fixtures under `testdata/cuts/` each end in one compaction.
+  - Each fixture has `transcript.jsonl`, `events.jsonl`, `workspace.tsv` and `expected.ndjson`. Where its rule needs files on disk, it also has a `tree.sh` that builds them under a root it's given.
+  - Paths in `transcript.jsonl` and `workspace.tsv` are written with the placeholder `@ROOT@`.
+  - Every fixture's workspace lists `@ROOT@/home/u/ws/public/pub` as public and `@ROOT@/home/u/ws/private/priv` as private, and its calls run with `cwd` `@ROOT@/home/u/ws/public/pub`.
+
+  Each item named below is among its record's ten largest, and its label equals the hand-computed one:
+  - `label-symlink-escape`: `pub/vendor` is a directory link to `@ROOT@/home/u/notes`, and `pub/LINKED.md` is a file link to `@ROOT@/home/u/journal.md`.
+    - A `Read` of `vendor/plan.txt` is `home-file/plan.txt`.
+    - A `Read` of `LINKED.md` is `home-file/journal.md`.
+    - A `Read` of `docs/guide.md` is `docs/guide.md`.
+  - `label-dotdot`:
+    - A `Read` of `docs/../../../../.koto/state.jsonl` is `koto-store/state.jsonl`.
+    - A `Read` of `~/notes/todo.txt` is `home-file/todo.txt`.
+    - A `Read` of `~/.claude/plugins/cache/x/skills/y/SKILL.md` is `plugin-file/SKILL.md`.
+  - `label-private-sibling`:
+    - A `Read` of `../../private/priv/docs/roadmap.md` is `private-repo/roadmap.md`.
+    - The workspace also lists `@ROOT@/home/u/ws/other/odd` with visibility `unknown`, and a `Read` of `@ROOT@/home/u/ws/other/odd/readme.txt` is `private-repo/readme.txt`.
+  - `label-dotenv`:
+    - A `Read` of `config/.env.local` is `config/redacted`.
+    - A `Read` of `~/.ssh/id_ed25519` is `home-file/redacted`.
+    - A `Read` of `../../private/priv/certs/server.pem` is `private-repo/redacted`.
+  - `label-long-name`:
+    - A `Read` of `docs/` plus a 70-character name (67 `a` then `.md`) is `docs/` plus 64 `a`.
+    - A `Read` of `docs/my notes.md` is `docs/my_notes.md`.
+  - `label-command-env`:
+    - `GH_TOKEN=ghp_fixture gh api repos/o/r` is `command/gh`.
+    - `API_KEY=abc ./deploy.sh --prod` is `command/other`.
+    - `git log --oneline` is `command/git`.
+    - `gh pr view 42` is `pr/42`.
+  - `label-mcp-tool`:
+    - A call to `mcp__github__get_file_contents` whose input holds `"path": "config/.env"` is `mcp__github__get_file_contents`.
+    - A `WebFetch` call is `WebFetch`.
+    - A `Task` call is `Task`.
+  - `label-marker-home`: a `Read` of `~/private-notes.txt` whose result holds the string `MARKER-7f3e` is `home-file/private-notes.txt`.
+- [ ] On every fixture, no label contains the resolved fixture root, the string `MARKER-7f3e`, an `=`, or a character outside the `name` alphabet, and every label is 1 to 128 characters long.
+- [ ] The step 2 fixtures' `expected.ndjson` files gain their label fields, hand-computed with `--home /home/u --tmpdir /tmp-fixture`.
+  - The "class breakdown" section of `cut-capture_test.sh` compares whole records with labels, and no longer drops `.label`.
+  - Its one-read comparison's expected changed-key list gains the label keys of the items whose rank changed, and nothing else.
+- [ ] `ee_run` refuses, for scope `coordinator-cut` only, a discovered sender whose own `/bin/ls -ldn` entry has a uid other than `$EUID` (root included) or a `w` in its group-write or other-write position.
+  - The refusal comes after `ee_kind_ok`. It returns `"$stop"`, which is 1 with `--status`, so the cut stays pending and the ledger is unchanged. It runs nothing.
+  - `unit-cost` discovery is unchanged: it still accepts a root-owned sender and one writable by the user's private group.
+- [ ] `scripts/emit-event_test.sh` gains these cases in "the coordinator-cut scope":
+  - "coordinator-cut refuses a sender writable by the user's private group": mode 0775, nothing is sent, and `--status` returns 1.
+  - "unit-cost still sends to a sender writable by the user's private group": the same home, and the event is sent.
+  - "coordinator-cut refuses an other-writable sender": mode 0757, and nothing is sent.
+  - "the coordinator-cut check refuses a group-writable file" and "the coordinator-cut check refuses an other-writable file": the new check function, run on 0775 and 0757 files.
+  - "the coordinator-cut check refuses a file not owned by the user": the function, run on the physical path of the root-owned `ls` in `/bin`, which `ee_mode_ok` still passes. It's skipped with a message when `$EUID` is 0 or that file isn't owned by uid 0.
+  - "coordinator-cut sends to a sender owned by the user with mode 0755": the event is sent.
+- [ ] Running `compute` twice on each fixture prints byte-identical output.
+
+**Check**: From the repository root, run both test files, then build each fixture's tree under a fresh root, run every fixture twice, and compare whole records, labels included:
+
+```bash
+bash skills/coordinate/scripts/cut-capture_test.sh
+bash scripts/emit-event_test.sh
+cd skills/coordinate/scripts
+out=$(mktemp -d)
+for f in one-compaction fresh-compaction takeover-compaction compaction compaction-one-read wait-ticks \
+    label-symlink-escape label-dotdot label-private-sibling label-dotenv label-long-name \
+    label-command-env label-mcp-tool label-marker-home; do
+  d=testdata/cuts/$f
+  r=$(cd "$(mktemp -d)" && pwd -P)
+  mkdir -p "$r/home/u" "$r/tmp"
+  [ -f "$d/tree.sh" ] && bash "$d/tree.sh" "$r"
+  for x in transcript.jsonl workspace.tsv; do
+    [ -f "$d/$x" ] && sed "s|@ROOT@|$r|g" "$d/$x" > "$r/$x"
+  done
+  case $f in
+    label-*) args=(--home "$r/home/u" --tmpdir "$r/tmp" --workspace "$r/workspace.tsv") ;;
+    *) args=(--home /home/u --tmpdir /tmp-fixture) ;;
+  esac
+  ./cut-capture.sh compute --transcript "$r/transcript.jsonl" --events "$d/events.jsonl" --capture loop "${args[@]}" > "$out/$f.1"
+  ./cut-capture.sh compute --transcript "$r/transcript.jsonl" --events "$d/events.jsonl" --capture loop "${args[@]}" > "$out/$f.2"
+  cmp "$out/$f.1" "$out/$f.2"
+  diff <(jq -cS . "$out/$f.1") <(jq -cS . "$d/expected.ndjson")
+  jq -se --arg r "$r" 'length > 0 and all(.[];
+    ([keys[] | select(test("^cut\\.item[0-9]+\\.tokens$"))] | length)
+      == ([keys[] | select(test("^cut\\.item[0-9]+\\.label$"))] | length)
+    and all(to_entries[] | select(.key | endswith(".label")) | .value;
+      test("^[A-Za-z0-9._:/@-]{1,128}$") and (contains($r) | not) and (contains("MARKER-7f3e") | not)))' "$out/$f.1"
+done
+```
+
+Both test files end with `0 failed` and exit 0. Every `cmp` and every `diff` prints nothing, and every `jq -se` prints `true` and exits 0.
+
+**Dependencies**: Step 2
+
+**Files**: `skills/coordinate/scripts/cut-breakdown.jq`, `skills/coordinate/scripts/cut-classes.tsv`, `skills/coordinate/scripts/cut-capture.sh`, `skills/coordinate/scripts/cut-capture_test.sh`, `skills/coordinate/scripts/testdata/cuts/` (eight new `label-*` fixtures and the label fields in the step 2 fixtures' `expected.ndjson`), `scripts/emit-event.sh`, `scripts/emit-event_test.sh`
 
 ### Step 4: Handovers and finishes are sent by the step that owns them
 
