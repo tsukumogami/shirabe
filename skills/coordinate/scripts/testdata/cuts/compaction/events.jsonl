@@ -1,3 +1,4 @@
 {"schema_version":1,"workflow":"coordinate-fixture","template_hash":"0000000000000000000000000000000000000000000000000000000000000000","created_at":"2026-11-29T09:59:00.000Z","session_id":"7f3e9a10-1111-4222-8333-44445555","template_name":"coordinate"}
 {"type":"workflow_initialized","timestamp":"2026-11-29T09:59:00.000Z","seq":1,"payload":{"variables":{}}}
 {"type":"transitioned","timestamp":"2026-11-29T09:59:01.000Z","seq":2,"payload":{"from":null,"to":"entry","condition_type":"auto"}}
+{"type":"transitioned","timestamp":"2026-11-29T10:00:01.200Z","seq":3,"payload":{"from":"record_find","to":"pick_facts","condition_type":"auto"}}

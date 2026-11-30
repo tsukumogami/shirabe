@@ -11,7 +11,7 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 CC="$HERE/cut-capture.sh"
-FX="$HERE/testdata/cuts/compaction"
+FX="$HERE/testdata/cuts/one-compaction"
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
 
 PASS=0
@@ -73,6 +73,42 @@ bash "$CC" compute --transcript "$T/missing.jsonl" --events "$FX/events.jsonl" -
 [ "$rc" = 2 ] && ok "a missing transcript exits 2" || bad "a missing transcript exits 2" "rc=$rc"
 bash "$CC" compute --transcript "$FX/transcript.jsonl" --events "$FX/events.jsonl" --capture sometimes 2>/dev/null; rc=$?
 [ "$rc" = 64 ] && ok "a capture outside the list exits 64" || bad "a capture outside the list exits 64" "rc=$rc"
+
+echo "== class breakdown =="
+# Each fixture's records equal its hand-computed ones with labels dropped, the
+# nine classes sum to cut.context_before, and other plus unattributed stay
+# within 10% of it. Labels are pinned elsewhere, not here.
+nolabel='with_entries(select(.key | endswith(".label") | not))'
+for f in one-compaction fresh-compaction takeover-compaction compaction compaction-one-read wait-ticks; do
+    d="$HERE/testdata/cuts/$f"
+    bash "$CC" compute --transcript "$d/transcript.jsonl" --events "$d/events.jsonl" --capture loop >"$T/$f.1"
+    bash "$CC" compute --transcript "$d/transcript.jsonl" --events "$d/events.jsonl" --capture loop >"$T/$f.2"
+    cmp -s "$T/$f.1" "$T/$f.2" && ok "$f: two runs print byte-identical output" || bad "$f: two runs print byte-identical output"
+    got=$(jq -cS "$nolabel" "$T/$f.1")
+    want=$(jq -cS "$nolabel" "$d/expected.ndjson")
+    [ "$got" = "$want" ] && ok "$f: the records equal the hand-computed ones" \
+        || bad "$f: the records equal the hand-computed ones" "$(diff <(printf '%s\n' "$want") <(printf '%s\n' "$got"))"
+    jq -se 'length > 0 and all(.[]; . as $r
+        | $r["cut.cause"] == "compaction"
+        and ([$r | to_entries[] | select(.key | startswith("cut.class.")) | .value] | add) == $r["cut.context_before"]
+        and ($r["cut.class.other"] + $r["cut.class.unattributed"]) * 10 <= $r["cut.context_before"])' "$T/$f.1" >/dev/null \
+        && ok "$f: the classes sum to the context and 90% sit in named classes" \
+        || bad "$f: the classes sum to the context and 90% sit in named classes"
+done
+two=$(wc -l <"$T/compaction.1" | tr -d ' ')
+[ "$two" = 2 ] && ok "the in-place fixture gives two records" || bad "the in-place fixture gives two records" "got $two"
+jq -se '.[1] | .["cut.readin.compaction_carry"] == 8000 and .["cut.class.unattributed"] == -1000
+    and ([to_entries[] | select(.key | startswith("cut.readin_end.") or . == "cut.readin_total")] | length) == 0' \
+    "$T/compaction.1" >/dev/null \
+    && ok "the second in-place record carries the compaction and no read-in end" \
+    || bad "the second in-place record carries the compaction and no read-in end"
+# The one-read variant differs only in that read's class, its item entries,
+# the context before, and nothing else.
+changed=$(jq -nc --slurpfile a "$T/compaction.1" --slurpfile b "$T/compaction-one-read.1" \
+    '[range($a | length) as $i | ($a[$i] | keys[]) as $k | select($a[$i][$k] != $b[$i][$k]) | "\($i):\($k)"]')
+want_changed='["1:cut.class.pr_and_doc_read","1:cut.context_before","1:cut.item1.class","1:cut.item1.tokens","1:cut.item2.class","1:cut.item2.tokens"]'
+[ "$changed" = "$want_changed" ] && ok "a larger read changes only its class, its items and the context" \
+    || bad "a larger read changes only its class, its items and the context" "$changed"
 
 echo
 echo "cut-capture: $PASS passed, $FAIL failed"

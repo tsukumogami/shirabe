@@ -61,7 +61,7 @@ export TMPDIR="$BASE"
 
 . "$HERE/testdata/coordinate-engine-lib.sh"
 
-FX="$HERE/testdata/cuts/compaction"
+FX="$HERE/testdata/cuts/one-compaction"
 SID=0b1c2d3e-aaaa-4bbb-8ccc-01234567
 OTHER=9e8d7c6b-5a49-4382-9170-fedcba987654
 EXPECT="$FX/expected.ndjson"

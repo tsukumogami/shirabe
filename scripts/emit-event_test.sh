@@ -376,6 +376,21 @@ for gone in "cut.session=" "cut.cause=" "cut.context_before=" "cut.secret=" "uni
     grep -q "^$gone" "$H/sent.args" && bad "coordinator-cut drops [$gone...]" "$(cat "$H/sent.args")" || ok "coordinator-cut drops [$gone...]"
 done
 has_arg "cut.id=s-1:1" && has_arg "cut.breakdown=true" && ok "coordinator-cut keeps the fields that pass" || bad "coordinator-cut keeps the fields that pass"
+# cut.class.unattributed is signed: a turn whose growth is negative leaves it
+# below zero so the classes still sum to cut.context_before. Only that key.
+new_home
+run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1 cut.class.unattributed=-1000
+has_arg "cut.class.unattributed=-1000" && ok "coordinator-cut keeps a negative cut.class.unattributed" || bad "coordinator-cut keeps a negative cut.class.unattributed" "$(cat "$H/sent.args")"
+for v in -0 -01 1.5 --1; do
+    new_home
+    run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1 "cut.class.unattributed=$v"
+    grep -q "^cut.class.unattributed=" "$H/sent.args" && bad "coordinator-cut drops cut.class.unattributed=[$v]" "$(cat "$H/sent.args")" || ok "coordinator-cut drops cut.class.unattributed=[$v]"
+done
+for k in cut.class.read_in cut.class.other cut.class.own_writing cut.context_before cut.readin.compaction_carry; do
+    new_home
+    run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1 "$k=-1000"
+    grep -q "^$k=" "$H/sent.args" && bad "coordinator-cut drops a negative [$k]" "$(cat "$H/sent.args")" || ok "coordinator-cut drops a negative [$k]"
+done
 new_home
 run "$AFTER" event --scope unit-cost --kind cut cut.id=s-1:1
 sent && bad "kind cut under unit-cost sends nothing" || ok "kind cut under unit-cost sends nothing"
