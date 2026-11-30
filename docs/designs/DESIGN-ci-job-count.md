@@ -27,7 +27,7 @@ one shirabe push starts a median of 69 jobs (84 at most) and one koto push
 33; koto's jobs spent 938.7 hours queued against 80.1 executing over 3.8
 days, and shirabe's 109.9 against 74.2 over 21 hours.
 
-The technical causes are three.
+The technical causes are four.
 
 **One job per script.** shirabe has 59 pull-request workflows holding about
 114 Linux jobs and 27 macOS legs. About 50 of the Linux jobs check out the
@@ -83,8 +83,9 @@ without its PRD:
   in the four repositories cancels the older run of the same workflow on the
   same pull request. Runs from a push to a default branch, a schedule or a
   dispatch are never cancelled or displaced; their group value includes the
-  commit SHA or run ID. A reusable workflow declares no group; its caller
-  does.
+  commit SHA or run ID. One exception is carried over unchanged: shirabe's
+  `macos-floor-watchdog.yml` serializes its non-pull-request runs in one
+  group on purpose. A reusable workflow declares no group; its caller does.
 - **Contracts (R12 to R16).** shirabe's `pr-body / pr-body` and
   `check-skill-requires` and koto's `validate` keep reporting under those
   names from workflows with no path filter, including after a same-commit
@@ -181,7 +182,8 @@ four suites at once and a 2x gain.
 | 14 | `skill-gate (ubuntu-latest)` | `check-skill-gate.yml` | unchanged: the job of record, which needs the slices | 8 |
 
 The count is the same for every change, because slice matrices are fixed in
-the workflow file. A change that touches one small skill still starts four
+the workflow file. A pull request that edits the macOS watchdog or its script
+also starts that workflow's dry-run job, the fifteenth. A change that touches one small skill still starts four
 `skill-gate-suites` jobs; three of them find nothing to run and end in about
 a minute. That is the price of a static matrix, and it is far below today's.
 
@@ -285,11 +287,16 @@ four runners call it:
 - **Skipping.** A suite list entry may carry path globs. With
   `SUITE_BASE=<commit>` set, the runner skips an entry none of whose globs
   match `git diff --name-only <base>...HEAD`, and reports it `skipped`.
-  Without a base, or with no globs on the entry, the suite runs.
+  Without a base, or with no globs on the entry, the suite runs. Skipping
+  fails closed: if the diff can't be computed (a shallow clone, an unknown
+  base), nothing is skipped, and if the change touches a list file, the
+  runner library, a runner, the skill path table, a composite action or a
+  workflow file, nothing is skipped either.
 
 A job's suites are a list file, `scripts/ci/<job>.list`, one entry per line:
 a name, the events it applies to, optional path globs, optional flags
-(`alone`, `ready-only`), and the command. `run-suites.sh --list <file>` runs
+(`alone`, `ready-only`), and the command. Entries run in file order when
+`SUITE_JOBS` is 1, and `alone` entries always run in file order. `run-suites.sh --list <file>` runs
 it. The list is what a reviewer diffs against the former workflows, and
 `bash scripts/run-suites.sh --list scripts/ci/static-checks.list` is the
 local reproduction.
@@ -373,8 +380,9 @@ same.
 
 The group is keyed on the workflow's `name:`, so two files with the same name
 would cancel each other. shirabe's guard gains a check that names are unique
-and that every pull-request workflow carries the block verbatim; in the other
-three repositories the pull request lists the names.
+and that every pull-request workflow carries the block verbatim, with
+`macos-floor-watchdog.yml` as its one named exception; in the other three
+repositories the pull request lists the names.
 
 Two shirabe workflows are special. `macos-floor-watchdog.yml` keeps its
 shared group for non-pull-request runs, where a newer pending watchdog
@@ -527,7 +535,10 @@ serial minutes and a 1.7x gain, each slice runs 19 to 28 minutes, under the
 40-minute limit.
 
 Because the macOS legs leave the other workflows, those workflows' `os`
-matrices and their `ready_for_review` triggers go too. Marking a pull
+matrices and their `ready_for_review` triggers go too. A workflow may drop
+`ready_for_review` only when none of its list entries is `ready-only`; no
+shirabe Linux suite is conditional on draft state today, and the layout
+guard keeps the two in step. Marking a pull
 request ready then starts the macOS workflow and the workflows that have a
 draft condition of their own, and no longer reruns every Linux suite on the
 same commit. `check-skill-gate.yml` keeps a one-element `os:
@@ -641,6 +652,9 @@ Three kinds of change, in four repositories:
 .github/workflows/check-koto-entry-floor.yml   job entry-floor, slice [1, 2]
 .github/workflows/check-skill-gate.yml         jobs skill-gate-suites (slice [1..4]), skill-gate
 .github/workflows/macos-floor-pr.yml           job macos-floor, slice [1..4], ready pull requests only
+.github/workflows/macos-floor.yml              daily run; setup through the composite
+.github/workflows/macos-floor-watchdog.yml     cancellation for its pull-request dry run only
+.github/workflows/cancel-closed-pr-macos-runs.yml  standard concurrency block
 .github/workflows/validate-pr-body.yml         unchanged but for concurrency
 .github/workflows/check-skill-requires.yml     unchanged but for concurrency
 .github/workflows/validate-lifecycle.yml       unchanged but for concurrency
@@ -656,7 +670,10 @@ scripts/ci/build-and-test.list
 scripts/ci/entry-floor.list
 scripts/ci/skill-paths.tsv                     skill -> former workflow path globs
 scripts/bash-floor/*.list                      gain paths; `workflow:` lines name the new files
-scripts/check-ci-layout.sh                     new guard: concurrency block, unique names, list coverage
+scripts/ci/former-filters.tsv                  recorded: former workflow and job -> events, path filter
+scripts/check-ci-layout.sh                     new guard: concurrency block, unique names, permissions,
+                                               list coverage, paths no narrower than former-filters.tsv
+.claude/shirabe-extensions/verification-map.json  always_required names the two merged jobs
 ```
 
 **koto**
@@ -686,7 +703,8 @@ entry, fields separated by ` | `:
 - `name`: unique in the file; what the summary and annotations print. For an
   absorbed job, the former job's identifier, so the reviewer's table is a
   join on this field.
-- `events`: `pr`, `push`, or `pr,push`; which events the former job ran on.
+- `events`: a comma-separated subset of `pr`, `push`, `schedule` and
+  `dispatch`; the events the former job ran on.
 - `paths`: comma-separated globs from the former workflow's filter, or `*`.
 - `flags`: `-`, or any of `alone`, `ready-only`.
 - `command`: run with `bash -c` from the repository root.
@@ -694,13 +712,15 @@ entry, fields separated by ` | `:
 Blank lines and lines starting with `#` are ignored. A malformed line is a
 usage error (exit 2) before anything runs.
 
-**Runner environment** (shirabe):
+**Runner environment** (shirabe; koto's serial runner reads `SUITE_EVENT`,
+`SUITE_READY` and `GITHUB_STEP_SUMMARY` only, and always runs entries in file
+order):
 
 | Variable | Meaning |
 |---|---|
 | `SUITE_JOBS` | suites at once; default 1 |
 | `SUITE_BASE` | 40-hex commit to diff against for path skipping; unset runs everything |
-| `SUITE_EVENT` | `pr` or `push`; entries for other events are left out |
+| `SUITE_EVENT` | `pr`, `push`, `schedule` or `dispatch`; entries for other events are left out |
 | `SUITE_READY` | `1` on a ready pull request; `ready-only` entries are skipped otherwise |
 | `SUITE_SLICE` | `i/n`, unchanged |
 | `GITHUB_STEP_SUMMARY` | when set, the summary table is appended there |
@@ -711,7 +731,8 @@ runner refuses.
 **Summary table**: columns `suite`, `result`, `seconds`; results are exactly
 `passed`, `failed`, `skipped`, `not run`.
 
-**Concurrency block**: the two lines under Decision 3, byte for byte.
+**Concurrency block**: the block chosen under Decision 3 (the one with
+`github.run_id`), byte for byte.
 
 **Verification map**: `always_required` names `ci-static.yml` /
 `static-checks` and `build-and-test.yml` / `build-and-test`; the `check-skill`
@@ -731,12 +752,19 @@ trailing step writes the `not run` summary. A newer event for the same pull
 request and workflow cancels the run through its concurrency group.
 
 On a push to main the same lists run with `SUITE_EVENT=push`, the previous
-commit as base, and no cancellation.
+commit as base, and no cancellation. Scheduled and dispatched runs set
+`SUITE_EVENT` accordingly and no base, so nothing is skipped.
+
+Workflows that still have a draft-conditional entry (koto's `validate.yml`)
+keep `ready_for_review` and `converted_to_draft` among their trigger types,
+so a `ready-only` entry runs when a draft is marked ready with no new push.
 
 ## Implementation Approach
 
-The repositories are independent. Each gets one pull request unless size
-forces a split; nothing in one waits on another.
+The repositories are independent; nothing in one waits on another. The
+phases below are an order of work, not a list of pull requests. How they map
+to pull requests is the plan's call, with one constraint: within shirabe each
+phase leaves CI green, so a phase can merge alone.
 
 ### Phase 1: concurrency everywhere
 
@@ -749,16 +777,21 @@ Deliverables:
 - concurrency blocks in four repositories
 - shirabe guard: every pull-request workflow carries the block; names unique
 
-### Phase 2: shirabe runner library and composites
+### Phase 2: shirabe runner library, layout guard and composites
 
 Write `scripts/lib/suite-run.sh` and move the four runners onto it, with
 tests for concurrency, capture, annotations, summary, `alone`, skipping and
-`--report-not-run`. Add the two composite actions and use them in the
-existing workflows without regrouping anything yet.
+`--report-not-run`. Record every pull-request job's events and path filter
+in `scripts/ci/former-filters.tsv` while the workflows still exist, and
+write `check-ci-layout.sh` against it. The guard has to be in place before
+any workflow is deleted. Add the two composite actions; workflows adopt them
+as Phases 3 and 4 rewrite them, so no guard that compares setup steps sees a
+half-converted state.
 
 Deliverables:
 - `scripts/lib/suite-run.sh` and its test
 - `run-suites.sh --list`, `--report-not-run`
+- `scripts/ci/former-filters.tsv`, `scripts/check-ci-layout.sh` and its test
 - `.github/actions/setup-suites`, `.github/actions/setup-floor-koto`
 
 ### Phase 3: shirabe static and build jobs
@@ -774,14 +807,18 @@ Deliverables:
 
 ### Phase 4: shirabe skill gate, floor and macOS
 
-Add `skill-paths.tsv` and the gate's wider suite selection; show identity
-per skill; delete the per-skill workflows. Reduce the floor workflow to two
-slices over one list. Create `macos-floor-pr.yml` and remove the `os`
-matrices.
+Three steps, each of which leaves CI green. First, add `skill-paths.tsv`
+and the gate's wider suite selection, show identity per skill, and delete
+the per-skill workflows' Linux jobs. Second, write `entry-floor.list` and
+reduce the floor workflow to two slices. Third, create `macos-floor-pr.yml`,
+move `macos-floor.yml` onto the composite, remove the `os` matrices and the
+`ready_for_review` triggers they needed, and update the floor guards in the
+same commit.
 
 Deliverables:
-- `check-skill-gate.yml`, `check-koto-entry-floor.yml`, `macos-floor-pr.yml`
-- per-skill workflows removed; floor lists with paths
+- `check-skill-gate.yml`, `scripts/ci/skill-paths.tsv`
+- `check-koto-entry-floor.yml`, `scripts/ci/entry-floor.list`
+- `macos-floor-pr.yml`; per-skill workflows removed; floor lists with paths
 - updated `check-suite-slices.sh`, `check-macos-floor-legs.sh`,
   `check-macos-floor-setup.sh`, `check-bash-floor_test.sh`
 
@@ -821,11 +858,15 @@ scripts through `env:`, not through expression text inside a `run:` block.
 **Permissions and secrets.** A merged job gets the narrowest permissions any
 member had, and no job that needs a write scope or a secret is merged with
 jobs that don't. In shirabe, `cancel` (`actions: write`) and `watchdog`
-(`actions: write`, `issues: write`) stay in their own workflows. In koto,
+(`actions: write`, `issues: write`) stay in their own workflows and don't use
+the shared setup action; the watchdog's pull-request run stays a dry run. In koto,
 `cloud-integration`, the one job with secrets, stays byte-identical, and
-koto's own check flags any change to a job that mentions secrets. Suites that
-share a job share its token, so the merged jobs declare `contents: read` and
-nothing more.
+koto's own check flags any change to a job that mentions secrets. Every merged job
+declares `permissions: contents: read` explicitly, and the layout guard
+checks it, so a pull request from a branch of the repository gets no wider
+token than a fork's. The token is passed to the setup steps that need it
+(`tsuku install`) and to the runner step only in a job whose suites call the
+API, which the pull request names.
 
 **List files decide what runs.** A list entry's events, paths and flags can
 turn a suite off, and a skipped suite doesn't fail the job. The lists, the
@@ -833,9 +874,11 @@ runner library and the skill path table are therefore reviewed like workflow
 files. The layout guard fails when a suite under `scripts/` or a skill's
 `scripts/` is run by no list and not by the skill gate, and when an entry's
 paths are narrower than the filter of the workflow it came from, which the
-guard holds as recorded data. A pull request can still edit a list to skip a
-suite on itself, exactly as it could edit a workflow file before; the diff
-shows it, and the required checks aren't driven by lists.
+guard holds as recorded data. Path skipping fails closed, and a change to any
+file that decides what runs turns skipping off for that run. A pull request
+can still edit a list, or the guard, to drop a suite on itself, exactly as it
+could edit a workflow file before; the diff shows it, and the required checks
+aren't driven by lists.
 
 **Supply chain.** The two composite actions are local to the repository and
 keep every third-party action they call pinned as it is pinned today; inputs
@@ -849,14 +892,29 @@ permissions, so this change alters nothing in those repositories' trust.
 are public. The runner writes suite names, results and timings to the
 summary, and puts a failed suite's last lines only in the log group, where
 they already appear today. It stops captured suite output from issuing
-workflow commands by wrapping it in a `::stop-commands::` token pair, and it
-escapes the suite name in the annotation it writes. A job that holds a secret
+workflow commands by wrapping each suite's output in a `::stop-commands::`
+pair with a fresh random token, and it escapes `%`, newlines and `:` in the
+suite name it writes into an annotation or a group title, and `|` in the
+summary table. Suite names come from list files and match
+`^[A-Za-z0-9._() /-]+$`; the runner refuses any other. A job that holds a secret
 uses no excerpt at all.
 
 Cancellation needs no further guard. A pull-request author can cancel only
 runs of their own pull request, which they could already do by pushing; runs
-on a default branch, a schedule or a dispatch are never in a shared group;
-and a cancelled required check blocks until the newer run reports.
+on a default branch, a schedule or a dispatch are never in a group a pull
+request can reach, since groups are keyed on unique workflow names and the
+pull-request number; and a cancelled required check blocks until the newer
+run reports.
+
+**Residual risk.** Three things are accepted. Suites in one job are no
+longer isolated from each other: one can write the job's environment files,
+change a tool on PATH or use `sudo`, and so affect suites that run after it.
+That was possible within a job before and now reaches more suites; it is
+code under review in a public repository with a read-only token. Review of
+the list files is by convention, since this work may not add a ruleset or a
+code-owner requirement. And the layout guard runs from the pull request's
+own tree, so it catches a suite dropped by accident, not one dropped on
+purpose.
 
 ## Consequences
 
