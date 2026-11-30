@@ -546,7 +546,8 @@ implementation; the content is fixed here):
 You compact in place. Don't hand over at a context size: no size below your
 hard stop is a reason to stop. After each compaction, finish the re-anchor
 steps first, then on a later turn run
-  scripts/context-size.sh <your transcript> | scripts/thrash-check.sh
+  <plugin root>/scripts/context-size.sh <your transcript> \
+    | <plugin root>/scripts/thrash-check.sh
 and put its five lines in your next report. Hand over only when it prints
 cant_continue, or when your instance is lost, you're blocked, your authority
 no longer covers the work, or a new shirabe release needs a fresh session.
@@ -647,7 +648,55 @@ phases above.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+This change adds no permission, download or network call. The window is an
+environment value niwa writes into the launch settings, and the profile that
+carries it grants nothing. The risks come from what a longer-lived,
+compacting session changes around it.
+
+**Permission scope.** The `worker` profile, which becomes the default for
+every dispatch with no `--profile`, holds only `auto_compact_window`. The
+dot-niwa shape test pins that, so a drop or setting added to `worker` later
+fails CI rather than quietly reaching every dispatch made by hand. The
+`coordinator` profile's drop list is a restriction as well as a saving.
+When niwa refuses `--profile coordinator`, `launch_niwa` relaunches without
+it and prints one line saying so. That only happens where the workspace
+doesn't declare the profile or the agent can't take one, so there's no trim
+to lose, and the launch record names the profile used. A session that
+compacts keeps the same grants in the same instance for longer, so an
+injected instruction has longer to act and can survive a cut inside a
+summary. Authority keeps coming from the brief and the run record the
+re-anchor sends the session back to, never from the summary, and a session
+whose authority no longer covers the work hands over (Decision 3). The
+re-anchor path is weaker until the open ledger issues land (#2265, #2193,
+#2140).
+
+**Scripts named by the brief.** The fixed section tells a session to run
+`context-size.sh` and `thrash-check.sh`. `render-brief.sh` writes their
+paths resolved from the plugin root, not relative to the working directory,
+so a repository clone under work can't supply a script with the same name.
+Both scripts read the transcript as data: they count and match fixed
+markers and never run its text.
+
+**Supply chain.** The compaction hooks run the shirabe binary from the
+plugin cache, and a running session keeps the plugin root it launched on, so
+a session that compacts across a release keeps the older scripts. A new
+shirabe release that a session needs is already a handover reason
+(Decision 3). The `.niwa/workspace.toml` change sets the default for every
+dispatch, so it needs a reviewer who reads the full diff, beside the gate in
+Decision 4. An older niwa that refuses the new keys fails at config load
+before anything is provisioned; a newer one is checked again before the gate
+is reused.
+
+**Data exposure.** A compaction summary and note can hold text the session
+saw. They stay in the transcript and the run record and don't go into public
+pull requests, issues or comments. The size report is five lines of counts
+and a window, with no transcript content. The dot-niwa PR body carries the
+exit code of `niwa status --audit-secrets`, the one refusal line from the
+negative trial, the shape test result and the resolution table, not the
+command's full output, which names secret keys, and not local paths. The
+post-merge live check reads the single `CLAUDE_CODE_AUTO_COMPACT_WINDOW` key
+from the launch record's settings with a filter, and never prints or pastes
+the settings document, which can hold other environment values.
 
 ## Consequences
 
