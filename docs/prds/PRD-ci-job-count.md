@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   One push to shirabe or koto creates more CI jobs than the organization's 20
   concurrent hosted-runner slots (5 macOS) can start, and superseded runs keep
@@ -18,7 +18,7 @@ upstream: docs/briefs/BRIEF-ci-job-count.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
