@@ -83,10 +83,24 @@ With no `--in` and no harness session, a write exits 2.
 `pass-up`, `seen`, `withdraw`, `provisional --review` and a `settle` of a
 listed question act on a session that already exists: with no `--in` and no
 anchor yet they exit 1 and open none. `raise` checks its content before it
-opens an anchor, so refused content leaves none behind. The limit: `attempt`,
-`answer` and a `settle --what` open the anchor before koto checks the rest of
-the record, and a refusal from koto there leaves the anchor open and empty,
-reused by the next command.
+opens an anchor, so refused content leaves none behind. `attempt`, `answer`
+and a `settle --what` open the anchor before koto checks the rest of the
+record. When the write is then refused, by koto or by one of shirabe's own
+checks, and this command was the one that opened the anchor, the command
+removes it again (`koto session cleanup`) as long as
+koto lists no decision in it, and the refusal names the removed anchor as
+`anchor_removed`. An anchor that an earlier command opened, or one that holds
+a decision, is kept. If the listing or the removal itself fails, the anchor
+stays open and empty, and the next command in the same harness session
+reuses it.
+
+An anchor that holds an answer outlives its harness session. shirabe opens it
+unobserved, so `koto session anchor close` records nothing for it and it stays
+open, and `koto session prune` keeps it as alive. `koto session cleanup`
+refuses it while it holds the owner's verified answer (`holds_question`, held
+`person_answer`), and `pending` and `precedent` go on reading that answer.
+Removing it with `--force` loses the answer: the question reads open again in
+`pending`, and `precedent` no longer lists it.
 
 A command that resolved its session adds `recorded_in` (the session it ran
 in) and `resolved` (`driven` or `anchor`) to its output. With `--in` neither

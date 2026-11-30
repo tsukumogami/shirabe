@@ -17,7 +17,10 @@
 #   hierarchy/<name>   the JSON `session hierarchy --json <name>` prints
 #   anchors/<name>     made by `session anchor open`, which prints
 #                      anchor=anchor-<harness id> and opened=new, or
-#                      opened=continued when the file already exists
+#                      opened=continued when the file already exists;
+#                      `session cleanup <name>` removes it
+#   list/<session>     the JSON `decisions list <session>` prints (default:
+#                      no decisions)
 #   open-person.json   the JSON `decisions open --person owner` prints
 #   open-at.json       the JSON `decisions open --at <x>` prints
 #   history/<key>      the JSON `decisions history <identity>` prints
@@ -236,7 +239,13 @@ case "${1:-} ${2:-}" in
         esac
         ;;
     "decisions list")
-        printf '{"v":1,"session":"%s","decisions":[]}\n' "$3"
+        if [ -f "$D/list/$3" ]; then cat "$D/list/$3"; else
+            printf '{"v":1,"session":"%s","decisions":[]}\n' "$3"
+        fi
+        ;;
+    "session cleanup")
+        rm -f "$D/anchors/$3"
+        printf '{"children":[],"cleaned_up":true,"live_members":[],"name":"%s"}\n' "$3"
         ;;
     "decisions precedent")
         label=""

@@ -56,6 +56,9 @@ impl How {
 pub struct Resolved {
     pub name: String,
     pub how: How,
+    /// The anchor was created by this resolution (`opened=new` or
+    /// `reopened`), so nothing but this command has written to it.
+    pub opened: bool,
 }
 
 /// The harness session id, when it is one koto takes as an anchor's key:
@@ -107,12 +110,15 @@ fn existing_anchor(id: &str) -> Result<Option<String>, Failure> {
     Ok(best.map(|(_, n)| n))
 }
 
-/// Open (or continue) the harness session's anchor and return its name.
-fn open_anchor(id: &str) -> Result<String, Failure> {
+/// Open (or continue) the harness session's anchor and return its name, and
+/// whether this open created it: koto prints `opened=new` for a first open
+/// and `opened=reopened` for one that was removed and is created again.
+fn open_anchor(id: &str) -> Result<(String, bool), Failure> {
     let arg = format!("--harness-session={id}");
     let out = koto::run_raw(&["session", "anchor", "open", &arg, "--source=other"])?;
     let text = String::from_utf8_lossy(&out);
-    text.lines()
+    let name = text
+        .lines()
         .find_map(|l| l.strip_prefix("anchor="))
         .map(str::trim)
         .filter(|n| name_ok(n))
@@ -123,7 +129,34 @@ fn open_anchor(id: &str) -> Result<String, Failure> {
                 "koto_output",
                 "koto session anchor open printed no anchor name",
             )
-        })
+        })?;
+    let created = text
+        .lines()
+        .find_map(|l| l.strip_prefix("opened="))
+        .map(str::trim)
+        .is_some_and(|o| o == "new" || o == "reopened");
+    Ok((name, created))
+}
+
+/// Remove the anchor a write opened when the write was refused and the
+/// anchor holds no decision, so a refused command leaves no empty anchor
+/// behind. Only an anchor this command created is touched, and only when
+/// koto lists no decision in it: a write that recorded something before it
+/// failed keeps its anchor. Returns whether the anchor was removed. A failed
+/// read or removal leaves the anchor as it is, open and empty, which the next
+/// command in the harness session reuses.
+pub fn discard_unused(r: &Resolved) -> bool {
+    if !r.opened || r.how != How::Anchor {
+        return false;
+    }
+    let Ok(listed) = koto::run(&["decisions", "list", "--format=v1", "--", &r.name]) else {
+        return false;
+    };
+    let empty = listed
+        .get("decisions")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty);
+    empty && koto::run_raw(&["session", "cleanup", "--", &r.name]).is_ok()
 }
 
 /// The live workflow sessions holding a held-by link to `anchor`.
@@ -179,6 +212,7 @@ pub fn for_write(given: Option<&str>, avoid: Option<&str>) -> Result<Resolved, F
         return Ok(Resolved {
             name: g.to_string(),
             how: How::Given,
+            opened: false,
         });
     }
     let id = harness_id().ok_or_else(no_harness)?;
@@ -189,13 +223,16 @@ pub fn for_write(given: Option<&str>, avoid: Option<&str>) -> Result<Resolved, F
                 return Ok(Resolved {
                     name: one.clone(),
                     how: How::Driven,
+                    opened: false,
                 });
             }
         }
     }
+    let (name, opened) = open_anchor(&id)?;
     Ok(Resolved {
-        name: open_anchor(&id)?,
+        name,
         how: How::Anchor,
+        opened,
     })
 }
 
@@ -218,6 +255,7 @@ pub fn for_read(given: Option<&str>) -> Result<Option<Resolved>, Failure> {
         return Ok(Some(Resolved {
             name: g.to_string(),
             how: How::Given,
+            opened: false,
         }));
     }
     let Some(id) = harness_id() else {
@@ -231,11 +269,13 @@ pub fn for_read(given: Option<&str>) -> Result<Option<Resolved>, Failure> {
         return Ok(Some(Resolved {
             name: one.clone(),
             how: How::Driven,
+            opened: false,
         }));
     }
     Ok(Some(Resolved {
         name: anchor,
         how: How::Anchor,
+        opened: false,
     }))
 }
 
