@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   shirabe's 59 pull-request workflows start a median of 69 jobs per push and
   koto's start 33, against an account-wide limit of 20 concurrent hosted jobs.
@@ -9,14 +9,33 @@ problem: |
   run. The workflows have to be regrouped into few jobs that each run many
   suites, without losing a check, a required check name, or the failing suite's
   name.
+decision: |
+  Group shirabe's pull-request jobs by the setup they need into 14 Linux jobs
+  driven by suite list files, make the skill gate's four slices the one place
+  a skill's script suites run, and move the macOS legs into one workflow of
+  four slices on ready pull requests. Regroup koto's validate.yml into seven
+  jobs with one shared release build. Give all four of shirabe's runners
+  in-job concurrency, per-suite log groups, error annotations and a summary
+  table through one library, and put one concurrency block, keyed on workflow
+  and pull-request number with a run-ID fallback, on every pull-request
+  workflow in the four repositories.
+rationale: |
+  Merging alone doesn't fit the budget: with both copies of the skill suites
+  shirabe needs 18 jobs under a 25-minute limit. Removing the duplicate and
+  using the runner's cores, a measured 2x gain, brings it to 14 with two
+  spare. Keeping the workflow files that guards and required checks read
+  limits what has to be rewritten, list files make every former command
+  traceable in one diff, and the run-ID fallback is the only form that can
+  never displace a run outside a pull request.
 upstream: docs/prds/PRD-ci-job-count.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: CI job count
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
