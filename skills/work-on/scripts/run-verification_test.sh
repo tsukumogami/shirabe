@@ -2276,6 +2276,33 @@ else
 fi
 [ -n "$SLOWPID" ] && kill -KILL -- "-$SLOWPID" 2>/dev/null
 
+# A real failure streak is never cleared by the no-launch exits above: a
+# --start that fails leaves neither a result nor a live lock behind, so the
+# next visit takes the launch path again, counts, and the cap trips. The
+# failure here is a real one taken after the lock (attempts/ is a symlink,
+# which --start refuses once it holds the lock for its supervisor).
+mkrepo lcfail "$(map "{\"ok\": $(rec "$WORKDIR/lcfail.rec" ok)}" '[]' '["ok"]')"
+change top.txt
+HD=$(head_dir s-lcfail)
+(umask 077 && mkdir -p "$HD" "$WORKDIR/lcfail-elsewhere")
+ln -s "$WORKDIR/lcfail-elsewhere" "$HD/attempts"
+BAD=""
+for i in 1 2 3; do
+    launch s-lcfail
+    [ "$RC" -eq 0 ] || BAD="$BAD try$i:launch=$RC"
+    "$START" --start --session s-lcfail >/dev/null 2>"$WORKDIR/lc.err" && BAD="$BAD try$i:start-succeeded"
+    [ ! -e "$HD/lock" ] && [ ! -L "$HD/lock" ] || BAD="$BAD try$i:lock-left"
+    [ ! -e "$HD/result.json" ] || BAD="$BAD try$i:result-left"
+    [ "$(grep -c . "$HD/launches" 2>/dev/null)" = "$i" ] || BAD="$BAD try$i:count=$(grep -c . "$HD/launches" 2>&1)"
+done
+[ -z "$BAD" ] && pass "launch count: each failed --start leaves no lock and no result, so the count goes on to 3" \
+    || fail "launch count: a failure streak:$BAD (stderr $(cat "$WORKDIR/lc.err"))"
+launch s-lcfail
+expect_rc "launch count: after three real failures the cap trips" 1
+verdict s-lcfail
+expect_rc "launch count: after three real failures the verdict is 7" 7
+rm -f "$HD/attempts"
+
 # Ledger lines for another head or another merge-base do not count toward
 # this head's attempt number.
 mkrepo arcother "$(map '{"bad": {"run": ["bin/fail.sh"]}}' '[]' '["bad"]')"
