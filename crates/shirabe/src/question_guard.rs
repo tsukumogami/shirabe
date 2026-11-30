@@ -171,8 +171,27 @@ pub fn parse_timestamp(s: &str) -> Option<i64> {
         _ => return None,
     };
     let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-    let days_in = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    if !(1..=12).contains(&mo) || d < 1 || d > days_in[(mo - 1) as usize] || h > 23 || mi > 59 || sec > 59 {
+    let days_in = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if !(1..=12).contains(&mo)
+        || d < 1
+        || d > days_in[(mo - 1) as usize]
+        || h > 23
+        || mi > 59
+        || sec > 59
+    {
         return None;
     }
     // Days from the civil date (proleptic Gregorian), after H. Hinnant.
@@ -855,7 +874,10 @@ mod tests {
         assert_eq!(parse_timestamp("2026-11-30T12:00:00Z"), Some(NOW));
         assert_eq!(parse_timestamp("2026-11-30T12:00:00.5Z"), Some(NOW + 500));
         assert_eq!(parse_timestamp("1970-01-01T00:00:00.000Z"), Some(0));
-        assert_eq!(parse_timestamp("2024-02-29T00:00:00.000Z"), Some(1_709_164_800_000));
+        assert_eq!(
+            parse_timestamp("2024-02-29T00:00:00.000Z"),
+            Some(1_709_164_800_000)
+        );
         for bad in [
             "",
             "NOTIFY-TEXT-11",
@@ -878,14 +900,26 @@ mod tests {
 
     #[test]
     fn a_notice_soon_after_a_later_typed_turn_is_allowed_in_any_run_mode() {
-        let rows = [typed("d", 1), typed_at("p", 2, NOW - 2 * MIN), notice("n", 3)];
+        let rows = [
+            typed("d", 1),
+            typed_at("p", 2, NOW - 2 * MIN),
+            notice("n", 3),
+        ];
         for m in [RunMode::Unattended, RunMode::Attended, RunMode::Unknown] {
             assert!(recent(&rows, "n", m), "{m:?}");
         }
         // At the bound, and just past it.
-        let edge = [typed("d", 1), typed_at("p", 2, NOW - PATIENCE_MS), notice("n", 3)];
+        let edge = [
+            typed("d", 1),
+            typed_at("p", 2, NOW - PATIENCE_MS),
+            notice("n", 3),
+        ];
         assert!(recent(&edge, "n", RunMode::Unattended));
-        let past = [typed("d", 1), typed_at("p", 2, NOW - PATIENCE_MS - 1), notice("n", 3)];
+        let past = [
+            typed("d", 1),
+            typed_at("p", 2, NOW - PATIENCE_MS - 1),
+            notice("n", 3),
+        ];
         assert!(!recent(&past, "n", RunMode::Unattended));
     }
 
@@ -893,9 +927,19 @@ mod tests {
     fn the_latest_typed_entry_sets_the_clock() {
         // A recent turn after an old one counts; an old turn after a recent
         // one in record order is the latest, and is too old.
-        let rows = [typed("d", 1), typed_at("a", 2, NOW - 40 * MIN), typed_at("b", 3, NOW - MIN), notice("n", 4)];
+        let rows = [
+            typed("d", 1),
+            typed_at("a", 2, NOW - 40 * MIN),
+            typed_at("b", 3, NOW - MIN),
+            notice("n", 4),
+        ];
         assert!(recent(&rows, "n", RunMode::Unattended));
-        let rows = [typed("d", 1), typed_at("a", 2, NOW - MIN), typed_at("b", 3, NOW - 40 * MIN), notice("n", 4)];
+        let rows = [
+            typed("d", 1),
+            typed_at("a", 2, NOW - MIN),
+            typed_at("b", 3, NOW - 40 * MIN),
+            notice("n", 4),
+        ];
         assert!(!recent(&rows, "n", RunMode::Unattended));
     }
 
@@ -908,28 +952,57 @@ mod tests {
         // A later turn with no recorded position isn't placed either.
         let mut bare = typed_at("p", 2, NOW - MIN);
         bare.as_object_mut().unwrap().remove("turnPosition");
-        assert!(!recent(&[typed("d", 1), bare, notice("n", 3)], "n", RunMode::Unattended));
+        assert!(!recent(
+            &[typed("d", 1), bare, notice("n", 3)],
+            "n",
+            RunMode::Unattended
+        ));
     }
 
     #[test]
     fn no_readable_time_or_clock_is_not_recent() {
         let mut no_time = typed("p", 2);
         no_time["timestamp"] = json!("NOTIFY-TEXT-11");
-        assert!(!recent(&[typed("d", 1), no_time, notice("n", 3)], "n", RunMode::Attended));
-        assert!(!recent(&[typed("d", 1), typed("p", 2), notice("n", 3)], "n", RunMode::Attended));
+        assert!(!recent(
+            &[typed("d", 1), no_time, notice("n", 3)],
+            "n",
+            RunMode::Attended
+        ));
+        assert!(!recent(
+            &[typed("d", 1), typed("p", 2), notice("n", 3)],
+            "n",
+            RunMode::Attended
+        ));
         // An unreadable latest entry is not rescued by an older readable one.
         let mut bad = typed("q", 3);
         bad["timestamp"] = json!(17);
-        let rows = [typed("d", 1), typed_at("p", 2, NOW - MIN), bad, notice("n", 4)];
+        let rows = [
+            typed("d", 1),
+            typed_at("p", 2, NOW - MIN),
+            bad,
+            notice("n", 4),
+        ];
         assert!(!recent(&rows, "n", RunMode::Attended));
         // Further ahead of the hook's clock than the skew allows.
-        let ahead = [typed("d", 1), typed_at("p", 2, NOW + CLOCK_SKEW_MS + 1), notice("n", 3)];
+        let ahead = [
+            typed("d", 1),
+            typed_at("p", 2, NOW + CLOCK_SKEW_MS + 1),
+            notice("n", 3),
+        ];
         assert!(!recent(&ahead, "n", RunMode::Attended));
-        let near = [typed("d", 1), typed_at("p", 2, NOW + CLOCK_SKEW_MS), notice("n", 3)];
+        let near = [
+            typed("d", 1),
+            typed_at("p", 2, NOW + CLOCK_SKEW_MS),
+            notice("n", 3),
+        ];
         assert!(recent(&near, "n", RunMode::Attended));
         // No clock.
         let rows = [typed("d", 1), typed_at("p", 2, NOW - MIN), notice("n", 3)];
-        assert!(!typed_recently(&turn_of(&rows, "n"), RunMode::Attended, None));
+        assert!(!typed_recently(
+            &turn_of(&rows, "n"),
+            RunMode::Attended,
+            None
+        ));
     }
 
     #[test]
@@ -961,10 +1034,18 @@ mod tests {
         assert!(recent(&rows, "n", RunMode::Attended));
         let mut summary = typed_at("p", 2, NOW - MIN);
         summary["isCompactSummary"] = json!(true);
-        assert!(!recent(&[typed("d", 1), summary, notice("n", 3)], "n", RunMode::Unattended));
+        assert!(!recent(
+            &[typed("d", 1), summary, notice("n", 3)],
+            "n",
+            RunMode::Unattended
+        ));
         let mut side = typed_at("p", 2, NOW - MIN);
         side["isSidechain"] = json!(true);
-        assert!(!recent(&[typed("d", 1), side, notice("n", 3)], "n", RunMode::Unattended));
+        assert!(!recent(
+            &[typed("d", 1), side, notice("n", 3)],
+            "n",
+            RunMode::Unattended
+        ));
     }
 
     #[test]
@@ -977,8 +1058,10 @@ mod tests {
         text.push_str(&format!(
             "{{\"type\":\"user\",\"promptId\":\"q\",\"turnOrigin\":\"human\",\"pad\":\"{pad}\"}}\n"
         ));
-        text.push_str(&format!("{}\n", notice("n", 4)));
-        let t = turn_from_record(text.as_bytes(), "n");
+        // The turn's id must not occur in the long line, which is scanned for
+        // it byte for byte; real ids are long and unique.
+        text.push_str(&format!("{}\n", notice("NOTICE-ID-4", 4)));
+        let t = turn_from_record(text.as_bytes(), "NOTICE-ID-4");
         assert_eq!(t.origin, Origin::NotTyped);
         assert_eq!(t.last_typed_later, Typed::At(NOW - MIN));
     }
@@ -1005,7 +1088,10 @@ mod tests {
         };
         assert!(!at(&e, NOW - 5 * MIN));
         assert!(at(&e, NOW - 40 * MIN));
-        let off = Env { off: true, ..e.clone() };
+        let off = Env {
+            off: true,
+            ..e.clone()
+        };
         assert!(!at(&off, NOW - 40 * MIN));
         // A subagent's call is denied however recent the typing.
         let sub = format!(

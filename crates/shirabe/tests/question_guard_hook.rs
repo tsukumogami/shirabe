@@ -189,7 +189,11 @@ fn a_turn_no_person_typed_soon_after_a_person_typed_is_allowed() {
 #[test]
 fn a_turn_no_person_typed_is_denied_once_the_typing_is_old_or_unreadable() {
     let h = Host::new();
-    for case in ["notify-after-typed-old", "notify-no-time", "subagent-after-typed"] {
+    for case in [
+        "notify-after-typed-old",
+        "notify-no-time",
+        "subagent-after-typed",
+    ] {
         let input = h.input(case);
         assert_deny(&h.run(&input, &[UNATT]), &format!("{case} unattended"));
         assert_deny(&h.run(&input, &[ATT]), &format!("{case} attended"));
