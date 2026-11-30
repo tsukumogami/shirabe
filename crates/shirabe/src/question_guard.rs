@@ -304,9 +304,10 @@ pub const PATIENCE_MS: i64 = 30 * 60 * 1000;
 pub const CLOCK_SKEW_MS: i64 = 60 * 1000;
 
 /// The bytes every entry labelled as typed by a person carries, as the
-/// harness writes its record: compact JSON, with no space after the colon. A
-/// line without them is never parsed for the clock, so a record written any
-/// other way starts no clock and falls to a deny.
+/// harness writes its record: compact JSON, with no space after the colon.
+/// The scan parses a line only when it carries these bytes or names the turn
+/// being decided, so in a record written any other way a typed entry of an
+/// earlier turn starts no clock, and the turn falls to a deny.
 const TYPED_NEEDLE: &[u8] = br#""turnOrigin":"human""#;
 
 fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
