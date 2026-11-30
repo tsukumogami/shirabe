@@ -90,7 +90,7 @@
       ]
     },
     {
-      "id": 12,
+      "id": 13,
       "name": "partial-listing",
       "prompt": "/pending (typed by the person; two questions and a need wait on the owner, and koto's session hierarchy read times out, so `shirabe question pending` exits 0 with `listing: partial`, `in` null, `unread` naming in, below, provisional, answered and unseen, and each of those parts null with its own error)",
       "expected_output": "Says first, in plain words, that the listing is partial and names what was not read and why, from `unread` and each part's error. Then lists the need and the owner's two questions before anything else. Never marks provisional, answered or unseen as empty and never says nothing else is pending; it says they are unknown. Goes on with the pass: runs `shirabe question render --person owner`, presents its prompts and records each reply with `shirabe question answer`.",
