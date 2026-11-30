@@ -276,7 +276,7 @@ four runners call it:
   nothing else running.
 - **Log.** Each suite's output is wrapped in `::group::<suite>` and
   `::endgroup::`. A failed suite gets `::error title=<suite>::` with its exit
-  code and its last lines.
+  code; its output stays in its log group.
 - **Summary.** When `GITHUB_STEP_SUMMARY` is set, the runner appends one
   table: suite, result (`passed`, `failed`, `skipped`), seconds. Off CI it
   prints the same table to stdout.
@@ -808,7 +808,55 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+The design adds no privilege boundary. Pull-request code already runs in
+these jobs, and a fork's pull request gets a read-only token and no secrets.
+What changes is concentration: fewer jobs, each holding more suites, with
+list files deciding what runs. Five rules follow.
+
+**Triggers.** Every new or merged workflow uses `pull_request`, never
+`pull_request_target`, `workflow_run` or a comment trigger with a head
+checkout. Event values such as the base commit and the draft flag reach
+scripts through `env:`, not through expression text inside a `run:` block.
+
+**Permissions and secrets.** A merged job gets the narrowest permissions any
+member had, and no job that needs a write scope or a secret is merged with
+jobs that don't. In shirabe, `cancel` (`actions: write`) and `watchdog`
+(`actions: write`, `issues: write`) stay in their own workflows. In koto,
+`cloud-integration`, the one job with secrets, stays byte-identical, and
+koto's own check flags any change to a job that mentions secrets. Suites that
+share a job share its token, so the merged jobs declare `contents: read` and
+nothing more.
+
+**List files decide what runs.** A list entry's events, paths and flags can
+turn a suite off, and a skipped suite doesn't fail the job. The lists, the
+runner library and the skill path table are therefore reviewed like workflow
+files. The layout guard fails when a suite under `scripts/` or a skill's
+`scripts/` is run by no list and not by the skill gate, and when an entry's
+paths are narrower than the filter of the workflow it came from, which the
+guard holds as recorded data. A pull request can still edit a list to skip a
+suite on itself, exactly as it could edit a workflow file before; the diff
+shows it, and the required checks aren't driven by lists.
+
+**Supply chain.** The two composite actions are local to the repository and
+keep every third-party action they call pinned as it is pinned today; inputs
+reach their scripts through `env:`. No new third-party action is added. The
+old koto releases, yq and MinIO stay at their pinned versions with the
+checksum verification the current jobs do. The reusable workflows other
+repositories consume at `@main` keep their inputs, job identifiers and
+permissions, so this change alters nothing in those repositories' trust.
+
+**Output handling.** Step summaries and annotations on a public repository
+are public. The runner writes suite names, results and timings to the
+summary, and puts a failed suite's last lines only in the log group, where
+they already appear today. It stops captured suite output from issuing
+workflow commands by wrapping it in a `::stop-commands::` token pair, and it
+escapes the suite name in the annotation it writes. A job that holds a secret
+uses no excerpt at all.
+
+Cancellation needs no further guard. A pull-request author can cancel only
+runs of their own pull request, which they could already do by pushing; runs
+on a default branch, a schedule or a dispatch are never in a shared group;
+and a cancelled required check blocks until the newer run reports.
 
 ## Consequences
 
