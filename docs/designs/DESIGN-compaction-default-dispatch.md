@@ -22,8 +22,10 @@ decision: |
   worker brief. The dot-niwa change lands in three steps: the coordinator
   window alone, once a coordinator identity read is recorded; then one lane
   coordinator measured through a cut in place with trim and window; then the
-  default line. Each dot-niwa PR carries an offline load check, a pinned
-  shape test and the stated resolution of every launch kind.
+  default line. A merged change reaches every host on its next create or
+  dispatch, so each step runs under a launch hold on every host until it's
+  checked. Each dot-niwa PR carries an offline load check, a pinned shape
+  test and the stated resolution of every launch kind.
 rationale: |
   One configuration change reaches every launch kind, including dispatches
   made by hand, keeps the coordinator's trim, and reuses the retry path
@@ -36,6 +38,7 @@ rationale: |
   answers the risk that one file change breaks every dispatch at once. The
   ledger gaps and worker continuation stay follow-ups: they make recovery
   weaker but have lost no work, so they don't gate compaction.
+upstream: docs/prds/PRD-handoff-brief.md
 ---
 
 # DESIGN: Compaction by default for every /coordinate dispatch
@@ -409,15 +412,26 @@ resolution cover both changes. Before merge, each dot-niwa PR carries:
    successor, a worker, a dispatch made by hand with no `--profile`, and
    `--no-profile`.
 
-After merge, and after the dispatching host refreshes its workspace
-configuration (`niwa apply` at the workspace root, since `niwa dispatch`
-reads the file as it sits on disk), the first lane dispatched there confirms
-it: `niwa list` names its profile, its launch record's `settings` holds
+A merged change reaches a host without anyone applying it there. On a
+workspace whose root configuration is a snapshot of this repository, each
+`niwa create`, `niwa dispatch`, `niwa apply` and `niwa reset` refreshes that
+snapshot from the repository's default branch before it materializes
+anything. A dispatch, though, resolves its profile from the file it read
+before that refresh. So the first dispatch on a host after a merge still
+launches on the old profile, while leaving the new file on disk, and the
+dispatch after it launches on the new one. niwa has no flag that skips or
+pins the refresh. A revert reaches hosts the same way, one dispatch late.
+
+After merge, and after the dispatching host refreshes (`niwa apply` at the
+workspace root, so the next dispatch reads the merged file), the first lane
+dispatched there confirms it: `niwa list` names its profile, its launch record's `settings` holds
 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` 280000, and the lane itself runs
 `context-size.sh` on its first turn and reports `window: 280000`. The reader
 takes the window from the environment of whoever runs it, so only the lane's
 own run counts. A wrong result reverts the dot-niwa commit, and the revert
-reaches each host only on that host's next refresh.
+reaches each host on its next create, dispatch, apply or reset there, so a
+host's first dispatch after the revert still launches on the reverted-from
+file.
 
 #### Alternatives Considered
 
@@ -683,7 +697,8 @@ niwa status --audit-secrets; echo "exit=$?"      # must print exit=0
 ```
 
 plus the shape test result, and the resolution table above restated from the
-changed lines. After merge and a refresh of the dispatching host: `niwa list`
+changed lines. After merge and a `niwa apply` at the dispatching host's
+workspace root: `niwa list`
 on the first lane dispatched shows `coordinator`, its launch record's
 settings `env` holds `CLAUDE_CODE_AUTO_COMPACT_WINDOW` = `280000`, and the
 lane's own first-turn check reports `window: 280000`.
@@ -769,10 +784,22 @@ review.
 A lane coordinator or successor launched from a host after that host
 refreshes then resolves to `coordinator` with the trim and the window. A
 worker and a dispatch made by hand resolve as they do today, and a
-coordinator that niwa refuses relaunches with no profile, as today. Until
-Phase 4 passes, one dispatching host refreshes, so the measured lane is the
-only new coordinator under trim and window; coordinators already running
-keep the launch they were recorded with.
+coordinator that niwa refuses relaunches with no profile, as today.
+
+Every dispatching host refreshes on its own next create, dispatch, apply or
+reset (Decision 4), so the merge can't be kept to one host. A launch hold
+keeps the measured lane the only new coordinator under trim and window
+instead: from the moment this PR merges until Phase 4 reports, or until a
+revert has reached every host, no lane coordinator and no successor is
+dispatched on any host except the measured one. The maintainer running the
+rollout announces the start and the end of the hold to every dispatching
+host. Coordinators already running are outside the hold, because resume and
+retask keep the launch they were recorded with. Workers are outside it too,
+because this phase changes only `coordinator`.
+
+To keep the hold short, this PR merges only once the Phase 4 lane is named
+and its brief accepted, so the measured dispatch follows the merge within
+the hour.
 
 Deliverables:
 - dot-niwa `.niwa/workspace.toml` (the coordinator window and its comment)
@@ -781,7 +808,9 @@ Deliverables:
 
 ### Phase 4: The measured cut
 
-On the refreshed host, one lane coordinator is dispatched with entry point
+On the measuring host, `niwa apply` runs at the workspace root first, so the
+measured dispatch reads the merged file rather than the one before the
+refresh. Then one lane coordinator is dispatched with entry point
 `coordinate` and no `launch.profile`, so it resolves to `coordinator` with
 the trim and the 280000 window. Its live check is the Decision 4 one:
 `niwa list` names `coordinator`, its launch record's settings hold the
@@ -791,7 +820,11 @@ the size it came back at), the re-read it did after it (its resume note,
 `git status`, `git log`, its unanswered messages, and the size check one turn
 later), and the reviewer's five post-cut checks. A failure on any of them
 ends the measurement: the lane hands over, the Phase 3 commit is reverted,
-and the refreshed host refreshes again. A clean report retires the one
+and the launch hold stays on until each host has refreshed past the revert,
+since a host's first dispatch after it still launches on the reverted-from
+file. The maintainer running the rollout announces the end of the hold to
+every dispatching host once the report is in, or once the revert has
+reached every host. A clean report lifts the hold and retires the one
 residual risk this design adds, that trim and window had never run
 together.
 
@@ -811,17 +844,25 @@ Deliverables:
 In tsukumogami/dot-niwa: `[session] default_dispatch_profile = "worker"`
 under a new `[session]` table, the profile comments rewritten, and the shape
 test pinning the default's value, in a second PR carrying the gate. It merges
-only after Phase 4's cut is reported clean. Then a dispatching host
-refreshes, the first lane dispatched there takes the live check, and a wrong
-result reverts this commit alone, leaving the coordinator window in place;
-each other host takes the change on its own refresh.
+only after Phase 4's cut is reported clean. Then `niwa apply` runs at one
+dispatching host's workspace root, the first lane dispatched there takes the
+live check, and a wrong result reverts this commit alone, leaving the
+coordinator window in place. Every other host takes the change, and any
+revert, on its own next create, dispatch, apply or reset, one dispatch late.
+So the same launch hold runs here: until the live check passes, or a revert
+has reached every host, nothing is dispatched on any host except the lane
+taking the check, and the maintainer running the rollout announces its
+start and end to every dispatching host.
 
 Deliverables:
 - dot-niwa `.niwa/workspace.toml`, `tests/session-config.test.sh`
 
 ### Phase 6: Follow-ups, each on its own
 
-A niwa issue for a read-only print of what a dispatch resolves to; a shirabe
+A niwa issue for a read-only print of what a dispatch resolves to; a niwa
+issue for a flag that pins a host's configuration snapshot, so a merged
+change can be held to one host while it's measured, instead of a launch
+hold on every host; a shirabe
 issue for keying the re-anchor to the session that registered its note
 rather than every session sharing its id; the note re-registered on a branch
 move and in `fix-round.sh start`; #2265, #2193 and #2140 as filed. #1785
@@ -943,8 +984,10 @@ clean report.
 ### Negative
 
 - A sessions-wide default lives in one configuration file. A mistake in it
-  reaches every dispatch at once, and a fix or revert reaches each host only
-  when that host refreshes its workspace configuration.
+  reaches every host on that host's next create, dispatch, apply or reset,
+  with no way to hold it to one host. A fix or revert travels the same way,
+  one dispatch late, so a rollout step or a revert needs a launch hold on
+  every host until it's checked.
 - The load check doesn't show the resolution or catch a misspelled key; the
   PR states the resolution by reading the file, and the shape test catches
   the key names.
