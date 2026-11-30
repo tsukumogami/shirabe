@@ -142,9 +142,10 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
   - It passes the results, the workspace lines, the home and the temporary directory to `cut-breakdown.jq` only through `--rawfile` and `--arg`.
   - A relative path whose entry has no absolute `cwd` resolves to nothing and is labelled `system-file/<file name>`.
 - [ ] `cut-capture.sh repos --from <dir>` walks up from `<dir>` to the nearest directory holding `workspace-context.md` and prints one workspace line per clone listed there, sorted by path.
-  - A clone is `public` only when it is listed under `### public/` and its `CLAUDE.md`, if readable, doesn't declare `## Repo Visibility: Private`. A clone listed under any other heading, or whose visibility can't be read, is `private`.
+  - A clone is `public` only when it is listed under a heading line that is exactly `### public/` and its `CLAUDE.md`, if readable, doesn't declare `## Repo Visibility: Private`. A clone listed under any other heading, a malformed one such as `### public` included, or whose visibility can't be read, is `private`.
   - An entry holding a control character or `..` is skipped.
   - With no `workspace-context.md` above `<dir>`, it prints nothing and exits 0.
+  - The "repos" section of `cut-capture_test.sh` lists a clone under a `### public` heading with no slash, and it prints as `private`.
   - `gate` passes the `repos --from "$PWD"` output to `compute` as `--workspace`.
 - [ ] Every item a record lists has a label: on every fixture, each record has as many `cut.itemN.label` fields as `cut.itemN.tokens` fields. Labels follow the design's rules 1-7, in order:
   - **Paths:**
@@ -158,7 +159,8 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
       - `brief-file`: a path with a `dispatch-briefs` directory part;
       - `home-file`: elsewhere under `<home>`;
       - `system-file`: anything else.
-    - The file name is tested against the deny patterns whole, then cut at 64 characters. A denied name is replaced by `redacted`, and so is a name holding the base name of `<home>` as a token: the name is split on every character outside `[A-Za-z0-9]`, and any part equal to that base name redacts it. With a home named `u`, `journal.md` stays and `u-notes.md` is redacted.
+    - The file name is tested against the deny patterns whole, then cut at 64 characters. A denied name is replaced by `redacted`.
+    - Every path part a label keeps, the file name and each directory part of a clone-relative path alike, is replaced by `redacted` when it holds a protected name as a token: the part is split on every character outside `[A-Za-z0-9]`, and any piece equal to the base name of `<home>` or to the base name of any private clone's root redacts it. With a home named `u` and a private clone named `priv`, `journal.md` stays, `u-notes.md` and `priv.toml` are redacted, and a public clone's `u/notes.txt` is `redacted/notes.txt`.
     - A path that names no file of its own is labelled by its kind alone, with no file name: a public clone's root is `public-repo`, a private clone's root is `private-repo`, and `<home>`, the temporary directory, a job's `tmp` directory, `<home>/.claude`, `<home>/.claude/plugins` and `<home>/.koto` are `home-file`, `temp-file`, `temp-file`, `runtime-file`, `plugin-file` and `koto-store`. So no clone's directory name and no account name reaches a label.
     - A path under `<home>/.claude/projects` whose last part is that directory's own child (an encoded host path, such as `-home-<user>-dev-ws`) is `runtime-file` alone. A file inside it keeps its own name.
     - Path labels apply only to the file tools: `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Grep` and `Glob`.
@@ -172,7 +174,7 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
     - The coordinator's own blocks are `own/<block type>`: `own/text`, `own/tool_use` or `own/thinking`.
     - The session's first user line is `first-user-line`, and any other user text is `user-text`.
   - **Final mapping:** each result is mapped to `[A-Za-z0-9._:/@-]`, with any other character becoming `_`, and cut at 128 characters.
-- [ ] Eleven new fixtures under `testdata/cuts/` each end in one compaction.
+- [ ] Thirteen new fixtures under `testdata/cuts/` each end in one compaction.
   - Each fixture has `transcript.jsonl`, `events.jsonl`, `workspace.tsv` and `expected.ndjson`. Where its rule needs files on disk, it also has a `tree.sh` that builds them under a root it's given.
   - Paths in `transcript.jsonl` and `workspace.tsv` are written with the placeholder `@ROOT@`.
   - Every fixture's workspace lists `@ROOT@/home/u/ws/public/pub` as public and `@ROOT@/home/u/ws/private/priv` as private, and its calls run with `cwd` `@ROOT@/home/u/ws/public/pub`.
@@ -218,6 +220,16 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
     - A `Grep` whose `path` is `~/.claude/projects/-home-u-dev-ws` is `runtime-file`.
     - A `Read` of `~/.claude/projects/-home-u-dev-ws/session.jsonl` is `runtime-file/session.jsonl`.
     - A `Glob` whose `path` is `~/.claude` is `runtime-file`.
+  - `label-protected-names`:
+    - A `Glob` whose `path` is `../../private/priv/cmd/priv` is `private-repo/redacted`.
+    - A `Read` of `../../private/priv/priv.toml` is `private-repo/redacted`.
+    - A `Read` of `docs/priv-notes.md` is `docs/redacted`.
+    - A `Read` of `u/notes.txt` is `redacted/notes.txt`.
+  - `label-kind-roots`:
+    - A `Grep` whose `path` is the temporary directory, `@ROOT@/tmp`, is `temp-file`.
+    - A `Grep` whose `path` is `~/.claude/jobs/j1/tmp` is `temp-file`.
+    - A `Glob` whose `path` is `~/.claude/plugins` is `plugin-file`.
+    - A `Grep` whose `path` is `~/.koto` is `koto-store`.
   - `label-job-tmp`:
     - A `Read` of `~/.claude/jobs/j1/tmp/scratch.txt` is `temp-file/scratch.txt`.
     - A `Read` of `~/work/tmp/build.log` is `home-file/build.log`.
@@ -247,7 +259,7 @@ cd skills/coordinate/scripts
 out=$(mktemp -d)
 for f in one-compaction fresh-compaction takeover-compaction compaction compaction-one-read wait-ticks \
     label-symlink-escape label-dotdot label-private-sibling label-dotenv label-long-name \
-    label-command-env label-mcp-tool label-marker-home label-job-tmp label-root-names label-projects-dir; do
+    label-command-env label-mcp-tool label-marker-home label-job-tmp label-root-names label-projects-dir label-protected-names label-kind-roots; do
   d=testdata/cuts/$f
   r=$(cd "$(mktemp -d)" && pwd -P)
   mkdir -p "$r/home/u" "$r/tmp"
@@ -275,7 +287,7 @@ Both test files end with `0 failed` and exit 0. Every `cmp` and every `diff` pri
 
 **Dependencies**: Step 2
 
-**Files**: `skills/coordinate/scripts/cut-breakdown.jq`, `skills/coordinate/scripts/cut-classes.tsv`, `skills/coordinate/scripts/cut-capture.sh`, `skills/coordinate/scripts/cut-capture_test.sh`, `skills/coordinate/scripts/testdata/cuts/` (eleven new `label-*` fixtures and the label fields in the step 2 fixtures' `expected.ndjson`), `scripts/emit-event.sh`, `scripts/emit-event_test.sh`
+**Files**: `skills/coordinate/scripts/cut-breakdown.jq`, `skills/coordinate/scripts/cut-classes.tsv`, `skills/coordinate/scripts/cut-capture.sh`, `skills/coordinate/scripts/cut-capture_test.sh`, `skills/coordinate/scripts/testdata/cuts/` (thirteen new `label-*` fixtures and the label fields in the step 2 fixtures' `expected.ndjson`), `scripts/emit-event.sh`, `scripts/emit-event_test.sh`
 
 ### Step 4: Handovers and finishes are sent by the step that owns them
 
