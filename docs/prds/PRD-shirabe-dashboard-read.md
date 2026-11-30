@@ -604,19 +604,31 @@ describe is a defect.
 ### Functional: what it reads and doesn't write
 
 **R27. The koto reads, named.** The feature reads koto only through: the
-shirabe seat reader (`skills/coordinate/scripts/seat-read.sh` and the
-`seat_` fields it prints, from the seat design); the `koto-session-reader`
-crate for session headers, logs, context keys with their `created_at` and
-`writer`, and terminal detection; koto's `session names`, `session chain`
-and `session reports` reads, from koto's holder-and-reports design, each
-made as a koto command or as the crate's call, which the design chooses;
-`koto session origin`; and `koto session identity`. Whichever way a read is
-made, when it isn't available at run time the command exits 3 naming it
-(R25). It doesn't read koto through `koto dashboard`,
+seat reader's rules, from the seat design, which shirabe applies itself over
+read-only file reads and prints as the same `seat_` fields, with a
+conformance test that holds its answers equal to
+`skills/coordinate/scripts/seat-read.sh` on the same fixtures; the
+`koto-session-reader` crate for session headers, logs, context keys with
+their `created_at` and `writer`, and terminal detection; koto's
+`session names`, `session chain` and `session reports` reads, from koto's
+holder-and-reports design, each made as a koto command or as the crate's
+call, which the design chooses; and `koto session origin`. Whichever way a
+read is made, when it isn't available at run time the command exits 3 naming
+it (R25). It doesn't read koto through `koto context get`,
+`koto context exists` or `koto context list`, which append a read event or
+touch sync state, nor through `koto dashboard`,
 `koto session hierarchy`, `koto session list` or `koto decisions list`,
 which scan the store or reach the bucket, and it doesn't read niwa's
 state, niwa's session-watcher record, the coding assistant's job files or
 the run journal.
+
+*Revised after acceptance:* this requirement first routed every seat read
+through `seat-read.sh`, and named `koto session identity`. That script reads
+through `koto context get`, which appends a `context_read` event to the
+session it reads, so routing through it would break R28; applying the same
+rules over file reads keeps one definition of a seat and writes nothing.
+`koto session identity` prints nothing the crate's header read doesn't
+already give, so it's no longer named.
 
 **R28. Nothing written.** Running any command in this PRD, or completion,
 any number of times, leaves the koto store unchanged: no session opened, no
