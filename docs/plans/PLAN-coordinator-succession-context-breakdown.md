@@ -152,7 +152,7 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
     - A path in a private clone is `private-repo/<file name>`.
     - A path outside every clone is `<kind>/<file name>`, with the first kind that matches:
       - `plugin-file`: under `<home>/.claude/plugins`;
-      - `temp-file`: under the temporary directory, or holding a `tmp` directory part. For a path under `<home>`, only the part below `<home>` is tested for that part; any other path is tested whole. This covers the design's "a job's `tmp`" (`<home>/.claude/jobs/<id>/tmp`), which is why it comes before `runtime-file`. It doesn't let the directory a home sits in decide the kind: a test's home, like its fixture root, often sits under a temporary directory;
+      - `temp-file`: under the temporary directory, or under a job's `tmp` directory, `<home>/.claude/jobs/<id>/tmp`. It comes before `runtime-file` because a job's `tmp` sits under `<home>/.claude`. A `tmp` directory anywhere else doesn't make a path a temp file;
       - `runtime-file`: elsewhere under `<home>/.claude`;
       - `koto-store`: under `<home>/.koto`;
       - `brief-file`: a path with a `dispatch-briefs` directory part;
@@ -206,7 +206,7 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
   - `label-marker-home`: a `Read` of `~/private-notes.txt` whose result holds the string `MARKER-7f3e` is `home-file/private-notes.txt`.
   - `label-job-tmp`:
     - A `Read` of `~/.claude/jobs/j1/tmp/scratch.txt` is `temp-file/scratch.txt`.
-    - A `Read` of `~/work/tmp/build.log` is `temp-file/build.log`.
+    - A `Read` of `~/work/tmp/build.log` is `home-file/build.log`.
     - A `Read` of `~/.claude/settings.json` is `runtime-file/settings.json`.
 - [ ] On every fixture, no label contains the resolved fixture root, the string `MARKER-7f3e`, an `=`, or a character outside the `name` alphabet, and every label is 1 to 128 characters long.
 - [ ] The step 2 fixtures' `expected.ndjson` files gain their label fields, hand-computed with `--home /home/u --tmpdir /tmp-fixture`.
