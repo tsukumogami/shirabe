@@ -32,6 +32,9 @@
 #                      pass-up numbered from the counter
 #   sleep              one line per call prefix that hangs (sleeps 60 seconds),
 #                      matched against the call as `log` records it
+#   slow               one line per call prefix that answers late,
+#                      "<prefix>|<seconds>": the call sleeps that long, then
+#                      answers as usual; the first matching line counts
 # <key> is the identity with its "/" replaced by "_". A session's id is
 # "sid-<session name>".
 #
@@ -70,6 +73,18 @@ if [ -f "$D/sleep" ]; then
             "$line"*) exec sleep 60 ;;
         esac
     done < "$D/sleep"
+fi
+
+if [ -f "$D/slow" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ -n "$line" ] || continue
+        case "$*" in
+            "${line%%|*}"*)
+                sleep "${line#*|}"
+                break
+                ;;
+        esac
+    done < "$D/slow"
 fi
 
 refuse() { # refuse <code> <error> [field]

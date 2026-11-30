@@ -274,7 +274,11 @@ too. `seen` refuses an entry that is not an owner answer, an answer outside
 the session's chain, one given above the session (it takes exactly what
 `unseen` lists) and one that reads as a remote session's.
 
-When koto's precedent read fails, `pending` still lists the open questions,
-with `unseen` null and `unseen_error` saying why. Treat that as "the owner's
-answers are unknown", not "there are none", and read again before acting on
-an answer.
+When a read past what waits on the owner fails or runs out of time,
+`pending` still lists what it read and marks the listing `partial`: each part
+it couldn't read (`in`, `below`, `provisional`, `answered`, `unseen`) is null,
+named in `unread`, with its own `<part>_error` saying why. When the precedent
+read fails, `answered` and `unseen` are both null. Treat a null part as
+unknown, not as none, and read again before acting on an answer. Only a
+failure of what waits on the owner, or of `--at` when it's given, fails the
+listing itself.

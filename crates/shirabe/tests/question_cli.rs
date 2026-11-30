@@ -137,7 +137,8 @@ fn pending_reads_the_owner_precedent_once_and_marks_no_error() {
 #[test]
 fn pending_degrades_with_a_marker_when_the_precedent_read_fails() {
     // The open questions still list; unseen is null, not an empty list, and
-    // unseen_error carries koto's code.
+    // unseen_error carries koto's code. answered is null too, with the same
+    // error: without the owner's answers it would read as complete.
     let s = Standin::new();
     s.write("history/sid-x_000000000001", r#"{"v":1,"raiser":{"name":"x","id":"sid-x"},"question":{"id":"000000000001","label":"other"},"open":true,"answer":null,"entries":[]}"#);
     s.write("open-at.json", json!({"v": 1, "questions": [element("sid-x/000000000001", "x", "session:x", Some("raised"))]}).to_string());
@@ -157,7 +158,10 @@ fn pending_degrades_with_a_marker_when_the_precedent_read_fails() {
     assert_eq!(p["unseen_error"]["code"], json!("koto_failed"), "{p}");
     let msg = p["unseen_error"]["message"].as_str().unwrap();
     assert!(msg.contains("the precedent read failed"), "{msg}");
-    assert_eq!(p["answered"], json!([]), "{p}");
+    assert_eq!(p["answered"], Value::Null, "{p}");
+    assert_eq!(p["answered_error"], p["unseen_error"], "{p}");
+    assert_eq!(p["listing"], json!("partial"), "{p}");
+    assert_eq!(p["unread"], json!(["answered", "unseen"]), "{p}");
 }
 
 #[test]
@@ -184,6 +188,7 @@ fn pending_degrades_with_a_marker_when_the_provisional_read_fails() {
     let msg = p["provisional_error"]["message"].as_str().unwrap();
     assert!(msg.contains("the attempts read failed"), "{msg}");
     assert_eq!(p["unseen_error"], Value::Null, "{p}");
+    assert_eq!(p["unread"], json!(["provisional"]), "{p}");
 }
 
 #[test]
