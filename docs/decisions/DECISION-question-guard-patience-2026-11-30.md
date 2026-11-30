@@ -48,8 +48,10 @@ typed in that same session is not that case.
 
 A turn labelled as not typed may open a prompt when the session's most recent
 entry labelled as typed carries a `timestamp` no more than 30 minutes before
-the hook's wall clock, and no more than a minute after it (for the two
-clocks' rounding). The entry is a `user` entry the guard classifies as typed,
+the hook's wall clock, and no more than a minute after it. The entry's time
+and the hook's clock are read at different moments, and a clock corrected
+between the two can put a fresh entry slightly ahead; a minute allows for
+that, and a time further ahead is not trusted. The entry is a `user` entry the guard classifies as typed,
 outside a compaction summary, a subagent's sidechain, and the entries a copy
 of another session restates (whose `promptId` differs from their
 `turnPromptId`; those keep their original time, so they could not refresh the
@@ -94,14 +96,17 @@ after its first. Measured from that typed turn to the call:
 | over 30, up to 60 | 6 | 6 |
 | over 60 | 13 | 9 |
 
-Fifteen minutes would have refused all seven calls between 15 and 30 minutes.
-Every one of them was answered, five within five minutes of the prompt
-opening. Those
-are the reported pattern: a person asks for a decision to be worked out and
-waits while research runs. Thirty minutes keeps them. Past 30 minutes the
-answers spread out (several came hours later), and no window can tell a
-person still waiting from one who left; a wrong deny there is cheap, since
-the question goes out as text and the prompt opens when the person types.
+The table shows no point where answers stop: the calls between 30 and 60
+minutes were answered too. What sets the value is that the window has to be
+bounded, so a session left alone stops opening prompts, and that a wrong
+deny is cheap, since the question goes out as text and the prompt opens when
+the person next types. Within that, the window must cover the reported
+pattern: a person asks for a decision to be worked out and waits while
+research runs. Fifteen minutes would have refused all seven calls between 15
+and 30 minutes, every one of them answered, five within five minutes of the
+prompt opening. Thirty minutes keeps them. Beyond that the window would only
+widen the time a prompt can open for a person who has left, and no window
+can tell a person still waiting from one who has gone.
 
 ## Options Considered
 
@@ -131,7 +136,15 @@ stay denied. In that case the session states in text what is waiting on the
 person, records the question, and carries on; the prompt opens on the
 person's next typed turn. A command-line prompt to an existing background session
 (`claude --bg --resume <id> "<prompt>"`) carries a person's later-turn fields,
-so it starts the clock, as it is already allowed itself.
+so it starts the clock, as it is already allowed itself. A typed prompt longer
+than the guard's 4 MiB line limit, such as a very large paste, is skipped
+rather than buffered, so it doesn't start the clock.
+
+The coordinator skill's own instructions still tell a coordinator to put the
+owner's questions only in a turn the owner typed. That is stricter than the
+guard now is, never looser, so it opens no prompt the guard would deny;
+bringing it in line changes the skill's brief template and its golden files,
+and is left to its own change.
 
 ## References
 
