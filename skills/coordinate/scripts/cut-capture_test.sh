@@ -135,7 +135,7 @@ echo "== labels =="
 # marker string, or a character outside the sender's name alphabet.
 for f in one-compaction fresh-compaction takeover-compaction compaction compaction-one-read wait-ticks \
     label-symlink-escape label-dotdot label-private-sibling label-dotenv label-long-name \
-    label-command-env label-mcp-tool label-marker-home label-job-tmp; do
+    label-command-env label-mcp-tool label-marker-home label-job-tmp label-root-names label-projects-dir; do
     d="$HERE/testdata/cuts/$f"
     r=$(cd "$(mktemp -d "$T/root.XXXXXX")" && pwd -P) || { bad "$f: a fresh root"; continue; }
     mkdir -p "$r/home/u" "$r/tmp"

@@ -420,11 +420,36 @@ chmod 0775 "$SINK"
 run "$AFTER" "${EV[@]}"
 sent && ok "unit-cost still sends to a sender writable by the user's private group" \
     || bad "unit-cost still sends to a sender writable by the user's private group"
+# Discovery's ee_mode_ok already refuses an other-writable sender, so a 0757
+# sender would be refused whether or not the coordinator-cut check looks at
+# other-write. run_mode_stub runs ee_run exactly as run does, but with
+# ee_mode_ok redefined, inside the subshell, to pass every entry: the sourced
+# ee_discover calls it by name, so the stub reaches discovery and leaves the
+# coordinator-cut check as the only thing that can refuse the sender. The
+# unit-cost send under the same stub shows discovery really passes.
+run_mode_stub() {
+    local now="$1"
+    shift
+    (
+        export HOME="$H"
+        PATH="$BIN"
+        export PATH
+        EE_PG_GID=''
+        EE_PG_OK=''
+        ee_mode_ok() { return 0; }
+        ee_run "$now" "$@"
+    )
+}
 new_home
 chmod 0757 "$SINK"
-run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1
-sent && bad "coordinator-cut refuses an other-writable sender" "$(cat "$H/sent.args")" \
-    || ok "coordinator-cut refuses an other-writable sender"
+run_mode_stub "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
+! sent && [ "$rc" = 1 ] && ok "coordinator-cut refuses an other-writable sender" \
+    || bad "coordinator-cut refuses an other-writable sender" "rc=$rc $(cat "$H/sent.args" 2>/dev/null)"
+new_home
+chmod 0757 "$SINK"
+run_mode_stub "$AFTER" "${EV[@]}"
+sent && ok "unit-cost sends to an other-writable sender once ee_mode_ok is stubbed to pass" \
+    || bad "unit-cost sends to an other-writable sender once ee_mode_ok is stubbed to pass"
 new_home
 chmod 0775 "$SINK"
 cut_check "$SINK"; rc=$?
