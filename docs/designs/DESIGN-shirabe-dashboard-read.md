@@ -152,11 +152,443 @@ From the implementation:
 
 ## Considered Options
 
-Not written yet: a later /design phase replaces this line.
+### Decision 1: The read path and the koto floor
+
+The commands read koto without writing to it (R28), without the network
+(R30), and at a cost that follows candidates and tree size rather than the
+store (R3, R6, R29). Four facts about koto 0.44.1 shape the answer, each
+checked against koto's source or a run on a store of about ten thousand
+sessions:
+
+- `koto context get` and `koto context exists` append a `context_read` event
+  to the session's log. A read made through them is a koto write.
+- `koto session origin` (since 0.38.0) reads through the configured backend,
+  so on a cloud-backed host it reaches the bucket; one call took 1.16 seconds.
+  Every local koto command also lists and stats the whole store before doing
+  its own work, so a koto subprocess per seat or per holder costs time that
+  grows with the store.
+- A session records the machine that created it by name, in the
+  `workflow_initialized` event on line 2 of its log (or a later
+  `session_imported`). The machine id appears only in the cloud backend's
+  per-session `version.json`, which koto doesn't promise as a stable surface.
+- A state log's modification time moves on every append and, on a cloud
+  host, on a pull; it is never earlier than the last event's time.
+
+`koto session names`, `koto session chain` and `koto session reports` are
+unknown subcommands at koto 0.44.1. koto's holder-and-reports design ships
+them twice: first as a crate walk in `koto_session_reader::chain`
+(`names_with_prefix`, `holder_chain`, `reports`) in the phase that also
+promises the link keys and pointer areas it reads, then as koto verbs over a
+bucket-capable source in the phase after.
+
+Key assumptions:
+
+- koto releases the crate walk in a tag shirabe can pin. Until it does, the
+  listing, the seat view and completion can't run (see the floor below).
+- A session's machine, as this feature compares it, is the machine name koto
+  records; the host's machine name follows koto's own rule
+  (`KOTO_MACHINE_NAME`, then the config's `machine.name`, then the short host
+  name).
+- Imported sessions stay rare. An imported session is hidden, not leaked,
+  until its full log is read.
+
+#### Chosen: Crate-only, in-process reads with one Rust seat reader
+
+Every koto read happens in shirabe's own process, through the
+`koto-session-reader` crate, and `crates/shirabe/src/koto_store.rs` stays the
+one module that touches koto's store. It gains a read seam, a trait covering
+the name listing, the chain and reports walks, the head read (header plus
+line 2), events, context-key files, links and log stats. Production has one
+implementation; tests get a stand-in that answers from a fixture and can fail
+any one read or change the store between two reads, which is the "stand-in
+for koto" the acceptance criteria rely on. shirabe starts no koto subprocess
+for this feature.
+
+- **Candidates.** One directory listing of the sessions directory, filtered
+  by seat-name shape, picks the candidates without opening a session file.
+  Once koto's crate walk is pinned, this is `names_with_prefix`, called once
+  per seat-shaped prefix.
+- **Machine.** For a candidate not otherwise read, the head read decides
+  whether it is this host's; for a session whose log is read in full, the
+  full event list decides, so an import lands on the right machine. A session
+  that records no machine counts as this host's on a local store, where only
+  this host writes, and as another machine's on a local mirror, failing
+  closed. The envelope's `host` carries the host's machine name.
+- **Last write.** A stat of each candidate's log orders the newest-first walk
+  and pre-filters the window, since the modification time is an upper bound
+  on the last write. The reported `last_write`, the window test and the
+  ordering among read rows use the last event's own timestamp, read from the
+  log the walk opens. At the `--limit` cut the walk keeps reading while the
+  next candidate's modification time is no earlier than the n-th exact time,
+  so the cut is exact.
+- **The seat reader's rules.** They run once, in Rust (`src/seat.rs`), over
+  crate reads of the header, the context-key files, the links and the
+  `session_superseded` events, never through koto's context commands. A
+  `shirabe seat read <session>` command prints the seat design's `seat_`
+  contract with that design's exit codes, so the script the seat design
+  plans, `skills/coordinate/scripts/seat-read.sh`, can be a wrapper that execs
+  it, and a conformance test runs both over the same fixtures and compares
+  their output.
+- **Dispatcher.** The session's own `dispatched-by` link, read from the local
+  copy through the crate. Once the crate's chain walk is pinned, the
+  dispatcher and its `unrecorded` state come from `holder_chain`, which reads
+  the same link and knows when it predates the record.
+- **Before the floor.** The floor is shirabe's crate pin moving to the first
+  koto tag that carries the crate walk. Until then `shirabe seats` and
+  `shirabe dashboard <seat>` exit 3 with `required_read_missing` naming
+  `session names`, completion offers nothing and exits 0, and
+  `shirabe dashboard --session <name>` works, since it needs none of the
+  three reads. No shirabe-side walk over the store ships in their place.
+
+#### Alternatives Considered
+
+**koto commands for names, chain, reports, origin and identity.** Run as
+subprocesses, with availability detected at run time. Rejected: the verbs
+and `session origin` reach the bucket on a cloud-backed host, which breaks
+R30; pointing koto at the mirror through its environment makes it migrate and
+journal, which is a write; and each call's whole-store scan, multiplied by
+seats or holders, breaks R29.
+
+**Crate reads plus a shirabe-side fallback walk until koto ships.** Rejected:
+finding a coordinator's workers without the reports read means probing every
+seat-shaped candidate, against R6's "a session outside the tree adds no file
+read" and R29; the walk isn't one of the reads R27 names; and R13's
+`predates the record` states have no source without koto's walk.
+
+**The crate for the listing, koto verbs for the seat view.** Rejected: it
+still needs a no-network koto mode nobody has designed, brings two
+availability rules, hides the subprocess's file reads from `change_token`,
+and pays a whole-store scan per call.
+
+**The seat reader as the shell script the seat design describes, reading
+through `koto context get`, or a Rust port beside it.** Rejected: the script
+appends `context_read` events, which R28 forbids, and spawns koto once per
+key; a port beside the script means two readers that drift.
+
+### Decision 2: change_token, a change during the read, and staleness
+
+R19 asks for a token equal between two documents of the same command and
+arguments exactly when none of their inputs changed, the inputs being the
+session files the read opened and, for a listing, the set of candidate
+names; and for `complete: false` with `changed during read` when an input
+changes mid-read. The token must not move with `read_at` or with
+`schema_revision`. Reading koto's write paths shows that a session's files
+don't change only by appending: the header is rewritten by rename, a log's
+tail can be rewritten in place, context values change with no log event, and
+a cloud pull renames identical bytes into place with a new inode and
+modification time.
+
+Key assumptions:
+
+- Every read goes through the crate (Decision 1), so the producer knows
+  exactly which bytes it consumed; no koto subprocess opens files the token
+  can't see.
+- "An input" means the bytes the read consumed. Appends past the head of a
+  candidate the listing only head-read don't move the token; reading every
+  candidate's log in full to cover them would break R29.
+
+#### Chosen: A read ledger hashed with SHA-256, with a stat-filtered recheck
+
+Each read records a ledger entry: for a file it consumed, its path relative
+to the store, its byte count and the SHA-256 of the bytes consumed (a log is
+cut at its last newline, so a half-written line doesn't count); for a path it
+found absent, the absence; for a file it couldn't read, the unreadable
+category; for the listing, the sorted candidate-name set; and the normalized
+contents of the two visibility lists (Decision 4). The token is the SHA-256,
+written as lowercase hex, of a domain tag, the document kind, the canonical
+arguments (the seat or session name, `--since` and `--limit` as given or
+defaulted, and the redaction mode) and the ledger sorted by path. `read_at`,
+`schema_revision` and the order of reads stay out, so the same inputs give the
+same token on every run and on every host that reads the same store.
+
+After assembly and before printing, the producer stats every ledger file
+again, re-hashes only those whose stat moved, checks that absent paths are
+still absent, and re-lists the candidate names. Any real difference adds
+`changed during read` to `incomplete_reasons`; the document still prints and
+the command exits 0, with nothing retried.
+
+The same mechanism answers staleness. A document with `complete: true` holds
+state that matched the store when the recheck ran, which is after every fact
+was read. Every fact carries `recorded_at` and its source, so a state koto
+recorded a week ago reads as a week old, a working-snapshot row carries the
+snapshot's time with `list_time` true, and a pull request is exactly what
+koto records (its link, the verified head a coordinator's holding row keeps,
+and `merged` null with "waits on later work"), never a live GitHub state
+presented as current. A torn read says so with `complete: false`, and a read
+of a cloud host's local mirror says `store: local mirror`, so a client can
+tell its document came from a copy.
+
+#### Alternatives Considered
+
+**Each file's size, modification time and inode.** Rejected: a cloud pull of
+identical bytes renews the inode and time, so the token would change with no
+data change on a cloud host (against AC19 and AC65), and a same-size write in
+place could go unseen. It survives only as the filter that decides which
+files the recheck re-hashes.
+
+**Each log's length and last event sequence, with context covered through
+the log.** Rejected: it misses a header-only rewrite and every context change
+that has no log event, and finding the last sequence means reading the whole
+log anyway.
+
+**A hash of the document with `read_at` removed.** Rejected: it moves with
+`schema_revision`, mixing a data change with a shape change, which R19
+forbids, and it stays still when an input changes in a way the document
+doesn't show.
+
+**Retrying until two reads agree, or locking the store.** Rejected: the PRD
+asks for a torn read to be reported, not silently retried, and the crate
+takes no lock.
+
+### Decision 3: Seat-name completion
+
+`shirabe completion bash` and `shirabe completion zsh` print a script without
+reading koto and exit 0. Once sourced, Tab after `shirabe dashboard ` offers
+every seat name of this host's candidates in byte order, with no window, no
+limit and no redaction, on a host with 1,200 or more seats (AC5). When the
+store can't be read it offers nothing, leaves the command line byte-identical
+and prints nothing (AC73). A script can't know seat names, so something has
+to run at Tab, and it has to be the listing's own candidate path so the two
+never disagree.
+
+Key assumptions:
+
+- bash 4.4 or later, which has `complete -o nosort`; on bash 3.2 readline
+  sorts by the locale's collation. The reference page states the floor.
+- The operator's own shell setup registers no fallback completion for
+  `shirabe` that could print or insert something when the result is empty.
+
+#### Chosen: Hand-written bash and zsh scripts calling a hidden subcommand
+
+The two scripts are compiled into the binary and printed as they are. At
+Tab, each runs a hidden top-level subcommand (`shirabe __seat-names
+[<prefix>]`, hidden from help; it can't sit under `completion`, which must
+exit 2 for any other shell). The subcommand runs the listing's candidate
+function with no window and no limit, keeps names starting with the prefix,
+sorts them by UTF-8 bytes, removes duplicates, and prints one per line only
+after every read has finished. When the store can't be read, or the crate
+walk isn't available (Decision 1), it prints nothing and exits non-zero; a
+candidate whose seat can't be read adds no name.
+
+The bash script registers `complete -o nosort -F _shirabe shirabe` with no
+`-o default` or `-o bashdefault`, runs the subcommand with stderr discarded,
+and on exit 0 fills `COMPREPLY` with a read loop rather than `compgen -W`, so
+no word expansion touches a name; on any other exit it leaves `COMPREPLY`
+empty. The zsh script adds names with `compadd -V seats -Q --`, an unsorted
+group, so zsh keeps the binary's order, and adds nothing on failure. Both
+also complete the subcommands and flags.
+
+#### Alternatives Considered
+
+**clap_complete's static script.** Rejected: it knows the command tree, not
+seat names, so the names would need hand-patched generated output that calls
+the binary anyway, plus a new dependency.
+
+**clap_complete's dynamic completion.** Rejected: it sits behind an unstable
+feature, and its bash registration falls back to default completion, so an
+empty result can insert a file name, which breaks AC73; ordering and error
+output belong to the library.
+
+**A names cache file the listing writes and the script reads.** Rejected:
+completion would rest on written state, which AC5's trace forbids; names go
+stale; and an unreadable store looks the same as an old cache.
+
+### Decision 4: Where the visibility lists live and how rows are classified
+
+R24 puts two lists of repositories, a public list and a private list, in
+shirabe's own config. shirabe has no config file today; it keeps opt-in
+marker files under `${XDG_CONFIG_HOME:-$HOME/.config}/shirabe/`, counted only
+when they are regular files and not symlinks. Its write path already treats a
+repository whose visibility it can't read as private.
+
+Key assumptions:
+
+- Refusing a symlinked list file is acceptable. If an operator needs one, the
+  rows are withheld, not leaked, and relaxing the check later is small.
+- Pull request links are github.com links. A link on another host names no
+  repository the lists can match, so its row can't be public.
+
+#### Chosen: Two line files beside the existing markers
+
+The lists are two files, `${XDG_CONFIG_HOME:-$HOME/.config}/shirabe/public-repos`
+and `.../private-repos`. Each holds one `owner/repo` per line; text from `#`
+onward is a comment, surrounding whitespace is trimmed, and blank lines are
+skipped. An owner matches `[A-Za-z0-9][A-Za-z0-9-]{0,38}` and a repository
+`[A-Za-z0-9._-]{1,100}` other than `.` and `..`; there are no globs and no
+URLs, and matching ignores ASCII case, as GitHub does.
+
+Each file fails closed on its own. A missing file is an empty list. A file
+that is a symlink or not a regular file, can't be read, is larger than 1 MiB,
+isn't UTF-8, or holds any malformed line is defective: a defective public
+list counts as empty, and a defective private list still marks private every
+repository it parses cleanly while no row can be public. Each defect prints
+one line on stderr naming the file's base name and the line number; the
+document's shape and the exit code don't change, and nothing is written.
+
+The producer loads both lists once per document, before redaction. The
+repositories a row names are: each holding's `repo` and the `owner/repo` of
+its pull request link, for a coordinator's seat across all its holdings; the
+holding row its parent keeps for it plus its holder's links, for a worker's
+seat; and the `owner/repo` of `pr_url` and `home_pr`, for a session section.
+A unit counts only when it is written as `owner/repo#n` or a GitHub link, and
+`PLAN_DOC` names no repository. A value that can't be parsed is on neither
+list. R24's rule then applies: any private repository makes the row
+`private`, every repository public makes it `public`, and anything else,
+including naming none, is `unknown`. A later GitHub-sourced visibility joins
+as a second source consulted after the lists, with the private list still
+winning, and needs no change to the three values or the files.
+
+#### Alternatives Considered
+
+**One TOML file.** Rejected: it adds a TOML and serde-config dependency and a
+general config namespace for two flat lists, and one parse error voids both
+lists.
+
+**One YAML file, parsed with the YAML library shirabe already uses.** The
+runner-up. Rejected because one indentation error voids both lists and a
+parse error is harder to place than a line number.
+
+**Environment variables.** Rejected: the value depends on how the command was
+launched (a shell, a loopback backend, a desktop app), so two clients could
+redact differently, and R24 asks for shirabe's own config.
+
+**Per-checkout metadata, such as a repository's `Repo Visibility` header, or
+niwa's workspace config.** Rejected: a row carries no checkout path (R31), the
+repository may not be cloned on this host, and R32 forbids reading niwa.
+
+### Decision 5: The producer, the document model and the version
+
+The commands print one versioned document whose first key is
+`schema_version` and second `schema_revision` (R18), redacted once (R24),
+servable unchanged by a loopback backend (R17), with a reference page that
+describes every field the commands print (R26). shirabe is one binary crate
+whose larger features live as module trees; its JSON library is built
+without insertion-order maps, so a document built as a generic JSON value
+sorts its keys, putting `change_token` first.
+
+Key assumptions:
+
+- Adding serde's derive feature to the `shirabe` crate counts as reusing a
+  dependency: serde with derive is already compiled into the binary through
+  the koto reader crate.
+- The loopback backend is built in the same binary. If it isn't, the module
+  tree moves into a library crate mechanically.
+
+#### Chosen: A module tree in the shirabe binary, a typed document, one pure redaction step, and a version checked against its page
+
+The producer is `crates/shirabe/src/dashboard/` (`mod.rs` for the command
+arguments and `run`, `schema.rs` for the version constants and closed lists,
+`model.rs` for the document types, `assemble.rs`, `redact.rs`,
+`render_json.rs`, `render_human.rs`, `error.rs` and `completion.rs`), with the
+seat rules in `src/seat.rs` and every reader-crate call in `src/koto_store.rs`.
+`Seats`, `Dashboard`, `Completion`, the hidden names subcommand and
+`SeatRead` join the CLI's command list.
+
+The four document kinds (`seat-list`, `seat-view`, `session`, `error`) are
+typed structs that derive serialization and declare `schema_version` and
+`schema_revision` as their first two fields; those fields are zero-sized
+types that write the constants, so no document can carry a wrong value or a
+wrong order. A `Fact` has private fields and three constructors (a value, an
+absent reason, an unreadable reason), so it always serializes R34's eight
+keys with exactly one of `value`, `absent` and `unreadable` set. No field is
+ever skipped when empty. Every closed list is an enum with an `ALL` array.
+Every value that names a seat, holder, session, repository, branch, document
+path or pull request has its own `Named` type, so redaction finds them by
+type. A seat entry is either a full entry or the withheld form.
+
+`redact(document, mode, lists)` is pure and is the only way to build a
+`Published` document. Both renderers take only `Published`: `to_bytes`
+serializes it and adds a newline, and is what `--json` prints and what a
+loopback backend will serve; `render_human` reads values only from it,
+truncating, stripping control sequences and computing ages from
+`recorded_at` and `read_at`. With no other input, the print can't drift from
+the document.
+
+`schema.rs` holds `SCHEMA_VERSION = "shirabe-dashboard/v1"` and
+`SCHEMA_REVISION = 1`. The reference page is
+`docs/guides/dashboard-document.md`, linked from the README beside the
+question commands guide. Five tests keep code and page in step: the newest
+revision-history row and the largest "since revision" on any field row both
+equal `SCHEMA_REVISION`; each closed-list enum matches its table on the page
+in both directions; each document kind's raw bytes begin with
+`{"schema_version":"shirabe-dashboard/v1","schema_revision":<N>,`; each kind
+matches a byte-for-byte golden once `read_at` is removed; and a walk of every
+key path of each kind finds it on the page, every closed-list value on the
+page's lists, and every fact with exactly R34's keys.
+
+#### Alternatives Considered
+
+**A new workspace crate for the dashboard.** Rejected: no second Rust
+consumer exists, since every client reads the printed bytes, and a second
+crate would split the one-module rule for reading koto's store or duplicate
+it.
+
+**A library crate shared with bunki Desktop.** Rejected: bunki hasn't chosen
+a language, and a shared library invites a client to recompute ages, seats or
+redaction, which R17 and R24 exist to prevent.
+
+**A generic JSON value built in place.** Rejected: its sorted keys break
+R18's key order, and turning on insertion order changes every other JSON
+output shirabe prints and its frozen golden files; it also leaves the fact
+shape and the withheld form unchecked.
+
+**A hand-written ordered writer.** Rejected: it fits one flat envelope, not
+four nested kinds with eight-key facts and a redaction pass, and it leaves
+escaping and shape to tests alone.
 
 ## Decision Outcome
 
-Not written yet: a later /design phase replaces this line.
+The five choices fit together around one rule: the producer reads koto's
+files itself, in one process, and everything else follows from knowing
+exactly what it read. Decision 1 makes every read an in-process crate call,
+so nothing is written, nothing reaches the network, and no subprocess scans
+the store. That same fact lets Decision 2 hash exactly the bytes it consumed
+into `change_token` and recheck them before printing. Decision 3's completion
+runs the listing's own candidate function, so the names it offers are the
+names the listing would show. Decision 4's lists load once per document and
+feed both redaction and the token, and Decision 5's typed `Published`
+document is the only thing either renderer, or a later loopback backend, can
+print.
+
+Each of the four items the PRD leaves to the design is settled:
+
+- **Completion:** hand-written bash and zsh scripts that call a hidden
+  `shirabe __seat-names` subcommand and tell each shell not to re-sort.
+- **change_token:** the SHA-256 of a domain tag, the kind, the canonical
+  arguments and a sorted ledger of the bytes the read consumed, with a
+  stat-filtered recheck that marks a torn read `changed during read`.
+- **The visibility lists:** `public-repos` and `private-repos`, one
+  `owner/repo` per line, under `${XDG_CONFIG_HOME:-$HOME/.config}/shirabe/`,
+  each failing closed on its own.
+- **The listing's read path:** one listing of session names filtered by seat
+  shape, a head read per candidate for its machine, log modification times to
+  order the walk and pre-filter the window, and each candidate's last event
+  time to decide; candidates are read newest first and the walk stops at the
+  window's edge or the limit.
+
+Four choices depart from the PRD's letter while keeping its intent, and the
+reference page and the PRD's next revision should carry them:
+
+- **The seat reader's rules run in shirabe, not through the script.** R27
+  names `skills/coordinate/scripts/seat-read.sh` as the seat read, and that
+  script, as its design describes it, reads through `koto context get`, which
+  appends a `context_read` event and so breaks R28's no-write rule. The
+  producer applies the same rules over crate file reads, the script becomes a
+  wrapper over `shirabe seat read`, and a conformance test keeps the two
+  answers equal. One definition of a seat survives, and nothing is written.
+- **`koto session origin` and `koto session identity` aren't called.** R27
+  lists both. On a cloud-backed host `session origin` reaches the bucket,
+  which R30 forbids, and `session identity` prints nothing the crate's header
+  read doesn't already give. The dispatcher comes from the session's own
+  `dispatched-by` link through the crate, and from `koto session chain`'s
+  crate walk once it ships.
+- **The machine is matched by name.** R3 and R19 speak of the koto machine
+  id, but a session records only the name of the machine that wrote it, so
+  `host` and every match use koto's machine name.
+- **The visibility lists feed `change_token`.** R19 names only session files
+  and candidate names as inputs. An edit to a list changes which rows a
+  document shows, so leaving the lists out would let a client keep showing a
+  row the operator has since made private.
 
 ## Solution Architecture
 
