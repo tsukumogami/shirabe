@@ -24,10 +24,11 @@
 #   current: a run finished at the current head is delivered and the verdict
 #          routes on it, as before: a passing command reaches pass_counting.
 #   never-starts: --start fails on every visit (a wrapper in a second plugin
-#          root). Six ticks must try it at most 3 times, two more must try it
-#          no more, and `verification_status: blocked` must then reach
-#          done_blocked: the re-entry on "nothing in flight" is capped, and
-#          the cap is a hold with a way out, never a loop.
+#          root). Ticked at most 30 times, answering the verdict's 7 with
+#          `verification_status: blocked`, the run must reach done_blocked
+#          having tried --start exactly 3 times: koto restarts a failed
+#          action on every visit, so the attempts are capped by the action
+#          itself, and the cap is a hold with a way out, never a loop.
 #
 # Skips, loudly, when koto is absent (the bash 3.2 floor leg has no koto).
 #
@@ -270,30 +271,31 @@ OK=1
     --var ISSUE_NUMBER=7 --var VERIFICATION=local) >"$WORKDIR/init-$S3.out" 2>&1 \
     || { OK=0; fail "koto init $S3 failed: $(head -c 300 "$WORKDIR/init-$S3.out")"; }
 if [ "$OK" -eq 1 ]; then
-    i=0
-    while [ "$i" -lt 6 ]; do
-        tick "$S3" >/dev/null
-        i=$((i + 1))
-    done
-    N=$(starts)
-    if [ "$N" -ge 1 ] && [ "$N" -le 3 ]; then
-        pass "never-starts: six ticks tried --start $N times, within the cap of 3"
-    else
-        fail "never-starts: six ticks tried --start $N times, want 1 to 3: the state keeps relaunching a launcher that never starts"
-    fi
-    tick "$S3" >/dev/null
-    tick "$S3" >/dev/null
-    N2=$(starts)
-    [ "$N2" -eq "$N" ] \
-        && pass "never-starts: two more ticks at the cap started nothing" \
-        || fail "never-starts: two more ticks at the cap tried --start $((N2 - N)) more times"
+    # Tick, at most 30 times, until the session reaches done_blocked. A tick
+    # whose verdict reads 7 (the launcher at its cap) is answered with
+    # `verification_status: blocked`, which is how a run gets out. The pause
+    # lets each failed attempt end, so the count is of attempts, not of ticks.
     EV="$WORKDIR/blocked.json"
     printf '%s\n' '{"verification_status":"blocked","detail":"the launcher never starts"}' > "$EV"
-    RESP=$(cd "$REPO" && command koto next "$S3" --with-data @"$EV" --no-cleanup 2>/dev/null)
-    CUR=$(cd "$REPO" && koto status "$S3" 2>/dev/null | jq -r '.current_state // empty' 2>/dev/null)
+    i=0 CUR="" RESP=""
+    while [ "$i" -lt 30 ]; do
+        RESP=$(tick "$S3")
+        if jq -e 'any(.blocking_conditions[]?; .name == "verification_verdict"
+                    and ((.output.exit_code // .exit_code) == 7))' >/dev/null 2>&1 <<<"$RESP"; then
+            RESP=$(cd "$REPO" && command koto next "$S3" --with-data @"$EV" --no-cleanup 2>/dev/null)
+        fi
+        CUR=$(cd "$REPO" && koto status "$S3" 2>/dev/null | jq -r '.current_state // empty' 2>/dev/null)
+        [ "$CUR" = done_blocked ] && break
+        sleep 0.2
+        i=$((i + 1))
+    done
     [ "$CUR" = done_blocked ] \
-        && pass "never-starts: verification_status blocked at the cap reaches done_blocked" \
-        || fail "never-starts: blocked at the cap left current_state [$CUR], want done_blocked ($(head -c 300 <<<"$RESP"))"
+        && pass "never-starts: the run reached done_blocked through verification_status blocked" \
+        || fail "never-starts: 30 ticks left current_state [$CUR], want done_blocked: the state keeps relaunching a launcher that never starts ($(head -c 300 <<<"$RESP"))"
+    N=$(starts)
+    [ "$N" -eq 3 ] \
+        && pass "never-starts: --start was tried exactly 3 times, the cap" \
+        || fail "never-starts: --start was tried $N times, want exactly 3"
 fi
 
 echo
