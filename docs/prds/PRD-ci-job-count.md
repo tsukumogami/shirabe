@@ -104,13 +104,18 @@ runners. A job counts when it starts on a runner; a job skipped by a condition
 does not.
 
 **R2. koto job budget.** A pull-request event on one head commit starts at
-most 10 jobs in koto when the change touches no plugin or documentation path,
-and at most 15 for any change.
+most 10 jobs in koto when the change matches none of the path filters on
+koto's path-filtered workflows (today `validate-plugins.yml`,
+`eval-plugins.yml`, `run-evals.yml`, `claude-code-conventions.yml` and
+`validate-docs.yml`), and at most 15 for any change. The same ceilings apply
+to draft and ready pull requests; koto runs no macOS job on pull requests.
 
 **R3. Every check still runs.** Every command that a pull-request job runs
 today still runs after the change, on every pull request on which it runs
 today. A command may run on more pull requests than it does today; it may not
-run on fewer.
+run on fewer. The same holds for the other events those workflows run on: a
+command that runs today on a push to the default branch, on a schedule or on
+a manual dispatch still runs on that event.
 
 **R4. Conditions are preserved.** A check that today skips draft pull requests
 still runs on every ready pull request. A check that today runs on macOS for
@@ -138,14 +143,18 @@ only for a suite whose paths the change did not touch.
 fails if and only if at least one of its suites, or its setup, fails.
 
 **R9. Superseded pull-request runs are cancelled.** Every workflow in shirabe,
-koto, niwa and bunki that a pull-request event triggers declares a concurrency
-group such that a new run for the same workflow and the same pull request
-cancels an older run that is queued or in progress.
+koto, niwa and bunki whose triggers include `pull_request` or
+`pull_request_target` declares a workflow-level concurrency group such that a
+new run for the same workflow and the same pull request cancels an older run
+that is queued or in progress. A run for a different pull request, or for a
+different workflow, is never in the same group.
 
 **R10. Runs on a default branch are never cancelled.** No concurrency group
 added or changed by this work cancels or displaces a run triggered by a push
-to a default branch, a schedule or a manual dispatch. Each such run is alone
-in its group. One exception is carried over unchanged: shirabe's
+to a default branch, a schedule or a manual dispatch. For those events the
+group's value includes the run's commit SHA or its run ID, so runs for
+different commits never share a group, and cancellation of in-progress runs is
+off. One exception is carried over unchanged: shirabe's
 `macos-floor-watchdog.yml` deliberately serializes its non-pull-request runs
 in one group, where a newer pending run replaces an older pending one.
 
@@ -193,18 +202,25 @@ merged, split, renamed or removed.
 
 **R18. Evidence in the implementing pull request.** Each pull request that
 regroups jobs carries a table with one row per former job: the job that now
-runs it, and the command or commands it ran. It also carries the count of jobs
-started for at least one real pull-request run before and after.
+runs it, and the command or commands it ran. It also states the started-job
+count per push before the change (the measured medians: 69 for shirabe, 33
+for koto) and the count for each of its own pull-request runs.
 
 ### Non-functional
 
-**R19. No job becomes the new bottleneck.** The median execution time of a
-Linux job in shirabe, measured over the runs on the implementing pull request,
-is at most 20 minutes, and of a macOS job at most 30. In koto no job other
-than `tests`, which is unchanged at 17 to 20 minutes, exceeds 15 minutes.
+**R19. No job becomes the new bottleneck.** For each job, take the median
+execution time (start to completion, queue time excluded) over at least three
+completed runs of that job on the implementing pull request. In shirabe that
+median is at most 20 minutes for a Linux job and at most 30 for a macOS job.
+In koto it is at most 15 minutes for every job other than `tests`, which is
+unchanged and runs 17 to 20 minutes today.
 
-**R20. Runner time doesn't grow.** The runner-minutes one push consumes are no
-higher after the change than before, for a change touching the same paths.
+**R20. Runner time doesn't grow.** The runner-minutes one push consumes (the
+sum of execution time over its started jobs) are at most the before figure.
+For koto the before figure is 74 runner-minutes. For shirabe it is the sum
+for the most recent earlier pull-request run whose started jobs cover the
+same former workflows, and the implementing pull request names that run. Runs
+that start with a cold dependency cache are excluded on both sides.
 
 **R21. In-job concurrency doesn't change results.** A job may run independent
 suites at the same time. A suite whose result depends on running alone (a
@@ -230,74 +246,135 @@ rule code (R14) gives way to R16 here.
 
 ## Acceptance Criteria
 
-- [ ] The implementing pull request in shirabe and the one in koto each list
-      every former pull-request job, the job that absorbs it and its commands,
-      and for each command a log line from a real run showing it executed.
+Job inventory and preservation (R3, R4, R5, R18):
+
+- [ ] The implementing pull request in shirabe and the one in koto each carry
+      a table with one row per former pull-request job: the job that absorbs
+      it, its commands, and for each command a step name or log line from a
+      real run of the new job showing it executed.
 - [ ] No command present in a pull-request job before the change is absent
-      from every job after it, except duplicates named under R5.
-- [ ] On a draft pull request in shirabe that touches paths in every former
-      workflow's filter, the Actions API reports at most 14 started jobs for
-      one `synchronize` event on one head commit, all on Linux.
-- [ ] On the same pull request marked ready, the API reports at most 4 started
-      macOS jobs for one event, and every macOS floor suite that ran before
-      appears in one of their logs.
+      from every job after it, except duplicates the pull request names under
+      R5 with both former job names, the runner image and the tool versions
+      of each.
+- [ ] For each workflow that also ran on a push to the default branch, a
+      schedule or a dispatch, the table marks which commands ran on that
+      event, and the new workflow's triggers still include that event for
+      those commands.
+- [ ] On a draft pull request, every check that skipped drafts before is
+      absent from the started jobs or reported `skipped`; after the pull
+      request is marked ready, each of them appears in a started job's log.
+- [ ] On the ready shirabe pull request, every macOS floor suite that ran on
+      macOS before appears in the log of a macOS job.
+- [ ] For each koto release a job pinned before (in shirabe the floor release
+      and the contract releases; in koto v0.12.2, v0.14.1, v0.23.0 and
+      v0.38.0), a log line in the absorbing job prints that exact version
+      before the suites that use it.
+- [ ] On a shirabe pull request that touches a single skill's scripts, every
+      suite that the former workflows would have run for that change appears
+      in a started job's log.
+
+Job budgets (R1, R2, R19, R20):
+
+- [ ] On a draft pull request in shirabe that touches at least one path in
+      every former workflow's filter, the Actions API reports at most 14
+      started jobs for one `synchronize` event on one head commit, all on
+      Linux.
+- [ ] On the same pull request marked ready, the API reports at most 14
+      started Linux jobs and at most 4 started macOS jobs for one event.
 - [ ] On a pull request in koto that touches only `src/`, the API reports at
       most 10 started jobs for one `synchronize` event; on one that also
-      touches `plugins/` and `docs/`, at most 15.
-- [ ] Each implementing pull request states the median started-job count per
-      push for its repository before the change (69 for shirabe, 33 for koto)
-      and the count observed on its own runs.
-- [ ] In every workflow file in shirabe, koto, niwa and bunki with a
-      `pull_request` trigger, a workflow-level `concurrency` block is present,
-      and a script or a listed manual check confirms it for each file.
-- [ ] Pushing two commits to one pull request in quick succession, in each of
-      the four repositories, leaves the first commit's runs `cancelled` and
-      the second commit's runs completed.
-- [ ] No file with a `workflow_call` trigger and no other trigger contains a
-      `concurrency` block.
-- [ ] For every workflow that also runs on a push to the default branch, a
-      schedule or a dispatch, the concurrency group expression evaluates to a
-      value unique to that run or commit for those events, and
-      `cancel-in-progress` evaluates to false for them. The one exception is
-      `macos-floor-watchdog.yml`, whose non-pull-request group is unchanged.
-- [ ] After merging, two pushes to a default branch within one minute both
-      complete; neither run is cancelled.
-- [ ] `pr-body / pr-body` and `check-skill-requires` report on the head commit
-      of the shirabe pull request, and `validate` on the koto one, with the
-      names unchanged in the repository's required-check settings.
-- [ ] After a draft-to-ready flip on the koto pull request with no new commit,
-      `validate` ends green on the head commit once the newest run completes.
-- [ ] After two body edits in quick succession on the shirabe pull request,
-      `pr-body / pr-body` ends green on the head commit.
-- [ ] A commit pushed to a scratch pull request that makes one suite fail in a
-      job running several suites produces: a failed job; an error annotation
-      naming that suite; a step summary listing that suite as `failed` and the
-      job's other suites as `passed` or `skipped`; and log output showing the
-      suites after it ran.
-- [ ] A commit that breaks the shared build of such a job produces a failed
-      job whose summary reports a setup failure and lists no suite as
-      `failed`.
-- [ ] koto's `validate` job lists every other job of `validate.yml` in its
-      dependencies, and a failing exported-function reproduction check on a
-      scratch commit turns `validate` red.
-- [ ] The job identifiers and inputs in `lifecycle.yml`, `pr-body.yml` and
-      `validate-docs.yml` are byte-identical before and after.
-- [ ] Every workflow and job named in shirabe's hosted-verification map
-      resolves to an existing job after the change.
-- [ ] shirabe's workflow guard checks pass on the new layout, and each one
-      still fails on a fixture that breaks the property R16 lists for it.
+      matches every path filter R2 lists, at most 15. Both hold with the pull
+      request ready.
+- [ ] Each implementing pull request states the started-job count per push
+      before the change (69 for shirabe, 33 for koto) and the count for each
+      of its own runs.
+- [ ] Each implementing pull request lists, per job, the execution times of
+      at least three completed runs and their median. No median exceeds 20
+      minutes for a shirabe Linux job, 30 for a shirabe macOS job, or 15 for
+      a koto job other than `tests`.
+- [ ] Each implementing pull request states the before figure R20 defines and
+      the runner-minutes of one of its own warm-cache runs, and the second is
+      not higher.
+
+Failure reporting (R6, R7, R8, R21):
+
+- [ ] A scratch commit that makes two suites fail in one job running several
+      produces: a failed job; one error annotation per failed suite, naming
+      it; a step summary listing both as `failed` and every other suite of
+      the job as `passed` or `skipped`; and log output from suites that come
+      after the first failure.
+- [ ] A scratch commit that breaks the shared build of such a job produces a
+      failed job whose summary reports a setup failure, lists no suite as
+      `failed`, and whose log shows no suite started.
+- [ ] On a passing run, each job that runs several suites ends green and its
+      step summary lists every suite it is responsible for as `passed` or
+      `skipped`, with none missing.
+- [ ] On a pull request that touches the paths of only some of a job's
+      suites, the summary lists the untouched suites as `skipped` and the
+      touched ones as `passed`.
+- [ ] Each implementing pull request lists the suites that run alone under
+      R21 and the reason for each. koto's release-mode cost tests, which
+      assert wall-clock bounds, are on koto's list.
+
+Concurrency (R9, R10, R11, R17):
+
+- [ ] Each of the four pull requests includes the output of a command that
+      lists every workflow file whose triggers include `pull_request` or
+      `pull_request_target` and whether it has a workflow-level `concurrency`
+      block. No file lacks one. In shirabe a check in the repository enforces
+      this on every pull request.
+- [ ] In each of the four repositories, pushing a second commit to a pull
+      request while the first commit's runs are queued or in progress leaves
+      every one of the first commit's workflow runs with conclusion
+      `cancelled`, and the second commit's runs reach a conclusion other
+      than `cancelled`.
+- [ ] While that happens, a run in progress for a different pull request in
+      the same repository is not cancelled.
+- [ ] No file whose triggers include `workflow_call` contains a `concurrency`
+      block.
+- [ ] In every workflow that also runs on a push to the default branch, a
+      schedule or a dispatch, the group expression's value for those events
+      contains `github.sha` or `github.run_id`, and the `cancel-in-progress`
+      expression is false for them. The non-pull-request group of
+      `macos-floor-watchdog.yml` is byte-identical before and after.
+- [ ] After each merge, two pushes to the default branch less than one minute
+      apart both run to a conclusion other than `cancelled`.
 - [ ] The diff in niwa and in bunki touches only `concurrency` blocks in
       workflow files.
-- [ ] On the implementing pull requests, no Linux job in shirabe has a median
-      execution time over 20 minutes, no macOS job over 30, and no koto job
-      other than `tests` over 15.
-- [ ] Runner-minutes summed over the jobs of one push are no higher than the
-      before figure stated in the pull request for a comparable push.
-- [ ] No workflow file gains a `uses:` reference to an action that the
-      repository didn't already use, and no `runs-on` value names a
-      self-hosted or larger runner.
-- [ ] No branch protection rule or ruleset differs before and after, as read
-      from the repository settings API.
+
+Required checks and contracts (R12, R13, R14, R15, R16, R22, R23, R24):
+
+- [ ] `pr-body / pr-body` and `check-skill-requires` report on the head commit
+      of the shirabe pull request, and `validate` on the koto one. The
+      workflows that produce them have no `paths` or `paths-ignore` filter.
+- [ ] After a draft-to-ready flip, and after a ready-to-draft flip, on the
+      koto pull request with no new commit, `validate` shows the newest run's
+      result on the head commit once that run completes.
+- [ ] After two body edits less than ten seconds apart on the shirabe pull
+      request, `pr-body / pr-body` ends green on the head commit.
+- [ ] koto's `validate` job lists every other job of `validate.yml` in its
+      dependencies. Its result check requires `success` from the jobs that
+      absorb `tests`, the stability tests and the session-list checks, and
+      fails on `failure` from any job.
+- [ ] A scratch commit that makes the exported-function reproduction check
+      fail turns `validate` red.
+- [ ] The job identifiers and inputs in `lifecycle.yml`, `pr-body.yml` and
+      `validate-docs.yml` are byte-identical before and after.
+- [ ] The test that checks `.claude/shirabe-extensions/verification-map.json`
+      against the workflow files passes, and every workflow and job the map
+      names exists.
+- [ ] shirabe's workflow guard checks pass on the new layout, and for each
+      property R16 lists, a fixture that breaks it makes the matching check
+      fail.
+- [ ] No workflow file gains a `uses:` reference to an action the repository
+      didn't already use, and no `runs-on` value names a self-hosted or
+      larger runner.
+- [ ] The branch protection and ruleset settings of the four repositories,
+      read from the settings API before and after, are identical. Each
+      implementing pull request has a section naming any settings change it
+      asks the admin to consider, or saying there is none.
+- [ ] `docs/prds/PRD-shirabe-ci-suite-split.md` carries a note under its
+      Status heading naming the requirements this PRD supersedes.
 
 ## Out of Scope
 
@@ -326,6 +403,12 @@ rule code (R14) gives way to R16 here.
   rule-registry and work-on runners run theirs one at a time today. If too
   many suites turn out to need exclusive use of the runner, a group has to
   split, and R1's ceiling of 14 leaves room for only a few such splits.
+- The budgets bound one push. A shirabe push and a koto push at the same
+  moment can together start up to 24 Linux jobs, four over the cap, and
+  several pull requests active at once will still queue. What changes is the
+  size of the queue: about a fifth of today's jobs per push. No requirement
+  here promises a queue time, because that depends on load a pull request
+  can't control.
 - A consolidated workflow triggers on the union of its members' path filters,
   so some suites run on pull requests where they didn't before. That is more
   checking for more runner time, bounded by R20 for comparable changes.
