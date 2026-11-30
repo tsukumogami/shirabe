@@ -27,7 +27,7 @@ rationale: |
   made by hand, keeps the coordinator's trim, and reuses the retry path
   shirabe already ships, while composable profiles, a combined profile or a
   niwa resolve print would each add a release or a profile with no other
-  user. One value for every role follows the measured cuts (about 87% to 90%
+  user. One value for every role follows the recorded cuts (about 88% to 90%
   of 280000, all recovered) and keeps a fallback from changing a session's
   numbers. Stating the handover rule in the dispatch path rather than in
   briefs is what the owner's ruling asks for, and the gate answers the risk
@@ -77,13 +77,12 @@ The result is that compaction is a per-brief opt-in. Briefs carry
 hand-written context-size handover lines instead (hand over at about 180K,
 stop all work at 210K), and a session that misses its line either overruns it
 or is cut by the harness anyway. Compaction fires below the window, not at it:
-tsukumogami/shirabe#2144 records a 140K window cutting at 121,577 tokens, the
-worker identity read in `references/handoff-brief.md` cut at 252,957 under
-280000, and twelve more in-place cuts of windowed workers on two hosts came
-at 245K to 249K: thirteen cuts at about 87% to 90% of the window. Every one recovered with
-nothing lost. A measured trial of one lane coordinator at the same window
-took eight cuts at about 247K to 251K, each landing at 92K to 98K, with no
-work lost (the step 8 amendment in `PLAN-handoff-brief.md`).
+tsukumogami/shirabe#2144 records a 140K window cutting at 121,577 tokens
+(about 87%), and the worker identity read in `references/handoff-brief.md`
+cut at 252,957 under 280000 (about 90%) and recovered with nothing lost. A
+trial of one lane coordinator at the same window took eight cuts at about
+247K to 251K, each landing at 92K to 98K, with no work lost (the step 8
+amendment in `PLAN-handoff-brief.md`).
 
 The workspace owner ruled on 2026-11-21 that every session, workers first,
 then lane coordinators, then supervising sessions, compacts in place by
@@ -212,9 +211,9 @@ together.
 ### Decision 2: The window value and the hard stop
 
 Compaction fires below the configured window: about 87% at a 140K window and
-87% to 90% at 280000. Every production cut on record is at 280000: thirteen
-worker cuts at 245,231 to 252,957 and the coordinator trial's eight cuts at
-about 247K to 251K, landing at 92K to 98K, all with nothing lost. The context
+88% to 90% at 280000. Every production cut on record is at 280000: the
+worker identity read's cut at 252,957 and the coordinator trial's eight cuts
+at about 247K to 251K, landing at 92K to 98K, all with nothing lost. The context
 reader's hard stop is 1.25 times the window in force, 350000 for 280000. The
 handoff brief reference still gives coordinators a 300K window and a 375K
 stop, values no recorded cut used.
@@ -222,7 +221,7 @@ stop, values no recorded cut used.
 Key assumptions:
 
 - The cut stays near 87% to 90% of the window on the Claude Code versions in
-  use (2.1.330 to 2.1.332 measured). A release that moves it means measuring
+  use. A release that moves it means measuring
   again; the stop still holds for any cut between about 200K and 280K.
 - A coordinator with the trim and the window lands after a cut at or below
   the untrimmed trial's 92K to 98K.
@@ -232,7 +231,7 @@ Key assumptions:
 Every profile that carries a window carries 280000, and the hard stop stays
 1.25 times the window, so neither `scripts/context-size.sh` nor
 `scripts/thrash-check.sh` changes. Documents say compaction happens at about
-245K to 253K, not at 280K, and the reader keeps printing the configured window.
+247K to 253K, not at 280K, and the reader keeps printing the configured window.
 That settles #2144: the earlier trigger is accepted, and the cost reasoning
 uses the measured point. The stop sits about 100K above the real cut, more
 room than the 70K the 1.25 rule was designed around.
@@ -264,9 +263,8 @@ coordinator the worker's window.
 ### Decision 3: What replaces the context-size handover lines
 
 Briefs carry hand-written lines: hand over at about 180K, stop all work at
-210K. Of four windowed workers that also had a 180K line, three handed over
-at 203K to 231K instead of compacting; the one that missed its line was cut
-at about 249K and recovered cleanly. A line below the window stops a session
+210K. A session that follows a line below its cut point hands over before
+the harness ever compacts it. A line below the window stops a session
 from compacting, which is the opposite of the ruling. The coordinate skill
 itself has no size rule: it hands over from `wait`, `roadmap_close_step` and
 `rotation_end` whenever the coordinator decides to. The handoff brief work
@@ -683,7 +681,7 @@ lane's own first-turn check reports `window: 280000`.
    renders `CLAUDE_CODE_AUTO_COMPACT_WINDOW=280000` into the launch settings
    `env`, applies the coordinator trim when the profile has one, and records
    the profile in the launch record.
-3. The session works. Near 245K to 253K, Claude Code compacts it in place.
+3. The session works. Near 247K to 253K, Claude Code compacts it in place.
    `shirabe compaction pre-compact` shapes the summary from the session's
    note or its koto anchor; `shirabe compaction re-anchor` sends it back to
    its skill, its run and its note.
