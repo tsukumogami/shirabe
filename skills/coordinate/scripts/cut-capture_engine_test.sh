@@ -124,7 +124,15 @@ open_to_reconcile() {
     open_run "$1" || { echo "open_run failed: $OPEN_OUT" >> "$T/open.err"; return 1; }
     set_driver "$SID" || { echo "set_driver failed on $S" >> "$T/open.err"; return 1; }
     st=$(at)
-    [ "$st" = reconcile ] || { echo "the run is at [$st], not reconcile" >> "$T/open.err"; return 1; }
+    # reconcile-pass.sh is time-budgeted: under load a pass can stop at its
+    # budget and resume on the next tick, so re-tick with no evidence while
+    # the run still reads reconcile_pass, at most 3 more ticks.
+    local n=0
+    while [ "$st" = reconcile_pass ] && [ "$n" -lt 3 ]; do
+        n=$((n + 1))
+        st=$(at)
+    done
+    [ "$st" = reconcile ] || { echo "the run ended at [$st] after $n re-ticks, not reconcile" >> "$T/open.err"; return 1; }
 }
 PROGRESS='{"event":"progress","unit":"feat-1","report":"Checkpoint 1 reached."}'
 # The expected record's fields, but for the lineage, which is each run's own.
