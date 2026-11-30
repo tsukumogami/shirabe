@@ -848,13 +848,18 @@ the first candidate whose modification time is before the window, or after
 into `sessions_not_read`. Rows are then sorted as R2 says and numbered with
 `position` and `depth`.
 
-**Seat view.** Resolve the name to seats among this host's candidates (exit 4
-for none, exit 1 for more than one, counting only public matches under
-`--public`); walk `reports` depth first from the named seat, siblings in byte
-order, writing `cycle` where a seat repeats; for each seat, read its holder's
-chain for the holder count and its record for the manager or director block
-and the progress table; build a `sessions` section for each holder shown.
-Only sessions in the tree are opened.
+**Seat view.** Resolve the typed name without a listing: the seat-name
+function in `seat.rs` gives the prefix the seat's holder sessions share (the
+name itself for a root seat, the name plus `-` and a timestamp for a
+coordinator seat), and one `names_with_prefix` call on that prefix returns the
+only sessions read. Their heads give the machine, and the seat rules run on
+this host's matches alone (exit 4 for none, exit 1 for two or more distinct
+seats, counting only public matches under `--public`); walk `reports` depth
+first from the named seat, siblings in byte order, writing `cycle` where a
+seat repeats; for each seat, read its holder's chain for the holder count and
+its record for the manager or director block and the progress table; build a
+`sessions` section for each holder shown. Only sessions in the tree are
+opened.
 
 **Session section.** For the one named session (which must be a candidate of
 this host, else exit 4): header for `template`; events for `state`,
@@ -870,25 +875,29 @@ from git, a checkout or GitHub.
 read` if anything moved; compute `change_token`; add `unreadable` if any row,
 cell or section is; set `complete`; redact; print. `host` keeps the machine id
 in a public document too, as the PRD's Known Limitations accept. Under
-`--public`, free-text cells of public rows (next step, decision text, unit,
-branch, `writer`) are matched after removing zero-width and bidirectional
-characters, applying NFKC and folding ASCII case, against every seat, holder
-and session name the read touched that isn't a public row's own (taken from
-the ledger, so a `--session` read needs no listing), every withheld row's
-unit, branch, document path and pull request, and every repository reference:
-`owner/repo`, `owner/repo#n`, and links whose host is exactly `github.com`. A
-match on a withheld value, on a repository not on the public list, on a bare
-repository name from the private list, or a link to any other host makes the
-cell `withheld`; the check is best effort (Security Considerations); a home or
-absolute path in free text is reduced as R23 reduces a document path. The
-human print removes, from every value it shows, C0 and C1 control characters
-and DEL, whole escape sequences (CSI, OSC including links and window titles,
-and their single-byte forms), bidirectional controls and zero-width
-characters, and turns a newline or tab inside a cell into a space; it strips
-first and then truncates on a character boundary. The print shows `read_at` as
-its read time and every age against it, truncates a next step at 72 characters
-with the ASCII mark `...`, and draws the tree by indenting two spaces per
-`depth`.
+`--public`, a field that names another session (`dispatcher`, a parent, a
+holder) reads `withheld` unless that session's own row is classified public in
+the same read; under `--session` the dispatcher's row is classified from the
+`record/holdings` read it already makes, and is withheld if that read fails.
+Under `--public`, free-text cells of public rows (next step, decision text,
+unit, branch, `writer`) are matched after removing zero-width and
+bidirectional characters, applying NFKC and folding ASCII case, against every
+seat, holder and session name the read touched that isn't a public row's own
+(taken from the ledger, so a `--session` read needs no listing), every
+withheld row's unit, branch, document path and pull request, and every
+repository reference: `owner/repo`, `owner/repo#n`, and links whose host is
+exactly `github.com`. A match on a withheld value, on a repository not on the
+public list, on a bare repository name from the private list, or a link to any
+other host makes the cell `withheld`; the check is best effort (Security
+Considerations); a home or absolute path in free text is reduced as R23
+reduces a document path. The human print removes, from every value it shows,
+C0 and C1 control characters and DEL, whole escape sequences (CSI, OSC
+including links and window titles, and their single-byte forms), bidirectional
+controls and zero-width characters, and turns a newline or tab inside a cell
+into a space; it strips first and then truncates on a character boundary. The
+print shows `read_at` as its read time and every age against it, truncates a
+next step at 72 characters with the ASCII mark `...`, and draws the tree by
+indenting two spaces per `depth`.
 
 ## Implementation Approach
 
@@ -1009,11 +1018,12 @@ proof: free text that refers to a private repository without naming it, or
 names a private row the read never touched, passes, and the reference page
 tells operators that a public document's free text is only as safe as what
 agents wrote in it. `change_token` and the torn-read check are computed from
-the same partition the redaction shows, so a public reader can't time a
-private session's activity, and a name that resolves only to a non-public
-row exits 4 exactly as an absent name does. Completion offers every seat name
-of the host, which is the operator's own data on the operator's own shell.
-The change token detects change; it isn't an integrity check.
+the same partition the redaction shows, so a public reader sees the token move
+for a public row's change or for a withheld row appearing, moving or going,
+never for a private session's own writes, and a name that resolves only to a
+non-public row exits 4 exactly as an absent name does. Completion offers every
+seat name of the host, which is the operator's own data on the operator's own
+shell. The change token detects change; it isn't an integrity check.
 
 **Dependencies.** The reader crate moves at the crate floor and is pinned by
 commit as well as tag, with a committed lockfile and locked CI builds, and the
@@ -1038,6 +1048,9 @@ design doesn't build it; the milestone that does inherits these constraints.
   commands read. The lists are only as accurate as the operator keeps them.
 - Public free text is checked by a best-effort match, as above. This is the
   main way a public document could still name something private.
+- Every string is agent-written, so a client or an agent that reads a
+  document and treats its text as instructions can be steered by whoever
+  wrote the store; the reference page says to treat it as data.
 - A withheld row's `depth` and `position` still show the tree's shape, and
   the counts include withheld seats, as the PRD intends.
 - A public document carries `host`, the koto machine id, which is derived
