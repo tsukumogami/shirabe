@@ -239,6 +239,11 @@ open_run() {
         || { needf "the run $s opens: $(cat "$T/open.out" "$T/open.err")"; return 1; }
     (cd "$WD" && session_seed "$s" "$(record_json roadmap "$n")" 2026-10-20T08:00:00Z) \
         || { needf "the run $s's record is seeded"; return 1; }
+    # A write needs a found record (coord-log.sh run-facts): tick once so the
+    # run passes record_find, as a live run does before it writes anything.
+    local st
+    st=$( (cd "$WD" && koto next "$s" --no-cleanup 2> "$T/tick.err") | jq -r '.state // empty')
+    [ "$st" = reconcile ] || { needf "the run $s finds its record: at [$st] $(cat "$T/tick.err")"; return 1; }
 }
 # snap <session>: the record's key list, and every key but an entry as hex.
 snap() {
