@@ -246,9 +246,12 @@ for this feature.
 - **Dispatcher.** The session's own `dispatched-by` link, read from the local
   copy through the crate. Once the crate's chain walk is pinned, the
   dispatcher and its `unrecorded` state come from `holder_chain`, which reads
-  the same link and knows when it predates the record.
+  the same link and knows when it predates the record. That read is
+  tracked by tsukumogami/koto#662 and the reports read by
+  tsukumogami/koto#666 (R30 as revised).
 - **Before the floor.** The floor is shirabe's crate pin moving to the first
-  koto tag that carries the crate walk. Until then `shirabe seats` and
+  koto tag that carries the crate walk, a release later than 0.44.1 that
+  doesn't exist yet. Until then `shirabe seats` and
   `shirabe dashboard <seat>` exit 3 with `required_read_missing` naming
   `session names`, completion offers nothing and exits 0, and
   `shirabe dashboard --session <name>` works, since it needs none of the
@@ -321,15 +324,20 @@ still absent, and re-lists the candidate names. Any real difference adds
 `changed during read` to `incomplete_reasons`; the document still prints and
 the command exits 0, with nothing retried.
 
-Under `--public` the ledger is cut to what the public document shows. A
-withheld row's files leave it, replaced by the row's `position` and `depth`;
-the two lists' text leaves it, replaced by each row's classification; and
-the recheck, `changed during read` and `unreadable` consider only the inputs
-behind public rows. So a public reader's token moves when a public row
-changes, when a row changes class or when a withheld row appears, moves or
-goes, and never when a withheld session only changes inside. The counts keep
-R4's and R22's meaning, which already includes withheld seats, since a count
-names no seat.
+Under `--public` the ledger is cut to what the public document shows, using
+the same partition `redact` uses: rows are classified before the recheck and
+the token, and both run on the cut ledger. A withheld row's files leave it,
+and the row contributes only `withheld`, its `position` and its `depth`, not
+whether it was private or unknown; the two lists' text leaves it, replaced by
+each shown row's class; and the recheck, `changed during read` and
+`unreadable` consider only the inputs behind public rows. So a public
+reader's token moves when a public row changes, when a row becomes public or
+stops being public, or when a withheld row appears, moves or goes, and never
+when a withheld session only changes inside. The counts keep R4's and R22's
+meaning, which already includes withheld seats, since a count names no seat.
+A seat or session name that resolves only to a non-public row exits 4 with
+the same `unknown_name` document as a name the store doesn't hold, so a
+public reader can't probe for a private name.
 
 The same mechanism answers staleness. A document with `complete: true` holds
 state that matched the store when the recheck ran, which is after every fact
@@ -390,14 +398,16 @@ Tab, each runs a hidden top-level subcommand (`shirabe __seat-names
 exit 2 for any other shell). The subcommand runs the listing's candidate
 function with no window and no limit, keeps names starting with the prefix,
 drops any name outside the seat-name character set (ASCII letters, digits,
-`.`, `_` and `-`, not starting with `-`; the listing still shows such a name
-as data), sorts them by UTF-8 bytes, removes duplicates, and prints one per line only
+`.`, `_` and `-`, not starting with `-` and not `.` or `..`; the listing
+still shows such a name as data), sorts them by UTF-8 bytes, removes duplicates, and prints one per line only
 after every read has finished. When the store can't be read, or the crate
 walk isn't available (Decision 1), it prints nothing and exits non-zero; a
 candidate whose seat can't be read adds no name.
 
 The bash script registers `complete -o nosort -F _shirabe shirabe` with no
-`-o default` or `-o bashdefault`, runs the subcommand with stderr discarded,
+`-o default` or `-o bashdefault`, runs the subcommand as `command shirabe`
+(so a shell function or alias named `shirabe` can't stand in) with stderr
+discarded,
 and on exit 0 fills `COMPREPLY` with a read loop rather than `compgen -W`, so
 no word expansion touches a name; on any other exit it leaves `COMPREPLY`
 empty. The zsh script adds names with `compadd -V seats --`, an unsorted
@@ -447,8 +457,11 @@ skipped. An owner matches `[A-Za-z0-9][A-Za-z0-9-]{0,38}` and a repository
 `[A-Za-z0-9._-]{1,100}` other than `.` and `..`; there are no globs and no
 URLs, and matching ignores ASCII case, as GitHub does.
 
-Each file fails closed on its own. A missing file is an empty list. A file
-that is a symlink or not a regular file, can't be read, is larger than 1 MiB,
+Each file fails closed on its own. A missing file is an empty list. A
+relative `XDG_CONFIG_HOME` is ignored, as the XDG rules say, so the default
+directory is used. A file that is a symlink or not a regular file, isn't
+owned by the operator, is writable by group or others, can't be read, is
+larger than 1 MiB,
 isn't UTF-8, or holds any malformed line is defective: a defective public
 list counts as empty, and a defective private list still marks private every
 repository it parses cleanly while no row can be public. Each defect prints
@@ -600,39 +613,42 @@ Each of the four items the PRD leaves to the design is settled:
   time to decide; candidates are read newest first and the walk stops at the
   window's edge or the limit.
 
-Five choices depart from the PRD's letter while keeping its intent, and the
-reference page and the PRD's next revision should carry them:
+Three of these choices led the PRD to be revised after acceptance, and the
+design reads the revised text:
 
-- **The seat reader's rules run in shirabe, not through the script.** R27
-  names `skills/coordinate/scripts/seat-read.sh` as the seat read, and that
-  script, as its design describes it, reads through `koto context get`, which
-  appends a `context_read` event and so breaks R28's no-write rule. The
-  producer applies the same rules over crate file reads, the script becomes a
-  wrapper over `shirabe seat read`, and a conformance test keeps the two
-  answers equal. One definition of a seat survives, and nothing is written.
-- **`koto session origin` and `koto session identity` aren't called.** R27
-  lists both. On a cloud-backed host `session origin` reaches the bucket,
-  which R30 forbids, and `session identity` prints nothing the crate's header
-  read doesn't already give. The dispatcher comes from the session's own
-  `dispatched-by` link through the crate, and from `koto session chain`'s
-  crate walk once it ships.
-- **The machine is matched by name.** R3 and R19 speak of the koto machine
-  id, but a session records only the name of the machine that wrote it, so
-  every match uses koto's machine name while `host` still carries the id
-  from koto's config. A name shared by two machines merges them on a mirror,
-  and a renamed host loses its older sessions until the name is set back
-  (Decision 1 states both cases).
+- **The seat reader's rules run in shirabe (R27 as revised).** The script
+  `skills/coordinate/scripts/seat-read.sh` reads through `koto context get`,
+  which appends a `context_read` event and so breaks R28's no-write rule.
+  The producer applies the same rules over crate file reads, the script
+  becomes a wrapper over `shirabe seat read`, and a conformance test keeps the
+  two answers equal. `koto session identity` is no longer named, since the
+  crate's header read gives the same facts.
+- **The dispatcher comes from koto's chain read (R30 as revised).** On a
+  cloud-backed host `koto session origin` reads through the bucket. The
+  dispatcher comes from `session chain`'s crate walk, tracked by
+  tsukumogami/koto#662, and until that ships from the session's own
+  `dispatched-by` link in the local copy, read through the crate.
+- **The machine is matched by name (R3 as revised).** A session records only
+  the name of the machine that wrote it, so every match uses koto's machine
+  name while `host` still carries the id from koto's config. A name shared by
+  two machines merges them on a mirror, and a renamed host loses its older
+  sessions until the name is set back (Decision 1 states both cases).
+
+Two choices go further than the PRD's letter while keeping its intent, and
+the reference page carries them:
+
 - **The visibility lists feed `change_token`.** R19 names only session files
   and candidate names as inputs. An edit to a list changes which rows a
   document shows, so leaving the lists out would let a client keep showing a
-  row the operator has since made private.
-- **Public free text is checked, and `host` is withheld.** R24 lets a public
-  row print in full. A next step, a decision text or a unit is free text that
-  can name a repository or a seat the row's classification never saw, so
-  under `--public` such a cell holds `withheld`, with its time and source,
-  when it contains a withheld row's seat, holder or session name, or an
-  `owner/repo` or GitHub link whose repository isn't on the public list.
-  `host` holds `withheld` in a public document, which R36 doesn't ask for.
+  row the operator has since made private. Under `--public` the lists enter
+  only as each shown row's class (Decision 2).
+- **Public free text is checked.** R24 forbids a public row from naming a
+  withheld row's seat, holder, unit, repository, branch, document path or
+  pull request, and free text (a next step, a decision text, a unit, a
+  branch, a writer) can do that without the row's classification seeing it.
+  Under `--public` such a cell holds `withheld`, with its time and source,
+  when it names any of those or an `owner/repo` that isn't on the public list
+  (see Data Flow for the matching rules).
 
 ## Solution Architecture
 
@@ -640,8 +656,8 @@ reference page and the PRD's next revision should carry them:
 
 Every command runs the same pipeline in one process: parse arguments, load
 the visibility lists, read the store through the read seam while recording a
-ledger, assemble a typed document, recheck the ledger, compute
-`change_token`, redact once, then either serialize the `Published` document
+ledger, assemble a typed document, classify its rows, recheck the ledger
+and compute `change_token` over what the redaction will show, redact once, then either serialize the `Published` document
 or render it for a person. A usage error or a failed required read skips to
 an error document built from the error alone. Nothing in the pipeline writes
 a file, starts a koto process or opens a network connection.
@@ -712,14 +728,17 @@ it is data. Before any path is built, a session name, whether typed after
 `--session` or taken from a link, a holding row or a reports walk, must be a
 single path component in koto's session-name shape; anything else is an
 unknown name for a typed name and an unreadable cell for a read one. The seam
-opens each file itself without following symlinks, checks on the open handle
-that it is a regular file, and caps what it reads: logs are read line by line
-and a line over 1 MiB makes the log `log malformed`; a header or context
-file over 1 MiB is unreadable. Where a crate call opens a file itself, the
-seam checks the path first; the window between the check and the open is
-open only to someone who can already write the operator's koto store. No
-unreadable reason, error document or stderr line carries a file's content or
-a path (R31).
+opens every file whose bytes reach the document itself, relative to a handle
+on the store root and without following a symlink at any step (`openat` with
+no-follow on each component), non-blocking so a FIFO can't stall the open,
+and checks on the open handle that it is a regular file with one link. Its
+caps are 1 MiB per header, context file or log line, 64 MiB and 200,000
+events per log, and 1,024 seats and depth 64 per tree; past a cap the item is
+unreadable with the reason `too large`. The crate's walks (`names_with_prefix`,
+`holder_chain`, `reports`) return names only, which go through the same name
+check before the seam opens anything, so no file a walk opens puts its bytes
+in the document. No unreadable reason, error document or stderr line carries
+a file's content or a path (R31).
 
 `ReadError` distinguishes a missing read (exit 3 `required_read_missing`), an
 unreadable store (exit 3 `store_unreadable`), an unknown name (exit 4) and a
@@ -742,9 +761,9 @@ document.
 | Read | Made as | Exists today | What shirabe does until it does |
 |---|---|---|---|
 | Session headers, logs, events, context-key files, links, terminal detection, the recorded machine | `koto-session-reader` crate | Yes; shirabe pins the crate at koto v0.42.0 and reads it the same way through 0.44.1 | Nothing needed |
-| `session names` (`names_with_prefix`) | crate call | No; designed in koto's holder-and-reports design, unknown at 0.44.1 | `seats` and `dashboard <seat>` exit 3 `required_read_missing` naming `session names`; completion offers nothing |
-| `session chain` (`holder_chain`) | crate call | No, as above | As above; `--session` reads the dispatcher from the session's own `dispatched-by` link through the crate |
-| `session reports` (`reports`) | crate call | No, as above | As above |
+| `session names` (`names_with_prefix`) | crate call | No; designed in koto's holder-and-reports design, unknown at 0.44.1; the floor is the first koto release after 0.44.1 whose crate carries the walk | `seats` and `dashboard <seat>` exit 3 `required_read_missing` naming `session names`; completion offers nothing |
+| `session chain` (`holder_chain`) | crate call | No, as above; tracked by tsukumogami/koto#662 | As above; `--session` reads the dispatcher from the session's own `dispatched-by` link through the crate |
+| `session reports` (`reports`) | crate call | No, as above; tracked by tsukumogami/koto#666 | As above |
 | `koto session origin` | not called | Yes, since 0.38.0 | Reaches the bucket on a cloud host; replaced by the link read, then `holder_chain` |
 | `koto session identity` | not called | Yes, since 0.43.0 | The header read gives the same facts |
 | `koto context get` / `exists` / `list` | not called | Yes | They append `context_read` events or touch sync state, so they're never used |
@@ -788,13 +807,22 @@ from git, a checkout or GitHub.
 **Every command, after the reads.** Recheck the ledger and add
 `changed during read` if anything moved; compute `change_token`; add
 `unreadable` if any row, cell or section is; set `complete`; redact; print.
-Under `--public`, `host` holds `withheld`, since a machine id is derived
-from a host name and can identify the operator. The human print removes, from
+`host` keeps the machine id in a public document too, as the PRD's Known
+Limitations accept. Under `--public`, free-text cells of public rows (next
+step, decision text, unit, branch, `writer`) are matched after removing
+zero-width and bidirectional characters, applying NFKC and folding ASCII
+case, against every candidate's seat, holder and session name, every
+withheld row's unit, branch, document path and pull request, and every
+repository reference: `owner/repo`, `owner/repo#n`, and links whose host is
+exactly `github.com`. A match on a withheld value, or on a repository not on
+the public list, makes the cell `withheld`; a home or absolute path in free
+text is reduced as R23 reduces a document path. The human print removes, from
 every value it shows, C0 and C1 control characters and DEL, whole escape
 sequences (CSI, OSC including links and window titles, and their single-byte
 forms), bidirectional controls and zero-width characters, and turns a newline
 or tab inside a cell into a space; it strips first and then truncates on a
-character boundary. The print shows `read_at` as its read time and every age against it,
+character boundary. The print shows
+  `read_at` as its read time and every age against it,
 truncates a next step at 72 characters with the ASCII mark `...`, and draws
 the tree by indenting two spaces per `depth`.
 
@@ -859,18 +887,23 @@ something.
 **External input.** The store is written by agents, and any seat name, unit,
 next step or link in it may be hostile. Session names are checked as a single
 path component of koto's session-name shape before any path is built, so a
-`../` in a link or a holding row can't reach outside the store. Files are
-opened without following symlinks, accepted only as regular files, and read
-under a 1 MiB cap per header, context file or log line. The two visibility
-lists get the same treatment and fail closed one file at a time. No error
-document, unreadable reason or stderr line carries a file's content or a path.
+`../` in a link or a holding row can't reach outside the store. Every file
+whose bytes reach the document is opened by shirabe itself, relative to the
+store root with no symlink followed at any step, non-blocking, and accepted
+only as a regular file with one link; reads are capped per file, per log line,
+per log and per tree. The crate's walks return names only, which are checked
+before anything is opened. The two visibility lists are opened the same way,
+must be the operator's own and not writable by others, and fail closed one
+file at a time. No error document, unreadable reason or stderr line carries a
+file's content or a path.
 
 **Output to a terminal or shell.** The human print strips control characters,
 whole escape sequences (including link and title sequences), bidirectional
 and zero-width characters and in-cell newlines before it truncates. JSON
 output relies on string escaping. Completion offers only names in the
-seat-name character set, lets zsh quote them, passes the typed prefix after
-`--`, and offers nothing on any failure. Tests cover hostile names: spaces,
+seat-name character set, lets zsh quote them, calls the binary through
+`command`, passes the typed prefix after `--`, and offers nothing on any
+failure. Tests cover hostile names: spaces,
 `$(...)`, backticks, newlines, a leading `-`, an ESC byte and a bidirectional
 override.
 
@@ -881,19 +914,22 @@ read. An integration test snapshots the fixture store's tree (paths, sizes,
 times and hashes) before and after every command and requires them equal.
 
 **Data exposure.** The full document is for the operator's own host. Under
-`--public`, redaction happens once, by type, and also covers what the PRD's
-rule alone would let through: free-text cells that name a withheld seat or a
-repository not on the public list read `withheld`, a repository reference
-that doesn't parse keeps its row from being public, `host` reads `withheld`,
-and `change_token` and the torn-read check ignore changes inside withheld
-rows, so a public reader can't time a private session's activity. Completion
-offers every seat name of the host, which is the operator's own data on the
-operator's own shell. The change token detects change; it isn't an integrity
-check.
+`--public`, redaction happens once, by type, and also covers free text: a
+cell that names a withheld row's seat, holder, unit, branch, document path or
+pull request, or a repository not on the public list, reads `withheld` after
+normalization, and a repository reference that doesn't parse keeps its row
+from being public. `change_token` and the torn-read check are computed from
+the same partition the redaction shows, so a public reader can't time a
+private session's activity, and a name that resolves only to a non-public row
+exits 4 exactly as an absent name does. `host` keeps the koto machine id, as
+the PRD's Known Limitations accept. Completion offers every seat name of the
+host, which is the operator's own data on the operator's own shell. The
+change token detects change; it isn't an integrity check.
 
 **Dependencies.** The reader crate moves at the crate floor and is pinned by
 commit as well as tag, with a committed lockfile and locked CI builds, and the
-pin move is reviewed as a change to what shirabe trusts. serde's derive and
+pin move is reviewed as a change to what shirabe trusts, including a read
+of the chain module it brings in, which is unreleased today. serde's derive and
 the `sha2` crate are already in the lockfile.
 
 **A later loopback backend.** It serves the same `Published` bytes, binds to
@@ -905,8 +941,10 @@ doesn't build it; the milestone that does inherits these constraints.
 rows or make them unreadable, since the store is the source of truth. A
 withheld row's `depth` and `position` still show the tree's shape, and the
 counts include withheld seats, as the PRD intends. Two machines sharing a
-koto machine name merge on a cloud host's mirror (Decision 1). A same-user
-process can read the same files the commands read.
+koto machine name merge on a cloud host's mirror (Decision 1). A process
+running as the operator, an agent included, can edit the visibility lists and
+so make rows public, and can read the same files the commands read. Free
+text that paraphrases a private repository without naming it isn't caught.
 
 ## Consequences
 
@@ -942,10 +980,9 @@ process can read the same files the commands read.
   sessions.
 - Every document field is a declared type, so each additive change touches
   code, the page and the goldens.
-- Five departures from the PRD's letter (seat reads in shirabe, origin and
-  identity not called, matching by machine name, the lists in the token,
-  public free text and `host` withheld) need the PRD's next revision to
-  follow.
+- Three PRD requirements were revised for this design (R3, R27, R30), and
+  two choices go past the PRD's letter (the lists in the token, the public
+  free-text check), which the reference page states.
 
 ### Mitigations
 
@@ -958,7 +995,8 @@ process can read the same files the commands read.
   koto's own output on the same configuration.
 - A distinct machine name per host avoids the merge, and the reference page
   says so; a rename fails closed, so it hides rows rather than exposing them.
-- Each departure keeps the requirement it bends: one definition of a seat,
-  no network, every row about this host, and no stale redaction.
+- Each revision and each choice past the PRD's letter keeps the intent it
+  touches: one definition of a seat, no network, every row about this host,
+  and no stale or leaky redaction.
 - The page tests make each additive change a short checklist that a missed
   step turns into a failing test.
