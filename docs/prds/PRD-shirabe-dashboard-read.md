@@ -375,7 +375,7 @@ started a seat.
 predates what it records, the print shows, in place of the fact, the words
 `predates the record` followed by koto's state name in parentheses, and never
 "none", "unreadable" or "no recorded parent". The cases are: a session's
-dispatcher when `koto session origin` reports `unrecorded`, shown as
+dispatcher when koto's `session chain` read reports `unrecorded`, shown as
 `predates the record (unrecorded)`; a seat's direct reports when koto's
 reports read is in state `predates_record`, `unverifiable` or `removed`,
 shown as `predates the record (predates_record)`,
@@ -612,7 +612,7 @@ conformance test that holds its answers equal to
 their `created_at` and `writer`, and terminal detection; koto's
 `session names`, `session chain` and `session reports` reads, from koto's
 holder-and-reports design, each made as a koto command or as the crate's
-call, which the design chooses; and `koto session origin`. Whichever way a
+call, which the design chooses. Whichever way a
 read is made, when it isn't available at run time the command exits 3 naming
 it (R25). It doesn't read koto through `koto context get`,
 `koto context exists` or `koto context list`, which append a read event or
@@ -652,7 +652,17 @@ only be taken once the reads Milestones 2 to 4 supply exist.
 
 **R30. No network.** No command in this PRD makes a network call. Where
 koto's store is the cloud bucket, the commands read its local mirror, and the
-document says so in `store`; there's no option to read the bucket itself.
+document says so in `store`; there's no option to read the bucket itself. A
+session's dispatcher is read through koto's `session chain` read, tracked by
+tsukumogami/koto#662, from the local copy. Its floor is the first koto
+release whose `koto-session-reader` crate carries that read, later than
+0.44.1; until then the dispatcher is the session's own `dispatched-by` link,
+read from the local copy through the crate.
+
+*Revised after acceptance:* this requirement first sat beside a read of the
+dispatcher through `koto session origin`. On a host whose store is the
+bucket, that command reads through the bucket, so it would make a network
+call; the chain read over the local copy gives the same answer without one.
 
 **R31. Untrusted text.** Seat names, holder names, units, next steps and
 decision text are shown as data. The human print strips terminal control
@@ -828,8 +838,8 @@ the store between two of them.
       text shown as a recorded fact, and no tree edge to the top seat. (R11)
 - [ ] AC14. Among seats built for each state R13 names: a holder koto records
       by assistant session id `asst-123` with no koto session name shows
-      exactly `asst-123 (no name recorded)`; a session whose origin is
-      `unrecorded` shows exactly `predates the record (unrecorded)` as its
+      exactly `asst-123 (no name recorded)`; a session whose dispatcher koto's
+      chain read reports `unrecorded` shows exactly `predates the record (unrecorded)` as its
       dispatcher; reports reads in `predates_record`, `unverifiable` and
       `removed` show exactly `predates the record (predates_record)`,
       `predates the record (unverifiable)` and
