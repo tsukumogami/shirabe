@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   shirabe has no command that reads a fleet by seat. The operator asks a
   coordinator, which composes a progress table in its own context, and the
@@ -14,6 +14,33 @@ problem: |
   seats without its cost growing with the store, how it says whether its
   data changed, how it redacts, and what it does while the koto reads it
   depends on are still unbuilt.
+decision: |
+  A `src/dashboard/` module tree in the shirabe binary produces the
+  `shirabe-dashboard/v1` document from in-process reads through the
+  `koto-session-reader` crate, with no koto subprocess, no write and no
+  network. Candidates come from koto's `names_with_prefix` filtered by seat
+  shape, matched to this host by recorded machine name, and walked newest
+  first to the window or the limit; the seat reader's rules run in Rust. A
+  read ledger of the bytes consumed gives `change_token` (SHA-256) and the
+  torn-read check. Two line files, `public-repos` and `private-repos`, drive
+  visibility, and one pure redaction step builds the only `Published` value
+  that `--json`, the human print and a later loopback backend accept. The
+  version lives in `schema.rs` and is tested against the reference page.
+  Completion is two hand-written scripts calling a hidden names subcommand.
+  The listing, the seat view and completion wait for the koto release whose
+  crate carries the chain walk (tsukumogami/koto#662); `--session` works now.
+rationale: |
+  koto's own commands either write a read event, reach the bucket, or scan
+  the whole store on every call, so only in-process crate reads keep the
+  feature read-only, offline and flat in cost. Knowing exactly which bytes
+  were read lets one ledger answer the token, the torn read and staleness
+  together. Typed structs fix the key order the PRD requires without
+  reordering shirabe's other JSON output, and a `Published` type only
+  `redact` can build makes "redact once, same bytes everywhere" a compile-time
+  rule. Line files fit beside shirabe's existing config markers and fail
+  closed one file at a time. Waiting for koto's walk rather than shipping a
+  shirabe-side store walk keeps cost bounded and avoids a second definition
+  of the hierarchy; the cost is that three commands exit 3 until then.
 upstream: docs/prds/PRD-shirabe-dashboard-read.md
 ---
 
@@ -21,7 +48,7 @@ upstream: docs/prds/PRD-shirabe-dashboard-read.md
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
