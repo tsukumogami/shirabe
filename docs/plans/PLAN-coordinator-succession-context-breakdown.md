@@ -152,10 +152,10 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
     - A path in a private clone is `private-repo/<file name>`.
     - A path outside every clone is `<kind>/<file name>`, with the first kind that matches:
       - `plugin-file`: under `<home>/.claude/plugins`;
+      - `temp-file`: under the temporary directory, or holding a `tmp` directory part. For a path under `<home>`, only the part below `<home>` is tested for that part; any other path is tested whole. This covers the design's "a job's `tmp`" (`<home>/.claude/jobs/<id>/tmp`), which is why it comes before `runtime-file`. It doesn't let the directory a home sits in decide the kind: a test's home, like its fixture root, often sits under a temporary directory;
       - `runtime-file`: elsewhere under `<home>/.claude`;
       - `koto-store`: under `<home>/.koto`;
       - `brief-file`: a path with a `dispatch-briefs` directory part;
-      - `temp-file`: under the temporary directory, or a path with a `tmp` directory part;
       - `home-file`: elsewhere under `<home>`;
       - `system-file`: anything else.
     - The file name is tested against the deny patterns whole, then cut at 64 characters. A denied name is replaced by `redacted`.
@@ -170,7 +170,7 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
     - The coordinator's own blocks are `own/<block type>`: `own/text`, `own/tool_use` or `own/thinking`.
     - The session's first user line is `first-user-line`, and any other user text is `user-text`.
   - **Final mapping:** each result is mapped to `[A-Za-z0-9._:/@-]`, with any other character becoming `_`, and cut at 128 characters.
-- [ ] Eight new fixtures under `testdata/cuts/` each end in one compaction.
+- [ ] Nine new fixtures under `testdata/cuts/` each end in one compaction.
   - Each fixture has `transcript.jsonl`, `events.jsonl`, `workspace.tsv` and `expected.ndjson`. Where its rule needs files on disk, it also has a `tree.sh` that builds them under a root it's given.
   - Paths in `transcript.jsonl` and `workspace.tsv` are written with the placeholder `@ROOT@`.
   - Every fixture's workspace lists `@ROOT@/home/u/ws/public/pub` as public and `@ROOT@/home/u/ws/private/priv` as private, and its calls run with `cwd` `@ROOT@/home/u/ws/public/pub`.
@@ -204,6 +204,10 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
     - A `WebFetch` call is `WebFetch`.
     - A `Task` call is `Task`.
   - `label-marker-home`: a `Read` of `~/private-notes.txt` whose result holds the string `MARKER-7f3e` is `home-file/private-notes.txt`.
+  - `label-job-tmp`:
+    - A `Read` of `~/.claude/jobs/j1/tmp/scratch.txt` is `temp-file/scratch.txt`.
+    - A `Read` of `~/work/tmp/build.log` is `temp-file/build.log`.
+    - A `Read` of `~/.claude/settings.json` is `runtime-file/settings.json`.
 - [ ] On every fixture, no label contains the resolved fixture root, the string `MARKER-7f3e`, an `=`, or a character outside the `name` alphabet, and every label is 1 to 128 characters long.
 - [ ] The step 2 fixtures' `expected.ndjson` files gain their label fields, hand-computed with `--home /home/u --tmpdir /tmp-fixture`.
   - The "class breakdown" section of `cut-capture_test.sh` compares whole records with labels, and no longer drops `.label`.
@@ -229,7 +233,7 @@ cd skills/coordinate/scripts
 out=$(mktemp -d)
 for f in one-compaction fresh-compaction takeover-compaction compaction compaction-one-read wait-ticks \
     label-symlink-escape label-dotdot label-private-sibling label-dotenv label-long-name \
-    label-command-env label-mcp-tool label-marker-home; do
+    label-command-env label-mcp-tool label-marker-home label-job-tmp; do
   d=testdata/cuts/$f
   r=$(cd "$(mktemp -d)" && pwd -P)
   mkdir -p "$r/home/u" "$r/tmp"
@@ -257,7 +261,7 @@ Both test files end with `0 failed` and exit 0. Every `cmp` and every `diff` pri
 
 **Dependencies**: Step 2
 
-**Files**: `skills/coordinate/scripts/cut-breakdown.jq`, `skills/coordinate/scripts/cut-classes.tsv`, `skills/coordinate/scripts/cut-capture.sh`, `skills/coordinate/scripts/cut-capture_test.sh`, `skills/coordinate/scripts/testdata/cuts/` (eight new `label-*` fixtures and the label fields in the step 2 fixtures' `expected.ndjson`), `scripts/emit-event.sh`, `scripts/emit-event_test.sh`
+**Files**: `skills/coordinate/scripts/cut-breakdown.jq`, `skills/coordinate/scripts/cut-classes.tsv`, `skills/coordinate/scripts/cut-capture.sh`, `skills/coordinate/scripts/cut-capture_test.sh`, `skills/coordinate/scripts/testdata/cuts/` (nine new `label-*` fixtures and the label fields in the step 2 fixtures' `expected.ndjson`), `scripts/emit-event.sh`, `scripts/emit-event_test.sh`
 
 ### Step 4: Handovers and finishes are sent by the step that owns them
 
