@@ -478,19 +478,29 @@ the Security Considerations rely on it:
 
 1. A tool result's path is resolved (`~`, `..` and relative parts, against
    the entry's working directory). The repository set is every clone the
-   workspace lists, each with its visibility; a clone whose visibility can't
-   be read counts as private.
+   workspace lists, each with its visibility. A clone is public only when it
+   is listed under the workspace's exact public heading and doesn't declare
+   itself private; a clone whose visibility can't be read, or that sits under
+   any other or malformed heading, counts as private.
 2. A path inside a private clone is `private-repo/<file name>`.
 3. A path inside a public clone is its clone-relative path. A path outside
-   every clone is `<kind>/<file name>`, the kind one of `plugin-file` (under
-   the runtime's plugin directory), `runtime-file` (elsewhere under
-   `$HOME/.claude`), `koto-store` (under `$HOME/.koto`), `brief-file` (a niwa
-   dispatch brief), `temp-file` (under the system temporary directory or a
-   job's `tmp`), `home-file` (anything else under `$HOME`) and `system-file`
-   (anything else).
+   every clone is `<kind>/<file name>`, the kind the first that matches of
+   `plugin-file` (under the runtime's plugin directory), `temp-file` (under
+   the system temporary directory or a job's `tmp`, which sits under
+   `$HOME/.claude`), `runtime-file` (elsewhere under `$HOME/.claude`),
+   `koto-store` (under `$HOME/.koto`), `brief-file` (a niwa dispatch brief),
+   `home-file` (anything else under `$HOME`) and `system-file` (anything
+   else). A path that names no file of its own, such as a clone's root,
+   `$HOME`, the temporary directory or one of the runtime's base directories,
+   is labelled by its kind alone (`public-repo`, `private-repo`, or the kind
+   above), and so is a direct child of the runtime's projects directory,
+   whose name encodes a host path.
 4. In every path label the file name is cut at 64 characters, and a name
    matching a deny pattern in `cut-classes.tsv` (`.env*`, keys, certificates,
-   credential and token files) is replaced by `redacted`.
+   credential and token files) is replaced by `redacted`. Every path part a
+   label keeps is also replaced by `redacted` when one of its alphanumeric
+   tokens equals the account name (the base name of `$HOME`) or a private
+   clone's name.
 5. A command is labelled by its program when the program is on the known
    list in `cut-classes.tsv`, and `command/other` otherwise.
 6. A tool with no rule (web fetches, searches, agent calls, MCP tools) is its
