@@ -2331,7 +2331,8 @@ states:
     #      hosted-of-record route is closed       done_blocked
     #   5  a check timed out, none failed, and the route is open
     #                                             holds (the timed-out hold)
-    #   75 no result yet                          waits
+    #   75 no result yet, its run in flight       waits
+    #   6  no result and no run in flight         verification (re-entry)
     #   2  the result could not be read, or the supervisor stopped before
     #      every command ran                      holds
     # A stopped supervisor (a memory guard or a person killed it) is a hold,
@@ -2386,11 +2387,27 @@ states:
     # launcher reuses the stored result for this head and merge-base, so the
     # verdict holds at 5 again and nothing re-runs.
     #
+    # Exit 6 is the head that has nothing running for it (shirabe#2287). koto
+    # delivers a background run once per visit, as the action's outcome, and
+    # the tick that delivers it starts no other. When the head moves while a
+    # finished run of the older head sits unread, the next tick delivers that
+    # run and reads the verdict for the new head, which has no result and no
+    # supervisor; a 75 there would wait on nothing until the poll cap, holding
+    # the tick. The verdict asks run-verification.sh --in-flight instead and
+    # exits 6, and the gate-only edge on 6 re-enters this state. The re-entry
+    # is a new visit with no run of its own, so the same tick runs the
+    # default action, --start for the current head, and stops on
+    # `__action__ running`. koto enters a state at most once per tick, so the
+    # edge can't spin.
+    #
     # The 75 + rerun edge keeps the other order routable: run-verification.sh
-    # --archive --reason at the hold first, so the gate reads 75, then rerun.
-    # --start finds no result to archive, drops the request and starts the
-    # next attempt; beside a suite that is already running it drops the
-    # request and archives nothing.
+    # --archive --reason at the hold first, then rerun. With the archived
+    # result gone and no suite running the gate now reads 6, and the next
+    # tick re-enters and starts the next attempt by itself; the edge stays
+    # for a gate read while a suite is still running. --start finds no
+    # result to archive, drops the request and starts the next attempt;
+    # beside a suite that is already running it drops the request and
+    # archives nothing.
     #
     # route_reason_given exists because koto has no pattern on an accepted
     # string field: it reads this visit's submissions from the session log,
@@ -2507,6 +2524,11 @@ states:
       - target: implementation
         when:
           gates.verification_verdict.exit_code: 1
+      # No result and no run in flight for this head: re-enter, and the new
+      # visit starts --start for the current head in the same tick.
+      - target: verification
+        when:
+          gates.verification_verdict.exit_code: 6
       - target: done_blocked
         when:
           gates.verification_verdict.exit_code: 3
@@ -5223,7 +5245,11 @@ The first tick after the suite ends reads the verdict:
   open. This is the timed-out hold: no tick moves the run until you submit one of
   four values, described below. A failed check beside a timed-out one is exit 1,
   never 5, and can be re-run from `implementation` like any failure.
-- **exit 75**: no result for this head yet. The gate is pending: koto re-checks it
+- **exit 6**: no result for this head and no run in flight for it, as when the head
+  moved while an older head's finished run sat unread. koto re-enters this state on
+  its own and the same tick starts the run for the current head; you see the
+  `__action__` running wait. Nothing to submit.
+- **exit 75**: no result for this head yet, its run in flight. The gate is pending: koto re-checks it
   every 15 seconds for up to eight minutes of one tick, and the response says when
   to tick again (`poll.retry_after_secs`). Tick again with
   `koto next {{SESSION_NAME}} --no-cleanup`, submitting nothing; the wait lasts up to
@@ -5281,8 +5307,9 @@ archived the attempt yourself (see the end of the first item):
   attempts per head and merge-base. Over the cap the launcher drops the request and
   says the cap is spent, the hold comes back, and the gate's message offers only the
   other three values. A re-run after a whole-budget stop can take up to two more hours.
-  If you ran `run-verification.sh --archive --reason <text>` yourself first, the gate
-  reads exit 75; `rerun` is accepted there too and starts the next attempt.
+  If you ran `run-verification.sh --archive --reason <text>` yourself first, nothing
+  is in flight, so the gate reads exit 6 and the next tick starts the next attempt by
+  itself; `rerun` at exit 75 is still accepted and does the same.
 
 - `verification_status: hosted_of_record` with the reason in `detail` takes the
   route. It goes on to `verification_hosted` only while the `verification_route`

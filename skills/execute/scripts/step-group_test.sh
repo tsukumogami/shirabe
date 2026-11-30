@@ -640,6 +640,13 @@ echo 1 > "$STUB/verdict_rc"
 sg land "$SESSION" step-3 "$SHARED"
 expect "re-check: a failed verification at the rebased head answers round" 5 "outcome=round" "reason=verification:1"
 
+overlap recheck-f
+echo 6 > "$STUB/verdict_rc"
+sg land "$SESSION" step-3 "$SHARED"
+expect "re-check: no result and no run in flight is verifying, not a round" 4 "outcome=verifying"
+check "re-check: no run in flight starts verification again" \
+    '[ "$(grep -c "^run-verification --start --session recheck-f.step-3" "$STUB/log")" = 2 ]'
+
 overlap recheck-d
 (cd "$REPO" && printf 'deferred\n' | koto context add recheck-d.step-3 verification_deferral >/dev/null 2>&1)
 sg land "$SESSION" step-3 "$SHARED"

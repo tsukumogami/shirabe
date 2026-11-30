@@ -103,8 +103,9 @@
 #                           be); it waits for `check`
 #             landed     0  on the shared branch
 #             conflict   3  the rebase was aborted; the step is held
-#             verifying  4  the re-run verification has no verdict yet; run
-#                           `land` again later
+#             verifying  4  the re-run verification has no verdict yet (a
+#                           verdict with no run in flight starts one first);
+#                           run `land` again later
 #             round      5  the step lands through a fix round (see above);
 #                           reason=<why> says which
 #             wait       6  an earlier step of the group has not been rebased,
@@ -480,6 +481,11 @@ recheck() {
     case "$rc" in
         0) to_staged "$session" "$step" "$sha" ;;
         75) echo "outcome=verifying"; exit 4 ;;
+        # No result and no run in flight for this head: start one, as the
+        # work-on state does on 6, and wait on it.
+        6) (cd -- "$wt" && "$WORK_ON/run-verification.sh" --start --session "$child") >&2 \
+               || die 2 "run-verification.sh --start failed for $child at $sha"
+           echo "outcome=verifying"; exit 4 ;;
         2) die 2 "check-verification.sh could not read the result for $child at $sha" ;;
         *) to_round "$session" "$step" "$sha" "verification:$rc" ;;
     esac

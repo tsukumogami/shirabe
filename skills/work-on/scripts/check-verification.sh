@@ -17,8 +17,18 @@
 # A result computed against another merge-base is stale and reads as pending:
 # the next --start replaces it.
 #
+# Pending is only a wait while a run is in flight. koto delivers a background
+# run once per visit, and the tick that delivers it doesn't start another, so
+# a head that moved while an older head's finished run sat unread reaches this
+# gate with no result and no supervisor (shirabe#2287). Polling 75 then waits
+# on nothing until the poll cap. So with no result, `run-verification.sh
+# --in-flight` decides: a live supervisor of this head is 75, none is 6, and
+# the state re-enters itself on 6, whose new visit starts --start for the
+# current head in the same tick.
+#
 # Exit status:
-#   75  no result for this head yet; the gate waits
+#   75  no result for this head yet, and its run is in flight; the gate waits
+#   6   no result for this head and no run in flight; the state starts one
 #   0   every selected command ran and passed, or was carried from the run a
 #       fix round follows (outcome carried, which counts as passed), or every
 #       cause found is of a rule below the `block` stage
@@ -306,12 +316,30 @@ HEAD_SHA=$(printf '%s\n' "$LOC" | sed -n 1p)
 MB=$(printf '%s\n' "$LOC" | sed -n 2p)
 RESULT=$(printf '%s\n' "$LOC" | sed -n 3p)
 
-[ -e "$RESULT" ] || exit 75
+# pending: no result for this head and merge-base. 75 while a supervisor of
+# this head is running, which the gate waits on; 6 when none is, since then
+# nothing will ever write one (see the header) and the state must start a run.
+pending() {
+    local rc=0
+    if [ -n "$BASE_REF" ]; then
+        "$HERE/run-verification.sh" --in-flight --session "$SESSION" --base-ref "$BASE_REF" || rc=$?
+    else
+        "$HERE/run-verification.sh" --in-flight --session "$SESSION" || rc=$?
+    fi
+    case "$rc" in
+        0) exit 75 ;;
+        1) echo "check-verification: no result and no run in flight for $HEAD_SHA; start one" >&2
+           exit 6 ;;
+        *) exit 2 ;;
+    esac
+}
+
+[ -e "$RESULT" ] || pending
 [ -r "$RESULT" ] || undecided "the result $RESULT is not readable"
 jq -e --arg schema "$RESULT_SCHEMA" '.schema == $schema and (.commands | type) == "array"' "$RESULT" >/dev/null \
     || undecided "the result $RESULT is not a $RESULT_SCHEMA object"
 [ "$(jq -r .head "$RESULT")" = "$HEAD_SHA" ] || undecided "the result $RESULT is for another head"
-[ "$(jq -r .merge_base "$RESULT")" = "$MB" ] || exit 75
+[ "$(jq -r .merge_base "$RESULT")" = "$MB" ] || pending
 
 # A stopped supervisor is no verdict (see the header): hold, record nothing.
 if [ "$(jq -r .status "$RESULT")" = supervisor-error ]; then

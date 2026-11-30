@@ -125,6 +125,11 @@
 #   --locate --session <s> [--base-ref <ref>]
 #       Print three lines: the head, the merge-base, and the result file's
 #       path. check-verification.sh calls this so the path rules live here.
+#   --in-flight --session <s> [--base-ref <ref>]
+#       Exit 0 when a live supervisor of ours holds this head's lock, 1 when
+#       none does. Starts nothing and writes nothing. check-verification.sh
+#       asks it when there is no result for this head, so a head with no run
+#       in flight is told apart from one whose run hasn't finished yet.
 #   --plan --session <s> [--shared-branch <branch>] [--base-ref <ref>]
 #       VERIFICATION=auto's resolution, the routing gate of the work-on
 #       template's verification_plan state. Starts nothing and writes no
@@ -406,6 +411,7 @@ Usage: run-verification.sh --start --session <s> [--base-ref <ref>]
        run-verification.sh --hold --session <s> [--at-most <secs>] [--base-ref <ref>]
        run-verification.sh --archive --session <s> --reason <text> [--base-ref <ref>]
        run-verification.sh --locate --session <s> [--base-ref <ref>]
+       run-verification.sh --in-flight --session <s> [--base-ref <ref>]
        run-verification.sh --plan --session <s> [--shared-branch <branch>] [--base-ref <ref>]
        run-verification.sh --resolved --session <s> [--base-ref <ref>]
        run-verification.sh --twins --session <s> [--base-ref <ref>]
@@ -1360,7 +1366,7 @@ case "$MODE" in
     --await-removals)
         [ $# -eq 0 ] || { usage; exit 2; }
         await_removals_once ;;
-    --start|--hold|--locate|--archive|--plan|--resolved|--twins|--relevant) ;;
+    --start|--hold|--locate|--in-flight|--archive|--plan|--resolved|--twins|--relevant) ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;
 esac
@@ -1427,6 +1433,11 @@ resolve
 if [ "$MODE" = --locate ]; then
     printf '%s\n%s\n%s\n' "$HEAD_SHA" "$MB" "$RESULT"
     exit 0
+fi
+
+if [ "$MODE" = --in-flight ]; then
+    lock_live "$HEAD_DIR/lock" && exit 0
+    exit 1
 fi
 
 # --- --hold ------------------------------------------------------------------------------

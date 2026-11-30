@@ -359,7 +359,10 @@ echo "--- pass, pending, an older head"
 mkrepo pass "$(map "{\"ok\": $(rec "$WORKDIR/pass.rec" ok)}" '[]' '["ok"]')"
 change top.txt
 verdict s-pass
-expect_rc "no result yet" 75
+expect_rc "no result yet and no run in flight" 6
+"$START" --in-flight --session s-pass >/dev/null 2>&1
+[ $? -eq 1 ] && pass "--in-flight: no supervisor for this head exits 1" \
+    || fail "--in-flight with no supervisor did not exit 1"
 start s-pass
 settle s-pass
 expect_rc "every command passes" 0
@@ -371,7 +374,7 @@ same_laddered_verdict "a pass, laddered" s-pass
     || fail "verification_results.json was not recorded"
 change top.txt
 verdict s-pass
-expect_rc "a result for an older head only" 75
+expect_rc "a result for an older head only, no run in flight" 6
 
 echo "--- a failing command"
 mkrepo fail "$(map '{"bad": {"run": ["bin/fail.sh"]}}' '[]' '["bad"]')"
@@ -2594,7 +2597,8 @@ n=$(grep -c '^[[:space:]]*trap ' "$VERDICT")
 [ "$n" -eq 1 ] && pass "check-verification.sh sets one EXIT trap" \
     || fail "check-verification.sh sets $n traps"
 
-# The archive-first order: --archive at the hold, the gate reads 75, and the
+# The archive-first order: --archive at the hold, the gate reads 6 (no result
+# and no run in flight, so the state re-enters itself and starts one), and the
 # request that follows starts the next attempt with one ledger line for the
 # archived attempt.
 "$START" --archive --session s-holdrr --reason "the host was loaded again" >"$WORKDIR/archive.out" 2>"$WORKDIR/archive.err"
@@ -2607,7 +2611,7 @@ else
     fail "holdrr: --archive at the hold: exit $RC, stderr $(cat "$WORKDIR/archive.err"), ledger $(cat "$HR_LEDGER" 2>&1)"
 fi
 verdict s-holdrr
-expect_rc "holdrr: after --archive at the hold the gate waits" 75
+expect_rc "holdrr: after --archive at the hold, nothing in flight" 6
 cp "$HR_LEDGER" "$WORKDIR/holdrr.ledger"
 printf 'the host was loaded again\n' > "$HR_REQ"
 "$START" --start --session s-holdrr >"$WORKDIR/hr.out" 2>"$WORKDIR/hr.err"

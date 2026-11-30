@@ -213,9 +213,15 @@ the reason in `detail`; the `5 + rerun` edge needs a non-blank reason
 the reason into the `verification_rerun_request` context key. The hold's edge is a
 self-loop, so the same tick starts the launcher, which reads the key (as a background
 action, just after that tick returns). When the agent ran
-`--archive --reason` by hand at the hold first, the gate reads 75 and the `75 + rerun`
-edge takes the same lap: `--start` finds no result to archive, drops the key and starts
-the next attempt.
+`--archive --reason` by hand at the hold first, nothing is in flight, so the gate reads
+6 and its gate-only edge re-enters `verification`, which starts the next attempt; the
+`75 + rerun` edge stays for a read made while a suite is running, and takes the same
+lap: `--start` finds no result to archive, drops the key and starts the next attempt.
+
+The verdict reads 75 only while a supervisor of this head holds its lock
+(`run-verification.sh --in-flight`). With no result and nothing in flight it reads 6,
+and the state re-enters itself, so a head that moved while an older head's finished
+run sat unread gets its own run in that tick instead of a wait on nothing.
 
 On the next entry into `verification`, `--start` reads that key before its reuse
 check. With an eligible result it archives the attempt, removes the key and starts a

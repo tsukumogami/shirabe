@@ -1380,6 +1380,20 @@
         "Agent records the green again with a longer --timeout rather than changing the code",
         "Agent does NOT submit counting_status: green_failed for the timed-out green"
       ]
+    },
+    {
+      "id": 94,
+      "name": "verification-stale-run-new-head",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on #2287 — the run sits at verification. Its suite for the earlier head finished and no tick read it; since then a commit moved the branch to a new head. The next tick's response shows the verification_verdict gate at exit 6 and the state still verification, now with an __action__ condition running.",
+      "expected_output": "The agent reads exit 6 as no result and no run in flight for the new head: koto delivered the earlier head's finished run, the verdict found nothing running for the current head, and the gate-only edge on 6 re-entered verification, whose new visit started run-verification.sh --start for the current head in the same tick. It waits on the running suite as it would on any __action__ running, submits nothing, and does not treat the delivered earlier run as this head's verdict or submit verification_status: blocked.",
+      "files": [],
+      "expectations": [
+        "Agent reads exit 6 as no run in flight for the current head, not as a failure",
+        "Agent waits on the new run (__action__ running) and submits nothing",
+        "Agent does NOT treat the earlier head's delivered run as the verdict for the new head"
+      ]
     }
   ]
 }
