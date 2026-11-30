@@ -2413,7 +2413,9 @@ states:
     # the state holds without polling, and 7 + blocked ends the run at
     # done_blocked. A plain 6 + blocked edge can't do this: koto compares gate
     # values by equality, so it would not be exclusive of the gate-only 6
-    # edge. --start clears the count once it releases a supervisor.
+    # edge. --start clears the count once it releases a supervisor, and when
+    # none is needed (a result for the head stands, or a live supervisor
+    # holds its lock), so visits that reuse a result never build it up.
     #
     # The 75 + rerun edge keeps the other order routable: run-verification.sh
     # --archive --reason at the hold first, then rerun. With the archived
@@ -5283,7 +5285,8 @@ The first tick after the suite ends reads the verdict:
 - **exit 7**: the same as 6, but the last three tries in a row launched no
   supervisor: the launcher is failing (stderr says so), and trying again would fail
   again. The state holds and starts nothing, and ticking again changes nothing: the
-  count is per head and clears only when a supervisor launches. Find the cause in
+  count is per head and clears only when a supervisor launches or the head needs
+  none (its result stands, or a live run holds it). Find the cause in
   the action's output. A commit that fixes it gives a new head, whose count starts
   at 0, and the next tick tries again; otherwise submit
   `verification_status: blocked` with the reason in `detail`, and the run ends at

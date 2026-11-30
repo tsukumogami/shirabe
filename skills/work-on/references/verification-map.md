@@ -227,7 +227,9 @@ A launcher that never starts can't loop on this. koto skips a state's gates when
 action fails and starts the action again on the next tick, with no limit, so the
 action bounds itself: before `--start` it runs `run-verification.sh --launch`, which
 counts the attempt per head, and `--start` clears the count once it has released a
-supervisor. After three attempts that released none, `--launch` exits 1 and the
+supervisor, or when none was needed: a result for the head stands, or a live
+supervisor holds its lock. After three attempts that launched nothing a run needed,
+`--launch` exits 1 and the
 action exits 0 without starting anything, so the gates run, and the verdict, reading
 the same count (`--launch-check`), reads 7: the launcher is failing, the state holds
 rather than trying again, and `verification_status: blocked` ends the run. A new head

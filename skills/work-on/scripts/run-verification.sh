@@ -141,8 +141,10 @@
 #       one. So the launcher is tried at most 3 times, and then the action
 #       succeeds without launching, the gates run, and the verdict exits 7.
 #       The file lives in the head's own directory, so a new head starts at
-#       0; --start removes it once it has released a supervisor, so the count
-#       is of launch attempts in a row that released none.
+#       0; --start removes it once it has released a supervisor, and on every
+#       exit where none was needed (a result for the head stands, or a live
+#       supervisor holds its lock), so the count is of launch attempts in a
+#       row that launched nothing a run needed.
 #   --launch-check --session <s> [--base-ref <ref>]
 #       The same cap, read only: exit 0 under it, 1 at it, 2 on an error.
 #       The verdict gate asks it to tell a launcher at its cap (7) from a
@@ -660,6 +662,20 @@ now_iso() {
     date -u +%Y-%m-%dT%H:%M:%SZ
 }
 
+# start_settled: end --start with exit 0 when the head needs no new launch: a
+# result for it stands, or a live supervisor holds its lock. The launch count
+# (--launch) bounds attempts that launched nothing; these launched nothing
+# because nothing was needed, so the count starts over here as well as on a
+# release. Without this, a head whose result is reused on each visit, or one
+# re-entered while its suite runs, builds up the count until --launch stops
+# a healthy run's next --start, a pending rerun request with it. An exit that
+# launched nothing and settled nothing, such as a lock that can't be created,
+# keeps the count.
+start_settled() {
+    rm -f "$HEAD_DIR/launches"
+    exit 0
+}
+
 # settle <status> <detail> [<commands json>]: write a result that needs no run.
 settle() {
     write_result "$RESULT" "$(jq -cn --arg schema "$RESULT_SCHEMA" --arg head "$HEAD_SHA" --arg mb "$MB" \
@@ -667,7 +683,7 @@ settle() {
         '{schema: $schema, head: $head, merge_base: $mb, status: $status, detail: $detail, finished_at: $fin,
           commands: $commands}')" \
         || die "could not write $RESULT"
-    exit 0
+    start_settled
 }
 
 # prune: keep the KEEP_HEADS most recently modified head directories.
@@ -2078,11 +2094,11 @@ consume_request
 #    which the next start re-checks once the tree is clean.
 if [ -f "$RESULT" ]; then
     if jq -e --arg mb "$MB" '.merge_base == $mb and .status != "dirty-tree"' "$RESULT" >/dev/null; then
-        exit 0
+        start_settled
     fi
     # Another process's lock, not one this process holds: consume_request
     # releases its hold, but a lock naming this pid must never stop the start.
-    lock_other "$HEAD_DIR/lock" && exit 0
+    lock_other "$HEAD_DIR/lock" && start_settled
     rm -f "$RESULT"
 fi
 
@@ -2139,7 +2155,7 @@ carry
 #    reads as stale while a run is live.
 LOCK="$HEAD_DIR/lock"
 test_pause lock
-lock_other "$LOCK" && exit 0
+lock_other "$LOCK" && start_settled
 
 BUDGET=${SHIRABE_VERIFICATION_BUDGET_SECS:-$BUDGET_SECS}
 case "$BUDGET" in ''|*[!0-9]*|0) BUDGET=$BUDGET_SECS ;; esac
@@ -2184,6 +2200,9 @@ held_abort() {
 
 if ! lock_take "$LOCK" "$SUP"; then
     held_abort
+    # A live holder is a run for the head; a lock that couldn't be created
+    # at all launched nothing, so the count stays.
+    [ -n "$LOCK_HOLDER" ] && start_settled
     exit 0
 fi
 
@@ -2191,7 +2210,7 @@ fi
 # removed its lock, so the check made again under the lock is exact.
 if [ -f "$RESULT" ] && jq -e --arg mb "$MB" '.merge_base == $mb and .status != "dirty-tree"' "$RESULT" >/dev/null; then
     held_abort
-    exit 0
+    start_settled
 fi
 
 # This run's attempt folder: the next free number, created here under the
@@ -2214,8 +2233,9 @@ jq -cn --arg root "$ROOT" --arg head "$HEAD_SHA" --arg mb "$MB" --argjson inv "$
 test_pause held
 printf 'go\n' >&3 || { held_abort; die "could not release the supervisor"; }
 exec 3>&-
-# A supervisor is out: the head's launch count (--launch) starts over. Only
-# here, so a --start that fails before this point never resets it.
+# A supervisor is out: the head's launch count (--launch) starts over. Here
+# and in start_settled only, so a --start that fails, or one that launches
+# nothing a run needed, never resets it.
 rm -f "$HEAD_DIR/launches"
 test_pause started
 exit 0

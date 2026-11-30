@@ -2201,6 +2201,81 @@ fi
     && pass "the second archive moves result.json into attempts/2/" \
     || fail "attempts/2/ after the second archive: $(ls "$HD/attempts/2" 2>&1 | tr '\n' ' ')"
 
+# The launch count across --start exits that need no launch. The action runs
+# --launch before every --start. A visit whose --start reuses the head's
+# result, or finds a live supervisor holding its lock, launched nothing
+# because nothing was needed, and clears the count: three such visits must
+# not leave the next --launch at its cap, which would skip the --start that
+# consumes a pending re-run request.
+echo "--- the launch count after a reused result or a live lock"
+mkrepo lcreuse "$(map '{"bad": {"run": ["bin/fail.sh"]}}' '[]' '["bad"]')"
+change top.txt
+start s-lcreuse
+settle s-lcreuse
+expect_rc "launch count: a failed result to reuse" 1
+HD=$(head_dir s-lcreuse)
+BAD=""
+for i in 1 2 3; do
+    launch s-lcreuse
+    [ "$RC" -eq 0 ] || BAD="$BAD visit$i:launch=$RC"
+    "$START" --start --session s-lcreuse >/dev/null 2>"$WORKDIR/lc.err" || BAD="$BAD visit$i:start=$?"
+    [ ! -e "$HD/launches" ] || BAD="$BAD visit$i:count=$(grep -c . "$HD/launches")"
+done
+[ -z "$BAD" ] && pass "launch count: each --start that reuses the head's result clears the count" \
+    || fail "launch count: visits that reused the result:$BAD"
+mkdir -p "$KOTO_STUB_STORE/s-lcreuse"
+printf 'flaky after reuse\n' > "$KOTO_STUB_STORE/s-lcreuse/verification_rerun_request"
+launch s-lcreuse
+expect_rc "launch count: after three reused visits, the next --launch is under the cap" 0
+"$START" --start --session s-lcreuse >/dev/null 2>"$WORKDIR/lc.err"
+RC=$?
+[ "$RC" -eq 0 ] && [ ! -e "$KOTO_STUB_STORE/s-lcreuse/verification_rerun_request" ] \
+    && [ -f "$HD/attempts/1/result.json" ] \
+    && pass "launch count: the re-run request after reused visits is consumed and the failure archived" \
+    || fail "launch count: the re-run request after reused visits: --start exit $RC, request $(cat "$KOTO_STUB_STORE/s-lcreuse/verification_rerun_request" 2>&1), $(ls -R "$HD" 2>&1 | tr '\n' ' ')"
+settle s-lcreuse
+expect_rc "launch count: the re-run's suite ran and settled" 1
+[ -f "$HD/attempts/2/0-bad.log" ] && pass "launch count: the re-run's logs are under attempts/2/" \
+    || fail "launch count: no attempts/2/ after the re-run: $(ls -R "$HD" 2>&1 | tr '\n' ' ')"
+
+mkrepo lclock "$(map '{"slow": {"run": ["bin/slow.sh"], "timeout_secs": 60}}' '[]' '["slow"]')"
+change top.txt
+start s-lclock
+HD=$(head_dir s-lclock)
+n=0
+while [ ! -e "$HD/attempts/1/0-slow.log" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+SUP=$(readlink "$HD/lock" 2>/dev/null)
+SLOWPID=""
+command -v pgrep >/dev/null 2>&1 && SLOWPID=$(pgrep -f "$WORKDIR/r-lclock/bin/slow.sh" 2>/dev/null | head -n 1)
+if [ -n "$SUP" ] && kill -0 "$SUP" 2>/dev/null; then
+    BAD=""
+    for i in 1 2 3; do
+        launch s-lclock
+        [ "$RC" -eq 0 ] || BAD="$BAD visit$i:launch=$RC"
+        "$START" --start --session s-lclock >/dev/null 2>"$WORKDIR/lc.err" || BAD="$BAD visit$i:start=$?"
+        [ ! -e "$HD/launches" ] || BAD="$BAD visit$i:count=$(grep -c . "$HD/launches")"
+    done
+    [ "$(readlink "$HD/lock" 2>/dev/null)" = "$SUP" ] || BAD="$BAD lock=$(readlink "$HD/lock" 2>&1)"
+    [ -z "$BAD" ] && pass "launch count: each --start that finds a live supervisor clears the count and leaves its lock" \
+        || fail "launch count: visits during a live run:$BAD"
+    mkdir -p "$KOTO_STUB_STORE/s-lclock"
+    printf 'rerun while running\n' > "$KOTO_STUB_STORE/s-lclock/verification_rerun_request"
+    launch s-lclock
+    expect_rc "launch count: after three visits during a live run, the next --launch is under the cap" 0
+    "$START" --start --session s-lclock >/dev/null 2>"$WORKDIR/lc.err"
+    RC=$?
+    [ "$RC" -eq 0 ] && [ ! -e "$KOTO_STUB_STORE/s-lclock/verification_rerun_request" ] \
+        && grep -q -F 'rerun request dropped' "$WORKDIR/lc.err" \
+        && pass "launch count: the re-run request during a live run reaches --start, which drops it as the live run requires" \
+        || fail "launch count: the re-run request during a live run: --start exit $RC, stderr $(cat "$WORKDIR/lc.err")"
+    kill -TERM "$SUP" 2>/dev/null
+    n=0
+    while kill -0 "$SUP" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+else
+    fail "launch count: the slow suite never started (supervisor [$SUP])"
+fi
+[ -n "$SLOWPID" ] && kill -KILL -- "-$SLOWPID" 2>/dev/null
+
 # Ledger lines for another head or another merge-base do not count toward
 # this head's attempt number.
 mkrepo arcother "$(map '{"bad": {"run": ["bin/fail.sh"]}}' '[]' '["bad"]')"

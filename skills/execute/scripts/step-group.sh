@@ -486,9 +486,11 @@ recheck() {
         6) (cd -- "$wt" && "$WORK_ON/run-verification.sh" --start --session "$child") >&2 \
                || die 2 "run-verification.sh --start failed for $child at $sha"
            echo "outcome=verifying"; exit 4 ;;
-        # The launcher started no supervisor in three tries in a row: starting
-        # it again would fail again, so stop here, as work-on's 7 + blocked does.
-        7) die 2 "run-verification.sh launched no run for $child at $sha in 3 tries; the launcher is failing" ;;
+        # The child's work-on action counted its cap of launch attempts at
+        # this head with none launching a supervisor (run-verification.sh
+        # --launch; this script counts none of its own). Starting it again
+        # would fail again, so stop here, as work-on's 7 + blocked does.
+        7) die 2 "run-verification.sh is at its launch cap for $child at $sha: the child's attempts launched no run; the launcher is failing" ;;
         2) die 2 "check-verification.sh could not read the result for $child at $sha" ;;
         *) to_round "$session" "$step" "$sha" "verification:$rc" ;;
     esac
