@@ -319,6 +319,11 @@ RESULT=$(printf '%s\n' "$LOC" | sed -n 3p)
 # pending: no result for this head and merge-base. 75 while a supervisor of
 # this head is running, which the gate waits on; 6 when none is, since then
 # nothing will ever write one (see the header) and the state must start a run.
+#
+# A supervisor can finish between the read above and the lock read here: it
+# writes its result, then removes its lock. So when no lock is live the result
+# is read again; one there now for this merge-base was written by the run just
+# ended, and the gate reads it on its next poll (75), never 6.
 pending() {
     local rc=0
     if [ -n "$BASE_REF" ]; then
@@ -328,7 +333,10 @@ pending() {
     fi
     case "$rc" in
         0) exit 75 ;;
-        1) echo "check-verification: no result and no run in flight for $HEAD_SHA; start one" >&2
+        1) if [ -e "$RESULT" ] && [ "$(jq -r .merge_base "$RESULT" 2>/dev/null)" = "$MB" ]; then
+               exit 75
+           fi
+           echo "check-verification: no result and no run in flight for $HEAD_SHA; start one" >&2
            exit 6 ;;
         *) exit 2 ;;
     esac
