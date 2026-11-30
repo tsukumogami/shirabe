@@ -76,7 +76,7 @@ producer (R24, R36, AC24, AC50, AC51, AC61).
 first and stops at the window's edge or at `--limit` (default 1,000),
 reporting the count it didn't read (R4). Candidates are picked from the
 store's list of session names alone, by name shape, before any session file
-is opened; only a candidate's machine id is read before deciding it belongs
+is opened; only the machine a candidate records is read before deciding it belongs
 to this host (R3). When 5,000 non-candidate sessions are added to a store of
 about ten thousand, the listing's and the seat view's medians must stay
 within 25 percent or 200 milliseconds of their earlier times (R29, AC28). The
@@ -116,8 +116,8 @@ From the requirements:
   changes values only by truncating, stripping control sequences and showing
   ages (R16, R17, R24).
 - **Cost bounded by candidates, not by the store.** Name-shape filtering
-  opens no file; the machine id is the only read a non-host candidate costs;
-  the seat view opens only files of sessions in its tree (R3, R6, R29).
+  opens no file; the recorded machine is the only read a non-host candidate
+  costs; the seat view opens only files of sessions in its tree (R3, R6, R29).
 - **Nothing written, nothing networked.** No koto write, no agent asked, no
   skill or template change, no network call, no niwa dependency (R28, R30,
   R32).
@@ -213,7 +213,21 @@ for this feature.
   full event list decides, so an import lands on the right machine. A session
   that records no machine counts as this host's on a local store, where only
   this host writes, and as another machine's on a local mirror, failing
-  closed. The envelope's `host` carries the host's machine name.
+  closed. The envelope's `host` carries the machine id from koto's config
+  (`[machine] id`, which koto derives from the host name when the config has
+  none), so a reader sees the identity the PRD names even though the match is
+  on the name.
+- **When names collide or change.** Matching by name has two failure cases.
+  Two machines that share a name (the same short host name, or the same
+  `KOTO_MACHINE_NAME`) look like one machine on a cloud host's mirror: the
+  other machine's sessions appear as this host's, and nothing in the
+  document can tell them apart. When this host's name changes (a host rename,
+  an edit to `machine.name`), sessions recorded under the old name count as
+  another machine's: they leave the listing and the seat view, and
+  `--session` exits 4 for them. That case fails closed, hiding rows rather
+  than misattributing them, and setting the old name back restores them. The
+  reference page states both cases and tells operators to give each machine
+  a distinct name.
 - **Last write.** A stat of each candidate's log orders the newest-first walk
   and pre-filters the window, since the modification time is an upper bound
   on the last write. The reported `last_write`, the window test and the
@@ -584,7 +598,10 @@ reference page and the PRD's next revision should carry them:
   crate walk once it ships.
 - **The machine is matched by name.** R3 and R19 speak of the koto machine
   id, but a session records only the name of the machine that wrote it, so
-  `host` and every match use koto's machine name.
+  every match uses koto's machine name while `host` still carries the id
+  from koto's config. A name shared by two machines merges them on a mirror,
+  and a renamed host loses its older sessions until the name is set back
+  (Decision 1 states both cases).
 - **The visibility lists feed `change_token`.** R19 names only session files
   and candidate names as inputs. An edit to a list changes which rows a
   document shows, so leaving the lists out would let a client keep showing a
@@ -652,7 +669,7 @@ stderr and exits 1.
 ```rust
 trait StoreReader {
     fn backend(&self) -> Result<Backend, ReadError>;          // local | local mirror
-    fn host_machine(&self) -> Result<String, ReadError>;      // koto's machine-name rule
+    fn host_machine(&self) -> Result<HostMachine, ReadError>; // name by koto's rule, id from koto's config
     fn session_names(&self) -> Result<Vec<String>, ReadError>;            // names_with_prefix
     fn head(&self, session: &str) -> Result<Head, ReadError>;             // header + line 2
     fn log_stat(&self, session: &str) -> Result<LogStat, ReadError>;      // size, mtime
@@ -818,6 +835,9 @@ Not written yet: a later /design phase replaces this line.
 - A session that records no machine never appears on a cloud host's mirror;
   on the reference store all such sessions are older than the seven-day
   window, but `--session` can't open them there.
+- Matching by machine name trusts names to be unique and stable: two machines
+  sharing a name merge on a mirror, and a renamed host hides its older
+  sessions.
 - Every document field is a declared type, so each additive change touches
   code, the page and the goldens.
 - Four departures from the PRD's letter (seat reads in shirabe, origin and
@@ -833,6 +853,8 @@ Not written yet: a later /design phase replaces this line.
   change fails a test rather than a client.
 - The machine-name rule is a few lines with a test that compares it to
   koto's own output on the same configuration.
+- A distinct machine name per host avoids the merge, and the reference page
+  says so; a rename fails closed, so it hides rows rather than exposing them.
 - Each departure keeps the requirement it bends: one definition of a seat,
   no network, every row about this host, and no stale redaction.
 - The page tests make each additive change a short checklist that a missed
