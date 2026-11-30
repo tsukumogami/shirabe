@@ -41,14 +41,25 @@ shirabe question pending [--in <session>]
 A non-zero exit is a failed listing, not an empty one: report its error and
 stop the pass. Never say nothing is pending.
 
-Print what it returns, each part under its own heading and each marked empty
-when there is nothing: the open questions (`questions`, each with its age,
-who it waits on, the session that raised it, its label, its waiting work
-items, its standing mark and whether it comes from below), `needs`, `held`,
-`provisional`, `unseen` and `incomplete`. Flag any question whose
-`other_person` is true: it waits on a person other than `owner`. When
-`provisional_error` or `unseen_error` is set, say that part is unknown, not
-empty.
+When `listing` is `partial`, say so first, in plain words, before any part:
+the listing is incomplete, and it names each part in `unread` with the
+message from its `<part>_error`. For example: "This listing is partial: the
+session's position could not be read (koto timed out), so what is open below
+it, provisional decisions and answers are unknown." A part that wasn't read
+is unknown, never empty: don't mark it empty and don't say nothing is pending
+there. When `below` is null on the questions, say whether each comes from
+below isn't known.
+
+Then print what it returns, each part under its own heading and each marked
+empty when there is nothing. Put what waits on the owner first: the `needs`,
+then the open questions whose `for_owner` is true, then the other open
+questions (`questions`, each with its age, who it waits on, the session that
+raised it, its label, its waiting work items, its standing mark and whether
+it comes from below), then `held`, `provisional`, `answered`, `unseen` and
+`incomplete`. Flag any question whose `other_person` is true: it waits on a
+person other than `owner`.
+
+A partial listing doesn't stop the pass: go on with what it lists.
 
 The listing writes nothing. When the pass can go no further (a later step
 says when), the list is the whole of it.
@@ -91,7 +102,10 @@ shirabe question render --person owner [--in <session>]
 
 It presents the questions waiting on the owner and those this session sent
 up, wherever they wait now. Exit 9 means no person can answer in this turn:
-the questions wait on the record. Say so and stop the pass here. Otherwise
+the questions wait on the record. Say so and stop the pass here. When its
+`listing` is `partial`, say first that it may not hold every question this
+session sent up, naming each part in `unread`, and present what it printed
+all the same. Otherwise
 put each prompt's `questions` to the question tool exactly as printed, one
 prompt at a time, in the order printed. Then record each of its `identities`
 from the prompt that was answered:

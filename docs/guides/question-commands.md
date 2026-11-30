@@ -43,6 +43,9 @@ command exits 6 on a timeout, or with the failure's own code (4) on any other
 koto failure, and prints no listing. It never reads that as a question with
 missing content, an unrecorded origin or an unheld dependency. Only koto's own
 not-found answer (`decision_not_found`) puts a question under `incomplete`.
+`pending` and `render --person owner` stop this way only on the reads they
+must have; the reads past those degrade the listing instead, as the
+[pending](#shirabe-question-pending) section says.
 
 A session or anchor name given to any subcommand (`--in`, `--at`, the session
 in `--attempt`) must have koto's session-name shape: a letter or digit first,
@@ -148,13 +151,13 @@ just recorded, with a reason naming the failed write, and exits 4.
 shirabe question pending [--in <session>] [--person owner | --at <session-or-anchor>]
 ```
 
-With neither flag it lists both sets, each question once. It reads only: it
-runs one `koto decisions open --person` and one `koto decisions open --at`, and
-never `koto next`. With no position at all (no `--in` and no anchor for the
-harness session yet) it lists what waits on the owner alone.
+With neither flag it lists both sets, each question once. It reads only, and
+never runs `koto next`. With no position at all (no `--in` and no anchor for
+the harness session yet) it lists what waits on the owner alone.
 
-Output: `in` (the position read, or null), `questions`, `needs`, `held`,
-`incomplete`, `provisional`, `answered` and `unseen`. `needs` holds each
+Output: `in` (the position read, or null), `listing`, `unread`, `questions`,
+`needs`, `held`, `incomplete`, `provisional`, `answered` and `unseen`, and an
+error field for each part that can go unread. `needs` holds each
 open need addressed to the owner (a credential, a reserved step), apart from
 the questions a prompt presents; `render --need` gives its prompt.
 `provisional` is what `shirabe question provisional --awaiting-review` lists
@@ -184,13 +187,57 @@ question raised there, that no decision in its run cites yet, each with
 `answer` (`<session>:<id>`), `reading` and `time` as koto prints them.
 `shirabe question seen` takes one off the list.
 
-`answered` and `unseen` come from one `koto decisions precedent --person owner
---chain <session>` read. When that read fails, `pending` still exits 0 with
-the open questions listed: `unseen` is null, never an empty list, and
-`unseen_error` carries koto's `code` and a `message`; `answered` then holds
-only the answers to questions the session raised. When the read works,
-`unseen_error` is null. A caller that acts on the owner's answers checks
-`unseen_error` and treats a null `unseen` as unknown, not as none.
+### When a read fails
+
+The reads `pending` must have come first, and any failure among them fails
+the command as above: `koto decisions open --person owner` (with
+`--person owner`, or with neither flag), `koto decisions open --at` (when
+`--at` is given), and each listed question's own reads (its history, its
+stored content, the question it depends on and its raiser's origin).
+
+Every other read is one the listing can do without, and they share one
+20-second deadline that starts once the required reads are done:
+
+| Part | Read |
+|------|------|
+| `in` | the position: `koto session list`, then `koto session hierarchy`; not read when `--in` is given |
+| `below` | `koto decisions open --at <position>`, with neither flag, and the reads of each question only it lists |
+| `provisional` | `koto decisions attempts --at <position> --awaiting-review` |
+| `answered`, `unseen` | `koto decisions precedent --person owner --chain <position>`, and the walks it takes to place each answer |
+| `answered` | `koto decisions list --kind=escalate <position>`, and each listed question's history |
+
+The position is read first. The others then run side by side, since koto's
+reads don't wait on each other. Each call is still held to its 10 seconds,
+or to the time left before the deadline when that's shorter; a call is not
+started once the deadline has passed. So a listing takes the required reads
+plus at most 20 seconds.
+
+A part that isn't read never shows as an empty list. `listing` is `complete`
+when every part was read and `partial` otherwise, and `unread` names the parts
+not read, in the order `in`, `below`, `provisional`, `answered`, `unseen`.
+Each part has its own error field (`in_error`, `below_error`,
+`provisional_error`, `answered_error`, `unseen_error`): null when the part was
+read, else koto's `code` and a `message` naming what was not read and why. A
+read stopped at its bound carries `koto_timeout`. When the part failed, the
+command still exits 0 with what it did read:
+
+- **The position can't be resolved:** `in` is null with `in_error`, and
+  `provisional`, `answered` and `unseen` are null, each with an error carrying
+  the position's code. With neither flag, `below_error` is set as well. A null
+  `in` with a null `in_error` still means there's no position at all, and
+  that listing is complete.
+- **What is open below isn't read:** the owner's questions are listed with
+  `relation` and `below` null, since neither is known.
+- **The precedent read or one of its walks fails:** `answered` and `unseen`
+  are both null with the same error, since an `answered` without the owner's
+  answers would read as complete.
+- **`koto decisions list` fails:** `answered` is null, and `unseen` is still
+  listed.
+
+`passed_up` is null on every question when the position can't be resolved.
+
+A caller checks `listing` before treating the listing as complete, and
+treats a null part as unknown, not as none.
 
 Raise times order as instants: koto's times are parsed, their fraction
 included, so times written at different precisions compare by the moment they
@@ -213,6 +260,13 @@ raised that its manager passed on to the director is presented at the worker,
 so a person there can answer it; `answer` closes it at every level, and the
 sessions above read the answer as unseen. A question waiting on the session
 itself is left to `settle` or `pass-up`, never presented.
+
+What waits on the owner is a required read, as for `pending`. The position
+and what is open at and below it are read under `pending`'s 20-second
+deadline: when either isn't read, what waits on the owner is still presented,
+and the output carries `listing` (`partial`), `unread`, `in_error` and
+`below_error` as `pending` does. A question this session sent up is then
+presented only when it also waits on the owner.
 
 `--person owner` and `--need` print input for the question tool, so they make
 the check the question guard makes before a prompt opens. In a session that
