@@ -508,7 +508,9 @@ fn a_content_read_that_hangs_stops_the_command_and_lists_nothing_incomplete() {
 
     // render --person owner presents what it could read, which here is
     // nothing: every question is named unread, inside one 20-second budget,
-    // and none is listed as incomplete.
+    // and none is listed as incomplete. The budget alone is 20 seconds, so
+    // the bound is above it; it stays under the 40 that a 10-second stop per
+    // question would take, which is what it tells apart.
     let (j, text, took) = timed(&s, &["render", "--person", "owner"], 0);
     assert!(
         took < std::time::Duration::from_secs(35),

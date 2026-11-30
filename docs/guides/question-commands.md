@@ -64,9 +64,11 @@ resolution included, and so do `render --person owner`'s reads past the list
 of what waits on the owner, the same 20 seconds `pending` gives its own. A
 read is held to whichever ends first, the 10 seconds or what is left of the
 budget, and one the budget has run out for isn't started. The write is never
-held to the budget: it gets its own 10 seconds. So a person waits at most
-about 30 seconds for `answer` or `settle` (the 10-second open read and the
-budget for `render`), however large the store.
+held to the budget: it gets its own 10 seconds. So, however large the store,
+a person waits at most about 30 seconds for `answer` or `settle` (the
+20-second budget and the 10-second write), and about 30 for
+`render --person owner` (the 10-second list of what waits on the owner and
+the 20-second budget).
 
 **koto's own deadline.** koto is to take a per-call read deadline as a flag on
 `decisions list`, `show` and `open` (tsukumogami/koto#846). When the installed
@@ -344,8 +346,9 @@ hex characters of the SHA-256 of the identity), and the question is named in
 `derived_headers`. koto checks an answer's prompt against the question
 itself, so a derived header that ever differs from koto's makes koto refuse
 the answer (`prompt_unverified`), and the answer stays owed rather than
-recorded against another question. The fallback is there only until
-tsukumogami/koto#841 is released and backfilled.
+recorded against another question: `answer` exits 4, the question stays
+open, and it is presented again once its header reads. The fallback is there
+only until tsukumogami/koto#841 is released and backfilled.
 
 `--person owner` and `--need` print input for the question tool, so they make
 the check the question guard makes before a prompt opens. In a session that

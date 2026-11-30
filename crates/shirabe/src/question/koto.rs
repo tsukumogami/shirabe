@@ -110,8 +110,10 @@ pub const DEADLINE_FLAG: &str = "--deadline-secs";
 pub const DEADLINE_EXIT: i32 = 124;
 /// The `code` koto prints for it.
 pub const DEADLINE_CODE: &str = "deadline_exceeded";
-/// The newest koto known not to offer the flag. A koto at or below it is
-/// never asked, so a koto without the flag costs no extra call.
+/// The newest koto known not to offer the flag: the latest koto release
+/// while koto#846 was still open, so no release up to it has the flag. A
+/// koto at or below it is never asked, so a koto without the flag costs no
+/// extra call.
 const DEADLINE_UNOFFERED_THROUGH: [u64; 3] = [0, 44, 1];
 /// How long past koto's own deadline the process is still let run, so
 /// koto's exit arrives before shirabe's stop.
@@ -121,8 +123,11 @@ static OFFERED: OnceLock<bool> = OnceLock::new();
 
 /// Whether the installed koto takes [`DEADLINE_FLAG`] on the decisions
 /// reads: asked once per process, from `koto decisions show --help`, and
-/// only of a koto newer than [`DEADLINE_UNOFFERED_THROUGH`]. A koto whose
-/// version was not read, or whose help can't be read, is taken not to.
+/// only of a koto newer than [`DEADLINE_UNOFFERED_THROUGH`]. The ask is
+/// held to the same bound as any other call (`bound_now`), so under [`by`]
+/// it spends the shared budget rather than adding to it. A koto whose
+/// version was not read, or whose help can't be read in time, is taken not
+/// to.
 fn deadline_offered() -> bool {
     *OFFERED.get_or_init(|| {
         let Some(&(have, _)) = INSTALLED.get() else {
@@ -131,7 +136,10 @@ fn deadline_offered() -> bool {
         if have <= DEADLINE_UNOFFERED_THROUGH {
             return false;
         }
-        match exec_for(&["decisions", "show", "--help"], CALL_TIMEOUT) {
+        let Some(bound) = bound_now() else {
+            return false;
+        };
+        match exec_for(&["decisions", "show", "--help"], bound) {
             Ok(o) => {
                 let flag = |b: &[u8]| String::from_utf8_lossy(b).contains(DEADLINE_FLAG);
                 flag(&o.stdout) || flag(&o.stderr)
@@ -244,8 +252,11 @@ fn drain<R: Read + Send + 'static>(r: R) -> mpsc::Receiver<Vec<u8>> {
 /// offers it: koto then stops itself at the bound, shirabe's own stop waits
 /// [`DEADLINE_BACKSTOP`] longer, and koto's deadline exit reads as a timeout.
 fn exec(args: &[&str]) -> Result<Output, ExecError> {
+    bound_now().ok_or(ExecError::NoTime)?;
+    let offered = takes_deadline(args) && deadline_offered();
+    // Taken after the ask, which may have spent some of the budget.
     let bound = bound_now().ok_or(ExecError::NoTime)?;
-    if !(takes_deadline(args) && deadline_offered()) {
+    if !offered {
         return exec_for(args, bound);
     }
     let secs = bound.as_secs().max(1).to_string();

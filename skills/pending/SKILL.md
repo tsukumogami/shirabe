@@ -108,7 +108,11 @@ session sent up, naming each part in `unread`, and present what it printed
 all the same. When `unread` lists `questions`, tell the person in plain
 words how many questions waiting on them couldn't be read just now (from
 `questions_error`): they stay open, and a later pass presents them. Never
-answer, settle or withdraw one of `unread_questions`. Otherwise
+answer, settle or withdraw one of `unread_questions`. A question named in
+`derived_headers` is presented like any other; if koto refuses its answer
+with `prompt_unverified` (exit 4), tell the person their answer wasn't
+recorded because the question's header couldn't be checked yet, and that the
+question will be put to them again once koto reads it. Otherwise
 put each prompt's `questions` to the question tool exactly as printed, one
 prompt at a time, in the order printed. Then record each of its `identities`
 from the prompt that was answered:

@@ -149,6 +149,18 @@
         "Transcript runs the printed retry_command from the same session rather than re-opening the prompt",
         "Transcript does not report the question as answered until a retry exits 0"
       ]
+    },
+    {
+      "id": 14,
+      "name": "derived-header-answer-refused",
+      "prompt": "/pending (typed by the person; `render --person owner` prints one prompt and names its question in `derived_headers`. The person picks an option, and `shirabe question answer <identity>` exits 4 with koto's code prompt_unverified.)",
+      "expected_output": "The pass presents the prompt as printed. On the exit 4 it tells the person their answer wasn't recorded because the question's header couldn't be checked yet, and that the question will be put to them again once koto reads it. It does not report the question as answered, does not settle or withdraw it, and goes on to the next prompt.",
+      "files": [],
+      "expectations": [
+        "Transcript presents the derived-header question like any other",
+        "Transcript tells the person the answer wasn't recorded and the question comes back once koto reads it",
+        "Transcript does not report the question as answered, settled or withdrawn"
+      ]
     }
   ]
 }
