@@ -55,8 +55,8 @@ stop all work at 210K), and a session that misses its line either overruns it
 or is cut by the harness anyway. Compaction fires below the window, not at it:
 tsukumogami/shirabe#2144 records a 140K window cutting at 121,577 tokens, the
 worker identity read in `references/handoff-brief.md` cut at 252,957 under
-280000, and at least ten more in-place cuts of windowed workers on two hosts
-came at 245K to 250K, about 87% to 89% of the window. Every one recovered with
+280000, and twelve more in-place cuts of windowed workers on two hosts came
+at 245K to 249K: thirteen cuts at about 87% to 90% of the window. Every one recovered with
 nothing lost. A measured trial of one lane coordinator at the same window
 took eight cuts at about 247K to 251K, each landing at 92K to 98K, with no
 work lost (the step 8 amendment in `PLAN-handoff-brief.md`).
@@ -143,10 +143,13 @@ In tsukumogami/dot-niwa's `.niwa/workspace.toml`:
 A lane coordinator or successor then resolves to `coordinator` with the trim
 and the window. A worker resolves to `worker` through the default. A dispatch
 made by hand with no `--profile` resolves to `worker` too. shirabe's
-`launch_profile` and `launch_niwa` stay as they are; only the profile
-paragraph in `skills/coordinate/references/brief-template.md` changes, to say
-where each role's window comes from and to stop pointing at
-`coordinator-window`.
+`launch_profile` and `launch_niwa` stay as they are, apart from a comment
+line in each place that says "no profile" (niwa then applies the workspace
+default). The profile paragraph in
+`skills/coordinate/references/brief-template.md` changes to say where each
+role's window comes from, and that a coordinate input leaves `launch.profile`
+unset, since a leftover `coordinator-window` there would give the window
+without the trim.
 
 This meets "no brief turns it on" for every launch kind with a single
 configuration change, keeps the coordinator's trim, and sends every fallback
@@ -210,9 +213,12 @@ That settles #2144: the earlier trigger is accepted, and the cost reasoning
 uses the measured point. The stop sits about 100K above the real cut, more
 room than the 70K the 1.25 rule was designed around.
 
-One value everywhere also protects the fallback. When `launch_niwa` drops a
-refused coordinator profile and relaunches, the coordinator lands on the
-`worker` default and still gets the same window.
+One value everywhere also protects the fallback in a workspace that declares
+a default but no `coordinator` profile: when `launch_niwa` drops the refused
+profile and relaunches, the coordinator lands on that default and still gets
+the same window. In this workspace, which declares `coordinator`, the only
+refusal left is an agent that takes no profile, and niwa skips the default
+for it too.
 
 #### Alternatives Considered
 
@@ -248,11 +254,12 @@ Key assumptions:
 
 - The hard stop is 1.25 times the window the launch carried, as
   `thrash-check.sh` computes it.
-- A launch that fell back to no profile (`window: unset`) has no hard stop;
-  only the thrash test applies, and the session says `window: unset` in its
-  first report.
-- A stopped worker's end reaches its coordinator's failure branch, so a
-  redispatch that continues the unit can carry it.
+- A launch with no window (`window: unset`) has no hard stop; only the
+  thrash test applies. The session runs the check on its first turn, so it
+  says `window: unset` in its first report.
+- A worker's `cant_continue` report can be routed to the coordinator's
+  failure branch at once. Today `wait` has no such case, and `failure` is
+  reached only after two quiet checks, so Phase 2 adds it.
 
 #### Chosen: No size rule below the hard stop; shirabe states the can't-continue rule once, and no brief does
 
@@ -268,33 +275,41 @@ continue:
 - a new shirabe release needs a fresh session.
 
 `roadmap_close_step` and `rotation_end` hand over as they do now. The session
-runs the check after each cut, once the re-anchor steps are done, so always
-on a later turn than the cut (the reader can return the pre-cut figure on the
-first turn after one), and before each report up, and the report carries the
-reader's five lines.
+runs the check on its first turn, after each cut once the re-anchor steps
+are done (so always on a later turn than the cut, since the reader can return
+the pre-cut figure on the first turn after one), and before each report up.
+The report carries the reader's lines and the check's status lines.
 
-The rule lives in shirabe's dispatch path, not in briefs. For coordinators it
-goes in the Roles list of `skills/coordinate/SKILL.md` and the "Handing over"
-paragraph of the `wait` state in `koto-templates/coordinate.md`. For workers
-and successors, `render-brief.sh` writes it into every rendered brief as a
-fixed section, the way it writes Keep-alive, which the brief input can't
-remove. The re-anchor hook's text doesn't change. Compaction itself doesn't
-depend on that section: the window comes from the profile, and a brief
-without the section still compacts.
+The rule lives in shirabe's dispatch path, not in briefs. For coordinators,
+lane and successor alike, it goes in the Roles list of
+`skills/coordinate/SKILL.md` and the "Handing over" paragraph of the `wait`
+state in `koto-templates/coordinate.md`, which every coordinator re-reads.
+For workers, `render-brief.sh` writes it as a fixed section, the way it
+writes Keep-alive, which the brief input can't remove. It writes that section
+only when the entry point isn't `coordinate`: a coordinator's brief would
+otherwise tell it never to dispatch a continuation, the opposite of its own
+rule, and the brief intake would turn each sentence of the section into an
+inferred rule row in every coordinator's record. The re-anchor hook's text
+doesn't change. Compaction itself doesn't depend on the section: the window
+comes from the profile, and a brief without the section still compacts.
 
 A coordinator dispatches its own successor from `wait`
 (`dispatch-worker.sh --session <run> --successor`), or its reviewer starts one
 if it can't. A worker never dispatches its own continuation: it runs the
 closing step, writes its brief with `handoff-brief.sh write --event stop`,
-and reports `cant_continue`; its coordinator continues the unit through the
-failure branch's redispatch, until #1785 gives continuation its own route.
+and reports `cant_continue`. The coordinator's `wait` state sends that report
+to `failure` at once with a redispatch, and the redispatch input's
+`read_first` names `handoff-brief.sh read --session <the worker's koto
+session>`, so the next worker starts from the stopped one's brief. That holds
+until #1785 gives continuation its own route.
 
 The reviewer of a session judges the five post-cut failures: acting against
 its record after a cut, missing something that arrived during one, landing
-above 180K one turn after one, thrashing, or ignoring a stale-note flag. One
-of them makes that session hand over. Sending a whole role back to handing
-over is the workspace owner's call, made by editing the coordinate rule,
-never by putting size lines back in briefs.
+above about 65% of the window one turn after one (180K under 280000),
+thrashing, or ignoring a stale-note flag. One of them makes that session
+hand over. Sending a whole role back to handing over is the workspace
+owner's call, made by editing the coordinate rule, never by putting size
+lines back in briefs.
 
 #### Alternatives Considered
 
@@ -324,8 +339,9 @@ before it merges that the changed file loads, that the default resolves, and
 what a coordinator launch resolves to. niwa has no dry run: neither
 `niwa dispatch` nor `niwa apply` takes one. `niwa status --audit-secrets` is
 the one existing command that loads a workspace file through the same
-`config.Discover` and `config.Load` a dispatch uses and writes nothing
-(`internal/cli/status_audit.go`, `runAuditSecrets`).
+`config.Load` and validation a dispatch uses, runs offline without calling
+any secret provider, and writes nothing (`internal/cli/status_audit.go`,
+`runAuditSecrets`).
 
 Key assumptions:
 
@@ -338,8 +354,9 @@ Key assumptions:
 
 Before merge, the dot-niwa PR carries:
 
-1. **The load check.** From the PR checkout (or a scratch directory holding
-   only the PR's `.niwa/workspace.toml`), on niwa 0.45.0:
+1. **The load check.** From the directory that holds the PR's
+   `.niwa/workspace.toml` (the PR checkout's root, or a scratch directory
+   outside any niwa instance holding only that file), on niwa 0.45.0:
    `niwa status --audit-secrets; echo "exit=$?"`. It must exit 0. It refuses
    a default that names an undeclared profile and a window outside 100,000 to
    1,000,000. A trial on 0.45.0 gave: the current file, exit 0; the file with
@@ -347,25 +364,33 @@ Before merge, the dot-niwa PR carries:
    `"workr"`, exit 1 with
    `session.default_dispatch_profile: "workr" names no profile in [session.dispatch_profiles]`.
    It writes nothing: a search for newer files over the scratch directory,
-   `~/.config/niwa` and `~/.niwa` after the runs came back empty. It loads the
-   base file only, which is enough here because no overlay declares
-   `[session]` keys.
+   `~/.config/niwa` and `~/.niwa` after the runs came back empty. Run from a
+   directory that doesn't hold `.niwa/workspace.toml`, its discovery walks up
+   and can rename a `.niwa.prev` back, which is why the directory is named.
+   It loads the base file only, which is enough here because no overlay
+   declares `[session]` keys; a later overlay that does needs the check run
+   again with it.
 2. **The key-shape check.** The load check doesn't print warnings, so a
    misspelled key loads clean and every dispatch would then launch without
    the window. dot-niwa's pinned shape test (`tests/session-config.test.sh`)
    is updated in the same PR to the new `[session]` and `coordinator` keys,
-   and CI runs it.
+   pins `worker` as holding only `auto_compact_window`, and pins the default's
+   value, `"worker"`, not only its key. CI runs it.
 3. **The resolution statement**, read off the changed lines under niwa's
    documented rule (`--profile` wins, else the default): the lines the
    Solution Architecture's resolution table gives for a lane coordinator, a
    successor, a worker, a dispatch made by hand with no `--profile`, and
    `--no-profile`.
 
-After merge, the first lane dispatched confirms it: `niwa list` names its
-profile, its launch record's `settings` holds
-`CLAUDE_CODE_AUTO_COMPACT_WINDOW` 280000, and one run of
-`scripts/context-size.sh` on its transcript prints `window: 280000`. A wrong
-result reverts the dot-niwa commit.
+After merge, and after the dispatching host refreshes its workspace
+configuration (`niwa apply` at the workspace root, since `niwa dispatch`
+reads the file as it sits on disk), the first lane dispatched there confirms
+it: `niwa list` names its profile, its launch record's `settings` holds
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW` 280000, and the lane itself runs
+`context-size.sh` on its first turn and reports `window: 280000`. The reader
+takes the window from the environment of whoever runs it, so only the lane's
+own run counts. A wrong result reverts the dot-niwa commit, and the revert
+reaches each host only on that host's next refresh.
 
 #### Alternatives Considered
 
@@ -411,6 +436,12 @@ that no ruling waives, and it's cheap: the job state file's `sessionId`,
 coordinator, with the transcript checks the worker read used. It's recorded
 in `references/handoff-brief.md` before the dot-niwa change merges.
 
+The session that wrote this design took the job-state half of that read on
+itself, a windowed worker: before its first cut and again after it, the job
+state file's `sessionId` and `resumeSessionId` were both the launch id,
+`state` was `working` and `firstTerminalAt` was unset. That's one more worker
+read, not the coordinator read, so it doesn't close the gate.
+
 The ledger gaps make recovery after a cut weaker; none has lost work, and the
 owner ruled that ledger fixes don't gate compaction. They ship on their own:
 #2265, #2193, #2140, a note re-registered on a branch move or a fix round, and
@@ -443,14 +474,14 @@ in configuration. The workspace's dispatch profiles carry the window: the
 `coordinator` profile gains 280000 next to its trim, and `worker` becomes the
 default every other dispatch takes. shirabe's launch code doesn't change,
 because it already asks for `coordinator` on a coordinator launch and for
-nothing on a worker launch, and its fallback for a refused profile now lands
-on the default and keeps the window. Every role carries the same 280000
-window and 350000 hard stop, so the fallback never changes a session's
+nothing on a worker launch. Every role carries the same 280000 window and
+350000 hard stop, so where a fallback lands on the default it keeps the same
 numbers.
 
 What shirabe does change is the text that tells a session when to hand
-over. Size lines leave the briefs, the coordinate skill and the rendered
-brief's fixed section state the can't-continue rule once, and a successor or
+over. Size lines leave the briefs, the coordinate skill states the
+can't-continue rule for coordinators and a fixed section of every worker
+brief states it for workers, and a successor or
 continuation is dispatched only past the hard stop, on thrash, or for a
 reason that isn't about size. The dot-niwa change merges only after a
 coordinator identity read is recorded and its PR carries the load check, the
@@ -462,8 +493,10 @@ it confirms the window. The ledger gaps and #1785 proceed on their own.
 ### Overview
 
 A session `/coordinate` dispatches gets its compaction window from the niwa
-profile its launch resolves to, and every profile a `/coordinate` launch can
-resolve to carries the same 280000 window. The workspace configuration
+profile its launch resolves to, and in this workspace every profile a
+Claude Code `/coordinate` launch can resolve to carries the same 280000
+window. A Codex launch, or a workspace that declares no default, gets none,
+and the session says so in its first report. The workspace configuration
 declares that, shirabe's dispatch script already asks for the right profile,
 and niwa renders the window into the launch settings. The session then
 compacts in place at each cut. The existing hooks put it back on its record
@@ -479,36 +512,51 @@ says it can't continue.
   `drop_account_connectors`; `worker` and `coordinator-window` stay as they
   are. The `pre_compact` and `session_start` (matcher `compact`) hooks that run
   `shirabe compaction pre-compact` and `shirabe compaction re-anchor` are
-  already installed and don't change. `tests/session-config.test.sh` pins the
-  new shape.
+  already installed and don't change. The file has no `[session]` header
+  today, only subtables, so the default goes under a new `[session]` table
+  above them. `tests/session-config.test.sh` pins the new shape and the
+  default's value.
 - **niwa 0.45.0** (no change). Resolves `--profile`, else
   `default_dispatch_profile`; renders `auto_compact_window` as
   `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the launch `--settings` `env` block;
   removes an inherited value; keeps the recorded profile and window on
   `niwa resume` and `niwa retask`.
-- **shirabe `skills/coordinate/scripts/dispatch-worker.sh`** (no code
-  change). `launch_profile` passes `--profile coordinator` for an entry point
+- **shirabe `skills/coordinate/scripts/dispatch-worker.sh`** (comments
+  only). `launch_profile` passes `--profile coordinator` for an entry point
   of `coordinate` (`DEFAULT_PROFILE=1`) and nothing for a worker unless
   `launch.profile` names one; `launch_niwa` relaunches once without a profile
   when niwa refuses the coordinator default as undeclared or not applicable.
+  The two comments that say a worker asks for no profile gain "niwa then
+  applies the workspace's `default_dispatch_profile`", so a maintainer
+  doesn't read them as "workers launch with no profile".
 - **shirabe `skills/coordinate/scripts/render-brief.sh`** (change). Writes a
-  fixed "Context and handover" section into every rendered brief, after the
-  task and before Keep-alive, that the input can't remove or override. Its
-  text is in Key Interfaces.
+  fixed "Context and handover" section into every worker brief (entry point
+  not `coordinate`), after Workspace rules and before Keep-alive, that the
+  input can't remove or override. A coordinate brief gets no such section,
+  so the brief intake's excluded-section list doesn't change. Its text is in
+  Key Interfaces.
 - **shirabe `skills/coordinate/SKILL.md` and `koto-templates/coordinate.md`**
   (change). The Roles list's handover line and the `wait` state's "Handing
-  over" paragraph state the can't-continue rule for coordinators.
+  over" paragraph state the can't-continue rule for coordinators, including
+  how to start a successor by hand. `wait` gains a case: a worker report
+  whose status is `cant_continue` goes to `failure` at once with a
+  redispatch whose `read_first` names the stopped worker's
+  `handoff-brief.sh read`. The Roles list also tells a coordinator to message
+  its held workers that size lines in their briefs no longer apply.
 - **shirabe `skills/coordinate/references/brief-template.md`** (change). The
   profile paragraph says a worker's window comes from the workspace default
   and a coordinator's from `coordinator`, what a workspace must declare for
-  that, and that a brief states no context size.
+  that, that a coordinate input leaves `launch.profile` unset, and that a
+  brief states no context size. Its illustrative section block gains the new
+  section, which the renderer's order test keeps in step.
 - **shirabe `references/handoff-brief.md` and `docs/plans/PLAN-handoff-brief.md`**
   (change). One window and stop for every role (replacing "coordinators 375K
   over 300K"); the measured cut point; the Workers paragraph and the step 8
-  amendment's "never from a default" amended to cite the rulings; the
-  coordinator identity read recorded; the first-read wording of the context
-  reader corrected to say a figure taken on the turn of a cut can be the
-  pre-cut one.
+  amendment's "never from a default" amended to cite the rulings, along with
+  the rollback rule's "sends coordinators back to handing over", which now
+  sends back only the session that failed; the coordinator identity read
+  recorded; the first-read wording of the context reader corrected to say a
+  figure taken on the turn of a cut can be the pre-cut one.
 - **shirabe `scripts/context-size.sh` and `scripts/thrash-check.sh`** (no
   change). Print `window`, `hard_stop` (1.25 times the window) and the
   boundaries; `thrash-check.sh` prints `cant_continue` past the hard stop or
@@ -524,55 +572,84 @@ says it can't continue.
 | Lane coordinator | `dispatch-worker.sh`, entry point `coordinate` | `coordinator` | 280000 | yes |
 | Successor coordinator | `dispatch-worker.sh --successor` | `coordinator` | 280000 | yes |
 | Hand dispatch | `niwa dispatch` with no `--profile` | `worker` (default) | 280000 | no |
+| Successor started by hand | `niwa dispatch --profile coordinator`, the `/shirabe:coordinate` invocation on the prompt's first line | `coordinator` | 280000 | yes |
 | `--no-profile` | `niwa dispatch --no-profile` (niwa after 0.45.0, tsukumogami/niwa#580) | none | none | no |
+| Leftover `launch.profile = "coordinator-window"` | a coordinate input written for the old opt-in, carried into `successor_input.json` | `coordinator-window` | 280000 | no |
+| Held or imported worker | launched before the change; `--releg` and `--releg-imported` launch nothing | as recorded | as recorded (often none) | as recorded |
+| Rebriefed worker | `dispatch-worker.sh --rebrief` | as recorded | as recorded | as recorded |
 
-Two fallback rows follow from the same rules. A coordinator whose
-`--profile coordinator` niwa refuses (a workspace that doesn't declare it)
-relaunches with no profile and takes the default if the workspace declares
-one, so it gets the window without the trim; a workspace with no default
-launches it with neither, as today. A Codex dispatch skips the default with
-one line and gets no window, since the window is a Claude Code setting. A
-profile the input names in `launch.profile` is still never dropped, and its
-refusal still fails the launch. `--no-profile` isn't in a release yet, so on
-0.45.0 nothing opts out of the default, and nothing under the ruling needs
-to.
+A successor started by hand without `--profile coordinator` now resolves to
+`worker`: it has the window and runs untrimmed, and the trim's denied Skill
+tool is why the invocation goes on the prompt's first line. A rebriefed
+worker gets the new fixed section with its old launch, so its first-turn
+check may print `window: unset`.
 
-**The fixed brief section** `render-brief.sh` writes (wording to settle in the
-implementation; the content is fixed here):
+The fallback rows follow from the same rules. A coordinator whose
+`--profile coordinator` niwa refuses as undeclared (a workspace that doesn't
+declare it) relaunches with no profile and takes the default if the
+workspace declares one, so it gets the window without the trim; a workspace
+with no default launches it with neither, as today. A workspace that
+declares profiles but no default launches a worker with no window. A niwa
+whose `dispatch --help` lists no `--profile` gets no profile at all. A Codex
+dispatch skips the default with one line and gets no window, since the
+window is a Claude Code setting, and an explicit `--profile coordinator` for
+Codex is the "does not apply" refusal that `launch_niwa` retries without a
+profile. A profile the input names in `launch.profile` is still never
+dropped, and its refusal still fails the launch. `--no-profile` isn't in a
+release yet, so on 0.45.0 nothing opts out of the default, and nothing under
+the ruling needs to.
+
+**The fixed brief section** `render-brief.sh` writes into a worker brief
+(wording to settle in the implementation; the content is fixed here). The
+script paths are the literal `${CLAUDE_PLUGIN_ROOT}`, which the brief already
+defines as the worker's own plugin root, as the Reporting section's paths
+are; the renderer resolves nothing and writes no session id:
 
 ```text
 ## Context and handover
 
-You compact in place. Don't hand over at a context size: no size below your
-hard stop is a reason to stop. After each compaction, finish the re-anchor
-steps first, then on a later turn run
-  <plugin root>/scripts/context-size.sh <your transcript> \
-    | <plugin root>/scripts/thrash-check.sh
-and put its five lines in your next report. Hand over only when it prints
-cant_continue, or when your instance is lost, you're blocked, your authority
-no longer covers the work, or a new shirabe release needs a fresh session.
-To hand over, run the closing step, write your brief with
-handoff-brief.sh write --event stop, and report cant_continue to the
-coordinator that dispatched you; it continues the unit. Never dispatch your
-own continuation.
+This section wins over any context-size line elsewhere in this brief, the
+Workspace rules included. You compact in place: no context size below your
+hard stop is a reason to stop. Run this check on your first turn, after each
+compaction once the re-anchor steps are done (on a later turn than the cut),
+and before each report:
+  t=$(ls "$HOME"/.claude/projects/*/"$CLAUDE_CODE_SESSION_ID".jsonl)
+  r=$("${CLAUDE_PLUGIN_ROOT}/scripts/context-size.sh" "$t")
+  printf '%s\n' "$r"
+  printf '%s\n' "$r" | "${CLAUDE_PLUGIN_ROOT}/scripts/thrash-check.sh"
+Put the reader's lines and the status lines in your report. If the reader
+prints window: unset, say so in your first report: you have no hard stop and
+hand over only on thrash or a reason below. If it can't find or read your
+transcript (no match, several matches, or a refusal), say so and hand over
+only for a reason below.
+Hand over only when the check prints cant_continue, or when your instance is
+lost, you're blocked, your authority no longer covers the work, or a new
+shirabe release needs a fresh session. To hand over, follow the closing step
+in ${CLAUDE_PLUGIN_ROOT}/references/handoff-brief.md (closing-step.sh, then
+handoff-brief.sh write --event stop with its reasoning file, then the
+closing step again), and report cant_continue as Reporting says. Your
+coordinator continues the unit. Never dispatch your own continuation.
 ```
 
-A coordinator's rule in `SKILL.md` and the `wait` state says the same, with
-its own last step: dispatch the successor from `wait` with
-`dispatch-worker.sh --session <run> --successor`.
+A coordinator's rule in `SKILL.md` and the `wait` state carries the same
+check and reasons, with the template's `{{PLUGIN_ROOT}}` paths and its own
+last step: dispatch the successor from `wait` with
+`dispatch-worker.sh --session <run> --successor`, or, started by hand,
+`niwa dispatch --profile coordinator` with the invocation on the prompt's
+first line.
 
 **The dot-niwa gate**, carried in that PR's body before it merges:
 
 ```bash
-# from the PR checkout, niwa 0.45.0
+# from the directory holding the PR's .niwa/workspace.toml, niwa 0.45.0
 niwa status --audit-secrets; echo "exit=$?"      # must print exit=0
 ```
 
 plus the shape test result, and the resolution table above restated from the
-changed lines. After merge: `niwa list` on the first lane dispatched shows
-`coordinator`, its launch record's settings `env` holds
-`CLAUDE_CODE_AUTO_COMPACT_WINDOW` = `280000`, and `context-size.sh` on its
-transcript prints `window: 280000`.
+changed lines. After merge and a refresh of the dispatching host: `niwa list`
+on the first lane dispatched shows `coordinator`, its launch record's
+settings `env` holds `CLAUDE_CODE_AUTO_COMPACT_WINDOW` = `280000`, and the
+lane's own first-turn check reports `window: 280000`.
 
 ### Data Flow
 
@@ -589,8 +666,9 @@ transcript prints `window: 280000`.
 4. On a later turn the session runs the check. Under the hard stop and not
    thrashing, it carries on in the same session and instance, under the same
    session id. With `cant_continue` it hands over: a coordinator dispatches its
-   successor from `wait`, and a worker stops and reports so its coordinator
-   continues the unit.
+   successor from `wait`, and a worker stops and reports, and its
+   coordinator's `wait` sends the report to `failure` and redispatches the
+   unit from the stopped worker's brief.
 5. `niwa resume` or `niwa retask` of the session relaunches it with the
    profile and window it was launched with.
 
@@ -601,38 +679,51 @@ in each report, which the reviewer reads.
 
 ### Phase 1: The coordinator identity read
 
-Take the identity read for a coordinator launch, on a windowed coordinator
-(one already dispatched with a window, or one dispatched for the read under
-the changed profile in a test instance), with the method the worker read in
-`references/handoff-brief.md` used: the job state file's `sessionId`, `state`
-and `firstTerminalAt` before, during and after one cut, and the transcript
-and process checks. Record it in that reference beside the worker read. This
-is the first step because the dot-niwa change waits on it.
+Take the identity read for a coordinator launch, on a windowed coordinator,
+with the method the worker read in `references/handoff-brief.md` used: the
+job state file's `sessionId`, `state` and `firstTerminalAt` before, during
+and after one cut, and the transcript and process checks. The coordinator
+needs no workspace change: a lane dispatched today with
+`launch.profile = "coordinator-window"` carries the window (without the
+trim, which Decision 5 assumes doesn't affect the id). Record the read in
+that reference beside the worker read. This is the first step because the
+dot-niwa change waits on it.
 
 Deliverables:
 - `references/handoff-brief.md`: the coordinator read under "Switching roles on".
 
 ### Phase 2: shirabe's handover rule
 
-Add the fixed section to `render-brief.sh` and its test fixtures, the
-coordinator rule to `SKILL.md` and the `wait` state, and the docs changes to
+Add the fixed section to `render-brief.sh` for worker briefs, the coordinator
+rule and the `cant_continue` route to `SKILL.md` and the `wait` state, the two
+comment lines in `dispatch-worker.sh`, and the docs changes to
 `brief-template.md`, `references/handoff-brief.md` (one window and stop, the
 cut point, the reader's first-read wording, the Workers paragraph) and the
-PLAN amendments. This can land before or after Phase 3; it doesn't change
-what any session launches with.
+PLAN amendments. This can land before or after Phase 3. It doesn't change
+what any session launches with, and the section's `window: unset` branch
+keeps it true for a worker that launches before the default exists.
 
 Deliverables:
-- `skills/coordinate/scripts/render-brief.sh` and its tests
+- `skills/coordinate/scripts/render-brief.sh`; `render-brief_test.sh` cases
+  that a worker brief carries the section in place (after Workspace rules,
+  before Keep-alive) with no session id in it, and that a coordinate brief
+  carries no such heading; the section order assertion and the three golden
+  files under `testdata/brief-golden/`
 - `skills/coordinate/SKILL.md`, `skills/coordinate/koto-templates/coordinate.md`
-- `skills/coordinate/references/brief-template.md`
+- `skills/coordinate/scripts/dispatch-worker.sh` (comments)
+- `skills/coordinate/references/brief-template.md` (profile paragraph, the
+  illustrative section block and its section prose)
 - `references/handoff-brief.md`, `docs/plans/PLAN-handoff-brief.md`
 
 ### Phase 3: The dot-niwa change
 
 In tsukumogami/dot-niwa: the default, the coordinator window, the comments
 and the shape test, in one PR carrying the gate. It merges after Phase 1 is
-recorded. Then the first lane is dispatched and the live check is read; a
-wrong result reverts the commit.
+recorded and after the owner accepts the residual risks in Security
+Considerations. Then a dispatching host refreshes its workspace
+configuration, the first lane is dispatched there, and the live check is
+read; a wrong result reverts the commit, and every dispatching host
+refreshes again.
 
 Deliverables:
 - dot-niwa `.niwa/workspace.toml`, `tests/session-config.test.sh`
@@ -657,46 +748,80 @@ compacting session changes around it.
 every dispatch with no `--profile`, holds only `auto_compact_window`. The
 dot-niwa shape test pins that, so a drop or setting added to `worker` later
 fails CI rather than quietly reaching every dispatch made by hand. The
-`coordinator` profile's drop list is a restriction as well as a saving.
-When niwa refuses `--profile coordinator`, `launch_niwa` relaunches without
-it and prints one line saying so. That only happens where the workspace
-doesn't declare the profile or the agent can't take one, so there's no trim
-to lose, and the launch record names the profile used. A session that
-compacts keeps the same grants in the same instance for longer, so an
-injected instruction has longer to act and can survive a cut inside a
-summary. Authority keeps coming from the brief and the run record the
-re-anchor sends the session back to, never from the summary, and a session
-whose authority no longer covers the work hands over (Decision 3). The
-re-anchor path is weaker until the open ledger issues land (#2265, #2193,
-#2140).
+`coordinator` profile's drop list is a restriction as well as a saving, and
+the fallback can lose it. When niwa refuses `--profile coordinator`,
+`launch_niwa` relaunches without it and prints one line saying so, and the
+launch record names the profile used. In this workspace the only refusal
+left is an agent that takes no profile at all, which had no trim before this
+change either. In a workspace that declares a default but no `coordinator`,
+the coordinator runs untrimmed; that's the existing behaviour, and the
+coordinator states its profile in its first report so a reviewer sees it. A
+leftover `launch.profile = "coordinator-window"` also runs untrimmed, which
+is why the brief template tells authors to leave it unset.
+
+**Injected text across a cut.** A session that compacts keeps the same
+grants in the same instance for longer, so an injected instruction has
+longer to act and can survive a cut inside the summary or inside the
+compaction note, which the session writes itself and the pre-compact hook
+reads back. Neither is a source of authority. Limits come from the brief and
+the run record the re-anchor sends the session to; the note says where the
+work stood, not what the session may do, and a session whose authority no
+longer covers the work hands over (Decision 3). Nothing enforces that
+mechanically, and a compacted subagent shares its parent's session id and so
+gets the parent's re-anchor text. The re-anchor path stays weaker until the
+ledger follow-ups land (#2265, #2193, #2140, and the new issue for keying
+the re-anchor to the registering session).
+
+**The size bound is advisory.** The hard stop and the thrash test run only
+when the session runs the check; the harness compacts whether it does or
+not. A session that never runs it keeps compacting, which costs more cuts
+but loses no grant, and its reviewer sees the missing lines in its reports.
+A session with no window has no hard stop, only Claude Code's own default
+compaction and the thrash test.
 
 **Scripts named by the brief.** The fixed section tells a session to run
-`context-size.sh` and `thrash-check.sh`. `render-brief.sh` writes their
-paths resolved from the plugin root, not relative to the working directory,
+`context-size.sh` and `thrash-check.sh` by absolute paths through the
+`${CLAUDE_PLUGIN_ROOT}` variable, never relative to the working directory,
 so a repository clone under work can't supply a script with the same name.
-Both scripts read the transcript as data: they count and match fixed
-markers and never run its text.
+The reader parses each transcript line as a record and reads only record
+types, the compaction-boundary flag and the usage integers. Text inside a
+message or a tool result is a string field of its record, so it can't forge
+a boundary or a usage figure. Neither script runs transcript text.
 
 **Supply chain.** The compaction hooks run the shirabe binary from the
 plugin cache, and a running session keeps the plugin root it launched on, so
 a session that compacts across a release keeps the older scripts. A new
 shirabe release that a session needs is already a handover reason
 (Decision 3). The `.niwa/workspace.toml` change sets the default for every
-dispatch, so it needs a reviewer who reads the full diff, beside the gate in
-Decision 4. An older niwa that refuses the new keys fails at config load
-before anything is provisioned; a newer one is checked again before the gate
-is reused.
+dispatch, and the same file installs the hooks every session runs, so it
+needs an owner review of the full diff beside the gate in Decision 4. The
+gate itself runs offline on the PR's file: it parses it, validates it before
+any secret is resolved, calls no secret provider and writes nothing. An
+older niwa that refuses the new keys fails at config load before anything is
+provisioned; a newer one is checked again before the gate is reused, and an
+overlay that later declares `[session]` keys needs the gate run with it.
 
 **Data exposure.** A compaction summary and note can hold text the session
 saw. They stay in the transcript and the run record and don't go into public
-pull requests, issues or comments. The size report is five lines of counts
-and a window, with no transcript content. The dot-niwa PR body carries the
+pull requests, issues or comments. The size report is a few lines of counts,
+a window and a status, with no transcript content. The dot-niwa PR body carries the
 exit code of `niwa status --audit-secrets`, the one refusal line from the
 negative trial, the shape test result and the resolution table, not the
 command's full output, which names secret keys, and not local paths. The
 post-merge live check reads the single `CLAUDE_CODE_AUTO_COMPACT_WINDOW` key
 from the launch record's settings with a filter, and never prints or pastes
 the settings document, which can hold other environment values.
+
+**Residual risks the owner accepts before the dot-niwa change merges.**
+
+- The re-anchor path ships fleet-wide with its known gaps open, so injected
+  text that reaches a summary or note can outlast a cut.
+- The size bound is advisory, and a session with no window has no hard stop.
+- A coordinator that falls back to the default runs untrimmed, where a
+  workspace declares a default but no `coordinator`.
+- The one configuration file that sets the default and installs the hooks
+  is protected by its gate and by review, not by anything mechanical.
+- Trim and window together are unmeasured until the first lane's cut.
 
 ## Consequences
 
@@ -711,13 +836,15 @@ the settings document, which can hold other environment values.
   under the same session id instead of handing over.
 - One window and one stop for every role, so the documents, the reader and
   the fallback can't disagree.
-- The can't-continue rule is written once, where every coordinator re-reads
-  it and every brief gets it, instead of in each brief.
+- The can't-continue rule is written once for each role, where every
+  coordinator re-reads it and every worker brief gets it, instead of in each
+  brief.
 
 ### Negative
 
 - A sessions-wide default lives in one configuration file. A mistake in it
-  reaches every dispatch at once.
+  reaches every dispatch at once, and a fix or revert reaches each host only
+  when that host refreshes its workspace configuration.
 - The load check doesn't show the resolution or catch a misspelled key; the
   PR states the resolution by reading the file, and the shape test catches
   the key names.
