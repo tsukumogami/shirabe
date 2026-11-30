@@ -23,6 +23,11 @@
 #          verification_verdict with no run for B in flight.
 #   current: a run finished at the current head is delivered and the verdict
 #          routes on it, as before: a passing command reaches pass_counting.
+#   never-starts: --start fails on every visit (a wrapper in a second plugin
+#          root). Six ticks must try it at most 3 times, two more must try it
+#          no more, and `verification_status: blocked` must then reach
+#          done_blocked: the re-entry on "nothing in flight" is capped, and
+#          the cap is a hold with a way out, never a loop.
 #
 # Skips, loudly, when koto is absent (the bash 3.2 floor leg has no koto).
 #
@@ -231,6 +236,64 @@ if [ "$OK" -eq 1 ]; then
     [ "$CUR" = pass_counting ] \
         && pass "current: the passing run at the current head routes to pass_counting" \
         || fail "current: current_state is [$CUR], want pass_counting ($(head -c 300 <<<"$RESP"))"
+fi
+
+# --- never-starts: a launcher that fails every time is capped, not looped -------------
+
+# A second plugin root whose run-verification.sh fails --start, counting each
+# try, and passes every other mode to the real script. check-verification.sh
+# finds its sibling through this root, so --in-flight and --locate stay real.
+echo "--- never-starts: --start fails on every visit"
+ROOT_NS="$WORKDIR/plugin-ns"
+STARTS="$WORKDIR/starts"
+mkdir -p "$ROOT_NS/skills/work-on/scripts"
+for s in "$SCRIPT_DIR"/*.sh; do
+    [ "$(basename "$s")" = run-verification.sh ] && continue
+    ln -s "$s" "$ROOT_NS/skills/work-on/scripts/$(basename "$s")"
+done
+ln -s "$REAL_ROOT/scripts" "$ROOT_NS/scripts"
+printf '%s\n' '#!/usr/bin/env bash' \
+    "case \"\${1:-}\" in --start) echo start >> '$STARTS'; exit 1 ;; esac" \
+    "exec '$SCRIPT_DIR/run-verification.sh' \"\$@\"" > "$ROOT_NS/skills/work-on/scripts/run-verification.sh"
+chmod +x "$ROOT_NS/skills/work-on/scripts/run-verification.sh"
+: > "$STARTS"
+
+# starts: how many times --start ran, after a moment for a background action.
+starts() {
+    sleep 1
+    grep -c . "$STARTS"
+}
+
+S3="vsr-never-$$"
+OK=1
+(cd "$REPO" && koto init "$S3" --template "$FIX" --var PLUGIN_ROOT="$ROOT_NS" \
+    --var ISSUE_NUMBER=7 --var VERIFICATION=local) >"$WORKDIR/init-$S3.out" 2>&1 \
+    || { OK=0; fail "koto init $S3 failed: $(head -c 300 "$WORKDIR/init-$S3.out")"; }
+if [ "$OK" -eq 1 ]; then
+    i=0
+    while [ "$i" -lt 6 ]; do
+        tick "$S3" >/dev/null
+        i=$((i + 1))
+    done
+    N=$(starts)
+    if [ "$N" -ge 1 ] && [ "$N" -le 3 ]; then
+        pass "never-starts: six ticks tried --start $N times, within the cap of 3"
+    else
+        fail "never-starts: six ticks tried --start $N times, want 1 to 3: the state keeps relaunching a launcher that never starts"
+    fi
+    tick "$S3" >/dev/null
+    tick "$S3" >/dev/null
+    N2=$(starts)
+    [ "$N2" -eq "$N" ] \
+        && pass "never-starts: two more ticks at the cap started nothing" \
+        || fail "never-starts: two more ticks at the cap tried --start $((N2 - N)) more times"
+    EV="$WORKDIR/blocked.json"
+    printf '%s\n' '{"verification_status":"blocked","detail":"the launcher never starts"}' > "$EV"
+    RESP=$(cd "$REPO" && command koto next "$S3" --with-data @"$EV" --no-cleanup 2>/dev/null)
+    CUR=$(cd "$REPO" && koto status "$S3" 2>/dev/null | jq -r '.current_state // empty' 2>/dev/null)
+    [ "$CUR" = done_blocked ] \
+        && pass "never-starts: verification_status blocked at the cap reaches done_blocked" \
+        || fail "never-starts: blocked at the cap left current_state [$CUR], want done_blocked ($(head -c 300 <<<"$RESP"))"
 fi
 
 echo
