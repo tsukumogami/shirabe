@@ -7,6 +7,8 @@ The pull request gate (scripts/check-skill.sh) runs this on every changed
 skill. It checks the file the eval harness reads without running it:
 
   - the file parses as JSON and is an object with an `evals` list;
+  - no two entries share an `id`: an id names one scenario, so a repeat is
+    refused, naming both entries. Entries without an `id` aren't compared;
   - every entry under `evals` has a non-empty `name` and a non-empty `prompt`;
   - every entry has at least one of `expectations` or `assertions` as a
     non-empty list. Both shapes are in use across the suites;
@@ -291,12 +293,20 @@ def check(path, skill_md):
     root = os.path.dirname(os.path.dirname(skill_dir))
     repo = Repo(root)
     handoffs = {}
+    ids = {}
 
     for index, entry in enumerate(evals):
         where = "%s: %s" % (path, label(index, entry))
         if not isinstance(entry, dict):
             problems.append("%s: not a JSON object" % where)
             continue
+        if "id" in entry:
+            # Keyed by the JSON text, so 1 and true stay two ids.
+            key = json.dumps(entry["id"], sort_keys=True)
+            if key in ids:
+                problems.append("%s: repeated id %s, also on %s" % (where, key, ids[key]))
+            else:
+                ids[key] = label(index, entry)
         if not non_empty_string(entry.get("name")):
             problems.append("%s: missing or empty `name`" % where)
         elif "," in entry["name"]:
