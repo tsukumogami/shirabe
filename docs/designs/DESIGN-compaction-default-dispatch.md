@@ -212,12 +212,12 @@ together.
 ### Decision 2: The window value and the hard stop
 
 Compaction fires below the configured window: about 87% at a 140K window and
-87% to 90% at 280000. Every production measurement is at 280000: thirteen
+87% to 90% at 280000. Every production cut on record is at 280000: thirteen
 worker cuts at 245,231 to 252,957 and the coordinator trial's eight cuts at
 about 247K to 251K, landing at 92K to 98K, all with nothing lost. The context
 reader's hard stop is 1.25 times the window in force, 350000 for 280000. The
 handoff brief reference still gives coordinators a 300K window and a 375K
-stop, values no measurement used.
+stop, values no recorded cut used.
 
 Key assumptions:
 
