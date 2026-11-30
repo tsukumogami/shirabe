@@ -7,7 +7,7 @@ problem: |
   their slots. Contributors wait many times longer for a verdict than the checks
   take to run, and activity in one repository stalls the other.
 goals: |
-  One pull-request push fits inside the account's slots: at most 13 Linux jobs in
+  One pull-request push fits inside the account's slots: at most 16 Linux jobs in
   shirabe and 10 in koto for a typical push, with every existing check still
   running. A newer push cancels the run it supersedes in shirabe, koto, niwa and
   bunki, and a failing job that runs several suites names the suite that failed.
@@ -25,9 +25,9 @@ Absorbed [BRIEF-ci-job-count](docs/briefs/BRIEF-ci-job-count.md); carried in Abs
 
 Amended after acceptance, during design: R1 and R19 changed. Run data showed
 that four suites at once on a hosted Linux runner finish in about half the
-serial time, not a quarter, so the first figures (14 Linux jobs for any
-change, 20 minutes per Linux job) could not both hold. R1 now gives two
-ceilings, 13 and 18, and R19 allows 25 minutes.
+serial time, not a quarter, so the first figures (14 Linux jobs, 20 minutes
+per Linux job, 30 per macOS job) could not all hold. R1 now allows 16 Linux
+jobs, and R19 allows 25 minutes on Linux and 40 on macOS.
 
 ## Absorbed Brief
 
@@ -138,9 +138,8 @@ cannot.
 ### Functional
 
 **R1. shirabe job budget.** A pull-request event on one head commit starts at
-most 13 jobs on Linux runners in shirabe when the change matches none of the
-path filters of `check-coordinate-scripts.yml`, and at most 18 for any change.
-A ready (non-draft) pull request may start at most 4 further jobs on macOS
+most 16 jobs on Linux runners in shirabe, whatever paths the change touches. A
+ready (non-draft) pull request may start at most 4 further jobs on macOS
 runners. A job counts when it starts on a runner; a job skipped by a condition
 does not.
 
@@ -255,7 +254,9 @@ for koto) and the count for each of its own pull-request runs.
 **R19. No job becomes the new bottleneck.** For each job, take the median
 execution time (start to completion, queue time excluded) over at least three
 completed runs of that job on the implementing pull request. In shirabe that
-median is at most 25 minutes for a Linux job and at most 30 for a macOS job.
+median is at most 25 minutes for a Linux job and at most 40 for a macOS job.
+The macOS limit is looser because shirabe's pull requests don't wait on their
+macOS legs to merge, so a macOS job's length costs a slot but not a verdict.
 In koto it is at most 15 minutes for every job other than `tests`, which is
 unchanged and runs 17 to 20 minutes today.
 
@@ -321,15 +322,11 @@ Job inventory and preservation (R3, R4, R5, R18):
 Job budgets (R1, R2, R19, R20):
 
 - [ ] On a draft pull request in shirabe that touches at least one path in
-      every former workflow's filter, the Actions API reports at most 18
+      every former workflow's filter, the Actions API reports at most 16
       started jobs for one `synchronize` event on one head commit, all on
       Linux.
-- [ ] On the same pull request marked ready, the API reports at most 18
+- [ ] On the same pull request marked ready, the API reports at most 16
       started Linux jobs and at most 4 started macOS jobs for one event.
-- [ ] On a draft pull request in shirabe that touches at least one path in
-      every former workflow's filter except those of
-      `check-coordinate-scripts.yml`, the API reports at most 13 started jobs
-      for one `synchronize` event.
 - [ ] On a pull request in koto that touches only `src/`, the API reports at
       most 10 started jobs for one `synchronize` event; on one that also
       matches every path filter R2 lists, at most 15. Both hold with the pull
@@ -339,7 +336,7 @@ Job budgets (R1, R2, R19, R20):
       of its own runs.
 - [ ] Each implementing pull request lists, per job, the execution times of
       at least three completed runs and their median. No median exceeds 25
-      minutes for a shirabe Linux job, 30 for a shirabe macOS job, or 15 for
+      minutes for a shirabe Linux job, 40 for a shirabe macOS job, or 15 for
       a koto job other than `tests`.
 - [ ] Each implementing pull request states the before figure R20 defines and
       the runner-minutes of every one of its own runs that is not cold by
@@ -458,12 +455,11 @@ Required checks and contracts (R12, R13, R14, R15, R16, R22, R23, R24):
   rule-registry and work-on runners run theirs one at a time today. If too
   many suites turn out to need exclusive use of the runner, a group has to
   split, and R1's ceilings leave room for only a few such splits.
-- A ready pull request that touches the coordinate paths can start 18 Linux
-  jobs and 4 macOS jobs, 22 in all, so the last two wait for a slot. That
-  case is rare and bounded; the typical ready push starts 17.
+- A ready pull request can start 16 Linux jobs and 4 macOS jobs, which is
+  the whole cap, so a second push anywhere in the organization waits for the
+  first jobs to finish. The design plans for 14 and 4.
 - The budgets bound one push. A shirabe push and a koto push at the same
-  moment can together start 23 Linux jobs in the typical case, three over the
-  cap, and
+  moment can together start up to 26 Linux jobs, six over the cap, and
   several pull requests active at once will still queue. What changes is the
   size of the queue: about a fifth of today's jobs per push. No requirement
   here promises a queue time, because that depends on load a pull request
@@ -497,17 +493,18 @@ considered: a runner-minute budget only (doesn't bound concurrency), or a
 push-to-done target (depends on other repositories' load, so a pull request
 can't prove it).
 
-**13 Linux jobs for a typical shirabe push, 18 at most.** Five jobs are fixed
-by contracts this work must not change: two required checks, two jobs of the
-lifecycle reusable workflow, and the documentation validator. The rest is
-bounded by arithmetic. A push that touches the coordinate paths carries about
-290 serial runner-minutes of suites. On the same commit, shirabe's skill gate
-ran the coordinate suites four at a time in about 50 job-minutes where the
-serial jobs took 106, so in-job concurrency buys roughly a factor of two.
-Half of 290 minutes spread over jobs of at most 25 minutes needs about a
-dozen jobs beside the fixed five, once imbalance is allowed for. A push that
-leaves the coordinate paths alone needs eight. Lower ceilings would force
-jobs past R19's limit; a 20-minute limit would need more jobs than this.
+**16 Linux jobs for shirabe, not fewer.** Five jobs are fixed by contracts
+this work must not change: two required checks, two jobs of the lifecycle
+reusable workflow, and the documentation validator. The rest is bounded by
+arithmetic. A push that touches every path carries about 290 serial
+runner-minutes of suites once the suites that run twice under identical
+conditions run once. On one sampled commit, shirabe's skill gate ran the
+coordinate suites four at a time in about 50 job-minutes where the serial
+jobs took 106, so in-job concurrency buys roughly a factor of two. Half of
+290 minutes in jobs of at most 25 minutes needs nine jobs with allowance for
+imbalance, which with the fixed five is 14. The ceiling of 16 leaves two
+spare for a suite that has to run alone or a group that has to split. A
+20-minute limit would need more jobs than that.
 
 **macOS legs stay on ready pull requests, in fewer jobs.** None of 51 sampled
 macOS jobs failed in shirabe, and 27 macOS legs against a cap of 5 is the
@@ -515,7 +512,8 @@ tightest queue in the system. Moving them to push-to-main plus the existing
 daily floor run would remove that queue, at the cost of seeing a BSD-userland
 or bash 3.2 regression after merge instead of before. One shirabe workflow
 already works that way. This PRD does not adopt it: R4 keeps every macOS
-suite on ready pull requests, and R1 caps them at 4 jobs.
+suite on ready pull requests, and R1 caps them at 4 jobs. Because merges don't wait on
+them, R19 lets a macOS job run up to 40 minutes.
 
 **No merge queue.** GitHub's documentation says merge queues are available in
 any public repository owned by an organization, which covers these
