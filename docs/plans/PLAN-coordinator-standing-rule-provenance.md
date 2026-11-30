@@ -240,7 +240,7 @@ The headings are fixed strings:
 
 ### Step 8: state-keys.md and SKILL.md describe rule rows, Source forms, classes and the two read modes
 
-**Goal**: Landed with step 7 in #1596. The reference text for the uncited forms, the intake and `--rules`, with "yourself as relayer" kept until step 16.
+**Goal**: Landed in #1596; #2198 later moved its SKILL.md passages into the coordinate template's directive and references/state-keys.md. The reference text for the uncited forms, the intake and `--rules`, with "yourself as relayer" kept until step 16.
 
 **Acceptance Criteria**:
 

@@ -354,7 +354,8 @@ why() { jq -r -L "$HERE" --arg s "$SESS" 'include "state-schema"; .[] | rule_vie
 eq "why is null for an owner-said row" null "$(why "$(cited person '"verified"' true)")"
 eq "  ... names koto's own why for a decision koto can't read" "koto can't read the decision: koto exited 2 (decisions show)" \
     "$(why "$(cited person '"verified"' true director '.cited = {session: "director", id: "000000000004", status: "unreadable", why: "koto exited 2 (decisions show)"}')")"
-eq "  ... and a session's decision as one, apart from a koto failure" "a session's decision, not a person's: no session's decision is the owner's word" \
+eq "  ... and a session's decision read with no writer as one, apart from a koto failure" \
+    "a session's decision, read with no writer's run: neither the own-run test nor the leg test could run" \
     "$(why "$(cited session null false manager)")"
 eq "  ... and a No as an option that sets no rule" "the option the owner chose sets no rule" "$(why "$(cited person '"verified"' true director '.cited.rule = null')")"
 eq "  ... and a decision row with no facts read as that" "no facts of the cited decision were read" "$(why "$(jq -c '[.[3]]' "$SD/rule-rows.json")")"
@@ -362,9 +363,77 @@ eq "a verified owner's answer with no mark reads inferred, to confirm" "inferred
 eq "a remote session's answer, marked, reads inferred" "inferred|unconfirmed|true|$DPTR" "$(cls "$(cited person '"a remote session'"'"'s answer"' true)")"
 eq "a person judgment with no answered prompt, in a coordinator with no dispatcher, reads inferred" "inferred|unconfirmed|true|$DPTR" \
     "$(cls "$(cited person null false director)")"
-eq "a session's decision, a settle --owner-note among them, keeps unreadable" "unreadable|unreadable|false|$DPTR" \
+eq "a session's decision read with no writer's run, a settle --owner-note among them, reads unreadable" "unreadable|unreadable|false|$DPTR" \
     "$(cls "$(cited session null false manager)")"
 eq "  ... even with a reading and a mark set" "unreadable|unreadable|false|$DPTR" "$(cls "$(cited session '"verified"' true manager)")"
+# A session decider read for a writer (standing-provenance.sh --writer):
+# the own-run test, then the leg test, from the facts alone. The writer is
+# manager, its run manager and manager-0 (its predecessor through the fence);
+# its one link is a request leg to director, which holds record/meta, isn't in
+# the run, was created first, and reaches director-2 forward through a
+# confirmed hop, then director-3 through one koto can't confirm.
+WLINK='{session: "director", via: "leg", meta: true, member: false, before: true, reach: ["director", "director-2"], unconfirmed: "director-3"}'
+# sess <decider> [jq patch over the link]: a decision row citing that
+# session's decision, read for manager, its What the reason.
+sess() {
+    cited session null false "$1" ".cited.reason_full = \"x\" | .cited.writer = {session: \"manager\", run: [\"manager\", \"manager-0\"], links: [$WLINK | ${2:-.}]}"
+}
+# vown: class|status|confirm|owner|pointer.
+vown() { view "$1" | cut -d'|' -f1,2,3,4,8; }
+eq "a session decision a request leg reaches reads dispatcher-said, in force, nothing to confirm, its owner the deciding session" \
+    "dispatcher-said|in-force|false|director|$DPTR" "$(vown "$(sess director)")"
+eq "  ... and so does one of a later member of the leg target's run, through a confirmed hop" \
+    "dispatcher-said|in-force|false|director-2|$DPTR" "$(vown "$(sess director-2)")"
+eq "  ... with no why" null "$(why "$(sess director)")"
+eq "  ... and --counts counts it under dispatcher-said" \
+    "relayed 0|owner-said 0|dispatcher-said 1|inferred 0|skill-says 0|charter 0|unreadable 0" \
+    "$(jq -r -L "$HERE" --argjson a "$(sess director)" 'include "state-schema"; $a | rule_counts' -n | tr '\n' '|' | sed 's/|$//')"
+eq "a session decision of the writer itself reads inferred, to confirm, no owner" "inferred|unconfirmed|true|null|$DPTR" "$(vown "$(sess manager)")"
+eq "  ... and one of a predecessor through the fence, the same" "inferred|unconfirmed|true|null|$DPTR" "$(vown "$(sess manager-0)")"
+# Each failed test reads inferred, with a why of its own.
+W_OWN=$(why "$(sess manager-0)")
+W_LINK=$(why "$(sess director '.via = "link"')")
+W_META=$(why "$(sess director '.meta = false')")
+W_MEMBER=$(why "$(sess director '.member = true')")
+W_AFTER=$(why "$(sess director '.before = false')")
+W_HOP=$(why "$(sess director-3)")
+W_NONE=$(why "$(sess elsewhere)")
+eq "the own-run why names the writer's own run" "the writer's own run recorded it:" "${W_OWN:0:33}"
+eq "a link written by koto session link reads inferred, naming it" \
+    "inferred|the writer's dispatched-by link to director was written by \`link\`, not by a request leg" \
+    "$(view "$(sess director '.via = "link"')" | cut -d'|' -f1)|$W_LINK"
+eq "  ... a leg whose target holds no record/meta" "inferred|the request leg's target director holds no record/meta: it is no coordinator's record" \
+    "$(view "$(sess director '.meta = false')" | cut -d'|' -f1)|$W_META"
+eq "  ... a leg to a member of the writer's run" "inferred|the request leg's target director is a member of the writer's own run, so it dispatched nothing to it" \
+    "$(view "$(sess director '.member = true')" | cut -d'|' -f1)|$W_MEMBER"
+eq "  ... a leg to a session created after the writer, or with no time koto lists" \
+    "inferred inferred|the request leg's target director wasn't created before the writer, as koto lists their creation times" \
+    "$(view "$(sess director '.before = false')" | cut -d'|' -f1) $(view "$(sess director '.before = null')" | cut -d'|' -f1)|$W_AFTER"
+eq "  ... a successor past a hop koto can't confirm" \
+    "inferred|director-3 is reached from the request leg's target director only through a supersede hop koto can't confirm" \
+    "$(view "$(sess director-3)" | cut -d'|' -f1)|$W_HOP"
+eq "  ... and a coordinator no leg reaches" \
+    "inferred|no request leg of the writer reaches elsewhere: it is neither a leg's target nor a later member of one's run through koto's supersede fence" \
+    "$(view "$(sess elsewhere)" | cut -d'|' -f1)|$W_NONE"
+eq "the own-run why and the six leg-test whys are pairwise distinct" 7 \
+    "$(printf '%s\n' "$W_OWN" "$W_LINK" "$W_META" "$W_MEMBER" "$W_AFTER" "$W_HOP" "$W_NONE" | LC_ALL=C sort -u | wc -l | tr -d ' ')"
+eq "a dispatcher-said decision koto reads reversed keeps its class, superseded under a verified reversal" \
+    "dispatcher-said|superseded|false|000000000009 verified the rule is dropped" \
+    "$(rev "$(sess director | jq -c --argjson r "$(jq -nc "$REVV")" '.[0].cited.status = "reversed" | .[0].cited.reversal = $r | .[0].cited.quoted.reversal_reason = "the rule is dropped"')")"
+eq "a decider of neither kind reads unreadable" "unreadable|unreadable|false|null|$DPTR" \
+    "$(vown "$(cited session null false manager '.cited.decider = {kind: "agent"}')")"
+# The Owner an event row carries: a relayed one's, a cited event row's own
+# (the writer checked it is koto's decider), and none on an uncited rule row.
+eq "a go-ahead citing a dispatcher-said decision reads dispatcher-said, its Owner the row's" "dispatcher-said|in-force|false|director|$DPTR" \
+    "$(vown "$(sess director | jq -c '.[0].kind = "go-ahead" | .[0].owner = "director"')")"
+eq "  ... and one citing the owner's answer its Owner, the handle" "owner-said|in-force|false|owner|$DPTR" \
+    "$(vown "$(cited person '"verified"' true director '.kind = "go-ahead" | .owner = "owner"')")"
+eq "an uncited go-ahead naming a person in Owner still reads relayed, its Owner" "relayed|in-force|false|the human" \
+    "$(view '[{"standing":"s4","kind":"go-ahead","on":"Feature 2","what":"x","owner":"the human","set":"2026-10-20T09:00Z"}]' | cut -d'|' -f1,2,3,4)"
+eq "a go-ahead whose Source cites a decision passes the schema (the uncited forms on an event row the writer refuses as usage)" "ok" \
+    "$(jq -c -L "$HERE" 'include "state-schema"; (state_secs[] | select(.key == "standing")) as $sec
+        | check_state($sec; [{standing: "s1", kind: "go-ahead", on: "Feature 2", until: "", what: "x", owner: "director", relayed_by: "", set: "2026-10-20T09:00Z",
+            source: "decision director 000000000004"}]; []) | "ok"' -n 2>&1 | tr -d '"')"
 eq "a cited decision koto couldn't read keeps unreadable" "unreadable|unreadable|false|$DPTR" \
     "$(cls "$(cited person '"verified"' true | jq -c '.[0].cited = {session: "director", id: "000000000004", status: "unreadable", why: "x"} | .')")"
 eq "rule_cite puts the facts on the row its Source cites, and on no other" "true false" \

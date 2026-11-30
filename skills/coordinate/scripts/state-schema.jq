@@ -691,13 +691,29 @@ def check_state($sec; $rows; $private):
 #               answer; a person judgment with no answered prompt behind it.
 #               Where it was entered isn't read, so being the top coordinator
 #               makes no row the owner's
+#   dispatcher-said
+#               `decision ...` citing a session decision that session_gap
+#               finds nothing wrong with: the leg test. Among the writer's
+#               koto-written dispatched-by links (the facts' `writer.links`,
+#               which standing-provenance.sh --writer reads), one written by
+#               a request leg (`via` leg) whose target holds record/meta,
+#               isn't a member of the writer's run and was created before
+#               the writer reaches the decider: the target itself, or a
+#               later member of its run, forward through koto's supersede
+#               fence with every hop confirmed
+#   inferred    also `decision ...` citing any other session decision: one
+#               the writer's own run recorded (`writer.run`, the writer and
+#               every member back through the fence), and one no qualifying
+#               leg reaches. A session's decision that notes the owner
+#               (shirabe question settle --owner-note) is still a session's
+#               decision, never owner-said
 #   unreadable  `decision ...` with no facts read, facts koto couldn't give,
-#               or a session's decision: a session decider keeps the class it
-#               read before person decisions were read (dispatcher-said isn't
-#               read yet), so a session's decision that notes the owner
-#               (shirabe question settle --owner-note) never reads owner-said
-# For a person decision those facts decide; rule_class checks nothing against
-# koto itself. rule_why says which test a `decision` row failed.
+#               a session decider with no writer facts read, or a decider of
+#               another kind
+# The tests run in that order: unreadable, then a person decider to the
+# evidence test, then a session decider to the own-run test and the leg test.
+# The facts decide; rule_class checks nothing against koto itself. rule_why
+# says which test a `decision` row failed.
 # rule_status, over a class: in-force, unconfirmed (an inferred row, waiting
 # for a person to confirm it) or unreadable.
 # rule_classes: every class, in the order state-stored-set.sh --rules --counts
@@ -721,6 +737,41 @@ def owner_said_gap:
     elif $c.status != "in-effect" then "koto reads the answer \($c.status // "with no status"), never in effect"
     elif $c.governs != true then "the answer no longer governs its question: a later answer does, or koto doesn't count it"
     else null end;
+# session_gap: over a `decision` row whose `cited` is a session decision's
+# facts with `writer` read, null when they make the row dispatcher-said, else
+# why not. The own-run test comes first; then the leg test, whose why names
+# the first of the writer's links that has to do with the decider (its
+# target, a member of the target's run koto reaches forward, or the hop koto
+# can't confirm), in this order: not a leg, no record/meta, a member of the
+# writer's run, not created before the writer, a hop koto can't confirm; and
+# when no link has to do with it, that no leg reaches it. Each why differs
+# from every other, so it names the test that failed.
+def leg_ok: .via == "leg" and .meta == true and .member == false and .before == true;
+def session_gap:
+  .cited as $c
+  | $c.decider.session as $d
+  | ($c.writer.run // []) as $run
+  | ($c.writer.links // [] | if type == "array" then map(select(type == "object")) else [] end) as $links
+  | if any($run[]; . == $d) then
+      "the writer's own run recorded it: \($d) is the writer or a member of its run back through koto's supersede fence, and a coordinator's own decision is no dispatcher's word"
+    elif any($links[]; leg_ok and any((.reach // [])[]; . == $d)) then null
+    else
+      ([$links[] | select(.session == $d or any((.reach // [])[]; . == $d) or .unconfirmed == $d)][0]) as $l
+      | if $l == null then
+          "no request leg of the writer reaches \($d): it is neither a leg's target nor a later member of one's run through koto's supersede fence"
+        elif $l.via != "leg" then
+          (if $l.via == "unknown" then "the writer's dispatched-by link to \($l.session) records no way koto wrote it, so it isn't known to be a request leg"
+           else "the writer's dispatched-by link to \($l.session) was written by `\($l.via)`, not by a request leg" end)
+        elif $l.meta != true then
+          "the request leg's target \($l.session) holds no record/meta: it is no coordinator's record"
+        elif $l.member != false then
+          "the request leg's target \($l.session) is a member of the writer's own run, so it dispatched nothing to it"
+        elif $l.before != true then
+          "the request leg's target \($l.session) wasn't created before the writer, as koto lists their creation times"
+        else
+          "\($d) is reached from the request leg's target \($l.session) only through a supersede hop koto can't confirm"
+        end
+    end;
 def rule_class:
   ((.source // "") | split(" ")[0] // "") as $f
   | if $f == "" then "relayed"
@@ -729,21 +780,31 @@ def rule_class:
     elif $f == "doc" or $f == "pinned" then "charter"
     elif $f == "decision" then
       (.cited // null) as $c
-      | if ($c | type) != "object" or $c.status == "unreadable" or ($c.decider.kind // null) != "person" then "unreadable"
-        elif owner_said_gap == null then "owner-said"
-        else "inferred" end
+      | if ($c | type) != "object" or $c.status == "unreadable" then "unreadable"
+        elif ($c.decider.kind // null) == "person" then
+          (if owner_said_gap == null then "owner-said" else "inferred" end)
+        elif ($c.decider.kind // null) == "session" and ($c.decider.session | type) == "string" then
+          (if ($c.writer | type) != "object" then "unreadable"
+           elif session_gap == null then "dispatcher-said"
+           else "inferred" end)
+        else "unreadable" end
     else "unreadable" end;
 # rule_why: over a Standing row, null for a row whose Source isn't `decision`
-# and for one that reads owner-said; else why its decision isn't the owner's
-# word: no facts read, koto couldn't read it (its own why), a session's
-# decision, or the test owner_said_gap failed.
+# and for one that reads owner-said or dispatcher-said; else why not: no
+# facts read, koto couldn't read it (its own why), a session decision with no
+# writer read, a decider of another kind, or the test owner_said_gap or
+# session_gap failed. A reversed decision keeps its class, and its why stays
+# null.
 def rule_why:
   if ((.source // "") | split(" ")[0]) != "decision" then null
   else (.cited // null) as $c
     | if ($c | type) != "object" then "no facts of the cited decision were read"
       elif $c.status == "unreadable" then "koto can't read the decision: \($c.why // "no reason given")"
-      elif ($c.decider.kind // null) != "person" then "a session's decision, not a person's: no session's decision is the owner's word"
-      else owner_said_gap end
+      elif ($c.decider.kind // null) == "person" then owner_said_gap
+      elif ($c.decider.kind // null) == "session" and ($c.decider.session | type) == "string" then
+        (if ($c.writer | type) != "object" then "a session's decision, read with no writer's run: neither the own-run test nor the leg test could run"
+         else session_gap end)
+      else "a decision whose decider is neither a person nor a session" end
   end;
 # rule_cited_status: over a Standing row, `superseded` for a `decision` row
 # whose cited decision koto reads reversed by a reversal standing verified,
@@ -858,8 +919,11 @@ def briefs_read_start($label; $digest; $n):
 # --rules prints it, for the record in $session whose entries
 # (state-entry.sh --list) are $entries:
 #   class, status   rule_class and rule_status
-#   owner           the row's Owner for a relayed row, else null: the Source
-#                   and the pointer say who or what said it
+#   owner           the row's Owner for a relayed row and for an event row
+#                   citing a decision (the writer checked it is koto's
+#                   decider); the deciding session's name for a
+#                   dispatcher-said rule row; else null: the Source and the
+#                   pointer say who or what said it
 #   said            the row's Set, or null for an unreadable row, whose
 #                   decision's time isn't read
 #   pointer         a relayed row's entry, the first whose kind is the row's
@@ -879,9 +943,9 @@ def briefs_read_start($label; $digest; $n):
 #                   reversal as standing-provenance.sh read it, with its
 #                   reason: {session, id, time, decider, standing, hop, fence,
 #                   reason}; null for any other row
-#   why             rule_why: null, or why a decision row isn't the owner's
-#                   word, which tells a koto failure from a session's
-#                   decision
+#   why             rule_why: null, or why a decision row reads neither
+#                   owner-said nor dispatcher-said, naming the test it failed
+#                   or koto's failure
 #   confirm         true for an inferred row a reversal hasn't superseded,
 #                   which a person confirms
 def rule_view($session; $entries):
@@ -891,7 +955,10 @@ def rule_view($session; $entries):
   | (($r.source // "") | split(" ")) as $p
   | {row: "\($session) record/standing \($r.standing)"} as $self
   | {standing: $r.standing, kind: $r.kind, class: $c, what: $r.what,
-     owner: (if $c == "relayed" then $r.owner else null end),
+     owner: (if $c == "relayed" then $r.owner
+             elif $p[0] == "decision" and $r.kind != "rule" and ($r.owner // "") != "" then $r.owner
+             elif $c == "dispatcher-said" then $r.cited.decider.session
+             else null end),
      said: (if $c == "unreadable" then null else $r.set end),
      set: $r.set,
      pointer: (if $c == "relayed" then
