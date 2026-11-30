@@ -147,7 +147,9 @@ struct HookArgs {
 #[derive(Subcommand)]
 enum HookCommands {
     /// The plugin's PreToolUse hook on the question tool (AskUserQuestion):
-    /// deny a question prompt in a turn no person typed, read from the
+    /// deny a question prompt where nobody may be there to answer it (a turn
+    /// no person typed, with no person typing in the session in the last 30
+    /// minutes, or a subagent's call), read from the
     /// session record the hook's input names, and give no decision
     /// otherwise. Reads a Claude Code hook JSON on stdin; prints nothing or
     /// one deny line; always exits 0. Run by the plugin's

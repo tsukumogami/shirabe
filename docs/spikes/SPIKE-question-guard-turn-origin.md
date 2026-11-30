@@ -127,6 +127,18 @@ deviations from a straight copy:
   because `PATH-1` isn't under the harness's session records, so the origin reads
   as unknown. The README shows how to place the record first.
 
+A later amendment (see **The time of a person's typing** below) added
+fixtures assembled from these captured rows rather than captured whole:
+`notify-after-typed`, `notify-after-typed-old`, `notify-no-time`,
+`notify-after-first-typed`, `hook-after-typed`, `peer-after-typed` and
+`subagent-after-typed`. Each takes a captured case and inserts a copy of its
+typed entry as a later turn (`turnIndex` 2, `promptIndex` 2), moving the
+turn under test to the next position. The inserted entry's `timestamp` is a
+marker the suites stamp when they place the record: `TIME-NOW` becomes the
+time of placing and `TIME-OLD` a time long before it, both in the record's
+own form. A text marker in the timestamp, as in every captured case, reads
+as an unreadable time.
+
 The time spent was within the session timebox.
 
 ## Findings
@@ -235,6 +247,27 @@ holds the turn's `user` entries, though not yet the `assistant` row holding
 the call being decided. The rule reads only the turn's `user` entries, so
 that's enough.
 
+### The time of a person's typing
+
+An amendment for issue #2281
+(`docs/decisions/DECISION-question-guard-patience-2026-11-30.md`) lets a turn
+no person typed open a prompt shortly after a person typed in the session.
+That needs a time the capture above scrubbed, so it was checked against
+unscrubbed records of the same harness line (Claude Code 2.1.332):
+
+- Every record row carries `timestamp`, an ISO 8601 UTC string with
+  milliseconds and a `Z`, such as `2026-11-30T00:43:24.851Z`. Of 17,599
+  `user` entries carrying `turnOrigin`, none lacked it and none had another
+  form. Hook-text rows carry one too.
+- The entries a copy of another session restates keep the original entry's
+  `timestamp` (and `uuid`), so a copy doesn't make old typing look new.
+- A turn-starting entry's `turnPosition.promptIndex` counts the
+  human-labelled prompts so far, and a notice's or peer message's entry
+  carries the count of typed turns before it.
+- Hook-text rows carry no `turnPosition` and no `turnOrigin`; they share the
+  `promptId` of the turn they continue. Most carry `rowSource: "harness"`
+  with `hookText: true`, and the rule's `hookText` test covers them.
+
 ### The rule
 
 The guard decides only for `tool_name: AskUserQuestion`. Other input, and
@@ -272,12 +305,28 @@ input that isn't JSON, gets no decision.
    - none of them records a position;
    - an entry of another turn carries the turn's `promptId`, which is how a
      copy restates its history for the prompt that started it.
-6. **Decide.**
-   - Not typed denies.
+6. **Find when a person last typed.** In the same pass, take the last
+   `user` entry, in record order, that classifies as a typed label, skipping
+   compaction summaries, sidechain entries and the entries a copy restates
+   (`turnPromptId` present and different from `promptId`). Its `timestamp`
+   is when a person last typed. Keep a second value counting only such an
+   entry placed after the opening turn: `turnIndex` 2 or more, and not the
+   prompt that opened a copy. The pass parses only lines containing the
+   turn's `prompt_id` or `"turnOrigin":"human"`; an over-long line holding
+   only the latter is skipped.
+7. **Decide.**
+   - Not typed is allowed when the typing that counts is recent: in an
+     unattended session the later-turn value, otherwise the latest value,
+     is a readable time no more than 30 minutes before the hook's clock and
+     no more than one minute after it. Otherwise it denies.
    - A typed label on a turn that isn't an opening turn gets no decision, in
      any run mode.
    - A typed opening turn, and an unknown origin, fall back to the run mode:
      denied when the session is unattended, no decision otherwise.
+
+`shirabe question render` applies step 7 to the latest turn of the session's
+own record, with the run mode its other commands read, so it and the guard
+agree.
 
 ### Where the guard reads whether the session is unattended
 
@@ -317,12 +366,15 @@ mode is treated as attended.
   same fields as a person's later turn and is allowed, though nobody may be
   watching the session when its question opens. Denying it would deny every
   person who attaches to a background session and types.
-- **Hook continuation.** Once a Stop hook has blocked a stop, every question
-  for the rest of the person's turn is denied, including one the model would
-  have asked without the hook. The continuation shares the person's turn, and
-  `hookText: true` alone on an entry of the turn is enough to deny. The
-  continuation's text isn't something the person typed, and the record can't
-  separate the two.
+- **Hook continuation.** Once a Stop hook has blocked a stop, the rest of
+  the person's turn is a turn no person typed. It may still open a prompt
+  for 30 minutes after the person typed, as any such turn may; after that
+  every question for the rest of the turn is denied. The continuation's text
+  isn't something the person typed, and the record can't separate the two.
+- **The window.** A person who typed and left is taken to be present for 30
+  minutes, and one who waits longer is denied. The time comes from the
+  record and the clock from the host; a host whose clock jumps can move a
+  turn across the window.
 - **Harness notices and print mode.** No test session produced a
   `turnOrigin: system` turn on demand. The rule denies it from the field
   values seen on the capture host, and the unit tests cover it. A print-mode
@@ -340,9 +392,11 @@ mode is treated as attended.
   session. A harness that stopped writing `turnOrigin` and `origin`
   altogether would leave every turn unknown. That would still deny in an
   unattended session and allow in an attended one.
-- **Cost.** The record is read from the start on each question-tool call.
-  Lines that don't contain the turn's `prompt_id` are skipped without
-  parsing. A 20 MB record decides within the suite's 2-second bound.
+- **Cost.** The record is read from the start to the end on each
+  question-tool call. Lines that contain neither the turn's `prompt_id` nor
+  a typed label are skipped without parsing. A 20 MB record decides within
+  the suite's 2-second bound, for a notice soon after typing as for the
+  captured cases.
 - **No binary.** Without the `shirabe` binary the shell entry can't read
   either source, so it gives no decision (see the README). The shell entry
   can read the run mode itself, since it's an environment variable. But it

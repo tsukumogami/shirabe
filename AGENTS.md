@@ -199,7 +199,8 @@ The path where no person typed the turn is tested with the question guard's
 fixtures under `hooks/testdata/question-guard/` and the guard switched off
 (`SHIRABE_PRE_ACTION_HOOK=off`), so the result doesn't rest on the guard's
 deny. A skill that opens a prompt states, in its `SKILL.md`, that it opens one
-only in a turn the person typed; the model-graded scenarios cover the agent's
+only while the person is there to answer (`references/question-procedure.md`,
+step 5); the model-graded scenarios cover the agent's
 side of that, and no path runs them automatically.
 
 ## Skill Quality Standards

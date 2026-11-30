@@ -26,7 +26,7 @@ standard error.
 | 6 | a koto call ran past its time bound and was stopped (`code: koto_timeout`) |
 | 7 | `answer`: koto recorded the owner's answer, but reading it back failed |
 | 8 | `render`: the question given is no longer open |
-| 9 | `render --person owner` or `render --need`: no person typed the turn, or the session reads as unattended; nothing is printed for a prompt |
+| 9 | `render --person owner` or `render --need`: the question guard would deny a prompt here (no person typed in the session recently enough, or an unattended session's turn can't be placed); nothing is printed for a prompt |
 
 A failure prints `{"v":1,"error":{"exit","code","field","check","message",...}}`,
 with `field` and `check` present only when known.
