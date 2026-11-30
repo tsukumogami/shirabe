@@ -278,9 +278,9 @@ def message_label($first):
   # (the account name) and every private clone's base name. A clone whose
   # visibility isn't `public` is private. An empty name, from no home or a
   # root of `/`, protects nothing.
-  | . + {protected: ([(.home | base_name),
-                      (.clones[] | select(.vis != "public") | .path | base_name)]
-                     | map(select(. != "")) | unique)}
+  | (. + {protected: ([(.home | base_name),
+                       (.clones[] | select(.vis != "public") | .path | base_name)]
+                      | map(select(. != "")) | unique)})
   as $ctx
 
 # Turns, in file order, one per message id, with their position.
