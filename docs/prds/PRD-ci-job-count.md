@@ -11,7 +11,8 @@ goals: |
   shirabe and 10 in koto for a typical push, with every existing check still
   running. A newer push cancels the run it supersedes in shirabe, koto, niwa and
   bunki, and a failing job that runs several suites names the suite that failed.
-upstream: docs/briefs/BRIEF-ci-job-count.md
+absorbed:
+  - docs/briefs/BRIEF-ci-job-count.md
 ---
 
 # PRD: CI job count
@@ -19,6 +20,39 @@ upstream: docs/briefs/BRIEF-ci-job-count.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-ci-job-count](docs/briefs/BRIEF-ci-job-count.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because contributors to shirabe and koto wait far longer for
+CI than the checks take to run, and the wait is queueing, not execution. The
+brief framed the cause as a count problem: one push asks for more jobs than the
+account's 20 concurrent hosted-runner slots, superseded runs keep the slots
+they hold, and the shared cap couples the two repositories, so a busy day in
+one stalls the other. The people who pay are everyone waiting on a verdict: a
+person iterating on a review comment, and an agent session that holds a pull
+request open until its checks finish. This document's Problem Statement gives
+the measurements.
+
+The outcome it asked for is a contributor who gets the same checks back in
+about the time they take to run, whose newer push replaces the older run in
+any of the four repositories, and who no longer pays for another repository's
+activity. A failing check still says which suite failed, and a maintainer can
+see that nothing was lost. Goals and User Stories carry those forward; the
+brief's five paths (waiting on a verdict, pushing over a run in flight, pushing
+to koto while shirabe is busy, reading a failure, confirming nothing was lost)
+are the stories here.
+
+The brief drew the boundary this document keeps. In: how jobs are grouped in
+shirabe and koto, cancellation of superseded pull-request runs in all four
+repositories, how a job running several suites reports a failure, the evidence
+that no check was lost, the macOS legs, and the required checks. Out: removing
+or weakening any check, author-conditional CI, self-hosted or paid runners,
+branch protection and ruleset changes, regrouping in niwa and bunki, tsuku's
+CI, and moving any suite to run less often unless a later document decides it
+explicitly with its cost. Out of Scope and Decisions and Trade-offs record
+each of those.
 
 ## Problem Statement
 
