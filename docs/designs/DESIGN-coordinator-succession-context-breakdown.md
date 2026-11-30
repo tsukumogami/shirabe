@@ -524,7 +524,8 @@ it as absent. That is how a crash or a finish marks its after figure absent.
 | `cut.readin_total` | int | context at read-in end, on a session's first interval |
 | `cut.readin.harness_baseline`, `.skill_file`, `.brief_and_rules`, `.record_copy`, `.compaction_carry` | int | the `read-in` parts at the interval's last turn |
 | `cut.readin_end.harness_baseline`, `.skill_file`, `.brief_and_rules`, `.record_copy` | int | the same parts at read-in end |
-| `cut.class.read_in`, `.koto_directive`, `.peer_message`, `.record_read`, `.pr_and_doc_read`, `.hook_and_system`, `.own_writing`, `.other`, `.unattributed` | int | the classes, summing to `cut.context_before` |
+| `cut.class.read_in`, `.koto_directive`, `.peer_message`, `.record_read`, `.pr_and_doc_read`, `.hook_and_system`, `.own_writing`, `.other` | int | the classes, summing with `.unattributed` to `cut.context_before` |
+| `cut.class.unattributed` | signed int | the growth of turns whose growth is zero or negative, so it falls below zero after a cache rebuild and the classes still sum exactly |
 | `cut.item1.class` to `cut.item10.class` | name | each largest item's class |
 | `cut.item1.label` to `cut.item10.label` | name | its label |
 | `cut.item1.tokens` to `cut.item10.tokens` | int | its apportioned tokens |

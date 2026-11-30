@@ -13,7 +13,8 @@
 # header line, then its events) and prints one NDJSON line per finished cut,
 # keys sorted, so the same input always prints the same bytes. It sends
 # nothing and writes nothing. --session names the agent session the
-# transcript belongs to; without it the transcript's file name gives it.
+# transcript belongs to; without it the transcript's file name gives it when
+# that name is a session id, and the boundary entry's sessionId otherwise.
 # Exit 0 on success (no cut prints nothing), 64 on a usage error, 2 when an
 # input can't be read.
 #
@@ -45,6 +46,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 ROOT=$(cd "$HERE/../../.." && pwd -P)
 PROG_JQ="$HERE/cut-breakdown.jq"
+CLASSES_TSV="$HERE/cut-classes.tsv"
 EMIT="$ROOT/scripts/emit-event.sh"
 KOTO=${KOTO_BIN:-koto}
 LEDGER_KEY=telemetry/cuts-sent
@@ -64,10 +66,10 @@ cc_compute() {
     local t=$1 e=$2 cap=$3 sess=$4
     [ -r "$t" ] || return 2
     [ -r "$e" ] || return 2
-    jq -n -c --rawfile t "$t" --rawfile e "$e" --arg cap "$cap" --arg s "$sess" '{
+    jq -n -c --rawfile t "$t" --rawfile e "$e" --rawfile r "$CLASSES_TSV" --arg cap "$cap" --arg s "$sess" '{
         transcript: [$t | split("\n")[] | select(length > 0) | (fromjson? // empty)],
         events: [$e | split("\n")[] | select(length > 0) | (fromjson? // empty)],
-        capture: $cap, session: $s}' \
+        capture: $cap, session: $s, rules: $r}' \
         | jq -c -S -f "$PROG_JQ"
 }
 
@@ -88,6 +90,9 @@ cmd_compute() {
     if [ -z "$sess" ]; then
         sess=$(basename -- "$t")
         sess=${sess%.jsonl}
+        # A file not named after a session id (a fixture's transcript.jsonl)
+        # leaves the session to the boundary entry's own sessionId.
+        [[ "$sess" =~ $RE_CLAUDE_ID ]] || sess=""
     fi
     [[ "$sess" =~ $RE_ID ]] || sess=""
     cc_compute "$t" "$e" "$cap" "$sess" || { echo "cut-capture: compute: an input could not be read" >&2; exit 2; }

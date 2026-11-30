@@ -61,6 +61,17 @@ head -n 7 "$FX/transcript.jsonl" >"$T/$SID.jsonl"
 out=$(bash "$CC" compute --transcript "$T/$SID.jsonl" --events "$FX/events.jsonl" --capture loop)
 [ -z "$out" ] && ok "a boundary with no turn after it prints nothing" || bad "a boundary with no turn after it prints nothing" "$out"
 
+echo "== session naming =="
+# Without --session, a file named with a Claude session id gives that id;
+# any other name leaves it to the boundary entry's own sessionId.
+OTHER=aaaaaaaa-1111-4222-8333-444444444444
+cp "$FX/transcript.jsonl" "$T/$OTHER.jsonl"
+got=$(bash "$CC" compute --transcript "$T/$OTHER.jsonl" --events "$FX/events.jsonl" --capture loop | jq -r '."cut.session"')
+[ "$got" = "$OTHER" ] && ok "a file named with a session id gives that id" || bad "a file named with a session id gives that id" "got $got"
+cp "$FX/transcript.jsonl" "$T/notes.jsonl"
+got=$(bash "$CC" compute --transcript "$T/notes.jsonl" --events "$FX/events.jsonl" --capture loop | jq -r '."cut.session"')
+[ "$got" = "$SID" ] && ok "any other file name falls back to the boundary's sessionId" || bad "any other file name falls back to the boundary's sessionId" "got $got"
+
 echo "== inputs =="
 cp "$FX/transcript.jsonl" "$T/$SID.jsonl"
 printf 'not json\n' >>"$T/$SID.jsonl"

@@ -79,6 +79,8 @@ EE_RE_ID='^[A-Za-z0-9._:-]{1,128}$'
 EE_RE_NAME='^[A-Za-z0-9._:/@-]{1,128}$'
 EE_RE_PR='^github\.com/[A-Za-z0-9._-]{1,64}/[A-Za-z0-9._-]{1,100}#[1-9][0-9]{0,9}$'
 EE_RE_INT='^(0|[1-9][0-9]{0,18})$'
+# A signed integer: no "-0", no leading zeros.
+EE_RE_SINT='^(0|-?[1-9][0-9]{0,18})$'
 EE_RE_LOCALE='^[A-Za-z0-9_.@-]{1,64}$'
 
 # ee_shape <scope> <key>: print the field's shape under that scope, with `map`
@@ -125,7 +127,10 @@ ee_shape_cut() {
             | cut.readin_end.brief_and_rules | cut.readin_end.record_copy) echo int ;;
         cut.class.read_in | cut.class.koto_directive | cut.class.peer_message \
             | cut.class.record_read | cut.class.pr_and_doc_read | cut.class.hook_and_system \
-            | cut.class.own_writing | cut.class.other | cut.class.unattributed) echo int ;;
+            | cut.class.own_writing | cut.class.other) echo int ;;
+        # Signed: a turn whose growth is negative (a cache rebuild) leaves it
+        # below zero, so the nine classes still sum to cut.context_before.
+        cut.class.unattributed) echo sint ;;
         cut.item[1-9].class | cut.item10.class | cut.item[1-9].label | cut.item10.label) echo name ;;
         cut.item[1-9].tokens | cut.item10.tokens) echo int ;;
         *) return 1 ;;
@@ -154,6 +159,12 @@ ee_value_ok() {
             # 19 digits can pass 2^63-1; compare as text at that length.
             local max=9223372036854775807
             [ "${#2}" -lt 19 ] || [ "$2" = "$max" ] || [[ "n$2" < "n$max" ]]
+            ;;
+        sint)
+            [[ "$2" =~ $EE_RE_SINT ]] || return 1
+            # The magnitude stays within the int shape's bound.
+            local mag=${2#-} max=9223372036854775807
+            [ "${#mag}" -lt 19 ] || [ "$mag" = "$max" ] || [[ "n$mag" < "n$max" ]]
             ;;
         *) return 1 ;;
     esac

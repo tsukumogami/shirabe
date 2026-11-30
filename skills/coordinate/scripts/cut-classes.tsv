@@ -1,0 +1,32 @@
+# cut-classes.tsv -- the rule table cut-breakdown.jq classes each context item
+# by. The first matching row wins; an item no row matches is `other`.
+#
+# Columns, tab-separated:
+#   class    the cut.class.* field the item's tokens count toward
+#   part     the cut.readin.* part for a read_in row, else -
+#   when     before: only in the session's first interval, at or before the
+#            turn read-in ends; any: always
+#   target   what the pattern is tested against:
+#              kind        the item's kind: assistant, tool_result, user_text, system
+#              tool        the tool name of the call a tool result answers
+#              path        that call's file_path or path input
+#              command     that call's command input
+#              first_user  the session's first user line (pattern unused)
+#              user_text   the text of a user line
+#   pattern  a jq regular expression
+#
+# Order matters: the coordinator's own writing comes first so a call's input
+# never counts as what it read, and the read-in rows come before the rows that
+# class the same reads once read-in has ended.
+own_writing	-	any	kind	^assistant$
+read_in	skill_file	before	tool	^Skill$
+read_in	skill_file	before	path	/(skills|references)/
+read_in	brief_and_rules	before	first_user	.
+read_in	brief_and_rules	before	path	(dispatch-briefs/|(^|/)CLAUDE(\.local)?\.md$|/\.claude/rules/|handover)
+read_in	record_copy	before	command	(coord-log\.sh|state-[a-z-]+\.sh|koto context get)
+record_read	-	any	command	(coord-log\.sh|state-[a-z-]+\.sh|koto context get)
+koto_directive	-	any	command	(^|[ ;&|(])koto (next|status)( |$)
+peer_message	-	any	user_text	^<cross-session-message
+pr_and_doc_read	-	any	command	(^|[ ;&|(])gh
+pr_and_doc_read	-	any	path	(/docs/|\.md$)
+hook_and_system	-	any	kind	^system$
