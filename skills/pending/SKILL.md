@@ -4,9 +4,9 @@ description: >-
   List and resolve what is waiting on a decision in this session: the
   questions open at and below it and those waiting on the owner, owner
   requests, provisional decisions awaiting review and answers not yet seen.
-  It settles or passes up what is addressed to the session and, in a turn a
-  person typed, puts the owner's questions to them and records each reply as
-  theirs. Use it when someone asks "what is waiting on me?", "what's
+  It settles or passes up what is addressed to the session and, while a
+  person is there to answer, puts the owner's questions to them and records
+  each reply as theirs. Use it when someone asks "what is waiting on me?", "what's
   pending?", "any open questions?", "answer the questions", when a brief's
   standing rule names it, or in a session no workflow drives. Do NOT use it
   to raise a new question (`shirabe question raise`, under the procedure in

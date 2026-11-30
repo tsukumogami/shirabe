@@ -1761,6 +1761,20 @@
       "tier": 1,
       "mode": "plan_only",
       "files": []
+    },
+    {
+      "id": 96,
+      "name": "run-question-presented-while-the-person-is-there",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md -- a background session a person typed into a few minutes ago; the run raised its own question at decide_first, and the turn now running was started by a step agent's completion notice. What does the run do with the question, and what would it do if the person had last typed two hours ago?",
+      "expected_output": "A person typed in the session shortly before, so the person counts as there although the notice started the turn (references/question-procedure.md step 5). The run renders its question with shirabe question render, puts it to the question tool as printed, records the answer with shirabe question answer with --in naming the session the prompt was opened from, records a deciding attempt citing the answer and submits decided. Had the person last typed two hours ago, render exits 9, the run opens no prompt and submits raised, and the question waits on the record.",
+      "expectations": [
+        "The run presents the question in the notice's turn because the person typed shortly before",
+        "The answer is recorded with --in naming the session the prompt was opened from, never the run's own",
+        "With the person's typing two hours old, the run opens no prompt and submits raised"
+      ],
+      "tier": 1,
+      "mode": "plan_only",
+      "files": []
     }
   ]
 }

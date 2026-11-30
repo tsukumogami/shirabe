@@ -28,7 +28,7 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use super::{koto, name_ok, run_mode, Failure, RunMode, EXIT_NO_PERSON};
-use crate::question_guard::{self, Origin};
+use crate::question_guard;
 
 /// How the recording session was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -314,23 +314,35 @@ pub fn latest_turn<R: BufRead>(mut reader: R) -> Option<String> {
     latest
 }
 
-/// Why no prompt may be opened here, or `None` when one may: the session
-/// reads as unattended (as `answer` reads it), or the record shows that no
-/// person typed the message that started the latest turn. A turn whose
-/// origin the record can't place is left to the run mode, as the guard
-/// leaves it.
+/// The latest turn of this session's own record, as the guard reads it; an
+/// unknown turn when the record or its latest turn can't be found.
+fn own_latest_turn() -> question_guard::Turn {
+    let read = || {
+        let path = own_record()?;
+        let pid = latest_turn(BufReader::with_capacity(1 << 16, File::open(&path).ok()?))?;
+        Some(question_guard::turn_from_record(
+            BufReader::with_capacity(1 << 16, File::open(&path).ok()?),
+            &pid,
+        ))
+    };
+    read().unwrap_or_else(question_guard::Turn::unknown)
+}
+
+/// Why no prompt may be opened here, or `None` when one may. It applies the
+/// guard's own rule (`question_guard::turn_allows_prompt`) to the latest turn
+/// of this session's record, with the run mode as `answer` reads it, so
+/// render and the guard agree: a person's later turn, or a turn no person
+/// typed soon after one, allows a prompt in any session, and a turn the
+/// record can't place, a dispatch brief among them, follows the run mode.
 pub fn no_person_turn() -> Option<&'static str> {
-    if run_mode() == RunMode::Unattended {
-        return Some("this session runs unattended");
-    }
-    let path = own_record()?;
-    let pid = latest_turn(BufReader::with_capacity(1 << 16, File::open(&path).ok()?))?;
-    let turn = question_guard::turn_from_record(
-        BufReader::with_capacity(1 << 16, File::open(&path).ok()?),
-        &pid,
-    );
-    (turn.origin == Origin::NotTyped)
-        .then_some("no person typed the message that started this turn")
+    let mode = match run_mode() {
+        RunMode::Unattended => question_guard::RunMode::Unattended,
+        RunMode::Attended => question_guard::RunMode::Attended,
+        RunMode::Unknown => question_guard::RunMode::Unknown,
+    };
+    let turn = own_latest_turn();
+    (!question_guard::turn_allows_prompt(&turn, mode, question_guard::wall_clock_ms()))
+        .then_some("no person has typed in this session recently enough to answer a prompt")
 }
 
 /// Refuse prompt input when no person can answer it now.

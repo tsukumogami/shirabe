@@ -4,7 +4,8 @@
 #
 # Claude Code runs this before every AskUserQuestion call (hooks/hooks.json),
 # with the PreToolUse JSON on stdin. It denies a question prompt opened in a
-# turn no person typed, and leaves alone one opened in a turn a person typed
+# turn no person typed, unless a person typed in the session in the last 30
+# minutes, and leaves alone one opened in a turn a person typed
 # after the session's first, in any session, including one a skill the person
 # invoked opens later in that turn (PRD-decision-escalation-ladder R27). A
 # session's first turn can't be told from a dispatched brief, so it follows
