@@ -136,8 +136,9 @@ reported as a setup failure, distinct from a suite failure.
 **R7. A failing job names the suite.** A job that runs more than one suite
 reports, for every run: an error annotation in the log naming each failed
 suite, and a step summary listing every suite the job was responsible for
-with one of three results, `passed`, `failed` or `skipped`. `skipped` is used
-only for a suite whose paths the change did not touch.
+with one of four results: `passed`, `failed`, `skipped` or `not run`.
+`skipped` is used only for a suite whose paths the change did not touch.
+`not run` is used only when the job's setup failed before any suite started.
 
 **R8. The job result is the suites' result.** A job that runs several suites
 fails if and only if at least one of its suites, or its setup, fails.
@@ -162,6 +163,8 @@ in one group, where a newer pending run replaces an older pending one.
 triggered by `workflow_call`) declares no concurrency group. The workflow that
 calls it does. shirabe's reusable workflows are consumed by other repositories
 at `@main`, so a group declared inside one would take effect there on merge.
+No file with a `workflow_call` trigger has a pull-request trigger today, so R9
+and R11 never apply to the same file, and no file may gain both.
 
 **R12. Required checks keep reporting.** shirabe's `pr-body / pr-body` and
 `check-skill-requires` and koto's `validate` report a final result on the head
@@ -219,8 +222,9 @@ unchanged and runs 17 to 20 minutes today.
 sum of execution time over its started jobs) are at most the before figure.
 For koto the before figure is 74 runner-minutes. For shirabe it is the sum
 for the most recent earlier pull-request run whose started jobs cover the
-same former workflows, and the implementing pull request names that run. Runs
-that start with a cold dependency cache are excluded on both sides.
+same former workflows, and the implementing pull request names that run. A
+run is cold, and excluded on both sides, when a dependency-cache restore step
+in any of its jobs logs no cache hit.
 
 **R21. In-job concurrency doesn't change results.** A job may run independent
 suites at the same time. A suite whose result depends on running alone (a
@@ -293,8 +297,9 @@ Job budgets (R1, R2, R19, R20):
       minutes for a shirabe Linux job, 30 for a shirabe macOS job, or 15 for
       a koto job other than `tests`.
 - [ ] Each implementing pull request states the before figure R20 defines and
-      the runner-minutes of one of its own warm-cache runs, and the second is
-      not higher.
+      the runner-minutes of every one of its own runs that is not cold by
+      R20's definition, and none of them is higher. koto's `tests` job runs
+      the same commands as before.
 
 Failure reporting (R6, R7, R8, R21):
 
@@ -304,8 +309,8 @@ Failure reporting (R6, R7, R8, R21):
       the job as `passed` or `skipped`; and log output from suites that come
       after the first failure.
 - [ ] A scratch commit that breaks the shared build of such a job produces a
-      failed job whose summary reports a setup failure, lists no suite as
-      `failed`, and whose log shows no suite started.
+      failed job whose summary reports a setup failure, lists every suite as
+      `not run`, and whose log shows no suite started.
 - [ ] On a passing run, each job that runs several suites ends green and its
       step summary lists every suite it is responsible for as `passed` or
       `skipped`, with none missing.
@@ -315,6 +320,8 @@ Failure reporting (R6, R7, R8, R21):
 - [ ] Each implementing pull request lists the suites that run alone under
       R21 and the reason for each. koto's release-mode cost tests, which
       assert wall-clock bounds, are on koto's list.
+- [ ] For each job that runs suites at the same time, three completed runs on
+      one head commit report the same result for every suite.
 
 Concurrency (R9, R10, R11, R17):
 
@@ -323,11 +330,13 @@ Concurrency (R9, R10, R11, R17):
       `pull_request_target` and whether it has a workflow-level `concurrency`
       block. No file lacks one. In shirabe a check in the repository enforces
       this on every pull request.
-- [ ] In each of the four repositories, pushing a second commit to a pull
-      request while the first commit's runs are queued or in progress leaves
-      every one of the first commit's workflow runs with conclusion
-      `cancelled`, and the second commit's runs reach a conclusion other
-      than `cancelled`.
+- [ ] In each of the four repositories, a second commit is pushed to a pull
+      request while at least one of the first commit's workflow runs is
+      queued or in progress. Every first-commit workflow run that had not
+      completed at that moment ends with run conclusion `cancelled`, and the
+      second commit's runs reach a conclusion other than `cancelled`. A job
+      with an `always()` condition inside a cancelled run, such as koto's
+      `validate`, may report its own result.
 - [ ] While that happens, a run in progress for a different pull request in
       the same repository is not cancelled.
 - [ ] No file whose triggers include `workflow_call` contains a `concurrency`
@@ -347,11 +356,12 @@ Required checks and contracts (R12, R13, R14, R15, R16, R22, R23, R24):
 - [ ] `pr-body / pr-body` and `check-skill-requires` report on the head commit
       of the shirabe pull request, and `validate` on the koto one. The
       workflows that produce them have no `paths` or `paths-ignore` filter.
-- [ ] After a draft-to-ready flip, and after a ready-to-draft flip, on the
-      koto pull request with no new commit, `validate` shows the newest run's
-      result on the head commit once that run completes.
+- [ ] After a draft-to-ready flip, and after a ready-to-draft flip, with no
+      new commit, each of the three required checks shows the newest run's
+      result on the head commit of its pull request once that run completes.
 - [ ] After two body edits less than ten seconds apart on the shirabe pull
-      request, `pr-body / pr-body` ends green on the head commit.
+      request, `pr-body / pr-body` and `check-skill-requires` both end green
+      on the head commit.
 - [ ] koto's `validate` job lists every other job of `validate.yml` in its
       dependencies. Its result check requires `success` from the jobs that
       absorb `tests`, the stability tests and the session-list checks, and
