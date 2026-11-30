@@ -24,11 +24,16 @@
 # on nothing until the poll cap. So with no result, `run-verification.sh
 # --in-flight` decides: a live supervisor of this head is 75, none is 6, and
 # the state re-enters itself on 6, whose new visit starts --start for the
-# current head in the same tick.
+# current head in the same tick. A launcher that never starts would make that
+# a loop, so the third such read in a row with no supervisor launched is 7, a
+# hold with `verification_status: blocked` as its way out.
 #
 # Exit status:
 #   75  no result for this head yet, and its run is in flight; the gate waits
 #   6   no result for this head and no run in flight; the state starts one
+#   7   the same, for the third read in a row with no supervisor launched
+#       (run-verification.sh --relaunch): the launcher is failing, so the
+#       state holds for verification_status: blocked instead of relaunching
 #   0   every selected command ran and passed, or was carried from the run a
 #       fix round follows (outcome carried, which counts as passed), or every
 #       cause found is of a rule below the `block` stage
@@ -97,7 +102,7 @@
 # the rules being entries of references/rule-registry.json, resolved through
 # scripts/lib/rule-findings.sh before the result is read.
 #
-# A settled result (anything but 75 and 2) is also recorded in koto context
+# A settled result (anything but 75, 6, 7 and 2) is also recorded in koto context
 # under `verification_results.json`, for the audit trail. A gate command may
 # write context; a failed write holds the gate (exit 2) rather than settling
 # without the record.
@@ -324,20 +329,29 @@ RESULT=$(printf '%s\n' "$LOC" | sed -n 3p)
 # writes its result, then removes its lock. So when no lock is live the result
 # is read again; one there now for this merge-base was written by the run just
 # ended, and the gate reads it on its next poll (75), never 6.
+#
+# Before a 6, --relaunch counts the read for this head. From the third read in
+# a row with no supervisor launched, the answer is 7 instead: the launcher is
+# failing, and sending the state round again would only fail again. 7 is not
+# the pending code, so the poll stops, and no edge takes 7 by itself, so the
+# state holds until `verification_status: blocked` ends the run.
 pending() {
     local rc=0
-    if [ -n "$BASE_REF" ]; then
-        "$HERE/run-verification.sh" --in-flight --session "$SESSION" --base-ref "$BASE_REF" || rc=$?
-    else
-        "$HERE/run-verification.sh" --in-flight --session "$SESSION" || rc=$?
-    fi
+    "$HERE/run-verification.sh" --in-flight --session "$SESSION" ${BASE_REF:+--base-ref "$BASE_REF"} || rc=$?
     case "$rc" in
         0) exit 75 ;;
         1) if [ -e "$RESULT" ] && [ "$(jq -r .merge_base "$RESULT" 2>/dev/null)" = "$MB" ]; then
                exit 75
-           fi
-           echo "check-verification: no result and no run in flight for $HEAD_SHA; start one" >&2
+           fi ;;
+        *) exit 2 ;;
+    esac
+    rc=0
+    "$HERE/run-verification.sh" --relaunch --session "$SESSION" ${BASE_REF:+--base-ref "$BASE_REF"} || rc=$?
+    case "$rc" in
+        0) echo "check-verification: no result and no run in flight for $HEAD_SHA; start one" >&2
            exit 6 ;;
+        1) echo "check-verification: no result and no run in flight for $HEAD_SHA, and the last 3 tries launched no supervisor; the launcher is failing. To stop the run, submit verification_status: blocked with the reason in detail." >&2
+           exit 7 ;;
         *) exit 2 ;;
     esac
 }

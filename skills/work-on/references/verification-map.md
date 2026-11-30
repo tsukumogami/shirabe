@@ -221,7 +221,11 @@ lap: `--start` finds no result to archive, drops the key and starts the next att
 The verdict reads 75 only while a supervisor of this head holds its lock
 (`run-verification.sh --in-flight`). With no result and nothing in flight it reads 6,
 and the state re-enters itself, so a head that moved while an older head's finished
-run sat unread gets its own run in that tick instead of a wait on nothing.
+run sat unread gets its own run in that tick instead of a wait on nothing. Each 6 is
+counted per head (`run-verification.sh --relaunch`), and `--start` clears the count
+once it has launched a supervisor. The third read in a row with none launched reads 7:
+the launcher is failing, the state holds rather than trying again, and
+`verification_status: blocked` ends the run.
 
 On the next entry into `verification`, `--start` reads that key before its reuse
 check. With an eligible result it archives the attempt, removes the key and starts a
@@ -423,7 +427,9 @@ for the current head. A settled result is also recorded in koto context as
 
 | Exit | Meaning | `rule_id` |
 |------|---------|-----------|
-| 75 | no result for this head yet; the gate waits | none |
+| 75 | no result for this head yet, and its run is in flight; the gate waits | none |
+| 6 | no result for this head and no run in flight; the state re-enters itself and starts one | none |
+| 7 | as 6, but the third try in a row launched no supervisor; the state holds for `verification_status: blocked` | none |
 | 0 | every selected command ran and passed, or was carried | none |
 | 1 | a check failed (`outcome: failed`), including a stop at its limit with a finished-failed suite | `verification/command-failed` |
 | 3 | no map at the merge-base, or a map that selects nothing | `verification/no-map` |

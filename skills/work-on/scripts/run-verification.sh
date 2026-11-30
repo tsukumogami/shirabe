@@ -130,6 +130,16 @@
 #       none does. Starts nothing and writes nothing. check-verification.sh
 #       asks it when there is no result for this head, so a head with no run
 #       in flight is told apart from one whose run hasn't finished yet.
+#   --relaunch --session <s> [--base-ref <ref>]
+#       Count one more read of "no result and no run in flight" for this head,
+#       in <head dir>/relaunches, and exit 0 while fewer than 3 are counted,
+#       1 from the third on (2 when the count can't be written). The verdict
+#       gate asks it before it sends the state round again to start a run, so
+#       a launcher that never starts is tried at most 3 times (the first
+#       visit's and two re-entries) and then held, never relaunched forever.
+#       The file lives in the head's own directory, so a new head starts at
+#       0; --start removes it once it has released a supervisor, so the count
+#       is of failed launches in a row.
 #   --plan --session <s> [--shared-branch <branch>] [--base-ref <ref>]
 #       VERIFICATION=auto's resolution, the routing gate of the work-on
 #       template's verification_plan state. Starts nothing and writes no
@@ -412,6 +422,7 @@ Usage: run-verification.sh --start --session <s> [--base-ref <ref>]
        run-verification.sh --archive --session <s> --reason <text> [--base-ref <ref>]
        run-verification.sh --locate --session <s> [--base-ref <ref>]
        run-verification.sh --in-flight --session <s> [--base-ref <ref>]
+       run-verification.sh --relaunch --session <s> [--base-ref <ref>]
        run-verification.sh --plan --session <s> [--shared-branch <branch>] [--base-ref <ref>]
        run-verification.sh --resolved --session <s> [--base-ref <ref>]
        run-verification.sh --twins --session <s> [--base-ref <ref>]
@@ -1366,7 +1377,7 @@ case "$MODE" in
     --await-removals)
         [ $# -eq 0 ] || { usage; exit 2; }
         await_removals_once ;;
-    --start|--hold|--locate|--in-flight|--archive|--plan|--resolved|--twins|--relevant) ;;
+    --start|--hold|--locate|--in-flight|--relaunch|--archive|--plan|--resolved|--twins|--relevant) ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;
 esac
@@ -1437,6 +1448,17 @@ fi
 
 if [ "$MODE" = --in-flight ]; then
     lock_live "$HEAD_DIR/lock" && exit 0
+    exit 1
+fi
+
+# --relaunch: see the header. One line per read; the cap is the third.
+RELAUNCH_CAP=3
+if [ "$MODE" = --relaunch ]; then
+    (umask 077 && mkdir -p "$HEAD_DIR") || exit 2
+    [ -L "$HEAD_DIR/relaunches" ] && exit 2
+    printf 'relaunch\n' >> "$HEAD_DIR/relaunches" || exit 2
+    n=$(grep -c . "$HEAD_DIR/relaunches") || exit 2
+    [ "$n" -lt "$RELAUNCH_CAP" ] && exit 0
     exit 1
 fi
 
@@ -2179,5 +2201,8 @@ jq -cn --arg root "$ROOT" --arg head "$HEAD_SHA" --arg mb "$MB" --argjson inv "$
 test_pause held
 printf 'go\n' >&3 || { held_abort; die "could not release the supervisor"; }
 exec 3>&-
+# A supervisor is out: the head's failed-launch count (--relaunch) starts over.
+# Only here, so a --start that fails before this point never resets it.
+rm -f "$HEAD_DIR/relaunches"
 test_pause started
 exit 0

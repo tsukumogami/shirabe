@@ -376,6 +376,29 @@ change top.txt
 verdict s-pass
 expect_rc "a result for an older head only, no run in flight" 6
 
+# --relaunch: each 6 is counted per head; the third read in a row with no
+# supervisor launched is 7, and a launched supervisor clears the count.
+verdict s-pass
+expect_rc "relaunch: a second read at the same head with nothing launched" 6
+verdict s-pass
+expect_rc "relaunch: the third read in a row with nothing launched (the launcher is failing)" 7
+grep -q "launched no supervisor" "$WORKDIR/verdict.err" \
+    && pass "relaunch: 7 says the launcher is failing on stderr" \
+    || fail "relaunch: 7's stderr is [$(cat "$WORKDIR/verdict.err")]"
+verdict s-pass
+expect_rc "relaunch: a fourth read stays at the cap" 7
+RL="$(dirname "$("$START" --locate --session s-pass | sed -n 3p)")/relaunches"
+[ -f "$RL" ] && pass "relaunch: the count lives in the head's directory" \
+    || fail "relaunch: no count at $RL"
+start s-pass
+[ ! -e "$RL" ] && pass "relaunch: --start clears the count once it launches a supervisor" \
+    || fail "relaunch: $RL is still there after --start launched a supervisor"
+settle s-pass
+expect_rc "relaunch: the launched run settles as usual" 0
+change top.txt
+verdict s-pass
+expect_rc "relaunch: a new head starts its own count at 0" 6
+
 echo "--- a failing command"
 mkrepo fail "$(map '{"bad": {"run": ["bin/fail.sh"]}}' '[]' '["bad"]')"
 change top.txt

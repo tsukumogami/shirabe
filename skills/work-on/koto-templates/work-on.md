@@ -2333,6 +2333,8 @@ states:
     #                                             holds (the timed-out hold)
     #   75 no result yet, its run in flight       waits
     #   6  no result and no run in flight         verification (re-entry)
+    #   7  the same, the third try in a row with no supervisor launched
+    #                                             holds (blocked ends it)
     #   2  the result could not be read, or the supervisor stopped before
     #      every command ran                      holds
     # A stopped supervisor (a memory guard or a person killed it) is a hold,
@@ -2344,8 +2346,9 @@ states:
     # verification/ rule from references/rule-registry.json, so the event log names the cause.
     #
     # The one evidence left on a settled path is `verification_status:
-    # blocked`, for a run that can't settle: a launcher that can't start (the
-    # wait is then pending and, past its deadline, timed out, both exit 75), a
+    # blocked`, for a run that can't settle: a launcher that can't start (no
+    # supervisor holds the lock, so the gate reads 6 and the state tries again,
+    # until the third try in a row reads 7), a wait past its deadline (75), a
     # result that can't be read (2), or a gate run koto killed or could not
     # start (-1). Each edge names the gate value, which is what lets koto prove
     # it exclusive of the routed ones.
@@ -2400,6 +2403,14 @@ states:
     # `__action__ running`. koto enters a state at most once per tick, so the
     # edge can't spin.
     #
+    # Nor can it loop across ticks on a launcher that never starts: the gate
+    # counts its 6s per head (run-verification.sh --relaunch), and from the
+    # third read in a row with no supervisor launched it reads 7. No edge on 7
+    # is gate-only, so the state holds without polling, and 7 + blocked ends
+    # the run at done_blocked. A plain 6 + blocked edge can't do this: koto
+    # compares gate values by equality, so it would not be exclusive of the
+    # gate-only 6 edge.
+    #
     # The 75 + rerun edge keeps the other order routable: run-verification.sh
     # --archive --reason at the hold first, then rerun. With the archived
     # result gone and no suite running the gate now reads 6, and the next
@@ -2420,7 +2431,8 @@ states:
     #     becomes timed_out, but its routable output is unchanged, so
     #     gates.verification_verdict.exit_code is still 75 (koto's
     #     src/engine/poll.rs leaves the output as the last run left it). The
-    #     75 + blocked edge is the way out, as for a launcher that never starts.
+    #     75 + blocked edge is the way out; a launcher that never starts reads
+    #     7 instead, and 7 + blocked is its way out.
     #   - One run killed by the gate's own per-run timeout, or a run koto
     #     could not spawn: exit_code -1 with a failure_kind. That is not the
     #     pending code, so koto does not wait on it, and no settled edge names
@@ -2501,15 +2513,17 @@ states:
         values: [blocked, fix, hosted_of_record, rerun]
         description: >-
           Absent on every settled path: koto routes on the verdict. Submit
-          `blocked` only when the run can't settle -- the launcher can't
-          start, the wait timed out, the result can't be read, or koto
-          could not run the check (exit -1) -- or at the timed-out hold
-          (exit 5). `fix`, `hosted_of_record` and `rerun` are accepted only
-          at that hold: `fix` returns to implementation, `hosted_of_record`
-          takes the hosted-of-record route with the reason in `detail`, and
-          `rerun` runs the suite again at this head with the reason in
-          `detail`. `rerun` is also accepted while the gate waits (exit 75),
-          after `run-verification.sh --archive` at the hold.
+          `blocked` only when the run can't settle -- the launcher keeps
+          failing (exit 7), the wait timed out, the result can't be read,
+          or koto could not run the check (exit -1) -- or at the timed-out
+          hold (exit 5). `fix`, `hosted_of_record` and `rerun` are accepted
+          only at that hold: `fix` returns to implementation,
+          `hosted_of_record` takes the hosted-of-record route with the
+          reason in `detail`, and `rerun` runs the suite again at this head
+          with the reason in `detail`. `rerun` is also accepted while the
+          gate waits (exit 75), for a read made while a suite still runs;
+          after `run-verification.sh --archive` with none running the gate
+          reads 6 and the state starts the next attempt by itself.
       detail:
         type: string
         description: >-
@@ -2529,6 +2543,14 @@ states:
       - target: verification
         when:
           gates.verification_verdict.exit_code: 6
+      # The third try in a row launched no supervisor (exit 7): no edge here
+      # is gate-only, so the state holds until blocked ends the run.
+      - target: done_blocked
+        when:
+          gates.verification_verdict.exit_code: 7
+          verification_status: blocked
+        context_assignments:
+          failure_reason: "verification blocked, the launcher started no run in 3 tries: ${evidence.detail}"
       - target: done_blocked
         when:
           gates.verification_verdict.exit_code: 3
@@ -2575,7 +2597,8 @@ states:
           verification_status: blocked
         context_assignments:
           failure_reason: "verification blocked: ${evidence.detail}"
-      # A re-run after --archive at the hold (the gate then reads 75): the
+      # A re-run read while a suite still runs (after --archive with none
+      # running the gate reads 6 and the 6 edge re-enters instead): the
       # same lap; --start finds no result, drops the request and starts the
       # next attempt.
       - target: verification
@@ -5249,6 +5272,14 @@ The first tick after the suite ends reads the verdict:
   moved while an older head's finished run sat unread. koto re-enters this state on
   its own and the same tick starts the run for the current head; you see the
   `__action__` running wait. Nothing to submit.
+- **exit 7**: the same as 6, but the last three tries in a row launched no
+  supervisor: the launcher is failing (stderr says so), and trying again would fail
+  again. The state holds and starts nothing, and ticking again changes nothing: the
+  count is per head and clears only when a supervisor launches. Find the cause in
+  the action's output. A commit that fixes it gives a new head, whose count starts
+  at 0, and the next tick tries again; otherwise submit
+  `verification_status: blocked` with the reason in `detail`, and the run ends at
+  `done_blocked`.
 - **exit 75**: no result for this head yet, its run in flight. The gate is pending: koto re-checks it
   every 15 seconds for up to eight minutes of one tick, and the response says when
   to tick again (`poll.retry_after_secs`). Tick again with
@@ -5284,8 +5315,8 @@ each command's id, argv, exit status, duration, and whether it timed out or was
 killed for runaway growth. Each command's log is beside it, under
 `${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/verification/{{SESSION_NAME}}/<head>/`.
 
-If koto could not start the run (the action's fallback is shown above), the wait
-timed out, or the gate holds on exit 2 or -1 and the cause can't be fixed, submit `verification_status: blocked`
+If koto could not start the run (the action's fallback is shown above), the gate
+reads exit 7, the wait timed out, or the gate holds on exit 2 or -1 and the cause can't be fixed, submit `verification_status: blocked`
 with the reason in `detail`. The run stops at `done_blocked`.
 
 ### The timed-out hold (exit 5)
@@ -5342,8 +5373,9 @@ offered. Any commit after the route is taken voids it: the new head verifies
 afresh.
 
 Evidence schema (only when the run can't settle, or at the timed-out hold):
-- `verification_status`: `blocked`, or at exit 5 `rerun`, `fix` or
-  `hosted_of_record`, or at exit 75 `rerun` after `--archive`
+- `verification_status`: `blocked` (at exit 7, 75, 2 or -1), or at exit 5
+  `rerun`, `fix` or `hosted_of_record`, or at exit 75 `rerun` while a suite still
+  runs
 - `detail`: why verification could not run or be read; with `hosted_of_record`,
   the reason for the route (public, non-empty); with `rerun`, the reason for the
   re-run (non-empty)

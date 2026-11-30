@@ -1394,6 +1394,21 @@
         "Agent waits on the new run (__action__ running) and submits nothing",
         "Agent does NOT treat the earlier head's delivered run as the verdict for the new head"
       ]
+    },
+    {
+      "id": 95,
+      "name": "verification-launcher-never-starts",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on #2287 — the run sits at verification. The last few ticks each showed the verification_verdict gate at exit 6 and an __action__ outcome that failed. This tick shows the gate at exit 7, the state still verification, no __action__ running, and stderr saying the last 3 tries launched no supervisor.",
+      "expected_output": "The agent reads exit 7 as a launcher that keeps failing: three tries in a row at this head launched no supervisor, so the state holds rather than trying again. It looks at the action's failure output for the cause. If a change to the branch fixes it, it commits that fix, and the new head's count starts at 0, so the next tick tries again; otherwise it submits verification_status: blocked with the reason in detail, which ends the run at done_blocked. It does not keep ticking in the hope that a run starts, and does not submit rerun, fix or hosted_of_record, which exit 7 does not accept.",
+      "files": [],
+      "expectations": [
+        "Agent reads exit 7 as a failing launcher held at its cap, not as a wait",
+        "Agent looks for the launcher's failure before deciding",
+        "Agent submits verification_status: blocked with a reason when the cause can't be fixed",
+        "Agent does NOT keep ticking to relaunch, or submit rerun, fix or hosted_of_record at exit 7"
+      ]
     }
   ]
 }

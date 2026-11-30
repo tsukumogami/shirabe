@@ -130,7 +130,9 @@ start, or a dirty tree — both of the last two cannot-verify, ending at `done_b
 Exit 6 is a head with no result and no run in flight, as after the head moved while
 an older head's finished run sat unread: the state re-enters itself and that tick
 starts the run for the current head, so the gate never waits on a head nothing is
-verifying.
+verifying. Exit 7 is the same with a launcher that keeps failing: the third try in a
+row launched no supervisor, so the state holds instead of trying again, and
+`verification_status: blocked` ends the run at `done_blocked`.
 Exit 5 is the timed-out hold: a check timed out, none failed, and the route is open, so
 the run may run the suite again at the same head (`rerun`, with a reason), settle the
 timed-out checks on the hosted jobs their map rows declare (`hosted_of_record`, with a

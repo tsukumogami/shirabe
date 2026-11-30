@@ -647,6 +647,13 @@ expect "re-check: no result and no run in flight is verifying, not a round" 4 "o
 check "re-check: no run in flight starts verification again" \
     '[ "$(grep -c "^run-verification --start --session recheck-f.step-3" "$STUB/log")" = 2 ]'
 
+overlap recheck-g
+echo 7 > "$STUB/verdict_rc"
+sg land "$SESSION" step-3 "$SHARED"
+expect "re-check: a launcher that keeps failing stops the land, not a round" 2
+check "re-check: a failing launcher is not started again" \
+    '[ "$(grep -c "^run-verification --start --session recheck-g.step-3" "$STUB/log")" = 1 ]'
+
 overlap recheck-d
 (cd "$REPO" && printf 'deferred\n' | koto context add recheck-d.step-3 verification_deferral >/dev/null 2>&1)
 sg land "$SESSION" step-3 "$SHARED"
