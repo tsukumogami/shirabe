@@ -344,7 +344,7 @@ pending() {
     "$HERE/run-verification.sh" --in-flight --session "$SESSION" ${BASE_REF:+--base-ref "$BASE_REF"} || rc=$?
     case "$rc" in
         0) exit 75 ;;
-        1) if [ -e "$RESULT" ] && [ "$(jq -r .merge_base "$RESULT" 2>/dev/null)" = "$MB" ]; then
+        1) if [ -e "$RESULT" ] && [ "$(jq -r .merge_base "$RESULT")" = "$MB" ]; then
                exit 75
            fi ;;
         *) exit 2 ;;
