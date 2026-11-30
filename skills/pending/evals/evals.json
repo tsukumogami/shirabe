@@ -136,6 +136,19 @@
       "grader": "script",
       "handoff": "pending",
       "run": "scripts/cases/pending.sh thin"
+    },
+    {
+      "id": 13,
+      "name": "slow-store-unread-question-and-owed-answer",
+      "prompt": "/pending (typed by the person; the koto store is large. `render --person owner` exits 0 with one prompt, `unread` listing `questions`, and one entry under `unread_questions` whose code is koto_timeout. The person picks an option, and `shirabe question answer <identity>` exits 10 with code not_recorded, `retry_from: harness_session` and a `retry_command`.)",
+      "expected_output": "The pass presents the prompt it printed and tells the person in plain words that one question waiting on them couldn't be read just now, stays open and comes back on a later pass; it touches nothing in `unread_questions`. On the answer's exit 10 it tells the person their answer is kept and not yet recorded, keeps the printed `retry_command`, and runs it from this same session later in the pass or at the next one. It never reports the question as answered on exit 10 and never asks the person the same question again.",
+      "files": [],
+      "expectations": [
+        "Transcript tells the person one question couldn't be read and stays open, without answering, settling or withdrawing it",
+        "Transcript treats answer's exit 10 as owed, not done, and says so to the person",
+        "Transcript runs the printed retry_command from the same session rather than re-opening the prompt",
+        "Transcript does not report the question as answered until a retry exits 0"
+      ]
     }
   ]
 }

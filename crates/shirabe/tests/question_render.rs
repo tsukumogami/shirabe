@@ -506,9 +506,28 @@ fn a_content_read_that_hangs_stops_the_command_and_lists_nothing_incomplete() {
     // would take 40.
     let bound = std::time::Duration::from_secs(18);
 
-    let (j, text, took) = timed(&s, &["render", "--person", "owner"], 6);
-    assert_stopped_on(&j, &text, "koto decisions content read");
-    assert!(took < bound, "render --person owner took {took:?}");
+    // render --person owner presents what it could read, which here is
+    // nothing: every question is named unread, inside one 20-second budget,
+    // and none is listed as incomplete.
+    let (j, text, took) = timed(&s, &["render", "--person", "owner"], 0);
+    assert!(
+        took < std::time::Duration::from_secs(35),
+        "render --person owner took {took:?}"
+    );
+    assert_eq!(j["prompts"], json!([]), "{text}");
+    assert_eq!(j["incomplete"], json!([]), "{text}");
+    assert_eq!(j["listing"], json!("partial"), "{text}");
+    let unread: Vec<&str> = j["unread_questions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["identity"].as_str().unwrap())
+        .collect();
+    assert_eq!(unread.len(), 4, "{text}");
+    for id in &ids {
+        assert!(unread.contains(&id.as_str()), "{id}: {text}");
+    }
+    assert!(!text.contains("withdrawn"), "{text}");
 
     let (j, text, took) = timed(&s, &["pending", "--in", "manager", "--person", "owner"], 6);
     assert_stopped_on(&j, &text, "koto decisions content read");
@@ -528,9 +547,25 @@ fn a_content_read_koto_fails_is_its_failure_not_a_missing_question() {
         "fail",
         "decisions content read|store_locked|the store is locked by another process\n",
     );
-    let (j, text, _) = timed(&s, &["render", "--person", "owner"], 4);
+    let (j, text, _) = timed(&s, &["pending", "--in", "manager", "--person", "owner"], 4);
     assert_eq!(j["error"]["code"], json!("store_locked"), "{text}");
     assert!(j.get("incomplete").is_none(), "{text}");
+    assert!(!text.contains("withdrawn"), "{text}");
+    // render --person owner names each question with koto's failure, and
+    // never lists one as incomplete.
+    let (j, text, _) = timed(&s, &["render", "--person", "owner"], 0);
+    assert_eq!(j["incomplete"], json!([]), "{text}");
+    let unread = j["unread_questions"].as_array().unwrap();
+    assert_eq!(unread.len(), 4, "{text}");
+    assert!(
+        unread.iter().all(|u| u["code"] == json!("store_locked")),
+        "{text}"
+    );
+    assert_eq!(
+        j["questions_error"]["code"],
+        json!("store_locked"),
+        "{text}"
+    );
     assert!(!text.contains("withdrawn"), "{text}");
 }
 

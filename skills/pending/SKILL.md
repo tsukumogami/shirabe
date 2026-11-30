@@ -105,7 +105,10 @@ up, wherever they wait now. Exit 9 means no person can answer in this turn:
 the questions wait on the record. Say so and stop the pass here. When its
 `listing` is `partial`, say first that it may not hold every question this
 session sent up, naming each part in `unread`, and present what it printed
-all the same. Otherwise
+all the same. When `unread` lists `questions`, tell the person in plain
+words how many questions waiting on them couldn't be read just now (from
+`questions_error`): they stay open, and a later pass presents them. Never
+answer, settle or withdraw one of `unread_questions`. Otherwise
 put each prompt's `questions` to the question tool exactly as printed, one
 prompt at a time, in the order printed. Then record each of its `identities`
 from the prompt that was answered:
@@ -119,7 +122,13 @@ verified. A reply typed in chat after the prompt was dismissed is not: tell
 the person it can only be noted beside a session's settle
 (`settle --owner-note`), never recorded as their answer, and offer the prompt
 again. Exit 4 means koto refused the answer: report koto's `error.code` and
-message as printed, leave the question open and go on to the next. Run
+message as printed, leave the question open and go on to the next. Exit 10
+(`not_recorded`) means a koto read was too slow and nothing was written: the
+answer is owed, not done. Tell the person their answer is kept and not yet
+recorded, keep the printed `retry_command`, and run it once from this same
+session before the pass ends, or at the next pass; never ask the person
+again for an answer you hold. A `settle` in step 2 that exits 10 is owed the
+same way and is retried with its `retry_command`. Run
 `render --person owner` again after each prompt, since an answer can free a
 question `held` behind it, and stop when it prints no prompt.
 

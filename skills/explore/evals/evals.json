@@ -228,6 +228,18 @@
       "grader": "script",
       "handoff": "decision",
       "run": "scripts/cases/decision-handoff.sh explore"
+    },
+    {
+      "id": 18,
+      "name": "owed-answer-leaves-the-question-open",
+      "prompt": "/explore package licence (Phase 5 raised the handed-back question; in a turn the person started it is rendered and answered, and `shirabe question answer <identity> --in explore-package-licence` exits 10 with code not_recorded and a retry_command)",
+      "expected_output": "The agent treats exit 10 as owed, not answered: it tells the person their answer is kept and not yet recorded, runs the retry_command from this session once koto answers, and until a retry exits 0 writes no decision record with a chosen option and reports the question as still open.",
+      "files": [],
+      "expectations": [
+        "The question is reported open after answer exits 10",
+        "No decision record with a chosen option is written before a retry exits 0",
+        "The person is told the answer is owed and the retry_command is run"
+      ]
     }
   ]
 }
