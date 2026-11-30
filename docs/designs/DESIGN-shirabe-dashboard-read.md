@@ -146,8 +146,9 @@ From the requirements:
   opens no file; the recorded machine is the only read a non-host candidate
   costs; the seat view opens only files of sessions in its tree (R3, R6, R29).
 - **Nothing written, nothing networked.** No koto write, no agent asked, no
-  skill or template change, no network call, no niwa dependency (R28, R30,
-  R32).
+  template change, no network call, no niwa dependency (R28, R30, R32). The
+  one skill change is `seat-read.sh` becoming a wrapper over
+  `shirabe seat read`, so the script reads without writing (Decision Outcome).
 - **Exact data-change signal.** `change_token` covers exactly the files the
   read opened plus, for the listing, the candidate-name set; a torn read is
   reported, not retried silently (R19).
@@ -283,7 +284,12 @@ for this feature.
   dispatcher and its `unrecorded` state come from `holder_chain`, which reads
   the same link and knows when it predates the record. That read is
   tracked by tsukumogami/koto#662 and the reports read by
-  tsukumogami/koto#666 (R30 as revised).
+  tsukumogami/koto#666 (R30 as revised). Until then a session with no
+  `dispatched-by` link has a null `dispatcher` with the absent reason
+  `waits on later work`, printed as those words: without the chain walk
+  shirabe can't tell a session nothing dispatched from one that predates the
+  record, and R13 forbids showing "none" for the second, so it claims
+  neither. A present link is named as usual.
 - **Before the floor.** The floor is shirabe's crate pin moving to the first
   koto tag that carries the crate walk, a release later than 0.44.1 that
   doesn't exist yet. Until then `shirabe seats` and `shirabe dashboard <seat>`
@@ -675,8 +681,16 @@ design reads the revised text:
   two machines merges them on a mirror, and a renamed host loses its older
   sessions until the name is set back (Decision 1 states both cases).
 
-Two choices go further than the PRD's letter while keeping its intent, and
+Three choices go further than the PRD's letter while keeping its intent, and
 the reference page carries them:
+
+- **A fourth command, `shirabe seat read`.** The PRD names three commands.
+  The seat rules have to run without the koto reads that write an event, and
+  agents read seats through `seat-read.sh` today, so the producer exposes the
+  rules as `shirabe seat read <session>` and the script becomes a wrapper
+  over it. That changes a skill script, which the PRD doesn't ask for; it's
+  scope beyond the PRD, taken so that one definition of a seat serves the
+  dashboard and the agents alike.
 
 - **The visibility lists feed `change_token`.** R19 names only session files
   and candidate names as inputs. An edit to a list changes which rows a
@@ -1094,8 +1108,9 @@ design doesn't build it; the milestone that does inherits these constraints.
 - Every document field is a declared type, so each additive change touches
   code, the page and the goldens.
 - Three PRD requirements were revised for this design (R3, R27, R30), and
-  two choices go past the PRD's letter (the lists in the token, the public
-  free-text check), which the reference page states.
+  three choices go past the PRD's letter (`shirabe seat read` with
+  `seat-read.sh` as its wrapper, the lists in the token, the public free-text
+  check), which the reference page states.
 
 ### Mitigations
 
