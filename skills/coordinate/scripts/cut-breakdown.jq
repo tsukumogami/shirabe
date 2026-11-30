@@ -263,7 +263,7 @@ def message_label($first):
 | ([(.rules // "") | split("\n")[]
     | select(length > 0 and (startswith("#") | not))
     | split("\t") | select(length == 2)]) as $lrows
-| {
+| ({
     programs: [$lrows[] | select(.[0] == "program") | .[1]],
     deny: [$lrows[] | select(.[0] == "deny") | .[1]],
     clones: [(.workspace // "") | split("\n")[] | split("\t")
@@ -278,7 +278,7 @@ def message_label($first):
   # (the account name) and every private clone's base name. A clone whose
   # visibility isn't `public` is private. An empty name, from no home or a
   # root of `/`, protects nothing.
-  | (. + {protected: ([(.home | base_name),
+  | . + {protected: ([(.home | base_name),
                        (.clones[] | select(.vis != "public") | .path | base_name)]
                       | map(select(. != "")) | unique)})
   as $ctx
