@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   One push to shirabe or koto creates more CI jobs than the organization's 20
   concurrent hosted-runner slots can start, and superseded runs keep their slots.
@@ -20,7 +20,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
