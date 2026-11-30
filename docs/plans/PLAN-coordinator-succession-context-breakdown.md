@@ -158,7 +158,7 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
       - `brief-file`: a path with a `dispatch-briefs` directory part;
       - `home-file`: elsewhere under `<home>`;
       - `system-file`: anything else.
-    - The file name is tested against the deny patterns whole, then cut at 64 characters. A denied name, or a name equal to the base name of `<home>`, is replaced by `redacted`.
+    - The file name is tested against the deny patterns whole, then cut at 64 characters. A denied name is replaced by `redacted`, and so is a name holding the base name of `<home>` as a token: the name is split on every character outside `[A-Za-z0-9]`, and any part equal to that base name redacts it. With a home named `u`, `journal.md` stays and `u-notes.md` is redacted.
     - A path that names no file of its own is labelled by its kind alone, with no file name: a public clone's root is `public-repo`, a private clone's root is `private-repo`, and `<home>`, the temporary directory, a job's `tmp` directory, `<home>/.claude`, `<home>/.claude/plugins` and `<home>/.koto` are `home-file`, `temp-file`, `temp-file`, `runtime-file`, `plugin-file` and `koto-store`. So no clone's directory name and no account name reaches a label.
     - A path under `<home>/.claude/projects` whose last part is that directory's own child (an encoded host path, such as `-home-<user>-dev-ws`) is `runtime-file` alone. A file inside it keeps its own name.
     - Path labels apply only to the file tools: `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Grep` and `Glob`.
@@ -212,6 +212,7 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
     - A `Grep` whose `path` is `@ROOT@/home/u/ws/public/pub` is `public-repo`.
     - A `Grep` whose `path` is `~` is `home-file`.
     - A `Read` of `~/u` is `home-file/redacted`.
+    - A `Read` of `~/u-notes.md` is `home-file/redacted`.
     - A `Read` of `~/.ssh/id_rsa.bak` is `home-file/redacted`.
   - `label-projects-dir`:
     - A `Grep` whose `path` is `~/.claude/projects/-home-u-dev-ws` is `runtime-file`.
