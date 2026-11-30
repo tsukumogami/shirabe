@@ -2945,10 +2945,10 @@ the repositories its issues land in.
 
 Its `grant` is what the worker is dispatched holding: the authorities for the
 landing steps the brief hands it to take itself (`merge-pr`, `close-issue`,
-`cut-release`), left out for a worker you hand none, and `own` for your
-successor (entry point `coordinate`), which passes your own grant; the
-`--successor` mode (`dispatch-worker.sh --session <run> --successor`, from
-`wait`) sets `own` itself for the successor it dispatches. A manager
+`cut-release`), left out for a worker you hand none. `own`, which passes
+your own grant, is what the `--successor` mode (`dispatch-worker.sh --session
+<run> --successor`, from `wait`) sets for the successor it dispatches; a brief
+here naming your own scope is refused, naming that mode. A manager
 you dispatch as a lane gets none. The script passes it to `niwa dispatch` as `--grant`,
 with your instance as `--parent-from`, when niwa takes those flags, and the
 brief's authority line names exactly what the launch asked for, or says the

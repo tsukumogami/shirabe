@@ -24,9 +24,12 @@
 #                      Its optional `grant` is what the worker is dispatched
 #                      holding: the authorities for the landing steps the
 #                      brief hands it (merge-pr, close-issue, cut-release),
-#                      none when it hands it none, or `own` for a successor
-#                      (entry point coordinate), which takes this
-#                      coordinator's own grant (below). Anything else exits
+#                      none when it hands it none, or `own`, which takes
+#                      this coordinator's own grant (below) and is what the
+#                      --successor mode sets for the successor it
+#                      dispatches; here it is taken only for entry point
+#                      coordinate, a lane, since a brief naming this run's
+#                      own scope is refused (below). Anything else exits
 #                      1 with nothing written. Its optional `continues` is
 #                      the topic of the stranded holding this dispatch
 #                      continues: that row alone is named in the brief (its
@@ -46,14 +49,28 @@
 #                      written into the input as reports_to, the address
 #                      every brief tells its worker to report to; none
 #                      exits 1 with nothing written
-#   the record's Run   its `role` row, for a successor: a coordinate brief
-#   `role`             whose positional names this run's own roadmap. The
-#                      input's `role` is written over (input_role): the row
-#                      for a successor (none exits 1, naming the command that
-#                      sets it), manager for a lane on a new dispatch,
-#                      nothing for a worker or a --rebrief of a held lane, so
-#                      the invocation line carries `--role` only when this
-#                      script set it. `held_rerender` and `role_change_by`
+#   coord-log.sh       the run's scope, name and host, read only on a new
+#   run-facts          dispatch whose entry point is coordinate and on a
+#                      --rebrief whose input has role_change. A coordinate
+#                      brief naming this run's own scope, as run-facts
+#                      reports it, would start this run's successor, which
+#                      only --successor dispatches, so it is refused, exit 1
+#                      naming --successor, before the lock or any other read:
+#                      at roadmap scope its first positional's scope slug
+#                      (coord-log.sh slug, as the opener derives it) equals
+#                      the one of the roadmap run-facts names; at discipline
+#                      scope its entry_args hold `--discipline <name>` and
+#                      `--host <owner/repo>`, the run's own, in either order.
+#                      Facts that can't be read there exit 2, nothing written
+#                      or launched: a run that can't tell whether a brief
+#                      starts its successor doesn't launch it as a lane
+#   the role           never the record's Run `role` row: the worker path
+#                      reads none. The input's `role` is written over
+#                      (input_role): manager for a coordinate brief on a new
+#                      dispatch, a lane, and nothing for a worker or a
+#                      --rebrief or --releg, so the invocation line carries
+#                      `--role` only when this script set it.
+#                      `held_rerender` and `role_change_by`
 #                      are deleted from every input: only this script writes
 #                      them (docs/designs/DESIGN-coordinator-named-roles.md,
 #                      Decision 2). niwa dispatch is passed no --role of its
@@ -64,7 +81,8 @@
 #                      --role-change-source dispatcher` (PRD R5). Refused,
 #                      exit 1 with nothing written, on a new dispatch, a
 #                      successor, --releg, a worker holding, or any other
-#                      value
+#                      value, or on a --rebrief of a brief naming this
+#                      run's own scope
 #   --session          the coordinator run itself, written into the input as
 #                      dispatcher_session, over any value the input gave: the
 #                      run a leg names as its requester, and the run a
@@ -396,14 +414,18 @@
 # Exit codes:
 #   0  dispatched, confirmed, already dispatched, re-briefed, a leg
 #      replaced (--releg), or an execution sent
-#   1  brief refused, a role_change refused, a successor brief whose run
-#      records no role, a --successor input refused or whose run's facts
-#      can't be read, a --successor input whose coordinator's text names
+#   1  brief refused, a role_change refused, a coordinate brief on the
+#      worker path naming this run's own scope, as coord-log.sh run-facts
+#      reports it (the message names --successor, the one route to a
+#      successor), a --successor input refused, whose run records no role
+#      or whose run's facts can't be read, a --successor input whose coordinator's text names
 #      manager or director (names the field), a send_execution brief input that isn't the
 #      execution's, a /shirabe:deliver or /shirabe:scope brief for a unit
 #      whose scoping landed (pick's follow_up), or a new dispatch whose
 #      `continues` names no stranded holding of its unit; nothing written
-#   2  usage, mismatched topic, no workspace root, a failed read or write
+#   2  usage, mismatched topic, no workspace root, a failed read or write,
+#      or, on the worker path, coord-log.sh run-facts that can't be read
+#      (names its exit) where a coordinate brief or a role_change needs it
 #   3  the topic already failed or is stranded; dispatch under a new topic
 #   4  the launch failed; the row says dispatch-failed
 #   5  a live session already uses the topic
@@ -545,31 +567,27 @@ read_inputs() {
 # (docs/designs/DESIGN-coordinator-named-roles.md, Decision 2). The render
 # fields `held_rerender`, `role_change_by` and `successor` are this script's
 # alone (`successor` only --successor's), so they are deleted from every
-# input first. Then:
+# input first. The worker path reads no Run `role` row. Then:
 #   - an entry point other than coordinate: `role` is deleted, so a worker
-#     brief has no role line;
-#   - coordinate, the positional naming this run's own roadmap (its scope
-#     slug, from coord-log.sh slug as the opener derives it, equal to the one
-#     this run's session name carries): a successor, whose role is the
-#     record's Run `role` row; with no row the dispatch is refused (exit 1),
-#     naming the command that sets it;
-#   - coordinate, any other roadmap, on a new dispatch: a lane, `manager`;
+#     brief has no role line, and the run's facts aren't read;
+#   - coordinate on a new dispatch, naming this run's own scope (own_scope,
+#     from coord-log.sh run-facts): refused, exit 1, since it would start
+#     this run's successor, which only --successor dispatches;
+#   - coordinate naming any other scope, on a new dispatch: a lane, `manager`;
 #   - --rebrief and --releg: deleted here and settled again from the holding
 #     row's entry point, in the jq that builds the re-render's input.
 # The input's `role_change` (a --rebrief of a held coordinate lane only) is
-# refused here on a new dispatch, a successor, a --releg, or with a value
-# other than manager or director; on a worker holding the --rebrief refuses
-# it. Each refusal exits 1 before anything is written or launched.
+# refused here on a new dispatch, a --releg, a brief naming this run's own
+# scope, or with a value other than manager or director; on a worker holding
+# the --rebrief refuses it. Each refusal exits 1 before anything is written
+# or launched. The facts are read only for a coordinate brief on a new
+# dispatch and for a role_change on a --rebrief, and when they can't be read
+# there the dispatch exits 2 with nothing written. This runs inside
+# read_inputs, so all of it comes before the topic's lock, the holding read,
+# the live-session check and pick's unit checks.
 input_role() {
-    local ep pos name slug run_slug own=0 change role
+    local ep change role
     ep=$(jq -r '.entry_point // "" | strings' "$INPUT") || die 2 "jq failed"
-    pos=$(jq -r '(.entry_args // [])[0] // "" | strings' "$INPUT") || die 2 "jq failed"
-    if run_slug=$(dc_scope_slug "$SESSION") && [ -n "$pos" ]; then
-        name=$(basename -- "$pos" .md)
-        name=${name#ROADMAP-}
-        slug=$(bash "$HERE/coord-log.sh" slug --scope roadmap --name "$name") || die 2 "cannot derive the scope slug of $pos"
-        [ "$slug" = "$run_slug" ] && own=1
-    fi
     if jq -e 'has("role_change")' "$INPUT" >/dev/null; then
         change=$(jq -r '.role_change | tojson | .[0:60]' "$INPUT")
         if ! jq -e '.role_change | IN("manager", "director")' "$INPUT" >/dev/null; then
@@ -581,10 +599,16 @@ input_role() {
         elif [ "$REBRIEF" != 1 ]; then
             printf '%s: refused: role_change: %s on a new dispatch, which starts a lane as a manager; a change goes on a --rebrief of the held lane\n' "$PROG" "$change" >&2
             exit 1
-        elif [ "$own" = 1 ]; then
-            printf "%s: refused: role_change: %s on a brief whose positional names this run's own roadmap, a successor's, and a predecessor isn't above its successor\n" "$PROG" "$change" >&2
-            exit 1
         fi
+        own_scope
+        case "$OWN_SCOPE" in
+            roadmap\ *)
+                printf "%s: refused: role_change: %s on a brief whose positional names this run's own roadmap, a successor's, and a predecessor isn't above its successor\n" "$PROG" "$change" >&2
+                exit 1 ;;
+            discipline\ *)
+                printf "%s: refused: role_change: %s on a brief whose entry_args name this run's own %s, a successor's, and a predecessor isn't above its successor\n" "$PROG" "$change" "$OWN_SCOPE" >&2
+                exit 1 ;;
+        esac
     fi
     if [ "$REBRIEF" = 1 ] || [ "$RELEG" = 1 ]; then
         jq 'del(.role, .held_rerender, .role_change_by, .successor)' "$INPUT" >"$WORK/in.json" && mv "$WORK/in.json" "$INPUT" || die 2 "jq failed"
@@ -592,18 +616,56 @@ input_role() {
     fi
     if [ "$ep" != coordinate ]; then
         role=""
-    elif [ "$own" = 1 ]; then
-        role=$(jq -r '[(.run // [])[] | select(.key == "role") | .value][0] // empty | strings' "$WORK/state.json") ||
-            die 2 "the record's Run section is not state-stored-set.sh's JSON"
-        if [ -z "$role" ]; then
-            printf "%s: refused: role: this brief starts a successor of this run, whose role is the record's Run role row, and the record has none; set it with state-stored-set.sh --session %s --run role <manager|director> --by <who named it>\n" "$PROG" "$SESSION" >&2
+    else
+        own_scope
+        if [ -n "$OWN_SCOPE" ]; then
+            printf "%s: refused: this coordinate brief names this run's own %s, so it would start this run's successor; dispatch a successor with dispatch-worker.sh --session %s --successor and its input in successor_input.json\n" "$PROG" "$OWN_SCOPE" "$SESSION" >&2
             exit 1
         fi
-    else
         role=manager
     fi
     jq --arg r "$role" 'del(.role, .held_rerender, .role_change_by, .role_change, .successor) | if $r == "" then . else .role = $r end' "$INPUT" >"$WORK/in.json" \
         && mv "$WORK/in.json" "$INPUT" || die 2 "jq failed"
+}
+
+# own_scope: whether the input's entry_args name this run's own scope, as
+# coord-log.sh run-facts reports it, never as the session name carries it.
+# OWN_SCOPE is `roadmap <the first positional>` when that positional's
+# roadmap scope slug (coord-log.sh slug, as the opener derives it) equals the
+# one of the roadmap run-facts names, `discipline <name> on <owner/repo>`
+# when entry_args hold `--discipline <name>` and `--host <owner/repo>`, the
+# run's own, in either order, and empty otherwise. Facts that can't be read,
+# or that name no scope this script knows, exit 2 with nothing written.
+OWN_SCOPE=""
+own_scope() {
+    local facts rc scope name host pos slug run_slug
+    OWN_SCOPE=""
+    facts=$(bash "$DC_COORD_LOG" run-facts --session "$SESSION" 2>"$WORK/facts.err")
+    rc=$?
+    [ "$rc" = 0 ] || die 2 "this run's facts can't be read (coord-log.sh run-facts exit $rc: $(head -1 "$WORK/facts.err")), so whether this coordinate brief starts this run's successor can't be told; nothing is written or launched"
+    scope=$(jq -r '.scope // "" | strings' <<<"$facts") || die 2 "coord-log.sh run-facts printed no JSON"
+    name=$(jq -r '.name // "" | strings' <<<"$facts")
+    host=$(jq -r '.repo // "" | strings' <<<"$facts")
+    [ -n "$name" ] || die 2 "coord-log.sh run-facts names no scope name"
+    case "$scope" in
+        roadmap)
+            pos=$(jq -r '(.entry_args // [])[0] // "" | strings' "$INPUT") || pos=""
+            case "$pos" in '' | -*) return 0 ;; esac
+            slug=$(basename -- "$pos" .md)
+            slug=$(bash "$HERE/coord-log.sh" slug --scope roadmap --name "${slug#ROADMAP-}") || die 2 "cannot derive the scope slug of $pos"
+            run_slug=$(bash "$HERE/coord-log.sh" slug --scope roadmap --name "$name") || die 2 "cannot derive the scope slug of this run's roadmap $name"
+            [ "$slug" != "$run_slug" ] || OWN_SCOPE="roadmap $pos"
+            ;;
+        discipline)
+            if jq -e --arg d "$name" --arg h "$host" '(.entry_args // []) as $a
+                | ($a | type) == "array"
+                  and any(range(0; ($a | length) - 1); $a[.] == "--discipline" and $a[. + 1] == $d)
+                  and any(range(0; ($a | length) - 1); $a[.] == "--host" and $a[. + 1] == $h)' "$INPUT" >/dev/null 2>&1; then
+                OWN_SCOPE="discipline $name on $host"
+            fi
+            ;;
+        *) die 2 "coord-log.sh run-facts names no scope this script knows: [${scope:0:40}]" ;;
+    esac
 }
 
 # successor_inputs: --successor's input, its scope built from the run's facts
