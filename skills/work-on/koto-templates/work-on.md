@@ -2403,13 +2403,17 @@ states:
     # `__action__ running`. koto enters a state at most once per tick, so the
     # edge can't spin.
     #
-    # Nor can it loop across ticks on a launcher that never starts: the gate
-    # counts its 6s per head (run-verification.sh --relaunch), and from the
-    # third read in a row with no supervisor launched it reads 7. No edge on 7
-    # is gate-only, so the state holds without polling, and 7 + blocked ends
-    # the run at done_blocked. A plain 6 + blocked edge can't do this: koto
-    # compares gate values by equality, so it would not be exclusive of the
-    # gate-only 6 edge.
+    # Nor can it loop across ticks on a launcher that never starts. koto skips
+    # a state's gates when its action fails and starts the action again on the
+    # next tick, with no limit and no setting for one, so the bound is in the
+    # action: run-verification.sh --launch counts each attempt for the head
+    # and, from the fourth, says the cap is reached, and the command exits 0
+    # without starting anything. The gates then run and the verdict, reading
+    # the same count (--launch-check), exits 7. No edge on 7 is gate-only, so
+    # the state holds without polling, and 7 + blocked ends the run at
+    # done_blocked. A plain 6 + blocked edge can't do this: koto compares gate
+    # values by equality, so it would not be exclusive of the gate-only 6
+    # edge. --start clears the count once it releases a supervisor.
     #
     # The 75 + rerun edge keeps the other order routable: run-verification.sh
     # --archive --reason at the hold first, then rerun. With the archived
@@ -2477,7 +2481,7 @@ states:
     # fields and runs the command inside the tick, where --hold does nothing:
     # the route this state had before them.
     default_action:
-      command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --start --session "{{SESSION_NAME}}" && "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --hold --session "{{SESSION_NAME}}"'
+      command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --launch --session "{{SESSION_NAME}}"; case $? in 0) ;; 1) exit 0 ;; *) exit 2 ;; esac; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --start --session "{{SESSION_NAME}}" && "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --hold --session "{{SESSION_NAME}}"'
       pool: suite
       background: true
       timeout_secs: 7500
@@ -5245,6 +5249,10 @@ and the run stays in this state:
   `"{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --hold --session "{{SESSION_NAME}}" --at-most 480`.
   It returns when the suite ends or after eight minutes, whichever is first; give
   the call a timeout above that. Status `orphaned` means the same: wait and tick.
+- **`__action__`, status `failed`**: the launcher could not start the run. Read its
+  output for the cause, then tick again: koto starts the action again on that tick.
+  It is tried at most three times at a head; after that the action starts nothing
+  and the gate reads exit 7 (below).
 
 A `__pool__` or `__action__` condition whose status is an error names an
 `error_code` for the host's koto config (`pool_config_invalid`,

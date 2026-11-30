@@ -130,16 +130,23 @@
 #       none does. Starts nothing and writes nothing. check-verification.sh
 #       asks it when there is no result for this head, so a head with no run
 #       in flight is told apart from one whose run hasn't finished yet.
-#   --relaunch --session <s> [--base-ref <ref>]
-#       Count one more read of "no result and no run in flight" for this head,
-#       in <head dir>/relaunches, and exit 0 while fewer than 3 are counted,
-#       1 from the third on (2 when the count can't be written). The verdict
-#       gate asks it before it sends the state round again to start a run, so
-#       a launcher that never starts is tried at most 3 times (the first
-#       visit's and two re-entries) and then held, never relaunched forever.
+#   --launch --session <s> [--base-ref <ref>]
+#       Count one launch attempt for this head, in <head dir>/launches, and
+#       exit 0; at the cap of 3 counted attempts, count nothing and exit 1
+#       (2 when the count can't be read or written). The verification
+#       state's action runs it before --start and, on 1, exits 0 without
+#       starting anything. That is the only way to bound the attempts: koto
+#       skips a state's gates when its action fails and starts the action
+#       again on the next tick, with no limit and no template setting for
+#       one. So the launcher is tried at most 3 times, and then the action
+#       succeeds without launching, the gates run, and the verdict exits 7.
 #       The file lives in the head's own directory, so a new head starts at
 #       0; --start removes it once it has released a supervisor, so the count
-#       is of failed launches in a row.
+#       is of launch attempts in a row that released none.
+#   --launch-check --session <s> [--base-ref <ref>]
+#       The same cap, read only: exit 0 under it, 1 at it, 2 on an error.
+#       The verdict gate asks it to tell a launcher at its cap (7) from a
+#       head whose run hasn't been started yet (6).
 #   --plan --session <s> [--shared-branch <branch>] [--base-ref <ref>]
 #       VERIFICATION=auto's resolution, the routing gate of the work-on
 #       template's verification_plan state. Starts nothing and writes no
@@ -422,7 +429,8 @@ Usage: run-verification.sh --start --session <s> [--base-ref <ref>]
        run-verification.sh --archive --session <s> --reason <text> [--base-ref <ref>]
        run-verification.sh --locate --session <s> [--base-ref <ref>]
        run-verification.sh --in-flight --session <s> [--base-ref <ref>]
-       run-verification.sh --relaunch --session <s> [--base-ref <ref>]
+       run-verification.sh --launch --session <s> [--base-ref <ref>]
+       run-verification.sh --launch-check --session <s> [--base-ref <ref>]
        run-verification.sh --plan --session <s> [--shared-branch <branch>] [--base-ref <ref>]
        run-verification.sh --resolved --session <s> [--base-ref <ref>]
        run-verification.sh --twins --session <s> [--base-ref <ref>]
@@ -1377,7 +1385,7 @@ case "$MODE" in
     --await-removals)
         [ $# -eq 0 ] || { usage; exit 2; }
         await_removals_once ;;
-    --start|--hold|--locate|--in-flight|--relaunch|--archive|--plan|--resolved|--twins|--relevant) ;;
+    --start|--hold|--locate|--in-flight|--launch|--launch-check|--archive|--plan|--resolved|--twins|--relevant) ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;
 esac
@@ -1451,15 +1459,20 @@ if [ "$MODE" = --in-flight ]; then
     exit 1
 fi
 
-# --relaunch: see the header. One line per read; the cap is the third.
-RELAUNCH_CAP=3
-if [ "$MODE" = --relaunch ]; then
+# --launch and --launch-check: see the header. One line per attempt.
+LAUNCH_CAP=3
+if [ "$MODE" = --launch ] || [ "$MODE" = --launch-check ]; then
+    [ -L "$HEAD_DIR/launches" ] && exit 2
+    n=0
+    if [ -e "$HEAD_DIR/launches" ]; then
+        n=$(grep -c . "$HEAD_DIR/launches")
+        [ -n "$n" ] || exit 2
+    fi
+    [ "$n" -ge "$LAUNCH_CAP" ] && exit 1
+    [ "$MODE" = --launch-check ] && exit 0
     (umask 077 && mkdir -p "$HEAD_DIR") || exit 2
-    [ -L "$HEAD_DIR/relaunches" ] && exit 2
-    printf 'relaunch\n' >> "$HEAD_DIR/relaunches" || exit 2
-    n=$(grep -c . "$HEAD_DIR/relaunches") || exit 2
-    [ "$n" -lt "$RELAUNCH_CAP" ] && exit 0
-    exit 1
+    printf 'launch\n' >> "$HEAD_DIR/launches" || exit 2
+    exit 0
 fi
 
 # --- --hold ------------------------------------------------------------------------------
@@ -2201,8 +2214,8 @@ jq -cn --arg root "$ROOT" --arg head "$HEAD_SHA" --arg mb "$MB" --argjson inv "$
 test_pause held
 printf 'go\n' >&3 || { held_abort; die "could not release the supervisor"; }
 exec 3>&-
-# A supervisor is out: the head's failed-launch count (--relaunch) starts over.
-# Only here, so a --start that fails before this point never resets it.
-rm -f "$HEAD_DIR/relaunches"
+# A supervisor is out: the head's launch count (--launch) starts over. Only
+# here, so a --start that fails before this point never resets it.
+rm -f "$HEAD_DIR/launches"
 test_pause started
 exit 0

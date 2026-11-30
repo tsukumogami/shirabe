@@ -376,28 +376,48 @@ change top.txt
 verdict s-pass
 expect_rc "a result for an older head only, no run in flight" 6
 
-# --relaunch: each 6 is counted per head; the third read in a row with no
-# supervisor launched is 7, and a launched supervisor clears the count.
+# --launch: the action counts each launch attempt per head, before --start. An
+# attempt whose --start never releases a supervisor (a failing launcher) is
+# simulated by a --launch with no --start after it. At the cap of 3, --launch
+# counts nothing and exits 1, the action starts nothing, and the verdict is 7;
+# a released supervisor clears the count, and a new head starts at 0.
+launch() {
+    "$START" "${2:---launch}" --session "$1" >/dev/null 2>"$WORKDIR/launch.err"
+    RC=$?
+}
+LC="$(dirname "$("$START" --locate --session s-pass | sed -n 3p)")/launches"
+launch s-pass
+expect_rc "launch: a first attempt at the head is counted" 0
+[ "$(grep -c . "$LC" 2>/dev/null)" = 1 ] && pass "launch: the count, in the head's directory, is 1" \
+    || fail "launch: the count at $LC is [$(cat "$LC" 2>&1)], want one line"
 verdict s-pass
-expect_rc "relaunch: a second read at the same head with nothing launched" 6
+expect_rc "launch: under the cap, no result and nothing in flight is still 6" 6
+launch s-pass
+launch s-pass
+expect_rc "launch: the third attempt is counted" 0
+launch s-pass
+expect_rc "launch: at the cap, --launch exits 1 so the action starts nothing" 1
+[ "$(grep -c . "$LC")" = 3 ] && pass "launch: at the cap the count stays at 3" \
+    || fail "launch: the count at the cap is $(grep -c . "$LC"), want 3"
+launch s-pass --launch-check
+expect_rc "launch: --launch-check reads the cap without counting" 1
 verdict s-pass
-expect_rc "relaunch: the third read in a row with nothing launched (the launcher is failing)" 7
+expect_rc "launch: at the cap the verdict is 7 (the launcher is failing)" 7
 grep -q "launched no supervisor" "$WORKDIR/verdict.err" \
-    && pass "relaunch: 7 says the launcher is failing on stderr" \
-    || fail "relaunch: 7's stderr is [$(cat "$WORKDIR/verdict.err")]"
+    && pass "launch: 7 says the launcher is failing on stderr" \
+    || fail "launch: 7's stderr is [$(cat "$WORKDIR/verdict.err")]"
 verdict s-pass
-expect_rc "relaunch: a fourth read stays at the cap" 7
-RL="$(dirname "$("$START" --locate --session s-pass | sed -n 3p)")/relaunches"
-[ -f "$RL" ] && pass "relaunch: the count lives in the head's directory" \
-    || fail "relaunch: no count at $RL"
+expect_rc "launch: reading the verdict again counts nothing and stays 7" 7
 start s-pass
-[ ! -e "$RL" ] && pass "relaunch: --start clears the count once it launches a supervisor" \
-    || fail "relaunch: $RL is still there after --start launched a supervisor"
+[ ! -e "$LC" ] && pass "launch: --start clears the count once it releases a supervisor" \
+    || fail "launch: $LC is still there after --start released a supervisor"
 settle s-pass
-expect_rc "relaunch: the launched run settles as usual" 0
+expect_rc "launch: the released run settles as usual" 0
 change top.txt
+launch s-pass --launch-check
+expect_rc "launch: a new head starts its own count at 0" 0
 verdict s-pass
-expect_rc "relaunch: a new head starts its own count at 0" 6
+expect_rc "launch: a new head with nothing launched is 6" 6
 
 echo "--- a failing command"
 mkrepo fail "$(map '{"bad": {"run": ["bin/fail.sh"]}}' '[]' '["bad"]')"

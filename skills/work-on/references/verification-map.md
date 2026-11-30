@@ -221,11 +221,17 @@ lap: `--start` finds no result to archive, drops the key and starts the next att
 The verdict reads 75 only while a supervisor of this head holds its lock
 (`run-verification.sh --in-flight`). With no result and nothing in flight it reads 6,
 and the state re-enters itself, so a head that moved while an older head's finished
-run sat unread gets its own run in that tick instead of a wait on nothing. Each 6 is
-counted per head (`run-verification.sh --relaunch`), and `--start` clears the count
-once it has launched a supervisor. The third read in a row with none launched reads 7:
-the launcher is failing, the state holds rather than trying again, and
-`verification_status: blocked` ends the run.
+run sat unread gets its own run in that tick instead of a wait on nothing.
+
+A launcher that never starts can't loop on this. koto skips a state's gates when its
+action fails and starts the action again on the next tick, with no limit, so the
+action bounds itself: before `--start` it runs `run-verification.sh --launch`, which
+counts the attempt per head, and `--start` clears the count once it has released a
+supervisor. After three attempts that released none, `--launch` exits 1 and the
+action exits 0 without starting anything, so the gates run, and the verdict, reading
+the same count (`--launch-check`), reads 7: the launcher is failing, the state holds
+rather than trying again, and `verification_status: blocked` ends the run. A new head
+starts its count at 0.
 
 On the next entry into `verification`, `--start` reads that key before its reuse
 check. With an eligible result it archives the attempt, removes the key and starts a
