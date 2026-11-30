@@ -110,9 +110,12 @@ acted on it. Empty or absent, the brief has no such section.
 
 `grant` is what the worker is dispatched holding: the named authorities for
 the landing steps the brief hands it to take itself (`merge-pr`,
-`close-issue`, `cut-release`), left out or empty when it hands it none, or
-`own` for a successor coordinator (entry point `coordinate`), which takes your
-own grant as `niwa authority check` reported it. `dispatch-worker.sh` passes
+`close-issue`, `cut-release`), left out or empty when it hands it none.
+`own`, which takes your own grant as `niwa authority check` reported it, is
+what the `--successor` mode (`dispatch-worker.sh --session <run>
+--successor`, its input in `successor_input.json`) sets for the successor it
+dispatches; a `coordinate` brief naming your own scope is refused there,
+naming that mode. `dispatch-worker.sh` passes
 it to `niwa dispatch` as `--grant`, with your instance as `--parent-from`, when
 the installed niwa takes those flags, and replaces it with what the launch
 asked for, so the brief's Goal carries one `Named authority:` line that names
