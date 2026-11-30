@@ -57,8 +57,14 @@
 #     name>`, the kind the first of plugin-file, temp-file, runtime-file,
 #     koto-store, brief-file, home-file and system-file that matches. A path
 #     that resolved to nothing is a system-file. The file name is tested
-#     whole against the `deny` rows and becomes `redacted` on a match, then is
-#     cut at 64 characters. Such a call with no path at all is its tool name;
+#     whole against the `deny` rows, and split on every character outside
+#     [A-Za-z0-9] against the home's base name; either match makes it
+#     `redacted`, else it is cut at 64 characters. A path that names no file
+#     of its own is its kind alone: a clone's root is `public-repo` or
+#     `private-repo`, and the home, the temporary directory, a job's tmp,
+#     <home>/.claude, its plugins, <home>/.koto and a child of
+#     <home>/.claude/projects carry no file name. Such a call with no path at
+#     all is its tool name;
 #   - a Bash result is `pr/<n>` for `gh pr <subcommand> <n>`, else
 #     `command/<program>` when the program (the first word after any
 #     NAME=value words, reduced to its base name) is a `program` row, else
@@ -152,41 +158,65 @@ def base_name: sub("/+$"; "") | split("/") | (last // "");
 def under($d):
   $d != "" and (. == $d or startswith(if $d == "/" then "/" else $d + "/" end));
 
-# name_part($deny): a file name, `redacted` when a deny pattern matches it
-# whole, else cut at 64 characters.
-def name_part($deny):
+# name_part($ctx): a file name, `redacted` when a deny pattern matches it
+# whole or when any of its alphanumeric runs equals the home's base name
+# (the account name, which a file such as `<user>-notes.md` would carry into
+# the label), else cut at 64 characters.
+def name_part($ctx):
   . as $n
-  | if any($deny[]; . as $p | ($n | try test($p) catch true)) then "redacted"
+  | if any($ctx.deny[]; . as $p | ($n | try test($p) catch true))
+       or ($ctx.user != "" and any($n | splits("[^A-Za-z0-9]"); . == $ctx.user))
+    then "redacted"
     else $n[0:64] end;
 
+# rest_parts($d): the parts of the path below $d + "/", or null when the path
+# isn't below it.
+def rest_parts($d):
+  if startswith($d + "/") then .[($d + "/" | length):] | split("/") else null end;
+
 # path_label($ctx; $raw): the label of a file tool's path. $ctx holds the
-# clones, home, tmp, deny list and resolutions; the input is the cwd.
+# clones, home, its base name, tmp, deny list and resolutions; the input is
+# the cwd.
 def path_label($ctx; $raw):
   ($ctx.resolved[[., $raw] | tojson] // "") as $r
-  | if $r == "" then "system-file/" + ($raw | base_name | name_part($ctx.deny))
+  | if $r == "" then "system-file/" + ($raw | base_name | name_part($ctx))
     else
       ([$ctx.clones[] | select(. as $c | $r | under($c.path))] | max_by(.path | length)) as $c
-      | ($r | base_name | name_part($ctx.deny)) as $n
-      | if $c != null and $c.vis == "public" then
-          (if $r == $c.path then [$c.path | base_name]
-           else $r[($c.path | length) + (if $c.path == "/" then 0 else 1 end):] | split("/") end) as $parts
+      | ($r | base_name | name_part($ctx)) as $n
+      # A clone's root names no file of its own, and its directory name is
+      # the clone's name, so it is labelled by visibility alone.
+      | if $c != null and $r == $c.path then
+          (if $c.vis == "public" then "public-repo" else "private-repo" end)
+        elif $c != null and $c.vis == "public" then
+          ($r[($c.path | length) + (if $c.path == "/" then 0 else 1 end):] | split("/")) as $parts
           | ($parts[:-1] | join("/")) as $dir
-          | (if $dir == "" then "" else $dir + "/" end) + ($parts[-1] | name_part($ctx.deny))
+          | (if $dir == "" then "" else $dir + "/" end) + ($parts[-1] | name_part($ctx))
         elif $c != null then "private-repo/" + $n
         else
           (if $ctx.home == "/" then "" else $ctx.home end) as $hp
+          | (if $ctx.home == "" then null else $r | rest_parts($hp + "/.claude/jobs") end) as $job
+          | (if $ctx.home == "" then null else $r | rest_parts($hp + "/.claude/projects") end) as $proj
+          | ($job != null and ($job | length >= 2 and .[0] != "" and .[1] == "tmp")) as $in_job_tmp
           | (if $ctx.home != "" and ($r | under($hp + "/.claude/plugins")) then "plugin-file"
              # A job's tmp sits under <home>/.claude, so it is tested before
              # runtime-file. A tmp directory anywhere else is no temp file.
-             elif ($r | under($ctx.tmp))
-                  or ($ctx.home != "" and ($r | startswith($hp + "/.claude/jobs/"))
-                      and ($r[($hp + "/.claude/jobs/" | length):] | split("/")
-                           | length >= 2 and .[0] != "" and .[1] == "tmp")) then "temp-file"
+             elif ($r | under($ctx.tmp)) or $in_job_tmp then "temp-file"
              elif $ctx.home != "" and ($r | under($hp + "/.claude")) then "runtime-file"
              elif $ctx.home != "" and ($r | under($hp + "/.koto")) then "koto-store"
              elif ($r | split("/") | .[:-1] | any(.[]; . == "dispatch-briefs")) then "brief-file"
              elif $r | under($ctx.home) then "home-file"
-             else "system-file" end) + "/" + $n
+             else "system-file" end) as $kind
+          # A kind's own directory names no file, and its last part is the
+          # account name (the home) or a fixed name, so it is the kind alone.
+          # A projects directory's child is an encoded host path, which holds
+          # the account name too.
+          | if ($ctx.home != "" and ($r == $ctx.home or $r == $hp + "/.claude"
+                  or $r == $hp + "/.claude/plugins" or $r == $hp + "/.koto"))
+               or ($ctx.tmp != "" and $r == $ctx.tmp)
+               or ($in_job_tmp and ($job | length) == 2)
+               or ($proj != null and ($proj | length) == 1 and $proj[0] != "")
+            then $kind
+            else $kind + "/" + $n end
         end
     end;
 
@@ -231,6 +261,9 @@ def message_label($first):
     resolved: (reduce ((.resolved // "") | split("\n")[] | split("\t") | select(length == 3)) as $p
                 ({}; .[[$p[0], $p[1]] | tojson] = $p[2])),
     home: (.home | if type == "string" then . else "" end),
+    # The home's base name, taken as the account name a file name must not
+    # carry; empty for no home or `/`, which redacts nothing.
+    user: (.home | if type == "string" then base_name else "" end),
     tmp: (.tmpdir | if type == "string" then . else "" end)
   } as $ctx
 

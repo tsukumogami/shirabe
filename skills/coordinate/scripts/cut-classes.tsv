@@ -80,7 +80,7 @@ program	python3
 # deny<TAB><pattern>: a jq regular expression tested against a file name,
 # whole. A name any row matches is labelled `redacted`, inside a clone or out.
 deny	^\.env
-deny	^id_[A-Za-z0-9_-]+(\.pub)?$
+deny	^id_
 deny	(?i)\.(pem|key|p12|pfx)$
 deny	(?i)\.(crt|cer|der)$
 deny	^\.(netrc|npmrc|pypirc)$
