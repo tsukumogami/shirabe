@@ -64,11 +64,11 @@ env:
 
 # A newer push to the same pull request supersedes this run, so it is
 # cancelled rather than run to the end. The group is this
-# workflow plus the pull request; any other event groups on its own commit
+# workflow plus the pull request; any other event groups on its own run
 # and is never cancelled. A push to main has no pull request number, so it
-# groups on its commit and runs to the end whatever a pull request does next.
+# groups on its own run and runs to the end whatever a pull request does next.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

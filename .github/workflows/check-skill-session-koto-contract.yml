@@ -37,9 +37,9 @@ on:
 
 # A newer push to the same pull request supersedes this run. The group is
 # this workflow plus the pull request; any other event groups on its own
-# commit and is never cancelled.
+# run and is never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
