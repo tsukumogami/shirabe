@@ -167,6 +167,41 @@ class ReleaseSubsetTest(ShapeCase):
         self.assertIn("needs a kebab-case `behaviour`", out)
 
 
+class RepeatedIdTest(ShapeCase):
+    """Scenario ids name scenarios, so no two entries in one file share one."""
+
+    def test_a_repeated_id_fails_naming_both(self):
+        rc, out = self.check([scenario("plan-a", id=70), scenario("plan-b", id=71),
+                              scenario("plan-c", id=70)])
+        self.assertIn("repeated id 70", out)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("eval 'plan-c' (#3): repeated id 70, also on eval 'plan-a' (#1)", out)
+        self.assertNotIn("plan-b", out)
+
+    def test_a_repeat_with_a_script_case_fails(self):
+        # A script case is checked apart from the graded rules; its id is
+        # compared with every other entry's all the same.
+        fx = Fixture()
+        self.addCleanup(fx.close)
+        rc, out = fx.check([scenario("plan-a", id=34), script_case()])
+        self.assertIn("repeated id 34", out)
+        self.assertEqual(rc, 1, out)
+        rc, out = fx.check([scenario("plan-a", id=33), script_case()])
+        self.assertEqual(rc, 0, out)
+
+    def test_distinct_ids_pass(self):
+        rc, out = self.check([scenario("plan-a", id=1), scenario("plan-b", id=2)])
+        self.assertEqual(rc, 0, out)
+
+    def test_entries_without_an_id_are_not_compared(self):
+        rc, out = self.check([scenario("plan-a"), scenario("plan-b")])
+        self.assertEqual(rc, 0, out)
+
+    def test_one_and_true_are_not_the_same_id(self):
+        rc, out = self.check([scenario("plan-a", id=1), scenario("plan-b", id=True)])
+        self.assertEqual(rc, 0, out)
+
+
 def script_case(name="handoff-execute-contract", **extra):
     entry = {"id": 34, "name": name, "grader": "script", "handoff": "execute",
              "run": "scripts/check-handoff.sh deliver execute"}
