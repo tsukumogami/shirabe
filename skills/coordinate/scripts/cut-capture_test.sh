@@ -135,7 +135,8 @@ echo "== labels =="
 # marker string, or a character outside the sender's name alphabet.
 for f in one-compaction fresh-compaction takeover-compaction compaction compaction-one-read wait-ticks \
     label-symlink-escape label-dotdot label-private-sibling label-dotenv label-long-name \
-    label-command-env label-mcp-tool label-marker-home label-job-tmp label-root-names label-projects-dir; do
+    label-command-env label-mcp-tool label-marker-home label-job-tmp label-root-names label-projects-dir \
+    label-protected-names label-kind-roots; do
     d="$HERE/testdata/cuts/$f"
     r=$(cd "$(mktemp -d "$T/root.XXXXXX")" && pwd -P) || { bad "$f: a fresh root"; continue; }
     mkdir -p "$r/home/u" "$r/tmp"
@@ -168,11 +169,15 @@ done
 echo "== repos =="
 # repos --from walks up to the nearest workspace-context.md and prints one
 # `<visibility><TAB><clone path>` line per clone listed there, sorted by path.
-# A clone is public only when it is listed under `### public/` and its
-# CLAUDE.md doesn't declare itself private; an entry holding `..` is skipped.
+# A clone is public only when it is listed under a heading line that is
+# exactly `### public/` and its CLAUDE.md doesn't declare itself private. A
+# clone under any other heading, a malformed `### public` with no slash
+# included, is private, even when its CLAUDE.md declares it public. An entry
+# holding `..` is skipped.
 W=$(mkdir -p "$T/inst" && cd "$T/inst" && pwd -P)
-mkdir -p "$W/public/pub/docs" "$W/public/flip" "$W/private/priv" "$W/vendored/lib" "$W/escape"
+mkdir -p "$W/public/pub/docs" "$W/public/flip" "$W/private/priv" "$W/vendored/lib" "$W/escape" "$W/loose/q"
 printf '# pub\n\n## Repo Visibility: Public\n' >"$W/public/pub/CLAUDE.md"
+printf '# q\n\n## Repo Visibility: Public\n\nListed under a malformed heading.\n' >"$W/loose/q/CLAUDE.md"
 printf '# flip\n\n## Repo Visibility: Private\n\nListed as public, declared private.\n' >"$W/public/flip/CLAUDE.md"
 cat >"$W/workspace-context.md" <<'EOF'
 # Workspace: fixture
@@ -197,6 +202,10 @@ separate git repo.
 
 - `vendored/lib/`
 
+### public
+
+- `loose/q/`
+
 ## Working in this workspace
 
 - Each repo is a separate git repo at `{group}/{repo}/`
@@ -213,10 +222,13 @@ printf '%s\n' "$out" | grep -qxF "private	$W/public/flip" \
     || bad "a public-listed clone whose CLAUDE.md says Private is private" "$out"
 printf '%s\n' "$out" | grep -qxF "private	$W/vendored/lib" \
     && ok "a clone listed under another heading is private" || bad "a clone listed under another heading is private" "$out"
+printf '%s\n' "$out" | grep -qxF "private	$W/loose/q" \
+    && ok "a clone listed under a malformed '### public' heading is private" \
+    || bad "a clone listed under a malformed '### public' heading is private" "$out"
 [ -n "$out" ] && ! printf '%s\n' "$out" | grep -q 'escape' \
     && ok "an entry holding .. is skipped" || bad "an entry holding .. is skipped" "$out"
-want=$(printf 'private\t%s\nprivate\t%s\npublic\t%s\nprivate\t%s' \
-    "$W/private/priv" "$W/public/flip" "$W/public/pub" "$W/vendored/lib")
+want=$(printf 'private\t%s\nprivate\t%s\nprivate\t%s\npublic\t%s\nprivate\t%s' \
+    "$W/loose/q" "$W/private/priv" "$W/public/flip" "$W/public/pub" "$W/vendored/lib")
 [ "$out" = "$want" ] && ok "repos prints exactly one line per clone, sorted by path" \
     || bad "repos prints exactly one line per clone, sorted by path" "$(diff <(printf '%s\n' "$want") <(printf '%s\n' "$out"))"
 mkdir -p "$T/nowhere/a/b"
