@@ -92,7 +92,12 @@ koto lists no decision in it, and the refusal names the removed anchor as
 `anchor_removed`. An anchor that an earlier command opened, or one that holds
 a decision, is kept. If the listing or the removal itself fails, the anchor
 stays open and empty, and the next command in the same harness session
-reuses it.
+reuses it. A `raise` that koto refuses after its content check is treated the
+same way. Two commands run at once in one harness session can race: when the
+first is refused and removes the empty anchor it opened, the second, which
+reused that anchor, can fail on a session that is gone and needs running
+again. koto refuses to remove an anchor that holds a question, an answer or
+a pass-up, so no answer is lost that way.
 
 An anchor that holds an answer outlives its harness session. shirabe opens it
 unobserved, so `koto session anchor close` records nothing for it and it stays

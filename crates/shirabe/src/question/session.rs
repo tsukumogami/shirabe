@@ -57,7 +57,9 @@ pub struct Resolved {
     pub name: String,
     pub how: How,
     /// The anchor was created by this resolution (`opened=new` or
-    /// `reopened`), so nothing but this command has written to it.
+    /// `reopened`): the only anchor a refused write may remove. Another
+    /// command in the same harness session can still write to it meanwhile,
+    /// which is why [`discard_unused`] checks it holds nothing first.
     pub opened: bool,
 }
 
@@ -142,7 +144,10 @@ fn open_anchor(id: &str) -> Result<(String, bool), Failure> {
 /// anchor holds no decision, so a refused command leaves no empty anchor
 /// behind. Only an anchor this command created is touched, and only when
 /// koto lists no decision in it: a write that recorded something before it
-/// failed keeps its anchor. Returns whether the anchor was removed. A failed
+/// failed keeps its anchor. Two guards keep an answer from being lost: the
+/// empty listing here, and `koto session cleanup` without `--force`, which
+/// refuses a session holding a question, its answer or a pass-up even if one
+/// lands between the two calls. Returns whether the anchor was removed. A failed
 /// read or removal leaves the anchor as it is, open and empty, which the next
 /// command in the harness session reuses.
 pub fn discard_unused(r: &Resolved) -> bool {
