@@ -273,8 +273,11 @@ cc_repos() {
         case "$entry" in *..*) continue ;; esac
         path=$(cc_resolve "$d/$entry") || continue
         vis=private
+        # Only niwa's exact `### public/` heading makes a clone public. A
+        # malformed one, `### public` included, could be anything, so it
+        # counts as private like every other heading.
         case "$group" in
-            public/ | public)
+            public/)
                 vis=public
                 # A clone that declares itself private stays private, whatever
                 # heading lists it. An unreadable CLAUDE.md declares nothing.

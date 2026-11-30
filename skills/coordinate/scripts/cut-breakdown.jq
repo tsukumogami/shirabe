@@ -57,10 +57,12 @@
 #     name>`, the kind the first of plugin-file, temp-file, runtime-file,
 #     koto-store, brief-file, home-file and system-file that matches. A path
 #     that resolved to nothing is a system-file. The file name is tested
-#     whole against the `deny` rows, and split on every character outside
-#     [A-Za-z0-9] against the home's base name; either match makes it
-#     `redacted`, else it is cut at 64 characters. A path that names no file
-#     of its own is its kind alone: a clone's root is `public-repo` or
+#     whole against the `deny` rows; a match makes it `redacted`, else it is
+#     cut at 64 characters. Every part a label keeps, the file name and each
+#     directory part of a clone-relative path, is split on every character
+#     outside [A-Za-z0-9], and a piece equal to the home's base name or a
+#     private clone's base name makes that part `redacted`. A path that
+#     names no file of its own is its kind alone: a clone's root is `public-repo` or
 #     `private-repo`, and the home, the temporary directory, a job's tmp,
 #     <home>/.claude, its plugins, <home>/.koto and a child of
 #     <home>/.claude/projects carry no file name. Such a call with no path at
@@ -158,14 +160,23 @@ def base_name: sub("/+$"; "") | split("/") | (last // "");
 def under($d):
   $d != "" and (. == $d or startswith(if $d == "/" then "/" else $d + "/" end));
 
+# protected($ctx): the path part (the input) holds a protected name as a
+# token: split on every character outside [A-Za-z0-9], some piece equals the
+# home's base name or a private clone's base name. Those are the account
+# name and a private repository's name, which a part such as `<user>-notes.md`
+# or a public clone's `<user>/` directory would otherwise carry into a label.
+def protected($ctx):
+  . as $n | any($n | splits("[^A-Za-z0-9]"); . as $w | any($ctx.protected[]; . == $w));
+
+# dir_part($ctx): a directory part a label keeps, `redacted` when it holds a
+# protected name. Deny patterns are file-name patterns, so they don't apply.
+def dir_part($ctx): if protected($ctx) then "redacted" else . end;
+
 # name_part($ctx): a file name, `redacted` when a deny pattern matches it
-# whole or when any of its alphanumeric runs equals the home's base name
-# (the account name, which a file such as `<user>-notes.md` would carry into
-# the label), else cut at 64 characters.
+# whole or when it holds a protected name, else cut at 64 characters.
 def name_part($ctx):
   . as $n
-  | if any($ctx.deny[]; . as $p | ($n | try test($p) catch true))
-       or ($ctx.user != "" and any($n | splits("[^A-Za-z0-9]"); . == $ctx.user))
+  | if any($ctx.deny[]; . as $p | ($n | try test($p) catch true)) or ($n | protected($ctx))
     then "redacted"
     else $n[0:64] end;
 
@@ -189,7 +200,7 @@ def path_label($ctx; $raw):
           (if $c.vis == "public" then "public-repo" else "private-repo" end)
         elif $c != null and $c.vis == "public" then
           ($r[($c.path | length) + (if $c.path == "/" then 0 else 1 end):] | split("/")) as $parts
-          | ($parts[:-1] | join("/")) as $dir
+          | ($parts[:-1] | map(dir_part($ctx)) | join("/")) as $dir
           | (if $dir == "" then "" else $dir + "/" end) + ($parts[-1] | name_part($ctx))
         elif $c != null then "private-repo/" + $n
         else
@@ -261,11 +272,16 @@ def message_label($first):
     resolved: (reduce ((.resolved // "") | split("\n")[] | split("\t") | select(length == 3)) as $p
                 ({}; .[[$p[0], $p[1]] | tojson] = $p[2])),
     home: (.home | if type == "string" then . else "" end),
-    # The home's base name, taken as the account name a file name must not
-    # carry; empty for no home or `/`, which redacts nothing.
-    user: (.home | if type == "string" then base_name else "" end),
     tmp: (.tmpdir | if type == "string" then . else "" end)
-  } as $ctx
+  }
+  # The protected names no kept path part may carry: the home's base name
+  # (the account name) and every private clone's base name. A clone whose
+  # visibility isn't `public` is private. An empty name, from no home or a
+  # root of `/`, protects nothing.
+  | . + {protected: ([(.home | base_name),
+                      (.clones[] | select(.vis != "public") | .path | base_name)]
+                     | map(select(. != "")) | unique)}
+  as $ctx
 
 # Turns, in file order, one per message id, with their position.
 | ([ $t | to_entries[]
