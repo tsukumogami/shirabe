@@ -30,3 +30,58 @@ peer_message	-	any	user_text	^<cross-session-message
 pr_and_doc_read	-	any	command	(^|[ ;&|(])gh
 pr_and_doc_read	-	any	path	(/docs/|\.md$)
 hook_and_system	-	any	kind	^system$
+#
+# Item labels. These rows have two columns, so the class rules above, which
+# need five, never read them.
+#
+# program<TAB><name>: a program a command label may name. A Bash call whose
+# program isn't listed is `command/other`, so an unknown script's name never
+# reaches a label.
+program	bash
+program	sh
+program	zsh
+program	env
+program	git
+program	gh
+program	koto
+program	niwa
+program	shirabe
+program	tsuku
+program	jq
+program	cat
+program	head
+program	tail
+program	ls
+program	grep
+program	rg
+program	find
+program	sed
+program	awk
+program	wc
+program	sort
+program	uniq
+program	cut
+program	tr
+program	diff
+program	echo
+program	printf
+program	test
+program	mkdir
+program	cp
+program	mv
+program	rm
+program	go
+program	make
+program	cargo
+program	npm
+program	node
+program	python3
+#
+# deny<TAB><pattern>: a jq regular expression tested against a file name,
+# whole. A name any row matches is labelled `redacted`, inside a clone or out.
+deny	^\.env
+deny	^id_[A-Za-z0-9_-]+(\.pub)?$
+deny	(?i)\.(pem|key|p12|pfx)$
+deny	(?i)\.(crt|cer|der)$
+deny	^\.(netrc|npmrc|pypirc)$
+deny	(?i)(credential|secret|token)

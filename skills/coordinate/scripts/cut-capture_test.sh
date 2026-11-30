@@ -93,10 +93,14 @@ echo "== class breakdown =="
 for f in one-compaction fresh-compaction takeover-compaction compaction compaction-one-read wait-ticks; do
     d="$HERE/testdata/cuts/$f"
     bash "$CC" compute --transcript "$d/transcript.jsonl" --events "$d/events.jsonl" --capture loop \
-        --home /home/u --tmpdir /tmp-fixture >"$T/$f.1"
+        --home /home/u --tmpdir /tmp-fixture >"$T/$f.1"; rc1=$?
     bash "$CC" compute --transcript "$d/transcript.jsonl" --events "$d/events.jsonl" --capture loop \
-        --home /home/u --tmpdir /tmp-fixture >"$T/$f.2"
-    cmp -s "$T/$f.1" "$T/$f.2" && ok "$f: two runs print byte-identical output" || bad "$f: two runs print byte-identical output"
+        --home /home/u --tmpdir /tmp-fixture >"$T/$f.2"; rc2=$?
+    # Both runs must succeed and print something, so two refused runs can't
+    # pass as identical.
+    [ "$rc1" = 0 ] && [ "$rc2" = 0 ] && [ -s "$T/$f.1" ] && cmp -s "$T/$f.1" "$T/$f.2" \
+        && ok "$f: two runs print byte-identical output" \
+        || bad "$f: two runs print byte-identical output" "rc=$rc1/$rc2"
     got=$(jq -cS . "$T/$f.1")
     want=$(jq -cS . "$d/expected.ndjson")
     [ "$got" = "$want" ] && ok "$f: the records equal the hand-computed ones" \
@@ -145,7 +149,7 @@ for f in one-compaction fresh-compaction takeover-compaction compaction compacti
     esac
     bash "$CC" compute --transcript "$r/transcript.jsonl" --events "$d/events.jsonl" --capture loop "${args[@]}" >"$T/lab-$f.1"; rc=$?
     bash "$CC" compute --transcript "$r/transcript.jsonl" --events "$d/events.jsonl" --capture loop "${args[@]}" >"$T/lab-$f.2"
-    [ "$rc" = 0 ] && cmp -s "$T/lab-$f.1" "$T/lab-$f.2" && ok "$f: compute exits 0 and two runs print byte-identical output" \
+    [ "$rc" = 0 ] && [ -s "$T/lab-$f.1" ] && cmp -s "$T/lab-$f.1" "$T/lab-$f.2" && ok "$f: compute exits 0 and two runs print byte-identical output" \
         || bad "$f: compute exits 0 and two runs print byte-identical output" "rc=$rc"
     got=$(jq -cS . "$T/lab-$f.1")
     want=$(jq -cS . "$d/expected.ndjson")
@@ -209,8 +213,8 @@ printf '%s\n' "$out" | grep -qxF "private	$W/public/flip" \
     || bad "a public-listed clone whose CLAUDE.md says Private is private" "$out"
 printf '%s\n' "$out" | grep -qxF "private	$W/vendored/lib" \
     && ok "a clone listed under another heading is private" || bad "a clone listed under another heading is private" "$out"
-printf '%s\n' "$out" | grep -q 'escape' \
-    && bad "an entry holding .. is skipped" "$out" || ok "an entry holding .. is skipped"
+[ -n "$out" ] && ! printf '%s\n' "$out" | grep -q 'escape' \
+    && ok "an entry holding .. is skipped" || bad "an entry holding .. is skipped" "$out"
 want=$(printf 'private\t%s\nprivate\t%s\npublic\t%s\nprivate\t%s' \
     "$W/private/priv" "$W/public/flip" "$W/public/pub" "$W/vendored/lib")
 [ "$out" = "$want" ] && ok "repos prints exactly one line per clone, sorted by path" \

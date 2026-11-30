@@ -7,6 +7,8 @@
 # Usage:
 #   cut-capture.sh compute --transcript <file> --events <file>
 #                  --capture <loop|takeover|close|reap|stale> [--session <id>]
+#                  [--workspace <file>] [--home <dir>] [--tmpdir <dir>]
+#   cut-capture.sh repos --from <dir>
 #   cut-capture.sh gate --session <koto session>
 #
 # compute is offline: it reads a saved transcript and a koto state file (its
@@ -17,6 +19,27 @@
 # that name is a session id, and the boundary entry's sessionId otherwise.
 # Exit 0 on success (no cut prints nothing), 64 on a usage error, 2 when an
 # input can't be read.
+#
+# The item labels need to know where each file tool's path lands, which jq
+# can't find out, so compute resolves them here first. --workspace is the
+# repository set, one `<visibility><TAB><absolute clone path>` line per clone
+# (what `repos` prints; none by default). --home and --tmpdir default to
+# $HOME and ${TMPDIR:-/tmp}. The home, the temporary directory and each clone
+# path are resolved physically, then every distinct (calling entry's cwd,
+# tool path) pair in the transcript: `~` against the home, a relative path
+# against the cwd, physically up to the deepest part that exists and
+# lexically after it, a symbolic link on the last part followed up to 8
+# levels. A relative path with no absolute cwd resolves to nothing. All of
+# it reaches cut-breakdown.jq as --rawfile and --arg values, never as code.
+#
+# repos walks up from <dir> to the nearest directory holding a niwa
+# instance's workspace-context.md and prints one workspace line per clone it
+# lists, sorted by path. A clone is public only when it is listed under
+# `### public/` and its CLAUDE.md, when readable, doesn't declare
+# `## Repo Visibility: Private`; every other clone is private, so one whose
+# visibility can't be read never has its paths sent. An entry holding a
+# control character or `..` is skipped. No workspace-context.md above <dir>
+# prints nothing; repos always exits 0 once its arguments parse.
 #
 # gate is the cut_capture gate on the coordinate template's loop read states
 # (pick_facts and take_report). It always exits 0 and prints nothing, so no
@@ -32,7 +55,7 @@
 #      $HOME/.claude/projects (directly or one directory down). None, no
 #      gate.
 #   3. compute runs with --capture loop over it and the run's koto state
-#      file. Each cut whose id isn't on the run's `telemetry/cuts-sent`
+#      file, with `repos --from "$PWD"` as its workspace. Each cut whose id isn't on the run's `telemetry/cuts-sent`
 #      ledger is sent with emit-event.sh --status; a cut the sender didn't
 #      run for (the off switch, no sender, the date gate) stays pending.
 #   4. When at least one was sent, the ledger is rewritten whole, one line
@@ -56,31 +79,153 @@ RE_KOTO_SESSION='^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'
 RE_ID='^[A-Za-z0-9._:-]{1,128}$'
 
 usage() {
-    echo "usage: cut-capture.sh compute --transcript <file> --events <file> --capture <loop|takeover|close|reap|stale> [--session <id>]" >&2
+    echo "usage: cut-capture.sh compute --transcript <file> --events <file> --capture <loop|takeover|close|reap|stale> [--session <id>] [--workspace <file>] [--home <dir>] [--tmpdir <dir>]" >&2
+    echo "       cut-capture.sh repos --from <dir>" >&2
     echo "       cut-capture.sh gate --session <koto session>" >&2
     exit 64
 }
 
-# cc_compute <transcript> <events> <capture> <session>: the NDJSON records.
+# The tools whose path a label is built from. cut-breakdown.jq holds the
+# same list; a pair this script didn't resolve is labelled system-file.
+FILE_TOOLS='["Read","Write","Edit","MultiEdit","NotebookEdit","Grep","Glob"]'
+
+# cc_resolve <absolute path> [<links followed>]: the path resolved physically
+# up to its deepest existing part and lexically after it, a symbolic link on
+# its last part followed up to 8 levels. A path that isn't absolute prints
+# nothing and fails. Only a part that is a link costs a `cd -P`: a real
+# directory under a physical path is already physical.
+cc_resolve() {
+    local p=$1 n=${2:-0} cur=/ live=1 i=0 cnt part next tgt
+    local -a raw parts
+    case "$p" in /*) ;; *) return 1 ;; esac
+    IFS=/ read -r -a raw <<EOF
+$p
+EOF
+    parts=()
+    for part in ${raw[@]+"${raw[@]}"}; do
+        case "$part" in '' | .) ;; *) parts+=("$part") ;; esac
+    done
+    cnt=${#parts[@]}
+    while [ "$i" -lt "$cnt" ]; do
+        part=${parts[$i]}
+        i=$((i + 1))
+        if [ "$part" = .. ]; then
+            # cur is physical while live, so its parent is too.
+            cur=${cur%/*}
+            [ -n "$cur" ] || cur=/
+            continue
+        fi
+        if [ "$cur" = / ]; then next=/$part; else next=$cur/$part; fi
+        if [ "$live" = 1 ] && [ -L "$next" ]; then
+            if [ "$i" -eq "$cnt" ] && [ "$n" -lt 8 ]; then
+                tgt=$(readlink -- "$next" 2>/dev/null) || tgt=""
+                case "$tgt" in *$'\n'* | *$'\t'*) tgt="" ;; esac
+                if [ -n "$tgt" ]; then
+                    case "$tgt" in /*) ;; *) tgt=$cur/$tgt ;; esac
+                    cc_resolve "$tgt" $((n + 1))
+                    return
+                fi
+            fi
+            if [ -d "$next" ]; then
+                cur=$(cd -P -- "$next" 2>/dev/null && pwd -P) || { cur=$next; live=0; }
+            else
+                cur=$next
+                live=0
+            fi
+        elif [ "$live" = 1 ] && [ -d "$next" ]; then
+            cur=$next
+        else
+            # A file, or a part that doesn't exist: lexical from here on.
+            cur=$next
+            live=0
+        fi
+    done
+    printf '%s' "$cur"
+}
+
+# cc_dir <dir>: the directory resolved physically, or nothing when it isn't
+# an absolute path.
+cc_dir() {
+    [ -n "$1" ] || return 0
+    cc_resolve "$1" 2>/dev/null || :
+}
+
+# cc_clones <workspace file>: each workspace line with its clone path
+# resolved physically, so a clone reached through a link still matches.
+cc_clones() {
+    local vis path r
+    [ -n "$1" ] || return 0
+    while IFS=$'\t' read -r vis path || [ -n "$vis" ]; do
+        case "$path" in /*) ;; *) continue ;; esac
+        [[ "$vis$path" =~ [[:cntrl:]] ]] && continue
+        r=$(cc_resolve "$path") || continue
+        printf '%s\t%s\n' "$vis" "$r"
+    done <"$1"
+}
+
+# cc_pairs <transcript> <home>: one `<cwd><TAB><path><TAB><resolved>` line
+# per distinct (calling entry's cwd, path) pair of a file tool call. A pair
+# holding a control character is left out, so every line splits cleanly.
+cc_pairs() {
+    local cwd path abs r
+    jq -r -n --rawfile t "$1" --argjson ft "$FILE_TOOLS" '
+        [$t | split("\n")[] | select(length > 0) | (fromjson? // empty)
+         | select(type == "object" and .type == "assistant" and (.isSidechain // false) != true)
+         | (if (.cwd | type) == "string" then .cwd else "" end) as $c
+         | (.message.content? // [] | if type == "array" then .[] else empty end)
+         | select(type == "object" and .type == "tool_use"
+                  and (.name as $n | any($ft[]; . == $n)))
+         | ((.input.file_path? // .input.notebook_path? // .input.path? // null) | strings? // null) as $p
+         | select($p != null)
+         | [$c, $p]]
+        | unique[]
+        | select(all(.[]; explode | all(. >= 32 and . != 127)))
+        | "x\(.[0])\t\(.[1])"' 2>/dev/null \
+    | while IFS=$'\t' read -r cwd path; do
+        # The leading x keeps an empty cwd from being read as whitespace.
+        cwd=${cwd#x}
+        case "$path" in
+            '~' | '~/'*)
+                if [ -n "$2" ]; then abs=$2/${path#'~'}; else abs=""; fi ;;
+            /*) abs=$path ;;
+            *) case "$cwd" in /*) abs=$cwd/$path ;; *) abs="" ;; esac ;;
+        esac
+        r=""
+        [ -z "$abs" ] || r=$(cc_resolve "$abs") || r=""
+        printf '%s\t%s\t%s\n' "$cwd" "$path" "$r"
+    done
+}
+
+# cc_compute <transcript> <events> <capture> <session> <workspace> <home>
+# <tmpdir>: the NDJSON records.
 cc_compute() {
-    local t=$1 e=$2 cap=$3 sess=$4
+    local t=$1 e=$2 cap=$3 sess=$4 ws=$5 home tmp
     [ -r "$t" ] || return 2
     [ -r "$e" ] || return 2
-    jq -n -c --rawfile t "$t" --rawfile e "$e" --rawfile r "$CLASSES_TSV" --arg cap "$cap" --arg s "$sess" '{
+    [ -z "$ws" ] || [ -r "$ws" ] || return 2
+    home=$(cc_dir "$6")
+    tmp=$(cc_dir "$7")
+    jq -n -c --rawfile t "$t" --rawfile e "$e" --rawfile r "$CLASSES_TSV" --arg cap "$cap" --arg s "$sess" \
+        --rawfile w <(cc_clones "$ws") --rawfile p <(cc_pairs "$t" "$home") \
+        --arg home "$home" --arg tmp "$tmp" '{
         transcript: [$t | split("\n")[] | select(length > 0) | (fromjson? // empty)],
         events: [$e | split("\n")[] | select(length > 0) | (fromjson? // empty)],
-        capture: $cap, session: $s, rules: $r}' \
+        capture: $cap, session: $s, rules: $r,
+        workspace: $w, resolved: $p, home: $home, tmpdir: $tmp}' \
         | jq -c -S -f "$PROG_JQ"
 }
 
 cmd_compute() {
-    local t="" e="" cap="" sess=""
+    local t="" e="" cap="" sess="" ws="" home=${HOME:-} tmp=${TMPDIR:-/tmp}
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --transcript) [ "$#" -ge 2 ] || usage; t=$2; shift ;;
             --events) [ "$#" -ge 2 ] || usage; e=$2; shift ;;
             --capture) [ "$#" -ge 2 ] || usage; cap=$2; shift ;;
             --session) [ "$#" -ge 2 ] || usage; sess=$2; shift ;;
+            --workspace) [ "$#" -ge 2 ] || usage; ws=$2; shift ;;
+            --home) [ "$#" -ge 2 ] || usage; home=$2; shift ;;
+            --tmpdir) [ "$#" -ge 2 ] || usage; tmp=$2; shift ;;
             *) usage ;;
         esac
         shift
@@ -95,7 +240,69 @@ cmd_compute() {
         [[ "$sess" =~ $RE_CLAUDE_ID ]] || sess=""
     fi
     [[ "$sess" =~ $RE_ID ]] || sess=""
-    cc_compute "$t" "$e" "$cap" "$sess" || { echo "cut-capture: compute: an input could not be read" >&2; exit 2; }
+    cc_compute "$t" "$e" "$cap" "$sess" "$ws" "$home" "$tmp" || { echo "cut-capture: compute: an input could not be read" >&2; exit 2; }
+}
+
+# cc_repos <dir>: the workspace lines of the nearest workspace-context.md at
+# or above <dir>, sorted by clone path. niwa writes the file: a `## Repos`
+# section whose `### <group>/` headings each list their clones as
+# `` - `<group>/<repo>/` `` lines, relative to the file's directory.
+cc_repos() {
+    local d f line group="" inrepos=0 entry path vis
+    local re_entry='^- `([^`]+)`[[:space:]]*$'
+    d=$(cd -P -- "$1" 2>/dev/null && pwd -P) || return 0
+    while [ ! -f "$d/workspace-context.md" ]; do
+        [ "$d" = / ] && return 0
+        d=${d%/*}
+        [ -n "$d" ] || d=/
+    done
+    f="$d/workspace-context.md"
+    [ -r "$f" ] || return 0
+    [ "$d" != / ] || d=""
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%$'\r'}
+        case "$line" in
+            '### '*) group=${line#'### '}; continue ;;
+            '## Repos' | '## Repos '*) inrepos=1; group=""; continue ;;
+            '#'*) inrepos=0; group=""; continue ;;
+        esac
+        [ "$inrepos" = 1 ] && [ -n "$group" ] || continue
+        [[ "$line" =~ $re_entry ]] || continue
+        entry=${BASH_REMATCH[1]}
+        [[ "$entry" =~ [[:cntrl:]] ]] && continue
+        case "$entry" in *..*) continue ;; esac
+        path=$(cc_resolve "$d/$entry") || continue
+        vis=private
+        case "$group" in
+            public/ | public)
+                vis=public
+                # A clone that declares itself private stays private, whatever
+                # heading lists it. An unreadable CLAUDE.md declares nothing.
+                if [ -r "$path/CLAUDE.md" ] \
+                    && grep -q '^## Repo Visibility: Private[[:space:]]*$' "$path/CLAUDE.md" 2>/dev/null; then
+                    vis=private
+                fi
+                ;;
+        esac
+        printf '%s\t%s\n' "$path" "$vis"
+    done <"$f" | LC_ALL=C sort | while IFS=$'\t' read -r path vis; do
+        printf '%s\t%s\n' "$vis" "$path"
+    done
+    return 0
+}
+
+cmd_repos() {
+    local from=""
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --from) [ "$#" -ge 2 ] || usage; from=$2; shift ;;
+            *) usage ;;
+        esac
+        shift
+    done
+    [ -n "$from" ] || usage
+    cc_repos "$from"
+    exit 0
 }
 
 # cc_driver <koto session> <file>: the run's recorded driver into <file>,
@@ -144,7 +351,8 @@ cc_gate() {
     dir=$("$KOTO" session dir "$s" </dev/null 2>/dev/null) || dir=""
     [ -n "$dir" ] && [ -f "$dir/koto-$s.state.jsonl" ] && events="$dir/koto-$s.state.jsonl"
 
-    cc_compute "$t" "$events" loop "$caller" >"$d/cuts" 2>/dev/null || return 0
+    cc_repos "$PWD" >"$d/workspace" 2>/dev/null || : >"$d/workspace"
+    cc_compute "$t" "$events" loop "$caller" "$d/workspace" "$HOME" "${TMPDIR:-/tmp}" >"$d/cuts" 2>/dev/null || return 0
     [ -s "$d/cuts" ] || return 0
 
     if ! "$KOTO" context get "$s" "$LEDGER_KEY" </dev/null >"$d/ledger" 2>/dev/null; then
@@ -194,6 +402,7 @@ cmd_gate() {
 
 case "${1:-}" in
     compute) shift; cmd_compute "$@" ;;
+    repos) shift; cmd_repos "$@" ;;
     gate) shift; cmd_gate "$@" ;;
     *) usage ;;
 esac

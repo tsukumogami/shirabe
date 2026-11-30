@@ -34,6 +34,9 @@
 #      group-writable entry, or a host where id or getent can't answer still
 #      refuses. Ownership and mode come from /bin/ls -ldn, which reads the
 #      same on macOS and Linux; id and getent are looked up on EE_PATH.
+#      For scope coordinator-cut only, checked once the scope and kind are
+#      known, the sender file must also be owned by this uid (not 0) and
+#      writable by neither its group nor others.
 #   4. With --koto-dir (an absolute path with no `..` and no leading `-`),
 #      `koto session list --execution-dir <dir>` runs under its own
 #      EE_BOUND-second deadline, and the row whose id is unit.koto_session
@@ -233,6 +236,24 @@ EOF
     return 0
 }
 
+# ee_cut_sender_ok <path>: the sender may receive a coordinator-cut event.
+# A cut carries file-name labels and session ids, more than a unit-cost
+# event, so its sender must be one only this user can change: owned by this
+# uid (root refused too) and writable by no group, the user's private group
+# included, and by no one else. ee_mode_ok has already passed the file and
+# every directory above it; this narrows the file's own entry.
+ee_cut_sender_ok() {
+    local line mode uid
+    line=$(/bin/ls -ldn -- "$1" 2>/dev/null) || return 1
+    read -r mode _ uid _ <<EOF
+$line
+EOF
+    [ "$uid" = "$EUID" ] || return 1
+    [ "${mode:5:1}" != w ] || return 1
+    [ "${mode:8:1}" != w ] || return 1
+    return 0
+}
+
 # ee_discover: print the sender's physical path when every check passes.
 ee_discover() {
     local dir file
@@ -321,6 +342,11 @@ ee_run() {
     sink=$(ee_discover) || return "$stop"
     [ -n "$sink" ] || return "$stop"
     ee_kind_ok "$scope" "$kind" || return "$stop"
+    # A cut's sender passes the narrower check too; unit-cost keeps the wider
+    # discovery rule.
+    if [ "$scope" = coordinator-cut ]; then
+        ee_cut_sender_ok "$sink" || return "$stop"
+    fi
 
     # 4. The koto session id, looked up only now.
     # The lookup fills unit.* keys, so it runs for unit-cost only.

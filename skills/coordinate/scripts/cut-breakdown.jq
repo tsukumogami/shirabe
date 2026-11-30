@@ -10,6 +10,13 @@
 #   capture     loop | takeover | close | reap | stale
 #   session     the agent session id the transcript belongs to
 #   rules       the text of cut-classes.tsv
+#   workspace   the repository set: `<visibility><TAB><physical clone path>`
+#               lines, empty when there is none
+#   resolved    `<cwd><TAB><path><TAB><resolved path>` lines, one per file
+#               tool call's (calling entry's cwd, path) pair; the resolved
+#               path is empty when it couldn't be resolved
+#   home        the home directory, physical, or empty
+#   tmpdir      the temporary directory, physical, or empty
 #
 # A turn is an assistant entry that isn't a sidechain and carries usage,
 # counted once per message id (the first entry of the id). A turn's context
@@ -40,6 +47,30 @@
 # both report wait. Its reread is the context of the turns after the turn
 # that issued it, up to and including the turn that issues the next tick (or
 # the interval's last turn).
+#
+# Labels. Each listed item also carries a label, built by rule and never from
+# what the item says, so no file content, argument or home path reaches it:
+#   - a file tool's result (Read, Write, Edit, MultiEdit, NotebookEdit, Grep,
+#     Glob) is labelled by where its resolved path lands: in a public clone
+#     (the longest matching clone path) its clone-relative path; in any other
+#     clone `private-repo/<file name>`; outside every clone `<kind>/<file
+#     name>`, the kind the first of plugin-file, temp-file, runtime-file,
+#     koto-store, brief-file, home-file and system-file that matches. A path
+#     that resolved to nothing is a system-file. The file name is tested
+#     whole against the `deny` rows and becomes `redacted` on a match, then is
+#     cut at 64 characters. Such a call with no path at all is its tool name;
+#   - a Bash result is `pr/<n>` for `gh pr <subcommand> <n>`, else
+#     `command/<program>` when the program (the first word after any
+#     NAME=value words, reduced to its base name) is a `program` row, else
+#     `command/other`;
+#   - any other tool's result is its tool name, whatever its input holds;
+#   - a `<cross-session-message` line is its `from` value when that is an
+#     id, else `unknown`; a system entry or attachment is its hookEvent, else
+#     its subtype or attachment type, else `system`; the coordinator's own
+#     blocks are `own/<block type>`; the first user line is `first-user-line`
+#     and other user text `user-text`.
+# Every label is then mapped to the sender's name alphabet and cut at 128
+# characters. Classes still match on the raw path, not the resolved one.
 #
 # Output: one object per cut, every value an id, an integer or a closed-list
 # name, so each passes scripts/emit-event.sh's coordinator-cut shapes.
@@ -107,6 +138,76 @@ def shares($g):
     else {items: ($l | map(. + {tok: 0})), un: $g}
     end;
 
+def file_tools: ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Grep", "Glob"];
+
+# to_name: the sender's name alphabet, cut at 128 characters, never empty.
+def to_name:
+  (if type == "string" then . else "" end)
+  | gsub("[^A-Za-z0-9._:/@-]"; "_") | .[0:128]
+  | if . == "" then "unknown" else . end;
+
+def base_name: sub("/+$"; "") | split("/") | (last // "");
+
+# under($d): the path is $d or below it. An empty $d holds nothing.
+def under($d):
+  $d != "" and (. == $d or startswith(if $d == "/" then "/" else $d + "/" end));
+
+# name_part($deny): a file name, `redacted` when a deny pattern matches it
+# whole, else cut at 64 characters.
+def name_part($deny):
+  . as $n
+  | if any($deny[]; . as $p | ($n | try test($p) catch true)) then "redacted"
+    else $n[0:64] end;
+
+# path_label($ctx; $raw): the label of a file tool's path. $ctx holds the
+# clones, home, tmp, deny list and resolutions; the input is the cwd.
+def path_label($ctx; $raw):
+  ($ctx.resolved[[., $raw] | tojson] // "") as $r
+  | if $r == "" then "system-file/" + ($raw | base_name | name_part($ctx.deny))
+    else
+      ([$ctx.clones[] | select(. as $c | $r | under($c.path))] | max_by(.path | length)) as $c
+      | ($r | base_name | name_part($ctx.deny)) as $n
+      | if $c != null and $c.vis == "public" then
+          (if $r == $c.path then [$c.path | base_name]
+           else $r[($c.path | length) + (if $c.path == "/" then 0 else 1 end):] | split("/") end) as $parts
+          | ($parts[:-1] | join("/")) as $dir
+          | (if $dir == "" then "" else $dir + "/" end) + ($parts[-1] | name_part($ctx.deny))
+        elif $c != null then "private-repo/" + $n
+        else
+          (if $ctx.home == "/" then "" else $ctx.home end) as $hp
+          | (if $ctx.home != "" and ($r | under($hp + "/.claude/plugins")) then "plugin-file"
+             # A job's tmp sits under <home>/.claude, so it is tested before
+             # runtime-file. A tmp directory anywhere else is no temp file.
+             elif ($r | under($ctx.tmp))
+                  or ($ctx.home != "" and ($r | startswith($hp + "/.claude/jobs/"))
+                      and ($r[($hp + "/.claude/jobs/" | length):] | split("/")
+                           | length >= 2 and .[0] != "" and .[1] == "tmp")) then "temp-file"
+             elif $ctx.home != "" and ($r | under($hp + "/.claude")) then "runtime-file"
+             elif $ctx.home != "" and ($r | under($hp + "/.koto")) then "koto-store"
+             elif ($r | split("/") | .[:-1] | any(.[]; . == "dispatch-briefs")) then "brief-file"
+             elif $r | under($ctx.home) then "home-file"
+             else "system-file" end) + "/" + $n
+        end
+    end;
+
+# command_label($programs): a Bash command's label, from its program alone.
+def command_label($programs):
+  ([(if type == "string" then . else "" end) | splits("[ \t\n]+") | select(length > 0)]
+   | until(length == 0 or (.[0] | test("^[A-Za-z_][A-Za-z0-9_]*=") | not); .[1:])) as $w
+  | (($w[0] // "") | base_name) as $prog
+  | if $prog == "gh" and ($w | length) >= 4 and $w[1] == "pr"
+       and ($w[3] | test("^[1-9][0-9]{0,9}$")) then "pr/" + $w[3]
+    elif $prog != "" and any($programs[]; . == $prog) then "command/" + $prog
+    else "command/other" end;
+
+# message_label: a user line's label.
+def message_label($first):
+  if test("^<cross-session-message") then
+    ((first(capture("^<cross-session-message[^>]*[ \t]from=\"(?<f>[^\"]*)\"")) | .f) // null) as $f
+    | if $f | id_ok then $f else "unknown" end
+  elif $first then "first-user-line"
+  else "user-text" end;
+
 (.transcript // []) as $t
 | (.session // "") as $sess
 | (.capture // "loop") as $cap
@@ -117,6 +218,21 @@ def shares($g):
     | select(length > 0 and (startswith("#") | not))
     | split("\t") | select(length >= 5)
     | {class: .[0], part: .[1], when: .[2], target: .[3], pattern: .[4]}]) as $rules
+# The label rows: two columns, so the class rules above never read them.
+| ([(.rules // "") | split("\n")[]
+    | select(length > 0 and (startswith("#") | not))
+    | split("\t") | select(length == 2)]) as $lrows
+| {
+    programs: [$lrows[] | select(.[0] == "program") | .[1]],
+    deny: [$lrows[] | select(.[0] == "deny") | .[1]],
+    clones: [(.workspace // "") | split("\n")[] | split("\t")
+             | select(length == 2 and (.[1] | startswith("/")))
+             | {vis: .[0], path: .[1]}],
+    resolved: (reduce ((.resolved // "") | split("\n")[] | split("\t") | select(length == 3)) as $p
+                ({}; .[[$p[0], $p[1]] | tojson] = $p[2])),
+    home: (.home | if type == "string" then . else "" end),
+    tmp: (.tmpdir | if type == "string" then . else "" end)
+  } as $ctx
 
 # Turns, in file order, one per message id, with their position.
 | ([ $t | to_entries[]
@@ -143,11 +259,16 @@ def shares($g):
 | (reduce ($t | to_entries[]
       | select(.value.type == "assistant" and (.value.isSidechain // false) != true)
       | .key as $x
+      | (if (.value.cwd | type) == "string" then .value.cwd else "" end) as $cwd
       | (.value.message.content // [] | if type == "array" then .[] else empty end)
       | select(type == "object" and .type == "tool_use" and (.id | type) == "string")
       | {x: $x, id: .id, tool: .name,
          path: ((.input.file_path // .input.path // null) | strings? // null),
-         command: ((.input.command // null) | strings? // null)})
+         command: ((.input.command // null) | strings? // null),
+         # The label's path, read the way cut-capture.sh read it when it
+         # resolved the pair, so the two keys meet.
+         cwd: $cwd,
+         lpath: ((.input.file_path? // .input.notebook_path? // .input.path? // null) | strings? // null)})
     as $u ({}; .[$u.id] = $u)) as $uses
 
 | (first($t | to_entries[]
@@ -161,6 +282,8 @@ def shares($g):
     | if $e.type == "assistant" then
         ($e.message.content // [] | if type == "array" then to_entries[] else {key: 0, value: {type: "text", text: .}} end
          | {x: $x, o: .key, kind: "assistant",
+            label: ("own/" + (.value | if type == "object" and (.type | type) == "string" then .type
+                              else "unknown" end)),
             bytes: (.value | if type != "object" then .
                     elif .type == "text" then .text
                     elif .type == "tool_use" then .input
@@ -169,21 +292,36 @@ def shares($g):
       elif $e.type == "user" then
         ($e.message.content
          | if type == "string" then
-             {x: $x, o: 0, kind: "user_text", text: ., bytes: bytes_of, first_user: ($x == $first_user)}
+             {x: $x, o: 0, kind: "user_text", text: ., bytes: bytes_of, first_user: ($x == $first_user),
+              label: message_label($x == $first_user)}
            elif type == "array" then
              (to_entries[] | .key as $o | .value as $c
               | if ($c | type) == "object" and $c.type == "tool_result" then
                   ($uses[$c.tool_use_id // ""] // {}) as $u
                   | {x: $x, o: $o, kind: "tool_result", use: ($c.tool_use_id // null),
                      tool: $u.tool, path: $u.path, command: $u.command,
+                     label: (if ($u.tool | type) != "string" then "unknown"
+                             elif any(file_tools[]; . == $u.tool) then
+                               (if $u.lpath == null then $u.tool
+                                else ($u.cwd // "") | path_label($ctx; $u.lpath) end)
+                             elif $u.tool == "Bash" then ($u.command | command_label($ctx.programs))
+                             else $u.tool end),
                      result: ($c.content | text_of), bytes: ($c.content | bytes_of)}
                 elif ($c | type) == "object" and $c.type == "text" then
-                  {x: $x, o: $o, kind: "user_text", text: ($c.text // ""), bytes: ($c.text | bytes_of)}
-                else {x: $x, o: $o, kind: "user_text", text: "", bytes: ($c | bytes_of)}
+                  {x: $x, o: $o, kind: "user_text", text: ($c.text // ""), bytes: ($c.text | bytes_of),
+                   label: (($c.text // "") | if type == "string" then message_label(false) else "user-text" end)}
+                else {x: $x, o: $o, kind: "user_text", text: "", bytes: ($c | bytes_of), label: "user-text"}
                 end)
            else empty end)
       elif ($e.type == "system" and $e.subtype != "compact_boundary") or $e.type == "attachment" then
-        {x: $x, o: 0, kind: "system", bytes: (($e.content // $e.attachment // $e) | bytes_of)}
+        {x: $x, o: 0, kind: "system", bytes: (($e.content // $e.attachment // $e) | bytes_of),
+         label: (if ($e.hookEvent | type) == "string" then $e.hookEvent
+                 elif ($e.attachment | type) == "object" and ($e.attachment.hookEvent | type) == "string"
+                   then $e.attachment.hookEvent
+                 elif ($e.subtype | type) == "string" then $e.subtype
+                 elif ($e.attachment | type) == "object" and ($e.attachment.type | type) == "string"
+                   then $e.attachment.type
+                 else "system" end)}
       else empty end ] as $items
 
 # Read-in end: the first turn after the session's first pick_facts or wait
@@ -265,6 +403,7 @@ def shares($g):
            | to_entries
            | reduce .[] as $e ({};
                .["cut.item\($e.key + 1).class"] = $e.value.class
+               | .["cut.item\($e.key + 1).label"] = ($e.value.label | to_name)
                | .["cut.item\($e.key + 1).tokens"] = $e.value.tok))
         # Idle wait ticks in this interval.
         + (($iv[0].p) as $first | (($iv | last).p) as $last
