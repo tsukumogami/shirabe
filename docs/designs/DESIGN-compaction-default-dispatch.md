@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   A session that /coordinate dispatches gets a Claude Code compaction window
   only when its brief or its dispatcher names the right niwa dispatch
@@ -10,13 +10,37 @@ problem: |
   states, which costs an instance and a cold start each time. The workspace
   owner has ruled that every session compacts in place and that this must
   be how /coordinate dispatches, not something a brief turns on.
+decision: |
+  The workspace configuration carries the window: dot-niwa's `coordinator`
+  profile gains `auto_compact_window = 280000` beside its turn-0 trim, and
+  `[session] default_dispatch_profile = "worker"` gives every other dispatch
+  the same window, so shirabe's launch code doesn't change. Every role has
+  one 280000 window and a 350000 hard stop. Size lines leave the briefs: a
+  session compacts in place and hands over only when the thrash check says it
+  can't continue or for a reason that isn't size, a rule shirabe states once
+  in the coordinate skill for coordinators and in a fixed section of every
+  worker brief. The dot-niwa change merges only after a coordinator identity
+  read is recorded and its PR carries an offline load check, a pinned shape
+  test and the stated resolution of every launch kind.
+rationale: |
+  One configuration change reaches every launch kind, including dispatches
+  made by hand, keeps the coordinator's trim, and reuses the retry path
+  shirabe already ships, while composable profiles, a combined profile or a
+  niwa resolve print would each add a release or a profile with no other
+  user. One value for every role follows the measured cuts (about 87% to 90%
+  of 280000, all recovered) and keeps a fallback from changing a session's
+  numbers. Stating the handover rule in the dispatch path rather than in
+  briefs is what the owner's ruling asks for, and the gate answers the risk
+  that one file change breaks every dispatch at once. The ledger gaps and
+  worker continuation stay follow-ups, since the owner ruled they don't
+  gate compaction.
 ---
 
 # DESIGN: Compaction by default for every /coordinate dispatch
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
