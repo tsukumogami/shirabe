@@ -834,6 +834,13 @@ leg, since one leg answers one session.
   fix a change. Its rebind passes `REVIEW_LEVEL` and `PLUGIN_ROOT` through, since
   an attach resets every rebind variable it leaves out. Exit codes are in its
   header; `scripts/fix-kind_test.sh` is its harness.
+- `scripts/record-choice.sh <session> <decision.json> [--what <question>] [--provisional --undo-reason <text>]`
+  — run by the agent at `analysis` and `implementation` for a choice it
+  settles there (**Decision Capture**). It writes the state-choice decision
+  first, then, when the choice had alternatives, a `shirabe question attempt`
+  at `<state>.choice:<visit>`. It exits 0 once the decision is recorded,
+  printing `attempt=not-recorded reason=<why>` when the attempt wasn't; exit
+  codes are in its header, and `scripts/record-choice_test.sh` is its harness.
 - `scripts/red-first.sh red|observe|green|check-red|check-green` — a fix's red,
   observations and green, in context as `red_first.json`. The agent runs `red`
   at `reproduce` and `green` at `pass_counting`; koto runs `check-red` and
@@ -1241,12 +1248,45 @@ in the round; koto accepts the record on a session already at `done`.
 
 During analysis and implementation, record non-obvious decisions. Write
 `{"choice": "...", "rationale": "...", "alternatives_considered": ["..."]}` to
-`decision.json` in the run's scratch directory, then:
+`decision.json` in the run's scratch directory, then record it with
+`record-choice.sh`, never a bare `koto decisions record`:
 
 ```bash
-koto decisions record <WF> --with-data @<scratch>/decision.json
+${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/record-choice.sh <WF> <scratch>/decision.json \
+  --what "<the question the choice answers>" \
+  [--provisional --undo-reason "<what undoing it would take>"]
 rm <scratch>/decision.json
 ```
+
+The script writes the decision to koto's state-choice log first, as
+`koto decisions record <WF> --with-data` always did. When
+`alternatives_considered` names an alternative, it then records the choice as
+an attempt to decide (`shirabe question attempt`) at the state
+`<state>.choice:<visit>`, so the choice is on the decision ladder too:
+
+- **The evidence settled it:** leave `--provisional` off, and the attempt is
+  `decided`.
+- **It didn't, and undoing the choice touches only this run's unpublished
+  work:** in a session that reads as unattended, pass `--provisional` with
+  the undo reason. The attempt is `provisional`, and
+  `shirabe question provisional --in <WF>` lists it for a person to confirm or
+  overturn. A session reads as unattended when `KOTO_RUN_MODE=unattended` or
+  `CLAUDE_CODE_SESSION_ATTENDED=0`; `--auto` sets neither, and `attempt`
+  refuses `provisional` anywhere else, so an attended run records `decided`
+  attempts only.
+- **It didn't, and undoing it would be costly:** don't decide it here. Take
+  the state's covered exit (`blocked_missing_context` or
+  `scope_changed_escalate` at analysis, `blocked` at implementation), which
+  puts it to `decide_first` (see **Deciding Before Stopping**).
+
+The script exits 0 once the decision is recorded. An attempt it couldn't
+record (refused, timed out, or shirabe missing) is printed as
+`attempt=not-recorded reason=<why>`, with the command to run again; carry on
+with the run, and run that command once if the reason is a timeout. The
+unit's kind (`fix-kind.sh declare`) and a raised review level
+(`review-level.sh set`) are not choices this records: each goes one way only,
+and `docs/guides/question-commands.md` says which `/work-on` choices reach the
+ladder and why.
 
 ## Output
 
@@ -1263,8 +1303,8 @@ mode, follow `references/decision-protocol.md` at decision points W1 (handling a
 `needs-triage` issue) and W2 (clarifying an ambiguity during introspection). Safety
 gates W3 (CI failure guidance) and W4 (accepting a red check) remain blocking in both
 modes: blocking means the run ends at `done_blocked` through `failing_unresolvable`,
-and an unattended run never asks the user instead. Use
-`koto decisions record <WF>` to capture any decisions made.
+and an unattended run never asks the user instead. Capture any decision made
+with `record-choice.sh`, as **Decision Capture** says.
 
 First, resolve the input using the Input Resolution section above. Once you have an
 issue number, read the issue with `gh issue view <issue-number>` (adding
