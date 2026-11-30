@@ -359,7 +359,10 @@ echo "--- pass, pending, an older head"
 mkrepo pass "$(map "{\"ok\": $(rec "$WORKDIR/pass.rec" ok)}" '[]' '["ok"]')"
 change top.txt
 verdict s-pass
-expect_rc "no result yet" 75
+expect_rc "no result yet and no run in flight" 6
+"$START" --in-flight --session s-pass >/dev/null 2>&1
+[ $? -eq 1 ] && pass "--in-flight: no supervisor for this head exits 1" \
+    || fail "--in-flight with no supervisor did not exit 1"
 start s-pass
 settle s-pass
 expect_rc "every command passes" 0
@@ -371,7 +374,50 @@ same_laddered_verdict "a pass, laddered" s-pass
     || fail "verification_results.json was not recorded"
 change top.txt
 verdict s-pass
-expect_rc "a result for an older head only" 75
+expect_rc "a result for an older head only, no run in flight" 6
+
+# --launch: the action counts each launch attempt per head, before --start. An
+# attempt whose --start never releases a supervisor (a failing launcher) is
+# simulated by a --launch with no --start after it. At the cap of 3, --launch
+# counts nothing and exits 1, the action starts nothing, and the verdict is 7;
+# a released supervisor clears the count, and a new head starts at 0.
+launch() {
+    "$START" "${2:---launch}" --session "$1" >/dev/null 2>"$WORKDIR/launch.err"
+    RC=$?
+}
+LC="$(dirname "$("$START" --locate --session s-pass | sed -n 3p)")/launches"
+launch s-pass
+expect_rc "launch: a first attempt at the head is counted" 0
+[ "$(grep -c . "$LC" 2>/dev/null)" = 1 ] && pass "launch: the count, in the head's directory, is 1" \
+    || fail "launch: the count at $LC is [$(cat "$LC" 2>&1)], want one line"
+verdict s-pass
+expect_rc "launch: under the cap, no result and nothing in flight is still 6" 6
+launch s-pass
+launch s-pass
+expect_rc "launch: the third attempt is counted" 0
+launch s-pass
+expect_rc "launch: at the cap, --launch exits 1 so the action starts nothing" 1
+[ "$(grep -c . "$LC")" = 3 ] && pass "launch: at the cap the count stays at 3" \
+    || fail "launch: the count at the cap is $(grep -c . "$LC"), want 3"
+launch s-pass --launch-check
+expect_rc "launch: --launch-check reads the cap without counting" 1
+verdict s-pass
+expect_rc "launch: at the cap the verdict is 7 (the launcher is failing)" 7
+grep -q "launched no supervisor" "$WORKDIR/verdict.err" \
+    && pass "launch: 7 says the launcher is failing on stderr" \
+    || fail "launch: 7's stderr is [$(cat "$WORKDIR/verdict.err")]"
+verdict s-pass
+expect_rc "launch: reading the verdict again counts nothing and stays 7" 7
+start s-pass
+[ ! -e "$LC" ] && pass "launch: --start clears the count once it releases a supervisor" \
+    || fail "launch: $LC is still there after --start released a supervisor"
+settle s-pass
+expect_rc "launch: the released run settles as usual" 0
+change top.txt
+launch s-pass --launch-check
+expect_rc "launch: a new head starts its own count at 0" 0
+verdict s-pass
+expect_rc "launch: a new head with nothing launched is 6" 6
 
 echo "--- a failing command"
 mkrepo fail "$(map '{"bad": {"run": ["bin/fail.sh"]}}' '[]' '["bad"]')"
@@ -2155,6 +2201,108 @@ fi
     && pass "the second archive moves result.json into attempts/2/" \
     || fail "attempts/2/ after the second archive: $(ls "$HD/attempts/2" 2>&1 | tr '\n' ' ')"
 
+# The launch count across --start exits that need no launch. The action runs
+# --launch before every --start. A visit whose --start reuses the head's
+# result, or finds a live supervisor holding its lock, launched nothing
+# because nothing was needed, and clears the count: three such visits must
+# not leave the next --launch at its cap, which would skip the --start that
+# consumes a pending re-run request.
+echo "--- the launch count after a reused result or a live lock"
+mkrepo lcreuse "$(map '{"bad": {"run": ["bin/fail.sh"]}}' '[]' '["bad"]')"
+change top.txt
+start s-lcreuse
+settle s-lcreuse
+expect_rc "launch count: a failed result to reuse" 1
+HD=$(head_dir s-lcreuse)
+BAD=""
+for i in 1 2 3; do
+    launch s-lcreuse
+    [ "$RC" -eq 0 ] || BAD="$BAD visit$i:launch=$RC"
+    "$START" --start --session s-lcreuse >/dev/null 2>"$WORKDIR/lc.err" || BAD="$BAD visit$i:start=$?"
+    [ ! -e "$HD/launches" ] || BAD="$BAD visit$i:count=$(grep -c . "$HD/launches")"
+done
+[ -z "$BAD" ] && pass "launch count: each --start that reuses the head's result clears the count" \
+    || fail "launch count: visits that reused the result:$BAD"
+mkdir -p "$KOTO_STUB_STORE/s-lcreuse"
+printf 'flaky after reuse\n' > "$KOTO_STUB_STORE/s-lcreuse/verification_rerun_request"
+launch s-lcreuse
+expect_rc "launch count: after three reused visits, the next --launch is under the cap" 0
+"$START" --start --session s-lcreuse >/dev/null 2>"$WORKDIR/lc.err"
+RC=$?
+[ "$RC" -eq 0 ] && [ ! -e "$KOTO_STUB_STORE/s-lcreuse/verification_rerun_request" ] \
+    && [ -f "$HD/attempts/1/result.json" ] \
+    && pass "launch count: the re-run request after reused visits is consumed and the failure archived" \
+    || fail "launch count: the re-run request after reused visits: --start exit $RC, request $(cat "$KOTO_STUB_STORE/s-lcreuse/verification_rerun_request" 2>&1), $(ls -R "$HD" 2>&1 | tr '\n' ' ')"
+settle s-lcreuse
+expect_rc "launch count: the re-run's suite ran and settled" 1
+[ -f "$HD/attempts/2/0-bad.log" ] && pass "launch count: the re-run's logs are under attempts/2/" \
+    || fail "launch count: no attempts/2/ after the re-run: $(ls -R "$HD" 2>&1 | tr '\n' ' ')"
+
+mkrepo lclock "$(map '{"slow": {"run": ["bin/slow.sh"], "timeout_secs": 60}}' '[]' '["slow"]')"
+change top.txt
+start s-lclock
+HD=$(head_dir s-lclock)
+n=0
+while [ ! -e "$HD/attempts/1/0-slow.log" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+SUP=$(readlink "$HD/lock" 2>/dev/null)
+SLOWPID=""
+command -v pgrep >/dev/null 2>&1 && SLOWPID=$(pgrep -f "$WORKDIR/r-lclock/bin/slow.sh" 2>/dev/null | head -n 1)
+if [ -n "$SUP" ] && kill -0 "$SUP" 2>/dev/null; then
+    BAD=""
+    for i in 1 2 3; do
+        launch s-lclock
+        [ "$RC" -eq 0 ] || BAD="$BAD visit$i:launch=$RC"
+        "$START" --start --session s-lclock >/dev/null 2>"$WORKDIR/lc.err" || BAD="$BAD visit$i:start=$?"
+        [ ! -e "$HD/launches" ] || BAD="$BAD visit$i:count=$(grep -c . "$HD/launches")"
+    done
+    [ "$(readlink "$HD/lock" 2>/dev/null)" = "$SUP" ] || BAD="$BAD lock=$(readlink "$HD/lock" 2>&1)"
+    [ -z "$BAD" ] && pass "launch count: each --start that finds a live supervisor clears the count and leaves its lock" \
+        || fail "launch count: visits during a live run:$BAD"
+    mkdir -p "$KOTO_STUB_STORE/s-lclock"
+    printf 'rerun while running\n' > "$KOTO_STUB_STORE/s-lclock/verification_rerun_request"
+    launch s-lclock
+    expect_rc "launch count: after three visits during a live run, the next --launch is under the cap" 0
+    "$START" --start --session s-lclock >/dev/null 2>"$WORKDIR/lc.err"
+    RC=$?
+    [ "$RC" -eq 0 ] && [ ! -e "$KOTO_STUB_STORE/s-lclock/verification_rerun_request" ] \
+        && grep -q -F 'rerun request dropped' "$WORKDIR/lc.err" \
+        && pass "launch count: the re-run request during a live run reaches --start, which drops it as the live run requires" \
+        || fail "launch count: the re-run request during a live run: --start exit $RC, stderr $(cat "$WORKDIR/lc.err")"
+    kill -TERM "$SUP" 2>/dev/null
+    n=0
+    while kill -0 "$SUP" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+else
+    fail "launch count: the slow suite never started (supervisor [$SUP])"
+fi
+[ -n "$SLOWPID" ] && kill -KILL -- "-$SLOWPID" 2>/dev/null
+
+# A real failure streak is never cleared by the no-launch exits above: a
+# --start that fails leaves neither a result nor a live lock behind, so the
+# next visit takes the launch path again, counts, and the cap trips. The
+# failure here is a real one taken after the lock (attempts/ is a symlink,
+# which --start refuses once it holds the lock for its supervisor).
+mkrepo lcfail "$(map "{\"ok\": $(rec "$WORKDIR/lcfail.rec" ok)}" '[]' '["ok"]')"
+change top.txt
+HD=$(head_dir s-lcfail)
+(umask 077 && mkdir -p "$HD" "$WORKDIR/lcfail-elsewhere")
+ln -s "$WORKDIR/lcfail-elsewhere" "$HD/attempts"
+BAD=""
+for i in 1 2 3; do
+    launch s-lcfail
+    [ "$RC" -eq 0 ] || BAD="$BAD try$i:launch=$RC"
+    "$START" --start --session s-lcfail >/dev/null 2>"$WORKDIR/lc.err" && BAD="$BAD try$i:start-succeeded"
+    [ ! -e "$HD/lock" ] && [ ! -L "$HD/lock" ] || BAD="$BAD try$i:lock-left"
+    [ ! -e "$HD/result.json" ] || BAD="$BAD try$i:result-left"
+    [ "$(grep -c . "$HD/launches" 2>/dev/null)" = "$i" ] || BAD="$BAD try$i:count=$(grep -c . "$HD/launches" 2>&1)"
+done
+[ -z "$BAD" ] && pass "launch count: each failed --start leaves no lock and no result, so the count goes on to 3" \
+    || fail "launch count: a failure streak:$BAD (stderr $(cat "$WORKDIR/lc.err"))"
+launch s-lcfail
+expect_rc "launch count: after three real failures the cap trips" 1
+verdict s-lcfail
+expect_rc "launch count: after three real failures the verdict is 7" 7
+rm -f "$HD/attempts"
+
 # Ledger lines for another head or another merge-base do not count toward
 # this head's attempt number.
 mkrepo arcother "$(map '{"bad": {"run": ["bin/fail.sh"]}}' '[]' '["bad"]')"
@@ -2594,7 +2742,8 @@ n=$(grep -c '^[[:space:]]*trap ' "$VERDICT")
 [ "$n" -eq 1 ] && pass "check-verification.sh sets one EXIT trap" \
     || fail "check-verification.sh sets $n traps"
 
-# The archive-first order: --archive at the hold, the gate reads 75, and the
+# The archive-first order: --archive at the hold, the gate reads 6 (no result
+# and no run in flight, so the state re-enters itself and starts one), and the
 # request that follows starts the next attempt with one ledger line for the
 # archived attempt.
 "$START" --archive --session s-holdrr --reason "the host was loaded again" >"$WORKDIR/archive.out" 2>"$WORKDIR/archive.err"
@@ -2607,7 +2756,7 @@ else
     fail "holdrr: --archive at the hold: exit $RC, stderr $(cat "$WORKDIR/archive.err"), ledger $(cat "$HR_LEDGER" 2>&1)"
 fi
 verdict s-holdrr
-expect_rc "holdrr: after --archive at the hold the gate waits" 75
+expect_rc "holdrr: after --archive at the hold, nothing in flight" 6
 cp "$HR_LEDGER" "$WORKDIR/holdrr.ledger"
 printf 'the host was loaded again\n' > "$HR_REQ"
 "$START" --start --session s-holdrr >"$WORKDIR/hr.out" 2>"$WORKDIR/hr.err"

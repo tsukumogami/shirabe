@@ -17,8 +17,26 @@
 # A result computed against another merge-base is stale and reads as pending:
 # the next --start replaces it.
 #
+# Pending is only a wait while a run is in flight. koto delivers a background
+# run once per visit, and the tick that delivers it doesn't start another, so
+# a head that moved while an older head's finished run sat unread reaches this
+# gate with no result and no supervisor (shirabe#2287). Polling 75 then waits
+# on nothing until the poll cap. So with no result, `run-verification.sh
+# --in-flight` decides: a live supervisor of this head is 75, none is 6, and
+# the state re-enters itself on 6, whose new visit starts --start for the
+# current head in the same tick. A launcher that never starts would loop: koto
+# starts a failed action again on the next tick without reading the gates. So
+# the action counts its attempts per head (run-verification.sh --launch) and,
+# from the third, exits 0 without launching; the gates then run, and this
+# gate answers 7, a hold with `verification_status: blocked` as its way out.
+#
 # Exit status:
-#   75  no result for this head yet; the gate waits
+#   75  no result for this head yet, and its run is in flight; the gate waits
+#   6   no result for this head and no run in flight; the state starts one
+#   7   the same, with the head's launch attempts at their cap of 3 and none
+#       of them releasing a supervisor (run-verification.sh --launch-check):
+#       the launcher is failing, so the state holds for
+#       verification_status: blocked instead of trying again
 #   0   every selected command ran and passed, or was carried from the run a
 #       fix round follows (outcome carried, which counts as passed), or every
 #       cause found is of a rule below the `block` stage
@@ -87,7 +105,7 @@
 # the rules being entries of references/rule-registry.json, resolved through
 # scripts/lib/rule-findings.sh before the result is read.
 #
-# A settled result (anything but 75 and 2) is also recorded in koto context
+# A settled result (anything but 75, 6, 7 and 2) is also recorded in koto context
 # under `verification_results.json`, for the audit trail. A gate command may
 # write context; a failed write holds the gate (exit 2) rather than settling
 # without the record.
@@ -306,12 +324,48 @@ HEAD_SHA=$(printf '%s\n' "$LOC" | sed -n 1p)
 MB=$(printf '%s\n' "$LOC" | sed -n 2p)
 RESULT=$(printf '%s\n' "$LOC" | sed -n 3p)
 
-[ -e "$RESULT" ] || exit 75
+# pending: no result for this head and merge-base. 75 while a supervisor of
+# this head is running, which the gate waits on; 6 when none is, since then
+# nothing will ever write one (see the header) and the state must start a run.
+#
+# A supervisor can finish between the read above and the lock read here: it
+# writes its result, then removes its lock. So when no lock is live the result
+# is read again; one there now for this merge-base was written by the run just
+# ended, and the gate reads it on its next poll (75), never 6.
+#
+# Before a 6, --launch-check reads the head's launch count, which the action's
+# --launch writes and only a released supervisor clears. At its cap the answer
+# is 7 instead: the launcher is failing, and sending the state round again
+# would only fail again. 7 is not the pending code, so the poll stops, and no
+# edge takes 7 by itself, so the state holds until
+# `verification_status: blocked` ends the run.
+pending() {
+    local rc=0
+    "$HERE/run-verification.sh" --in-flight --session "$SESSION" ${BASE_REF:+--base-ref "$BASE_REF"} || rc=$?
+    case "$rc" in
+        0) exit 75 ;;
+        1) if [ -e "$RESULT" ] && [ "$(jq -r .merge_base "$RESULT")" = "$MB" ]; then
+               exit 75
+           fi ;;
+        *) exit 2 ;;
+    esac
+    rc=0
+    "$HERE/run-verification.sh" --launch-check --session "$SESSION" ${BASE_REF:+--base-ref "$BASE_REF"} || rc=$?
+    case "$rc" in
+        0) echo "check-verification: no result and no run in flight for $HEAD_SHA; start one" >&2
+           exit 6 ;;
+        1) echo "check-verification: no result and no run in flight for $HEAD_SHA, and the last 3 launch attempts launched no supervisor; the launcher is failing. To stop the run, submit verification_status: blocked with the reason in detail." >&2
+           exit 7 ;;
+        *) exit 2 ;;
+    esac
+}
+
+[ -e "$RESULT" ] || pending
 [ -r "$RESULT" ] || undecided "the result $RESULT is not readable"
 jq -e --arg schema "$RESULT_SCHEMA" '.schema == $schema and (.commands | type) == "array"' "$RESULT" >/dev/null \
     || undecided "the result $RESULT is not a $RESULT_SCHEMA object"
 [ "$(jq -r .head "$RESULT")" = "$HEAD_SHA" ] || undecided "the result $RESULT is for another head"
-[ "$(jq -r .merge_base "$RESULT")" = "$MB" ] || exit 75
+[ "$(jq -r .merge_base "$RESULT")" = "$MB" ] || pending
 
 # A stopped supervisor is no verdict (see the header): hold, record nothing.
 if [ "$(jq -r .status "$RESULT")" = supervisor-error ]; then

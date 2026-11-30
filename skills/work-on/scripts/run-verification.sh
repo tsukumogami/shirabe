@@ -125,6 +125,30 @@
 #   --locate --session <s> [--base-ref <ref>]
 #       Print three lines: the head, the merge-base, and the result file's
 #       path. check-verification.sh calls this so the path rules live here.
+#   --in-flight --session <s> [--base-ref <ref>]
+#       Exit 0 when a live supervisor of ours holds this head's lock, 1 when
+#       none does. Starts nothing and writes nothing. check-verification.sh
+#       asks it when there is no result for this head, so a head with no run
+#       in flight is told apart from one whose run hasn't finished yet.
+#   --launch --session <s> [--base-ref <ref>]
+#       Count one launch attempt for this head, in <head dir>/launches, and
+#       exit 0; at the cap of 3 counted attempts, count nothing and exit 1
+#       (2 when the count can't be read or written). The verification
+#       state's action runs it before --start and, on 1, exits 0 without
+#       starting anything. That is the only way to bound the attempts: koto
+#       skips a state's gates when its action fails and starts the action
+#       again on the next tick, with no limit and no template setting for
+#       one. So the launcher is tried at most 3 times, and then the action
+#       succeeds without launching, the gates run, and the verdict exits 7.
+#       The file lives in the head's own directory, so a new head starts at
+#       0; --start removes it once it has released a supervisor, and on every
+#       exit where none was needed (a result for the head stands, or a live
+#       supervisor holds its lock), so the count is of launch attempts in a
+#       row that launched nothing a run needed.
+#   --launch-check --session <s> [--base-ref <ref>]
+#       The same cap, read only: exit 0 under it, 1 at it, 2 on an error.
+#       The verdict gate asks it to tell a launcher at its cap (7) from a
+#       head whose run hasn't been started yet (6).
 #   --plan --session <s> [--shared-branch <branch>] [--base-ref <ref>]
 #       VERIFICATION=auto's resolution, the routing gate of the work-on
 #       template's verification_plan state. Starts nothing and writes no
@@ -406,6 +430,9 @@ Usage: run-verification.sh --start --session <s> [--base-ref <ref>]
        run-verification.sh --hold --session <s> [--at-most <secs>] [--base-ref <ref>]
        run-verification.sh --archive --session <s> --reason <text> [--base-ref <ref>]
        run-verification.sh --locate --session <s> [--base-ref <ref>]
+       run-verification.sh --in-flight --session <s> [--base-ref <ref>]
+       run-verification.sh --launch --session <s> [--base-ref <ref>]
+       run-verification.sh --launch-check --session <s> [--base-ref <ref>]
        run-verification.sh --plan --session <s> [--shared-branch <branch>] [--base-ref <ref>]
        run-verification.sh --resolved --session <s> [--base-ref <ref>]
        run-verification.sh --twins --session <s> [--base-ref <ref>]
@@ -635,6 +662,20 @@ now_iso() {
     date -u +%Y-%m-%dT%H:%M:%SZ
 }
 
+# start_settled: end --start with exit 0 when the head needs no new launch: a
+# result for it stands, or a live supervisor holds its lock. The launch count
+# (--launch) bounds attempts that launched nothing; these launched nothing
+# because nothing was needed, so the count starts over here as well as on a
+# release. Without this, a head whose result is reused on each visit, or one
+# re-entered while its suite runs, builds up the count until --launch stops
+# a healthy run's next --start, a pending rerun request with it. An exit that
+# launched nothing and settled nothing, such as a lock that can't be created,
+# keeps the count.
+start_settled() {
+    rm -f "$HEAD_DIR/launches"
+    exit 0
+}
+
 # settle <status> <detail> [<commands json>]: write a result that needs no run.
 settle() {
     write_result "$RESULT" "$(jq -cn --arg schema "$RESULT_SCHEMA" --arg head "$HEAD_SHA" --arg mb "$MB" \
@@ -642,7 +683,7 @@ settle() {
         '{schema: $schema, head: $head, merge_base: $mb, status: $status, detail: $detail, finished_at: $fin,
           commands: $commands}')" \
         || die "could not write $RESULT"
-    exit 0
+    start_settled
 }
 
 # prune: keep the KEEP_HEADS most recently modified head directories.
@@ -1360,7 +1401,7 @@ case "$MODE" in
     --await-removals)
         [ $# -eq 0 ] || { usage; exit 2; }
         await_removals_once ;;
-    --start|--hold|--locate|--archive|--plan|--resolved|--twins|--relevant) ;;
+    --start|--hold|--locate|--in-flight|--launch|--launch-check|--archive|--plan|--resolved|--twins|--relevant) ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;
 esac
@@ -1426,6 +1467,27 @@ resolve
 
 if [ "$MODE" = --locate ]; then
     printf '%s\n%s\n%s\n' "$HEAD_SHA" "$MB" "$RESULT"
+    exit 0
+fi
+
+if [ "$MODE" = --in-flight ]; then
+    lock_live "$HEAD_DIR/lock" && exit 0
+    exit 1
+fi
+
+# --launch and --launch-check: see the header. One line per attempt.
+LAUNCH_CAP=3
+if [ "$MODE" = --launch ] || [ "$MODE" = --launch-check ]; then
+    [ -L "$HEAD_DIR/launches" ] && exit 2
+    n=0
+    if [ -e "$HEAD_DIR/launches" ]; then
+        n=$(grep -c . "$HEAD_DIR/launches")
+        [ -n "$n" ] || exit 2
+    fi
+    [ "$n" -ge "$LAUNCH_CAP" ] && exit 1
+    [ "$MODE" = --launch-check ] && exit 0
+    (umask 077 && mkdir -p "$HEAD_DIR") || exit 2
+    printf 'launch\n' >> "$HEAD_DIR/launches" || exit 2
     exit 0
 fi
 
@@ -2032,11 +2094,11 @@ consume_request
 #    which the next start re-checks once the tree is clean.
 if [ -f "$RESULT" ]; then
     if jq -e --arg mb "$MB" '.merge_base == $mb and .status != "dirty-tree"' "$RESULT" >/dev/null; then
-        exit 0
+        start_settled
     fi
     # Another process's lock, not one this process holds: consume_request
     # releases its hold, but a lock naming this pid must never stop the start.
-    lock_other "$HEAD_DIR/lock" && exit 0
+    lock_other "$HEAD_DIR/lock" && start_settled
     rm -f "$RESULT"
 fi
 
@@ -2093,7 +2155,7 @@ carry
 #    reads as stale while a run is live.
 LOCK="$HEAD_DIR/lock"
 test_pause lock
-lock_other "$LOCK" && exit 0
+lock_other "$LOCK" && start_settled
 
 BUDGET=${SHIRABE_VERIFICATION_BUDGET_SECS:-$BUDGET_SECS}
 case "$BUDGET" in ''|*[!0-9]*|0) BUDGET=$BUDGET_SECS ;; esac
@@ -2138,6 +2200,9 @@ held_abort() {
 
 if ! lock_take "$LOCK" "$SUP"; then
     held_abort
+    # A live holder is a run for the head; a lock that couldn't be created
+    # at all launched nothing, so the count stays.
+    [ -n "$LOCK_HOLDER" ] && start_settled
     exit 0
 fi
 
@@ -2145,7 +2210,7 @@ fi
 # removed its lock, so the check made again under the lock is exact.
 if [ -f "$RESULT" ] && jq -e --arg mb "$MB" '.merge_base == $mb and .status != "dirty-tree"' "$RESULT" >/dev/null; then
     held_abort
-    exit 0
+    start_settled
 fi
 
 # This run's attempt folder: the next free number, created here under the
@@ -2168,5 +2233,9 @@ jq -cn --arg root "$ROOT" --arg head "$HEAD_SHA" --arg mb "$MB" --argjson inv "$
 test_pause held
 printf 'go\n' >&3 || { held_abort; die "could not release the supervisor"; }
 exec 3>&-
+# A supervisor is out: the head's launch count (--launch) starts over. Here
+# and in start_settled only, so a --start that fails, or one that launches
+# nothing a run needed, never resets it.
+rm -f "$HEAD_DIR/launches"
 test_pause started
 exit 0
