@@ -132,7 +132,7 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
   - `program<TAB><name>` rows hold the known programs: at least `bash`, `sh`, `git`, `gh`, `koto`, `niwa`, `shirabe`, `jq`, `cat`, `head`, `tail`, `ls`, `grep`, `rg`, `find`, `sed`, `awk`, `wc`, `go` and `make`.
   - `deny<TAB><pattern>` rows hold jq regular expressions over a file name. They cover:
     - `.env` and every `.env*` name;
-    - private keys: `id_rsa`, `id_ed25519` and the other `id_*` key names, `*.pem`, `*.key`, `*.p12` and `*.pfx`;
+    - private keys: every name starting `id_`, so `id_rsa`, `id_ed25519` and their copies such as `id_rsa.bak` or `id_ed25519.old`, and `*.pem`, `*.key`, `*.p12` and `*.pfx`;
     - certificates: `*.crt`, `*.cer` and `*.der`;
     - credential and token files: `.netrc`, `.npmrc`, `.pypirc`, and any name containing `credential`, `secret` or `token`, in any case.
 
@@ -158,7 +158,9 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
       - `brief-file`: a path with a `dispatch-briefs` directory part;
       - `home-file`: elsewhere under `<home>`;
       - `system-file`: anything else.
-    - The file name is tested against the deny patterns whole, then cut at 64 characters. A denied name is replaced by `redacted`.
+    - The file name is tested against the deny patterns whole, then cut at 64 characters. A denied name, or a name equal to the base name of `<home>`, is replaced by `redacted`.
+    - A path that names no file of its own is labelled by its kind alone, with no file name: a public clone's root is `public-repo`, a private clone's root is `private-repo`, and `<home>`, the temporary directory, a job's `tmp` directory, `<home>/.claude`, `<home>/.claude/plugins` and `<home>/.koto` are `home-file`, `temp-file`, `temp-file`, `runtime-file`, `plugin-file` and `koto-store`. So no clone's directory name and no account name reaches a label.
+    - A path under `<home>/.claude/projects` whose last part is that directory's own child (an encoded host path, such as `-home-<user>-dev-ws`) is `runtime-file` alone. A file inside it keeps its own name.
     - Path labels apply only to the file tools: `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Grep` and `Glob`.
   - **Commands:**
     - A `Bash` call is labelled by its program: the first word after any leading `NAME=value` words, reduced to its base name. The label is `command/<program>` when the program is on the known list, and `command/other` otherwise.
@@ -170,7 +172,7 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
     - The coordinator's own blocks are `own/<block type>`: `own/text`, `own/tool_use` or `own/thinking`.
     - The session's first user line is `first-user-line`, and any other user text is `user-text`.
   - **Final mapping:** each result is mapped to `[A-Za-z0-9._:/@-]`, with any other character becoming `_`, and cut at 128 characters.
-- [ ] Nine new fixtures under `testdata/cuts/` each end in one compaction.
+- [ ] Eleven new fixtures under `testdata/cuts/` each end in one compaction.
   - Each fixture has `transcript.jsonl`, `events.jsonl`, `workspace.tsv` and `expected.ndjson`. Where its rule needs files on disk, it also has a `tree.sh` that builds them under a root it's given.
   - Paths in `transcript.jsonl` and `workspace.tsv` are written with the placeholder `@ROOT@`.
   - Every fixture's workspace lists `@ROOT@/home/u/ws/public/pub` as public and `@ROOT@/home/u/ws/private/priv` as private, and its calls run with `cwd` `@ROOT@/home/u/ws/public/pub`.
@@ -204,6 +206,17 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
     - A `WebFetch` call is `WebFetch`.
     - A `Task` call is `Task`.
   - `label-marker-home`: a `Read` of `~/private-notes.txt` whose result holds the string `MARKER-7f3e` is `home-file/private-notes.txt`.
+  - `label-root-names`:
+    - A `Grep` whose `path` is `@ROOT@/home/u/ws/private/priv` is `private-repo`.
+    - A `Glob` whose `path` is `../../private/priv` is `private-repo`.
+    - A `Grep` whose `path` is `@ROOT@/home/u/ws/public/pub` is `public-repo`.
+    - A `Grep` whose `path` is `~` is `home-file`.
+    - A `Read` of `~/u` is `home-file/redacted`.
+    - A `Read` of `~/.ssh/id_rsa.bak` is `home-file/redacted`.
+  - `label-projects-dir`:
+    - A `Grep` whose `path` is `~/.claude/projects/-home-u-dev-ws` is `runtime-file`.
+    - A `Read` of `~/.claude/projects/-home-u-dev-ws/session.jsonl` is `runtime-file/session.jsonl`.
+    - A `Glob` whose `path` is `~/.claude` is `runtime-file`.
   - `label-job-tmp`:
     - A `Read` of `~/.claude/jobs/j1/tmp/scratch.txt` is `temp-file/scratch.txt`.
     - A `Read` of `~/work/tmp/build.log` is `home-file/build.log`.
@@ -218,7 +231,7 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
 - [ ] `scripts/emit-event_test.sh` gains these cases in "the coordinator-cut scope":
   - "coordinator-cut refuses a sender writable by the user's private group": mode 0775, nothing is sent, and `--status` returns 1.
   - "unit-cost still sends to a sender writable by the user's private group": the same home, and the event is sent.
-  - "coordinator-cut refuses an other-writable sender": mode 0757, and nothing is sent.
+  - "coordinator-cut refuses an other-writable sender": mode 0757, and nothing is sent. Discovery's `ee_mode_ok` already refuses that mode, so the case runs with `ee_mode_ok` stubbed to pass and also shows `unit-cost` sending to the same sender under the same stub; it fails if the coordinator-cut check doesn't refuse other-write.
   - "the coordinator-cut check refuses a group-writable file" and "the coordinator-cut check refuses an other-writable file": the new check function, run on 0775 and 0757 files.
   - "the coordinator-cut check refuses a file not owned by the user": the function, run on the physical path of the root-owned `ls` in `/bin`, which `ee_mode_ok` still passes. It's skipped with a message when `$EUID` is 0 or that file isn't owned by uid 0.
   - "coordinator-cut sends to a sender owned by the user with mode 0755": the event is sent.
@@ -233,7 +246,7 @@ cd skills/coordinate/scripts
 out=$(mktemp -d)
 for f in one-compaction fresh-compaction takeover-compaction compaction compaction-one-read wait-ticks \
     label-symlink-escape label-dotdot label-private-sibling label-dotenv label-long-name \
-    label-command-env label-mcp-tool label-marker-home label-job-tmp; do
+    label-command-env label-mcp-tool label-marker-home label-job-tmp label-root-names label-projects-dir; do
   d=testdata/cuts/$f
   r=$(cd "$(mktemp -d)" && pwd -P)
   mkdir -p "$r/home/u" "$r/tmp"
@@ -261,7 +274,7 @@ Both test files end with `0 failed` and exit 0. Every `cmp` and every `diff` pri
 
 **Dependencies**: Step 2
 
-**Files**: `skills/coordinate/scripts/cut-breakdown.jq`, `skills/coordinate/scripts/cut-classes.tsv`, `skills/coordinate/scripts/cut-capture.sh`, `skills/coordinate/scripts/cut-capture_test.sh`, `skills/coordinate/scripts/testdata/cuts/` (nine new `label-*` fixtures and the label fields in the step 2 fixtures' `expected.ndjson`), `scripts/emit-event.sh`, `scripts/emit-event_test.sh`
+**Files**: `skills/coordinate/scripts/cut-breakdown.jq`, `skills/coordinate/scripts/cut-classes.tsv`, `skills/coordinate/scripts/cut-capture.sh`, `skills/coordinate/scripts/cut-capture_test.sh`, `skills/coordinate/scripts/testdata/cuts/` (eleven new `label-*` fixtures and the label fields in the step 2 fixtures' `expected.ndjson`), `scripts/emit-event.sh`, `scripts/emit-event_test.sh`
 
 ### Step 4: Handovers and finishes are sent by the step that owns them
 
