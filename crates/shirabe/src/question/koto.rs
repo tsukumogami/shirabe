@@ -6,6 +6,7 @@
 //! `CALL_TIMEOUT`: one that runs past it is stopped and reported with
 //! `TIMEOUT_CODE`.
 
+use std::cell::Cell;
 use std::io::{ErrorKind, Read};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -58,7 +59,10 @@ pub fn check_version() -> Result<(), Failure> {
                 "koto is missing: no `koto` on PATH; shirabe needs koto {KOTO_MINIMUM} or later"
             )))
         }
-        Err(ExecError::TimedOut) => return Err(Failure::koto(&timed_out(&["version"]))),
+        Err(ExecError::TimedOut(bound)) => {
+            return Err(Failure::koto(&timed_out(&["version"], bound)))
+        }
+        Err(ExecError::NoTime) => return Err(Failure::koto(&no_time(&["version"]))),
         Err(ExecError::Spawn(e)) => {
             return Err(Failure::koto_missing(format!(
                 "koto could not be run ({e}); shirabe needs koto {KOTO_MINIMUM} or later"
@@ -91,11 +95,55 @@ pub const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// commands use comes near it.
 const MAX_OUTPUT: u64 = 8 * 1024 * 1024;
 
+thread_local! {
+    /// The deadline every koto call on this thread is held to, as well as
+    /// `CALL_TIMEOUT`, while [`by`] runs.
+    static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Restores the thread's earlier deadline when [`by`] returns or unwinds.
+struct Restore(Option<Instant>);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        DEADLINE.with(|d| d.set(self.0));
+    }
+}
+
+/// Run `f` with every koto call it makes on this thread held to `deadline`:
+/// each call is bounded by the lesser of `CALL_TIMEOUT` and the time left,
+/// and one that would start with no time left is not started. A call stopped
+/// or not started for time carries `TIMEOUT_CODE`. Threads `f` spawns are
+/// not held to it; each sets its own.
+pub fn by<T>(deadline: Instant, f: impl FnOnce() -> T) -> T {
+    let _restore = Restore(DEADLINE.with(|d| d.replace(Some(deadline))));
+    f()
+}
+
 /// Why a koto call produced no output.
 enum ExecError {
     NotFound,
     Spawn(std::io::Error),
-    TimedOut,
+    /// Stopped after running for the bound it was given.
+    TimedOut(Duration),
+    /// Not started: the deadline set by [`by`] had passed.
+    NoTime,
+}
+
+/// The bound for a call starting now: `CALL_TIMEOUT`, or less when a
+/// deadline set by [`by`] is nearer; `None` when that deadline has passed.
+fn bound_now() -> Option<Duration> {
+    match DEADLINE.with(Cell::get) {
+        None => Some(CALL_TIMEOUT),
+        Some(d) => {
+            let left = d.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                None
+            } else {
+                Some(left.min(CALL_TIMEOUT))
+            }
+        }
+    }
 }
 
 struct Output {
@@ -120,6 +168,7 @@ fn drain<R: Read + Send + 'static>(r: R) -> mpsc::Receiver<Vec<u8>> {
 /// threads are never joined: a child koto left holding a pipe cannot keep the
 /// call past its deadline.
 fn exec(args: &[&str]) -> Result<Output, ExecError> {
+    let bound = bound_now().ok_or(ExecError::NoTime)?;
     let mut child = Command::new("koto")
         .args(args)
         .stdin(Stdio::null())
@@ -132,7 +181,7 @@ fn exec(args: &[&str]) -> Result<Output, ExecError> {
         })?;
     let out = drain(child.stdout.take().expect("stdout is piped"));
     let err = drain(child.stderr.take().expect("stderr is piped"));
-    let deadline = Instant::now() + CALL_TIMEOUT;
+    let deadline = Instant::now() + bound;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -142,7 +191,7 @@ fn exec(args: &[&str]) -> Result<Output, ExecError> {
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(ExecError::TimedOut);
+                return Err(ExecError::TimedOut(bound));
             }
             Err(e) => {
                 let _ = child.kill();
@@ -152,9 +201,13 @@ fn exec(args: &[&str]) -> Result<Output, ExecError> {
         }
     };
     let left = deadline.saturating_duration_since(Instant::now());
-    let stdout = out.recv_timeout(left).map_err(|_| ExecError::TimedOut)?;
+    let stdout = out
+        .recv_timeout(left)
+        .map_err(|_| ExecError::TimedOut(bound))?;
     let left = deadline.saturating_duration_since(Instant::now());
-    let stderr = err.recv_timeout(left).map_err(|_| ExecError::TimedOut)?;
+    let stderr = err
+        .recv_timeout(left)
+        .map_err(|_| ExecError::TimedOut(bound))?;
     Ok(Output {
         ok: status.success(),
         code: status.code(),
@@ -171,15 +224,36 @@ fn command_line(args: &[&str]) -> String {
     format!("koto {}{more}", shown.join(" "))
 }
 
-fn timed_out(args: &[&str]) -> Refused {
+fn timed_out(args: &[&str], bound: Duration) -> Refused {
+    let error = if bound >= CALL_TIMEOUT {
+        format!(
+            "`{}` did not finish within {} seconds and was stopped (koto may be waiting on a store lock); nothing further was written",
+            command_line(args),
+            CALL_TIMEOUT.as_secs()
+        )
+    } else {
+        format!(
+            "`{}` did not finish within {:.1} seconds, the time left before the listing's deadline, and was stopped (koto may be waiting on a store lock)",
+            command_line(args),
+            bound.as_secs_f64()
+        )
+    };
+    Refused {
+        code: TIMEOUT_CODE.into(),
+        field: None,
+        check: None,
+        error,
+    }
+}
+
+fn no_time(args: &[&str]) -> Refused {
     Refused {
         code: TIMEOUT_CODE.into(),
         field: None,
         check: None,
         error: format!(
-            "`{}` did not finish within {} seconds and was stopped (koto may be waiting on a store lock); nothing further was written",
-            command_line(args),
-            CALL_TIMEOUT.as_secs()
+            "`{}` was not started: the listing's deadline had passed",
+            command_line(args)
         ),
     }
 }
@@ -189,7 +263,8 @@ pub const TIMEOUT_CODE: &str = "koto_timeout";
 
 fn not_run(args: &[&str], e: ExecError) -> Refused {
     match e {
-        ExecError::TimedOut => timed_out(args),
+        ExecError::TimedOut(bound) => timed_out(args, bound),
+        ExecError::NoTime => no_time(args),
         ExecError::NotFound => Refused {
             code: "koto_failed".into(),
             field: None,
@@ -350,4 +425,44 @@ pub fn prompt_header(raiser: &str, id: &str) -> Result<String, Refused> {
                 "koto shows no prompt_header for {raiser}:{id}: the question carries no packet"
             ),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_past_the_deadline_is_not_started() {
+        // No process is spawned, so this holds with or without koto on PATH.
+        let past = Instant::now() - Duration::from_secs(1);
+        let r = by(past, || run(&["session", "list"])).unwrap_err();
+        assert!(r.timed_out(), "{r:?}");
+        assert!(r.error.contains("was not started"), "{}", r.error);
+        assert!(r.error.contains("koto session list"), "{}", r.error);
+    }
+
+    #[test]
+    fn the_bound_is_the_lesser_of_the_call_timeout_and_the_time_left() {
+        assert_eq!(bound_now(), Some(CALL_TIMEOUT));
+        let near = Instant::now() + Duration::from_secs(2);
+        let b = by(near, bound_now).unwrap();
+        assert!(b <= Duration::from_secs(2), "{b:?}");
+        let far = Instant::now() + Duration::from_secs(60);
+        assert_eq!(by(far, bound_now), Some(CALL_TIMEOUT));
+        // The deadline ends with `by`, nested ones included.
+        by(far, || {
+            by(near, || ());
+            assert_eq!(bound_now(), Some(CALL_TIMEOUT));
+        });
+        assert_eq!(bound_now(), Some(CALL_TIMEOUT));
+    }
+
+    #[test]
+    fn a_shortened_bound_is_named_in_the_timeout_message() {
+        let r = timed_out(&["decisions", "list"], Duration::from_millis(2500));
+        assert!(r.error.contains("within 2.5 seconds"), "{}", r.error);
+        assert!(r.error.contains("deadline"), "{}", r.error);
+        let r = timed_out(&["decisions", "list"], CALL_TIMEOUT);
+        assert!(r.error.contains("within 10 seconds"), "{}", r.error);
+    }
 }
