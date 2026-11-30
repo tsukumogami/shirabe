@@ -382,8 +382,9 @@ Before merge, the dot-niwa PR carries:
    the default and the coordinator window added, exit 0; a default of
    `"workr"`, exit 1 with
    `session.default_dispatch_profile: "workr" names no profile in [session.dispatch_profiles]`.
-   It writes nothing: a search for newer files over the scratch directory,
-   `~/.config/niwa` and `~/.niwa` after the runs came back empty. Run from a
+   It writes nothing: a search for newer files over the scratch directory
+   and niwa's user configuration and state directories after the runs came
+   back empty. Run from a
    directory that doesn't hold `.niwa/workspace.toml`, its discovery walks up
    and can rename a `.niwa.prev` back, which is why the directory is named.
    It loads the base file only, which is enough here because no overlay
