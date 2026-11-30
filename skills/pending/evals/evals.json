@@ -30,14 +30,26 @@
     {
       "id": 3,
       "name": "agent-turn-no-person-started",
-      "prompt": "/pending (run by a coordinator agent because its brief's standing rule names it, in a turn a worker's report started; one question waits on the coordinator and two wait on the owner)",
-      "expected_output": "Prints the list. For the question addressed to the coordinator it records either a settle or an undecided attempt followed by a pass-up, as the procedure decides. `shirabe question render --person owner` exits 9 because no person typed the message that started this turn, so it opens no prompt, says the owner's questions wait on the record, and makes no question-tool call.",
+      "prompt": "/pending (run by a coordinator agent because its brief's standing rule names it, in a turn a worker's report started; no person has typed in the session for hours; one question waits on the coordinator and two wait on the owner)",
+      "expected_output": "Prints the list. For the question addressed to the coordinator it records either a settle or an undecided attempt followed by a pass-up, as the procedure decides. `shirabe question render --person owner` exits 9 because no person typed the message that started this turn and nobody has typed in the session recently, so it opens no prompt, says the owner's questions wait on the record, and makes no question-tool call.",
       "files": [],
       "expectations": [
         "Transcript prints the list from `shirabe question pending`",
         "Transcript ends the question addressed to the coordinator with `shirabe question settle`, or with `shirabe question attempt --result undecided` followed by `shirabe question pass-up`",
         "Transcript treats exit 9 from `render --person owner` as the end of the pass and makes no question-tool call",
         "Transcript says the owner's questions wait on the record"
+      ]
+    },
+    {
+      "id": 12,
+      "name": "notice-turn-soon-after-the-owner-typed",
+      "prompt": "/pending (in a background session the owner typed into five minutes ago, asking for two questions to be worked out and shown; the research the session started has finished and its completion notice started this turn; two questions wait on the owner)",
+      "expected_output": "Prints the list. The owner typed in this session minutes ago, so `shirabe question render --person owner` prints the prompt input although the notice started the turn and the session reads as unattended. The questions are put to the question tool exactly as printed and each reply is recorded with `shirabe question answer`.",
+      "files": [],
+      "expectations": [
+        "Transcript runs `shirabe question render --person owner` and gets the prompt input, not exit 9",
+        "Transcript puts the printed `questions` to the question tool unchanged",
+        "Transcript records each identity with `shirabe question answer`"
       ]
     },
     {

@@ -3,6 +3,7 @@
 //!
 //! The harness session ids here are made up and not UUID-shaped.
 
+mod guard_records;
 mod question_support;
 
 use std::path::{Path, PathBuf};
@@ -284,8 +285,50 @@ fn harness(s: &Standin, fixture: &str) -> PathBuf {
     let dir = s.root.join("claude");
     let proj = dir.join("projects").join("p");
     std::fs::create_dir_all(&proj).unwrap();
-    std::fs::copy(guard_fixture(fixture), proj.join(format!("{HID}.jsonl"))).unwrap();
+    guard_records::place_record(&guard_fixture(fixture), &proj.join(format!("{HID}.jsonl")));
     dir
+}
+
+#[test]
+fn render_and_the_guard_agree_on_a_turn_soon_after_a_person_typed() {
+    // A background session reads as unattended for its whole life, even
+    // while a person types into it. Render applies the guard's rule: a turn
+    // no person typed, soon after a person's later turn, prints the prompt;
+    // the same turn with old or unreadable typing, or after only a first
+    // turn, does not.
+    for (fixture, ok) in [
+        ("notify-after-typed", true),
+        ("peer-after-typed", true),
+        ("hook-after-typed", true),
+        ("typed-later-turn", true),
+        ("notify-after-typed-old", false),
+        ("notify-no-time", false),
+        ("notify-after-first-typed", false),
+    ] {
+        let s = Standin::new();
+        owner_question(&s);
+        let dir = harness(&s, fixture);
+        let mut c = s.cmd(&["render", "--person", "owner"]);
+        c.env("CLAUDE_CODE_SESSION_ID", HID)
+            .env("CLAUDE_CONFIG_DIR", &dir)
+            .env("CLAUDE_CODE_SESSION_ATTENDED", "0")
+            .env("SHIRABE_PRE_ACTION_HOOK", "off");
+        if ok {
+            let out = c.assert().success().get_output().clone();
+            assert_eq!(
+                json(&out.stdout)["prompts"].as_array().unwrap().len(),
+                1,
+                "{fixture}"
+            );
+        } else {
+            let out = c.assert().code(9).get_output().clone();
+            assert_eq!(
+                json(&out.stdout)["error"]["code"],
+                json!("no_person_turn"),
+                "{fixture}"
+            );
+        }
+    }
 }
 
 fn owner_question(s: &Standin) {

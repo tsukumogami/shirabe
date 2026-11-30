@@ -71,8 +71,8 @@ other session, person or published artifact has seen. Every other choice is
   session (it would contradict an answer, change the scope, be outward-facing
   or cannot be undone, or take a reserved step) is raised as a costly one is,
   with `--undo cheap --ground <ground>` on the attempt.
-- **An attended run decides nothing provisionally.** It asks the person, in a
-  turn the person typed (step 5), or leaves the question waiting.
+- **An attended run decides nothing provisionally.** It asks the person, while
+  the person is there to answer (step 5), or leaves the question waiting.
 
 `shirabe question attempt` holds these rules: it refuses `provisional` in a
 session that does not read as unattended or with `--undo costly`, and in an
@@ -176,10 +176,16 @@ the question is only outside the session's brief: that ground passes up only
 to a coordinator, since a question merely outside the brief is not the
 owner's.
 
-### 5. Present it only in a turn the person typed, or leave it waiting
+### 5. Present it only while the person is there, or leave it waiting
 
-A question prompt opens only in an attended session, in a turn that began
-with a message the person typed. List what is open with
+A question prompt opens only where the person can answer it: in a turn that
+began with a message the person typed, or in a turn no person typed (a
+background task's notice, a message from another session, a hook's
+continuation) shortly after the person typed in that session. A dispatched
+brief is not the person typing, and a subagent never opens a prompt. The
+question guard's rule decides it, and `shirabe question render --person
+owner` and `--need` apply the same rule and exit 9 where it would deny
+(`README.md`, The question guard). List what is open with
 `shirabe question pending --in <session>` and render it with
 `shirabe question render <identity>...` or
 `shirabe question render --person owner`. Put each prompt's `questions` to

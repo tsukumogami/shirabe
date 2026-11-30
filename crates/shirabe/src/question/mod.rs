@@ -17,8 +17,10 @@
 //!   6  a koto call ran past its time bound and was stopped
 //!   7  koto recorded the owner's answer, but reading it back failed
 //!   8  `render` was given a question that is no longer open
-//!   9  `render --person` or `render --need` in a turn no person typed, or in
-//!      a session that reads as unattended: no prompt input is printed
+//!   9  `render --person` or `render --need` where the question guard would
+//!      deny a prompt (no person typed in the session recently enough, or a
+//!      turn that can't be placed in an unattended session): no prompt input
+//!      is printed
 //!
 //! `--in` may be left off any subcommand: the command then records in, or
 //! reads from, the session it resolves for the harness session running it
@@ -247,8 +249,7 @@ struct RenderArgs {
     identities: Vec<String>,
     /// Render every question open for this person (only `owner`), and every
     /// one the session sent up that waits above it, in pending order.
-    /// Refused (exit 9) in a turn no person typed or in a session that reads
-    /// as unattended.
+    /// Refused (exit 9) where the question guard would deny a prompt.
     #[arg(long, value_name = "HANDLE", conflicts_with = "need")]
     person: Option<String>,
     /// Render the two-option prompt, `Provided` or `Declined`, for this

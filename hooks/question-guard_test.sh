@@ -59,7 +59,7 @@ cleanup() { case "${T:-}" in */question-guard-test.*) rm -rf "$T" ;; esac; retur
 trap cleanup EXIT
 
 DENY_PREFIX='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",'
-REASON_FIRST='A question prompt was denied because no person typed the message that started this turn.'
+REASON_FIRST='A question prompt was denied because nobody may be there to answer it: no person is known to have typed in this session in the last 30 minutes, or a subagent made the call.'
 
 # -- the declaration -----------------------------------------------------------
 
@@ -128,11 +128,21 @@ mkdir -p "$RECORDS" "$SCRATCH_TMP"
 OUTSIDE="$T/outside"
 mkdir -p "$OUTSIDE"
 
+# A record's timestamp markers: TIME-NOW is the time of placing, in the
+# record's own form, and TIME-OLD a time long before it.
+OLD_STAMP='2001-01-01T00:00:00.000Z'
+stamp_record() {
+    local now
+    now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+    sed -e "s|\"timestamp\":\"TIME-NOW\"|\"timestamp\":\"$now\"|" \
+        -e "s|\"timestamp\":\"TIME-OLD\"|\"timestamp\":\"$OLD_STAMP\"|" "$1" > "$2"
+}
+
 # Writes the input for fixture $1 to $2, with its record placed under the
 # harness directory (or at $3 when given) and transcript_path pointing at it.
 place() {
     local case="$1" out="$2" rec="${3:-$RECORDS/$1.jsonl}"
-    [ -e "$rec" ] || [ -L "$rec" ] || cp "$FIX/$case.record.jsonl" "$rec"
+    [ -e "$rec" ] || [ -L "$rec" ] || stamp_record "$FIX/$case.record.jsonl" "$rec"
     sed "s|\"transcript_path\":\"PATH-1\"|\"transcript_path\":\"$rec\"|" "$FIX/$case.json" > "$out"
 }
 
@@ -186,9 +196,10 @@ prefix_of() {
         typed-prompt) echo TYPED ;;
         dispatch-brief) echo DISPATCH ;;
         scheduled-wakeup) echo SCHEDULED ;;
-        background-notification) echo NOTIFY ;;
-        peer-message) echo PEER ;;
-        hook-continuation) echo HOOK ;;
+        background-notification | notify-*) echo NOTIFY ;;
+        peer-message | peer-after-typed) echo PEER ;;
+        hook-continuation | hook-after-typed) echo HOOK ;;
+        subagent-after-typed) echo SUBAGENT ;;
         typed-skill-command) echo SKILL ;;
         typed-skill-command-agent) echo SKILLAGENT ;;
         subagent) echo SUBAGENT ;;
@@ -291,6 +302,34 @@ b=$(grep -o '"name":"Bash"' "$FIX/later-skill-three-prompts.record.jsonl" | wc -
 place resume-prompt "$T/resume-prompt.in"
 run_hook "$T/resume-prompt.in" "$P_REPO" "$UNATT"
 expect_none "resume-prompt (a command-line prompt to an existing background session), unattended: allowed, since the record can't tell it from a person's later turn"
+
+# -- patience with a person who just typed -------------------------------------
+
+# A turn no person typed may open a prompt when the session's most recent
+# typed entry is no more than 30 minutes old. In an unattended session only a
+# typed entry after the opening turn counts, so a dispatch brief never does.
+# TIME-NOW in a record is stamped with the time it is placed.
+for case in notify-after-typed hook-after-typed peer-after-typed; do
+    place "$case" "$T/$case.in"
+    run_hook "$T/$case.in" "$P_REPO" "$UNATT"
+    expect_none "$case (a person typed in a later turn just before), unattended: allowed"
+    run_hook "$T/$case.in" "$P_REPO" "$ATT"
+    expect_none "$case, attended: allowed"
+done
+for case in notify-after-typed-old notify-no-time subagent-after-typed; do
+    place "$case" "$T/$case.in"
+    for m in "$UNATT" "$ATT"; do
+        run_hook "$T/$case.in" "$P_REPO" "$m"
+        expect_deny_constant "$case, $m: denied" "$case"
+    done
+done
+place notify-after-first-typed "$T/notify-after-first-typed.in"
+run_hook "$T/notify-after-first-typed.in" "$P_REPO" "$UNATT"
+expect_deny_constant "notify-after-first-typed (the only typed turn is the first, which may be a dispatch brief), unattended: denied" notify-after-first-typed
+run_hook "$T/notify-after-first-typed.in" "$P_REPO" "$ATT"
+expect_none "notify-after-first-typed, attended: allowed, as the first prompt is"
+# The captured records' times are scrubbed to markers, so their notices find
+# no readable time and stay denied (checked above).
 
 # The prompt that opened a copy of a session, and a print-mode turn, fall
 # back to the run mode like a dispatch brief.
@@ -457,15 +496,19 @@ fi
 
 # -- cost ----------------------------------------------------------------------
 
-# A 20 MB record built from the fixture's own entries, the turn's entries last.
+# A 20 MB record built from the fixture's own entries, the turn's entries last,
+# its timestamp markers stamped. The guard reads to the end of the record for
+# the latest typed entry, so the copies' typed entries are parsed as well.
 big() {
     local case="$1" out="$RECORDS/big-$1.jsonl" size=0
-    sed 's/"promptId":"\([A-Z]*\)-ID-\([0-9]*\)"/"promptId":"\1-ID-OTHER\2"/' "$FIX/$case.record.jsonl" > "$out"
+    sed 's/"promptId":"\([A-Z]*\)-ID-\([0-9]*\)"/"promptId":"\1-ID-OTHER\2"/' "$FIX/$case.record.jsonl" > "$out.raw"
     while [ "$size" -lt 20971520 ]; do
-        cat "$out" "$out" > "$out.2" && mv "$out.2" "$out"
-        size=$(wc -c < "$out" | tr -d ' ')
+        cat "$out.raw" "$out.raw" > "$out.2" && mv "$out.2" "$out.raw"
+        size=$(wc -c < "$out.raw" | tr -d ' ')
     done
-    cat "$FIX/$case.record.jsonl" >> "$out"
+    cat "$FIX/$case.record.jsonl" >> "$out.raw"
+    stamp_record "$out.raw" "$out"
+    rm -f "$out.raw"
     place "$case" "$T/big-$case.in" "$out"
 }
 big background-notification
@@ -481,6 +524,15 @@ if is_none && [ "$ELAPSED" -le 2 ]; then
     pass "20 MB record (typed-skill-command-agent): same decision, none, in ${ELAPSED}s"
 else
     fail "20 MB record (typed-skill-command-agent)" "exit=$STATUS elapsed=$ELAPSED out=[$OUT]"
+fi
+# A notice soon after a person typed, every copy's typed entry parsed on the
+# way to the last one: allowed in an unattended session.
+big notify-after-typed
+run_hook "$T/big-notify-after-typed.in" "$P_REPO" "$UNATT"
+if is_none && [ "$ELAPSED" -le 2 ]; then
+    pass "20 MB record (notify-after-typed): same decision, none, in ${ELAPSED}s"
+else
+    fail "20 MB record (notify-after-typed)" "exit=$STATUS elapsed=$ELAPSED out=[$OUT]"
 fi
 rm -f "$RECORDS"/big-*.jsonl
 

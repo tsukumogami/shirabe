@@ -910,3 +910,25 @@ Result:
   session, pull request or skill recorded. The session's first tool calls
   followed the re-anchor steps, looking for a koto session and finding none,
   then printed the window and the launch id.
+
+A second worker read came from a working session rather than a test one: a
+worker dispatched with `--profile worker` that held a koto-backed skill run
+read its own job state before its first compaction cut in place and again
+after its second. Both reads showed `sessionId` and `resumeSessionId` equal
+to the launch id, `state` `working` and a null `firstTerminalAt`, and the
+worker carried on in the same transcript.
+
+### Lane coordinators
+
+A lane coordinator launched with the 280000 window was read just before and
+just after a compaction cut in place. Across the cut, the job state's
+sessionId and resumeSessionId stayed the launch id, the state and
+firstTerminalAt were unchanged, the process was the same, and the same
+transcript continued past the new compaction boundary. That launch had no
+trim, so the trim-and-window combination is left to the measured cut.
+
+A workspace default dispatch profile also needs a way for one dispatch to
+launch with no profile. `niwa dispatch --no-profile` gives that, and it needs
+a niwa release after 0.45.0, which has no such flag. That release is a
+precondition of Phase 5, the default line, in
+`docs/designs/DESIGN-compaction-default-dispatch.md`.

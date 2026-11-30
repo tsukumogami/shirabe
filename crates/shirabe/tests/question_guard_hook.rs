@@ -6,10 +6,13 @@
 //! pointed at the fixture's record placed under that directory. The end-to-end
 //! run through `hooks/hooks.json` is `hooks/question-guard_test.sh`.
 
+mod guard_records;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use assert_cmd::Command;
+use guard_records::{now_ms, place_record, place_record_at};
 
 const DENY_PREFIX: &str =
     r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","#;
@@ -43,10 +46,11 @@ impl Host {
         self.root.join(rel)
     }
 
-    /// The fixture's input, its record copied to `record_rel`.
+    /// The fixture's input, its record copied to `record_rel` with its
+    /// timestamp markers stamped.
     fn input_at(&self, case: &str, record_rel: &str) -> String {
         let rec = self.path(record_rel);
-        std::fs::copy(fixtures().join(format!("{case}.record.jsonl")), &rec).unwrap();
+        place_record(&fixtures().join(format!("{case}.record.jsonl")), &rec);
         self.input_pointing(case, &rec)
     }
 
@@ -167,7 +171,57 @@ fn deny_carries_no_text_from_the_input() {
     assert_deny(&out, "peer-message");
     assert!(!out.contains("PEER-"), "{out}");
     let reason = out.split("\"permissionDecisionReason\":\"").nth(1).unwrap();
-    assert!(reason.starts_with("A question prompt was denied because no person typed"));
+    assert!(reason.starts_with("A question prompt was denied because nobody may be there"));
+}
+
+#[test]
+fn a_turn_no_person_typed_soon_after_a_person_typed_is_allowed() {
+    let h = Host::new();
+    // A background session reports itself unattended even while a person
+    // types into it; a typed later turn starts the clock in any run mode.
+    for case in ["notify-after-typed", "hook-after-typed", "peer-after-typed"] {
+        let input = h.input(case);
+        assert_eq!(h.run(&input, &[UNATT]), "", "{case} unattended");
+        assert_eq!(h.run(&input, &[ATT]), "", "{case} attended");
+    }
+}
+
+#[test]
+fn a_turn_no_person_typed_is_denied_once_the_typing_is_old_or_unreadable() {
+    let h = Host::new();
+    for case in [
+        "notify-after-typed-old",
+        "notify-no-time",
+        "subagent-after-typed",
+    ] {
+        let input = h.input(case);
+        assert_deny(&h.run(&input, &[UNATT]), &format!("{case} unattended"));
+        assert_deny(&h.run(&input, &[ATT]), &format!("{case} attended"));
+    }
+    // The same record, its typing 31 minutes before the hook runs.
+    let rec = h.path("home/.claude/projects/p/late.jsonl");
+    place_record_at(
+        &fixtures().join("notify-after-typed.record.jsonl"),
+        &rec,
+        now_ms() - 31 * 60_000,
+    );
+    let input = h.input_pointing("notify-after-typed", &rec);
+    assert_deny(&h.run(&input, &[UNATT]), "typing 31 minutes old");
+    place_record_at(
+        &fixtures().join("notify-after-typed.record.jsonl"),
+        &rec,
+        now_ms() - 25 * 60_000,
+    );
+    assert_eq!(h.run(&input, &[UNATT]), "", "typing 25 minutes old");
+}
+
+#[test]
+fn a_dispatch_brief_never_starts_the_clock() {
+    let h = Host::new();
+    // The only typed turn is the session's first, stamped just now.
+    let input = h.input("notify-after-first-typed");
+    assert_deny(&h.run(&input, &[UNATT]), "first turn only, unattended");
+    assert_eq!(h.run(&input, &[ATT]), "", "first turn only, attended");
 }
 
 #[test]

@@ -835,14 +835,14 @@ the open questions' identities separated by a space; `print-exit.sh` prints
 one of the three exit paths: the run is not finished, and `/execute` invoked
 again on the PLAN continues it (Resume).
 
-In a turn a person started, the run presents its own question once it's
-raised at `decide_first` (`shirabe question render`, the question prompt,
+While a person is there to answer, the run presents its own question once
+it's raised at `decide_first` (`shirabe question render`, the question prompt,
 `shirabe question answer` with `--in` naming the session the prompt was opened
 from, never the run's own), records a deciding attempt citing the answer and
-submits `decided`; in any other turn, and in every unattended run, it opens no
-prompt and submits `raised`. `references/question-procedure.md` (step 5) is
-the procedure. A child's question is presented the same way, by whoever holds
-the turn the person typed.
+submits `decided`; in a turn where no person can answer, it opens no prompt
+and submits `raised`. `references/question-procedure.md` (step 5) says when a
+person counts as there. A child's question is presented the same way, by
+whoever holds the session the person is in.
 
 A parked step is taken up from `spawn_and_await` once its question is
 answered. For a child's question that means `retry_failed` with
