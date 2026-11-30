@@ -298,10 +298,15 @@ pub const MAX_LINE: usize = 4 << 20;
 pub const PATIENCE_MS: i64 = 30 * 60 * 1000;
 
 /// How far ahead of the hook's clock a typed entry's time may sit and still
-/// count, for the two clocks' rounding. Further ahead, the time is unreadable.
+/// count: the entry's time and the clock are read at different moments, and a
+/// clock corrected in between can put a fresh entry slightly ahead. A time
+/// further ahead is not recent, and the turn is denied.
 pub const CLOCK_SKEW_MS: i64 = 60 * 1000;
 
-/// The bytes every entry labelled as typed by a person carries.
+/// The bytes every entry labelled as typed by a person carries, as the
+/// harness writes its record: compact JSON, with no space after the colon. A
+/// line without them is never parsed for the clock, so a record written any
+/// other way starts no clock and falls to a deny.
 const TYPED_NEEDLE: &[u8] = br#""turnOrigin":"human""#;
 
 fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
@@ -421,8 +426,10 @@ fn scan_lines<R: BufRead>(
 /// a compaction summary and the entries a copy restates (whose `promptId`
 /// differs from their `turnPromptId`). Such an entry is placed after the
 /// opening turn when its `turnIndex` is 2 or more and it isn't the prompt
-/// that opened a copy. Only lines naming the turn or carrying a typed label
-/// are parsed; an over-long line carrying only a typed label is skipped.
+/// that opened a copy, which is known only from restated entries written
+/// earlier in the record, as a copy writes them. Only lines naming the turn
+/// or carrying a typed label are parsed; an over-long line carrying only a
+/// typed label is skipped.
 pub fn turn_from_record<R: BufRead>(reader: R, prompt_id: &str) -> Turn {
     let mut typed = false;
     let mut odd = false;
