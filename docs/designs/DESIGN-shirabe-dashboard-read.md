@@ -592,11 +592,198 @@ reference page and the PRD's next revision should carry them:
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+Every command runs the same pipeline in one process: parse arguments, load
+the visibility lists, read the store through the read seam while recording a
+ledger, assemble a typed document, recheck the ledger, compute
+`change_token`, redact once, then either serialize the `Published` document
+or render it for a person. A usage error or a failed required read skips to
+an error document built from the error alone. Nothing in the pipeline writes
+a file, starts a koto process or opens a network connection.
+
+### Components
+
+| Path in `crates/shirabe/src/` | Role |
+|---|---|
+| `koto_store.rs` | The read seam: a `StoreReader` trait and its one production implementation over `koto-session-reader`. Every read appends to the ledger. |
+| `seat.rs` | The seat design's rules over `StoreReader`: seat name, role, parent, holder, unit, entry-point skill, holder count. Also backs `shirabe seat read`. |
+| `dashboard/mod.rs` | Command arguments for `seats`, `dashboard`, `completion` and the hidden names subcommand, and `run`. |
+| `dashboard/schema.rs` | `SCHEMA_VERSION`, `SCHEMA_REVISION`, and every closed list as an enum with `ALL`. |
+| `dashboard/model.rs` | `SeatList`, `SeatView`, `SessionDoc`, `ErrorDoc`, `Fact`, `Named`, seat entries, table rows, session sections, produced entries. |
+| `dashboard/candidates.rs` | The listing's walk: names, shape filter, machine check, newest-first order, window and limit. Shared with completion. |
+| `dashboard/assemble.rs` | Builds each document kind from reader results, including R33's table cells and R23's produced entries. |
+| `dashboard/ledger.rs` | The read ledger, the recheck and `change_token`. |
+| `dashboard/visibility.rs` | Loads the two lists and classifies rows. |
+| `dashboard/redact.rs` | `redact(doc, mode, lists) -> Published`. |
+| `dashboard/render_json.rs`, `render_human.rs` | The two renderers, each taking only `&Published`. |
+| `dashboard/error.rs` | The six error codes, their exits, and the error document. |
+| `dashboard/completion.rs` and `dashboard/completion/*.bash`, `*.zsh` | The two scripts, compiled in. |
+
+Outside the crate: the reference page `docs/guides/dashboard-document.md`,
+the golden documents under `crates/shirabe/tests/fixtures/dashboard/`, and the
+seat design's `seat-read.sh` becoming a wrapper over `shirabe seat read`.
+
+### Key Interfaces
+
+**Commands.**
+
+```text
+shirabe seats [--since <n>{s|m|h|d}] [--limit <n>] [--json] [--sources] [--public]
+shirabe dashboard <seat> [--json] [--sources] [--public]
+shirabe dashboard --session <name> [--json] [--sources] [--public]
+shirabe completion bash|zsh
+shirabe seat read <session>          # the seat design's seat_ contract
+shirabe __seat-names [<prefix>]      # hidden; completion's name source
+```
+
+clap's value parsers enforce R35's shapes for `--since` and `--limit`, and
+`<seat>` and `--session` conflict with each other with one required. The CLI's
+parse-error handler, which maps clap errors to exit 1 for most commands,
+gains a carve-out for these commands that exits 2 and, when the arguments
+hold `--json`, prints a `usage` error document whose message is shirabe's own
+text and never repeats an argument. Exits: 0 printed; 2 usage; 3
+`store_unreadable` or `required_read_missing`; 4 `unknown_name`; 1
+`ambiguous_name` or `internal`. A failed write to stdout sends the message to
+stderr and exits 1.
+
+**The read seam.**
+
+```rust
+trait StoreReader {
+    fn backend(&self) -> Result<Backend, ReadError>;          // local | local mirror
+    fn host_machine(&self) -> Result<String, ReadError>;      // koto's machine-name rule
+    fn session_names(&self) -> Result<Vec<String>, ReadError>;            // names_with_prefix
+    fn head(&self, session: &str) -> Result<Head, ReadError>;             // header + line 2
+    fn log_stat(&self, session: &str) -> Result<LogStat, ReadError>;      // size, mtime
+    fn events(&self, session: &str) -> Result<Vec<Event>, ReadError>;
+    fn context(&self, session: &str, key: &str) -> Result<Option<CtxValue>, ReadError>; // value, created_at, writer
+    fn holder_chain(&self, seat_holder: &str) -> Result<Chain, ReadError>;  // crate chain walk
+    fn reports(&self, holder: &str) -> Result<Reports, ReadError>;          // crate reports walk
+}
+```
+
+`ReadError` distinguishes a missing read (exit 3 `required_read_missing`), an
+unreadable store (exit 3 `store_unreadable`), an unknown name (exit 4) and a
+per-session failure (log missing, log malformed, record pending, key fails
+its schema), which marks a row or cell unreadable and doesn't stop the
+command. Context values come from the crate's file reads with the time and
+writer of the `context_added` event that set them, never from
+`koto context get`.
+
+**The document.** Field names follow the PRD where it gives them and are set
+by the reference page where it doesn't. Every fact is R34's eight-key object.
+The envelope is `schema_version`, `schema_revision`, `kind`, `read_at`,
+`change_token`, `host`, `store`, `visibility`, `complete`,
+`sessions_not_read`, `incomplete_reasons`, then the kind's body: `seats` for a
+listing; `seats` and `sessions` for a seat view; `session` for a session
+document.
+
+**The koto calls this design depends on.**
+
+| Read | Made as | Exists today | What shirabe does until it does |
+|---|---|---|---|
+| Session headers, logs, events, context-key files, links, terminal detection, the recorded machine | `koto-session-reader` crate | Yes; shirabe pins the crate at koto v0.42.0 and reads it the same way through 0.44.1 | Nothing needed |
+| `session names` (`names_with_prefix`) | crate call | No; designed in koto's holder-and-reports design, unknown at 0.44.1 | `seats` and `dashboard <seat>` exit 3 `required_read_missing` naming `session names`; completion offers nothing |
+| `session chain` (`holder_chain`) | crate call | No, as above | As above; `--session` reads the dispatcher from the session's own `dispatched-by` link through the crate |
+| `session reports` (`reports`) | crate call | No, as above | As above |
+| `koto session origin` | not called | Yes, since 0.38.0 | Reaches the bucket on a cloud host; replaced by the link read, then `holder_chain` |
+| `koto session identity` | not called | Yes, since 0.43.0 | The header read gives the same facts |
+| `koto context get` / `exists` / `list` | not called | Yes | They append `context_read` events or touch sync state, so they're never used |
+
+The floor is the first koto tag whose crate carries the chain module; shirabe
+moves its crate pin there, and the release that does it turns the listing,
+the seat view and completion on. shirabe asks no agent, skill or template to
+write anything new to koto, before or after the floor; every key it reads is
+one koto or the coordinate skill writes today.
+
+### Data Flow
+
+**Listing.** List session names; keep seat-shaped ones as candidates (this
+set enters the ledger); stat each candidate's log and sort newest first by
+modification time; walk in that order, for each candidate doing a head read
+for its machine (skip if not this host's), reading its log to its last event,
+applying the window to the exact time, and running the seat rules; stop at
+the first candidate whose modification time is before the window, or after
+`--limit` reads with the exact-cut rule, counting the candidates not read
+into `sessions_not_read`. Rows are then sorted as R2 says and numbered with
+`position` and `depth`.
+
+**Seat view.** Resolve the name to seats among this host's candidates (exit 4
+for none, exit 1 for more than one, counting only public matches under
+`--public`); walk `reports` depth first from the named seat, siblings in byte
+order, writing `cycle` where a seat repeats; for each seat, read its holder's
+chain for the holder count and its record for the manager or director block
+and the progress table; build a `sessions` section for each holder shown.
+Only sessions in the tree are opened.
+
+**Session section.** For the one named session (which must be a candidate of
+this host, else exit 4): header for `template`; events for `state`,
+`last_write` and terminal detection; the `dispatched-by` link for
+`dispatcher`; the head for `assistant_session_id` where the record holds it;
+the context keys `pr_url` and `home_pr` and the `PLAN_DOC` variable for the
+produced entries, each with its write time and source; and, for each pull
+request, the dispatcher's `record/holdings` row with the same link for
+`verified_head`. `merged` is null with "waits on later work"; nothing is read
+from git, a checkout or GitHub.
+
+**Every command, after the reads.** Recheck the ledger and add
+`changed during read` if anything moved; compute `change_token`; add
+`unreadable` if any row, cell or section is; set `complete`; redact; print.
+The human print shows `read_at` as its read time and every age against it,
+truncates a next step at 72 characters with the ASCII mark `...`, and draws
+the tree by indenting two spaces per `depth`.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+### Phase 1: The document and the reference page
+
+The model, the closed lists, the version constants, the redaction step, both
+renderers and the error documents, built and tested from in-memory documents
+with no store. The reference page and the four page-consistency tests land
+with it, so the contract exists before any read does.
+
+Deliverables:
+- `src/dashboard/{schema,model,redact,render_json,render_human,error}.rs`
+- `docs/guides/dashboard-document.md`
+- Unit tests for key order, the fact shape, the withheld form, ages and the
+  page checks
+
+### Phase 2: The read seam, the ledger and the session document
+
+The `StoreReader` trait over today's crate, the stand-in reader for tests,
+the ledger and `change_token`, the visibility lists, and
+`shirabe dashboard --session <name>`, which needs none of the unbuilt reads.
+
+Deliverables:
+- `src/koto_store.rs` read seam and stand-in; `src/dashboard/{ledger,visibility}.rs`
+- `shirabe dashboard --session` with `--json`, `--sources`, `--public`
+- Integration tests and goldens for the session document, including a torn
+  read and the public form
+
+### Phase 3: The seat reader in Rust
+
+The seat design's rules over the read seam, and `shirabe seat read`, with a
+conformance test that runs them against the seat design's fixtures.
+
+Deliverables:
+- `src/seat.rs`, `shirabe seat read`
+- Conformance tests against the seat design's expected `seat_` output
+
+### Phase 4: The listing, the seat view and completion
+
+Behind the crate floor: move the crate pin to the koto tag that carries the
+chain module, then add `shirabe seats`, `shirabe dashboard <seat>`, the
+hidden names subcommand and the two completion scripts. Before that tag
+exists, this phase can land with the three commands returning exit 3
+`required_read_missing`, so the surface and its error documents are tested.
+
+Deliverables:
+- `src/dashboard/{candidates,assemble}.rs`, `src/dashboard/completion/`
+- Goldens for each kind; bash and zsh completion tests, including 1,200 seats
+  and an unreadable store
+- R29's timing run on a host with about ten thousand sessions, once the floor
+  is in place
 
 ## Security Considerations
 
@@ -604,4 +791,49 @@ Not written yet: a later /design phase replaces this line.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- Nothing the commands do can write to koto or reach the network: there is
+  no koto subprocess, no context command and no bucket client on the path.
+- The token, the torn-read check and the staleness answer all come from one
+  ledger of what the read consumed, so they can't disagree with the document.
+- Clients can't diverge: the print, `--json` and a later loopback backend all
+  take the one `Published` document, and completion uses the listing's own
+  candidate walk.
+- The contract can't drift silently from its page: a field, a closed-list
+  value or a revision that the page doesn't carry fails a test.
+- Agents' seat reads stop writing to koto too, once the seat design's script
+  wraps `shirabe seat read`.
+
+### Negative
+
+- The listing, the seat view and completion can't run until koto releases its
+  crate chain walk and shirabe moves its pin; a koto upgrade alone doesn't
+  turn them on.
+- shirabe depends on koto file layouts that koto promises only once its chain
+  phase ships (the link keys), and reads the context-key files and events
+  directly rather than through koto's commands.
+- shirabe copies koto's machine-name and backend rules until koto offers them
+  as crate reads, so a change to koto's rule needs a matching shirabe change.
+- A session that records no machine never appears on a cloud host's mirror;
+  on the reference store all such sessions are older than the seven-day
+  window, but `--session` can't open them there.
+- Every document field is a declared type, so each additive change touches
+  code, the page and the goldens.
+- Four departures from the PRD's letter (seat reads in shirabe, origin and
+  identity not called, matching by machine name, the lists in the token) need
+  the PRD's next revision to follow.
+
+### Mitigations
+
+- The crate floor is one pin and one shirabe release, and `--session`, the
+  document, the reference page and the error paths ship before it.
+- The read seam keeps every koto layout assumption in `koto_store.rs`, and the
+  conformance tests run against fixtures cut from real stores, so a layout
+  change fails a test rather than a client.
+- The machine-name rule is a few lines with a test that compares it to
+  koto's own output on the same configuration.
+- Each departure keeps the requirement it bends: one definition of a seat,
+  no network, every row about this host, and no stale redaction.
+- The page tests make each additive change a short checklist that a missed
+  step turns into a failing test.
