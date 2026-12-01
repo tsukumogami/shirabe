@@ -202,8 +202,8 @@ A unit's own deadline is its `timeout_secs`, 1800 seconds when it names none.
 
 | What | Where |
 |------|-------|
-| The throwaway directory | `$XDG_CACHE_HOME/shirabe/local-ci/runs` (default `~/.cache`), removed when the run ends |
-| Slots and run records | `$XDG_STATE_HOME/shirabe/local-ci` (default `~/.local/state`) |
+| The throwaway directory | `${XDG_CACHE_HOME:-$HOME/.cache}/shirabe/local-ci/runs`, removed when the run ends |
+| Slots and run records | `${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/local-ci` |
 
 All of them are mode 0700. A directory there that is a symbolic link or
 another user's is refused, and no other place is used instead. What a killed
