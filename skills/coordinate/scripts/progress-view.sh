@@ -146,7 +146,7 @@ if [ -n "$SESSION" ]; then
     SUM=${SUM%% *}
     DATING=$(jq -nr --argjson ph "$PH" --argjson mh "$MH" --arg sum "$SUM" --arg s "$SESSION" '
         def stamp: sub("T"; " ") | sub(":[0-9]{2}(\\.[0-9]+)?Z$"; " UTC");
-        ($ph | if type == "array" and length > 0 then .[-1] else null end) as $snap
+        ($ph | if type == "array" and length > 0 then max_by(.seq) else null end) as $snap
         | if $snap == null then error("\($s) holds no coord/pick.json")
           elif $snap.hash != $sum then error("the input is not the newest coord/pick.json the session wrote")
           else . end

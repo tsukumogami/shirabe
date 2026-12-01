@@ -117,6 +117,9 @@ koto	request abandon-request	--rationale	always
 koto	request list	--coordinator-of-record,--state	always
 koto	request get	-	always
 koto	context exists	-	always
+# progress-view.sh --session dates the pick facts from the run's own
+# coord/pick.json and record/meta write histories.
+koto	context history	-	always
 # After an import, dispatch-worker.sh --releg-imported (run by
 # reconcile-legs.sh in the reconcile pass) attaches a worker's own session,
 # which came along bound to no leg, to a new request on this host with
