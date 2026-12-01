@@ -17,5 +17,35 @@
     {"workflow": ".github/workflows/check-public-content.yml", "job": "shipped-paths"},
     {"workflow": ".github/workflows/check-status-words.yml", "job": "check-status-words"},
     {"workflow": ".github/workflows/check-rustfmt.yml", "job": "check-rustfmt"}
-  ]
+  ],
+  "coverage": [
+    {"id": "check-sentinel",
+     "run": ["scripts/check-sentinel.sh"],
+     "class": "neutral",
+     "reason": "Reads the version strings of the two plugin manifests with jq and matches each against the sentinel pattern. The result depends on those two files' contents and the pinned jq, and it starts no compiled or platform-specific code.",
+     "tools": ["jq"],
+     "paths": [".claude-plugin/**"]},
+    {"id": "check-no-duplicate-rule-list",
+     "run": ["scripts/check-no-duplicate-rule-list.sh"],
+     "class": "neutral",
+     "reason": "A Python program reads the writing-style rule file and the tracked text files under skills/ and crates/ and looks for a copied run of its terms. It compares text held in the tree with the pinned interpreter and calls nothing that differs by operating system.",
+     "tools": ["python3"],
+     "paths": ["skills/**", "crates/**", "scripts/check-no-duplicate-rule-list.sh"]},
+    {"id": "check-status-words-test",
+     "run": ["scripts/check-status-words_test.sh"],
+     "class": "linux-bound",
+     "reason": "The check's own test: it copies skills/ and crates/ to a scratch directory, plants lines and reruns the check. Its copies and scratch files go through the platform's cp and mktemp, so only the Linux run hosted CI makes is taken as covering it."},
+    {"id": "check-status-words",
+     "run": ["scripts/check-status-words.sh"],
+     "class": "neutral",
+     "reason": "Searches the tracked files under skills/ and crates/ with git grep for comparisons against a milestone status word and reads an allow list. It inspects text git tracks, which is the same bytes on every platform, and runs nothing it finds."}
+  ],
+  "tools": {
+    "jq": {"version": "1.7", "probe": ["jq", "--version"]},
+    "python3": {"version": "3.12.3", "probe": ["python3", "--version"]}
+  },
+  "local_ci": {
+    "repository": "tsukumogami/shirabe",
+    "min_free_gb": 5
+  }
 }
