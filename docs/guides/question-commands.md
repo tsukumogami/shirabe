@@ -440,7 +440,10 @@ Refusals:
   those two environment variables only: it doesn't read koto's recorded run
   mode, and a skill started with `--auto` sets neither, so this check can't see
   it. koto's own reading of the run mode still applies;
-- exit 4 with `check: call` when no call carries the question, and with
+- exit 4 with `check: call` when no call carries the question (without
+  `--call`, a prompt whose question text or an option label differs matches
+  no call and is refused here; koto's `question-text` and `options` checks
+  apply when `--call` names the call), and with
   `check: record` when `CLAUDE_CONFIG_DIR` is set, since koto reads the record
   only from the default place. Either message says the question is still open
   and how a relayed claim is recorded instead;
