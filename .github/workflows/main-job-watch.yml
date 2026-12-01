@@ -1,0 +1,79 @@
+name: Main job watch
+
+# A run has no conclusion while any of its jobs waits for a runner, and this
+# org shares two macOS runners. So when a Linux leg fails in a push run on
+# main whose macOS legs are still queued, the run stays queued, and anything
+# that reads a run's status or the commit's combined status doesn't show main
+# as red, sometimes for hours (shirabe#2366).
+#
+# This watches every push run at its own commit, job by job, through
+# skills/release/scripts/head-ci.sh --watch, and fails as soon as any job
+# there has failed, so the failure concludes in a run of its own while the run
+# that holds it may still be waiting on a macOS runner. It stops green once no
+# run with a macOS leg still has a non-macOS job going: a run with no macOS
+# leg concludes on its own, and it never waits on a queued macOS leg. The
+# rules and the exit codes are in the script's header, and its harness pins
+# them. /release's CI check runs the same script on the commit it releases
+# from.
+#
+# Linux only: it adds no macOS leg and holds one Linux runner, polling every
+# three minutes, for as long as the commit's slowest Linux leg in a run that
+# has a macOS leg.
+#
+# On a pull request that changes it, it reads main's current head once, as a
+# dry run, prints what it found, and fails only when the read itself fails.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - '.github/workflows/main-job-watch.yml'
+      - 'skills/release/scripts/head-ci.sh'
+
+# A newer push to the same pull request supersedes this run, so it is
+# cancelled. The group is this workflow plus the pull request; any other
+# event groups on its own run and is never cancelled, so every push to main
+# gets a watch of its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Listing runs and jobs, and reading the commit's statuses. The checkout needs
+# contents read.
+permissions:
+  actions: read
+  contents: read
+  statuses: read
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    # The script's own deadline is 170 minutes (--deadline 10200), inside this.
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Watch every push run at this commit for a failed job
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          bash skills/release/scripts/head-ci.sh
+          --repo "$GITHUB_REPOSITORY"
+          --exclude-run "$GITHUB_RUN_ID"
+          --watch --interval 180
+          "$GITHUB_SHA"
+
+      - name: Read main's current head once (dry run)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          rc=0
+          bash skills/release/scripts/head-ci.sh --repo "$GITHUB_REPOSITORY" "$sha" || rc=$?
+          echo "head-ci exited $rc on main's head $sha; a dry run fails only on exit 2, a failed read"
+          [ "$rc" -ne 2 ]
