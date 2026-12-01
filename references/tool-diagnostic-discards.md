@@ -512,6 +512,9 @@ skills/execute/scripts/ci-fix-tests.sh	dist=$(git rev-list --count "$sha..$HEAD"
 # never less -- an item stays due, or a fix-diff review stays planned.
 skills/work-on/scripts/panel-scope.sh	if git merge-base --is-ancestor "$j" HEAD 2>/dev/null; then ok=1; break; fi	1	1,128	A judged_at that isn't an ancestor of HEAD, or names no commit here, leaves the judgment uncounted, so the test stays due and a re-verifier is planned for it.	DESIGN-acceptance-write-drift.md (Decision 2: how the panels and the re-verifier judge due items)
 skills/work-on/scripts/panel-scope.sh	git diff --no-renames --name-only "$FIXBASE" HEAD > "$WORK/fixpaths" 2>/dev/null || : > "$WORK/fixpaths"	1	128	A fix diff git can't list leaves the path list empty, which keeps the fix-diff review planned beside the re-verifier, so the failure costs a review and drops none.	DESIGN-acceptance-write-drift.md (Decision 2: how the panels and the re-verifier judge due items)
+# review-level.sh's local rules read: outside a git repository there is no
+# default-branch tip or merge-base to read the local file at.
+skills/work-on/scripts/review-level.sh	if git rev-parse --git-dir >/dev/null 2>&1; then	1	128	Repository predicate: outside a git repository there is no commit to read the local rules file at, so the shipped rules apply alone and the stored copy's header says `# repo-local rules: none` with `rules_commit` `none`, which names the case git's text would.	DESIGN-shirabe-review-level-by-risk.md (Decision 2: an additive local file read from the default-branch tip)
 ```
 
 ## Running the scan
