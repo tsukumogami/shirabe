@@ -114,19 +114,957 @@ keeps every gate on risky paths.
 
 ## Considered Options
 
-Not written yet: a later /design phase replaces this line.
+### Decision 1: What makes a code change light
+
+The light cap lowers a `standard` floor to `light` when a change is inside
+its size bound and every class it touches is on the cap's list, today
+`docs,test`. This decision settles the bound, the admitted classes, what
+happens to a path no class matches, and what replaces the share gate for any
+later widening. The goal pins three cases: a 60-line change to an executable
+script must be light; a 30-line koto template change and a CI workflow
+change stay `full`; and a small source change in a repository set up fresh
+with the released plugin, with no rule file of its own, must be light.
+
+Key assumptions:
+
+- The per-class figures below come from facts recorded under today's
+  classification. Recomputing them under the new rows moves a few runs
+  between buckets but doesn't change the order.
+- Source code that falls into `other` in another repository carries about
+  the review risk of shirabe's non-engine scripts. Nothing in the records
+  tests that directly.
+- Every full-panel seat gives each blocking finding a `category`, which the
+  widening gate and the reversal both read.
+- Light-eligible volume stays near the 50 to 64 runs per seven weeks seen in
+  October and November.
+
+#### Chosen: A fallback class `other`, the cap at `docs,test,executable,other`, and a run-rate gate
+
+The rules file gains one record, `fallback <class>`: a path no `class` line
+matches goes into that class instead of into none. The shipped file declares
+`fallback other`, floors it at `standard`, and lists it in the cap, which
+becomes `cap light lines<=200 files<=5 classes=docs,test,executable,other`.
+`instruction` stays out. With a fallback declared, `unclassified` can only
+mean an unsized change (a binary file, a rename, a mode change, a submodule
+bump), so it still blocks the cap and the cap code doesn't change. Paths the
+fallback would otherwise send to one seat get classes in the same change:
+CI files for systems other than GitHub Actions join `ci`, `**/CODEOWNERS`
+joins `security`, and plugin manifests, toolchain pins, Dockerfiles,
+Terraform and `check-skill.tsv` join `manifest`, which no cap admits.
+
+The evidence comes from the review records of work-on runs from 2026-10-10
+to 2026-11-30, in which 18% of all runs had a blocking finding:
+
+- **The size stays at 200 lines and 5 files.** Of 55 small runs with no
+  `full` rule in `docs,test,executable,instruction`, 2 blocked. A 100-line
+  bound keeps both blocking runs and drops 11 others, so it costs volume and
+  catches nothing. Nothing covers 201 to 400 lines in these classes, so
+  raising the bound waits for the gate.
+- **`executable` is admitted.** The 41 small runs that touch it had 1
+  blocking finding (2.4%), raised by the intent seat, whose question is also
+  the light seat's first.
+- **`instruction` stays out.** It adds 5 runs, 1 blocking (from
+  justification): 1 in 5 against 1 in 41. Spec drift led the October review
+  of 168 panelled pull requests (70 of 187 blocking findings), and shirabe's
+  `SKILL.md` and `references/**` files are instructions to other people's
+  agents.
+- **`other` is admitted.** 14 small runs had a classless path and none
+  blocked, but in shirabe those paths are mostly manifests and
+  `requires.tsv` files. The real argument is that in a repository with
+  `src/`, `internal/` or `cmd/`, `other` is the code that runs, as
+  `executable` is here, and no other route meets the fresh-repository case
+  without a rule file.
+
+The share gate becomes a rate gate. Its population is past runs the widened
+cap would have lowered and the current one doesn't. It needs at least 30 of
+them, at most 5% with a blocking finding from any seat, and none in the
+`security` category. One blocking run in 30 still leaves a 95% upper bound
+of about 17% (Wilson), under the all-runs 18%. Measured today, `executable`
+passes (41 runs, 2.4%), `instruction` fails on sample and rate, and `other`
+fails on sample (14 runs, 0 blocking). `other` is admitted anyway, on the
+fresh-repository requirement and the `executable` evidence.
+
+Escalate stays as it is. The audit goes from one light run in ten to one in
+five: only about 2 audited runs had accrued, and at roughly 8 light runs a
+week a 30-run window at one in ten would take most of a year. It may return
+to one in ten once 30 audited runs pass with no trip. The reversal keeps
+"any one `security` miss" and replaces "any one `correctness` miss" with two
+in the last 30 audited runs, because at the admitted set's 2% to 4% rate a
+single correctness miss would show up about half the time even if the cap
+performs exactly as predicted. A trip unwinds classes before size; Decision
+5 fixes the order and adds a rate trip.
+
+#### Alternatives Considered
+
+**List common source layouts in `executable` and ship the planned second
+step**: add `src/**`, `internal/**`, `cmd/**`, `lib/**` and the like to
+`executable`, and widen the cap to `docs,test,executable,instruction`.
+Rejected because the list never ends (a root-level `main.go`, a package
+named after its project, a `Makefile`), one unlisted path still blocks the
+whole change, and it carries `instruction`, which the evidence argues
+against.
+
+**Stop letting a classless path block the cap**: drop the `unclassified`
+condition and add no class. Rejected because neither the cap row nor the
+decider's slice would show that classless paths are admitted, an admitted
+change would record empty `classes`, and a rules copy stored before the
+change would silently change behavior. A named fallback shows in both, and
+an old copy without it behaves as before.
+
+**A repository-local file as the route to light**: each repository declares
+its source globs in a file read from the merge-base. Rejected here because
+the goal says a fresh repository gets light review with no rule file.
+Decision 2 adds such a file for another job: the fallback is the default,
+and the local file is how a repository adds risk on top.
+
+**Keep the share gate, or drop the gate**: rejected both ways. With 2
+findings in 55 runs, both from scrutiny seats, the share reads 100% while
+the run rate is under 4%, and at this sample it can only read 0% or 100%.
+With no gate, a class outside the cap never produces light runs for the
+audit to see, so admitting one still needs evidence from past runs.
+
+### Decision 2: Which classes keep the full panel, and how a repository adds its own
+
+The shipped rules have four `full` classes: `ci`, `security`, `template` and
+`engine`. `engine` is a hand-kept list of about 130 shirabe script paths
+plus `**/*-open.sh`. It means something only inside shirabe, yet it applies
+wherever the plugin runs, while koto's engine source and niwa's dispatch
+code have no way in. This decision settles which classes keep the full panel
+by default and how a repository adds its own without a branch loosening the
+rules it's judged by.
+
+Key assumptions:
+
+- Every reader of the rules reads the stored `review_level_rules.tsv` copy or
+  a file it can be pointed at.
+- The default branch's protection makes the merge-base copy trustworthy, as
+  it does for the verification map today.
+- A run with no merge-base gets the shipped rules alone, the fallback the
+  facts already take.
+
+#### Chosen: Generic shipped full classes plus an additive local file read from the merge-base
+
+The shipped file keeps the classes that mean the same thing anywhere: `ci`,
+`security` (which now also names the local rules file explicitly) and
+`template` (`**/koto-templates/*.md` and `*.jsonl`). The `engine` class,
+`rule full class:engine`, `class engine **/*-open.sh` and the `template`
+line for `skills/execute/references/step-agent-handoff.md` move verbatim
+into shirabe's own `.claude/shirabe-extensions/review-level-rules.tsv`.
+
+Any repository can keep that file. `review-level.sh init` reads it from the
+merge-base of HEAD with the default branch, never the working tree, appends
+it to the shipped rules, validates the whole and stores the result as
+`review_level_rules.tsv`, which every reader already uses. The file may hold
+`class` lines and `rule standard` or `rule full` lines, plus Decision 4's
+`carry` row, which can only tighten. A `cap`, `rule light` or `fallback`
+row is refused. Since every class a path is in counts and the highest rule
+wins, a local line can't take a path out of a shipped `full` class. An
+invalid file fails closed with exit 64.
+
+The evidence: `engine` was the first `full` cause for 49 runs, and `engine`
+with `template` for 34 more, in the review records of work-on runs from
+2026-10-10 to 2026-11-30. All were in shirabe, where the local file keeps
+them `full`. Several shipped engine lines (`scripts/emit-event.sh`,
+`scripts/lib/test-classify.sh`, `**/*-open.sh`) are paths a stranger's
+repository could have, and there they floor unrelated files at `full`.
+`skills/work-on/scripts/run-verification.sh` already reads the verification
+map with `git show <merge-base>:<path>`, so the read has a precedent. And
+`.claude/**` is `security`, so a branch that edits the file floors at
+`full` on top of not being judged by its own edit.
+
+#### Alternatives Considered
+
+**Keep the engine list shipped and add local files only for other
+repositories**: rejected because the list keeps misfiring elsewhere, every
+new shirabe gate script becomes a change to a file every user carries, and
+shirabe wouldn't declare its risk the way this design tells everyone else
+to.
+
+**A local file that replaces the shipped rules**: rejected because a
+replacement can drop `rule full class:ci` or the `security` class, and a
+repository that copied the file once stops getting fixes to the defaults.
+
+**Read the local file from the working tree or HEAD**: rejected because a
+branch could delete its own `class engine` line and then edit that script.
+Additive isn't enough; the rules must come from a copy the branch can't
+edit.
+
+**Derive the engine class from the templates at init**: rejected because it
+finds only scripts a template names, not koto's engine source or niwa's
+dispatch code, and it would compile templates on every `init`. It could
+later generate lines for the local file.
+
+### Decision 3: Which reviewer seats leave the default path
+
+Several seats run on every panel while rarely changing an outcome, or check
+what something else already checks. This decision sets the rule a seat must
+meet to leave the default path and says where each leaving seat's checks go.
+A mid-sized change (about 250 lines of `executable` and `instruction`
+paths) must carry none of the leaving seats, and no risky path may lose a
+gate.
+
+Key assumptions:
+
+- Pragmatic's 1.0% rate holds across levels; the records give one rate per
+  seat-run, not a split by level.
+- A check folded into a seat that already judges the neighbouring question
+  keeps most of its catch rate.
+- The structural-format seats' failures came from items no block-stage
+  check holds, since held items fail before the jury runs.
+- The Phase 5 researcher's catches are a subset of the Phase 6 security
+  seat's; the records don't show its effect separately.
+
+#### Chosen: A two-route rule, with every leaving check given a home
+
+A seat leaves when it **rarely blocks** (under 2% of at least 200 recorded
+seat-runs, and each check can move to a seat that stays or to a
+deterministic check) or when it **duplicates** (every check it makes is
+already made on the same path by a deterministic check or a seat that
+always runs, once leftovers are folded in). A seat that makes a check
+nothing else makes on a risky path stays at any rate. Per seat-run blocking
+rates in the review records of work-on runs from 2026-10-10 to 2026-11-30
+were intent 8.0%, maintainer 6.0%, tester 5.4%, completeness 4.6%,
+justification 3.4%, architect 2.5% and pragmatic 1.0%, so the 2% line sits
+clear of every seat that stays.
+
+Four seats leave:
+
+- **Work-on review panel, pragmatic**: 1.0% of about 800 seat-runs (8 of
+  285 blocking findings), less than half the next lowest seat. Dead code
+  goes to maintainer as a blocking criterion; speculative generality goes to
+  maintainer too, blocking when it adds a code path no test exercises and
+  advisory otherwise; unrequested scope goes to justification as an
+  unexplained deviation.
+- **Brief jury, structural-format**: failed 2% of 26 rounds, too few for
+  the first route, so it leaves as a duplicate. Four of its eight items are
+  held by block-stage document checks before the jury (rs-026, rs-027,
+  rs-028, rs-032). rs-029, rs-030, rs-012, rs-031 and the writing-style
+  `judgment_only` items fold into content-quality.
+- **Design final-review jury, structural-format**: failed 4% of 90 rounds,
+  and leaves as a duplicate. rs-055 is held by `docs/required-sections`;
+  rs-056 and rs-058 become warn-stage document checks; rs-057 (altitude)
+  and the context-aware sections become a sixth architecture question.
+- **Design Phase 5 security researcher**: it writes the section the Phase 6
+  security seat then judges under the same rules (rs-051 to rs-054). That
+  seat failed 44% of 90 rounds, mostly on those rules, with a researcher's
+  section in front of it, so the extra pass wasn't preventing failures.
+  Phase 5 now writes the section inline to those four questions, keeps its
+  three outcomes, and still ingests `research/phase5_security.md` so resume
+  doesn't change. Phase 6's security seat stays the gate.
+
+Architect (2.5%) stays as the only seat that judges layering, interface
+contracts and dependency direction on engine and template changes.
+Justification (3.4%) stays because it judges spec drift and raised one of
+the two blocking findings in the 55 small runs. The plan review's scope gate
+(fails 7%) stays as the only check for a design component no issue covers.
+Afterwards a light panel is 1 seat, `standard` 5 (completeness,
+justification, intent, architect, maintainer), `full` 6, the design jury 2
+and the brief jury 1. The saving is mostly tokens and fewer fails from
+duplicated checks; a panel state's 3 to 7 minutes is mostly orchestration.
+
+#### Alternatives Considered
+
+**Keep the leaving seats at `full` only**: rejected because 754 of 887 runs
+ended at `full`, so such a seat keeps about 85% of its runs; nothing shows
+pragmatic's rate rising with risk; and it adds a level dimension to
+`panel-scope.sh`'s seat lists and a new switch to juries that have no
+level.
+
+**A flat 5% threshold**: rejected because it also drops architect,
+justification and completeness, taking the contract check off engine and
+template changes and the drift checks behind the most common October block.
+A rate alone can't tell a cheap duplicate from a rare unique catch.
+
+**Keep the Phase 5 researcher and drop the Phase 6 seat**: rejected because
+Phase 5 runs before Phase 6's fixes, records no verdicts, and dropping the
+seat that fails 44% of rounds takes a gate off the security path.
+
+**Keep the leaving seats behind an opt-in flag**: rejected because no panel
+has a per-seat opt-in, no rule would ever set it, and with the checks folded
+it buys a second reading of the same criteria. Reverting a seat list is
+cheap without a flag.
+
+### Decision 4: Carrying passed verdicts across a confirmed delta
+
+A fix after a review verdict re-runs seats the fix didn't touch, in four
+places. `/work-on` keeps passed seats and runs one re-verifier, but measures
+its 200-line threshold from the newest commit, so laps can add up unseen.
+`/execute`'s conflict fix round starts `fix-round.sh --fresh` and reviews
+the step twice. `/design` Phase 6 and the brief and PRD juries remove every
+jury key on a rerun. And the land step (`land-check.sh` step 4 and
+`bl_reviewed_fresh` in `board-lib.sh`) refuses a reviewed head the ready
+head has moved past, so a one-line fix needs a new round of three seats and
+a light run's one-seat round can never land. After an approved verdict, a
+fix must not re-run the seats that approved, and the design has to name
+what still forces a full round.
+
+Key assumptions:
+
+- Coordinated workers mostly record the round on the session the leg
+  binds, so the land step can read the level from it.
+- The coordinator runs its own installed shirabe, so the jury sizes and the
+  carry threshold are the product's, not the branch's.
+- `git merge-tree --write-tree` (git 2.38) is available where `/execute`
+  lands steps; without it the round falls back to `--fresh`.
+- A document seat can judge another seat's question ids on a changed
+  section well enough to stand in for it there.
+- 200 lines suits documents as it does code; no document-run data was split
+  by fix size.
+
+#### Chosen: Carry on a recorded delta confirmation, with one trigger list everywhere
+
+A seat's pass at head H stands at a later head H' when one **confirming
+run** passed on the **delta** H..H' (default-branch merges folded out) and
+no **full-round trigger** fires. The confirming run answers by id every
+finding the delta was meant to fix and reviews the delta against every
+carried seat's criteria. In a code panel it's the existing re-verifier. In a
+document jury it's the seat that failed, re-run on the whole document with
+the delta and the carried seats' question ids attached, because only the
+seat that owns a question id grades it; when none failed but the document
+moved, it's one delta run of the jury's first seat. Every non-empty delta
+gets one, since no test separates a comment edit from a behavior edit across
+languages and the run costs one 30 to 40 second spawn. `fix_and_proceed`
+stays for fixes to items a jury passed.
+
+One trigger list (under Key Interfaces) covers code panels, fix rounds,
+`/execute`'s rebased steps, document juries and the land step. The size row
+now measures from the oldest head among the kept seats, so laps can't pass
+the threshold unseen. For a rebase, `fix-round.sh` builds a base with `git
+merge-tree` so the delta is exactly what the resolver wrote. The round
+record names each seat's head and the delta chain to the reviewed head, and
+the land step checks that chain instead of demanding a new round. Its seat
+minimum follows the run's recorded level: 1 at `light`, 3 at `standard` and
+`full`, the jury size for documents. That refines Decision 3's reading that
+the three-seat minimum stays as it is.
+
+The evidence: the re-verifier's fix-diff review raised 27 of 285 blocking
+findings (9.5%) in the review records of work-on runs from 2026-10-10 to
+2026-11-30, and 255 of 284 blocking findings ended fixed and re-verified by
+id, so delta review works and catches real defects. The cost removed is
+rounds, not seats: 27 of 103 recorded land rounds were re-rounds after the
+head moved, returning 364 pass verdicts against 7 fail, and one document
+run took fourteen full rounds. Design jury failures concentrate in security
+(44% of rounds, architecture 26%), so a rerun today re-spawns seats nobody
+doubted.
+
+#### Alternatives Considered
+
+**The land step confirms the delta itself with one seat**: rejected because
+`docs/designs/current/DESIGN-coordinate-merge-policy.md` already rejected a
+land-step seat (the coordinator runs no panel), its findings would sit
+outside the worker's ledger where they can't be answered by id, and it does
+nothing for `/design` or `/execute`.
+
+**Widen freshness to accept a small unreviewed delta**: rejected because fix
+diffs carry defects (the 27 findings above), 55% of the October review's
+pull requests needed more than one round, and a five-line CI workflow fix
+would reach the default branch reviewed by nobody.
+
+**Re-run only the failed seat, with no delta review**: rejected because
+carried verdicts would cover lines no seat with their criteria read, and
+fixes introduce defects elsewhere, such as the contradictions (rs-009) the
+architecture seat checks. The chosen rule keeps the single spawn and adds
+the delta questions to it.
+
+**Keep full rounds and make them cheaper**: rejected because seats already
+run in parallel in 30 to 40 seconds; the 3 to 7 minutes per panel state is
+orchestration every round pays, and this option doesn't reduce rounds.
+
+### Decision 5: Reading the light share and the light blocking rate
+
+Two weeks after the release, someone has to read the light share and the
+blocking rate on light-reviewed changes from what runs already record, say
+whether the rate is within the October to November band, and know what
+trips the cap back. Decision 1's cap, audit rate, reversal and unwinding by
+class are taken as given.
+
+Key assumptions:
+
+- `koto workflows` lists finished, retained sessions, and work-on's
+  `--no-cleanup` ticks keep them until a prune.
+- Each finding in `verdict_ledger.json` carries `severity`, `panel`,
+  `records` with a `kind` and, from full-panel seats, `category`.
+- Light volume is tens of runs per two weeks, given about 17 runs a day in
+  October and November.
+- The read runs on the host or store where the runs ran.
+
+#### Chosen: Extend `review-level.sh report`, read "within the band" as not above 26%, and trip at 11%
+
+`report` already walks every retained `work-on` session and reads its level
+ledger and verdict ledger. The rest of what the read needs
+(`review_facts.json`, the stored rules copy, `fix_round.json`,
+`light_audit.json`, the light-audit decisions) is already in the same
+session. The change adds `--since`, eleven columns appended after `seats`,
+and a `--summary` mode that prints counts and never a session name. Summary
+figures cover runs whose stored rules copy hashes to the shipped rules, so
+each trip, being a rules change, starts a fresh population. It needs only
+koto and jq, works in a fresh repository, adds no collection path, and also
+answers Decision 1's widening gate.
+
+A run is a `work-on` session with a final level. Fix-round sessions are left
+out because they inherit their parent's ledger and would count its findings
+twice. The light blocking rate is finished light runs with at least one
+raised blocking finding from any panel, over finished light runs, counted
+the way the October to November figures were.
+
+The band comes from the review records of work-on runs from 2026-10-10 to
+2026-11-30: 18% of runs had a blocking finding before 2026-11-21, 26% from
+2026-11-21 to 2026-11-26 and 11% from 2026-11-27 (0.29, 0.64 and 0.13
+blocking findings per run). The band is **11% to 26%**, and "within" means
+**not above 26%**: no worse than the whole population in its worst period.
+Below 11% is what the admitted set predicts, not a failure.
+
+The trip is tighter on purpose, because it asks whether the cap admits what
+Decision 1's evidence described. It fires on one audited `security` miss,
+two audited `correctness` misses in the last 30 audited runs, or more than
+11% of finished light runs with a blocking finding over at least 20 of them
+on the current rules. At a true rate of 4% the rate trip fires on about 4%
+of reads; at the all-runs 18%, about 72%. It counts every light run, five
+times the audit's sample, and takes over from the old any-category miss
+count. Each trip unwinds one step (take `other` out, then `executable`, then
+lower the bounds to 40 lines and 3 files) through a maintainer's pull
+request to the rules file, which floors at `full`.
+
+#### Alternatives Considered
+
+**koto's run journal**: rejected as the source because its review records
+come from the land-step round, not the work-on panels, and carry no
+severity or category. It stays a cross-check for pruned runs.
+
+**koto's workflow signals in a team's backend**: rejected because signals
+are off unless a team turns them on, and they carry neither the level nor
+finding severity.
+
+**Post-merge fix pull requests**: rejected as a required input because
+nothing joins a merged pull request to its level, "a fix of" is a judgment
+call, and the October review's four serious escapes were visible only on a
+live host or on macOS.
+
+**The audit alone**: rejected because one in five of 15 to 40 light runs
+gives 3 to 8 audited runs per two weeks, and the audit can't see a cap
+admitting changes that block often when the light seat happens to catch
+them.
+
+**A rate trip at 26%**: rejected as the trip line, kept as the goal's
+reading. Light runs come from classes that blocked at 2% to 4%, and a 20%
+rate would mean the cap is admitting the wrong changes.
+
+**A rate trip at 5%**: rejected as noise. At a true 4%, 20 light runs exceed
+5% about 19% of the time, so the cap would unwind one read in five.
+
+### Decision 6: Choices the architecture makes on its own
+
+Writing the architecture took three smaller choices that the five decisions
+above didn't name. Each could have gone another way, so each is recorded
+here.
+
+#### Chosen: a separate `jury-scope.sh` for document juries
+
+Document juries get their own planner, `scripts/jury-scope.sh`, sharing the
+carry threshold and the delta checks with `panel-scope.sh` through
+`scripts/lib/carry.sh`.
+
+**Extending `panel-scope.sh` to plan document juries**: rejected.
+`panel-scope.sh` reads `/work-on`'s panel ledger and criteria hash, and a
+document jury keeps neither; its seats are keyed by role in the document
+skill's own session. One script serving both would branch on the session
+kind at every step, and a change to code-panel planning would put document
+review at risk. The shared library keeps the one rule that must agree, the
+200-line carry bound, in one place.
+
+#### Chosen: the local rules file may tighten the carry bound
+
+`.claude/shirabe-extensions/review-level-rules.tsv` accepts `carry lines
+<n>`, which can only lower the bound, and `0` turns carrying off.
+
+**Keeping the carry bound in the shipped file only**: rejected. The local
+file is the one place a repository records how cautious it wants review to
+be, and it's read from the merge-base, so a branch can't use it on itself.
+A record that can only tighten adds no way to loosen review, and a
+repository that wants every fix re-reviewed in full would otherwise have no
+way to say so short of `--fresh` on every run.
+
+#### Chosen: the land step reads the light cap from the coordinator's installed rules
+
+When the land step accepts a one-seat light round, it checks the pull
+request against the cap in the rules the coordinator itself runs.
+
+**Reading the cap from the rules file at the base branch**: rejected. The
+shipped rules file exists at a fixed path only in shirabe's own tree; in any
+other repository the base branch holds at most the local file, and Decision
+2 forbids a cap there. The coordinator's installed rules are the released
+product, which a pull request can't edit, so they meet the requirement that
+a branch never loosens the rules it is judged by.
 
 ## Decision Outcome
 
-Not written yet: a later /design phase replaces this line.
+### Summary
+
+A small code change now gets one seat. The shipped rules put every path no
+class names into a fallback class, `other`, and the light cap admits `docs`,
+`test`, `executable` and `other` up to 200 lines and 5 files. Risky paths
+keep the full panel at any size through the generic `ci`, `security` and
+`template` classes, which now also cover CI systems beyond GitHub Actions
+and `CODEOWNERS`. A repository adds its own risk classes in
+`.claude/shirabe-extensions/review-level-rules.tsv`, read from the
+merge-base, and shirabe's engine list moves there. Four seats that rarely
+block or repeat another check leave the default path, each check they made
+given a home. After a passing verdict, a fix is confirmed by one run on the
+delta and the passed seats carry their verdicts, under one list of triggers
+that still force a full round, in `/work-on`, `/execute`, the document
+juries and the land step. Two weeks after the release, one command reads
+the light share, the blocking rate and the trip state.
+
+The pieces lean on each other. The cap can admit more because the audit and
+the rate trip will notice if it admits the wrong changes, and each trip
+removes one class before touching size. The land step can accept a one-seat
+round because it confirms the level from the session and checks the pull
+request against the cap. And the carry triggers read the same rules copy
+the level came from, so a fix that wanders into a `full`-floor path gets the
+full panel back.
+
+### What a reviewer sees
+
+On a small script or source change, one light seat, and for one run in five
+an audit by the full panel. On a mid-sized change, five seats. On anything
+touching CI, security paths, koto templates or a repository's declared risk
+classes, six seats at any size. After a CI fix or a small follow-up commit,
+one re-verifier reads the new lines and answers each open finding by id;
+the other verdicts stand. A design's final review is two seats, and a rerun
+after a security fail re-runs only the security seat. At land, the round
+shows each seat's head and the chain of confirmed deltas to the reviewed
+head.
+
+### Why light rarely fired
+
+Light reached 20 of 887 runs in the review records of work-on runs from
+2026-10-10 to 2026-11-30, and none of the 49 runs that recorded a level
+after the release that set it from facts alone. Four causes, each addressed:
+
+- **The cap admitted only documentation and tests**, and only 9 runs in two
+  months were small and confined to them. The cap now admits `executable`
+  and `other`.
+- **Source outside shirabe's layout was unclassified**, which floors at
+  `standard` and blocks the cap. The `fallback other` record classifies it,
+  so a small Go or Rust change in a fresh repository reaches the cap as a
+  shirabe script does.
+- **The widening gate measured a share it couldn't pass.** A rate of runs
+  with a 30-run minimum replaces it, and `executable` passes it today.
+- **A light round couldn't land on a coordinated run**, because the land
+  step demanded three seats. The minimum now follows the recorded level.
+
+The largest cause of `full` (`lines>400`, first for 521 of 754 `full` runs)
+is outside this design.
+
+### Worked checks
+
+All checks use the rules as changed.
+
+**(a) A 60-line change to `skills/foo/scripts/bar.sh`.** In shirabe the
+stored copy is the shipped rules plus shirabe's local file at the
+merge-base. No template runs `bar.sh`, so it isn't in `engine`; its class is
+`executable`. `standard:class:executable` and `standard:lines>40` fire, so
+the floor is `standard`. The criteria didn't change, nothing is unsized, 60
+lines and 1 file are inside the bound, and `executable` is listed, so the
+cap lowers it to `light`. With `bar_test.sh` beside it the classes are
+`executable` and `test`, still light. At land the session reads `light` and
+the pull request is inside the cap, so one seat meets the minimum.
+
+**(b) A 30-line koto template change.**
+`skills/release/koto-templates/release.md` is in `template`,
+`full:class:template` fires, and the cap never lowers `full`. Six seats
+run, architect among them, in shirabe or in a fresh repository alike.
+
+**(c) A CI workflow change.** `.github/workflows/ci.yml`, at any size, is
+`ci`, so `full`. In a fresh repository on GitLab, `.gitlab-ci.yml` is now
+`ci` too; without the new row the fallback would have made it light.
+
+**(d) A small source change in a fresh repository.** The repository has the
+released plugin and no rule file. A 50-line change to `internal/x/y.go`
+matches no class glob, so it's `other`; `standard:class:other` and
+`standard:lines>40` fire, the cap applies, and the run is `light`. Adding
+`internal/x/y_test.go` keeps it light. A file named `internal/auth/token.go`
+would match the `*token*` security glob and be `full`. To declare its own
+risk, the repository commits `.claude/shirabe-extensions/review-level-rules.tsv`
+with, say, `class engine internal/x/**` and `rule full class:engine`. That
+pull request edits `.claude/**`, so it takes the full panel. Once it's on
+the default branch, every later `init` reads it from the merge-base, and the
+same change to `y.go` is `full` in that repository and nowhere else.
+
+**(e) A mid-sized change.** About 250 lines over 6 files in `executable`
+and `instruction` paths floors at `standard`; no `full` rule fires (400
+lines or fewer, 12 files or fewer, no risky class), and the cap doesn't
+apply (over 200 lines, and `instruction` isn't listed). The run gets
+scrutiny (completeness, justification, intent) and review (architect,
+maintainer): five seats, none of them pragmatic. Maintainer judges dead code
+and speculative generality, and justification judges unrequested scope.
+
+**(f) A fix round after an approved verdict.** A `full` run passes all six
+seats at H and opens its pull request. CI fails, and the worker's fix round
+inherits the verdict ledger. The fix is 12 lines in a test helper.
+`panel-scope.sh --plan` finds every seat with a verdict, the criteria hash
+unchanged, a clean tree, H an ancestor of the new head H', 12 lines from the
+carry anchor and no new `full`-floor path, so every seat is kept and one
+re-verifier reads the delta. `panel-scope.sh --round` emits six seats at H
+and one link from H to H'. No seat that approved runs again. Any trigger in
+the list under Key Interfaces still forces a full round: a seat with no
+verdict, changed criteria, a dirty tree, rewritten history, more than 200
+lines from the carry anchor, nothing to bound the delta, `--fresh`, a delta
+that adds a path in a `full`-floor class the change hadn't touched (had the
+fix edited `.github/workflows/ci.yml`, every panel would run again), or a
+rebase resolution in such a path.
+
+**(g) `/design` Phase 6 and the land step.** The jury reads the document at
+D1: architecture passes, security fails. The fix rewrites 40 lines of
+Security Considerations. `jury-scope.sh plan --return rerun` prints `delta
+security` and removes only the security key. The security seat re-runs on
+the whole document with the delta, the contradiction question (rs-009) and
+the architecture ids for the changed section attached, and passes at D2.
+Step 6.5 writes the frontmatter at D3, and one delta run of the
+architecture seat confirms D2 to D3. The land step reads architecture at
+D1, security at D2, links D1 to D2 and D2 to D3, level `jury:design`. Both
+of the jury's two seats passed, the chain is whole, each link is an
+ancestor step within 200 lines, and D3 is fresh against the ready head, so
+it lands without a new jury. A code round with carried seats lands the same
+way: `bl_delta_ok` checks each link, then freshness runs from the chain's
+last head. A link that isn't an ancestor step, runs over 200 lines, breaks
+the chain or didn't pass makes the round stale, and the worker owes a new
+one. Inside the jury, the document rows of the trigger list force a full
+round, such as a Continue-revising that sends the design back to Phase 3.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+The level is decided in `review-level.sh` from a rules copy that `init` now
+builds from two sources: the plugin's shipped rules and the repository's
+own file at the merge-base. The panels and juries decide which seats run
+and, with carry-forward, which run again after a fix. The coordinator's land
+step reads the recorded round, which now carries per-seat heads and a delta
+chain, and takes its seat minimum from the level. `report` reads all of it
+back from session keys work-on already writes.
+
+The shipped default needs nothing from a repository: the fallback class and
+the generic `full` classes give a fresh repository light review on small
+code changes and the full panel on CI, security and template paths. A
+repository adds risk classes through one file the branch under review can't
+edit.
+
+### Components
+
+**`skills/work-on/references/review-level-rules.tsv`.** Gains the fallback,
+its `standard` rule, the new `ci`, `security` and `manifest` rows and the
+widened cap. Loses every `class engine` line, `rule full class:engine` and
+the `step-agent-handoff.md` template line. The header comment describes
+`fallback` and the narrowed `unclassified`.
+
+**`.claude/shirabe-extensions/review-level-rules.tsv` (new, in shirabe).**
+The moved lines, verbatim. `.claude/shirabe-extensions/README.md` gets a
+row for it.
+
+**`skills/work-on/scripts/review-level.sh`.** `load_rules` accepts
+`fallback` and `carry`; `path_classes` prints the fallback for an unmatched
+path; `facts` appends it last in `classes`; `render_rules` prints one fixed
+line naming it. A new `rules_effective` function does the merge-base read,
+the restricted pass over the local part and the merged validation; `init`
+stores its output, and a new `rules` subcommand prints it for the readers
+that fall back when no copy is stored (`panel-scope.sh`, `review-packet.sh`,
+`ci-fix-tests.sh`). `rules --check <file>` validates a local file;
+`classify` gains `--local`; `audit` picks by SHA-256 of the session name
+mod 5; `report` gains `--since`, `--summary` and eleven columns.
+
+**`scripts/lib/carry.sh` (new).** `CARRY_LINES=200`, sourced by
+`panel-scope.sh`, `jury-scope.sh` and `board-lib.sh`.
+
+**`skills/work-on/scripts/panel-scope.sh`.** `seats_of review` returns
+`architect maintainer`. `--plan` measures the size row from the carry
+anchor, adds the two new code rows and honors a `carry lines` tightening.
+A new read-only `--round <session>` emits the round from the verdict ledger.
+
+**`skills/work-on/scripts/fix-round.sh`.** `start --rebased-from <old step
+head>` checks the ledger's commits against the old head, builds the
+resolution base with `git merge-tree --write-tree`, and records
+`inherited.rebase = {from, onto, base}`.
+
+**Seat phase files.** `phase-4b-review.md` runs two reviewers and gives
+maintainer the dead-code and speculative-generality criteria;
+`phase-4a-scrutiny.md` gives justification the unrequested-scope question;
+`phase-4d-light.md` shares the dead-code sentence and opens with "a small
+documentation, test, script or source change". The `review` directive in
+`skills/work-on/koto-templates/work-on.md` names two reviewers, and
+`pragmatic` stays in `review_vocabulary` so older rounds still record. The
+work-on `SKILL.md` round step pipes `panel-scope.sh --round` into
+`review-round.sh record`.
+
+**`/design` Phase 5 and Phase 6.** `phase-5-security.md` drops the spawn;
+the orchestrator writes the analysis and section against rs-051 to rs-054
+and ingests `research/phase5_security.md`. `phase-6-final-review.md` runs
+architecture and security with `--seat-count 2`, adds the rs-057 question
+to architecture, and replaces "remove every `research/phase6_` key" in 6.2
+and 6.9 with `jury-scope.sh plan`. `design-format.md` and the design
+`SKILL.md` follow, and `shirabe validate` gains warn-stage checks for
+rs-056 and rs-058.
+
+**Brief and PRD juries.** The brief's `phase-4-validate.md` runs
+content-quality alone with the four inherited rules and the writing-style
+judgment checks; `phase-5-finalize.md` and the brief `SKILL.md` follow. The
+brief and PRD `phase-4-validate.md` plan reruns through `jury-scope.sh`.
+
+**`scripts/jury-scope.sh` (new)** for document juries, and
+`scripts/review-packet.sh doc --delta-from <jury head>`, which appends the
+document's diff and the carried seats' question ids.
+
+**Coordinate scripts.** `panel-evidence.sh` accepts the version 2 round and
+holds the jury-size table. `review-round.sh` passes the new fields and
+records carry-audit decisions. `land-check.sh` step 4 takes its minimum
+from the evidenced level, and a new step 4b checks each delta link through
+`bl_delta_ok` in `board-lib.sh`. `verification-checklist.md` states the
+minimum and the carry fields.
+
+**`skills/execute/SKILL.md`.** "A fix round" passes `--rebased-from`
+instead of `--fresh` for a resolved conflict or held re-check.
+
+**`skills/work-on/references/review-levels.md`** gets the new class table
+(`other`, the new rows, `engine` marked repository-local), seat counts of
+1, 5 and 6, "The light cap" with the widening gate, the audit at one in
+five, "The reversal rule" with all three trips and the unwinding order, and
+new sections "Repository rules" and "Reading the light share".
+`review-panel-orchestration.md` takes the new seat counts.
+
+**Decider fixtures and the registry.**
+`scripts/jev-criteria/fixtures/work-on-review-level-fits-facts.jsonl` is
+regenerated, since its slices embed the cap line, with good fixtures for a
+60-line `executable` change and an `other` change at `light` and a bad one
+for `instruction` plus `other` at `light`. `references/rule-registry.json`
+re-measures the slice, moves the folded rule notes and gives rs-056 and
+rs-058 `held_by` entries.
+
+**Tests.** `review-level_test.sh` covers the fallback and its refusals,
+`other` at light, an unsized change, an old copy without `fallback`, the
+merge-base read (a branch deleting its engine line, a branch adding a `cap`
+row, an invalid local file) and the report. `review-level-rules_engine_test.sh`
+classifies with `--local`. The work-on panel tests drop `pragmatic` rounds,
+the evals follow the new seat lists, and `land-check_test.sh` and
+`panel-evidence_test.sh` gain carried rounds and level minimums.
+
+### Key Interfaces
+
+**New and changed shipped rule lines.**
+
+```
+fallback	other
+class	ci	.gitlab-ci.yml
+class	ci	.circleci/**
+class	ci	.buildkite/**
+class	ci	**/Jenkinsfile
+class	ci	azure-pipelines.yml
+class	ci	bitbucket-pipelines.yml
+class	ci	.travis.yml
+class	security	**/CODEOWNERS
+class	security	.claude/shirabe-extensions/review-level-rules.tsv
+class	manifest	.claude-plugin/*.json
+class	manifest	**/rust-toolchain.toml
+class	manifest	**/rust-toolchain
+class	manifest	**/Dockerfile
+class	manifest	**/Dockerfile.*
+class	manifest	**/*.tf
+class	manifest	**/check-skill.tsv
+rule	standard	class:other
+cap	light	lines<=200	files<=5	classes=docs,test,executable,other
+```
+
+`rule standard lines>40` stays. `load_rules` exits 64 on a second
+`fallback` row or a `class` line reusing its name, which must match
+`[a-z0-9_]`. `render_rules` prints `a path no class names is in other`.
+
+**The repository-local file**, read with `git show <merge-base>:<path>`.
+It may hold:
+
+- `class <name> <glob>`: any name, new or shipped. It adds globs and never
+  removes one. It may put a path into a lower class such as `docs`, which
+  is how a repository keeps `.rst` documentation out of `other`, but it
+  can't take a path out of a shipped `full` class.
+- `rule standard <fact>` and `rule full <fact>`, with any fact the shipped
+  loader accepts.
+- `carry lines <n>`, which can only lower `CARRY_LINES`; `0` turns carrying
+  off, and a value above the shipped constant is ignored.
+
+Anything else (`cap`, `rule light`, `fallback`) exits 64 with `local rules
+<path> at <mb>, line <n>: ...`. The stored copy is the shipped file, a
+`# repo-local rules: <path> at <mb>` line (or `none`), then the local file.
+
+**The round, version 2**, accepted by `panel-evidence.sh --round`:
+
+```json
+{"reviewed_head": "<H' sha>",
+ "level": "full",
+ "seats": [
+   {"seat": "architect", "model": "sonnet", "run": "review-r1-architect",
+    "verdict": "pass", "head": "<H sha>"}],
+ "deltas": [
+   {"from": "<H sha>", "head": "<H' sha>", "run": "scrutiny-r2-reverifier",
+    "model": "sonnet", "verdict": "pass", "lines": 12}]}
+```
+
+A seat's `head` defaults to `reviewed_head`, so every round recorded today
+stays valid; a seat whose `head` differs is carried. New `malformed`
+reasons: `delta-chain` (links don't chain to `reviewed_head`),
+`carried-unconfirmed` (a carried seat's head starts no link),
+`delta-verdict` and `delta-shape`. The `ok` output gains `carried`,
+`deltas` and `level`. Document rounds use `level: jury:<skill>`.
+
+**The land step's minimum.**
+
+| Evidenced level | Minimum seats |
+|---|---|
+| `light` | 1 |
+| `standard`, `full` | 3 |
+| `jury:design` | 2 |
+| `jury:brief` | 1 |
+| `jury:prd` | 3 |
+| `source: report`, or a level the session doesn't confirm | 3 |
+
+A level counts only when `review-level.sh level <session>` reads the same
+value. A light round is refused as `unready light-out-of-cap` when the pull
+request exceeds the cap's bounds in the coordinator's installed rules, the
+only place a cap can live. A failing link is `unready stale:delta-<why>`.
+
+**The full-round trigger list**, checked in order by `panel-scope.sh
+--plan` and `jury-scope.sh plan`.
+
+| # | Trigger | Code panels | Document juries |
+|---|---|---|---|
+| 1 | A seat has no verdict | yes | no seat key |
+| 2 | Criteria or plan changed since the seat judged | `ac_sha`, or `criteria_sha` when inherited | the `upstream` document changed |
+| 3 | Dirty tree | yes | yes |
+| 4 | No commits since `impl_base` | yes | n/a |
+| 5 | History rewritten other than by a default-branch merge | a recorded commit isn't an ancestor and no `inherited.rebase` maps it | the jury's head isn't an ancestor |
+| 6 | More than `CARRY_LINES` changed | from the carry anchor | from the jury's head |
+| 7 | Nothing recorded bounds the delta | yes | yes |
+| 8 | `--fresh` | yes | n/a |
+| 9 | The delta adds a path in a class a `rule full class:` line names in the stored copy, untouched at the anchor, or the level check raises the level | new | n/a |
+| 10 | A rebase resolution touches such a path | new | n/a |
+| 11 | Section set or order changed, or the run returned to a phase that re-makes a decision | n/a | new |
+
+A seat's own finding in the changed lines isn't a trigger (the confirming
+run answers it by id), and neither is wording versus substance, a merge of
+the default branch, or a second small edit to a `full`-floor path the round
+already reviewed.
+
+**`jury-scope.sh`.** `record` writes `research/phase<N>_round.json` as
+`{head, seats: {<seat>: {verdict, head, run}}, deltas: []}`. `plan ...
+--return <rerun|loop_back|revise:<phase>>` prints `full <reason>` (removing
+every jury key) or `delta <seats>` (removing only those). `round` emits the
+version 2 round.
+
+**`review-level.sh report [--since <YYYY-MM-DD>] [--summary] [<session>...]`.**
+Appended columns: `started`, `rules` (first 12 hex of the stored copy's
+SHA-256), `terminal`, `fix_round`, `lines`, `files`, `blocking`,
+`light_blocking`, `blocking_security`, `escalated` and `audit` (`-`,
+`pending`, `no-miss` or `miss:<category>`). The summary:
+
+```
+window      <since or ->  <now>
+rules       <hash>  <runs>  <current|other>
+runs        <n>
+light       <n>  <share%>
+escalated   <n>
+light_finished  <n>
+light_blocking  <runs>  <rate%>  band 11-26%  <within|above|insufficient>
+light_per_run   <x.xx>  band 0.13-0.64
+light_seat_blocking  <runs>  <rate%>
+light_security  <runs>
+small_reference  docs,test,executable 1/50 (2%), 2026-10-10 to 2026-11-30
+audit       audited <a>  miss security <s> correctness <c> other <o> uncategorized <u>  no-miss <q>  pending <p>
+widen_gate  <met|not met>  (>=30 finished light runs, <=5% blocking, 0 security)
+trip        <none|miss-security|miss-correctness|rate>  next step <remove other|remove executable|size 40/3>
+```
+
+`light_blocking` reads `insufficient` below 10 finished light runs. Exit
+codes stay 0, or 2 after printing when a ledger was unreadable.
+
+### Data Flow
+
+1. `init` finds the merge-base with the default branch, reads the local
+   rules file there if there is one, checks it, appends it to the shipped
+   rules, and stores the result. The copy is fixed for the run.
+2. `facts` classifies every changed path against that copy and the floor is
+   the highest rule that fires. A `standard` floor inside the cap becomes
+   `light`, and `audit` marks one light session in five.
+3. The panels run the seats `seats_of` names. Findings land in
+   `verdict_ledger.json` with panel, severity and, from full seats,
+   category.
+4. After a fix, `panel-scope.sh --plan` (or `jury-scope.sh plan`) walks the
+   trigger list. With none firing, passed seats are kept and the confirming
+   run reviews the delta.
+5. `panel-scope.sh --round` (or `jury-scope.sh round`) emits the round from
+   the ledger, and `review-round.sh record` sends it to the coordinator.
+6. `land-check.sh` validates the round, confirms the level from the
+   session, applies the minimum, checks each delta link against GitHub, then
+   checks freshness to the ready head.
+7. Two weeks after the release, `report --since <date> --summary` reads the
+   same keys and prints the share, the rate, the audit tally and the trip.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+Eight phases, each one pull request, ordered so that no shirabe run ever
+goes without its engine class and nothing reads carried rounds before
+something emits them. Most phases touch the rules file, `.claude/**` or a
+koto template, so they take the full panel themselves.
+
+1. **Repository rules.** `rules_effective`, the merge-base read in `init`,
+   the restricted loader, `rules`, `rules --check` and `classify --local`;
+   shirabe's local file with the engine lines copied verbatim; its
+   `security` line; the README row; the merge-base tests. The shipped file
+   keeps its engine lines for now, which is harmless: a class is reported
+   once and a repeated rule gives the same floor.
+2. **The light cap.** The shipped rules change, `fallback` support, the
+   audit at mod 5, the regenerated decider fixtures, and the
+   `review-levels.md` and `phase-4d-light.md` text, reversal rule included.
+   No release may carry it until Phase 1 is merged on shirabe's default
+   branch; the release check confirms the local file is there before
+   cutting the release that drops the shipped engine lines.
+3. **The read.** `report --since`, `--summary` and the columns, with the
+   "Reading the light share" section. It ships in the same release as
+   Phase 2, so the first two weeks have a read.
+4. **Code panel seats.** `seats_of review`, the folded criteria, the
+   `review` directive, the seat counts in the two references, and the panel
+   tests and evals.
+5. **Document juries.** The one-seat brief jury, Phase 5's inline step, the
+   two-seat Phase 6 jury, the warn-stage checks and the registry moves.
+6. **Carry in code runs.** `carry.sh`, the new `--plan` rows, `--round`,
+   the version 2 round in `panel-evidence.sh` and `review-round.sh`, the
+   work-on round step, `fix-round.sh --rebased-from` with the `/execute`
+   change, the `carry` record and the carry audit.
+7. **The land step.** The level minimum and jury table,
+   `light-out-of-cap`, step 4b and the checklist. It needs Phases 5 and 6.
+8. **Carry in document juries.** `jury-scope.sh`, `review-packet.sh doc
+   --delta-from`, and the rerun paths in the design, brief and PRD phases.
+   It needs Phases 5 to 7.
+
+Phases 1 to 3 make the first release. Phases 4 to 8 can follow in it or in
+later ones; none of them changes the level a run gets.
+
+**The two-week read.** Fourteen days after the release carrying Phases 2
+and 3, the maintainer who cut it runs, from any directory on the host where
+the runs ran:
+
+```
+RL="$PLUGIN_ROOT/skills/work-on/scripts/review-level.sh"
+bash "$RL" report --since <release date> --summary     # share, band, trip
+bash "$RL" report --summary                            # audit tally over all runs on the current rules
+bash "$RL" report --since <release date> > runs.tsv    # the rows, kept locally to check a figure
+```
+
+`PLUGIN_ROOT` is the installed plugin's root, the value the work-on template
+is given. Nothing reads a file of this repository, so the sequence runs as
+written in any repository set up with the released plugin, and `report
+<session>...` reads just a trial's sessions. No `koto session prune` should
+run on the host between the release and a read. The counts-only summary
+goes in a comment on the milestone's tracking issue, where the audit tally
+keeps accumulating once sessions are pruned. The read repeats every two
+weeks until a trip or the widening gate settles the cap, and a trip opens
+the unwinding pull request the same day.
 
 ## Security Considerations
 
@@ -134,4 +1072,80 @@ Not written yet: a later /design phase replaces this line.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- Small script changes in shirabe and small source changes anywhere get one
+  seat, with no rule file. On the October to November records the admitted
+  set is roughly 50 to 65 runs, about 6% to 7%, against 20 light runs
+  before.
+- Every risky path keeps the full panel, and CI files outside GitHub
+  Actions and `CODEOWNERS` now count as risky in every repository.
+- koto, niwa and any other repository can declare their own risk classes,
+  and shirabe's engine list stops misfiring in repositories that happen to
+  have a `scripts/emit-event.sh`.
+- Four spawns leave the default path: pragmatic on every `standard` and
+  `full` run, structural-format on every brief and design round, and the
+  Phase 5 researcher on every design.
+- A fix after a passing verdict costs one confirming run, not a round, in
+  all four places that used to re-review, and a light round can land.
+- The widening gate can pass on evidence, and the figures are one command
+  away in any repository.
+
+### Negative
+
+- `other` is admitted on 14 runs with no blocking finding, short of its own
+  gate's 30-run sample, and the evidence that carries over comes from
+  `executable`, not from source code in other layouts.
+- Shirabe's non-engine scripts run on other people's machines, and a change
+  to one can now pass with one seat that doesn't run code.
+- Configuration no row names (a deploy YAML, a SQL migration, a Helm chart)
+  can reach one seat at up to 200 lines.
+- Folded checks may lose some catches, the receiving seats carry one to
+  four extra questions each, and Phase 6 security no longer has a
+  researcher's pass ahead of it.
+- Carry-forward trusts a re-verifier to stand in for every carried seat on
+  the delta, and in documents one seat judges another's question ids, which
+  the records haven't tested.
+- The one-in-five audit runs more full panels on small changes.
+- A malformed local file at the merge-base stops every run in its
+  repository at `init`.
+- The rollout depends on order: if Phase 2 ships before Phase 1 lands,
+  shirabe's engine scripts floor at `standard` for that window.
+- The read sees only retained sessions, and the goal line (26%) and trip
+  line (11%) differ, so a rate between them reads "within" and trips.
+
+### Mitigations
+
+- `other` and `executable`: the audit, the two miss trips and the 11% rate
+  trip, each removing `other` first, then `executable`, before size. CI
+  still runs on every pull request, the light seat can escalate when it
+  can't judge a criterion without running code, and a repository can set
+  `REVIEW_FLOOR=standard`.
+- Unnamed configuration: a recurring miss on such a path is the signal to
+  give it a class, in the shipped rules or a repository's file.
+- Folded checks: a merged pull request later fixed for dead code or
+  unrequested scope, or maintainer plus justification blocking not rising by
+  about pragmatic's point over two weeks, restores pragmatic. A jump in the
+  receiving seats' advisory-to-blocking ratio (about 47 to 1 today) trims
+  the folds to their blocking parts. The Phase 6 security fail rate rising
+  above 44% over the next 30 design rounds, or a security fix tracing to a
+  dimension Phase 5 marked not applicable, restores the researcher. A
+  `shirabe validate` failure in CI on a brief or design restores
+  structural-format for that type.
+- Carry: one carried round in ten, picked by session name, also runs the
+  full round, and `review-round.sh audit` records
+  `carry-audit/miss/<category>` when a full seat blocks on lines the
+  confirming run passed. Two misses in a two-week window, or any `security`
+  or `correctness` miss on a `full`-floor path, ships `CARRY_LINES=0` until
+  the trigger list is revised. A document jury whose carried seats fail
+  their next full round at first-round rates drops back to full reruns.
+  The anchor-based size row and the land walk's ten-commit cap bound chains.
+- The audit returns to one in ten after 30 audited runs with no trip.
+- A bad local file: `rules --check` in the repository's own tests, and an
+  exit 64 message naming the file, commit and line.
+- Rollout order: the release check described in Phase 2, and reverting the
+  shipped change restores the old behavior.
+- The read: no prune before it, summaries kept on the tracking issue, and
+  the run journal's `light_review` visits for pruned runs. The summary
+  prints the goal verdict and the trip state on separate lines, so a reader
+  sees why a rate can be within the band and still trip.
