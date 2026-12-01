@@ -1052,7 +1052,88 @@ Seven days of real work-on runs after shirabe and niwa are enabled, read with
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+The design lets a local test pass stand in for a hosted check, so the main
+question is whether anything other than a real, current pass by the configured
+maintainer can make a check skip. The controls below answer that, and every
+failure of any of them leaves the hosted job running.
+
+**What a signoff has to prove.** `decide` grants a skip only when the commit
+status for the platform's context was created by the maintainer id in the gate
+config, has the state `success`, names the exact head commit of the event, and
+was created by a run whose head repository is the base repository. A status
+from any other account is ignored, even with the right context name, because
+many accounts and bots can hold statuses write. A status on an older commit
+never matches a newer head, and a late status changes nothing in a run that has
+already decided. The gate config and the maintainer id are read from the
+default branch, so a pull request can't edit the rules that judge it. The gate
+paths (workflows, actions, the gate config, the map, the runner pin and every
+script a gate job runs) always run hosted, and the reusable workflows are
+called by full commit id, so a pull request can't grant itself a skip by
+changing the code that decides. Moving a pin is itself a gate-path change and
+needs review.
+
+**What a signoff can't prove.** The signoff covers the tested commit merged
+with the default branch as it stood at test time. Later changes to the default
+branch are covered by the push run and the daily macOS floor run, which run
+everything. The workstation is a trusted voucher: anyone who controls it or the
+posting token can sign any commit. That is an accepted boundary. It is why the
+token is narrow and why the independent default-branch runs stay.
+
+**The posting token.** Use a fine-grained token limited to the repositories
+that opt in, with "Commit statuses: write" and nothing else, a short expiry,
+and storage in the workstation's credential store. It never appears in a unit's
+environment, the record, the plan log or a status description, and it is used
+only in the post step after the test processes exit. The route's own token for
+reading the variable and ruleset is read-only. The checker calls the API with
+`GET` only, and a test enforces it.
+
+**The switch and the maintainer-only rules.** A gate is on only when the config
+is on the default branch, the variable reads `enabled` and every aggregator is
+a required check. A repository administrator controls the variable and the
+ruleset, which is intended. Turning off the required aggregator also turns off
+the check that every skip was justified, so the guide says so. Pull requests
+from forks, and pull requests by anyone other than the configured maintainer,
+never earn a skip, and fork runs need approval. The head repository is compared
+with the base repository, not only the author.
+
+**Local execution.** The local route runs the maintainer's own change on the
+maintainer's workstation, as local verification already does. It is limited to
+the maintainer's pull requests, tests a throwaway clone, reads the map and the
+units from the merge-base, and sends a change that redefines a unit (exit 16)
+or a missing pinned tool (exit 13) to hosted. The route and the post run from a
+plugin root outside the tree under change, compared by resolved real path, and
+a root inside the tree resolves hosted. Status descriptions, annotations,
+branch names and pull request titles are data: they are parsed, never
+evaluated, and never interpolated into a shell command.
+
+**The self-hosted runner.** A job on the self-hosted runner runs on the
+workstation with the user's access. The runner group refusing public
+repositories is the control that matters. The drift check that fails a
+pull-request job whose `runs-on` names `self-hosted`, or can't be resolved to a
+GitHub-hosted label, covers reusable-workflow inputs too, but it runs as part
+of a change and is an early warning, not the barrier. The runner group should
+stay closed to public repositories. If its owner ever opens it, that should
+happen only with ephemeral runners, no `pull_request_target` use, and fork-run
+approval, and together with the job hooks that count its jobs in the host pool.
+koto's `koto pool run` must verify the `KOTO_POOL_HELD` nesting marker against
+the pool's own state, because an unverified marker would let any process skip
+the host budget.
+
+**Supply chain.** shirabe's reusable workflows decide what skips in every
+adopting repository, so their review and release matter more than any single
+adopter. Adopters pin by full commit id, bump deliberately, and review the bump
+as a gate-path change. Third-party actions in these workflows are pinned by
+commit id as well, and the plugin root is installed from a tagged release whose
+version is recorded in the plan record and the signoff description.
+
+**What gets published.** A status description names the runner version, the
+tested and merged commits, the unit count and the duration. The aggregator's
+ledger annotation lists each job and its skip justification. Nothing else is
+posted: no host name, path, user name, environment value or unit output. Local
+records and the dated plan log stay on the workstation and may name private
+repositories, so the checker's `--json` output and weekly report redact paths
+and are not published from a private repository into a public one. Unit logs
+stay local, and the record keeps the outcome and a bounded excerpt at most.
 
 ## Consequences
 
