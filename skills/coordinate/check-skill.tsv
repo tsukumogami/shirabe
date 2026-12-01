@@ -175,6 +175,7 @@ cost	dispatch-common_test.sh	1
 cost	panel-evidence_test.sh	1
 cost	review-round_test.sh	1
 cost	pause-read_test.sh	1
+cost	decision-view_test.sh	1
 cost	cloud-hosts_engine_test.sh	1
 cost	resolve-coordinator_engine_test.sh	1
 cost	coordinate-report_test.sh	0

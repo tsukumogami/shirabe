@@ -5,6 +5,7 @@
 # code, and no commit hash.
 # Usage: bash skills/coordinate/scripts/progress-view_test.sh
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
 V="$HERE/progress-view.sh"
@@ -13,7 +14,7 @@ PASS=0 FAIL=0
 ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n%s\n' "$1" "${2-}"; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/progress-view-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+ktg_on_exit 'rm -rf "$T"'
 kinds() { printf '%s\n' "$1" | tail -n +3 | awk -F' \\| ' '{print $1}' | sed 's/^| //' | tr '\n' ','; }
 col() { printf '%s\n' "$1" | tail -n +3 | awk -F' \\| ' -v c="$2" '{print $c}' | tr '\n' ','; }
 
@@ -190,8 +191,8 @@ jq '.decisions[0] += {identity: "coord-a/2", recommendation: "", reason: "", wor
 OUT=$(bash "$V" "${MO[@]}" "$T/dec-held.json" 2> "$T/err"); RC=$?
 [ "$RC" = 0 ] && ok "a question-held row with no wording in the record still renders the table" \
     || bad "a question-held row with no wording in the record still renders the table" "exit $RC: $(cat "$T/err")"
-grep -qF "| Blocked on you | Ship without the arm64 build? | N/A | N/A | decide | koto's wording for question \`coord-a/2\` couldn't be read |" <<<"$OUT" \
-    && ok "  ... and says plainly that koto's wording couldn't be read" || bad "  ... and says plainly that koto's wording couldn't be read" "$OUT"
+grep -qF '| Blocked on you | Ship without the arm64 build? | N/A | N/A | decide | koto could not be read for question `coord-a/2` |' <<<"$OUT" \
+    && ok "  ... and says plainly that koto couldn't be read for it" || bad "  ... and says plainly that koto couldn't be read for it" "$OUT"
 grep -qF 'recommended: , because' <<<"$OUT" \
     && bad "  ... never an empty recommendation" "$OUT" || ok "  ... never an empty recommendation"
 jq '.decisions[0] += {identity: "coord-a/2", recommendation: "wait", reason: "the release requires it", wording: "koto"}' "$T/dec.json" > "$T/dec-worded.json"

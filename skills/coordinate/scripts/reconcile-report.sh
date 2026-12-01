@@ -522,7 +522,8 @@ def changes_of($written):
                         else ([$inv.items[] | "\(.clone // "." | safe_path): \(.kind) \(.path | safe_path)"] | join("; "))
                              + (if $inv.truncated == true then " (truncated)" else "" end) end)
                      else "inventory could not be taken" + (if ($inv.reason // "") != "" then " (" + $inv.reason + ")" else "" end) end)}],
-    decisions: [$in.decisions[]? | {decision, question, recommendation, reason, target}],
+    decisions: [$in.decisions[]? | {decision, question, recommendation, reason, target,
+                identity: (.identity // ""), wording: (.wording // "record"), need: (.need // ""), needed: (.needed // "")}],
     side_effects: [$in.side_effects[]? | (.fact // {verdict: "not_rechecked"}) as $fact | . + {fact: $fact}
       | ((.fact.status // "ok") == "ok") as $read
       | {action: (.row.action // ""), target: (.row.target // ""),
@@ -604,7 +605,11 @@ def changes_of($written):
     # and a coordinator that cannot make it raises a decision entry for it.
     + [.decisions[] | select(.target == "a person")
        | {kind: "Blocked on you", unit: .question, session: null, pr: null, status: "decide",
-          next: ("recommended: " + .recommendation + ", because " + .reason)}]
+          # A question-held entry keeps its wording in koto (decision-view.sh):
+          # its first option, a need, or a plain note when koto could not be read.
+          next: (if .wording == "unread" then "koto could not be read for question `" + .identity + "`"
+                 elif .need != "" then "needed (" + .need + "): " + .needed
+                 else "recommended: " + .recommendation + ", because " + .reason end)}]
     # CI that GitHub never started waits on whoever holds the account.
     + [.holdings[] | select(.next_code == "not_run") | row("Blocked on you")]
     + [.side_effects[] | select(.action == "merge" and .code == "not_confirmed")

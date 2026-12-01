@@ -277,6 +277,22 @@ picked "a held entry is not" "pick" "$(dentry 7 coordinator-verdict '"verdict": 
 picked "an escalated entry that owes nothing is not" "pick" "$(dentry 5 escalated "$ESC")" "$(dentry 8 settled '"outcome": "ship; reason: r", "decided_by": "the coordinator"')"
 eq "pick.json carries the unsettled entries, not the settled one" "5:escalated:wait:a person" \
     "$(facts | jq -r '[.decisions[] | "\(.decision):\(.state):\(.recommendation):\(.target)"] | join(" ")')"
+# Entries held by a question keep their state and wording in koto: one whose
+# question koto shows closed is owed its settle and is not listed as waiting;
+# an open one escalated to a person carries the first option koto holds.
+QC=coord-a/000000000005 QO=coord-a/000000000009
+mkdir -p "$KOTO_STORE/decisions/history" "$KOTO_STORE/decisions/content"
+jq -nc --arg q "$QC" '{identity: $q, open: false, addressee: "person:owner", entries: []}' > "$KOTO_STORE/decisions/history/$(printf '%s' "$QC" | tr '/' '_').json"
+jq -nc --arg q "$QO" '{identity: $q, open: true, addressee: "person:owner", entries: []}' > "$KOTO_STORE/decisions/history/$(printf '%s' "$QO" | tr '/' '_').json"
+printf '%s\n' '{"question": "Q9?", "options": [{"label": "pin", "reason": "the lock benchmark"}, {"label": "float", "reason": "newer"}]}' \
+    > "$KOTO_STORE/decisions/content/$(printf '%s' "$QO" | tr '/' '_').json"
+HESC='"round": "1", "verdict": "escalate", "context": "c", "problem": "p", "grounds": "scope", "target": "a person"'
+picked "a question-held entry koto shows closed is owed its settle" "decisions unrecorded-answer" \
+    "$(dentry 5 escalated "$HESC, \"source\": \"question $QC [20260925T080000Z raise 5]\"")" \
+    "$(dentry 9 escalated "$HESC, \"source\": \"question $QO [20260925T080000Z raise 9]\"")"
+eq "  ... and pick.json lists only the open question, with koto's wording" "9:koto:pin:the lock benchmark" \
+    "$(facts | jq -r '[.decisions[] | "\(.decision):\(.wording):\(.recommendation):\(.reason)"] | join(" ")')"
+rm -rf "$KOTO_STORE/decisions"
 RMTEXT=$(roadmap Done Done Dropped Done Dropped)
 picked "owed decision work comes before scope-complete" "decisions take" "$(dentry 6 proposed)"
 picked "an escalation that owes nothing lets the scope complete, for the close to report" "scope-complete" "$(dentry 5 escalated "$ESC")"

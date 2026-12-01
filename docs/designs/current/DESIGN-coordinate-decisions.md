@@ -716,7 +716,11 @@ row, and every report carries a free-text "Waiting on the human" section.
 
 - an entry escalated to a person: a "Blocked on you" row, Unit the question, Status `decide`,
   and "recommended: <recommendation>, because <reason>" in the last column; refused when
-  either is empty;
+  either is empty. An entry held by a question keeps its state and wording in koto, so
+  `decision-view.sh` reads koto's history for it first: a question koto shows closed is not
+  listed, and an open one takes its first option (or, for a need, "needed (<kind>): <what>")
+  from koto, or reads "koto could not be read for question `<identity>`". The reconcile
+  report's "Where things stand" reads the same view;
 - an entry escalated to a coordinator: an "Ongoing" row reading "with `<topic>` for a
   decision", asking the reader nothing;
 - an entry `proposed` or in `coordinator-verdict`, queued: an "Ongoing" row reading "with me

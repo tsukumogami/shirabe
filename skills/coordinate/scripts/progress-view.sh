@@ -204,10 +204,18 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
               ($next[$w] // "merge \($i + 1) of \($mo | length)"))),
       ($h[] | select(.worker as $w | $bk | index($w) != null) | .worker as $w
         | row("Blocked on you"; .unit; code($w); (.pull_request | link($w)); "blocked"; $blocked[$w])),
+      # A question-held row keeps its wording in koto: pick-facts.sh gives it
+      # the first option koto holds, a need, or `wording: "unread"` when koto could
+      # not be read (decision-view.sh). Only a row the record words is refused
+      # for a missing recommendation or reason.
       ($dec[] | select(.state == "escalated" and .target == "a person")
-        | if ((.recommendation // "") | test("^\\s*$")) or ((.reason // "") | test("^\\s*$"))
-          then error("decision \(.decision): a decision row needs its recommendation and reason") else . end
-        | row("Blocked on you"; .question; "N/A"; "N/A"; "decide"; "recommended: \(.recommendation), because \(.reason)")),
+        | if (.wording // "record") == "unread"
+          then row("Blocked on you"; .question; "N/A"; "N/A"; "decide"; "koto could not be read for question `\(.identity // "")`")
+          elif (.need // "") != ""
+          then row("Blocked on you"; .question; "N/A"; "N/A"; "decide"; "needed (\(.need)): \(.needed // "")")
+          elif ((.recommendation // "") | test("^\\s*$")) or ((.reason // "") | test("^\\s*$"))
+          then error("decision \(.decision): a decision row needs its recommendation and reason")
+          else row("Blocked on you"; .question; "N/A"; "N/A"; "decide"; "recommended: \(.recommendation), because \(.reason)") end),
       ($h[] | select((.parked != true) and (.worker as $w | $bk | index($w) == null)) | .worker as $w
         | row("Ongoing"; .unit; code($w); (.pull_request | link($w));
               ({"dispatching": "dispatching", "dispatch-failed": "dispatch failed", "stranded": "stranded"}[.dispatch_status]

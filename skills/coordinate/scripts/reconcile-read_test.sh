@@ -108,6 +108,34 @@ run_at "$(roadmap_vars plugin-system)" "$(printf '%s' "$ROADMAP" | jq -c --argjs
 read_rec --session "$S"
 expect "an escalated entry is carried with its question, recommendation, reason and target; a proposed one isn't" \
     '.status == "found" and .decisions == [{decision: "3", question: "Ship before the release?", recommendation: "wait", reason: "the release is Friday", target: "a person"}]'
+grep -q 'escalated decisions' "$T/err" && bad "  ... and a record with no question-held escalation reads nothing from koto" "$(cat "$T/err")" \
+    || ok "  ... and a record with no question-held escalation reads nothing from koto"
+
+# Entries held by a question keep their state and wording in koto. One whose
+# question was withdrawn in koto after the record last changed waits on
+# nobody, so reconcile drops it; an open one takes koto's first option.
+QW=coord-a/000000000005 QO=coord-a/000000000006
+mkdir -p "$KOTO_STORE/decisions/history" "$KOTO_STORE/decisions/content"
+jq -nc --arg q "$QW" '{identity: $q, open: false, addressee: "person:owner", answer: {outcome: "withdrawn"}, entries: []}' \
+    > "$KOTO_STORE/decisions/history/$(printf '%s' "$QW" | tr '/' '_').json"
+jq -nc --arg q "$QO" '{identity: $q, open: true, addressee: "person:owner", entries: []}' \
+    > "$KOTO_STORE/decisions/history/$(printf '%s' "$QO" | tr '/' '_').json"
+printf '%s\n' '{"question": "Pin the schema?", "options": [{"label": "pin", "reason": "the lock benchmark"}, {"label": "float", "reason": "newer"}]}' \
+    > "$KOTO_STORE/decisions/content/$(printf '%s' "$QO" | tr '/' '_').json"
+HELD=$(jq -c 'del(.recommendation, .reason)' <<< "$ESC")
+run_at "$(roadmap_vars plugin-system)" "$(printf '%s' "$ROADMAP" | jq -c --argjson e "$HELD" --arg w "$QW" --arg o "$QO" '.decisions = {next: 7, entries: [
+    ($e + {decision: "5", question: "Withdrawn later?", source: "question \($w) [20260926T080000Z raise 5]"}),
+    ($e + {decision: "6", question: "Pin the schema?", source: "question \($o) [20260926T080000Z raise 6]"})]}')"
+read_rec --session "$S"
+expect "a question withdrawn in koto after reconcile's record is not listed; an open one carries koto's wording" \
+    '.status == "found" and .decisions == [{decision: "6", question: "Pin the schema?", recommendation: "pin", reason: "the lock benchmark", target: "a person", identity: "coord-a/000000000006", wording: "koto"}]'
+grep -q 'reading koto.s view of the escalated decisions' "$T/err" && ok "  ... naming koto's view on stderr before it reads it" \
+    || bad "  ... naming koto's view on stderr before it reads it" "$(cat "$T/err")"
+rm -f "$KOTO_STORE/decisions/history/$(printf '%s' "$QO" | tr '/' '_').json"
+read_rec --session "$S"
+expect "an open question koto can't read is kept and marked unread, never shown as worded" \
+    '.status == "found" and ([.decisions[] | {decision, wording}] == [{decision: "6", wording: "unread"}])'
+rm -rf "$KOTO_STORE/decisions"
 jq -nc '{source_workspace: "ws-old", source_session: "coordinate-roadmap-plugin-system-20260901T000000Z", template_hash: "abc123"}' \
     | koto context add "$S" record/host
 read_rec --session "$S"

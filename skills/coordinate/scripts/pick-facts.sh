@@ -354,8 +354,20 @@ if [ -n "$SESSION" ]; then
     [ "$OWED_RULE" = none ] || VERDICT="decisions $OWED_RULE"
 fi
 
+# The unsettled entries as the progress table shows them: koto's view of each
+# one a question holds (decision-view.sh), so a question koto shows closed is
+# not listed as waiting, and an open one escalated to a person carries the
+# wording koto keeps for it. One koto read per question-held entry, a second
+# for an open one escalated to a person; none for any other entry.
+jq -c '[(.entries // [])[] | select(.state != "settled")
+        | {decision, question, state, round, verdict: (.verdict // ""), reason: (.reason // ""),
+           recommendation: (.recommendation // ""), target: (.target // ""), owed: (.owed // ""), source: (.source // "")}]' \
+    "$T/decisions.json" > "$T/dec-rows.json" || lib_die2 "jq failed"
+bash "$HERE/decision-view.sh" < "$T/dec-rows.json" > "$T/dec-view.json" 2> "$T/dec-view.err" \
+    || lib_die2 "decision-view.sh failed: $(lib_scrub < "$T/dec-view.err")"
+
 jq -n --arg scope "$SCOPE" --arg name "$NAME" --arg host "$REPO" --slurpfile u "$T/units.json" --slurpfile h "$T/counted.json" --slurpfile d "$T/decisions.json" \
-    --slurpfile pz "$T/pauses.json" --slurpfile st "$T/state.json" --argjson cap "$CAP" --argjson pb "$PARKED_BOUND" "$JQ_TAG_KEY"'
+    --slurpfile dv "$T/dec-view.json" --slurpfile pz "$T/pauses.json" --slurpfile st "$T/state.json" --argjson cap "$CAP" --argjson pb "$PARKED_BOUND" "$JQ_TAG_KEY"'
     $pz[0] as $p
     | ($st[0].work // []) as $w
     | def row($k; $x): [$w[] | select(.kind == $k and ((.item | tag_key) == ($x | tag_key) or .item == ($host + $x)))][0];
@@ -370,9 +382,7 @@ jq -n --arg scope "$SCOPE" --arg name "$NAME" --arg host "$REPO" --slurpfile u "
                      + {verdict_owed: (row("verdict-owed"; .unit) != null)}
                      + {rework: (row("rework"; .unit) | if . == null then null else .next end)}],
      holdings: [$h[0][] | {worker, unit, phase, dispatch_status, parked, merged, stopped, pull_request, paused: ($p.covers[.unit] // null)}],
-     decisions: [$d[0].entries[] | select(.state != "settled")
-                 | {decision, question, state, round, verdict: (.verdict // ""), reason: (.reason // ""),
-                    recommendation: (.recommendation // ""), target: (.target // ""), owed: (.owed // "")}],
+     decisions: [$dv[0][] | del(.source)],
      active: ([$h[0][] | select((.parked | not) and (.merged | not) and (.stopped | not))] | length), parked: ([$h[0][] | select(.parked)] | length),
      cap: $cap, parked_bound: $pb, pauses: $p.pauses, go_aheads: $p.go_aheads, paused_all: $p.all}' > "$T/pick.json" || lib_die2 "jq failed"
 jq -c -L "$HERE" 'include "pick-slice"; pick_slice' "$T/pick.json" > "$T/pick_slice.json" || lib_die2 "jq failed"

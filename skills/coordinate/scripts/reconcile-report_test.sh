@@ -22,6 +22,7 @@
 # Usage: bash skills/coordinate/scripts/reconcile-report_test.sh
 # Exit codes: 0 all pass; 1 a failure.
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 S="$HERE/reconcile-report.sh"
@@ -410,6 +411,17 @@ grep -q '^| Ongoing | .* | `tc` | .* | with me: re-dispatch or drop |' <<<"$dt" 
   && ok "a closed pull request's holding is Ongoing, with me: re-dispatch or drop" || bad "a closed pull request's holding is Ongoing" "$dt"
 [ "$(printf '%s\n' "$dt" | grep -c '^| Blocked on you |')" = 1 ] \
   && ok "Blocked on you holds only the escalation to a person" || bad "Blocked on you holds only the escalation to a person" "$dt"
+# A question-held escalation keeps its wording in koto (reconcile-read.sh reads
+# it): a need says what is needed, and one koto couldn't be read says so,
+# never an empty option.
+QDEC='[{"decision":"6","question":"Deploy token?","recommendation":"","reason":"","target":"a person","identity":"coord-a/000000000006","wording":"koto","need":"credential","needed":"a staging deploy token"},
+       {"decision":"7","question":"Pin the schema?","recommendation":"","reason":"","target":"a person","identity":"coord-a/000000000007","wording":"unread"}]'
+dt=$(facts "[$(holding tc "[$(pr CLOSED "$VH")]")]" | jq -c --argjson d "$QDEC" '.decisions = $d' | render | sed -n '/^## Where things stand$/,/^$/p')
+grep -qF '| Blocked on you | Deploy token? | N/A | N/A | decide | needed (credential): a staging deploy token |' <<<"$dt" \
+  && ok "a need escalated to a person says what is needed" || bad "a need escalated to a person says what is needed" "$dt"
+grep -qF '| Blocked on you | Pin the schema? | N/A | N/A | decide | koto could not be read for question `coord-a/000000000007` |' <<<"$dt" \
+  && ok "a question koto couldn't be read for says so" || bad "a question koto couldn't be read for says so" "$dt"
+grep -qF 'recommended: , because' <<<"$dt" && bad "no decision row prints an empty option" "$dt" || ok "no decision row prints an empty option"
 
 echo "== what the human reads =="
 # A pull request is a link, a worker is inline code, and no commit hash
