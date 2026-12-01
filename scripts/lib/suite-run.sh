@@ -74,9 +74,15 @@
 #     signal ignored can't trap it, so a suite that tests a script's SIGINT
 #     handling failed under the runner alone. Nothing in bash 3.2 takes the
 #     ignores back, so suite_run_direct starts the suite through the first of
-#     `env --default-signal` (GNU coreutils 8.31), `perl` and `python3` this
-#     host has. With none of them the suite starts as bash leaves it and the
-#     run says so once.
+#     `env --default-signal` (GNU coreutils 8.31) and `perl` this host has.
+#     With neither (a busybox userland with no perl, say) the suite starts as
+#     bash leaves it and the run says so once.
+#   - every other signal as the runner has it: a CI step that starts the
+#     runner with SIGPIPE ignored gets suites with SIGPIPE ignored, as a
+#     direct run there would. That is why python3 is not a third way to reset
+#     the two: it sets SIGPIPE and SIGXFSZ to ignore for itself as it starts,
+#     so it can't tell what it was handed, and can only pass on an ignore the
+#     runner didn't have or a default it didn't have either.
 #   - the runner's process group. Job control (`set -m`) would also keep the
 #     two signals, but gives each suite a group of its own, out of reach of a
 #     caller that counts or signals the runner's group.
@@ -428,8 +434,10 @@ suite_run_select() {
 }
 
 # _sr_direct_probe: SR_DIRECT is the program suite_run_direct resets the two
-# signals with: env, perl, python3, or none. Probed once, in the runner, so
-# every suite's subshell has the answer.
+# signals with: env, perl, or none. Probed once, in the runner, so every
+# suite's subshell has the answer. Both programs change the two signals and
+# no other; a program that changes another as it starts (python3) is not one
+# to add here.
 SR_DIRECT=""
 _sr_direct_probe() {
     [ -z "$SR_DIRECT" ] || return 0
@@ -437,32 +445,19 @@ _sr_direct_probe() {
         SR_DIRECT="env"
     elif perl -e 'exit 0' >/dev/null 2>&1; then
         SR_DIRECT=perl
-    elif python3 -c 'pass' >/dev/null 2>&1; then
-        SR_DIRECT=python3
     else
         SR_DIRECT=none
     fi
 }
 
 # suite_run_direct <command>...: the command, an external program and its
-# arguments, with SIGINT and SIGQUIT at their defaults (the header's "What a
-# suite starts with"). python3 ignores SIGPIPE and SIGXFSZ for itself, so that
-# branch puts those two back as well.
+# arguments, with SIGINT and SIGQUIT at their defaults and every other signal
+# as this shell has it (the header's "What a suite starts with").
 suite_run_direct() {
     _sr_direct_probe
     case "$SR_DIRECT" in
         env) env --default-signal=INT,QUIT "$@" ;;
         perl) perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV; exit 127' -- "$@" ;;
-        python3)
-            python3 -c 'import os, signal, sys
-for name in ("SIGINT", "SIGQUIT", "SIGPIPE", "SIGXFSZ"):
-    if hasattr(signal, name):
-        signal.signal(getattr(signal, name), signal.SIG_DFL)
-try:
-    os.execvp(sys.argv[1], sys.argv[1:])
-except OSError:
-    sys.exit(127)' "$@"
-            ;;
         *) "$@" ;;
     esac
 }
@@ -595,7 +590,7 @@ suite_run_execute() {
     SR_RUNNING=""
     _sr_direct_probe
     if [ "$SR_DIRECT" = none ]; then
-        echo "$label: no env --default-signal, perl or python3 here: a suite starts with SIGINT and SIGQUIT as this bash leaves them for a background command" >&2
+        echo "$label: no env --default-signal or perl here: a suite starts with SIGINT and SIGQUIT as this bash leaves them for a background command" >&2
     fi
     # The concurrent batch. With one job at a time each suite is waited for,
     # so a serial run pays no polling delay and keeps list order.
