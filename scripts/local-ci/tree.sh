@@ -91,9 +91,10 @@
 #       starts: origin and the one ref as step 4 leaves them, a forced,
 #       detached checkout of <commit> (the merge commit), a hard reset of the
 #       index, and a clean that removes untracked and ignored files. What an
-#       earlier unit built, wrote or edited in the tree, and any branch, tag
-#       or remote it made, is gone, as it is between two hosted jobs. The
-#       repository's own configuration file is not rewritten. Returns 2 with
+#       earlier unit built, wrote or edited in the tree, and any branch or
+#       tag it made, is gone, as it is between two hosted jobs. Of the
+#       repository's configuration file only origin's URL is put back: a
+#       second remote or a setting a unit added there stays. Returns 2 with
 #       a message when the tree can't be put back.
 #
 # The caller's environment decides which repository git reads: a caller that
@@ -427,9 +428,9 @@ EOF
 
 lci_tree_reset() {
     local dir=$1 commit=$2 out
-    # The remote and the refs first: a branch, a tag or a remote an earlier
-    # unit made is gone, and origin/<default branch> is back where the run
-    # put it.
+    # The remote and the refs first: a branch or a tag an earlier unit made
+    # is gone, origin names the repository again, and origin/<default
+    # branch> is back where the run put it.
     if [ -n "$LCI_TREE_ORIGIN" ]; then
         lci_tree_as_fetched "$dir" "$LCI_TREE_ORIGIN" || return 2
     fi

@@ -150,11 +150,12 @@ Every unit starts as a hosted job does, from a fresh checkout on a fresh
 machine. Before a unit runs, the runner checks the merge commit out again
 over whatever the last unit edited, removes every untracked and ignored file,
 and empties the unit's `HOME`, `TMPDIR` and configuration directories. It
-also removes any branch, tag or remote the last unit made and puts `origin`
-back. A unit never sees what an earlier one built or wrote, so it can't pass
-only because of what another left behind. Two things are not reset: the
-clean copy's own git configuration file, and files a unit writes outside the
-tree and its `HOME` and `TMPDIR`.
+also removes any branch or tag the last unit made and points `origin` back
+at the repository. A unit never sees what an earlier one built or wrote, so
+it can't pass only because of what another left behind. Two things are not
+reset: the clean copy's own git configuration file, other than the URL of
+`origin`, so a second remote or a setting a unit added there stays; and files
+a unit writes outside the tree and its `HOME` and `TMPDIR`.
 
 The one exception is the `--shared-build` directory, which is outside the
 tree and is never cleaned. A unit that fails without it fails on the hosted
