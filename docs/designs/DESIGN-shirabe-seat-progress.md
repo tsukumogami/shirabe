@@ -1545,6 +1545,8 @@ Deliverables:
   row older than its worker's terminal; a refused re-entry of `surface_check`
 - A blank-fraction report over a two-week sample of live seats, computed by a
   client from documents
+- Under `--public`, a credential need's argument is withheld whatever it
+  says, and the new free-text cells pass the public free-text check
 
 ### Phase 5: The questions read behind the koto floor
 
@@ -1563,10 +1565,73 @@ Deliverables:
   with the teardown addressed to the director; an owner-addressed need after
   a refused reply
 - R29's timing rerun with the questions read in the tree
+- In a public document the count of open questions waiting on a person
+  covers only questions raised by public rows, and the question files enter
+  the change token through the same public partition
+- The pin move's review covers the questions read's file opening (symlinks,
+  FIFOs, bounded lookup)
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+This design adds cells to the dashboard commands and keeps the threat model
+of `docs/designs/DESIGN-shirabe-dashboard-read.md`: every value read from the
+store is untrusted text written by agents, the commands are read-only with no
+network, no GitHub call and no koto subprocess, and redaction runs once, by
+type, before anything prints.
+
+**External input.** The new reads are per-template context keys named in a
+closed table compiled into the producer, the coordinator's record, and, once
+koto ships it, question records. No value from any of them is used to build a
+path; session names keep the single-path-component check, and an unknown key
+never adds a row. Pull request links are parsed as strings only: the
+canonical form accepts an `https` link to a pull request on `github.com` and
+drops user information, query and fragment, and a link that doesn't parse
+shows as unreadable instead of raw. Values that join one session's text to
+another seat's row (the dispatcher's need matched by pull request link, the
+Work row matched by dispatch topic) never raise a mark above what their own
+writer earned. The questions read runs inside the koto crate and opens files
+there, so a symlink or a FIFO planted in the store could be followed or
+block. The pin move that brings it in is reviewed for that; the read must be
+a lookup keyed by question and never a sweep of the store, and it must return
+missing where it can't be bounded. A gap found there goes to koto as an issue
+and stays stated here until it's fixed. Planting a file needs write access to
+the operator's own store. The reasons the read reports for entries it
+couldn't open are fixed words with no path or content.
+
+**Output.** Every new field (next step, need argument, question label,
+addressee names, step and gate details) goes through the same
+control-character, escape-sequence, bidirectional and in-cell newline
+stripping as the rest of the document, before truncation. Clients render
+every string as text and treat it as data, never as instructions.
+
+**Permission scope.** Unchanged: read access to the operator's koto store and
+shirabe's config directory. The store-snapshot test gains the new fixtures (a
+question passed up, a question addressed to a person, a need after a refused
+reply) and must show the store identical before and after each command. The
+questions read has no side effects.
+
+**Dependencies.** No new crate. The koto reader crate moves to the first
+release that carries the questions read, pinned by commit as well as tag,
+with the lockfile committed and locked CI builds. The pin move is reviewed as
+a change to what shirabe trusts, including the new questions code and what it
+opens. koto decides which questions are open and in effect; shirabe applies
+no rule of its own, so a count is only as right as that release. The fixture
+reader used before the release is compiled for tests only.
+
+**Data exposure.** The full document is for the operator's own host. Under
+`--public`, the new free-text cells (next step, need argument, question
+label) are typed as free text and pass the same normalised check as other
+free text, and the argument of a credential need is withheld in a public
+document whatever it says. A person addressee prints as "a person" with no
+name, and seat and session names in an addressee are redacted like any other
+name, so a withheld seat's name can't show up in a public row. The count of
+open questions waiting on a person counts only questions raised by public
+rows in a public document, and the files the questions read opens enter the
+change token through the same public partition, so a public reader can't
+learn that private work exists. The free-text check is best effort, not
+proof: a cell can refer to a private repository without naming it, and the
+reference page says that next step and need text are the cells most likely to
+carry such references and are only as safe as what agents wrote.
 
 ## Consequences
 
