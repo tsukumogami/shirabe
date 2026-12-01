@@ -482,8 +482,10 @@ cmd_gate() {
     # A subshell, so that nothing in the capture can end the gate with another
     # code: under set -u an unbound variable ends the whole shell, 127 in
     # bash 5, and roadmap_close_step routes only on the codes koto's runner
-    # can return.
-    (cc_gate "$s" "$d" "$cap") </dev/null >/dev/null 2>&1
+    # can return. The outer redirect sends bash's own report of a subshell
+    # killed by a signal ("Terminated") nowhere, so the gate still prints
+    # nothing.
+    { (cc_gate "$s" "$d" "$cap") </dev/null >/dev/null 2>&1; } 2>/dev/null
     rm -rf "$d"
     exit 0
 }
