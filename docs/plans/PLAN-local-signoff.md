@@ -106,7 +106,7 @@ written out in the design and in the guide Issue 16 delivers.
 
 **Group**: runner
 
-**Goal**: Deliver `scripts/local-ci.sh` and `scripts/local-ci/tree.sh`, a sessionless command that clones a pushed commit, merges it with the default branch fetched from GitHub, selects the declared coverage units, runs them, and reports one outcome per unit with the documented exit code.
+**Goal**: Deliver `scripts/local-ci.sh` and `scripts/local-ci/tree.sh`, a sessionless command that clones a pushed commit, merges it with the default branch fetched from GitHub, selects the declared coverage units, runs them, and reports one outcome per unit with the documented exit code. The runner sources `skills/work-on/scripts/verification-lib.sh`, the library Issue 1 extracted, and uses its functions without copying them: `verification_map_load` and `verification_map_validate` to read the map, `verification_map_select` for path selection, and `verification_exec` to run each unit's argument array in its own process group under a deadline (results in `VL_STATUS`, `VL_TIMED_OUT`, `VL_RUNAWAY` and `VL_DURATION_SECS`; return 124 on a timeout, 125 on a runaway), with `verification_exec_stop` in its signal trap.
 
 **Acceptance Criteria**:
 
@@ -121,7 +121,7 @@ written out in the design and in the guide Issue 16 delivers.
 - [ ] Selection: a change touching only a path covered by one unit's `paths` runs that unit and not a unit whose `paths` excludes it. A commit that deletes a unit's map entry still runs that unit, and a commit that adds a unit runs the added unit. A unit declared on both sides with different classes uses the default-branch side's class. (R8)
 - [ ] `--list` prints the selected units, each class and whether this platform covers it, runs no unit, and exits 0. `--unit <id>` runs only the named unit, and an unknown id exits 2 with a message naming it. A run with no usable map or no `coverage` section exits 2. (R1, R10)
 - [ ] The report has one line per unit with id, class, outcome and duration, a reason on every not-run and not-covered line, and ends with the total wall time. (R10)
-- [ ] The existing `skills/work-on/scripts/run-verification.sh` test suites pass unchanged, and `scripts/check-bash-floor.sh` passes for `scripts/local-ci.sh`, `scripts/local-ci/tree.sh` and their tests. (R12, R36)
+- [ ] The existing `skills/work-on/scripts/run-verification.sh` test suites pass unchanged, and `scripts/check-bash-floor.sh` passes for `scripts/local-ci.sh`, `scripts/local-ci/tree.sh` and their tests. The new tests are listed in a `scripts/bash-floor/` suite list with their cost rows, as Issue 1's suite is. Where the floor check's Docker backend can't run a case on the workstation because it mounts the checkout read-only, the new suites are still run under bash 3.2 directly and the hosted floor legs are the full check. (R12, R36)
 - [ ] The change set edits no file under `.github/workflows`.
 - [ ] One linked real run of `scripts/local-ci.sh` in a shirabe checkout against GitHub exits 0 on a pushed commit whose hosted run is green, with no token variable in the environment; it is the only test that uses the network. (R1)
 
