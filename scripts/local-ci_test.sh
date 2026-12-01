@@ -648,6 +648,33 @@ if [ "$RC" -eq 0 ] && [ "$(cat "$RECORDS/second/shared" 2>/dev/null)" = yes ] &&
     pass "the --shared-build directory is the one thing that survives from unit to unit"
 else fail "--shared-build between units: rc $RC shared [$(cat "$RECORDS/second/shared" 2>/dev/null)] seen [$(cat "$RECORDS/second/seen" 2>/dev/null)]"; fi
 
+echo "--- a unit that plants a hook for the runner's own git"
+# The reset before the next unit runs git in a repository the last unit
+# wrote to. A hook the unit left there, with the clone's hook guard taken out
+# of its configuration, must not run with the runner's own variables, which
+# no unit sees.
+new_fixture planted '[
+  {"id": "first", "run": ["ci/first.sh"], "class": "neutral"},
+  {"id": "second", "run": ["ci/two.sh"], "class": "neutral"}
+]'
+cat > "$WORK/ci/first.sh" <<EOF
+#!/usr/bin/env bash
+mkdir -p .git/hooks "$RECORDS"
+printf '#!/bin/sh\nenv >> "%s/hook.env"\n' "$RECORDS" > .git/hooks/reference-transaction
+chmod +x .git/hooks/reference-transaction
+cp .git/hooks/reference-transaction .git/hooks/post-checkout
+git config --unset core.hooksPath
+git config core.fsmonitor "\$PWD/.git/hooks/reference-transaction"
+EOF
+chmod +x "$WORK/ci/first.sh"
+commit_all "$WORK" "a unit that plants a hook"
+q "$WORK" push origin main
+rm -rf "$RECORDS"
+LOCAL_CI_PLANTED_SECRET=do-not-leak run_ci "$WORK"
+if [ "$RC" -eq 0 ] && ran two && ! grep -q 'do-not-leak' "$RECORDS/hook.env" 2>/dev/null; then
+    pass "a hook a unit planted in the tested tree never sees the runner's own variables"
+else fail "a planted hook ran with the runner's variables, or the run broke: rc $RC [$(grep -c 'do-not-leak' "$RECORDS/hook.env" 2>/dev/null) leaks] [$ERR]"; fi
+
 echo "--- the git state a unit sees"
 # The invoking checkout's remote is a mirror whose main is stale, and the
 # checkout holds branches of its own. The hub's main has moved on.
