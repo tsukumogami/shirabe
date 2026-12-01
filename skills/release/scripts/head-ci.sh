@@ -116,11 +116,13 @@ fi
 for v in "$INTERVAL" "$SETTLE" "$DEADLINE"; do
     is_uint "$v" || { echo "head-ci: --interval, --settle and --deadline take whole seconds" >&2; exit 2; }
 done
-command -v gh >/dev/null 2>&1 || { echo "head-ci: gh is not on PATH" >&2; exit 2; }
-command -v jq >/dev/null 2>&1 || { echo "head-ci: jq is not on PATH" >&2; exit 2; }
+for need in gh jq; do
+    command -v "$need" >/dev/null 2>&1 || { echo "head-ci: $need is not on PATH" >&2; exit 2; }
+done
 
+# gh's own error, when it can't name the repository, reaches stderr above ours.
 if [ -z "$REPO" ]; then
-    REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null) || REPO=""
+    REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner) || REPO=""
 fi
 case "$REPO" in
     */*/*|/*|*/|*[!A-Za-z0-9_./-]*) repo_ok=0 ;;
