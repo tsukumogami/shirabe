@@ -1,0 +1,7 @@
+name: CI
+on:
+  pull_request:
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps: scripts/lint.sh --all

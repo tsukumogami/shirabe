@@ -174,6 +174,9 @@ FAILED_LOG_LINES=200
 # shellcheck source=local-ci/env.sh
 . "$SCRIPT_DIR/local-ci/env.sh" \
     || { echo "local-ci: cannot load local-ci/env.sh from $SCRIPT_DIR" >&2; exit 2; }
+# shellcheck source=local-ci/units.sh
+. "$SCRIPT_DIR/local-ci/units.sh" \
+    || { echo "local-ci: cannot load local-ci/units.sh from $SCRIPT_DIR" >&2; exit 2; }
 # shellcheck source=local-ci/tools.sh
 . "$SCRIPT_DIR/local-ci/tools.sh" \
     || { echo "local-ci: cannot load local-ci/tools.sh from $SCRIPT_DIR" >&2; exit 2; }
@@ -438,90 +441,20 @@ fi
 
 # The units of both sides, validated: the default branch's, then those the
 # tested commit adds. $d and $m are the two maps, null for a side with none.
+# The field rules are local-ci/units.sh's, which the coverage reader shares.
 # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
-UNITS_JQ='
-def is_int: type == "number" and . == floor;
-def need(cond; msg): if cond then . else error(msg) end;
-def env_shape:
-  type == "object"
-  and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]*$"))
-                        and (.value | type) == "string"
-                        and (.value | test("[[:cntrl:]]") | not)));
-def unit_ok($side; $n):
-  need(type == "object"; "\($side): coverage entry \($n) is not an object")
-  | need((.id | type) == "string" and (.id | test("^[A-Za-z0-9][A-Za-z0-9._-]*$"));
-         "\($side): coverage entry \($n): id is not a name of letters, digits, dots, underscores and dashes")
-  | .id as $id
-  | need((.run | type) == "array" and (.run | length) > 0 and (.run | all(type == "string")) and (.run[0] != "");
-         "\($side): unit \($id): run is not a non-empty array of strings")
-  | need((has("class") | not) or .class == "neutral" or .class == "per-platform" or .class == "linux-bound";
-         "\($side): unit \($id): class is not neutral, per-platform or linux-bound")
-  | need((has("paths") | not) or ((.paths | type) == "array" and (.paths | length) > 0 and (.paths | all(type == "string")));
-         "\($side): unit \($id): paths is not a non-empty array of globs")
-  | need((has("timeout_secs") | not) or ((.timeout_secs | is_int) and .timeout_secs >= 1 and .timeout_secs <= 3600);
-         "\($side): unit \($id): timeout_secs is not an integer from 1 to 3600")
-  | need((has("max_procs") | not) or ((.max_procs | is_int) and .max_procs >= 1);
-         "\($side): unit \($id): max_procs is not a positive integer")
-  | need((has("reason") | not) or (.reason | type) == "string";
-         "\($side): unit \($id): reason is not a string")
-  | need((has("tools") | not) or ((.tools | type) == "array" and (.tools | all(type == "string")));
-         "\($side): unit \($id): tools is not an array of tool names")
-  | need((has("env") | not) or (.env | env_shape);
-         "\($side): unit \($id): env is not an object of variable names to one-line strings")
-  | need((has("container") | not)
-         or ((.container | type) == "string" and (.container | test("^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$")));
-         "\($side): unit \($id): container is not an image named by digest (<name>@sha256:<64 hex digits>)")
-  | need((has("container") and ((.tools // []) | length) > 0) | not;
-         "\($side): unit \($id): declares both container and tools; a container unit is pinned by its image digest")
-  | need((has("tree_only") | not) or (.tree_only | type) == "boolean";
-         "\($side): unit \($id): tree_only is not true or false")
-  | need((has("sliced_by") | not) or (.sliced_by | type) == "string";
-         "\($side): unit \($id): sliced_by is not a variable name")
-  | {id, run, class: (.class // "linux-bound"), paths: (.paths // null),
-     tools: (.tools // []), env: (.env // {}), container: (.container // null)}
-    + (if has("timeout_secs") then {timeout_secs} else {} end)
-    + (if has("max_procs") then {max_procs} else {} end);
-def side_units($side):
-  if . == null or (has("coverage") | not) then []
-  else need((.coverage | type) == "array"; "\($side): coverage is not an array")
-    | (.coverage | to_entries | map(.key as $n | .value | unit_ok($side; $n))) as $u
-    | need(($u | map(.id) | unique | length) == ($u | length); "\($side): coverage declares one id twice")
-    | $u
-  end;
-def side_tools($side):
-  if . == null or (has("tools") | not) then {}
-  else need((.tools | type) == "object"; "\($side): tools is not an object")
-    | .tools | to_entries
-    | map(.key as $k | .value
-          | need(($k | test("^[A-Za-z0-9][A-Za-z0-9._-]*$"));
-                 "\($side): tools: a name is not letters, digits, dots, underscores and dashes")
-          | need(type == "object" and (.version | type) == "string" and .version != "";
-                 "\($side): tool \($k): version is not a non-empty string")
-          | need((.probe | type) == "array" and (.probe | length) > 0 and (.probe | all(type == "string")) and .probe[0] != "";
-                 "\($side): tool \($k): probe is not a non-empty array of strings")
-          | need((has("sha256") | not) or ((.sha256 | type) == "string" and (.sha256 | test("^[0-9a-f]{64}$")));
-                 "\($side): tool \($k): sha256 is not 64 hex digits")
-          | {key: $k, value: {version, probe}})
-    | from_entries
-  end;
+UNITS_JQ="$LCI_UNITS_DEFS_JQ"'
 try (
   ($d | side_units("the default branch map")) as $du
   | ($m | side_units("the tested commit map")) as $mu
   | ($du + [$mu[] | select(.id as $i | $du | all(.id != $i))]) as $units
   # The default branch pins a tool; the tested commit adds only new names.
   | (($m | side_tools("the tested commit map")) + ($d | side_tools("the default branch map"))) as $tools
-  | ([$units[] | .id as $i | .tools[] | select(. as $t | $tools | has($t) | not)
-      | "unit \($i) names the tool \(.), which the tools section does not pin"] | first // null) as $unpinned
-  | need($unpinned == null; $unpinned)
+  | tools_pinned($units; $tools)
   | (if $d != null and ($d | has("local_ci")) then ["the default branch map", $d.local_ci]
      elif $m != null and ($m | has("local_ci")) then ["the tested commit map", $m.local_ci]
      else ["the map", {}] end) as [$lside, $lc]
-  | need(($lc | type) == "object"; "\($lside): local_ci is not an object")
-  | need(($lc | has("env") | not) or ($lc.env | env_shape);
-         "\($lside): local_ci.env is not an object of variable names to one-line strings")
-  | need(($lc | has("min_free_gb") | not)
-         or (($lc.min_free_gb | is_int) and $lc.min_free_gb >= 0 and $lc.min_free_gb <= 100000);
-         "\($lside): local_ci.min_free_gb is not a whole number of gigabytes from 0 to 100000")
+  | ($lc | local_ci_ok($lside))
   | {declared: (($d != null and ($d | has("coverage"))) or ($m != null and ($m | has("coverage")))),
      schema: (if $d != null then $d.schema else $m.schema end),
      units: $units, tools: $tools, env: ($lc.env // {}), min_free_gb: ($lc.min_free_gb // null)}

@@ -1,0 +1,453 @@
+# shellcheck shell=bash
+# ci-coverage-lib.sh -- read a repository's hosted workflows beside the
+# coverage its verification map declares.
+#
+# Sourced, never run. Sourcing it defines functions and variables, sources
+# the three libraries below, and does nothing else: it starts no program and
+# prints nothing.
+#
+# scripts/check-ci-coverage.sh, the drift check, is its first reader. The
+# reader answers one question for every job a pull request starts: which
+# declared unit, if any, is each of its `run:` steps? It answers by the
+# step's script path and argument array and never by a covered job's id or
+# name, so a renamed job reads the same and an edited command does not.
+#
+# The map is loaded by skills/work-on/scripts/verification-lib.sh, the
+# library the work-on supervisor and scripts/local-ci.sh load it with, and
+# its `coverage`, `tools` and `local_ci` fields are held to
+# scripts/local-ci/units.sh and scripts/local-ci/env.sh, the runner's own
+# rules. A map the runner would refuse is refused here in the same words.
+# Workflows are read with mikefarah yq v4, the yq the other YAML-walking
+# checks use and their workflows pin by checksum; nothing here installs it.
+#
+# What the reader takes a workflow to say:
+#
+#   - A workflow counts when its `on` names `pull_request`. Its path filter
+#     is `on.pull_request.paths`, absent when there is none.
+#   - A `run:` step is a single command when it is one line that splits into
+#     words as a shell would split them, with nothing left for the shell to
+#     do: no pipe, list, redirection, expansion, substitution or glob outside
+#     quotes. Its first word is a repository script when it is written with
+#     a slash and names a file under the root. Every other `run:` step is
+#     inline. A leading `./` is set aside on both sides of a comparison.
+#     `bash scripts/x.sh` is inline: its first word is `bash`.
+#   - A job's platforms are read from the text of its `runs-on` and of every
+#     matrix value that text names: `linux` when it says ubuntu or linux,
+#     `macos` when it says macos. A matrix written as one expression counts
+#     for every platform the expression names, whichever event it is for.
+#   - A `hosted_only` entry accounts for a job when its `match` is `{"run":
+#     [...]}` and the job has that single command; `{"uses": "<workflow>"}`
+#     and the job calls that reusable workflow (a trailing `@<ref>` set
+#     aside on both sides); or `{"workflow": "<path>", "job": "<id>"}` and
+#     the job is that one. A job accounted for is read no further.
+#
+#   CCOV_MAP_PATH
+#       where a repository keeps its map, relative to its root.
+#   CCOV_HOSTED_ONLY_REASONS
+#       the fixed reasons a `hosted_only` entry may give, space-separated.
+#       This is their one definition.
+#
+#   ccov_tools_ok
+#       Returns 0 when jq and mikefarah yq v4 are on the search path, 2 with
+#       a message on stderr otherwise.
+#
+#   ccov_map_load <map file>
+#       Prints the map's coverage as one JSON object:
+#         {"declared": <whether it has a coverage section>,
+#          "units": [{"id", "run", "class", "reason", "paths", "tools",
+#                     "env", "container", "tree_only", "sliced_by"}...],
+#          "tools": {...}, "env": {...},
+#          "hosted_only": [{"n", "match", "reason"}...],
+#          "setup": [[<argument>...]...]}
+#       A unit with no `class` has "linux-bound". `setup` is the map's
+#       `local_ci.setup`: commands a hosted job runs to prepare itself, which
+#       are no unit. Returns 2, with the reason on stderr and nothing on
+#       stdout, for a map that is missing, malformed or breaks a field rule.
+#
+#   ccov_workflows_load <root> <out file> <workflow file>...
+#       Writes each workflow to <out file> as one JSON line,
+#       {"workflow": <path relative to the root>, "doc": <the YAML>}.
+#       Returns 2, with the reason on stderr, for a file that is missing or
+#       is not one YAML document.
+#
+#   ccov_model <root> <map json file> <workflows file>
+#       Prints the join as one JSON object, {"map": ..., "jobs": [...]}.
+#       <map json file> holds what ccov_map_load printed. Each job of a
+#       pull-request workflow is
+#         {"workflow", "job", "name", "uses", "if", "platforms",
+#          "filter", "paths_ignore", "workdir", "hosted_only", "steps"}
+#       where `hosted_only` is the entry that accounts for the job or null,
+#       `filter` the workflow's path filter or null, and each `run:` step is
+#         {"n", "name", "if", "kind", "text", "argv", "why",
+#          "unit", "setup", "near", "workdir"}
+#       with `kind` "command" or "inline", `why` saying what makes it
+#       inline, `unit` the id of the unit whose `run` equals `argv` or null,
+#       `setup` whether `argv` is a setup entry, and `near` a unit that
+#       names the same script with other arguments. Returns 2, with the
+#       reason on stderr, for a workflow whose jobs or steps aren't shaped
+#       as a workflow's are.
+#
+#   ccov_table <model file>
+#       Prints the model as tab-separated lines under a header line:
+#       workflow, job, platforms, job_if, step, step_if, command, matched,
+#       class. One line per `run:` step, and one for a job that has none or
+#       is hosted-only. `matched` is a unit's id, `setup`,
+#       `hosted-only:<reason>` or `-`; an empty column is `-`.
+#
+#   ccov_read <root> <map file> <workflow file>...
+#       The three steps above in one call: prints the table. It makes a
+#       scratch directory for the files between them and removes it.
+#
+# Every function fails closed: what it can't read is a non-zero return and a
+# message on stderr, never an empty answer.
+#
+# Written for the bash 3.2 floor, without `set -e`.
+
+CCOV_LIB_DIR=${BASH_SOURCE[0]%/*}
+[ "$CCOV_LIB_DIR" != "${BASH_SOURCE[0]}" ] || CCOV_LIB_DIR=.
+
+# shellcheck source=../skills/work-on/scripts/verification-lib.sh
+. "$CCOV_LIB_DIR/../skills/work-on/scripts/verification-lib.sh" || return 2
+# shellcheck source=local-ci/units.sh
+. "$CCOV_LIB_DIR/local-ci/units.sh" || return 2
+# shellcheck source=local-ci/env.sh
+. "$CCOV_LIB_DIR/local-ci/env.sh" || return 2
+
+# shellcheck disable=SC2034 # read by check-ci-coverage.sh and by a caller
+CCOV_MAP_PATH=.claude/shirabe-extensions/verification-map.json
+CCOV_HOSTED_ONLY_REASONS="pr-state secret write-token runner-timing clean-install required-check"
+
+# The map's part: the runner's field rules, then the two sections only the
+# reader reads.
+# shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
+CCOV_MAP_JQ='
+def cmd_shape: type == "array" and length > 0 and all(type == "string") and .[0] != "";
+def text_shape: type == "string" and . != "";
+def hosted_only_ok:
+  if has("hosted_only") | not then []
+  else need((.hosted_only | type) == "array"; "the map: hosted_only is not an array")
+    | .hosted_only | to_entries
+    | map(.key as $n | .value
+          | need(type == "object" and (.match | type) == "object";
+                 "the map: hosted_only entry \($n): match is not an object")
+          | need((.reason | type) == "string";
+                 "the map: hosted_only entry \($n): reason is not a string")
+          | (.match | keys) as $k
+          | need(($k == ["run"] and (.match.run | cmd_shape))
+                 or ($k == ["uses"] and (.match.uses | text_shape))
+                 or ($k == ["job", "workflow"] and (.match.job | text_shape) and (.match.workflow | text_shape));
+                 "the map: hosted_only entry \($n): match is not {\"run\": [<argument>...]}, {\"uses\": \"<workflow>\"} or {\"workflow\": \"<path>\", \"job\": \"<id>\"}")
+          | {n: $n, match, reason})
+  end;
+def setup_ok:
+  if (has("local_ci") | not) or (.local_ci | has("setup") | not) then []
+  else need((.local_ci.setup | type) == "array" and (.local_ci.setup | all(cmd_shape));
+            "the map: local_ci.setup is not an array of non-empty argument arrays")
+    | .local_ci.setup
+  end;
+try (
+  . as $map
+  | side_units("the map") as $units
+  | side_tools("the map") as $tools
+  | tools_pinned($units; $tools)
+  | ((if has("local_ci") then .local_ci else {} end) | local_ci_ok("the map")) as $lc
+  | {declared: has("coverage"), units: $units, tools: $tools, env: ($lc.env // {}),
+     hosted_only: hosted_only_ok, setup: setup_ok}
+) catch {error: (if type == "string" then . else tostring end)}
+'
+
+# The join. $map is [<what ccov_map_load printed>], $wfs the workflow lines,
+# and $scripts either [null], which asks for the first words to look for
+# under the root, or [[<path>...]], the ones that were found there.
+# shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
+CCOV_MODEL_JQ='
+def need(cond; msg): if cond then . else error(msg) end;
+def squash: gsub("[\\t\\r\\n]+"; " ");
+def trimmed: sub("^[ \\t\\r\\n]+"; "") | sub("[ \\t\\r\\n]+$"; "");
+def norm: if length > 0 then [(.[0] | ltrimstr("./"))] + .[1:] else . end;
+def uses_name: sub("@[^@]*$"; "");
+
+# words: one line, split as a shell splits a simple command. {argv} when
+# the shell would do nothing more than split it, {why} otherwise.
+def words:
+  reduce (explode[] | [.] | implode) as $c
+    ({mode: "plain", esc: null, cur: null, out: [], why: null};
+     if .why != null then .
+     elif .esc == "plain" then .cur = ((.cur // "") + $c) | .esc = null
+     elif .esc == "dq" then
+       .cur += (if $c == "\"" or $c == "\\" or $c == "$" or $c == "`" then $c else "\\" + $c end) | .esc = null
+     elif .mode == "sq" then
+       if $c == "\u0027" then .mode = "plain" else .cur += $c end
+     elif .mode == "dq" then
+       if $c == "\"" then .mode = "plain"
+       elif $c == "\\" then .esc = "dq"
+       elif $c == "$" or $c == "`" then .why = "an expansion (\($c)) the shell would make"
+       else .cur += $c end
+     elif $c == " " or $c == "\t" then
+       if .cur != null then .out += [.cur] | .cur = null else . end
+     elif $c == "\u0027" then .mode = "sq" | .cur = (.cur // "")
+     elif $c == "\"" then .mode = "dq" | .cur = (.cur // "")
+     elif $c == "\\" then .esc = "plain"
+     elif ($c | test("[|&;<>()$`*?{}\\[\\]]")) then .why = "\($c), which the shell would act on"
+     elif ($c == "#" or $c == "~") and .cur == null then .why = "\($c), which the shell would act on"
+     else .cur = ((.cur // "") + $c)
+     end)
+  | if .why != null then {why}
+    elif .mode != "plain" or .esc != null then {why: "a quote that is never closed"}
+    else (if .cur != null then .out + [.cur] else .out end) as $argv
+      | if ($argv | length) == 0 then {why: "no command"} else {argv: $argv} end
+    end;
+
+# step_cmd: a step with `run`, as {kind: "command", text, argv} or
+# {kind: "inline", text, why}, before the first word is looked for.
+def step_cmd:
+  (.run | if type == "string" then . else tojson end | trimmed) as $text
+  | if ($text | test("\n")) then {kind: "inline", text: ($text | squash), why: "a multi-line run block"}
+    else ($text | words) as $w
+      | if $w.why != null then {kind: "inline", text: $text, why: $w.why}
+        else {kind: "command", text: $text, argv: ($w.argv | norm), first: $w.argv[0]}
+        end
+    end;
+# A first word that could name a file under the root: written with a slash,
+# not from the file system root, and never climbing out with `..`.
+def script_shaped: test("/") and (startswith("/") | not) and (test("(^|/)\\.\\.(/|$)") | not);
+
+def cond: if . == null then null elif type == "string" then squash else tojson end;
+def pr_trigger:
+  (.on // .["true"] // null) as $on
+  | if ($on | type) == "string" then $on == "pull_request"
+    elif ($on | type) == "array" then ($on | index("pull_request")) != null
+    elif ($on | type) == "object" then ($on | has("pull_request"))
+    else false end;
+def pr_section:
+  (.on // .["true"] // null) as $on
+  | if ($on | type) == "object" and ($on.pull_request | type) == "object" then $on.pull_request else {} end;
+def has_workdir: (.["working-directory"]? // null) != null;
+def platforms:
+  ((.["runs-on"] // null) | tojson) as $r
+  | ([$r | match("matrix\\.([A-Za-z0-9_-]+)"; "g") | .captures[0].string] | unique) as $keys
+  | (.strategy.matrix? // null) as $m
+  | ($r + " "
+     + (if ($m | type) == "object" then
+          [$keys[] as $k
+           | ($m[$k]? // null),
+             (($m.include? // null) | if type == "array" then map(if type == "object" then (.[$k]? // null) else . end) else . end)]
+          | tojson
+        elif $m == null then ""
+        else ($m | tojson) end)) as $text
+  | [(if ($text | test("ubuntu|linux"; "i")) then "linux" else empty end),
+     (if ($text | test("macos"; "i")) then "macos" else empty end)];
+
+def shaped($wf):
+  need((.doc | type) == "object"; "\($wf): the workflow is not a mapping")
+  | need((.doc.jobs | type) == "object"; "\($wf): jobs is not a mapping")
+  | need(.doc.jobs | all(type == "object"); "\($wf): a job is not a mapping")
+  | need(.doc.jobs | all((has("steps") | not) or ((.steps | type) == "array" and (.steps | all(type == "object"))));
+         "\($wf): a job has steps that are not a list of mappings")
+  | need(.doc.jobs | all(has("steps") or has("uses"));
+         "\($wf): a job has neither steps nor uses");
+
+($map[0]) as $cov
+| ($scripts[0]) as $found
+| try (
+    [$wfs[] | select((.doc | type) != "object" or (.doc | pr_trigger))
+     | .workflow as $wf
+     | shaped($wf)
+     | .doc as $doc
+     | ($doc | pr_section) as $pr
+     | (($doc.defaults.run? // null) | if type == "object" then has_workdir else false end) as $wf_workdir
+     | $doc.jobs | to_entries[]
+     | .key as $id | .value as $job
+     | (($job.defaults.run? // null) | if type == "object" then has_workdir else false end) as $job_workdir
+     | [($job.steps // []) | to_entries[] | select(.value | has("run"))
+        | .key as $i | .value as $step
+        | ($step | step_cmd) as $c
+        | (if $c.kind == "command" and $found != null
+              and (($c.first | script_shaped | not) or (($found | index($c.argv[0])) == null))
+           then {kind: "inline", text: $c.text, why: "its first word, \($c.first), is not a repository script"}
+           else $c end) as $c
+        | {n: ($i + 1), name: ($step.name // null | if . == null then null else tostring end),
+           if: ($step.if // null | cond), kind: $c.kind, text: $c.text,
+           argv: ($c.argv // null), first: ($c.first // null), why: ($c.why // null),
+           workdir: ($step | has_workdir)}
+        | . as $s
+        | if .kind == "command" then
+            . + {unit: (first($cov.units[] | select((.run | norm) == $s.argv) | .id) // null),
+                 setup: any($cov.setup[]; norm == $s.argv)}
+            | . + {near: (if .unit == null and (.setup | not)
+                          then (first($cov.units[] | select((.run | norm)[0] == $s.argv[0]) | .id) // null)
+                          else null end)}
+          else . + {unit: null, setup: false, near: null} end] as $steps
+     | ([$steps[] | select(.kind == "command") | .argv]) as $cmds
+     | (first($cov.hosted_only[]
+              | select(if (.match | has("run")) then (.match.run | norm) as $r | any($cmds[]; . == $r)
+                       elif (.match | has("uses")) then
+                         (($job.uses // null) | type) == "string" and (($job.uses | uses_name) == (.match.uses | uses_name))
+                       else .match.workflow == $wf and .match.job == $id end)
+              | {n, reason}) // null) as $hosted
+     | {workflow: $wf, job: $id, name: ($job.name // null | if . == null then null else tostring end),
+        uses: ($job.uses // null | if . == null then null else tostring end),
+        if: ($job.if // null | cond), platforms: ($job | platforms),
+        filter: (if ($pr.paths | type) == "array" then $pr.paths else null end),
+        paths_ignore: ($pr | has("paths-ignore")),
+        workdir: ($wf_workdir or $job_workdir), hosted_only: $hosted, steps: $steps}]
+    | if $found == null then
+        {candidates: ([.[].steps[] | select(.kind == "command" and (.first | script_shaped)) | .argv[0]] | unique)}
+      else {map: $cov, jobs: .} end
+  ) catch {error: (if type == "string" then . else tostring end)}
+'
+
+# shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
+CCOV_TABLE_JQ='
+def col: if . == null or . == "" then "-" else (tostring | gsub("[\\t\\r\\n]+"; " ")) end;
+($m[0]) as $model
+| (["workflow", "job", "platforms", "job_if", "step", "step_if", "command", "matched", "class"] | join("\t")),
+  ($model.jobs[]
+   | . as $j
+   | [$j.workflow, $j.job, ($j.platforms | join(","))] as $head
+   | if $j.hosted_only != null then
+       $head + [$j.if, null, null, (if $j.uses != null then "uses " + $j.uses else null end),
+                "hosted-only:" + $j.hosted_only.reason, null]
+     elif ($j.steps | length) == 0 then
+       $head + [$j.if, null, null, (if $j.uses != null then "uses " + $j.uses else null end), null, null]
+     else
+       $j.steps[]
+       | . as $s
+       | $head + [$j.if, ($s.name // "#\($s.n)"), $s.if, $s.text,
+                  (if $s.unit != null then $s.unit elif $s.setup then "setup" else null end),
+                  (if $s.unit != null then ($model.map.units[] | select(.id == $s.unit) | .class) else null end)]
+     end
+   | map(col) | join("\t"))
+'
+
+ccov_tools_ok() {
+    local out
+    command -v jq >/dev/null 2>&1 || { echo "ci-coverage: jq is not on PATH" >&2; return 2; }
+    command -v yq >/dev/null 2>&1 || { echo "ci-coverage: yq (mikefarah v4) is not on PATH" >&2; return 2; }
+    out=$(yq --version 2>&1) || { echo "ci-coverage: yq --version failed: $out" >&2; return 2; }
+    case "$out" in
+        *mikefarah*" v4."*|*mikefarah*" 4."*) return 0 ;;
+    esac
+    echo "ci-coverage: the yq on PATH is not mikefarah yq v4 ($out); another yq reads a workflow differently" >&2
+    return 2
+}
+
+ccov_map_load() {
+    local raw out err name row
+    if ! raw=$(verification_map_load "$1" 2>&1); then
+        echo "ci-coverage: no usable map: ${raw#verification-lib: }" >&2
+        return 2
+    fi
+    if ! out=$(jq -c "$LCI_UNITS_DEFS_JQ$CCOV_MAP_JQ" <<<"$raw"); then
+        echo "ci-coverage: could not read the map's coverage" >&2
+        return 2
+    fi
+    err=$(jq -r '.error // empty' <<<"$out")
+    if [ -n "$err" ]; then
+        echo "ci-coverage: no usable map: $err" >&2
+        return 2
+    fi
+    # The names a map may not set are the runner's own list.
+    if name=$(lci_env_refused "$(jq -c '.env' <<<"$out")"); then
+        echo "ci-coverage: no usable map: local_ci.env sets $name, which a map may not set" >&2
+        return 2
+    fi
+    while IFS= read -r row; do
+        [ -n "$row" ] || continue
+        if name=$(lci_env_refused "$(jq -c '.env' <<<"$row")"); then
+            echo "ci-coverage: no usable map: the env of unit $(jq -r '.id' <<<"$row") sets $name, which a map may not set" >&2
+            return 2
+        fi
+    done <<EOF
+$(jq -c '.units[] | select(.env != {}) | {id, env}' <<<"$out")
+EOF
+    printf '%s\n' "$out"
+}
+
+ccov_workflows_load() {
+    local root out wf dir abs rel json line
+    root=$(CDPATH='' cd "$1" 2>/dev/null && pwd -P) || { echo "ci-coverage: no such root: $1" >&2; return 2; }
+    out=$2
+    shift 2
+    : > "$out" || { echo "ci-coverage: could not write $out" >&2; return 2; }
+    for wf in "$@"; do
+        if [ ! -f "$wf" ]; then
+            echo "ci-coverage: no such workflow: $wf" >&2
+            return 2
+        fi
+        dir=$(CDPATH='' cd "$(dirname "$wf")" 2>/dev/null && pwd -P) || { echo "ci-coverage: could not enter the directory of $wf" >&2; return 2; }
+        abs="$dir/$(basename "$wf")"
+        rel=${abs#"$root"/}
+        if ! json=$(yq -o=json '.' "$wf" 2>&1); then
+            echo "ci-coverage: could not read $rel: $json" >&2
+            return 2
+        fi
+        if ! line=$(printf '%s\n' "$json" | jq -cs --arg w "$rel" \
+                'if length == 1 then {workflow: $w, doc: .[0]} else error("not one document") end' 2>/dev/null); then
+            echo "ci-coverage: could not read $rel: it is not one YAML document" >&2
+            return 2
+        fi
+        printf '%s\n' "$line" >> "$out" || { echo "ci-coverage: could not write $out" >&2; return 2; }
+    done
+    return 0
+}
+
+# ccov_model_pass <map json file> <workflows file> <scripts file>: one run
+# of the join; prints its answer or returns 2 with the reason.
+ccov_model_pass() {
+    local out err
+    if ! out=$(jq -cn --slurpfile map "$1" --slurpfile wfs "$2" --slurpfile scripts "$3" "$CCOV_MODEL_JQ"); then
+        echo "ci-coverage: could not read the workflows" >&2
+        return 2
+    fi
+    err=$(jq -r '.error // empty' <<<"$out")
+    if [ -n "$err" ]; then
+        echo "ci-coverage: could not read the workflows: $err" >&2
+        return 2
+    fi
+    printf '%s\n' "$out"
+}
+
+ccov_model() {
+    local root map=$2 wfs=$3 tmp first found word rc=0
+    root=$(CDPATH='' cd "$1" 2>/dev/null && pwd -P) || { echo "ci-coverage: no such root: $1" >&2; return 2; }
+    tmp=$(mktemp "${TMPDIR:-/tmp}/ci-coverage-scripts.XXXXXX") || { echo "ci-coverage: mktemp failed" >&2; return 2; }
+    # jq can't look at the file system, so the join runs twice: once to list
+    # the first words that could be scripts, and again knowing which are.
+    echo null > "$tmp"
+    if ! first=$(ccov_model_pass "$map" "$wfs" "$tmp"); then
+        rm -f "$tmp"
+        return 2
+    fi
+    found=""
+    while IFS= read -r word; do
+        [ -n "$word" ] || continue
+        [ -f "$root/$word" ] && found="$found$word"$'\n'
+    done <<EOF
+$(jq -r '.candidates[]' <<<"$first")
+EOF
+    printf '%s' "$found" | jq -Rsc 'split("\n") | map(select(length > 0))' > "$tmp" || rc=2
+    if [ "$rc" -eq 0 ]; then
+        ccov_model_pass "$map" "$wfs" "$tmp" || rc=2
+    fi
+    rm -f "$tmp"
+    return "$rc"
+}
+
+ccov_table() {
+    jq -rn --slurpfile m "$1" "$CCOV_TABLE_JQ" || { echo "ci-coverage: could not print the table" >&2; return 2; }
+}
+
+ccov_read() {
+    local root=$1 map=$2 dir rc=0
+    shift 2
+    ccov_tools_ok || return 2
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/ci-coverage.XXXXXX") || { echo "ci-coverage: mktemp failed" >&2; return 2; }
+    ccov_map_load "$map" > "$dir/map.json" \
+        && ccov_workflows_load "$root" "$dir/wfs.jsonl" "$@" \
+        && ccov_model "$root" "$dir/map.json" "$dir/wfs.jsonl" > "$dir/model.json" \
+        && ccov_table "$dir/model.json" \
+        || rc=2
+    rm -rf "$dir"
+    return "$rc"
+}

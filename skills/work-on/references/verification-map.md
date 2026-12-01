@@ -49,7 +49,9 @@ before producing a result, or a change the map selects nothing for all fail clos
 
 ## The file
 
-The map is one JSON object with six top-level fields:
+The map is one JSON object with ten top-level fields. The gate reads the first six; the
+last four belong to the local runner and the coverage drift check, and the gate ignores
+them (see [The local runner's sections](#the-local-runners-sections)):
 
 | Field | Type | Required | Meaning |
 |-------|------|----------|---------|
@@ -59,6 +61,10 @@ The map is one JSON object with six top-level fields:
 | `default` | array of ids | no | The command ids run when a changed path matches no entry. |
 | `build_output` | array of paths | no | The repository's build output, as literal repo-relative paths. Verification never reads it; see [`build_output`](#build_output). |
 | `always_required` | array of objects | no | The hosted checks `ci_monitor` waits on whatever a change touches, beside the selected commands' `hosted` twins. Its presence turns on the relevant-checks wait; see [Waiting only on relevant checks](#waiting-only-on-relevant-checks). Selection never reads it. |
+| `coverage` | array of objects | no | The units `scripts/local-ci.sh` runs, each one check a hosted pull-request job also runs. See [`coverage`](#coverage). |
+| `hosted_only` | array of objects | no | The hosted jobs that have no unit, each with a reason from a fixed list. See [`hosted_only`](#hosted_only). |
+| `tools` | object | no | The tool versions a unit may require, keyed by a tool name. See [`tools`](#tools). |
+| `local_ci` | object | no | The local runner's settings for this repository. See [`local_ci`](#local_ci). |
 
 ### `entries`
 
@@ -165,6 +171,124 @@ read `build_output` to learn what in a tree is disposable. The field is a contra
 readers: it isn't renamed or changed in meaning without a change to the schema string,
 which stays `shirabe-verification-map/v1`. Adding the field didn't need a new string,
 because a reader that predates it ignores an unknown top-level field.
+
+## The local runner's sections
+
+`coverage`, `hosted_only`, `tools` and `local_ci` describe a repository's hosted pull-request
+checks so that one command, `scripts/local-ci.sh`, can run the same checks on a workstation,
+and so that `scripts/check-ci-coverage.sh` can fail when the workflows and the map stop
+agreeing. Their readers are those two scripts and `scripts/ci-coverage-lib.sh`, which holds
+them to the field rules below; the rules themselves are defined once, in
+`scripts/local-ci/units.sh`.
+
+The gate reads none of the four. A map that carries them selects the same commands and
+settles on the same verdict as the same map without them, and a supervisor installed before
+they existed keeps reading the file: the schema string stays `shirabe-verification-map/v1`.
+`skills/work-on/scripts/verification-map-sections_test.sh` holds the supervisor to that.
+Everything above keeps its meaning. In particular `hosted` is still a command's own field: it
+says a hosted job may stand in for that local command, and it names the job by its display
+name. A coverage unit is matched to hosted jobs another way, by what the job runs, and
+neither field reads the other.
+
+### `coverage`
+
+An array of units. A unit is one check: an argument array the local runner starts from the
+root of a clean copy of the tested commit, and that a hosted job starts with the same
+arguments.
+
+| Field | Type | Default | Meaning |
+|-------|------|---------|---------|
+| `id` | string | required | The unit's name: letters, digits, dots, underscores and dashes, starting with a letter or digit. No two units share one. |
+| `run` | array of strings | required | The argv, started from the repository root with no shell. `run[0]` is a script in the repository. |
+| `class` | string | `linux-bound` | Which platforms a run has to cover; one of the three classes below. |
+| `reason` | string | absent | Why the class is right. A `neutral` unit must give one that isn't empty. |
+| `tools` | array of names | `[]` | The entries of the map's `tools` section the unit needs. Each name must be pinned there. A unit whose tool is missing or at another version is not run. |
+| `tree_only` | boolean | `true` | Whether the unit's result depends on the tested tree alone. `false` marks a unit that also reads something outside it, an advisory database for example, so the same commit can give another result later. |
+| `paths` | array of globs | absent | The unit runs only when the change touches a matching path; absent, it always runs. It is the hosted workflow's pull-request path filter, the same globs in the same order, and absent where the workflow has none. |
+| `sliced_by` | string | absent | The environment variable hosted jobs set to split this unit across several jobs. The local runner runs the unit whole. |
+| `container` | string | absent | An image named by digest (`<name>@sha256:<64 hex digits>`), for a unit that needs root. The runner starts the unit in a disposable container from that image and reports it as not run when there is no container runtime. A unit with a `container` declares no `tools`: the image is its pin. |
+| `env` | object | `{}` | Variables added to the unit's environment after `local_ci.env`: names to one-line strings. |
+| `timeout_secs` | integer | `1800` | The unit's deadline in seconds, from 1 to `3600`. |
+| `max_procs` | integer | `256` | The most processes the unit's process group may hold at once. |
+
+The three classes:
+
+- **`neutral`**: the operating system can't change the result, so a run on any platform
+  covers the unit. The unit says why in `reason`.
+- **`per-platform`**: the result can differ by platform, and hosted CI runs the unit on Linux
+  and on macOS. A local run covers the leg of the platform it ran on.
+- **`linux-bound`**: the unit is run on Linux only, and only a Linux run covers it. A unit
+  with no `class` is `linux-bound`.
+
+### `hosted_only`
+
+An array of entries, each accounting for hosted jobs that have no unit because they can't be
+run on a workstation. An entry has two fields, `match` and `reason`.
+
+`match` is an object in one of three shapes:
+
+- `{"run": [<argument>, ...]}`: every job with a step that runs exactly this command.
+- `{"uses": "<workflow>"}`: every job that calls this reusable workflow. A trailing `@<ref>`
+  is set aside on both sides.
+- `{"workflow": "<path>", "job": "<id>"}`: the one job with that id in that workflow file.
+
+`reason` is one of six fixed words:
+
+| Reason | The job |
+|--------|---------|
+| `pr-state` | reads the pull request itself: its body, labels, title or reviews |
+| `secret` | needs a secret a workstation doesn't hold |
+| `write-token` | writes to the repository or the pull request with the run's token |
+| `runner-timing` | measures the hosted runner's own speed or limits |
+| `clean-install` | checks an install on a machine that has never had the tool |
+| `required-check` | is the job branch protection requires, and reports on the others |
+
+Any other reason is a finding of the drift check.
+
+### `tools`
+
+An object keyed by tool name (letters, digits, dots, underscores and dashes). Each value pins
+one tool:
+
+| Field | Type | Required | Meaning |
+|-------|------|----------|---------|
+| `version` | string | yes | The version a unit that names the tool runs with. |
+| `probe` | array of strings | yes | The argv that prints the installed version, for example `["cargo", "nextest", "--version"]`. |
+| `sha256` | string | no | The digest of the downloaded archive, 64 hex digits, for a tool an install script downloads. |
+
+The runner installs nothing. Before a unit runs it starts each named tool's probe and
+compares what it prints with `version`; a tool that is missing or at another version leaves
+the unit not run.
+
+### `local_ci`
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `repository` | string (`owner/name`) | The GitHub repository whose default branch the tested commit is merged with. |
+| `env` | object | Variables every unit sees: names to one-line strings. Neither it nor a unit's `env` may set `PATH`, `HOME`, `TMPDIR`, `BASH_ENV`, `ENV`, or a name starting `LD_` or `DYLD_`. |
+| `min_free_gb` | integer | The free disk a run needs before it clones anything, in whole gigabytes from 0 to 100000. `5` when absent. |
+| `setup` | array of argument arrays | Commands a hosted job runs to prepare itself that are no check, an install script for example. The drift check accepts a step that runs one; the local runner doesn't run them. |
+
+### What the drift check holds
+
+`scripts/check-ci-coverage.sh` reads every workflow with a `pull_request` trigger and compares
+its jobs with these sections. It matches a step to a unit by script path and argument array,
+never by a job's id or display name, so a renamed job changes nothing and an edited command
+is a finding.
+
+1. A job a `hosted_only` entry matches is accounted for and read no further.
+2. In any other job, every `run:` step is one command whose first word is a repository
+   script, and that command is a unit's `run` or a `local_ci.setup` entry. A multi-line
+   step, a step the shell would have to interpret, and a command that starts with anything
+   else are findings.
+3. Every unit's `run` is a step of at least one such job.
+4. A job with a macOS runner runs only `per-platform` units, and a `per-platform` unit has a
+   job on Linux and a job on macOS.
+5. A `neutral` unit gives a reason, and a `hosted_only` entry gives one of the six.
+6. A unit's `paths` is its workflow's pull-request path filter.
+
+`scripts/check-ci-coverage.sh --table` prints what it read: one line per step with its job,
+platforms, conditions and the unit it matched.
 
 ## How the commands run
 
