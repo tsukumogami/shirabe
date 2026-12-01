@@ -184,6 +184,21 @@ refused "a decision row without its reason is refused" "recommendation and reaso
 jq '.decisions[0].recommendation = ""' "$T/dec.json" > "$T/dec-norec.json"
 refused "a decision row without its recommendation is refused" "recommendation and reason" "${MO[@]}" "$T/dec-norec.json"
 
+# A question-held entry keeps its wording in koto, not the record: the pick
+# facts carry its identity, and koto's wording when it could be read.
+jq '.decisions[0] += {identity: "coord-a/2", recommendation: "", reason: "", wording: "unread"}' "$T/dec.json" > "$T/dec-held.json"
+OUT=$(bash "$V" "${MO[@]}" "$T/dec-held.json" 2> "$T/err"); RC=$?
+[ "$RC" = 0 ] && ok "a question-held row with no wording in the record still renders the table" \
+    || bad "a question-held row with no wording in the record still renders the table" "exit $RC: $(cat "$T/err")"
+grep -qF "| Blocked on you | Ship without the arm64 build? | N/A | N/A | decide | koto's wording for question \`coord-a/2\` couldn't be read |" <<<"$OUT" \
+    && ok "  ... and says plainly that koto's wording couldn't be read" || bad "  ... and says plainly that koto's wording couldn't be read" "$OUT"
+grep -qF 'recommended: , because' <<<"$OUT" \
+    && bad "  ... never an empty recommendation" "$OUT" || ok "  ... never an empty recommendation"
+jq '.decisions[0] += {identity: "coord-a/2", recommendation: "wait", reason: "the release requires it", wording: "koto"}' "$T/dec.json" > "$T/dec-worded.json"
+OUT=$(bash "$V" "${MO[@]}" "$T/dec-worded.json" 2> "$T/err")
+grep -qF '| Blocked on you | Ship without the arm64 build? | N/A | N/A | decide | recommended: wait, because the release requires it |' <<<"$OUT" \
+    && ok "a question-held row with koto's wording renders it" || bad "a question-held row with koto's wording renders it" "$OUT $(cat "$T/err")"
+
 # Pauses: a line above the table, the paused rows saying so, the table unchanged.
 jq '.pauses = [{standing: "s4", kind: "pause", on: "all", until: "time 2026-10-07T14:00Z", what: "x", owner: "the human", relayed_by: "the process owner", set: "2026-10-01T19:37Z", state: "in-force"},
                {standing: "s5", kind: "pause", on: "Feature 9", until: "lifted", what: "y", owner: "the human", relayed_by: "", set: "2026-10-02T13:10Z", state: "met"}]
