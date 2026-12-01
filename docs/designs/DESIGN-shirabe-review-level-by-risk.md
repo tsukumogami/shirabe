@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   /work-on's light review level almost never fires. The shipped rules let a
   change reach it only when every path is documentation or a test, every
@@ -10,13 +10,48 @@ problem: |
   every panel, and a fix after an approved verdict re-runs seats whose
   verdict the fix didn't touch, in /work-on, in /design's final review and
   at the coordinator's land step alike.
+decision: |
+  Keep the light cap at 200 lines and 5 files and widen it to docs, test,
+  executable and a new fallback class, other, that every unnamed path falls
+  into, so a small source change gets one seat in any repository with no
+  rule file of its own; instruction files stay out. CI, security and
+  template paths keep the full panel at any size, the shipped risk rows
+  widen to cover build, release, hook, auth and credential paths, path
+  matching folds case, and a repository adds its own risk classes in an
+  additive local rules file read from the default-branch tip, which can
+  only tighten. The pragmatic seat, both structural-format seats and the
+  separate Phase 5 security researcher leave the default path, each check
+  given a home. After a passing verdict a fix is confirmed by one run on
+  the delta while passed seats carry their verdicts, under one list of
+  full-round triggers shared by /work-on, /execute, the document juries and
+  the land step, which recomputes the level from the pull request's own
+  files and takes its minimum seats from that level. `review-level.sh
+  report` reads the light share and blocking rate over two weeks, and a
+  one-in-five audit plus a rate trip unwind the cap class by class.
+rationale: |
+  The review records of work-on runs from 2026-10-10 to 2026-11-30 show
+  why light fired on 20 of 887 runs: the cap admitted only documentation
+  and tests, unclassified source blocked it, the widening gate couldn't
+  pass, and the land step couldn't take a one-seat round. Small runs in
+  the executable class blocked on 2% of runs, the same seat question the
+  light seat asks, while instruction files blocked more often and carry
+  the most common blocking finding, spec drift, so they stay out. The
+  leaving seats either blocked on 1% of seat-runs or repeated a check
+  another seat or a deterministic check already makes. Carrying verdicts
+  across a confirmed delta extends what /work-on's re-verifier already
+  does, and removes the repeated rounds that cost one design run fourteen
+  full rounds, while every risky path keeps its gate because the triggers,
+  the land recompute and the rules a branch can't edit all read the same
+  classes. Rejected: listing source layouts, a local file that can loosen
+  review, keeping leaving seats at full only, and widening land freshness
+  to accept an unreviewed delta.
 ---
 
 # DESIGN: Review level by size and path risk
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
@@ -449,7 +484,7 @@ Four seats leave:
   seat failed 44% of 90 rounds, mostly on those rules, with a researcher's
   section in front of it, so the extra pass wasn't preventing failures.
   Phase 5 now writes the section inline to those four questions, keeps its
-  three outcomes, and still ingests `research/phase5_security.md` so resume
+  three outcomes, and still stores its result under the Phase 5 session key so resume
   doesn't change. Phase 6's security seat stays the gate.
 
 Architect (2.5%) stays as the only seat that judges layering, interface
@@ -1214,7 +1249,7 @@ of the default branch. A second edit to a `full`-floor path the round
 already reviewed carries only while the delta stays within 40 lines
 (row 10), with one confirming run.
 
-**`jury-scope.sh`.** `record` writes `research/phase<N>_round.json` as
+**`jury-scope.sh`.** `record` stores the round as a session key of the document skill, shaped
 `{head, seats: {<seat>: {verdict, head, run}}, deltas: []}`. `plan ...
 --return <rerun|loop_back|revise:<phase>>` prints `full <reason>` (removing
 every jury key) or `delta <seats>` (removing only those). `round` emits the
