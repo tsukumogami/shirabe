@@ -37,11 +37,15 @@
 #       only when the version found equals it, character for character: a
 #       pin is written as lci_tools_version reads the probe's output. A tool
 #       is probed once per run: the answer is kept under <cache dir> and read
-#       back on a later call.
+#       back on a later call. Whoever can write to <cache dir> can answer for
+#       a tool, so the runner keeps it where no unit is given a path, probes
+#       every tool before the first unit starts, and reads the answers into
+#       its own memory then (lci_tools_found), never from a file afterwards.
 #
 #   lci_tools_found <cache dir>
 #       Prints a JSON object of every tool probed so far, name to
-#       {"pinned": ..., "found": ...}, `found` null for a tool with none.
+#       {"pinned": ..., "found": ..., "why": ...}: `found` is null for a tool
+#       with none, and `why` says why, null when a version was found.
 #
 # Written for the bash 3.2 floor, without `set -e`.
 
@@ -131,8 +135,8 @@ lci_tools_found() {
     for f in "$1"/*.pinned; do
         [ -f "$f" ] || continue
         name=${f##*/}; name=${name%.pinned}
-        out=$(jq -c --arg n "$name" --arg p "$(cat "$f")" --arg v "$(cat "$1/$name.found")" \
-            '. + {($n): {pinned: $p, found: (if $v == "" then null else $v end)}}' <<<"$out") || return 1
+        out=$(jq -c --arg n "$name" --arg p "$(cat "$f")" --arg v "$(cat "$1/$name.found")" --arg w "$(cat "$1/$name.why")" \
+            '. + {($n): {pinned: $p, found: (if $v == "" then null else $v end), why: (if $w == "" then null else $w end)}}' <<<"$out") || return 1
     done
     printf '%s\n' "$out"
 }

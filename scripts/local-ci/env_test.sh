@@ -158,24 +158,23 @@ if [ "$(entry LANG)" = "$(lci_env_locale)" ] && [ "$(entry LC_ALL)" = "$(lci_env
     pass "LANG and LC_ALL are the locale this host has"
 else fail "LANG [$(entry LANG)] LC_ALL [$(entry LC_ALL)], host locale [$(lci_env_locale)]"; fi
 
-echo "--- a fresh HOME and TMPDIR for each unit"
-echo left > "$RUN/home/left"
-echo left > "$RUN/tmp/left"
-# A directory nested in the deepest run directory the declaration names.
-GH_REL=""
-for pair in $LCI_ENV_RUN_DIRS; do
-    case "$pair" in GH_CONFIG_DIR=*) GH_REL=${pair#*=} ;; esac
-done
-mkdir -p "$RUN/$GH_REL/deep"
-if [ -n "$GH_REL" ] && lci_env_fresh "$RUN" && [ ! -e "$RUN/home/left" ] && [ ! -e "$RUN/tmp/left" ] && [ ! -e "$RUN/$GH_REL/deep" ]; then
-    pass "lci_env_fresh empties the run directories a unit writes to"
-else fail "lci_env_fresh left a unit's files behind"; fi
+echo "--- the directories a unit is given"
+# The runner makes a unit's directory anew for each unit, so the set only
+# names the directories and lci_env_dirs makes them.
+if [ -z "$(ls -A "$RUN")" ]; then pass "lci_env_start makes nothing in the unit's directory"
+else fail "lci_env_start made [$(ls -A "$RUN")]"; fi
+lci_env_dirs "$RUN"
+RC=$?
 OK=1
 for pair in $LCI_ENV_RUN_DIRS; do
     [ -d "$RUN/${pair#*=}" ] || OK=0
+    [ "$(entry "${pair%%=*}")" = "$RUN/${pair#*=}" ] || OK=0
 done
-if [ "$OK" -eq 1 ]; then pass "and makes each of them again, empty"
-else fail "lci_env_fresh did not make the run directories again"; fi
+if [ "$RC" -eq 0 ] && [ "$OK" -eq 1 ] && [ -z "$(find "$RUN" -type f)" ]; then pass "lci_env_dirs makes each declared directory, empty, where the set names it"
+else fail "lci_env_dirs: rc $RC [$(ls -A "$RUN")]"; fi
+: > "$WORKDIR/not-a-dir"
+if ! lci_env_dirs "$WORKDIR/not-a-dir" 2>/dev/null; then pass "lci_env_dirs returns nonzero when a directory can't be made"
+else fail "lci_env_dirs made directories under a file"; fi
 OK=1
 for pair in $LCI_ENV_FIXED; do
     [ "$(entry "${pair%%=*}")" = "${pair#*=}" ] || OK=0

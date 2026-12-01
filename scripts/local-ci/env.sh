@@ -30,10 +30,11 @@
 #                            An older macOS has no C.UTF-8. The one used is
 #                            left in LCI_ENV_LOCALE_USED, and the runner
 #                            prints and records it.
-#   LCI_ENV_RUN_DIRS         NAME=path pairs, each path relative to the run's
-#                            throwaway directory, so a unit's home, temporary
-#                            directory and configuration directories are
-#                            removed with the run.
+#   LCI_ENV_RUN_DIRS         NAME=path pairs, each path relative to the
+#                            directory a unit is given, which is made for the
+#                            unit and removed after it, so a unit's home,
+#                            temporary directory and configuration
+#                            directories are its own.
 #   LCI_ENV_TOOLCHAIN_HOMES  NAME=path pairs for the toolchain manager, each
 #                            path relative to the caller's home directory. A
 #                            unit's home is a throwaway, so the manager would
@@ -68,17 +69,18 @@
 #       takes 2 as a refusal too: the check fails closed.
 #   lci_env_path <platform> <tool directories, one per line>
 #       Prints the search path.
-#   lci_env_start <run dir> <platform> <tool directories> <shared build dir or empty>
-#       Makes the run directories and leaves the declared set in the array
-#       LCI_ENV, one NAME=value per element, and the search path in
-#       LCI_ENV_PATH. Returns 2 with a message when a directory can't be made.
+#   lci_env_start <unit dir> <platform> <tool directories> <shared build dir or empty>
+#       Leaves the declared set in the array LCI_ENV, one NAME=value per
+#       element, and the search path in LCI_ENV_PATH. <unit dir> is the
+#       directory a unit is given, which the paths of LCI_ENV_RUN_DIRS are
+#       under; it makes nothing there.
 #   lci_env_locale
 #       Prints the locale a unit gets on this host.
-#   lci_env_fresh <run dir>
-#       Removes the run directories of LCI_ENV_RUN_DIRS and makes them again,
-#       empty, so a unit starts with a home and a temporary directory no
-#       earlier unit wrote to. Returns 2 with a message when one can't be
-#       removed or made.
+#   lci_env_dirs <unit dir>
+#       Makes the directories of LCI_ENV_RUN_DIRS under <unit dir>, which the
+#       runner makes anew for each unit, so a unit starts with a home and a
+#       temporary directory nothing has written to. Returns 2 with a message
+#       when one can't be made.
 #   lci_env_overlay <json object of strings>
 #       Applies the object's entries to LCI_ENV.
 #   lci_env_print [<suffix>]
@@ -189,10 +191,6 @@ lci_env_start() {
     done
     for pair in $LCI_ENV_RUN_DIRS; do
         name=${pair%%=*}; rel=${pair#*=}
-        if ! mkdir -p "$run/$rel"; then
-            echo "local-ci: could not make $run/$rel" >&2
-            return 2
-        fi
         LCI_ENV[${#LCI_ENV[@]}]="$name=$run/$rel"
     done
     LCI_ENV_PATH=$(lci_env_path "$platform" "$tool_dirs")
@@ -211,25 +209,14 @@ lci_env_start() {
     return 0
 }
 
-lci_env_fresh() {
-    local run=$1 pair rel
-    # Removed in the declaration's order and made again in it: a later
-    # directory can sit inside an earlier one.
+lci_env_dirs() {
+    local dir=$1 pair rel
+    # In the declaration's order: a later directory can sit inside an
+    # earlier one.
     for pair in $LCI_ENV_RUN_DIRS; do
         rel=${pair#*=}
-        [ -e "$run/$rel" ] || continue
-        # A unit can leave directories it made read-only, as a module cache
-        # does; they are this user's, so they are opened and removed.
-        if ! rm -rf "${run:?}/$rel" 2>/dev/null \
-            && ! { chmod -R u+rwx "$run/$rel" 2>/dev/null; rm -rf "${run:?}/$rel" 2>/dev/null; }; then
-            echo "local-ci: could not empty $run/$rel before the next unit; an earlier unit may have left files there that only root can remove" >&2
-            return 2
-        fi
-    done
-    for pair in $LCI_ENV_RUN_DIRS; do
-        rel=${pair#*=}
-        if ! mkdir -p "$run/$rel"; then
-            echo "local-ci: could not make $run/$rel" >&2
+        if ! mkdir -p "$dir/$rel"; then
+            echo "local-ci: could not make $dir/$rel" >&2
             return 2
         fi
     done

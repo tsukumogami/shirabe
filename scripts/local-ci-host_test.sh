@@ -345,6 +345,11 @@ else fail "missing tool: the wrong units ran"; fi
 if [ "$(jq -r '.tools.pintool.found' "$(record)")" = null ] && [ "$(jq -r '.exit_code' "$(record)")" = 13 ]; then
     pass "the record says the tool was not found"
 else fail "record for a missing tool: [$(jq -c '{tools, exit_code}' "$(record)")]"; fi
+if [ "$(jq -r '.tools.pintool.pinned' "$(record)")" = 1.2.3 ] && [ "$(jq -r '.tools.pintool.why' "$(record)")" = "pintool is not on the unit's search path" ] \
+    && [ "$(jq -r '.outcome' "$(record)")" = incomplete ] \
+    && [ "$(jq -r '.units[0].reason' "$(record)")" = "tool pintool: pinned 1.2.3, found none (pintool is not on the unit's search path)" ]; then
+    pass "the record holds the pin beside what was found, why nothing was, the outcome incomplete and a reason that stands alone"
+else fail "record for a missing tool: [$(jq -c '{tools, outcome, units}' "$(record)")]"; fi
 pintool 1.2.3
 
 push_map "$PINNED | .coverage[1].tools = [\"unpinned\"]"
@@ -482,6 +487,36 @@ if [ "$RC" -eq 13 ] && has_line "$OUT" '^unit one +neutral +not-run +0s  needs a
 else fail "no runtime: rc $RC [$OUT] [$ERR]"; fi
 if ! ran one && ran two; then pass "the container unit is never run outside a container"
 else fail "no runtime: the wrong units ran"; fi
+
+# Under podman the container keeps the invoking user's id only when podman
+# runs rootless, which podman itself says.
+# podman_stub <true|false>: a podman that answers `info` with that word and
+# records the arguments of any other call.
+podman_stub() {
+    cat > "$STUBS/podman" <<EOF
+#!/bin/sh
+if [ "\$1" = info ]; then echo "$1"; exit 0; fi
+: > "$WORKDIR/podman.args"
+for a in "\$@"; do printf '%s\n' "\$a" >> "$WORKDIR/podman.args"; done
+exit 0
+EOF
+    chmod +x "$STUBS/podman"
+}
+podman_stub true
+RUN_PATH="$STUBS:$BARE_BIN"
+run_ci "$WORK"
+if [ "$RC" -eq 0 ] && grep -Fxq -- '--userns=keep-id' "$WORKDIR/podman.args" \
+    && [ "$(awk 'prev == "--user" { print } { prev = $0 }' "$WORKDIR/podman.args")" = "$(id -u):$(id -g)" ]; then
+    pass "rootless podman is told to keep the invoking user's id"
+else fail "rootless podman: rc $RC [$(tr '\n' ' ' < "$WORKDIR/podman.args" 2>/dev/null)] [$ERR]"; fi
+podman_stub false
+run_ci "$WORK"
+if [ "$RC" -eq 0 ] && ! grep -q -- '--userns' "$WORKDIR/podman.args" \
+    && [ "$(awk 'prev == "--user" { print } { prev = $0 }' "$WORKDIR/podman.args")" = "$(id -u):$(id -g)" ]; then
+    pass "podman that does not run rootless is given the user and no user namespace flag"
+else fail "rootful podman: rc $RC [$(tr '\n' ' ' < "$WORKDIR/podman.args" 2>/dev/null)] [$ERR]"; fi
+RUN_PATH=""
+rm -f "$STUBS/podman" "$WORKDIR/podman.args"
 
 push_map '.coverage[0].container = "ubuntu:24.04"'
 run_ci "$WORK"
@@ -726,7 +761,7 @@ else fail "record platform: [$(jq -c '{platform, platform_override, platform_una
 if has_line "$OUT" "^local-ci: LOCAL_CI_PLATFORM is set, so the run answers for linux; this machine reports $(uname -s)\$"; then
     pass "the report says the platform was overridden, and the real one"
 else fail "no report line for the platform override: [$OUT]"; fi
-if [ "$(jq -c '[.units[].platform] | unique' "$REC")" = '[null]' ]; then pass "a unit with one leg has no platform in its record line"
+if [ "$(jq -c '[.units[].platform] | unique' "$REC")" = '["linux"]' ]; then pass "a unit with one leg has the platform it answers for in its record line, never null"
 else fail "record unit platforms: [$(jq -c '[.units[].platform]' "$REC")]"; fi
 run_ci "$WORK" --unit two --unit one
 if [ "$(jq -c '.selection' "$(record)")" = '{"mode":"named","units":["two","one"]}' ]; then
@@ -742,7 +777,7 @@ else fail "no override: [$(jq -c '{platform, platform_override}' "$(record)")]";
 push_map '.coverage[1] = {"id": "two", "run": ["ci/two.sh"], "class": "per-platform", "reason": "one leg each"}'
 run_ci "$WORK"
 REC=$(record)
-if [ "$(jq -c '[.units[] | [.id, .platform, .outcome]]' "$REC")" = '[["one",null,"passed"],["two","linux","failed"],["two","macos","not-covered"]]' ]; then
+if [ "$(jq -c '[.units[] | [.id, .platform, .outcome]]' "$REC")" = '[["one","linux","passed"],["two","linux","failed"],["two","macos","not-covered"]]' ]; then
     pass "a per-platform unit's record lines keep the map's id, with the leg in platform"
 else fail "record legs: [$(jq -c '.units' "$REC")]"; fi
 if has_line "$OUT" '^unit two@linux +per-platform +failed ' && has_line "$OUT" '^unit two@macos +per-platform +not-covered '; then

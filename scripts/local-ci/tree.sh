@@ -53,9 +53,10 @@
 #         LCI_PUSH_URL      its push URL, as configured
 #
 #   lci_tree_prepare <source> <default url> <dir>
-#       Builds the tested tree in <dir>, which must not exist, from the
-#       variables lci_tree_resolve left:
-#         1. clones <source> into <dir> with no hard links, no checkout, no
+#       Builds the run's pristine repository in <dir>, which must not exist,
+#       from the variables lci_tree_resolve left. It is a bare repository no
+#       unit is given: every unit's tree is a clone of it (lci_tree_unit).
+#         1. clones <source> into <dir>, bare, with no hard links, no
 #            template directory and hooks off. With LCI_FETCH_URL set (ref)
 #            it then fetches LCI_FETCH_REF from there, always, and returns 2
 #            when what arrives isn't LCI_COMMIT: the branch moved since it
@@ -67,39 +68,41 @@
 #            whose first parent is the default branch's head and whose
 #            second is the tested commit, the commit a hosted pull-request
 #            run checks out;
-#         4. points the clone's `origin` at <default url> and removes every
-#            ref the clone copied from <source>, leaving one,
-#            refs/remotes/origin/<default branch>, at the default branch's
-#            head as fetched: a unit sees the repository's remote and its
-#            default branch as the run merged it, and none of the invoking
-#            checkout's branches, tags or remotes;
-#         5. checks that commit out, detached.
-#       The clone keeps the whole history of both commits. A hosted checkout
-#       at its default depth holds the merge commit alone, so a unit that
-#       reads history passes here where such a job fails until its workflow
-#       fetches more.
+#         4. removes every ref the clone copied from <source> and leaves
+#            HEAD at the merge commit, detached, so a clone of <dir> starts
+#            with no branch or tag of the invoking checkout;
+#         5. takes write permission off everything in <dir>. A unit runs as
+#            the same user, so this is a guard against a stray write and not
+#            a lock.
+#       The repository keeps the whole history of both commits. A hosted
+#       checkout at its default depth holds the merge commit alone, so a
+#       unit that reads history passes here where such a job fails until its
+#       workflow fetches more.
 #       Returns 12 when the commit conflicts with the default branch, naming
 #       the conflicting paths, and 2 when a step can't be done (the URL
 #       doesn't answer, the two share no history). On 0 it leaves:
 #         LCI_DEFAULT_BRANCH   the default branch's name
 #         LCI_DEFAULT_COMMIT   its head, as fetched
 #         LCI_MERGE_BASE       the merge base of the two
-#         LCI_MERGE_COMMIT     the merge commit that is checked out
+#         LCI_MERGE_COMMIT     the merge commit
+#         LCI_TREE_ORIGIN      <default url>, the origin of every unit's tree
 #
-#   lci_tree_reset <dir> <commit>
-#       Puts the tested tree back as lci_tree_prepare left it, before a unit
-#       starts: origin and the one ref as step 4 leaves them, a forced,
-#       detached checkout of <commit> (the merge commit), a hard reset of the
-#       index, and a clean that removes untracked and ignored files. What an
-#       earlier unit built, wrote or edited in the tree, and any branch or
-#       tag it made, is gone, as it is between two hosted jobs. Of the
-#       repository's configuration file only origin's URL is put back: a
-#       second remote or a setting a unit added there stays. It needs the
-#       tree lci_tree_prepare made in this shell, whose origin it kept in
-#       LCI_TREE_ORIGIN, and returns 2 without one. Its git starts with none
-#       of the caller's environment and with hooks off, since a unit may have
-#       left a hook or a configured command in the tree. Returns 2 with a
-#       message when the tree can't be put back.
+#   lci_tree_unit <pristine dir> <dir>
+#       Makes one unit's tree in <dir>, which must not exist, from the
+#       repository lci_tree_prepare built in this shell:
+#         1. clones <pristine dir> with no hard links, so nothing in the
+#            tree shares a file with the pristine repository or with another
+#            unit's tree, no template directory and hooks off;
+#         2. points the clone's `origin` at LCI_TREE_ORIGIN and leaves one
+#            ref, refs/remotes/origin/<default branch>, at the default
+#            branch's head as fetched: a unit sees the repository's remote
+#            and its default branch as the run merged it, and none of the
+#            invoking checkout's branches, tags or remotes;
+#         3. checks the merge commit out, detached.
+#       Every unit's tree is made this way, the first included, so each is
+#       what the preparation gives and nothing an earlier unit wrote, in the
+#       tree or in its repository, can be in it. Submodules are never
+#       initialised. Returns 2 with a message when a step can't be done.
 #
 # The caller's environment decides which repository git reads: a caller that
 # may run inside a git hook unsets GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE
@@ -119,8 +122,8 @@ LCI_DEFAULT_BRANCH=""
 LCI_DEFAULT_COMMIT=""
 LCI_MERGE_BASE=""
 LCI_MERGE_COMMIT=""
-# The URL lci_tree_prepare pointed the tested tree's origin at, kept for
-# lci_tree_reset.
+# The URL the default branch was fetched from, which lci_tree_unit makes the
+# origin of every unit's tree.
 LCI_TREE_ORIGIN=""
 
 # lci_tree_printable: stdin with every byte outside printable ASCII replaced,
@@ -295,24 +298,9 @@ lci_tree_git() {
         git -C "$dir" "$@"
 }
 
-# lci_tree_git_bare_env <dir> <git arguments>: git in a tested tree a unit may
-# have written to. A unit can edit the tree's configuration and its hooks
-# directory, and git runs what it finds there: a hook, a filter, a monitor
-# command. So this git starts through `env -i` with the search path and
-# nothing else of the runner's environment, reads no user or system
-# configuration, and has hooks and the file system monitor switched off on
-# its command line, which a repository's configuration can't override.
-# Whatever a planted command still reaches sees no more than the unit did.
-lci_tree_git_bare_env() {
-    local dir=$1
-    shift
-    /usr/bin/env -i PATH="$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-        git -C "$dir" -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
-}
-
 lci_tree_prepare() {
     local src=$1 url=$2 dir=$3 out rc head_line tree conflicts fetched
-    LCI_DEFAULT_BRANCH=""; LCI_DEFAULT_COMMIT=""; LCI_MERGE_BASE=""; LCI_MERGE_COMMIT=""
+    LCI_DEFAULT_BRANCH=""; LCI_DEFAULT_COMMIT=""; LCI_MERGE_BASE=""; LCI_MERGE_COMMIT=""; LCI_TREE_ORIGIN=""
     if [ -z "$LCI_COMMIT" ]; then
         echo "local-ci: lci_tree_prepare: no commit was resolved" >&2
         return 2
@@ -324,8 +312,8 @@ lci_tree_prepare() {
 
     # A copy of the objects and nothing else from the source: no hard links
     # into it, no template (a template directory can carry hooks), hooks off,
-    # and no checkout yet. Submodules are never initialised.
-    if ! out=$(git clone --quiet --no-hardlinks --no-checkout --template= \
+    # and no work tree.
+    if ! out=$(git clone --quiet --bare --no-hardlinks --template= \
             -c core.hooksPath=/dev/null "$src" "$dir" 2>&1); then
         echo "local-ci: could not clone $src: $(printf '%s' "$out" | lci_tree_printable)" >&2
         return 2
@@ -334,7 +322,7 @@ lci_tree_prepare() {
     if [ -n "$LCI_FETCH_URL" ]; then
         # From the source's directory, so a remote given as a relative path
         # means what it means there.
-        if ! out=$(cd "$src" && git --git-dir="$dir/.git" fetch --quiet --no-tags "$LCI_FETCH_URL" "$LCI_FETCH_REF" 2>&1); then
+        if ! out=$(cd "$src" && git --git-dir="$dir" fetch --quiet --no-tags "$LCI_FETCH_URL" "$LCI_FETCH_REF" 2>&1); then
             echo "local-ci: could not fetch $LCI_FETCH_REF from $LCI_FETCH_URL: $(printf '%s' "$out" | lci_tree_printable)" >&2
             return 2
         fi
@@ -400,77 +388,72 @@ lci_tree_prepare() {
         echo "local-ci: could not write the merge commit" >&2
         return 2
     fi
-    lci_tree_as_fetched "$dir" "$url" || return 2
-    if ! out=$(lci_tree_git "$dir" -c advice.detachedHead=false checkout --quiet --detach "$LCI_MERGE_COMMIT" 2>&1); then
-        echo "local-ci: could not check out the merge commit: $(printf '%s' "$out" | lci_tree_printable)" >&2
+    # Nothing of the source's branches and tags is left for a unit's clone to
+    # copy: every ref goes, and HEAD names the merge commit itself.
+    lci_tree_drop_refs "$dir" || return 2
+    if ! lci_tree_git "$dir" update-ref --no-deref HEAD "$LCI_MERGE_COMMIT" 2>/dev/null; then
+        echo "local-ci: could not leave the pristine repository at the merge commit" >&2
         return 2
     fi
+    # Not fatal when it fails: the repository is still one no unit is given.
+    chmod -R a-w "$dir" 2>/dev/null
+    LCI_TREE_ORIGIN=$url
     return 0
 }
 
-# lci_tree_as_fetched <dir> <default url>: leaves the clone's remote and refs
-# as a hosted checkout has them, not as the invoking checkout does. The clone
-# copied every branch and tag of the source as origin/*, with origin naming
-# the source's directory, so a unit that read origin/<default branch> got the
-# developer's own, possibly stale, branch. After this, origin is the URL the
-# default branch was fetched from, and the one ref is
-# refs/remotes/origin/<default branch>, at the commit the run merged.
-lci_tree_as_fetched() {
-    local dir=$1 url=$2 out ref refs
-    LCI_TREE_ORIGIN=$url
-    # set-url for the clone's own origin; add for a tree a unit took it from.
-    if ! out=$(lci_tree_git_bare_env "$dir" remote set-url origin "$url" 2>&1) \
-        && ! out=$(lci_tree_git_bare_env "$dir" remote add origin "$url" 2>&1); then
-        echo "local-ci: could not point the tested tree's origin at $url: $(printf '%s' "$out" | lci_tree_printable)" >&2
-        return 2
-    fi
-    if ! refs=$(lci_tree_git_bare_env "$dir" for-each-ref --format='%(refname)' 2>/dev/null); then
-        echo "local-ci: could not list the refs of the tested tree" >&2
+# lci_tree_drop_refs <dir>: removes every ref of the repository at <dir>.
+lci_tree_drop_refs() {
+    local dir=$1 ref refs
+    if ! refs=$(lci_tree_git "$dir" for-each-ref --format='%(refname)' 2>/dev/null); then
+        echo "local-ci: could not list the refs of $dir" >&2
         return 2
     fi
     while IFS= read -r ref; do
         [ -n "$ref" ] || continue
         # --no-deref: origin/HEAD is a symbolic ref, removed as itself.
-        if ! lci_tree_git_bare_env "$dir" update-ref --no-deref -d "$ref" 2>/dev/null; then
-            echo "local-ci: could not remove the copied ref $(printf '%s' "$ref" | lci_tree_printable) from the tested tree" >&2
+        if ! lci_tree_git "$dir" update-ref --no-deref -d "$ref" 2>/dev/null; then
+            echo "local-ci: could not remove the copied ref $(printf '%s' "$ref" | lci_tree_printable) from $dir" >&2
             return 2
         fi
     done <<EOF
 $refs
 EOF
-    if ! lci_tree_git_bare_env "$dir" update-ref "refs/remotes/origin/$LCI_DEFAULT_BRANCH" "$LCI_DEFAULT_COMMIT" 2>/dev/null; then
-        echo "local-ci: could not set origin/$LCI_DEFAULT_BRANCH in the tested tree" >&2
-        return 2
-    fi
     return 0
 }
 
-lci_tree_reset() {
-    local dir=$1 commit=$2 out
-    # The remote and the refs first: a branch or a tag an earlier unit made
-    # is gone, origin names the repository again, and origin/<default
-    # branch> is back where the run put it.
-    if [ -z "$LCI_TREE_ORIGIN" ]; then
-        echo "local-ci: lci_tree_reset: no tree was prepared" >&2
+lci_tree_unit() {
+    local pristine=$1 dir=$2 out
+    if [ -z "$LCI_MERGE_COMMIT" ] || [ -z "$LCI_TREE_ORIGIN" ]; then
+        echo "local-ci: lci_tree_unit: no pristine repository was prepared" >&2
         return 2
     fi
-    lci_tree_as_fetched "$dir" "$LCI_TREE_ORIGIN" || return 2
-    if ! out=$(lci_tree_git_bare_env "$dir" -c advice.detachedHead=false \
-            checkout --quiet --force --detach "$commit" 2>&1) \
-        || ! out=$(lci_tree_git_bare_env "$dir" reset --quiet --hard "$commit" 2>&1); then
-        echo "local-ci: could not put the tested tree back at $commit before the next unit: $(printf '%s' "$out" | lci_tree_printable)" >&2
+    if [ -e "$dir" ]; then
+        echo "local-ci: lci_tree_unit: $dir already exists" >&2
         return 2
     fi
-    # Twice forced: untracked directories that are repositories go too, and
-    # -x takes ignored files, which is where build output is. A directory an
-    # earlier unit left read-only is this user's, so it is opened and the
-    # clean tried once more.
-    if ! out=$(lci_tree_git_bare_env "$dir" clean -ffdqx 2>&1); then
-        chmod -R u+rwx "$dir" 2>/dev/null
-        if ! out=$(lci_tree_git_bare_env "$dir" clean -ffdqx 2>&1); then
-            echo "local-ci: could not clean the tested tree before the next unit: $(printf '%s' "$out" | lci_tree_printable)" >&2
-            return 2
-        fi
+    # No hard links: a file of this tree's repository is a copy, so a unit
+    # that writes to it changes neither the pristine repository nor the tree
+    # of a later unit. No template and hooks off, as in the pristine one.
+    if ! out=$(git clone --quiet --no-hardlinks --no-checkout --template= \
+            -c core.hooksPath=/dev/null "$pristine" "$dir" 2>&1); then
+        echo "local-ci: could not clone the pristine repository for a unit: $(printf '%s' "$out" | lci_tree_printable)" >&2
+        return 2
+    fi
+    # The remote and the refs as a hosted checkout has them: the clone's
+    # origin names the pristine repository's directory, and a hosted
+    # checkout's names the repository the default branch was fetched from.
+    if ! out=$(lci_tree_git "$dir" remote set-url origin "$LCI_TREE_ORIGIN" 2>&1); then
+        echo "local-ci: could not point the tested tree's origin at $LCI_TREE_ORIGIN: $(printf '%s' "$out" | lci_tree_printable)" >&2
+        return 2
+    fi
+    lci_tree_drop_refs "$dir" || return 2
+    if ! lci_tree_git "$dir" update-ref "refs/remotes/origin/$LCI_DEFAULT_BRANCH" "$LCI_DEFAULT_COMMIT" 2>/dev/null; then
+        echo "local-ci: could not set origin/$LCI_DEFAULT_BRANCH in the tested tree" >&2
+        return 2
+    fi
+    if ! out=$(lci_tree_git "$dir" -c advice.detachedHead=false checkout --quiet --detach "$LCI_MERGE_COMMIT" 2>&1); then
+        echo "local-ci: could not check out the merge commit: $(printf '%s' "$out" | lci_tree_printable)" >&2
+        return 2
     fi
     return 0
 }

@@ -22,15 +22,22 @@
 #                             A `paths` glob holding ?, [, ] or ! is refused:
 #                             the runner's matcher reads those characters as
 #                             themselves and a hosted path filter does not.
+#       effective(<env>; <tools>)
+#                             input a unit. Output the unit as it runs under
+#                             one map: `env` is that map's local_ci.env
+#                             (<env>) with the unit's own entries over it,
+#                             and `tool_pins` is the {version, probe} of
+#                             each tool it names, from <tools>.
 #       unit_changes(<other>) input one side's unit, <other> the other
 #                             side's unit of the same id. Output an array of
 #                             {field, default_branch, tested_commit}, one
-#                             for each of run, class, paths, tools, env,
-#                             container, tree_only, sliced_by, timeout_secs
-#                             and max_procs whose value differs; an absent
-#                             timeout_secs or max_procs is null. `reason`
-#                             is not compared: it changes nothing a unit
-#                             runs. [] when the two agree.
+#                             for each key either unit holds whose value
+#                             differs, a key one side lacks read as null.
+#                             Every key is compared but `reason`, which
+#                             changes nothing a unit runs, so the reserved
+#                             fields (tree_only, sliced_by) count and a
+#                             field added later is compared without being
+#                             named here. [] when the two agree.
 #       side_tools(<side>)    input a whole map, or null. Output its pins,
 #                             an object of name to {version, probe}.
 #       tools_pinned(<units>; <tools>)
@@ -105,12 +112,25 @@ def side_units($side):
     | need(($u | map(.id) | unique | length) == ($u | length); "\($side): coverage declares one id twice")
     | $u
   end;
+# effective($env; $tools): input a unit as side_units gives it. Output the
+# unit as it would run under one map: its `env` is that map`s local_ci.env
+# ($env) with the unit`s own entries laid over it, and `tool_pins` holds the
+# pin and probe ($tools, as side_tools gives them) of each tool it names, null
+# for a tool the map does not pin.
+def effective($env; $tools):
+  . as $u
+  | .env = ($env + $u.env)
+  | .tool_pins = (reduce $u.tools[] as $t ({}; .[$t] = ($tools[$t] // null)));
 # unit_changes($other): input the unit of one side, $other the unit of the
-# same id on the other side, both as side_units gives them. Output the fields
-# that decide what runs, and where, whose values differ.
+# same id on the other side. Output every field whose values differ. Every
+# key either unit holds is compared but `reason`, which changes nothing a
+# unit runs: no list of names is kept here, so a field side_units or
+# effective comes to give later is compared without anyone adding it.
 def unit_changes($other):
   . as $mine
-  | [("run", "class", "paths", "tools", "env", "container", "tree_only", "sliced_by", "timeout_secs", "max_procs") as $f
+  | [(reduce ((($mine | keys_unsorted) + ($other | keys_unsorted))[]) as $k
+        ([]; if index($k) != null then . else . + [$k] end))[]
+     | select(. != "reason") as $f
      | select($mine[$f] != $other[$f])
      | {field: $f, default_branch: $mine[$f], tested_commit: $other[$f]}];
 def side_tools($side):

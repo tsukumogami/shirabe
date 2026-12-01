@@ -30,7 +30,8 @@ fail() { echo "FAIL: $*"; FAIL_COUNT=$((FAIL_COUNT+1)); }
 
 WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/local-ci-tree-test.XXXXXX") || exit 2
 WORKDIR=$(CDPATH='' cd "$WORKDIR" && pwd -P) || exit 2
-trap 'rm -rf "$WORKDIR"' EXIT
+# The pristine repositories are read-only, so they are opened before removal.
+trap 'chmod -R u+w "$WORKDIR" 2>/dev/null; rm -rf "$WORKDIR"' EXIT
 
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 export HOME="$WORKDIR/home"
@@ -53,7 +54,7 @@ if [ "$RC" -eq 0 ] && [ -z "$SOURCED" ]; then pass "sourcing alone, under set -u
 else fail "sourcing alone: rc $RC, output [$SOURCED]"; fi
 # shellcheck source=tree.sh
 . "$LIB" || { echo "tree_test: could not source tree.sh" >&2; exit 1; }
-for fn in lci_tree_git_ok lci_tree_resolve lci_tree_prepare; do
+for fn in lci_tree_git_ok lci_tree_resolve lci_tree_prepare lci_tree_unit; do
     if [ "$(type -t "$fn")" = function ]; then pass "tree.sh defines $fn"
     else fail "tree.sh does not define $fn"; fi
 done
@@ -195,11 +196,23 @@ printf '#!/bin/sh\necho ran > "%s/template-hook-ran"\n' "$WORKDIR" > "$WORKDIR/t
 chmod +x "$WORKDIR/template/hooks/post-checkout"
 export GIT_TEMPLATE_DIR="$WORKDIR/template"
 lci_tree_resolve "$SRC" ref topic 2>/dev/null
+# The pristine repository first, then one unit's tree cloned from it.
+PRISTINE="$WORKDIR/pristine-clean.git"
 DIR="$WORKDIR/tree-clean"
-lci_tree_prepare "$SRC" "$HUB" "$DIR" 2>"$WORKDIR/stderr"
+lci_tree_prepare "$SRC" "$HUB" "$PRISTINE" 2>"$WORKDIR/stderr"
 RC=$?
 if [ "$RC" -eq 0 ]; then pass "a commit that merges cleanly is prepared"
 else fail "prepare: rc $RC [$(cat "$WORKDIR/stderr")]"; fi
+if [ "$(git -C "$PRISTINE" rev-parse --is-bare-repository)" = true ] && [ -z "$(git -C "$PRISTINE" for-each-ref)" ] \
+    && [ "$(git -C "$PRISTINE" rev-parse HEAD)" = "$LCI_MERGE_COMMIT" ] && [ "$LCI_TREE_ORIGIN" = "$HUB" ]; then
+    pass "the pristine repository is bare, holds no ref of the source, and is at the merge commit"
+else fail "pristine repository: refs [$(git -C "$PRISTINE" for-each-ref)] head [$(git -C "$PRISTINE" rev-parse HEAD 2>&1)]"; fi
+if [ -z "$(find "$PRISTINE" -perm -u+w 2>/dev/null)" ]; then pass "nothing in the pristine repository is writable"
+else fail "the pristine repository holds writable paths: [$(find "$PRISTINE" -perm -u+w | sed -n '1,5p')]"; fi
+lci_tree_unit "$PRISTINE" "$DIR" 2>"$WORKDIR/stderr"
+RC=$?
+if [ "$RC" -eq 0 ]; then pass "a unit's tree is cloned from the pristine repository"
+else fail "unit tree: rc $RC [$(cat "$WORKDIR/stderr")]"; fi
 if [ "$LCI_DEFAULT_BRANCH" = trunk ] && [ "$LCI_DEFAULT_COMMIT" = "$HUB_HEAD" ]; then
     pass "the default branch's name and head come from the URL, not the source's remote"
 else fail "default: [$LCI_DEFAULT_BRANCH] [$LCI_DEFAULT_COMMIT], hub at $HUB_HEAD"; fi
@@ -225,10 +238,43 @@ else fail "the template's hook reached the clone"; fi
 unset GIT_TEMPLATE_DIR
 if [ -z "$(git -C "$DIR" status --porcelain)" ]; then pass "the prepared tree is clean"
 else fail "the prepared tree has changes"; fi
-ERR=$(lci_tree_prepare "$SRC" "$HUB" "$DIR" 2>&1)
+if [ "$(git -C "$DIR" remote get-url origin)" = "$HUB" ] \
+    && [ "$(git -C "$DIR" for-each-ref --format='%(refname) %(objectname)')" = "refs/remotes/origin/trunk $HUB_HEAD" ]; then
+    pass "the tree's origin is the default URL and its one ref is origin/<default branch> at the fetched head"
+else fail "unit tree remote and refs: [$(git -C "$DIR" remote get-url origin)] [$(git -C "$DIR" for-each-ref)]"; fi
+if [ -z "$(git -C "$DIR" config --get-regexp '^branch\.')" ]; then pass "the tree's configuration names no branch of the source"
+else fail "branch settings in the tree: [$(git -C "$DIR" config --get-regexp '^branch\.')]"; fi
+# A second tree from the same pristine repository, after the first was
+# written to as a unit might: its repository and its files are its own.
+echo scribble > "$DIR/file.txt"
+mkdir -p "$DIR/.git/hooks"
+echo '#!/bin/sh' > "$DIR/.git/hooks/post-checkout"
+git -C "$DIR" config core.worktree "$WORKDIR/elsewhere"
+SECOND="$WORKDIR/tree-second"
+lci_tree_unit "$PRISTINE" "$SECOND" 2>"$WORKDIR/stderr"
 RC=$?
-if [ "$RC" -eq 2 ]; then pass "a directory that already exists is refused"
+if [ "$RC" -eq 0 ] && [ "$(cat "$SECOND/file.txt")" = two ] && [ ! -e "$SECOND/.git/hooks/post-checkout" ] \
+    && [ -z "$(git -C "$SECOND" config --get core.worktree)" ] && [ "$(git -C "$SECOND" rev-parse HEAD)" = "$LCI_MERGE_COMMIT" ]; then
+    pass "a second tree holds nothing written to the first tree or its repository"
+else fail "second tree: rc $RC [$(cat "$WORKDIR/stderr")]"; fi
+# Counted as hard links: a file of a tree's repository shared with the
+# pristine one would be a way to write to it.
+SHARED_LINKS=$(find "$SECOND/.git" -type f -links +1 | wc -l | tr -d ' ')
+if [ "$SHARED_LINKS" = 0 ]; then pass "no file of a tree's repository is hard-linked to another"
+else fail "$SHARED_LINKS files of the unit's repository are hard links"; fi
+git -C "$DIR" config --unset core.worktree
+ERR=$(lci_tree_prepare "$SRC" "$HUB" "$PRISTINE" 2>&1)
+RC=$?
+if [ "$RC" -eq 2 ]; then pass "a pristine directory that already exists is refused"
 else fail "existing directory: rc $RC [$ERR]"; fi
+ERR=$(lci_tree_unit "$PRISTINE" "$DIR" 2>&1)
+RC=$?
+if [ "$RC" -eq 2 ]; then pass "a tree directory that already exists is refused"
+else fail "existing tree directory: rc $RC [$ERR]"; fi
+ERR=$(LCI_MERGE_COMMIT=""; lci_tree_unit "$PRISTINE" "$WORKDIR/tree-unprepared" 2>&1)
+RC=$?
+if [ "$RC" -eq 2 ] && [ ! -e "$WORKDIR/tree-unprepared" ]; then pass "with no pristine repository prepared no tree is cloned"
+else fail "unprepared: rc $RC [$ERR]"; fi
 
 echo "--- a conflict, and what can't be merged"
 q "$ADV" checkout -b clash
@@ -245,9 +291,10 @@ case "$RC:$ERR" in
     12:*"conflicts with trunk"*"file.txt"*) pass "a conflict returns 12, naming the branch and the path" ;;
     *) fail "conflict: rc $RC [$ERR]" ;;
 esac
-if [ -z "$LCI_MERGE_COMMIT" ] && [ "$(ls -A "$DIR")" = .git ]; then
-    pass "a conflict leaves no merge commit and nothing checked out"
-else fail "conflict left a tree: [$LCI_MERGE_COMMIT] [$(ls -A "$DIR")]"; fi
+if [ -z "$LCI_MERGE_COMMIT" ] && [ -z "$LCI_TREE_ORIGIN" ] && ! lci_tree_unit "$DIR" "$WORKDIR/tree-of-conflict" 2>/dev/null \
+    && [ ! -e "$WORKDIR/tree-of-conflict" ]; then
+    pass "a conflict leaves no merge commit, and no tree can be cloned"
+else fail "conflict left a tree: [$LCI_MERGE_COMMIT] [$(ls -A "$WORKDIR/tree-of-conflict" 2>/dev/null)]"; fi
 ALIEN="$WORKDIR/alien.git"
 git init -q --bare -b trunk "$ALIEN" || exit 2
 ALIEN_WORK="$WORKDIR/alien-work"

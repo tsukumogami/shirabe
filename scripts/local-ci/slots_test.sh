@@ -260,6 +260,35 @@ lci_runs_sweep "$RUNS"
 if [ -d "$ELSEWHERE/run.dead" ]; then pass "a symbolic link among the runs is not followed"
 else fail "a link's target was removed"; fi
 
+echo "--- removing a tree that holds read-only directories"
+# A run keeps the repository its trees are cloned from read-only, and a unit
+# can leave a directory it made read-only: a plain removal stops at both.
+LOCKED="$WORKDIR/locked"
+mkdir -p "$LOCKED/pristine/objects" "$LOCKED/cache/mod"
+: > "$LOCKED/pristine/objects/pack"
+: > "$LOCKED/cache/mod/file"
+chmod -R a-w "$LOCKED/pristine" "$LOCKED/cache"
+if [ "$(id -u)" = 0 ]; then
+    pass "as root no directory is read-only, so a plain removal is not tried first"
+elif rm -rf "$LOCKED" 2>/dev/null; then
+    fail "the fixture's read-only tree was removed by a plain removal, so the case shows nothing"
+else pass "a plain removal stops at a read-only directory"; fi
+if lci_remove_tree "$LOCKED" && [ ! -e "$LOCKED" ]; then pass "lci_remove_tree opens read-only directories and removes the tree"
+else fail "lci_remove_tree left [$(ls -A "$LOCKED" 2>/dev/null)]"; fi
+if lci_remove_tree "$WORKDIR/never-there"; then pass "lci_remove_tree of a path that isn't there succeeds"
+else fail "lci_remove_tree failed on a missing path"; fi
+mkdir -p "$RUNS/run.locked/runner/pristine.git"
+: > "$RUNS/run.locked/runner/pristine.git/HEAD"
+chmod -R a-w "$RUNS/run.locked/runner"
+printf '%s\n%s\n' 999999999 "Thu Jan  1 00:00:00 1970" > "$RUNS/run.locked/$LCI_RUN_MARKER"
+lci_runs_sweep "$RUNS"
+if [ ! -e "$RUNS/run.locked" ]; then pass "a dead run's directory is removed with the read-only repository it holds"
+else fail "the sweep left a dead run's read-only repository"; fi
+case "$LCI_UNREMOVABLE" in
+    *"Remove the directory"*) pass "the message for a tree that can't be removed says what to do" ;;
+    *) fail "LCI_UNREMOVABLE says nothing to do: [$LCI_UNREMOVABLE]" ;;
+esac
+
 echo
 echo "slots_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

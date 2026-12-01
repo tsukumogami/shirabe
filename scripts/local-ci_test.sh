@@ -459,6 +459,9 @@ if [ "$RC" -eq 0 ] && has_line "$OUT" '^unit code +neutral +passed ' && has_line
     && ! has_line "$OUT" '^unit docs ' && ! ran two; then
     pass "a change under one unit's paths runs it and the unit with no paths, not the unit whose paths exclude it"
 else fail "path selection: rc $RC [$OUT]"; fi
+if [ "$(jq -c '.units_not_selected' "$(sed -n 's/^local-ci: record //p' <<<"$OUT")" 2>/dev/null)" = '["docs"]' ]; then
+    pass "the record lists the declared unit the change did not select"
+else fail "units not selected: [$(jq -c '.units_not_selected' "$(sed -n 's/^local-ci: record //p' <<<"$OUT")" 2>&1)]"; fi
 run_ci "$WORK" --list
 if [ "$RC" -eq 0 ] && has_line "$OUT" '^unit code +neutral +covered +-$' && has_line "$OUT" '^unit always +neutral +covered +-$' \
     && ! has_line "$OUT" '^unit docs '; then
@@ -549,8 +552,8 @@ else fail "the changed unit ran under the default branch's definition, which is 
 REC=$(record_of "$OUT")
 if [ "$(jq -c '.units[0].definition_changed' "$REC" 2>/dev/null)" = '[{"field":"run","default_branch":["ci/one.sh"],"tested_commit":["ci/one.sh","--strict"]},{"field":"timeout_secs","default_branch":null,"tested_commit":60}]' ] \
     && [ "$(jq -c '.units[1].definition_changed' "$REC")" = null ] \
-    && [ "$(jq -c '[.exit_code, .outcome]' "$REC")" = '[16,"incomplete"]' ]; then
-    pass "the record holds the changed fields with both values, exit code 16 and the outcome incomplete"
+    && [ "$(jq -c '[.exit_code, .outcome]' "$REC")" = '[16,"definition-changed"]' ]; then
+    pass "the record holds the changed fields with both values, exit code 16 and an outcome word of its own"
 else fail "record of a changed unit: [$(jq -c '{units, exit_code, outcome}' "$REC" 2>/dev/null)]"; fi
 run_ci "$WORK" --list
 if [ "$RC" -eq 0 ] && has_line "$OUT" '^unit strict +neutral +changed +- +definition changed by the tested commit: run: '; then
@@ -779,6 +782,8 @@ git remote get-url origin > "\$d/origin" 2>&1
 git for-each-ref --format='%(refname)' > "\$d/refs" 2>&1
 git rev-parse --verify --quiet origin/main > "\$d/origin_main" 2>&1
 git rev-parse HEAD > "\$d/head" 2>&1
+git symbolic-ref -q HEAD > "\$d/branch" 2>&1
+echo "\$?" > "\$d/branch_status"
 printf '%s\n' "\${TZ-unset}" > "\$d/tz"
 date +%Z > "\$d/zone"
 EOF
@@ -814,9 +819,11 @@ else fail "origin/main in the tested tree is [$(cat "$RECORDS/probe/origin_main"
 if [ "$(cat "$RECORDS/probe/refs" 2>/dev/null)" = "refs/remotes/origin/main" ]; then
     pass "no branch or tag of the invoking checkout is in the tested tree"
 else fail "the tested tree holds refs a hosted run's checkout does not: [$(tr '\n' ' ' < "$RECORDS/probe/refs" 2>/dev/null)]"; fi
-if [ "$(cat "$RECORDS/probe/head" 2>/dev/null)" = "$(sed -n 's/^local-ci: merge commit //p' <<<"$OUT")" ]; then
+# git symbolic-ref -q exits 1, printing nothing, when HEAD is detached.
+if [ "$(cat "$RECORDS/probe/head" 2>/dev/null)" = "$(sed -n 's/^local-ci: merge commit //p' <<<"$OUT")" ] \
+    && [ "$(cat "$RECORDS/probe/branch_status" 2>/dev/null)" = 1 ] && [ ! -s "$RECORDS/probe/branch" ]; then
     pass "the unit still runs on the merge commit, detached"
-else fail "the probe unit's HEAD is [$(cat "$RECORDS/probe/head" 2>/dev/null)]"; fi
+else fail "the probe unit's HEAD is [$(cat "$RECORDS/probe/head" 2>/dev/null)], on branch [$(cat "$RECORDS/probe/branch" 2>/dev/null)] (status $(cat "$RECORDS/probe/branch_status" 2>/dev/null))"; fi
 if [ "$(cat "$RECORDS/probe/tz" 2>/dev/null)" = UTC ] && [ "$(cat "$RECORDS/probe/zone" 2>/dev/null)" = UTC ] \
     && has_line "$OUT" '^local-ci: env TZ=UTC$'; then
     pass "a unit runs in UTC whatever the caller's time zone, and the report prints it"
@@ -827,10 +834,12 @@ REC=$(record_of "$OUT")
 RUNNER_ROOT=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null)
 if [ -n "$RUNNER_ROOT" ]; then
     WANT_COMMIT=$(git -C "$RUNNER_ROOT" rev-parse HEAD)
-    if [ -n "$(git -C "$RUNNER_ROOT" status --porcelain 2>/dev/null)" ]; then WANT_DIRTY=true; else WANT_DIRTY=false; fi
+    # Only the runner's own files count: an edit elsewhere in its checkout
+    # changes nothing the runner does.
+    if [ -n "$(git -C "$RUNNER_ROOT" status --porcelain -- scripts/local-ci.sh scripts/local-ci skills/work-on/scripts/verification-lib.sh 2>/dev/null)" ]; then WANT_DIRTY=true; else WANT_DIRTY=false; fi
     if [ "$(jq -c '.runner' "$REC")" = "{\"commit\":\"$WANT_COMMIT\",\"uncommitted_changes\":$WANT_DIRTY}" ] \
         && has_line "$OUT" "^local-ci: runner $WANT_COMMIT"; then
-        pass "the report and the record name the runner's own commit and whether its checkout has uncommitted changes"
+        pass "the report and the record name the runner's own commit and whether the runner's own files have uncommitted changes"
     else fail "runner commit: record [$(jq -c '.runner' "$REC")], want $WANT_COMMIT dirty $WANT_DIRTY"; fi
 else
     if [ "$(jq -c '.runner' "$REC")" = '{"commit":null,"uncommitted_changes":null}' ]; then
@@ -841,9 +850,17 @@ if [ "$(jq -r '.host_tools | (.bash | type) + " " + (.git | type)' "$REC")" = "s
     && has_line "$OUT" '^local-ci: unpinned bash ' && has_line "$OUT" '^local-ci: unpinned git '; then
     pass "the report and the record hold the versions of bash and git, which no unit pins"
 else fail "host tools: [$(jq -c '.host_tools' "$REC")]"; fi
-if [ "$(jq -c '.min_free_gb' "$REC")" = '{"gb":5,"from":"the runner default"}' ]; then
-    pass "the record holds the free-disk threshold and where it came from"
+if [ "$(jq -c '.min_free_gb' "$REC")" = '{"gb":5,"from":"runner-default"}' ]; then
+    pass "the record holds the free-disk threshold and where it came from, as a fixed token"
 else fail "record threshold: [$(jq -c '.min_free_gb' "$REC")]"; fi
+if [ "$(jq -r '.maps.default_branch' "$REC")" = "$(git -C "$BARE" rev-parse "main:$MAP")" ] \
+    && [ "$(jq -r '.maps.merge_commit' "$REC")" = "$(git -C "$WORK" rev-parse "HEAD:$MAP")" ] \
+    && [ "$(jq -r '.maps.default_branch | length' "$REC")" = 40 ]; then
+    pass "the record names the two map files the run read, as git names them"
+else fail "record maps: [$(jq -c '.maps' "$REC")]"; fi
+if [ "$(jq -c '.units_not_selected' "$REC")" = '[]' ] && [ "$(jq -c '[.units[].platform]' "$REC")" = '["linux"]' ]; then
+    pass "the record lists no unit as not selected when every declared unit was, and each line names its platform"
+else fail "record selection: [$(jq -c '{units_not_selected, units}' "$REC")]"; fi
 if [ "$(jq -r '.outcome' "$REC")" = passed ] && [ "$(jq -r '.locale' "$REC")" = "$(sed -n 's/^local-ci: env LC_ALL=//p' <<<"$OUT")" ]; then
     pass "the record holds the outcome passed and the locale the units ran in"
 else fail "record outcome and locale: [$(jq -c '{outcome, locale}' "$REC")]"; fi
@@ -852,7 +869,7 @@ else fail "record outcome and locale: [$(jq -c '{outcome, locale}' "$REC")]"; fi
 jq '.local_ci.min_free_gb = 7' "$WORK/$MAP" > "$WORK/$MAP.new" && mv "$WORK/$MAP.new" "$WORK/$MAP"
 LOCAL_CI_FREE_GB=50 run_ci "$WORK"
 REC=$(record_of "$OUT")
-if [ "$RC" -eq 0 ] && [ "$(jq -c '.min_free_gb' "$REC")" = '{"gb":7,"from":"the invoking checkout'"'"'s working copy"}' ]; then
+if [ "$RC" -eq 0 ] && [ "$(jq -c '.min_free_gb' "$REC")" = '{"gb":7,"from":"working-copy"}' ]; then
     pass "a threshold raised by an uncommitted edit is recorded as the working copy's"
 else fail "working-copy threshold: rc $RC [$(jq -c '.min_free_gb' "$REC" 2>/dev/null)] [$ERR]"; fi
 q "$WORK" checkout -- "$MAP"
@@ -1015,6 +1032,9 @@ REC=$(record_of "$OUT")
 if [ "$RC" -eq 0 ] && [ "$(jq -r '.outcome' "$REC" 2>/dev/null)" = not-covered ]; then
     pass "the record of a run whose only unit is not covered here has the outcome not-covered"
 else fail "all not covered: rc $RC outcome [$(jq -r '.outcome' "$REC" 2>/dev/null)]"; fi
+if [ "$(jq -c '[.platform, .units[0].platform]' "$REC" 2>/dev/null)" = '["macos","linux"]' ]; then
+    pass "a linux-bound unit's record line answers for linux, on a run that answers for macOS"
+else fail "platform of a linux-bound line on macOS: [$(jq -c '[.platform, .units[0].platform]' "$REC" 2>/dev/null)]"; fi
 
 echo "--- path globs a hosted filter reads another way"
 for glob in 'src/?.txt' 'src/[ab].txt' '!docs/**' 'src/a]b'; do

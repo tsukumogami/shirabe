@@ -182,6 +182,10 @@ if [ "$(jq -r '.alpha.pinned + " " + .alpha.found' <<<"$FOUND")" = "1.2.3 1.2.3"
     && [ "$(jq -r '.absent.found' <<<"$FOUND")" = null ]; then
     pass "the versions found are reported per tool, null for one with none"
 else fail "found: [$FOUND]"; fi
+if [ "$(jq -r '.alpha.why' <<<"$FOUND")" = null ] && [ "$(jq -r '.broken.why' <<<"$FOUND")" = "its probe failed" ] \
+    && [ "$(jq -r '.gamma.why' <<<"$FOUND")" = "gamma is not on the unit's search path" ]; then
+    pass "a tool with no version found carries why, and a tool that was found carries none"
+else fail "why: [$FOUND]"; fi
 if [ "$(lci_tools_found "$WORKDIR/tree")" = '{}' ]; then pass "with nothing probed the report is empty"
 else fail "an empty cache reported tools"; fi
 

@@ -48,6 +48,17 @@
 #   lci_disk_check <dir> <minimum gb>
 #       Returns 15, naming both figures, when less than the minimum is free.
 #
+#   lci_remove_tree <path>
+#       Removes a directory of the runner's and everything in it. Some of
+#       what a run makes is read-only: the repository each unit's tree is
+#       cloned from is kept that way, and a unit can leave a directory it
+#       made read-only, as a module cache does. A removal that fails is tried
+#       once more with the directories opened. This is the one place that
+#       does it; the run's cleanup, the removal of a unit's directory and the
+#       sweep below all call it. Returns non-zero when something is left,
+#       which is a file this user can't remove; LCI_UNREMOVABLE is the
+#       sentence a caller's message ends with, saying what to do then.
+#
 #   lci_run_mark <run dir>
 #       Marks a throwaway directory as this run's, with its owner record.
 #   lci_runs_sweep <runs dir>
@@ -68,6 +79,10 @@ LCI_MIN_FREE_GB_DEFAULT=5
 LCI_RUN_MARKER=.local-ci-run
 # How long a slot with no owner record yet is taken to be one being made.
 LCI_SLOT_YOUNG_MINS=1
+# What a message says after naming a directory lci_remove_tree could not
+# remove: why that happens and what to do about it.
+# shellcheck disable=SC2034 # read by the runner as well as below
+LCI_UNREMOVABLE="it holds files this user can't remove, as a unit leaves when its container ran as another user. Remove the directory as an administrator, then run again"
 
 LCI_SLOT=""
 
@@ -231,6 +246,15 @@ lci_run_mark() {
     lci_owner_write "$1/$LCI_RUN_MARKER.new" && mv "$1/$LCI_RUN_MARKER.new" "$1/$LCI_RUN_MARKER"
 }
 
+lci_remove_tree() {
+    [ -e "$1" ] || [ -L "$1" ] || return 0
+    rm -rf "${1:?}" 2>/dev/null && return 0
+    # Read-only directories stop the removal of what they hold. They are this
+    # user's, so they are opened and the removal is tried once more.
+    chmod -R u+rwx "$1" 2>/dev/null
+    rm -rf "${1:?}" 2>/dev/null
+}
+
 lci_runs_sweep() {
     local d
     case "$1" in
@@ -241,8 +265,8 @@ lci_runs_sweep() {
         [ -d "$d" ] && [ ! -L "$d" ] || continue
         [ -f "$d/$LCI_RUN_MARKER" ] || continue
         lci_owner_live "$d/$LCI_RUN_MARKER" && continue
-        rm -rf "$d" 2>/dev/null \
-            || echo "local-ci: could not remove what an earlier run left at $d" >&2
+        lci_remove_tree "$d" \
+            || echo "local-ci: could not remove what an earlier run left at $d: $LCI_UNREMOVABLE" >&2
     done
     return 0
 }
