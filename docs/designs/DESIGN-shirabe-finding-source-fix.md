@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   When a session driven by shirabe's skills does something wrong, nothing in
   the toolkit asks it where it learned the wrong usage, and nothing stops the
@@ -9,13 +9,37 @@ problem: |
   a fresh session in another workspace reads the same skill text, tool
   output, template or document and repeats the mistake. Every adopter
   inherits the gap, and every other delivery fix passes through it.
+decision: |
+  Each misbehavior finding is one labelled GitHub issue in the run's host
+  repository, written only by a new script, scripts/misbehavior.sh, from
+  append-only records whose state is re-derived from the forge on every read.
+  The session that misbehaved is asked by a fixed, script-rendered message and
+  answers by recording its own account as a koto judgment in its own session;
+  the coordinator checks the account read-only and copies it with a mark. The
+  coordinate workflow gains a misbehavior event, a finding_facts check state
+  and four write states for opening, asking, tracing and closing, plus checks
+  at reconcile and roadmap close. work-on answers asks from prose with no
+  template change. A product close needs a merged pull request in the
+  source's own repository that removed the quoted line; a stopgap never
+  closes a finding, and a local close needs a person's answer and is counted.
+rationale: |
+  Every koto-held record is host-local and pruned, so only an issue lets a
+  reviewer in a fresh workspace read findings and the four-week share of
+  local-only closes. The ask goes by message and the answer is a koto
+  judgment because that is the one record that attributes the account to
+  the session that gave it rather than to the coordinator relaying it. The
+  closing step is a template route, not prose, because the misbehavior being
+  fixed is a session skipping what its text says; one writer whose close
+  check every route reads puts the refusal in a single place. Folding into
+  existing states, a coordinate-record section, Standing rows, the findings
+  ledger and a work-on gate were weighed and rejected.
 ---
 
 # DESIGN: Closing a misbehavior finding at its source
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
