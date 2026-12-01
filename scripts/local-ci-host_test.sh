@@ -200,9 +200,17 @@ if ! grep -q 'LOCAL_CI_PROBE' "$RECORDS/one/env"; then pass "a variable exported
 else fail "the unit saw LOCAL_CI_PROBE"; fi
 if ! grep -Eq 'TOKEN|not-a-real-token' "$RECORDS/one/env"; then pass "no token variable reaches a unit"
 else fail "the unit saw a token variable"; fi
-if saw one CI=true && saw one LANG=C.UTF-8 && saw one LC_ALL=C.UTF-8 && saw one TERM=dumb; then
-    pass "a unit sees CI=true, LANG and LC_ALL C.UTF-8 and TERM=dumb"
+# shellcheck source=local-ci/env.sh
+. "$SCRIPT_DIR/local-ci/env.sh" || exit 2
+# The locale is C.UTF-8 where this host has it, and C where it doesn't.
+HOST_LOCALE=$(lci_env_locale)
+if saw one CI=true && saw one "LANG=$HOST_LOCALE" && saw one "LC_ALL=$HOST_LOCALE" && saw one TERM=dumb && saw one TZ=UTC; then
+    pass "a unit sees CI=true, LANG and LC_ALL $HOST_LOCALE, TERM=dumb and TZ=UTC"
 else fail "fixed entries: [$(cat "$RECORDS/one/env")]"; fi
+if has_line "$OUT" "^local-ci: env LANG=$HOST_LOCALE\$" && has_line "$OUT" "^local-ci: env LC_ALL=$HOST_LOCALE\$" \
+    && [ "$(jq -r '.locale' "$(record)")" = "$HOST_LOCALE" ]; then
+    pass "the report prints the locale used and the record holds it"
+else fail "locale in the report or the record: [$(jq -r '.locale' "$(record)")]"; fi
 OK=1
 for n in HOME TMPDIR XDG_CONFIG_HOME GH_CONFIG_DIR; do
     v=$(sed -n "s/^$n=//p" "$RECORDS/one/env")
@@ -228,6 +236,7 @@ if [ "$(sed -n '1p' <<<"$OUT" | grep -c '^local-ci: env ')" -eq 1 ]; then pass "
 else fail "first line: [$(sed -n '1p' <<<"$OUT")]"; fi
 DECLARED=""
 for pair in $LCI_ENV_FIXED $LCI_ENV_RUN_DIRS; do DECLARED="$DECLARED${pair%%=*}"$'\n'; done
+for n in $LCI_ENV_LOCALE_NAMES; do DECLARED="$DECLARED$n"$'\n'; done
 DECLARED="${DECLARED}PATH"$'\n'"KOTO_DECIDER"
 PRINTED=$(sed -n 's/^local-ci: env \([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' <<<"$OUT" | grep -v '^ONLY_ONE$')
 if [ "$(LC_ALL=C sort <<<"$PRINTED")" = "$(LC_ALL=C sort <<<"$DECLARED")" ]; then
@@ -389,6 +398,9 @@ else fail "the end of the runtime arguments: [$(tail -n 3 <<<"$ARGS" | tr '\n' '
 if grep -Fxq 'CI=true' <<<"$ARGS" && grep -Fxq 'IN_CONTAINER=yes' <<<"$ARGS" && ! grep -q '^PATH=' <<<"$ARGS"; then
     pass "the stated environment goes in with it, without this host's search path"
 else fail "container environment: [$ARGS]"; fi
+USER_ARG=$(awk 'prev == "--user" { print } { prev = $0 }' <<<"$ARGS")
+if [ "$USER_ARG" = "$(id -u):$(id -g)" ]; then pass "the container runs as the invoking user and group, not as the image's root"
+else fail "the container's --user is [$USER_ARG], want $(id -u):$(id -g): [$ARGS]"; fi
 if ! ran one && ran two; then pass "the container unit's script is not started on the host, and the other unit is"
 else fail "container: the wrong units ran on the host"; fi
 

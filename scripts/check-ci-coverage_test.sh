@@ -29,6 +29,22 @@
 #   inline-not-script      a command whose first word is no repository script
 #   paths-differ           the unit's paths differ from the path filter
 #   args-changed           agree's job, the command's arguments changed
+#   env-workflow, env-job, env-step
+#                          a variable set for a matched step that its unit
+#                          does not declare, at each of the three levels
+#   env-value-differs      the unit declares the variable with another value
+#   shell-override         a matched step names its own shell
+#   matrix-extra-dimension a matrix with a dimension other than the runner
+#   matrix-windows         a runner the classes do not know
+#   setup-unpinned         a setup action for a tool the map does not pin
+#   setup-version-differs  a setup action at another version than the pin
+#   uses-only-job          a job of `uses:` steps alone, no hosted_only entry
+#   no-unit-job            a job whose only command is a setup entry
+#   trigger-pull-request-target, trigger-merge-group
+#                          a second workflow with that trigger and a finding
+# More passing cases:
+#   env-declared           the unit and local_ci.env declare what the step sees
+#   setup-pinned           a setup action whose tool the map pins
 # Unreadable cases (exit 2, a message on stderr, nothing on stdout):
 #   malformed-map, malformed-workflow
 #
@@ -199,11 +215,46 @@ expect_finding inline-not-script "rule 2" "job lint" "Unit tests" "cargo" "not a
 expect_finding paths-differ "rule 6" "unit lint" "src/**" "docs/**"
 expect_finding args-changed "rule 2" "job lint" "scripts/lint.sh --fast" "unit lint" "arguments are not"
 
+# --- the check: a matched step that runs under other conditions than its unit
+
+# A variable the workflow, the job or the step sets reaches the hosted
+# command, so the unit has to declare it with the same value.
+expect_finding env-workflow "rule 2" "job lint" "STRICT=1" "workflow env" "unit lint"
+expect_finding env-job "rule 2" "job lint" "STRICT=1" "job env" "unit lint"
+expect_finding env-step "rule 2" "job lint" "STRICT=1" "step env" "unit lint"
+expect_finding env-value-differs "rule 2" "job lint" "STRICT=1" "step env" "unit lint declares STRICT=0"
+expect_pass env-declared
+expect_finding shell-override "rule 2" "job lint" "shell: sh" "scripts/lint.sh --all"
+expect_finding matrix-extra-dimension "rule 4" "job lint" "unit lint" "matrix" "node"
+expect_finding matrix-windows "rule 4" "job suite" "unit suite" "windows-latest"
+expect_finding setup-unpinned "rule 2" "job lint" "actions/setup-python@v5" "python" "pins no"
+expect_finding setup-version-differs "rule 2" "job lint" "actions/setup-python@v5" "3.11" "python3" "3.12.3"
+expect_pass setup-pinned
+expect_finding uses-only-job "rule 2" "job scan" "runs no unit" "hosted_only"
+expect_finding no-unit-job "rule 2" "job prepare" "runs no unit" "hosted_only"
+# A workflow that gates a pull request through another trigger is read too.
+expect_finding trigger-pull-request-target "rule 2" "target.yml" "job gate" "inline step"
+expect_finding trigger-merge-group "rule 2" "queue.yml" "job gate" "scripts/extra.sh --queue" "no unit names"
+# A hosted_only entry accounts for a job that runs no unit.
+ROOT=$(build no-unit-job)
+jq '.hosted_only = [{"match": {"workflow": ".github/workflows/ci.yml", "job": "prepare"}, "reason": "clean-install"}]' \
+    "$FIXTURES/no-unit-job/map.json" > "$ROOT/.claude/shirabe-extensions/verification-map.json"
+RC=0
+OUT=$("$BASH_BIN" "$CHECK" --root "$ROOT" 2>&1) || RC=$?
+if [ "$RC" -eq 0 ]; then
+    pass "no-unit-job: a hosted_only entry accounts for the job"
+else
+    fail "no-unit-job with a hosted_only entry: the drift check exits $RC: $OUT"
+fi
+
 # A failing fixture reports its own finding and no other: one finding each
 # for the cases built to break one rule once.
 for name in uncovered-script unit-not-run neutral-macos per-platform-no-macos \
     per-platform-no-linux neutral-no-reason hosted-only-bad-reason inline-multiline \
-    inline-not-script paths-differ; do
+    inline-not-script paths-differ env-workflow env-job env-step env-value-differs \
+    shell-override matrix-extra-dimension matrix-windows setup-unpinned \
+    setup-version-differs uses-only-job no-unit-job trigger-pull-request-target \
+    trigger-merge-group; do
     run_case "$name"
     count=$(printf '%s\n' "$OUT" | grep -c '^check-ci-coverage: rule ')
     if [ "$count" -eq 1 ]; then

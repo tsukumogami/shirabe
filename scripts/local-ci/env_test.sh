@@ -113,11 +113,64 @@ unset RUSTUP_HOME CARGO_HOME
 lci_env_start "$RUN" linux "/opt/a" ""
 RC=$?
 EXPECTED=""
-for pair in $LCI_ENV_FIXED $LCI_ENV_RUN_DIRS; do EXPECTED="$EXPECTED${pair%%=*} "; done
+for pair in $LCI_ENV_FIXED; do EXPECTED="$EXPECTED${pair%%=*} "; done
+for n in ${LCI_ENV_LOCALE_NAMES:-}; do EXPECTED="$EXPECTED$n "; done
+for pair in $LCI_ENV_RUN_DIRS; do EXPECTED="$EXPECTED${pair%%=*} "; done
 EXPECTED="${EXPECTED}PATH "
 if [ "$RC" -eq 0 ] && [ "$(names)" = "$EXPECTED" ]; then
-    pass "the set is the fixed entries, the run directories and the search path, and nothing else"
+    pass "the set is the fixed entries, the locale, the run directories and the search path, and nothing else"
 else fail "rc $RC, names [$(names)], expected [$EXPECTED]"; fi
+if [ "$(entry TZ)" = UTC ]; then pass "the time zone is fixed at UTC"
+else fail "TZ is [$(entry TZ)], the host's zone and not UTC as on a hosted run"; fi
+
+echo "--- the locale"
+# A stand-in `locale` whose list the case chooses.
+LOCALE_BIN="$WORKDIR/locale-bin"
+mkdir -p "$LOCALE_BIN"
+# locale_lists <name>...: makes `locale -a` print those names.
+locale_lists() {
+    { echo '#!/bin/sh'; printf 'echo "%s"\n' "$@"; } > "$LOCALE_BIN/locale"
+    chmod +x "$LOCALE_BIN/locale"
+}
+locale_lists C C.utf8 POSIX
+GOT=$(PATH="$LOCALE_BIN:$PATH"; lci_env_locale)
+if [ "$GOT" = C.UTF-8 ]; then pass "a host that lists C.utf8 gets C.UTF-8"
+else fail "locale on a host with C.utf8: [$GOT]"; fi
+locale_lists C C.UTF-8 en_US.UTF-8
+GOT=$(PATH="$LOCALE_BIN:$PATH"; lci_env_locale)
+if [ "$GOT" = C.UTF-8 ]; then pass "a host that lists C.UTF-8 gets C.UTF-8"
+else fail "locale on a host with C.UTF-8: [$GOT]"; fi
+locale_lists C POSIX en_US.UTF-8
+GOT=$(PATH="$LOCALE_BIN:$PATH"; lci_env_locale)
+if [ "$GOT" = C ]; then pass "a host without C.UTF-8, an older macOS say, falls back to C"
+else fail "locale on a host without C.UTF-8: [$GOT]"; fi
+(PATH="$LOCALE_BIN:$PATH"; lci_env_start "$RUN" linux "" "" && [ "$(entry LANG)" = C ] && [ "$(entry LC_ALL)" = C ] && [ "$LCI_ENV_LOCALE_USED" = C ])
+if [ "$?" -eq 0 ]; then pass "the fallback is what LANG and LC_ALL carry, and LCI_ENV_LOCALE_USED says which was used"
+else fail "the set does not carry the fallback locale"; fi
+rm -f "$LOCALE_BIN/locale"
+EMPTY_BIN="$WORKDIR/empty-bin"
+mkdir -p "$EMPTY_BIN"
+GOT=$(PATH="$EMPTY_BIN"; lci_env_locale)
+if [ "$GOT" = C ]; then pass "a host with no locale program falls back to C"
+else fail "locale with no locale program: [$GOT]"; fi
+lci_env_start "$RUN" linux "/opt/a" ""
+if [ "$(entry LANG)" = "$(lci_env_locale)" ] && [ "$(entry LC_ALL)" = "$(lci_env_locale)" ]; then
+    pass "LANG and LC_ALL are the locale this host has"
+else fail "LANG [$(entry LANG)] LC_ALL [$(entry LC_ALL)], host locale [$(lci_env_locale)]"; fi
+
+echo "--- a fresh HOME and TMPDIR for each unit"
+echo left > "$RUN/home/left"
+echo left > "$RUN/tmp/left"
+mkdir -p "$RUN/home/.config/gh/deep"
+if lci_env_fresh "$RUN" && [ ! -e "$RUN/home/left" ] && [ ! -e "$RUN/tmp/left" ] && [ ! -e "$RUN/home/.config/gh/deep" ]; then
+    pass "lci_env_fresh empties the run directories a unit writes to"
+else fail "lci_env_fresh left a unit's files behind"; fi
+OK=1
+for pair in $LCI_ENV_RUN_DIRS; do
+    [ -d "$RUN/${pair#*=}" ] || OK=0
+done
+if [ "$OK" -eq 1 ]; then pass "and makes each of them again, empty"
+else fail "lci_env_fresh did not make the run directories again"; fi
 OK=1
 for pair in $LCI_ENV_FIXED; do
     [ "$(entry "${pair%%=*}")" = "${pair#*=}" ] || OK=0
