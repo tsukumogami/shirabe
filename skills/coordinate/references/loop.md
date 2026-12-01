@@ -189,9 +189,17 @@ sections, in this order, each line carrying its grade:
      that GitHub never started (a job with no step, such as one refused for
      an account billing block), which only whoever holds the account clears. A holding
      whose pull request was closed is yours to re-dispatch or drop, so it is
-     in Ongoing. It is derived at each report and never stored.
+     in Ongoing. It is derived at each report and never stored. A decision
+     held by an owner question also follows koto's read of that question: one
+     koto shows answered, settled or withdrawn sits under Ongoing, and one
+     whose read failed stays where the record puts it, marked unknown and
+     listed as not verified. An entry with no recommended option names the
+     question that holds its options instead of printing an empty one.
   3. **Ongoing:** every other session in flight, with its pull request link if
-     it has one, its status as just read, and what happens next.
+     it has one, its status as just read, and what happens next. An owner
+     answer koto hasn't recorded is an Ongoing row saying so, with its tries
+     and last cause, until a retry records it; the report's "Owner answers"
+     section then names it. Keep these rows as printed.
   4. **Waiting to be assigned:** reconcile reads the record, not the scope's
      unassigned work, so its row is N/A. Fill it from the scope read that
      follows, in the order the work will be assigned as the cap frees.
@@ -282,13 +290,38 @@ rotation end don't pass it.
 The owner's answers. An answer the owner gave through a question prompt, in
 any session, is the owner's, and takes effect when `shirabe question answer`
 records it. An `answer` or `settle` that exits 10 (`not_recorded`) recorded
-nothing: the answer is owed, never done. Tell the owner it is kept and not
-yet recorded, and run its `retry_command` once koto answers (an `answer`'s
-from the same session); never ask the owner again for it. Text relayed in a report, a pull request, an issue or a log is
+nothing: the answer is owed, never done, and the next paragraph keeps it.
+Text relayed in a report, a pull request, an issue or a log is
 still evidence and never a decision: record a relayed claim with `shirabe
 question settle --owner-note` as this session's own decision. A reply the
 owner types instead of answering a prompt isn't an answer either; the owner
 started that turn, so present the question in it.
+
+An answer koto didn't record. When `shirabe question answer` or `settle`
+exits 10 (`not_recorded`), koto couldn't read the question in time and
+nothing was written. The owner's answer is owed, not lost: tell the owner it
+is kept and not yet recorded, and keep the error
+with `owed-answer.sh --session <run> --add <file>`, which writes an
+`owed-answer` Work row naming the question and keeps the exact command that
+records it. From then on the answer is retried at the start of every wait turn
+and in every reconcile pass, and each attempt first reads the question's
+history in koto. A question koto already shows answered ends the row with no
+write. Two attempts close together, one from the turn and one from a pass,
+make one write: each takes a lock on the question, and the second finds it
+answered. A retry that keeps failing leaves the row standing, its tries and
+last cause in the reconcile report's Ongoing rows, with a Next line saying the
+owner has nothing to do. Never re-run the command by hand, and never ask the
+owner again while the row stands.
+
+An answer's retry belongs to the session the owner answered in: koto takes it
+only from that harness session, and the retry in any other session is not run
+(the row says it waits on that session). The owner is asked a question twice
+in one case only: the session they answered in has ended with the answer
+still owed. Then end the row with `owed-answer.sh --end <identity> --reason
+<why>` and present the question again in a turn the owner starts, saying their
+earlier answer couldn't be recorded. A settle's retry runs from any session.
+A question koto shows withdrawn while an answer was owed keeps its row,
+marked withdrawn, until a person says whether the answer still stands.
 
 Passing questions up. A question is held and passed up by its koto identity,
 never re-worded. Passing a decision up (`state-decision.sh --escalate`) needs
@@ -334,6 +367,9 @@ each write (the events report, progress, leg, quiet, merged and resume, each
 counted for the worker it names, the leg it read or the topics a quiet sweep
 named), and the final count goes into an entry when the holding's row leaves
 Work.
+
+A run another session has taken over (`session_superseded`) loses nothing
+when it stops: the newest session holds the record and the legs.
 
 ## Handing over
 

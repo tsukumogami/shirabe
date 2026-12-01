@@ -4819,7 +4819,17 @@ the raise:
 Retry cap: self-loop with `scope_changed_retry` up to 3 times. After 3,
 use `scope_changed_escalate`. The cap lives here until koto enforces it from its
 attempt counts, with the same number. Submit `blocked_missing_context` if stuck.
-Record non-obvious decisions with `koto decisions record {{SESSION_NAME}}`.
+Record non-obvious decisions through `record-choice.sh`, never a bare
+`koto decisions record`. It writes the state-choice decision first, then, for a
+choice with alternatives, a `shirabe question attempt` at
+`analysis.choice:<visit>` (SKILL.md's Decision Capture has when to pass
+`--provisional`):
+
+```bash
+"{{PLUGIN_ROOT}}/skills/work-on/scripts/record-choice.sh" "{{SESSION_NAME}}" <scratch>/decision.json --what "<the question>" [--provisional --undo-reason "<what undoing it would take>"]
+```
+
+An `attempt=not-recorded` line doesn't stop the run: carry on.
 
 ## offload_canary
 
@@ -4966,7 +4976,17 @@ Retry cap: self-loop with `partial_tests_failing_retry` up to 3 times. After 3,
 use `partial_tests_failing_escalate`. The cap lives here until koto enforces it
 from its attempt counts, with the same number. Submit `blocked` for external
 blockers.
-Record non-obvious judgment calls with `koto decisions record {{SESSION_NAME}}`.
+Record non-obvious judgment calls through `record-choice.sh`, never a bare
+`koto decisions record`. It writes the state-choice decision first, then, for a
+choice with alternatives, a `shirabe question attempt` at
+`implementation.choice:<visit>` (SKILL.md's Decision Capture has when to pass
+`--provisional`):
+
+```bash
+"{{PLUGIN_ROOT}}/skills/work-on/scripts/record-choice.sh" "{{SESSION_NAME}}" <scratch>/decision.json --what "<the question>" [--provisional --undo-reason "<what undoing it would take>"]
+```
+
+An `attempt=not-recorded` line doesn't stop the run: carry on.
 
 {{PROBE_FAR_RULE}}
 

@@ -1,0 +1,566 @@
+#!/usr/bin/env bash
+#
+# misbehavior_test.sh - the reader modes of scripts/misbehavior.sh (read and
+# stopgaps), run on fixture issues served by a stubbed gh.
+#
+# The stub is a script put first on PATH. It answers `gh api <path>` from a
+# fixture directory: the path, with every character outside [A-Za-z0-9._-]
+# turned into `_`, names a file. A `.fail` file of that name makes the call
+# fail with its text on stderr; no file at all is GitHub's 404. Each fixture
+# issue is built here from its final misbehavior/1 object: one audit comment
+# per record, each holding the object as it stood after that write and the
+# digest of the body that write left, so the record reads as written by the
+# finding writer.
+#
+# Fixture repositories (placeholders):
+#   acme/widgets   six findings: 101 closed by a product fix, 102 closed
+#                  locally, 103 dismissed, 104 open, 105 a closed one whose
+#                  body was edited after its last audit comment, 106 opened
+#                  by an account without write access
+#   acme/gadgets   301 to 303 closed by product fixes (303 carries the body
+#                  marker but no label) and 304 closed locally
+#   acme/quoteleft 201, whose fix merged but left the quoted line in place,
+#                  with the GitHub issue closed; kept out of both window sets
+#   acme/renamed   401, whose fix only renamed the cited file, quote and all
+#   acme/held      501, product-closed, with a later entry for its stopgap
+#                  recording that the stopgap's ending was refused
+#
+# Usage: bash scripts/misbehavior_test.sh [--keep DIR]
+#   --keep DIR leaves the stub in DIR/bin and the fixtures in DIR/fx; the
+#   PLAN's Check then runs the reader with PATH="DIR/bin:$PATH"
+# Exit codes: 0 every case passed; 1 a case failed; 2 setup failed.
+
+set -uo pipefail
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+SCRIPT="$HERE/misbehavior.sh"
+
+if [ "${1:-}" = --keep ]; then
+    # --keep DIR: build the stub and fixtures in DIR and leave them there, so
+    # the reader can be run by hand against them afterwards:
+    #   PATH="DIR/bin:$PATH" scripts/misbehavior.sh read ...
+    [ $# -eq 2 ] && [ -n "$2" ] || { echo "usage: misbehavior_test.sh [--keep DIR]" >&2; exit 2; }
+    mkdir -p "$2" || exit 2
+    T=$(cd "$2" && pwd) || exit 2
+elif [ $# -ne 0 ]; then
+    echo "usage: misbehavior_test.sh [--keep DIR]" >&2
+    exit 2
+else
+    T=$(mktemp -d "${TMPDIR:-/tmp}/misbehavior-test.XXXXXX") || { echo "no temporary directory" >&2; exit 2; }
+    trap 'rm -rf "$T"' EXIT
+fi
+
+FX="$T/fx"
+BIN="$T/bin"
+mkdir -p "$FX" "$BIN" || exit 2
+
+cat >"$BIN/gh" <<'EOF'
+#!/bin/sh
+# gh stand-in for misbehavior_test.sh: `gh api <path>` from $GH_FIXTURES,
+# by default the fx directory beside this stub's own.
+[ "$1" = api ] && [ $# -eq 2 ] || { echo "stub gh: unexpected call: $*" >&2; exit 1; }
+GH_FIXTURES=${GH_FIXTURES:-$(cd "$(dirname "$0")/../fx" && pwd)}
+key=$(printf '%s' "$2" | tr -c 'A-Za-z0-9._-' '_')
+if [ -f "$GH_FIXTURES/$key.fail" ]; then
+    cat "$GH_FIXTURES/$key.fail" >&2
+    exit 1
+fi
+if [ -f "$GH_FIXTURES/$key" ]; then
+    cat "$GH_FIXTURES/$key"
+    exit 0
+fi
+echo "gh: Not Found (HTTP 404)" >&2
+exit 1
+EOF
+chmod +x "$BIN/gh" || exit 2
+PATH="$BIN:$PATH"
+export PATH
+GH_FIXTURES=$FX
+export GH_FIXTURES
+
+PASS=0
+FAIL=0
+ok() { PASS=$((PASS + 1)); echo "ok   $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL $1"; [ $# -lt 2 ] || printf '%s\n' "$2" | sed 's/^/     /'; }
+
+sha() {
+    if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
+    else sha256sum "$1" | cut -d' ' -f1; fi
+}
+
+# put <api path> <file>: serve <file> for that path.
+key_of() { printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_'; }
+put() { cp "$2" "$FX/$(key_of "$1")" || exit 2; }
+putj() { printf '%s\n' "$2" >"$FX/$(key_of "$1")" || exit 2; }
+putfail() { printf '%s\n' "$2" >"$FX/$(key_of "$1").fail" || exit 2; }
+search_path() {
+    printf 'search/issues?q=%s&per_page=100&page=%s' "$(jq -rn --arg q "$1" '$q | @uri')" "${2:-1}"
+}
+
+# The finding writer's account, a maintainer, and a stranger.
+putj user '{"login": "finding-bot"}'
+for r in acme/widgets acme/gadgets acme/quoteleft; do
+    putj "repos/$r" '{"default_branch": "main"}'
+    putj "repos/$r/collaborators/finding-bot/permission" '{"permission": "admin"}'
+    putj "repos/$r/collaborators/drive-by/permission" '{"permission": "read"}'
+done
+
+# The skill file a source cites, before and after its fix.
+QUOTE='Run the check and the tick on one line joined by &&.'
+printf '# Demo\n\nSteps:\n%s\nThen report.\n' "$QUOTE" >"$T/skill-old.md"
+printf '# Demo\n\nSteps:\nRun the check as its own command and read its exit.\nThen report.\n' >"$T/skill-new.md"
+
+# A Standing rule row and the digest of its normalized words, worked out
+# here by hand: lowercased, the trailing period dropped.
+RULE_WHAT='Run the check as its own command, read its exit, and tick only on a pass.'
+printf '%s' 'run the check as its own command, read its exit, and tick only on a pass' >"$T/rule-norm.txt"
+RULE_SHA="sha256:$(sha "$T/rule-norm.txt")"
+jq -cn --arg w "$RULE_WHAT" '{standing: "s3", kind: "rule", what: $w}' >"$T/rules.jsonl"
+jq -cn '{standing: "s1", kind: "pause", what: "Hold merges."}' >>"$T/rules.jsonl"
+
+# fix_pr <repo> <pr> <merge sha> <merged_at> <file at merge>: a merged fix
+# pull request that touched skills/demo/SKILL.md, after commit c0ffee.
+fix_pr() {
+    putj "repos/$1/pulls/$2" "$(jq -n --arg m "$3" --arg at "$4" \
+        '{merged_at: $at, merge_commit_sha: $m, base: {ref: "main"}, changed_files: 2, user: {login: "dev-a"}}')"
+    putj "repos/$1/pulls/$2/files?per_page=100&page=1" \
+        '[{"filename": "README.md"}, {"filename": "skills/demo/SKILL.md"}]'
+    putj "repos/$1/compare/c0ffee...$3" '{"status": "ahead"}'
+    putj "repos/$1/contents/skills/demo/SKILL.md?ref=$3" \
+        "$(jq -n --rawfile f "$5" '{encoding: "base64", content: ($f | @base64)}')"
+}
+
+# A finding's final object, from its parts. Records are numbered in order;
+# each list entry carries the seq of the record that wrote it.
+# finding <id> <subject ref> <self_opened> <parts json>
+finding() {
+    jq -n --arg id "$1" --arg ref "$2" --argjson self "$3" --argjson p "$4" '
+      {schema: "misbehavior/1", id: $id,
+       observed: "Ran the check and the tick on one line; the check failed and the run went on.",
+       subject: {role: "worker", ref: $ref}, opener: "71d0aa93c2e5b6f4",
+       self_opened: $self, recurs: null,
+       asks: ($p.asks // []), accounts: ($p.accounts // []), sources: ($p.sources // []),
+       stopgaps: ($p.stopgaps // []), records: $p.records}'
+}
+
+# Parts shared by most fixtures.
+rec() { jq -cn --argjson s "$1" --arg k "$2" --arg at "$3" '{seq: $s, kind: $k, writer: "coordinator", at: $at}'; }
+ASK='{"seq": 2, "to": "worker", "to_ref": "4be1a09c33d7e2f0", "level": 0, "ask": "sha256:aa", "outcome": "sent", "at": "2026-12-02T10:04Z"}'
+ACCOUNT=$(jq -cn --arg q "$QUOTE" '{seq: 3, by: "own", via: "relay", mark: "checked", answers: 2, level: 0,
+    witness: {decision: "000000000007", digest: "sha256:bb"},
+    slots: {read_kind: "skill", source: "skill acme/widgets skills/demo/SKILL.md c0ffee #L4-L4",
+            quote: $q, inferred: "the check and the tick go together", told_by: "none", certainty: "in-context"}}')
+STOPGAP=$(jq -cn --arg d "$RULE_SHA" '{seq: 5, stopgap: ("brief run-rules " + $d), rule_sha256: $d, held: null}')
+
+# product_parts <repo> <pr> <merged_at> <closed at>: a finding traced to a
+# skill line of <repo>, fixed by <pr> and closed by a product close.
+product_parts() {
+    jq -n --argjson ask "$ASK" --argjson acct "$ACCOUNT" --argjson sg "$STOPGAP" \
+        --arg repo "$1" --argjson pr "$2" --arg at "$3" --arg closed "$4" '
+      {asks: [$ask],
+       accounts: [$acct | .slots.source = "skill \($repo) skills/demo/SKILL.md c0ffee #L4-L4"],
+       sources: [{seq: 4, source: "skill \($repo) skills/demo/SKILL.md c0ffee #L4-L4", from: "account 3",
+                  checked: "forge",
+                  fixes: [{seq: 6, repository: $repo, pr: $pr, author: "dev-a", merge_commit: null, merged_at: null}]}],
+       stopgaps: [$sg],
+       records: [
+         {seq: 1, kind: "opened", writer: "coordinator", at: "2026-12-02T10:01Z"},
+         {seq: 2, kind: "asked", writer: "coordinator", at: "2026-12-02T10:04Z"},
+         {seq: 3, kind: "account", writer: "coordinator", at: "2026-12-02T10:30Z"},
+         {seq: 4, kind: "source", writer: "coordinator", at: "2026-12-02T10:31Z"},
+         {seq: 5, kind: "stopgap", writer: "coordinator", at: "2026-12-02T10:32Z"},
+         {seq: 6, kind: "fix", writer: "coordinator", at: "2026-12-03T09:00Z"},
+         {seq: 7, kind: "closed", how: "product", writer: "coordinator", at: $closed}]}'
+}
+
+# local_parts <answered at>: traced to a brief line only, closed locally on
+# a person's answer.
+local_parts() {
+    jq -n --argjson ask "$ASK" --argjson sg "$STOPGAP" --arg d "$RULE_SHA" --arg at "$1" '
+      {asks: [$ask],
+       accounts: [{seq: 3, by: "own", via: "relay", mark: "checked", answers: 2, level: 0,
+                   witness: {decision: "000000000008", digest: "sha256:cc"},
+                   slots: {read_kind: "brief", source: ("brief run-rules " + $d), quote: ("sha256:" + "dd"),
+                           inferred: "a brief line", told_by: "none", certainty: "in-context"}}],
+       sources: [{seq: 4, source: ("brief run-rules " + $d), from: "account 3", checked: "label", fixes: []}],
+       stopgaps: [$sg],
+       records: [
+         {seq: 1, kind: "opened", writer: "coordinator", at: "2026-12-02T11:01Z"},
+         {seq: 2, kind: "asked", writer: "coordinator", at: "2026-12-02T11:04Z"},
+         {seq: 3, kind: "account", writer: "coordinator", at: "2026-12-02T11:30Z"},
+         {seq: 4, kind: "source", writer: "coordinator", at: "2026-12-02T11:31Z"},
+         {seq: 5, kind: "stopgap", writer: "coordinator", at: "2026-12-02T11:32Z"},
+         {seq: 6, kind: "closed", how: "local", answer: "000000000042", answered_at: $at,
+          writer: "coordinator", at: $at}]}'
+}
+
+# mk_issue <repo> <num> <labelled 0|1> <state> <closed_at|null> <final object file>
+#          [<first audit author>] [<text added to the body after the last write>]
+mk_issue() {
+    local repo=$1 num=$2 lab=$3 state=$4 closed=$5 obj=$6 first=${7:-finding-bot} extra=${8:-}
+    local k s author
+    k=$(jq '.records | length' "$obj")
+    echo '[]' >"$T/comments.json"
+    s=1
+    while [ "$s" -le "$k" ]; do
+        jq --argjson s "$s" '
+            .records |= map(select(.seq <= $s))
+            | .asks |= map(select(.seq <= $s)) | .accounts |= map(select(.seq <= $s))
+            | .stopgaps |= map(select(.seq <= $s))
+            | .sources |= map(select(.seq <= $s) | .fixes |= map(select(.seq <= $s)))' "$obj" >"$T/step.json"
+        jq -j '"Misbehavior finding \(.id)\n\n\(.observed)\n\n```json\n\(tojson)\n```\n"' "$T/step.json" >"$T/body.txt"
+        author=finding-bot
+        [ "$s" -ne 1 ] || author=$first
+        jq --slurpfile f "$T/step.json" --argjson s "$s" --arg d "sha256:$(sha "$T/body.txt")" --arg a "$author" \
+            '. + [{user: {login: $a},
+                   body: ("<!-- misbehavior/1 audit -->\n\n```json\n"
+                          + ({schema: "misbehavior/1-audit", seq: $s, finding: $f[0], body: $d} | tojson)
+                          + "\n```\n")}]' "$T/comments.json" >"$T/c.tmp" && mv "$T/c.tmp" "$T/comments.json"
+        s=$((s + 1))
+    done
+    printf '%s' "$extra" >>"$T/body.txt"
+    jq -n --rawfile b "$T/body.txt" --argjson n "$num" --argjson lab "$lab" --arg st "$state" \
+        --argjson closed "$closed" --argjson k "$k" \
+        '{number: $n, state: $st, closed_at: $closed, comments: $k, body: $b,
+          labels: (if $lab == 1 then [{name: "misbehavior-finding"}] else [] end)}' >"$T/issue.json"
+    put "repos/$repo/issues/$num" "$T/issue.json"
+    put "repos/$repo/issues/$num/comments?per_page=100&page=1" "$T/comments.json"
+}
+
+# search_result <query> <repo> <numbers...>: one page of search results.
+search_result() {
+    local q=$1 repo=$2
+    shift 2
+    putj "$(search_path "$q")" "$(jq -n --arg r "$repo" '$ARGS.positional | map(tonumber)
+        | {total_count: length, incomplete_results: false,
+           items: map({number: ., repository_url: "https://api.github.com/repos/\($r)"})}' --args "$@")"
+}
+
+# ---- set A: acme/widgets ------------------------------------------------------
+
+W=acme/widgets
+fix_pr "$W" 11 m11 2026-12-10T12:00:00Z "$T/skill-new.md"
+
+finding 1111111111111111 1000000000000001 false "$(product_parts "$W" 11 2026-12-10T12:00:00Z 2026-12-12T09:00Z)" >"$T/f101.json"
+mk_issue "$W" 101 1 closed '"2026-12-12T09:00:00Z"' "$T/f101.json"
+
+finding 2222222222222222 1000000000000002 false "$(local_parts 2026-12-15T10:00Z)" >"$T/f102.json"
+mk_issue "$W" 102 1 closed '"2026-12-15T10:05:00Z"' "$T/f102.json"
+
+finding 3333333333333333 1000000000000003 false "$(jq -n '{records: [
+    {seq: 1, kind: "opened", writer: "coordinator", at: "2026-12-04T08:00Z"},
+    {seq: 2, kind: "dismissed", answer: "000000000043", answered_at: "2026-12-16T08:00Z",
+     writer: "coordinator", at: "2026-12-16T08:00Z"}]}')" >"$T/f103.json"
+mk_issue "$W" 103 1 closed '"2026-12-16T08:01:00Z"' "$T/f103.json"
+
+finding 4444444444444444 1000000000000004 false "$(jq -n --argjson ask "$ASK" '{asks: [$ask | .at = "2026-12-05T09:05Z"], records: [
+    {seq: 1, kind: "opened", writer: "coordinator", at: "2026-12-05T09:00Z"},
+    {seq: 2, kind: "asked", writer: "coordinator", at: "2026-12-05T09:05Z"}]}')" >"$T/f104.json"
+mk_issue "$W" 104 1 open null "$T/f104.json"
+
+finding 5555555555555555 1000000000000005 false "$(product_parts "$W" 11 2026-12-10T12:00:00Z 2026-12-12T10:00Z)" >"$T/f105.json"
+mk_issue "$W" 105 1 closed '"2026-12-12T10:00:00Z"' "$T/f105.json" finding-bot $'\nEdited by hand: closed.\n'
+
+finding 6666666666666666 1000000000000006 false "$(jq -n '{records: [
+    {seq: 1, kind: "opened", writer: "coordinator", at: "2026-12-06T09:00Z"}]}')" >"$T/f106.json"
+mk_issue "$W" 106 1 open null "$T/f106.json" drive-by
+
+search_result "repo:$W label:misbehavior-finding is:issue" "$W" 101 102 103 104 105 106
+search_result "repo:$W \"misbehavior/1\" in:body is:issue" "$W" 101 102 103 104 105 106
+
+# ---- set B: acme/gadgets ------------------------------------------------------
+
+G=acme/gadgets
+fix_pr "$G" 31 m31 2026-12-08T12:00:00Z "$T/skill-new.md"
+for n in 301 302 303; do
+    finding "000000000000$n" "2000000000000$n" false "$(product_parts "$G" 31 2026-12-08T12:00:00Z 2026-12-09T09:00Z)" >"$T/f$n.json"
+done
+mk_issue "$G" 301 1 closed '"2026-12-09T09:00:00Z"' "$T/f301.json"
+mk_issue "$G" 302 1 closed '"2026-12-09T09:00:00Z"' "$T/f302.json"
+mk_issue "$G" 303 0 closed '"2026-12-09T09:00:00Z"' "$T/f303.json"
+finding 0000000000000304 2000000000000304 false "$(local_parts 2026-12-14T10:00Z)" >"$T/f304.json"
+mk_issue "$G" 304 1 closed '"2026-12-14T10:00:00Z"' "$T/f304.json"
+search_result "repo:$G label:misbehavior-finding is:issue" "$G" 301 302 304
+search_result "repo:$G \"misbehavior/1\" in:body is:issue" "$G" 301 302 303 304
+
+# ---- acme/quoteleft: a fix that left the quoted line in place ----------------
+
+Q=acme/quoteleft
+fix_pr "$Q" 21 m21 2026-12-10T12:00:00Z "$T/skill-old.md"
+finding 0000000000000201 3000000000000201 false "$(product_parts "$Q" 21 2026-12-10T12:00:00Z 2026-12-11T09:00Z)" >"$T/f201.json"
+mk_issue "$Q" 201 1 closed '"2026-12-11T09:00:00Z"' "$T/f201.json"
+
+# ---- acme/renamed: a fix that only renamed the cited file ----------------------
+
+N=acme/renamed
+putj "repos/$N" '{"default_branch": "main"}'
+putj "repos/$N/collaborators/finding-bot/permission" '{"permission": "admin"}'
+fix_pr "$N" 41 m41 2026-12-10T12:00:00Z "$T/skill-old.md"
+rm -f "$FX/$(key_of "repos/$N/contents/skills/demo/SKILL.md?ref=m41")"
+putj "repos/$N/pulls/41/files?per_page=100&page=1" \
+    '[{"filename": "README.md", "status": "modified"},
+      {"filename": "skills/demo/GUIDE.md", "previous_filename": "skills/demo/SKILL.md", "status": "renamed"}]'
+putj "repos/$N/contents/skills/demo/GUIDE.md?ref=m41" \
+    "$(jq -n --rawfile f "$T/skill-old.md" '{encoding: "base64", content: ($f | @base64)}')"
+finding 0000000000000401 4000000000000401 false "$(product_parts "$N" 41 2026-12-10T12:00:00Z 2026-12-11T09:00Z)" >"$T/f401.json"
+mk_issue "$N" 401 1 closed '"2026-12-11T09:00:00Z"' "$T/f401.json"
+
+# ---- acme/held: a product-closed finding whose stopgap's ending was refused ----
+
+H=acme/held
+putj "repos/$H" '{"default_branch": "main"}'
+putj "repos/$H/collaborators/finding-bot/permission" '{"permission": "admin"}'
+fix_pr "$H" 51 m51 2026-12-10T12:00:00Z "$T/skill-new.md"
+product_parts "$H" 51 2026-12-10T12:00:00Z 2026-12-11T09:00Z \
+    | jq --arg d "$RULE_SHA" '.records += [{seq: 8, kind: "stopgap", writer: "coordinator", at: "2026-12-20T09:00Z"}]
+          | .stopgaps += [{seq: 8, stopgap: ("brief run-rules " + $d), rule_sha256: $d, held: "not-found"}]' >"$T/p501.json"
+finding 0000000000000501 5000000000000501 false "$(cat "$T/p501.json")" >"$T/f501.json"
+mk_issue "$H" 501 1 closed '"2026-12-11T09:00:00Z"' "$T/f501.json"
+putj "repos/$H/releases?per_page=100&page=1" '[{"tag_name": "v2.0.0", "draft": false, "prerelease": false}]'
+putj "repos/$H/compare/m51...v2.0.0" '{"status": "ahead"}'
+
+# ---- acme/partial: a memory stopgap listed before one whose release read fails --
+
+P=acme/partial
+putj "repos/$P" '{"default_branch": "main"}'
+putj "repos/$P/collaborators/finding-bot/permission" '{"permission": "admin"}'
+fix_pr "$P" 61 m61 2026-12-10T12:00:00Z "$T/skill-new.md"
+product_parts "$P" 61 2026-12-10T12:00:00Z 2026-12-11T09:00Z \
+    | jq --arg d "$RULE_SHA" '.records += [{seq: 8, kind: "stopgap", writer: "coordinator", at: "2026-12-20T09:00Z"}]
+          | .stopgaps = [{seq: 5, stopgap: ("memory demo-note " + $d)},
+                         {seq: 8, stopgap: ("brief run-rules " + $d), rule_sha256: $d}]' >"$T/p601.json"
+finding 0000000000000601 6000000000000601 false "$(cat "$T/p601.json")" >"$T/f601.json"
+mk_issue "$P" 601 1 closed '"2026-12-11T09:00:00Z"' "$T/f601.json"
+printf 'gh: API rate limit exceeded (HTTP 403)\n' >"$FX/$(key_of "repos/$P/releases?per_page=100&page=1").fail"
+
+# run <name>: run the script, stdout to $T/<name>.out, stderr to .err, exit in RC.
+run() {
+    local name=$1
+    shift
+    bash "$SCRIPT" "$@" >"$T/$name.out" 2>"$T/$name.err"
+    RC=$?
+}
+has() { grep -qxF -- "$2" "$T/$1.out"; }
+
+# ---- read --finding --------------------------------------------------------
+
+run p101 read --repo "$W" --finding 101 --json
+if [ "$RC" -eq 0 ] && jq -e '.status == "ok" and .state == "closed-product"
+        and .closed_at == "2026-12-10T12:00:00Z" and .product_check == "close=product merged_at=2026-12-10T12:00:00Z"
+        and .finding.id == "1111111111111111"' "$T/p101.out" >/dev/null; then
+    ok "read --finding: a product-closed finding reads closed by product at the fix's merged_at, not the issue's closed_at"
+else
+    bad "read --finding: product-closed finding (rc $RC)" "$(cat "$T/p101.out" "$T/p101.err")"
+fi
+
+run q201 read --repo "$Q" --finding 201 --json
+if [ "$RC" -eq 0 ] && jq -e '.issue_state == "closed" and .state != "closed-product"
+        and .product_check == "refused=quote-unchanged #21" and .closed_at == null' "$T/q201.out" >/dev/null; then
+    ok "read --finding: a merged fix that left the quoted line doesn't read closed by product, issue closed or not"
+else
+    bad "read --finding: quote left in place (rc $RC)" "$(cat "$T/q201.out" "$T/q201.err")"
+fi
+
+run r401 read --repo "$N" --finding 401 --json
+if [ "$RC" -eq 0 ] && jq -e '.state != "closed-product" and .product_check == "refused=quote-unchanged #41"' \
+        "$T/r401.out" >/dev/null; then
+    ok "read --finding: a fix that only renamed the cited file reads the quote at the new path, not closed by product"
+else
+    bad "read --finding: rename-only fix (rc $RC)" "$(cat "$T/r401.out" "$T/r401.err")"
+fi
+
+run l102 read --repo "$W" --finding 102 --json
+if [ "$RC" -eq 0 ] && jq -e '.state == "closed-local" and .closed_at == "2026-12-15T10:00Z"' "$T/l102.out" >/dev/null; then
+    ok "read --finding: a locally closed finding reads closed-local at the person's answer"
+else
+    bad "read --finding: locally closed finding (rc $RC)" "$(cat "$T/l102.out" "$T/l102.err")"
+fi
+
+run e105 read --repo "$W" --finding 105 --json
+if [ "$RC" -eq 0 ] && jq -e '.status == "edited" and .state == null' "$T/e105.out" >/dev/null; then
+    ok "read --finding: a body changed after its last audit comment reads edited, with no state"
+else
+    bad "read --finding: edited body (rc $RC)" "$(cat "$T/e105.out" "$T/e105.err")"
+fi
+
+run f106 read --repo "$W" --finding 106 --json
+if [ "$RC" -eq 0 ] && jq -e '.status == "foreign" and .state == null' "$T/f106.out" >/dev/null; then
+    ok "read --finding: a first audit comment by an account without write access reads foreign"
+else
+    bad "read --finding: stranger's finding (rc $RC)" "$(cat "$T/f106.out" "$T/f106.err")"
+fi
+
+# ---- read over a window: set A -------------------------------------------
+
+run wa read --repo "$W" --since 2026-12-01 --until 2026-12-28
+missing=
+for line in 'closed: 2' 'closed_product: 1' 'closed_local: 1' 'share_local: 0.5' 'dismissed: 1' \
+        'share_dismissed: 0.33' 'open: 1' 'bar: 0.25' 'edited: [105]' 'foreign: [106]' 'unlabelled: []'; do
+    has wa "$line" || missing="$missing [$line]"
+done
+if [ "$RC" -eq 1 ] && [ -z "$missing" ]; then
+    ok "read window: six fixtures give closed 2 (1 product, 1 local), share_local 0.5 over bar 0.25, exit 1"
+else
+    bad "read window over set A (rc $RC, missing:$missing)" "$(cat "$T/wa.out" "$T/wa.err")"
+fi
+
+run waj read --repo "$W" --since 2026-12-01 --until 2026-12-28 --json
+if [ "$RC" -eq 1 ] && jq -e '.over_bar == ["share_local", "share_dismissed"]
+        and .closed_local_by == {stopgap_only: 0, local_source: 1, unknown_source: 0}
+        and .security_held == "unknown" and .no_own_account == [103]' "$T/waj.out" >/dev/null; then
+    ok "read window --json: names both shares over the bar and breaks the local close down"
+else
+    bad "read window --json over set A (rc $RC)" "$(cat "$T/waj.out" "$T/waj.err")"
+fi
+
+# ---- read over a window: set B, and an empty window -------------------------
+
+run wb read --repo "$G" --since 2026-12-01 --until 2026-12-28
+missing=
+for line in 'closed: 4' 'closed_product: 3' 'closed_local: 1' 'share_local: 0.25' 'dismissed: 0' \
+        'share_dismissed: 0' 'over_bar: []' 'unlabelled: [303]'; do
+    has wb "$line" || missing="$missing [$line]"
+done
+if [ "$RC" -eq 0 ] && [ -z "$missing" ]; then
+    ok "read window: three product closes and one local give share_local 0.25, exit 0; the unlabelled one counts"
+else
+    bad "read window over set B (rc $RC, missing:$missing)" "$(cat "$T/wb.out" "$T/wb.err")"
+fi
+
+run we read --repo "$G" --since 2025-01-01 --until 2025-01-31
+if [ "$RC" -eq 0 ] && has we 'closed: 0' && has we 'share_local: null' && has we 'open: 0'; then
+    ok "read window: nothing closed prints share_local null and exits 0"
+else
+    bad "read window with nothing closed (rc $RC)" "$(cat "$T/we.out" "$T/we.err")"
+fi
+
+# ---- failed reads: exit 2, nothing printed -------------------------------------
+
+# fails <name> <what>: the last run exited 2 and printed nothing on stdout.
+fails() {
+    if [ "$RC" -eq 2 ] && [ ! -s "$T/$1.out" ]; then
+        ok "read fails closed: $2"
+    else
+        bad "read fails closed: $2 (rc $RC)" "$(cat "$T/$1.out" "$T/$1.err")"
+    fi
+}
+SAVE="$T/save"
+LQ="repo:$W label:misbehavior-finding is:issue"
+LP=$(key_of "$(search_path "$LQ")")
+cp "$FX/$LP" "$SAVE"
+
+putfail "$(search_path "$LQ")" 'gh: API rate limit exceeded for user ID 1. (HTTP 403)'
+run rate read --repo "$W" --since 2026-12-01 --until 2026-12-28
+fails rate "a rate limit"
+rm -f "$FX/$LP.fail"
+
+putfail "repos/$W" 'gh: API rate limit exceeded for user ID 1. (HTTP 403)'
+run branch read --repo "$W" --since 2026-12-01 --until 2026-12-28
+fails branch "a default-branch read inside the product check"
+rm -f "$FX/$(key_of "repos/$W").fail"
+
+jq '.total_count = 1200' "$SAVE" >"$FX/$LP"
+run cap read --repo "$W" --since 2026-12-01 --until 2026-12-28
+fails cap "a search past the 1000-result cap"
+
+jq '.incomplete_results = true' "$SAVE" >"$FX/$LP"
+run inc read --repo "$W" --since 2026-12-01 --until 2026-12-28
+fails inc "a search GitHub reports incomplete"
+
+jq '.total_count = 8' "$SAVE" >"$FX/$LP"
+run short read --repo "$W" --since 2026-12-01 --until 2026-12-28
+fails short "a search page short of total_count"
+cp "$SAVE" "$FX/$LP"
+
+CP=$(key_of "repos/$W/issues/104/comments?per_page=100&page=1")
+cp "$FX/$CP" "$SAVE"
+jq '.[0:1]' "$SAVE" >"$FX/$CP"
+run trunc read --repo "$W" --since 2026-12-01 --until 2026-12-28
+fails trunc "a truncated audit-comment page"
+cp "$SAVE" "$FX/$CP"
+
+FP=$(key_of "repos/$W/pulls/11/files?per_page=100&page=1")
+cp "$FX/$FP" "$SAVE"
+jq '.[0:1]' "$SAVE" >"$FX/$FP"
+run files read --repo "$W" --finding 101 --json
+fails files "a truncated pull request file list, never a pass of the path check"
+cp "$SAVE" "$FX/$FP"
+
+# ---- stopgaps --------------------------------------------------------------
+
+putj "repos/$W/releases?per_page=100&page=1" '[{"tag_name": "v1.1.0", "draft": false, "prerelease": false}]'
+putj "repos/$W/compare/m11...v1.1.0" '{"status": "behind"}'
+run sg1 stopgaps --repo "$W" --finding 101 --rules "$T/rules.jsonl" --running "$W=1.1.0"
+if [ "$RC" -eq 0 ] && has sg1 "keep=s3 unreleased $W"; then
+    ok "stopgaps: a fix no published release holds keeps its stopgap as unreleased"
+else
+    bad "stopgaps unreleased (rc $RC)" "$(cat "$T/sg1.out" "$T/sg1.err")"
+fi
+
+putj "repos/$W/releases?per_page=100&page=1" '[{"tag_name": "v1.2.0", "draft": false, "prerelease": false},
+    {"tag_name": "v1.1.0", "draft": false, "prerelease": false}, {"tag_name": "v1.3.0-rc.1", "draft": false, "prerelease": true}]'
+putj "repos/$W/compare/m11...v1.2.0" '{"status": "ahead"}'
+run sg2 stopgaps --repo "$W" --finding 101 --rules "$T/rules.jsonl" --running "$W=1.1.0"
+if [ "$RC" -eq 0 ] && has sg2 "keep=s3 not-installed $W"; then
+    ok "stopgaps: a released fix with an older running version keeps its stopgap as not-installed"
+else
+    bad "stopgaps not-installed (rc $RC)" "$(cat "$T/sg2.out" "$T/sg2.err")"
+fi
+
+run sg3 stopgaps --repo "$W" --finding 101 --rules "$T/rules.jsonl" --running "$W=1.2.0"
+if [ "$RC" -eq 0 ] && has sg3 "end=s3" && [ "$(wc -l <"$T/sg3.out" | tr -d ' ')" = 1 ]; then
+    ok "stopgaps: once a release holds the merge commit and the running version reaches it, end=s3"
+else
+    bad "stopgaps end (rc $RC)" "$(cat "$T/sg3.out" "$T/sg3.err")"
+fi
+
+run sg4 stopgaps --repo "$W" --finding 102 --rules "$T/rules.jsonl" --running "$W=9.0.0"
+if [ "$RC" -eq 0 ] && has sg4 "keep=s3 local-close"; then
+    ok "stopgaps: a locally closed finding keeps its stopgap as local-close"
+else
+    bad "stopgaps local-close (rc $RC)" "$(cat "$T/sg4.out" "$T/sg4.err")"
+fi
+
+run sg5 stopgaps --repo "$W" --finding 101 --running "$W=1.2.0"
+if [ "$RC" -eq 0 ] && has sg5 "keep=- no-row 5"; then
+    ok "stopgaps: a stopgap no Standing rule row matches is kept and named by its seq"
+else
+    bad "stopgaps no row (rc $RC)" "$(cat "$T/sg5.out" "$T/sg5.err")"
+fi
+
+run sg7 stopgaps --repo "$H" --finding 501 --rules "$T/rules.jsonl" --running "$H=2.0.0"
+if [ "$RC" -eq 0 ] && has sg7 "keep=s3 end-refused" && [ "$(wc -l <"$T/sg7.out" | tr -d ' ')" = 1 ]; then
+    ok "stopgaps: a held entry appended for a stopgap folds into it, printing keep end-refused and no end= line"
+else
+    bad "stopgaps held entry (rc $RC)" "$(cat "$T/sg7.out" "$T/sg7.err")"
+fi
+
+run sg8 stopgaps --repo "$P" --finding 601 --rules "$T/rules.jsonl" --running "$P=2.0.0"
+if [ "$RC" -eq 2 ] && [ ! -s "$T/sg8.out" ] && grep -q 'read failed' "$T/sg8.err"; then
+    ok "stopgaps: a release read that fails after an earlier stopgap was decided prints nothing and exits 2"
+else
+    bad "stopgaps partial failure (rc $RC)" "$(cat "$T/sg8.out" "$T/sg8.err")"
+fi
+
+run sg6 stopgaps --repo "$W" --finding 105 --rules "$T/rules.jsonl"
+if [ "$RC" -eq 1 ] && has sg6 "refused=edited"; then
+    ok "stopgaps: an edited finding is refused"
+else
+    bad "stopgaps edited (rc $RC)" "$(cat "$T/sg6.out" "$T/sg6.err")"
+fi
+
+# ---- usage --------------------------------------------------------------------
+
+run u1 read --repo "$W" --finding 101
+run_rc1=$RC
+run u2 read --since 2026-12-01 --until 2026-12-28
+run_rc2=$RC
+run u3 read --repo "$W" --since 2026-12-28 --until 2026-12-01
+if [ "$run_rc1" -eq 64 ] && [ "$run_rc2" -eq 64 ] && [ "$RC" -eq 64 ] && [ ! -s "$T/u3.out" ]; then
+    ok "usage: read --finding without --json, a window with no scope, and a window ending before it starts are refused"
+else
+    bad "usage refusals (rc $run_rc1, $run_rc2 and $RC)"
+fi
+
+echo "misbehavior_test: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
