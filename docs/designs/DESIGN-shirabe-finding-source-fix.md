@@ -327,11 +327,14 @@ check runs on that. A source's repository must be the host repository,
 shirabe's own, a tool the plugin declares it runs (koto, niwa), or one the
 workspace configuration lists. When the record's `self_opened` is true, the fix pull request must also
 carry an approving review by someone other than its author. `open` sets
-`self_opened` once, from its `--self` flag, which a caller passes only when
+`self_opened` once, from its `--subject-opens` flag (distinct from `ask --self`, the self-ask), which a caller passes only when
 the session that misbehaved is the one opening the finding: a `/work-on` run
 with no coordinator, or a coordinator opening a finding on its own conduct.
 A told-by step up that reaches the coordinator as the brief's author doesn't
-set it, and neither does an ask outcome of `self`. A stopgap never closes a finding.
+set it, and neither does an ask outcome of `self`. Only the first `opened`
+record sets it; a recurrence's `open --recurs` leaves it as it was on an
+existing issue, and a new issue it opens after a product close takes it from
+this call's own flag. A stopgap never closes a finding.
 
 What it reuses and what it doesn't, and why:
 
@@ -537,7 +540,7 @@ write nothing:
 | Session (koto: writes only to the caller's own session; `check` reads another's) | `ask --repo R --finding N [--record --session S] [--self \| --to dispatcher]` | renders the fixed ask from the issue's fields and prints it with `ask=sha256:<hex>`; `--record` also records the coordinator's judgment `what="source ask <id>"` in S; without it, reads only |
 | | `answer --finding <id> --ask sha256:<hex> --slots <file>` | records the session's account as a koto judgment in the session it runs from and prints the `=== SOURCE ACCOUNT ===` block |
 | | `check --session S --block <file> --ref <hash>` | read-only; prints `mark=checked`, `mark=unchecked <why>` or `mark=refused <why>`; refuses a decider that is S itself or S's harness unless the ask in the block was sent to S (a self-ask, including a told-by step up to the brief's author) |
-| GitHub writer (the finding's issue) | `open [--recurs <n>] [--security] [--self]` (prints `opened=<n>`; with `--security` it writes nothing to GitHub and only confirms the hold, printing `refused=security`), `asked`, `account --block <file>` or `account --reading <file>`, `source`, `stopgap [--end-refused s<n> --why not-found|changed|write-failed]`, `fix`, `close --product` or `close --local --answer <id>`, `dismiss --answer <id>`, `reopen` | each appends one record and one audit comment; `account --block` runs `check` first; `close` takes `--dry-run` |
+| GitHub writer (the finding's issue) | `open [--recurs <n>] [--security] [--subject-opens]` (prints `opened=<n>`; with `--security` it writes nothing to GitHub and only confirms the hold, printing `refused=security`), `asked`, `account --block <file>` or `account --reading <file>`, `source`, `stopgap [--end-refused s<n> --why not-found|changed|write-failed]`, `fix`, `close --product` or `close --local --answer <id>`, `dismiss --answer <id>`, `reopen --reason <text>` | each appends one record and one audit comment; `account --block` runs `check` first; `close` takes `--dry-run` |
 | Reader | `read --since D --until D [--owner O \| --repo R]`, `read --open --repo R` (open findings, and product-closed ones whose stopgaps still print `end=`), `read --finding N --json`, `read --owed --opener <hash> --session S` (reads S's Standing rows for `end=` and resolves a raised question's answer on this host, so a lost `answer` tick still reads `closable`) | rebuilds each record from its audit comments, re-runs the product check, and prints the result |
 | | `stopgaps --finding N --session S` | one line per stopgap: `end=s<n>` (the Standing rule row whose normalized words match the stopgap's digest in the reading lineage, once a published release holds the fix and the running version is at or past it), `keep=s<n> unreleased <owner/repo>` or `keep=s<n> not-installed <owner/repo>`, or `owner=memory <label>` / `owner=rule-file <label>` for a correction only its owner can remove; `end=` is printed only for a product close, and a locally closed finding prints `keep=s<n> local-close`, so the only correction in place is never ended; a row whose `--end` refused prints `keep=s<n> end-refused` |
 
@@ -686,7 +689,7 @@ that the decider is a person. `close
 `reopened`, so a direct call refuses an answer to an earlier question, or any
 answer when no `asked` record `to: person` follows the reopen, with
 `refused=answer-mismatch`. A person who reopens a finding by hand runs
-`misbehavior.sh reopen --reason <text>` directly; `read --owed` lists every
+`misbehavior.sh reopen --reason <text>` directly (the reason passes the same outward scan as `observed`); `read --owed` lists every
 reopened finding with a step owed, so the next reconcile sends it back
 through `finding_facts` like any other. Input that matches no row (a fix before any trace,
 say) is cleared with the next edge and named in the step's output so the
@@ -700,7 +703,9 @@ order: `refused`, `finding-new`, `account-in`, `fix-in`, `closable`,
 
 - `finding_open`: accepts `opened: filed | queued | refused` and a
   `finding` field. The directive runs `misbehavior.sh open` when `finding` is
-  empty, and `open --recurs <n>` when the observation names an existing
+  empty, adding `--subject-opens` (to `open` and to `open --recurs <n>`)
+  whenever `finding_topic` is empty, since the subject is then this
+  coordinator, and `open --recurs <n>` when the observation names an existing
   issue: that appends an `opened` record to an open issue, a `reopened`
   record to one closed locally or dismissed, and opens a new issue carrying
   `recurs: <owner/repo>#<n>` for one closed by a product close. `open` prints
@@ -809,14 +814,14 @@ skill calls it:
   `shirabe question raise`, carrying no observation text, and that open
   question in its own session is the hold until the person routes it through
   the repository's security policy. Otherwise the run opens the finding in
-  the repository it works in (`misbehavior.sh open`; one that prints
+  the repository it works in (`misbehavior.sh open --subject-opens`; one that prints
   `refused=security` takes the private route above), renders the ask to
   itself (`ask --self`), answers it, writes the account (`via: direct`),
   traces each source with `source`, and names any correction as a
   `stopgap`. Once a fix pull request exists it records it with `fix`, and
   once that merges it runs `close --product`, which also needs the fix
   approved by someone other than its author, since the run opens its own
-  finding with `open --self`. It doesn't hold its own pull request for the finding; the issue
+  finding with `open --subject-opens`. It doesn't hold its own pull request for the finding; the issue
   is the hand-up, and `close` refuses a local close with no person's answer
   whoever runs it; the run gets one the same way, with `shirabe question
   raise` and `asked --to person`, and then runs `close --local` or `dismiss`.
@@ -928,7 +933,8 @@ product source at all, only the brief line, the refusal would read
 
 For the case of a coordinator launching its workers the wrong way, the
 subject is a coordinator, so the ask goes to it (or to itself, with
-`--self`, when the coordinator noticing it is the one that did it). If its
+`ask --self`, when the coordinator noticing it is the one that did it, and
+then it also opened the finding with `open --subject-opens`). If its
 account says `told_by: brief <label> ...`, the next read is `ask-owed` one
 level up, and the coordinator that wrote that brief is asked where it
 learned the launch form, until an account names the skill or reference text
@@ -1115,7 +1121,11 @@ the host knows, a hash of a short label can be guessed, and anyone
 with the token can write the record directly. Whether a misbehavior is
 security-relevant is the coordinator's judgment unless the token scan
 decides it, so a forgotten `--security` files publicly and a wrong one keeps
-a finding out of the shares; a hand `reopen` isn't authenticated beyond the
+a finding out of the shares. In the same way, a session that opens its own
+finding and omits `--subject-opens` escapes the second-reader review, since the
+writer can't tell an opener's session from the subject's by hash; the
+`/work-on` prose and the coordinate directive both pass it, and a later
+`opened` record never changes `self_opened` once set; a hand `reopen` isn't authenticated beyond the
 token, so it can lower `share_local` without a fix. Local corrections are
 recorded at trace time; one applied later waits for the next trace. Treating quotes and issue text
 as data depends on the sessions reading them doing so. A person's answer
