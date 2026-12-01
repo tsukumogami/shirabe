@@ -1,0 +1,64 @@
+name: Check CI layout
+
+# scripts/check-ci-layout.sh holds the rules the pull-request CI's layout
+# depends on: every pull-request workflow carries the one concurrency block
+# (macos-floor-watchdog.yml is the named exception), no concurrency block
+# falls back to the commit SHA, no reusable workflow has a block, and no two
+# workflows share a name. This runs the guard's harness and then the guard
+# over this repository's workflows.
+#
+# No `paths:` filter: the guard reads every workflow, and a pull request that
+# adds one anywhere must be checked.
+#
+# This workflow is temporary. The guard and its harness move into the list a
+# single static-checks job runs, and this file is deleted with that change.
+#
+# yq is pinned here rather than taken from the runner image, as in
+# check-macos-floor-legs.yml, so the image moving to another yq can't change
+# what the guard parses.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request supersedes this run, so it is
+# cancelled. The group is this workflow plus the pull request; any other
+# event groups on its own run and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check-ci-layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      YQ_VERSION: v4.47.1
+      YQ_SHA256: 0fb28c6680193c41b364193d0c0fc4a03177aecde51cfc04d506b1517158c2fb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install pinned mikefarah yq
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/yq-bin"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
+          echo "${YQ_SHA256}  $dir/yq" | sha256sum -c -
+          chmod +x "$dir/yq"
+          out=$("$dir/yq" --version)
+          case "$out" in
+            *mikefarah/yq*" version ${YQ_VERSION}") ;;
+            *) echo "unexpected yq version: $out" >&2; exit 1 ;;
+          esac
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Run check-ci-layout tests
+        run: bash scripts/check-ci-layout_test.sh
+
+      - name: Check the workflows' layout
+        run: bash scripts/check-ci-layout.sh

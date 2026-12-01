@@ -213,9 +213,27 @@ the reason in `detail`; the `5 + rerun` edge needs a non-blank reason
 the reason into the `verification_rerun_request` context key. The hold's edge is a
 self-loop, so the same tick starts the launcher, which reads the key (as a background
 action, just after that tick returns). When the agent ran
-`--archive --reason` by hand at the hold first, the gate reads 75 and the `75 + rerun`
-edge takes the same lap: `--start` finds no result to archive, drops the key and starts
-the next attempt.
+`--archive --reason` by hand at the hold first, nothing is in flight, so the gate reads
+6 and its gate-only edge re-enters `verification`, which starts the next attempt; the
+`75 + rerun` edge stays for a read made while a suite is running, and takes the same
+lap: `--start` finds no result to archive, drops the key and starts the next attempt.
+
+The verdict reads 75 only while a supervisor of this head holds its lock
+(`run-verification.sh --in-flight`). With no result and nothing in flight it reads 6,
+and the state re-enters itself, so a head that moved while an older head's finished
+run sat unread gets its own run in that tick instead of a wait on nothing.
+
+A launcher that never starts can't loop on this. koto skips a state's gates when its
+action fails and starts the action again on the next tick, with no limit, so the
+action bounds itself: before `--start` it runs `run-verification.sh --launch`, which
+counts the attempt per head, and `--start` clears the count once it has released a
+supervisor, or when none was needed: a result for the head stands, or a live
+supervisor holds its lock. After three attempts that launched nothing a run needed,
+`--launch` exits 1 and the
+action exits 0 without starting anything, so the gates run, and the verdict, reading
+the same count (`--launch-check`), reads 7: the launcher is failing, the state holds
+rather than trying again, and `verification_status: blocked` ends the run. A new head
+starts its count at 0.
 
 On the next entry into `verification`, `--start` reads that key before its reuse
 check. With an eligible result it archives the attempt, removes the key and starts a
@@ -417,7 +435,9 @@ for the current head. A settled result is also recorded in koto context as
 
 | Exit | Meaning | `rule_id` |
 |------|---------|-----------|
-| 75 | no result for this head yet; the gate waits | none |
+| 75 | no result for this head yet, and its run is in flight; the gate waits | none |
+| 6 | no result for this head and no run in flight; the state re-enters itself and starts one | none |
+| 7 | as 6, but the third try in a row launched no supervisor; the state holds for `verification_status: blocked` | none |
 | 0 | every selected command ran and passed, or was carried | none |
 | 1 | a check failed (`outcome: failed`), including a stop at its limit with a finished-failed suite | `verification/command-failed` |
 | 3 | no map at the merge-base, or a map that selects nothing | `verification/no-map` |

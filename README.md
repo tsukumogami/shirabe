@@ -380,26 +380,39 @@ once.
 ## The question guard
 
 A second PreToolUse hook, `hooks/question-guard.sh`, covers the question tool
-(`AskUserQuestion`) and nothing else. A question prompt that opens in a turn
-no person typed waits for an answer nobody is there to give, so the guard
+(`AskUserQuestion`) and nothing else. A question prompt that opens where
+nobody is there to answer it waits for an answer nobody gives, so the guard
 denies it there. A prompt opened in a turn a person typed is left alone,
 including one a skill the person invoked opens later in that turn, after any
 number of tool calls: a skill's confirmation or approval prompt behaves as it
-always has. The exceptions are a background session's first turn, which the
-record can't tell from a dispatched brief, so a person who starts a
-background session with their own typed prompt is denied a prompt in that
-first turn (later turns are allowed), and a turn a Stop hook has continued;
-both are described below.
+always has. So is a prompt opened in a turn no person typed shortly after a
+person typed in the same session. The exception is a background session's
+first turn, which the record can't tell from a dispatched brief, so a person
+who starts a background session with their own typed prompt is denied a
+prompt in that first turn (later turns are allowed); it is described below.
 
-The guard reads where the turn came from in the session record the harness
-names in the hook's input, and only from its structured fields, never from
-message text. It denies:
+The guard reads where the turn came from, and when a person last typed, in
+the session record the harness names in the hook's input, and only from its
+structured fields, never from message text. A turn no person typed is one
+started by a background task's completion notice, a scheduled wake-up, a
+message from another session or a notice the harness itself sends, or one a
+Stop hook continued after the person's prompt. The guard allows such a turn
+when the session's most recent entry labelled as typed carries a `timestamp`
+no more than 30 minutes before the hook's own clock (and no more than a
+minute after it). In an unattended session only a typed turn after the
+session's first counts, so a dispatched brief never does. It denies:
 
-- a turn started by a background task's completion notice, a scheduled
-  wake-up, a message from another session, or a notice the harness itself
-  sends;
-- a turn a Stop hook continued after the person's prompt;
-- a call made by a subagent.
+- such a turn with no typed entry that counts, one older than 30 minutes, or
+  one whose time can't be read;
+- a call made by a subagent, however recently the person typed: a subagent
+  can't reach the person.
+
+The window is the constant `PATIENCE_MS` in
+`crates/shirabe/src/question_guard.rs`;
+`docs/decisions/DECISION-question-guard-patience-2026-11-30.md` records why
+it is 30 minutes. To find when a person last typed, the guard reads the
+whole record once, parsing only the lines that name the turn or carry a
+typed label.
 
 A turn a person typed after the session's first is allowed in any session,
 including a background or dispatched one a person has attached to. That
@@ -420,7 +433,7 @@ turn. The run mode is
 unattended, `1` attended); with any other value, or none, the session isn't
 known to be unattended.
 
-There are four cases the guard gets wrong on purpose, because the record
+There are five cases the guard gets wrong on purpose, because the record
 can't tell them apart from the case next to them:
 
 - A dispatched brief in a session marked attended is allowed, as a person's
@@ -432,11 +445,12 @@ can't tell them apart from the case next to them:
 - A prompt given on the command line to an existing background session
   (`claude --bg --resume <id> "<prompt>"`) carries the same fields as a turn
   a person typed after attaching, so it is allowed, even though nobody may be
-  watching.
-- Once a Stop hook has blocked a stop and continued a person's turn, a prompt
-  later in that turn is denied, even though the person typed the turn: the
-  continuation shares the person's turn and is marked as hook text, and the
-  guard denies any turn holding one.
+  watching, and it starts the 30-minute window.
+- A person who typed and then left is still taken to be there for 30
+  minutes: a notice in that time opens a prompt that waits for their return.
+- A person who waits longer than 30 minutes on background work they asked
+  for is denied the prompt it then opens; the session says in text what is
+  waiting, and the prompt opens on the next turn they type.
 
 `docs/spikes/SPIKE-question-guard-turn-origin.md` records what the harness
 reported for each start of a turn.
@@ -456,7 +470,7 @@ the session as the denied question call, with this reason, and searching a
 session's record for the reason's first sentence finds every denial. The
 reason, in full:
 
-> A question prompt was denied because no person typed the message that started this turn. Do not open a question prompt again in this turn. Record the question with shirabe question raise after recording your attempt to decide it, then continue with work that does not depend on the answer. The person resolves what is waiting by typing /shirabe:pending in any session. The person running this host can turn this guard off by setting SHIRABE_PRE_ACTION_HOOK to off in the env block of their Claude Code settings.
+> A question prompt was denied because nobody may be there to answer it: no person is known to have typed in this session in the last 30 minutes, or a subagent made the call. Do not open a question prompt again in this turn. Say in plain text what is waiting on the person and let them type; a question prompt opens in the next turn they type. Record the question with shirabe question raise after recording your attempt to decide it, then continue with work that does not depend on the answer. The person resolves what is waiting by typing /shirabe:pending in any session. The person running this host can turn this guard off by setting SHIRABE_PRE_ACTION_HOOK to off in the env block of their Claude Code settings.
 
 `hooks/question-guard_test.sh` runs the guard against fixtures copied from the
 harness's own hook inputs and session records. Each fixture's

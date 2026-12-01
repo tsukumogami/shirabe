@@ -12,8 +12,8 @@ Those are the grounds
 up to four at a time
 #   the order questions are presented in
 ordered by how many work items
-#   present only in a turn a person typed
-opens only in an attended session
+#   present only while the person is there
+opens only where the person can answer it
 #   the standing mark
 The mark is set when the question is raised
 #   a relayed claim

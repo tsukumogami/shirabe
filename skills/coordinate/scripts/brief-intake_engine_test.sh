@@ -9,7 +9,7 @@
 # written" means every record/ key but the entries byte-identical and no
 # entry key added. Prints one line per criterion:
 #   R47. the first intake of each testdata/brief-golden brief, each on a
-#        fresh record, writes 7, 11 and 11 inferred brief rows, the lines
+#        fresh record, writes 17, 21 and 21 inferred brief rows, the lines
 #        testdata/standing-rules/brief-kept.json lists, each the rule row's
 #        shape, and the Run briefs row, none a heading or a sentence of an
 #        excluded section, and clears brief-unread;
@@ -259,7 +259,7 @@ for f in min leg base; do
     done < <(standing | jq -r '.[].what')
     need "$f: brief-unread is cleared" "" "$(gaps)"
 done
-crit "R47. the first intake of each golden brief writes 7, 11 and 11 inferred brief rows and clears brief-unread, with no briefs-read row or entry"
+crit "R47. the first intake of each golden brief writes 17, 21 and 21 inferred brief rows and clears brief-unread, with no briefs-read row or entry"
 
 # ---- idempotent on one digest -----------------------------------------------
 fresh
@@ -306,11 +306,11 @@ brief_put lane "$GOLD/min.txt"
 try --intake lane --by coord
 need "the intake at 115 rule rows: exit" 1 "$RC"
 need "  ... 5 rows written" 5 "$(standing | jq '[.[] | select(.source | startswith("inferred brief"))] | length')"
-grep -qF "took 5 of the brief's lines; 2 of its lines can't be taken under the caps: the record holds 120 rule rows" "$T/err" \
+grep -qF "took 5 of the brief's lines; 12 of its lines can't be taken under the caps: the record holds 120 rule rows" "$T/err" \
     || needf "stderr: $(cat "$T/err")"
 case "$(cat "$T/err")" in *"; end one first") ;; *) needf "stderr doesn't end end one first: $(cat "$T/err")" ;; esac
-need "  ... and the gap's fix names 2, counted from its briefs-read row" "brief-unread lane: $(capfix lane 2)" "$(gaps)"
-need "  ... which is lane at the 6th line" "[\"lane $DIG 5/7\"]" "$(read_rows)"
+need "  ... and the gap's fix names 12, counted from its briefs-read row" "brief-unread lane: $(capfix lane 12)" "$(gaps)"
+need "  ... which is lane at the 6th line" "[\"lane $DIG 5/17\"]" "$(read_rows)"
 crit "a brief at the 120-rule cap stops at it and names the rest"
 
 # ---- the match is against every row ------------------------------------------
@@ -665,7 +665,7 @@ need "  ... the two ended, no row taken" "60|0" \
 need "  ... no briefs-read row" "[]" "$(read_rows)"
 entry_tail 2 > "$T/entries.txt"
 need "  ... its entries the two ends" "end|end" "$(cut -d'|' -f1 "$T/entries.txt" | tr '\n' '|' | sed 's/|$//')"
-need "  ... the gap counts from candidate 0" 7 "$(gap_n)"
+need "  ... the gap counts from candidate 0" 17 "$(gap_n)"
 w --end s1 --by coord > /dev/null 2> "$T/end.err" || needf "--end s1 failed: $(cat "$T/end.err")"
 try --intake lane --by coord
 need "  ... the next run takes candidate 0" "$(jq -c '.min[0]' "$SD/brief-kept.json")" "$(standing | jq -c '.[-1].what')"

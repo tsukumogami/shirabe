@@ -28,7 +28,7 @@ name: macOS floor
 # copies because a job's steps can't be generated at run time, and calling the
 # floor workflows through workflow_call would put all of them in one
 # concurrency group: a called workflow sees the caller's github.workflow and
-# github.sha, so their groups would collide and GitHub would cancel all but
+# github.run_id, so their groups would collide and GitHub would cancel all but
 # one pending run.
 
 # The ref is in the run's name so a dispatcher can find its own run, and
@@ -164,7 +164,7 @@ jobs:
 
       - name: Install tsuku
         if: matrix.suite == 'preflight'
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@d45bd520886554384942a6e017908bdf6b8cf0b9  # installs tsuku 0.15.2
+        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
 
       - name: Install koto
         if: matrix.suite == 'preflight'
@@ -186,7 +186,7 @@ jobs:
       # and skill-gate's script cases attach templates with it.
       - name: Install tsuku (check-skill, skill-gate)
         if: matrix.suite == 'check-skill' || matrix.suite == 'skill-gate'
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@d45bd520886554384942a6e017908bdf6b8cf0b9  # installs tsuku 0.15.2
+        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
 
       - name: Install koto (check-skill, skill-gate)
         if: matrix.suite == 'check-skill' || matrix.suite == 'skill-gate'

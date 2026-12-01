@@ -886,7 +886,8 @@ EOF
 # input's launch.profile names one for any dispatch. With none, a coordinator
 # (entry point coordinate: a lane or a successor) asks for niwa's coordinator
 # profile, which starts it without the tools, skill listing and connectors it
-# never calls, and any other worker asks for none. Either goes on only when
+# never calls, and any other worker asks for none (niwa then applies the
+# workspace's `default_dispatch_profile`). Either goes on only when
 # the help lists --profile. The coordinator default is the one profile asked
 # for without being named, so it alone is DEFAULT_PROFILE=1: a workspace that
 # declares no coordinator profile, or a harness with no profile support, has
@@ -935,7 +936,8 @@ dispatch_prompt() {
 # them on TERM itself (tsukumogami/niwa#391). niwa's stderr is kept to tell
 # its never-wider refusal from any other failure. When niwa refuses the
 # default coordinator profile as undeclared, or as one the harness can't
-# take, the launch runs once more without it, since niwa refuses a profile
+# take, the launch runs once more without it (niwa then applies the
+# workspace's `default_dispatch_profile`), since niwa refuses a profile
 # before it provisions anything.
 LOG=""
 RC=0
