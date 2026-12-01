@@ -40,17 +40,25 @@
 #      step or job that sets a working directory, since a unit runs from the
 #      root. A step that runs a unit runs it as the unit declares it: a
 #      variable the workflow's, the job's or the step's `env` sets is in
-#      the unit's `env` or `local_ci.env` with the same value, and the step
-#      names no `shell`. A setup action (`uses: <owner>/setup-<tool>`) has
-#      a pin for that tool in the map's `tools`, at the version it asks
-#      for. A job that runs no unit at all (steps that are all `uses:`, or
-#      setup commands alone) has a `hosted_only` entry.
+#      the unit's `env` or `local_ci.env` with the same value, a variable
+#      the unit's `env` or `local_ci.env` declares is one of those the step
+#      is given, and the step has no shell, neither its own `shell` nor a
+#      `defaults.run.shell` of its job or its workflow. The job of such a
+#      step has no `services`, and no `container` but the image the unit
+#      declares in its own `container`. A setup action
+#      (`uses: <owner>/setup-<tool>`) has a pin for that tool in the map's
+#      `tools`, at the version it asks for; one with no `-version` key, or
+#      one that reads the version from a file (a `-version-file` key), is a
+#      finding, since there is nothing to compare with the pin. A step that
+#      uses a local action (`uses: ./...`) is a finding: the steps inside it
+#      are not read. A job that runs no unit at all (steps that are all
+#      `uses:`, or setup commands alone) has a `hosted_only` entry.
 #   3  Every unit's `run` is a step of at least one such job.
 #   4  A job with a macOS runner runs only `per-platform` units, and a
 #      `per-platform` unit has a job on Linux and a job on macOS. A unit
 #      with no class is `linux-bound`. A job that runs a unit has no matrix
-#      dimension but its runner, and no runner that is neither Linux nor
-#      macOS.
+#      dimension but its runner, no matrix written as one expression, and
+#      no runner label the reader does not know.
 #   5  A `neutral` unit gives a reason, and a `hosted_only` entry gives one
 #      of the fixed reasons (pr-state, secret, write-token, runner-timing,
 #      clean-install, required-check).
@@ -59,8 +67,9 @@
 #      pull_request trigger), the same globs in the same order, and absent
 #      where the workflow has none.
 #
-# The reader's header says how a step, a platform and a `hosted_only` match
-# are read.
+# The reader's header says how a step, a platform, a runner label and a
+# `hosted_only` match are read. An action that installs a tool and is not
+# named `setup-<tool>` is not recognised, and no rule holds it to a pin.
 #
 # Requires jq and mikefarah yq v4.
 #
@@ -167,28 +176,62 @@ def list: if . == null then "none" else tojson end;
        # tool, or the tool with a version suffix (python3 for python).
        (.setup_actions[] | . as $a
         | (first($map.tools | to_entries[] | select(.key == $a.tool or (.key | sub("[0-9.]+$"; "")) == $a.tool)) // null) as $pin
+        # The version an action asks for is brought to the form a pin is
+        # written in before the two are compared. A leading v is dropped,
+        # because an action accepts v1.2 and a pin is written 1.2. A trailing
+        # .x is dropped, because 3.x asks for any release of 3. What is left
+        # matches the pin when it is the pin or a leading part of it ending
+        # at a dot: an action that asks for 3.12 gets the newest 3.12
+        # release, so a pin at 3.12.3 agrees with it and a pin at 3.120.0
+        # does not.
         | ($a.version | if . == null then null else sub("^v"; "") | sub("\\.x$"; "") end) as $v
         | if $pin == null then
             "rule 2: \($at): step \($a.n) uses \($a.uses), which installs \($a.tool)\(if $v != null then " " + $v else "" end), and the tools section pins no \($a.tool)"
-          elif $v != null and ($v | test("\\$\\{\\{") | not)
+          elif $a.version_file != null then
+            "rule 2: \($at): step \($a.n) uses \($a.uses) with \($a.version_file), a file the check does not read, so the version of \($a.tool) it installs can not be compared with the pin of \($pin.key) at \($pin.value.version)"
+          elif $v == null then
+            "rule 2: \($at): step \($a.n) uses \($a.uses) with no -version key, so the version of \($a.tool) it installs can not be compared with the pin of \($pin.key) at \($pin.value.version)"
+          # A version written as an expression has no value in the file to
+          # compare.
+          elif ($v | test("\\$\\{\\{") | not)
                and $pin.value.version != $v and ($pin.value.version | startswith($v + ".") | not) then
             "rule 2: \($at): step \($a.n) uses \($a.uses), which installs \($a.tool) \($v), and the tools section pins \($pin.key) at \($pin.value.version)"
           else empty end),
-       # A matched step runs under exactly what its unit declares: no shell
-       # of its own, and no variable the unit and local_ci.env do not set to
-       # the same value.
+       # A local action holds steps of its own, which the reader does not
+       # open: what it runs is in no unit.
+       (.local_actions[]
+        | "rule 2: \($at): step \(.n) uses the local action \(.uses), whose steps the check does not read; a job that needs one says so with a hosted_only entry"),
+       # A job that runs a unit runs it on the runner itself, or in the
+       # image the unit declares, and with no service beside it: the local
+       # run starts neither.
+       (([.steps[] | select(.unit != null) | .unit] | unique) as $ids
+        | (if .container != null then
+             $ids[] as $id
+             | ($map.units[] | select(.id == $id)) as $u
+             | select($u.container == null or $u.container != $j.container.image)
+             | "rule 2: \($at): runs unit \($id) in the container \($j.container.image // "(no image)"), and unit \($id) declares \(if $u.container == null then "no container" else "the container " + $u.container end)"
+           else empty end),
+          (if (.services | length) > 0 and ($ids | length) > 0 then
+             "rule 2: \($at): runs \($ids | map("unit " + .) | join(", ")) beside services (\(.services | join(", "))); a unit is started with no service beside it"
+           else empty end)),
+       # A matched step runs under exactly what its unit declares: no shell,
+       # its own or a default from its job or workflow, and the same
+       # variables with the same values, read in both directions.
        (.steps[] | select(.unit != null) | . as $s
         | ($map.units[] | select(.id == $s.unit)) as $u
         | ($map.env + $u.env) as $declared
         | (if $s.shell != null then
-             "rule 2: \($at): \($s | step_name) sets shell: \($s.shell) for \($s.argv | cmd); a unit is started with no shell"
+             "rule 2: \($at): \($s | step_name) has shell: \($s.shell) (from \($s.shell_from)) for \($s.argv | cmd); a unit is started with no shell"
            else empty end),
           ($s.env[] | . as $e
            | if ($declared | has($e.name) | not) then
                "rule 2: \($at): \($s | step_name) runs unit \($u.id) with \($e.name)=\($e.value) (\($e.from)), and unit \($u.id) declares no \($e.name) in its env or in local_ci.env"
              elif $declared[$e.name] != $e.value then
                "rule 2: \($at): \($s | step_name) runs unit \($u.id) with \($e.name)=\($e.value) (\($e.from)), and unit \($u.id) declares \($e.name)=\($declared[$e.name])"
-             else empty end)),
+             else empty end),
+          ($declared | to_entries[] | . as $d
+           | select(any($s.env[]; .name == $d.key) | not)
+           | "rule 2: \($at): \($s | step_name) runs unit \($u.id), which declares \($d.key)=\($d.value) in \(if ($u.env | has($d.key)) then "its env" else "local_ci.env" end), and no workflow, job or step env sets \($d.key) for the step")),
        (.steps[]
         | if .kind == "inline" then
             "rule 2: \($at): \(step_name) is an inline step (\(.why)), not one call of a repository script: \(.text | .[0:120])"
@@ -220,9 +263,11 @@ def list: if . == null then "none" else tojson end;
      | (if ($j.runners.extra | length) > 0 then
           "rule 4: \($j.workflow): job \($j.job) runs unit \($id) under a matrix dimension other than the runner (\($j.runners.extra | join(", "))); a unit has one leg per platform and no other"
         else empty end),
-       ($j.runners.labels[]
-        | select((test("ubuntu|linux|macos"; "i") | not) and (test("\\$\\{\\{") | not)
-                 and (. as $l | ["self-hosted", "x64", "arm64", "arm"] | index($l)) == null)
+       (if $j.runners.matrix_expr then
+          "rule 4: \($j.workflow): job \($j.job) runs unit \($id) under a matrix written as one expression, whose legs the check can not read; a unit has one leg per platform and no other"
+        else empty end),
+       # The reader decides which labels are unknown; this only prints them.
+       ($j.runners.unknown[]
         | "rule 4: \($j.workflow): job \($j.job) runs unit \($id) on the runner \(.), which is neither Linux nor macOS; the classes cover those two platforms")),
     ($map.units[] | select(.class == "per-platform") | . as $u
      | [$runs[] | select(.unit == $u.id)] as $mine

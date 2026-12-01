@@ -42,9 +42,27 @@
 #   no-unit-job            a job whose only command is a setup entry
 #   trigger-pull-request-target, trigger-merge-group
 #                          a second workflow with that trigger and a finding
+#   env-unit-only, env-local-ci-only
+#                          a variable the unit's env, or local_ci.env, declares
+#                          and the matched step never sets
+#   shell-job-default, shell-workflow-default
+#                          a matched step that gets its shell from
+#                          defaults.run.shell, one level up or two
+#   shell-step-over-default
+#                          the step's own shell is the one reported
+#   container-job          a job container on a unit that declares none
+#   container-differs      a job container that is not the unit's image
+#   services-job           a job with services beside a matched step
+#   local-action           a `uses: ./...` step in a job that is not hosted-only
+#   setup-no-version       a setup action with no `-version` key
+#   setup-version-file     a setup action that reads its version from a file
+#   matrix-expression      a matrix written as one expression
 # More passing cases:
 #   env-declared           the unit and local_ci.env declare what the step sees
 #   setup-pinned           a setup action whose tool the map pins
+#   container-declared     the unit declares the job's container image, written
+#                          as a string in one job and as `image:` in another
+#   runner-exempt-labels   self-hosted and an architecture beside a Linux label
 # Unreadable cases (exit 2, a message on stderr, nothing on stdout):
 #   malformed-map, malformed-workflow
 #
@@ -235,6 +253,24 @@ expect_finding no-unit-job "rule 2" "job prepare" "runs no unit" "hosted_only"
 # A workflow that gates a pull request through another trigger is read too.
 expect_finding trigger-pull-request-target "rule 2" "target.yml" "job gate" "inline step"
 expect_finding trigger-merge-group "rule 2" "queue.yml" "job gate" "scripts/extra.sh --queue" "no unit names"
+# The other direction: what the unit declares, the hosted step has to set.
+expect_finding env-unit-only "rule 2" "job lint" "unit lint" "STRICT=1" "its env" "sets STRICT"
+expect_finding env-local-ci-only "rule 2" "job lint" "unit lint" "MODE=ci" "local_ci.env" "sets MODE"
+# A default shell reaches the step from the job or the workflow, the nearer
+# one winning, and the finding says where it came from.
+expect_finding shell-job-default "rule 2" "job lint" "shell: sh" "defaults.run.shell of the job" "scripts/lint.sh --all"
+expect_finding shell-workflow-default "rule 2" "job lint" "shell: bash" "defaults.run.shell of the workflow" "scripts/lint.sh --all"
+expect_finding shell-step-over-default "rule 2" "job lint" "shell: pwsh" "the step" "scripts/lint.sh --all"
+# A job's container is the unit's, and a unit has no service beside it.
+expect_finding container-job "rule 2" "job lint" "unit lint" "ghcr.io/example/build:latest" "no container"
+expect_finding container-differs "rule 2" "job lint" "unit lint" "sha256:2222" "sha256:1111"
+expect_pass container-declared
+expect_finding services-job "rule 2" "job lint" "unit lint" "services" "db"
+expect_finding local-action "rule 2" "job lint" "step 2" "./.github/actions/prepare" "local action"
+expect_finding setup-no-version "rule 2" "job lint" "actions/setup-python@v5" "no -version key" "python3"
+expect_finding setup-version-file "rule 2" "job lint" "actions/setup-python@v5" "python-version-file" "does not read"
+expect_finding matrix-expression "rule 4" "job lint" "unit lint" "matrix" "one expression"
+expect_pass runner-exempt-labels
 # A hosted_only entry accounts for a job that runs no unit.
 ROOT=$(build no-unit-job)
 jq '.hosted_only = [{"match": {"workflow": ".github/workflows/ci.yml", "job": "prepare"}, "reason": "clean-install"}]' \
@@ -254,7 +290,9 @@ for name in uncovered-script unit-not-run neutral-macos per-platform-no-macos \
     inline-not-script paths-differ env-workflow env-job env-step env-value-differs \
     shell-override matrix-extra-dimension matrix-windows setup-unpinned \
     setup-version-differs uses-only-job no-unit-job trigger-pull-request-target \
-    trigger-merge-group; do
+    trigger-merge-group env-unit-only env-local-ci-only shell-job-default \
+    shell-workflow-default shell-step-over-default container-job container-differs \
+    services-job local-action setup-no-version setup-version-file matrix-expression; do
     run_case "$name"
     count=$(printf '%s\n' "$OUT" | grep -c '^check-ci-coverage: rule ')
     if [ "$count" -eq 1 ]; then
@@ -389,6 +427,31 @@ if grep -q "${TAB}label${TAB}macos${TAB}.*${TAB}hosted-only:write-token${TAB}" <
     pass "a hosted-only job shows its reason"
 else
     fail "a hosted-only job's reason is not shown: $OUT"
+fi
+
+# The reader, not the check, says which runner labels are known: the model
+# carries the unknown ones for each job.
+# unknown_labels <case>: the labels the reader could not place, one line.
+unknown_labels() {
+    local root
+    root=$(build "$1") || return 1
+    "$BASH_BIN" -c '. "$1"; root=$2
+        ccov_map_load "$root/.claude/shirabe-extensions/verification-map.json" > "$root/map.out" \
+            && ccov_workflows_load "$root" "$root/wfs.out" "$root"/.github/workflows/*.yml \
+            && ccov_model "$root" "$root/map.out" "$root/wfs.out"' _ "$LIB" "$root" \
+        | jq -c '[.jobs[].runners.unknown[]]'
+}
+OUT=$(unknown_labels matrix-windows 2>&1)
+if [ "$OUT" = '["windows-latest"]' ]; then
+    pass "the model names the runner label the reader does not know"
+else
+    fail "the model's unknown labels for matrix-windows are: $OUT"
+fi
+OUT=$(unknown_labels runner-exempt-labels 2>&1)
+if [ "$OUT" = '[]' ]; then
+    pass "self-hosted and an architecture label are not unknown runners"
+else
+    fail "the model's unknown labels for runner-exempt-labels are: $OUT"
 fi
 
 # Conditions: a job's `if` and a step's `if` reach the table.

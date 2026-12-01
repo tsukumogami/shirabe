@@ -38,12 +38,28 @@
 #     `macos` when it says macos. A matrix written as one expression counts
 #     for every platform the expression names, whichever event it is for.
 #     Its `runners` are every label that text resolves to, and the matrix
-#     dimensions `runs-on` does not name.
+#     dimensions `runs-on` does not name. A matrix written as one expression
+#     is marked as such: its dimensions and values are not in the file.
+#   - A runner label is known when it says ubuntu, linux or macos. The
+#     reader also sets aside `self-hosted`, the processor labels `x64`,
+#     `arm64` and `arm`, and a `${{ }}` expression, none of which names an
+#     operating system. Every other label is unknown. `label_known` is the
+#     one place this is decided.
 #   - A step's `env` is its workflow's, its job's and its own, a later one
 #     replacing an earlier one of the same name, each value as the text a
 #     program would see and each entry marked with the level it came from.
+#   - A step's shell is its own `shell`, else its job's
+#     `defaults.run.shell`, else its workflow's, marked with the level it
+#     came from.
+#   - A job's container is the image its `container` names, written as a
+#     string or as `image:` in a mapping. Its services are the keys of its
+#     `services`.
 #   - A setup action is a `uses:` step whose action is named `setup-<tool>`;
-#     its version is the first `with` key ending `-version`.
+#     its version is the first `with` key ending `-version`, and its version
+#     file the first ending `-version-file`. An action that installs a tool
+#     under any other name is not recognised.
+#   - A local action is a `uses:` step whose value starts `./`. The steps
+#     inside it are not read.
 #   - A `hosted_only` entry accounts for a job when its `match` is `{"run":
 #     [...]}` and the job has that single command; `{"uses": "<workflow>"}`
 #     and the job calls that reusable workflow (a trailing `@<ref>` set
@@ -85,18 +101,24 @@
 #       pull-request workflow is
 #         {"workflow", "job", "name", "uses", "if", "platforms",
 #          "filter", "paths_ignore", "workdir", "hosted_only", "steps",
-#          "runners", "setup_actions"}
+#          "runners", "container", "services", "setup_actions",
+#          "local_actions"}
 #       where `hosted_only` is the entry that accounts for the job or null,
 #       `filter` the workflow's path filter or null, `runners` is
-#       {"labels": [...], "extra": [<matrix dimension>...]}, each setup
-#       action is {"n", "uses", "tool", "version"}, and each `run:` step is
+#       {"labels": [...], "unknown": [<label the reader can't place>...],
+#        "extra": [<matrix dimension>...], "matrix_expr": <whether the
+#        matrix is one expression>}, `container` is {"image"} or null,
+#       `services` the names of the job's services, each setup action is
+#       {"n", "uses", "tool", "version", "version_file"}, each local action
+#       {"n", "uses"}, and each `run:` step is
 #         {"n", "name", "if", "kind", "text", "argv", "why",
-#          "unit", "setup", "near", "workdir", "shell",
+#          "unit", "setup", "near", "workdir", "shell", "shell_from",
 #          "env": [{"name", "value", "from"}...]}
 #       with `kind` "command" or "inline", `why` saying what makes it
 #       inline, `unit` the id of the unit whose `run` equals `argv` or null,
-#       `setup` whether `argv` is a setup entry, and `near` a unit that
-#       names the same script with other arguments. Returns 2, with the
+#       `setup` whether `argv` is a setup entry, `near` a unit that names
+#       the same script with other arguments, and `shell_from` the level
+#       the shell came from, null with no shell. Returns 2, with the
 #       reason on stderr, for a workflow whose jobs or steps aren't shaped
 #       as a workflow's are.
 #
@@ -258,11 +280,51 @@ def env_of($from):
 # the same name, as the env of a step replaces that of its job, and the env
 # of a job that of its workflow.
 def env_merged: reduce .[] as $e ([]; map(select(.name != $e.name)) + [$e]);
+# run_shell: the `defaults.run.shell` of a workflow or of a job, or null.
+def run_shell:
+  (.defaults.run? // null)
+  | if type == "object" then (.shell? // null) else null end
+  | if . == null then null else env_text end;
+# job_container: the `container` of a job as {image}, whether it is written
+# `container: <image>` or `container: {image: <image>}`, or null.
+def job_container:
+  (.container? // null)
+  | if . == null then null
+    elif type == "object" then {image: (.image? // null | if . == null then null else env_text end)}
+    else {image: env_text} end;
+# job_services: the names of the `services` of a job. A `services` that is
+# not a mapping (one expression, say) is one name the check can print.
+def job_services:
+  (.services? // null)
+  | if . == null then [] elif type == "object" then keys else ["(not a mapping: \(tojson))"] end;
+# The two platforms the classes cover, as a runner label or any text that
+# holds one names them. These two tests are the one place a platform is
+# recognised: `platforms` and `label_known` both read through them.
+def says_linux: test("ubuntu|linux"; "i");
+def says_macos: test("macos"; "i");
+# label_known: whether a runner label is one the reader can place. A label
+# that names Linux or macOS is known. Three kinds of label name neither and
+# are still no finding:
+#   self-hosted          says who operates the machine, not what it runs;
+#                        the label beside it names the operating system
+#   x64, arm64, arm      name a processor; the classes are about the
+#                        operating system, and a unit has no leg per processor
+#   a ${{ }} expression  has a value that is not in the file. Where it names
+#                        a matrix value, the values are read in its place;
+#                        where it names nothing readable the job has no
+#                        platform, which is a finding of its own
+def label_known:
+  says_linux or says_macos
+  or (. as $l | ["self-hosted", "x64", "arm64", "arm"] | index($l)) != null
+  or test("\\$\\{\\{");
 # runners: what a job says about the machines it runs on.
-#   labels  every runner label the job can resolve to: the text of runs-on,
-#           or, where runs-on names matrix values, those values
-#   extra   the matrix dimensions runs-on does not name: each multiplies the
-#           job by something other than the runner
+#   labels       every runner label the job can resolve to: the text of
+#                runs-on, or, where runs-on names matrix values, those values
+#   unknown      the labels among them that label_known does not place
+#   extra        the matrix dimensions runs-on does not name: each multiplies
+#                the job by something other than the runner
+#   matrix_expr  whether the matrix is written as one expression, so that
+#                neither its dimensions nor its values are in the file
 def runners:
   (.["runs-on"] // null) as $ro
   | ($ro | tojson) as $r
@@ -272,6 +334,7 @@ def runners:
   | (if ($m | type) == "object" and ($m.include? | type) == "array"
      then [$m.include[] | select(type == "object") | keys[]] | unique else [] end) as $included
   | {extra: ([($dims + $included)[] | select(. as $k | ($keys | index($k)) == null)] | unique),
+     matrix_expr: ($m != null and ($m | type) != "object"),
      labels: ((if ($keys | length) == 0 then [$ro | .. | strings]
                elif ($m | type) == "object" then
                  [$keys[] as $k
@@ -279,19 +342,24 @@ def runners:
                     (($m.include? // []) | if type == "array" then .[] else empty end
                      | select(type == "object") | .[$k]? // empty)
                   | .. | strings]
-               else [] end) | unique)};
-# setup_action: a `uses:` step that installs a tool, as {uses, tool, version}
-# or null. Such an action is named setup-<tool>, and takes the version in a
-# `with` key ending -version.
+               else [] end) | unique)}
+  | . + {unknown: [.labels[] | select(label_known | not)]};
+# setup_action: a `uses:` step that installs a tool, as {uses, tool, version,
+# version_file} or null. Such an action is named setup-<tool>, takes the
+# version in a `with` key ending -version, and may be told to read it from a
+# file with a key ending -version-file, which is then the name of that key.
 def setup_action:
   if (.uses? | type) != "string" then null
   else (.uses | sub("@[^@]*$"; "") | split("/") | last) as $last
     | if ($last | startswith("setup-") | not) or ($last | length) <= 6 then null
-      else {uses: .uses, tool: $last[6:],
-            version: (first((.with? // {}) | if type == "object" then to_entries[] else empty end
-                            | select(.key | endswith("-version")) | .value | env_text) // null)}
+      else ((.with? // {}) | if type == "object" then to_entries else [] end) as $with
+        | {uses: .uses, tool: $last[6:],
+           version: (first($with[] | select(.key | endswith("-version")) | .value | env_text) // null),
+           version_file: (first($with[] | select(.key | endswith("-version-file")) | .key) // null)}
       end
   end;
+# local_action: whether a step calls an action kept in the repository.
+def local_action: (.uses? | type) == "string" and (.uses | startswith("./"));
 def platforms:
   ((.["runs-on"] // null) | tojson) as $r
   | ([$r | match("matrix\\.([A-Za-z0-9_-]+)"; "g") | .captures[0].string] | unique) as $keys
@@ -304,8 +372,8 @@ def platforms:
           | tojson
         elif $m == null then ""
         else ($m | tojson) end)) as $text
-  | [(if ($text | test("ubuntu|linux"; "i")) then "linux" else empty end),
-     (if ($text | test("macos"; "i")) then "macos" else empty end)];
+  | [(if ($text | says_linux) then "linux" else empty end),
+     (if ($text | says_macos) then "macos" else empty end)];
 
 def shaped($wf):
   need((.doc | type) == "object"; "\($wf): the workflow is not a mapping")
@@ -328,8 +396,11 @@ def shaped($wf):
      | $doc.jobs | to_entries[]
      | .key as $id | .value as $job
      | (($job.defaults.run? // null) | if type == "object" then has_workdir else false end) as $job_workdir
+     | ($doc | run_shell) as $wf_shell
+     | ($job | run_shell) as $job_shell
      | [($job.steps // []) | to_entries[] | select(.value | has("run"))
         | .key as $i | .value as $step
+        | ($step.shell? // null | if . == null then null else env_text end) as $step_shell
         | ($step | step_cmd) as $c
         | (if $c.kind == "command" and $found != null
               and (($c.first | script_shaped | not) or (($found | index($c.argv[0])) == null))
@@ -342,7 +413,13 @@ def shaped($wf):
            env: ((($doc.env? // null) | env_of("workflow env"))
                  + (($job.env? // null) | env_of("job env"))
                  + (($step.env? // null) | env_of("step env")) | env_merged),
-           shell: ($step.shell? // null | if . == null then null else env_text end)}
+           # The shell a step runs under is its own, else the default of its
+           # job, else the default of its workflow.
+           shell: ($step_shell // $job_shell // $wf_shell),
+           shell_from: (if $step_shell != null then "the step"
+                        elif $job_shell != null then "the defaults.run.shell of the job"
+                        elif $wf_shell != null then "the defaults.run.shell of the workflow"
+                        else null end)}
         | . as $s
         | if .kind == "command" then
             . + {unit: (first($cov.units[] | select((.run | norm) == $s.argv) | .id) // null),
@@ -365,8 +442,11 @@ def shaped($wf):
         paths_ignore: ($pr | has("paths-ignore")),
         workdir: ($wf_workdir or $job_workdir), hosted_only: $hosted, steps: $steps,
         runners: ($job | runners),
+        container: ($job | job_container), services: ($job | job_services),
         setup_actions: [($job.steps // []) | to_entries[]
-                        | .key as $i | (.value | setup_action) | select(. != null) | . + {n: ($i + 1)}]}]
+                        | .key as $i | (.value | setup_action) | select(. != null) | . + {n: ($i + 1)}],
+        local_actions: [($job.steps // []) | to_entries[]
+                        | select(.value | local_action) | {n: (.key + 1), uses: .value.uses}]}]
     | if $found == null then
         {candidates: ([.[].steps[] | select(.kind == "command" and (.first | script_shaped)) | .argv[0]] | unique)}
       else {map: $cov, jobs: .} end
