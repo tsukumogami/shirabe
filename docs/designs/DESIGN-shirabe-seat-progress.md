@@ -1370,7 +1370,9 @@ The addressee is read at every level from koto's records, never inferred:
   person" and counts; the second reads "Blocked on <director's seat>" and
   doesn't. A live lane produces that record once tsukumogami/shirabe#1746 or
   the coordinator-authority work routes a teardown to a director, and the
-  read needs nothing more then.
+  read needs nothing more then. The fixture checks the derivation rule now;
+  the check that a live lane reads the same way is made once such a lane
+  exists, and isn't claimed by this design.
 - **koto#833.** koto refuses a person's reply to a need as unverified
   (tsukumogami/koto#833), so a need addressed to a person stays open after
   the reply until its raiser withdraws it. The count follows koto: such a
