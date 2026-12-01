@@ -411,17 +411,81 @@ grep -q '^| Ongoing | .* | `tc` | .* | with me: re-dispatch or drop |' <<<"$dt" 
   && ok "a closed pull request's holding is Ongoing, with me: re-dispatch or drop" || bad "a closed pull request's holding is Ongoing" "$dt"
 [ "$(printf '%s\n' "$dt" | grep -c '^| Blocked on you |')" = 1 ] \
   && ok "Blocked on you holds only the escalation to a person" || bad "Blocked on you holds only the escalation to a person" "$dt"
-# A question-held escalation keeps its wording in koto (reconcile-read.sh reads
-# it): a need says what is needed, and one koto couldn't be read says so,
-# never an empty option.
-QDEC='[{"decision":"6","question":"Deploy token?","recommendation":"","reason":"","target":"a person","identity":"coord-a/000000000006","wording":"koto","need":"credential","needed":"a staging deploy token"},
-       {"decision":"7","question":"Pin the schema?","recommendation":"","reason":"","target":"a person","identity":"coord-a/000000000007","wording":"unread"}]'
-dt=$(facts "[$(holding tc "[$(pr CLOSED "$VH")]")]" | jq -c --argjson d "$QDEC" '.decisions = $d' | render | sed -n '/^## Where things stand$/,/^$/p')
-grep -qF '| Blocked on you | Deploy token? | N/A | N/A | decide | needed (credential): a staging deploy token |' <<<"$dt" \
-  && ok "a need escalated to a person says what is needed" || bad "a need escalated to a person says what is needed" "$dt"
-grep -qF '| Blocked on you | Pin the schema? | N/A | N/A | decide | koto could not be read for question `coord-a/000000000007` |' <<<"$dt" \
-  && ok "a question koto couldn't be read for says so" || bad "a question koto couldn't be read for says so" "$dt"
-grep -qF 'recommended: , because' <<<"$dt" && bad "no decision row prints an empty option" "$dt" || ok "no decision row prints an empty option"
+
+echo "== koto's view of the owner's questions =="
+# An entry held by a question carries no Recommendation (its options are
+# koto's), and koto's reads of its question, the owed answers and the
+# standing answer rows reach the table (shirabe#2306).
+QID=raiser-a/000000000002
+qf() { jq -nc --argjson open "$1" --arg o "${2:-}" '{kind: "question", status: "ok", open: $open, outcome: $o, read_at: "2026-09-27T09:59:30Z"}'; }
+QNV='{"kind":"question","status":"not_verified","reason":"timed out after 8s","read_at":"2026-09-27T09:59:30Z"}'
+qdec() { jq -nc --arg id "$QID" --arg r "${2-}" --arg rs "${3-because}" --argjson k "$1" \
+    '[{decision: "6", question: "Keep the old flag?", recommendation: $r, reason: $rs, target: "a person", identity: $id, koto: $k}]'; }
+qtable() { facts '[]' | jq -c --argjson d "$1" '.decisions = $d' | render | sed -n '/^## Where things stand$/,/^$/p'; }
+
+t=$(qtable "$(qdec "$(qf true)" "" "")")
+grep -qF "| Blocked on you | Keep the old flag? | N/A | N/A | decide | options and recommendation in question \`$QID\` |" <<<"$t" \
+  && ok "a held entry with no recommendation names its question, with no empty option" \
+  || bad "a held entry with no recommendation names its question, with no empty option" "$t"
+grep -q 'recommended: ,' <<<"$t" && bad "no recommendation cell renders an empty option" "$t" || ok "no recommendation cell renders an empty option"
+t=$(qtable "$(qdec "$(qf true)" "  " "")")
+grep -qF "| decide | options and recommendation in question \`$QID\` |" <<<"$t" \
+  && ok "  ... and so does one whose recommendation is only spaces" \
+  || bad "  ... and so does one whose recommendation is only spaces" "$t"
+t=$(qtable "$(qdec "$(qf true)" "" "the owner asked for it")")
+grep -qF "options and recommendation in question \`$QID\`, because the owner asked for it |" <<<"$t" \
+  && ok "  ... and adds its reason when it has one" || bad "  ... and adds its reason when it has one" "$t"
+t=$(qtable "$(qdec "$(qf true)" "keep" "it is cheap")")
+grep -qF '| decide | recommended: keep, because it is cheap |' <<<"$t" \
+  && ok "  ... and an entry with a recommendation keeps it" || bad "  ... and an entry with a recommendation keeps it" "$t"
+
+for o in withdrawn answered settled; do
+    t=$(qtable "$(qdec "$(qf false "$o")")")
+    if ! grep -q '^| Blocked on you |' <<<"$t" \
+        && grep -qF "| Ongoing | Keep the old flag? | N/A | N/A | closed in koto ($o) | the record settles it at its next decision step |" <<<"$t"; then
+        ok "a blocked row whose question koto shows $o leaves Blocked on you"
+    else
+        bad "a blocked row whose question koto shows $o leaves Blocked on you" "$t"
+    fi
+done
+
+t=$(facts '[]' | jq -c --argjson d "$(qdec "$QNV" keep r)" '.decisions = $d' | render)
+grep -qF "| Blocked on you | Keep the old flag? | N/A | N/A | decide; koto not read (timed out after 8s) | recommended: keep, because r |" <<<"$t" \
+  && grep -qF -e "- question \`$QID\`: koto not read: timed out after 8s" <<<"$t" \
+  && ok "a timed-out koto read leaves the row as it was, marked unknown and not verified" \
+  || bad "a timed-out koto read leaves the row as it was, marked unknown and not verified" "$t"
+
+SA=$(jq -nc --arg id "$QID" --argjson k "$(qf true)" '[{identity: $id, what: ("owner chose keep for " + $id), owed: false, koto: $k}]')
+t=$(facts '[]' | jq -c --argjson a "$SA" '.answers = $a' | render)
+grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | answered here, still open in koto; nothing retries it |" <<<"$t" \
+  && ok "a standing answer row whose cited question is still open in koto is reported" \
+  || bad "a standing answer row whose cited question is still open in koto is reported" "$t"
+SA2=$(printf '%s' "$SA" | jq -c '.[0].owed = true')
+t=$(facts '[]' | jq -c --argjson a "$SA2" '.answers = $a' | render)
+grep -q 'nothing retries it' <<<"$t" && bad "  ... but not when an owed-answer row retries it" "$t" || ok "  ... but not when an owed-answer row retries it"
+SA3=$(printf '%s' "$SA" | jq -c --argjson k "$(qf false answered)" '.[0].koto = $k')
+t=$(facts '[]' | jq -c --argjson a "$SA3" '.answers = $a' | render)
+grep -q "answer to \`$QID\`" <<<"$t" && bad "  ... nor when koto holds the answer" "$t" || ok "  ... nor when koto holds the answer"
+SA4=$(printf '%s' "$SA" | jq -c --argjson k "$QNV" '.[0].koto = $k')
+t=$(facts '[]' | jq -c --argjson a "$SA4" '.answers = $a' | render)
+grep -qF -e "- answer to \`$QID\`: koto not read: timed out after 8s" <<<"$t" \
+  && ok "  ... and an unread one is not verified, never read as answered" || bad "  ... and an unread one is not verified" "$t"
+
+OW() { jq -nc --arg id "$QID" --argjson f "$1" '[{identity: $id, row: {item: $id, kind: "owed-answer", who: "coord-x",
+        next: "nothing to do: your answer (keep) is kept and will be recorded when koto answers; tries 3, last koto_timeout", updated: "2026-09-27T09:00"}, fact: $f}]'; }
+t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"owed","tries":4,"cause":"koto_timeout","read_at":"t"}')" '.owed_answers = $o' | render)
+grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recorded in koto (tries 4, last koto_timeout) | nothing to do: your answer (keep) is kept and will be recorded when koto answers; tries 3, last koto_timeout |" <<<"$t" \
+  && ok "an owed answer whose retry keeps failing stays owed and is shown" \
+  || bad "an owed answer whose retry keeps failing stays owed and is shown" "$t"
+t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"recorded","read_at":"t"}')" '.owed_answers = $o' | render)
+grep -q "^| Ongoing | answer to" <<<"$t" && bad "an owed answer recorded by this pass leaves the table" "$t" \
+  || { grep -qF -e "- answer to \`$QID\`: recorded in koto by this pass" <<<"$t" \
+        && ok "an owed answer recorded by this pass leaves the table and is told" \
+        || bad "an owed answer recorded by this pass leaves the table and is told" "$t"; }
+t=$(facts '[]' | jq -c --argjson o "$(OW "$QNV")" '.owed_answers = $o' | render)
+grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recorded in koto; koto not read (timed out after 8s) |" <<<"$t" \
+  && ok "an owed answer whose retry wasn't read stays owed, marked unknown" \
+  || bad "an owed answer whose retry wasn't read stays owed, marked unknown" "$t"
 
 echo "== what the human reads =="
 # A pull request is a link, a worker is inline code, and no commit hash

@@ -117,7 +117,11 @@ write-time snapshots.
 
 A koto-driven skill (one whose run is a koto session, such as `/work-on`)
 records each decision with `koto decisions record <WF>` instead of an inline
-block and index row; the session's decision log is its source of truth.
+block and index row; the session's decision log is its source of truth. Its
+attempt is still recorded with `shirabe question attempt`, as Step 3 says:
+`/work-on` writes both with `skills/work-on/scripts/record-choice.sh`, which
+records the decision first and then, for a choice with alternatives, the
+attempt.
 
 ## Interaction with --auto mode
 

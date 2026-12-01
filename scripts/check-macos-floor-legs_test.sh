@@ -137,6 +137,18 @@ else
     fail "weak-concurrency workflow (rc=$RC): $OUT"
 fi
 
+# So does the block as it read before the run ID replaced the commit as the
+# fallback: on the commit, a push run and a scheduled or dispatched run of one
+# workflow share a group, and a third arrival displaces the pending one.
+sed "s/|| github\.run_id }}/|| github.sha }}/" "$FIXTURES/clean.yml" >"$T/sha-concurrency.yml"
+lint "$T/sha-concurrency.yml"
+if grep -qF 'github.sha }}' "$T/sha-concurrency.yml" && [ "$RC" -eq 1 ] \
+    && has "sha-concurrency.yml: concurrency:" && has "|| github.run_id }}"; then
+    pass "a concurrency block that falls back to the commit SHA fails, naming the run-ID block"
+else
+    fail "sha-concurrency workflow (rc=$RC): $OUT"
+fi
+
 lint "$FIXTURES/draft-gate.yml"
 if [ "$RC" -eq 1 ] \
     && has "draft-gate.yml: draft: job test runs shell suites on macOS for a draft pull request" \

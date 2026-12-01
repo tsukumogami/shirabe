@@ -151,6 +151,24 @@
 #                  dispatch-common.sh dc_successor_pending_msg gave the pass
 #                  for it, the same one dispatch-worker.sh's exit 12 prints.
 #                  Absent, nothing is reported
+#   decisions[]    optional: the escalated entries, {decision, question,
+#                  recommendation, reason, target, identity, koto}. identity
+#                  is the question an entry held by one names (Source
+#                  `question <identity>`), else null; koto is the pass's
+#                  bounded read of it (reconcile-check.sh question):
+#                  {kind: question, status: ok|not_verified, open (bool),
+#                  outcome, reason, read_at}, or null when not read. A read
+#                  that says closed moves the row out of Blocked on you; one
+#                  that failed leaves it there, marked, and not verified
+#   owed_answers[] optional: the record's owed-answer Work rows,
+#                  {identity, row: {item, kind, who, next, updated}, fact}.
+#                  fact is the pass's retry (owed-answer.sh --retry --json):
+#                  {kind: owed, status: ok|not_verified, state:
+#                  recorded|already_answered|owed|unconfirmed|
+#                  waiting_session|withdrawn, tries, cause, reason, read_at}
+#   answers[]      optional: Standing answer rows citing a question,
+#                  {identity, what, owed (an owed-answer row covers it),
+#                  koto: the question read, as for decisions}
 #
 # Output: coordinate-reconcile-report/v1
 #
@@ -193,6 +211,14 @@
 #                  (filed #<n>, closed, carried <time>, raised this run)
 #   reasoning      {status, key} or null
 #   not_verified[] {what, reason, raw}
+#   decisions[]    {decision, question, recommendation, reason, target,
+#                   identity, koto}: the escalated entries, as the table
+#                   reads them
+#   owed_answers[] {identity, next, fact}, answers[] {identity, koto}: the
+#                  facts' owed and standing answers, as the table reads them
+#   owner_answers[] one line per owed answer this pass found koto holding
+#                  (recorded by its retry, or already there); the text
+#                  prints them under "Owner answers", only when there are any
 #   successor      optional: {row, status, topic, session, line}, present
 #                  only while the Run successor row reads dispatching or
 #                  dispatched after the pass. line is `Successor pending: `
@@ -522,8 +548,10 @@ def changes_of($written):
                         else ([$inv.items[] | "\(.clone // "." | safe_path): \(.kind) \(.path | safe_path)"] | join("; "))
                              + (if $inv.truncated == true then " (truncated)" else "" end) end)
                      else "inventory could not be taken" + (if ($inv.reason // "") != "" then " (" + $inv.reason + ")" else "" end) end)}],
-    decisions: [$in.decisions[]? | {decision, question, recommendation, reason, target,
-                identity: (.identity // ""), wording: (.wording // "record"), need: (.need // ""), needed: (.needed // "")}],
+    decisions: [$in.decisions[]? | {decision, question, recommendation: (.recommendation // ""), reason: (.reason // ""), target,
+                                    identity: (.identity // null), koto: (.koto // null)}],
+    owed_answers: [$in.owed_answers[]? | {identity, next: (.row.next // ""), fact: (.fact // null)}],
+    answers: [$in.answers[]? | select(.owed != true) | {identity, koto: (.koto // null)}],
     side_effects: [$in.side_effects[]? | (.fact // {verdict: "not_rechecked"}) as $fact | . + {fact: $fact}
       | ((.fact.status // "ok") == "ok") as $read
       | {action: (.row.action // ""), target: (.row.target // ""),
@@ -569,7 +597,16 @@ def changes_of($written):
       + [($in.owe // null) | select(. != null and (ok(.) | not))
           | {what: "the verdicts owed for Completed milestones", reason: (.reason // "the write failed"), raw: null}]
       + [($in.successor // null) | select(type == "object" and .fact != null and (ok(.fact) | not))
-          | {what: "the Run successor row'"'"'s settle", reason: (.fact.reason // "the settle failed"), raw: null}])
+          | {what: "the Run successor row'"'"'s settle", reason: (.fact.reason // "the settle failed"), raw: null}]
+      # A koto read of an owner question that timed out or failed is
+      # unknown: its row stays as the record has it, and it is listed here,
+      # never read as closed (shirabe#2306).
+      + [$in.decisions[]? | select(.identity != null and .koto != null and (ok(.koto) | not))
+          | {what: ("question `" + .identity + "`"), reason: ("koto not read: " + (.koto.reason // "read failed")), raw: null}]
+      + [$in.owed_answers[]? | select(.fact != null and (ok(.fact) | not))
+          | {what: ("answer to `" + .identity + "`"), reason: ("koto not read: " + (.fact.reason // "read failed")), raw: null}]
+      + [$in.answers[]? | select(.owed != true and .koto != null and (ok(.koto) | not))
+          | {what: ("answer to `" + .identity + "`"), reason: ("koto not read: " + (.koto.reason // "read failed")), raw: null}])
   }
   # The chain facts the deferrals were judged against, carried for the later
   # readers of the seal; a facts document without them gets no key, so its
@@ -597,28 +634,71 @@ def changes_of($written):
   # A holding with no pull request yet reads "none yet": a pull request still
   # applies to it. N/A is only for a cell that cannot apply.
   def row($kind): {kind: $kind, unit: .unit, session: .topic, pr: (.pull_request // "none yet"), status: status_of, next: .next};
+  # koto'"'"'s read of an entry'"'"'s question (shirabe#2306): closed only on a read
+  # that succeeded and said so; a read that failed is unknown, and the row
+  # stays where the record puts it.
+  def kok: .koto != null and (.koto.status // "") == "ok";
+  def qclosed: .identity != null and kok and .koto.open == false;
+  def qunread: .identity != null and .koto != null and (kok | not);
+  def unread_note($f): "koto not read (" + ($f.reason // "read failed") + ")";
+  # An entry held by a question has no Recommendation in the record: its
+  # options and recommendation are koto'"'"'s, so the cell names the question
+  # rather than print an empty option.
+  def rec_cell: (if .reason != "" then ", because " + .reason else "" end) as $why
+    | if ((.recommendation // "") | test("^\\s*$") | not) then "recommended: " + .recommendation + $why
+      elif .identity != null then "options and recommendation in question `" + .identity + "`" + $why
+      else "no recommendation recorded" + $why end;
+  def answer_unit: "answer to `" + .identity + "`";
+  def owed_done: .fact != null and (.fact.status // "") == "ok" and (.fact.state == "recorded" or .fact.state == "already_answered");
+  .owner_answers = [.owed_answers[] | select(owed_done)
+      | answer_unit + ": " + (if .fact.state == "recorded" then "recorded in koto by this pass" else "koto already held it" end) + "; its Work row left"]
+  # A question the owner has answered, with that answer owed to koto, waits on
+  # koto rather than on them: its owed row says so, under Ongoing.
+  | [.owed_answers[] | select(owed_done | not) | .identity] as $oids
+  | def owed: . as $d | $d.identity != null and any($oids[]; . == $d.identity);
   .table = (
     [.holdings[] | select(.next_code == "land" or .next_code == "held") | row("Ready to merge")]
     # A person is asked only about an escalated decision entry or a step the
     # workspace reserves for one. A holding whose pull request was closed is
     # a call for the coordinator (it holds the dispatch), so it stays Ongoing,
     # and a coordinator that cannot make it raises a decision entry for it.
-    + [.decisions[] | select(.target == "a person")
-       | {kind: "Blocked on you", unit: .question, session: null, pr: null, status: "decide",
-          # A question-held entry keeps its wording in koto (decision-view.sh):
-          # its first option, a need, or a plain note when koto could not be read.
-          next: (if .wording == "unread" then "koto could not be read for question `" + .identity + "`"
-                 elif .need != "" then "needed (" + .need + "): " + .needed
-                 else "recommended: " + .recommendation + ", because " + .reason end)}]
+    + [.decisions[] | select(.target == "a person" and (qclosed | not) and (owed | not))
+       | {kind: "Blocked on you", unit: .question, session: null, pr: null,
+          status: ("decide" + (if qunread then "; " + unread_note(.koto) else "" end)),
+          next: rec_cell}]
     # CI that GitHub never started waits on whoever holds the account.
     + [.holdings[] | select(.next_code == "not_run") | row("Blocked on you")]
     + [.side_effects[] | select(.action == "merge" and .code == "not_confirmed")
        | {kind: "Blocked on you", unit: null, session: null, pr: .target, status: "merge not confirmed",
           next: ("confirm the merge" + (if (.reason // "") != "" then ": " + .reason else "" end))}]
     + [.holdings[] | select(.next_code == "wait" or .next_code == "fix_ci" or .next_code == "read_again" or .next_code == "decide" or .next_code == "replace_leg") | row("Ongoing")]
-    + [.decisions[] | select(.target != "a person")
+    + [.decisions[] | select(.target != "a person" and (qclosed | not))
        | {kind: "Ongoing", unit: .question, session: null, pr: null,
-          status: ("with `" + (.target | sub("^coordinator "; "")) + "` for a decision"), next: null}])
+          status: ("with `" + (.target | sub("^coordinator "; "")) + "` for a decision"), next: null}]
+    # A question koto shows closed waits on nobody: the record settles its
+    # entry at its next decision step.
+    + [.decisions[] | select(qclosed)
+       | {kind: "Ongoing", unit: .question, session: null, pr: null,
+          status: ("closed in koto" + (if (.koto.outcome // "") != "" then " (" + .koto.outcome + ")" else "" end)),
+          next: "the record settles it at its next decision step"}]
+    # An owner answer koto has not recorded yet: owed, retried, never dropped.
+    + [.owed_answers[] | select(owed_done | not)
+       | {kind: "Ongoing", unit: answer_unit, session: null, pr: null,
+          status: ("owner answered; not recorded in koto"
+                   + (if .fact != null and (.fact.status // "") == "ok" then
+                        (if (.fact.tries // null) != null then " (tries \(.fact.tries)" + (if (.fact.cause // "") != "" then ", last " + .fact.cause else "" end) + ")" else "" end)
+                        + (if .fact.state == "waiting_session" then "; its retry waits on the session the owner answered in"
+                           elif .fact.state == "withdrawn" then "; koto shows it withdrawn while the answer was owed"
+                           elif .fact.state == "unconfirmed" then "; recorded, not yet confirmed"
+                           else "" end)
+                      elif .fact != null then "; " + unread_note(.fact) else "" end)),
+          next: .next}]
+    # A standing answer row whose question koto still shows open, with no
+    # owed-answer row retrying it.
+    + [.answers[] | select(.koto != null and (.koto.status // "") == "ok" and .koto.open == true)
+       | {kind: "Ongoing", unit: answer_unit, session: null, pr: null,
+          status: "answered here, still open in koto; nothing retries it",
+          next: "nothing to do: the coordinator still has to record your answer in koto"}])
 '
 
 if [ "$SCHEMA" = coordinate-reconcile-report/v1 ]; then
@@ -698,6 +778,7 @@ def prcell: if . == null or . == "" then "N/A" elif startswith("[") then . else 
 (.table[] | "| \(.kind) | \(.unit | cell) | \(if .session == null then "N/A" else (.session | code) end) | \(.pr | prcell) | \(.status | cell) | \(.next | cell) |"),
 "| Waiting to be assigned | N/A | N/A | N/A | not read by reconcile | the scope read after this report lists it, in assignment order |",
 "",
+(if ((.owner_answers // []) | length) > 0 then section("Owner answers"; [.owner_answers[] | "- " + . + "."]) else empty end),
 section("Exists nowhere else"; [.nowhere_else[] | "- \(.topic | code): \(.why); \(.inventory) (\(.grade))."]),
 section("Side effects"; [.side_effects[] | . as $se | "- \(.action) \(.target | refs(if $se.action == "merge" then "pull" else "issues" end)): \(.verdict)" + (if .reason != "" then " (\(.reason))" else "" end) + " (\(.grade))."]),
 section("Undisposed deferrals"; [.deferrals[] | "- \(.deferral) (raised \(.raised)): \(.reason)"

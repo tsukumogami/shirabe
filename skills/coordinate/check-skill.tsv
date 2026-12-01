@@ -175,7 +175,6 @@ cost	dispatch-common_test.sh	1
 cost	panel-evidence_test.sh	1
 cost	review-round_test.sh	1
 cost	pause-read_test.sh	1
-cost	decision-view_test.sh	1
 cost	cloud-hosts_engine_test.sh	1
 cost	resolve-coordinator_engine_test.sh	1
 cost	coordinate-report_test.sh	0
@@ -211,3 +210,6 @@ cost	roadmap-status-v4-verdict_test.sh	37
 # coordinate-question-leg_engine_test.sh carries an estimate, the cost of
 # the nearest comparable suite (legs-move), until its first measured run.
 cost	coordinate-question-leg_engine_test.sh	40
+# owed-answer_test.sh was measured alone in one run, beside one serial cargo
+# run on an otherwise idle host.
+cost	owed-answer_test.sh	40

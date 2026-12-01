@@ -70,13 +70,16 @@ a person waits at most about 30 seconds for `answer` or `settle` (the
 `render --person owner` (the 10-second list of what waits on the owner and
 the 20-second budget).
 
-**koto's own deadline.** koto is to take a per-call read deadline as a flag on
-`decisions list`, `show` and `open` (tsukumogami/koto#846). When the installed
-koto offers it (`koto decisions show --help` lists `--deadline-secs`, asked
-once per command and only of a koto newer than those known without it), those
-reads carry the flag with the same bound, koto stops itself, and its deadline
-exit reads as the timeout it is. Without the flag shirabe stops the process
-itself, as before.
+**koto's own deadline.** koto takes a per-call read deadline,
+`--deadline-secs <n>`, on `decisions list`, `show`, `open` and `content read`
+(tsukumogami/koto#855). When the installed koto offers it
+(`koto decisions show --help` lists the flag, asked once per command and only
+of a koto newer than those known without it), those reads carry the flag with
+the same bound, and koto stops itself. A read koto stops there exits 4 and
+prints one JSON line on stdout with `code: read_deadline`; shirabe reads that
+code as the timeout it is, whatever the exit. Exit 4 is also koto's refusal
+exit, so any other code stays a refusal. Without the flag shirabe stops the
+process itself, as before.
 
 **Not recorded.** When a read before the write stops on time, `answer` and
 `settle` write nothing and exit 10 with `code: not_recorded`. The error
@@ -815,6 +818,64 @@ waits on `person:owner`, and koto refuses a session's answer or settle of a
 question waiting on a person. A session can withdraw the review question;
 the decision then stays awaiting review, and the next `--review` raises a
 fresh question, which koto takes as the review's.
+
+## Which `/work-on` choices reach the ladder
+
+A `/work-on` run reaches these commands in two places.
+
+**At a covered exit.** When the run declares it can't go on, the template
+routes it to `decide_first` before the exit is taken: from `analysis` on
+`blocked_missing_context` and `scope_changed_escalate`, from `implementation`
+on `blocked` and `partial_tests_failing_escalate`, from `introspection` on
+`issue_superseded`, from the three validation states on `exit` and
+`needs_design`, and from `deferral_approval` when a person must approve an
+unmet criterion. `decide_first` holds the run until an attempt is recorded at
+the arrival's state, `<origin>:<count>` (such as `analysis:1`), and, when that
+attempt is undecided, until its question is raised.
+
+**At a choice made inside a state.** When the run settles a choice with
+alternatives inside `analysis` or `implementation`, it records it with
+`skills/work-on/scripts/record-choice.sh`. The script writes the choice to
+koto's state-choice log first (`koto decisions record <run> --with-data`,
+which the scrutiny panel's decision check reads), then records it with
+`attempt` at the state `<state>.choice:<visit>`: `analysis.choice:1` for a
+choice made on the first visit to `analysis`. No covered exit is named with
+`.choice`, so an attempt recorded this way never stands in for the attempt
+`decide_first` waits on. The attempt is `decided` when the evidence settled
+the choice, and `provisional` when it didn't, undoing it touches only the
+run's own unpublished work, and the session reads as unattended. A
+provisional one is listed by `shirabe question provisional --in <run>` until
+a person reviews it. A choice whose evidence doesn't settle it and that would
+be costly to undo isn't decided in the state: the run takes the state's
+covered exit instead.
+
+Whether a provisional attempt is possible depends only on the run mode
+`attempt` reads (see [`attempt`](#shirabe-question-attempt)): the session
+reads as unattended when `KOTO_RUN_MODE=unattended` or
+`CLAUDE_CODE_SESSION_ATTENDED=0` is set in its environment. `/work-on --auto`
+sets neither: `--auto` says not to prompt, not that nobody is there. A run in
+an attended session, or one whose mode reads unknown, records `decided`
+attempts only, and its provisional listing stays empty.
+
+A missed attempt doesn't block the run. When `attempt` refuses the record,
+runs past its time bound or can't be found, `record-choice.sh` still exits 0
+with the state-choice decision recorded, prints
+`attempt=not-recorded reason=<why>` and the command to run again, and the run
+carries on. Nothing forces a run to call the script: a run that records a
+choice with a bare `koto decisions record` puts it in the state-choice log
+only.
+
+**What stays outside.** Two in-state records are not attempts, and no ladder
+listing shows them:
+
+- the unit's kind, declared with `fix-kind.sh declare --reason`: it goes one
+  way only (a fix is never withdrawn), so an overturn could not be acted on;
+  it lives in the run's fix-kind ledger.
+- a raised review level, set with `review-level.sh set --reason`: the level
+  is only ever raised, for the same reason.
+
+A choice with no alternatives is recorded in the state-choice log and gets no
+attempt.
 
 ## The stored content
 

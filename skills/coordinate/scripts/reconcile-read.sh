@@ -131,9 +131,11 @@ rd_valid_repo "$REPO" || refuse 5 failed "the run's host is unreadable"
 # deadline: rs_record, so a pass that began the step's one read
 # (rs_once_begin) shares it with the settle and the legs classification. Only
 # the sections the view is built from are read (shirabe#1315): the four the
-# rows come from and the Run section, for its `successor` row;
-# reconcile-pass.sh names the same five for the pass's one read.
-RD_FIELDS="holdings deferrals side_effects decisions run"
+# rows come from, the Run section, for its `successor` row, and the Standing
+# and Work sections, for the answers the owner gave and the ones koto still
+# owes (shirabe#2306); reconcile-pass.sh names the same seven for the pass's
+# one read.
+RD_FIELDS="holdings deferrals side_effects decisions run standing work"
 session_view() {
     RS_SESSION=$RS rs_record "$T/rec" "$RD_FIELDS" || return $?
     cat "$T/rec"
@@ -196,6 +198,10 @@ fi
 # The record's rows, each labelled with its source.
 jq -c --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson import "$IMPORT" '
     def labelled($rows; $src): [$rows[] | {row: ., source: $src}];
+    # A question identity, <session>/<12 digits>, as standing-provenance.sh
+    # reads it; standing alone when scanned out of a sentence.
+    "(?<![A-Za-z0-9._/-])[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}(?![0-9])" as $qid_re
+    |
     # Every string that leaves this script is free of control characters
     # other than the newline and tab a text field may hold.
     def clean: if type == "string" then gsub("[\u0000-\u0008\u000b-\u001f\u007f]"; "")
@@ -213,39 +219,23 @@ jq -c --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson import "$IMP
        deferrals: labelled(.deferrals; "record"),
        side_effects: labelled(.side_effects; "record"),
        # The escalated entries, the only decisions that wait on anyone outside
-       # this run. `source` names the question that holds an entry, which
-       # decision-view.sh reads below.
+       # this run.
        decisions: ([(.decisions.entries // [])[]]
                    | unique_by(.decision) | map(select(.state == "escalated")
                    | {decision, question, recommendation: (.recommendation // ""), reason: (.reason // ""), target: (.target // ""),
-                      source: (.source // "")})),
+                      # The question an entry held by one names, which the
+                      # pass reads in koto (shirabe#2306).
+                      identity: ([(.source // "") | capture("^question (?<id>" + $qid_re + ")( |$)") | .id][0])})),
+       # The answers koto still owes (owed-answer Work rows), and the owner'"'"'s
+       # standing answers that cite a question, each read in koto by the pass.
+       owed_answers: [(.work // [])[] | select(.kind == "owed-answer" and ((.item // "") | test("^" + $qid_re + "$")))
+                      | {identity: .item, row: {item, kind, who, next, updated}}] | unique_by(.identity),
+       answers: ([(.work // [])[] | select(.kind == "owed-answer") | .item] as $owed
+                 | [(.standing // [])[] | select(.kind == "answer")
+                    | . as $s | [(.what // "") | scan($qid_re)] | unique | .[]
+                    | {identity: ., what: ($s.what // ""), owed: (. as $i | $owed | index($i) != null)}]
+                 | unique_by(.identity)),
        unparseable: .unparseable,
        reasoning: $reasoning,
-       successor: ([(.run // [])[] | select(.key == "successor") | .value | strings][0] // null)}' "$T/record.json" > "$T/out.json" \
+       successor: ([(.run // [])[] | select(.key == "successor") | .value | strings][0] // null)}' "$T/record.json" \
     || refuse 5 failed "the record could not be assembled"
-
-# koto's view of the escalated rows (decision-view.sh): a question koto shows
-# closed waits on nobody, so its row goes; an open one escalated to a person
-# takes its wording from koto. Each read walks koto's local store, so the
-# reads get only what is left of this reader's deadline, and none when less
-# than a second is left; when they don't finish, every question-held row is
-# kept and marked unread (decision-view.sh prints only once all are read; on a
-# large store a few held rows can use up the default 8 s this way), and
-# the report says koto couldn't be read for it rather than print it as
-# current. A record with no question-held escalation makes no koto read, and
-# its rows carry no identity or wording.
-jq -c '.decisions' "$T/out.json" > "$T/decisions.json" || refuse 5 failed "the decisions could not be read back"
-if jq -e -L "$HERE" 'include "state-schema"; any(.[]; d_identity != "")' "$T/decisions.json" > /dev/null; then
-    stage "koto's view of the escalated decisions"
-    LEFT=$((DEADLINE - SECONDS))
-    if [ "$LEFT" -lt 1 ] \
-        || ! rd_deadline "$LEFT" bash -c 'bash "$1" < "$2"' _ "$HERE/decision-view.sh" "$T/decisions.json" > "$T/view-dec.json" 2> "$T/view-dec.err" \
-        || ! jq -e 'type == "array"' "$T/view-dec.json" > /dev/null 2>> "$T/view-dec.err"; then
-        jq -c -L "$HERE" 'include "state-schema"; map(. + {identity: d_identity} | . + {wording: (if .identity == "" then "record" else "unread" end)})' \
-            "$T/decisions.json" > "$T/view-dec.json" || refuse 5 failed "the decisions could not be marked unread"
-    fi
-else
-    cp "$T/decisions.json" "$T/view-dec.json" || refuse 5 failed "the decisions could not be copied"
-fi
-jq -c --slurpfile d "$T/view-dec.json" '.decisions = [$d[0][] | del(.source) | if (.identity // "") == "" then del(.identity, .wording) else . end]' \
-    "$T/out.json" || refuse 5 failed "the record could not be assembled"
