@@ -55,6 +55,14 @@ either. A `signoff` commit status posted after a local run, as spiceai/spiceai
 and taranis-ai/taranis-ai use, would today vouch for a run that doesn't equal
 the one it replaces.
 
+Letting a local result stand in for hosted jobs also brings risks the feature
+has to answer, not only note. The status can arrive after hosted CI has started.
+The maintainer and every agent post through one token as one account, so the
+status is the account's own word. For a signed-off change the first full hosted
+run happens after merge, and koto's release path doesn't check that the default
+branch is green. Several agent worktrees may run the local suite at once on a
+workstation where one cold koto build costs about 86 seconds and 19 GB.
+
 ## Goals
 
 - A contributor (the maintainer, a coding agent, or an outside contributor with
@@ -91,6 +99,15 @@ the one it replaces.
 - As the maintainer, I want a written procedure for the settings only I can
   change, each with a way to verify and undo it, so that the gate stays dormant
   until I turn it on and I can confirm it on a real pull request.
+- As the maintainer who posted a signoff a moment after pushing, I want a late
+  signoff to leave the hosted run intact and the required check resolving, so
+  that the worst case is the full hosted run I would have had anyway.
+- As the maintainer cutting a koto release, I want the release to refuse a
+  commit whose full hosted run hasn't passed, so that a signed-off change that
+  breaks the default branch can't ship.
+- As one of several agents sharing a workstation, I want the local run to wait
+  its turn or refuse cleanly when the machine is full, so that parallel runs
+  don't exhaust the disk or distort each other's results.
 
 ## Requirements
 
@@ -103,17 +120,22 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
 ### The runner
 
 - **R1. One standalone command.** A contributor in a checkout of koto or
-  shirabe runs one command that exits zero when every coverage unit it ran
-  passed and non-zero otherwise. It needs no workflow session, no token for a
-  public repository, and no repository setting. The runner's code lives in
-  shirabe, extends the existing verification-map supervisor, and koto uses the
-  same runner.
+  shirabe runs one command. Each selected unit ends in one of four outcomes:
+  *passed*, *failed*, *not run* (it could not be started, for example because
+  a pinned tool is missing), or *not covered on this platform* (its platform
+  class says this machine can't stand in for it). The command exits zero when
+  every selected unit either passed or is not covered on this platform, and
+  non-zero when any unit failed or was not run. It needs no workflow session,
+  no token for a public repository, and no repository setting. The runner's
+  code lives in shirabe, extends the existing verification-map supervisor, and
+  koto uses the same runner.
 - **R2. It tests a commit, never a working directory.** By default the runner
   resolves the current branch's pushed head from the remote and tests that
-  commit. It refuses to run, with a message saying why, when the branch has no
-  pushed head or the local head differs from the pushed head. On request it
-  tests a named local commit that is not pushed; that run's report says the
-  commit is unpushed, and no signoff can be posted from it.
+  commit. It refuses to run when the branch has no pushed head or the local
+  head differs from the pushed head. On request it tests a named local commit
+  that is not pushed; that run's report says the commit is unpushed, and no
+  signoff can be posted from it. Each refusal in R2, R4, R23 and R34 has its
+  own documented exit code and a message naming the cause.
 - **R3. Clean copy.** The runner tests a fresh copy holding only the committed
   content of the commit. Uncommitted changes, untracked files and build output
   in the invoking checkout have no effect on the result.
@@ -129,19 +151,24 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
 - **R6. Stated environment.** Each unit runs with only an allow-listed set of
   environment variables, the CI indicator variables set as hosted runners set
   them, a throwaway home directory, a fixed search path, and the file-creation
-  mask hosted runners use. The invoking shell's other variables don't reach a
-  unit. The report states the environment used.
+  mask hosted runners use (022). The invoking shell's other variables don't
+  reach a unit. The allow-list, the search path and the mask are declared in
+  one documented place the runner reads, and the report states the environment
+  used.
 - **R7. Same scripts.** The runner runs each unit by calling the entry script
   the hosted job calls, with the same arguments.
 - **R8. Same selection.** For a given change the runner runs every coverage
-  unit whose hosted job would run for that pull request. It reads the map from
-  the default-branch side of the merge, so a change can't remove the
-  declaration of the check that would fail it.
+  unit whose hosted job would run for that pull request. It takes the units
+  declared on the default-branch side of the merge together with any the
+  change adds, so a change can't remove the declaration of the check that
+  would fail it, and a unit the change adds runs too. A unit declared on both
+  sides keeps the class the default branch gives it.
 - **R9. Platform-aware.** The runner runs on Linux and on macOS. On each it
   runs the units whose platform class (R14) it can cover there, and its report
   lists every selected unit it did not cover on this platform and why.
-- **R10. Report.** The report lists, per unit, one of passed, failed, or not
-  run with a reason, and the unit's duration. It ends with the total wall time.
+- **R10. Report.** The report lists, per unit, its outcome from R1, the reason
+  for a *not run* or *not covered* outcome, and the unit's duration. It ends
+  with the total wall time.
 - **R11. No side effects.** A run without the posting option (R22) posts
   nothing to GitHub. A run changes nothing on the host outside its throwaway
   directory and any shared build output the contributor configured, and removes
@@ -169,18 +196,29 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
   anything besides the tested tree and the pinned tools, such as a vulnerability
   database that changes daily, is declared as such in the map.
 - **R16. Hosted-only declaration.** Every hosted pull-request job that has no
-  coverage unit is declared hosted-only with a reason, so each hosted job is
-  either covered or accounted for.
-- **R17. koto coverage.** koto's map declares all 21 hosted checks that a local
-  run can stand in for today: tests, stability tests, format, lint, the decider
-  checks, the reader write guard and version checks, the forge-neutrality and
-  inline-evidence checks, the session-list check, the dependency audit, the
-  minimum-toolchain build, the pinned-release compatibility check, the shell
-  reproduction check and the seven old-release compatibility checks. The eight
-  remaining jobs are declared hosted-only.
-- **R18. shirabe coverage.** shirabe's map declares every hosted pull-request
-  check that needs no pull-request state, secret or write token, and declares
-  the rest hosted-only.
+  coverage unit is declared hosted-only with one reason from a fixed list: it
+  reads pull-request state; it needs a secret; it needs a write token; its
+  bounds are tied to the hosted runner's timing; it checks a clean install; or
+  it is the required check itself. Each hosted job is thereby either covered or
+  accounted for.
+- **R17. koto coverage.** koto's map declares the 21 checks of its main
+  pull-request workflow that a local run can stand in for. Named by the job
+  ids they have at the time of writing (the map itself names scripts), they
+  are: `tests`, `stability-tests`, `fmt`, `clippy`, `decider-checks`,
+  `reader-write-guard`, `reader-version`, `poll-forge-neutral`,
+  `inline-evidence`, `session-list`, `audit`, `msrv`, `pin-compat-v0-23`,
+  `bash-sh-reproduction`, `decider-compat-v0-12-2`,
+  `failure-reporting-compat-v0-14-1`, `ci-wait-stale-keys-compat-v0-14-1`,
+  `decider-checks-compat-v0-14-1`, `value-routing-compat-v0-14-1`,
+  `check-lifecycle-compat-v0-14-1` and `pool-compat-v0-38-0`. The same
+  workflow's eight other jobs are declared hosted-only: `check-artifacts`,
+  `retention-cost`, `attempts-cost`, `precedent-cost`, `pool-tick-cost`,
+  `cloud-integration`, `tsuku-distributed-install` and `validate`. Every job in
+  koto's other pull-request workflows is declared either as a coverage unit or
+  as hosted-only.
+- **R18. shirabe coverage.** shirabe's map declares a coverage unit for every
+  hosted pull-request check to which none of R16's reasons applies, and
+  declares the rest hosted-only.
 - **R19. Drift check.** A hosted check in each repository fails, naming the job
   or script, when any of these holds:
   1. a hosted pull-request job runs a script that no coverage unit names, and
@@ -189,7 +227,8 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
   3. a unit's class disagrees with its hosted job's platforms: the job has a
      macOS leg and the unit is not per-platform, or the unit is per-platform
      and the job lacks a Linux or a macOS leg;
-  4. a unit is declared neutral with no reason;
+  4. a unit is declared neutral with no reason, or a job is declared
+     hosted-only with a reason outside R16's list;
   5. a pull-request job step holds check logic inline where R13 requires an
      entry script.
 
@@ -235,7 +274,8 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
   branch protection requires is a hosted job, never a signoff status. It passes
   only when the job that decides validity succeeded and every pull-request job
   either succeeded, or was skipped and is covered by a valid signoff under R25,
-  or was skipped by a condition that exists today and is listed by name. A
+  or was skipped by a condition that exists today and is on a list of such
+  conditions committed in the repository, which the fixture tests read. A
   cancelled job fails it. Every pull-request job is among the jobs it checks.
 - **R27. No signoff means the full hosted run.** A pull request from a fork,
   and any pull request without a valid signoff, runs every hosted job that runs
@@ -248,9 +288,10 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
 - **R30. A late signoff is safe.** If no valid signoff exists when the hosted
   job decides, the full hosted run proceeds. A signoff posted afterwards never
   cancels or skips a job already started and never leaves the required check
-  pending; it takes effect only if the hosted run is started again. Any wait
-  the hosted job makes for a signoff has a stated upper bound and applies only
-  to the maintainer's pull requests from the base repository. After posting,
+  pending; it takes effect only if the hosted run is started again. Whether
+  the hosted job waits for a signoff at all is the design's choice; if it does,
+  the wait is at most 120 seconds and applies only to the maintainer's pull
+  requests from the base repository. After posting,
   the runner says whether the hosted run had already been decided for that
   commit.
 - **R31. The signoff is self-attested, and the record says so.** The
@@ -276,9 +317,12 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
 ### Non-functional
 
 - **R34. Bounded use of the workstation.** At most a configured number of local
-  runs execute at once on one machine; a run beyond the limit waits or exits
-  with a distinct code, and posts nothing. A run checks free disk space before
-  it starts and refuses with a distinct message when there is too little.
+  runs execute at once on one machine, one by default. A run beyond the limit
+  waits for a slot up to a configurable time, then exits with its own exit
+  code, and posts nothing. Before it starts, a run compares free disk space
+  with a threshold each repository declares (25 GB for koto) and refuses when
+  there is less. The limit, the wait and the threshold are documented with
+  their defaults.
   Shared build output or a cache may speed a run up; the report says when one
   was used, and no result is accepted because of a cache alone.
 - **R35. Order of delivery.** The equality layer (R1 to R20) merges first and
@@ -294,36 +338,45 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
       and no token in the environment, the runner command runs to completion
       and exits zero on a commit whose hosted run is green. (R1)
 - [ ] On a branch with no pushed head, and on a branch whose local head differs
-      from the pushed head, the runner exits non-zero before running any unit
-      and prints the reason. With the unpushed-commit option it runs, and the
-      report says the commit is unpushed. (R2)
+      from the pushed head, the runner exits before running any unit, each case
+      with its own documented exit code and a message naming the cause. With
+      the unpushed-commit option it runs, and the report says the commit is
+      unpushed. (R2)
 - [ ] With an uncommitted edit that would break a check and an untracked file
       in the invoking checkout, the runner's result for the pushed head is
       unchanged. (R3)
 - [ ] The report shows the tested commit id and the default-branch commit id it
       merged with, and the latter equals the default branch's head on GitHub at
-      run time. A commit that conflicts with the default branch fails with a
-      message naming the conflict. (R4)
+      run time. A commit that conflicts with the default branch fails with its
+      own documented exit code and a message naming the conflict. (R4)
 - [ ] With the pinned test runner removed from the search path, the koto test
       unit is reported as not run, naming the tool, the pinned version and what
       was found, and the run exits non-zero. No serial fallback runs. (R5)
 - [ ] A variable exported in the invoking shell that is not on the allow-list
       is absent inside a unit, and a unit observes the CI indicator, a home
-      directory inside the throwaway directory and the hosted file-creation
-      mask. The report lists the environment. (R6)
+      directory inside the throwaway directory and a file-creation mask of 022.
+      The report lists the environment, and its values match the documented
+      declaration. (R6)
 - [ ] For every coverage unit, the command line the runner executes is the
-      entry script and arguments the hosted workflow step executes. (R7, R13)
+      entry script and arguments the hosted workflow step executes. For koto's
+      test unit that one script runs the pinned test runner with coverage
+      instrumentation and every feature enabled. (R7, R13, R20)
 - [ ] For a change touching only one area with a path filter, the units the
       runner selects are the units whose hosted jobs run on that pull request.
-      A commit that deletes a unit's map entry still has that unit run. (R8)
-- [ ] On macOS the runner runs neutral units and the macOS leg of per-platform
-      units, and lists each linux-bound unit as not covered on this platform.
-      (R9)
-- [ ] The report has one line per unit with its outcome and duration, and a
-      total wall time. (R10)
+      A commit that deletes a unit's map entry still has that unit run, and a
+      commit that adds a unit has the new unit run. (R8)
+- [ ] On Linux the runner runs neutral units, linux-bound units and the Linux
+      leg of per-platform units, and lists each macOS leg as not covered on
+      this platform. On macOS it runs neutral units and the macOS leg of
+      per-platform units, lists each linux-bound unit and each Linux leg as not
+      covered, and exits zero when everything it ran passed. (R1, R9)
+- [ ] The report has one line per unit with its outcome and duration, a reason
+      on every not-run and not-covered line, and a total wall time. (R10)
 - [ ] After a run with no posting option, the commit has no new status. After a
       completed run and after an interrupted run, the throwaway directory is
-      gone. (R11)
+      gone, and a listing of the contributor's home directory and of the
+      invoking checkout taken before the run equals one taken after, apart from
+      configured shared build output. (R11)
 - [ ] The existing verification-map tests pass unchanged, and a map using the
       `hosted` field behaves as before. (R12)
 - [ ] No pull-request job that has a coverage unit holds check logic inline;
@@ -332,17 +385,28 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
 - [ ] Every unit in both maps has a class and a reason. A fixture unit with no
       class is treated as linux-bound by the runner and by the hosted job. A
       unit that combines a lint with a neutral script check is declared
-      linux-bound. (R14)
+      linux-bound. Every neutral unit's reason says what the check inspects and
+      why the operating system can't change its result, and none gives the
+      hosted job's platform as the reason. (R14)
 - [ ] koto's dependency audit is declared as depending on more than the tested
-      tree. (R15)
+      tree. The pull request that completes shirabe's coverage lists the
+      shirabe units so declared, or states that a review of every unit found
+      none. (R15)
 - [ ] Every pull-request job in koto and shirabe is either named by a coverage
-      unit's script or declared hosted-only with a reason. (R16, R17, R18)
-- [ ] koto's map holds the 21 units listed in R17. (R17)
-- [ ] The drift check fails, naming the offender, on each of five fixtures: a
+      unit's script or declared hosted-only with a reason from R16's list.
+      (R16, R17, R18)
+- [ ] koto's map holds one unit for each of the 21 job ids listed in R17, and
+      the eight jobs R17 lists as hosted-only are declared so. (R17)
+- [ ] The drift check fails, naming the offender, on each of these fixtures: a
       job running an undeclared script; a unit naming a script no job runs; a
-      unit declared neutral whose job has a macOS leg; a neutral unit with no
-      reason; an inline check step. It passes when a job is renamed and its
-      script is unchanged. (R19)
+      unit declared neutral whose job has a macOS leg; a per-platform unit
+      whose job has no macOS leg; a per-platform unit whose job has no Linux
+      leg; a neutral unit with no reason; a hosted-only job with a reason
+      outside R16's list; an inline check step. It passes when a job is renamed
+      and its script is unchanged. (R19)
+- [ ] A pull request that changes only a workflow file, one that changes only
+      the map, and one that changes only an entry script each start the drift
+      check. (R19)
 - [ ] koto has a toolchain file; no pull-request job other than the
       minimum-toolchain check installs a compiler version from outside it; the
       test runner and coverage tool versions are read from the repository by
@@ -350,7 +414,9 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
 - [ ] The pull request that completes the equality layer in each repository
       links one real runner run that passes on a commit where hosted CI is
       green and one that fails on a commit where hosted CI is red, failing on
-      the same unit. (R1 to R20)
+      the unit whose hosted job failed. The red commit may be a deliberately
+      broken commit on a throwaway branch; the pull request names the unit
+      expected to fail. (R1 to R20)
 - [ ] From a fresh clone of koto's default branch, the runner's test unit
       passes; the earlier result of 37 failing tests does not reproduce. (R5,
       R6, R20)
@@ -371,30 +437,39 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
       which a selected unit was not run, after the branch has moved past the
       tested commit, and after a run of an unpushed commit. (R23)
 - [ ] The validity logic, exercised with fixtures, reports no valid signoff for
-      each of: newest status failed; status created by another account; pull
-      request authored by another account; head repository differs from base;
-      status read fails. It reports a valid signoff when all conditions hold.
-      (R24)
+      each of: newest status failed; an older success followed by a newer
+      pending or failed status; status created by another account; status
+      created by an account with the maintainer's login and a different
+      account id; pull request authored by another account; head repository
+      differs from base; status read fails. It reports a valid signoff when all
+      conditions hold. (R24)
 - [ ] With the gate enabled, a maintainer pull request carrying only a valid
       `signoff/macos` skips the neutral units and runs every linux-bound unit;
       one carrying a valid `signoff/linux` skips neutral and linux-bound units;
-      in both, the dependency audit and every hosted-only job run. (R25)
+      in both, the dependency audit and every hosted-only job run. A fixture
+      with a per-platform unit shows its Linux leg skipped only under
+      `signoff/linux` and its macOS leg only under `signoff/macos`. (R25)
 - [ ] The required-check logic, exercised with fixtures, fails for: a skipped
-      job with no valid signoff; a skipped job outside the covered set; a
-      cancelled job; a failed validity job. It passes for all jobs succeeded,
-      and for covered jobs skipped under a valid signoff. Every pull-request
-      job appears in its list. (R26)
-- [ ] A real fork pull request, or a documented dry run when no fork pull
-      request can be opened, shows every hosted job running with the gate
-      merged. A real maintainer pull request with no signoff shows the same.
-      Both are linked from the gate's pull request. (R27)
+      job with no valid signoff; a skipped job outside the covered set; a job
+      skipped by a condition not on the committed list; a cancelled job; a
+      failed validity job. It passes for all jobs succeeded, for covered jobs
+      skipped under a valid signoff, and for a job skipped by a condition on
+      the committed list. Every pull-request job appears in its list. (R26)
+- [ ] A real fork pull request shows every hosted job running with the gate
+      merged; when no fork pull request can be opened, a dry run stands in: the
+      validity logic run against a recorded fork pull-request event reports no
+      valid signoff and an empty skip set, and the workflow's job conditions
+      evaluated with that output select every job. A real maintainer pull
+      request with no signoff shows every job running. Both are linked from the
+      gate's pull request. (R27)
 - [ ] A push to the default branch of a signed-off change runs every job. (R28)
 - [ ] With the gate merged and the enabling step not taken, a maintainer pull
       request carrying a valid signoff runs every job. (R29)
 - [ ] A signoff posted after the hosted run was decided leaves that run's jobs
       running and the required check resolving on their results; a restarted
-      run picks the signoff up. The documented wait has an upper bound, and a
-      fork pull request's run does not wait. (R30)
+      run picks the signoff up. With no signoff ever posted, the hosted job
+      decides for the full run within 120 seconds of starting, and on a fork
+      pull request it decides without waiting. (R30)
 - [ ] The hosted run's summary shows the creator, time, description and the
       skipped units; the runner's local record for a post holds the fields in
       R31; the documentation carries the self-attestation statement. (R31)
@@ -405,10 +480,12 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
       change, a verification and an undo, and no workflow or script in the
       change set edits a ruleset, branch protection, an approval setting or a
       token. (R33)
-- [ ] With the concurrency limit set to one, a second concurrent run waits or
-      exits with the documented code and posts nothing. With the disk threshold
-      set above the free space, the run refuses before cloning. A run that used
-      shared build output says so in its report. (R34)
+- [ ] With the default limit of one, a second concurrent run waits; with the
+      wait set to zero it exits with its documented code and posts nothing.
+      With the disk threshold set above the free space, the run refuses before
+      cloning, with its documented code. A run that used shared build output
+      says so in its report. The limit, wait and threshold defaults are in the
+      runner's documentation. (R34)
 
 ## Out of Scope
 
