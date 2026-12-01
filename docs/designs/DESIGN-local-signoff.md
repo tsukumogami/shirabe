@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   The verification-map supervisor in shirabe runs a path-selected handful of
   commands in an agent's working tree under a workflow session, and koto's
@@ -39,7 +39,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Accepted
+Planned
 
 ## Context and Problem Statement
 
@@ -615,7 +615,7 @@ and, in koto, to carry the gate's conditions.
 |---|---|
 | `rust-toolchain.toml` | The pinned Rust version with the format and lint components. |
 | `scripts/local-ci.sh` | Wrapper: find or fetch shirabe at the pinned commit and run its runner. |
-| `scripts/ci/*.sh` | Entry scripts for the twelve inline checks, including one install script for old releases that takes the version, installer commit and checksum as arguments. |
+| `scripts/ci/*.sh` | Twelve entry scripts, one per check whose logic is inline or mixed today, plus one install script for old releases that takes the version, installer commit and checksum as arguments and replaces the preamble seven jobs repeat. |
 | `.claude/shirabe-extensions/verification-map.json` | 21 units, hosted-only entries, tool pins, the runner pin. |
 | `.github/signoff-gate.json` | Gate configuration: maintainer account id, wait length, gate paths, the list of pre-existing skip conditions. |
 | `scripts/ci/signoff-decide.sh` | The deciding script, with fixtures. |
@@ -646,8 +646,11 @@ units, their classes and whether this platform covers them, and runs nothing.
 `--post` waits, after a green run, for the tested commit to be the head of a
 pull request from the base repository: the one `--pr` names, or otherwise any
 open pull request the commit-to-pull-request lookup returns for that commit.
-`--head-wait-secs` bounds the wait and defaults to 600. The runner refuses as
-root and never calls `sudo`.
+`--head-wait-secs` bounds the wait and defaults to 600. The runner posts only
+for a repository whose default-branch side of the merge holds the gate
+configuration file, which koto gains with the gate and shirabe never has; a
+pull request that adds the file doesn't enable posting for itself. The runner
+refuses as root and never calls `sudo`.
 
 Exit codes, each with a message naming the cause:
 
@@ -730,7 +733,8 @@ jobs; the runner runs the unit whole. `container` names an image by digest for
 a unit that needs root; the runner starts that unit in a disposable container
 with the run directory mounted, with fixed flags (not privileged, no runtime
 socket mounted, removed on exit), and reports it as not run when no container
-runtime is present. `local_ci.repository` names the repository whose default
+runtime is present. The hosted job for such a unit runs the same script in the
+same image, so neither side needs `sudo`. `local_ci.repository` names the repository whose default
 branch the runner merges with and, when posting, the repository the status is
 written to. The fixed reasons for `hosted_only` are
 `pr-state`, `secret`, `write-token`, `runner-timing`, `clean-install` and
@@ -965,7 +969,7 @@ Deliverables:
 
 In shirabe, write entry scripts for the checks that are inline today and
 declare every unit and hosted-only job in the map. In koto, write the twelve
-entry scripts, the wrapper, the tool pins (the Rust version among them) and
+entry scripts and the install script, the wrapper, the tool pins (the Rust version among them) and
 the map with its 21 units, the hosted-only entries and the runner pin, without
 `required_check`. At the end of this phase the runner
 runs every unit locally in both repositories, and the drift check, run by
