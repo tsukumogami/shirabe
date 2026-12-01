@@ -306,13 +306,13 @@ else
     fail "the table's header is: $(printf '%s\n' "$OUT" | sed -n 1p)"
 fi
 WANT=".github/workflows/ci.yml${TAB}lint${TAB}linux${TAB}-${TAB}Lint${TAB}-${TAB}scripts/lint.sh --all${TAB}lint${TAB}neutral"
-if printf '%s\n' "$OUT" | grep -qxF "$WANT"; then
+if grep -qxF "$WANT" <<<"$OUT"; then
     pass "the table has the covered step with its unit and class"
 else
     fail "the table lacks the covered step: $OUT"
 fi
 WANT=".github/workflows/ci.yml${TAB}lint${TAB}linux${TAB}-${TAB}#2${TAB}-${TAB}./scripts/install.sh${TAB}setup${TAB}-"
-if printf '%s\n' "$OUT" | grep -qxF "$WANT"; then
+if grep -qxF "$WANT" <<<"$OUT"; then
     pass "the table marks a setup command"
 else
     fail "the table lacks the setup step: $OUT"
@@ -320,7 +320,7 @@ fi
 
 # A unit with no class reads as linux-bound.
 OUT=$(table no-class 2>&1)
-if printf '%s\n' "$OUT" | grep -q "${TAB}lint${TAB}linux-bound\$"; then
+if grep -q "${TAB}lint${TAB}linux-bound\$" <<<"$OUT"; then
     pass "a unit with no class is read as linux-bound"
 else
     fail "a unit with no class is not shown as linux-bound: $OUT"
@@ -328,13 +328,13 @@ fi
 
 # Both platforms of a matrix, and a hosted-only job with its reason.
 OUT=$(table per-platform 2>&1)
-if printf '%s\n' "$OUT" | grep -q "${TAB}suite${TAB}linux,macos${TAB}.*${TAB}suite${TAB}per-platform\$"; then
+if grep -q "${TAB}suite${TAB}linux,macos${TAB}.*${TAB}suite${TAB}per-platform\$" <<<"$OUT"; then
     pass "a matrix job shows both platforms"
 else
     fail "a matrix job's platforms are not both shown: $OUT"
 fi
 OUT=$(table hosted-only-inline 2>&1)
-if printf '%s\n' "$OUT" | grep -q "${TAB}label${TAB}macos${TAB}.*${TAB}hosted-only:write-token${TAB}"; then
+if grep -q "${TAB}label${TAB}macos${TAB}.*${TAB}hosted-only:write-token${TAB}" <<<"$OUT"; then
     pass "a hosted-only job shows its reason"
 else
     fail "a hosted-only job's reason is not shown: $OUT"
@@ -356,7 +356,7 @@ jobs:
         run: scripts/lint.sh --all
 EOF
 OUT=$("$BASH_BIN" "$CHECK" --root "$ROOT" --table 2>&1)
-if printf '%s\n' "$OUT" | grep -q "${TAB}github.event.pull_request.draft == false${TAB}Lint${TAB}always()${TAB}"; then
+if grep -q "${TAB}github.event.pull_request.draft == false${TAB}Lint${TAB}always()${TAB}" <<<"$OUT"; then
     pass "--table prints a job's and a step's condition"
 else
     fail "--table lacks the conditions: $OUT"
