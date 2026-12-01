@@ -34,7 +34,8 @@
 #                   state from it before reading that sibling's summary
 #   session cleanup the Resume step's recovery once that record has been read
 #   session dir     scripts/panel-scope.sh finds the session's state log with
-#                   it, no flag
+#                   it, and so does scripts/record-choice.sh to count a
+#                   state's visits, no flag
 #   rewind          step back after a failed gate, no flag
 #   context add     --from-file for the file-backed keys (context.md,
 #                   introspection.md, plan.md); the stdin heredoc form of the
@@ -54,7 +55,8 @@
 #                   panel state's default_action and gate: it reads and writes
 #                   verdict_ledger.json and the <panel>_scope.json and
 #                   <panel>_results.json keys, no flag
-#   decisions record  --with-data carries the decision object
+#   decisions record  --with-data carries the decision object, from the
+#                   directives and from scripts/record-choice.sh
 #   init --attach-live  scripts/review-level.sh set rebinds REVIEW_LEVEL on the
 #                   live session with `koto init <s> --template <t>
 #                   --attach-live --var REVIEW_LEVEL=<level>`, on every run that
@@ -206,7 +208,7 @@ koto	session origin	-	always
 koto	context history	-	always
 koto	init	--template,--vars-file,--continues,--supersede,--carry,--expect-state	mode:continue-waiting
 shirabe	question precedent	--in,--label,--help	always
-shirabe	question attempt	--in,--state,--result,--basis,--chosen	always
+shirabe	question attempt	--in,--state,--result,--basis,--chosen,--what,--undo,--undo-reason	always
 shirabe	question raise	--in,--attempt,--state	always
 shirabe	question render	-	always
 shirabe	question answer	-	always
@@ -221,4 +223,3 @@ ps	-	-	always
 python3	-	-	always
 #not-a-call-site	skills/work-on/scripts/fixtures/decide-first/testlib.sh	koto	--text	a test fixture sourced by the route suites, never by a run
 #not-a-call-site	skills/work-on/scripts/fixtures/decide-first/testlib.sh	shirabe	--content	a test fixture sourced by the route suites, never by a run
-#not-a-call-site	skills/work-on/scripts/fixtures/decide-first/testlib.sh	shirabe	--what	a test fixture sourced by the route suites, never by a run

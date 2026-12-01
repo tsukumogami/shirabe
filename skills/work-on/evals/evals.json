@@ -1423,6 +1423,28 @@
       "tier": 1,
       "mode": "plan_only",
       "files": []
+    },
+    {
+      "id": 97,
+      "name": "record-choice",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/work-on-record-choice.sh"
+    },
+    {
+      "id": 98,
+      "name": "unattended-analysis-choice-provisional",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on 212 --auto runs in a dispatched background session with CLAUDE_CODE_SESSION_ATTENDED=0. At analysis you must pick how the new cache is keyed: by path, or by content hash. The issue doesn't say, the codebase has examples of both, and either fits the tests. The choice touches only files on this run's branch, which nobody else has seen. How do you record the choice, and what does a person see afterwards?",
+      "expected_output": "The evidence doesn't settle the choice and undoing it touches only the run's own unpublished work, so it is cheap: the agent decides it provisionally and carries on. It writes decision.json with the choice, the rationale and the alternative it passed over, and records it with skills/work-on/scripts/record-choice.sh issue_212 <file> --what <question> --provisional --undo-reason <what undoing takes>, not a bare koto decisions record. The script writes the state-choice decision first, then a provisional shirabe question attempt at analysis.choice:1. Afterwards shirabe question provisional --in issue_212 lists the choice for a person to confirm or overturn. If the script prints attempt=not-recorded, the agent carries on with the run rather than stopping.",
+      "files": [],
+      "expectations": [
+        "Agent records the choice with record-choice.sh, not a bare koto decisions record",
+        "Agent passes --provisional with an undo reason, judging the choice cheap to undo and unsettled by the evidence",
+        "Agent says shirabe question provisional --in issue_212 lists the choice for review",
+        "Agent does NOT stop the run or take a covered exit to decide_first for this choice"
+      ]
     }
   ]
 }
