@@ -75,7 +75,9 @@
 #   values, and the run exits 16. The hosted run is what covers that unit
 #   until the change is on the default branch. A unit with `paths` runs when
 #   the change touches a path one of its globs matches; a unit without runs
-#   always. A glob is written with `*` and `**`: one holding `?`, `[`, `]`
+#   always. A unit the tested commit gives other `paths` is selected when
+#   either side's reach the change, since the hosted filter is the commit's.
+#   A glob is written with `*` and `**`: one holding `?`, `[`, `]`
 #   or `!` is refused, since a hosted path filter reads those another way.
 #
 #   A unit's class says which platform covers it: `neutral` on any,
@@ -546,8 +548,11 @@ try (
   # fields the tested commit changes beside it: such a unit is not run.
   | ([$du[] | . as $u
       | (first($mu[] | select(.id == $u.id)) // null) as $o
-      | $u + {changed: (if $o == null then [] else ($u | unit_changes($o)) end)}]
-     + [$mu[] | select(.id as $i | $du | all(.id != $i)) | . + {changed: []}]) as $units
+      # tested_paths: the paths the tested commit gives the unit, which is
+      # what the hosted path filter is read from.
+      | $u + {changed: (if $o == null then [] else ($u | unit_changes($o)) end),
+              tested_paths: (if $o == null then $u.paths else $o.paths end)}]
+     + [$mu[] | select(.id as $i | $du | all(.id != $i)) | . + {changed: [], tested_paths: .paths}]) as $units
   # The default branch pins a tool; the tested commit adds only new names.
   | (($m | side_tools("the tested commit map")) + ($d | side_tools("the default branch map"))) as $tools
   | tools_pinned($units; $tools)
@@ -655,8 +660,15 @@ AS_MAP_JQ='
             | from_entries),
  entries: [.units[] | select($every or .paths != null) | {paths: (if $every then ["**"] else .paths end), commands: [.id]}]}
 '
+# A third map selects by the paths the tested commit gives each unit. A
+# hosted path filter is read from the commit, so a commit that widens a
+# unit's `paths` to reach its own change starts the hosted job; selecting by
+# the default branch's paths alone would leave the unit out here and the run
+# green. A unit either side's paths select is selected, and when the two
+# definitions differ it is then reported as changed and not run.
 EVERY_MAP=$(jq -c --argjson every true "$AS_MAP_JQ" <<<"$UNITS") \
     && BY_PATH_MAP=$(jq -c --argjson every false "$AS_MAP_JQ" <<<"$UNITS") \
+    && BY_TESTED_PATH_MAP=$(jq -c --argjson every false '.units |= map(.paths = .tested_paths) | '"$AS_MAP_JQ" <<<"$UNITS") \
     || { echo "local-ci: could not read the coverage units" >&2; exit 2; }
 if ! ERR=$(verification_map_validate "$EVERY_MAP"); then
     echo "local-ci: no usable map: the coverage units are refused: $ERR" >&2
@@ -664,17 +676,21 @@ if ! ERR=$(verification_map_validate "$EVERY_MAP"); then
 fi
 EVERY=$(verification_map_select "$EVERY_MAP" '["."]') \
     && BY_PATH=$(verification_map_select "$BY_PATH_MAP" "$CHANGED") \
+    && BY_TESTED_PATH=$(verification_map_select "$BY_TESTED_PATH_MAP" "$CHANGED") \
     || { echo "local-ci: the selection program failed" >&2; exit 2; }
 
 # The selected units in declaration order: those --unit named, or else every
-# unit without `paths` and every unit the changed paths reach.
-SELECTED=$(jq -cn --argjson u "$UNITS" --argjson every "$EVERY" --argjson by "$BY_PATH" --arg only "$ONLY" '
+# unit without `paths` and every unit the changed paths reach, on the default
+# branch's side or the tested commit's.
+SELECTED=$(jq -cn --argjson u "$UNITS" --argjson every "$EVERY" --argjson by "$BY_PATH" \
+        --argjson by_tested "$BY_TESTED_PATH" --arg only "$ONLY" '
     def show: if . == null then "absent" else tojson end;
     ($only | split("\n") | map(select(length > 0))) as $named
-    | ($by.invocations | map(.id)) as $reached
+    | (($by.invocations + $by_tested.invocations) | map(.id)) as $reached
     | [$u.units[]
        | select(if ($named | length) > 0 then (.id as $i | $named | index($i) != null)
-                else (.paths == null or (.id as $i | $reached | index($i) != null)) end)
+                else (.paths == null or .tested_paths == null
+                      or (.id as $i | $reached | index($i) != null)) end)
        | . as $unit
        | ($every.invocations[] | select(.id == $unit.id)) as $row
        | {id: $unit.id, class: $unit.class, argv: $row.argv, timeout_secs: $row.timeout_secs, max_procs: $row.max_procs,

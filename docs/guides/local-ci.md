@@ -21,8 +21,10 @@ read.
 and `RUSTUP_HOME` point at your real directories, so a unit that runs cargo
 reads your `config.toml` and any registry token stored in
 `credentials.toml`, and can write to your registry cache. The runner does not
-isolate them yet. If you keep a publish token there, don't run commits you
-haven't read.
+isolate them yet. The isolation still to come is a cargo home made for each
+run that links only your registry cache and the toolchain's programs, and it
+is planned with the first units that run cargo. Until then, if you keep a
+publish token there, don't run commits you haven't read.
 
 The runner refuses to run as root and never asks for more privilege.
 
@@ -122,6 +124,12 @@ The run exits 16, and the record keeps the same fields under the unit's
 the default branch, the hosted run is what covers that unit. `--list` shows
 such a unit as `changed`.
 
+A commit that changes a unit's `paths` is selected by either side's globs. The
+hosted path filter is read from the commit, so a commit that widens `paths` to
+reach its own change starts the hosted job; the runner selects the unit for
+the same change and reports it as changed, where the default branch's
+narrower globs alone would have left it out of a green run.
+
 ### Which repository
 
 The commit is merged with the default branch of the GitHub repository your
@@ -141,9 +149,12 @@ repository itself. A checkout with no remote can't be run from at all.
 Every unit starts as a hosted job does, from a fresh checkout on a fresh
 machine. Before a unit runs, the runner checks the merge commit out again
 over whatever the last unit edited, removes every untracked and ignored file,
-and empties the unit's `HOME`, `TMPDIR` and configuration directories. A unit
-never sees what an earlier one built or wrote, so it can't pass only because
-of what another left behind.
+and empties the unit's `HOME`, `TMPDIR` and configuration directories. It
+also removes any branch, tag or remote the last unit made and puts `origin`
+back. A unit never sees what an earlier one built or wrote, so it can't pass
+only because of what another left behind. Two things are not reset: the
+clean copy's own git configuration file, and files a unit writes outside the
+tree and its `HOME` and `TMPDIR`.
 
 The one exception is the `--shared-build` directory, which is outside the
 tree and is never cleaned. A unit that fails without it fails on the hosted

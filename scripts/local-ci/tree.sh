@@ -88,11 +88,13 @@
 #
 #   lci_tree_reset <dir> <commit>
 #       Puts the tested tree back as lci_tree_prepare left it, before a unit
-#       starts: a forced, detached checkout of <commit> (the merge commit), a
-#       hard reset of the index, and a clean that removes untracked and
-#       ignored files. What an earlier unit built, wrote or edited in the
-#       tree is gone, as it is between two hosted jobs. Returns 2 with a
-#       message when the tree can't be put back.
+#       starts: origin and the one ref as step 4 leaves them, a forced,
+#       detached checkout of <commit> (the merge commit), a hard reset of the
+#       index, and a clean that removes untracked and ignored files. What an
+#       earlier unit built, wrote or edited in the tree, and any branch, tag
+#       or remote it made, is gone, as it is between two hosted jobs. The
+#       repository's own configuration file is not rewritten. Returns 2 with
+#       a message when the tree can't be put back.
 #
 # The caller's environment decides which repository git reads: a caller that
 # may run inside a git hook unsets GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE
@@ -112,6 +114,9 @@ LCI_DEFAULT_BRANCH=""
 LCI_DEFAULT_COMMIT=""
 LCI_MERGE_BASE=""
 LCI_MERGE_COMMIT=""
+# The URL lci_tree_prepare pointed the tested tree's origin at, kept for
+# lci_tree_reset.
+LCI_TREE_ORIGIN=""
 
 # lci_tree_printable: stdin with every byte outside printable ASCII replaced,
 # for names read from a repository that end up on a terminal.
@@ -392,7 +397,10 @@ lci_tree_prepare() {
 # refs/remotes/origin/<default branch>, at the commit the run merged.
 lci_tree_as_fetched() {
     local dir=$1 url=$2 out ref refs
-    if ! out=$(lci_tree_git "$dir" remote set-url origin "$url" 2>&1); then
+    LCI_TREE_ORIGIN=$url
+    # set-url for the clone's own origin; add for a tree a unit took it from.
+    if ! out=$(lci_tree_git "$dir" remote set-url origin "$url" 2>&1) \
+        && ! out=$(lci_tree_git "$dir" remote add origin "$url" 2>&1); then
         echo "local-ci: could not point the tested tree's origin at $url: $(printf '%s' "$out" | lci_tree_printable)" >&2
         return 2
     fi
@@ -419,6 +427,12 @@ EOF
 
 lci_tree_reset() {
     local dir=$1 commit=$2 out
+    # The remote and the refs first: a branch, a tag or a remote an earlier
+    # unit made is gone, and origin/<default branch> is back where the run
+    # put it.
+    if [ -n "$LCI_TREE_ORIGIN" ]; then
+        lci_tree_as_fetched "$dir" "$LCI_TREE_ORIGIN" || return 2
+    fi
     if ! out=$(lci_tree_git "$dir" -c core.hooksPath=/dev/null -c advice.detachedHead=false \
             checkout --quiet --force --detach "$commit" 2>&1) \
         || ! out=$(lci_tree_git "$dir" -c core.hooksPath=/dev/null reset --quiet --hard "$commit" 2>&1); then
