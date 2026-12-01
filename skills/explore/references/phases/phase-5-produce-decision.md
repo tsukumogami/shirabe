@@ -105,6 +105,10 @@ are keys in `decision-<topic>`.
    with `shirabe question render <identity>` and record the reply with
    `shirabe question answer <identity> --in explore-<topic>`
    (`references/question-procedure.md`, steps 5 and 6). Otherwise it waits.
+   `answer` exiting 10 (`not_recorded`) recorded nothing: the answer is
+   owed, not given. Tell the person it is kept and not yet recorded, and run
+   its `retry_command` from this session once koto answers; until a retry
+   exits 0 the question is still open.
 5. Close `explore-<topic>` as above. The close ticks with `--no-cleanup`, so
    the question stays open and the research keys (`research/...` here,
    `work/...` in `decision-<topic>`) stay readable for whoever answers it.

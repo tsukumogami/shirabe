@@ -3558,7 +3558,8 @@ the asker's, so a question this session raised itself can't be answered here:
 it stays open for the owner, who answers it from another session.
 
 When `shirabe question answer` exits 10 (`not_recorded`), koto didn't record
-the answer and the owner isn't asked again: keep what it printed in a file and
+the answer and the owner isn't asked again: tell them it is owed, not yet
+recorded, keep what it printed in a file and
 run `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session
 {{SESSION_NAME}} --add <file> --label <the option the owner chose>`, then
 submit `answered: recorded`. The answer is owed from then on, retried at every

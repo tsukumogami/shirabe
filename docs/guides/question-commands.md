@@ -27,16 +27,20 @@ standard error.
 | 7 | `answer`: koto recorded the owner's answer, but reading it back failed |
 | 8 | `render`: the question given is no longer open |
 | 9 | `render --person owner` or `render --need`: the question guard would deny a prompt here (no person typed in the session recently enough, or an unattended session's turn can't be placed); nothing is printed for a prompt |
+| 10 | `answer` or `settle`: a koto read before the write didn't finish in time, so nothing was written and the answer is owed (`code: not_recorded`); the error carries the command that records it |
 
 A failure prints `{"v":1,"error":{"exit","code","field","check","message",...}}`,
 with `field` and `check` present only when known.
 
 Every koto call is bounded at 10 seconds. A call still running then, most
-likely blocked on a store lock, is stopped; the command exits 6 with a message
-naming the koto command and writes nothing further. The one exception is
-`raise`: once the `escalate` is recorded, a timeout on the content write or
-its read-back withdraws the `escalate`, as a failed content write does, and
-the error carries `withdrawn`.
+likely blocked on a store lock or scanning a large store, is stopped; the
+command exits 6 with a message naming the koto command and writes nothing
+further. There are three exceptions. `raise`: once the `escalate` is recorded,
+a timeout on the content write or its read-back withdraws the `escalate`, as
+a failed content write does, and the error carries `withdrawn`. `answer` and
+`settle`: a read before the write that stops on time exits 10 rather than 6,
+as [When a read is slow](#when-a-read-is-slow) says. `render --person owner`:
+a question whose reads stop is named unread and the rest are presented.
 
 A read that koto doesn't answer stops the whole command at the first one: the
 command exits 6 on a timeout, or with the failure's own code (4) on any other
@@ -46,6 +50,67 @@ not-found answer (`decision_not_found`) puts a question under `incomplete`.
 `pending` and `render --person owner` stop this way only on the reads they
 must have; the reads past those degrade the listing instead, as the
 [pending](#shirabe-question-pending) section says.
+
+## When a read is slow
+
+On a large koto store some reads take longer than 10 seconds: a single
+question's `koto decisions show` scans the store until koto's aimed index
+(tsukumogami/koto#841) is released and backfilled. The commands a person
+waits on keep that from losing a question or an answer.
+
+**The bounds.** Each koto call is held to 10 seconds. The reads before
+`answer`'s and `settle`'s write share one budget of 20 seconds, session
+resolution included, and so do `render --person owner`'s reads past the list
+of what waits on the owner, the same 20 seconds `pending` gives its own. A
+read is held to whichever ends first, the 10 seconds or what is left of the
+budget, and one the budget has run out for isn't started. The write is never
+held to the budget: it gets its own 10 seconds. So, however large the store,
+a person waits at most about 30 seconds for `answer` or `settle` (the
+20-second budget and the 10-second write), and about 30 for
+`render --person owner` (the 10-second list of what waits on the owner and
+the 20-second budget).
+
+**koto's own deadline.** koto is to take a per-call read deadline as a flag on
+`decisions list`, `show` and `open` (tsukumogami/koto#846). When the installed
+koto offers it (`koto decisions show --help` lists `--deadline-secs`, asked
+once per command and only of a koto newer than those known without it), those
+reads carry the flag with the same bound, koto stops itself, and its deadline
+exit reads as the timeout it is. Without the flag shirabe stops the process
+itself, as before.
+
+**Not recorded.** When a read before the write stops on time, `answer` and
+`settle` write nothing and exit 10 with `code: not_recorded`. The error
+carries `recorded: false`, `owed: true`, `identity`, `cause` (the read's code
+and message), and `retry`, the command that records the answer, as an
+argument list and as one shell line in `retry_command`. Run it once koto
+answers; the person isn't asked again. What the retry needs is in it:
+
+- for `answer`, the identity, `--in` when given, and `--call` and
+  `--position` once the call was found (also as `call`, `position` and
+  `prompt`). koto checks the prompt pointer against the harness session the
+  answering command runs in, so `retry_from` is `harness_session` and
+  `harness_session` names it: run the retry in that harness session. A person
+  is asked twice only when that harness session is gone before the retry
+  runs. koto's other checks (`call-position-reused`, the reply in the record)
+  are the same for the retry as for the first call;
+- for `settle`, the identity, the session given or resolved before the stop
+  as `--in`, and `--chosen`, `--reason`, `--basis`, `--owner-note` and
+  `--what` as given, also as fields. With `--in` in it, any process can run it
+  (`retry_from: any`).
+
+A write that itself runs past its bound still exits 6: whether it landed isn't
+known, so it's never called owed. Read the question's history before trying
+again. A caller treats exit 10 as owed, never as done, and tells the person
+their answer is kept and waits on koto.
+
+**The limits until koto#841.** `settle` reads each `--basis` that names an
+owner answer, and each attempt and pass-up of the question, with
+`koto decisions show`; those are checks the settle rests on, so on a store
+where `show` runs past its bound every such settle comes back not recorded.
+`answer` finds the call by the question's text and option labels, which are
+what koto's own `question-text` and `options` checks compare, and reads
+`show` only when calls with the same words carry different headers. With
+`--call` and `--position` it reads no header at all.
 
 A session or anchor name given to any subcommand (`--in`, `--at`, the session
 in `--attempt`) must have koto's session-name shape: a letter or digit first,
@@ -280,12 +345,29 @@ so a person there can answer it; `answer` closes it at every level, and the
 sessions above read the answer as unseen. A question waiting on the session
 itself is left to `settle` or `pass-up`, never presented.
 
-What waits on the owner is a required read, as for `pending`. The position
-and what is open at and below it are read under `pending`'s 20-second
-deadline: when either isn't read, what waits on the owner is still presented,
-and the output carries `listing` (`partial`), `unread`, `in_error` and
-`below_error` as `pending` does. A question this session sent up is then
-presented only when it also waits on the owner.
+The list of what waits on the owner (`koto decisions open --person owner`) is
+a required read, as for `pending`. Each listed question's own reads, the
+position, what is open at and below it, and the prompt headers are read under
+one 20-second budget. When the position or what is below it isn't read, what
+waits on the owner is still presented, and the output carries `listing`
+(`partial`), `unread`, `in_error` and `below_error` as `pending` does; a
+question this session sent up is then presented only when it also waits on
+the owner. When one question's reads fail or stop on time, the others are
+still presented: that question is left out and named in `unread_questions`
+(`identity`, `session`, `code`, `message`), `unread` lists `questions`, and
+`questions_error` says in plain words how many weren't read and why. Such a
+question stays open; nothing about it is written, and it is never listed
+under `incomplete`. A later `render` presents it once koto answers.
+
+The header comes from `koto decisions show`. When that read stops on time,
+the header is derived instead, the way koto derives it (`#` and the first 11
+hex characters of the SHA-256 of the identity), and the question is named in
+`derived_headers`. koto checks an answer's prompt against the question
+itself, so a derived header that ever differs from koto's makes koto refuse
+the answer (`prompt_unverified`), and the answer stays owed rather than
+recorded against another question: `answer` exits 4, the question stays
+open, and it is presented again once its header reads. The fallback is there
+only until tsukumogami/koto#841 is released and backfilled.
 
 `--person owner` and `--need` print input for the question tool, so they make
 the check the question guard makes before a prompt opens. In a session that
@@ -323,7 +405,9 @@ under `requests`.
 With `--person owner` the output also has `incomplete`: each open question
 for the owner that can't be presented (raised with no stored content, content
 missing, or content that doesn't hash to its `packet`), with its `identity`
-and `reason`, as `pending` lists them.
+and `reason`, as `pending` lists them. It always has `listing`, `unread`,
+`unread_questions`, `derived_headers`, `in_error`, `below_error` and
+`questions_error`, the last three null when their part was read.
 
 The output depends on the stored bytes and the header only, so it's the same
 across runs, sessions, directories and environments, and after the raising
@@ -348,8 +432,10 @@ It takes no answer text: the answer is what the owner chose in the prompt.
 is `owner`, with no flag to change it. Without `--call`, it looks in the
 record of the harness session running the command (`CLAUDE_CODE_SESSION_ID`,
 under `.claude/projects/` in the account's home) for the latest question-tool
-call whose question at some position carries the question's `prompt_header`.
-It reads structured fields only and prints nothing from the record.
+call whose question at some position has the question's stored text and
+option labels, in order. When calls with those words carry different
+headers, the question's `prompt_header` (`koto decisions show`) picks among
+them. It reads structured fields only and prints nothing from the record.
 
 It runs `koto decisions answer <raiser> <id> --in <session> --by person:owner
 --prompt <harness session>/<call>/<position>` and reads the entry back. The
@@ -373,7 +459,10 @@ Refusals:
   those two environment variables only: it doesn't read koto's recorded run
   mode, and a skill started with `--auto` sets neither, so this check can't see
   it. koto's own reading of the run mode still applies;
-- exit 4 with `check: call` when no call carries the header, and with
+- exit 4 with `check: call` when no call carries the question (without
+  `--call`, a prompt whose question text or an option label differs matches
+  no call and is refused here; koto's `question-text` and `options` checks
+  apply when `--call` names the call), and with
   `check: record` when `CLAUDE_CONFIG_DIR` is set, since koto reads the record
   only from the default place. Either message says the question is still open
   and how a relayed claim is recorded instead;
@@ -390,7 +479,10 @@ Refusals:
 - exit 7 when koto recorded the answer but reading the entry back failed. The
   error names the `entry`; don't answer again, since the same call and
   position would fail koto's `call-position-reused` check. Read the entry with
-  `koto decisions show`.
+  `koto decisions show`;
+- exit 10 when a read before the write stops on time: nothing is recorded,
+  the answer is owed, and `retry` records it from the same harness session
+  ([When a read is slow](#when-a-read-is-slow)).
 
 ### What koto verifies, and its limits
 
@@ -597,7 +689,10 @@ Refusals:
   waiting on a person; `--what` with an identity, or a claim with no identity
   missing `--what` or `--owner-note`;
 - exit 4 when koto refuses: a session that is neither the addressee nor the
-  raiser, a raiser settling a need, and a settle with no basis koto accepts.
+  raiser, a raiser settling a need, and a settle with no basis koto accepts;
+- exit 10 when a read before the write stops on time: nothing is recorded,
+  and `retry` records the settle from any process
+  ([When a read is slow](#when-a-read-is-slow)).
 
 ## `shirabe question seen`
 

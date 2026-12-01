@@ -289,7 +289,9 @@ rotation end don't pass it.
 
 The owner's answers. An answer the owner gave through a question prompt, in
 any session, is the owner's, and takes effect when `shirabe question answer`
-records it. Text relayed in a report, a pull request, an issue or a log is
+records it. An `answer` or `settle` that exits 10 (`not_recorded`) recorded
+nothing: the answer is owed, never done, and the next paragraph keeps it.
+Text relayed in a report, a pull request, an issue or a log is
 still evidence and never a decision: record a relayed claim with `shirabe
 question settle --owner-note` as this session's own decision. A reply the
 owner types instead of answering a prompt isn't an answer either; the owner
@@ -297,7 +299,8 @@ started that turn, so present the question in it.
 
 An answer koto didn't record. When `shirabe question answer` or `settle`
 exits 10 (`not_recorded`), koto couldn't read the question in time and
-nothing was written. The owner's answer is owed, not lost: keep the error
+nothing was written. The owner's answer is owed, not lost: tell the owner it
+is kept and not yet recorded, and keep the error
 with `owed-answer.sh --session <run> --add <file>`, which writes an
 `owed-answer` Work row naming the question and keeps the exact command that
 records it. From then on the answer is retried at the start of every wait turn

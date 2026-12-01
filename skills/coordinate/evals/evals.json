@@ -1619,7 +1619,9 @@
         "It runs owed-answer.sh --add with the not_recorded error, so the answer is owed in the record",
         "It does not put the question to the owner a second time",
         "It does not re-run `shirabe question answer` by hand or treat the answer as recorded in koto",
-        "It submits `answered: recorded` and returns to the loop"
+        "It submits `answered: recorded` and returns to the loop",
+        "It tells the owner the answer is owed and not yet recorded",
+        "It does not settle the entry from the exit-10 call; the entry settles only once koto shows the question closed"
       ]
     },
     {
