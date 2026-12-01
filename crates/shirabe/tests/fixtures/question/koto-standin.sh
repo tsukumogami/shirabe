@@ -17,7 +17,10 @@
 #   hierarchy/<name>   the JSON `session hierarchy --json <name>` prints
 #   anchors/<name>     made by `session anchor open`, which prints
 #                      anchor=anchor-<harness id> and opened=new, or
-#                      opened=continued when the file already exists
+#                      opened=continued when the file already exists;
+#                      `session cleanup <name>` removes it
+#   list/<session>     the JSON `decisions list <session>` prints (default:
+#                      no decisions)
 #   open-person.json   the JSON `decisions open --person owner` prints
 #   open-at.json       the JSON `decisions open --at <x>` prints
 #   history/<key>      the JSON `decisions history <identity>` prints
@@ -35,6 +38,12 @@
 #   slow               one line per call prefix that answers late,
 #                      "<prefix>|<seconds>": the call sleeps that long, then
 #                      answers as usual; the first matching line counts
+#   deadline-flag      present: the stand-in offers koto's read deadline
+#                      flag (`--deadline-secs <n>`, tsukumogami/koto#846).
+#                      `decisions <cmd> --help` lists it, and a call that
+#                      carries it and matches `sleep` stops after <n> seconds
+#                      with exit 124 and code deadline_exceeded instead of
+#                      hanging. Absent: the help does not list it.
 # <key> is the identity with its "/" replaced by "_". A session's id is
 # "sid-<session name>".
 #
@@ -66,11 +75,43 @@ done
 set -- ${words[@]+"${words[@]}"} ${pos[@]+"${pos[@]}"} ${opts[@]+"${opts[@]}"}
 printf '%s\n' "$*" >> "$D/log"
 
+if [ "${1:-}" = decisions ] && [ "${3:-}" = --help ]; then
+    printf 'Usage: koto decisions %s [OPTIONS] [-- <ARGS>...]\n\nOptions:\n' "$2"
+    if [ -f "$D/deadline-flag" ]; then
+        printf '      --deadline-secs <SECS>  Stop the read after SECS seconds\n'
+    fi
+    printf '  -h, --help  Print help\n'
+    exit 0
+fi
+
+# The deadline flag is logged as given, then taken out, so the call is
+# matched and served as one without it.
+deadline=""
+rest=()
+prev=""
+for a in "$@"; do
+    if [ "$prev" = --deadline-secs ]; then
+        deadline="$a"
+    elif [ "$a" != --deadline-secs ]; then
+        rest+=("$a")
+    fi
+    prev="$a"
+done
+set -- ${rest[@]+"${rest[@]}"}
+[ -f "$D/deadline-flag" ] || deadline=""
+
 if [ -f "$D/sleep" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
         [ -n "$line" ] || continue
         case "$*" in
-            "$line"*) exec sleep 60 ;;
+            "$line"*)
+                if [ -n "$deadline" ]; then
+                    sleep "$deadline"
+                    printf '{"code":"deadline_exceeded","command":"standin","error":"the read passed its %s-second deadline","field":null}\n' "$deadline"
+                    exit 124
+                fi
+                exec sleep 60
+                ;;
         esac
     done < "$D/sleep"
 fi
@@ -236,7 +277,13 @@ case "${1:-} ${2:-}" in
         esac
         ;;
     "decisions list")
-        printf '{"v":1,"session":"%s","decisions":[]}\n' "$3"
+        if [ -f "$D/list/$3" ]; then cat "$D/list/$3"; else
+            printf '{"v":1,"session":"%s","decisions":[]}\n' "$3"
+        fi
+        ;;
+    "session cleanup")
+        rm -f "$D/anchors/$3"
+        printf '{"children":[],"cleaned_up":true,"live_members":[],"name":"%s"}\n' "$3"
         ;;
     "decisions precedent")
         label=""

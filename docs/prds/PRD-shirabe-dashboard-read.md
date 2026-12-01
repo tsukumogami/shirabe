@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: In Progress
 upstream: docs/briefs/BRIEF-shirabe-dashboard-read.md
 problem: |
   The operator of a shirabe fleet finds out where things stand by asking a
@@ -29,7 +29,7 @@ source_issue: 789
 
 ## Status
 
-Draft
+In Progress
 
 ## Problem Statement
 
@@ -159,10 +159,10 @@ These words carry one meaning throughout the requirements and criteria.
 - **Candidate session.** A session in the store whose name is seat-shaped.
   Which sessions are candidates is decided from the store's list of session
   names alone, which opens no session file.
-- **This host's sessions.** The koto sessions whose recorded koto machine id
-  equals the host's. Every other session in the store is another machine's,
-  including one that a bucket or a local mirror holds. The machine id is
-  read only for candidates (R3).
+- **This host's sessions.** The koto sessions whose recorded koto machine
+  name equals the host's. Every other session in the store is another
+  machine's, including one that a bucket or a local mirror holds. The
+  recorded machine name is read only for candidates (R3).
 - **Anchor session.** The koto session koto opens for each assistant session.
   It holds no seat.
 - **Terminal.** A session is terminal when the session reader's terminal
@@ -224,20 +224,32 @@ name could be read.
 two steps. First, a name-shape filter over the store's list of session names
 picks the candidates; this step opens no session file. Second, for each
 candidate the command needs, it reads the candidate's recorded koto machine
-id, and reads further only a candidate whose machine id is the host's. The
+name, and reads further only a candidate whose machine name is the host's,
+as koto names the host (`KOTO_MACHINE_NAME`, then the config's
+`machine.name`, then the short host name). The
 listing and completion need every candidate. The seat view needs only the
 named seat's holder and the candidates the seat reader links into its tree,
-so it reads no machine id for a candidate outside the tree (R6). `--session`
+so it reads no machine name for a candidate outside the tree (R6). `--session`
 needs only the named session, which must itself be a candidate of this host:
-a name that isn't seat-shaped, or whose machine id isn't the host's, exits 4
+a name that isn't seat-shaped, or whose machine name isn't the host's, exits 4
 with `unknown_name` exactly as a name the store doesn't hold (R25). So a session whose name isn't
 seat-shaped, which includes every anchor session and a session from a koto
 template that isn't shirabe's under its default name, adds no file read and
-never appears; a candidate whose machine id isn't the host's adds only the
-read that finds its machine id and never appears; and a candidate of this
+never appears; a candidate whose machine name isn't the host's adds only the
+read that finds its machine name and never appears; and a candidate of this
 host for which the seat reader reports `seat_name=none` adds no row. No row,
 holder, reports entry or session section comes from another machine's
 session, even when the store is a bucket or a local mirror that holds it.
+The document's `host` still carries the koto machine id from koto's config
+(R19). Two machines that share a machine name read as one on a mirror, and
+a host whose name changes no longer sees the sessions it recorded under the
+old name until the name is set back; both cases are stated in the reference
+page.
+
+*Revised after acceptance:* this requirement first matched on the recorded
+machine id. A koto session records the name of the machine that wrote it and
+no id, so the name is the only recorded fact to match on, and `host` keeps
+the id so the machine's identity stays visible.
 
 **R4. What the listing didn't read.** The listing reads candidate sessions
 newest first by last koto write. It stops at the first candidate outside the
@@ -363,7 +375,7 @@ started a seat.
 predates what it records, the print shows, in place of the fact, the words
 `predates the record` followed by koto's state name in parentheses, and never
 "none", "unreadable" or "no recorded parent". The cases are: a session's
-dispatcher when `koto session origin` reports `unrecorded`, shown as
+dispatcher when koto's `session chain` read reports `unrecorded`, shown as
 `predates the record (unrecorded)`; a seat's direct reports when koto's
 reports read is in state `predates_record`, `unverifiable` or `removed`,
 shown as `predates the record (predates_record)`,
@@ -592,19 +604,31 @@ describe is a defect.
 ### Functional: what it reads and doesn't write
 
 **R27. The koto reads, named.** The feature reads koto only through: the
-shirabe seat reader (`skills/coordinate/scripts/seat-read.sh` and the
-`seat_` fields it prints, from the seat design); the `koto-session-reader`
-crate for session headers, logs, context keys with their `created_at` and
-`writer`, and terminal detection; koto's `session names`, `session chain`
-and `session reports` reads, from koto's holder-and-reports design, each
-made as a koto command or as the crate's call, which the design chooses;
-`koto session origin`; and `koto session identity`. Whichever way a read is
-made, when it isn't available at run time the command exits 3 naming it
-(R25). It doesn't read koto through `koto dashboard`,
+seat reader's rules, from the seat design, which shirabe applies itself over
+read-only file reads and prints as the same `seat_` fields, with a
+conformance test that holds its answers equal to
+`skills/coordinate/scripts/seat-read.sh` on the same fixtures; the
+`koto-session-reader` crate for session headers, logs, context keys with
+their `created_at` and `writer`, and terminal detection; koto's
+`session names`, `session chain` and `session reports` reads, from koto's
+holder-and-reports design, each made as a koto command or as the crate's
+call, which the design chooses. Whichever way a
+read is made, when it isn't available at run time the command exits 3 naming
+it (R25). It doesn't read koto through `koto context get`,
+`koto context exists` or `koto context list`, which append a read event or
+touch sync state, nor through `koto dashboard`,
 `koto session hierarchy`, `koto session list` or `koto decisions list`,
 which scan the store or reach the bucket, and it doesn't read niwa's
 state, niwa's session-watcher record, the coding assistant's job files or
 the run journal.
+
+*Revised after acceptance:* this requirement first routed every seat read
+through `seat-read.sh`, and named `koto session identity`. That script reads
+through `koto context get`, which appends a `context_read` event to the
+session it reads, so routing through it would break R28; applying the same
+rules over file reads keeps one definition of a seat and writes nothing.
+`koto session identity` prints nothing the crate's header read doesn't
+already give, so it's no longer named.
 
 **R28. Nothing written.** Running any command in this PRD, or completion,
 any number of times, leaves the koto store unchanged: no session opened, no
@@ -628,7 +652,17 @@ only be taken once the reads Milestones 2 to 4 supply exist.
 
 **R30. No network.** No command in this PRD makes a network call. Where
 koto's store is the cloud bucket, the commands read its local mirror, and the
-document says so in `store`; there's no option to read the bucket itself.
+document says so in `store`; there's no option to read the bucket itself. A
+session's dispatcher is read through koto's `session chain` read, tracked by
+tsukumogami/koto#662, from the local copy. Its floor is the first koto
+release whose `koto-session-reader` crate carries that read, later than
+0.44.1; until then the dispatcher is the session's own `dispatched-by` link,
+read from the local copy through the crate.
+
+*Revised after acceptance:* this requirement first sat beside a read of the
+dispatcher through `koto session origin`. On a host whose store is the
+bucket, that command reads through the bucket, so it would make a network
+call; the chain read over the local copy gives the same answer without one.
 
 **R31. Untrusted text.** Seat names, holder names, units, next steps and
 decision text are shown as data. The human print strips terminal control
@@ -763,7 +797,7 @@ the store between two of them.
       eight-day-old and terminal seats and all 1,200 included) and not the
       other machine's; and a file-access trace of the completion shows no
       file opened for any session whose name isn't seat-shaped, nothing
-      beyond the machine-id read for the other machine's candidate, and no
+      beyond the machine-name read for the other machine's candidate, and no
       file written. (R3, R5)
 - [ ] AC6. `shirabe dashboard <coordinator seat>` shows three seats, the
       coordinator with the two workers under it, and not the hand-started
@@ -804,8 +838,8 @@ the store between two of them.
       text shown as a recorded fact, and no tree edge to the top seat. (R11)
 - [ ] AC14. Among seats built for each state R13 names: a holder koto records
       by assistant session id `asst-123` with no koto session name shows
-      exactly `asst-123 (no name recorded)`; a session whose origin is
-      `unrecorded` shows exactly `predates the record (unrecorded)` as its
+      exactly `asst-123 (no name recorded)`; a session whose dispatcher koto's
+      chain read reports `unrecorded` shows exactly `predates the record (unrecorded)` as its
       dispatcher; reports reads in `predates_record`, `unverifiable` and
       `removed` show exactly `predates the record (predates_record)`,
       `predates the record (unverifiable)` and
@@ -939,7 +973,7 @@ the store between two of them.
       recorded, named as a root seat: it doesn't appear in `shirabe seats`,
       in any tree, as any seat's holder or in any `sessions` entry; a
       file-access trace of `shirabe seats` shows nothing of it opened beyond
-      the read that finds its machine id; and both `shirabe dashboard <its
+      the read that finds its machine name; and both `shirabe dashboard <its
       seat>` and `shirabe dashboard --session <its name>` exit 4. (R3, R25)
 - [ ] AC34. Opening the seat whose holder last wrote eight days ago shows it
       with the note that it isn't active because "its holder last wrote to
@@ -1196,10 +1230,10 @@ the store between two of them.
       to merge. (R10)
 - [ ] AC76. `shirabe dashboard --session <name>` for a session of this host
       whose name isn't seat-shaped, and for a seat-shaped session whose
-      machine id isn't the host's, each exits 4 with an error document whose
+      machine name isn't the host's, each exits 4 with an error document whose
       `code` is `unknown_name`, identical apart from the name to the one for
       a name the store doesn't hold; and a seat view run under a logging
-      koto stand-in reads no machine id for the fixture's candidate sessions
+      koto stand-in reads no machine name for the fixture's candidate sessions
       outside the named seat's tree. (R3, R22, R25)
 - [ ] AC77. `shirabe seats --json` on the fixture prints a `seat-list`
       document whose every entry holds the `seat_` facts, `last_write`,
@@ -1287,10 +1321,10 @@ nothing and applies no window: an operator can complete the name of a seat
 that finished last month and open it.
 
 **Candidates are picked by name before any file is opened.** Checking the
-machine id needs a file read, so doing it first would make every session in
+machine name needs a file read, so doing it first would make every session in
 the store cost a read. Filtering on the name shape first means the
 thousands of sessions that can't hold a seat cost nothing, and only
-candidates pay the machine-id read.
+candidates pay the machine-name read.
 
 **The one-shot print is `shirabe dashboard <seat>` itself, with `--json`.**
 A flag such as `--once` was the alternative. Making the bare command the
@@ -1376,7 +1410,7 @@ public.
 
 **Other machines' sessions are never shown.** A bucket or a mirror holds
 sessions from several machines, which is how `koto dashboard` came to mix
-six. Filtering by machine id keeps every document about this host. A
+six. Filtering by recorded machine name keeps every document about this host. A
 `--session` request for another machine's session exits 4 rather than
 printing a session the listing would never show.
 

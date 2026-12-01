@@ -1078,7 +1078,11 @@ In a turn a person started, the run presents the question once it is raised
 (`shirabe question render`, the question prompt, `shirabe question answer`
 with `--in` naming the session the prompt was opened from, never the run's
 own, since koto records an answer where it was given), records a deciding
-attempt citing the answer, and submits `decided`. In any
+attempt citing the answer, and submits `decided`. An `answer` that exits 10
+(`not_recorded`) recorded nothing, so there is no answer to cite yet: tell
+the person it is owed, run its `retry_command` from the same session once
+koto answers, and submit `raised` if no retry has exited 0 by the end of the
+turn. In any
 other turn, and in every unattended run, it opens no prompt and submits
 `raised`. `scripts/decide-first-gate.sh` is the gate; its header says what each
 exit code means.
