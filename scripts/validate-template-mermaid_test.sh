@@ -281,49 +281,6 @@ T=$(mktemp -d "$TMPDIR_ROOT/check4-single.XXXXXX")
 write_gate_template "$T/a.md" "$GATE_CMD"
 run_multi_test "check4: single template with one gate passes" 0 "$T/a.md"
 
-# Writes a template whose `capture` gate runs in one state per mode given,
-# each passing its own mode, as coordinate's cut_capture does.
-write_mode_template() {
-    local path="$1"
-    shift
-    local mode
-    {
-        echo "---"
-        echo "name: mode-wf"
-        echo "states:"
-        for mode in "$@"; do
-            echo "  at_${mode}:"
-            echo "    gates:"
-            echo "      capture:"
-            echo "        type: command"
-            echo "        command: \"capture.sh gate --capture ${mode}\""
-        done
-        echo "---"
-        for mode in "$@"; do
-            printf '## at_%s\nnoop\n' "$mode"
-        done
-    } > "$path"
-}
-
-# Passing: one template parameterises one gate per state; check 4 compares
-# templates with each other (#244), not a template's states with each other
-T=$(mktemp -d "$TMPDIR_ROOT/check4-modes.XXXXXX")
-write_mode_template "$T/a.md" loop close
-run_multi_test "check4: one template's per-state modes of a gate pass" 0 "$T/a.md"
-
-# Passing: two templates carrying the same set of modes agree
-T=$(mktemp -d "$TMPDIR_ROOT/check4-modes-same.XXXXXX")
-write_mode_template "$T/a.md" loop close
-write_mode_template "$T/b.md" close loop
-run_multi_test "check4: templates with the same set of modes pass" 0 "$T/a.md" "$T/b.md"
-
-# Failing: a second template uses one of the first's commands but not the
-# whole set, so the shared name no longer means the same thing in both
-T=$(mktemp -d "$TMPDIR_ROOT/check4-modes-drift.XXXXXX")
-write_mode_template "$T/a.md" loop close
-write_mode_template "$T/b.md" close
-run_multi_test "check4: a template using part of another's mode set fails" 1 "$T/a.md" "$T/b.md"
-
 # A gate name repeated within one template must agree with itself, and the
 # result must not depend on how many files were passed on the command line.
 T=$(mktemp -d "$TMPDIR_ROOT/check4-intrafile.XXXXXX")

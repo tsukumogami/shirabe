@@ -6,10 +6,9 @@
 #      (skipped if no .mermaid.md companion exists)
 #   2. default_template: references point to existing files
 #   3. No hardcoded workflow names in koto next calls (use {{SESSION_NAME}})
-#   4. A gate name used by more than one template carries the same set of
-#      commands in all of them (only meaningful when several templates are
-#      validated at once; one template may pass a gate a different argument
-#      per state; the templates under koto-templates/doc-criteria/ are left out)
+#   4. A gate name used by more than one template carries the same command in
+#      all of them (only meaningful when several templates are validated at
+#      once; the templates under koto-templates/doc-criteria/ are left out)
 #
 # Usage:
 #   validate-template-mermaid.sh [file ...]
@@ -223,20 +222,14 @@ check_shared_gate_commands() {
         ERRORS=$((ERRORS + 1))
     fi
 
-    # Only templates are compared with each other. One template may pass its
-    # gate a different argument per state (coordinate's cut_capture takes
-    # --capture loop, takeover or close): that is one command parameterised,
-    # not a copy drifting. So each template's set of commands for a gate is
-    # taken whole, and the sets must agree across the templates sharing it.
-    local gate sets owners
+    local gate variants owners
     while IFS= read -r gate; do
         [[ -z "$gate" ]] && continue
 
-        sets=$(printf '%s' "$rows" \
-            | awk -F'\t' -v g="$gate" '$2 == "COMMAND" && $3 == g { print $1 "\t" $4 }' | sort -u \
-            | awk -F'\t' '{ s[$1] = s[$1] "\034" $2 } END { for (t in s) print s[t] }' | sort -u)
+        variants=$(printf '%s' "$rows" \
+            | awk -F'\t' -v g="$gate" '$2 == "COMMAND" && $3 == g { print $4 }' | sort -u)
 
-        if [[ $(printf '%s\n' "$sets" | wc -l) -gt 1 ]]; then
+        if [[ $(printf '%s\n' "$variants" | wc -l) -gt 1 ]]; then
             echo "ERROR: gate '$gate' is defined more than once with different commands"
             owners=$(printf '%s' "$rows" \
                 | awk -F'\t' -v g="$gate" '$2 == "COMMAND" && $3 == g { print $1 ": " $4 }' | sort -u)
@@ -245,7 +238,7 @@ check_shared_gate_commands() {
             echo "  the same command. If the difference is deliberate, rename one gate."
             ERRORS=$((ERRORS + 1))
         fi
-    done < <(printf '%s' "$rows" | awk -F'\t' '$2 == "COMMAND" { print $1 "\t" $3 }' | sort -u | cut -f2 | sort | uniq -d)
+    done < <(printf '%s' "$rows" | awk -F'\t' '$2 == "COMMAND" { print $3 }' | sort | uniq -d)
 }
 
 # ---------------------------------------------------------------------------
