@@ -410,7 +410,10 @@ fn an_exit_4_refusal_with_another_code_stays_a_refusal() {
     // koto refuses with exit 4 too: only the code names its deadline.
     let s = settle_store();
     offer_the_flag(&s);
-    s.write("fail", "decisions show|decision_not_found|no such decision\n");
+    s.write(
+        "fail",
+        "decisions show|decision_not_found|no such decision\n",
+    );
     s.write("fail-exit", "4");
     let out = s.cmd(&SETTLE).assert().code(4).get_output().clone();
     let j = json(&out.stdout);
