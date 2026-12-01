@@ -1,0 +1,573 @@
+#!/usr/bin/env bash
+# suite-run_test.sh -- scripts/lib/suite-run.sh and the two forms of
+# scripts/run-suites.sh that run through it.
+#
+# Every suite here is a fixture: a one-line command in a list written to a
+# scratch directory. The runner under test is a copy of run-suites.sh and the
+# library in a throwaway git repository, because `--list` runs its commands
+# from the repository root the runner sits in and path skipping reads that
+# repository's history. None of this repository's own suites run.
+#
+# A developer or a CI job may have the runner's variables set in the
+# environment that launches this test. Every run below starts from none of
+# them; a case that wants one names it.
+#
+# Usage: bash scripts/lib/suite-run_test.sh
+set -uo pipefail
+unset SUITE_JOBS SUITE_BASE SUITE_EVENT SUITE_READY SUITE_SLICE SUITE_SLICE_COSTS
+unset GITHUB_STEP_SUMMARY GITHUB_ACTIONS
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+SCRIPTS=$(cd "$HERE/.." && pwd)
+REPO=$(cd "$SCRIPTS/.." && pwd)
+T=$(mktemp -d "${TMPDIR:-/tmp}/suite-run-test.XXXXXX") || exit 1
+trap 'rm -rf "$T"' EXIT
+PASS=0 FAIL=0
+ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
+# The detail is indented, so a workflow command a fixture printed is never at
+# the start of a line of this test's own output.
+bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; printf '%s\n' "${2-}" | sed 's/^/     /'; }
+
+# The fixture repository: the runner, the library and the selector, committed.
+FIX="$T/repo"
+mkdir -p "$FIX/scripts/lib" "$FIX/scripts/ci" "$FIX/docs" "$FIX/src"
+cp "$SCRIPTS/run-suites.sh" "$FIX/scripts/"
+cp "$HERE/suite-run.sh" "$HERE/suite-slice.sh" "$FIX/scripts/lib/"
+RUNNER="$FIX/scripts/run-suites.sh"
+LIST="$FIX/scripts/ci/t.list"
+MARKS="$T/marks"
+EVENTS="$T/events"
+mkdir -p "$MARKS"
+g() { git -C "$FIX" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
+
+# run_list [VAR=value]...: the runner on $LIST, with only the named variables
+# of its environment; output in $T/out, exit status in $RC.
+run_list() {
+    rm -f "$MARKS"/* "$EVENTS"
+    : > "$EVENTS"
+    env "$@" bash "$RUNNER" --list "$LIST" >"$T/out" 2>&1
+    RC=$?
+}
+marks() { (cd "$MARKS" && ls | LC_ALL=C sort | tr '\n' ' '); }
+# rows <file>: the table's body rows, `name result seconds` per line.
+rows() {
+    awk -F'|' '/^\| / && $2 !~ /^ suite $/ { gsub(/^ +| +$/, "", $2); gsub(/^ +| +$/, "", $3); gsub(/^ +| +$/, "", $4); print $2 "\t" $3 "\t" $4 }' "$1"
+}
+# result <name>: that suite's result in the table of $T/out.
+result() { rows "$T/out" | awk -F'\t' -v n="$1" '$1 == n { print $2 }'; }
+# entries: how many entries $LIST holds.
+entries() { awk '!/^[[:space:]]*(#|$)/' "$LIST" | wc -l | tr -d ' '; }
+
+echo "== the library is sourced, never run =="
+bash "$HERE/suite-run.sh" >"$T/out" 2>&1
+RC=$?
+if [ $RC -eq 2 ] && grep -q 'source it' "$T/out"; then
+    ok "running the library exits 2 and says to source it"
+else
+    bad "running the library exits 2 and says to source it" "exit $RC; $(cat "$T/out")"
+fi
+missing=""
+for r in scripts/run-suites.sh skills/coordinate/scripts/run-tests.sh scripts/check-skill.sh scripts/check-bash-floor.sh; do
+    grep -Eq '^[[:space:]]*\. "[^"]*lib/suite-run\.sh"$' "$REPO/$r" || missing="$missing $r"
+    grep -Eq '(bash|sh|exec)[[:space:]]+[^#]*suite-run\.sh' "$REPO/$r" && missing="$missing $r(runs it)"
+done
+if [ -z "$missing" ]; then
+    ok "the four runners source the library and none runs it"
+else
+    bad "the four runners source the library and none runs it" "$missing"
+fi
+# Sourced under the strictest caller's options, it changes none and fails
+# nothing.
+if out=$(bash -c 'set -euo pipefail; . "$1"; case $- in *e*u*|*u*e*) echo kept ;; esac' _ "$HERE/suite-run.sh" 2>&1) && [ "$out" = kept ]; then
+    ok "sourcing under set -euo pipefail succeeds and leaves the options"
+else
+    bad "sourcing under set -euo pipefail succeeds and leaves the options" "$out"
+fi
+
+echo "== SUITE_JOBS: concurrency and whole output =="
+# Each suite prints five lines slowly. p1 and p2 each mark themselves started
+# and then wait for the other's mark, so they pass only when they really run
+# at once: one after the other, the first would time out and exit 9.
+: > "$LIST"
+for n in p1 p2 p3 p4 p5 p6; do
+    wait_for=""
+    [ "$n" = p1 ] && wait_for=p2
+    [ "$n" = p2 ] && wait_for=p1
+    printf '%s | pr | * | - | echo "start %s" >> "%s"; touch "%s/%s.started"; w="%s"; i=0; while [ -n "$w" ] && [ ! -e "%s/$w.started" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; if [ -n "$w" ] && [ ! -e "%s/$w.started" ]; then echo "never saw $w"; exit 9; fi; for i in 1 2 3 4 5; do echo "%s line $i"; sleep 0.05; done; echo "end %s" >> "%s"\n' \
+        "$n" "$n" "$EVENTS" "$MARKS" "$n" "$wait_for" "$MARKS" "$MARKS" "$n" "$n" "$EVENTS" >> "$LIST"
+done
+# max_running: the most suites running at once, from the start and end events.
+max_running() { awk '$1 == "start" { n++; if (n > m) m = n } $1 == "end" { n-- } END { print m + 0 }' "$EVENTS"; }
+# groups_whole: every group holds its own suite's five lines and nothing else.
+groups_whole() {
+    awk '
+        /^::group::/ { if (in_g) bad = 1; in_g = 1; name = substr($0, 10); seen++; lines = 0; next }
+        /^::endgroup::$/ { if (!in_g || lines != 5) bad = 1; in_g = 0; next }
+        in_g { if ($0 !~ ("^" name " line [1-5]$")) bad = 1; lines++ }
+        END { exit (bad || in_g || seen != 6) ? 1 : 0 }' "$T/out"
+}
+run_list SUITE_JOBS=4
+if [ $RC -eq 0 ] && groups_whole; then
+    ok "SUITE_JOBS=4: each suite's output is whole, in its own group, with no other suite's line"
+else
+    bad "SUITE_JOBS=4: each suite's output is whole, in its own group, with no other suite's line" "exit $RC; $(cat "$T/out")"
+fi
+m=$(max_running)
+if [ $RC -eq 0 ] && [ "$m" -ge 2 ] && [ "$m" -le 4 ]; then
+    ok "SUITE_JOBS=4: suites run at once (p1 and p2 each saw the other start), never more than 4"
+else
+    bad "SUITE_JOBS=4: suites run at once (p1 and p2 each saw the other start), never more than 4" "exit $RC; max running $m; $(cat "$EVENTS")"
+fi
+run_list SUITE_JOBS=2
+m=$(max_running)
+if [ "$m" -eq 2 ]; then
+    ok "SUITE_JOBS=2 never runs more than 2 at once"
+else
+    bad "SUITE_JOBS=2 never runs more than 2 at once" "max running $m"
+fi
+# One at a time in file order, with suites that don't wait on each other.
+: > "$LIST"
+for n in s1 s2 s3 s4; do
+    printf '%s | pr | * | - | echo "start %s" >> "%s"; echo "%s ran"; echo "end %s" >> "%s"\n' "$n" "$n" "$EVENTS" "$n" "$n" "$EVENTS" >> "$LIST"
+done
+run_list
+order=$(grep '^::group::' "$T/out" | sed 's/^::group:://' | tr '\n' ' ')
+if [ $RC -eq 0 ] && [ "$order" = "s1 s2 s3 s4 " ] && [ "$(max_running)" -eq 1 ] &&
+    [ "$(tr '\n' ' ' < "$EVENTS")" = "start s1 end s1 start s2 end s2 start s3 end s3 start s4 end s4 " ]; then
+    ok "SUITE_JOBS unset runs one suite at a time in file order"
+else
+    bad "SUITE_JOBS unset runs one suite at a time in file order" "exit $RC; order: $order; $(cat "$EVENTS")"
+fi
+for j in 0 x 1.5 -2; do
+    run_list SUITE_JOBS=$j
+    [ $RC -eq 2 ] || { bad "SUITE_JOBS=$j is refused with exit 2" "exit $RC"; continue; }
+    ok "SUITE_JOBS=$j is refused with exit 2"
+done
+
+echo "== failures =="
+cat > "$LIST" <<EOF
+f1 | pr | * | - | echo "f1 case failed"; exit 3
+f2 | pr | * | - | echo "f2 case failed"; exit 7
+good | pr | * | - | echo "good ran"; touch "$MARKS/good"
+EOF
+run_list SUITE_JOBS=2
+e1=$(grep -c '^::error title=f1::' "$T/out")
+e2=$(grep -c '^::error title=f2::' "$T/out")
+eall=$(grep -c '^::error ' "$T/out")
+if [ $RC -eq 1 ] && [ "$e1" = 1 ] && [ "$e2" = 1 ] && [ "$eall" = 2 ] &&
+    grep -q '^::error title=f1::f1 exited 3$' "$T/out" && grep -q '^::error title=f2::f2 exited 7$' "$T/out"; then
+    ok "two failing suites exit 1 with exactly one annotation each, naming the suite and its exit code"
+else
+    bad "two failing suites exit 1 with exactly one annotation each, naming the suite and its exit code" "exit $RC; $(cat "$T/out")"
+fi
+if [ -e "$MARKS/good" ] && [ "$(result good)" = passed ] && [ "$(result f1)" = failed ] && [ "$(result f2)" = failed ]; then
+    ok "the suite listed after the failures still runs and is reported passed"
+else
+    bad "the suite listed after the failures still runs and is reported passed" "$(cat "$T/out")"
+fi
+if grep -q '^run-suites: failed: f1 f2$' "$T/out"; then
+    ok "the run's last lines name the failed suites in list order"
+else
+    bad "the run's last lines name the failed suites in list order" "$(cat "$T/out")"
+fi
+cat > "$LIST" <<EOF
+quiet | pr | * | - | suite-run-test-no-such-command --check; echo "all cases passed"
+loud | pr | * | - | echo "a case failed"; exit 5
+fine | pr | * | - | echo fine
+EOF
+run_list
+if [ $RC -eq 1 ] && [ "$(result quiet)" = failed ] &&
+    grep -q '^::error title=quiet::quiet exited 0; its output says "command not found"$' "$T/out" &&
+    grep -q '^    .*suite-run-test-no-such-command: command not found' "$T/out"; then
+    ok "a suite whose output says command not found fails though it exited 0"
+else
+    bad "a suite whose output says command not found fails though it exited 0" "exit $RC; $(cat "$T/out")"
+fi
+if [ "$(result loud)" = failed ] && [ "$(result fine)" = passed ] && [ "$(grep -c '^::error ' "$T/out")" = 2 ]; then
+    ok "a suite that exits non-zero without that line fails too, and a clean one passes"
+else
+    bad "a suite that exits non-zero without that line fails too, and a clean one passes" "$(cat "$T/out")"
+fi
+# A log with no final newline must not swallow the group's end marker.
+printf 'bare | pr | * | - | printf "no newline"\n' > "$LIST"
+run_list
+if [ $RC -eq 0 ] && grep -q '^::endgroup::$' "$T/out" && grep -q '^no newline$' "$T/out"; then
+    ok "output without a final newline still ends its group on a line of its own"
+else
+    bad "output without a final newline still ends its group on a line of its own" "$(cat "$T/out")"
+fi
+
+echo "== the summary table =="
+cat > "$LIST" <<EOF
+# a comment
+
+t-pass | pr | * | - | echo pass
+t-fail | pr | * | - | exit 1
+t-draft | pr | * | ready-only | echo draft
+t-last | pr | * | - | echo last
+EOF
+rm -f "$T/summary.md"
+run_list GITHUB_STEP_SUMMARY="$T/summary.md"
+n=$(rows "$T/summary.md" | wc -l | tr -d ' ')
+hdr=$(grep -c '^| suite | result | seconds |$' "$T/summary.md")
+odd=$(rows "$T/summary.md" | awk -F'\t' '$2 != "passed" && $2 != "failed" && $2 != "skipped" && $2 != "not run"' | wc -l | tr -d ' ')
+if [ "$hdr" = 1 ] && [ "$n" = "$(entries)" ] && [ "$odd" = 0 ]; then
+    ok "GITHUB_STEP_SUMMARY gets one table with a row for each of the list's $(entries) entries, each a known result"
+else
+    bad "GITHUB_STEP_SUMMARY gets one table with a row for each of the list's entries, each a known result" "headers $hdr, rows $n of $(entries), unknown results $odd; $(cat "$T/summary.md")"
+fi
+got=$(rows "$T/summary.md" | cut -f1,2 | tr '\t\n' '= ')
+if [ "$got" = "t-pass=passed t-fail=failed t-draft=skipped t-last=passed " ] &&
+    [ "$(rows "$T/summary.md" | awk -F'\t' '$2 != "skipped" && $3 !~ /^[0-9]+$/' | wc -l | tr -d ' ')" = 0 ]; then
+    ok "the rows are in list order, with whole seconds for each suite that ran"
+else
+    bad "the rows are in list order, with whole seconds for each suite that ran" "$got; $(cat "$T/summary.md")"
+fi
+if ! grep -q '^| suite ' "$T/out"; then
+    ok "with a step summary file the table is not printed as well"
+else
+    bad "with a step summary file the table is not printed as well" "$(cat "$T/out")"
+fi
+run_list
+n=$(rows "$T/out" | wc -l | tr -d ' ')
+if [ "$(grep -c '^| suite | result | seconds |$' "$T/out")" = 1 ] && [ "$n" = "$(entries)" ]; then
+    ok "with GITHUB_STEP_SUMMARY unset the same table is printed"
+else
+    bad "with GITHUB_STEP_SUMMARY unset the same table is printed" "$(cat "$T/out")"
+fi
+# The row count check above has to be able to fail: a table short one row
+# does not match the list.
+rows "$T/out" | sed '$d' > "$T/short"
+if [ "$(wc -l < "$T/short" | tr -d ' ')" != "$(entries)" ]; then
+    ok "a table missing a row does not match the list's entry count"
+else
+    bad "a table missing a row does not match the list's entry count" ""
+fi
+# A suite never sees the runner's own variables.
+printf 'sees | pr | * | - | echo "child jobs=${SUITE_JOBS:-none} base=${SUITE_BASE:-none} event=${SUITE_EVENT:-none} ready=${SUITE_READY:-none} summary=${GITHUB_STEP_SUMMARY:-none} slice=${SUITE_SLICE:-none}"\n' > "$LIST"
+run_list SUITE_JOBS=2 SUITE_EVENT=pr SUITE_READY=1 SUITE_SLICE=1/1 GITHUB_STEP_SUMMARY="$T/summary2.md"
+if grep -q '^child jobs=none base=none event=none ready=none summary=none slice=none$' "$T/out"; then
+    ok "a suite runs with the runner's variables and the step summary unset"
+else
+    bad "a suite runs with the runner's variables and the step summary unset" "$(cat "$T/out")"
+fi
+# The writer the runners with their own launchers call.
+printf 'a/b_test.sh\tpassed\t3\nodd|name\tfailed\t0\nc\tnot run\t\n' > "$T/rows.tsv"
+out=$(bash -c 'set -euo pipefail; . "$1"; suite_run_write_table "$2"' _ "$HERE/suite-run.sh" "$T/rows.tsv" 2>&1)
+if [ "$(printf '%s\n' "$out" | grep -c '^| ')" = 4 ] &&
+    grep -Fxq '| a/b_test.sh | passed | 3 |' <<<"$out" &&
+    grep -Fxq '| odd\|name | failed | 0 |' <<<"$out" &&
+    grep -Fxq '| c | not run | - |' <<<"$out"; then
+    ok "suite_run_write_table writes the table from rows, under set -e, escaping a | in a name"
+else
+    bad "suite_run_write_table writes the table from rows, under set -e, escaping a | in a name" "$out"
+fi
+
+echo "== alone =="
+: > "$LIST"
+for n in b1 a1 b2 b3 a2 b4 b5; do
+    flags=-
+    case "$n" in a*) flags=alone ;; esac
+    printf '%s | pr | * | %s | echo "start %s" >> "%s"; sleep 0.3; echo "end %s" >> "%s"\n' "$n" "$flags" "$n" "$EVENTS" "$n" "$EVENTS" >> "$LIST"
+done
+run_list SUITE_JOBS=4
+# Every batch suite has ended before a1 starts, and from there the events are
+# a1's and a2's alone, in file order.
+tail_events=$(sed -n '/^start a1$/,$p' "$EVENTS" | tr '\n' ' ')
+before=$(sed '/^start a1$/,$d' "$EVENTS" | awk '$1 == "end"' | wc -l | tr -d ' ')
+if [ $RC -eq 0 ] && [ "$tail_events" = "start a1 end a1 start a2 end a2 " ] && [ "$before" = 5 ] && [ "$(max_running)" -ge 2 ]; then
+    ok "SUITE_JOBS=4: alone suites run after the batch, in file order, overlapping no other suite"
+else
+    bad "SUITE_JOBS=4: alone suites run after the batch, in file order, overlapping no other suite" "exit $RC; $(cat "$EVENTS")"
+fi
+
+echo "== events, readiness and slices =="
+cat > "$LIST" <<EOF
+on-pr | pr | * | - | touch "$MARKS/on-pr"
+on-push | push | * | - | touch "$MARKS/on-push"
+on-both | pr,push | * | - | touch "$MARKS/on-both"
+nightly | schedule,dispatch | * | - | touch "$MARKS/nightly"
+ready | pr,push | * | ready-only | touch "$MARKS/ready"
+EOF
+run_list SUITE_EVENT=pr SUITE_READY=1
+if [ $RC -eq 0 ] && [ "$(marks)" = "on-both on-pr ready " ] && [ "$(rows "$T/out" | cut -f1 | tr '\n' ' ')" = "on-pr on-both ready " ]; then
+    ok "SUITE_EVENT=pr leaves out the entries not listed for pr, from the run and the table"
+else
+    bad "SUITE_EVENT=pr leaves out the entries not listed for pr, from the run and the table" "exit $RC; ran: $(marks); $(cat "$T/out")"
+fi
+run_list SUITE_EVENT=schedule SUITE_READY=1
+if [ $RC -eq 0 ] && [ "$(marks)" = "nightly " ]; then
+    ok "SUITE_EVENT=schedule runs only the scheduled entry"
+else
+    bad "SUITE_EVENT=schedule runs only the scheduled entry" "exit $RC; ran: $(marks)"
+fi
+run_list SUITE_READY=1
+if [ $RC -eq 0 ] && [ "$(marks)" = "nightly on-both on-pr on-push ready " ]; then
+    ok "SUITE_EVENT unset keeps every entry"
+else
+    bad "SUITE_EVENT unset keeps every entry" "exit $RC; ran: $(marks)"
+fi
+run_list SUITE_EVENT=merge
+if [ $RC -eq 2 ] && [ -z "$(marks)" ]; then
+    ok "an unknown SUITE_EVENT exits 2 before anything runs"
+else
+    bad "an unknown SUITE_EVENT exits 2 before anything runs" "exit $RC; ran: $(marks)"
+fi
+for ready in 0 true ""; do
+    if [ -n "$ready" ]; then run_list SUITE_EVENT=pr SUITE_READY="$ready"; else run_list SUITE_EVENT=pr; fi
+    if [ $RC -eq 0 ] && [ "$(marks)" = "on-both on-pr " ] && [ "$(result ready)" = skipped ]; then
+        ok "SUITE_READY='$ready' skips the ready-only entry and reports it skipped"
+    else
+        bad "SUITE_READY='$ready' skips the ready-only entry and reports it skipped" "exit $RC; ran: $(marks); $(cat "$T/out")"
+    fi
+done
+: > "$LIST"
+names=""
+for n in u1 u2 u3 u4 u5 u6 u7; do
+    printf '%s | pr | * | - | touch "%s/%s"\n' "$n" "$MARKS" "$n" >> "$LIST"
+    names="$names$n
+"
+done
+all=""
+same=1
+for i in 1 2 3; do
+    run_list SUITE_SLICE=$i/3
+    [ $RC -eq 0 ] || same=0
+    all="$all$(marks)"
+    # The selector every sliced runner shares picks the same suites.
+    want=$(printf '%s' "$names" | SUITE_SLICE=$i/3 bash "$HERE/suite-slice.sh" test 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')
+    [ "$(marks)" = "$want" ] || same=0
+    [ "$(rows "$T/out" | cut -f1 | LC_ALL=C sort | tr '\n' ' ')" = "$want" ] || same=0
+done
+if [ "$same" = 1 ] && [ "$(printf '%s' "$all" | tr ' ' '\n' | grep . | LC_ALL=C sort | tr '\n' ' ')" = "u1 u2 u3 u4 u5 u6 u7 " ]; then
+    ok "SUITE_SLICE=i/3 runs the suites suite-slice.sh selects, and the three slices run each suite once"
+else
+    bad "SUITE_SLICE=i/3 runs the suites suite-slice.sh selects, and the three slices run each suite once" "ran: $all"
+fi
+run_list SUITE_SLICE=4/3
+if [ $RC -eq 2 ] && [ -z "$(marks)" ]; then
+    ok "a malformed SUITE_SLICE exits 2 before anything runs"
+else
+    bad "a malformed SUITE_SLICE exits 2 before anything runs" "exit $RC; $(cat "$T/out")"
+fi
+
+echo "== the list format =="
+cat > "$LIST" <<EOF
+
+# a comment
+   # an indented comment
+piped | pr | * | - | echo "a b c" | tr a-c A-C | grep "A B C" >/dev/null && touch "$MARKS/piped"
+  spaced   |  pr , push|docs/**|-|   touch "$MARKS/spaced"
+EOF
+run_list SUITE_EVENT=push
+if [ $RC -eq 2 ]; then
+    ok "blanks inside the events field are refused"
+else
+    bad "blanks inside the events field are refused" "exit $RC; $(cat "$T/out")"
+fi
+cat > "$LIST" <<EOF
+
+# a comment
+   # an indented comment
+piped | pr | * | - | echo "a b c" | tr a-c A-C | grep "A B C" >/dev/null && touch "$MARKS/piped"
+  spaced   |  pr,push|docs/**|-|   touch "$MARKS/spaced"
+EOF
+run_list
+if [ $RC -eq 0 ] && [ "$(marks)" = "piped spaced " ] && [ "$(rows "$T/out" | wc -l | tr -d ' ')" = 2 ]; then
+    ok "five fields are read, blank and # lines ignored, and a command keeps its own pipes"
+else
+    bad "five fields are read, blank and # lines ignored, and a command keeps its own pipes" "exit $RC; ran: $(marks); $(cat "$T/out")"
+fi
+# refused <what> <line>...: a list of one good entry and the given lines is
+# refused with exit 2 and runs nothing, the good entry included.
+refused() {
+    local what=$1
+    shift
+    { printf 'good | pr | * | - | touch "%s/good"\n' "$MARKS"; printf '%s\n' "$@"; } > "$LIST"
+    run_list
+    if [ $RC -eq 2 ] && [ -z "$(marks)" ] && ! grep -q '^::group::' "$T/out" && grep -q "t.list:[0-9]*: " "$T/out"; then
+        ok "$what exits 2 before anything runs, naming the line"
+    else
+        bad "$what exits 2 before anything runs, naming the line" "exit $RC; ran: $(marks); $(cat "$T/out")"
+    fi
+}
+refused "a line with too few fields" 'short | pr | * | echo no-flags-field'
+refused "a line with no separators" 'just some words'
+refused "an unknown event" 'x | pr,merge | * | - | true'
+refused "an empty events field" 'x |  | * | - | true'
+refused "an unknown flag" 'x | pr | * | fast | true'
+refused "an empty flags field" 'x | pr | * |  | true'
+refused "an empty paths field" 'x | pr |  | - | true'
+refused "an empty command" 'x | pr | * | - |   '
+refused "an empty name" ' | pr | * | - | true'
+refused "a name with a blank in it" 'two words | pr | * | - | true'
+refused "a duplicate name" 'x | pr | * | - | true' 'x | push | * | - | true'
+refused "a name that repeats the first entry's" 'good | push | * | - | true'
+printf '# nothing here\n\n' > "$LIST"
+run_list
+if [ $RC -eq 2 ]; then
+    ok "a list with no entry exits 2"
+else
+    bad "a list with no entry exits 2" "exit $RC; $(cat "$T/out")"
+fi
+env bash "$RUNNER" --list "$T/no-such.list" >"$T/out" 2>&1
+RC=$?
+[ $RC -eq 2 ] && ok "a list that doesn't exist exits 2" || bad "a list that doesn't exist exits 2" "exit $RC"
+env bash "$RUNNER" --list >"$T/out" 2>&1
+RC=$?
+[ $RC -eq 2 ] && ok "--list with no file exits 2" || bad "--list with no file exits 2" "exit $RC"
+printf 'x | pr | * | - | true\n' > "$LIST"
+env bash "$RUNNER" --list "$LIST" --no-such-flag >"$T/out" 2>&1
+RC=$?
+[ $RC -eq 2 ] && ok "an unknown flag after the list exits 2" || bad "an unknown flag after the list exits 2" "exit $RC"
+
+echo "== --report-not-run =="
+cat > "$LIST" <<EOF
+n1 | pr | * | - | touch "$MARKS/ran"
+n2 | pr,push | docs/** | alone | touch "$MARKS/ran"
+n3 | pr | * | ready-only | touch "$MARKS/ran"
+EOF
+rm -f "$MARKS"/* "$T/summary3.md"
+env GITHUB_STEP_SUMMARY="$T/summary3.md" bash "$RUNNER" --list "$LIST" --report-not-run >"$T/out" 2>&1
+RC=$?
+if [ $RC -eq 1 ] && [ -z "$(marks)" ] && ! grep -q '^::group::' "$T/out"; then
+    ok "--report-not-run exits 1 and runs no suite command: the marker is absent"
+else
+    bad "--report-not-run exits 1 and runs no suite command: the marker is absent" "exit $RC; ran: $(marks); $(cat "$T/out")"
+fi
+if [ "$(rows "$T/summary3.md" | cut -f1,2 | tr '\t\n' '= ')" = "n1=not run n2=not run n3=not run " ] &&
+    [ "$(grep -c '^::error title=setup::' "$T/out")" = 1 ] && [ "$(grep -c '^::error ' "$T/out")" = 1 ]; then
+    ok "it reports every suite of the list as not run and emits one setup annotation"
+else
+    bad "it reports every suite of the list as not run and emits one setup annotation" "$(cat "$T/out"; cat "$T/summary3.md")"
+fi
+printf 'x | pr | * | - | true\nbroken line\n' > "$LIST"
+env bash "$RUNNER" --list "$LIST" --report-not-run >"$T/out" 2>&1
+RC=$?
+[ $RC -eq 2 ] && ok "--report-not-run refuses a malformed list with exit 2" || bad "--report-not-run refuses a malformed list with exit 2" "exit $RC"
+
+echo "== path skipping =="
+cat > "$LIST" <<EOF
+docs | pr | docs/** | - | touch "$MARKS/docs"
+src | pr | src/*.sh,lib/** | - | touch "$MARKS/src"
+any | pr | * | - | touch "$MARKS/any"
+EOF
+mkdir -p "$FIX/.github/workflows" "$FIX/.github/actions/setup" "$FIX/lib"
+echo one > "$FIX/docs/a.md"
+echo one > "$FIX/src/a.sh"
+echo one > "$FIX/lib/x"
+echo one > "$FIX/scripts/ci/skill-paths.tsv"
+echo one > "$FIX/.github/workflows/ci.yml"
+echo one > "$FIX/.github/actions/setup/action.yml"
+echo one > "$FIX/other.txt"
+g init -q -b main . 2>/dev/null || { g init -q . && g checkout -q -b main; }
+g add -A && g commit -q -m base
+BASE=$(g rev-parse HEAD)
+# change <path>...: a branch off the base whose one commit touches the paths.
+change() {
+    local p
+    g checkout -q -B work "$BASE"
+    for p in "$@"; do echo "# two" >> "$FIX/$p"; done
+    g add -A && g commit -q -m change
+}
+# skip_case <what> <expected marks> <expected skipped names>
+skip_case() {
+    local skipped
+    skipped=$(rows "$T/out" | awk -F'\t' '$2 == "skipped" { printf "%s ", $1 }')
+    if [ $RC -eq 0 ] && [ "$(marks)" = "$2" ] && [ "$skipped" = "$3" ]; then
+        ok "$1"
+    else
+        bad "$1" "exit $RC; ran: $(marks); skipped: $skipped; $(cat "$T/out")"
+    fi
+}
+change docs/a.md
+run_list SUITE_BASE="$BASE"
+skip_case "a change under docs/ runs the docs and * entries and reports the other skipped" "any docs " "src "
+if [ "$(result docs)" = passed ] && [ "$(result any)" = passed ]; then
+    ok "the touched entries are reported passed"
+else
+    bad "the touched entries are reported passed" "$(cat "$T/out")"
+fi
+change lib/x
+run_list SUITE_BASE="$BASE"
+skip_case "the second glob of an entry reaches it" "any src " "docs "
+change other.txt
+run_list SUITE_BASE="$BASE"
+skip_case "a change no glob matches still runs the * entry" "any " "docs src "
+run_list
+skip_case "SUITE_BASE unset runs every suite" "any docs src " ""
+run_list SUITE_BASE=
+skip_case "an empty SUITE_BASE runs every suite" "any docs src " ""
+
+echo "== path skipping fails closed =="
+closed() {
+    if [ $RC -eq 0 ] && [ "$(marks)" = "any docs src " ] && grep -q '^run-suites: nothing is skipped: ' "$T/out"; then
+        ok "$1: nothing is skipped, and the run says why"
+    else
+        bad "$1: nothing is skipped, and the run says why" "exit $RC; ran: $(marks); $(cat "$T/out")"
+    fi
+}
+change other.txt
+run_list SUITE_BASE=0123456789abcdef0123456789abcdef01234567
+closed "a SUITE_BASE this clone doesn't have"
+run_list SUITE_BASE=main
+closed "a SUITE_BASE that is a branch name, not 40 hex"
+run_list SUITE_BASE="$(printf '%s' "$BASE" | cut -c1-12)"
+closed "an abbreviated SUITE_BASE"
+for p in scripts/ci/t.list scripts/lib/suite-run.sh scripts/lib/suite-slice.sh scripts/run-suites.sh \
+    scripts/ci/skill-paths.tsv .github/actions/setup/action.yml .github/workflows/ci.yml; do
+    change other.txt "$p"
+    run_list SUITE_BASE="$BASE"
+    closed "a change that touches $p"
+done
+# The other runners, which the fixture has no copy of: the rule is on the
+# path, so a file at that path is enough.
+for p in scripts/check-skill.sh scripts/check-bash-floor.sh skills/coordinate/scripts/run-tests.sh; do
+    g checkout -q -B work "$BASE"
+    mkdir -p "$FIX/$(dirname "$p")"
+    echo new > "$FIX/$p"
+    g add -A && g commit -q -m runner
+    run_list SUITE_BASE="$BASE"
+    closed "a change that touches $p"
+    rm -f "$FIX/$p"
+done
+# A shallow clone has the head and not the base, so the diff can't be made.
+change other.txt
+rm -rf "$T/shallow"
+if git clone -q --depth 1 --branch work "file://$FIX" "$T/shallow" 2>/dev/null; then
+    rm -f "$MARKS"/*
+    env SUITE_BASE="$BASE" bash "$T/shallow/scripts/run-suites.sh" --list "$T/shallow/scripts/ci/t.list" >"$T/out" 2>&1
+    RC=$?
+    closed "a shallow clone that can't compute the diff"
+else
+    bad "a shallow clone that can't compute the diff" "could not make the shallow clone"
+fi
+g checkout -q -B work "$BASE"
+
+echo "== the positional form =="
+mkdir -p "$T/suites"
+printf '#!/usr/bin/env bash\necho "one ran"\n' > "$T/suites/one.sh"
+printf '#!/usr/bin/env bash\necho "two failed"\nexit 4\n' > "$T/suites/two.sh"
+env SUITE_JOBS=2 bash "$RUNNER" "$T/suites/one.sh" "$T/suites/two.sh" >"$T/out" 2>&1
+RC=$?
+if [ $RC -eq 1 ] && grep -q "^::group::$T/suites/one.sh$" "$T/out" &&
+    grep -q "^::error title=$T/suites/two.sh::$T/suites/two.sh exited 4$" "$T/out" &&
+    [ "$(rows "$T/out" | cut -f2 | tr '\n' ' ')" = "passed failed " ] &&
+    grep -q '^run-suites: 2 suites$' "$T/out" && grep -q "^run-suites: failed: $T/suites/two.sh$" "$T/out"; then
+    ok "named suites get the same groups, annotation and table, and keep their count and failed lines"
+else
+    bad "named suites get the same groups, annotation and table, and keep their count and failed lines" "exit $RC; $(cat "$T/out")"
+fi
+
+echo "== the bash 3.2 floor =="
+# Built from pieces so this file doesn't hold the constructs it looks for.
+pat="map""file|read""array|wait[[:space:]]+-n|declare[[:space:]]+-A|local[[:space:]]+-A|[\$][{][A-Za-z_]+(,,|\\^\\^)"
+hits=$(grep -nE "$pat" "$HERE/suite-run.sh" "$HERE/suite-run_test.sh" "$SCRIPTS/run-suites.sh" | grep -v '^[^:]*:[0-9]*:[[:space:]]*#')
+if [ -z "$hits" ]; then
+    ok "the library, this test and the runner use no construct bash 3.2 lacks"
+else
+    bad "the library, this test and the runner use no construct bash 3.2 lacks" "$hits"
+fi
+
+echo "$PASS passed, $FAIL failed"
+[ $FAIL -eq 0 ]

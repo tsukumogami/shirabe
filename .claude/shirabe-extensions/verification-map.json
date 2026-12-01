@@ -14,8 +14,7 @@
   ],
   "default": ["cargo-test", "plan-to-tasks", "run-cascade"],
   "always_required": [
-    {"workflow": ".github/workflows/check-public-content.yml", "job": "shipped-paths"},
-    {"workflow": ".github/workflows/check-status-words.yml", "job": "check-status-words"},
-    {"workflow": ".github/workflows/check-rustfmt.yml", "job": "check-rustfmt"}
+    {"workflow": ".github/workflows/ci-static.yml", "job": "static-checks"},
+    {"workflow": ".github/workflows/build-and-test.yml", "job": "build-and-test"}
   ]
 }

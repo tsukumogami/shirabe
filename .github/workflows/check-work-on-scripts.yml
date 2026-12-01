@@ -163,7 +163,7 @@ jobs:
       # The suite asserts that a cleared context key holds its phase, which
       # cannot be checked without the engine that evaluates the gate. koto
       # arrives through the project tool manifest, the same way
-      # check-execute-scripts.yml and validate-templates.yml get it.
+      # check-execute-scripts.yml and build-and-test.yml get it.
       # terminal-retention_test.sh and ci-monitor-role_test.sh need jq to read
       # koto's responses and its parentage field. Without this the suite skips its engine-backed cases
       # with exit 0, so a runner that stopped shipping jq would go green having

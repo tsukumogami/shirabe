@@ -74,12 +74,7 @@ jobs:
         if: runner.os == 'macOS'
         run: scripts/check-bash-floor.sh --backend system coordinate-reconcile
 
-  # Every bash in the floor container is 3.2, including the ones the suites
-  # start themselves.
-  bash-floor:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Run the reconcile suites on the bash 3.2 floor
-        run: scripts/check-bash-floor.sh --backend docker coordinate-reconcile
+  # The same suites in the bash 3.2 floor container, where every bash is 3.2,
+  # including the ones the suites start themselves, are the `bash-floor` entry
+  # of scripts/ci/static-checks.list, which the static-checks job of
+  # ci-static.yml runs.

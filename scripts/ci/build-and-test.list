@@ -1,0 +1,117 @@
+# The suites that need the shirabe binary built from the checkout, the newest
+# koto, or a pinned koto release: the suites of the `build-and-test` job in
+# .github/workflows/build-and-test.yml.
+#
+#   cargo build --release
+#   bash scripts/run-suites.sh --list scripts/ci/build-and-test.list
+#
+# runs them from a checkout, as the job does. scripts/lib/suite-run.sh has the
+# format: name | events | paths | flags | command.
+#
+# Names, events and paths follow scripts/ci/static-checks.list: an entry is a
+# job a pull request used to start, under that job's name (the job's
+# identifier when only one recorded workflow has a job of that name, else
+# `<workflow file stem>/<job>`), with the events and the path filter
+# scripts/ci/former-filters.tsv records for it, and scripts/check-ci-layout.sh
+# holds it to that row. A glob that names a workflow file which no longer
+# exists is the record's, not a leftover. The steps `build-and-test` itself
+# ran before it had a list are the `build-and-test@<part>` entries; that job
+# ran on every pull request and push, so they do too.
+#
+# What a command can count on in the job, and what a local run needs:
+#   target/release/shirabe  built by the job's `cargo build --release` step. It
+#                is not on PATH; an entry whose former job put the binary on
+#                PATH prefixes PATH itself.
+#   SHIRABE_BIN_DIR  a directory outside the checkout holding a copy of that
+#                binary, for the entries whose former job installed one
+#                there. A local run falls back on target/release, which is
+#                enough for all of them but test-preflight-scripts: the
+#                preflight probe does not run a binary that resolves under
+#                the directory it was invoked from, so that entry needs
+#                SHIRABE_BIN_DIR set to a copy elsewhere.
+#   koto         the newest release the project manifest allows, on PATH, with
+#                tsuku, jq, the pinned yq, python3 and niwa.
+#   CI_BASE_SHA  the pull request's base commit, or the commit a push to main
+#                replaced (a local run falls back on origin/main)
+#   CI_BASE_REF  the pull request's base branch (empty on a push and locally)
+#   REPO_VISIBILITY  the repository's visibility (public)
+#   SHIRABE_KOTO_PINS  a directory of pinned koto binaries, `<key>/koto`: one
+#                per release of KOTO_RELEASES and KOTO_PREINDEX_RELEASE, the
+#                offload baseline's pinned release, and `floor`.
+#                scripts/ci/pinned-koto.sh runs a command on one of them after
+#                checking its exact version. Without the directory, a hosted
+#                run fails and a local run says the entry was skipped.
+#   SHIRABE_LATEST_HOME  the tsuku home the latest released shirabe was
+#                installed into, when that best-effort install worked
+#
+# Five entries are also still jobs of their own workflows, so on Linux their
+# suites run twice for now: test-plan-scripts, test-koto-open,
+# test-preflight-scripts, test-skill-session and test-check-skill. Each of
+# those jobs has a macOS leg whose matrix scripts/check-macos-floor-legs.sh
+# pins, so its Linux leg can't be removed alone; the change that moves the
+# macOS legs into a workflow of their own ends the duplicate. Until then a
+# suite added to one of those jobs needs adding to its entry here.
+#
+# scripts/run-evals_test.sh ran in two former jobs, test-run-evals and
+# run-evals-unchanged, and takes minutes. It runs once here, in
+# test-run-evals, whose paths and events are both jobs' (the ablation
+# harness's paths, and a push to main, come from run-evals-unchanged), so it
+# still runs on every change either job ran it for. run-evals-unchanged
+# keeps the hand-off check that only it ran.
+#
+# `alone`, each run one at a time after the others:
+#   build-and-test@cargo-test  compiles the workspace on every core, which
+#                would stretch the timed cases of a suite running beside it
+#   koto-contract  starts MinIO on 127.0.0.1:9000 and 9001, and bounds every
+#                koto call at 90 seconds
+#   ablation-tests  its stub runs assert a wall-clock limit
+#
+# A command leaves the work tree as it found it: a python entry that imports
+# a module from the tree sets PYTHONDONTWRITEBYTECODE.
+
+# -- the job's own suites, which ran as its steps ----------------------------
+build-and-test@shirabe-pre-commit | pr,push | * | - | PATH="$PWD/target/release:$PATH" bash scripts/shirabe-pre-commit_test.sh
+build-and-test@setup-script-copy | pr,push | * | - | bash scripts/check-setup-script-copy_test.sh
+build-and-test@lifecycle-posture | pr,push | * | - | bash scripts/lifecycle-posture-mode_test.sh
+build-and-test@pre-action-hook | pr,push | * | - | PATH="$PWD/target/release:$PATH" bash hooks/pre-action-deny_test.sh
+build-and-test@question-guard | pr,push | * | - | PATH="$PWD/target/release:$PATH" bash hooks/question-guard_test.sh
+build-and-test@handoff-brief | pr,push | * | - | PATH="$PWD/target/release:$PATH" bash scripts/handoff-brief_test.sh
+build-and-test@closing-step | pr,push | * | - | bash scripts/closing-step_test.sh
+build-and-test@context-size | pr,push | * | - | bash scripts/context-size_test.sh && bash scripts/thrash-check_test.sh
+build-and-test@secret-shapes | pr,push | * | - | bash scripts/secret-shapes-consistency_test.sh
+build-and-test@question-commands | pr,push | * | - | PATH="$PWD/target/release:$PATH" bash scripts/question-commands_test.sh
+build-and-test@pending | pr,push | * | - | SHIRABE_BIN="$PWD/target/release/shirabe" bash skills/pending/scripts/pending_test.sh && bash skills/pending/scripts/thin-skill_test.sh
+build-and-test@cargo-test | pr,push | * | alone | cargo test --workspace
+
+# -- the format check, PLAN documents and the tsuku recipe --------------------
+check-rustfmt | pr,push | * | - | cargo fmt --all --check
+validate-plan-docs | pr | docs/plans/PLAN-*.md,crates/**,Cargo.toml,Cargo.lock,rust-toolchain.toml | - | export PATH="${SHIRABE_BIN_DIR:-$PWD/target/release}:$PATH"; failed=0; while IFS= read -r plan; do [ -f "$plan" ] || continue; echo "Validating: $plan"; shirabe validate "$plan" --visibility="${REPO_VISIBILITY:-public}" || failed=1; shirabe validate --lifecycle-chain "$plan" --visibility="${REPO_VISIBILITY:-public}" || failed=1; done < <(git diff --name-only "${CI_BASE_SHA:-origin/main}...HEAD" -- 'docs/plans/PLAN-*.md'); exit "$failed"
+validate-tsuku-recipe/validate | pr,push | .tsuku-recipes/**,crates/**,Cargo.toml,Cargo.lock,.github/workflows/validate-tsuku-recipe.yml | - | tsuku validate --strict .tsuku-recipes/shirabe.toml && export CARGO_TARGET_DIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/shirabe-recipe-check" && SHIRABE_VERSION=0.0.0-ci-test cargo build --release --bin shirabe && out=$("$CARGO_TARGET_DIR/release/shirabe" --version) && echo "Binary output: $out" && { grep -qE '0\.0\.0-ci-test' <<<"$out" || { echo "::error::shirabe --version did not contain the injected version"; exit 1; }; }
+install-latest | pr,push | .tsuku-recipes/**,crates/**,Cargo.toml,Cargo.lock,.github/workflows/validate-tsuku-recipe.yml | - | bin="${SHIRABE_LATEST_HOME:-}/tools/current/shirabe"; if [ -n "${SHIRABE_LATEST_HOME:-}" ] && [ -x "$bin" ]; then "$bin" --version || echo "::warning title=install-latest::the latest released shirabe did not print its version"; else echo "::warning title=install-latest::no released shirabe was installed for this run (the install is best-effort)"; fi
+
+# -- the suites that need the shirabe binary ----------------------------------
+test-design-scripts | pr,push | skills/design/**,references/doc-check-steps.md,references/doc-check-phases.json,scripts/doc-check.sh,scripts/lib/doc-validate.sh,scripts/lib/doc-session.sh,scripts/lib/doc-check-testlib.sh,crates/shirabe-validate/src/**,crates/shirabe/src/main.rs,scripts/check-bash-floor.sh,scripts/bash-floor/design.list,.github/workflows/check-design-scripts.yml | - | export PATH="${SHIRABE_BIN_DIR:-$PWD/target/release}:$PATH" DESIGN_REQUIRE_SHIRABE=1; command -v shirabe && bash skills/design/scripts/draft-skeleton_test.sh && bash skills/design/scripts/draft-probe_test.sh
+test-plan-scripts | pr,push | skills/plan/scripts/**,references/coordination-strategy.md,skills/plan/references/quality/plan-doc-examples.md,skills/execute/scripts/testdata/PLAN-v2-hostile.md,crates/**,Cargo.toml,Cargo.lock,.github/workflows/check-plan-scripts.yml,scripts/check-bash-floor.sh,scripts/bash-floor/plan.list | - | bash skills/plan/scripts/plan-to-tasks_test.sh && bash skills/plan/scripts/resolve-split-mode_test.sh && bash skills/plan/scripts/resolve-plan-version_test.sh
+test-hop-complete | pr,push | skills/scope/scripts/**,skills/scope/koto-templates/**,skills/scope/SKILL.md,skills/scope/references/**,skills/charter/**,references/worktree-discipline.md,references/fixes/sub-agent-dispatch.md,crates/shirabe-validate/src/formats.rs,crates/shirabe-validate/src/frontmatter.rs,crates/shirabe/src/main.rs,.github/workflows/check-scope-scripts.yml,scripts/check-bash-floor.sh,scripts/bash-floor/scope.list,scripts/koto-open.sh,scripts/skill-session.sh,koto-templates/skill-session.md,skills/plan/scripts/resolve-split-mode.sh,skills/work-on/scripts/decide-first-gate.sh,skills/execute/scripts/owned-pr.sh,skills/execute/scripts/run-id.sh,skills/plan/scripts/plan-to-tasks.sh,skills/execute/scripts/testdata/PLAN-v2-hostile.md,.tsuku.toml,scripts/assert-koto-floor.sh,scripts/lib/declared-visibility.sh,scripts/lib/rule-findings.sh,scripts/rule-registry.sh,references/rule-registry.json,skills/writing-style/rules.yaml,scripts/lib/doc-validate.sh,scripts/lib/doc-session.sh,scripts/lib/doc-check-testlib.sh,scripts/doc-check.sh,scripts/doc-check_test.sh,scripts/doc-events.sh,scripts/doc-events_test.sh,scripts/review-events.sh,scripts/review-events_test.sh,scripts/lib/review-verdicts.sh,scripts/doc-check-wiring_test.sh,scripts/doc-criteria.sh,scripts/doc-criteria_test.sh,scripts/doc-criteria-wiring_test.sh,scripts/doc-criteria/**,scripts/fixtures/doc-criteria/**,koto-templates/doc-criteria/**,references/doc-criteria.json,skills/*/references/phases/**,koto-templates/skill-session.md,scripts/doc-shadow-check.sh,scripts/doc-shadow-check_test.sh,scripts/fixtures/review-events/**,references/doc-check-phases.json,crates/shirabe-validate/src/validate.rs,scripts/doc-corpus-check.sh,scripts/doc-corpus-check_test.sh | - | export PATH="${SHIRABE_BIN_DIR:-$PWD/target/release}:$PATH"; command -v shirabe && bash skills/scope/scripts/hop-complete_test.sh && SCOPE_GATE_REQUIRE_SHIRABE=1 bash skills/scope/scripts/check-hop-document_test.sh && bash scripts/doc-check_test.sh && bash scripts/doc-events_test.sh && bash scripts/doc-corpus-check_test.sh && bash scripts/review-events_test.sh && bash scripts/doc-shadow-check_test.sh && bash scripts/doc-check-wiring_test.sh
+
+# -- the templates: compile, and the coordinate template's compat table -------
+validate-templates | pr | **/koto-templates/**,.tsuku.toml,scripts/assert-koto-floor.sh,.github/workflows/validate-templates.yml | - | failed=0; while IFS= read -r template; do echo "Compiling $template..."; if koto template compile "$template"; then echo "  OK"; else echo "  FAILED"; failed=1; fi; done < <(find . -path '*/koto-templates/*.md' -not -name '*.mermaid.md' -not -path './target/*' -type f | sort); exit "$failed"
+check-template-compat | pr,push | skills/coordinate/**,scripts/koto-open.sh,scripts/skill-preflight.sh,scripts/lib/**,skills/execute/scripts/merge-exec.sh,skills/execute/scripts/merge-verdict.sh,.github/workflows/check-coordinate-scripts.yml,scripts/check-bash-floor.sh,scripts/bash-floor/coordinate.list,.tsuku.toml,scripts/assert-koto-floor.sh,scripts/check-template-compat.sh,scripts/check-template-compat_test.sh,scripts/ci/template-compat-table.sh | - | bash scripts/check-template-compat_test.sh && bash scripts/ci/template-compat-table.sh
+
+# -- the koto-open, preflight and skill-session suites ------------------------
+test-koto-open | pr,push | scripts/koto-open.sh,scripts/koto-open_test.sh,scripts/lib/koto-legacy-env.sh,scripts/lib/koto-legacy-env_test.sh,scripts/assert-koto-floor.sh,scripts/assert-koto-floor_test.sh,scripts/koto-minimum-consistency_test.sh,scripts/check-koto-release.sh,scripts/check-koto-release_test.sh,scripts/check-bash-floor.sh,scripts/bash-floor/koto-open.list,.tsuku.toml,.github/workflows/check-koto-open.yml | - | bash scripts/koto-open_test.sh && bash scripts/lib/koto-legacy-env_test.sh && bash scripts/assert-koto-floor_test.sh && CHECK_KOTO_RELEASE_REQUIRE_YQ=1 bash scripts/check-koto-release_test.sh
+test-preflight-scripts | pr,push | scripts/skill-preflight.sh,scripts/skill-preflight_test.sh,scripts/lib/preflight-*.sh,scripts/lib/tool-routes.tsv,scripts/check-skill-requires.sh,scripts/check-skill-requires_test.sh,skills/*/requires.tsv,references/tool-declaration-policy.md,skills/inflight/evals/fixtures/preflight-liveness/**,.github/workflows/check-preflight-scripts.yml,.tsuku.toml,scripts/assert-koto-floor.sh,scripts/check-bash-floor.sh,scripts/bash-floor/preflight.list,scripts/check-skill-injection.sh,scripts/check-skill-injection_test.sh,scripts/check-tool-diagnostic-discards.sh,scripts/check-tool-diagnostic-discards_test.sh | - | export PATH="${SHIRABE_BIN_DIR:-$PWD/target/release}:$PATH"; bash scripts/skill-preflight_test.sh && bash scripts/lib/preflight-probe_test.sh && bash scripts/lib/preflight-report_test.sh && bash scripts/lib/preflight-minimum_test.sh && bash scripts/check-skill-requires_test.sh && bash scripts/check-skill-requires.sh
+test-skill-session | pr,push | scripts/skill-session.sh,scripts/skill-session_test.sh,koto-templates/skill-session.md,scripts/koto-open.sh,scripts/assert-koto-floor.sh,scripts/lib/dispatch-link.sh,scripts/check-bash-floor.sh,scripts/bash-floor/skill-session.list,.tsuku.toml,.github/workflows/check-skill-session.yml | - | bash scripts/skill-session_test.sh
+
+# -- the koto contract suite, on its pinned releases --------------------------
+koto-contract | pr,push | scripts/skill-session.sh,scripts/skill-session-koto-contract_test.sh,scripts/lib/koto-test-guard.sh,.github/workflows/check-skill-session-koto-contract.yml,scripts/ci/koto-contract.sh | alone | KOTO_RELEASES="${KOTO_RELEASES:-}" KOTO_PREINDEX_RELEASE="${KOTO_PREINDEX_RELEASE:-}" bash scripts/ci/koto-contract.sh scripts/skill-session-koto-contract_test.sh
+
+# -- the eval runner, the shape checker and the skill gate's own suites -------
+test-run-evals | pr,push | scripts/run-evals.sh,scripts/run-evals_test.sh,scripts/lib/classify-eval-session.py,scripts/lib/script-cases.py,scripts/lib/koto-test-guard.sh,scripts/check-handoff.sh,scripts/check-handoff_test.sh,skills/deliver/evals/evals.json,skills/deliver/koto-templates/**,skills/execute/koto-templates/**,skills/execute/SKILL.md,skills/work-on/koto-templates/**,.tsuku.toml,scripts/assert-koto-floor.sh,scripts/run-evals/fixtures/**,scripts/release-eval-check.sh,scripts/release-eval-check_test.sh,scripts/lib/eval-pass-rates.py,scripts/lib/eval-pass-rates_test.py,scripts/scheduled-evals.py,scripts/scheduled-evals_test.py,.github/workflows/check-run-evals.yml,.github/workflows/run-evals.yml,.github/workflows/check-evals.yml,.github/workflows/check-skill-gate.yml,scripts/eval-workflows_test.sh,scripts/ablation/**,scripts/offload-baseline.sh,docs/measurement/**,skills/*/koto-templates/**,skills/*/references/**,.github/workflows/offload-ablation.yml | - | bash scripts/run-evals_test.sh && bash scripts/check-handoff_test.sh
+test-evals-shape | pr,push | scripts/check-skill.sh,scripts/check-skill_test.sh,scripts/lib/check-evals-shape.py,scripts/lib/check-evals-shape_test.py,skills/*/check-skill.tsv,scripts/check-cost-rows.sh,.github/workflows/check-skill-gate.yml,.tsuku.toml,scripts/assert-koto-floor.sh,scripts/check-bash-floor.sh,scripts/bash-floor/check-skill.list,skills/**,scripts/**,references/**,koto-templates/**,scripts/bash-floor/skill-gate.list | - | PYTHONDONTWRITEBYTECODE=1 python3 scripts/lib/check-evals-shape_test.py
+test-check-skill | pr,push | scripts/check-skill.sh,scripts/check-skill_test.sh,scripts/lib/check-evals-shape.py,scripts/lib/check-evals-shape_test.py,skills/*/check-skill.tsv,scripts/check-cost-rows.sh,.github/workflows/check-skill-gate.yml,.tsuku.toml,scripts/assert-koto-floor.sh,scripts/check-bash-floor.sh,scripts/bash-floor/check-skill.list,skills/**,scripts/**,references/**,koto-templates/**,scripts/bash-floor/skill-gate.list | - | bash scripts/check-skill_test.sh && bash scripts/skill-gate_test.sh
+
+# -- the ablation harness and the recorded offload baseline -------------------
+ablation-tests | pr,push | scripts/ablation/**,scripts/run-evals.sh,scripts/run-evals_test.sh,scripts/offload-baseline.sh,docs/measurement/**,skills/*/koto-templates/**,skills/*/references/**,.github/workflows/offload-ablation.yml,scripts/ci/pinned-koto.sh,scripts/assert-koto-floor.sh | alone | KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-$(scripts/assert-koto-floor.sh --print-floor)}" && PYTHONDONTWRITEBYTECODE=1 bash scripts/ci/pinned-koto.sh floor "$KOTO_FLOOR_RELEASE" python3 -W error::ResourceWarning scripts/ablation/ablation_test.py -v
+run-evals-unchanged | pr,push | scripts/ablation/**,scripts/run-evals.sh,scripts/run-evals_test.sh,scripts/offload-baseline.sh,docs/measurement/**,skills/*/koto-templates/**,skills/*/references/**,.github/workflows/offload-ablation.yml | - | bash scripts/ablation/run-evals-handoff_test.sh
+check-recorded-baseline | pr,push | scripts/offload-baseline.sh,scripts/offload-baseline_test.sh,docs/measurement/offload-baseline/**,.github/workflows/check-offload-baseline.yml,scripts/check-bash-floor.sh,scripts/bash-floor/offload-baseline.list,scripts/ci/pinned-koto.sh | - | pin=$(jq -r .koto_version docs/measurement/offload-baseline/template-pin.json) && bash scripts/ci/pinned-koto.sh "$pin" "$pin" scripts/offload-baseline.sh verify-pin && bash scripts/ci/pinned-koto.sh "$pin" "$pin" scripts/offload-baseline.sh check-figures
