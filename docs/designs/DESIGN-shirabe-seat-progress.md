@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   The seat dashboard document shows each seat's holder, unit, workflow state
   and last koto write, but not what a seat running work-on, execute, deliver,
@@ -46,7 +46,7 @@ user_visible_surface: true
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
