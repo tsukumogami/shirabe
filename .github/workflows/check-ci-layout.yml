@@ -10,7 +10,8 @@ name: Check CI layout
 # the whole tree: every test suite is run by something, every recorded
 # pull-request job is still answered for, a suite list entry's paths are no
 # narrower than the filter of the job it came from, and a job added since
-# the record gets `contents: read` and nothing more.
+# the record declares its permissions: exactly `contents: read` when it runs
+# a suite list, and otherwise read access on a short list of scopes only.
 #
 # scripts/check-former-filters.sh holds the record those rules read,
 # scripts/ci/former-filters.tsv: it derives every row again from the
