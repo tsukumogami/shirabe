@@ -1001,6 +1001,12 @@ visibility scan and a size cap before it's written.
   roadmaps rest on the seat's judgment.
 - An align hold reaches a lane by hand until the lane-side `director-hold`
   event ships.
+- A hold can't name a person's word as its lift condition: `state-hold.sh`
+  accepts only `merged`, `tag` or `lifted`, and any `--lift --by` ends a
+  `lifted` hold. A hold that waits on the owner's decision, such as merge
+  authority for lane pull requests, is owner-only by convention, not by a
+  check
+  ([#2139 comment](https://github.com/tsukumogami/shirabe/issues/2139#issuecomment-7305082126)).
 
 ### Mitigations
 
