@@ -517,7 +517,7 @@ written out in the design and in the guide Issue 16 delivers.
 - [ ] The skill's evals and the template's suites are updated for the new state behaviour, the definition-of-done check for the work-on skill passes, and the new and edited scripts pass the bash 3.2 floor check. (R36)
 - [ ] The change set edits no file under `.github/workflows`, posts no commit status and reads no signoff. (R35)
 
-**Dependencies**: Blocked by <<ISSUE:7>>
+**Dependencies**: Blocked by <<ISSUE:7>>, <<ISSUE:18>>
 
 ### Issue 18: fix(local-ci): close the ways a local run can read green where a hosted run would not
 
