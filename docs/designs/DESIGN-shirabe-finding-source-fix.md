@@ -225,7 +225,8 @@ usually wrote the brief itself, since it dispatched the worker, and then the
 step up is the self-ask. A brief written by an earlier coordinator in the
 lineage is resolved through the handover that carried it, which names the
 predecessor's run (`ask --to dispatcher`). When the author can't be resolved,
-the chain stops there and the coordinator's reading is required. The
+the chain stops there: `finding_ask` writes that step up as `asked ...
+refused`, and `ask-expired` then requires the coordinator's reading. The
 climb stops after three levels either way. A coordinator that is
 itself a worker answers between ticks; a `/work-on` run answers from its
 workflow session, at any state or after `done`, since a finished session kept
@@ -413,7 +414,7 @@ The refusal lives in one place: `misbehavior.sh close`, the record's only
 writer, which exits 1 with one `refused=` line on a close with no merged
 product fix. `finding_facts` reaches its `closable` verdict only on the same
 check, so the template can't route around it. A local close takes a person's
-answer: when the trace names no product source, `finding_facts` reads
+answer: when the trace names no product source, or leaves one reading `unknown`, `finding_facts` reads
 `person-owed`, and `finding_ask` raises the question with `shirabe question
 raise` with two options, `local-close` and `dismiss`, and records it as an
 `asked` record `to: person` carrying the question's id. The answer's identity
@@ -529,7 +530,7 @@ write nothing:
 | Session (koto: writes only to the caller's own session; `check` reads another's) | `ask --repo R --finding N [--record --session S] [--self \| --to dispatcher]` | renders the fixed ask from the issue's fields and prints it with `ask=sha256:<hex>`; `--record` also records the coordinator's judgment `what="source ask <id>"` in S; without it, reads only |
 | | `answer --finding <id> --ask sha256:<hex> --slots <file>` | records the session's account as a koto judgment in the session it runs from and prints the `=== SOURCE ACCOUNT ===` block |
 | | `check --session S --block <file> --ref <hash>` | read-only; prints `mark=checked`, `mark=unchecked <why>` or `mark=refused <why>`; refuses a decider that is S itself or S's harness unless the ask in the block was sent to S (a self-ask, including a told-by step up to the brief's author) |
-| GitHub writer (the finding's issue) | `open [--recurs <n>] [--security]` (prints `opened=<n>`; refuses a public write for a security-relevant finding), `asked`, `account --block <file>` or `account --reading <file>`, `source`, `stopgap`, `fix`, `close --product` or `close --local --answer <id>`, `dismiss --answer <id>`, `reopen` | each appends one record and one audit comment; `account --block` runs `check` first; `close` takes `--dry-run` |
+| GitHub writer (the finding's issue) | `open [--recurs <n>] [--security]` (prints `opened=<n>`; with `--security` it writes nothing to GitHub and only confirms the hold, printing `refused=security`), `asked`, `account --block <file>` or `account --reading <file>`, `source`, `stopgap`, `fix`, `close --product` or `close --local --answer <id>`, `dismiss --answer <id>`, `reopen` | each appends one record and one audit comment; `account --block` runs `check` first; `close` takes `--dry-run` |
 | Reader | `read --since D --until D [--owner O \| --repo R]`, `read --open --repo R` (open findings, and product-closed ones whose stopgaps still print `end=`), `read --finding N --json`, `read --owed --opener <hash>` | rebuilds each record from its audit comments, re-runs the product check, and prints the result |
 | | `stopgaps --finding N --session S` | one line per stopgap: `end=s<n>` (the Standing rule row whose normalized words match the stopgap's digest in the reading lineage, once a published release holds the fix and the running version is at or past it), `keep=s<n> unreleased <owner/repo>` or `keep=s<n> not-installed <owner/repo>`, or `owner=memory <label>` / `owner=rule-file <label>` for a correction only its owner can remove; `end=` is printed only for a product close, and a locally closed finding prints `keep=s<n> local-close`, so the only correction in place is never ended |
 
@@ -597,7 +598,7 @@ coordinator recorded its own account.
 | `skill <owner/repo> <path> <commit> [#L<a>-L<b>]` | product: a line of a skill, its references or its template | the Standing forge checks (on a public host the repository is public; the commit is on its default branch; the file exists there), without the sentence match; the repository is one a source may name; the range lies inside the file, and the account's quote appears in it |
 | `doc <owner/repo> <path> <commit> [#L<a>-L<b>]` | product: a document, a koto template, a default configuration file | the same |
 | `output <owner/repo> <tag> <command words>` | product: what a released tool printed, or a built-in default with no file | the tag exists in that repository and is recorded with its commit; the printed lines stay in the session's judgment and the issue holds their digest; a product close also needs the file that prints them, cited as `skill` or `doc` |
-| `unknown` | none | blocks a product close until it is replaced or the finding is dismissed |
+| `unknown` | none | blocks a product close; `source` only appends, so an `unknown` is never replaced, and a finding holding one reaches `person-owed`, whose answer closes it locally or dismisses it |
 | `brief <label> sha256:<64 hex>` | local: a brief line, in the intake's spelling | label shape; never a path |
 | `rule sha256:<64 hex>` | local: a standing rule, by the digest of its normalized words | the same |
 | `memory <label> sha256:<64 hex>` | local: a memory note | the same |
@@ -661,7 +662,7 @@ the issue's own `closed_at`.
 | 227 | `stopgap-live` | closed by a product close, and `stopgaps` prints an `end=` line | `finding_close` |
 | 228 | `settled` | closed or dismissed, nothing owed | `wait` |
 | 229 | `fix-in` | traced or fix-named, and `finding_input` names a fix pull request not yet recorded | `finding_trace` |
-| 230 | `person-owed` | an account or a reading is recorded, no product source exists, no ask at any level is owed or unanswered within its 24 hours, and no `asked` record `to: person` | `finding_ask` |
+| 230 | `person-owed` | not yet closed or dismissed, an account or a reading is recorded, either no product source exists or some source reads `unknown`, no ask at any level is owed or unanswered within its 24 hours, and no `asked` record `to: person` that is still open or holds an answer passing the binding test | `finding_ask` |
 | 62 | `refused` | an unknown issue, a body that isn't `misbehavior/1`, an edited body, or a block for another finding | `wait` |
 
 Every row reads only the records after the finding's latest `reopened`
@@ -718,7 +719,7 @@ order: `refused`, `finding-new`, `account-in`, `fix-in`, `closable`,
   question with `shirabe question raise` and writes `asked --to person
   --question <id>`, outcome `raised`.
 - `finding_trace`: accepts `traced: written`, back to `finding_facts`. When
-  it names no product source, the next read is `person-owed`. The
+  it names no product source, or leaves one reading `unknown`, the next read is `person-owed`. The
   directive covers `account --block` when a block arrived, `account
   --reading` in the cases Decision 1 names, one `source` per candidate,
   one `stopgap` per local correction already applied, and, on `fix-in`, one
