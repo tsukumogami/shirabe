@@ -62,8 +62,10 @@ more than once to run several. An id the map doesn't declare is a usage error.
 Prints the selected units and each one's class, and runs none. Where a run
 prints the outcome, the line says `covered`, `not-covered` (this platform
 can't cover the unit or the leg) or `changed` (the tested commit changes the
-unit's definition, so a run would not start it). It exits 0 and writes no
-record.
+unit's definition, so a run would not start it). It writes no record and
+exits 0. The one exception is a selected unit whose definition could not be
+read at all: `--list` can call it neither covered nor changed, so it says
+which unit and exits 2, where a run would report the unit as not run.
 
 ### `--shared-build <dir>`
 
@@ -315,7 +317,7 @@ before running again.
 |------|---------|
 | 0 | every selected unit passed or is not covered on this platform; also a run that selected no unit. The record's `outcome` tells the three apart |
 | 1 | a unit failed; also when another unit of the same run was not run, so a run with both a failed and a not-run unit exits 1 |
-| 2 | usage error, or no usable map; also a run that can't be set up (started as root, a directory of the runner's that is a symbolic link or another user's, a git too old to build the merge, a remote or URL that doesn't answer, a commit with no history in common with the default branch) |
+| 2 | usage error, or no usable map; also `--list` when a selected unit's definition could not be read; also a run that can't be set up (started as root, a directory of the runner's that is a symbolic link or another user's, a git too old to build the merge, a remote or URL that doesn't answer, a commit with no history in common with the default branch) |
 | 10 | the branch has no pushed head |
 | 11 | the local head differs from the pushed head |
 | 12 | the commit conflicts with the default branch |
@@ -372,12 +374,17 @@ A run's throwaway directory has two parts:
 | `runner` | the repository every tree is cloned from, kept read-only; each unit's log; the tool probes' output | the runner only: no unit's variable points there and no container mounts it |
 
 What the runner decides from is not read back from a file a unit ran beside.
-Each unit's line for the record and each tool's probe answer are held in the
-runner's own memory, and every tool is probed before the first unit starts.
-A unit that writes a probe answer or a unit line into the throwaway directory
-changes no result. This keeps one unit from answering for another by
-accident or by a path it was handed; it is not a lock, since a unit runs as
-you and can write wherever you can.
+Every tool is probed before the first unit starts. A probe's output is
+written under `runner`, read once, and the answer is from then on held in the
+runner's own memory, as each unit's line for the record is. A unit that
+writes a probe answer or a unit line into the throwaway directory changes no
+result. This keeps one unit from answering for another by accident or by a
+path it was handed; it is not a lock, since a unit runs as you and can write
+wherever you can.
+
+Probing once has a limit of its own. The answer is the tool's version when
+the run started, so a unit that replaces a pinned tool on your search path
+changes what later units run without changing what the record says they ran.
 
 ## The report and the record
 

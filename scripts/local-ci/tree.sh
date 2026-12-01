@@ -288,8 +288,10 @@ lci_tree_repository() {
     return 0
 }
 
-# lci_tree_git <dir> <git arguments>: git in the tested clone, with an
-# identity of its own so nothing depends on the caller's configuration.
+# lci_tree_git <dir> <git arguments>: git in a repository this file made, the
+# pristine one or a unit's tree before the unit has run, with an identity of
+# its own so nothing depends on the caller's configuration. It is never
+# called on a tree a unit has written to: such a tree is removed, not reused.
 lci_tree_git() {
     local dir=$1
     shift
@@ -396,6 +398,8 @@ lci_tree_prepare() {
         return 2
     fi
     # Not fatal when it fails: the repository is still one no unit is given.
+    # It stops a write by mistake and nothing more, since a unit runs as the
+    # same user and could set the permission back.
     chmod -R a-w "$dir" 2>/dev/null
     LCI_TREE_ORIGIN=$url
     return 0
@@ -423,7 +427,10 @@ EOF
 
 lci_tree_unit() {
     local pristine=$1 dir=$2 out
-    if [ -z "$LCI_MERGE_COMMIT" ] || [ -z "$LCI_TREE_ORIGIN" ]; then
+    # Everything lci_tree_prepare leaves is used below; it leaves all four
+    # or, when it fails, the last of them empty.
+    if [ -z "$LCI_MERGE_COMMIT" ] || [ -z "$LCI_TREE_ORIGIN" ] \
+        || [ -z "$LCI_DEFAULT_BRANCH" ] || [ -z "$LCI_DEFAULT_COMMIT" ]; then
         echo "local-ci: lci_tree_unit: no pristine repository was prepared" >&2
         return 2
     fi
@@ -446,6 +453,9 @@ lci_tree_unit() {
         echo "local-ci: could not point the tested tree's origin at $LCI_TREE_ORIGIN: $(printf '%s' "$out" | lci_tree_printable)" >&2
         return 2
     fi
+    # The pristine repository has no branch or tag for a clone to copy.
+    # Whatever ref the clone does make is removed here, so the tree's one
+    # ref is the one set below and not what a version of git chose to copy.
     lci_tree_drop_refs "$dir" || return 2
     if ! lci_tree_git "$dir" update-ref "refs/remotes/origin/$LCI_DEFAULT_BRANCH" "$LCI_DEFAULT_COMMIT" 2>/dev/null; then
         echo "local-ci: could not set origin/$LCI_DEFAULT_BRANCH in the tested tree" >&2

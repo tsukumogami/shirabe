@@ -403,6 +403,8 @@ if [ "$RC" -eq 16 ] && has_line "$OUT" '^unit three +neutral +not-run +0s +defin
     && has_line "$OUT" '^unit two +neutral +passed'; then
     pass "a unit the commit adds is not run under a pin the commit changes"
 else fail "a new unit under a changed pin: rc $RC [$OUT] [$ERR]"; fi
+if saw two SIDE=default; then pass "a unit the commit leaves as it was still runs under the default branch's local_ci.env"
+else fail "the unchanged unit's environment: [$(grep '^SIDE=' "$RECORDS/two/env" 2>/dev/null)]"; fi
 q "$WORK" checkout main
 
 echo "--- a unit that writes the runner's bookkeeping"
@@ -649,6 +651,10 @@ else fail "low disk: runs holds [$(ls -A "$RUNS")]"; fi
 LOCAL_CI_FREE_GB=3 run_ci "$WORK"
 if [ "$RC" -eq 0 ]; then pass "with the threshold's worth free the run goes ahead"
 else fail "enough disk: rc $RC [$ERR]"; fi
+if [ "$(jq -c '.min_free_gb' "$(record)")" = '{"gb":3,"from":"default-branch"}' ] \
+    && has_line "$OUT" '^local-ci: free disk threshold 3 GB, from default-branch$'; then
+    pass "a threshold the default branch's map names is recorded as default-branch"
+else fail "threshold from the default branch: [$(jq -c '.min_free_gb' "$(record)")]"; fi
 push_map '.'
 # shellcheck source=local-ci/slots.sh
 . "$SCRIPT_DIR/local-ci/slots.sh" || exit 2
@@ -683,6 +689,16 @@ if [ "$RC" -eq 15 ] && has_line "$ERR" "needs $LCI_MIN_FREE_GB_DEFAULT GB" && ! 
     pass "a default branch with no threshold holds a run to the default one, whatever the checkout's map says"
 else fail "default threshold on the default branch: rc $RC [$ERR]"; fi
 q "$WORK" checkout main
+# A default branch with no local_ci section takes the section, and so the
+# threshold, from the tested commit.
+new_fixture disk-commit 'del(.local_ci)'
+q "$WORK" checkout -b names-it
+write_map "$WORK" '.local_ci.min_free_gb = 2'
+q "$WORK" add -A; q "$WORK" commit -m "a local_ci section"; q "$WORK" push -u origin names-it
+LOCAL_CI_FREE_GB=2 run_ci "$WORK"
+if [ "$RC" -eq 0 ] && [ "$(jq -c '.min_free_gb' "$(record)")" = '{"gb":2,"from":"tested-commit"}' ]; then
+    pass "a threshold only the tested commit's map names is recorded as tested-commit"
+else fail "threshold from the tested commit: rc $RC [$(jq -c '.min_free_gb' "$(record)" 2>/dev/null)] [$ERR]"; fi
 
 echo "--- shared build output"
 new_fixture shared

@@ -769,6 +769,24 @@ PATH="$WORKDIR/jq-fails:$PATH" run_ci "$WORK" --list
 if [ "$RC" -eq 2 ] && ! has_line "$OUT" ' covered '; then
     pass "--list refuses to call a unit covered when its changed fields can't be read"
 else fail "--list with an unreadable selection: rc $RC [$OUT] [$ERR]"; fi
+# A read that succeeds on a selection holding no such entry answers null too,
+# and that null says nothing about the unit: here the same read is given a
+# selection of one entry with no fields.
+mkdir -p "$WORKDIR/jq-empties"
+cat > "$WORKDIR/jq-empties/jq" <<EOF
+#!/bin/sh
+for a in "\$@"; do
+    case "\$a" in *'.[\$i].changed'*) echo '[{}]' | "$REAL_JQ" "\$@"; exit \$? ;; esac
+done
+exec "$REAL_JQ" "\$@"
+EOF
+chmod +x "$WORKDIR/jq-empties/jq"
+rm -rf "$RECORDS"
+PATH="$WORKDIR/jq-empties:$PATH" run_ci "$WORK"
+if [ "$RC" -eq 13 ] && ! ran one && ! ran two \
+    && [ "$(count_lines "$OUT" ' not-run +0s +the definition of the unit could not be read')" -eq 2 ]; then
+    pass "a unit whose entry holds no changed fields at all, null or otherwise, is not run"
+else fail "a selection entry with no changed key let the unit run: rc $RC [$OUT] [$ERR]"; fi
 
 echo "--- the git state a unit sees"
 # The invoking checkout's remote is a mirror whose main is stale, and the

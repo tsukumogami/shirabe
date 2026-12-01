@@ -46,8 +46,11 @@
 #                             with covered, not-covered or changed in the
 #                             outcome's place (changed: the tested commit
 #                             changes the unit's definition, so a run would
-#                             not start it), and run none; it exits 0 and
-#                             writes no record
+#                             not start it), and run none; it writes no
+#                             record and exits 0, or 2 when a selected
+#                             unit's definition could not be read, since it
+#                             can then call the unit neither covered nor
+#                             changed
 #   --shared-build <dir>      let units share build output in this existing
 #                             directory: each unit sees its path in
 #                             LOCAL_CI_SHARED_BUILD, and the report and the
@@ -235,7 +238,8 @@
 #        a run that selected no unit, which the record's `outcome` tells
 #        apart
 #   1  - a unit failed; also when another unit of the same run was not run
-#   2  - usage error, or no usable map; also a run that can't be set up
+#   2  - usage error, or no usable map; also --list when a selected unit's
+#        definition could not be read; also a run that can't be set up
 #        (started as root, a directory of the runner's that is a symbolic
 #        link or another user's, a git too old to build the merge, a remote
 #        or URL that doesn't answer, a commit with no history in common with
@@ -923,11 +927,16 @@ not_run() {
 # Whether it changed is read as the structured value, a list of changed
 # fields or null, and only null starts the unit. A read that fails, or gives
 # anything else, has not said the unit is unchanged, so the unit is not run.
+# The unit's entry has to be there and to hold the key: a null that only
+# means "no such entry" or "no such key" is not an answer either.
 start_unit() {
     local i=$1 why changed
     # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
     if ! changed=$(jq -c --argjson i "$i" \
-            '.[$i].changed | if . == null or (type == "array" and length > 0) then . else error("not a list of changed fields") end' \
+            '.[$i].changed as $c
+             | if (.[$i] | type) != "object" or (.[$i] | has("changed") | not) then error("no changed fields recorded for the unit")
+               elif $c == null or (($c | type) == "array" and ($c | length) > 0) then $c
+               else error("not a list of changed fields") end' \
             <<<"$SELECTED" 2>/dev/null) || [ -z "$changed" ]; then
         why="the definition of the unit could not be read, so it was not compared with the tested commit's and the unit was not started"
         if [ "$LIST" -eq 1 ]; then
@@ -943,7 +952,11 @@ start_unit() {
         else
             run_unit "$i" "$2" "$3"
             # The unit's directory goes as soon as the unit has ended, so
-            # nothing it left is on disk while the next one runs.
+            # nothing it left is on disk while the next one runs. A removal
+            # that fails has said so on stderr, and its status is not acted
+            # on here: unit_dir_fresh removes the directory again before the
+            # next unit and leaves that unit not run when it still can't,
+            # which is what keeps a unit out of a directory another left.
             unit_dir_remove
         fi
         return

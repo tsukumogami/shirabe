@@ -81,6 +81,9 @@ lci_tools_probe() {
     shift 5
     LCI_TOOL_PINNED=$(jq -r --arg n "$name" '.[$n].version' <<<"$tools")
     LCI_TOOL_FOUND=""; LCI_TOOL_WHY=""
+    # The answer kept from an earlier call. This trusts the files, so it is
+    # only as good as <cache dir> is private: the runner probes each tool
+    # once, before any unit, and never comes back here after a unit has run.
     if [ -f "$cache/$name.found" ]; then
         LCI_TOOL_FOUND=$(cat "$cache/$name.found")
         LCI_TOOL_WHY=$(cat "$cache/$name.why")
