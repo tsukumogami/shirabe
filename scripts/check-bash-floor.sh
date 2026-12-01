@@ -68,6 +68,12 @@
 # Environment:
 #   SUITE_SLICE                     i/n: run slice i of n (see Slicing)
 #   SUITE_SLICE_COSTS               a cost table for the slices (see Slicing)
+#   GITHUB_STEP_SUMMARY             a CI step's summary file: when set, the run
+#                                   ends by appending the table every suite
+#                                   runner writes (scripts/lib/suite-run.sh),
+#                                   one row per harness with its result
+#                                   (passed, failed, or not run) and seconds.
+#                                   No harness sees the variable.
 #   SHIRABE_FLOOR_IMAGE             override the container image tag that gets
 #                                   built
 #   SHIRABE_BIN                     a shirabe binary to inject instead of
@@ -85,6 +91,14 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# A CI step's summary file (see Environment). Taken and unset so no harness
+# that drives a runner of its own writes into this step's summary.
+STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-}"
+unset GITHUB_STEP_SUMMARY
+# Rows for that table, `<suite>: <script><TAB><result><TAB><seconds>`; made on
+# the first harness when a summary was asked for.
+SUMMARY_ROWS=""
 
 FLOOR_IMAGE="${SHIRABE_FLOOR_IMAGE:-shirabe-bash-floor:3.2}"
 BASE_IMAGE="bash:3.2"
@@ -302,6 +316,30 @@ suite_needs_shirabe() {
     grep -Eq '^[[:space:]]*needs:[[:space:]]*shirabe[[:space:]]*$' "$list"
 }
 
+# summary_row <name> <result> <seconds>: one row for the step summary's table,
+# when one was asked for.
+summary_row() {
+    [ -n "$STEP_SUMMARY" ] || return 0
+    if [ -z "$SUMMARY_ROWS" ]; then
+        # The table's writer, shared with the other suite runners; this script
+        # keeps its own loop, since a harness runs in a container or under
+        # /bin/bash with its output streamed, not captured. Sourced here, on
+        # the first row, like the slice selector is only run under a slice: a
+        # run that asks for no summary needs nothing but this file. Without
+        # the library the floor still runs, and says the table is missing.
+        if [ ! -f "$SCRIPT_DIR/lib/suite-run.sh" ]; then
+            echo "check-bash-floor: no $SCRIPT_DIR/lib/suite-run.sh; the step summary gets no table" >&2
+            STEP_SUMMARY=""
+            return 0
+        fi
+        # shellcheck source=scripts/lib/suite-run.sh
+        . "$SCRIPT_DIR/lib/suite-run.sh"
+        mktempdir
+        SUMMARY_ROWS="$MKTEMP_RESULT/rows.tsv"
+    fi
+    printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$SUMMARY_ROWS"
+}
+
 # run_harnesses <suite> <label> <command>...: runs each of the suite's
 # harnesses as `<command>... <script>`, one `--- bash 3.2 (<label>): <script>`
 # line before each, and returns 1 if any of them failed.
@@ -321,7 +359,7 @@ suite_needs_shirabe() {
 run_harnesses() {
     local suite="$1" label="$2"
     shift 2
-    local scripts script listed ran=0 status=0 sliced=0 total="" rc
+    local scripts script listed ran=0 status=0 sliced=0 total="" rc result started
 
     scripts=$(suite_scripts "$suite") || return 1
     if suite_is_sliced "$suite"; then
@@ -340,13 +378,18 @@ run_harnesses() {
         [ -n "$script" ] || continue
         ran=$((ran + 1))
         echo "--- bash 3.2 ($label): $script"
+        result=passed
+        started=$SECONDS
         if [ "$sliced" = 1 ]; then
             if ! (unset SUITE_SLICE SUITE_SLICE_COSTS; "$@" "$script" </dev/null 3<&-); then
                 status=1
+                result=failed
             fi
         elif ! "$@" "$script" </dev/null 3<&-; then
             status=1
+            result=failed
         fi
+        summary_row "$suite: $script" "$result" "$((SECONDS - started))"
     done 3<<EOF
 $scripts
 EOF
@@ -359,6 +402,9 @@ EOF
     if [ "$ran" -ne "$listed" ]; then
         echo "check-bash-floor: $suite: never ran:" \
             $(printf '%s\n' "$scripts" | grep . | sed -n "$((ran + 1)),\$p") >&2
+        for script in $(printf '%s\n' "$scripts" | grep . | sed -n "$((ran + 1)),\$p"); do
+            summary_row "$suite: $script" "not run" ""
+        done
         status=1
     fi
     return $status
@@ -840,6 +886,10 @@ for suite in $REQUESTED; do
         run_suite_system "$suite" || { EXIT_STATUS=1; FAILED="$FAILED $suite"; }
     fi
 done
+
+if [ -n "$SUMMARY_ROWS" ]; then
+    SUITE_RUN_SUMMARY_FILE="$STEP_SUMMARY" suite_run_write_table "$SUMMARY_ROWS"
+fi
 
 echo ""
 if [ $EXIT_STATUS -eq 0 ]; then
