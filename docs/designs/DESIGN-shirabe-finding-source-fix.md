@@ -292,7 +292,9 @@ a short summary rendered from a fenced `misbehavior/1` JSON block. No
 record identifier, label or schema name is plain "finding", since the
 findings ledger, `::koto-finding::` and the findings log already use that
 word; the coordinate states and fields below carry a `finding_` prefix only
-inside the template.
+inside the template. The `wait` field `finding` and the key
+`coord/finding.json` are the two plain names, and both stay inside the
+coordinator's own session.
 
 Every write goes through `scripts/misbehavior.sh`. A write reads the issue,
 rebuilds the record from its audit comments and refuses on a mismatch,
@@ -549,7 +551,7 @@ carrying the `misbehavior-finding` label, and only its `answer` and
     {"seq": 2, "to": "worker", "to_ref": "<hash>", "level": 0, "ask": "sha256:<64 hex>", "outcome": "sent", "at": "2026-12-02T10:04Z"}
   ],
   "accounts": [
-    {"seq": 3, "by": "own", "via": "relay", "mark": "checked",
+    {"seq": 3, "by": "own", "via": "relay", "mark": "checked", "answers": 2, "level": 0,
      "witness": {"decision": "<12 digits>", "digest": "sha256:<64 hex>"},
      "slots": {"read_kind": "skill", "source": "skill <owner/repo> <path> <commit> #L<a>-L<b>",
                "quote": "<the line as read>", "inferred": "<what it took it to mean>",
@@ -557,7 +559,8 @@ carrying the `misbehavior-finding` label, and only its `answer` and
   ],
   "sources": [
     {"seq": 4, "source": "skill <owner/repo> <path> <commit> #L<a>-L<b>", "from": "account 3",
-     "checked": "forge", "fix": {"repository": "<owner/repo>", "pr": 0, "merged_at": null}}
+     "checked": "forge", "fix": {"repository": "<owner/repo>", "pr": 0, "author": null,
+                                 "merge_commit": null, "merged_at": null}}
   ],
   "stopgaps": [
     {"seq": 5, "stopgap": "brief <label> sha256:<64 hex>",
@@ -649,8 +652,8 @@ the issue's own `closed_at`.
 | Code | Verdict | When | Edge |
 |---|---|---|---|
 | 220 | `finding-new` | an observation in `finding_input`: a new one with `finding` empty, or a recurrence of the issue `finding` names | `finding_open` |
-| 221 | `ask-owed` | an issue with no `asked` record, or a told-by step one level up owed | `finding_ask` |
-| 222 | `ask-pending` | an `asked` record of `sent` or `self` within its 24 hours, the session not known to be gone, and no block | `wait` |
+| 221 | `ask-owed` | an issue with no `asked` record, or a told-by step one level up owed (the latest account reads `told_by: brief`, no ask exists at the next level, and fewer than three levels are asked) | `finding_ask` |
+| 222 | `ask-pending` | an `asked` record of `sent` or `self` within its 24 hours that no account of either kind answers, the session not known to be gone, and no block | `wait` |
 | 223 | `account-in` | a block for this finding whose digest isn't already in `accounts` | `finding_trace` |
 | 224 | `ask-expired` | the latest ask at some level is 24 hours past (`sent` or `self`), refused, or its session gone, and no account of either kind (`by: own` or `by: reading`) answers that level | `finding_trace` |
 | 225 | `fix-pending` | an account or a reading is recorded, and some product source lacks a merged fix, or some source reads `unknown`, or a person's question is raised and not yet answered | `wait` |
@@ -658,7 +661,8 @@ the issue's own `closed_at`.
 | 227 | `stopgap-live` | closed by a product close, and `stopgaps` prints an `end=` line | `finding_close` |
 | 228 | `settled` | closed or dismissed, nothing owed | `wait` |
 | 229 | `fix-in` | traced or fix-named, and `finding_input` names a fix pull request not yet recorded | `finding_trace` |
-| 230 | `person-owed` | an account or a reading is recorded, no product source exists, no ask at any level is owed or within its 24 hours, and no `asked` record `to: person` | `finding_ask` |
+| 230 | `person-owed` | an account or a reading is recorded, no product source exists, no ask at any level is owed or unanswered within its 24 hours, and no `asked` record `to: person` | `finding_ask` |
+| 62 | `refused` | an unknown issue, a body that isn't `misbehavior/1`, an edited body, or a block for another finding | `wait` |
 
 Every row reads only the records after the finding's latest `reopened`
 record, or all of them when there is none. A reopened finding therefore owes
@@ -667,12 +671,16 @@ still names no product source; its `coord/finding.json` carries no
 `person_answer` until a new answer arrives. `finding-facts.sh` resolves
 `person_answer` from the question id in the latest `asked` record `to:
 person`, not from the tick alone, so an answer survives a failed close. A
-`closable` read applies the same binding test the writer does, and `close
---local` and `dismiss` refuse an answer to an earlier question with
-`refused=answer-mismatch`. Input that matches no row (a fix before any trace,
+`closable` read applies the same binding test the writer does. `close
+--local` and `dismiss` themselves read only records after the latest
+`reopened`, so a direct call refuses an answer to an earlier question, or any
+answer when no `asked` record `to: person` follows the reopen, with
+`refused=answer-mismatch`. A person who reopens a finding by hand runs
+`misbehavior.sh reopen --reason <text>` directly; `read --owed` lists every
+reopened finding with a step owed, so the next reconcile sends it back
+through `finding_facts` like any other. Input that matches no row (a fix before any trace,
 say) is cleared with the next edge and named in the step's output so the
 sender can resend it.
-| 62 | `refused` | an unknown issue, a body that isn't `misbehavior/1`, an edited body, or a block for another finding | `wait` |
 
 When more than one row holds, `finding-facts.sh` prints the first in this
 order: `refused`, `finding-new`, `account-in`, `fix-in`, `closable`,
@@ -733,9 +741,10 @@ order: `refused`, `finding-new`, `account-in`, `fix-in`, `closable`,
 - `reconcile-pass.sh`: adds `misbehavior.sh read --open --repo <host>` to the
   sealed report, graded measured.
 - `state-handover.sh --check`: the gap `finding-owed #<n> <step>` for each
-  finding this lineage opened that owes a step (`finding-new`, `ask-owed`,
-  `account-in`, `ask-expired`, `fix-in`, `person-owed`, `closable`,
-  `stopgap-live`); its fix is a
+  finding this lineage opened that owes a step the issue alone shows
+  (`ask-owed`, `ask-expired`, `person-owed`, `closable`, `stopgap-live`;
+  `finding-new`, `account-in` and `fix-in` hang on tick input the issue can't
+  show, so they aren't listed); its fix is a
   `misbehavior` tick naming the finding. `read --owed` includes
   product-closed findings whose stopgaps print `end=`, so a stopgap row ends
   at the first reconcile after its release, and it raises `ask-expired` once
@@ -772,7 +781,11 @@ skill calls it:
 - *Answering a source ask.* The run records its account with
   `misbehavior.sh answer` from its session's directory, at whatever state it
   is in or after `done`, and messages the block back. Nothing ticks.
-- *Told you misbehaved, with no coordinator.* The run opens the finding in
+- *Told you misbehaved, with no coordinator.* A security-relevant
+  misbehavior isn't opened at all: the run raises it to a person with
+  `shirabe question raise`, carrying no observation text, and that open
+  question in its own session is the hold until the person routes it through
+  the repository's security policy. Otherwise the run opens the finding in
   the repository it works in (`misbehavior.sh open`), renders the ask to
   itself (`ask --self`), answers it, writes the account (`via: direct`),
   traces each source with `source`, and names any correction as a
@@ -831,8 +844,12 @@ account=<canonical slot JSON>
 `share_local` is closed-local over closed, with dismissals left out of both;
 `share_dismissed` is dismissed over closed plus dismissed, so dismissing
 findings can't hide a skipped step. Security-relevant findings, held as
-Deferrals rows and never filed publicly, are outside both shares; the read
-prints how many there are as `security_held`, with no text. A search that hits GitHub's result cap or
+Deferrals rows and never filed publicly, are outside both shares whatever
+their disposition, since their fix goes through the security policy. The
+read prints how many there are as `security_held`, counted from the
+Deferrals rows on the host that holds them; on any other host it prints
+`security_held: unknown`. With nothing closed in the window, `share_local`
+prints `null` and the read exits 0. A search that hits GitHub's result cap or
 a rate limit is a failed read (exit 2), never a partial count. An issue whose
 first audit comment isn't by an accepted writer is reported as `foreign` and
 not counted.
@@ -1061,7 +1078,12 @@ repository name or path, so the ask can't leak either.
 phrased in plain words, most likely in `observed` or in an `inferred` slot
 that goes in as written beside a public quote, or a session name no list on
 the host knows, a hash of a short label can be guessed, and anyone
-with the token can write the record directly. Treating quotes and issue text
+with the token can write the record directly. Whether a misbehavior is
+security-relevant is the coordinator's judgment unless the token scan
+decides it, so a forgotten `--security` files publicly and a wrong one keeps
+a finding out of the shares; a hand `reopen` isn't authenticated beyond the
+token, so it can lower `share_local` without a fix. Local corrections are
+recorded at trace time; one applied later waits for the next trace. Treating quotes and issue text
 as data depends on the sessions reading them doing so. A person's answer
 can't be verified away from the host that holds it. And someone with merge
 rights in an allowed repository can still remove the quoted line without
