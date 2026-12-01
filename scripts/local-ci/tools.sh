@@ -26,7 +26,7 @@
 #       dots, at least two numbers, with any suffix written against it such
 #       as `-beta.1`), or nothing.
 #
-#   lci_tools_probe <tools json> <name> <cache dir> <directory> <search path> <NAME=value>...
+#   lci_tools_probe <tools json> <name> <output dir> <directory> <search path> <NAME=value>...
 #       Runs the tool's probe from <directory> through `env -i` with the
 #       assignments given, resolving a bare program name on <search path>
 #       only, and compares what it printed with the pin. Leaves:
@@ -35,17 +35,16 @@
 #         LCI_TOOL_WHY      why there is none, empty otherwise
 #       and returns 0 when the pin is met, 1 when it isn't. The pin is met
 #       only when the version found equals it, character for character: a
-#       pin is written as lci_tools_version reads the probe's output. A tool
-#       is probed once per run: the answer is kept under <cache dir> and read
-#       back on a later call. Whoever can write to <cache dir> can answer for
-#       a tool, so the runner keeps it where no unit is given a path, probes
-#       every tool before the first unit starts, and reads the answers into
-#       its own memory then (lci_tools_found), never from a file afterwards.
-#
-#   lci_tools_found <cache dir>
-#       Prints a JSON object of every tool probed so far, name to
-#       {"pinned": ..., "found": ..., "why": ...}: `found` is null for a tool
-#       with none, and `why` says why, null when a version was found.
+#       pin is written as lci_tools_version reads the probe's output.
+#       Every call runs the probe. Its output goes to <output dir>/<name>.out,
+#       which is read once, as soon as the probe has ended; no answer is kept
+#       in a file and none is read back from one, so nothing a probe or a
+#       unit writes answers for a tool. The caller keeps the three variables:
+#       the runner probes every tool before the first unit starts and builds
+#       its record of the answers from them, in its own memory.
+#       A probe whose program is a path inside the tree (written with a
+#       slash and not from the root) is never started: it would be a script
+#       of the tested commit. The map's validation refuses one first.
 #
 # Written for the bash 3.2 floor, without `set -e`.
 
@@ -68,7 +67,7 @@ lci_tools_dirs() {
         case "$seen" in *"|$path|"*) continue ;; esac
         seen="$seen|$path|"
         printf '%s\n' "$path"
-    done < <(jq -r 'to_entries[] | .value.probe[0]' <<<"$1")
+    done < <(jq -rn --argjson tools "$1" '$tools | to_entries[] | .value.probe[0]')
 }
 
 lci_tools_version() {
@@ -76,27 +75,51 @@ lci_tools_version() {
 }
 
 lci_tools_probe() {
-    local tools=$1 name=$2 cache=$3 dir=$4 path=$5 a prog out was rc
+    local tools=$1 name=$2 outdir=$3 dir=$4 path=$5 prog out was rc spec rest count
     local probe
     shift 5
-    LCI_TOOL_PINNED=$(jq -r --arg n "$name" '.[$n].version' <<<"$tools")
-    LCI_TOOL_FOUND=""; LCI_TOOL_WHY=""
-    # The answer kept from an earlier call. This trusts the files, so it is
-    # only as good as <cache dir> is private: the runner probes each tool
-    # once, before any unit, and never comes back here after a unit has run.
-    if [ -f "$cache/$name.found" ]; then
-        LCI_TOOL_FOUND=$(cat "$cache/$name.found")
-        LCI_TOOL_WHY=$(cat "$cache/$name.why")
-        [ -f "$cache/$name.met" ]
-        return $?
+    LCI_TOOL_PINNED=""; LCI_TOOL_FOUND=""; LCI_TOOL_WHY=""
+    # One checked read of the pin and the probe: the version, the number of
+    # the probe's words, then each word on a line of its own (a word holds no
+    # line break: the map's validation refuses a control character), then a
+    # closing line. The tools go in as an argument, so nothing here needs a
+    # temporary file, and a read that fails or stops short answers for no
+    # tool.
+    # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
+    if ! spec=$(jq -rn --argjson tools "$tools" --arg n "$name" '
+            $tools[$n] as $t
+            | if ($t | type) != "object" or ($t.version | type) != "string" or $t.version == ""
+                 or ($t.version | test("[[:cntrl:]]"))
+                 or ($t.probe | type) != "array" or ($t.probe | length) == 0
+                 or ($t.probe | all(type == "string" and (test("[[:cntrl:]]") | not)) | not)
+              then error("not a pin and a probe")
+              else $t.version, ($t.probe | length), $t.probe[], "end-of-pin" end') \
+        || [ -z "$spec" ]; then
+        LCI_TOOL_WHY="its pin and probe could not be read"
+        return 1
     fi
+    rest="$spec"$'\n'
+    LCI_TOOL_PINNED=${rest%%$'\n'*}; rest=${rest#*$'\n'}
+    count=${rest%%$'\n'*}; rest=${rest#*$'\n'}
+    case "$count" in
+        ""|*[!0-9]*) LCI_TOOL_WHY="its pin and probe could not be read"; return 1 ;;
+    esac
     probe=()
-    while IFS= read -r -d '' a; do probe[${#probe[@]}]=$a; done \
-        < <(jq -j --arg n "$name" '.[$n].probe[] | (., "\u0000")' <<<"$tools")
-    out="$cache/$name.out"
+    while [ "${#probe[@]}" -lt "$count" ]; do
+        probe[${#probe[@]}]=${rest%%$'\n'*}; rest=${rest#*$'\n'}
+    done
+    if [ "${rest%%$'\n'*}" != end-of-pin ] || [ "$count" -lt 1 ] || [ -z "${probe[0]}" ]; then
+        LCI_TOOL_WHY="its pin and probe could not be read"
+        return 1
+    fi
+    out="$outdir/$name.out"
     case "${probe[0]}" in
         /*) prog=${probe[0]} ;;
-        */*) prog="$dir/${probe[0]}" ;;
+        # A path inside the tree is a script of the tested commit. The map's
+        # validation refuses one; it is not started here either.
+        */*)
+            LCI_TOOL_WHY="its probe, ${probe[0]}, is a path inside the tested tree, and a script of the commit does not answer for a tool"
+            return 1 ;;
         *) prog=$(PATH=$path; type -P "${probe[0]}" 2>/dev/null) ;;
     esac
     if [ -z "$prog" ] || [ ! -f "$prog" ] || [ ! -x "$prog" ]; then
@@ -123,23 +146,10 @@ lci_tools_probe() {
             esac
         fi
     fi
-    printf '%s\n' "$LCI_TOOL_FOUND" > "$cache/$name.found"
-    printf '%s\n' "$LCI_TOOL_WHY" > "$cache/$name.why"
-    printf '%s\n' "$LCI_TOOL_PINNED" > "$cache/$name.pinned"
+    # The answer is the three variables and the return code, and nothing is
+    # written for a later call to read.
     if [ -n "$LCI_TOOL_FOUND" ] && [ "$LCI_TOOL_FOUND" = "$LCI_TOOL_PINNED" ]; then
-        : > "$cache/$name.met"
         return 0
     fi
     return 1
-}
-
-lci_tools_found() {
-    local f name out='{}'
-    for f in "$1"/*.pinned; do
-        [ -f "$f" ] || continue
-        name=${f##*/}; name=${name%.pinned}
-        out=$(jq -c --arg n "$name" --arg p "$(cat "$f")" --arg v "$(cat "$1/$name.found")" --arg w "$(cat "$1/$name.why")" \
-            '. + {($n): {pinned: $p, found: (if $v == "" then null else $v end), why: (if $w == "" then null else $w end)}}' <<<"$out") || return 1
-    done
-    printf '%s\n' "$out"
 }
