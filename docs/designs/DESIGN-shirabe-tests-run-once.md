@@ -664,6 +664,8 @@ Key assumptions:
    checks after the start window is not taken as green: `ci_monitor` sends the
    run back to `verification_plan` with a recorded `zero_checks` input, and
    `--plan` re-resolves to case 2 (`local`, exit 1) or case 3 (`none`, exit 3).
+   The same holds for a repository with a map whose head got no checks: its
+   selected commands re-resolve as case 2 or 3.
    Either way the run reaches `pr_creation` again, which finds the open pull
    request for the branch and edits its body with `gh pr edit` instead of
    creating one.
@@ -912,11 +914,13 @@ Exits say whether anything runs locally: 0, nothing does, to
 couldn't decide) and -1 (koto couldn't run it) route today to `verification`;
 they move to `verification_deferred`, so an undecided plan resolves hosted like
 any other doubt, and a head that then gets no checks takes the zero-checks
-edge. The exception is a map that exists and doesn't parse: `--plan` returns 1
-for it, and `verification` keeps Decision 2's fail-closed cannot-verify
-verdict. Each record, with the repository and local-only results, is also
-appended to a dated file under `~/.local/state/shirabe/verification-plans/`, so
-it outlives the koto session.
+edge. With `zero_checks` recorded, `--plan` never exits 2: a repository with a
+map re-resolves its selected commands as Decision 5's case 2 or 3, so the edge
+can't loop. The exception is a map that exists and doesn't parse: `--plan`
+returns 1 for it, and `verification` keeps Decision 2's fail-closed
+cannot-verify verdict. Each record, with the repository and local-only results,
+is also appended to a dated file under
+`~/.local/state/shirabe/verification-plans/`, so it outlives the koto session.
 
 **work-on.md transitions.** `verification_plan` routes exits 2, -1 and 3 as
 above. `verification`, on a `local-signoff` resolution, pushes HEAD before
@@ -1263,16 +1267,18 @@ repository is the documented default with a shared token as the maintainer's
 explicit choice, and why the independent default-branch runs stay.
 
 **The signer and its token.** The signer is an account created for this alone,
-a machine user or a GitHub App, and its token is its only credential:
-fine-grained, limited to the repositories that opt in, with "Commit statuses:
-write" and nothing else, a short expiry, and storage in the workstation's
-credential store. It isn't the `gh` login tests run under or an Actions secret,
-so a status from the signer comes from the post step unless something on the
-workstation read the token, the residual risk stated above. It never appears in
-a unit's environment, the record, the plan log or a status description, and it
-is used only in the post step after the test processes exit. The route's own
-token for reading the variable and ruleset is read-only. The checker calls the
-API with `GET` only, and a test enforces it.
+a machine user or a GitHub App, and what the workstation stores is its only
+credential: for a machine user, a fine-grained token; for a GitHub App, the
+App's private key, which mints short-lived installation tokens. Either is
+limited to the repositories that opt in, with "Commit statuses: write" and
+nothing else, and kept in the workstation's credential store; a machine user's
+token also carries a short expiry. It isn't the `gh` login tests run under or
+an Actions secret, so a status from the signer comes from the post step unless
+something on the workstation read the token, the residual risk stated above. It
+never appears in a unit's environment, the record, the plan log or a status
+description, and it is used only in the post step after the test processes
+exit. The route's own token for reading the variable and ruleset is read-only.
+The checker calls the API with `GET` only, and a test enforces it.
 
 **The switch and the maintainer-only rules.** A gate is on only when the config
 is on the default branch, the variable reads `enabled` and every aggregator is
