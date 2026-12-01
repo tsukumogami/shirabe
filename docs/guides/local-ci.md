@@ -12,9 +12,9 @@ no repository setting, and it posts nothing.
 
 **The runner executes the tested commit's scripts as you, with network
 access. It is not a sandbox.** Each check sees a stated set of variables and
-none of your shell's, which keeps results repeatable and keeps tokens out of a
-check's variables, but a check can still read any file your user can read, by
-path. Run it only on your own commits, or on commits whose scripts you have
+none of your shell's but two toolchain directories, which keeps results
+repeatable and keeps tokens out of a check's variables, but a check can still
+read any file your user can read, by path. Run it only on your own commits, or on commits whose scripts you have
 read.
 
 The runner refuses to run as root and never asks for more privilege.
@@ -52,7 +52,7 @@ more than once to run several. An id the map doesn't declare is a usage error.
 
 Prints the selected units, each one's class and whether this platform covers
 it (`covered` or `not-covered`, where a run prints the outcome), and runs
-none.
+none. It exits 0 and writes no record.
 
 ### `--shared-build <dir>`
 
@@ -90,9 +90,26 @@ the tested commit.
 A unit with `paths` runs when the change touches a path one of its globs
 matches. A unit without `paths` always runs.
 
-The map's `local_ci.repository` names the GitHub repository whose default
-branch the commit is merged with. The run stops when that branch's own map
-names another repository.
+### Which repository
+
+The commit is merged with the default branch of the GitHub repository your
+checkout pushes to: the `owner/name` that the push URL of the branch's remote
+ends with (`origin` when the branch has none configured). That comes from
+your checkout's git configuration, which a commit can't edit, so a commit
+can't choose the branch it is tested against.
+
+The map's `local_ci.repository` confirms it. The run stops with exit 2, naming
+both, when the default branch's map or the tested commit's map names another
+repository, and when neither names one. A checkout that pushes to a fork under
+another name is refused the same way: run from a checkout whose remote is the
+repository itself. A checkout with no remote can't be run from at all.
+
+### Units share one copy
+
+The units of a run share one tree and one `HOME`. What a unit builds or writes
+there is visible to the units after it, unlike hosted jobs, each of which
+starts from a fresh checkout. A unit that passes only because an earlier one
+left something behind can fail on the hosted run.
 
 ## Not covered on this platform
 
@@ -111,7 +128,8 @@ other platform's run, local or hosted, is what covers it.
 
 ## The environment a unit sees
 
-Every unit starts through `env -i`, so it sees these variables and no others:
+Every unit but a container unit starts through `env -i`, so it sees these
+variables and no others:
 
 | Variable | Value |
 |----------|-------|
@@ -120,7 +138,7 @@ Every unit starts through `env -i`, so it sees these variables and no others:
 | `TERM` | `dumb` |
 | `HOME`, `TMPDIR`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR` | directories inside the run's throwaway directory |
 | `PATH` | the directory of each pinned tool, then the system directories of the platform |
-| `RUSTUP_HOME`, `CARGO_HOME` | the toolchain manager's home directories |
+| `RUSTUP_HOME`, `CARGO_HOME` | your own value when your shell sets one; otherwise the toolchain manager's default directory under your home when it exists; otherwise unset |
 | `LOCAL_CI_SHARED_BUILD` | the `--shared-build` directory, only when the option is given |
 | the map's `local_ci.env` | as written |
 | the unit's own `env` | as written, after `local_ci.env` |
@@ -135,14 +153,17 @@ map that sets one of those is refused before any unit starts. `GH_CONFIG_DIR`,
 `XDG_CONFIG_HOME` and `CI` are not reserved, so a map can set them, and a
 value given there replaces the one in the table.
 
-Nothing from your shell reaches a unit: not a token variable, not your search
-path beyond the pinned tools' directories.
+Nothing else from your shell reaches a unit: not a token variable, not your
+search path beyond the pinned tools' directories. The exception is the row
+above for `RUSTUP_HOME` and `CARGO_HOME`, which carry your shell's values when
+it sets them, so that a unit finds the toolchains you have installed.
 
 ### Tool pins
 
 A unit's `tools` names entries of the map's `tools` section, each a pinned
 `version` and a `probe` command that prints the installed version. Before the
-unit runs, the runner starts the probe and compares. A unit whose tool is
+unit runs, the runner starts the probe and compares: the version it prints
+has to equal the pin exactly, so a pin of `1.7` is not met by `1.7.1`. A unit whose tool is
 missing or at another version is not run, and its line names the tool, the
 pinned version and what was found. The runner installs nothing and puts no
 other version in the tool's place: install the pinned version yourself and put
@@ -161,6 +182,12 @@ disposable container from docker or podman, with the throwaway directory
 mounted, not privileged and with no runtime socket. With neither runtime on
 the search path the unit is not run.
 
+A container unit does not start through `env -i`. The container runtime
+starts it, and the runner hands the runtime each variable of the table as an
+environment flag, except `PATH`, `RUSTUP_HOME` and `CARGO_HOME`. The unit
+therefore has the image's own search path and toolchain, and nothing of the
+host's.
+
 Under a rootful runtime a container unit can leave files owned by another
 user in the throwaway directory. The run can't remove those; it says so and
 leaves the directory, which you remove yourself.
@@ -170,7 +197,7 @@ leaves the directory, which you remove yourself.
 | Code | Meaning |
 |------|---------|
 | 0 | every selected unit passed or is not covered on this platform |
-| 1 | a unit failed |
+| 1 | a unit failed; also when another unit of the same run was not run, so a run with both a failed and a not-run unit exits 1 |
 | 2 | usage error, or no usable map; also a run that can't be set up (started as root, a directory of the runner's that is a symbolic link or another user's, a git too old to build the merge, a remote or URL that doesn't answer, a commit with no history in common with the default branch) |
 | 10 | the branch has no pushed head |
 | 11 | the local head differs from the pushed head |
@@ -193,8 +220,11 @@ back, writes no record, and ends with the shell's status for the signal.
 
 The three defaults are defined in `scripts/local-ci/slots.sh`. The free-disk
 figure is read from the invoking checkout before anything is cloned and
-checked again against the default branch's map after the fetch, so a commit
-can't lower it. shirabe's map sets `min_free_gb` to 5.
+checked again after the fetch against the `local_ci` section the run uses
+(the default branch's, or the tested commit's when the default branch has
+none), so a commit can't lower it. A section that names no figure stands for
+the 5 GB default there too, not for none. shirabe's map sets `min_free_gb`
+to 5.
 
 A unit's own deadline is its `timeout_secs`, 1800 seconds when it names none.
 
@@ -212,8 +242,9 @@ you started the run from are not written to.
 
 ## The report and the record
 
-A report prints the environment set, then the tested commit, the default
-branch's commit, the merge commit and the platform, then one line per unit:
+A report prints the environment set, then the tested commit, the repository,
+the default branch's commit and the URL it was fetched from, the merge commit
+and the platform, then one line per unit:
 
 ```text
 unit check-sentinel                   neutral      passed          1s
@@ -221,15 +252,35 @@ unit check-status-words-test          linux-bound  passed          2s
 ```
 
 Each line has the unit's id, class, outcome (`passed`, `failed`, `not-run`,
-`not-covered`) and duration, and a `not-run` or `not-covered` line ends with
-the reason. After the units come whether shared build output was used, the
-record's path and the total wall time. The last 200 lines a failed unit
-printed go to standard error.
+`not-covered`) and duration. A `failed`, `not-run` or `not-covered` line ends
+with the reason; a failed unit's is its exit status, or that it timed out or
+was stopped for starting too many processes. After the units come whether
+shared build output was used, the record's path and the total wall time. The
+last 200 lines a failed unit printed go to standard error.
 
-Each run that finishes writes one JSON record, mode 0600: the two commits,
-the platform, the variable names, the tool versions found, each unit's
-outcome and duration, the shared-build flag and the total time. It holds no
-unit output. Records are not pruned.
+Two variables exist for the runner's own tests, and a report says so when
+either is set: `LOCAL_CI_GITHUB_URL` replaces `https://github.com` in the URL
+the default branch is fetched from, and `LOCAL_CI_PLATFORM` replaces the
+platform the machine reports. A run made under either is not a result for the
+real repository or platform.
+
+Each run that finishes writes one JSON record, mode 0600. It holds:
+
+- the three commits: the tested one, the default branch's and the merge
+  commit the units ran on;
+- `repository`, and `default_url`, the URL the default branch was fetched
+  from, with `github_url_overridden`;
+- `platform`, with `platform_override` and `platform_uname` (what the machine
+  reports) so an overridden platform can be told from a real one;
+- `selection`: `{"mode": "paths"}` when the change's paths chose the units,
+  or `{"mode": "named", "units": [...]}` with the ids given to `--unit`;
+- the variable names, and the tool versions found;
+- one line per unit: `id` as the map writes it, `platform` for a leg of a
+  `per-platform` unit (the `<id>@<platform>` form is the report's only),
+  `class`, `outcome`, `duration_secs` and `reason`;
+- the shared-build flag, the exit code and the total time.
+
+It holds no unit output. Records are not pruned, and `--list` writes none.
 
 ## shirabe's seed units
 

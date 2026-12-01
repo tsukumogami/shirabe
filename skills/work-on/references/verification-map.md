@@ -178,8 +178,15 @@ because a reader that predates it ignores an unknown top-level field.
 checks so that one command, `scripts/local-ci.sh`, can run the same checks on a workstation,
 and so that `scripts/check-ci-coverage.sh` can fail when the workflows and the map stop
 agreeing. Their readers are those two scripts and `scripts/ci-coverage-lib.sh`, which holds
-them to the field rules below; the rules themselves are defined once, in
-`scripts/local-ci/units.sh`.
+them to the field rules below. The rules for each field's shape are defined once, in
+`scripts/local-ci/units.sh`. Two defaults are not there: a unit's `timeout_secs` and
+`max_procs` come from `skills/work-on/scripts/verification-lib.sh`, which gives a command of
+the gate the same ones.
+
+Four fields are reserved: `tree_only`, `sliced_by`, a tool's `sha256` and `local_ci.setup`.
+Each is checked for its shape (`local_ci.setup` by the drift check, the other three by
+`units.sh`), and the runner doesn't read any of them yet. They record what a later reader
+needs, and a map can carry them now.
 
 The gate reads none of the four. A map that carries them selects the same commands and
 settles on the same verdict as the same map without them, and a supervisor installed before
@@ -199,17 +206,17 @@ arguments.
 | Field | Type | Default | Meaning |
 |-------|------|---------|---------|
 | `id` | string | required | The unit's name: letters, digits, dots, underscores and dashes, starting with a letter or digit. No two units share one. |
-| `run` | array of strings | required | The argv, started from the repository root with no shell. `run[0]` is a script in the repository. |
+| `run` | array of strings | required | The argv, started from the repository root with no shell. `run[0]` is a script in the repository. No element holds a control character. |
 | `class` | string | `linux-bound` | Which platforms a run has to cover; one of the three classes below. |
 | `reason` | string | absent | Why the class is right. A `neutral` unit must give one that isn't empty. |
 | `tools` | array of names | `[]` | The entries of the map's `tools` section the unit needs. Each name must be pinned there. A unit whose tool is missing or at another version is not run. |
-| `tree_only` | boolean | `true` | Whether the unit's result depends on the tested tree alone. `false` marks a unit that also reads something outside it, an advisory database for example, so the same commit can give another result later. |
+| `tree_only` | boolean | `true` | Reserved: validated, not yet read by the runner. Whether the unit's result depends on the tested tree alone. `false` marks a unit that also reads something outside it, an advisory database for example, so the same commit can give another result later. |
 | `paths` | array of globs | absent | The unit runs only when the change touches a matching path; absent, it always runs. It is the hosted workflow's pull-request path filter, the same globs in the same order, and absent where the workflow has none. |
-| `sliced_by` | string | absent | The environment variable hosted jobs set to split this unit across several jobs. The local runner runs the unit whole. |
+| `sliced_by` | string | absent | Reserved: validated, not yet read by the runner, which runs the unit whole. The environment variable hosted jobs set to split this unit across several jobs. |
 | `container` | string | absent | An image named by digest (`<name>@sha256:<64 hex digits>`), for a unit that needs root. The runner starts the unit in a disposable container from that image and reports it as not run when there is no container runtime. A unit with a `container` declares no `tools`: the image is its pin. |
 | `env` | object | `{}` | Variables added to the unit's environment after `local_ci.env`: names to one-line strings. |
-| `timeout_secs` | integer | `1800` | The unit's deadline in seconds, from 1 to `3600`. |
-| `max_procs` | integer | `256` | The most processes the unit's process group may hold at once. |
+| `timeout_secs` | integer | `1800` | The unit's deadline in seconds, from 1 to `3600`. The default is `verification-lib.sh`'s. |
+| `max_procs` | integer | `256` | The most processes the unit's process group may hold at once. The default is `verification-lib.sh`'s. |
 
 The three classes:
 
@@ -253,21 +260,22 @@ one tool:
 | Field | Type | Required | Meaning |
 |-------|------|----------|---------|
 | `version` | string | yes | The version a unit that names the tool runs with. |
-| `probe` | array of strings | yes | The argv that prints the installed version, for example `["cargo", "nextest", "--version"]`. |
-| `sha256` | string | no | The digest of the downloaded archive, 64 hex digits, for a tool an install script downloads. |
+| `probe` | array of strings | yes | The argv that prints the installed version, for example `["cargo", "nextest", "--version"]`. No element holds a control character. |
+| `sha256` | string | no | Reserved: validated, not yet read by the runner. The digest of the downloaded archive, 64 hex digits, for a tool an install script downloads. |
 
-The runner installs nothing. Before a unit runs it starts each named tool's probe and
-compares what it prints with `version`; a tool that is missing or at another version leaves
-the unit not run.
+The runner installs nothing. Before a unit runs it starts each named tool's probe, reads the
+first version-shaped word of what it prints (digits and dots, with any suffix written against
+them), and requires that word to equal `version` exactly: `1.7` is not met by `1.7.1`. A
+tool that is missing or at another version leaves the unit not run.
 
 ### `local_ci`
 
 | Field | Type | Meaning |
 |-------|------|---------|
-| `repository` | string (`owner/name`) | The GitHub repository whose default branch the tested commit is merged with. |
+| `repository` | string (`owner/name`) | The GitHub repository the map is for. The runner merges the tested commit with the default branch of the repository the invoking checkout pushes to, read from its remote's push URL, and this field confirms it: a run stops when the default branch's map or the tested commit's names another repository, or when neither names one. |
 | `env` | object | Variables every unit sees: names to one-line strings. Neither it nor a unit's `env` may set `PATH`, `HOME`, `TMPDIR`, `BASH_ENV`, `ENV`, or a name starting `LD_` or `DYLD_`. |
 | `min_free_gb` | integer | The free disk a run needs before it clones anything, in whole gigabytes from 0 to 100000. `5` when absent. |
-| `setup` | array of argument arrays | Commands a hosted job runs to prepare itself that are no check, an install script for example. The drift check accepts a step that runs one; the local runner doesn't run them. |
+| `setup` | array of argument arrays | Reserved: checked by the drift check, not read by the runner. Commands a hosted job runs to prepare itself that are no check, an install script for example. The drift check accepts a step that runs one; the local runner doesn't run them. |
 
 ### What the drift check holds
 
