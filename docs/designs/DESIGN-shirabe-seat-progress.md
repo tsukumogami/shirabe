@@ -735,8 +735,8 @@ per holder session the producer already reads. It returns, for the session
 (and the sessions it continues), each question it raised and each question it
 passed up (found from the `readdress` entries in its own session), with the
 fields given under Key Interfaces, and it finds pass-ups and answers through
-a lookup keyed by the question, never a sweep of the store. No koto issue
-tracks this read; this design names it as a koto change the cells wait on.
+a lookup keyed by the question, never a sweep of the store. This design
+names it as a koto change the cells wait on, tracked as tsukumogami/koto#852.
 
 *The cell.* For each open question, every seat that appears in its history
 other than as the current addressee is blocked by it. The raiser's seat reads
