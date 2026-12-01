@@ -59,7 +59,9 @@
 #                 once <timeout secs> have passed, and with KILL at once when
 #                 the group holds more than <max procs> processes. Whatever
 #                 the outcome, the group is killed before it returns, so
-#                 nothing the command started outlives the call. It leaves:
+#                 nothing the command started outlives the call. Job
+#                 control is on for the launch alone, and the caller's own
+#                 setting is back before the call returns. It leaves:
 #                   VL_PID            the command's pid, which is its group
 #                   VL_STATUS         the command's wait status
 #                   VL_TIMED_OUT      true when it was stopped at the limit
@@ -80,7 +82,10 @@
 #   verification_exec_stop
 #                 stops the group verification_exec is running, with the same
 #                 TERM, then KILL, as a command past its limit; nothing when
-#                 none is running. For a caller's signal trap: the command has
+#                 none is running. It reads the group from this shell's
+#                 variables, so it works only in the shell that called
+#                 verification_exec, never from a subshell or a command
+#                 substitution. For a caller's signal trap: the command has
 #                 its own process group, so a signal sent to the caller never
 #                 reaches it, and a caller that exits without this leaves the
 #                 command and everything it started running.

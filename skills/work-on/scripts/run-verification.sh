@@ -354,7 +354,8 @@
 # order): a failed record exits 1, a timed-out one exits 5 when the
 # hosted-of-record route is open and 4 when it isn't.
 #
-# The bound on each command: its own process group and its own deadline
+# The bound on each command (verification-lib.sh's verification_exec is the
+# code): its own process group and its own deadline
 # (timeout_secs; TERM to the group, then KILL), and a watchdog that counts the
 # group's processes and kills the group when the count passes max_procs. Where
 # `systemd-run --user --scope` works, the command also runs in a scope with
@@ -1119,12 +1120,12 @@ supervise() {
               detail: "the supervisor stopped before every command ran", finished_at: $fin, commands: .}' "$SUP_ENTRIES")"
         rm -f "$SUP_LOCK" "$SUP_ENTRIES"
     }
+    trap finish EXIT
     # A signal that stops the supervisor stops the running command too. The
     # command has its own process group, so nothing sent to the supervisor
-    # reaches it, and exiting without this left it and everything it started
-    # running after the supervisor was gone. The same TERM, then KILL, as a
-    # command past its deadline.
-    trap finish EXIT
+    # reaches it, and exiting without verification_exec_stop left it and
+    # everything it started running after the supervisor was gone. It sends
+    # the same TERM, then KILL, as a command past its deadline gets.
     trap 'verification_exec_stop; exit 1' HUP INT TERM
 
     cd "$ROOT" || exit 1
