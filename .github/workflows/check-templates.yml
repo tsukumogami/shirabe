@@ -4,8 +4,9 @@ name: Check templates
 # call, so it keeps a job of its own here. The other template checks
 # (interpolation, directives, init sites, decider declarations) are entries
 # of scripts/ci/static-checks.list, which the static-checks job of
-# ci-static.yml runs, and the same suite runs on the bash 3.2 floor there
-# (`scripts/check-bash-floor.sh templates`).
+# ci-static.yml runs. That job also runs the same suite on the bash 3.2
+# floor, in the list's `floor` entry (`scripts/check-bash-floor.sh templates`
+# runs it from a checkout).
 
 on:
   pull_request:

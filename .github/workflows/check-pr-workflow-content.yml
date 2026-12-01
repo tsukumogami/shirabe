@@ -32,8 +32,9 @@ on:
       - 'scripts/lib/suite-run.sh'
       - 'scripts/lib/suite-run_test.sh'
       - 'scripts/run-suites.sh'
-      # The filter the second job needed, kept so this job starts on the
-      # changes it always started on.
+      # Paths the two guards now in static-checks.list read. This job
+      # started on them while those guards ran in this workflow, and the
+      # lines stay so it starts on the changes it always started on.
       - '.github/workflows/**'
       - 'scripts/check-suite-slices.sh'
       - 'scripts/check-suite-slices_test.sh'

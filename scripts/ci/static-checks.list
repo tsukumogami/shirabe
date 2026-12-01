@@ -14,7 +14,20 @@
 # whose parts are reported apart, is several entries named `<job>@<part>`.
 # The paths are the former workflow's filter, the workflow file's own path
 # included: the record holds it, and a change under .github/workflows/ runs
-# every entry anyway.
+# every entry anyway. So a glob that names a workflow file which no longer
+# exists is the record's, not a leftover; the guard fails an entry without it.
+#
+# Some of those job names say little alone. `consistency` is the koto
+# minimum's, `test` the coordination gate refs', `check` the Jev criteria's,
+# `suite` the review shadow's, `runner` the bash floor runner's own suite,
+# `floor` and `bash-floor` the docker bash 3.2 floor. The section headings
+# below say which checks each group holds.
+#
+# A new check that needs only a checkout goes here as a new entry: a name of
+# its own that says what it checks (the record has no row for it, so nothing
+# holds its name), the events it runs on, the paths that can change its
+# result or `*`, and its command. An entry that runs a `*_test.sh` under
+# scripts/ is what scripts/check-ci-layout.sh counts as running that suite.
 #
 # What the job hands a command, each with a value a local run falls back on:
 #   CI_BASE_SHA  the pull request's base commit, or the commit a push to main
@@ -95,7 +108,13 @@ fixture-rule | pr,push | scripts/ablation/**,scripts/run-evals.sh,scripts/run-ev
 check | pr,push | scripts/jev-criteria/**,references/rule-registry.json,references/jev-criteria.md,docs/guides/jev-criteria.md,scripts/rule-registry.sh,scripts/rule-registry_test.sh,scripts/review-shadow/**,scripts/jev-withhold.sh,scripts/jev-withhold_test.sh,scripts/bash-floor/jev-withhold.list,skills/*/koto-templates/**,koto-templates/**,scripts/doc-criteria/**,references/doc-criteria.json,skills/work-on/scripts/review-level.sh,skills/work-on/references/review-level-rules.tsv,.github/workflows/check-jev-criteria.yml | - | export PYTHONDONTWRITEBYTECODE=1; python3 scripts/jev-criteria/test_jev_criteria.py -v && python3 scripts/doc-criteria/test_slice.py -v && python3 scripts/jev-criteria/jev_criteria.py check --base "$(git merge-base "${CI_BASE_SHA:-origin/main}" HEAD)"
 
 # -- the rule registry: the checks against the merge base, then the suites ----
-# -- of scripts/bash-floor/rule-registry.list, which ran as four slices -------
+# -- of scripts/bash-floor/rule-registry.list, one entry each ------------------
+# These suites also still run on Linux in .github/workflows/check-rule-registry.yml,
+# in four slices, so for now they run twice. That job has a macOS leg whose
+# matrix scripts/check-macos-floor-legs.sh and scripts/check-suite-slices.sh
+# pin, so its Linux leg can't be removed alone; the change that moves the
+# macOS legs into a workflow of their own ends the duplicate. Until then a
+# suite added to scripts/bash-floor/rule-registry.list needs an entry here.
 test-rule-registry | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | base=$(git merge-base "${CI_BASE_SHA:-origin/main}" HEAD) && scripts/check-rule-registry.sh --base "$base" && scripts/check-rule-registry-adoption.sh "$base"
 test-rule-registry@check-rule-registry_1 | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/check-rule-registry_1_test.sh
 test-rule-registry@check-rule-registry_2 | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/check-rule-registry_2_test.sh
