@@ -652,12 +652,12 @@ the issue's own `closed_at`.
 | Code | Verdict | When | Edge |
 |---|---|---|---|
 | 220 | `finding-new` | an observation in `finding_input`: a new one with `finding` empty, or a recurrence of the issue `finding` names | `finding_open` |
-| 221 | `ask-owed` | an issue with no `asked` record, or a told-by step one level up owed (the latest account reads `told_by: brief`, no ask exists at the next level, and fewer than three levels are asked) | `finding_ask` |
+| 221 | `ask-owed` | not yet closed or dismissed, and either no `asked` record or a told-by step one level up owed (the latest account reads `told_by: brief` and names no product source, no ask exists at the next level, and fewer than three levels are asked) | `finding_ask` |
 | 222 | `ask-pending` | an `asked` record of `sent` or `self` within its 24 hours that no account of either kind answers, the session not known to be gone, and no block | `wait` |
 | 223 | `account-in` | a block for this finding whose digest isn't already in `accounts` | `finding_trace` |
-| 224 | `ask-expired` | the latest ask at some level is 24 hours past (`sent` or `self`), refused, or its session gone, and no account of either kind (`by: own` or `by: reading`) answers that level | `finding_trace` |
-| 225 | `fix-pending` | an account or a reading is recorded, and some product source lacks a merged fix, or some source reads `unknown`, or a person's question is raised and not yet answered | `wait` |
-| 226 | `closable` | not yet closed or dismissed, and at least one product source exists and every one passes the product check, or a person's answer bound to this finding's question is cited | `finding_close` |
+| 224 | `ask-expired` | not yet closed or dismissed, and the latest ask at some level is 24 hours past (`sent` or `self`), refused, or its session gone, and no account of either kind (`by: own` or `by: reading`) answers that level | `finding_trace` |
+| 225 | `fix-pending` | not yet closed or dismissed, an account or a reading is recorded, and some product source lacks a merged fix, or some source reads `unknown`, or a person's question is raised and not yet answered | `wait` |
+| 226 | `closable` | not yet closed or dismissed, and at least one product source exists, every one passes the product check and no source reads `unknown`, or a person's answer bound to this finding's question is cited | `finding_close` |
 | 227 | `stopgap-live` | closed by a product close, and `stopgaps` prints an `end=` line | `finding_close` |
 | 228 | `settled` | closed or dismissed, nothing owed | `wait` |
 | 229 | `fix-in` | traced or fix-named, and `finding_input` names a fix pull request not yet recorded | `finding_trace` |
@@ -699,8 +699,9 @@ order: `refused`, `finding-new`, `account-in`, `fix-in`, `closable`,
   the same observation never files twice. `queued` means GitHub couldn't take
   the write, or the finding is security-relevant (`open --security`, which
   covers an observation whose text trips the token scan: a plain `open`
-  prints `refused=security` for that hit and `refused=scan <why>` for any
-  other), and the coordinator wrote a Deferrals row `misbehavior:
+  prints `refused=security` for that hit, which maps to the outcome
+  `queued` once `open --security` has run, and `refused=scan <why>` for any
+  other, which maps to `refused`), and the coordinator wrote a Deferrals row `misbehavior:
   <observed>` (`misbehavior: security`, with no observation text, for a
   security-relevant one, which it also raises to a person with `shirabe
   question raise`) and goes to `record`, where
@@ -922,8 +923,9 @@ that shows it.
   starts a coordinator in a freshly set-up workspace on a scratch repository,
   ticks `wait` with `event: misbehavior` about a worker, and watches the run
   pass `finding_open` and `finding_ask` (the worker receives the
-  `=== SOURCE ASK ===` message) and stop at `fix-pending` instead of
-  `finding_close` while only a stopgap is recorded.
+  `=== SOURCE ASK ===` message) and, since the scenario's account names a
+  product source, stop at `fix-pending` instead of `finding_close` while
+  only a stopgap is recorded.
   `skills/coordinate/scripts/coordinate-finding_engine_test.sh`, run from a
   clone, drives the same routes with a stubbed `gh`.
 - **A fresh session doesn't repeat it.** Once the fix is released, the
