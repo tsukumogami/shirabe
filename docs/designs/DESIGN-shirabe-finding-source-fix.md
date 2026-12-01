@@ -403,7 +403,8 @@ In `coordinate`, `wait` gains the event `misbehavior` and a string field
 `finding`. The event leads to a check state, `finding_facts`, whose verdict
 routes to one of four write states (`finding_open`, `finding_ask`,
 `finding_trace`, `finding_close`). Each returns to `finding_facts`, with
-three exceptions: an open GitHub couldn't take goes to `record` as an
+four exceptions: a stopgap end that refuses goes to `wait` as
+`end_refused` once the hold is recorded, an open GitHub couldn't take goes to `record` as an
 undisposed Deferrals row (as does a security-relevant one, which is never
 filed publicly), an open whose text the scan refused goes to `wait`
 to be restated, and a close whose read failed goes to `wait` for the
@@ -533,9 +534,9 @@ write nothing:
 | Session (koto: writes only to the caller's own session; `check` reads another's) | `ask --repo R --finding N [--record --session S] [--self \| --to dispatcher]` | renders the fixed ask from the issue's fields and prints it with `ask=sha256:<hex>`; `--record` also records the coordinator's judgment `what="source ask <id>"` in S; without it, reads only |
 | | `answer --finding <id> --ask sha256:<hex> --slots <file>` | records the session's account as a koto judgment in the session it runs from and prints the `=== SOURCE ACCOUNT ===` block |
 | | `check --session S --block <file> --ref <hash>` | read-only; prints `mark=checked`, `mark=unchecked <why>` or `mark=refused <why>`; refuses a decider that is S itself or S's harness unless the ask in the block was sent to S (a self-ask, including a told-by step up to the brief's author) |
-| GitHub writer (the finding's issue) | `open [--recurs <n>] [--security]` (prints `opened=<n>`; with `--security` it writes nothing to GitHub and only confirms the hold, printing `refused=security`), `asked`, `account --block <file>` or `account --reading <file>`, `source`, `stopgap`, `fix`, `close --product` or `close --local --answer <id>`, `dismiss --answer <id>`, `reopen` | each appends one record and one audit comment; `account --block` runs `check` first; `close` takes `--dry-run` |
+| GitHub writer (the finding's issue) | `open [--recurs <n>] [--security]` (prints `opened=<n>`; with `--security` it writes nothing to GitHub and only confirms the hold, printing `refused=security`), `asked`, `account --block <file>` or `account --reading <file>`, `source`, `stopgap [--end-refused s<n> --why <text>]`, `fix`, `close --product` or `close --local --answer <id>`, `dismiss --answer <id>`, `reopen` | each appends one record and one audit comment; `account --block` runs `check` first; `close` takes `--dry-run` |
 | Reader | `read --since D --until D [--owner O \| --repo R]`, `read --open --repo R` (open findings, and product-closed ones whose stopgaps still print `end=`), `read --finding N --json`, `read --owed --opener <hash> --session S` (reads S's Standing rows for `end=` and resolves a raised question's answer on this host, so a lost `answer` tick still reads `closable`) | rebuilds each record from its audit comments, re-runs the product check, and prints the result |
-| | `stopgaps --finding N --session S` | one line per stopgap: `end=s<n>` (the Standing rule row whose normalized words match the stopgap's digest in the reading lineage, once a published release holds the fix and the running version is at or past it), `keep=s<n> unreleased <owner/repo>` or `keep=s<n> not-installed <owner/repo>`, or `owner=memory <label>` / `owner=rule-file <label>` for a correction only its owner can remove; `end=` is printed only for a product close, and a locally closed finding prints `keep=s<n> local-close`, so the only correction in place is never ended |
+| | `stopgaps --finding N --session S` | one line per stopgap: `end=s<n>` (the Standing rule row whose normalized words match the stopgap's digest in the reading lineage, once a published release holds the fix and the running version is at or past it), `keep=s<n> unreleased <owner/repo>` or `keep=s<n> not-installed <owner/repo>`, or `owner=memory <label>` / `owner=rule-file <label>` for a correction only its owner can remove; `end=` is printed only for a product close, and a locally closed finding prints `keep=s<n> local-close`, so the only correction in place is never ended; a row whose `--end` refused prints `keep=s<n> end-refused` |
 
 A structure test pins two rules: only `misbehavior.sh` writes an issue
 carrying the `misbehavior-finding` label, and only its `answer` and
@@ -563,8 +564,8 @@ carrying the `misbehavior-finding` label, and only its `answer` and
   ],
   "sources": [
     {"seq": 4, "source": "skill <owner/repo> <path> <commit> #L<a>-L<b>", "from": "account 3",
-     "checked": "forge", "fix": {"repository": "<owner/repo>", "pr": 0, "author": null,
-                                 "merge_commit": null, "merged_at": null}}
+     "checked": "forge", "fixes": [{"repository": "<owner/repo>", "pr": 0, "author": null,
+                                   "merge_commit": null, "merged_at": null}]}
   ],
   "stopgaps": [
     {"seq": 5, "stopgap": "brief <label> sha256:<64 hex>",
@@ -619,7 +620,7 @@ named. The Standing grammar itself doesn't change.
 | `account` | unchanged | `by: own` only from a block marked `checked` or `unchecked`; `by: reading` the coordinator |
 | `source` | traced, once every source is a product or local form and none reads `unknown` | the coordinator or the run; forge-checked |
 | `stopgap` | unchanged; never closes | the coordinator or the run |
-| `fix` | fix-named, once every product source names a pull request | the coordinator or the run; the pull request must be in that source's repository |
+| `fix` | fix-named, once every product source names a pull request | the coordinator or the run; the pull request must be in that source's repository. `fix` appends to the source's `fixes` list and never replaces an entry, so a corrective pull request after one that merged but fails the product check is a second entry; a source passes when any one of its fixes passes, and `refused=` names the latest entry's failure |
 | `closed` (product) | closed-product | anyone who runs the check |
 | `closed` (local) | closed-local | only with a person's answer, cited by id |
 | `dismissed` | dismissed: not a misbehavior | only with a person's answer |
@@ -628,8 +629,8 @@ named. The Standing grammar itself doesn't change.
 A misbehavior that comes back after a product close opens a new issue with
 `recurs: <owner/repo>#<n>`; one that comes back while the finding is open adds
 an `opened` record to it, and one that comes back after a local close or a
-dismissal reopens it. A finding's close time is the latest `merged_at`
-across its fixes, or the time of the person's answer for a local close, never
+dismissal reopens it. A finding's close time is the latest, across its product sources, of each
+source's earliest `merged_at` among the fixes that pass the product check, or the time of the person's answer for a local close, never
 the issue's own `closed_at`.
 
 **`coordinate` template** (`skills/coordinate/koto-templates/coordinate.md`):
@@ -722,7 +723,8 @@ order: `refused`, `finding-new`, `account-in`, `fix-in`, `closable`,
   coordinator's reading through `ask-expired`. On `person-owed` it raises the
   question with `shirabe question raise` and writes `asked --to person
   --question <id>`, outcome `raised`.
-- `finding_trace`: accepts `traced: written`, back to `finding_facts`. When
+- `finding_trace`: accepts `traced: written`, back to `finding_facts`; a
+  write the script refused still reports `written`, and the re-read decides. When
   it names no product source, or leaves one reading `unknown`, the next read is `person-owed`. The
   directive covers `account --block` when a block arrived, `account
   --reading` in the cases Decision 1 names, one `source` per candidate
@@ -731,8 +733,9 @@ order: `refused`, `finding-new`, `account-in`, `fix-in`, `closable`,
   `fix` naming the pull request. A fix reaches the coordinator as a
   `misbehavior` tick whose `report` names it, sent by whoever opened the pull
   request or by the coordinator when its own reconcile pass sees one.
-- `finding_close`: accepts `closed: written | refused | read_failed`.
-  `written` and `refused` go back to `finding_facts`; `read_failed` (the
+- `finding_close`: accepts `closed: written | refused | end_refused |
+  read_failed`. `written` and `refused` go back to `finding_facts`;
+  `end_refused` goes to `wait`; `read_failed` (the
   script exited 2) goes to `wait`, and the reconcile gap raises the finding
   again. On `closable` it runs `close --product`, or `close --local
   --answer <id>` / `dismiss --answer <id>` by the `choice` in
@@ -740,10 +743,14 @@ order: `refused`, `finding-new`, `account-in`, `fix-in`, `closable`,
   the GitHub issue as completed, and a dismissal closes it as not planned;
   the record, not the issue state, is what every read trusts. On `stopgap-live` it runs `stopgaps` and then
   `state-stored-set.sh --end s<n> --by <session>` for each `end=` line; an
-  ended row prints no `end=` line again, so `stopgap-live` stops. `refused`
-  covers the race where the script printed `refused=<reason>`; the re-read
-  decides, except that a refused `--end` goes to `wait` like `read_failed`,
-  so a row that won't end can't loop.
+  ended row prints no `end=` line again, so `stopgap-live` stops. When
+  `--end` refuses, it runs `misbehavior.sh stopgap --end-refused s<n>
+  --why <text>`, which appends a `stopgap` record marking that row held, and
+  reports `end_refused`; `stopgaps` then prints `keep=s<n> end-refused` for
+  it, so `stopgap-live` stops firing and the finding leaves the `finding-owed`
+  gap and the `findings` blocker. A person ends the row by hand. `refused`
+  covers the race where a `misbehavior.sh` write printed `refused=<reason>`;
+  the re-read decides.
 
 **`coordinate` scripts and prose:**
 
