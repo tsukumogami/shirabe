@@ -10,6 +10,8 @@
 #                      "decisions content write", optionally followed by
 #                      "|<code>|<error>" and "|<field>"; a matching call
 #                      prints a koto-shaped refusal and exits 2
+#   fail-exit          the exit every refusal the stand-in prints gives
+#                      instead of 2 (koto itself refuses with 4)
 #   origin/<session>   the JSON `session origin <session>` prints
 #   attempts/<session> the JSON `decisions attempts --in|--at <session>` prints
 #   attempts-awaiting/<session> the same with --awaiting-review, when given
@@ -39,11 +41,12 @@
 #                      "<prefix>|<seconds>": the call sleeps that long, then
 #                      answers as usual; the first matching line counts
 #   deadline-flag      present: the stand-in offers koto's read deadline
-#                      flag (`--deadline-secs <n>`, tsukumogami/koto#846).
+#                      flag (`--deadline-secs <n>`, tsukumogami/koto#855).
 #                      `decisions <cmd> --help` lists it, and a call that
 #                      carries it and matches `sleep` stops after <n> seconds
-#                      with exit 124 and code deadline_exceeded instead of
-#                      hanging. Absent: the help does not list it.
+#                      instead of hanging, as koto does: exit 4, one JSON
+#                      line on stdout with code read_deadline, nothing on
+#                      stderr. Absent: the help does not list it.
 # <key> is the identity with its "/" replaced by "_". A session's id is
 # "sid-<session name>".
 #
@@ -107,8 +110,11 @@ if [ -f "$D/sleep" ]; then
             "$line"*)
                 if [ -n "$deadline" ]; then
                     sleep "$deadline"
-                    printf '{"code":"deadline_exceeded","command":"standin","error":"the read passed its %s-second deadline","field":null}\n' "$deadline"
-                    exit 124
+                    command="$1 $2"
+                    if [ "$2" = content ]; then command="$command ${3:-}"; fi
+                    printf '{"error":"koto %s did not finish within %s s: the bucket did not answer for 1 of the 1 sessions it was asked about","code":"read_deadline","command":"%s","deadline_secs":%s,"sessions_asked":1,"sessions_unanswered":1}\n' \
+                        "$command" "$deadline" "$command" "$deadline"
+                    exit 4
                 fi
                 exec sleep 60
                 ;;
@@ -134,6 +140,7 @@ refuse() { # refuse <code> <error> [field]
     else
         printf '{"code":"%s","command":"standin","error":"%s","field":null}\n' "$1" "$2"
     fi
+    if [ -f "$D/fail-exit" ]; then exit "$(cat "$D/fail-exit")"; fi
     exit 2
 }
 
