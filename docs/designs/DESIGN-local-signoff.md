@@ -440,10 +440,10 @@ Key assumptions:
 #### Chosen: A guard job at the head of koto's release workflow
 
 The release workflow gains a first job that every build job needs. It runs an
-entry script that lists the check runs on the tagged commit, selects the
-required check's run reported by GitHub Actions for a push event, waits a
-bounded time while that run is in progress, and exits non-zero unless its
-conclusion is success. Publishing binaries is the one irreversible step, and
+entry script that requires the tagged commit to be reachable from the default
+branch, lists the check runs on it, selects the required check's run reported
+by GitHub Actions for a push event on that branch, waits a bounded time while
+that run is in progress, and exits non-zero unless its conclusion is success. Publishing binaries is the one irreversible step, and
 the guard sits in front of it whether the tag came from the release
 preparation workflow or was pushed by hand. It costs nothing on the
 pull-request path and edits the release workflow, not the pull-request
@@ -666,6 +666,7 @@ Exit codes, each with a message naming the cause:
     "cargo-nextest": {"version": "0.9.150", "probe": ["cargo", "nextest", "--version"]}
   },
   "local_ci": {
+    "repository": "tsukumogami/koto",
     "runner": {"repo": "tsukumogami/shirabe", "commit": "<40-hex id>"},
     "min_free_gb": 25,
     "env": {"KOTO_DECIDER": "off"},
@@ -679,7 +680,12 @@ A unit's `class` is one of `neutral`, `per-platform`, `linux-bound`; absent
 means `linux-bound`. `tree_only` defaults to true. `paths` mirrors the hosted
 workflow's path filter and is absent when the workflow has none. `sliced_by`
 names an environment variable hosted jobs use to split one unit across several
-jobs; the runner runs the unit whole. The fixed reasons for `hosted_only` are
+jobs; the runner runs the unit whole. `container` names an image by digest for
+a unit that needs root; the runner starts that unit in a disposable container
+with the run directory mounted, and reports it as not run when no container
+runtime is present. `local_ci.repository` names the repository whose default
+branch the runner merges with and, when posting, the repository the status is
+written to. The fixed reasons for `hosted_only` are
 `pr-state`, `secret`, `write-token`, `runner-timing`, `clean-install` and
 `required-check` (R16).
 
@@ -718,7 +724,8 @@ For each workflow with a pull-request trigger and each job in it:
    the fixed list (item 4).
 6. A unit's `paths` equals the workflow's pull-request path filter.
 7. Where `local_ci.required_check` is set, every job in that workflow is in
-   the required check's `needs`.
+   the required check's `needs`, and exactly one job across the repository's
+   pull-request workflows reports under the required check's name.
 8. Where the gate configuration file exists, each job's `if:` and `needs` are
    exactly the fixed lines for the strictest class of the units it runs, and
    jobs that run only never-skip units have neither.
@@ -749,7 +756,11 @@ Units with `tree_only: false` and hosted-only jobs carry neither line (R25).
 
 Inputs: the event payload, the event name, the variable's value, the gate
 configuration file, and a read-only token for the status list. Outputs: `linux`
-and `macos`. In order: not a pull-request event, emit nothing. Variable not
+and `macos`. The job checks out the merge commit with its first parent and
+runs the script and configuration as they are in that first parent, the
+default-branch side, so a pull request's own edits to them take no part in its
+decision; the required check does the same with its script, the configuration
+and the map. In order: not a pull-request event, emit nothing. Variable not
 the enabling value, emit nothing. Author id differs from the configured id or
 head repository differs from the base, emit nothing. The pull request's diff
 against the merge commit's first parent touches a gate path, emit nothing.
@@ -859,9 +870,11 @@ carries them with a verification and an undo for each (R33). In order:
    requiring context `validate` with integration id 15368 (GitHub Actions),
    strict policy off, and organization admins as a bypass actor in
    pull-request mode. Then delete the classic branch protection. Verify by
-   reading the ruleset back and by confirming an open pull request shows
-   `validate` as required. Undo by deleting the ruleset and restoring classic
-   protection with the single required context `validate`.
+   reading the ruleset back, by confirming an open pull request shows
+   `validate` as required, and by posting a commit status named `validate` on
+   a test pull request and seeing that the merge stays blocked. Undo by
+   deleting the ruleset and restoring classic protection with the single
+   required context `validate`.
 4. **Fork-run approval.** In the repository's Actions settings, set approval
    for fork pull request workflows to "Require approval for all external
    contributors". Undo by setting it back to first-time contributors.
@@ -869,6 +882,8 @@ carries them with a verification and an undo for each (R33). In order:
    on a real pull request: promote a tested commit, see `decide` report the
    signoff and the covered jobs skip; then open an unsigned pull request and
    see every job run. Undo by deleting the variable.
+6. **Optional: version tags.** Add a tag ruleset that limits who may create
+   version tags, which closes the one way around the release guard.
 
 ## Implementation Approach
 
@@ -949,7 +964,117 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+### What a signoff attests
+
+A `signoff/<platform>` status says that someone holding the maintainer's token
+reported a passed local run on that platform for that commit. It doesn't prove
+the run happened. The runner has no flag to post without running, but anything
+holding the token can call the status API directly, and the design doesn't try
+to tell a coding agent from the maintainer. The controls that limit the damage
+are all downstream of the claim: the push run on the default branch runs every
+job and accepts no skip; the release guard refuses to publish from a commit
+whose push run hasn't succeeded; the audit and every job with no skip
+condition always run on the pull request; and a pull request that touches a
+gate path gets the full hosted run whatever statuses it carries. The remaining
+exposure is that a wrong claim can hide a failure on a pull request until the
+push run. That is accepted, because the alternative is the full hosted wait on
+every change.
+
+### Running a commit's scripts locally
+
+The runner executes the tested commit's scripts as the invoking user, with
+network access. The clean environment keeps results reproducible and keeps
+credentials out of unit processes, but it isn't a sandbox: a unit can still
+read files in the real home directory by absolute path. The guide says to run
+it on your own commits and on commits whose scripts you have read. The runner
+refuses to run as root and never calls `sudo`. A unit that needs root, such as
+the shell reproduction check, declares a container image by digest and the
+runner starts it in a disposable container; without a container runtime the
+unit is reported as not run. The default branch is fetched over HTTPS from the
+repository the map names, never from the source clone and never from a fork's
+remote.
+
+### Fetching the shared runner
+
+koto's wrapper fetches shirabe at the commit id in koto's map from a fixed
+URL, checks that the fetched head equals the pin, and re-checks the per-user
+cache on every run (owner, mode 0700, clean tree). `SHIRABE_LOCAL_CI_ROOT` is
+honoured only for a clean checkout at the pin. Because GitHub resolves commit
+ids across a fork network, the wrapper also requires the pin to be an ancestor
+of shirabe's default branch. A pin change is a trust decision about every
+shirabe change between the two commits and is reviewed with that diff. The
+hosted drift check and required check use the same pin.
+
+### Hosted jobs, permissions and untrusted input
+
+The gate runs only on `pull_request` events. Fork pull requests get a
+read-only token and no secrets, and their author id and head repository come
+from the event with no API call, so a fork run gets no skip whatever the
+switch says. Each new job sets its own
+`permissions`: `decide` reads contents, pull requests and statuses; `validate`
+reads contents; the release guard reads contents, checks and actions. None has
+a write scope. Event fields reach scripts through environment variables, never
+interpolated into shell lines. Author and repository are compared by numeric
+id, and a missing head repository counts as a fork. The status description is
+treated as data: length-limited, stripped of control characters, and never
+echoed in a form that can emit workflow commands. The changed-file list comes
+from `git diff --name-only --no-renames` against the merge commit's first
+parent, and `decide` emits nothing if it can't get the whole list.
+
+### What a pull request can change about its own gate
+
+A pull request from the base repository supplies its own workflow file, so
+the gate-paths rule defends against mistakes and script-only changes, not
+against an author who edits the workflow. That is true of every `pull_request`
+workflow. `decide` and the required check run the copies of their scripts,
+configuration and map from the merge commit's first parent, so a pull request
+can't alter them in the change that relies on them. The boundaries that hold
+are the maintainer's review of workflow, map and gate-script diffs; approval
+for all outside contributors on fork runs, so a fork's workflow change is read
+before it runs; the push run on the default branch, which uses the merged
+workflow and runs everything; and the ruleset that requires `validate` from
+GitHub Actions by integration id, so a commit status named `validate` can't
+satisfy it. The drift check asserts that exactly one job reports the required
+name.
+
+### Release protection and its limit
+
+The release guard requires the tagged commit to be reachable from the default
+branch, finds the push-event run for that commit on that branch, and reads the
+required check's conclusion from it. A tag on a pull request head can't pass
+on the strength of that pull request's skipped run. The guard lives in the
+release workflow at the tagged commit, so someone who can push tags and edit
+workflows can bypass it. It protects against mistakes and hand-pushed tags on
+ordinary commits; a tag ruleset limiting who may create version tags is the
+control against a bad actor, and the maintainer's procedure lists it as
+optional.
+
+### Data the runner reads, writes and publishes
+
+Units see an allow-listed environment and no token. The runner never reads the
+token; `gh` holds it. Records and reports are written mode 0600 in a 0700
+directory and hold commit ids, variable names, outcomes and durations, not
+unit output. Printed URLs have any embedded credentials removed. The status
+description is public and has a fixed format holding only the runner version,
+platform, short commit ids, unit count and duration.
+
+### Workstation state
+
+Slots, caches and run directories live under per-user paths created 0700, are
+refused if owned by another user or reached through a symbolic link, and never
+fall back to a shared temporary directory. A slot records a process id and
+start time, and stale-run cleanup deletes only a path under the runner's own
+runs directory that holds the runner's marker file.
+
+### Residual risks accepted
+
+A holder of the maintainer's token can assert a signoff without a run and can
+edit workflows in the same pull request; review and the push run are the
+controls. A signoff covers the merge with the default branch as it stood, so a
+conflict in meaning that arrives later fails the push run, not the pull
+request. Units have network access on the workstation and can read the real
+home directory. A tag pushed by a token holder can bypass the release guard
+unless a tag ruleset restricts who may create tags.
 
 ## Consequences
 
