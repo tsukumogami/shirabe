@@ -2466,6 +2466,24 @@ expect_rc "--recorded with a ledger past 128 KiB" 0
 run --verdict scrutiny "$SESSION"
 expect_rc "--verdict with a ledger past 128 KiB" 0
 
+# The gates on their own: a round planned and recorded while the ledger was
+# small, whose ledger has since grown past the limit. Its rev is left alone,
+# so the stored scope still describes the round.
+fixture biggates
+plan_record scrutiny "$ALL_PASS"
+jq '.history += [range(0; 300) | {
+        panel: "qa", round: (. + 1), head: ("0" * 40), rev: 0, spawned: 3,
+        decisions: [{seat: "qa", decision: "full", reason: ("an earlier round of a long run " * 16)}]}]' \
+    "$SHIM_STORE/$SESSION/verdict_ledger.json" > "$WORKDIR/grown.json" \
+    && mv "$WORKDIR/grown.json" "$SHIM_STORE/$SESSION/verdict_ledger.json"
+SIZE=$(wc -c < "$SHIM_STORE/$SESSION/verdict_ledger.json" | tr -d ' ')
+[ "$SIZE" -gt 131072 ] && pass "the grown ledger is $SIZE bytes, past one argument's limit" \
+    || fail "the grown ledger is only $SIZE bytes"
+run --recorded scrutiny "$SESSION"
+expect_rc "--recorded on a recorded round whose ledger grew past 128 KiB" 0
+run --verdict scrutiny "$SESSION"
+expect_rc "--verdict on a recorded round whose ledger grew past 128 KiB" 0
+
 echo "--- script: a gate that can't read its keys names jq's error"
 
 fixture unreadable
