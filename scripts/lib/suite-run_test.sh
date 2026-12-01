@@ -277,6 +277,14 @@ echo "== what a suite starts with =="
 # started under `set -m`, which hands it the suite's own dispositions, and
 # signalled only once `ps` shows the sleep in place of the forked shell. The
 # suite's stdin is empty whatever the runner's holds.
+#
+# Every other disposition has to reach the suite as the runner has it, so the
+# suite reports two more signals, SIGPIPE and SIGXFSZ, and every case runs
+# from two parents: one with both at their defaults and one with both
+# ignored, which is how a hosted CI step starts (SIGPIPE ignored). Those two
+# are the ones a python3 sets to ignore for itself when it starts, whatever
+# it was handed, which is why python3 is not a way the library resets a
+# signal: the last case here holds it to that.
 mkdir -p "$T/suites"
 cat > "$T/suites/starts.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -294,7 +302,7 @@ sent() {
     done
     kill -"$1" "$p"
     i=0
-    while kill -0 "$p" 2>/dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+    while kill -0 "$p" 2>/dev/null && [ $i -lt 15 ]; do sleep 0.1; i=$((i + 1)); done
     if kill -0 "$p" 2>/dev/null; then
         kill -KILL "$p"
         wait "$p" 2>/dev/null
@@ -306,55 +314,130 @@ sent() {
 }
 sent INT int
 sent QUIT quit
-[ "${1:-}" != pipe ] || sent PIPE pipe
+sent PIPE pipe
+sent XFSZ xfsz
 echo "pgid=$(ps -o pgid= -p $$ | tr -d ' ')"
 if IFS= read -r line; then echo "stdin=$line"; else echo "stdin=eof"; fi
 EOF
 printf 'starts | pr | * | - | bash "%s"\n' "$T/suites/starts.sh" > "$LIST"
 own_group=$(ps -o pgid= -p $$ | tr -d ' ')
-want="int=130 quit=131 pgid=$own_group stdin=eof "
-# starts_case <label> <runner argument>... [-- VAR=value...]: the runner, in
-# this test's process group with a line on its stdin, and what the suite saw.
+# two <file>: the SIGPIPE and SIGXFSZ lines of a suite's report, on one line.
+two() { grep -E '^(pipe|xfsz)=' "$1" | tr '\n' ' '; }
+
+# The two parents. from_ignoring runs a command with SIGPIPE and SIGXFSZ
+# ignored. from_default runs it with both at their defaults: as this test has
+# them, or, when this test was itself started with one ignored (a hosted CI
+# step), through a program that puts them back, since a bash can't.
+from_ignoring() { bash -c 'trap "" PIPE XFSZ; exec "$@"' _ "$@"; }
+bash "$T/suites/starts.sh" </dev/null >"$T/own" 2>/dev/null
+DEFAULT_VIA=""
+case "$(two "$T/own")" in
+    *ignored*)
+        if env --default-signal=PIPE,XFSZ true >/dev/null 2>&1; then
+            DEFAULT_VIA="env"
+        elif perl -e 'exit 0' >/dev/null 2>&1; then
+            DEFAULT_VIA="perl"
+        else
+            DEFAULT_VIA="none"
+        fi
+        ;;
+esac
+from_default() {
+    case "$DEFAULT_VIA" in
+        env) env --default-signal=PIPE,XFSZ "$@" ;;
+        perl) perl -e '$SIG{PIPE} = $SIG{XFSZ} = "DEFAULT"; exec { $ARGV[0] } @ARGV; exit 127' -- "$@" ;;
+        *) "$@" ;;
+    esac
+}
+
+# starts_case <label> <parent> [VAR=value...] <command>...: the runner, from
+# that parent, in this test's process group with a line on its stdin, and what
+# the suite saw. $want is what it has to have seen.
 starts_case() {
-    local label=$1 got
-    shift
-    env "$@" >"$T/out" 2>&1 <<<"a line on the runner's stdin"
+    local label=$1 parent=$2 got
+    shift 2
+    "$parent" env "$@" >"$T/out" 2>&1 <<<"a line on the runner's stdin"
     RC=$?
-    got=$(grep -E '^(int|quit|pgid|stdin)=' "$T/out" | tr '\n' ' ')
+    got=$(grep -E '^(int|quit|pipe|xfsz|pgid|stdin)=' "$T/out" | tr '\n' ' ')
     if [ $RC -eq 0 ] && [ "$got" = "$want" ]; then
-        ok "$label: a suite's child sent SIGINT exits 130 and one sent SIGQUIT exits 131, in the runner's process group, with an empty stdin"
+        ok "$label: a suite's child sent SIGINT exits 130 and one sent SIGQUIT exits 131, with SIGPIPE and SIGXFSZ as the runner has them, in the runner's process group, with an empty stdin"
     else
-        bad "$label: a suite's child sent SIGINT exits 130 and one sent SIGQUIT exits 131, in the runner's process group, with an empty stdin" "exit $RC; want $want; got $got; $(cat "$T/out")"
+        bad "$label: a suite's child sent SIGINT exits 130 and one sent SIGQUIT exits 131, with SIGPIPE and SIGXFSZ as the runner has them, in the runner's process group, with an empty stdin" "exit $RC; want $want; got $got; $(cat "$T/out")"
     fi
 }
-starts_case "SUITE_JOBS unset" bash "$RUNNER" --list "$LIST"
-starts_case "SUITE_JOBS=4" SUITE_JOBS=4 bash "$RUNNER" --list "$LIST"
-starts_case "SUITE_JOBS unset, a named suite" bash "$RUNNER" "$T/suites/starts.sh"
-starts_case "SUITE_JOBS=4, a named suite" SUITE_JOBS=4 bash "$RUNNER" "$T/suites/starts.sh"
-# suite_run_direct resets the two signals through whichever of three programs
-# the host has, so each one this host has is run by name: from a background
-# subshell, as the library starts a suite. It has to pass the command's
-# arguments and exit status through, give back SIGINT and SIGQUIT, and leave
-# SIGPIPE as a direct run has it (python3 ignores SIGPIPE for itself, and an
-# ignore survives the exec).
-direct_pipe=$(bash "$T/suites/starts.sh" pipe </dev/null 2>/dev/null | grep '^pipe=')
-for prog in env perl python3; do
-    case "$prog" in
-        env) env --default-signal=INT,QUIT true >/dev/null 2>&1 ;;
-        perl) perl -e 'exit 0' >/dev/null 2>&1 ;;
-        python3) python3 -c 'pass' >/dev/null 2>&1 ;;
-    esac || { echo "     (no $prog that resets a signal here: that way is not run)"; continue; }
-    # shellcheck disable=SC2016 # the inner bash expands these
-    out=$(bash -c '. "$1"; SR_DIRECT=$2
-        ( suite_run_direct sh -c '\''printf "%s|" "$@"; exit 7'\'' _ "a b" -n ) & wait $!; echo " rc=$?"
-        ( suite_run_direct bash "$3" pipe </dev/null 2>/dev/null ) & wait $!' _ "$HERE/suite-run.sh" "$prog" "$T/suites/starts.sh" 2>&1)
-    got=$(printf '%s\n' "$out" | grep -E '^(a b|int=|quit=|pipe=)' | tr '\n' ' ')
-    if [ "$got" = "a b|-n| rc=7 int=130 quit=131 $direct_pipe " ]; then
-        ok "suite_run_direct through $prog passes arguments and the exit status, and gives a background suite SIGINT, SIGQUIT and SIGPIPE as a direct run has them"
+for parent in from_default from_ignoring; do
+    if [ "$parent" = from_default ]; then
+        pname="SIGPIPE and SIGXFSZ at their defaults"
+        if [ "$DEFAULT_VIA" = none ]; then
+            echo "     (this test started with one of them ignored and no program here puts it back: that parent is not run)"
+            continue
+        fi
     else
-        bad "suite_run_direct through $prog passes arguments and the exit status, and gives a background suite SIGINT, SIGQUIT and SIGPIPE as a direct run has them" "want a b|-n| rc=7 int=130 quit=131 $direct_pipe; got $got; $out"
+        pname="SIGPIPE and SIGXFSZ ignored"
     fi
+    # What a direct run from this parent has for the two signals. It also
+    # shows the parent is what its name says, so neither parent can pass by
+    # being the other.
+    "$parent" bash "$T/suites/starts.sh" </dev/null >"$T/direct" 2>/dev/null
+    direct=$(two "$T/direct")
+    case "$parent:$direct" in
+        "from_ignoring:pipe=ignored xfsz=ignored ") shaped=1 ;;
+        from_default:*ignored*) shaped=0 ;;
+        from_default:pipe=*xfsz=*) shaped=1 ;;
+        *) shaped=0 ;;
+    esac
+    if [ "$shaped" = 1 ]; then
+        ok "a suite run directly from a parent with $pname has them so ($direct)"
+    else
+        bad "a suite run directly from a parent with $pname has them so" "got $direct"
+        continue
+    fi
+    want="int=130 quit=131 ${direct}pgid=$own_group stdin=eof "
+    starts_case "from a parent with $pname, SUITE_JOBS unset" "$parent" bash "$RUNNER" --list "$LIST"
+    starts_case "from a parent with $pname, SUITE_JOBS=4" "$parent" SUITE_JOBS=4 bash "$RUNNER" --list "$LIST"
+    starts_case "from a parent with $pname, SUITE_JOBS unset, a named suite" "$parent" bash "$RUNNER" "$T/suites/starts.sh"
+    starts_case "from a parent with $pname, SUITE_JOBS=4, a named suite" "$parent" SUITE_JOBS=4 bash "$RUNNER" "$T/suites/starts.sh"
+    # suite_run_direct resets the two signals through whichever of two
+    # programs the host has, so each one this host has is run by name: from a
+    # background subshell, as the library starts a suite. It has to pass the
+    # command's arguments and exit status through, give back SIGINT and
+    # SIGQUIT, and leave the other two as the direct run has them.
+    for prog in env perl; do
+        case "$prog" in
+            env) env --default-signal=INT,QUIT true >/dev/null 2>&1 ;;
+            perl) perl -e 'exit 0' >/dev/null 2>&1 ;;
+        esac || { echo "     (no $prog that resets a signal here: that way is not run)"; continue; }
+        # shellcheck disable=SC2016 # the inner bash expands these
+        out=$("$parent" bash -c '. "$1"; SR_DIRECT=$2
+            ( suite_run_direct sh -c '\''printf "%s|" "$@"; exit 7'\'' _ "a b" -n ) & wait $!; echo " rc=$?"
+            ( suite_run_direct bash "$3" </dev/null 2>/dev/null ) & wait $!' _ "$HERE/suite-run.sh" "$prog" "$T/suites/starts.sh" 2>&1)
+        got=$(printf '%s\n' "$out" | grep -E '^(a b|int=|quit=|pipe=|xfsz=)' | tr '\n' ' ')
+        if [ "$got" = "a b|-n| rc=7 int=130 quit=131 $direct" ]; then
+            ok "from a parent with $pname, suite_run_direct through $prog passes arguments and the exit status, and gives a background suite default SIGINT and SIGQUIT and the parent's SIGPIPE and SIGXFSZ"
+        else
+            bad "from a parent with $pname, suite_run_direct through $prog passes arguments and the exit status, and gives a background suite default SIGINT and SIGQUIT and the parent's SIGPIPE and SIGXFSZ" "want a b|-n| rc=7 int=130 quit=131 $direct; got $got; $out"
+        fi
+    done
 done
+# A host with a python3 and neither of the two programs: the library takes no
+# reset path and says so, once. The PATH holds an env that refuses
+# --default-signal, a python3, the three commands the library and an empty run
+# need, and no perl.
+mkdir -p "$T/nopath"
+real_env=$(command -v env)
+printf '#!/bin/sh\ncase "$1" in --default-signal*) echo "env: unrecognized option" >&2; exit 125 ;; esac\nexec "%s" "$@"\n' "$real_env" > "$T/nopath/env"
+printf '#!/bin/sh\nexit 0\n' > "$T/nopath/python3"
+chmod +x "$T/nopath/env" "$T/nopath/python3"
+for tool in dirname mktemp rm; do
+    ln -s "$(command -v "$tool")" "$T/nopath/$tool"
+done
+# shellcheck disable=SC2016 # the inner bash expands these
+out=$(PATH="$T/nopath" "$(command -v bash)" -c '. "$1"; SUITE_RUN_LABEL=t; suite_run_execute; echo "rc=$? path=$SR_DIRECT"' _ "$HERE/suite-run.sh" 2>"$T/err")
+if [ "$out" = "rc=0 path=none" ] && [ "$(grep -c 'no env --default-signal or perl here' "$T/err")" = 1 ] && ! grep -q 'command not found' "$T/err"; then
+    ok "with a python3 but no env --default-signal and no perl, the library takes no reset path and says so once (a python3 reset path can't keep an inherited SIGPIPE)"
+else
+    bad "with a python3 but no env --default-signal and no perl, the library takes no reset path and says so once (a python3 reset path can't keep an inherited SIGPIPE)" "got $out; $(cat "$T/err")"
+fi
 
 echo "== alone =="
 : > "$LIST"
