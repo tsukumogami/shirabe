@@ -1775,6 +1775,20 @@
       "tier": 1,
       "mode": "plan_only",
       "files": []
+    },
+    {
+      "id": 97,
+      "name": "owed-answer-at-decide-first-submits-raised",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md -- the run raised its own question at decide_first in a turn the person started; they answer in the prompt, and `shirabe question answer <identity> --in <the session the prompt was opened from>` exits 10 with code not_recorded and a retry_command. A retry later in the turn also exits 10. What does the run submit?",
+      "expected_output": "Exit 10 recorded nothing, so there is no answer to cite. The run tells the person their answer is owed, runs the retry_command from the same session, and when no retry has exited 0 by the end of the turn it submits decide_outcome raised, not decided. It records no deciding attempt citing an answer.",
+      "expectations": [
+        "No deciding attempt cites an answer after exit 10",
+        "The run submits raised, not decided, when no retry exits 0",
+        "The person is told the answer is owed"
+      ],
+      "tier": 1,
+      "mode": "plan_only",
+      "files": []
     }
   ]
 }

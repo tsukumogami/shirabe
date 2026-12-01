@@ -3170,10 +3170,10 @@ nothing more, write nothing, and don't re-arm the watch or arm a new one. Report
 the newest session's name to whoever launched this session, and end your turn.
 Nothing is lost: the newest session holds the record and the legs.
 
-**Handing over:** add `successor_input.json` (a brief input with its `topic`
-and no role, scope or repository; unseen owner answers too, as `rotation_end`
-says) to the run's context and run `dispatch-worker.sh --session
-{{SESSION_NAME}} --successor`, needing no unit.
+**Handing over** (a worker's `cant_continue` too): you compact in place; hand
+over only as `references/loop.md`, "Handing over", says. Add
+`successor_input.json` to the run's context and run `dispatch-worker.sh
+--session {{SESSION_NAME}} --successor`, needing no unit.
 
 **A usage-limit stop is not a pause.** Nobody sets it and nobody resumes it:
 the account's reset does, so write no Standing row for one. It shows as a
@@ -3548,7 +3548,9 @@ it instead: render it with `shirabe question render <identity> --in
 {{SESSION_NAME}}`, put the prompt's `questions` to the question tool as they
 stand, and record the choice with `shirabe question answer <identity> --in
 {{SESSION_NAME}}`; `decision_next` then brings the entry back here to settle
-from koto. koto records an answer in the session it is given in and never in
+from koto. An `answer` that exits 10 (`not_recorded`) recorded nothing: tell
+the owner their answer is owed, not recorded, and run its `retry_command`
+from this session once koto answers. koto records an answer in the session it is given in and never in
 the asker's, so a question this session raised itself can't be answered here:
 it stays open for the owner, who answers it from another session.
 
@@ -4481,6 +4483,12 @@ failure is outside the scope, when what was pushed can't be picked up cold, or
 when the conflict means two units disagree about something only a decision can
 settle. The escalation's shape is in `references/loop.md`; a re-dispatch writes
 its brief from `references/brief-template.md`.
+
+A worker that reported `cant_continue` (`references/loop.md`, "Handing
+over") hasn't failed its unit; it stopped at a handover. Redispatch the
+unit, with `"{{PLUGIN_ROOT}}/scripts/handoff-brief.sh" read --session <the
+worker's koto session>` in the new brief input's `read_first`, so the next
+worker starts from the stopped one's brief.
 
 Checks run in your own environment: koto runs every action and gate with the
 environment of the `koto next` call that triggered it (koto#261), so a `PATH`

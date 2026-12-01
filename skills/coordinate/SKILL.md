@@ -110,8 +110,8 @@ holds your role; read its list and the shared one.
 - Call yourself only by the role your record holds, in every report.
 - Report up to your reviewer as Reporting says, naming your record.
 - Brief a successor with the role your record holds; it never changes it.
-  Hand over from `wait`, `roadmap_close_step` or `rotation_end`, as each
-  says. A hand-written brief files its rules under `## Standing rules`.
+  Compact in place; hand over only per `references/loop.md`, "Handing over",
+  `roadmap_close_step` or `rotation_end`. A hand-written brief files its rules under `## Standing rules`.
 
 **Manager**
 
