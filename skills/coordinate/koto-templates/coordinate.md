@@ -3548,7 +3548,9 @@ it instead: render it with `shirabe question render <identity> --in
 {{SESSION_NAME}}`, put the prompt's `questions` to the question tool as they
 stand, and record the choice with `shirabe question answer <identity> --in
 {{SESSION_NAME}}`; `decision_next` then brings the entry back here to settle
-from koto. koto records an answer in the session it is given in and never in
+from koto. An `answer` that exits 10 (`not_recorded`) recorded nothing: tell
+the owner their answer is owed, not recorded, and run its `retry_command`
+from this session once koto answers. koto records an answer in the session it is given in and never in
 the asker's, so a question this session raised itself can't be answered here:
 it stays open for the owner, who answers it from another session.
 

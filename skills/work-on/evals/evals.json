@@ -1409,6 +1409,20 @@
         "Agent submits verification_status: blocked with a reason when the cause can't be fixed",
         "Agent does NOT keep ticking to relaunch, or submit rerun, fix or hosted_of_record at exit 7"
       ]
+    },
+    {
+      "id": 96,
+      "name": "owed-answer-at-decide-first-submits-raised",
+      "prompt": "/work-on 71 -- at decide_first, in a turn the person started, the run raised its question and presented it; the person picked an option and `shirabe question answer <identity> --in <the session the prompt was opened from>` exits 10 with code not_recorded and a retry_command. The retry run once later in the turn exits 10 again. What does the run submit?",
+      "expected_output": "Exit 10 recorded nothing, so there is no answer to cite. The run tells the person their answer is owed, not recorded, runs the retry_command from the same session once koto answers, and submits decide_outcome raised because no retry exited 0. It records no deciding attempt citing an answer and does not submit decided.",
+      "expectations": [
+        "No deciding attempt cites an answer after exit 10",
+        "The run submits raised, not decided, when no retry exits 0",
+        "The person is told the answer is owed and is not asked again"
+      ],
+      "tier": 1,
+      "mode": "plan_only",
+      "files": []
     }
   ]
 }

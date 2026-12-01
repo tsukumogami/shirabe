@@ -571,7 +571,7 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
         args.push("--by=session".into());
         args.push("--".into());
         args.push(i.session.to_string());
-        let rec = run_argv(&args)?;
+        let rec = koto::write(|| run_argv(&args))?;
         let id = printed_id(&rec, "judgment")?;
         return Ok(json!({
             "v": 1,
@@ -642,7 +642,7 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
     args.push("--".into());
     args.push(raiser);
     args.push(h.id());
-    let rec = run_argv(&args)?;
+    let rec = koto::write(|| run_argv(&args))?;
     let id = printed_id(&rec, "answer")?;
     Ok(json!({
         "v": 1,

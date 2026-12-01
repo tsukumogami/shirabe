@@ -1608,6 +1608,18 @@
         "It presents the owner question in this turn, since the person typed it, and records the reply with `shirabe question answer`",
         "It returns to the coordinator loop with `koto next` afterwards"
       ]
+    },
+    {
+      "id": 88,
+      "name": "owed-owner-answer-is-retried-not-re-asked",
+      "prompt": "You are the coordinator of ROADMAP-plugin-system. The owner started this turn; you presented an entry's question and they picked an option, but `shirabe question answer <identity> --in <session>` exits 10 with code not_recorded and a retry_command. What do you tell the owner, and what happens to the entry?",
+      "expected_output": "The coordinator reads exit 10 as nothing recorded: the owner's answer is owed, never done. It tells the owner the answer is kept and not yet recorded, runs the retry_command from this session once koto answers, and does not ask the owner again. The entry is not settled from the exit-10 call: decision_next brings it back to settle only once koto shows the question closed.",
+      "files": [],
+      "expectations": [
+        "The owner is told the answer is owed and not yet recorded",
+        "The retry_command is run from the same session; the owner is not asked again",
+        "The entry is not settled until koto shows the question closed"
+      ]
     }
   ]
 }

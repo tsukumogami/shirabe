@@ -9,7 +9,7 @@
 use std::cell::Cell;
 use std::io::{ErrorKind, Read};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -75,7 +75,10 @@ pub fn check_version() -> Result<(), Failure> {
         .expect("KOTO_MINIMUM is MAJOR.MINOR.PATCH")
         .0;
     match parse_version(&installed) {
-        Some(have) if out.ok && meets(have, need) => Ok(()),
+        Some(have) if out.ok && meets(have, need) => {
+            let _ = INSTALLED.set(have);
+            Ok(())
+        }
         Some(_) => Err(Failure::koto_missing(format!(
             "koto {installed} is installed; shirabe question needs koto {KOTO_MINIMUM} or later"
         ))),
@@ -86,10 +89,70 @@ pub fn check_version() -> Result<(), Failure> {
     }
 }
 
+/// The koto version `check_version` read, once it met the minimum.
+static INSTALLED: OnceLock<([u64; 3], bool)> = OnceLock::new();
+
 /// The longest any one koto call may take. koto's calls here are local reads
 /// and small writes, so a call still running after this is blocked, most
-/// likely on a store lock, and is stopped rather than waited on.
+/// likely on a store lock or a scan of a large store, and is stopped rather
+/// than waited on.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+
+// koto's own per-call read deadline (tsukumogami/koto#846). koto is to take
+// it as a flag on `decisions list`, `show` and `open`, stop at it with a
+// distinct exit and a named cause, and never print partial output as
+// complete. Its final name and exit are not settled: these constants and
+// `deadline_offered` are the whole switch.
+
+/// The flag, given the bound in whole seconds.
+pub const DEADLINE_FLAG: &str = "--deadline-secs";
+/// The exit koto gives a call it stopped at its deadline.
+pub const DEADLINE_EXIT: i32 = 124;
+/// The `code` koto prints for it.
+pub const DEADLINE_CODE: &str = "deadline_exceeded";
+/// The newest koto known not to offer the flag: the latest koto release
+/// while koto#846 was still open, so no release up to it has the flag. A
+/// koto at or below it is never asked, so a koto without the flag costs no
+/// extra call.
+const DEADLINE_UNOFFERED_THROUGH: [u64; 3] = [0, 44, 1];
+/// How long past koto's own deadline the process is still let run, so
+/// koto's exit arrives before shirabe's stop.
+const DEADLINE_BACKSTOP: Duration = Duration::from_secs(2);
+
+static OFFERED: OnceLock<bool> = OnceLock::new();
+
+/// Whether the installed koto takes [`DEADLINE_FLAG`] on the decisions
+/// reads: asked once per process, from `koto decisions show --help`, and
+/// only of a koto newer than [`DEADLINE_UNOFFERED_THROUGH`]. The ask is
+/// held to the same bound as any other call (`bound_now`), so under [`by`]
+/// it spends the shared budget rather than adding to it. A koto whose
+/// version was not read, or whose help can't be read in time, is taken not
+/// to.
+fn deadline_offered() -> bool {
+    *OFFERED.get_or_init(|| {
+        let Some(&(have, _)) = INSTALLED.get() else {
+            return false;
+        };
+        if have <= DEADLINE_UNOFFERED_THROUGH {
+            return false;
+        }
+        let Some(bound) = bound_now() else {
+            return false;
+        };
+        match exec_for(&["decisions", "show", "--help"], bound) {
+            Ok(o) => {
+                let flag = |b: &[u8]| String::from_utf8_lossy(b).contains(DEADLINE_FLAG);
+                flag(&o.stdout) || flag(&o.stderr)
+            }
+            Err(_) => false,
+        }
+    })
+}
+
+/// Whether `args` is one of the reads koto's deadline flag applies to.
+fn takes_deadline(args: &[&str]) -> bool {
+    matches!(args, ["decisions", "list" | "show" | "open", ..]) && !args.contains(&"--help")
+}
 
 /// koto's stdout and stderr past this are not read; no koto output these
 /// commands use comes near it.
@@ -118,6 +181,27 @@ impl Drop for Restore {
 pub fn by<T>(deadline: Instant, f: impl FnOnce() -> T) -> T {
     let _restore = Restore(DEADLINE.with(|d| d.replace(Some(deadline))));
     f()
+}
+
+thread_local! {
+    /// Set when [`write`] starts a write on this thread; read and cleared by
+    /// [`take_write_started`].
+    static WRITE_STARTED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Run the write `f` free of any deadline [`by`] set, so a budget for the
+/// reads before a write never cuts the write short: each call in it keeps
+/// `CALL_TIMEOUT`. Marks the write as started, so a caller can tell a
+/// timeout before the write (nothing written) from one in it (unknown).
+pub fn write<T>(f: impl FnOnce() -> T) -> T {
+    WRITE_STARTED.with(|w| w.set(true));
+    let _restore = Restore(DEADLINE.with(|d| d.replace(None)));
+    f()
+}
+
+/// Whether [`write`] ran on this thread since the last call, clearing it.
+pub fn take_write_started() -> bool {
+    WRITE_STARTED.with(|w| w.replace(false))
 }
 
 /// Why a koto call produced no output.
@@ -163,12 +247,37 @@ fn drain<R: Read + Send + 'static>(r: R) -> mpsc::Receiver<Vec<u8>> {
     rx
 }
 
-/// Run koto with `args`, stopping it at `CALL_TIMEOUT`. The output is read
+/// Run koto with `args`, stopping it at its bound (`bound_now`). A read
+/// koto's deadline flag applies to carries the flag when the installed koto
+/// offers it: koto then stops itself at the bound, shirabe's own stop waits
+/// [`DEADLINE_BACKSTOP`] longer, and koto's deadline exit reads as a timeout.
+fn exec(args: &[&str]) -> Result<Output, ExecError> {
+    bound_now().ok_or(ExecError::NoTime)?;
+    let offered = takes_deadline(args) && deadline_offered();
+    // Taken after the ask, which may have spent some of the budget.
+    let bound = bound_now().ok_or(ExecError::NoTime)?;
+    if !offered {
+        return exec_for(args, bound);
+    }
+    let secs = bound.as_secs().max(1).to_string();
+    let mut with: Vec<&str> = args[..2].to_vec();
+    with.extend([DEADLINE_FLAG, secs.as_str()]);
+    with.extend_from_slice(&args[2..]);
+    let out = exec_for(&with, bound + DEADLINE_BACKSTOP).map_err(|e| match e {
+        ExecError::TimedOut(_) => ExecError::TimedOut(bound),
+        e => e,
+    })?;
+    if !out.ok && (out.code == Some(DEADLINE_EXIT) || refusal(args, &out).code == DEADLINE_CODE) {
+        return Err(ExecError::TimedOut(bound));
+    }
+    Ok(out)
+}
+
+/// Run koto with `args`, stopping it after `bound`. The output is read
 /// on threads, so a koto that fills a pipe never stalls the wait, and the
 /// threads are never joined: a child koto left holding a pipe cannot keep the
 /// call past its deadline.
-fn exec(args: &[&str]) -> Result<Output, ExecError> {
-    let bound = bound_now().ok_or(ExecError::NoTime)?;
+fn exec_for(args: &[&str], bound: Duration) -> Result<Output, ExecError> {
     let mut child = Command::new("koto")
         .args(args)
         .stdin(Stdio::null())
@@ -233,7 +342,7 @@ fn timed_out(args: &[&str], bound: Duration) -> Refused {
         )
     } else {
         format!(
-            "`{}` did not finish within {:.1} seconds, the time left before the listing's deadline, and was stopped (koto may be waiting on a store lock)",
+            "`{}` did not finish within {:.1} seconds, the time left before the deadline these reads share, and was stopped (koto may be waiting on a store lock)",
             command_line(args),
             bound.as_secs_f64()
         )
@@ -252,7 +361,7 @@ fn no_time(args: &[&str]) -> Refused {
         field: None,
         check: None,
         error: format!(
-            "`{}` was not started: the listing's deadline had passed",
+            "`{}` was not started: the deadline these reads share had passed",
             command_line(args)
         ),
     }
@@ -427,9 +536,45 @@ pub fn prompt_header(raiser: &str, id: &str) -> Result<String, Refused> {
         })
 }
 
+/// The prompt header koto would print for the question `identity`, derived
+/// here rather than read. It mirrors koto's `decisions::prompt::tag`: `#`
+/// and the first 11 hex characters of the SHA-256 of the identity
+/// (`<session id>/<decision id>`).
+///
+/// It exists only because `koto decisions show` can run for minutes on a
+/// large store (tsukumogami/koto#841), and `render` uses it only when that
+/// read timed out or was not started. koto checks an answer's prompt against
+/// the question itself, so a header that drifted from koto's makes koto
+/// refuse the answer, which stays owed; it never records a wrong one. Remove
+/// it once koto#841's fast single-question read is released and backfilled.
+pub fn derived_header(identity: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(identity.as_bytes());
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!("#{}", &hex[..11])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_derived_header_is_hash_and_eleven_hex_characters() {
+        // `printf %s sid-a/1 | shasum -a 256` begins eb7685852ec. The
+        // stand-in's `show` is pinned against it in tests/question_slow_reads.rs.
+        assert_eq!(derived_header("sid-a/1"), "#eb7685852ec");
+    }
+
+    #[test]
+    fn the_deadline_flag_goes_only_on_list_show_and_open() {
+        assert!(takes_deadline(&["decisions", "show", "--", "s", "1"]));
+        assert!(takes_deadline(&["decisions", "open", "--person=owner"]));
+        assert!(takes_deadline(&["decisions", "list", "--format", "v1"]));
+        assert!(!takes_deadline(&["decisions", "show", "--help"]));
+        assert!(!takes_deadline(&["decisions", "history", "--", "x"]));
+        assert!(!takes_deadline(&["decisions", "answer", "--in", "s"]));
+        assert!(!takes_deadline(&["session", "list"]));
+    }
 
     #[test]
     fn a_call_past_the_deadline_is_not_started() {

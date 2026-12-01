@@ -391,8 +391,13 @@ refused() {
     refused_ok "$what" "$check" "$q" "$before"
 }
 CALL=toolu_ZQXMARKERcall000000000001
-refused text question-text "case text" "a prompt whose question text differs"
-refused label options "case label" "a prompt with an option label changed"
+# Without --call, answer looks for the call by the question's stored text and
+# option labels, so a prompt whose text or a label differs matches no call.
+# Given the call, koto's own question-text and options checks are reached.
+refused text call "case textfind" "a prompt whose question text differs, found by its words"
+refused label call "case labelfind" "a prompt with an option label changed, found by its words"
+refused text question-text "case text" "a prompt whose question text differs" "" --call "$CALL" --position 1
+refused label options "case label" "a prompt with an option label changed" "" --call "$CALL" --position 1
 refused reply result "case reply" "a reply not from the user"
 refused none call "case call" "a pointer to no such call" "" --call toolu_ZQXMARKERnosuchcall00001 --position 1
 refused time time "case time" "a call made before the question was raised"
