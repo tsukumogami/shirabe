@@ -19,8 +19,15 @@
 # holds it) and `wording` (`record`, `koto` or `unread`); a row no question
 # holds is otherwise passed through unchanged and costs no koto call.
 #
+# Wording a table can't show is treated as unread too: a word shaped like a
+# commit hash (progress-view refuses a table holding one) keeps the row with
+# `wording: "unread"` rather than refusing the table over one row.
+#
 # Cost: one koto read per question-held row, a second for an open one
-# escalated to a person. Each read names one question; nothing scans the store.
+# escalated to a person; a row no question holds costs none. Each read names
+# one question, but koto answers it by reading every session in its local
+# store (its decisions index scan), so one read costs what the store's size
+# does: about 2 s on a store of some 10,000 sessions.
 #
 # Exit 0 with the array on stdout; 2 when stdin is not a JSON array; 64 usage.
 # Requires: bash 3.2+, jq, koto (KOTO_BIN overrides), state-schema.jq beside
@@ -53,7 +60,9 @@ while IFS= read -r row; do
     if "$KOTO" decisions content read "$id" > "$T/content.json" 2> "$T/koto.err" \
         && jq -c --argjson r "$row" '
             def text: if type == "string" then gsub("[\r\n]+"; " ") | gsub("^ +| +$"; "") else "" end;
-            if (.need | text) != "" and (.needed | text) != "" then
+            def hashy: [scan("(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])")] | any(.[]; test("[0-9]") and test("[a-f]"));
+            if any(.need, .needed, (.options // [])[0].label, (.options // [])[0].reason; text | hashy) then error("wording the table refuses")
+            elif (.need | text) != "" and (.needed | text) != "" then
                 $r + {wording: "koto", need: (.need | text), needed: (.needed | text)}
             elif ((.options // [])[0] // {}) as $o | ($o.label | text) != "" and ($o.reason | text) != "" then
                 $r + {wording: "koto", recommendation: (.options[0].label | text), reason: (.options[0].reason | text)}

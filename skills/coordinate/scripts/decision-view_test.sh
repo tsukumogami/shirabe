@@ -69,6 +69,11 @@ eq "no read names anything but a row's own question" 0 "$(grep -c '^decisions \(
 : > "$KOTO_STORE/calls"
 OUT=$(row 9 "self [20260926T080000Z raise 9]" "a person" | jq -s -c . | bash "$DV" 2> "$T/err")
 eq "rows no question holds make no koto call" 0 "$(wc -l < "$KOTO_STORE/calls" | tr -d ' ')"
+QH=coord-a/000000000008
+history "$QH" true
+content "$QH" '{"question": "Revert?", "options": [{"label": "revert", "reason": "commit abc1234 broke the build"}, {"label": "keep", "reason": "r"}]}'
+OUT=$(row 8 "$(held "$QH")" "a person" | jq -s -c . | bash "$DV" 2> "$T/err")
+eq "koto wording with a hash-shaped word, which the table refuses, is marked unread" unread "$(jq -r '.[0].wording' <<< "$OUT")"
 OUT=$(printf '[]' | bash "$DV" 2> "$T/err")
 eq "no rows give an empty array" '[]' "$OUT"
 printf '{"not": "an array"}' | bash "$DV" > /dev/null 2> "$T/err"; RC=$?

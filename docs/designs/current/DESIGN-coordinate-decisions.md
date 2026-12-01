@@ -720,7 +720,9 @@ row, and every report carries a free-text "Waiting on the human" section.
   `decision-view.sh` reads koto's history for it first: a question koto shows closed is not
   listed, and an open one takes its first option (or, for a need, "needed (<kind>): <what>")
   from koto, or reads "koto could not be read for question `<identity>`". The reconcile
-  report's "Where things stand" reads the same view;
+  report's "Where things stand" reads the same view. That costs one koto history read per
+  question-held row and one content read for an open row escalated to a person, each a walk
+  of koto's local store;
 - an entry escalated to a coordinator: an "Ongoing" row reading "with `<topic>` for a
   decision", asking the reader nothing;
 - an entry `proposed` or in `coordinator-verdict`, queued: an "Ongoing" row reading "with me

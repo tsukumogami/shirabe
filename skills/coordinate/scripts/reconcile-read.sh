@@ -227,16 +227,18 @@ jq -c --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson import "$IMP
 # koto's view of the escalated rows (decision-view.sh): a question koto shows
 # closed waits on nobody, so its row goes; an open one escalated to a person
 # takes its wording from koto. Each read walks koto's local store, so the
-# reads get only what is left of this reader's deadline, at least 1 s; when
-# they don't finish, every question-held row is kept and marked unread, and
+# reads get only what is left of this reader's deadline, and none when less
+# than a second is left; when they don't finish, every question-held row is
+# kept and marked unread (decision-view.sh prints only once all are read), and
 # the report says koto couldn't be read for it rather than print it as
 # current. A record with no question-held escalation makes no koto read, and
 # its rows carry no identity or wording.
 jq -c '.decisions' "$T/out.json" > "$T/decisions.json" || refuse 5 failed "the decisions could not be read back"
 if jq -e -L "$HERE" 'include "state-schema"; any(.[]; d_identity != "")' "$T/decisions.json" > /dev/null; then
     stage "koto's view of the escalated decisions"
-    LEFT=$((DEADLINE - SECONDS)); [ "$LEFT" -ge 1 ] || LEFT=1
-    if ! rd_deadline "$LEFT" bash -c 'bash "$1" < "$2"' _ "$HERE/decision-view.sh" "$T/decisions.json" > "$T/view-dec.json" 2> "$T/view-dec.err" \
+    LEFT=$((DEADLINE - SECONDS))
+    if [ "$LEFT" -lt 1 ] \
+        || ! rd_deadline "$LEFT" bash -c 'bash "$1" < "$2"' _ "$HERE/decision-view.sh" "$T/decisions.json" > "$T/view-dec.json" 2> "$T/view-dec.err" \
         || ! jq -e 'type == "array"' "$T/view-dec.json" > /dev/null 2>> "$T/view-dec.err"; then
         jq -c -L "$HERE" 'include "state-schema"; map(. + {identity: d_identity} | . + {wording: (if .identity == "" then "record" else "unread" end)})' \
             "$T/decisions.json" > "$T/view-dec.json" || refuse 5 failed "the decisions could not be marked unread"
