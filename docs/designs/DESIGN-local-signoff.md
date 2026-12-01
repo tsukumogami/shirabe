@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   The verification-map supervisor in shirabe runs a path-selected handful of
   commands in an agent's working tree under a workflow session, and koto's
@@ -39,7 +39,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
