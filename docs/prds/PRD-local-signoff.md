@@ -222,7 +222,9 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
   commit, and that one run is both the workflow's verdict and the evidence a
   signoff rests on. A command with no coverage unit still runs as it does
   today. No check runs twice on the workstation for one commit, shown by a run
-  whose record lists each check once. The added cost over today's
+  whose record lists each check once. A commit is run once per pull request:
+  its result is stored against the commit and reused by every later step that
+  reaches the same commit, and only a new commit on top starts a new run. The added cost over today's
   verification is bounded to the clean copy and its build: with a shared
   build directory configured, a koto run's extra time is measured and stated
   before the step is turned on there. The existing rule that lets the
