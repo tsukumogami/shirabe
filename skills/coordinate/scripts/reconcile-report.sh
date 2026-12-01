@@ -162,7 +162,7 @@
 #                  that failed leaves it there, marked, and not verified
 #   owed_answers[] optional: the record's owed-answer Work rows,
 #                  {identity, row: {item, kind, who, next, updated}, fact}.
-#                  fact is the pass's retry (reconcile-check.sh owed):
+#                  fact is the pass's retry (owed-answer.sh --retry --json):
 #                  {kind: owed, status: ok|not_verified, state:
 #                  recorded|already_answered|owed|unconfirmed|
 #                  waiting_session|withdrawn, tries, cause, reason, read_at}

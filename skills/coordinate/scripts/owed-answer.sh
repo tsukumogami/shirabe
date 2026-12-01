@@ -39,8 +39,9 @@
 #      failure. Every one but 0 and 7 keeps the row as owed.
 #   4. after 0 or 7, the same bounded history read must show the question
 #      closed with an answer before the row leaves; a read that fails leaves
-#      it `unconfirmed`, and the next attempt starts again at 1, so nothing
-#      is written twice.
+#      it `unconfirmed`, and the next attempt starts again at 1. If koto
+#      still shows it open there, step 3 writes again, which is safe: a
+#      question already recorded answers 7, and nothing is recorded twice.
 # Nothing here drops an owed answer or withdraws its question. The row
 # leaves Work only on koto's word that the question is answered, or by
 # --end, a person's end with a reason (the withdrawn case, or a harness
@@ -85,6 +86,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 KOTO=${KOTO_BIN:-koto}
 SHIRABE=${SHIRABE_BIN:-shirabe}
 STORED_SET=${OWED_ANSWER_STORED_SET:-$HERE/state-stored-set.sh}
+# A question identity as shirabe question prints it. reconcile-check.sh and
+# reconcile-read.sh write the same pattern; a change to it goes in all three.
 RE_IDENTITY='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}$'
 RE_SESSION='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
 
@@ -242,7 +245,7 @@ save_key() {
         && ctx_put "$2" "$(key_of "$1")" "$T/key.next"
 }
 
-# attempt <identity> <holder> [<row state>]: one attempt, its fact in
+# attempt <identity> <holder>: one attempt, its fact in
 # $T/fact.json.
 attempt() {
     local id=$1 holder=$2 label from hs rc out argv=() a

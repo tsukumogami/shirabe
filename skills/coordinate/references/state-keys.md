@@ -448,7 +448,8 @@ belong to a milestone roadmap, `verdict-owed` and `rework`, and only
 question's identity (`<session>/<12 digits>`), Who the session that keeps its
 retry, and Next the line the reconcile report shows the owner. Only
 `scripts/owed-answer.sh` writes or removes one: `--add` from a `not_recorded`
-error, `--retry` once koto shows the question answered, `--end` with a
+error, `--retry`, which writes the answer again and removes the row once koto
+shows the question answered, `--end` with a
 person's reason. Its retry, the error `shirabe question` printed with the
 owner's label and the tries so far, is the context key
 `coord/owed-answer/<identity>.json` on that session; an ended row's reason is
