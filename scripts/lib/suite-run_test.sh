@@ -196,6 +196,56 @@ if [ $RC -eq 0 ] && grep -q '^::endgroup::$' "$T/out" && grep -q '^no newline$' 
 else
     bad "output without a final newline still ends its group on a line of its own" "$(cat "$T/out")"
 fi
+# A list's command may hold `|`, and a pipeline exits as its last command
+# does unless pipefail is on: a failed suite piped into `cat` or `tee` would
+# be reported as passed.
+cat > "$LIST" <<EOF
+piped | pr | * | - | (echo "a case failed"; exit 3) | cat
+clean | pr | * | - | echo "every case passed" | cat
+EOF
+run_list
+if [ $RC -eq 1 ] && [ "$(result piped)" = failed ] && grep -q '^::error title=piped::piped exited 3$' "$T/out" &&
+    [ "$(result clean)" = passed ] && [ "$(grep -c '^::error ' "$T/out")" = 1 ]; then
+    ok "a list command that pipes a failing suite into another command fails, with the suite's exit code, and a passing pipeline passes"
+else
+    bad "a list command that pipes a failing suite into another command fails, with the suite's exit code, and a passing pipeline passes" "exit $RC; $(cat "$T/out")"
+fi
+
+echo "== a stopped run =="
+# A job that hits its time limit, or is cancelled, stops the runner with TERM.
+# The run still writes its table: the suite that ended keeps its result, and
+# the one that was running and the one that had not started are `not run`.
+# The running suite is stopped with the runner.
+cat > "$LIST" <<EOF
+ended | pr | * | - | echo "ended ran"
+running | pr | * | - | echo \$\$ > "$MARKS/running.pid"; sleep 30; echo "running ended"
+waiting | pr | * | - | echo "waiting ran"; touch "$MARKS/waiting"
+EOF
+rm -f "$MARKS"/* "$T/stopped.md"
+env GITHUB_STEP_SUMMARY="$T/stopped.md" bash "$RUNNER" --list "$LIST" >"$T/out" 2>&1 &
+runner=$!
+i=0
+while [ ! -s "$MARKS/running.pid" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+kill -TERM "$runner" 2>/dev/null
+wait "$runner"
+RC=$?
+got=""
+[ ! -f "$T/stopped.md" ] || got=$(rows "$T/stopped.md" | cut -f1,2 | tr '\t\n' ' ,')
+if [ -s "$MARKS/running.pid" ] && [ $RC -eq 143 ] && [ "$got" = "ended passed,running not run,waiting not run," ] &&
+    [ ! -e "$MARKS/waiting" ] && ! grep -q 'running ended' "$T/out"; then
+    ok "a runner stopped by TERM exits 143 and still writes the table: the ended suite passed, the running and the waiting ones not run"
+else
+    bad "a runner stopped by TERM exits 143 and still writes the table: the ended suite passed, the running and the waiting ones not run" "exit $RC; table: $got; $(cat "$T/out")"
+fi
+i=0
+pid=$(cat "$MARKS/running.pid" 2>/dev/null)
+while [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+    ok "the suite that was running is stopped with the runner"
+else
+    bad "the suite that was running is stopped with the runner" "pid ${pid:-none} is still there"
+    [ -z "$pid" ] || kill -KILL "$pid" 2>/dev/null
+fi
 
 echo "== the summary table =="
 cat > "$LIST" <<EOF
