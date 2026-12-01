@@ -144,8 +144,8 @@ locale_lists C POSIX en_US.UTF-8
 GOT=$(PATH="$LOCALE_BIN:$PATH"; lci_env_locale)
 if [ "$GOT" = C ]; then pass "a host without C.UTF-8, an older macOS say, falls back to C"
 else fail "locale on a host without C.UTF-8: [$GOT]"; fi
-(PATH="$LOCALE_BIN:$PATH"; lci_env_start "$RUN" linux "" "" && [ "$(entry LANG)" = C ] && [ "$(entry LC_ALL)" = C ] && [ "$LCI_ENV_LOCALE_USED" = C ])
-if [ "$?" -eq 0 ]; then pass "the fallback is what LANG and LC_ALL carry, and LCI_ENV_LOCALE_USED says which was used"
+if (PATH="$LOCALE_BIN:$PATH"; lci_env_start "$RUN" linux "" "" && [ "$(entry LANG)" = C ] && [ "$(entry LC_ALL)" = C ] && [ "$LCI_ENV_LOCALE_USED" = C ]); then
+    pass "the fallback is what LANG and LC_ALL carry, and LCI_ENV_LOCALE_USED says which was used"
 else fail "the set does not carry the fallback locale"; fi
 rm -f "$LOCALE_BIN/locale"
 EMPTY_BIN="$WORKDIR/empty-bin"

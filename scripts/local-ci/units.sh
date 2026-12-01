@@ -19,6 +19,18 @@
 #                             An absent class is "linux-bound", absent paths
 #                             null, an absent reason "", an absent tree_only
 #                             true. [] for null or a map with no `coverage`.
+#                             A `paths` glob holding ?, [, ] or ! is refused:
+#                             the runner's matcher reads those characters as
+#                             themselves and a hosted path filter does not.
+#       unit_changes(<other>) input one side's unit, <other> the other
+#                             side's unit of the same id. Output an array of
+#                             {field, default_branch, tested_commit}, one
+#                             for each of run, class, paths, tools, env,
+#                             container, tree_only, sliced_by, timeout_secs
+#                             and max_procs whose value differs; an absent
+#                             timeout_secs or max_procs is null. `reason`
+#                             is not compared: it changes nothing a unit
+#                             runs. [] when the two agree.
 #       side_tools(<side>)    input a whole map, or null. Output its pins,
 #                             an object of name to {version, probe}.
 #       tools_pinned(<units>; <tools>)
@@ -59,6 +71,8 @@ def unit_ok($side; $n):
          "\($side): unit \($id): class is not neutral, per-platform or linux-bound")
   | need((has("paths") | not) or ((.paths | type) == "array" and (.paths | length) > 0 and (.paths | all(type == "string")));
          "\($side): unit \($id): paths is not a non-empty array of globs")
+  | need((has("paths") | not) or (.paths | all(test("[?!\\[\\]]") | not));
+         "\($side): unit \($id): paths holds \(first(.paths[] | select(test("[?!\\[\\]]"))) | tojson), and the runner reads ?, [, ] and ! as themselves where a hosted path filter reads a wildcard, a set or an exclusion, so the unit could go unselected here while its hosted job runs; write the glob with * and ** only")
   | need((has("timeout_secs") | not) or ((.timeout_secs | is_int) and .timeout_secs >= 1 and .timeout_secs <= 3600);
          "\($side): unit \($id): timeout_secs is not an integer from 1 to 3600")
   | need((has("max_procs") | not) or ((.max_procs | is_int) and .max_procs >= 1);
@@ -91,6 +105,14 @@ def side_units($side):
     | need(($u | map(.id) | unique | length) == ($u | length); "\($side): coverage declares one id twice")
     | $u
   end;
+# unit_changes($other): input the unit of one side, $other the unit of the
+# same id on the other side, both as side_units gives them. Output the fields
+# that decide what runs, and where, whose values differ.
+def unit_changes($other):
+  . as $mine
+  | [("run", "class", "paths", "tools", "env", "container", "tree_only", "sliced_by", "timeout_secs", "max_procs") as $f
+     | select($mine[$f] != $other[$f])
+     | {field: $f, default_branch: $mine[$f], tested_commit: $other[$f]}];
 def side_tools($side):
   if . == null or (has("tools") | not) then {}
   else need((.tools | type) == "object"; "\($side): tools is not an object")

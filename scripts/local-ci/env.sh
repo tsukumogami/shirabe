@@ -20,7 +20,16 @@
 # The declaration:
 #
 #   LCI_ENV_FIXED            NAME=value pairs every unit gets as written. The
-#                            first is the CI indicator a hosted runner sets.
+#                            first is the CI indicator a hosted runner sets;
+#                            TZ=UTC is a hosted runner's time zone, so a
+#                            unit's dates don't follow the workstation's.
+#   LCI_ENV_LOCALE_NAMES, LCI_ENV_LOCALE_WANTED, LCI_ENV_LOCALE_FALLBACK
+#                            the locale variables and their value: the
+#                            wanted locale where the host lists it (`locale
+#                            -a`), else the fallback, which every host has.
+#                            An older macOS has no C.UTF-8. The one used is
+#                            left in LCI_ENV_LOCALE_USED, and the runner
+#                            prints and records it.
 #   LCI_ENV_RUN_DIRS         NAME=path pairs, each path relative to the run's
 #                            throwaway directory, so a unit's home, temporary
 #                            directory and configuration directories are
@@ -63,6 +72,13 @@
 #       Makes the run directories and leaves the declared set in the array
 #       LCI_ENV, one NAME=value per element, and the search path in
 #       LCI_ENV_PATH. Returns 2 with a message when a directory can't be made.
+#   lci_env_locale
+#       Prints the locale a unit gets on this host.
+#   lci_env_fresh <run dir>
+#       Removes the run directories of LCI_ENV_RUN_DIRS and makes them again,
+#       empty, so a unit starts with a home and a temporary directory no
+#       earlier unit wrote to. Returns 2 with a message when one can't be
+#       removed or made.
 #   lci_env_overlay <json object of strings>
 #       Applies the object's entries to LCI_ENV.
 #   lci_env_print [<suffix>]
@@ -71,7 +87,10 @@
 # Written for the bash 3.2 floor, without `set -e`.
 
 # shellcheck disable=SC2034 # read by tests and the guide as well as below
-LCI_ENV_FIXED='CI=true LANG=C.UTF-8 LC_ALL=C.UTF-8 TERM=dumb'
+LCI_ENV_FIXED='CI=true TERM=dumb TZ=UTC'
+LCI_ENV_LOCALE_NAMES='LANG LC_ALL'
+LCI_ENV_LOCALE_WANTED='C.UTF-8'
+LCI_ENV_LOCALE_FALLBACK='C'
 LCI_ENV_RUN_DIRS='HOME=home TMPDIR=tmp XDG_CONFIG_HOME=home/.config GH_CONFIG_DIR=home/.config/gh'
 LCI_ENV_TOOLCHAIN_HOMES='RUSTUP_HOME=.rustup CARGO_HOME=.cargo'
 LCI_ENV_SYSTEM_PATH_LINUX='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
@@ -83,6 +102,24 @@ LCI_ENV_MASK='0022'
 
 LCI_ENV=()
 LCI_ENV_PATH=""
+LCI_ENV_LOCALE_USED=""
+
+lci_env_locale() {
+    local listed name
+    # A host with no `locale` program, or one that lists nothing, gets the
+    # fallback: every host has the C locale.
+    listed=$(locale -a 2>/dev/null) || listed=""
+    while IFS= read -r name; do
+        case "$name" in
+            C.UTF-8|C.utf8|C.UTF8|C.utf-8)
+                printf '%s\n' "$LCI_ENV_LOCALE_WANTED"
+                return 0 ;;
+        esac
+    done <<EOF
+$listed
+EOF
+    printf '%s\n' "$LCI_ENV_LOCALE_FALLBACK"
+}
 
 lci_env_reserved() {
     local n
@@ -146,6 +183,10 @@ lci_env_start() {
     for pair in $LCI_ENV_FIXED; do
         LCI_ENV[${#LCI_ENV[@]}]=$pair
     done
+    LCI_ENV_LOCALE_USED=$(lci_env_locale)
+    for name in $LCI_ENV_LOCALE_NAMES; do
+        LCI_ENV[${#LCI_ENV[@]}]="$name=$LCI_ENV_LOCALE_USED"
+    done
     for pair in $LCI_ENV_RUN_DIRS; do
         name=${pair%%=*}; rel=${pair#*=}
         if ! mkdir -p "$run/$rel"; then
@@ -167,6 +208,31 @@ lci_env_start() {
     if [ -n "$shared" ]; then
         LCI_ENV[${#LCI_ENV[@]}]="$LCI_ENV_SHARED_BUILD=$shared"
     fi
+    return 0
+}
+
+lci_env_fresh() {
+    local run=$1 pair rel
+    # Removed in the declaration's order and made again in it: a later
+    # directory can sit inside an earlier one.
+    for pair in $LCI_ENV_RUN_DIRS; do
+        rel=${pair#*=}
+        [ -e "$run/$rel" ] || continue
+        # A unit can leave directories it made read-only, as a module cache
+        # does; they are this user's, so they are opened and removed.
+        if ! rm -rf "${run:?}/$rel" 2>/dev/null \
+            && ! { chmod -R u+rwx "$run/$rel" 2>/dev/null; rm -rf "${run:?}/$rel" 2>/dev/null; }; then
+            echo "local-ci: could not empty $run/$rel before the next unit; an earlier unit may have left files there that only root can remove" >&2
+            return 2
+        fi
+    done
+    for pair in $LCI_ENV_RUN_DIRS; do
+        rel=${pair#*=}
+        if ! mkdir -p "$run/$rel"; then
+            echo "local-ci: could not make $run/$rel" >&2
+            return 2
+        fi
+    done
     return 0
 }
 
