@@ -1373,7 +1373,37 @@ the unwinding pull request the same day.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+### Scope
+
+This design changes how much review a pull request gets. It adds no network service, binary download or dependency. The security question is whether a branch, or an agent working on one, can lower the review its own change receives, and whether a security-relevant path can be classed as light.
+
+### Inputs and trust
+
+Three sources set a change's review level. The shipped rules come from the installed plugin. The repository's local rules file is read from the tip of the remote default branch, the commit the change will merge into, and never from the working tree, HEAD or a merge-base the branch author picks. The merge-base is used only when no remote-tracking default ref exists, and the stored copy records which source was read. The pull request's file list and line counts come from GitHub at the land step. A branch can't edit either rule source before it is judged by it, and the local file's own path is a `security` class, so any edit to it, including adding `light off` or `carry lines`, takes the full panel.
+
+The local file can only tighten. `cap`, `rule light` and `fallback` rows exit 64; a `class` line adds globs and can't remove a path from a shipped `full` class; `carry lines` can only lower the bound; `light off` can only stop light review. A malformed file fails closed and stops every run in that repository at `init`, a denial of service that the full-panel rule on the file keeps in maintainers' hands.
+
+### Where the level is checked again
+
+At land, the coordinator recomputes the level from the pull request's own files and line counts, using its installed rules plus the local file at the base tip, classes and every `full` rule included. A one-seat round lands only when that recompute reads `light`, and a recorded level below the recomputed one is refused as `level-mismatch`. The audit pick is recomputed from the recorded values, and a marked light round without a full panel is refused. For carried verdicts, the land step sums the delta chain from each carried seat's head, checks each link against GitHub, and refuses a pull request that adds a `full`-floor path the carried seat's head didn't have. The recompute fails closed on a truncated or unreadable file list.
+
+### Risks and mitigations
+
+Path-based classification can miss risk. A path no row names is `other` and can be light up to 200 lines and 5 files. The shipped rows cover everything under `.github/`, other CI systems, build and release entry points, `release*`, `deploy*` and `publish*` paths, hook directories, authentication names, credential-shaped files and `CODEOWNERS` as `full`, and migrations, Dockerfiles and Terraform as `manifest`, which no cap admits. Renames, mode changes and binaries are unsized and block the cap. Not covered: a script an existing workflow merely calls, build-system files such as `build.rs` or `setup.py`, Helm and Kubernetes manifests, tool configuration such as `.mcp.json` and `.npmrc`, and prompt files outside `.claude/`. A repository names these in its local file. Matching is case-sensitive.
+
+A seat's verdict carried across a delta rests on one confirming run. For a delta that touches a `full`-floor path the bound is 40 lines from the anchor, and a path the round hadn't touched forces a full round. A short change to a workflow or permission can still alter its meaning, and one reader judges it.
+
+The audit and the rate trip are detective. One light run in five goes to the full panel, an audited block stops the pull request, and one `security` miss or two `correctness` misses, or a blocking rate above the trip line, unwinds the cap in order: `other`, then `executable`, then size. The pick hashes the session name with the commit `init` recorded. A worker can still abandon a session and start another, which `report` counts but doesn't prevent, and a worker able to rewrite the recorded commit can re-roll in place. The seat run names in a round can't be checked by the coordinator, so a worker writing both the round and the ledger could claim a seat that didn't run. CI on every pull request and branch protection stay the backstop for both.
+
+The stored rules copy is fixed at `init`. The remote-tracking ref can be stale or moved on a worker's machine, so an uncoordinated run can be judged by older local rules. The land recompute catches this for coordinated runs. When work-on runs inside shirabe's own checkout, the plugin root must be an installed release or the default-branch checkout, not the branch under review.
+
+### Data exposure
+
+`report` reads keys work-on already writes. Per-run rows hold session names, issue numbers, counts and finding categories and stay on the host. `--summary` prints counts only, with no session name, branch name or finding text, and is the only form posted to a tracking issue, including in public repositories. No credentials or user data are read or sent.
+
+### Residual risk
+
+What remains is a classifier that names risk by path, a sampled audit, one confirming reader for short deltas to risky paths, and unchecked seat identities in a round. Each has a recorded signal and a response: the audit, the trip, `light off`, a repository's own classes, and CI. None lets a branch choose its own rules, skip the land recompute, or carry a new risky path past a merge on values it writes.
 
 ## Consequences
 
