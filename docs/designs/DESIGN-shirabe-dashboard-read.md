@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   shirabe has no command that reads a fleet by seat. The operator asks a
   coordinator, which composes a progress table in its own context, and the
@@ -48,7 +48,7 @@ upstream: docs/prds/PRD-shirabe-dashboard-read.md
 
 ## Status
 
-Accepted
+Planned
 
 ## Context and Problem Statement
 
