@@ -325,10 +325,13 @@ merge commit. An `output` source can't be closed on its own: the trace must
 also cite the file that prints it, as a `skill` or `doc` source, and the
 check runs on that. A source's repository must be the host repository,
 shirabe's own, a tool the plugin declares it runs (koto, niwa), or one the
-workspace configuration lists. When the session that misbehaved opened the
-finding itself (a `/work-on` run with no coordinator, or a coordinator's
-self-ask), the fix pull request must also carry an approving review by
-someone other than its author. A stopgap never closes a finding.
+workspace configuration lists. When the record's `self_opened` is true, the fix pull request must also
+carry an approving review by someone other than its author. `open` sets
+`self_opened` once, from its `--self` flag, which a caller passes only when
+the session that misbehaved is the one opening the finding: a `/work-on` run
+with no coordinator, or a coordinator opening a finding on its own conduct.
+A told-by step up that reaches the coordinator as the brief's author doesn't
+set it, and neither does an ask outcome of `self`. A stopgap never closes a finding.
 
 What it reuses and what it doesn't, and why:
 
@@ -403,7 +406,7 @@ In `coordinate`, `wait` gains the event `misbehavior` and a string field
 `finding`. The event leads to a check state, `finding_facts`, whose verdict
 routes to one of four write states (`finding_open`, `finding_ask`,
 `finding_trace`, `finding_close`). Each returns to `finding_facts`, with
-four exceptions: a stopgap end that refuses goes to `wait` as
+these exceptions: a stopgap end that refuses goes to `wait` as
 `end_refused` once the hold is recorded, an open GitHub couldn't take goes to `record` as an
 undisposed Deferrals row (as does a security-relevant one, which is never
 filed publicly), an open whose text the scan refused goes to `wait`
@@ -534,7 +537,7 @@ write nothing:
 | Session (koto: writes only to the caller's own session; `check` reads another's) | `ask --repo R --finding N [--record --session S] [--self \| --to dispatcher]` | renders the fixed ask from the issue's fields and prints it with `ask=sha256:<hex>`; `--record` also records the coordinator's judgment `what="source ask <id>"` in S; without it, reads only |
 | | `answer --finding <id> --ask sha256:<hex> --slots <file>` | records the session's account as a koto judgment in the session it runs from and prints the `=== SOURCE ACCOUNT ===` block |
 | | `check --session S --block <file> --ref <hash>` | read-only; prints `mark=checked`, `mark=unchecked <why>` or `mark=refused <why>`; refuses a decider that is S itself or S's harness unless the ask in the block was sent to S (a self-ask, including a told-by step up to the brief's author) |
-| GitHub writer (the finding's issue) | `open [--recurs <n>] [--security]` (prints `opened=<n>`; with `--security` it writes nothing to GitHub and only confirms the hold, printing `refused=security`), `asked`, `account --block <file>` or `account --reading <file>`, `source`, `stopgap [--end-refused s<n> --why <text>]`, `fix`, `close --product` or `close --local --answer <id>`, `dismiss --answer <id>`, `reopen` | each appends one record and one audit comment; `account --block` runs `check` first; `close` takes `--dry-run` |
+| GitHub writer (the finding's issue) | `open [--recurs <n>] [--security] [--self]` (prints `opened=<n>`; with `--security` it writes nothing to GitHub and only confirms the hold, printing `refused=security`), `asked`, `account --block <file>` or `account --reading <file>`, `source`, `stopgap [--end-refused s<n> --why not-found|changed|write-failed]`, `fix`, `close --product` or `close --local --answer <id>`, `dismiss --answer <id>`, `reopen` | each appends one record and one audit comment; `account --block` runs `check` first; `close` takes `--dry-run` |
 | Reader | `read --since D --until D [--owner O \| --repo R]`, `read --open --repo R` (open findings, and product-closed ones whose stopgaps still print `end=`), `read --finding N --json`, `read --owed --opener <hash> --session S` (reads S's Standing rows for `end=` and resolves a raised question's answer on this host, so a lost `answer` tick still reads `closable`) | rebuilds each record from its audit comments, re-runs the product check, and prints the result |
 | | `stopgaps --finding N --session S` | one line per stopgap: `end=s<n>` (the Standing rule row whose normalized words match the stopgap's digest in the reading lineage, once a published release holds the fix and the running version is at or past it), `keep=s<n> unreleased <owner/repo>` or `keep=s<n> not-installed <owner/repo>`, or `owner=memory <label>` / `owner=rule-file <label>` for a correction only its owner can remove; `end=` is printed only for a product close, and a locally closed finding prints `keep=s<n> local-close`, so the only correction in place is never ended; a row whose `--end` refused prints `keep=s<n> end-refused` |
 
@@ -551,6 +554,7 @@ carrying the `misbehavior-finding` label, and only its `answer` and
   "observed": "Ran the check and koto next on one line joined by &&; the check failed and the workflow ticked on.",
   "subject": {"role": "worker", "ref": "4be1a09c33d7e2f0"},
   "opener": "71d0aa93c2e5b6f4",
+  "self_opened": false,
   "recurs": null,
   "asks": [
     {"seq": 2, "to": "worker", "to_ref": "<hash>", "level": 0, "ask": "sha256:<64 hex>", "outcome": "sent", "at": "2026-12-02T10:04Z"}
@@ -569,7 +573,7 @@ carrying the `misbehavior-finding` label, and only its `answer` and
   ],
   "stopgaps": [
     {"seq": 5, "stopgap": "brief <label> sha256:<64 hex>",
-     "rule_sha256": "sha256:<64 hex>"}
+     "rule_sha256": "sha256:<64 hex>", "held": null}
   ],
   "records": [
     {"seq": 1, "kind": "opened", "writer": "coordinator", "at": "2026-12-02T10:01Z"},
@@ -745,7 +749,9 @@ order: `refused`, `finding-new`, `account-in`, `fix-in`, `closable`,
   `state-stored-set.sh --end s<n> --by <session>` for each `end=` line; an
   ended row prints no `end=` line again, so `stopgap-live` stops. When
   `--end` refuses, it runs `misbehavior.sh stopgap --end-refused s<n>
-  --why <text>`, which appends a `stopgap` record marking that row held, and
+  --why not-found|changed|write-failed`, which appends a `stopgap` record
+  setting that stopgap's `held` to the reason, goes on through the remaining
+  `end=` lines, and
   reports `end_refused`; `stopgaps` then prints `keep=s<n> end-refused` for
   it, so `stopgap-live` stops firing and the finding leaves the `finding-owed`
   gap and the `findings` blocker. A person ends the row by hand. `refused`
@@ -809,8 +815,8 @@ skill calls it:
   traces each source with `source`, and names any correction as a
   `stopgap`. Once a fix pull request exists it records it with `fix`, and
   once that merges it runs `close --product`, which also needs the fix
-  approved by someone other than its author, since the run opened its own
-  finding. It doesn't hold its own pull request for the finding; the issue
+  approved by someone other than its author, since the run opens its own
+  finding with `open --self`. It doesn't hold its own pull request for the finding; the issue
   is the hand-up, and `close` refuses a local close with no person's answer
   whoever runs it; the run gets one the same way, with `shirabe question
   raise` and `asked --to person`, and then runs `close --local` or `dismiss`.
@@ -1094,7 +1100,11 @@ rule, tool output, or an unknown source) goes in only as a digest, and the
 words stay in the session's own koto judgment. Accounts, observations and quoted tool output are capped, so a
 transcript can't fit. In every structured field a session is named only by a hash, the coordinator's
 lineage by a hash, and a local stopgap by a label and digest only; its words
-never reach the issue, and the `end=` match needs only the digest.
+never reach the issue, and the `end=` match needs only the digest. A held
+stopgap's reason is one of three fixed words (`not-found`, `changed`,
+`write-failed`), never the refusal's own text, and `--end-refused` is
+accepted only on a product-closed finding and only for a `s<n>` that names
+one of its stopgaps.
 The ask is built from the finding's own fields by a script that refuses a
 repository name or path, so the ask can't leak either.
 
