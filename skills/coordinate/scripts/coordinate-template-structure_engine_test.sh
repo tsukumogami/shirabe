@@ -113,9 +113,13 @@ BADCHECK=$(jq -r --argjson skip "$DISPATCH_STATES" '.states | to_entries[] | sel
 # and it can't move a run. Only roadmap_close_step, whose only gate it is,
 # reads it, because koto refuses a state none of whose gates a transition
 # routes on (short of --allow-legacy-gates, which would make the capture a
-# pass/block gate): there every read is exit_code 0 or -1 (a gate that didn't
-# finish), and each transition reading 0 has a twin reading -1 with the same
-# target, evidence and assignments, so either outcome lands in the same place.
+# pass/block gate). koto 0.44.1 has no catch-all match, so there each step's
+# transition comes once per code the gate can end with: 0 (the script always
+# exits 0), -1 (koto: timed out, not waited on, not spawned), 1 (koto: the
+# shell killed by a signal), 126 and 127 (the shell: the script can't start),
+# 137 and 143 (the shell: the script killed by SIGKILL or SIGTERM), each copy
+# with the same target, evidence and assignments, so every outcome lands in
+# the same place.
 # In every other state that carries it, another gate is routed and no
 # transition reads it.
 CUTGATE=$(jq -r '[.states | to_entries[] | select(.value.gates.cut_capture != null) | .key] | sort | join(" ")' "$J")
@@ -128,27 +132,27 @@ CUTMODE=$(jq -r '[.states | to_entries[] | select(.value.gates.cut_capture != nu
     && pass "each cut_capture gate is overridable: false and carries its state's capture" \
     || fail "each cut_capture gate is overridable: false and carries its state's capture" "$CUTMODE"
 CUTREAD=$(jq -r '[.states | to_entries[] | .key as $s | (.value.transitions // [])[] | select((.when // {}) | keys | any(startswith("gates.cut_capture"))) | $s] | join(" ")' "$J")
-[ "$CUTREAD" = "roadmap_close_step roadmap_close_step roadmap_close_step roadmap_close_step" ] \
-    && pass "only roadmap_close_step's four transitions read cut_capture" \
-    || fail "only roadmap_close_step's four transitions read cut_capture" "$CUTREAD"
-# Each transition, with its cut_capture read taken out, appears exactly twice:
-# once reading exit_code 0 and once -1, and the state reads nothing else of it.
+[ "$CUTREAD" = "$(printf 'roadmap_close_step %.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 | sed 's/ $//')" ] \
+    && pass "only roadmap_close_step's fourteen transitions read cut_capture" \
+    || fail "only roadmap_close_step's fourteen transitions read cut_capture" "$CUTREAD"
+# Each transition, with its cut_capture read taken out, appears exactly seven
+# times, once per code, and the state reads nothing else of it.
 CUTPAIR=$(jq -r '.states.roadmap_close_step.transitions as $t
     | ([$t[] | (.when // {}) | to_entries[] | select(.key | startswith("gates.cut_capture")) | "\(.key)=\(.value)"] | sort | unique | join(" ")) as $reads
     | ([$t[] | {target, when: ((.when // {}) | with_entries(select(.key | startswith("gates.cut_capture") | not))), context_assignments}]
        | group_by(.) | map(length) | unique | join(" ")) as $groups
     | ([$t[] | (.when // {})["gates.cut_capture.exit_code"]] | group_by(.) | map(length) | join(" ")) as $codes
     | "\($reads)|\($groups)|\($codes)"' "$J")
-[ "$CUTPAIR" = "gates.cut_capture.exit_code=-1 gates.cut_capture.exit_code=0|2|2 2" ] \
-    && pass "  ... each read 0 and -1 in a twin pair with the same target, evidence and assignments" \
-    || fail "  ... each read 0 and -1 in a twin pair with the same target, evidence and assignments" "$CUTPAIR"
-# Each pair, exactly: the state has four transitions, every one reads
-# cut_capture, and each target's two read exit_code 0 and -1, one each.
+[ "$CUTPAIR" = "gates.cut_capture.exit_code=-1 gates.cut_capture.exit_code=0 gates.cut_capture.exit_code=1 gates.cut_capture.exit_code=126 gates.cut_capture.exit_code=127 gates.cut_capture.exit_code=137 gates.cut_capture.exit_code=143|7|2 2 2 2 2 2 2" ] \
+    && pass "  ... each step read on 0, -1, 1, 126, 127, 137 and 143 with the same target, evidence and assignments" \
+    || fail "  ... each step read on 0, -1, 1, 126, 127, 137 and 143 with the same target, evidence and assignments" "$CUTPAIR"
+# Exactly: the state has fourteen transitions, every one reads cut_capture,
+# and each target's seven read the seven codes, one each.
 CUTTWIN=$(jq -r '.states.roadmap_close_step.transitions
     | "\(length)|" + ([group_by(.target)[] | "\(.[0].target):\([.[] | (.when // {})["gates.cut_capture.exit_code"]] | sort | map(tostring) | join(","))"] | join(" "))' "$J")
-[ "$CUTTWIN" = "4|done:-1,0 done_handed_over:-1,0" ] \
-    && pass "  ... the four are done and done_handed_over, each on exit_code 0 and -1 once" \
-    || fail "  ... the four are done and done_handed_over, each on exit_code 0 and -1 once" "$CUTTWIN"
+[ "$CUTTWIN" = "14|done:-1,0,1,126,127,137,143 done_handed_over:-1,0,1,126,127,137,143" ] \
+    && pass "  ... the fourteen are done and done_handed_over, each on 0, -1, 1, 126, 127, 137 and 143 once" \
+    || fail "  ... the fourteen are done and done_handed_over, each on 0, -1, 1, 126, 127, 137 and 143 once" "$CUTTWIN"
 
 # The dispatch path's action states: no polling or confirmation, every gate
 # overridable: false, and each gate the one the design names.

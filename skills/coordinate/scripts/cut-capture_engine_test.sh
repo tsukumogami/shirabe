@@ -37,6 +37,8 @@
 #  10. A takeover whose successor's transcript is missing sends nothing and
 #      leaves the carried ledger as it was; a later pass, once the transcript
 #      is there, sends P:2 and the one handover cut P:3.
+#  11. A capture whose ledger read kills the shell that made it: the gate
+#      still exits 0, prints nothing, sends nothing and writes no ledger.
 #
 # Then scripts/check-event-sender-names.sh still exits 0 on the tree.
 #
@@ -613,6 +615,35 @@ if needs_takeover "10: a takeover whose successor's transcript isn't there yet";
         bad "10: run A reaches wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
     fi
     unset CLAUDE_CODE_SESSION_ID
+fi
+
+echo "== 11. a capture killed inside the gate still ends the gate with 0 =="
+reset_case
+put_transcript
+if open_to_reconcile cut-guard; then
+    # KOTO_BIN is a stub that passes every call to koto but the ledger's, where
+    # it marks that it ran and kills the shell that called it: the gate's own
+    # shell before the guard, so the gate ended 143 there.
+    REAL_KOTO=$(command -v koto)
+    cat >"$T/koto-killer" <<EOF
+#!/bin/sh
+case " \$* " in
+    *" telemetry/cuts-sent "*) : >"$T/killer.ran"; kill -TERM "\$PPID"; exit 1 ;;
+esac
+exec "$REAL_KOTO" "\$@"
+EOF
+    chmod 0755 "$T/koto-killer"
+    rm -f "$T/killer.ran"
+    (cd "$WD" && CLAUDE_CODE_SESSION_ID=$SID KOTO_BIN="$T/koto-killer" \
+        bash "$HERE/cut-capture.sh" gate --session "$S" >"$T/guard.out" 2>&1)
+    eq "11: the gate exits 0" 0 "$?"
+    [ -f "$T/killer.ran" ] && ok "11: the stub reached the ledger read and killed its caller" \
+        || bad "11: the stub reached the ledger read and killed its caller"
+    eq "11: the gate printed nothing" "" "$(cat "$T/guard.out")"
+    eq "11: nothing was sent" 0 "$(sent_count)"
+    has_ledger && bad "11: no ledger" "$(ledger)" || ok "11: no ledger"
+else
+    bad "11: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
 fi
 
 echo "== the sender is named only by the helper =="

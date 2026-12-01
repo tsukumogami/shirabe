@@ -48,9 +48,12 @@
 # control character or `..` is skipped. No workspace-context.md above <dir>
 # prints nothing; repos always exits 0 once its arguments parse.
 #
-# gate is the cut_capture gate. It always exits 0 and prints nothing, so no
-# transition can read it, and every step that can't go on stops quietly; a
-# --capture outside loop, takeover and close does nothing. --capture loop,
+# gate is the cut_capture gate. It always exits 0 and prints nothing, so the
+# capture never decides where a run goes: only roadmap_close_step reads it,
+# with each step's transition twinned on 0 and -1 to the same target, since
+# koto refuses a state none of whose gates a transition routes on. Every step
+# that can't go on stops quietly; a --capture outside loop, takeover and close
+# does nothing. --capture loop,
 # the default, is the gate on the loop read states (pick_facts and
 # take_report), and runs as below. --capture close, on rotation_end and
 # roadmap_close_step, runs the same steps with compute's --capture close, so
@@ -476,7 +479,11 @@ cmd_gate() {
     case "$cap" in loop | takeover | close) ;; *) exit 0 ;; esac
     local d
     d=$(mktemp -d "${TMPDIR:-/tmp}/cut-capture.XXXXXX" 2>/dev/null) || exit 0
-    cc_gate "$s" "$d" "$cap" </dev/null >/dev/null 2>&1
+    # A subshell, so that nothing in the capture can end the gate with another
+    # code: under set -u an unbound variable ends the whole shell, 127 in
+    # bash 5, and roadmap_close_step routes only on the codes koto's runner
+    # can return.
+    (cc_gate "$s" "$d" "$cap") </dev/null >/dev/null 2>&1
     rm -rf "$d"
     exit 0
 }

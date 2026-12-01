@@ -921,13 +921,26 @@ design, each in one line:
   whose gates a transition routes on, unless the template is compiled with
   `--allow-legacy-gates`. That flag would make the capture a pass/block
   gate, so a failed capture would block the close. So its close capture is
-  read by twin transitions on exit code 0 and -1 with the same target. In
-  the four other states that carry the capture, another gate is routed, so
-  the capture there is read by no transition. (This rule is inferred from
-  compiling the template with and without the twins under koto 0.44.1.) A
-  capture that times out or is lost (-1) advances the close exactly as a pass
-  does, so the
-  step's own evidence has to carry any failure; the capture records none.
+  read by transitions on every exit code the gate can end with, each with the
+  same target. In the four other states that carry the capture, another gate
+  is routed, so the capture there is read by no transition. (This rule is
+  inferred from compiling the template with and without those transitions
+  under koto 0.44.1.) koto 0.44.1 matches a gate's exit code by exact
+  equality and has no catch-all: an unconditional transition is held while
+  a gate fails, and a transition on the step alone would match beside the
+  code-reading ones and be ambiguous. So the codes are listed. The script
+  runs its capture in a subshell and always exits 0. koto (`src/action.rs`)
+  records -1 for a gate that timed out, couldn't be waited on or couldn't be
+  spawned, and records a process with no exit code, one killed by a signal,
+  as 1 (`status.code().unwrap_or(1)`). The gate runs under `/bin/sh -c`,
+  which exits 126 or 127 when the script can't start and 128+n when the
+  script is killed by signal n (measured with dash: 143 for SIGTERM). So
+  each step is read on 0, -1, 1, 126, 127, 137 (SIGKILL, the OOM killer)
+  and 143 (SIGTERM): fourteen transitions. Any other signal (129 HUP, 130
+  INT, 134 ABRT, 139 SEGV) still leaves the close waiting until koto has a
+  catch-all match. Every listed code advances the close exactly as a pass
+  does, so the step's own evidence has to carry any failure; the capture
+  records none.
 
 ### Mitigations
 

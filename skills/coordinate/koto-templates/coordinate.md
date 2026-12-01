@@ -2255,10 +2255,20 @@ states:
       # its finish cut, once. It is this state's only gate, and koto refuses a
       # state none of whose gates a transition routes on, unless compiled with
       # --allow-legacy-gates, which would make it a pass/block gate and let a
-      # failed capture block the close. The script always exits 0;
-      # koto gives a gate that didn't finish (timed out, failed to start, lost)
-      # exit_code -1. So each step's transition comes twice, for 0 and for -1,
-      # both to the same end: the capture never decides where the run goes.
+      # failed capture block the close. So the transitions read its exit code,
+      # and each step's transition comes once per code the gate can end with,
+      # all to the same end: the capture never decides where the run goes.
+      # koto 0.44.1 matches a gate's exit_code by exact equality only and has
+      # no catch-all: an unconditional transition is held while a gate fails,
+      # and a step-only transition would match beside these and be ambiguous.
+      # The script itself always exits 0. koto runs it under /bin/sh -c and
+      # records -1 for a gate that timed out, couldn't be waited on or
+      # couldn't be spawned, and 1 when the shell itself was killed by a
+      # signal (no exit code). The shell exits 126 or 127 when the script
+      # can't start, and 128+n when the script is killed by signal n: 137 for
+      # SIGKILL (the OOM killer), 143 for SIGTERM. Any other signal (129 HUP,
+      # 130 INT, 134 ABRT, 139 SEGV) still leaves the close waiting, until
+      # koto has a catch-all match.
       cut_capture:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}" --capture close'
@@ -2276,6 +2286,36 @@ states:
           gates.cut_capture.exit_code: -1
         context_assignments:
           outcome: closed
+      - target: done
+        when:
+          step: closed
+          gates.cut_capture.exit_code: 1
+        context_assignments:
+          outcome: closed
+      - target: done
+        when:
+          step: closed
+          gates.cut_capture.exit_code: 126
+        context_assignments:
+          outcome: closed
+      - target: done
+        when:
+          step: closed
+          gates.cut_capture.exit_code: 127
+        context_assignments:
+          outcome: closed
+      - target: done
+        when:
+          step: closed
+          gates.cut_capture.exit_code: 137
+        context_assignments:
+          outcome: closed
+      - target: done
+        when:
+          step: closed
+          gates.cut_capture.exit_code: 143
+        context_assignments:
+          outcome: closed
       - target: done_handed_over
         when:
           step: handed_over
@@ -2286,6 +2326,36 @@ states:
         when:
           step: handed_over
           gates.cut_capture.exit_code: -1
+        context_assignments:
+          outcome: handed-over
+      - target: done_handed_over
+        when:
+          step: handed_over
+          gates.cut_capture.exit_code: 1
+        context_assignments:
+          outcome: handed-over
+      - target: done_handed_over
+        when:
+          step: handed_over
+          gates.cut_capture.exit_code: 126
+        context_assignments:
+          outcome: handed-over
+      - target: done_handed_over
+        when:
+          step: handed_over
+          gates.cut_capture.exit_code: 127
+        context_assignments:
+          outcome: handed-over
+      - target: done_handed_over
+        when:
+          step: handed_over
+          gates.cut_capture.exit_code: 137
+        context_assignments:
+          outcome: handed-over
+      - target: done_handed_over
+        when:
+          step: handed_over
+          gates.cut_capture.exit_code: 143
         context_assignments:
           outcome: handed-over
 
