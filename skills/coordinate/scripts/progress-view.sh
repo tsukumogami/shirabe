@@ -15,7 +15,11 @@
 #   2. Blocked on you   holdings --blocked names, with what each needs; then
 #                       each decision entry escalated to a person: its
 #                       question, status `decide`, and "recommended: <option>,
-#                       because <reason>", refused when either is empty
+#                       because <reason>", refused when either is empty;
+#                       an entry held by a question (Source `question
+#                       <identity>`) with no recommendation reads "options
+#                       and recommendation in question `<identity>`", with
+#                       ", because <reason>" only when it has one
 #   3. Ongoing          every other holding, its status and what's next; then
 #                       each entry escalated to a coordinator ("with `<topic>`
 #                       for a decision") and each proposed or unjudged entry
@@ -204,10 +208,18 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
               ($next[$w] // "merge \($i + 1) of \($mo | length)"))),
       ($h[] | select(.worker as $w | $bk | index($w) != null) | .worker as $w
         | row("Blocked on you"; .unit; code($w); (.pull_request | link($w)); "blocked"; $blocked[$w])),
+      # An entry held by a question has no Recommendation: its options are
+      # koto's, so the cell names the question rather than print an empty
+      # option (shirabe#2306). Any other entry needs both.
       ($dec[] | select(.state == "escalated" and .target == "a person")
-        | if ((.recommendation // "") | test("^\\s*$")) or ((.reason // "") | test("^\\s*$"))
+        | ((.identity // null) // ([(.source // "") | capture("^question (?<id>[^ ]+)") | .id][0])) as $qid
+        | (((.recommendation // "") | test("^\\s*$")) | not) as $hasrec
+        | (((.reason // "") | test("^\\s*$")) | not) as $hasreason
+        | if $qid == null and (($hasrec and $hasreason) | not)
           then error("decision \(.decision): a decision row needs its recommendation and reason") else . end
-        | row("Blocked on you"; .question; "N/A"; "N/A"; "decide"; "recommended: \(.recommendation), because \(.reason)")),
+        | row("Blocked on you"; .question; "N/A"; "N/A"; "decide";
+              (if $hasrec then "recommended: \(.recommendation)" else "options and recommendation in question `\($qid)`" end)
+              + (if $hasreason then ", because \(.reason)" else "" end))),
       ($h[] | select((.parked != true) and (.worker as $w | $bk | index($w) == null)) | .worker as $w
         | row("Ongoing"; .unit; code($w); (.pull_request | link($w));
               ({"dispatching": "dispatching", "dispatch-failed": "dispatch failed", "stranded": "stranded"}[.dispatch_status]
