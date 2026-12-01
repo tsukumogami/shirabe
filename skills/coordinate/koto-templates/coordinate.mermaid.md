@@ -173,8 +173,18 @@ stateDiagram-v2
     roadmap_close --> done : gates.roadmap_close_verdict.exit_code: 135
     roadmap_close_step --> done : gates.cut_capture.exit_code: 0, step: closed
     roadmap_close_step --> done : gates.cut_capture.exit_code: -1, step: closed
+    roadmap_close_step --> done : gates.cut_capture.exit_code: 1, step: closed
+    roadmap_close_step --> done : gates.cut_capture.exit_code: 126, step: closed
+    roadmap_close_step --> done : gates.cut_capture.exit_code: 127, step: closed
+    roadmap_close_step --> done : gates.cut_capture.exit_code: 137, step: closed
+    roadmap_close_step --> done : gates.cut_capture.exit_code: 143, step: closed
     roadmap_close_step --> done_handed_over : gates.cut_capture.exit_code: 0, step: handed_over
     roadmap_close_step --> done_handed_over : gates.cut_capture.exit_code: -1, step: handed_over
+    roadmap_close_step --> done_handed_over : gates.cut_capture.exit_code: 1, step: handed_over
+    roadmap_close_step --> done_handed_over : gates.cut_capture.exit_code: 126, step: handed_over
+    roadmap_close_step --> done_handed_over : gates.cut_capture.exit_code: 127, step: handed_over
+    roadmap_close_step --> done_handed_over : gates.cut_capture.exit_code: 137, step: handed_over
+    roadmap_close_step --> done_handed_over : gates.cut_capture.exit_code: 143, step: handed_over
     roadmap_status --> record : evidence.unit: present, status: opened
     roadmap_status --> milestone_verdict : evidence.unit: present, status: verdict_owed
     roadmap_status --> wait : status: failed
