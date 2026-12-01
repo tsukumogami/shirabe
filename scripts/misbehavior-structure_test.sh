@@ -91,9 +91,11 @@ planted() {
     mkdir -p "$r/scripts" || exit 2
     cp "$HERE/misbehavior.sh" "$r/scripts/misbehavior.sh" || exit 2
     "$@" "$r" || exit 2
-    if out=$(check "$r"); then bad "planted $name: the check passed"
-    elif printf '%s\n' "$out" | grep -q -- "$want"; then ok "planted $name: fails"
-    else bad "planted $name: the wrong violation" "$out"; fi
+    if out=$(check "$r"); then bad "planted $name: the check passed"; return; fi
+    case "$out" in
+        *"$want"*) ok "planted $name: fails" ;;
+        *) bad "planted $name: the wrong violation" "$out" ;;
+    esac
 }
 
 other_writer() {
