@@ -365,6 +365,9 @@ counted for the worker it names, the leg it read or the topics a quiet sweep
 named), and the final count goes into an entry when the holding's row leaves
 Work.
 
+A run another session has taken over (`session_superseded`) loses nothing
+when it stops: the newest session holds the record and the legs.
+
 ## More Worked Examples
 
 Three examples of the conditions that make a decision the human's:
