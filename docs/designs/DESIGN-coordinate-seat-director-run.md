@@ -34,6 +34,7 @@ rationale: |
   Writing an outside merge before it runs matters because a compacted seat
   never passes reconcile. Blocking on #1232 or #2138 would delay the run for
   a cost a filtered read and a hand rule-file move already cover.
+upstream: docs/briefs/BRIEF-coordinate-seat-director-run.md
 ---
 
 # DESIGN: Run the Merge Seat on a Koto Run as a Director
