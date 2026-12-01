@@ -291,7 +291,215 @@ Both test files end with `0 failed` and exit 0. Every `cmp` and every `diff` pri
 
 ### Step 4: Handovers and finishes are sent by the step that owns them
 
-The successor's reconcile_pass sends the predecessor's handover with its own first context as the after figure, rotation_end and roadmap_close_step send the finish, and the cause order, context-limit included, decides each record's cause.
+**Goal**: A handover and a finish each become one record, sent from the state that owns them, and every record's cause comes from one cause order. `reconcile_pass`, `rotation_end` and `roadmap_close_step` each gain an informational `cut_capture` gate. A takeover opens a new koto run (`coordinate-open.sh`'s `koto init <new> --continues <pred> --supersede`), so this step also makes the takeover carry the ledger and has the opener record which Claude sessions started each run. On a takeover, the successor's `reconcile_pass` finds the run it continues, takes the predecessor's agent session from that run's `record/meta.sessions`, and sends that session's last interval as a `handover`. The after figure is the context at the successor's own first turn, and the record names the successor in `cut.successor`. In the same pass it sends any compaction the predecessor never sent. At `rotation_end` and `roadmap_close_step` the driving session sends its own last interval as a `finish`, with no after figure, plus any compaction it hadn't sent yet.
+
+`cut-capture.sh compute` learns `--capture takeover` and `--capture close`. For those two it prints, after the compaction cuts, one session-end cut whose id is the next number after the session's compactions. It also applies the cause order to every cut. A compaction is `context-limit` when its `compact_boundary` has `compactMetadata.trigger` exactly `auto`, and `compaction` otherwise. A handover is always `handover`, and a `finish` applies only to the session-end cut.
+
+`cut.lineage` becomes the koto session id of the lineage's first run. The opener resolves it once, through the walk `coord-log.sh chain-start` makes over koto's continues links, and stores it as `record/meta.lineage`. The fence and a carry copy `record/` whole, so later runs hold it without walking, and the capture only reads it. A one-run lineage starts at itself, so every step 1 to 3 fixture keeps its lineage. A run carried from an earlier one starts with an empty cut ledger, since a carry copies no `telemetry/` key, and its first capture says so in a plain-words note.
+
+This step adds no crash, no reap, no stale-run check, no deadline and no `cut.breakdown` field. Steps 5 and 6 add those.
+
+**Acceptance Criteria**:
+
+- [ ] `coordinate-open.sh`'s takeover `koto init` gains `--carry telemetry/` beside its existing carries. On a re-run after a takeover cut short past the fence, the same init runs with the same flag.
+  - The successor's run holds the predecessor's `telemetry/cuts-sent` byte for byte as it stood at the fence, and its other `telemetry/` keys likewise.
+  - A predecessor with no `telemetry/` key gives a successor with none, and the takeover succeeds as before.
+- [ ] `coordinate-open.sh` appends the caller's `CLAUDE_CODE_SESSION_ID` to a `sessions` array in `record/meta` on every start: a fresh start, a resume, a carry and a takeover.
+  - The id is appended only when it matches the sender's `id` shape. A caller with no id, or a malformed one, appends nothing and the start goes on as before.
+  - It's appended only when the list's last entry isn't already the caller, so the same start run again after a crash, at any step, leaves one entry for it.
+  - On a takeover the fence carries the predecessor's `record/meta` whole, so the successor's list is the predecessor's with the caller after it. The append goes in the same `record/meta` write as `driver`.
+  - A fresh start leaves the run holding no `record/meta` until its find seeds it. The opener keeps the id in a `coord/` key, as it keeps the start brief, and `state-open.sh`'s seed writes it as the list's first entry.
+  - `driver`, and the rule that tells a resume from a takeover, are unchanged.
+- [ ] `coord-log.sh chain-start` gains `--id`, which prints the header `session_id` of the run the walk ends at in place of its `created_at`. Every other flag works with it as before, and the walk itself is unchanged.
+- [ ] The lineage is resolved once, at open, and stored:
+  - A fresh start's seed (`state-open.sh`) writes `record/meta.lineage` as the run's own header `session_id`.
+  - A takeover, and a carry, whose `record/meta` arrives with no `lineage` (a run opened before this change) runs `chain-start --id` once and writes the result in the same `record/meta` write as `driver`. A `lineage` already carried is kept as it is. A walk that fails leaves `lineage` unwritten and the start goes on.
+  - A resume writes nothing.
+  - `cut-capture.sh gate` reads `record/meta.lineage` and passes it to `compute` as `--lineage` in every mode, `loop` included. With no id-shaped value stored, it passes nothing and the run's own header id stands in. The capture never runs `chain-start`.
+- [ ] A carried run's empty ledger is stated in plain words. The first gate pass, in any mode, that finds no `telemetry/cuts-sent` in a run whose `record/meta.sessions` holds an entry written before the run opened writes `telemetry/ledger-note` once, holding exactly: `This run's cut ledger started empty when it was carried from an earlier run; cuts sent before then are not listed here.` A later pass, or a run with a ledger, a fresh run or a takeover (whose ledger the fence carried), writes no note. The gate still prints nothing.
+- [ ] The template gains three `cut_capture` command gates, each `overridable: false`, each read by no transition, and each beside the state's existing gates:
+  - `reconcile_pass`: `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}" --capture takeover`
+  - `rotation_end` and `roadmap_close_step`: the same command with `--capture close`.
+
+  The `pick_facts` and `take_report` gates are unchanged, and a gate given no `--capture` runs as `loop`. `wait` still has no action and no gate.
+- [ ] `cut-capture.sh gate` takes `--capture <loop|takeover|close>`, with `loop` as the default. Any other value, like any other unknown argument, exits 0 and sends nothing.
+  - In every mode the gate exits 0 and prints nothing.
+  - The caller check is the same in every mode: `CLAUDE_CODE_SESSION_ID` must equal the run's `record/meta` `driver`, or the run must have none recorded.
+- [ ] `compute` takes these new flags. All of them are optional.
+  - `--after <file>`: the successor's transcript.
+  - `--successor <id>`: defaults to the `--after` file's name when that is a session id, else the `sessionId` of the after file's first turn.
+  - `--lineage <id>`: overrides the event-log header's `session_id` as `cut.lineage`. A value that isn't id-shaped is ignored.
+
+  `--capture takeover` without `--after` prints no session-end cut, and neither does `--capture loop`. `--capture reap` and `stale` print no session-end cut until step 5. Every Step 2 and Step 3 fixture still prints byte-identical output under `--capture loop`.
+- [ ] A session-end cut is printed only under `--capture takeover` (with `--after`) and `--capture close`:
+  - Its interval runs from the turn after the session's last `compact_boundary` (or from its first turn) to its last turn.
+  - Under `takeover`, when the events file holds a `session_superseded` event, the interval's last turn is the last one at or before that event's timestamp. A predecessor turn after the fence is in no record.
+  - The cut's id is `<session>:<k+1>`, where `k` is the number of `compact_boundary` entries before that last turn.
+  - An interval with no turn prints no session-end cut.
+- [ ] Field rows each record sets:
+  - **Compaction:** `cut.form` is `compaction` and `cut.context_after` is the next turn's context, as today, under every `--capture`.
+  - **Handover:** `cut.form` is `handover`, `cut.context_after` is the context at the after file's first turn, and `cut.successor` is the successor's id.
+  - **Finish:** `cut.form` is `finish`, with no `cut.context_after` and no `cut.successor`.
+  - **All:** `cut.capture` is the `--capture` value on every record. `cut.successor` appears on handover records only.
+  - **No after turn:** a handover whose after file holds no turn isn't printed.
+- [ ] Cause, per cut, takes the first match in this order:
+  1. `finish`: the session-end cut under `--capture close`.
+  2. `crash`: reserved for step 5.
+  3. `context-limit`: a `compact_boundary` whose `compactMetadata.trigger` is the string `auto`, exactly.
+  4. `compaction`: any other `compact_boundary`, whether its trigger is `manual`, missing, or any other value (`AUTO` included).
+  5. `handover`: the session-end cut under `--capture takeover`.
+
+  A cut matches exactly one cause. A handover is never `context-limit`, whatever compaction came before it. Compaction cuts flushed by a `close` capture keep `compaction` or `context-limit`, never `finish`. The cause reads only the boundary entry's own `compactMetadata`, so the same text inside a tool result, a user line or an assistant block changes no cause, and no `cut.class.*`, `cut.itemN.*` or `cut.readin*` figure on any existing fixture changes.
+- [ ] Takeover gate (`--capture takeover`), run in the successor:
+  1. Its predecessor run is `coord-log.sh predecessor --session <run>`. Exit 1 (a fresh run, a restart, a reconcile reached again through `moved`) sends nothing and writes nothing.
+  2. The predecessor's agent session is the last entry of the predecessor run's `record/meta.sessions` (read with `state-read.sh --meta`) that differs from the caller and matches the Claude session-id shape. A predecessor run with no `sessions` list (one opened before this step), or no such entry, sends nothing and writes nothing.
+  3. The predecessor's transcript is `<id>.jsonl` under `$HOME/.claude/projects`, and the after file is the caller's own transcript. If either is missing, nothing is sent and nothing is written.
+  4. `compute` runs with `--capture takeover --transcript <pred> --events <pred's koto-<pred>.state.jsonl> --after <caller's> --session <pred id> --successor <caller> --lineage <L>`, where `L` is the successor run's `record/meta.lineage`.
+  5. A cut whose id is on the successor run's `telemetry/cuts-sent`, which holds the predecessor's ledger carried at the fence, isn't sent.
+  6. Each sent id is appended, with its `cut.at`, to that one ledger. The gate writes nothing to the predecessor run, which koto would refuse.
+- [ ] Close gate (`--capture close`): compute runs over the caller's own transcript and the run's log, with `--lineage` from `record/meta.lineage`. It sends the pending compaction cuts and the finish and adds them to the run's ledger. So a compaction or a finish in a successor's session carries the first run's lineage.
+- [ ] Sent once:
+  - **`reconcile_pass`:** ticking it again (a pending pass), or coming back through `wait`'s `moved` edge or `reconcile`'s exit-3 edge, sends nothing more and leaves the ledger byte-identical.
+  - **`rotation_end`:** a second evaluation there, either a tick with no evidence or the `reasoning: written` submit, sends nothing more.
+  - **Both close states:** a finish sent at `rotation_end` or `roadmap_close_step` is never sent again by a later pass of any capture.
+- [ ] On a fresh run, `reconcile_pass`'s gate sends nothing and writes no `telemetry/` key, so cases 1 to 4 of the existing engine test pass unchanged.
+- [ ] The step 1 fixture `one-compaction` is the only existing fixture whose boundary carries a trigger, and it's `auto`. Its `expected.ndjson` changes `cut.cause` from `compaction` to `context-limit` and nothing else, and so does every test that expects it: step 1's engine test case 1, which compares its record with that file, and the `one-compaction` case in `cut-capture_test.sh`. No other fixture's expected cause changes: `compaction`, `compaction-one-read`, `fresh-compaction`, `takeover-compaction`, `wait-ticks` and the thirteen `label-*` fixtures carry no trigger and stay `compaction`.
+- [ ] Step 2's Check asserts `cut.cause == "compaction"` on its five fixtures. None of their boundaries carries a trigger, so the assertion still holds and stays as written. A fixture with an `auto` boundary is never added to that loop; the trigger fixtures below carry their own cause checks.
+- [ ] `coordinate.compat.json`:
+  - The new gates change the template's structure, so `compat` rises from 4 to 5 and the new fingerprint is listed at 5.
+  - The changed `cut-capture.sh`, `cut-breakdown.jq`, `cut-classes.tsv` and `coord-log.sh` give a new `gate_scripts` digest. `coordinate-open.sh` isn't in it.
+  - `scripts/check-template-compat.sh` exits 0.
+- [ ] Running `compute` twice on each new fixture prints byte-identical output.
+
+**Fixtures** (under `testdata/cuts/`). Each holds `transcript.jsonl`, `events.jsonl`, `expected.ndjson`, an `args` file (one `compute` flag or value per line, with paths relative to the fixture directory), and, where named, `after.jsonl`.
+
+Shared values:
+- P is `4e5f6071-aaaa-4bbb-8ccc-33333333`, the `compaction` fixture's session.
+- S is `3d4e5f60-aaaa-4bbb-8ccc-22222222`. Every `after.jsonl` is a copy of `takeover-compaction/transcript.jsonl`, whose first turn's context is 30000.
+- L is `11111111-2222-4333-8444-55555555`, passed as `--lineage` so the override is visible.
+- O is `0b1c2d3e-aaaa-4bbb-8ccc-01234567`, the `one-compaction` fixture's session.
+- 2026-11-29T10:00:00Z is 1795946400.
+
+- `trigger-manual`, `trigger-missing` and `trigger-unknown`: each is `one-compaction` with only its boundary's `compactMetadata` changed. `trigger-manual` has `"trigger":"manual"`, `trigger-missing` drops the `trigger` key and keeps `preTokens`, and `trigger-unknown` has `"trigger":"AUTO"`. Each `args` file holds `--capture loop`. Each prints one record equal to `one-compaction/expected.ndjson` before this step: `O:1`, cause `compaction`, `cut.at` 1795946700, `cut.context_before` 153005, `cut.context_after` 21003. The boundary entry follows the interval's last turn, so it is in no class or item of that record.
+- `handover`:
+  - Inputs:
+    - The transcript is `compaction/transcript.jsonl` plus one P turn, `msg_i9` at 10:00:40 with context 9000.
+    - The events are `compaction/events.jsonl` plus a `session_superseded` event at 10:00:30 whose payload's `actor.claude_session` is S.
+    - The `args` file holds `--capture takeover --after after.jsonl --session P --lineage L`.
+  - Three records:
+    - `P:1` and `P:2` equal `compaction/expected.ndjson`'s two lines, with `cut.capture` set to `takeover` and `cut.lineage` set to L. Their boundaries carry no trigger, so both stay `compaction`.
+    - `P:3` has:
+      - cause `handover`, form `handover`, `cut.successor` S;
+      - `cut.at` 1795946412, `cut.context_before` 6000, `cut.context_after` 30000;
+      - `cut.readin.compaction_carry` 6000 and the four other `cut.readin.*` parts 0;
+      - `cut.class.read_in` 6000 and every other class 0;
+      - no item and no `cut.readin_end.*` fields;
+      - the three idle fields 0.
+
+    A record with `cut.context_before` 9000 or `cut.at` 1795946440 means `msg_i9` leaked past the fence.
+- `handover-auto`: as `handover`, with the first boundary given `"compactMetadata":{"trigger":"auto"}` and the second `"compactMetadata":{"trigger":"manual"}`. Its three records equal `handover/expected.ndjson` except that `P:1`'s `cut.cause` is `context-limit`. `P:2` stays `compaction`, and `P:3`, the handover after a manual compaction, stays `handover`.
+- `finish`:
+  - Inputs: the `compaction` transcript and events, with an `args` file holding `--capture close --session P`.
+  - Three records:
+    - `P:1` and `P:2` equal `compaction/expected.ndjson` with `cut.capture` set to `close`, causes unchanged.
+    - `P:3` has cause `finish` and form `finish`, with no `cut.context_after` and no `cut.successor`. The rest is as the `handover` fixture's `P:3`: `cut.at` 1795946412, `cut.context_before` 6000, `cut.class.read_in` and `cut.readin.compaction_carry` 6000, everything else 0.
+
+**Check**: From the repository root, run the unit and engine tests, the compat and sender-name checks and the skill check, then every new or re-expected fixture twice:
+
+```bash
+bash skills/coordinate/scripts/cut-capture_test.sh
+bash skills/coordinate/scripts/cut-capture_engine_test.sh
+bash skills/coordinate/scripts/coordinate-takeover_engine_test.sh
+bash skills/coordinate/scripts/coord-log-chain_engine_test.sh
+bash scripts/emit-event_test.sh
+bash scripts/check-template-compat.sh
+bash scripts/check-event-sender-names.sh .
+scripts/check-skill.sh --changed coordinate
+cd skills/coordinate/scripts
+out=$(mktemp -d)
+for f in one-compaction trigger-manual trigger-missing trigger-unknown handover handover-auto finish; do
+  d=testdata/cuts/$f
+  args=()
+  if [ -f "$d/args" ]; then
+    while IFS= read -r a; do
+      case $a in *.jsonl) args+=("$d/$a") ;; *) args+=("$a") ;; esac
+    done < "$d/args"
+  else
+    args=(--capture loop)
+  fi
+  for n in 1 2; do
+    ./cut-capture.sh compute --transcript "$d/transcript.jsonl" --events "$d/events.jsonl" \
+      --home /home/u --tmpdir /tmp-fixture "${args[@]}" > "$out/$f.$n"
+  done
+  cmp "$out/$f.1" "$out/$f.2"
+  diff <(jq -cS . "$out/$f.1") <(jq -cS . "$d/expected.ndjson")
+  jq -se 'length > 0 and all(.[]; . as $r
+    | ([$r | to_entries[] | select(.key | startswith("cut.class.")) | .value] | add) == $r["cut.context_before"]
+    and (($r["cut.form"] == "finish") == ($r | has("cut.context_after") | not))
+    and (($r["cut.form"] == "handover") == ($r | has("cut.successor")))
+    and ($r["cut.cause"] != "finish" or $r["cut.form"] == "finish")
+    and ($r["cut.cause"] != "context-limit" or $r["cut.form"] == "compaction")
+    and ($r["cut.form"] != "handover" or $r["cut.cause"] == "handover"))' "$out/$f.1"
+done
+jq -e '.["cut.cause"] == "context-limit"' testdata/cuts/one-compaction/expected.ndjson
+for f in trigger-manual trigger-missing trigger-unknown; do
+  diff <(jq -cS 'del(.["cut.cause"])' testdata/cuts/$f/expected.ndjson) \
+       <(jq -cS 'del(.["cut.cause"])' testdata/cuts/one-compaction/expected.ndjson)
+  jq -e '.["cut.cause"] == "compaction"' testdata/cuts/$f/expected.ndjson
+done
+```
+
+Every test file ends with `0 failed` and exits 0, and both checks exit 0. Every `cmp` and `diff` prints nothing, and every `jq -e` and `jq -se` prints `true`.
+
+`cut-capture_engine_test.sh` gains four cases:
+
+5. **A handover sent at the successor's `reconcile_pass`:**
+   1. With `CLAUDE_CODE_SESSION_ID=P`, open run A through `coordinate-open.sh`, so A's `record/meta.sessions` is `[P]`. Put the `handover` fixture's transcript at `$HOME/.claude/projects/P.jsonl` and `after.jsonl` at `S.jsonl`.
+   2. Unset the caller and tick A to `wait`. Write A's `telemetry/cuts-sent` holding `P:1`, as if A's loop had sent it, and save a copy.
+   3. Set `CLAUDE_CODE_SESSION_ID=S` and run the opener for the same scope. It takes A over through its fence into run B. Assert B's ledger equals the saved copy and B's `record/meta.sessions` is `[P, S]`.
+   4. Tick B to `reconcile`. Assert that the stub received exactly `P:2` and `P:3`, with these values:
+      - `P:3`'s cause is `handover`, its `cut.successor` S, its `cut.context_after` 30000;
+      - both records' `cut.lineage` is A's header `session_id`, the chain start, and B's `record/meta.lineage` holds that same id, carried from A.
+   5. Assert that B's ledger holds `P:1`, `P:2` and `P:3`, and A's ledger is byte-identical to the saved copy.
+   6. Send `moved` from `wait` back through `reconcile_pass`, tick to `reconcile` again, and assert nothing more was sent and B's ledger is unchanged.
+   7. Last, a fresh run with no predecessor, ticked through `reconcile_pass` with the caller set, sends nothing and writes no `telemetry/` key.
+
+6. **A run opened before the session list and the stored lineage:** as case 5, but with `sessions` removed from A's `record/meta` before the takeover. B's `reconcile_pass` sends nothing, and B's ledger stays the carried copy.
+
+7. **A finish sent at `rotation_end`:**
+   1. Take a discipline-scope run with driver P and the `compaction` transcript at `P.jsonl`, `CLAUDE_CODE_SESSION_ID=P`. Bring it to `wait`, which sends `P:1` and `P:2` through its loop.
+   2. The `end` event takes it to `rotation_end`. Assert the stub then received one more record, `P:3`, with cause `finish`, form `finish`, capture `close`, and no `cut.context_after`. The transition taken out of `wait` is the one taken with no gate.
+   3. A tick with no evidence at `rotation_end` sends nothing more.
+   4. For `roadmap_close_step`, assert that the compiled template's `cut_capture` gate command there equals `rotation_end`'s.
+
+8. **A carried run's empty ledger:** carry a run with driver P, whose ledger holds `P:1`, into run C through the opener's carry, with `CLAUDE_CODE_SESSION_ID=Q`. Assert that C holds no `telemetry/cuts-sent`, that its `record/meta.lineage` equals the first run's, and that C's first pass through `pick_facts` writes `telemetry/ledger-note` with exactly the sentence above. A second pass leaves the note byte-identical. A fresh run's first pass, and case 5's run B, write no note.
+
+`coordinate-takeover_engine_test.sh` gains these assertions:
+
+- In its continued case, the successor holds the predecessor's `telemetry/cuts-sent` byte for byte, a predecessor with no `telemetry/` key gives a successor with none, and the successor's `record/meta.sessions` ends with the caller, once.
+- In its crash re-run case, after the opener finishes the takeover on the second run, the successor's `sessions` list holds the caller exactly once.
+- A resume from the same session leaves `sessions` unchanged, and a start by a caller with no `CLAUDE_CODE_SESSION_ID` appends nothing.
+- The successor's `record/meta.lineage` equals the predecessor's, and a predecessor with none gives a successor whose `lineage` is the predecessor's header `session_id`.
+
+`state-open_test.sh` gains a case: a fresh seed writes `record/meta.lineage` as the run's own header `session_id` and `sessions` as the caller's id.
+
+`coord-log-chain_engine_test.sh` gains a case: on a two-run chain, `chain-start --id` from the successor prints the first run's header `session_id`, and from the first run prints its own.
+
+**Choices the design leaves open**:
+
+- **Where the predecessor's interval ends.** Recommended: its last turn at or before `session_superseded`. That keeps the record independent of when the gate runs and keeps turns refused after the fence out of it.
+- **Which cuts `finish` and `crash` apply to.** Recommended: only the session-end cut. A compaction flushed by the same capture keeps its own cause.
+- **Whether the takeover also sends the predecessor's unsent compactions.** Recommended: yes, with capture `takeover`, since "every cut not yet on the ledger" is the design's rule and nothing else would ever send them.
+- **A missing predecessor transcript.** Recommended: send nothing in this step. Its id can't be computed without the boundary count, and `cut.breakdown` belongs to step 5.
+- **A finish's last turn.** Recommended: the last turn when the gate first runs. Later turns in the same state (writing the reasoning, submitting) aren't in the record, and a second evaluation sends nothing.
+- **How the gate knows its state.** Recommended: an explicit `--capture` flag in the template rather than reading the current state from the log. An older `cut-capture.sh` under a rebound `PLUGIN_ROOT` ignores the flag and exits 0.
+- **How the walk yields the first run's id.** Recommended: a `--id` flag on `chain-start`, so the opener and a reader agree on one walk, restarts included; the opener runs it once and stores the result, and the capture never walks. Repeating `coord-log.sh predecessor` hop by hop would skip the restart links `chain-start` follows.
+
+The `context-limit` rule rests on the shape of `compact_boundary` entries as sampled read-only on 2026-12-01 across 479 local transcripts (209 boundaries: `auto` 206, `manual` 3). The runtime doesn't document that field and may change it; a new or missing value falls to `compaction`.
+
+**Dependencies**: Step 3
+
+**Files**: `skills/coordinate/scripts/cut-capture.sh`, `skills/coordinate/scripts/cut-breakdown.jq`, `skills/coordinate/scripts/coordinate-open.sh`, `skills/coordinate/scripts/state-open.sh` (the fresh-start seed of `sessions` and `lineage`), `skills/coordinate/scripts/coord-log.sh` (`chain-start --id`), `skills/coordinate/koto-templates/coordinate.md` (and its compiled outputs), `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/scripts/cut-capture_test.sh`, `skills/coordinate/scripts/cut-capture_engine_test.sh`, `skills/coordinate/scripts/coordinate-takeover_engine_test.sh`, `skills/coordinate/scripts/coord-log-chain_engine_test.sh`, `skills/coordinate/scripts/state-open_test.sh`, `skills/coordinate/evals/evals.json`, `skills/coordinate/scripts/testdata/cuts/` (six new fixtures and `one-compaction/expected.ndjson`)
 
 ### Step 5: A session that dies still gets its record
 
@@ -307,7 +515,9 @@ A reference page under skills/coordinate/references/ holds, beside the field tab
 
 ## Implementation Sequence
 
-The steps run in order in one pull request. Steps 3 and 4 both need only
-step 2 and touch different files, so either can go first; step 5 needs step
-4's cause order, step 6 wraps every capture path step 5 completes, and step 7
-checks its queries against records from all of them.
+The steps run in order in one pull request. Step 4 depends on step 3: both
+edit `cut-capture.sh`, `cut-breakdown.jq` and `cut-classes.tsv`, and step
+3's labels are in every record step 4 expects. Step 5 needs step 4's cause
+order, step 6 wraps every capture path step 5 completes, and step 7 checks
+its queries against records from all of them. Step 4's `context-limit` rule
+reads a field whose shape was sampled on 2026-12-01 and may change.

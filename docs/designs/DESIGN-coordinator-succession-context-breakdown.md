@@ -21,8 +21,9 @@ decision: |
 rationale: |
   Owning each cut by its cause means the after figure exists when the record
   is sent, so no cut needs a second event. The ledger lives in the koto run,
-  the one local store the fleet telemetry rules allow, and every session of
-  the lineage shares it. The breakdown is a pure function of two files already
+  the one local store the fleet telemetry rules allow, and a takeover
+  carries it into the successor's run at koto's fence, so the lineage keeps
+  one ledger. The breakdown is a pure function of two files already
   on the host, so fixtures can pin every figure without a live lineage. A
   runtime compaction hook was rejected because it runs before the next turn
   and can't know the context after the cut, a detached waiter or host timer
@@ -40,10 +41,13 @@ Planned
 
 ## Context and Problem Statement
 
-A coordinator run by `/shirabe:coordinate` is one koto run that several agent
-sessions drive in turn. The first session opens it; a successor dispatched
-with `dispatch-worker.sh --successor` takes the same run over, and the older
-session's next write is refused with `session_superseded`. Between those
+A coordinator run by `/shirabe:coordinate` is a chain of koto runs that
+several agent sessions drive in turn. The first session opens the first run.
+A successor dispatched with `dispatch-worker.sh --successor` takes it over by
+opening a new run that continues it through koto's fence (`koto init
+--continues <run> --supersede`, which carries the record across), and the
+older session's next write to the old run is refused with
+`session_superseded`. Between those
 handovers the runtime may compact a session in place, the run may finish at
 `rotation_end` or the teardown terminals, or the session may die and leave the
 run where it stood. Each of those is a cut: the end of one session's context.
@@ -96,8 +100,9 @@ nothing (R18).
   steps that already run: a koto state action inside a tick the coordinator
   already makes, a runtime hook, or the on-reap step.
 - **The koto session is the only local store.** Anything capture must
-  remember (which cuts it sent) lives in the coordinator run's koto context,
-  which every session of the lineage shares.
+  remember (which cuts it sent) lives in the coordinator run's koto context.
+  A takeover's fence carries it into the successor's run, so every session of
+  the lineage reads and writes one copy.
 - **Bounded time.** Every capture call runs under one deadline that keeps it
   inside the 5-second budget, and gives up quietly rather than blocking a
   tick, a hook or a reap.
@@ -148,8 +153,8 @@ exists:
   `cut_capture` that always exits 0 and that no transition reads. The `wait`
   hub stays as it is, with no action and no gate, so an idle tick still
   appends nothing to the log.
-- **Handover**: the successor's `reconcile_pass`, the first state a takeover
-  reaches once its record is found. By then the successor has taken several
+- **Handover**: the successor's `reconcile_pass`, in the new run the takeover
+  opened, the first state a takeover reaches once its record is found. By then the successor has taken several
   turns, so its first turn's context is known, and the predecessor's
   transcript is still on the host.
 - **Finish**: `rotation_end` and `roadmap_close_step`, the states a run passes
@@ -167,7 +172,9 @@ exists:
   R17's two hours.
 
 Every capture reads the run's ledger, key `telemetry/cuts-sent` in the
-coordinator run's koto context, and sends only cuts not on it. A cut's id is
+coordinator run's koto context, and sends only cuts not on it. A takeover
+carries the ledger into the successor's run at the fence (Decision 5), so a
+lineage has one ledger however many runs it spans. A cut's id is
 `<agent session id>:<n>`, where `n` is the cut's position among that session's
 cuts (`1` for its first compaction, and so on, with the session's end taking
 the next number). The id is a field on the record, so if a race between two
@@ -307,9 +314,11 @@ Key assumptions:
 Each cut is one event of kind `cut` under scope `coordinator-cut`, sent with
 `scripts/emit-event.sh`. Each class, each read-in part and each of the ten
 largest items is its own scalar field (the table is under Key Interfaces).
-The lineage key is the koto run id, which every session that drives the run
-shares, which a takeover keeps, and which contains no instance or session
-name. The cut's own session and time are fields, `cut.session` and `cut.at`,
+The lineage key is the koto session id of the lineage's first run, the run
+koto's continues links lead back to. The opener walks those links once when
+it opens or continues a run and stores the id in `record/meta.lineage`, which
+every later run carries (Decision 5), and the id is a UUID koto mints, with no
+instance or session name in it. The cut's own session and time are fields, `cut.session` and `cut.at`,
 so a record is joined to the planned succession event and compaction figure
 on them, not on the sender's stamps.
 
@@ -352,6 +361,127 @@ breakdown, and the reader would have to pick one.
 **Raise the deadline.** Rejected because the requirement caps the added time
 at 5 seconds, and the reap step's own limit is 10.
 
+### Decision 5: One ledger, one lineage key and the session list across takeovers
+
+Delegated to /decision. Resolved during implementation, when the takeover capture met the code.
+
+The first draft of this design assumed a successor keeps driving the same
+koto run. It doesn't. `coordinate-open.sh` takes a run over with `koto init
+<new> --continues <old> --supersede`, carrying `record/`, `legs/` and a few
+named keys, so the successor works in a new run that starts with no
+`telemetry/` key, and a lineage key read from the current run's header
+changes at every takeover. The successor also needs the predecessor's agent
+session to find its transcript. koto records none that a capture can use: in
+koto 0.44.1 the `transitioned` and `workflow_initialized` events carry no
+actor, and `session_superseded`, in the predecessor's log, names the
+successor. `record/meta`'s `driver` is written only at a takeover, so the
+first session of a lineage, and a crash restart by a new session, are
+recorded nowhere.
+
+Key assumptions:
+
+- `koto init --carry telemetry/` is a no-op when the predecessor holds no
+  `telemetry/` key, as `--carry legs/` already is for a run with no legs.
+
+#### Chosen: carry `telemetry/` at the fence, lineage from the chain start, sessions recorded by the opener
+
+- **One ledger.** The takeover's `koto init` adds `--carry telemetry/`. The
+  successor's run holds the predecessor's ledger as it stood at the fence,
+  and koto refuses every later write to the fenced run, so the successor
+  reads and writes one ledger.
+- **Lineage.** `cut.lineage` is the koto session id of the lineage's first
+  run. The opener resolves it once, when it opens or continues a run: it
+  takes the run that `coord-log.sh chain-start --id`'s walk over koto's own
+  continues links ends at, and stores that run's header id as `lineage` in
+  `record/meta`. The fence and a carry copy `record/` whole, so every later
+  run of the lineage holds the same value without walking again. The capture
+  reads `record/meta.lineage` and never walks the chain itself, which keeps
+  the walk out of the five-second budget. A run with no stored value (one
+  opened before this change) uses its own header id, as a one-run lineage
+  does. The value is written by the opener, the same writer whose `driver`
+  the gate already trusts, never by the capture.
+- **Sessions.** `coordinate-open.sh` appends the caller's Claude session id
+  (`CLAUDE_CODE_SESSION_ID`, checked against the `id` shape) to a `sessions`
+  list in `record/meta` on every start: creation, resume and takeover. It
+  appends once per start and never twice for one start run again after a
+  crash. The fence carries `record/meta` whole, so the successor's list is
+  the predecessor's plus its own entry. `driver` and the rule that decides a
+  resume from a takeover are unchanged.
+- **The predecessor's session.** The takeover capture takes the last entry
+  of the predecessor run's `record/meta.sessions` that differs from the
+  caller.
+- **Older runs.** A run opened before the list existed has none. Its
+  takeover finds no predecessor session and sends no handover; its
+  compactions are still sent by its own loop gate.
+- **Restarts.** A restarted session's earlier interval is found the same
+  way. Sending it belongs to the reap and the stale-run check.
+- **A carried run starts with an empty ledger.** A carry (`core_carry`)
+  copies `record/` and `legs/` but not `telemetry/`, so a run carried from
+  an earlier one starts with no ledger. The first capture that finds no
+  ledger in a run whose `record/meta.sessions` holds an entry from before
+  the run opened says so in plain words: it writes `telemetry/ledger-note`
+  once, reading "This run's cut ledger started empty when it was carried
+  from an earlier run; cuts sent before then are not listed here." The gate
+  still prints nothing.
+
+#### Alternatives Considered
+
+**A `telemetry/lineage` key and two ledgers.** The takeover gate would pass
+the lineage on in a new key and read both runs' ledgers. Rejected because
+the key is one a worker can write, every capture would have to merge two
+ledgers for good, and its fallback for the predecessor's session rested on
+an actor stamp koto doesn't write.
+
+**Defer the takeover capture.** Rejected because it loses the successor
+field, the handover cause and every taken-over session's last interval,
+and the work it defers is the same work.
+
+**Record `driver` at creation.** It would cover the first session.
+Rejected because it changes how a crash restart by a new session is told
+apart from a takeover.
+
+**A session key under `telemetry/` written by the capture.** Rejected
+because a capture-written key is one a worker can write too.
+
+### Decision 6: How a context-limit cut is recognized
+
+Delegated to /decision. Resolved during implementation.
+
+The PRD gives a cut the cause `context-limit` when the runtime's
+context-limit notice came shortly before it, and the first draft of this
+design matched that notice with patterns in `cut-classes.tsv`. A read-only
+sample taken on 2026-12-01 across 479 local transcripts, recording field
+names and enumerated values only, found no such entry. It held 209
+`compact_boundary` entries, and every one carried `compactMetadata.trigger`:
+`auto` 206 times and `manual` 3 times. The sample describes what the runtime
+wrote then. Claude Code promises none of it.
+
+Key assumptions:
+
+- `trigger` keeps the values `auto` and `manual`. If it changes, a new value
+  falls to `compaction`, the safe side, and reads undercount forced cuts
+  until the rule is updated.
+
+#### Chosen: the compaction trigger decides
+
+A compaction cut is `context-limit` when its `compact_boundary` has
+`compactMetadata.trigger` exactly `auto`. `manual`, a missing trigger or any
+other value gives `compaction`. A handover is always `handover`, since the
+coordinator chooses it. A finish and a crash keep their causes. The cause
+order is finish, crash, context-limit, compaction, handover. There is no
+notice window and no notice pattern.
+
+#### Alternatives Considered
+
+**Drop `context-limit`.** Every compaction would be `compaction`. Rejected
+because it loses the split between a cut forced on the coordinator and one
+it chose, which is what the cause is for, and `cut.cause` would repeat
+`cut.form`.
+
+**A margin on the compaction's `preTokens`.** Rejected because the context
+window isn't in anything the capture reads, and it would restate `trigger ==
+auto` with a threshold to tune.
+
 ## Decision Outcome
 
 Every cut is sent by the first step that runs after it and owns its cause:
@@ -365,8 +495,9 @@ stable cut id together keep one record per cut.
 The pieces fit because each answers a different constraint. Ownership by
 cause means the after figure exists when the record is sent, so no cut needs
 a second event to finish it. The ledger lives in the koto run, the one store
-the fleet design allows, and it's shared by every session of the lineage
-because they all drive the same run. The breakdown is a pure function of two
+the fleet design allows, and every session of the lineage shares it because a
+takeover carries it into the successor's run at koto's fence, after which
+koto refuses writes to the old run. The breakdown is a pure function of two
 files already on the host, so the same inputs always give the same record and
 fixtures can test it without a live lineage. Flat scalar fields are the only
 shape the sender takes, and naming the cut's own session and time keeps the
@@ -384,7 +515,9 @@ one's record with a jq program and a rule table, sends it through
 `scripts/emit-event.sh`, and adds its id to the ledger. Nothing else changes
 in the coordinator's loop, and nothing is kept on the host except three keys
 in the coordinator run's koto context: the ledger, the stale-run check's last
-time and the retry record (Key Interfaces).
+time and the retry record (Key Interfaces). A takeover carries all three into
+the successor's run. The opener adds one list to the record it already
+writes: the Claude sessions that have started the run.
 
 ### Components
 
@@ -394,8 +527,9 @@ time and the retry record (Key Interfaces).
     gates. `--session` is the coordinator's koto session name, which the
     gate's template variable already holds; the agent session driving it is
     `CLAUDE_CODE_SESSION_ID`, checked as Key Interfaces says. Sends the pending compaction cuts of the session driving the run (in
-    `pick_facts`, `take_report`), its handover cut from the predecessor (in
-    `reconcile_pass`) or its finish (in `rotation_end`,
+    `pick_facts`, `take_report`), the handover cut of the run it continues,
+    found through koto's continues link, with that run's unsent compactions
+    (in `reconcile_pass`), or its finish (in `rotation_end`,
     `roadmap_close_step`). In `pick_facts` it also runs the stale-run check
     when ten minutes have passed since the last one. Always exits 0 and
     prints nothing a transition reads.
@@ -404,11 +538,13 @@ time and the retry record (Key Interfaces).
     isn't terminal and wasn't taken over, sends its last interval as a
     `crash`, plus any compaction cut it hadn't sent.
   - `cut-capture.sh compute --transcript <file> --events <file> --capture
-    <loop|takeover|close|reap|stale> [--after <transcript>]`: prints the
-    records for a saved transcript and event log as NDJSON and sends nothing.
-    `--capture` names the step the records are computed for, which sets
-    `cut.capture` and decides `finish` and `crash` in the cause order;
-    `--after` is the successor's transcript on a handover. Tests and the
+    <loop|takeover|close|reap|stale> [--after <transcript>] [--lineage <id>]`:
+    prints the records for a saved transcript and event log as NDJSON and
+    sends nothing. `--capture` names the step the records are computed for,
+    which sets `cut.capture` and decides `finish` and `crash` in the cause
+    order; `--after` is the successor's transcript on a handover; `--lineage`
+    is the chain start's koto session id, which the other modes pass, and
+    without it the event log header's own id stands in. Tests and the
     determinism check use it; the other modes call it.
 - **`skills/coordinate/scripts/cut-breakdown.jq`**: the pure computation.
   Input: the transcript's entries and the run's event log. Output: one object
@@ -416,13 +552,17 @@ time and the retry record (Key Interfaces).
 - **`skills/coordinate/scripts/cut-classes.tsv`**: the rule table from
   Decision 2, one row per match rule (class, part, item kind, pattern on the
   tool name, the target or the origin), in the order they're tried. It also
-  holds the fixed patterns that recognize the runtime's context-limit notice,
-  the list of known programs a command label may name, and the deny patterns
-  for secret-looking file names.
+  holds the list of known programs a command label may name and the deny
+  patterns for secret-looking file names.
 - **`skills/coordinate/koto-templates/coordinate.md`**: an informational
   `cut_capture` command gate on `pick_facts`, `take_report`,
   `reconcile_pass`, `rotation_end` and `roadmap_close_step`. `wait` is left
   alone.
+- **`skills/coordinate/scripts/coordinate-open.sh`**: the takeover's `koto
+  init` adds `--carry telemetry/`, every start appends the caller's Claude
+  session id to `record/meta.sessions`, and an open or continue with no
+  stored lineage resolves it once with `coord-log.sh chain-start --id` and
+  writes `record/meta.lineage` (Decision 5).
 - **`skills/coordinate/scripts/unit-removed.sh`**: `record` calls
   `cut-capture.sh reap` after its existing checks, under the same
   deadline as every other caller, and still exits 0.
@@ -436,16 +576,24 @@ time and the retry record (Key Interfaces).
 ### Key Interfaces
 
 **Finding the transcripts.** The session driving the run is the gate's
-`CLAUDE_CODE_SESSION_ID`, used only when it equals the driver koto recorded
-for the run's latest takeover or creation; any other value sends nothing.
-Earlier sessions of the run come from the event log's driver changes (the
-takeovers and rebinds koto records). Each session's transcript is the one
+`CLAUDE_CODE_SESSION_ID`, used only when it equals the `driver` the opener
+recorded in the run's `record/meta` at its takeover, or the run records none
+(a run no takeover has touched); any other value sends nothing. Earlier
+sessions of the lineage come from `record/meta.sessions`, the list
+`coordinate-open.sh` appends the caller's Claude session id to on every
+start (creation, resume and takeover), once per start, and which the fence
+carries into the successor's run. koto writes no driver-change event to read
+instead: in koto 0.44.1 `transitioned` and `workflow_initialized` carry no
+actor, and `session_superseded`'s actor is the successor. On a takeover the
+predecessor's session is the last entry of the predecessor run's list that
+differs from the caller. A run opened before the list existed has none, so
+its takeover sends no handover. Each session's transcript is the one
 file named `<session id>.jsonl` under `$HOME/.claude/projects/`; a missing
 file means no breakdown for that session's cuts, never a failure.
 
 **From a removed session to its run.** niwa's `NIWA_SESSION_ID` in the reap
 step is the agent session id the runtime names its transcript by, the same
-id koto records as a run's driver. `reap` lists the local koto store's
+id the opener records as a run's driver and in its session list. `reap` lists the local koto store's
 coordinate runs (`koto workflows`, then `koto status` on each) and keeps the
 one whose recorded driver is that id and that isn't terminal or taken over.
 Its role comes from that run's record and its ledger from that run's context.
@@ -459,7 +607,10 @@ writes it after a send, as `reap` does.
 
 **The ledger.** Key `telemetry/cuts-sent` in the coordinator run's koto
 context, one line per sent cut holding its id and its `cut.at`, rewritten
-whole with `koto context add` after a send returns. The newest `cut.at` tells
+whole with `koto context add` after a send returns. A takeover's `koto init`
+carries the `telemetry/` prefix, so the successor's run starts with the
+predecessor's ledger as it stood at the fence, and koto refuses any later
+write to the fenced run; the lineage reads and writes one ledger. The newest `cut.at` tells
 the next capture where in the transcript to start reading. The stale-run
 check keeps its last run time in key `telemetry/stale-check` of the
 coordinator that ran it. Key `telemetry/cut-retries` holds one line per cut
@@ -469,9 +620,21 @@ dropped from the retries and never sent.
 
 **Cause.** Per cut, from the transcript and the event log, in this order:
 `finish` when the cut is a closing state's capture; `crash` when the capture
-is a reap or a stale-run check; `context-limit` when a context-limit notice
-appears in one of the interval's last five turns, counting the cut's own
-turn; `compaction` for a `compact_boundary`; `handover` for a takeover.
+is a reap or a stale-run check; `context-limit` for a `compact_boundary`
+whose `compactMetadata.trigger` is exactly `auto`; `compaction` for any other
+`compact_boundary` (`manual`, a missing trigger or an unknown value);
+`handover` for a takeover, always. The trigger rule rests on a read-only
+sample taken on 2026-12-01 across 479 local transcripts, recording field
+names and enumerated values only: 209 `compact_boundary` entries, `auto` 206
+times and `manual` 3 times, and no entry that was a context-limit notice. It
+describes what the runtime wrote then, and Claude Code promises none of it.
+
+**Lineage.** `cut.lineage` is `record/meta.lineage`: the koto session id of
+the run `coord-log.sh chain-start --id`'s walk over koto's continues links
+ends at, the first run of the lineage. The opener resolves it once when it
+opens or continues a run and stores it; the capture only reads it. Without a
+stored value the run's own header id stands in. A one-run lineage starts at
+itself.
 
 **Labels.** Every label is made by one algorithm, tried in this order, and
 the Security Considerations rely on it:
@@ -518,11 +681,11 @@ it as absent. That is how a crash or a finish marks its after figure absent.
 | Field | Shape | Meaning |
 |---|---|---|
 | `cut.id` | id | `<agent session id>:<n>`, the count key |
-| `cut.lineage` | id | the koto run id |
+| `cut.lineage` | id | the koto session id of the lineage's first run |
 | `cut.role` | name | `director` or `manager`, from the record's Run `role` row |
 | `cut.session` | id | the agent session the cut ends |
 | `cut.successor` | id | the successor's agent session, on a handover |
-| `cut.cause` | name | `finish`, `crash`, `context-limit`, `compaction` or `handover` |
+| `cut.cause` | name | `finish`, `crash`, `context-limit` (an automatic compaction), `compaction` or `handover` |
 | `cut.form` | name | `compaction`, `handover`, `finish` or `end`, what the cut was whatever its cause |
 | `cut.at` | int | Unix seconds of the interval's last turn |
 | `cut.started_at` | int | Unix seconds of the interval's first turn |
@@ -569,7 +732,7 @@ it as absent. That is how a crash or a finish marks its after figure absent.
 
 `cut-breakdown.jq`, `cut-classes.tsv` and `cut-capture.sh compute`, with
 fixtures built from saved transcripts and event logs: a fresh session, a
-takeover, a compaction, a context-limit handover, a kill with and without its
+takeover, an automatic, a manual and an untagged compaction, a kill with and without its
 transcript, idle and event-bearing wait ticks, a file with a marker string
 and a home-directory read, and one fixture per label rule: a symbolic-link
 escape, a `..` path, a file in a private sibling clone, a `.env` file, a name
@@ -595,7 +758,8 @@ Deliverables:
 ### Phase 3: The triggers
 
 The `gate` and `reap` modes with the ledger and the stale-run check; the
-`cut_capture` gates in the coordinate template; the call from
+`cut_capture` gates in the coordinate template; the takeover's ledger carry
+and the session list in `coordinate-open.sh`; the call from
 `unit-removed.sh record`. Depends on phases 1 and 2; its live sends also
 wait on the allow-list rows Phase 2 names, which land outside this
 repository, though its engine tests don't.
@@ -603,6 +767,7 @@ repository, though its engine tests don't.
 Deliverables:
 - `skills/coordinate/scripts/cut-capture.sh` (`gate`, `reap` modes)
 - `skills/coordinate/koto-templates/coordinate.md` and its compiled outputs
+- `skills/coordinate/scripts/coordinate-open.sh`
 - `skills/coordinate/scripts/unit-removed.sh`
 - engine tests driving each trigger and the 5-second bound
 
@@ -623,8 +788,8 @@ and the koto run's event log and context on the host, as the user, inside
 steps that already run. The transcript holds everything the session saw,
 including message text, file contents and command output, and none of that
 leaves. A record carries integers (sizes, counts, times), names from closed
-lists (class, cause, form, role, capture), session ids, the koto run id as the
-lineage key (an opaque UUID koto mints, not a name anyone picks), and up to
+lists (class, cause, form, role, capture), session ids, the first run's koto
+session id as the lineage key (an opaque UUID koto mints, not a name anyone picks), and up to
 ten item labels. Everything goes through `scripts/emit-event.sh`, so the
 host's consent, the off switch, the date gate and the sender's discovery
 checks apply unchanged, and the sender runs under `env -i`.
@@ -653,20 +818,23 @@ rests on the one label algorithm in Key Interfaces:
 
 **Inputs the capture doesn't trust.** Transcript text can hold anything a
 worker, a fetched page or a file put there. Values reach jq only as arguments
-and the sender only as separate arguments, never as program text. Cuts and
-context-limit notices are recognized from an entry's own type and origin, so
-a file that quotes a notice changes no cause and creates no cut. A session id,
-from the environment, the reap step or the event log, must match the sender's
-`id` shape before it's used in a path, and must be a driver koto recorded for
-the run being captured: the gate uses `CLAUDE_CODE_SESSION_ID` only when it
-equals the run's current driver, and `reap` acts only on an id recorded as
+and the sender only as separate arguments, never as program text. A cut and
+its cause are read from a `compact_boundary` entry's own type and metadata,
+so a file that quotes one changes no cause and creates no cut. A session id,
+from the environment, the reap step or the record, must match the sender's
+`id` shape before it's used in a path, and must be a session the opener
+recorded for the run being captured: the gate uses `CLAUDE_CODE_SESSION_ID`
+only when it equals the run's recorded driver (or the run records none), the
+takeover capture takes the predecessor's session only from the predecessor
+run's `record/meta.sessions`, and `reap` acts only on an id recorded as
 the driver of a non-terminal coordinate run in this workspace. A forged id
 therefore can't point the capture at another session's transcript. The
 transcript is opened once, and the regular-file check (not a symbolic link)
 and the session-id check both run on that open file, so a swap between check
 and read changes nothing. Earlier sessions
-of a lineage come from koto's own driver-change events, never from context
-keys a worker can write. Ledger lines are checked against a strict shape and
+of a lineage come from the opener's `record/meta.sessions`, and the lineage
+key from koto's own continues links, never from a `telemetry/` key a capture
+or a worker writes. Ledger lines are checked against a strict shape and
 ignored when they don't match. The gates print nothing, so a capture can't put
 text into the coordinator's context.
 
@@ -739,6 +907,16 @@ design, each in one line:
   never sends that cut.
 - The gates add one evaluation to five states, and a line to the event log
   each time they run.
+- A run opened before the opener kept its session list sends no handover
+  when it's taken over.
+- A run carried from an earlier one (a restart through `core_carry`) starts
+  with an empty cut ledger, because the carry copies no `telemetry/` key.
+  The first capture there writes a plain-words note saying so, and a reader
+  can't tell from that run's ledger which earlier cuts were sent.
+- The `context-limit` cause is trigger-only. It rests on one field,
+  `compactMetadata.trigger`, that the runtime writes but doesn't document,
+  sampled on one date. Nothing marks a handover as forced, so a coordinator
+  that hands over because its context is full is counted as `handover`.
 
 ### Mitigations
 
@@ -759,6 +937,9 @@ design, each in one line:
   the tests against the largest transcripts kept as fixtures, and the
   breakdown reads only from the ledger's newest `cut.at` on, not the whole
   file.
+- The trigger field: a missing or unknown value gives `compaction`, so a
+  change in what the runtime writes undercounts forced cuts and never
+  invents one.
 - Gate cost: the gate's pre-check returns in well under 100 ms when nothing
   is pending, and beyond the gate's own evaluation line the capture writes
   nothing to koto unless it sends.

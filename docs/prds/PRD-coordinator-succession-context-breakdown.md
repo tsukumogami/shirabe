@@ -110,12 +110,13 @@ succession record also carries the successor's session once it starts.
 **R3. Cause.** Each record carries exactly one cause:
 - `finish` for a run that reached its end, and `crash` for a session
   that stopped with no handover, no compaction and no finish, whether or
-  not a context-limit notice came before;
-- otherwise `context-limit` when the runtime's context-limit notice
-  appeared in one of the interval's last five turns, counting the cut's
-  own turn as the last;
-- otherwise `compaction` for a compaction in place and `handover` for a
-  handover the coordinator chose.
+  not an automatic compaction came before;
+- otherwise `context-limit` for an automatic compaction: one the runtime
+  started on its own, which its compaction record marks with the trigger
+  `auto`;
+- otherwise `compaction` for any other compaction in place, and
+  `handover` for a handover the coordinator chose. A handover is never
+  `context-limit`.
 
 **R4. Timing and size.** Each record carries the interval's wall time,
 its ticks and its turns, the context at the interval's last turn, and
@@ -228,12 +229,12 @@ ran the lineage.
   contains none of the instance or session names, the role on each, and
   each succession record's successor session equal to the next session
   (R2).
-- [ ] Driving one compaction, one chosen handover, one finish and one
-  kill gives four records with causes `compaction`, `handover`, `finish`
-  and `crash`. A handover whose fifth-from-last turn holds a
-  context-limit notice gives `context-limit`; one whose notice is in the
-  sixth-from-last turn gives `handover`; a kill right after a notice
-  gives `crash` (R3).
+- [ ] Driving one compaction the coordinator asks for, one automatic
+  compaction, one chosen handover, one finish and one kill gives five
+  records with causes `compaction`, `context-limit`, `handover`, `finish`
+  and `crash`. A handover taken with the context close to its limit
+  still gives `handover`, and a kill right after an automatic compaction
+  gives `context-limit` for the compaction and `crash` for the kill (R3).
 - [ ] With both a transition and a removal step able to see one handover,
   and with both a runtime hook and a removal step able to see one
   compaction, the backend holds one record for each (R1).
@@ -330,11 +331,14 @@ ran the lineage.
   record stands on its own and joins by session and time once the
   succession event and compaction figure exist, so this feature doesn't
   wait for them.
-- **A context-limit notice takes precedence over the cut's form, not
-  over how the session ended.** A compaction or handover the notice
-  forced counts as `context-limit`. A finish or a crash keeps its own
-  cause even after a notice, since a reader auditing gaps needs crashes
-  counted as crashes. One cut has one cause.
+- **An automatic compaction counts as `context-limit`, and nothing
+  else does.** The runtime writes no context-limit notice a script can
+  read, but it marks each compaction it starts on its own, so that mark
+  is the signal. A compaction the coordinator asks for is `compaction`,
+  and a handover is always `handover`, since the coordinator chooses it.
+  A finish or a crash keeps its own cause even right after an automatic
+  compaction, since a reader auditing gaps needs crashes counted as
+  crashes. One cut has one cause.
 - **Tokens per item are apportioned.** Requests report exact totals, not
   per-item tokens, so per-item figures are an estimate whose sum matches
   the measured total. Exact per-item counting was rejected because the
