@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# env_test.sh -- does scripts/local-ci/env.sh build the unit environment its
+# declaration states, and refuse the names a map may not set?
+#
+# Sources the library and calls its functions; no repository and no network.
+#
+# Usage: env_test.sh
+# Exit codes: 0 all pass, 1 any failed, 2 a missing tool.
+#
+# Bash 3.2: no associative arrays, no mapfile.
+
+set -uo pipefail
+
+SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
+LIB="$SCRIPT_DIR/env.sh"
+
+command -v jq >/dev/null 2>&1 || { echo "env_test: jq is not on PATH" >&2; exit 2; }
+
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { echo "PASS: $*"; PASS_COUNT=$((PASS_COUNT+1)); }
+fail() { echo "FAIL: $*"; FAIL_COUNT=$((FAIL_COUNT+1)); }
+
+WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/local-ci-env-test.XXXXXX") || exit 2
+WORKDIR=$(CDPATH='' cd "$WORKDIR" && pwd -P) || exit 2
+trap 'rm -rf "$WORKDIR"' EXIT
+
+echo "--- sourcing"
+SOURCED=$(env -i PATH="$PATH" bash --norc -uc '. "$1"' _ "$LIB" 2>&1 </dev/null)
+RC=$?
+if [ "$RC" -eq 0 ] && [ -z "$SOURCED" ]; then pass "sourcing alone, under set -u, exits 0 and prints nothing"
+else fail "sourcing alone: rc $RC, output [$SOURCED]"; fi
+# shellcheck source=env.sh
+. "$LIB" || { echo "env_test: could not source env.sh" >&2; exit 1; }
+
+# entry <name>: the value LCI_ENV holds for the name, or the word (unset).
+entry() {
+    local e
+    for e in "${LCI_ENV[@]}"; do
+        case "$e" in "$1="*) printf '%s\n' "${e#*=}"; return 0 ;; esac
+    done
+    echo "(unset)"
+}
+# names: the names of LCI_ENV, in order, on one line.
+names() {
+    local e out=""
+    for e in "${LCI_ENV[@]}"; do out="$out${e%%=*} "; done
+    printf '%s\n' "$out"
+}
+
+echo "--- the declaration"
+case " $LCI_ENV_FIXED " in
+    *" CI=true "*) pass "the declaration sets the CI indicator" ;;
+    *) fail "LCI_ENV_FIXED has no CI=true: [$LCI_ENV_FIXED]" ;;
+esac
+if [ "$LCI_ENV_MASK" = 0022 ]; then pass "the declared mask is 0022"
+else fail "the declared mask is $LCI_ENV_MASK"; fi
+
+echo "--- reserved names"
+for n in PATH HOME TMPDIR BASH_ENV ENV LD_PRELOAD LD_LIBRARY_PATH DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH; do
+    if lci_env_reserved "$n"; then pass "$n is reserved"
+    else fail "$n is not reserved"; fi
+done
+for n in CI GITHUB_ACTIONS KOTO_DECIDER PATHS MY_HOME LDFLAGS ENVIRONMENT; do
+    if lci_env_reserved "$n"; then fail "$n is reserved"
+    else pass "$n is a name a map may set"; fi
+done
+if GOT=$(lci_env_refused '{"A": "1", "LD_PRELOAD": "x.so", "B": "2"}') && [ "$GOT" = LD_PRELOAD ]; then
+    pass "an object that sets a reserved name is refused, naming it"
+else fail "refused printed [$GOT]"; fi
+if GOT=$(lci_env_refused '{"A": "1", "B": "2"}'); then fail "an object with no reserved name was refused: [$GOT]"
+else pass "an object with no reserved name is accepted"; fi
+if lci_env_refused '{}' >/dev/null; then fail "an empty object was refused"
+else pass "an empty object is accepted"; fi
+
+echo "--- the search path"
+GOT=$(lci_env_path linux "/opt/tools/bin"$'\n'"/home/u/.cargo/bin")
+if [ "$GOT" = "/opt/tools/bin:/home/u/.cargo/bin:$LCI_ENV_SYSTEM_PATH_LINUX" ]; then
+    pass "the search path is the tool directories, in order, then the system directories"
+else fail "path: [$GOT]"; fi
+GOT=$(lci_env_path macos "")
+if [ "$GOT" = "$LCI_ENV_SYSTEM_PATH_MACOS" ]; then pass "with no tool directory the path is the platform's system directories"
+else fail "macos path: [$GOT]"; fi
+GOT=$(lci_env_path linux "/usr/bin"$'\n'"/opt/a"$'\n'"/opt/a"$'\n'"relative/dir"$'\n'"/has:colon")
+if [ "$GOT" = "/opt/a:$LCI_ENV_SYSTEM_PATH_LINUX" ]; then
+    pass "a directory is listed once, and a system, relative or colon-holding one adds nothing"
+else fail "deduplicated path: [$GOT]"; fi
+GOT=$(PATH="/custom/caller/bin:$PATH"; lci_env_path linux "/opt/a")
+case ":$GOT:" in
+    *":/custom/caller/bin:"*) fail "a directory of the caller's search path is in the unit's" ;;
+    *) pass "the caller's own search path is not carried over" ;;
+esac
+
+echo "--- the declared set"
+RUN="$WORKDIR/run"
+mkdir "$RUN"
+export HOME="$WORKDIR/home"
+mkdir -p "$HOME"
+unset RUSTUP_HOME CARGO_HOME
+lci_env_start "$RUN" linux "/opt/a" ""
+RC=$?
+EXPECTED=""
+for pair in $LCI_ENV_FIXED $LCI_ENV_RUN_DIRS; do EXPECTED="$EXPECTED${pair%%=*} "; done
+EXPECTED="${EXPECTED}PATH "
+if [ "$RC" -eq 0 ] && [ "$(names)" = "$EXPECTED" ]; then
+    pass "the set is the fixed entries, the run directories and the search path, and nothing else"
+else fail "rc $RC, names [$(names)], expected [$EXPECTED]"; fi
+OK=1
+for pair in $LCI_ENV_FIXED; do
+    [ "$(entry "${pair%%=*}")" = "${pair#*=}" ] || OK=0
+done
+if [ "$OK" -eq 1 ]; then pass "each fixed entry has its declared value"
+else fail "fixed entries: [${LCI_ENV[*]}]"; fi
+OK=1
+for pair in $LCI_ENV_RUN_DIRS; do
+    [ "$(entry "${pair%%=*}")" = "$RUN/${pair#*=}" ] && [ -d "$RUN/${pair#*=}" ] || OK=0
+done
+if [ "$OK" -eq 1 ]; then pass "each run directory variable names a directory made inside the run directory"
+else fail "run directories: [${LCI_ENV[*]}]"; fi
+if [ "$(entry PATH)" = "/opt/a:$LCI_ENV_SYSTEM_PATH_LINUX" ] && [ "$LCI_ENV_PATH" = "$(entry PATH)" ]; then
+    pass "PATH is the built search path, also left in LCI_ENV_PATH"
+else fail "PATH [$(entry PATH)], LCI_ENV_PATH [$LCI_ENV_PATH]"; fi
+
+echo "--- the toolchain manager's home variables"
+if [ "$(entry RUSTUP_HOME)" = "(unset)" ] && [ "$(entry CARGO_HOME)" = "(unset)" ]; then
+    pass "with no value and no directory, neither toolchain home variable is passed"
+else fail "toolchain homes: [${LCI_ENV[*]}]"; fi
+mkdir "$HOME/.rustup"
+export CARGO_HOME="$WORKDIR/elsewhere/cargo"
+lci_env_start "$RUN" linux "" ""
+if [ "$(entry RUSTUP_HOME)" = "$HOME/.rustup" ]; then pass "a default toolchain home that exists is passed"
+else fail "RUSTUP_HOME [$(entry RUSTUP_HOME)]"; fi
+if [ "$(entry CARGO_HOME)" = "$WORKDIR/elsewhere/cargo" ]; then pass "a toolchain home the caller set is passed as set"
+else fail "CARGO_HOME [$(entry CARGO_HOME)]"; fi
+unset CARGO_HOME
+rmdir "$HOME/.rustup"
+
+echo "--- shared build output"
+lci_env_start "$RUN" linux "" "$WORKDIR/shared"
+if [ "$(entry "$LCI_ENV_SHARED_BUILD")" = "$WORKDIR/shared" ]; then pass "the shared build directory is passed in its variable"
+else fail "shared build: [${LCI_ENV[*]}]"; fi
+lci_env_start "$RUN" linux "" ""
+if [ "$(entry "$LCI_ENV_SHARED_BUILD")" = "(unset)" ]; then pass "without one the variable is not set"
+else fail "shared build variable set without a directory"; fi
+
+echo "--- map entries over the set"
+BEFORE=${#LCI_ENV[@]}
+lci_env_overlay '{"KOTO_DECIDER": "off", "CI": "false", "SPACED": "two words"}'
+if [ "$(entry KOTO_DECIDER)" = off ] && [ "$(entry SPACED)" = "two words" ]; then
+    pass "a map entry is added, a value with a space whole"
+else fail "overlay: [${LCI_ENV[*]}]"; fi
+if [ "$(entry CI)" = false ] && [ "${#LCI_ENV[@]}" -eq $((BEFORE + 2)) ]; then
+    pass "a map entry of an existing name replaces it in place"
+else fail "replace: ${#LCI_ENV[@]} entries, CI [$(entry CI)]"; fi
+lci_env_overlay '{"KOTO_DECIDER": "on"}'
+if [ "$(entry KOTO_DECIDER)" = on ]; then pass "a later entry replaces an earlier one of the same name"
+else fail "later overlay: [$(entry KOTO_DECIDER)]"; fi
+lci_env_overlay '{}'
+if [ "${#LCI_ENV[@]}" -eq $((BEFORE + 2)) ]; then pass "an empty object changes nothing"
+else fail "an empty overlay changed the set"; fi
+
+echo "--- printing"
+LCI_ENV=("A=1" "B=two words")
+GOT=$(lci_env_print)
+if [ "$GOT" = "local-ci: env A=1"$'\n'"local-ci: env B=two words" ]; then pass "the set prints one line per variable"
+else fail "print: [$GOT]"; fi
+GOT=$(lci_env_print " (unit x)")
+if [ "$GOT" = "local-ci: env A=1 (unit x)"$'\n'"local-ci: env B=two words (unit x)" ]; then pass "a suffix marks whose entries they are"
+else fail "print with suffix: [$GOT]"; fi
+
+echo "--- what a program started with the set sees"
+lci_env_start "$RUN" linux "" ""
+export LOCAL_CI_PROBE=1
+SEEN=$(/usr/bin/env -i "${LCI_ENV[@]}" /usr/bin/env)
+case "$SEEN" in
+    *LOCAL_CI_PROBE*) fail "a variable of the caller reached the program" ;;
+    *) pass "a variable of the caller does not reach a program started with the set" ;;
+esac
+if [ "$(sort <<<"$SEEN")" = "$(printf '%s\n' "${LCI_ENV[@]}" | sort)" ]; then
+    pass "the program's environment is the set exactly"
+else fail "program saw [$SEEN]"; fi
+
+echo
+echo "env_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
+[ "$FAIL_COUNT" -eq 0 ]

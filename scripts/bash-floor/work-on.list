@@ -124,6 +124,17 @@ skills/work-on/scripts/verification-lib_test.sh
 scripts/local-ci_test.sh
 # The runner's tree preparation alone, against git fixtures.
 scripts/local-ci/tree_test.sh
+# The runner's environment, tool pins, container units and workstation
+# bounds, against the same kind of fixtures, with stub tools and a stub
+# container runtime.
+scripts/local-ci-host_test.sh
+# The unit environment's declaration and the functions that build it.
+scripts/local-ci/env_test.sh
+# Tool pins, against stub tools.
+scripts/local-ci/tools_test.sh
+# Slots, the disk check and the runner's own directories, in a scratch
+# directory.
+scripts/local-ci/slots_test.sh
 # The suite's host pool: the shipped action's fields and the launcher's
 # --hold run on the floor, against git fixtures; the queue cases drive a
 # real koto and skip without one that has pools.
@@ -212,7 +223,8 @@ cost: skills/work-on/scripts/check-branch-output_test.sh 19
 cost: skills/work-on/scripts/panel-retry-budget_test.sh 18
 cost: skills/work-on/scripts/work-on-open_test.sh 17
 cost: skills/work-on/scripts/verification-pool_test.sh 25
-cost: scripts/local-ci_test.sh 16
+cost: scripts/local-ci-host_test.sh 36
+cost: scripts/local-ci_test.sh 26
 cost: skills/work-on/scripts/red-first-routes_test.sh 15
 cost: skills/work-on/scripts/red-first_test.sh 11
 cost: skills/work-on/scripts/pr-checks_test.sh 11
@@ -245,4 +257,7 @@ cost: skills/work-on/scripts/extract-context_test.sh 1
 cost: skills/work-on/scripts/decision-reasons_test.sh 1
 cost: skills/work-on/scripts/cascade-chaining_test.sh 1
 cost: scripts/lib/claude-md-header_test.sh 1
+cost: scripts/local-ci/slots_test.sh 3
+cost: scripts/local-ci/tools_test.sh 3
 cost: scripts/local-ci/tree_test.sh 1
+cost: scripts/local-ci/env_test.sh 1
