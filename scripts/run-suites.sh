@@ -125,7 +125,7 @@ set +f
 # The slice is this runner's: a suite that is itself a runner sees none, so
 # nothing is sliced twice.
 run_suite() {
-    env -u SUITE_SLICE -u SUITE_SLICE_COSTS bash "$2"
+    suite_run_direct env -u SUITE_SLICE -u SUITE_SLICE_COSTS bash "$2"
 }
 SUITE_RUN_EXEC=run_suite
 

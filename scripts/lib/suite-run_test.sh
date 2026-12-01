@@ -306,6 +306,7 @@ sent() {
 }
 sent INT int
 sent QUIT quit
+[ "${1:-}" != pipe ] || sent PIPE pipe
 echo "pgid=$(ps -o pgid= -p $$ | tr -d ' ')"
 if IFS= read -r line; then echo "stdin=$line"; else echo "stdin=eof"; fi
 EOF
@@ -330,6 +331,30 @@ starts_case "SUITE_JOBS unset" bash "$RUNNER" --list "$LIST"
 starts_case "SUITE_JOBS=4" SUITE_JOBS=4 bash "$RUNNER" --list "$LIST"
 starts_case "SUITE_JOBS unset, a named suite" bash "$RUNNER" "$T/suites/starts.sh"
 starts_case "SUITE_JOBS=4, a named suite" SUITE_JOBS=4 bash "$RUNNER" "$T/suites/starts.sh"
+# suite_run_direct resets the two signals through whichever of three programs
+# the host has, so each one this host has is run by name: from a background
+# subshell, as the library starts a suite. It has to pass the command's
+# arguments and exit status through, give back SIGINT and SIGQUIT, and leave
+# SIGPIPE as a direct run has it (python3 ignores SIGPIPE for itself, and an
+# ignore survives the exec).
+direct_pipe=$(bash "$T/suites/starts.sh" pipe </dev/null 2>/dev/null | grep '^pipe=')
+for prog in env perl python3; do
+    case "$prog" in
+        env) env --default-signal=INT,QUIT true >/dev/null 2>&1 ;;
+        perl) perl -e 'exit 0' >/dev/null 2>&1 ;;
+        python3) python3 -c 'pass' >/dev/null 2>&1 ;;
+    esac || { echo "     (no $prog that resets a signal here: that way is not run)"; continue; }
+    # shellcheck disable=SC2016 # the inner bash expands these
+    out=$(bash -c '. "$1"; SR_DIRECT=$2
+        ( suite_run_direct sh -c '\''printf "%s|" "$@"; exit 7'\'' _ "a b" -n ) & wait $!; echo " rc=$?"
+        ( suite_run_direct bash "$3" pipe </dev/null 2>/dev/null ) & wait $!' _ "$HERE/suite-run.sh" "$prog" "$T/suites/starts.sh" 2>&1)
+    got=$(printf '%s\n' "$out" | grep -E '^(a b|int=|quit=|pipe=)' | tr '\n' ' ')
+    if [ "$got" = "a b|-n| rc=7 int=130 quit=131 $direct_pipe " ]; then
+        ok "suite_run_direct through $prog passes arguments and the exit status, and gives a background suite SIGINT, SIGQUIT and SIGPIPE as a direct run has them"
+    else
+        bad "suite_run_direct through $prog passes arguments and the exit status, and gives a background suite SIGINT, SIGQUIT and SIGPIPE as a direct run has them" "want a b|-n| rc=7 int=130 quit=131 $direct_pipe; got $got; $out"
+    fi
+done
 
 echo "== alone =="
 : > "$LIST"

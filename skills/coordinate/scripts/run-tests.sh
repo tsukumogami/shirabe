@@ -107,9 +107,11 @@ SUITE_RUN_LABEL=run-tests
 trap 'suite_run_stop; rm -rf "$T"; exit 143' TERM
 trap 'suite_run_stop; rm -rf "$T"; exit 130' INT
 
-# One suite, on the restricted PATH with the tokens unset.
+# One suite, on the restricted PATH with the tokens unset, started through
+# the library's suite_run_direct so it has SIGINT and SIGQUIT at their
+# defaults, as when it is run by hand.
 run_suite() {
-    env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN \
+    suite_run_direct env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN \
         PATH="$T/stubs:$T/path" "$T/path/bash" "$2"
 }
 SUITE_RUN_EXEC=run_suite

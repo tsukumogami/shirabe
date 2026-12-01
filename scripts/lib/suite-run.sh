@@ -37,6 +37,10 @@
 #       Write the summary table for what was queued.
 #   suite_run_stop
 #       Stop the suites still running; for a caller's TERM or INT trap.
+#   suite_run_direct <command>...
+#       Run a command with SIGINT and SIGQUIT at their default dispositions;
+#       what a SUITE_RUN_EXEC function starts its suite through (see "What a
+#       suite starts with").
 #
 # After suite_run_execute: SR_FAILED holds the failed suites' names in list
 # order, space-separated; SR_RAN, SR_SKIPPED and SR_TOTAL the counts.
@@ -46,6 +50,7 @@
 #   SUITE_RUN_EXEC   the function that runs one suite, called with its name
 #                    and command in a subshell whose stdout and stderr are the
 #                    suite's log. The default runs the command with `bash -c`.
+#                    It starts the suite's process through suite_run_direct.
 #   SUITE_RUN_AFTER  a function called once a suite ends, with its name, exit
 #                    code, log file and whether the log said `command not
 #                    found` (0 or 1). A non-zero return fails the suite; it
@@ -59,6 +64,24 @@
 #   having checked nothing (shirabe#1330). Each failed suite gets exactly one
 #   `::error title=<name>::` line naming it and its exit code. Every suite
 #   runs whatever the ones before it did.
+#
+# What a suite starts with
+#   The same as when it is run by hand, at any SUITE_JOBS, but for its stdin:
+#   - SIGINT and SIGQUIT at their default dispositions. Suites are background
+#     jobs of the runner, and a bash without job control starts a background
+#     command with both ignored. bash 3.2 and 5.3 pass the ignores on to what
+#     that command starts (5.2 does not), and a process that starts with a
+#     signal ignored can't trap it, so a suite that tests a script's SIGINT
+#     handling failed under the runner alone. Nothing in bash 3.2 takes the
+#     ignores back, so suite_run_direct starts the suite through the first of
+#     `env --default-signal` (GNU coreutils 8.31), `perl` and `python3` this
+#     host has. With none of them the suite starts as bash leaves it and the
+#     run says so once.
+#   - the runner's process group. Job control (`set -m`) would also keep the
+#     two signals, but gives each suite a group of its own, out of reach of a
+#     caller that counts or signals the runner's group.
+#   - stdin from /dev/null, whatever the runner's is: suites running at once
+#     can't share one.
 #
 # The summary table
 #   Columns `suite`, `result`, `seconds`; one row per queued suite; a result
@@ -404,16 +427,58 @@ suite_run_select() {
     return 0
 }
 
+# _sr_direct_probe: SR_DIRECT is the program suite_run_direct resets the two
+# signals with: env, perl, python3, or none. Probed once, in the runner, so
+# every suite's subshell has the answer.
+SR_DIRECT=""
+_sr_direct_probe() {
+    [ -z "$SR_DIRECT" ] || return 0
+    if env --default-signal=INT,QUIT true >/dev/null 2>&1; then
+        SR_DIRECT="env"
+    elif perl -e 'exit 0' >/dev/null 2>&1; then
+        SR_DIRECT=perl
+    elif python3 -c 'pass' >/dev/null 2>&1; then
+        SR_DIRECT=python3
+    else
+        SR_DIRECT=none
+    fi
+}
+
+# suite_run_direct <command>...: the command, an external program and its
+# arguments, with SIGINT and SIGQUIT at their defaults (the header's "What a
+# suite starts with"). python3 ignores SIGPIPE and SIGXFSZ for itself, so that
+# branch puts those two back as well.
+suite_run_direct() {
+    _sr_direct_probe
+    case "$SR_DIRECT" in
+        env) env --default-signal=INT,QUIT "$@" ;;
+        perl) perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV; exit 127' -- "$@" ;;
+        python3)
+            python3 -c 'import os, signal, sys
+for name in ("SIGINT", "SIGQUIT", "SIGPIPE", "SIGXFSZ"):
+    if hasattr(signal, name):
+        signal.signal(getattr(signal, name), signal.SIG_DFL)
+try:
+    os.execvp(sys.argv[1], sys.argv[1:])
+except OSError:
+    sys.exit(127)' "$@"
+            ;;
+        *) "$@" ;;
+    esac
+}
+
 # The default SUITE_RUN_EXEC: the command through `bash -c`, with the runner's
 # slice unset so a command that is itself a runner slices nothing twice.
 suite_run_exec_default() {
-    env -u SUITE_SLICE -u SUITE_SLICE_COSTS bash -c "$2"
+    suite_run_direct env -u SUITE_SLICE -u SUITE_SLICE_COSTS bash -c "$2"
 }
 
 # _sr_launch <index>: start one suite in the background. Its status file
 # appears whole (written, then renamed), so a reader never takes a suite as
 # finished before its status is there. SECONDS, not `date`: the wrapper needs
-# no command a restricted PATH might lack.
+# no command a restricted PATH might lack. This subshell is the background
+# command bash starts with SIGINT and SIGQUIT ignored; the suite gets them
+# back from suite_run_direct, in the function that starts it.
 _sr_launch() {
     local i=$1 fn=${SUITE_RUN_EXEC:-suite_run_exec_default}
     : > "$SR_DIR/$i.log"
@@ -528,6 +593,10 @@ suite_run_execute() {
         return 2
     }
     SR_RUNNING=""
+    _sr_direct_probe
+    if [ "$SR_DIRECT" = none ]; then
+        echo "$label: no env --default-signal, perl or python3 here: a suite starts with SIGINT and SIGQUIT as this bash leaves them for a background command" >&2
+    fi
     # The concurrent batch. With one job at a time each suite is waited for,
     # so a serial run pays no polling delay and keeps list order.
     i=0
