@@ -84,19 +84,19 @@ section() {
 }
 
 cap=$(section "$SKILL" "### Decision Capture")
-if printf '%s\n' "$cap" | grep -q 'record-choice.sh'; then
+if grep -q 'record-choice.sh' <<< "$cap"; then
     pass "text: SKILL.md Decision Capture records a choice through record-choice.sh"
 else
     fail "text: SKILL.md Decision Capture does not name record-choice.sh"
 fi
 for st in analysis implementation; do
     d=$(section "$TPL" "## $st")
-    if printf '%s\n' "$d" | grep -q 'record-choice.sh'; then
+    if grep -q 'record-choice.sh' <<< "$d"; then
         pass "text: the $st directive records a choice through record-choice.sh"
     else
         fail "text: the $st directive does not name record-choice.sh"
     fi
-    if printf '%s\n' "$d" | grep -E -q 'Record non-obvious [a-z ]*with `koto decisions record'; then
+    if grep -E -q 'Record non-obvious [a-z ]*with `koto decisions record' <<< "$d"; then
         fail "text: the $st directive still records a choice with a bare koto decisions record"
     else
         pass "text: the $st directive has no bare koto decisions record for a choice"
@@ -192,8 +192,8 @@ open u1
 out=$(CLAUDE_CODE_SESSION_ATTENDED=0 bash "$RC" u1 "$T/alts.json" --what "Which reader parses the input?" \
     --provisional --undo-reason "swap the reader in this branch" 2>"$T/err")
 rc=$?
-if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q '^decision=recorded state=analysis$' \
-    && printf '%s\n' "$out" | grep -E -q '^attempt=u1:[^ ]+ result=provisional state=analysis\.choice:1$'; then
+if [ "$rc" -eq 0 ] && grep -q '^decision=recorded state=analysis$' <<< "$out" \
+    && grep -E -q '^attempt=u1:[^ ]+ result=provisional state=analysis\.choice:1$' <<< "$out"; then
     pass "unattended: the decision and a provisional attempt at analysis.choice:1 are recorded"
 else
     fail "unattended: exit $rc, out [$out], err [$(cat "$T/err")]"
@@ -212,7 +212,7 @@ fi
 open a1
 out=$(CLAUDE_CODE_SESSION_ATTENDED=1 bash "$RC" a1 "$T/alts.json" --what "Which reader parses the input?" 2>"$T/err")
 rc=$?
-if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -E -q '^attempt=a1:[^ ]+ result=decided state=analysis\.choice:1$' \
+if [ "$rc" -eq 0 ] && grep -E -q '^attempt=a1:[^ ]+ result=decided state=analysis\.choice:1$' <<< "$out" \
     && attempts a1 | jq -e -s 'length == 1 and .[0].result == "decided"' > /dev/null; then
     pass "attended: a choice with alternatives records a decided attempt"
 else
@@ -221,7 +221,7 @@ fi
 out=$(CLAUDE_CODE_SESSION_ATTENDED=1 bash "$RC" a1 "$T/alts.json" --what "Which reader parses the input?" \
     --provisional --undo-reason "swap the reader in this branch" 2>"$T/err")
 rc=$?
-if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q '^attempt=not-recorded reason=.*run_mode' \
+if [ "$rc" -eq 0 ] && grep -q '^attempt=not-recorded reason=.*run_mode' <<< "$out" \
     && [ "$(decisions a1)" = 2 ] && [ "$(provisional a1)" = 0 ]; then
     pass "attended: --provisional records the decision, reports the refused attempt and exits 0"
 else
@@ -232,7 +232,7 @@ fi
 open n1
 out=$(CLAUDE_CODE_SESSION_ATTENDED=0 bash "$RC" n1 "$T/none.json" --what "Which flag name?" 2>"$T/err")
 rc=$?
-if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q '^attempt=none reason=no alternatives considered$' \
+if [ "$rc" -eq 0 ] && grep -q '^attempt=none reason=no alternatives considered$' <<< "$out" \
     && [ "$(decisions n1)" = 1 ] && [ -z "$(attempts n1)" ]; then
     pass "none: no alternatives, the decision and no attempt"
 else
@@ -243,7 +243,7 @@ fi
 open v1
 tick v1 stay
 out=$(CLAUDE_CODE_SESSION_ATTENDED=0 bash "$RC" v1 "$T/alts.json" --what "Which reader parses the input?" 2>"$T/err")
-if printf '%s\n' "$out" | grep -E -q 'state=analysis\.choice:2$'; then
+if grep -E -q 'state=analysis\.choice:2$' <<< "$out"; then
     pass "visit: a second visit records at analysis.choice:2"
 else
     fail "visit: out [$out], err [$(cat "$T/err")]"
@@ -270,8 +270,8 @@ open f1
 out=$(PATH="$T/stand-in:$PATH" CLAUDE_CODE_SESSION_ATTENDED=0 bash "$RC" f1 "$T/alts.json" \
     --what "Which reader parses the input?" --provisional --undo-reason "swap the reader" 2>"$T/err")
 rc=$?
-if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q '^attempt=not-recorded reason=shirabe question attempt exited 6: koto_timeout' \
-    && printf '%s\n' "$out" | grep -q '^retry: shirabe question attempt --in f1 ' \
+if [ "$rc" -eq 0 ] && grep -q '^attempt=not-recorded reason=shirabe question attempt exited 6: koto_timeout' <<< "$out" \
+    && grep -q '^retry: shirabe question attempt --in f1 ' <<< "$out" \
     && [ "$(decisions f1)" = 1 ] && [ -z "$(attempts f1)" ]; then
     pass "failure: a timed-out attempt exits 0, says what was not recorded and how to retry, and the decision stands"
 else
