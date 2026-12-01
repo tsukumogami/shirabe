@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The workspace's merge seat, the one coordinator that merges, runs as a
   plain session on no koto run. It has no record to compact back onto, no
@@ -10,13 +10,37 @@ problem: |
   can't land a lane's pull request, has no event for a reviewer's plain
   message, and after an hour and a half its record couldn't say what had
   happened in its lanes.
+decision: |
+  The seat opens a director run in its own session and adopts each running
+  lane whose reviewer address is already the seat's, writing only its own
+  record: an adopted Holdings row, an adoption entry and one message to the
+  lane. A reviewer's plain message gets a `note` event that writes one entry
+  and returns to wait. Adopted lanes' pull requests merge through the
+  director land path, the lean for a person's authority decision; releases,
+  the watchdog, janitor and relay stay outside the run; and when the run
+  won't tick by a stated rule the seat merges through a hand gate, writing
+  the merge into the record before it runs. The seat compacts in place, the
+  per-tick directive cost sets how often it cuts, and three gaps, one hand
+  step and one check stand before the first run, with the Milestone 14
+  exemption deleted after it.
+rationale: |
+  Adoption by matching addresses holds lanes without a second coordinator,
+  a fence on a running lane, or a write in another lane's record, and the
+  scripts' own sender and told checks show the reviewer has to stay as it
+  is. The note event is the only option that keeps a message decided by
+  nothing at the cost of one wait re-show. The land path keeps one merge
+  holder and puts pauses and holds where they can't be overridden, while
+  merge grants for lanes would multiply holders on a grant nobody has made.
+  Writing an outside merge before it runs matters because a compacted seat
+  never passes reconcile. Blocking on #1232 or #2138 would delay the run for
+  a cost a filtered read and a hand rule-file move already cover.
 ---
 
 # DESIGN: Run the Merge Seat on a Koto Run as a Director
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
