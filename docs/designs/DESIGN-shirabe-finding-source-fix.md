@@ -483,8 +483,9 @@ up.
 
 From then on the finding waits on its product fix. Whoever fixes the source
 opens a pull request in the source's repository; the coordinator records it
-with `misbehavior.sh fix`. Once every product source has a merged fix that
-touched its cited path, `finding_facts` reads `closable`, and `finding_close`
+with `misbehavior.sh fix`. Once every product source has a fix that passes the
+product check (a fix that merged but fails it doesn't count, and the finding
+stays at `fix-pending` until another is recorded), `finding_facts` reads `closable`, and `finding_close`
 runs `misbehavior.sh close --product`. Each stopgap Standing row the finding
 names then ends once the fix is in a published release of its repository
 and the version this workspace runs is at or past that release. A
@@ -659,7 +660,7 @@ the issue's own `closed_at`.
 | 222 | `ask-pending` | an `asked` record of `sent` or `self` within its 24 hours that no account of either kind answers, the session not known to be gone, and no block | `wait` |
 | 223 | `account-in` | a block for this finding whose digest isn't already in `accounts` | `finding_trace` |
 | 224 | `ask-expired` | not yet closed or dismissed, and the latest ask at some level is 24 hours past (`sent` or `self`), refused, or its session gone, and no account of either kind (`by: own` or `by: reading`) answers that level | `finding_trace` |
-| 225 | `fix-pending` | not yet closed or dismissed, an account or a reading is recorded, and some product source lacks a merged fix, or some source reads `unknown`, or a person's question is raised and not yet answered | `wait` |
+| 225 | `fix-pending` | not yet closed or dismissed, an account or a reading is recorded, and some product source has no recorded fix that passes the product check (a fix that merged but fails it counts as none, so a corrective pull request goes in through `fix-in`), or some source reads `unknown`, or a person's question is raised and not yet answered | `wait` |
 | 226 | `closable` | not yet closed or dismissed, and at least one product source exists, every one passes the product check and no source reads `unknown`, or a person's answer bound to this finding's question is cited | `finding_close` |
 | 227 | `stopgap-live` | closed by a product close, and `stopgaps` prints an `end=` line | `finding_close` |
 | 228 | `settled` | closed or dismissed, nothing owed | `wait` |
@@ -674,7 +675,8 @@ still names no product source; its `coord/finding.json` carries no
 `person_answer` until a new answer arrives. `finding-facts.sh` resolves
 `person_answer` from the question id in the latest `asked` record `to:
 person`, not from the tick alone, so an answer survives a failed close. A
-`closable` read applies the same binding test the writer does. `close
+`closable` read applies the same binding test the writer does, including
+that the decider is a person. `close
 --local` and `dismiss` themselves read only records after the latest
 `reopened`, so a direct call refuses an answer to an earlier question, or any
 answer when no `asked` record `to: person` follows the reopen, with
@@ -737,8 +739,11 @@ order: `refused`, `finding-new`, `account-in`, `fix-in`, `closable`,
   `coord/finding.json`'s `person_answer`. A product or local close also closes
   the GitHub issue as completed, and a dismissal closes it as not planned;
   the record, not the issue state, is what every read trusts. On `stopgap-live` it runs `stopgaps` and then
-  `state-stored-set.sh --end s<n> --by <session>` for each `end=` line. `refused` covers the
-  race where the script printed `refused=<reason>`; the re-read decides.
+  `state-stored-set.sh --end s<n> --by <session>` for each `end=` line; an
+  ended row prints no `end=` line again, so `stopgap-live` stops. `refused`
+  covers the race where the script printed `refused=<reason>`; the re-read
+  decides, except that a refused `--end` goes to `wait` like `read_failed`,
+  so a row that won't end can't loop.
 
 **`coordinate` scripts and prose:**
 
