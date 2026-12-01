@@ -26,10 +26,13 @@ name: Check CI layout
 # change.
 #
 # yq is the pinned build, as in check-macos-floor-legs.yml, so the runner
-# image moving to another yq can't change what the guards parse. It is kept
-# in the Actions cache under a key made of the version and the checksum, so
-# a pull request downloads it from the release only when the cache has no
-# copy; the checksum is verified either way, a restored copy included.
+# image moving to another yq can't change what the guards parse. Each run
+# downloads it from the release and verifies its checksum. It is not kept in
+# the Actions cache: this workflow runs on pull requests only, a cache entry
+# saved by a pull request's run is restored only by later runs of that same
+# pull request, and there is no run on the default branch to seed one every
+# pull request could read. A cache step here saved a download on a re-run
+# and nothing else.
 
 on:
   pull_request:
@@ -56,20 +59,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Restore the pinned yq from the cache
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4.2.3
-        with:
-          path: ${{ runner.temp }}/yq-bin
-          key: yq-linux-amd64-${{ env.YQ_VERSION }}-${{ env.YQ_SHA256 }}
-
       - name: Install pinned mikefarah yq
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/yq-bin"
           mkdir -p "$dir"
-          if [ ! -f "$dir/yq" ]; then
-            curl -fsSL -o "$dir/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
-          fi
+          curl -fsSL -o "$dir/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
           echo "${YQ_SHA256}  $dir/yq" | sha256sum -c -
           chmod +x "$dir/yq"
           out=$("$dir/yq" --version)

@@ -27,6 +27,12 @@
 #     word. No such workflow exists here; the one that comes first has to
 #     bring a block of its own and a rule for it.
 #
+#     A workflow triggered by both fails whatever it carries. The block would
+#     put its pull_request_target runs in the pull request's group, where
+#     they are never cancelled: they queue behind the pull_request runs and
+#     displace each other, as above. Without the block its pull_request runs
+#     are never superseded. So the two events go in two files.
+#
 #     macos-floor-watchdog.yml is the only exception. Its runs on main share
 #     one group on purpose, so two can't both dispatch and a newer pending run
 #     replaces an older one. It must carry its own block instead, which
@@ -45,7 +51,9 @@
 #   - job-concurrency: in a workflow a pull request triggers, no job has a
 #     concurrency block whose group is the workflow-level group. The run
 #     holds that group for as long as it lasts, so its own job would wait on
-#     it and never start.
+#     it and never start. The two groups are compared with their white space
+#     removed, so the same expression spaced another way is still caught; a
+#     group written as a different expression of the same value is not.
 #
 #   - reusable-concurrency: a workflow with a workflow_call trigger has no
 #     concurrency block. Inside a called workflow github.workflow is the
@@ -64,8 +72,12 @@
 # what every pull-request job ran on before the jobs were merged
 # (scripts/ci/former-filters.tsv; scripts/check-former-filters.sh holds it):
 #
-#   - suite-coverage: every *_test.sh under scripts/ and skills/*/scripts/ is
-#     run by something: a suite list entry whose command names it; the skill
+#   - suite-coverage: every *_test.sh in the tree is run by something,
+#     wherever it sits (hooks/, a skill's directory outside scripts/, any
+#     directory added later). Directories whose names start with a dot, and
+#     `target` and `node_modules`, are not searched: they hold no suite of
+#     this repository's. What runs a suite: a suite list entry whose command
+#     names it; the skill
 #     gate, which runs each skills/<skill>/scripts/<name>_test.sh, as long as
 #     a workflow step or a list entry runs scripts/skill-gate.sh; a
 #     scripts/bash-floor/*.list that names it and whose `workflow:` file
@@ -82,7 +94,13 @@
 #   - list-paths: a list entry that carries a recorded job's name has paths no
 #     narrower than the recorded pull_request filter: each recorded glob is
 #     matched by one of the entry's globs (`*` crosses `/`, as in the runner),
-#     and a recorded `*` needs `*`.
+#     and a recorded `*` needs `*`. An entry under any other name is not
+#     compared with anything: the record holds a filter per job, not per
+#     suite, so there is no recorded filter to hold such an entry to. What
+#     keeps a former filter from being lost is recorded-job, which requires
+#     an entry under the job's name for every job that is gone. A suite moved
+#     from that entry to one under another name, with narrower paths, is not
+#     caught here.
 #
 #   - permissions: a pull-request workflow's job the record does not hold (a
 #     job added since, which is what a merged job is) has exactly
@@ -245,6 +263,14 @@ def check_concurrency_block(workflows):
         # pull_request_target alone is left out: the header says why.
         if "workflow_call" in on or "pull_request" not in on:
             continue
+        if "pull_request_target" in on:
+            # No block is right for both events: the header says why.
+            yield (name, "concurrency-block",
+                   "the workflow runs on both pull_request and pull_request_target; the "
+                   "block would put its pull_request_target runs in the pull request's "
+                   "group, where they are never cancelled, and without it the pull_request "
+                   "runs are never superseded. Give each event its own workflow file")
+            continue
         group = EXCEPTION_GROUP if name == EXCEPTION else GROUP
         want = block_text(group)
         # Parsed, so the block is the workflow's own top-level key and nothing
@@ -274,6 +300,12 @@ def check_concurrency_sha(workflows):
                        "fall back to github.run_id")
 
 
+def unspaced(group):
+    """A concurrency group with its white space removed: `${{ a||b }}` and
+    `${{ a || b }}` are one group to GitHub."""
+    return "".join(str(group).split())
+
+
 def check_job_concurrency(workflows):
     for name, _raw, wf in workflows:
         if not triggers(wf) & PR_TRIGGERS:
@@ -285,7 +317,7 @@ def check_job_concurrency(workflows):
         for job_name, job in wf["jobs"].items():
             block = job.get("concurrency") if isinstance(job, dict) else None
             job_group = block.get("group") if isinstance(block, dict) else block
-            if job_group == group:
+            if job_group not in (None, "") and unspaced(job_group) == unspaced(group):
                 yield (name, "job-concurrency",
                        f"job {job_name} has a concurrency block whose group is the "
                        "workflow-level group; the run already holds that group, so the job "
@@ -472,6 +504,12 @@ TREE_CHECKS = [
 ]
 
 
+# Directories the search for suites leaves out, beside those whose names start
+# with a dot: build output and installed packages, which hold no suite of this
+# repository's.
+UNSEARCHED = {"target", "node_modules"}
+
+
 def refuse(message):
     print(f"check-ci-layout: {message}", file=sys.stderr)
     sys.exit(2)
@@ -494,13 +532,14 @@ def read_tree(root, lists_path):
                 refuse(f"{record_path}:{number}: not a record row of 6 tab-separated fields")
             tree["record"].append(dict(zip(
                 ["workflow", "job", "events", "paths", "push_paths", "conditions"], fields)))
-    for top in ("scripts", "skills"):
-        for folder, _dirs, files in os.walk(os.path.join(root, top)):
-            rel = os.path.relpath(folder, root).replace(os.sep, "/")
-            parts = rel.split("/")
-            if top == "skills" and (len(parts) < 3 or parts[2] != "scripts"):
-                continue
-            tree["suites"].extend(f"{rel}/{f}" for f in files if f.endswith("_test.sh"))
+    # Every *_test.sh in the tree, not only those where suites sit today: a
+    # suite in a directory this walk left out could be dropped with the
+    # workflow that ran it and nothing would say so.
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in UNSEARCHED]
+        rel = os.path.relpath(folder, root).replace(os.sep, "/")
+        prefix = "" if rel == "." else rel + "/"
+        tree["suites"].extend(prefix + f for f in files if f.endswith("_test.sh"))
     tree["suites"].sort()
     floor_dir = os.path.join(root, "scripts", "bash-floor")
     if os.path.isdir(floor_dir):

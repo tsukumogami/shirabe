@@ -22,7 +22,8 @@
 #
 # run-suites.sh --list <file>
 #   Runs the entries of a suite list, `name | events | paths | flags |
-#   command` per line, each command with `bash -c` from the repository root.
+#   command` per line, each command with `bash -o pipefail -c` from the
+#   repository root.
 #   The library's header has the format and the runner environment:
 #   SUITE_EVENT leaves out entries for other events, SUITE_READY other than 1
 #   skips `ready-only` entries, SUITE_BASE skips entries no changed path
@@ -55,8 +56,15 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=scripts/lib/suite-run.sh
 . "$HERE/lib/suite-run.sh"
 SUITE_RUN_LABEL=run-suites
-trap 'suite_run_stop; exit 143' TERM
-trap 'suite_run_stop; exit 130' INT
+# A stopped run (a job that hit its time limit, a cancelled one) still writes
+# its table, so the job's summary says which suites ended and which did not
+# run. Nothing is written when the signal comes before a suite is queued.
+stopped() {
+    suite_run_stop
+    [ "$SR_COUNT" -eq 0 ] || suite_run_summary
+}
+trap 'stopped; exit 143' TERM
+trap 'stopped; exit 130' INT
 
 if [ "$1" = "--list" ]; then
     [ "$#" -ge 2 ] || usage

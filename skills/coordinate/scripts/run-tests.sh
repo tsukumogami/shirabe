@@ -104,8 +104,15 @@ done
 # shellcheck source=scripts/lib/suite-run.sh
 . "$HERE/../../../scripts/lib/suite-run.sh"
 SUITE_RUN_LABEL=run-tests
-trap 'suite_run_stop; rm -rf "$T"; exit 143' TERM
-trap 'suite_run_stop; rm -rf "$T"; exit 130' INT
+# A stopped run still writes its table, as in scripts/run-suites.sh: the
+# suites that ended keep their results and the rest are `not run`.
+stopped() {
+    suite_run_stop
+    [ "$SR_COUNT" -eq 0 ] || suite_run_summary
+    rm -rf "$T"
+}
+trap 'stopped; exit 143' TERM
+trap 'stopped; exit 130' INT
 
 # One suite, on the restricted PATH with the tokens unset, started through
 # the library's suite_run_direct so it has SIGINT and SIGQUIT at their

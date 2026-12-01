@@ -36,7 +36,10 @@
 #   suite_run_summary
 #       Write the summary table for what was queued.
 #   suite_run_stop
-#       Stop the suites still running; for a caller's TERM or INT trap.
+#       Stop the suites still running; for a caller's TERM or INT trap. The
+#       trap calls suite_run_summary after it, so a stopped run still writes
+#       its table: the suites that ended keep their results, and every suite
+#       that was running or had not started is `not run`.
 #   suite_run_direct <command>...
 #       Run a command with SIGINT and SIGQUIT at their default dispositions;
 #       what a SUITE_RUN_EXEC function starts its suite through (see "What a
@@ -49,7 +52,8 @@
 #   SUITE_RUN_LABEL  the name the engine's own lines start with (suite-run)
 #   SUITE_RUN_EXEC   the function that runs one suite, called with its name
 #                    and command in a subshell whose stdout and stderr are the
-#                    suite's log. The default runs the command with `bash -c`.
+#                    suite's log. The default runs the command with
+#                    `bash -o pipefail -c`.
 #                    It starts the suite's process through suite_run_direct.
 #   SUITE_RUN_AFTER  a function called once a suite ends, with its name, exit
 #                    code, log file and whether the log said `command not
@@ -116,7 +120,8 @@
 #   events   a comma-separated subset of pr, push, schedule, dispatch
 #   paths    comma-separated globs, or `*`
 #   flags    `-`, or a comma-separated subset of alone, ready-only
-#   command  run with `bash -c`; it may hold `|` itself
+#   command  run with `bash -o pipefail -c`; it may hold `|` itself, and a
+#            pipeline fails when any command of it does
 #   Blank lines and lines starting with `#` are ignored.
 #
 # Path skipping
@@ -462,10 +467,13 @@ suite_run_direct() {
     esac
 }
 
-# The default SUITE_RUN_EXEC: the command through `bash -c`, with the runner's
-# slice unset so a command that is itself a runner slices nothing twice.
+# The default SUITE_RUN_EXEC: the command through `bash -o pipefail -c`, with
+# the runner's slice unset so a command that is itself a runner slices nothing
+# twice. pipefail, because a list's command may hold `|`: without it
+# `bash a_test.sh | tee log` exits as tee did, and a failed suite is reported
+# as passed.
 suite_run_exec_default() {
-    suite_run_direct env -u SUITE_SLICE -u SUITE_SLICE_COSTS bash -c "$2"
+    suite_run_direct env -u SUITE_SLICE -u SUITE_SLICE_COSTS bash -o pipefail -c "$2"
 }
 
 # _sr_launch <index>: start one suite in the background. Its status file
