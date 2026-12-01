@@ -377,6 +377,26 @@ expect_rc 0 "watch: a run with no job listed yet is waited on"
 [ "$(cat "$FIX/.reads")" = 2 ] && pass "watch: it read again once the run had jobs" || fail "watch: reads $(cat "$FIX/.reads"), want 2"
 case "$ERR" in *failed*) fail "watch: a read failed: $ERR" ;; *) pass "watch: no read failed on the way" ;; esac
 
+# A Linux job that `needs:` the Linux leg is listed only after it finished.
+# The read between them finds nothing to wait on; the settle time counts
+# from that read, so the watch reads again and sees the late job fail.
+newcase
+runs_file "$FIX/runs.json" "$(run 301 'Check coordinate scripts' queued null)"
+jobs_file "$FIX/jobs-301.1.json" \
+    "$(job 't (ubuntu-latest)' in_progress null ubuntu-latest)" \
+    "$(job 't (macos-latest)' queued null macos-latest)"
+jobs_file "$FIX/jobs-301.2.json" \
+    "$(job 't (ubuntu-latest)' completed success ubuntu-latest)" \
+    "$(job 't (macos-latest)' queued null macos-latest)"
+jobs_file "$FIX/jobs-301.json" \
+    "$(job 't (ubuntu-latest)' completed success ubuntu-latest)" \
+    "$(job 't (macos-latest)' queued null macos-latest)" \
+    "$(job 'summary' completed failure ubuntu-latest)"
+hc $R --watch --interval 1 --settle 1 --deadline 60 "$SHA"
+expect_rc 1 "watch: a job listed late, after a read with nothing to wait on, still fails it"
+expect_out "failed: Check coordinate scripts / summary (failure)" "watch: the late job is printed"
+[ "$(cat "$FIX/.reads")" = 3 ] && pass "watch: one quiet read was not enough to stop" || fail "watch: reads $(cat "$FIX/.reads"), want 3"
+
 newcase
 runs_file "$FIX/runs.json" "$(run 251 'Check coordinate scripts' queued null)"
 jobs_file "$FIX/jobs-251.json" \

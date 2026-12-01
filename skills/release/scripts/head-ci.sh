@@ -56,8 +56,10 @@
 #
 # --watch repeats the read every --interval seconds (default 120) and stops:
 #   1  as soon as something failed, printing the read;
-#   0  once --settle seconds (default 120, so late runs appear) have passed
-#      and nothing is left to wait on;
+#   0  once nothing has been left to wait on for --settle seconds (default
+#      120), counted from the first read in a row that found nothing, so a
+#      run created late, or a job listed only once the jobs it `needs:`
+#      finished, has a read in which to appear;
 #   3  at --deadline seconds (default 10200) with something still waited on;
 #   2  after three reads in a row failed.
 # It waits only on the non-macOS jobs of a run that has a macOS job, and on a
@@ -238,6 +240,7 @@ fi
 
 start=$SECONDS
 errors=0
+quiet_since=
 while :; do
     read_head
     rc=$?
@@ -256,9 +259,14 @@ while :; do
         fi
         waiting=$(cat "$TMPD/waiting")
         echo "head-ci: watch: ${elapsed}s: $waiting run(s) still waited on" >&2
-        if [ "$waiting" -eq 0 ] && [ "$elapsed" -ge "$SETTLE" ]; then
-            cat "$TMPD/report"
-            exit 0
+        if [ "$waiting" -gt 0 ]; then
+            quiet_since=
+        else
+            [ -n "$quiet_since" ] || quiet_since=$SECONDS
+            if [ $((SECONDS - quiet_since)) -ge "$SETTLE" ]; then
+                cat "$TMPD/report"
+                exit 0
+            fi
         fi
     fi
     if [ "$elapsed" -ge "$DEADLINE" ]; then

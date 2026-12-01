@@ -18,7 +18,18 @@ name: Main job watch
 #
 # Linux only: it adds no macOS leg and holds one Linux runner, polling every
 # three minutes, for as long as the commit's slowest Linux leg in a run that
-# has a macOS leg.
+# has a macOS leg, plus one quiet read. That's twenty polls an hour, each one
+# call for the runs, one per run not yet green and one for the statuses,
+# against the job token's per-repository limit of 1,000 an hour. At its
+# deadline it stops with a warning rather than failing, since no job failed.
+#
+# Chosen over the alternatives #2366 named because it changes no existing
+# workflow: fail-fast on push would break the sliced suites' required
+# `fail-fast: false` (scripts/check-suite-slices.sh) and cancel the Linux
+# shards; splitting Linux and macOS would touch every workflow with a macOS
+# leg and its floor setup; a status posted from each failing job would need a
+# step in each of them and stays red after a passing re-run. It sits inside
+# the standard concurrency block scripts/check-ci-layout.sh holds.
 #
 # On a pull request that changes it, it reads main's current head once, as a
 # dry run, prints what it found, and fails only when the read itself fails.
@@ -56,16 +67,21 @@ jobs:
         with:
           persist-credentials: false
 
+      # Exit 3 is the deadline with nothing failed yet: a warning, not a red
+      # run, since no job failed. Any later failure still shows in its own run.
       - name: Watch every push run at this commit for a failed job
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          bash skills/release/scripts/head-ci.sh
-          --repo "$GITHUB_REPOSITORY"
-          --exclude-run "$GITHUB_RUN_ID"
-          --watch --interval 180
-          "$GITHUB_SHA"
+        run: |
+          rc=0
+          bash skills/release/scripts/head-ci.sh --repo "$GITHUB_REPOSITORY" \
+            --exclude-run "$GITHUB_RUN_ID" --watch --interval 180 "$GITHUB_SHA" || rc=$?
+          if [ "$rc" -eq 3 ]; then
+            echo "::warning::stopped watching at the deadline with no failed job; jobs were still running"
+            exit 0
+          fi
+          exit "$rc"
 
       - name: Read main's current head once (dry run)
         if: github.event_name == 'pull_request'
