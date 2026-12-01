@@ -98,8 +98,8 @@ jobs:
       #
       # gh, jq, git, and python3 come with both runner images. shirabe is built
       # from this checkout, following .github/workflows/validate-docs.yml, and
-      # koto arrives through tsuku from .tsuku.toml, following
-      # .github/workflows/validate-templates.yml, and niwa through tsuku too. Nothing here installs jq: the
+      # koto arrives through tsuku from .tsuku.toml, as in
+      # .github/workflows/build-and-test.yml, and niwa through tsuku too. Nothing here installs jq: the
       # suites parse no JSON. The declarations are tab-separated, the probe
       # reads --help text, and the reports are prose.
       # ---------------------------------------------------------------------

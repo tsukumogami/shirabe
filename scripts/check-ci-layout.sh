@@ -99,11 +99,16 @@
 #     the conditions the record gives the job. `ready-only` on an entry is
 #     allowed only when the job was recorded `draft-skip`: the entry would
 #     otherwise skip the draft pull requests the job ran on. A job recorded
-#     with a macOS leg (`macos-ready-only`, `macos-off-pr`) or a koto pin
-#     (`koto-pin=...`) keeps it only in its own workflow so far, so an entry
-#     for such a job passes while that workflow still has the job (with a
-#     macOS runner, for a macOS leg) and fails once it is gone. The change
-#     that moves those legs or pins teaches this rule where they went.
+#     with a macOS leg (`macos-ready-only`, `macos-off-pr`) keeps it only in
+#     its own workflow so far, so an entry for such a job passes while that
+#     workflow still has the job, with a macOS runner, and fails once it is
+#     gone. The change that moves those legs teaches this rule where they
+#     went. A koto pin (`koto-pin=floor`, `koto-pin=releases`) is kept the
+#     same way while the workflow has the job; once the job is gone, the
+#     entry carries the pin itself: its command names the pin's variable
+#     (KOTO_FLOOR_RELEASE, KOTO_RELEASES), and a job that runs the list sets
+#     the pin up, by the test scripts/check-former-filters.sh records the
+#     condition with. An entry that drops either half fails.
 #
 #   - permissions: a pull-request workflow's job the record does not hold (a
 #     job added since, which is what a merged job is) has exactly
@@ -497,6 +502,44 @@ def check_list_events(workflows, tree):
                            f"runs the list, has no {EVENT_TRIGGERS[event]} trigger")
 
 
+# A koto pin an entry can carry once its job has left its workflow: the
+# variable the entry's command names, and the text a job that installs the
+# pin has in its steps or its `env:`. The texts are the ones
+# scripts/check-former-filters.sh records the condition by, so a job that
+# runs the list is held to the test the former job passed.
+KOTO_PINS = {
+    "koto-pin=floor": ("KOTO_FLOOR_RELEASE",
+                       ("KOTO_FLOOR_RELEASE", "assert-koto-floor.sh --print-floor")),
+    "koto-pin=releases": ("KOTO_RELEASES", ("KOTO_RELEASES",)),
+}
+
+
+def list_runner_jobs(workflows, list_path):
+    """(workflow, job name, job) for each job with a step whose `run:` names the list."""
+    for name, _raw, wf in workflows:
+        for job_name, job in wf["jobs"].items():
+            if not isinstance(job, dict):
+                continue
+            for step in job.get("steps") or []:
+                if (isinstance(step, dict) and isinstance(step.get("run"), str)
+                        and names_path(step["run"], list_path)):
+                    yield name, job_name, job
+                    break
+
+
+def moved_pin(workflows, entry, condition):
+    """Why the entry does not carry the koto pin, or None when it does."""
+    variable, markers = KOTO_PINS[condition]
+    if re.search(r"(?<![A-Za-z0-9_])" + variable + r"(?![A-Za-z0-9_])", entry["command"]) is None:
+        return f"the entry's command does not name {variable}"
+    for _name, _job_name, job in list_runner_jobs(workflows, entry["list"]):
+        text = json.dumps(job.get("steps", [])) + json.dumps(job.get("env", {}))
+        if any(marker in text for marker in markers):
+            return None
+    return (f"no job that runs {entry['list']} sets the pin up ({variable} in its steps or "
+            "its `env:`)")
+
+
 def check_list_conditions(workflows, tree):
     jobs = {name: wf["jobs"] for name, _raw, wf in workflows}
     names = record_names(tree)
@@ -513,7 +556,13 @@ def check_list_conditions(workflows, tree):
             for condition in conditions:
                 if condition == "draft-skip":
                     continue
-                if not isinstance(job, dict):
+                if not isinstance(job, dict) and condition in KOTO_PINS:
+                    why = moved_pin(workflows, entry, condition)
+                    if why is not None:
+                        yield (entry["list"], "list-conditions",
+                               f"entry {entry['name']} drops {condition}: {where} is recorded "
+                               f"with it, the workflow no longer has the job, and {why}")
+                elif not isinstance(job, dict):
                     yield (entry["list"], "list-conditions",
                            f"entry {entry['name']} drops {condition}: {where} is recorded with "
                            "it, the workflow no longer has the job, and a list entry can't "

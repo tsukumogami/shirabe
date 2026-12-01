@@ -643,6 +643,78 @@ else
     fail "macOS leg kept (rc=$KEPT_RC) or gone (rc=$RC): $KEPT_OUT $OUT"
 fi
 
+# A koto pin can move with its job: the entry of a job that is gone carries
+# the pin when its command names the pin's variable and the job that runs the
+# list sets the pin up. Dropping either half fails, naming the entry.
+# pinned_tree <root> <condition> <entry command> <job env line or ''>: the
+# good tree with old.yml's lint row recorded with the condition, the lint
+# entry running that command, and the list's job carrying that env line.
+pinned_tree() {
+    tree "$1"
+    with_row "$1" pr "$RECORDED_PATHS" - "$2"
+    {
+        printf 'lint | pr | scripts/**,docs/** | - | %s\n' "$3"
+        printf 'skill-gate | pr,push | * | alone | bash scripts/skill-gate.sh\n'
+    } >"$1/scripts/ci/static.list"
+    {
+        printf 'name: Static\n%s\npermissions:\n  contents: read\n' "$ON_PR_PUSH"
+        printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "$GROUP" "$CANCEL"
+        printf 'jobs:\n  static:\n    runs-on: ubuntu-latest\n'
+        [ -z "$4" ] || printf '    env:\n      %s\n' "$4"
+        printf '    steps:\n      - run: bash scripts/run-suites.sh --list scripts/ci/static.list\n'
+    } >"$1/.github/workflows/static.yml"
+}
+SUITES_CMD='bash scripts/a_test.sh && bash scripts/b_test.sh'
+for pin in "koto-pin=floor KOTO_FLOOR_RELEASE" "koto-pin=releases KOTO_RELEASES"; do
+    condition=${pin%% *}
+    variable=${pin##* }
+    dropped="scripts/ci/static.list: list-conditions: entry lint drops $condition: old.yml job lint is recorded with it, the workflow no longer has the job, and"
+
+    pinned_tree "$T/tree-pin" "$condition" "$variable=\"\${$variable:-}\" $SUITES_CMD" "$variable: \"0.1.0\""
+    tree_guard "$T/tree-pin"
+    if [ "$RC" -eq 0 ]; then
+        pass "an entry for a deleted job recorded with $condition passes when its command names $variable and the list's job sets it"
+    else
+        fail "$condition carried (rc=$RC): $OUT"
+    fi
+    rm -rf "$T/tree-pin"
+
+    # A longer name that only contains the variable's is not the variable.
+    for command in "$SUITES_CMD" "MY_${variable}_X=1 $SUITES_CMD"; do
+        pinned_tree "$T/tree-pin" "$condition" "$command" "$variable: \"0.1.0\""
+        tree_guard "$T/tree-pin"
+        if [ "$RC" -eq 1 ] && has "$dropped the entry's command does not name $variable" \
+            && [ "$(count ': list-conditions: ')" -eq 1 ]; then
+            pass "an entry that drops $condition from its command fails, naming the entry ($command)"
+        else
+            fail "$condition dropped from the command [$command] (rc=$RC): $OUT"
+        fi
+        rm -rf "$T/tree-pin"
+    done
+
+    pinned_tree "$T/tree-pin" "$condition" "$variable=\"\${$variable:-}\" $SUITES_CMD" ""
+    tree_guard "$T/tree-pin"
+    if [ "$RC" -eq 1 ] && has "$dropped no job that runs scripts/ci/static.list sets the pin up ($variable in its steps or its \`env:\`)" \
+        && [ "$(count ': list-conditions: ')" -eq 1 ]; then
+        pass "an entry whose list's job no longer sets $condition up fails, naming the entry"
+    else
+        fail "$condition dropped from the job (rc=$RC): $OUT"
+    fi
+    rm -rf "$T/tree-pin"
+done
+
+# The floor pin is also set up by a step that reads the floor from its one
+# definition, as the record's own test has it.
+pinned_tree "$T/tree-pin-step" koto-pin=floor "KOTO_FLOOR_RELEASE=\"\${KOTO_FLOOR_RELEASE:-}\" $SUITES_CMD" ""
+printf '      - run: echo "KOTO=$(scripts/assert-koto-floor.sh --print-floor)" >> "$GITHUB_ENV"\n' \
+    >>"$T/tree-pin-step/.github/workflows/static.yml"
+tree_guard "$T/tree-pin-step"
+if [ "$RC" -eq 0 ]; then
+    pass "a list's job that reads the floor with assert-koto-floor.sh --print-floor sets the floor pin up"
+else
+    fail "floor pin set up by a step (rc=$RC): $OUT"
+fi
+
 # `ready-only` skips draft pull requests, which only a job recorded as
 # skipping them did.
 tree "$T/tree-ready-only"

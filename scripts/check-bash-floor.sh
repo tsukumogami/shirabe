@@ -169,11 +169,11 @@ mktempdir() {
 #       that has bash 4 (the extension says so), and on workflow_dispatch. An
 #       operator tool that cannot run offline or in a container; no skill runs
 #       it on an adopter's machine, where /bin/bash may be 3.2.
-#   scripts/run-evals_test.sh, scripts/run-evals/fixtures/ (check-run-evals.yml)
+#   scripts/run-evals_test.sh, scripts/run-evals/fixtures/ (build-and-test.yml)
 #       The runner's own suite, run offline against a stub claude on ubuntu
 #       runners. It tests an operator tool that never reaches a user's macOS
 #       /bin/bash, so it stays off the floor with the runner.
-#   scripts/ablation/ (offload-ablation.yml)
+#   scripts/ablation/ (build-and-test.yml and ci-static.yml)
 #       The runner's ablation mode and its checks: an operator tool that
 #       starts model sessions, plus repository lint over pull requests. No
 #       skill invokes any of it, so it stays off the floor with the runner.
