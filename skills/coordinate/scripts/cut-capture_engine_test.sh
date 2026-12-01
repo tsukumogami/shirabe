@@ -255,17 +255,23 @@ unset CLAUDE_CODE_SESSION_ID
 
 # ---- the session-end cut and the run chain (cases 5 to 8) --------------------
 # P is the predecessor's Claude session, S_ID the successor's, Q_ID a third
-# caller; each is a fixture-style id, no 12-digit tail.
+# caller and F_ID a fresh run's caller with no transcript; each is a
+# fixture-style id, no 12-digit tail.
 P_ID=4e5f6071-aaaa-4bbb-8ccc-33333333
 S_ID=3d4e5f60-aaaa-4bbb-8ccc-22222222
 Q_ID=6f708192-aaaa-4bbb-8ccc-88888888
+F_ID=8a9b0c1d-aaaa-4bbb-8ccc-77777777
 FXH="$HERE/testdata/cuts/handover"
 FXF="$HERE/testdata/cuts/finish"
 NOTE="This run's cut ledger started empty when it was carried from an earlier run; cuts sent before then are not listed here."
 . "$HERE/testdata/takeover-flags.sh"
 
-ledger_of() { (cd "$WD" && koto context get "$1" telemetry/cuts-sent 2>/dev/null); }       # ledger_of <session>
-note_of() { (cd "$WD" && koto context get "$1" telemetry/ledger-note 2>/dev/null); }      # note_of <session>
+# key_of <session> <key>: the key's content, or nothing when the run holds no
+# such key. `koto context get` prints its error for a missing key on stdout,
+# so absence is asked of `koto context exists` first.
+key_of() { (cd "$WD" && koto context exists "$1" "$2" >/dev/null 2>&1 && koto context get "$1" "$2" 2>/dev/null); }
+ledger_of() { key_of "$1" telemetry/cuts-sent; }                                          # ledger_of <session>
+note_of() { key_of "$1" telemetry/ledger-note; }                                          # note_of <session>
 tele_keys() { (cd "$WD" && koto context list "$1" --prefix telemetry/ 2>/dev/null) | jq -r 'join(" ")'; }
 meta_of() { (cd "$WD" && koto context get "$1" record/meta 2>/dev/null) | jq -cr "$2"; }   # meta_of <session> <jq>
 hdr_of() { head -n 1 "$(koto session dir "$1")/koto-$1.state.jsonl" | jq -r '.session_id // empty'; }
@@ -381,9 +387,11 @@ if needs_takeover "5: a handover sent at the successor's reconcile_pass"; then
         bad "5: run A reaches wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
     fi
     # A fresh run with no predecessor, through reconcile_pass and pick_facts
-    # with the caller set: nothing sent, no telemetry/ key.
+    # with the caller set: nothing sent, no telemetry/ key. The caller is F,
+    # whose session has no transcript here: P's fixture transcript sits in this
+    # HOME, and the loop gate rightly sends a caller's own compactions.
     N5=$(sent_count)
-    export CLAUDE_CODE_SESSION_ID=$P_ID
+    export CLAUDE_CODE_SESSION_ID=$F_ID
     seed_roadmap cut-fresh
     seed_record cut-fresh
     if open_run cut-fresh; then
@@ -427,7 +435,7 @@ unset CLAUDE_CODE_SESSION_ID
 # A discipline-scope run, its driver P, at reconcile with no caller id.
 seed_record cut-rota "$(record_json discipline cut-rota | jq -c --argjson h "$(holding feat-1 '{"unit": "Feature 1", "branch": "", "verified_head": "", "pull_request": "", "return_path": "message"}')" '.holdings = [$h]')"
 WD=$T/work
-jq -nc --arg n cut-rota '["--discipline", $n, "--role", "manager"]' >"$T/args.json"
+jq -nc --arg n cut-rota '["--discipline", $n, "--host", "acme/widgets", "--role", "manager"]' >"$T/args.json"
 OPEN_OUT=$(cd "$WD" && bash "$PS/coordinate-open.sh" --plugin-root "$PR" "$T/args.json" 2>"$T/open.err")
 S=$(printf '%s\n' "$OPEN_OUT" | sed -n 's/^session=//p')
 R7=
