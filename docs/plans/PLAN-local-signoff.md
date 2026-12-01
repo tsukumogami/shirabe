@@ -572,21 +572,14 @@ graph TD
 4. `koto/gate` (Issues 14 to 16). Ends with the last workflow-editing issue
    and merges with the gate dormant.
 
-**Ready before the first merge.** Merging is the maintainer's step, so the
-groups are built ahead of the merges they wait on, not after them. Each later
-group's branch starts from the branch of the group it depends on in the same
-repository (`shirabe/coverage` and `shirabe/gate-support` on `shirabe/runner`,
-`koto/gate` on `koto/equality`), and its pull request stays in draft until the
-group before it has merged, when it is rebased on the default branch and marked
-ready. While shirabe's groups are unmerged, koto's runner pin names the head
-of the shirabe group branch it needs, which lets koto's work be built, run and
-reviewed; the pin is moved to the merged commit on shirabe's default branch as
-the last commit before a koto pull request is marked ready, since the wrapper
-and the hosted drift check accept only a commit on that branch. What truly
-waits on a merge is therefore small: that final pin move in `koto/equality`
-(after `shirabe/runner`) and in `koto/gate` (after `shirabe/gate-support`),
-and each rebase. The token check in Issue 11 needs no merge and runs as soon
-as the maintainer has granted the permission.
+**Merges gate the order.** Merging is the maintainer's step. Each group's
+branch is cut from the default branch once the groups it waits on have merged,
+so the work pauses four times for a merge: after `shirabe/runner`, after the
+two groups in step 2, after `shirabe/gate-support`, and after `koto/gate`. A
+group is built, reviewed and green before it is offered for merge, and the two
+groups in step 2 are offered together, so each pause asks for as few merges as
+the order allows. The token check in Issue 11 needs the maintainer to have
+granted the permission, and nothing else from outside the plan.
 
 **Parallel work**: Issues 3 and 4 after Issue 2; the shirabe coverage chain
 and the koto equality chain after Issue 5; Issues 12 and 13 after Issue 11;
