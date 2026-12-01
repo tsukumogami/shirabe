@@ -308,7 +308,7 @@ written out in the design and in the guide Issue 16 delivers.
 - [ ] From a fresh clone on Linux, the runner at the pinned commit runs all 21 units and exits 0 on a commit whose hosted run is green; on macOS it runs only the five neutral units and lists the other 16 as not covered on this platform. (R1, R9)
 - [ ] The existing verification-map entries and `hosted` fields are unchanged in the diff, and the existing verification-map tests pass unchanged. The change set edits no file under `.github/workflows`. (R12)
 
-**Dependencies**: Blocked by <<ISSUE:8>>
+**Dependencies**: Blocked by <<ISSUE:8>>, <<ISSUE:6>>
 
 ### Issue 10: ci: pin koto's toolchain, call entry scripts from its workflows and run the drift check
 
@@ -588,6 +588,7 @@ graph TD
     I6 --> I7
     I5 --> I8
     I8 --> I9
+    I6 --> I9
     I9 --> I10
     I7 --> I17
     I17 --> I11
@@ -619,7 +620,12 @@ graph TD
 1. `shirabe/runner` (Issues 1 to 5). No workflow edits. The runner is usable
    in shirabe when this merges.
 2. `shirabe/coverage` (Issue 18, then Issues 6 and 7, worked in that order
-   whatever their numbers) and `koto/equality` (Issues 8 to 10), in parallel.
+   whatever their numbers), then `koto/equality` (Issues 8 to 10). The two
+   were planned in parallel; koto's list-entry layout means its map can only
+   be checked by a drift check that reads suite lists and a runner that runs
+   declared setup, both of which Issue 6 adds in shirabe, so koto's group now
+   starts after `shirabe/coverage` has merged. `shirabe/verify-step` and
+   `koto/equality` can then run in parallel.
    Issue 18 closes the gaps a review of the merged runner found, so no
    coverage is added on a runner that can read green where a hosted run would
    not, and Issue 17 cannot start before it. Each ends with its one workflow-editing issue and carries the
