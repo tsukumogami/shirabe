@@ -237,6 +237,8 @@ PUSH_ONLY_MATRIX = (
 # while the pull request is a draft, and needs PR_TYPES as DRAFT_MATRIX does;
 # PUSH_ONLY_IF skips it on every pull request run. The condition is the same
 # for every slice of a sliced job, so it skips all of them or none.
+# scripts/check-suite-slices.sh holds a copy of the two, to let a sliced
+# macOS-only job carry one; a change to either string belongs in both files.
 DRAFT_IF = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
 PUSH_ONLY_IF = "github.event_name != 'pull_request'"
 MACOS_ONLY_RUNNER = "macos-latest"

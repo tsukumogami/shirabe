@@ -2244,9 +2244,12 @@ rt_suite missing_test.sh 'echo "line 3: nosuchtool: command not found"'
 rt_suite fails_test.sh 'exit 3'
 # run_rt <args...>: the copied runner, with tokens set, a koto on PATH and a
 # slice in the environment, all of which a suite must not see.
+# RT_CI is the run's CI variable: `true` as a hosted run has it, empty for a
+# developer's host.
+RT_CI=true
 run_rt() {
     : > "$RT_MARKS"
-    OUT=$(cd "$RT" && GH_TOKEN=t1 GITHUB_TOKEN=t2 GH_ENTERPRISE_TOKEN=t3 SUITE_SLICE=2/2 \
+    OUT=$(cd "$RT" && GH_TOKEN=t1 GITHUB_TOKEN=t2 GH_ENTERPRISE_TOKEN=t3 SUITE_SLICE=2/2 CI="$RT_CI" \
         PATH="$WORK/rt-koto:$PATH" "$BASH_BIN" skills/coordinate/scripts/run-tests.sh "$@" 2>&1)
     RC=$?
 }
@@ -2266,10 +2269,54 @@ else
     printf '%s\n' "$OUT" | sed 's/^/    /'
 fi
 run_rt --suite skills/coordinate/scripts/skips_test.sh
-if [ "$RC" = 1 ] && out_has "run-tests: skips_test.sh skipped"; then
-    pass "run-tests.sh --suite: a suite that skips fails"
+if [ "$RC" = 1 ] && out_has "run-tests: skips_test.sh skipped" && out_has "::error title=skips_test.sh::"; then
+    pass "run-tests.sh --suite: in CI, a suite that skips fails"
 else
-    fail "run-tests.sh --suite, a skip (rc=$RC): $OUT"
+    fail "run-tests.sh --suite, a skip in CI (rc=$RC): $OUT"
+fi
+# Outside CI the same skip is reported and not failed: check-skill.sh starts
+# suites this way on a developer's host too, where a suite may skip by design
+# (one that runs on CI only). A whole run still fails it, as it always has.
+RT_CI=""
+run_rt --suite skills/coordinate/scripts/skips_test.sh
+if [ "$RC" = 0 ] && out_has "run-tests: skips_test.sh skipped (reported, not failed: CI is unset" \
+    && ! out_has "::error title=skips_test.sh::"; then
+    pass "run-tests.sh --suite: outside CI, a suite that skips is reported and not failed"
+else
+    fail "run-tests.sh --suite, a skip outside CI (rc=$RC): $OUT"
+fi
+run_rt --suite skills/coordinate/scripts/missing_test.sh
+if [ "$RC" = 1 ] && out_has "::error title=missing_test.sh::"; then
+    pass "  ... while a suite whose output says command not found still fails there"
+else
+    fail "run-tests.sh --suite, command not found outside CI (rc=$RC): $OUT"
+fi
+mkdir -p "$WORK/rt-whole/skills/coordinate/scripts" "$WORK/rt-whole/scripts"
+cp "$RT_DIR/run-tests.sh" "$RT_DIR/skips_test.sh" "$WORK/rt-whole/skills/coordinate/scripts/"
+cp "$RT/skills/coordinate/requires.tsv" "$WORK/rt-whole/skills/coordinate/"
+cp -R "$RT/scripts/lib" "$WORK/rt-whole/scripts/"
+OUT=$(cd "$WORK/rt-whole" && CI="" PATH="$WORK/rt-koto:$PATH" "$BASH_BIN" skills/coordinate/scripts/run-tests.sh 2>&1)
+RC=$?
+if [ "$RC" = 1 ] && out_has "run-tests: skips_test.sh skipped" && out_has "::error title=skips_test.sh::"; then
+    pass "  ... and a whole run outside CI still fails a suite that skips"
+else
+    fail "run-tests.sh, a whole run outside CI with a skip (rc=$RC): $OUT"
+fi
+RT_CI=true
+# getent is on the restricted PATH where the host has one: unit-removed.sh
+# reads a group-writable file as writable by others without it, which fails
+# its suite on a host whose umask is 0002.
+if command -v getent >/dev/null 2>&1; then
+    rt_suite getent_test.sh 'command -v getent >/dev/null && echo "getent=found" >> "$RT_MARKS"'
+    run_rt --suite skills/coordinate/scripts/getent_test.sh
+    if [ "$RC" = 0 ] && grep -qxF "getent=found" "$RT_MARKS"; then
+        pass "run-tests.sh --suite: the restricted PATH holds getent on a host that has it"
+    else
+        fail "run-tests.sh --suite, getent (rc=$RC): $(cat "$RT_MARKS")"
+    fi
+    rm -f "$RT_DIR/getent_test.sh"
+else
+    pass "run-tests.sh --suite: (this host has no getent, so there is none to put on the restricted PATH)"
 fi
 run_rt --suite skills/coordinate/scripts/missing_test.sh
 if [ "$RC" = 1 ] && out_has "::error title=missing_test.sh::"; then

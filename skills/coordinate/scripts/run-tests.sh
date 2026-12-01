@@ -28,7 +28,8 @@
 # environment its name selects (an *_engine_test.sh gets the engine one), with
 # no slice. scripts/check-skill.sh starts each of coordinate's suites this
 # way (the coordinate row of scripts/ci/skill-paths.tsv), so the skill gate
-# runs a suite as this runner does.
+# runs a suite as this runner does. Outside CI a suite that skips under
+# --suite is reported and not failed (see after_suite below).
 #
 # Usage: bash skills/coordinate/scripts/run-tests.sh [--engine] [--list]
 #        bash skills/coordinate/scripts/run-tests.sh --suite <file>
@@ -121,7 +122,15 @@ printf '#!/bin/sh\n[ "$*" = "session dir koto-test-guard-probe" ] && { echo "$HO
 # The restricted PATH: declared tools plus the POSIX utilities.
 COMMON="bash sh env cat sed awk grep head tail tr cut wc sort uniq diff cmp mktemp rm
 mkdir cp mv ln chmod date basename dirname printf test true false dd od xargs tee
-touch ls base64 sha256sum shasum sleep find expr id uname readlink realpath mkfifo"
+touch ls base64 sha256sum shasum sleep find expr id uname readlink realpath mkfifo
+getent"
+# getent is here for the host, not for a script that needs it: unit-removed.sh
+# asks it whether a file's group is the user's own before it reads a
+# group-writable file as writable by others, and takes a missing getent as
+# "not private". On a host whose umask is 0002 every file of the checkout is
+# group-writable, so without getent on this PATH that script refuses to run
+# and its suite fails there, though nothing is wrong with it. A CI checkout is
+# not group-writable, so the suite passes there either way.
 mkdir -p "$T/path"
 DECLARED=$(awk -F'\t' '!/^#/ && NF > 1 { print $1 }' "$HERE/../requires.tsv" | sort -u)
 # Engine suites need the real koto even when requires.tsv doesn't name it,
@@ -166,8 +175,19 @@ SUITE_RUN_EXEC=run_suite
 # A suite SKIPs with exit 0 when a tool it needs is missing (koto for an
 # engine suite, jq for most offline ones); that would report green having run
 # nothing, so it fails here.
+#
+# One exception, under --suite outside CI (CI unset or empty): the skip is
+# reported and the suite is not failed. --suite is how scripts/check-skill.sh
+# starts a suite, on a developer's host as well as in the skill gate, and a
+# suite may skip there by design (the takeover load suite runs on CI only).
+# In CI, where the tools a suite needs are installed and asserted, a skip
+# still fails, under --suite as in a whole run.
 after_suite() {
     if grep -q '^SKIP' "$3"; then
+        if [ -n "$ONE" ] && [ -z "${CI:-}" ]; then
+            echo "run-tests: $1 skipped (reported, not failed: CI is unset, so this is not a CI run)"
+            return 0
+        fi
         echo "run-tests: $1 skipped"
         SUITE_RUN_WHY="it skipped"
         return 1

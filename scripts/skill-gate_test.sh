@@ -441,6 +441,19 @@ run_gate
 expect "suites part: a change to the table selects every row's skill" 0 \
     "check-skill alpha part=suites|check-skill beta part=suites"
 
+# A last row with no newline after it is still read.
+commit_case edit:docs/other.md
+printf '# skill\trunner\tjobs\tpaths\nalpha\t-\tw/a\tskills/alpha/**\ngone\t-\tw/g\tscripts/lib/**\nbeta\t-\tw/b\tdocs/guide.md' \
+    >"$REPO/scripts/ci/skill-paths.tsv"
+g add -A && g commit -q --amend -m case || exit 1
+run_gate
+if [ "$(tail -c 1 "$REPO/scripts/ci/skill-paths.tsv")" = "d" ]; then
+    expect "suites part: a last row with no newline after it is read like any other" 0 \
+        "check-skill alpha part=suites|check-skill beta part=suites"
+else
+    fail "suites part: a last row with no newline after it" "the fixture's table ends with a newline"
+fi
+
 # A row that can't be read ends the run rather than dropping a skill.
 commit_case edit:scripts/ci/skill-paths.tsv
 run_gate

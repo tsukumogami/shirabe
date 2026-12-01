@@ -184,7 +184,8 @@ else
             changed+=("$path")
             [ "$path" = "$TABLE" ] && all=1
         done <"$T/changed"
-        while IFS=$'\t' read -r skill runner jobs globs rest; do
+        # `|| [ -n "$skill" ]`: a last row with no newline is still a row.
+        while IFS=$'\t' read -r skill runner jobs globs rest || [ -n "$skill" ]; do
             line=$((line + 1))
             case "$skill" in ''|'#'*) continue ;; esac
             case "$skill" in
