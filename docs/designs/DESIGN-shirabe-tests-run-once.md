@@ -153,11 +153,11 @@ Key assumptions:
 
 #### Chosen: #2322's signoff and gate in every adopting repository, delivered from shirabe; a host signs only its own platform
 
-The record is #2322's and nothing else: the `signoff/<platform>` status,
-posted once the tested commit is the pull request head and naming the runner
-version, the tested and merged commits, the unit count and the
-duration; #2348's record (`shirabe-local-ci-record/v1`), extended with the
-post's outcome; and `decide`'s run summary.
+The record is #2322's and nothing else: the `signoff/<platform>` status, posted
+to the tested commit as soon as the test passes and naming the runner version,
+the tested and merged commits, the unit count and the duration; #2348's record
+(`shirabe-local-ci-record/v1`), extended with the post's outcome; and
+`decide`'s run summary.
 
 **Where it applies.** Any repository whose default branch holds
 `.github/signoff-gate.json`. The gate is dormant by default and counts as
@@ -168,16 +168,17 @@ Decision 2 sends the checks hosted. Each repository is enabled after its own
 measured pair of pull requests, one signed off and one not, in the order of
 macOS saving: shirabe, niwa once its macOS leg is its own job, tsuku, koto.
 
-**Delivery.** shirabe ships the runner's `--post`, a read-only gate-status
-probe, and `decide`, the required-check script and the release guard as
-reusable workflows called by full commit id, as niwa already calls shirabe's.
-`scripts/check-ci-coverage.sh` gains the gate rules, and
-`docs/guides/signoff-gate.md` holds the maintainer procedure: set the
-variable, require each aggregator, give the posting token "Commit statuses:
-write", require approval for fork runs. A job can only `needs` jobs in its own
-workflow, so each workflow with a coverable job calls `decide`, ends in its
-own aggregator, and drops its workflow-level path filter, or that required
-check would never report.
+**Delivery.** shirabe ships the runner's `local-ci.sh --post` (test, then post)
+and `--post-record <record>` (a retry), the read-only probe `local-ci.sh
+--gate-status`, and `decide`, the required-check script and the release guard
+as reusable workflows called by full commit id, as niwa already calls
+shirabe's. `scripts/check-ci-coverage.sh` gains the gate rules, and
+`docs/guides/signoff-gate.md` holds the maintainer procedure: set the variable,
+require each aggregator, give the posting token "Commit statuses: write",
+require approval for fork runs. A job can only `needs` jobs in its own
+workflow, so each workflow with a coverable job calls `decide`, ends in its own
+aggregator, and drops its workflow-level path filter, or that required check
+would never report.
 
 **What a macOS host signs.** Only the platform it is, OS and architecture
 both. The workstation runs neutral units and the macOS leg of per-platform
@@ -189,20 +190,25 @@ each unit a coverable job runs has the class its job's condition is for.
 (`pr-state`, `secret`, `write-token`, `runner-timing`, `clean-install`,
 `required-check`); units marked `tree_only: false`, which never skip; gate
 paths (`.github/workflows/**`, `.github/actions/**`, the gate config, the map,
-the runner pin, every script a gate job runs), since a local run can't prove a
-workflow works on hosted runners and a pull request mustn't grant its own
-skip; forks and pull requests by anyone but the configured maintainer; and the
-default-branch push run and daily macOS floor run, which run everything.
+the runner pin, every script a gate job runs, and dependency manifests and lock
+files, which pull in code nobody reviewed line by line), since a local run
+can't prove a workflow works on hosted runners and a pull request mustn't grant
+its own skip; forks and pull requests by anyone but the configured maintainer;
+and the default-branch push run and daily macOS floor run, which run
+everything.
 
 **Order.** The commit is tested on a ref that starts no hosted run: its branch
 before the pull request opens, or a staging branch on a later round, which a
-drift rule keeps from triggering any pull-request workflow. On a pass it
-becomes the head of a draft pull request, the runner posts once the head
-matches, and only then is the pull request marked ready, which starts the
-macOS legs. A signoff that lands after a run's `decide` finished (it re-reads
-statuses for 30 seconds) changes nothing in that run, whose covered jobs run
-and are recorded, but it counts on every later run of the head. The ready run
-finds it, so a late signoff costs Linux jobs only.
+drift rule keeps from triggering any pull-request workflow. On a pass the
+runner posts `signoff/<platform>` to the tested commit right away, in the same
+`local-ci.sh --post` invocation, once the test's processes have exited. A
+status binds to a commit, not to a pull request, so nothing waits for a head.
+Only then is the commit pushed to the pull request branch: the pull request
+opens ready on the first round, or takes the push on a later one, and every run
+the push starts finds the status already there. A failed post retried after a
+run's `decide` finished (`decide` re-reads statuses for 30 seconds, as a
+margin) changes nothing in that run, whose covered jobs run and are recorded,
+but it counts on every later run of the head.
 
 On a maintainer pull request that passes locally and touches no gate path,
 shirabe's four slices (two waves on the 2 hosted runners today) and niwa's leg
@@ -217,8 +223,8 @@ from a dormant gate to a read error, leaves the hosted job running.
   `ready_for_review`; the gate paths above.
 - #2348: `--post` posts only the host's own context; a platform is OS plus
   architecture, declared in `local_ci` and compared with each job's `runs-on`;
-  the exact-class and no-push-trigger drift rules; the gate-status probe; post
-  fields in the record.
+  the exact-class and no-push-trigger drift rules; `--gate-status`; post fields
+  in the record.
 - #2349: in-job path selection reads its base the way the hosted job does.
 - #2316: `macos-floor-pr.yml` gets `needs: decide`, the macOS condition and an
   aggregator.
@@ -238,6 +244,11 @@ hosted runners with no showing that it fits.
 controls its own workflow on `pull_request` and could target the workstation,
 a persistent host breaks clean-install tests, and an outage would block every
 ready pull request.
+
+**Post only once the tested commit is the pull request head (#2322's order).**
+Rejected because the status binds to the commit whatever the head is, and
+waiting for the head forced a draft step to hold back the macOS legs and left a
+race with the Linux jobs the push had already started.
 
 ### Decision 2: How work-on's route places each check
 
@@ -270,43 +281,46 @@ hosted job, which the drift check verifies both ways, so it runs once under
 today's supervisor whatever the resolution; dropping it would skip a check.
 
 **Resolution.** `local-signoff` needs all of these, and anything else, or any
-read failure, is `hosted`: the gate-status probe says the gate is enabled, the
-caller is the maintainer and no gate path changed; the branch isn't a fork;
-the plugin root is outside the work tree; `--list` selects a unit this host
-covers, none redefined and no pinned tool missing; the signoff would skip a
-hosted job; an optional scarce-runner setting, empty by default, is met; and
-the step isn't on /execute's shared branch, whose draft pull request already
-runs hosted CI. In an ungated repository, which is every repository today,
-each command is therefore hosted or local-only. The plan record
-(`shirabe-verification-plan/v1`) gains a resolution and a placement list.
+read failure, is `hosted-ci`: `local-ci.sh --gate-status` says yes, meaning the
+gate is enabled, the caller is the maintainer and no gate path changed; the
+branch isn't a fork; the plugin root is outside the work tree; `--list` selects
+a unit this host covers, none redefined and no pinned tool missing; the signoff
+would skip a hosted job; an optional scarce-runner setting, empty by default,
+is met; and the step isn't on /execute's shared branch, whose draft pull
+request already runs hosted CI. In an ungated repository, which is every
+repository today, each command is therefore hosted or local-only. The plan
+record (`shirabe-verification-plan/v1`) gains a resolution and a placement
+list.
 
-**The test.** The verification state keeps `pool: suite`. Its supervisor
-launches one `local-ci.sh --ref <staged ref>`, test only, beside the
-local-only commands; the runner nests on the state's held slot (Decision 3),
-released when the test's processes exit. The record, written before any head
-wait, is the result of record.
+**The test and the post.** The verification state keeps `pool: suite`. Its
+supervisor launches one `local-ci.sh --post --ref <staged ref>` beside the
+local-only commands. The runner nests on the state's held slot (Decision 3),
+tests, and on a pass posts `signoff/<platform>` to the tested commit once the
+test's processes have exited, then exits and frees the slot. Nothing waits for
+a head, so koto ending a background command's children when it returns costs
+nothing. The record, holding the test's outcome and the post's, is the result
+of record.
 
 | Runner exit | Verdict |
 |---|---|
-| 0, outcome `passed` | pass; the record is kept for the post |
+| 0, outcome `passed` and posted | pass; signed |
 | 0, `no-units` or `not-covered` | pass, nothing signed, recorded as a plan miss |
+| 17 (post refused), 18 (post failed at the API) | pass, unsigned; the hosted jobs run, and 18 can be retried with `--post-record <record>` |
 | 1, or 12 (merge with the default branch failed) | implementation |
-| 13 (pinned tool missing), 15 (disk low), 16 (unit redefined) | the units go hosted, recorded |
-| 10, 11 (commit can't be fetched), 2 | hold |
+| 13 (a unit not run, such as a missing pinned tool), 15 (disk low), 16 (a unit the commit redefines) | the units go hosted, recorded |
+| 14 (no slot) | can't occur when nested on the held slot; hold if seen |
+| 10 (no pushed head), 11 (local head differs), 2 (usage or no usable map) | hold |
 
-Exit 16 keeps #2348's meaning, so #2322's post codes move to 17 (refused), 18
-(failed at the API) and 19 (never became the head).
+Exit 16 keeps #2348's meaning, so #2322's post codes move to 17 (refused) and
+18 (failed at the API).
 
-**The post and the order.** koto ends what a background command started when
-it returns, so the post can't wait inside verification. On the `local-signoff`
-route `pr_creation` opens the pull request with `gh pr create --draft`, as the
-hosted-of-record route already does, posts from the `passed` record in a
-background action outside any pool once the head equals the tested commit, and
-runs `gh pr ready` only after the outcome. A `late` or `refused` outcome still
-marks it ready, so the hosted jobs run. On a later round a ready pull request
-goes back to draft (`gh pr ready --undo`) before the next tested commit is
-promoted, and `pr_precheck` returns the run to `verification_plan` if HEAD
-moved after the test. The plan reads no slot count; a full host waits.
+**The order.** The tested commit stays on a ref no pull-request workflow
+watches until the post's outcome is in. `pr_precheck` returns the run to
+`verification_plan` if HEAD moved after the test. `pr_creation` then writes the
+body line from the outcome and opens the pull request ready on the first round,
+or pushes the commit from the staging branch to the pull request branch on a
+later one. A refused or failed post doesn't hold the push, so the hosted jobs
+run. The plan reads no slot count; a full host waits.
 
 **The safety rules.**
 
@@ -329,9 +343,10 @@ granted its skip, and always includes every aggregator.
 - #2348: `--list` reports missing pinned tools and redefined units; the record
   is written when the test ends; exit 16 stays; the coverage reader maps an
   argv to the jobs that run it.
-- #2322: a post-from-record mode with exits 17 to 19; the runner pin is a gate
-  path; the route's token can read the variable; a pull-request workflow
-  triggered by pushes to other branches gets no skip.
+- #2322: `--post` that tests then posts, `--post-record <record>` for a retry,
+  both with exits 17 and 18; the runner pin is a gate path; the route's token
+  can read the variable; a pull-request workflow triggered by pushes to other
+  branches gets no skip.
 - #2349: fail-closed selection for changes to the skill-gate planner.
 
 #### Alternatives Considered
@@ -341,9 +356,9 @@ because linux-bound units already split any run on a macOS host, and commands
 without units could be left run nowhere.
 
 **The runner replaces the supervisor, local-only checks becoming units.**
-Rejected for now because no repository has full coverage, and koto would end a
-single test-and-post invocation while it waited for the head. It's the target
-once a run's whole selection is units.
+Rejected for now because no repository has full coverage, so the supervisor
+still has local-only commands to run. It's the target once a run's whole
+selection is units.
 
 **Hosted by default, a local signoff only as relief for hosted macOS.**
 Rejected because no single API read returns the hosted queue it would trigger
@@ -366,38 +381,41 @@ today.
 
 The self-hosted runner on the same workstation sees neither limit. The only CI
 job that runs on it today is a private repository's weekly advisory archive
-check. Its runner group refuses public repositories, so shirabe, koto, niwa
-and tsuku can't use it as things stand; changing the group setting is an
-option for whoever owns the runner, not this design's. Nothing in the tools
-keeps a public job off it, though: #2348's drift check tolerates `self-hosted`
-labels.
+check. Its runner group refuses public repositories, so shirabe, koto, niwa and
+tsuku can't use it as things stand; changing the group setting is its owner's
+option, not this design's. Nothing in these repositories' own tools backs that
+up: #2348's drift check tolerates `self-hosted` labels.
 
 Key assumptions:
 
-- koto accepts one small command that lets a process outside a tick take a
-  slot in the same queue, honouring a verified nesting marker. If it doesn't,
-  the directory slots become the counter and the verification state gives up
-  `pool: suite`.
+- koto accepts one small command that lets a process outside a tick take a slot
+  in the same queue, honouring a verified nesting marker. If it slips, the
+  phases that need it wait (Decision 7); there's no fallback to the directory
+  slots.
 - One runner job weighs one slot, like one local suite.
 
-#### Chosen: koto's `suite` pool is the one counter, a label policy keeps change suites off the runner, and a full host waits
+#### Chosen: koto's `suite` pool is the one counter, the runner group keeps change suites off the runner, and a full host waits
 
 **The counter.** `[pools.suite]` is the host budget, and that file alone sizes
 it. Where it's defined, `local-ci.sh` makes no slot directory and ignores
 `LOCAL_CI_SLOTS`: it takes a slot through koto's new entry point (sketched as
-`koto pool run suite -- <argv>`), waits in the same queue as koto sessions,
-and shows in `koto pool status`. Started by the verification state, it
-inherits `KOTO_POOL_HELD` and runs on the held slot; started by hand, it
-queues for its own. A koto without the entry point stops the run with the
-tool-missing outcome rather than falling back to a second counter. Directory
-slots stay only where no `suite` pool or no koto exists.
+`koto pool run suite -- <argv>`), waits in the same queue as koto sessions, and
+shows in `koto pool status`. Started by the verification state, it inherits
+`KOTO_POOL_HELD` and runs on the held slot; started by hand, it queues for its
+own. A koto without the entry point stops the run with exit 13 (a unit not
+run), so the units go hosted, rather than falling back to a second counter.
+Directory slots stay only where no `suite` pool or no koto exists.
 
-**A job labelled hosted that lands on the host.** Run-once holds wherever a
-job lands, since the gate skips a covered job anywhere and Decision 2 starts
-no local run where it won't. What's left is load: such a job holds no slot. In
-a repository the drift check covers, a pull-request job whose `runs-on` names
+**A job labelled hosted that lands on the host.** Run-once holds wherever a job
+lands, since the gate skips a covered job anywhere and Decision 2 starts no
+local run where it won't. What's left is load: such a job holds no slot. The
+barrier is the runner group, which refuses public repositories; changing that
+setting is its owner's option. A drift rule adds an early warning: in a
+repository the drift check covers, a pull-request job whose `runs-on` names
 `self-hosted`, or can't be resolved to a GitHub-hosted label (a reusable
-workflow's caller `with: runs-on` included), fails the check.
+workflow's caller `with: runs-on` included), fails the check. It's a warning
+rather than a barrier because it runs inside the change it judges, and that
+change could edit it.
 
 **A local suite and a runner job together.** Today a runner job takes no slot,
 so the host can carry the full `suite` pool plus one runner job; the runner is
@@ -502,10 +520,10 @@ prints the per-check table. It adds the local records when they exist, calls
 `gh api` with `--method GET` only, which a test enforces, and nothing it says
 can make a job skip.
 
-**The body line.** work-on writes its Verification line after the post's
-outcome, saying the change was verified locally and `signoff/<platform>`
-posted, that covered jobs also ran hosted when the post was late, or the
-hosted line when it was refused. A gate at `pr_creation`, like
+**The body line.** work-on writes its Verification line from the post's
+outcome, before the commit reaches the pull request, saying the change was
+verified locally and `signoff/<platform>` posted, or the hosted line when the
+post was refused or failed. A gate at `pr_creation`, like
 `verification_deferral_recorded`, holds until the line matches the record.
 
 **What a reviewer sees.** With no gate: no signoff, every job in one attempt,
@@ -570,12 +588,14 @@ Key assumptions:
 #### Chosen: Hosted when the head gets checks, the repository's own test entry point when it has none, and a plan-time notice when it has neither
 
 1. **No map, or a map that selects nothing, and a pull-request workflow that
-   reaches the change** resolves `hosted` with the reason `no verification
+   reaches the change** resolves `hosted-ci` with the reason `no verification
    map: hosted CI is the build of record`. The run goes to
    `verification_deferred` and `ci_monitor` waits on every check of the head,
    as it does for any map without `always_required`. A head that reports zero
-   checks after the start window is not taken as green: the run falls back to
-   case 2.
+   checks after the start window is not taken as green: `ci_monitor` sends the
+   run back to `verification` with case 2 on the open pull request, and the
+   result is appended to the body. With no test entry point either, the body
+   gets the no-verification line and the run finishes as `none`.
 2. **No map and no pull-request workflow that reaches the change** resolves
    `local` with one inferred local-only command, the repository's own test
    entry point, checked at the merge-base in a fixed order: a `test` target in
@@ -630,10 +650,12 @@ no workflow would fail the checker for doing the only thing it can.
 #### Chosen: `once: local-only` and a recorded `none`
 
 A head whose plan placed only local-only commands, with their results in the
-plan log, reads `once: local-only`. A head whose plan resolved `none`, with
-the body saying so, reads `none`, exits 0, and is reported on its own line
-outside the week's denominator. A `none` head with no matching plan record or
-body line is `missed`.
+plan log, reads `once: local-only`. A head whose plan resolved `none`, with the
+body saying so, reads `none`, exits 0, and is reported on its own line outside
+the week's denominator. A `none` head with no matching plan record or body line
+is `missed`. On a machine without the plan log, such as a reviewer's, both
+verdicts read the plan from the pull request body line instead and say
+`self-attested`; only a read with the logs counts toward the week.
 
 #### Alternatives Considered
 
@@ -655,9 +677,12 @@ that lets earlier parts pay off first.
 The no-map fix, per-check placement, the checker and the safety-rule changes
 land first, in shirabe, because none of them needs the gate or the koto
 release. Every repository stops running hosted-covered commands locally, #2362
-is fixed, and the checker measures today's baseline before anything is
-enabled. The host budget and the dormant gate follow, then the `local-signoff`
-route, then enablement one repository at a time.
+is fixed, and the checker measures today's baseline before anything is enabled.
+The host budget and the dormant gate follow, then the `local-signoff` route,
+then enablement one repository at a time. The gate's phases go ahead only if
+that baseline shows hosted macOS legs are a real share of a change's wait. If
+the koto release slips, the host budget and everything after it wait for it;
+the first four phases don't.
 
 #### Alternatives Considered
 
@@ -690,44 +715,47 @@ checks, on its own test entry point when they don't, and when it has neither
 the plan says so before verification starts (#2362).
 
 On the local route the verification state takes one slot in koto's `suite`
-pool, the host's single budget, and launches `local-ci.sh --ref <staged ref>`
-on that slot. The runner tests the pushed commit merged with the default
-branch, writes its record and exits, freeing the slot. A full pool means a
-wait, never a route change. `pr_creation` then opens the pull request as a
-draft, posts `signoff/macos` from the `passed` record once the head matches,
-and marks the pull request ready only after the post's outcome is in, so the
-macOS legs, which start on ready, find the status already there. `decide`
-turns the signoff into skips for neutral jobs and macOS legs; linux-bound
-units and Linux legs run hosted, once, and an aggregator per workflow
-justifies every skip. A late or refused post, a fork, an unrequired aggregator
-or a gate path all leave the hosted jobs running.
+pool, the host's single budget, and launches `local-ci.sh --post --ref <staged
+ref>` on that slot. The runner tests the pushed commit, merged with the default
+branch, on a ref that starts no hosted run. On a pass it posts `signoff/macos`
+to the tested commit as soon as the test's processes exit, writes its record
+and exits, freeing the slot. A full pool means a wait, never a route change.
+Only then does `pr_creation` put the commit on the pull request, opening it
+ready on the first round or pushing to it on a later one, so every run of the
+head finds the status already there. `decide` turns the signoff into skips for
+neutral jobs and macOS legs; linux-bound units and Linux legs run hosted, once,
+and an aggregator per workflow justifies every skip. A refused or failed post,
+a fork, an unrequired aggregator or a gate path all leave the hosted jobs
+running.
 
-The drift check fails any pull-request job whose `runs-on` could land on the
-self-hosted runner, and counting that runner's jobs in the pool is its owner's
-option. Afterwards, `scripts/verified-once.sh` reads the head's runs,
-attempts, statuses and each aggregator's ledger annotation, joins them with
-the local records, and says `once: local (signoff/macos)`, `once: hosted`,
-`once: split` or `double` with one named cause. A week passes at 95% `once`
-over at least 20 heads, with no `both-sides-route` double.
+The runner group, which refuses public repositories, keeps pull-request jobs
+off the self-hosted runner; a drift rule warns early on any `runs-on` that
+could land there, and counting that runner's jobs in the pool is its owner's
+option. Afterwards, `scripts/verified-once.sh` reads the head's runs, attempts,
+statuses and each aggregator's ledger annotation, joins them with the local
+records, and says `once: local (signoff/macos)`, `once: hosted`, `once: split`
+or `double` with one named cause. A week passes at 95% `once` over at least 20
+heads, with no `both-sides-route` double.
 
 The work in flight carries most of it: #2322's gate moves into shirabe for any
-repository, with per-workflow aggregators and post exits renumbered to 17 to
-19; #2348's runner gains `--post`, a gate-status probe, koto-pool slots and
-three drift rules; #2349's suite runner gains a record; koto gains one command
-to take a pool slot outside a tick.
+repository, with per-workflow aggregators and post exits renumbered to 17 and
+18; #2348's runner gains `--post`, `--post-record`, `--gate-status`, koto-pool
+slots and three drift rules; #2349's suite runner gains a record; koto gains
+one command to take a pool slot outside a tick.
 
 ### Rationale
 
-The choices close each other's gaps. The signoff only saves hosted time
-if the route never runs a check the gate won't skip, so the route reads the
-gate's own conditions through the probe rather than guessing. The route can
-only run locally without overloading the host if every local run counts
+The choices close each other's gaps. The signoff only saves hosted time if the
+route never runs a check the gate won't skip, so the route reads the gate's own
+conditions through `local-ci.sh --gate-status` rather than guessing. The route
+can only run locally without overloading the host if every local run counts
 against one pool, which is why the runner nests on the verification state's
-slot instead of keeping its own. The draft-then-ready order exists because the
-scarce resource is hosted macOS: posting before the ready event means the 2
-GitHub-hosted macOS runners are spared on every maintainer pull request that
-passes locally, and the only exposure left is Linux jobs on a pool with room.
-The checker makes all of it testable from outside, and can't make a job skip.
+slot instead of keeping its own. Posting before the push exists because the
+scarce resource is hosted macOS: a status on the tested commit is there before
+any run of the head starts, so the 2 GitHub-hosted macOS runners are spared on
+every maintainer pull request that passes locally and posts, with no draft step
+and no race with the Linux jobs. The checker makes all of it testable from
+outside, and can't make a job skip.
 
 The trade-offs accepted: a koto release and per-repository enablement before
 any repository saves hosted time, and runner jobs that stay uncounted, one at
@@ -740,32 +768,30 @@ a time at most, until the runner's owner installs the hooks.
 Five parts work as one, most of them work in flight. work-on's `--plan` places
 each selected command (unit, hosted or local-only) and resolves the run to
 `local-signoff`, `hosted-ci`, `local` or `none`. On the local route the
-verification state runs `scripts/local-ci.sh` on its `suite` slot, and
-`pr_creation` posts `signoff/<platform>` while the pull request is still a
-draft. A gate shipped from shirabe turns that status into skips where a
-repository enables it. koto's `suite` pool counts every heavy local run, and
-the drift check keeps pull-request jobs off the self-hosted runner. Afterwards
-`scripts/verified-once.sh` reads both sides and says whether each check ran
-once. Only `decide` ever grants a skip, and every failure leaves the hosted
-job running.
+verification state runs `scripts/local-ci.sh --post` on its `suite` slot, which
+tests and posts `signoff/<platform>` to the tested commit before that commit
+reaches the pull request. A gate shipped from shirabe turns that status into
+skips where a repository enables it. koto's `suite` pool counts every heavy
+local run. The runner group, which refuses public repositories, keeps
+pull-request jobs off the self-hosted runner, and a drift rule warns early from
+inside the change it judges. Afterwards `scripts/verified-once.sh` reads both
+sides and says whether each check ran once. Only `decide` ever grants a skip,
+and every failure leaves the hosted job running.
 
 ### Components
 
 This design's own additions, all in shirabe:
 
 - `skills/work-on/scripts/run-verification.sh`: `--plan` gains per-command
-  placement, the probe and `--list` reads, the no-map cases with
+  placement, the `--gate-status` and `--list` reads, the no-map cases with
   test-entry-point inference, and a dated log of each plan record. The
   supervisor launches `local-ci.sh` beside local-only commands and maps its
   exits onto the verdict.
-- `skills/work-on/koto-templates/work-on.md`: `verification_plan` routes the
-  new exit 3; `verification` launches the runner; `pr_creation` opens a draft,
-  runs the post action outside any pool and marks the pull request ready after
-  the outcome; `pr_precheck` returns to `verification_plan` when HEAD moved;
-  `ci_monitor` reads granted skips and applies the zero-checks guard.
-- `check-pr-output.sh`: the body-line gate for the local, late, refused and
-  `none` cases; `check-verification.sh`: `no-map` is cannot-verify only for a
-  map that doesn't parse.
+- `skills/work-on/koto-templates/work-on.md`: the transitions under Key
+  Interfaces; `verification` launches `local-ci.sh --post`.
+- `check-pr-output.sh`: the body-line gate for the local, unsigned and `none`
+  cases; `check-verification.sh`: `no-map` is cannot-verify only for a map that
+  doesn't parse.
 - `skills/work-on/references/verification-map.md`: the `units` and
   `local_only` fields and the gate config template.
 - `scripts/verified-once.sh`, and sections of #2348's
@@ -774,9 +800,9 @@ This design's own additions, all in shirabe:
 
 Requirements on the work in flight:
 
-- #2348: `scripts/local-ci.sh` (`--list`, the record, both post modes,
-  platforms, the probe), `scripts/local-ci/slots.sh`, and
-  `scripts/check-ci-coverage.sh` with `scripts/ci-coverage-lib.sh` (the
+- #2348: `scripts/local-ci.sh` (`--list`, the record, `--post` and
+  `--post-record`, platforms, `--gate-status`), `scripts/local-ci/slots.sh`,
+  and `scripts/check-ci-coverage.sh` with `scripts/ci-coverage-lib.sh` (the
   argv-to-job lookup, the drift rules).
 - #2322: `scripts/ci/signoff-decide.sh`, `scripts/ci/required-check.sh` and
   `scripts/ci/release-guard.sh`, living in shirabe and wrapped as reusable
@@ -801,9 +827,9 @@ key). Additive fields:
 - `placements`: one entry per selected command, `{"check", "place":
   "unit"|"hosted"|"local_only", "units", "job", "reason"}`, with `job` as
   `<workflow>/<job>` for a declared or inferred twin.
-- `gate` (the probe's answer or read error), `local_refused` (the condition
-  that refused `VERIFICATION=local`) and `notice` (the plan-time text for
-  `none`).
+- `gate` (`--gate-status`'s answer or read error), `local_refused` (the
+  condition that refused `VERIFICATION=local`) and `notice` (the plan-time text
+  for `none`).
 
 Exits say whether anything runs locally: 0, nothing does, to
 `verification_deferred`; 1, something does (`local-signoff`, `local`, or
@@ -813,25 +839,36 @@ today's routing. Each record, with the repository and local-only results, is
 also appended to a dated file under
 `~/.local/state/shirabe/verification-plans/`, so it outlives the koto session.
 
-**local-ci.sh.** work-on calls `local-ci.sh --ref <staged ref>` to test and
-the post-from-record mode to post. Exits: 0 (outcome `passed`, `no-units` or
-`not-covered`), 1 a unit failed, 2 usage or no usable map, 10 no pushed head,
-11 the local head differs, 12 merge conflict, 13 a unit not run, 14 no slot
-within the wait, 15 disk low, 16 a unit the commit redefines; in post mode, 17
-refused, 18 failed at the API, 19 never became the head. Record fields read
-downstream: the tested, default and merge commits, `repository`, `platform`,
-`outcome`, per-unit outcomes, plus the new `pr`, `caller`, `counter`
-(`koto-pool:suite` or `local-dirs`, seconds waited) and `signoff` (context,
-status id, `created_at`, whether `decide` had finished).
+**work-on.md transitions.** `verification_plan` routes exit 3 as above.
+`ci_monitor` reads granted skips and gains a transition back to `verification`
+for a head that reports zero checks after the start window: the run executes
+Decision 5's case 2 on the open pull request and appends the result to the
+body, or, with no test entry point, writes the no-verification line and
+finishes as `none`. `pr_precheck` returns to `verification_plan` when HEAD
+moved, and `pr_creation` puts the commit on the pull request only once the
+record holds the post's outcome.
+
+**local-ci.sh.** work-on calls `local-ci.sh --post --ref <staged ref>`, which
+tests and, on a pass, posts once the test's processes exit. `local-ci.sh
+--post-record <record>` retries a failed post from a record. `local-ci.sh
+--gate-status` prints `yes`, or `no` with the failed condition, and exits 0
+or 1. Exits: 0 (outcome `passed`, `no-units` or `not-covered`), 1 a unit
+failed, 2 usage or no usable map, 10 no pushed head, 11 the local head differs,
+12 merge conflict, 13 a unit not run, 14 no slot within the wait, 15 disk low,
+16 a unit the commit redefines; from a post, 17 refused and 18 failed at the
+API. Record fields read downstream: the tested, default and merge commits,
+`repository`, `platform`, `outcome`, per-unit outcomes, plus the new `pr`,
+`caller`, `counter` (`koto-pool:suite` or `local-dirs`, seconds waited) and
+`signoff` (context, status id, `created_at`, whether `decide` had finished).
 
 **Signoff and gate.** `signoff/macos` comes from the workstation;
 `signoff/linux` only from a Linux x86_64 host. The status is created by the
 configured maintainer's token, and its description names the runner version,
-commits, unit count and duration. `.github/signoff-gate.json` names the
-maintainer id, the aggregators, extra gate paths and the optional
-scarce-runner setting. The probe answers yes, or no with the failed condition:
-config on the default branch, variable on, aggregators required, caller id, no
-gate path touched.
+commits (the tested head and the default-branch commit it merged with), unit
+count and duration. `.github/signoff-gate.json` names the maintainer id, the
+aggregators, extra gate paths and the optional scarce-runner setting.
+`--gate-status` checks, in order: config on the default branch, variable on,
+aggregators required, caller id, no gate path touched.
 
 **koto's pool command.** `koto pool run <pool> [--wait-secs N] [--label
 <text>] -- <argv>` waits in the pool's FIFO queue, sets `KOTO_POOL_HELD`, runs
@@ -851,27 +888,30 @@ an aggregator and has no workflow-level path filter).
 <date>`, `--json`. Head verdicts: `once: local (signoff/<platform>)`, `once:
 hosted`, `once: split`, `once: local-only`, `none`, `double` with one cause,
 `missed`, `unclassifiable`. Exits: 0 for `once` or a recorded `none`, 1 for
-`double` or `missed`, 2 for `unclassifiable` or a usage error.
+`double` or `missed`, 2 for `unclassifiable` or a usage error. Without the plan
+log on the machine, `once: local-only` and `none` read the plan from the pull
+request body line and say `self-attested`; only a read with the logs counts
+toward the week.
 
 ### Data Flow
 
 **Local-signoff** (gated repository, the maintainer, no gate path):
 
-1. `--plan` places each command, asks the probe and `--list`, records
+1. `--plan` places each command, asks `--gate-status` and `--list`, records
    `local-signoff` and exits 1.
 2. The tested commit is pushed to a ref no pull-request workflow watches: the
    branch before its pull request exists, a staging branch on a later round.
-3. `verification` queues on `pool: suite`, then runs `local-ci.sh --ref`
-   nested on that slot beside the local-only commands. The record is written,
-   the processes exit, the slot frees.
-4. `pr_precheck` confirms HEAD is the tested commit. `pr_creation` opens a
-   draft (or, later, runs `gh pr ready --undo` and promotes), and the post
-   action posts `signoff/macos` once the head matches, usually inside
-   `decide`'s 30-second re-read.
-5. After the outcome, the body line is written and `gh pr ready` runs. The
-   ready run's `decide` reads the signoff: macOS legs and neutral jobs skip,
-   the rest run, each aggregator justifies every skip, and `ci_monitor` waits
-   on what runs.
+3. `verification` queues on `pool: suite`, then runs `local-ci.sh --post --ref`
+   nested on that slot beside the local-only commands. On a pass, once the
+   test's processes exit, it posts `signoff/macos` to the tested commit. The
+   record holds both outcomes, the invocation exits, the slot frees.
+4. `pr_precheck` confirms HEAD is the tested commit. `pr_creation` writes the
+   body line from the post's outcome, then opens the pull request ready, or on
+   a later round pushes the commit from the staging branch to the pull request
+   branch.
+5. Every run that starts finds the signoff: `decide` skips macOS legs and
+   neutral jobs, the rest run, each aggregator justifies every skip, and
+   `ci_monitor` waits on what runs.
 
 **Hosted** (ungated repository, gate path, fork, no covered unit, or any read
 failure):
@@ -882,24 +922,26 @@ failure):
 2. The pull request opens as today and `ci_monitor` waits on the relevant set,
    inferred twins included.
 
-**No map** (Decision 5):
+**No map** (Decision 5). With no map at the merge-base, or one selecting
+nothing, `--plan` reads each pull-request workflow's `on:` block there, then
+takes one of Decision 5's three cases.
 
-1. With no map at the merge-base, or one selecting nothing, `--plan` reads
-   each pull-request workflow's `on:` block there.
-2. If one reaches the change: `hosted-ci`, reason `no verification map: hosted
-   CI is the build of record`, exit 0, and `ci_monitor` waits on every check
-   of the head. A head with zero checks after the start window isn't green;
-   the run re-plans to step 3.
-3. Otherwise, if a test entry point exists: `local`, one inferred local-only
-   command, exit 1, run under `pool: suite`, named in the body.
-4. Otherwise: `none`, the notice printed at plan time, exit 3. `pr_creation`'s
-   gate holds until the body says the repository has no verification, and
-   `ci_monitor` has nothing to wait on.
+- Case 1, a workflow reaches the change: `hosted-ci`, reason `no verification
+  map: hosted CI is the build of record`, exit 0, and `ci_monitor` waits on
+  every check of the head. A head with zero checks after the start window isn't
+  green; it takes `ci_monitor`'s transition back to case 2.
+- Case 2, no such workflow and a test entry point: `local`, one inferred
+  local-only command, exit 1, run under `pool: suite`, named in the body.
+- Case 3, neither: `none`, the notice printed at plan time, exit 3.
+  `pr_creation`'s gate holds until the body says the repository has no
+  verification, and `ci_monitor` has nothing to wait on.
 
 ### What a finished rollout shows
 
 The earlier targets assumed hosted CI as the build of record. Under run-once
-each reads as a command's output.
+each reads as a command's output. The week's thresholds in (c) are the pass
+rule of Decision 4's checker, the reading this design chose, not a new product
+requirement.
 
 **(a) An ordinary change verifies once.** Was: from a fresh instance of each
 code repository, a trivial change through work-on resolves to hosted CI and
@@ -942,16 +984,15 @@ counting executions per head can.
 **(d) A repository that never used the tools verifies its first change once.**
 Was: such a repository, with an ordinary CI workflow, the released tools and
 the documented setup, verifies its first work-on change on hosted CI with no
-hand-written map. Now the outcome is the same and comes from Decision 5: the
-plan record says `hosted-ci` with the reason `no verification map: hosted CI
-is the build of record`, no local suite starts, `ci_monitor` waits on every
-check of the head, and a head with zero checks isn't taken as green. A
-reviewer with read access and the released tools runs `verified-once.sh --repo
-<owner/name> --pr <n>` and gets `once: hosted`, exit 0, each job listed as its
-own check because there's no map. After the documented gate setup (a map with
-coverage units and `docs/guides/signoff-gate.md`), the same repository's next
-change reads `once: local (signoff/macos)`. What changed: today's route
-resolves such a repository local and blocks it before `pr_creation` (#2362).
+hand-written map. Now the outcome is the same and comes from Decision 5's case
+1: the plan record says `hosted-ci` with the no-map reason, no local suite
+starts, and `ci_monitor` waits on every check of the head. A reviewer with read
+access and the released tools runs `verified-once.sh --repo <owner/name> --pr
+<n>` and gets `once: hosted`, exit 0, each job listed as its own check because
+there's no map. After the documented gate setup (a map with coverage units and
+`docs/guides/signoff-gate.md`), the same repository's next change reads `once:
+local (signoff/macos)`. What changed: today's route resolves such a repository
+local and blocks it before `pr_creation` (#2362).
 
 ## Implementation Approach
 
@@ -962,8 +1003,10 @@ on.
 ### Phase 1: A repository with no map verifies
 
 Lands in shirabe with no dependency and fixes #2362. Deliverables: `--plan`'s
-three no-map cases with exit 3 for `none`; the exit-3 transition and
-zero-checks guard in `work-on.md`; the narrower `no-map` in
+three no-map cases with exit 3 for `none`; two template changes in
+`work-on.md`, the exit-3 transition and a `ci_monitor` transition back to
+`verification` for a head with zero checks, which runs case 2 on the open pull
+request and appends its result to the body; the narrower `no-map` in
 `check-verification.sh`; the no-verification line in `check-pr-output.sh`.
 
 Fresh-repository check: three new repositories set up with the released tools
@@ -995,11 +1038,10 @@ Phase 1's first repository and gets `once: hosted`, exit 0.
 
 ### Phase 4: The safety rules move
 
-Lands in shirabe; waits on #2349's fail-closed planner selection and the
-runner pin joining #2322's gate paths. Deliverables: `PLAN_RISKY_CLASSES`
-reduced to `ci` with a forced-hosted meaning, the plugin-root check,
-`PLAN_PLANNER_PREFIX` removed, `VERIFICATION=local`'s refusal, and one test
-per row of the safety-rules table.
+Lands in shirabe; waits on #2349's fail-closed planner selection. Deliverables:
+`PLAN_RISKY_CLASSES` reduced to `ci` with a forced-hosted meaning, the
+plugin-root check, `PLAN_PLANNER_PREFIX` removed, `VERIFICATION=local`'s
+refusal, and one test per row of the safety-rules table.
 
 Fresh-repository check: a workflow change records `hosted-ci` naming the ci
 rule; a template change run from the installed plugin is placed normally, and
@@ -1017,11 +1059,19 @@ verification takes no second slot.
 
 ### Phase 6: The gate ships, dormant
 
-Requirements only: #2322's scripts as reusable workflows in shirabe, an
-aggregator per coverable workflow, the probe, `--post` and the
-post-from-record mode with exits 17 to 19, the drift check's gate rules, the
-config template and `docs/guides/signoff-gate.md`. Nothing skips anywhere
-until a variable is set.
+Owner: #2322's gate, moved into shirabe's reusable workflows. Deliverables:
+`signoff-decide.sh`, `required-check.sh` and `release-guard.sh` as reusable
+workflows called by full commit id; an aggregator per coverable workflow,
+starting with shirabe's own and `macos-floor-pr.yml`; `local-ci.sh
+--gate-status`, `--post` and `--post-record` with exits 17 and 18; the drift
+check's gate rules; the gate config template; and
+`docs/guides/signoff-gate.md`. The runner pin, dependency manifests and lock
+files join the gate paths here. Nothing skips anywhere until a variable is set.
+
+Go/no-go: Phases 6 to 8 go ahead only if Phase 3's baseline shows that hosted
+macOS legs on the 2 GitHub-hosted macOS runners are a real share of a change's
+wait. Phases 1 to 4 deliver run-once without a gate either way. If koto's
+release slips, Phases 6 to 8 wait for it, and Phases 1 to 4 don't.
 
 Fresh-repository check: following the guide in a new repository, the drift
 check names each missing line until none is left, and with `SIGNOFF_GATE`
@@ -1030,10 +1080,11 @@ unset every job still runs.
 ### Phase 7: The route resolves local-signoff
 
 Lands in shirabe after Phases 4 to 6. Deliverables: `verification` launching
-the runner and mapping its exits; `pr_creation`'s draft, post action and ready
-step; the later-round undo and staging branch; `pr_precheck`'s HEAD check; the
-local, late and refused body lines; `ci_monitor` reading granted skips and
-every aggregator.
+`local-ci.sh --post` and mapping its exits; `pr_creation` putting the commit on
+the pull request only after the post's outcome, ready on the first round and
+from the staging branch on later ones; `pr_precheck`'s HEAD check; the local
+and unsigned body lines; `ci_monitor` reading granted skips and every
+aggregator.
 
 Fresh-repository check: in a gated scratch repository, a trivial change reads
 `once: local (signoff/macos)`.
@@ -1060,7 +1111,7 @@ failure of any of them leaves the hosted job running.
 **What a signoff has to prove.** `decide` grants a skip only when the commit
 status for the platform's context was created by the maintainer id in the gate
 config, has the state `success`, names the exact head commit of the event, and
-was created by a run whose head repository is the base repository. A status
+the pull request's head repository is the base repository. A status
 from any other account is ignored, even with the right context name, because
 many accounts and bots can hold statuses write. A status on an older commit
 never matches a newer head, and a late status changes nothing in a run that has
@@ -1068,16 +1119,30 @@ already decided. The gate config and the maintainer id are read from the
 default branch, so a pull request can't edit the rules that judge it. The gate
 paths (workflows, actions, the gate config, the map, the runner pin and every
 script a gate job runs) always run hosted, and the reusable workflows are
-called by full commit id, so a pull request can't grant itself a skip by
-changing the code that decides. Moving a pin is itself a gate-path change and
-needs review.
+called by full commit id. That rule is applied by `decide`, and on a
+`pull_request` event the caller workflow comes from the pull request's own
+head, so a change to the caller could also change what `decide` does. The
+barrier there is the one every repository already relies on: the aggregators
+are required checks bound by the ruleset, and a workflow change is reviewed
+before it merges. The gate adds no path around that. A pull request that edits
+its workflows can already make its own checks pass today, and the gate only
+ever skips work, never marks a failed job as passed. A repository whose only
+maintainer is also the only author should require review of gate paths
+through a code-owners rule before enabling the gate, and the guide says so.
+Moving a pin is a gate-path change of the same kind.
 
 **What a signoff can't prove.** The signoff covers the tested commit merged
 with the default branch as it stood at test time. Later changes to the default
 branch are covered by the push run and the daily macOS floor run, which run
-everything. The workstation is a trusted voucher: anyone who controls it or the
-posting token can sign any commit. That is an accepted boundary. It is why the
-token is narrow and why the independent default-branch runs stay.
+everything. The status description records the default-branch commit the test
+merged with, so a reviewer can see how old the base was; `decide` doesn't
+refuse an old base, since the push run after merge covers it. The workstation
+is a trusted voucher: anyone who controls it or the posting token can sign any
+commit in every repository the token reaches. That is an accepted boundary,
+recorded here as residual risk rather than designed away. It is why the token
+is narrow, why one token per repository is the documented default with a shared
+token as the maintainer's explicit choice, and why the independent
+default-branch runs stay.
 
 **The posting token.** Use a fine-grained token limited to the repositories
 that opt in, with "Commit statuses: write" and nothing else, a short expiry,
@@ -1097,7 +1162,16 @@ never earn a skip, and fork runs need approval. The head repository is compared
 with the base repository, not only the author.
 
 **Local execution.** The local route runs the maintainer's own change on the
-maintainer's workstation, as local verification already does. It is limited to
+maintainer's workstation, as local verification already does today; run-once
+doesn't add local execution, it removes the hosted repeat that followed it. A
+throwaway clone isolates the tree, not the process: a test or a dependency hook
+runs with the user's access and can read what the user can, the credential
+store included. Hosted CI was an isolation boundary for that code, and on the
+local route it isn't one any more. This is the main residual risk the design
+accepts. Running units under a separate low-privilege account or a container,
+with the posting token held outside it, is left as a later hardening step;
+until then, a change that bumps a dependency or a lock file is a gate path and
+verifies hosted. It is limited to
 the maintainer's pull requests, tests a throwaway clone, reads the map and the
 units from the merge-base, and sends a change that redefines a unit (exit 16)
 or a missing pinned tool (exit 13) to hosted. The route and the post run from a
@@ -1153,45 +1227,45 @@ stay local, and the record keeps the outcome and a bounded excerpt at most.
 
 ### Negative
 
-- Nothing local-first works until koto ships `koto pool run` and #2348
-  and #2322 meet their requirements, and no repository saves hosted time until
-  it's enabled, one at a time.
-- The settings that turn the gate on (the variable, the ruleset, the token's
-  status scope, fork-run approval) only a maintainer can apply, by hand, and
-  only the configured maintainer's runs can sign.
-- Runner jobs stay uncounted until the runner's owner installs the hooks, so
-  the host can carry the full pool plus one runner job.
-- On a macOS-only host, linux-bound units and Linux legs always run hosted, so
-  koto gains only its neutral jobs.
-- The local route adds churn: staging pushes, draft pull requests, a ready
-  pull request sent back to draft on a later round, and a `decide` wait in
-  every coverable workflow.
-- A repository with no map whose pull-request jobs run on macOS queues every
-  change on the 2 hosted macOS runners.
-- A late or refused signoff still costs one recorded second run of the covered
-  Linux jobs.
-- shirabe takes on a contract with every adopting repository through pinned
-  reusable workflows, and their aggregator workflows lose workflow-level path
-  filters.
+1. Nothing local-first works until koto ships `koto pool run` and #2348
+   and #2322 meet their requirements, and no repository saves hosted time until
+   it's enabled, one at a time.
+2. The settings that turn the gate on (the variable, the ruleset, the token's
+   status scope, fork-run approval) only a maintainer can apply, by hand, and
+   only the configured maintainer's runs can sign.
+3. Runner jobs stay uncounted until the runner's owner installs the hooks, so
+   the host can carry the full pool plus one runner job.
+4. On a macOS-only host, linux-bound units and Linux legs always run hosted, so
+   koto gains only its neutral jobs.
+5. The local route adds staging pushes on later rounds and a `decide` job in
+   every coverable workflow.
+6. A repository with no map whose pull-request jobs run on macOS queues every
+   change on the 2 GitHub-hosted macOS runners.
+7. A refused or failed post costs a second run of the covered jobs, macOS legs
+   included.
+8. shirabe takes on a contract with every adopting repository through pinned
+   reusable workflows, and their aggregator workflows lose workflow-level path
+   filters.
 
 ### Mitigations
 
-- Phases 1 to 4 need neither the koto release nor the gate, and a dormant
-  repository stays correct because it verifies hosted. Adoption starts where
-  the macOS saving is, with shirabe.
-- `docs/guides/signoff-gate.md` gives each manual step a check and an undo,
-  and the drift check names every missing line.
-- The bound on uncounted runner load is stated: one job at a time, the weekly
-  advisory check today. The self-hosted drift rule keeps change suites off the
-  runner, and the guide shows the owner the hooks.
-- A Linux x86_64 host would post `signoff/linux` with no design change, and
-  the Linux pool has room in the meantime.
-- Draft and ready flips reuse the pattern work-on already uses for the
-  hosted-of-record route, and `pr_precheck` keeps a moved HEAD from being
-  signed.
-- A repository moves off the macOS hosted default by declaring a map with
-  coverage units and enabling the gate, and the checker's report shows hosted
-  macOS minutes per week.
-- Posting while the pull request is a draft keeps a late signoff off the macOS
-  legs, and the checker names each one `late-signoff` or `local-unsigned`.
-- Workflows pinned by full commit id let an adopter move only when it chooses.
+1. Phases 1 to 4 need neither the koto release nor the gate, and a dormant
+   repository stays correct because it verifies hosted. Adoption starts where
+   the macOS saving is, with shirabe.
+2. `docs/guides/signoff-gate.md` gives each manual step a check and an undo,
+   and the drift check names every missing line.
+3. The bound is stated: one job at a time, the weekly advisory check today. The
+   runner group keeps change suites off the runner, the drift rule warns early,
+   and the guide shows the owner the hooks.
+4. A Linux x86_64 host would post `signoff/linux` with no design change, and
+   the Linux pool has room in the meantime.
+5. The staging branch triggers no pull-request workflow, which a drift rule
+   checks, and `pr_precheck` keeps a moved HEAD from reaching the pull request
+   as if it were tested.
+6. The repository moves off that default by declaring a map with coverage units
+   and enabling the gate, and the checker's report shows hosted macOS minutes
+   per week.
+7. The post happens before the push, so it fails only on a refusal or an API
+   error, never on a race with the head, and the checker names each case
+   `local-unsigned` or, after a retry, `late-signoff`.
+8. Workflows pinned by full commit id let an adopter move only when it chooses.
