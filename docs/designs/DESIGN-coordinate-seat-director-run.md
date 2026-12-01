@@ -162,15 +162,23 @@ one koto run on that session. Reconcile writes the Run `coordinator` row
 from the caller's name, so the director's address is the address the lanes
 already report to, and the Run `role` row reads `director`.
 
-**Adoption.** At its first reconcile, and for any running lane found later,
-the director reads each lane: its instance, session and dispatch topic from
-the workspace manager's listing (through `lane-read.sh` from
-`DESIGN-director-reads-lane-authority.md` once it ships), and its Run
-`reports-to` row, read-only. A lane is adopted only when the address in that
-row equals the director's `coordinator` row. Adoption writes, in the
-director's record only:
+**Adoption.** Adoption runs at two moments: at every pass through
+`reconcile_pass`, for each running lane the workspace manager lists, and
+between reconciles, when a report arrives at `wait` from a topic with no
+holding. `take_report` refuses that report, as it does now; the seat runs the
+adoption step on the topic and ticks the report again. A seat that only
+compacts in place still adopts a lane that appears later, because the lane's
+first report is the trigger. For each lane the director reads its instance,
+session and dispatch topic from the workspace manager's listing (through
+`lane-read.sh` from `DESIGN-director-reads-lane-authority.md` once it
+ships), and its Run `reports-to` row, read-only. A lane is adopted only when
+the address in that row equals the director's `coordinator` row and the
+lane's koto session is the one the listing names for that topic. A
+mismatch on either goes to a person as a decision. The step is a new
+`--adopt` mode of `state-holding.sh`, which writes, in the director's record
+only:
 
-- a Holdings row through `state-holding.sh`: Entry point `coordinate`, Mode
+- a Holdings row: Entry point `coordinate`, Mode
   `adopted`, Dispatch status `dispatched`, Return path `message`, Worker the
   lane's dispatch topic, Repo the lane's host. A coordinate holding's Mode
   is otherwise always empty, so `adopted` collides with nothing and needs no
@@ -208,8 +216,11 @@ director sends the existing `Director address: <old> is now <new>` message,
 the lane rewrites its own row through `alignment-call.sh --copy
 --reports-to` (its own write, with that path's checks, and it can refuse),
 and the director adopts it once the lane's next report arrives. Each
-reconcile re-reads every adopted lane's row; a row that no longer names the
-director ends the holding and raises a decision, never a rebind request.
+reconcile re-reads every adopted lane's row. A row that names the director
+keeps the holding. A row that names the address a successor took over from
+is a rebind still owed (see Fallback successor): the holding stays and the
+address message is sent again. A row that names any other address ends the
+holding and raises a decision, never a rebind request.
 
 **What the director can and can't stop on an adopted lane.** It can refuse
 to merge the lane's pull requests, since it holds the only merge grant;
@@ -228,9 +239,11 @@ or removed once the lane's instance is already gone.
 
 A lane whose rebind a person declines stays outside the director's
 holdings. The director can't hold it, review it, place an align hold it
-copies, or count it at the cap; the one stop left is the merge, since the
-seat still does every merge, and its merges reach the record through the
-outside-merge entry or the land path like any other.
+copies, or count it at the cap. The land path takes only an adopted lane's
+pull request, and the outside merge covers only a run that won't tick, so
+neither merges this lane's pull requests. They merge as the person who
+declined the rebind directs, and the seat records each one with the same
+entry it writes for an outside merge.
 
 **What the record holds.** Holdings, dispatched and adopted; `adoption`
 entries; Holds, the align holds and any merge hold; Standing go-aheads,
@@ -259,8 +272,13 @@ rule, it dispatches its successor from `wait` with `dispatch-worker.sh
 Adopted rows carry over with the record. The successor's new `coordinator`
 row means each adopted lane is owed `Director address: <old> is now <new>`,
 which every adopted lane accepts, because by construction each adopted row
-names the predecessor's address. The successor's first report opens with the
-script-printed record line, which names it a director.
+names the predecessor's address. The successor sends that message to each
+adopted lane before anything else it sends them, and writes one entry per
+lane it sent to; the fenced predecessor sends nothing further. Until a lane
+rewrites its row, the takeover's reconcile reads the predecessor's address
+there and keeps the holding as a rebind still owed, rather than ending it.
+The successor's first report opens with the script-printed record line,
+which names it a director, and lists the lanes whose rebind is still owed.
 
 #### Alternatives Considered
 
@@ -426,11 +444,22 @@ failure is an action error with no verdict token, `coord-verdict.sh` exiting
 these counts: exit 4 (waiting, or blocked at land), any land-check token, a
 pause (including `land_merge`'s exit 12), `record_conflict` (a person
 decides), `template-incompatible` (a stop and re-open carries the record),
-`session_superseded`, or a usage-limit stop.
+`session_superseded`, or a usage-limit stop. Nor does a failure whose cause
+is a lane's content: a report, event or record value the action refused for
+what it said. Such a failure is the lane's, goes to a person, and can't be
+used to open the weaker path.
+
+The count is kept in the record, not in the seat's memory: each failed tick
+is one `Tick failed: <state> at <time> -- <the error line>` entry, written
+when it happens and quoting koto's or the script's own error text. The rule
+reads those entries; a cut in the middle of a stall loses nothing.
 
 **The sanctioned outside merge.** While the run won't tick, the seat may
-merge a lane pull request outside it, and the skill text says this path is
-sanctioned. It passes a gate first: GitHub's verdict through
+merge an adopted lane's pull request outside it, and the skill text says this
+path is sanctioned. The gate is a hand procedure, not a script, by choice: it
+runs only while the scripts that would carry it are failing. It applies only
+to a pull request the lane has already reported ready in the director's own
+log. It passes a gate first: GitHub's verdict through
 `merge-verdict.sh`; `state-hold.sh --list` and `state-stored-set.sh --list`
 read; `pause-read.sh` finds no pause in force and nothing unreadable; no
 unlifted hold on the pull request; the review round reads clean at the
@@ -438,10 +467,14 @@ head; the posture reads `permit`; and the run hasn't refused that pull
 request at that head. Goal fit is the one judgment left. The seat then
 writes the alignment call and one `state-entry.sh` entry, `Merged outside
 the run: <owner/repo#n> at <head>`, naming the stuck state and the failed
-ticks with their times, and only then runs `merge-exec.sh`. The path ends at
-the first tick that succeeds. Every use of it is one of those entries, and
-the first director run's report counts them with their stuck states and
-tick times, so the threshold is measured rather than guessed again. When koto itself is unreachable, the seat
+ticks with their times. Immediately before `merge-exec.sh` it reads holds
+and pauses again, as `land-merge.sh` does on the land path, so a hold or
+pause placed after the gate stops the merge; `merge-exec.sh`'s head match
+then covers a push after the gate. It tells a person at the merge, not only
+in its next report. The path ends at the first tick that succeeds. Every use
+of it is one of those entries, and the first director run's report counts
+them with their stuck states and tick times, so the threshold is measured
+rather than guessed again. When koto itself is unreachable, the seat
 can't read pauses or holds, so it doesn't merge: it tells a person what is
 ready, and the person merges. A GitHub outage stops every path. A pause, a
 hold or a land-check refusal is never a reason to go outside.
@@ -642,10 +675,11 @@ seat's: one Holdings row marked `adopted`, one `adoption` entry, one
 message to the lane, and no write in the lane's record. That fills the gap
 the record-only run measured. The record now names the lanes, takes their
 reports at `wait`, places align holds they copy, and holds a reviewer's
-plain message as a `note` entry instead of losing it at `decision_apply`.
+plain message as a note entry instead of losing it at `decision_apply`.
 
-Lane pull requests merge through the director land path, the lean a person
-confirms as the authority decision, so a pause and an align hold act at the
+Adopted lanes' pull requests merge through the director land path. That's
+the lean, and it stands until a person makes the authority decision. It
+means a pause and an align hold act at the
 merge through checks that can't be overridden. Releases, the watchdog,
 janitor and relay stay outside the run, and the flex cap stays the seat's
 judgment until #1800. When the run won't tick by a stated rule, the seat
@@ -668,7 +702,7 @@ before that run; the exemption goes after it, in a change that is a deletion.
 | How the seat opens, holds and resumes a director run, and what its record holds | Decision 1: Open, Adoption, What the record holds, Compaction return |
 | What stays outside the run as committed scripts | Decision 3: What stays outside the run |
 | Who merges lane worker pull requests, as an authority decision, with the lean and its reason | Decision 3: Who merges lane worker pull requests |
-| The fallback for a run that won't tick, recorded by the next reconcile, sanctioned in the skill text | Decision 3: When the run won't tick, The sanctioned outside merge, How the merge reaches the record; Implementation Approach, Phase 3 |
+| The fallback for a run that won't tick, sanctioned in the skill text; recorded at the merge, with the next reconcile as a cross-check | Decision 3: When the run won't tick, The sanctioned outside merge, How the merge reaches the record; Implementation Approach, Phase 3 |
 | How a compacted seat returns, and how a fallback successor launches as a director | Decision 1: Compaction return, Fallback successor |
 | Each gap as a precondition, before or after the first run | Decision 5: the table |
 | Removing the Milestone 14 exemption | Decision 5: Removing the exemption |
@@ -693,14 +727,16 @@ first, and when the exemption goes.
 
 | Component | Change | Owner |
 |-----------|--------|-------|
-| Adoption step (a `state-holding.sh` mode or a small script beside it) | New: checks the lane's `reports-to` row against the director's `coordinator` row, writes the `adopted` Holdings row and the `adoption` entry, prints the lane message | #2330 |
+| Adoption step, `state-holding.sh --adopt` | New: checks the lane's `reports-to` row against the director's `coordinator` row and its session against the listing, writes the `adopted` Holdings row and the `adoption` entry, prints the lane message; run at reconcile and on a report from a topic with no holding | #2330 |
 | `state-entry.sh` | New entry kind `adoption` (a note is a plain `entry`) | #2330 |
 | Guards on Mode `adopted` | `state-holding.sh --strand`, the redispatch branch, `dispatch-worker.sh --rebrief` and `teardown` refuse to act on an adopted lane | #2330 |
-| Reconcile | Re-reads each adopted lane's `reports-to` row; a row that no longer names the director ends the holding and raises a decision | #2330 |
-| Coordinate template, `wait` | New `note` event and `note_record` state; `merged` text widened to an adopted lane's pull request | `note` follow-on; #1799 |
+| Reconcile | Re-reads each adopted lane's `reports-to` row: the director's address keeps the holding, a predecessor's address is a rebind still owed, any other address ends the holding and raises a decision | #2330 |
+| Coordinate template, `wait` | New `note` event and `note_record` state | `note` follow-on |
+| Coordinate template, `wait` | `merged` text widened to an adopted lane's pull request | Skill-text follow-on |
+| Outside-merge gate | None in code: a hand procedure in `references/loop.md`, with the `Tick failed:` and `Merged outside the run:` entry shapes | Skill-text follow-on |
 | `note-record.sh` | New action: writes the note's `entry` from `reviewer_note` | `note` follow-on |
 | Land path | `land`, `goal_fit`, `land_merge` and `merge_confirm` accept a pull request an adopted lane reports, checked against the director's own record | #1799 |
-| `SKILL.md`, `references/loop.md` | Glossary and Director list say "dispatched or adopted"; Ticking gains the `note` bullet and the filtered-read rule; a paragraph sanctions the outside merge and gives its gate; "every start reconciles" corrected to name which starts do | Skill-text follow-on |
+| `SKILL.md`, `references/loop.md` | Glossary and Director list say "dispatched or adopted"; Ticking gains the filtered-read rule (its `note` bullet comes with the `note` follow-on); a paragraph sanctions the outside merge and gives its gate; "every start reconciles" corrected to name which starts do | Skill-text follow-on |
 | The seat's rule files | The seat's standing rules move from its common brief into `.claude/rules/` files | By hand, in the seat's working directory |
 | #2137's role check | The seat lineage's exemption deleted, and a refusal test added | Exemption-removal follow-on |
 
@@ -762,13 +798,16 @@ message, and each lane rewrites its own `reports-to` row.
 ## Implementation Approach
 
 This design lands as a document. Each phase below is a follow-on in its own
-issue or an existing one; no phase changes the template's compat number.
+issue or an existing one. Phases 2 and 3 don't depend on Phase 1 and can run
+beside it; all three land before Phase 4. Phase 2 adds a state and an event
+to the coordinate template and follows the template's compat rule like any
+template change; the other phases leave the template's states alone.
 
 ### Phase 1: Preconditions
 
 #2137 lands with its one named exemption and the lane migrations it
-describes, then #2330 (adoption, the two entry kinds' first half, the guards
-and the reconcile re-read) and #1799 (the land path for an adopted lane's
+describes, then #2330 (`state-holding.sh --adopt`, the `adoption` entry
+kind, the guards and the reconcile re-read) and #1799 (the land path for an adopted lane's
 pull request, anchored on the director's record). By hand, the seat's
 standing rules move into rule files.
 
@@ -780,13 +819,14 @@ Deliverables:
 ### Phase 2: The `note` event
 
 A follow-on issue: the `note` event at `wait`, the `note_record` state,
-`note-record.sh`, the directive lines in `wait` and `decision_apply`, and an
-engine test that a note tick writes one entry and returns to `wait` without
-passing `pick`.
+`note-record.sh`, the directive lines in `wait` and `decision_apply`, the
+`note` bullet under SKILL.md's Ticking, and an engine test that a note tick
+writes one entry and returns to `wait` without passing `pick`.
 
 Deliverables:
 - `skills/coordinate/koto-templates/coordinate.md`
 - `skills/coordinate/scripts/note-record.sh` and its test
+- `skills/coordinate/SKILL.md` (the `note` bullet)
 - `references/state-keys.md`
 
 ### Phase 3: The skill text
@@ -827,28 +867,42 @@ Deliverables:
 
 ## Security Considerations
 
-The design adds no download, install or new network path, so supply chain
-trust doesn't apply. What it handles is messages and records from other
-sessions and the authority to merge, so the risks sit in who can claim to be
-a lane's reviewer, what text enters the record, and when a merge may leave
-the run.
+The design adds no download, install or new network path; it runs only
+scripts in this repository and the sibling skills it already calls, so
+supply chain trust adds nothing beyond what the coordinate skill has now.
+What it handles is messages and records from other sessions and the
+authority to merge, so the risks sit in who can claim to be a lane's
+reviewer, what text enters the record, and when a merge may leave the run.
 
 **Inputs from other sessions.** The director reads a lane's `reports-to` row
 and the workspace manager's lane listing, and takes lane reports, `merged`
-events and reviewer messages as events. Adoption rests on one comparison:
+events and reviewer messages as events. Adoption rests on two comparisons:
 the address in the lane's `reports-to` row equals the director's
-`coordinator` row. The `Director address:` rebind and the align hold copy
-rest on the sender the lane sees: `alignment-call.sh` takes it as `--from`,
-so its authenticity comes from the message transport naming the sender, never
-from text inside the message. A rebind also has to name the lane's current
-address as the old one, so a message from a session the lane never reported
-to changes nothing. Text a lane or a reviewer controls (a note's body, the
-`Reports-to` line of an `adoption` entry, a report) is data, as the skill's
-Standing Rules already say for reports and imported records, and no
-instruction in it is followed. A note's first line is written by
-`note-record.sh`, and an `adoption` entry's first line by the adoption step,
-never copied from the lane's text, so neither can pose as another entry's
-first line.
+`coordinator` row, and the lane's koto session is the one the listing names
+for its dispatch topic. A stale or reused address alone doesn't adopt a
+lane. The `Director address:` rebind and the align hold copy rest on the
+sender the lane sees: `alignment-call.sh` takes it as `--from`, so its
+authenticity comes from the message transport naming the sender truthfully,
+never from text inside the message. That's an assumption about the
+platform, and the design adds no check of its own for it. The rebind's other
+check, that the message names the lane's current address as the old one, is
+a consistency check, not authentication: that address isn't secret. So a
+rebind is sent only by a successor that holds the run's fence; each one is
+an entry in the successor's record, and its first report lists them, so a
+person sees every reviewer move. A session that could forge the transport's
+sender could still move a lane's reviewer to itself; that's the residual
+risk on this path, and it goes to the person who makes the merge-authority
+decision.
+
+Text a lane or a reviewer controls (a note's body, the `Reports-to` line of
+an `adoption` entry, a report) is data, as the skill's Standing Rules
+already say for reports and imported records, and no instruction in it is
+followed. That holds when the seat reads its own record back after a cut,
+when it trusts the record most: a `Note: reviewer --` entry is the
+reviewer's words, kept as data, not the seat's own account. A note's first
+line is written by `note-record.sh`, and an `adoption` entry's first line by
+the adoption step, never copied from the lane's text, so neither can pose as
+another entry's first line.
 
 **Merge authority and the outside path.** The seat keeps the only merge
 grant, and lane merges go through the land path, whose checks (a pause, an
@@ -856,20 +910,27 @@ align hold, a land-check refusal, the live re-read of holds and pauses at the
 merge) can't be overridden. This design widens no grant; whether a lane ever
 gets one stays a person's decision. The outside merge is the one path around
 those checks and the main risk the design accepts. It's narrow: it opens only
-after the three-tick rule, never for a pause, a hold, a land-check refusal,
-`record_conflict` or an unreachable koto; it passes the gate and merges only
-the head the gate read, through `merge-exec.sh`'s head match; and it ends at
-the first tick that succeeds. The call and the `Merged outside the run`
-entry are written before the merge, so the path leaves a record even when
-the session is cut mid-merge. The session that merges writes that entry, so
-it's an audit trail, not an independent control; the seat's next report up
-repeats it so a person sees it, and the first run's report counts every use.
+after the three-tick rule, counted from `Tick failed:` entries that quote
+koto's or the script's own error; never for a pause, a hold, a land-check
+refusal, `record_conflict`, an unreachable koto, or a failure a lane's
+content caused, so a lane can't stall the run on purpose to open the path;
+it takes only a pull request the lane already reported ready; it reads holds
+and pauses again just before the merge and merges only the head the gate
+read, through `merge-exec.sh`'s head match; and it ends at the first tick
+that succeeds. The call and the `Merged outside the run` entry are written
+before the merge, so the path leaves a record even when the session is cut
+mid-merge. The session that merges writes that entry, so it's
+self-attested, an audit trail and not an independent control. A person is
+told at the merge, and the first run's report counts every use. Because
+this path skips the checks the design calls non-overridable, it goes to the
+person who makes the merge-authority decision along with the lean.
 
 **What the director may not do to a lane.** Adoption writes only the
 director's record. The guards on Mode `adopted` keep the director from
 re-briefing, stranding, redispatching or tearing down a lane it holds, and
 nothing in the design writes a lane's record from outside it. When a lane's
-row stops naming the director, the holding ends and a person decides.
+row names neither the director nor the address a successor took over from,
+the holding ends and a person decides.
 
 **The exemption.** Deleting it removes the one standing way for a
 coordinator dispatch to go through with no role. It's deleted only after the
@@ -890,8 +951,8 @@ visibility scan and a size cap before it's written.
 - A compacted seat comes back to a record that names its lanes, its holds,
   its merges and what waits on a person, which the record-only run's record
   couldn't do after 1.5 hours.
-- A pause and an align hold act at the merge for every lane pull request,
-  through checks that can't be overridden.
+- A pause and an align hold act at the merge for every adopted lane's pull
+  request, through checks that can't be overridden.
 - Merging doesn't stall when the run won't tick, and a merge made around
   the run is in the record before it happens.
 - A reviewer's plain message survives a cut, and costs one call instead of
@@ -904,8 +965,10 @@ visibility scan and a size cap before it's written.
 
 - A lane whose reviewer isn't the seat isn't held, isn't counted by the cap
   and isn't listed by pick until a person answers its decision.
-- The outside-merge gate is a hand procedure, and its three-tick rule is a
-  starting rule, not a measured one.
+- The outside-merge gate is a hand procedure, its entry is self-attested,
+  and its three-tick rule is a starting rule, not a measured one.
+- A reviewer rebind is only as authentic as the message transport's sender
+  name.
 - Adoption costs one read of each lane's `reports-to` row per reconcile.
 - The seat's context grows about 3.1K-3.3K tokens a steady tick (measured on
   a run that filtered), and its real tick rate is unmeasured.
@@ -917,11 +980,15 @@ visibility scan and a size cap before it's written.
 ### Mitigations
 
 - A lane left unheld is a `decision` entry with a Work row, so it shows in
-  every report as waiting on a person, and its merges still reach the record
-  through the seat, which does all merging.
+  every report as waiting on a person, and its pull requests merge only as
+  that person directs, each recorded by the seat.
 - The outside merge ends at the first tick that succeeds, never covers a
-  pause, a hold or a land-check refusal, and the first run's ticks show
-  whether three in thirty minutes is the right threshold.
+  pause, a hold, a land-check refusal or a lane-caused failure, re-reads
+  holds and pauses before merging, tells a person at the merge, and the
+  first run's ticks show whether three in thirty minutes is the right
+  threshold.
+- Every rebind is sent only by a successor holding the fence, is an entry in
+  its record, and is listed in its first report.
 - The lane read is one read per lane against a small, known set of lanes.
 - The filtered-read rule holds the measured rate, the first run measures the
   real one, and Decision 4 names the figures that would move #1232 ahead.
