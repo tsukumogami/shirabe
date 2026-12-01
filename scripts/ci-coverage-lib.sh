@@ -22,8 +22,10 @@
 #
 # What the reader takes a workflow to say:
 #
-#   - A workflow counts when its `on` names `pull_request`. Its path filter
-#     is `on.pull_request.paths`, absent when there is none.
+#   - A workflow counts when its `on` names a trigger a pull request is
+#     gated by: `pull_request`, `pull_request_target` or `merge_group`. Its
+#     path filter is `on.pull_request.paths`, or `on.pull_request_target.paths`
+#     when it has no `pull_request` trigger, absent when there is none.
 #   - A `run:` step is a single command when it is one line that splits into
 #     words as a shell would split them, with nothing left for the shell to
 #     do: no pipe, list, redirection, expansion, substitution or glob outside
@@ -35,6 +37,13 @@
 #     matrix value that text names: `linux` when it says ubuntu or linux,
 #     `macos` when it says macos. A matrix written as one expression counts
 #     for every platform the expression names, whichever event it is for.
+#     Its `runners` are every label that text resolves to, and the matrix
+#     dimensions `runs-on` does not name.
+#   - A step's `env` is its workflow's, its job's and its own, a later one
+#     replacing an earlier one of the same name, each value as the text a
+#     program would see and each entry marked with the level it came from.
+#   - A setup action is a `uses:` step whose action is named `setup-<tool>`;
+#     its version is the first `with` key ending `-version`.
 #   - A `hosted_only` entry accounts for a job when its `match` is `{"run":
 #     [...]}` and the job has that single command; `{"uses": "<workflow>"}`
 #     and the job calls that reusable workflow (a trailing `@<ref>` set
@@ -75,11 +84,15 @@
 #       <map json file> holds what ccov_map_load printed. Each job of a
 #       pull-request workflow is
 #         {"workflow", "job", "name", "uses", "if", "platforms",
-#          "filter", "paths_ignore", "workdir", "hosted_only", "steps"}
+#          "filter", "paths_ignore", "workdir", "hosted_only", "steps",
+#          "runners", "setup_actions"}
 #       where `hosted_only` is the entry that accounts for the job or null,
-#       `filter` the workflow's path filter or null, and each `run:` step is
+#       `filter` the workflow's path filter or null, `runners` is
+#       {"labels": [...], "extra": [<matrix dimension>...]}, each setup
+#       action is {"n", "uses", "tool", "version"}, and each `run:` step is
 #         {"n", "name", "if", "kind", "text", "argv", "why",
-#          "unit", "setup", "near", "workdir"}
+#          "unit", "setup", "near", "workdir", "shell",
+#          "env": [{"name", "value", "from"}...]}
 #       with `kind` "command" or "inline", `why` saying what makes it
 #       inline, `unit` the id of the unit whose `run` equals `argv` or null,
 #       `setup` whether `argv` is a setup entry, and `near` a unit that
@@ -213,17 +226,72 @@ def step_cmd:
 def script_shaped: test("/") and (startswith("/") | not) and (test("(^|/)\\.\\.(/|$)") | not);
 
 def cond: if . == null then null elif type == "string" then squash else tojson end;
+# The triggers that gate a pull request: the run on the pull request itself,
+# the one in the base repository, and the merge queue.
+def pr_triggers: ["pull_request", "pull_request_target", "merge_group"];
 # `.["true"]` covers a YAML 1.1 reader, which turns the key `on` into `true`.
 def pr_trigger:
   (.on // .["true"] // null) as $on
-  | if ($on | type) == "string" then $on == "pull_request"
-    elif ($on | type) == "array" then ($on | index("pull_request")) != null
-    elif ($on | type) == "object" then ($on | has("pull_request"))
+  | if ($on | type) == "string" then (pr_triggers | index($on)) != null
+    elif ($on | type) == "array" then any(pr_triggers[]; . as $t | ($on | index($t)) != null)
+    elif ($on | type) == "object" then any(pr_triggers[]; . as $t | $on | has($t))
     else false end;
+# The path filter is that of the pull_request trigger, or of
+# pull_request_target when the workflow has no pull_request trigger. The
+# merge queue has none.
 def pr_section:
   (.on // .["true"] // null) as $on
-  | if ($on | type) == "object" and ($on.pull_request | type) == "object" then $on.pull_request else {} end;
+  | if ($on | type) != "object" then {}
+    elif ($on.pull_request | type) == "object" then $on.pull_request
+    elif ($on | has("pull_request") | not) and ($on.pull_request_target | type) == "object" then $on.pull_request_target
+    else {} end;
 def has_workdir: (.["working-directory"]? // null) != null;
+# env_of($from): an `env` mapping as [{name, value, from}], values as the
+# text a program would see. An `env` that is not a mapping (one expression,
+# say) is one entry no unit can declare.
+def env_text: if type == "string" then . elif . == null then "" else tojson end;
+def env_of($from):
+  if . == null then []
+  elif type == "object" then [to_entries[] | {name: .key, value: (.value | env_text), from: $from}]
+  else [{name: "(the whole env)", value: (tojson), from: $from}] end;
+# env_merged: a list of entries with a later one replacing an earlier one of
+# the same name, as the env of a step replaces that of its job, and the env
+# of a job that of its workflow.
+def env_merged: reduce .[] as $e ([]; map(select(.name != $e.name)) + [$e]);
+# runners: what a job says about the machines it runs on.
+#   labels  every runner label the job can resolve to: the text of runs-on,
+#           or, where runs-on names matrix values, those values
+#   extra   the matrix dimensions runs-on does not name: each multiplies the
+#           job by something other than the runner
+def runners:
+  (.["runs-on"] // null) as $ro
+  | ($ro | tojson) as $r
+  | ([$r | match("matrix\\.([A-Za-z0-9_-]+)"; "g") | .captures[0].string] | unique) as $keys
+  | (.strategy.matrix? // null) as $m
+  | (if ($m | type) == "object" then [$m | keys[] | select(. != "include" and . != "exclude")] else [] end) as $dims
+  | (if ($m | type) == "object" and ($m.include? | type) == "array"
+     then [$m.include[] | select(type == "object") | keys[]] | unique else [] end) as $included
+  | {extra: ([($dims + $included)[] | select(. as $k | ($keys | index($k)) == null)] | unique),
+     labels: ((if ($keys | length) == 0 then [$ro | .. | strings]
+               elif ($m | type) == "object" then
+                 [$keys[] as $k
+                  | ($m[$k]? // empty),
+                    (($m.include? // []) | if type == "array" then .[] else empty end
+                     | select(type == "object") | .[$k]? // empty)
+                  | .. | strings]
+               else [] end) | unique)};
+# setup_action: a `uses:` step that installs a tool, as {uses, tool, version}
+# or null. Such an action is named setup-<tool>, and takes the version in a
+# `with` key ending -version.
+def setup_action:
+  if (.uses? | type) != "string" then null
+  else (.uses | sub("@[^@]*$"; "") | split("/") | last) as $last
+    | if ($last | startswith("setup-") | not) or ($last | length) <= 6 then null
+      else {uses: .uses, tool: $last[6:],
+            version: (first((.with? // {}) | if type == "object" then to_entries[] else empty end
+                            | select(.key | endswith("-version")) | .value | env_text) // null)}
+      end
+  end;
 def platforms:
   ((.["runs-on"] // null) | tojson) as $r
   | ([$r | match("matrix\\.([A-Za-z0-9_-]+)"; "g") | .captures[0].string] | unique) as $keys
@@ -270,7 +338,11 @@ def shaped($wf):
         | {n: ($i + 1), name: ($step.name // null | if . == null then null else tostring end),
            if: ($step.if // null | cond), kind: $c.kind, text: $c.text,
            argv: ($c.argv // null), first: ($c.first // null), why: ($c.why // null),
-           workdir: ($step | has_workdir)}
+           workdir: ($step | has_workdir),
+           env: ((($doc.env? // null) | env_of("workflow env"))
+                 + (($job.env? // null) | env_of("job env"))
+                 + (($step.env? // null) | env_of("step env")) | env_merged),
+           shell: ($step.shell? // null | if . == null then null else env_text end)}
         | . as $s
         | if .kind == "command" then
             . + {unit: (first($cov.units[] | select((.run | norm) == $s.argv) | .id) // null),
@@ -291,7 +363,10 @@ def shaped($wf):
         if: ($job.if // null | cond), platforms: ($job | platforms),
         filter: (if ($pr.paths | type) == "array" then $pr.paths else null end),
         paths_ignore: ($pr | has("paths-ignore")),
-        workdir: ($wf_workdir or $job_workdir), hosted_only: $hosted, steps: $steps}]
+        workdir: ($wf_workdir or $job_workdir), hosted_only: $hosted, steps: $steps,
+        runners: ($job | runners),
+        setup_actions: [($job.steps // []) | to_entries[]
+                        | .key as $i | (.value | setup_action) | select(. != null) | . + {n: ($i + 1)}]}]
     | if $found == null then
         {candidates: ([.[].steps[] | select(.kind == "command" and (.first | script_shaped)) | .argv[0]] | unique)}
       else {map: $cov, jobs: .} end

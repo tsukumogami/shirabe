@@ -27,7 +27,8 @@
 #                  under <root>/.github/workflows)
 #   -h, --help     this message
 #
-# Rules, for each workflow with a pull_request trigger and each job in it:
+# Rules, for each workflow a pull request is gated by (one triggered by
+# pull_request, pull_request_target or merge_group) and each job in it:
 #   1  A job a `hosted_only` entry matches is accounted for and read no
 #      further.
 #   2  In any other job, every `run:` step is one command whose first word
@@ -37,11 +38,19 @@
 #      script run with arguments no unit declares are findings. So is a job
 #      that calls a reusable workflow no `hosted_only` entry names, and a
 #      step or job that sets a working directory, since a unit runs from the
-#      root.
+#      root. A step that runs a unit runs it as the unit declares it: a
+#      variable the workflow's, the job's or the step's `env` sets is in
+#      the unit's `env` or `local_ci.env` with the same value, and the step
+#      names no `shell`. A setup action (`uses: <owner>/setup-<tool>`) has
+#      a pin for that tool in the map's `tools`, at the version it asks
+#      for. A job that runs no unit at all (steps that are all `uses:`, or
+#      setup commands alone) has a `hosted_only` entry.
 #   3  Every unit's `run` is a step of at least one such job.
 #   4  A job with a macOS runner runs only `per-platform` units, and a
 #      `per-platform` unit has a job on Linux and a job on macOS. A unit
-#      with no class is `linux-bound`.
+#      with no class is `linux-bound`. A job that runs a unit has no matrix
+#      dimension but its runner, and no runner that is neither Linux nor
+#      macOS.
 #   5  A `neutral` unit gives a reason, and a `hosted_only` entry gives one
 #      of the fixed reasons (pr-state, secret, write-token, runner-timing,
 #      clean-install, required-check).
@@ -145,6 +154,39 @@ def list: if . == null then "none" else tojson end;
        (if .workdir and ((.steps | length) > 0) then
           "rule 2: \($at): sets a default working directory; a unit runs from the root of the repository"
         else empty end),
+       # A job that runs no unit, and has no step that is a finding of its
+       # own, is one nothing accounts for: steps that are all `uses:`, or
+       # setup commands alone.
+       (if .uses == null and (.steps | all(.kind == "command" and .setup and (.workdir | not))) then
+          "rule 2: \($at): runs no unit, and no hosted_only entry accounts for it; a job a workstation can not run says so with a hosted_only entry"
+        else empty end),
+       # A setup action installs a tool on the hosted runner. The local run
+       # has it only through a pin, so the action needs one of its name: the
+       # tool, or the tool with a version suffix (python3 for python).
+       (.setup_actions[] | . as $a
+        | (first($map.tools | to_entries[] | select(.key == $a.tool or (.key | sub("[0-9.]+$"; "")) == $a.tool)) // null) as $pin
+        | ($a.version | if . == null then null else sub("^v"; "") | sub("\\.x$"; "") end) as $v
+        | if $pin == null then
+            "rule 2: \($at): step \($a.n) uses \($a.uses), which installs \($a.tool)\(if $v != null then " " + $v else "" end), and the tools section pins no \($a.tool)"
+          elif $v != null and ($v | test("\\$\\{\\{") | not)
+               and $pin.value.version != $v and ($pin.value.version | startswith($v + ".") | not) then
+            "rule 2: \($at): step \($a.n) uses \($a.uses), which installs \($a.tool) \($v), and the tools section pins \($pin.key) at \($pin.value.version)"
+          else empty end),
+       # A matched step runs under exactly what its unit declares: no shell
+       # of its own, and no variable the unit and local_ci.env do not set to
+       # the same value.
+       (.steps[] | select(.unit != null) | . as $s
+        | ($map.units[] | select(.id == $s.unit)) as $u
+        | ($map.env + $u.env) as $declared
+        | (if $s.shell != null then
+             "rule 2: \($at): \($s | step_name) sets shell: \($s.shell) for \($s.argv | cmd); a unit is started with no shell"
+           else empty end),
+          ($s.env[] | . as $e
+           | if ($declared | has($e.name) | not) then
+               "rule 2: \($at): \($s | step_name) runs unit \($u.id) with \($e.name)=\($e.value) (\($e.from)), and unit \($u.id) declares no \($e.name) in its env or in local_ci.env"
+             elif $declared[$e.name] != $e.value then
+               "rule 2: \($at): \($s | step_name) runs unit \($u.id) with \($e.name)=\($e.value) (\($e.from)), and unit \($u.id) declares \($e.name)=\($declared[$e.name])"
+             else empty end)),
        (.steps[]
         | if .kind == "inline" then
             "rule 2: \($at): \(step_name) is an inline step (\(.why)), not one call of a repository script: \(.text | .[0:120])"
@@ -171,6 +213,15 @@ def list: if . == null then "none" else tojson end;
        elif ($j.platforms | index("macos")) != null and $u.class != "per-platform" then
          "rule 4: \($j.workflow): job \($j.job) has a macOS leg and runs unit \($id), whose class is \($u.class); a job with a macOS leg runs only per-platform units"
        else empty end),
+    ($jobs[] | . as $j
+     | [.steps[] | select(.unit != null) | .unit] | unique | .[] as $id
+     | (if ($j.runners.extra | length) > 0 then
+          "rule 4: \($j.workflow): job \($j.job) runs unit \($id) under a matrix dimension other than the runner (\($j.runners.extra | join(", "))); a unit has one leg per platform and no other"
+        else empty end),
+       ($j.runners.labels[]
+        | select((test("ubuntu|linux|macos"; "i") | not) and (test("\\$\\{\\{") | not)
+                 and (. as $l | ["self-hosted", "x64", "arm64", "arm"] | index($l)) == null)
+        | "rule 4: \($j.workflow): job \($j.job) runs unit \($id) on the runner \(.), which is neither Linux nor macOS; the classes cover those two platforms")),
     ($map.units[] | select(.class == "per-platform") | . as $u
      | [$runs[] | select(.unit == $u.id)] as $mine
      | select(($mine | length) > 0)
