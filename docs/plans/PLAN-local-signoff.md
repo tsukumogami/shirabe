@@ -581,6 +581,24 @@ groups in step 2 are offered together, so each pause asks for as few merges as
 the order allows. The token check in Issue 11 needs the maintainer to have
 granted the permission, and nothing else from outside the plan.
 
+**koto's workflow layout changed after this plan was written.** koto's main
+pull-request workflow is now six jobs and the aggregator (`tests`,
+`static-checks`, `debug-suites`, `msrv`, `release-suites`,
+`cloud-integration`, `validate`). The individual checks are entries in
+`scripts/ci/static-checks.list`, `debug-suites.list` and `release-suites.list`,
+run by `scripts/ci/run-suites.sh`; the two plugin workflows are one job each
+with their own list; the aggregator requires exact success from five jobs; and
+`scripts/check-workflow-reservations.sh` with `run-suites_test.sh` pins the
+list entries. Issues 8 to 10 and 14 to 16 are detailed against that layout
+before they start: a coverage unit in koto is a list entry, not a job, so the
+drift check has to read the list files a job runs, an entry script per unit
+may already exist as a list entry, and a job that holds entries of more than
+one platform class can't be skipped by a job-level condition alone. How a
+signoff skips entries inside a shared job (a condition on the whole job using
+its most restrictive class, or the suite runner reading which classes are
+covered) is decided in the design before Issue 14, and the design is amended
+then.
+
 **Parallel work**: Issues 3 and 4 after Issue 2; the shirabe coverage chain
 and the koto equality chain after Issue 5; Issues 12 and 13 after Issue 11;
 Issues 14 and 15 after Issue 12 (Issue 14 also waits for Issue 13).
