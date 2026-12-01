@@ -147,8 +147,9 @@ From the requirements:
   costs; the seat view opens only files of sessions in its tree (R3, R6, R29).
 - **Nothing written, nothing networked.** No koto write, no agent asked, no
   template change, no network call, no niwa dependency (R28, R30, R32). The
-  one skill change is `seat-read.sh` becoming a wrapper over
-  `shirabe seat read`, so the script reads without writing (Decision Outcome).
+  one skill change, `seat-read.sh` becoming a wrapper over
+  `shirabe seat read` so the script reads without writing (Decision Outcome),
+  is left to the seat design's plan, which adds the script.
 - **Exact data-change signal.** `change_token` covers exactly the files the
   read opened plus, for the listing, the candidate-name set; a torn read is
   reported, not retried silently (R19).
@@ -738,7 +739,8 @@ a file, starts a koto process or opens a network connection.
 
 Outside the crate: the reference page `docs/guides/dashboard-document.md`,
 the golden documents under `crates/shirabe/tests/fixtures/dashboard/`, and the
-seat design's `seat-read.sh` becoming a wrapper over `shirabe seat read`.
+seat design's `seat-read.sh` becoming a wrapper over `shirabe seat read`,
+which the seat design's plan carries.
 
 ### Key Interfaces
 
@@ -893,6 +895,12 @@ in a public document too, as the PRD's Known Limitations accept. Under
 holder) reads `withheld` unless that session's own row is classified public in
 the same read; under `--session` the dispatcher's row is classified from the
 `record/holdings` read it already makes, and is withheld if that read fails.
+When the dispatcher is withheld, its `record/holdings` row is a withheld row's
+file and leaves the public ledger, so the session's `verified_head`, whose only
+source is that row, reads `withheld` in the same withheld form as every other
+withheld fact: its value is `withheld`, never null and never the head the row
+holds, with the time and source of its pull request entry's link, the public
+row that refers to it, and never a value read from the withheld row.
 Under `--public`, free-text cells of public rows (next step, decision text,
 unit, branch, `writer`) are matched after removing zero-width and
 bidirectional characters, applying NFKC and folding ASCII case, against every
@@ -946,7 +954,10 @@ The seat design's rules over the read seam, and `shirabe seat read`, with a
 conformance test that runs them against the seat design's fixtures. The
 rules that need only file reads (name, role, parent, unit, entry-point skill)
 land here; the holder count, which needs the chain walk, reads
-`required_read_missing` until Phase 4's pin move.
+`required_read_missing` until Phase 4's pin move. `shirabe seat read` waits on
+the seat design's acceptance, since its rules and fixtures can change until
+then, and making `seat-read.sh` its wrapper is left to the seat design's plan,
+which adds the script.
 
 Deliverables:
 - `src/seat.rs`, `shirabe seat read`

@@ -4,8 +4,9 @@ status: Active
 execution_mode: multi-pr
 split_mode_source: default
 split_rationale: |
-  Hard Constraint. Steps 5 and 6 can't land until koto releases the crate
-  walk (tsukumogami/koto#662, with the reports read in tsukumogami/koto#666)
+  Hard Constraint. Step 5 can't land until koto releases the crate walk
+  (tsukumogami/koto#662), nor Step 6 until the reports read
+  (tsukumogami/koto#666) is in the pinned crate,
   and shirabe moves its crate pin to it, so they can't share a pull request
   with the steps that run on today's koto. Each earlier step also lands
   something an operator can run on its own.
@@ -35,7 +36,7 @@ design is `docs/designs/DESIGN-shirabe-dashboard-read.md`; the acceptance
 criteria every step is checked against are in
 `docs/prds/PRD-shirabe-dashboard-read.md`.
 
-**The first shippable slice runs on today's koto.** Steps 1 and 2 are the
+**The first shippable slice runs on today's koto.** Steps 1 and 2 cover the
 design's Phases 1 and 2: the document, its reference page, the read seam, the
 ledger, the visibility lists and a working `shirabe dashboard --session
 <name>`, which needs none of the unbuilt koto reads. Step 3 is Phase 3, the
@@ -81,14 +82,14 @@ Each step lands in its own pull request, after the steps it depends on.
 **Acceptance Criteria**:
 
 - [ ] On a fixture store where no seat exists, `shirabe dashboard --session <worker session> --json` exits 0 and prints exactly one JSON document on stdout, with nothing before or after it, whose `kind` is `session`, `host` is the machine id in the fixture's koto config, `store` is `local`, `visibility` is `full`, `sessions_not_read` is 0, and whose section holds `name` (the koto session name), `visibility` (`unknown`, since no visibility list exists yet on this fixture), and the facts `template` (the template the session opened from), `state` (its workflow state under its real name), `last_write` (its latest event's time), `dispatcher`, `assistant_session_id`, `documents` and `pull_requests`.
-- [ ] A worker session whose `dispatched-by` link names its coordinator's holder has `dispatcher` holding that holder's koto session name; a hand-started session with no such link has `dispatcher` null with absent reason `waits on later work`, never "none", "not recorded" or an empty string; and the fixture's assistant session ids appear only as values of `assistant_session_id` facts, never as `name` or `dispatcher`.
+- [ ] A worker session whose `dispatched-by` link names its coordinator's holder has `dispatcher` holding that holder's koto session name; a hand-started session with no such link has `dispatcher` null with absent reason `waits on later work`, never "none", "not recorded" or an empty string; and the fixture's assistant session ids appear only as values of `assistant_session_id` facts, never as `name` or `dispatcher`; and no output, in either print, contains "dispatched by hand" or "started by a person".
 - [ ] For a session whose `pr_url` names a pull request and whose `PLAN_DOC` is `docs/plans/PLAN-x.md`, `pull_requests` holds one entry with `link` that URL, `source_key` `pr_url`, source "a session context key with its koto writer" and `recorded_at` the key's write time, and `merged` null with `waits on later work`; `documents` holds one entry with `path` `docs/plans/PLAN-x.md`, `kind` `plan`, `relation` `worked_from`, `path_reduced` false, `status` null with `not recorded`, and source "the session's own log". A session that produced nothing has `documents` and `pull_requests` whose values are `[]`, and exits 0.
-- [ ] Of three worker sessions with pull requests: one whose dispatcher's `record/holdings` row holds verified head `abc1234` for the same link has `verified_head` `abc1234` sourced from the coordinator's record; one whose row's verified head is empty and one with no dispatcher each have `verified_head` null with `not recorded`; and with `git` and `gh` stand-ins first on PATH, neither logs a call, so no pull request comes from a branch, a checkout or GitHub.
+- [ ] Of three worker sessions with pull requests: one whose dispatcher's `record/holdings` row holds verified head `abc1234` for the same link has `verified_head` `abc1234` sourced from the coordinator's record; one whose row's verified head is empty and one with no dispatcher each have `verified_head` null with `not recorded`; the dispatcher's `record/holdings` is opened whenever the session has a dispatcher, with or without pull requests, in `full` mode as under `--public`; and with `git` and `gh` stand-ins first on PATH, neither logs a call, so no pull request comes from a branch, a checkout or GitHub.
 - [ ] A session whose `pr_url` and `home_pr` name the same pull request lists it once, with `source_key` the more recently written key, and `home_pr` when both were written at the same time; a context key outside `pr_url`, `home_pr` and `PLAN_DOC` that holds a pull request link or a document path adds no entry; and entries sort by link or path ascending in byte order.
 - [ ] Every fact in the document is an object with exactly the keys `value`, `recorded_at`, `list_time`, `source`, `absent`, `unreadable`, `koto_state` and `mark`; exactly one of `value`, `absent` and `unreadable` is non-null; `recorded_at` is null exactly when `value` is; every fact's `source` is one of R15's seven, null `value` or not; `name`, `visibility`, `path_reduced`, `source_key` and `relation` are bare JSON values; and the envelope's `read_at` is a UTC time. On the fixture, `template`, `state` and `last_write` each carry source "the session's own log" and `recorded_at` the time of the record they come from (the header for `template`, a log event for the other two), which differ from one another and from `read_at` by amounts the fixture fixes; `dispatcher` carries the source the reference page gives the `dispatched-by` link and the time the link was written, and `assistant_session_id` the source and time of the record that holds it; a test asserts each of these by fact name, so stamping every fact with `read_at`, or giving every fact one source, fails. With the session's last event stamped an hour after the producer's clock, `last_write` carries that time as recorded, not clamped to `read_at`. The same test asserts by name that the `documents` entry's `path` carries the time of the log event that set `PLAN_DOC`, `verified_head` carries the write time of the holdings row it comes from and the coordinator-record source, and each null fact (`merged`, a document's `status`) carries the source the reference page names for it, so stamping any of them with `read_at` fails.
 - [ ] On a local store, with the session's log deleted, the command exits 0 with a section holding its `name` and `visibility` and every fact, `documents` and `pull_requests` included, null with unreadable reason `log missing`, and with `complete: false` and `incomplete_reasons` `["unreadable"]`; an interior log line that doesn't parse, with complete lines after it, gives `log malformed` the same way; a final line with no newline yet is not consumed, so the section reads from the lines before it with `complete: true`. A session last written 30 days ago reads in full with `complete: true`, `sessions_not_read: 0` and `incomplete_reasons` `[]`.
 - [ ] Two runs for one session with no write between them print the same `change_token` and different `read_at`; an event appended to that session's log changes it, and so does a new `pr_url` value written with no new log event; a write to an unrelated session doesn't change it, and neither does writing, in the same session, a context key the section doesn't read (one outside `pr_url`, `home_pr` and `PLAN_DOC`) written with no new log event, or a file in its directory the read doesn't open; the ledger's store paths equal the stand-in's list of paths it looked up (read, found absent or unreadable); and replacing the session's files with identical bytes under a new inode and modification time, as a cloud pull does, doesn't change it. Each of these changes the token while the printed document stays byte-identical apart from `read_at` and `change_token`: a same-size in-place rewrite of an already-read log line that changes a byte no fact prints, and a header rewritten by rename that changes a byte no fact prints. Raising `schema_revision` alone, with the store untouched, leaves the token unchanged. Appending a final log line with no newline yet, between the read and the recheck, leaves the token unchanged and adds no `changed during read`, and completing that line with its newline changes the token, so a token over the whole log file fails. A new verified head in the dispatcher's `record/holdings` row changes the token, and written between the read and the recheck it gives `changed during read`. A token computed from the printed document, with or without `read_at`, fails this criterion. Every case in this criterion also runs through the production reader over a copy of the fixture store, on a fixture state that includes an absent `home_pr` and a final log line with no newline, and the production reader's token equals the stand-in's for the same fixture state.
-- [ ] With the stand-in changing one input between the read that consumed it and the recheck, for each class of file the ledger holds (an event appended to the log, a same-size in-place rewrite of an already-read log line, a new value for each of the `pr_url` and `home_pr` context keys and the `PLAN_DOC` variable, a changed `dispatched-by` link, and the header rewritten by rename), the document has `complete: false` with `changed during read` in `incomplete_reasons` and the command exits 0. The stand-in's call log shows each assembly read made exactly once, so no fact was re-read or retried; the recheck re-stats every ledger file and re-hashes only the one whose stat moved. The same run with nothing changed has `complete: true` and a recheck that re-hashes nothing. With `home_pr` absent and the `dispatched-by` link absent when the read looks for them, writing either one before the recheck gives `complete: false` with `changed during read`, so a ledger that keeps no entry for a path it found absent fails. Replacing a ledger file with identical bytes under a new inode between the read and the recheck re-hashes that file and leaves `complete: true`, so a recheck that treats any stat change as torn fails. Every case in this criterion, the absent paths, the unfinished last line and the identical bytes included, also runs through the production reader over a copy of the fixture store, with a test-build hook that applies each change after assembly and before the recheck, and gives the same `complete` and `incomplete_reasons` as through the stand-in.
+- [ ] With the stand-in changing one input between the read that consumed it and the recheck, for each class of file the ledger holds (an event appended to the log, a same-size in-place rewrite of an already-read log line, a new value for each of the `pr_url` and `home_pr` context keys and the `PLAN_DOC` variable, a changed `dispatched-by` link, and the header rewritten by rename), the document has `complete: false` with `changed during read` in `incomplete_reasons` and the command exits 0. The stand-in's call log shows each assembly read made exactly once, so no fact was re-read or retried; the recheck re-stats every ledger file and re-hashes only the one whose stat moved. The same run with nothing changed has `complete: true` and a recheck that re-hashes nothing. With `home_pr` absent and the `dispatched-by` link absent when the read looks for them, writing either one before the recheck gives `complete: false` with `changed during read`, so a ledger that keeps no entry for a path it found absent fails. Replacing a ledger file with identical bytes under a new inode between the read and the recheck re-hashes that file and leaves `complete: true`, so a recheck that treats any stat change as torn fails. Every case in this criterion, the absent paths, the unfinished last line and the identical bytes included, also runs through the production reader over a copy of the fixture store, with a test-build hook that applies each change after assembly and before the recheck and sets the changed file's modification time forward explicitly, and gives the same `complete` and `incomplete_reasons` as through the stand-in.
 - [ ] A snapshot of the fixture store's tree (every file and directory, with each file's size, modification time and SHA-256 and each directory's modification time, so a lock or temporary file created and removed inside the store fails) taken before ten runs, which include an `unknown_name` and a `store_unreadable` run, equals the one taken after, for a local store, a cloud host's local mirror (where the document's `store` reads `local mirror`) and a store from before koto's last migration; a koto stand-in first on PATH logs no call across those runs; the same runs with network access blocked print the same documents once `read_at` is removed; and `git status` of the shirabe checkout shows no change to skills or templates.
 - [ ] A name the store doesn't hold exits 4 and, under `--json`, prints an error document with `code` `unknown_name` whose message names it; a session of this host whose name isn't seat-shaped, a seat-shaped session another machine recorded, and, on a local mirror, a session that records no machine each exit 4 with a document identical to the absent name's apart from the name and `read_at`.
 - [ ] With the store root unreadable, and with koto configured for the cloud bucket and no local mirror present, the command exits 3 with `code` `store_unreadable`; every error document, including `unknown_name` and `usage`, holds exactly `schema_version`, `schema_revision`, `kind` (`error`), `read_at`, `visibility` (`full`), `code` and `message`, in that order.
@@ -102,7 +103,7 @@ Each step lands in its own pull request, after the steps it depends on.
 
 **Dependencies**: None
 
-**Files**: `crates/shirabe/src/koto_store.rs`, `crates/shirabe/src/seat.rs` (the seat-name shape test only; Step 3 adds the seat rules), `crates/shirabe/src/main.rs`, `crates/shirabe/src/dashboard/`, `crates/shirabe/tests/dashboard_session.rs`, `crates/shirabe/tests/fixtures/dashboard/`, `docs/guides/dashboard-document.md`, `README.md`
+**Files**: `crates/shirabe/Cargo.toml` (serde's derive feature, and a library target the compile-fail tests build against), `crates/shirabe/src/koto_store.rs`, `crates/shirabe/src/seat.rs` (the seat-name shape test only; Step 3 adds the seat rules), `crates/shirabe/src/main.rs`, `crates/shirabe/src/dashboard/`, `crates/shirabe/tests/dashboard_session.rs`, `crates/shirabe/tests/fixtures/dashboard/`, `docs/guides/dashboard-document.md`, `README.md`
 
 **Type**: code
 
@@ -194,20 +195,29 @@ session-level part of AC50.
   read fails, and shows the dispatcher's name only when every repository
   they name is public; a dispatcher holding `example/both`, and one whose
   holdings name no repository, are each tested. A withheld fact holds
-  `withheld` as its value with the source of the full-mode fact, and the
-  full-mode fact's `recorded_at` when that fact has a value; when the
-  full-mode fact is null (a failed holdings read, an empty verified head),
-  `recorded_at` stays null, which the reference page states as the withheld
-  form's one exception to the fact rule, and a failed holdings read behind a
-  withheld dispatcher adds no `unreadable` to `incomplete_reasons`. The human print of the same run shows `withheld` exactly where the
+  `withheld` as its value, never null, with a `recorded_at` and source that
+  belong to the public row that refers to it and never to the withheld row:
+  `dispatcher` keeps its `dispatched-by` link's write time and source, and a
+  withheld `verified_head` takes the `recorded_at` and source of its pull
+  request entry's `link` fact. A failed holdings read behind a withheld
+  dispatcher adds no `unreadable` to `incomplete_reasons`, and the
+  `--public` document is byte-identical, once `read_at` is removed, whether
+  the withheld dispatcher's row holds a verified head, holds an empty one,
+  can't be read, or gets a new one. The human print of the same run shows `withheld` exactly where the
   `--json` document holds it and nowhere else. With the dispatcher withheld,
   its `record/holdings` row is a withheld row's file and leaves the public
   ledger, so the public session's `verified_head`, whose only source is that
-  row, reads `withheld` in that form; a new
+  row, reads `withheld` in that form, as the design's Data Flow ("Every
+  command, after the reads") states; a public session whose dispatcher is
+  private, with a verified head recorded in that row, prints `withheld` as
+  `verified_head`'s value in the `--json` document and the human print, and
+  no part of that head appears anywhere in either, so an implementation that
+  shows the head, or prints null in its place, fails; a new
   verified head written to that row leaves the public token unchanged and,
   between the read and the recheck, adds no `changed during read`, while the
   same write in `full` mode does both. With the dispatcher public, the row
-  stays in the ledger and a new verified head changes the public token.
+  stays in the ledger and a new verified head changes the public token. The
+  `full` and `--public` tokens for the same store differ.
 - [ ] Step 1's compile-fail test extends to the human renderer: handing it
   a document that didn't pass through `redact` fails to compile. Step 1's
   `redact` counter records exactly one call per run for the human print,
@@ -220,6 +230,13 @@ session-level part of AC50.
   the rows' visibility classes, `read_at`, `change_token`, `complete`,
   `incomplete_reasons` and the envelope's `visibility`, so a `withheld` value produced by assembly or
   by the list classification, before `redact` runs, fails this criterion.
+  A test-build hook also captures the `Published` value `redact` returns
+  under `--public` and `--public --json`: it already holds `withheld`
+  wherever the printed document does (the dispatcher, `verified_head`, each
+  matched free-text cell), and the `--json` bytes equal a serde
+  serialization of that captured value plus a newline, computed in the test
+  without calling `to_bytes`, so a renderer that withholds by reading the
+  envelope's `visibility` fails this criterion.
 - [ ] Under `--public`, a public session's free-text cells (the context
   key's `writer` among them) read `withheld` in both outputs when they name
   the withheld dispatcher's session name (also with a zero-width character
@@ -256,7 +273,7 @@ session-level part of AC50.
   its page-derived goldens (byte for byte once `read_at` and
   `change_token` are masked) and its fact rule (exactly one of `value`,
   `absent` and `unreadable` non-null, `recorded_at` null exactly when
-  `value` is, apart from the withheld form's exception above) apply to the `--public` session document and the `--public`
+  `value` is) apply to the `--public` session document and the `--public`
   `unknown_name` document as well, so a public path that re-sorts keys or
   drops a withheld fact's time fails.
 
@@ -283,7 +300,7 @@ with the fixture store, run `shirabe dashboard --session <fixture name>
 
 ### Step 3: `shirabe seat read <session>` prints the seat design's `seat_` fields from file reads, writing nothing to koto
 
-Once `docs/designs/DESIGN-coordinator-seat-and-role.md` is accepted, the seat rules run in Rust over the read seam and match the seat design's expected `seat_` output on its fixtures, with the holder count reading `required_read_missing` until the crate walk is pinned.
+Once `docs/designs/DESIGN-coordinator-seat-and-role.md` is accepted (the dashboard design's Phase 3 names that wait, and leaves the `seat-read.sh` wrapper to the seat design's plan), the seat rules run in Rust over the read seam and match the seat design's expected `seat_` output on its fixtures, with the holder count reading `required_read_missing` until the crate walk is pinned.
 
 ### Step 4: `shirabe seats` and `shirabe dashboard <seat>` exit 3 `required_read_missing` naming `session names`, and Tab offers nothing, until the crate walk is pinned
 
@@ -299,7 +316,7 @@ The seat view walks the reports read (tsukumogami/koto#666) from the named seat,
 
 ## Implementation Sequence
 
-The steps run in order. Step 4 needs only Step 1 and can run beside Step 2;
+The steps run in dependency order. Step 4 needs only Step 1 and can run beside Step 2;
 Step 3 needs Step 1 and the seat design's acceptance; Step 5 needs Steps 2, 3
 and 4 and the koto floor, since its `--public` listing uses Step 2's lists and
 redaction and its pin move turns on Step 3's holder count; Step 6 needs Step 5.
@@ -336,9 +353,9 @@ a conformance test against that design's fixtures. That design is still
 Proposed, so its rules and fixtures can still change, and Step 3 waits on its
 acceptance as an external dependency, the way Steps 5 and 6 wait on the koto
 floor. `skills/coordinate/scripts/seat-read.sh` isn't in the tree yet either.
-The dashboard design counts making that script a wrapper over `shirabe seat
-read` as part of this feature; this plan leaves the wrapper to whichever plan
-adds the script, the seat design's own, and doesn't carry it.
+The dashboard design's Phase 3 says `shirabe seat read` waits on the seat
+design's acceptance and leaves making that script its wrapper to the seat
+design's plan, which adds the script, so this plan doesn't carry it.
 
 **Where each PRD acceptance criterion is met.** A criterion that spans the
 three commands is met in parts: Steps 1 and 2 meet its `--session` part, and
@@ -352,8 +369,8 @@ the floor.
 | 2 | AC16, AC29, AC45, AC50 (a session's class), AC51, AC60, AC61, AC69, AC78 (each for `--session`) | today's koto |
 | 3 | AC47 (the `seat_` fields equal the seat reader's) | today's koto, and the seat design accepted |
 | 4 | AC25 (exit 3 `required_read_missing`), AC27 (completion), AC59, AC60 (the other commands) | today's koto |
-| 5 | AC1, AC2, AC3, AC4, AC5, AC10, AC14 (the dispatcher case), AC15, AC16, AC18, AC20, AC26, AC27, AC29, AC30, AC31, AC32, AC33, AC36, AC40, AC45, AC41, AC44, AC50, AC51, AC52, AC53, AC54, AC55, AC58, AC62, AC64 (the hand-started dispatcher), AC65, AC66, AC70, AC72, AC73, AC77, AC78 (the listing and completion parts, and `--session`'s dispatcher once the chain walk is pinned) | the koto floor (Phase 4) |
-| 6 | AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14, AC15, AC16, AC17, AC18, AC19, AC20, AC21, AC23, AC24, AC25 (exit 4), AC26, AC27, AC29, AC30, AC32, AC33, AC34, AC35, AC36, AC37, AC38, AC39, AC40, AC41, AC42, AC43, AC44, AC45, AC46, AC47, AC51, AC52, AC53, AC55, AC56, AC57, AC58, AC61, AC62, AC63, AC66, AC67, AC70, AC72, AC74, AC75, AC76, AC78 (the seat-view parts) | the koto floor (Phase 4), including the reports read |
+| 5 | AC1, AC2, AC3, AC4, AC5, AC10, AC14 (the dispatcher case), AC15, AC16, AC18, AC20, AC26, AC27, AC29, AC30, AC31, AC32, AC33, AC36, AC40, AC45, AC41, AC44, AC50, AC51, AC52, AC53, AC54, AC55, AC58, AC60, AC62, AC64 (the hand-started dispatcher), AC65, AC66, AC70, AC72, AC73, AC77, AC78 (the listing and completion parts, and `--session`'s dispatcher once the chain walk is pinned) | the koto floor (Phase 4) |
+| 6 | AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14, AC15, AC16, AC17, AC18, AC19, AC20, AC21, AC23, AC24, AC25 (exit 4), AC26, AC27, AC29, AC30, AC32, AC33, AC34, AC35, AC36, AC37, AC38, AC39, AC40, AC41, AC42, AC43, AC44, AC45, AC46, AC47, AC51, AC52, AC53, AC55, AC56, AC57, AC58, AC60, AC61, AC62, AC63, AC66, AC67, AC70, AC72, AC74, AC75, AC76, AC78 (the seat-view parts) | the koto floor (Phase 4), including the reports read |
 | 6, timing run | AC25 (its timing half), AC28 | the floor, and a host with about ten thousand sessions and no other load, not a shared CI runner |
 
 One criterion moves with the pin. Before the floor, Step 1 reports a session
