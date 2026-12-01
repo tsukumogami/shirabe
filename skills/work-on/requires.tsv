@@ -223,4 +223,3 @@ ps	-	-	always
 python3	-	-	always
 #not-a-call-site	skills/work-on/scripts/fixtures/decide-first/testlib.sh	koto	--text	a test fixture sourced by the route suites, never by a run
 #not-a-call-site	skills/work-on/scripts/fixtures/decide-first/testlib.sh	shirabe	--content	a test fixture sourced by the route suites, never by a run
-#not-a-call-site	skills/work-on/scripts/fixtures/decide-first/testlib.sh	shirabe	--what	a test fixture sourced by the route suites, never by a run
