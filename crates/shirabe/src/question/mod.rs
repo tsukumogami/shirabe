@@ -570,13 +570,13 @@ pub fn run(args: QuestionArgs) -> ExitCode {
 // ---------------------------------------------------------------------------
 // Where a command records
 
-/// Run `f` in the session `--in` names or, without it, in the one resolved
-/// for the harness session ([`session::for_write`]). A resolved session is
-/// named in the output as `recorded_in`, with how it was found as
-/// `resolved`; with `--in` the output is what `f` printed.
 /// Run a write in the session `--in` names, else the one resolved for the
-/// harness session, opening its anchor when it has none. `pre` runs first,
-/// so a write refused for its own arguments or koto's version opens nothing.
+/// harness session ([`session::for_write`]), opening its anchor when it has
+/// none. `pre` runs first, so a write refused for its own arguments or koto's
+/// version opens nothing. A write refused after this call opened the anchor
+/// removes it again when it holds no decision ([`discarded`]). A resolved
+/// session is named in the output as `recorded_in`, with how it was found as
+/// `resolved`; with `--in` the output is what `f` printed.
 fn with_in(
     given: &Option<String>,
     pre: impl FnOnce() -> Result<(), Failure>,
@@ -587,8 +587,20 @@ fn with_in(
     }
     pre()?;
     let r = session::for_write(given.as_deref(), None)?;
-    let v = f(&r.name)?;
+    let v = f(&r.name).map_err(|e| discarded(e, &r))?;
     Ok(annotate(v, &r))
+}
+
+/// A write that failed in an anchor it opened: remove the anchor when it
+/// holds nothing ([`session::discard_unused`]) and say so on the failure as
+/// `anchor_removed`, naming it. A failure in any other session is returned
+/// unchanged.
+fn discarded(f: Failure, r: &session::Resolved) -> Failure {
+    if session::discard_unused(r) {
+        f.with("anchor_removed", json!(r.name))
+    } else {
+        f
+    }
 }
 
 /// Run a write only an existing session can make: one recorded by the
@@ -2601,7 +2613,7 @@ fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
             if r.check.as_deref() == Some("record") || r.check.as_deref() == Some("call") {
                 f.message = format!("{} The owner's answer cannot be verified from this session, and {} is still open. {RELAYED}", f.message, a.identity);
             }
-            return Err(f);
+            return Err(discarded(f, &resolved));
         }
     };
     let entry = rec
