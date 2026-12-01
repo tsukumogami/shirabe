@@ -115,6 +115,9 @@ skills/work-on/scripts/verification-route_test.sh
 # The verification runner and verdict against git fixtures and a
 # koto stand-in; its real-koto case skips without koto.
 skills/work-on/scripts/run-verification_test.sh
+# The library the runner sources, alone: jq, ps and awk, a koto stub that
+# must not be called, and no repository, so every case runs on the floor.
+skills/work-on/scripts/verification-lib_test.sh
 # The suite's host pool: the shipped action's fields and the launcher's
 # --hold run on the floor, against git fixtures; the queue cases drive a
 # real koto and skip without one that has pools.
@@ -214,6 +217,7 @@ cost: skills/work-on/scripts/ci-none-declared_test.sh 6
 cost: skills/work-on/scripts/offload-canary-routes_test.sh 5
 cost: skills/work-on/scripts/step-detail-check_test.sh 4
 cost: skills/work-on/scripts/fix-kind_test.sh 4
+cost: skills/work-on/scripts/verification-lib_test.sh 4
 cost: skills/work-on/scripts/ci-cancel-after-merge_test.sh 3
 cost: skills/work-on/scripts/check-staleness_test.sh 3
 cost: skills/work-on/scripts/verification-deferral_test.sh 2

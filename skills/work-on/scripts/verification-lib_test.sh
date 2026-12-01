@@ -1,0 +1,413 @@
+#!/usr/bin/env bash
+# verification-lib_test.sh -- does verification-lib.sh load, validate and
+# select on a map, and bound one command, with nothing but itself?
+#
+# run-verification.sh's own suites drive the library through the supervisor.
+# This one sources the library alone, as another runner of the map would, and
+# calls each function by name: the loader, the selector, and the execution of
+# one argument array under a deadline. It also holds what a second caller
+# relies on and the supervisor never shows: that sourcing is silent and sets
+# no option, that the library needs no session, no koto and no repository,
+# and that a command past its deadline takes its children with it.
+#
+# Usage: verification-lib_test.sh
+# Exit codes: 0 all pass, 1 any failed, 2 a missing tool.
+#
+# Bash 3.2: no associative arrays, no mapfile.
+
+set -uo pipefail
+
+SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
+LIB="$SCRIPT_DIR/verification-lib.sh"
+
+for tool in jq ps awk; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "verification-lib_test: $tool is not on PATH" >&2; exit 2; }
+done
+
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { echo "PASS: $*"; PASS_COUNT=$((PASS_COUNT+1)); }
+fail() { echo "FAIL: $*"; FAIL_COUNT=$((FAIL_COUNT+1)); }
+
+WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/verification-lib-test.XXXXXX") || exit 2
+# Anything a failed case left running goes with the directory.
+LEFT_PIDS=""
+cleanup() {
+    local p
+    for p in $LEFT_PIDS; do kill -KILL "$p" 2>/dev/null; done
+    rm -rf "$WORKDIR"
+}
+trap cleanup EXIT
+
+# alive <pid>: 0 while the process exists.
+alive() { kill -0 "$1" 2>/dev/null; }
+
+# gone <pid>: 0 once the process is gone, waiting up to three seconds for a
+# killed one to leave the table.
+gone() {
+    local i=0
+    while alive "$1" && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+    ! alive "$1"
+}
+
+echo "--- sourcing"
+# A fresh shell with no supervisor variable set: nothing on either output.
+SOURCED=$(env -i PATH="$PATH" bash -c '. "$1"' _ "$LIB" 2>&1)
+RC=$?
+if [ "$RC" -eq 0 ] && [ -z "$SOURCED" ]; then pass "sourcing alone in a fresh shell exits 0 and prints nothing"
+else fail "sourcing alone: rc $RC, output [$SOURCED]"; fi
+SOURCED=$(env -i PATH="$PATH" bash -uc '. "$1"' _ "$LIB" 2>&1)
+RC=$?
+if [ "$RC" -eq 0 ] && [ -z "$SOURCED" ]; then pass "sourcing under set -u exits 0 and prints nothing"
+else fail "sourcing under set -u: rc $RC, output [$SOURCED]"; fi
+
+OPTS_BEFORE="$-:$(set -o | tr -s ' \t' ' ' | tr '\n' ',')"
+# shellcheck source=verification-lib.sh
+. "$LIB" || { echo "verification-lib_test: could not source verification-lib.sh" >&2; exit 1; }
+OPTS_AFTER="$-:$(set -o | tr -s ' \t' ' ' | tr '\n' ',')"
+if [ "$OPTS_BEFORE" = "$OPTS_AFTER" ]; then pass "sourcing changes no shell option"
+else fail "sourcing changed the shell options"; fi
+
+for fn in verification_map_load verification_map_validate verification_map_select \
+    verification_exec verification_exec_stop verification_exec_resolve verification_exec_probe_scope; do
+    if [ "$(type -t "$fn")" = function ]; then pass "the library defines $fn"
+    else fail "the library does not define $fn"; fi
+done
+
+echo "--- the map loader"
+MAPS="$WORKDIR/maps"
+mkdir -p "$MAPS"
+cat > "$MAPS/good.json" <<'EOF'
+{
+  "schema": "shirabe-verification-map/v1",
+  "commands": {
+    "unit": {"run": ["bin/unit.sh", "--all"], "timeout_secs": 60},
+    "each-skill": {"run": ["bin/skill.sh"], "each": "skills/*", "max_procs": 8,
+                   "hosted": [{"workflow": ".github/workflows/gate.yml", "job": "gate", "runs": "skill {skill}"}]},
+    "fallback": {"run": ["bin/fallback.sh"]}
+  },
+  "entries": [
+    {"paths": ["src/**"], "commands": ["unit"]},
+    {"paths": ["skills/**"], "commands": ["each-skill"]}
+  ],
+  "default": ["fallback"]
+}
+EOF
+OUT=$(verification_map_load "$MAPS/good.json" 2>"$WORKDIR/load.err")
+RC=$?
+if [ "$RC" -eq 0 ] && [ ! -s "$WORKDIR/load.err" ] \
+    && [ "$(printf '%s' "$OUT" | wc -l | tr -d ' ')" = 0 ] \
+    && printf '%s' "$OUT" | jq -e '.schema == "shirabe-verification-map/v1" and (.commands | length) == 3' >/dev/null; then
+    pass "the loader prints a valid map, compact, on one line"
+else
+    fail "loading a valid map: rc $RC, out [$OUT], stderr [$(cat "$WORKDIR/load.err")]"
+fi
+
+# refused <label> <file> <text the reason must hold>
+refused() {
+    local out rc
+    out=$(verification_map_load "$2" 2>"$WORKDIR/load.err")
+    rc=$?
+    if [ "$rc" -eq 1 ] && [ -z "$out" ] && grep -qF -- "$3" "$WORKDIR/load.err"; then
+        pass "the loader refuses $1"
+    else
+        fail "$1: rc $rc, out [$out], stderr [$(cat "$WORKDIR/load.err")]; wanted rc 1 naming [$3]"
+    fi
+}
+jq '.schema = "shirabe-verification-map/v2"' "$MAPS/good.json" > "$MAPS/v2.json"
+refused "another schema string" "$MAPS/v2.json" "schema is not shirabe-verification-map/v1"
+jq 'del(.schema)' "$MAPS/good.json" > "$MAPS/noschema.json"
+refused "a map with no schema" "$MAPS/noschema.json" "schema is not shirabe-verification-map/v1"
+jq '.entries[0].commands = ["nope"]' "$MAPS/good.json" > "$MAPS/undefined.json"
+refused "an entry naming an undefined command" "$MAPS/undefined.json" "names undefined command ids: nope"
+jq '.commands.unit.run = "bin/unit.sh --all"' "$MAPS/good.json" > "$MAPS/runstring.json"
+refused "a run that is a string, not an array" "$MAPS/runstring.json" "run is not a non-empty array of strings"
+printf '{"schema": ' > "$MAPS/cut.json"
+refused "a file that is not JSON" "$MAPS/cut.json" "not one valid JSON value"
+cat "$MAPS/good.json" "$MAPS/good.json" > "$MAPS/two.json"
+refused "a file holding two JSON values" "$MAPS/two.json" "not one valid JSON value"
+refused "a file that does not exist" "$MAPS/absent.json" "no readable map"
+
+WHY=$(verification_map_validate "$(cat "$MAPS/good.json")")
+RC=$?
+if [ "$RC" -eq 0 ] && [ -z "$WHY" ]; then pass "validating a good map returns 0 and prints nothing"
+else fail "validating a good map: rc $RC, [$WHY]"; fi
+WHY=$(verification_map_validate "$(cat "$MAPS/v2.json")")
+RC=$?
+if [ "$RC" -eq 1 ] && [ "$WHY" = "schema is not shirabe-verification-map/v1" ]; then
+    pass "validating another schema returns 1 with the reason alone"
+else fail "validating another schema: rc $RC, [$WHY]"; fi
+
+echo "--- the path selector"
+MAP=$(verification_map_load "$MAPS/good.json")
+# selects <label> <changed json> <jq filter over the selection>
+selects() {
+    local sel rc
+    sel=$(verification_map_select "$MAP" "$2")
+    rc=$?
+    if [ "$rc" -eq 0 ] && printf '%s' "$sel" | jq -e "$3" >/dev/null; then pass "the selector $1"
+    else fail "$1: rc $rc, selection [$sel]"; fi
+}
+selects "picks an entry's command for a path its glob matches" '["src/a/b.c"]' \
+    '[.invocations[].check] == ["unit"] and .invocations[0].argv == ["bin/unit.sh", "--all"]
+     and .invocations[0].timeout_secs == 60 and .invocations[0].max_procs == 256 and .unmatched == []'
+selects "runs an each row once per changed directory, with its leaf" '["skills/alpha/x.md", "skills/beta/y/z.sh"]' \
+    '[.invocations[].check] == ["each-skill:alpha", "each-skill:beta"]
+     and .invocations[1].argv == ["bin/skill.sh", "beta"] and .invocations[0].max_procs == 8
+     and .invocations[0].hosted[0].job == "gate"'
+selects "falls through to the default for a path no entry matches" '["README.md"]' \
+    '[.invocations[].check] == ["fallback"] and .unmatched == ["README.md"]
+     and .invocations[0].timeout_secs == 1800 and .invocations[0].hosted == []'
+selects "adds the default beside an entry when one path matches nothing" '["src/a.c", "README.md"]' \
+    '[.invocations[].check] == ["unit", "fallback"]'
+selects "selects nothing for no changed path" '[]' '.invocations == [] and .attended == []'
+SEL=$(verification_map_select "$(cat "$MAPS/v2.json")" '["src/a.c"]')
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$(printf '%s' "$SEL" | jq -r '.error')" = "schema is not shirabe-verification-map/v1" ]; then
+    pass "the selector answers a refused map with its error, exit 0"
+else fail "the selector on another schema: rc $RC, [$SEL]"; fi
+
+echo "--- execution: the argument array, as given"
+BIN="$WORKDIR/bin"
+mkdir -p "$BIN"
+cat > "$BIN/args.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "count=$#"
+for a in "$@"; do printf '[%s]\n' "$a"; done
+EOF
+cat > "$BIN/exit.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "to stdout"
+echo "to stderr" >&2
+if read -r line; then echo "read a line"; else echo "stdin at end of file"; fi
+exit "$1"
+EOF
+# The deadline case: a parent that starts a child, records both pids, and
+# sleeps past any limit this suite gives it.
+cat > "$BIN/family.sh" <<'EOF'
+#!/usr/bin/env bash
+sleep 300 &
+echo "$$ $!" > "$1"
+wait
+EOF
+# The process bound: more children than the bound allows.
+cat > "$BIN/crowd.sh" <<'EOF'
+#!/usr/bin/env bash
+i=0
+while [ "$i" -lt 12 ]; do sleep 300 & i=$((i + 1)); done
+echo "$$" > "$1"
+wait
+EOF
+chmod +x "$BIN"/*.sh
+
+LOG="$WORKDIR/args.log"
+# Three arguments: one with spaces, one of shell metacharacters, one a glob
+# that matches files in the directory the command runs in.
+ARGV=("$BIN/args.sh" "two words" '$(touch '"$WORKDIR"'/expanded); echo `id` > x | y' "*")
+(cd "$BIN" && verification_exec 30 64 "$LOG" "${ARGV[@]}")
+RC=$?
+WANT="count=3
+[two words]
+[\$(touch $WORKDIR/expanded); echo \`id\` > x | y]
+[*]"
+if [ "$RC" -eq 0 ] && [ "$(cat "$LOG")" = "$WANT" ] && [ ! -e "$WORKDIR/expanded" ] && [ ! -e "$BIN/x" ]; then
+    pass "an argument array with spaces and metacharacters runs as exactly those arguments"
+else
+    fail "the argument array: rc $RC, log [$(cat "$LOG")]"
+fi
+
+LOG="$WORKDIR/exit.log"
+verification_exec 30 64 "$LOG" "$BIN/exit.sh" 0
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$VL_STATUS" -eq 0 ] && [ "$VL_TIMED_OUT" = false ] && [ "$VL_RUNAWAY" = false ] \
+    && [ -z "$VL_PGID" ] && grep -q '^to stdout$' "$LOG" && grep -q '^to stderr$' "$LOG" \
+    && grep -q '^stdin at end of file$' "$LOG"; then
+    pass "a passing command: status 0, both outputs in the log, standard input at end of file"
+else
+    fail "a passing command: rc $RC, status [$VL_STATUS], log [$(cat "$LOG")]"
+fi
+case "$VL_PID" in
+    ''|*[!0-9]*) fail "VL_PID is not a pid: [$VL_PID]" ;;
+    *) pass "VL_PID names the command's process" ;;
+esac
+verification_exec 30 64 "$LOG" "$BIN/exit.sh" 7
+RC=$?
+if [ "$RC" -eq 7 ] && [ "$VL_STATUS" -eq 7 ] && [ "$VL_TIMED_OUT" = false ] && [ "$VL_RUNAWAY" = false ]; then
+    pass "a failing command returns its own status"
+else
+    fail "a failing command: rc $RC, status [$VL_STATUS]"
+fi
+OPTS_EXEC="$-:$(set -o | tr -s ' \t' ' ' | tr '\n' ',')"
+if [ "$OPTS_EXEC" = "$OPTS_AFTER" ]; then pass "an execution leaves the shell options as they were"
+else fail "an execution changed the shell options"; fi
+
+echo "--- execution: the deadline"
+PIDS="$WORKDIR/family.pids"
+LOG="$WORKDIR/family.log"
+T0=$(date +%s)
+verification_exec 1 64 "$LOG" "$BIN/family.sh" "$PIDS"
+RC=$?
+T1=$(date +%s)
+PARENT=""; CHILD=""
+[ -s "$PIDS" ] && read -r PARENT CHILD < "$PIDS"
+LEFT_PIDS="$LEFT_PIDS $PARENT $CHILD"
+if [ "$RC" -eq 124 ] && [ "$VL_TIMED_OUT" = true ] && [ "$VL_RUNAWAY" = false ] && [ "$VL_STATUS" -ne 0 ]; then
+    pass "a command past a 1 second deadline returns the timeout status"
+else
+    fail "past the deadline: rc $RC, timed_out [$VL_TIMED_OUT], status [$VL_STATUS]"
+fi
+if [ $((T1 - T0)) -le 8 ]; then pass "the deadline returns within a few seconds ($((T1 - T0))s)"
+else fail "the deadline took $((T1 - T0)) seconds"; fi
+if [ -n "$PARENT" ] && [ -n "$CHILD" ] && [ "$PARENT" = "$VL_PID" ]; then
+    pass "the command recorded itself and its child, and VL_PID is the command"
+else
+    fail "the command's pids: parent [$PARENT] child [$CHILD] VL_PID [$VL_PID]"
+fi
+if [ -n "$PARENT" ] && gone "$PARENT"; then pass "the command is gone after the deadline"
+else fail "the command [$PARENT] is still alive after the deadline"; fi
+if [ -n "$CHILD" ] && gone "$CHILD"; then pass "the command's child is gone after the deadline"
+else fail "the command's child [$CHILD] is still alive after the deadline"; fi
+if [ "$VL_DURATION_SECS" -ge 1 ] && [ "$VL_DURATION_SECS" -le 8 ]; then pass "the duration covers the deadline"
+else fail "the duration is [$VL_DURATION_SECS]"; fi
+
+echo "--- execution: the process bound"
+PIDS="$WORKDIR/crowd.pids"
+LOG="$WORKDIR/crowd.log"
+verification_exec 30 4 "$LOG" "$BIN/crowd.sh" "$PIDS"
+RC=$?
+LEADER=""
+[ -s "$PIDS" ] && read -r LEADER < "$PIDS"
+if [ "$RC" -eq 125 ] && [ "$VL_RUNAWAY" = true ] && [ "$VL_TIMED_OUT" = false ]; then
+    pass "a group past max procs returns the runaway status"
+else
+    fail "past max procs: rc $RC, runaway [$VL_RUNAWAY], timed_out [$VL_TIMED_OUT]"
+fi
+if [ "$(vl_count_group "$VL_PID")" -eq 0 ]; then pass "nothing of the runaway group is left"
+else fail "the runaway group still holds $(vl_count_group "$VL_PID") processes"; fi
+[ -n "$LEADER" ] && LEFT_PIDS="$LEFT_PIDS $LEADER"
+
+echo "--- execution: a caller's signal trap"
+# A caller stopped by a signal stops the running command through
+# verification_exec_stop, since the signal itself never reaches the group.
+PIDS="$WORKDIR/stop.pids"
+LOG="$WORKDIR/stop.log"
+(
+    trap 'verification_exec_stop; exit 1' TERM
+    verification_exec 120 64 "$LOG" "$BIN/family.sh" "$PIDS"
+) &
+CALLER=$!
+i=0
+while [ ! -s "$PIDS" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+PARENT=""; CHILD=""
+[ -s "$PIDS" ] && read -r PARENT CHILD < "$PIDS"
+LEFT_PIDS="$LEFT_PIDS $PARENT $CHILD"
+kill -TERM "$CALLER" 2>/dev/null
+wait "$CALLER"
+RC=$?
+if [ "$RC" -eq 1 ] && [ -n "$PARENT" ] && [ -n "$CHILD" ] && gone "$PARENT" && gone "$CHILD"; then
+    pass "a stopped caller's trap stops the command and its child"
+else
+    fail "a stopped caller: rc $RC, command [$PARENT] child [$CHILD] still alive or never started"
+fi
+verification_exec_stop
+RC=$?
+if [ "$RC" -eq 0 ]; then pass "stopping with no command running does nothing"
+else fail "stopping with no command running returned $RC"; fi
+
+echo "--- execution: the program a row names"
+ROOTDIR="$WORKDIR/root"
+mkdir -p "$ROOTDIR/tools" "$WORKDIR/path"
+printf '#!/bin/sh\n' > "$ROOTDIR/tools/run.sh"; chmod +x "$ROOTDIR/tools/run.sh"
+printf '#!/bin/sh\n' > "$ROOTDIR/tools/plain.sh"
+printf '#!/bin/sh\n' > "$WORKDIR/path/vl-test-tool"; chmod +x "$WORKDIR/path/vl-test-tool"
+# resolves <label> <program> <wanted path>
+resolves() {
+    local got rc
+    got=$(PATH="$WORKDIR/path:$PATH" verification_exec_resolve "$ROOTDIR" "$2")
+    rc=$?
+    if [ "$rc" -eq 0 ] && [ "$got" = "$3" ]; then pass "resolves $1"
+    else fail "$1: rc $rc, [$got], wanted [$3]"; fi
+}
+# unresolved <label> <program>
+unresolved() {
+    local got rc
+    got=$(PATH="$WORKDIR/path:$PATH" verification_exec_resolve "$ROOTDIR" "$2")
+    rc=$?
+    if [ "$rc" -eq 1 ] && [ -z "$got" ]; then pass "does not resolve $1"
+    else fail "$1: rc $rc, [$got], wanted a refusal"; fi
+}
+resolves "a path with a slash under the root" tools/run.sh "$ROOTDIR/tools/run.sh"
+resolves "an absolute path as it is" "$BIN/args.sh" "$BIN/args.sh"
+resolves "a bare name through PATH" vl-test-tool "$WORKDIR/path/vl-test-tool"
+unresolved "a file that is not executable" tools/plain.sh
+unresolved "a directory" tools
+unresolved "a path that does not exist" tools/absent.sh
+unresolved "a bare name not on PATH" vl-test-no-such-tool
+
+echo "--- no session, no koto, no repository"
+# An empty directory outside any git repository, a HOME with nothing in it,
+# and a koto that records every call: the library loads and validates a map,
+# selects on it and runs a command there, and leaves no file and no call.
+BARE="$WORKDIR/bare"
+BARE_HOME="$WORKDIR/bare-home"
+STUBS="$WORKDIR/stubs"
+mkdir -p "$BARE" "$BARE_HOME" "$STUBS"
+cat > "$STUBS/koto" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$WORKDIR/koto.calls"
+exit 0
+EOF
+chmod +x "$STUBS/koto"
+if (cd "$BARE" && GIT_CEILING_DIRECTORIES="$WORKDIR" git rev-parse --show-toplevel >/dev/null 2>&1); then
+    fail "the bare directory is inside a git repository, so the case shows nothing"
+else
+    pass "the bare directory is outside any git repository"
+fi
+# shellcheck disable=SC2016 # the script is the inner shell's, read as written
+OUT=$(cd "$BARE" && env -i PATH="$STUBS:$PATH" HOME="$BARE_HOME" GIT_CEILING_DIRECTORIES="$WORKDIR" \
+    bash -uc '
+        . "$1" || exit 90
+        map=$(verification_map_load "$2") || exit 91
+        sel=$(verification_map_select "$map" "[\"src/a.c\"]") || exit 92
+        printf "%s\n" "$sel" | jq -r ".invocations[0].check"
+        verification_exec 30 64 "$3" "$4" one || exit 93
+        cat "$3"
+    ' _ "$LIB" "$MAPS/good.json" "$WORKDIR/bare.log" "$BIN/args.sh" 2>"$WORKDIR/bare.err")
+RC=$?
+WANT="unit
+count=1
+[one]"
+if [ "$RC" -eq 0 ] && [ "$OUT" = "$WANT" ] && [ ! -s "$WORKDIR/bare.err" ]; then
+    pass "the library loads, validates, selects and runs with no repository and no session"
+else
+    fail "in the bare directory: rc $RC, out [$OUT], stderr [$(cat "$WORKDIR/bare.err")]"
+fi
+if [ -z "$(ls -A "$BARE")" ] && [ -z "$(ls -A "$BARE_HOME")" ]; then
+    pass "it writes no session directory and no result file"
+else
+    fail "it left files: [$(ls -A "$BARE")] [$(ls -A "$BARE_HOME")]"
+fi
+if [ ! -e "$WORKDIR/koto.calls" ]; then pass "it makes no koto call"
+else fail "it called koto: $(cat "$WORKDIR/koto.calls")"; fi
+
+echo "--- the supervisor reads the map and runs commands through the library"
+SUP="$SCRIPT_DIR/run-verification.sh"
+if grep -q '^\. "\$LIB_DIR/verification-lib.sh" ||' "$SUP"; then
+    pass "run-verification.sh sources verification-lib.sh"
+else
+    fail "run-verification.sh does not source verification-lib.sh"
+fi
+if grep -qF 'shirabe-verification-map/v1' "$LIB" && ! grep -qF 'shirabe-verification-map/v' "$SUP"; then
+    pass "the map's validation program is in the library alone"
+else
+    fail "the map's schema check is not in the library alone"
+fi
+if grep -q 'set -m' "$LIB" && ! grep -qE 'kill "-\$1" -- "-\$2"|ps -A -o pgid=' "$SUP"; then
+    pass "the process-group execution is in the library alone"
+else
+    fail "run-verification.sh still holds process-group execution code"
+fi
+
+echo
+echo "verification-lib_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
+[ "$FAIL_COUNT" = 0 ]
