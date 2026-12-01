@@ -160,7 +160,7 @@ written out in the design and in the guide Issue 16 delivers.
 
 **Group**: runner
 
-**Goal**: Add `scripts/ci-coverage-lib.sh` (the reader) and `scripts/check-ci-coverage.sh` (the drift check for rules 1 to 6) with one fixture per failing case, document the map's `coverage`, `hosted_only`, `tools` and `local_ci` sections in `skills/work-on/references/verification-map.md`, and add a schema test that the installed supervisor ignores the new sections.
+**Goal**: Add `scripts/ci-coverage-lib.sh` (the reader) and `scripts/check-ci-coverage.sh` (the drift check for rules 1 to 6) with one fixture per failing case, document the map's `coverage`, `hosted_only`, `tools` and `local_ci` sections in `skills/work-on/references/verification-map.md`, and add a schema test that the installed supervisor ignores the new sections. The reader and the documentation describe the sections as the runner from Issues 2 and 3 already reads them: unit fields `id`, `run`, `class`, `reason`, `tools`, `env`, `container`, `tree_only`, `sliced_by`, `paths` and `timeout_secs` as `scripts/local-ci.sh` validates them, the `tools` section as `scripts/local-ci/tools.sh` probes it, and `local_ci.env` and `local_ci.min_free_gb`. Where the reader needs the map loaded or validated it calls `skills/work-on/scripts/verification-lib.sh`, and it shares the runner's field validation instead of restating it. New suites are listed in `scripts/bash-floor/work-on.list` with cost rows.
 
 **Acceptance Criteria**:
 
