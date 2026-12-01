@@ -59,8 +59,9 @@
 # record/meta takes this session as its driver and the new run's own template
 # compat and fingerprint in place of the predecessor's, its sessions list this
 # session's Claude session id after the predecessor's, and its lineage, when
-# the predecessor held none, is the chain's first run's header session_id
-# (chain_set). Its coordinator row this
+# the predecessor held none, is the chain's first run's header session_id,
+# all in the same write as the driver (chain_set only finishes it on a re-run
+# that found the driver already written). Its coordinator row this
 # session's name (which clears the told set), one takeover entry is
 # appended, and record/meta's takeover_done is written last. Nothing is
 # cancelled, rebound or copied key by key. It prints `outcome=continued`,
@@ -929,9 +930,11 @@ compat_meta() {
 # holds none, is the session_id in the header of the chain's first run, as
 # coord-log.sh chain-start --id reads it; one that can't be read is left for a
 # later start to fill, and one record/meta holds is kept. <carried chain> is
-# the {sessions, lineage} a carry read from its source before core_carry,
-# which rebuilds record/meta without them; each is put back when the run holds
-# none. With `resume` the lineage is left as it is: a resume only puts its
+# the {sessions, lineage} a carry read from its source. The carry and the
+# takeover write the chain themselves, in their own record/meta write (core_carry's
+# chain argument, finish_takeover's first meta_set), so here it is a
+# backstop: it fills only what that write left out, such as a lineage the
+# walk before the carry couldn't read. With `resume` the lineage is left as it is: a resume only puts its
 # caller on the list. Nothing is written when nothing would change, so a
 # re-run writes nothing twice. Returns 1 when record/meta can't be read or
 # written.
@@ -1156,7 +1159,9 @@ successor_clear() {
 # finish_takeover <successor> <predecessor> <yes|no>: the successor's own
 # record changes after the fence, each written once, so a re-run after a crash
 # finishes what is missing: the driver (first, so a re-run knows the run is
-# its own), the run chain (chain_set), the coordinator row naming the caller, which clears the told set,
+# its own, with the run chain in the same write; chain_set after it is the
+# backstop for a re-run that skipped that write), the coordinator row naming
+# the caller, which clears the told set,
 # the role row, the carried successor row when this start is that successor
 # (successor_clear), an import's record/host, one takeover entry, and
 # record/meta's takeover_done last. Then the result.
