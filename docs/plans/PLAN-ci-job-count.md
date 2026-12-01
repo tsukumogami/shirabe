@@ -310,6 +310,9 @@ nothing in shirabe has to merge first.
 - [ ] No workflow file gains a `uses:` reference to an action the repository did not already use, no `runs-on` names a self-hosted or larger runner, and the pull request states the started-job count for its own runs and that the repository's branch protection and ruleset settings are unchanged (PRD R22, R23).
 - [ ] The pull request says that open pull requests must merge `main` after this lands, because the verification map changes.
 - [ ] Must deliver: `ci-static.yml` and `static-checks.list` merged with the verification map entries for `shipped-paths` and `check-status-words` already moved, so the map change for `check-rustfmt` is the only one left (required by Issue 10).
+- [ ] A list entry answers for a recorded job by carrying its name: the job's identifier when it is unique in `scripts/ci/former-filters.tsv`, else `<workflow file stem>/<job>`. The layout guard's `recorded-job` and `list-paths` rules pass on the new list with every absorbed job's row answered (PRD R3).
+- [ ] The layout guard also compares each list entry's events, push paths and recorded conditions (draft-skip, macOS on ready only, koto pin) with the record, not only its pull-request paths: a fixture that drops the `push` event from an entry whose recorded job ran on push, and one that drops a recorded condition, each make the guard fail and name the entry (PRD R3, R4).
+- [ ] `static-checks` does its setup through `.github/actions/setup-suites`, so tsuku and koto install at most once in the job with one retry each, and a `--report-not-run` step reports every entry as `not run` when setup fails (PRD R7).
 
 **Dependencies**: Issue 8
 
