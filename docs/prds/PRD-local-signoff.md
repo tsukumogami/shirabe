@@ -27,8 +27,8 @@ In Progress
 Absorbed [BRIEF-local-signoff](docs/briefs/BRIEF-local-signoff.md); carried in Absorbed Brief.
 
 Amended during design: R25 now sends a pull request that changes the gate's
-own files to the full hosted run, and R27 says where the stricter required
-check differs from today's.
+own files to the full hosted run, and R26, R27 and R29 say that the stricter
+required check applies only once the gate is enabled.
 
 ## Absorbed Brief
 
@@ -316,17 +316,24 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
   or was skipped by a condition that exists today and is on a list of such
   conditions committed in the repository, which the fixture tests read. A
   cancelled job fails it. Every pull-request job is among the jobs it checks.
+  These rules apply once the gate is enabled; before that, R29 holds.
 - **R27. No signoff means the full hosted run.** A pull request from a fork,
   and any pull request without a valid signoff, runs every hosted job that runs
   today, and the required check gives the result it gives today for every run
-  in which each job ended in success or failure. A run with a cancelled job,
-  or a job skipped for a reason not on R26's list, fails the check where today
-  it passes.
+  in which each job ended in success or failure. Once the gate is enabled, a
+  run with a cancelled job, or a job skipped for a reason not on R26's list,
+  fails the check where today it passes. A run cancelled because a newer push
+  superseded it is on a commit that is no longer the pull request's head, so
+  its failed check blocks nothing.
 - **R28. The default branch always gets a full hosted run.** No job is skipped
   on a push to the default branch.
 - **R29. Dormant until the maintainer enables it.** After the gate merges and
   before the maintainer completes the procedure in R33, every hosted job runs
-  for every pull request, including one that carries a valid signoff.
+  for every pull request, including one that carries a valid signoff, and the
+  required check gives exactly the result it gives today for every run,
+  including runs with cancelled or skipped jobs and for the job today's check
+  does not read. The stricter rules of R26 and R27 take effect with the same
+  enabling step as the skips.
 - **R30. A late signoff is safe.** If no valid signoff exists when the hosted
   job decides, the full hosted run proceeds. A signoff posted afterwards never
   cancels or skips a job already started and never leaves the required check

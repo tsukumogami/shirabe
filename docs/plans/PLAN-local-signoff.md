@@ -431,7 +431,8 @@ written out in the design and in the guide Issue 16 delivers.
 - [ ] Wait fixtures: with no signoff the script reads statuses repeatedly and decides within the configured wait; the default is 30, a configured value above 120 is capped at 120, and 0 reads once. A fork event and an other-author event return without any wait. A signoff that appears during the wait is picked up, and one that never appears gives empty outputs at the end of the wait. (R30)
 - [ ] The run summary written by the deciding script shows, for each decision, the status creator, its time and its description, and the units let skip. The description is cut to a fixed maximum length and stripped of control characters, and a fixture whose description contains a newline and a workflow-command sequence produces a summary with neither. (R31)
 - [ ] Event fields reach both scripts only through environment variables: a test greps the two scripts and finds no interpolation of an event field into a command line, and a fixture whose pull request title or branch name holds shell metacharacters runs without effect. (R24)
-- [ ] Fixtures for `required-check.sh` fail for each of: a skipped job with no valid signoff; a skipped job outside the covered set; a job skipped by a condition not on the committed list; a cancelled job; a failed `decide`; and a reader error while a skip needs justifying. A unit with `tree_only: false` whose job is skipped also fails. (R26, R27)
+- [ ] Dormant-mode fixtures for `required-check.sh`: with `SIGNOFF_GATE` unset, empty, or any value other than `enabled`, the script gives the result koto's required check gives today for every fixture, including a run with a cancelled job, a run with a skipped job among the jobs today's check only requires not to fail, a skipped job among those named in `dormant_must_succeed` (fails, as today), and a failed job that today's check does not read (passes, as today). A table-driven test compares the script's dormant result with the current inline rule over every combination of success, failure, skipped and cancelled for one job of each kind. The drift check fails when a name in `dormant_must_succeed` matches no job. (R29)
+- [ ] The fixtures in the next two items run with `SIGNOFF_GATE=enabled`. Fixtures for `required-check.sh` fail for each of: a skipped job with no valid signoff; a skipped job outside the covered set; a job skipped by a condition not on the committed list; a cancelled job; a failed `decide`; and a reader error while a skip needs justifying. A unit with `tree_only: false` whose job is skipped also fails. (R26, R27)
 - [ ] Fixtures for `required-check.sh` pass for: all jobs succeeded; covered jobs skipped under a valid signoff; a job skipped by a listed condition whose predicate holds for the event; a job skipped by a listed condition whose predicate does not hold fails. On a push event no skip passes. (R26, R27, R28)
 - [ ] The script loads its own copy, the configuration and the map from the first parent of the merge commit, so a fixture where the pull request's own configuration differs from the first parent's is decided by the first parent's. The script keeps no list of job names of its own: it judges exactly the jobs in the needs results it is given, compares them with the jobs the reader finds in the workflow file, and fails on a fixture where the workflow has a job the needs results lack. (R26, R27)
 - [ ] The scripts pass `bash -n` and `shellcheck` if the repository runs it, the fixture tests run in the repository's existing test command, and the change set edits no file under `.github/workflows`. (R26, R35)
@@ -482,10 +483,11 @@ written out in the design and in the guide Issue 16 delivers.
 - [ ] `decide` and `validate` run the deciding script, the required-check script, the gate configuration and the map from the merge commit's first parent, not from the pull request's own tree. A fixture or workflow read shows the checkout step and the paths used, and a pull request edit to those files takes no part in its own decision. (R25, R26)
 - [ ] After the change, exactly one job across koto's pull-request workflows reports under the name `validate`: the documentation workflow's job has a different name, and the drift check's rule 7 passes. The release workflow's `build` jobs need the new guard job, and the guard runs before any publishing step. (R26, R32)
 - [ ] The map has `required_check` set to `validate`, and the runner pin names a shirabe commit that is on shirabe's default branch and contains drift rules 7 and 8 and the post; the wrapper's ancestor check and the hosted drift check both pass on it. (R19, R22, R26)
+- [ ] The required check is dormant too: with `SIGNOFF_GATE` unset, `validate` gives today's result for a run with a cancelled job and for a failure of `bash-sh-reproduction`, shown by the dormant-mode fixtures run against the committed workflow and configuration. (R29)
 - [ ] The gate is dormant: the change sets no repository variable and no other setting. With `SIGNOFF_GATE` unset, running the deciding script on a recorded maintainer pull-request event that carries a valid signoff status emits empty outputs for both platforms, and the job conditions evaluated with that output select every job. A real maintainer pull request on the change, carrying a valid signoff, shows every job running. (R29)
 - [ ] The pull request links a real unsigned maintainer pull request whose hosted run shows every job running. It also links either a real fork pull request showing every job running, or, when none can be opened, the dry run: the validity logic run against a recorded fork event reports no valid signoff and an empty skip set, and the job conditions evaluated with that output select every job. (R27)
 - [ ] The pull request links a push to the default branch where every job ran, or states that the push-run condition is checked by the fixture that gives an empty skip set for a push event, and the required check on a push accepts no skip. (R28)
-- [ ] `docs/guides/signoff-gate.md` exists and contains: the self-attestation statement that a signoff attests only that a holder of the maintainer's token reported a passed local run on that platform for that commit, and that the maintainer and every agent post as one account and cannot be told apart; the test-then-promote order with the staging branch; what happens to a late signoff (it changes nothing in the attempt already decided and counts only when the run is started again); and the stricter required check. (R30, R31)
+- [ ] `docs/guides/signoff-gate.md` exists and contains: the self-attestation statement that a signoff attests only that a holder of the maintainer's token reported a passed local run on that platform for that commit, and that the maintainer and every agent post as one account and cannot be told apart; the test-then-promote order with the staging branch; what happens to a late signoff (it changes nothing in the attempt already decided and counts only when the run is started again); and the stricter required check, stating that it takes effect only with the enable step. (R29, R30, R31)
 - [ ] The guide's maintainer's procedure lists the token step ("Commit statuses" set to "Read and write" for tsukumogami/koto, with the separate token recommended), the duplicate check name, the ruleset on `refs/heads/main` with rules `deletion`, `non_fast_forward` and `required_status_checks` requiring context `validate` with integration id 15368, strict policy off, and the bypass actor, the fork-run approval for all outside contributors, the `SIGNOFF_GATE` variable set to `enabled`, and the recommended tag ruleset. Each step has an exact change, a verification and an undo, and the guide lists the design's residual risks for the maintainer to accept. (R33)
 - [ ] No script or workflow in the change set applies any of those settings: a search of the change for ruleset, branch protection, fork-approval, variable and token writes (`gh api` calls with a write method, `gh variable set`, `gh secret`) finds none. The guide states that the enable step's verification on a real pull request is what demonstrates R25 and R30, and nothing in the change set waits on it. (R33)
 
@@ -564,11 +566,27 @@ graph TD
    equality evidence: a real runner run passing on a commit whose hosted run
    is green and one failing on a deliberately broken commit, and for koto the
    clean-clone test run that no longer shows 37 failures.
-3. `shirabe/gate-support` (Issues 11 to 13). No workflow edits. Starts only
+3. `shirabe/gate-support` (Issues 11 to 13). No workflow edits. Merges only
    after both groups in step 2 have merged, and stops at Issue 11 if the
    token check is refused.
 4. `koto/gate` (Issues 14 to 16). Ends with the last workflow-editing issue
    and merges with the gate dormant.
+
+**Ready before the first merge.** Merging is the maintainer's step, so the
+groups are built ahead of the merges they wait on, not after them. Each later
+group's branch starts from the branch of the group it depends on in the same
+repository (`shirabe/coverage` and `shirabe/gate-support` on `shirabe/runner`,
+`koto/gate` on `koto/equality`), and its pull request stays in draft until the
+group before it has merged, when it is rebased on the default branch and marked
+ready. While shirabe's groups are unmerged, koto's runner pin names the head
+of the shirabe group branch it needs, which lets koto's work be built, run and
+reviewed; the pin is moved to the merged commit on shirabe's default branch as
+the last commit before a koto pull request is marked ready, since the wrapper
+and the hosted drift check accept only a commit on that branch. What truly
+waits on a merge is therefore small: that final pin move in `koto/equality`
+(after `shirabe/runner`) and in `koto/gate` (after `shirabe/gate-support`),
+and each rebase. The token check in Issue 11 needs no merge and runs as soon
+as the maintainer has granted the permission.
 
 **Parallel work**: Issues 3 and 4 after Issue 2; the shirabe coverage chain
 and the koto equality chain after Issue 5; Issues 12 and 13 after Issue 11;

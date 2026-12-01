@@ -617,7 +617,7 @@ and, in koto, to carry the gate's conditions.
 | `scripts/local-ci.sh` | Wrapper: find or fetch shirabe at the pinned commit and run its runner. |
 | `scripts/ci/*.sh` | Twelve entry scripts, one per check whose logic is inline or mixed today, plus one install script for old releases that takes the version, installer commit and checksum as arguments and replaces the preamble seven jobs repeat. |
 | `.claude/shirabe-extensions/verification-map.json` | 21 units, hosted-only entries, tool pins, the runner pin. |
-| `.github/signoff-gate.json` | Gate configuration: maintainer account id, wait length, gate paths, the list of pre-existing skip conditions. |
+| `.github/signoff-gate.json` | Gate configuration: maintainer account id, wait length, gate paths, the list of pre-existing skip conditions, and `dormant_must_succeed`, the jobs today's required check requires to succeed, used only while the gate is dormant. |
 | `scripts/ci/signoff-decide.sh` | The deciding script, with fixtures. |
 | `scripts/ci/required-check.sh` | The required-check script, with fixtures. |
 | `scripts/ci/release-guard.sh` | The release guard, with fixtures. |
@@ -827,8 +827,24 @@ creator, time and description (R24, R30, R31).
 
 Inputs: the `needs` results as JSON, the event name, the draft flag, the two
 outputs of `decide`, the workflow file, the map, the gate configuration. It
+has two modes, chosen by the same `SIGNOFF_GATE` variable `decide` reads.
+
+With the variable at any value other than `enabled`, the script applies the
+rule koto's required check applies today, unchanged: the jobs today's check
+requires to succeed (named in the gate configuration as `dormant_must_succeed`)
+must succeed, no other job it reads today may have failed, and a job today's
+check does not read is not judged. A skipped or cancelled job passes wherever
+it passes today. Merging the gate therefore changes no result of the required
+check (R29). This matters beyond the letter of R29: a separate effort is
+adding cancellation of superseded runs to koto's workflows, so cancelled jobs
+will become routine, and a dormant gate must not turn them red.
+
+With the variable at `enabled`, the strict rule applies. It
 fails if `decide` did not succeed. For each job: success passes; failure or
-cancelled fails; skipped passes only when justified. A skip is justified under
+cancelled fails; skipped passes only when justified. A cancelled job in a
+superseded run fails that run's check, which is on a commit that is no longer
+the pull request's head and so gates nothing; a job cancelled by hand on the
+head commit is settled by re-running it. A skip is justified under
 a signoff when the reader finds that no unit the job runs is declared
 `tree_only: false` and every one has a class the reported platforms cover, and under a pre-existing
 condition when the job's `if:` text equals an entry on the configured list and
@@ -1176,9 +1192,9 @@ read.
   installed.
 - The hosted workflows lose their inline shell, so every check can be run and
   debugged by hand.
-- koto's required check stops accepting skipped and cancelled jobs for 24 of
-  its 27 jobs, and covers the job it was missing, whether or not the gate is
-  ever enabled.
+- Once the gate is enabled, koto's required check stops accepting skipped and
+  cancelled jobs for 24 of its 27 jobs, and covers the job it was missing.
+  Until then it gives today's results.
 - The gate adds no job-name list anywhere, so the concurrent consolidation can
   rename and merge jobs freely.
 
@@ -1195,9 +1211,10 @@ read.
 - Every coverable koto job waits for `decide`: a few seconds always, and up to
   the configured wait on the maintainer's own unsigned pull requests once the
   gate is on.
-- With the gate dormant, koto's required check still gets stricter the moment
-  it merges: a run with a cancelled job, or a job skipped for no listed
-  reason, now fails where today it passes.
+- The required-check script carries two rules, today's and the strict one,
+  and the dormant rule names three jobs in the gate configuration. That list
+  has to follow a rename of those jobs until the gate is enabled; the drift
+  check fails when a name on it matches no job.
 - koto's hosted drift check and required check depend on fetching shirabe at
   a pinned commit, and the pin has to be bumped by hand.
 - The signoff saves hosted time only when the commit is tested before it
@@ -1223,8 +1240,9 @@ read.
 - The wait: 30 seconds by default, configurable down to zero, never applied
   to forks or other authors, and jobs that never skip don't depend on
   `decide`.
-- Stricter required check: a pull request whose jobs all ran passes as before;
-  the change is called out in the gate's pull request and guide.
+- Stricter required check: it applies only once the gate is enabled; a pull
+  request whose jobs all ran passes as before, and the change is called out in
+  the guide's enable step.
 - The pin: a fetch that doesn't produce the pinned commit fails loudly, and a
   reader error can only reject a skip.
 - Staging refs: the guide documents the order, the runner's `--ref` and
