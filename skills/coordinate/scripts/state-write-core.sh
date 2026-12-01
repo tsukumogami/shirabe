@@ -434,11 +434,14 @@ EOF
 
 # core_write_meta <session> <jq filter> [jq args...]: rewrite the run's
 # record/meta with <filter> applied, for the fields a takeover keeps there
-# (driver, takeover, takeover_done; DESIGN-coordinate-successor-continues.md).
+# (driver, takeover, takeover_done; DESIGN-coordinate-successor-continues.md),
+# and the run chain (sessions, lineage;
+# DESIGN-coordinator-succession-context-breakdown.md).
 # Every other write keeps them, since core_write_session changes only written,
 # pending and standing_used, and the filter keeps standing_used as it is. One
 # key replaced whole, and never while a write holds it
-# pending. Only coordinate-open.sh calls it. Exits 10 the session holds no
+# pending. Only coordinate-open.sh calls it, and state-open.sh for the run
+# chain after a seed it made. Exits 10 the session holds no
 # record; 12 its record is being written; 65 the filter failed; 11 the write
 # failed; 2 a read failed.
 core_write_meta() {

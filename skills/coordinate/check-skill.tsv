@@ -210,3 +210,9 @@ cost	roadmap-status-v4-verdict_test.sh	37
 # coordinate-question-leg_engine_test.sh carries an estimate, the cost of
 # the nearest comparable suite (legs-move), until its first measured run.
 cost	coordinate-question-leg_engine_test.sh	40
+# The cut_capture suites carry estimates until their first measured run:
+# cut-capture_test.sh the cost of a comparable offline unit suite
+# (reconcile-legs), cut-capture_engine_test.sh that of the takeover suite,
+# whose runs and takeovers it repeats.
+cost	cut-capture_test.sh	6
+cost	cut-capture_engine_test.sh	40

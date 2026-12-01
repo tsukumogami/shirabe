@@ -7,9 +7,16 @@
 # Usage:
 #   cut-capture.sh compute --transcript <file> --events <file>
 #                  --capture <loop|takeover|close|reap|stale> [--session <id>]
+#                  [--after <file>] [--successor <id>] [--lineage <id>]
 #                  [--workspace <file>] [--home <dir>] [--tmpdir <dir>]
 #   cut-capture.sh repos --from <dir>
-#   cut-capture.sh gate --session <koto session>
+#   cut-capture.sh gate --session <koto session> [--capture <loop|takeover|close>]
+#
+# --after is the successor's transcript, which gives a takeover's handover
+# cut its context_after and, without --successor, its successor. --successor
+# and --lineage are Claude session ids; a value of any other shape is left
+# out. --lineage, when given, is every record's cut.lineage in place of the
+# event log header's session_id.
 #
 # compute is offline: it reads a saved transcript and a koto state file (its
 # header line, then its events) and prints one NDJSON line per finished cut,
@@ -41,9 +48,23 @@
 # control character or `..` is skipped. No workspace-context.md above <dir>
 # prints nothing; repos always exits 0 once its arguments parse.
 #
-# gate is the cut_capture gate on the coordinate template's loop read states
-# (pick_facts and take_report). It always exits 0 and prints nothing, so no
-# transition can read it, and every step that can't go on stops quietly:
+# gate is the cut_capture gate. It always exits 0 and prints nothing, so no
+# transition can read it, and every step that can't go on stops quietly; a
+# --capture outside loop, takeover and close does nothing. --capture loop,
+# the default, is the gate on the loop read states (pick_facts and
+# take_report), and runs as below. --capture close, on rotation_end and
+# roadmap_close_step, runs the same steps with compute's --capture close, so
+# the caller's last compactions and its finish cut are sent. --capture
+# takeover, on reconcile_pass, sends the predecessor's last cuts from the
+# successor: the caller must be the run's recorded driver; the predecessor is
+# the run coord-log.sh predecessor names; its session is the last of its
+# record/meta.sessions that isn't the caller (none, no gate); compute runs
+# --capture takeover over that session's transcript and the predecessor's
+# koto state file, with the caller's transcript as --after, the caller as
+# --successor and this run's record/meta.lineage as --lineage. The cuts go on
+# this run's ledger alone; the predecessor's is never written. Every mode
+# passes the run's record/meta.lineage, when it holds one, as --lineage. The
+# loop steps:
 #
 #   1. The caller is CLAUDE_CODE_SESSION_ID, a Claude session id. The run's
 #      driver is record/meta's `driver`, the session koto recorded at the
@@ -79,9 +100,9 @@ RE_KOTO_SESSION='^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'
 RE_ID='^[A-Za-z0-9._:-]{1,128}$'
 
 usage() {
-    echo "usage: cut-capture.sh compute --transcript <file> --events <file> --capture <loop|takeover|close|reap|stale> [--session <id>] [--workspace <file>] [--home <dir>] [--tmpdir <dir>]" >&2
+    echo "usage: cut-capture.sh compute --transcript <file> --events <file> --capture <loop|takeover|close|reap|stale> [--session <id>] [--after <file>] [--successor <id>] [--lineage <id>] [--workspace <file>] [--home <dir>] [--tmpdir <dir>]" >&2
     echo "       cut-capture.sh repos --from <dir>" >&2
-    echo "       cut-capture.sh gate --session <koto session>" >&2
+    echo "       cut-capture.sh gate --session <koto session> [--capture <loop|takeover|close>]" >&2
     exit 64
 }
 
@@ -199,27 +220,33 @@ cc_pairs() {
 # cc_compute <transcript> <events> <capture> <session> <workspace> <home>
 # <tmpdir>: the NDJSON records.
 cc_compute() {
-    local t=$1 e=$2 cap=$3 sess=$4 ws=$5 home tmp
+    local t=$1 e=$2 cap=$3 sess=$4 ws=$5 home tmp after=${8:-} succ=${9:-} lin=${10:-}
     [ -r "$t" ] || return 2
     [ -r "$e" ] || return 2
     [ -z "$ws" ] || [ -r "$ws" ] || return 2
+    [ -z "$after" ] || [ -r "$after" ] || return 2
     home=$(cc_dir "$6")
     tmp=$(cc_dir "$7")
     jq -n -c --rawfile t "$t" --rawfile e "$e" --rawfile r "$CLASSES_TSV" --arg cap "$cap" --arg s "$sess" \
         --rawfile w <(cc_clones "$ws") --rawfile p <(cc_pairs "$t" "$home") \
+        --rawfile a "${after:-/dev/null}" --arg succ "$succ" --arg lin "$lin" \
         --arg home "$home" --arg tmp "$tmp" '{
         transcript: [$t | split("\n")[] | select(length > 0) | (fromjson? // empty)],
         events: [$e | split("\n")[] | select(length > 0) | (fromjson? // empty)],
-        capture: $cap, session: $s, rules: $r,
+        after: [$a | split("\n")[] | select(length > 0) | (fromjson? // empty)],
+        capture: $cap, session: $s, rules: $r, successor: $succ, lineage: $lin,
         workspace: $w, resolved: $p, home: $home, tmpdir: $tmp}' \
         | jq -c -S -f "$PROG_JQ"
 }
 
 cmd_compute() {
-    local t="" e="" cap="" sess="" ws="" home=${HOME:-} tmp=${TMPDIR:-/tmp}
+    local t="" e="" cap="" sess="" ws="" home=${HOME:-} tmp=${TMPDIR:-/tmp} after="" succ="" lin=""
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --transcript) [ "$#" -ge 2 ] || usage; t=$2; shift ;;
+            --after) [ "$#" -ge 2 ] || usage; after=$2; shift ;;
+            --successor) [ "$#" -ge 2 ] || usage; succ=$2; shift ;;
+            --lineage) [ "$#" -ge 2 ] || usage; lin=$2; shift ;;
             --events) [ "$#" -ge 2 ] || usage; e=$2; shift ;;
             --capture) [ "$#" -ge 2 ] || usage; cap=$2; shift ;;
             --session) [ "$#" -ge 2 ] || usage; sess=$2; shift ;;
@@ -240,7 +267,11 @@ cmd_compute() {
         [[ "$sess" =~ $RE_CLAUDE_ID ]] || sess=""
     fi
     [[ "$sess" =~ $RE_ID ]] || sess=""
-    cc_compute "$t" "$e" "$cap" "$sess" "$ws" "$home" "$tmp" || { echo "cut-capture: compute: an input could not be read" >&2; exit 2; }
+    # A successor or lineage that isn't a Claude session id is left out, so
+    # the successor's own first turn, or the event log's header, names it.
+    [[ "$succ" =~ $RE_CLAUDE_ID ]] || succ=""
+    [[ "$lin" =~ $RE_CLAUDE_ID ]] || lin=""
+    cc_compute "$t" "$e" "$cap" "$sess" "$ws" "$home" "$tmp" "$after" "$succ" "$lin" || { echo "cut-capture: compute: an input could not be read" >&2; exit 2; }
 }
 
 # cc_repos <dir>: the workspace lines of the nearest workspace-context.md at
@@ -332,10 +363,19 @@ cc_transcript() {
     return 1
 }
 
-# cc_gate <koto session> <scratch dir>
+# cc_log <koto session>: the path of the run's koto state file, when it has
+# one. Only cc_gate calls it, whose caller discards every stream.
+cc_log() {
+    local dir
+    dir=$("$KOTO" session dir "$1" </dev/null) || return 1
+    [ -n "$dir" ] && [ -f "$dir/koto-$1.state.jsonl" ] || return 1
+    printf '%s' "$dir/koto-$1.state.jsonl"
+}
+
+# cc_gate <koto session> <scratch dir> <capture>. cmd_gate discards its
+# output, so a step here that fails says nothing and sends nothing.
 cc_gate() {
-    local s=$1 d=$2 caller drv t dir events line id at sent=0 kv
-    local -a args
+    local s=$1 d=$2 cap=$3 caller drv t events pred psess after lin
     caller=${CLAUDE_CODE_SESSION_ID:-}
     [[ "$caller" =~ $RE_CLAUDE_ID ]] || return 0
     [[ "$s" =~ $RE_KOTO_SESSION ]] || return 0
@@ -345,17 +385,43 @@ cc_gate() {
 
     cc_driver "$s" "$d/driver" || return 0
     drv=$(cat "$d/driver")
-    [ -z "$drv" ] || [ "$drv" = "$caller" ] || return 0
-
-    t=$(cc_transcript "$caller") || return 0
-
-    events="$d/events.jsonl"
-    : >"$events"
-    dir=$("$KOTO" session dir "$s" </dev/null 2>/dev/null) || dir=""
-    [ -n "$dir" ] && [ -f "$dir/koto-$s.state.jsonl" ] && events="$dir/koto-$s.state.jsonl"
-
+    # The run chain's lineage, as record/meta keeps it; none leaves each
+    # record to its event log's header.
+    lin=$(jq -r '.lineage // "" | strings' "$d/driver.meta") || lin=""
+    [[ "$lin" =~ $RE_CLAUDE_ID ]] || lin=""
     cc_repos "$PWD" >"$d/workspace" 2>/dev/null || : >"$d/workspace"
-    cc_compute "$t" "$events" loop "$caller" "$d/workspace" "$HOME" "${TMPDIR:-/tmp}" >"$d/cuts" 2>/dev/null || return 0
+
+    if [ "$cap" = takeover ]; then
+        # The successor's own pass: only the driver the takeover recorded
+        # sends the predecessor's last cuts, read from the predecessor's
+        # transcript and log; nothing is written to the predecessor.
+        [ "$drv" = "$caller" ] || return 0
+        pred=$(bash "$HERE/coord-log.sh" predecessor --session "$s" </dev/null) || return 0
+        [[ "$pred" =~ $RE_KOTO_SESSION ]] || return 0
+        bash "$HERE/state-read.sh" --session "$pred" --meta </dev/null >"$d/pred.meta" || return 0
+        psess=$(jq -r --arg c "$caller" 'if type == "object" and (.sessions | type) == "array"
+            then [.sessions[] | strings | select(. != $c)] | last // "" else "" end' "$d/pred.meta") || return 0
+        [[ "$psess" =~ $RE_CLAUDE_ID ]] || return 0
+        t=$(cc_transcript "$psess") || return 0
+        events=$(cc_log "$pred") || return 0
+        after=$(cc_transcript "$caller") || after=""
+        cc_compute "$t" "$events" takeover "$psess" "$d/workspace" "$HOME" "${TMPDIR:-/tmp}" \
+            "$after" "$caller" "$lin" >"$d/cuts" || return 0
+    else
+        [ -z "$drv" ] || [ "$drv" = "$caller" ] || return 0
+        t=$(cc_transcript "$caller") || return 0
+        events=$(cc_log "$s") || { events="$d/events.jsonl"; : >"$events"; }
+        cc_compute "$t" "$events" "$cap" "$caller" "$d/workspace" "$HOME" "${TMPDIR:-/tmp}" \
+            "" "" "$lin" >"$d/cuts" || return 0
+    fi
+    cc_send "$s" "$d"
+}
+
+# cc_send <koto session> <scratch dir>: each cut in <dir>/cuts whose id isn't
+# on the run's ledger sent, and the ledger rewritten when one was.
+cc_send() {
+    local s=$1 d=$2 line id at sent=0 kv
+    local -a args
     [ -s "$d/cuts" ] || return 0
 
     if ! "$KOTO" context get "$s" "$LEDGER_KEY" </dev/null >"$d/ledger" 2>/dev/null; then
@@ -388,17 +454,19 @@ EOF
 }
 
 cmd_gate() {
-    local s=""
+    local s="" cap=loop
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --session) [ "$#" -ge 2 ] || exit 0; s=$2; shift ;;
+            --capture) [ "$#" -ge 2 ] || exit 0; cap=$2; shift ;;
             *) exit 0 ;;
         esac
         shift
     done
+    case "$cap" in loop | takeover | close) ;; *) exit 0 ;; esac
     local d
     d=$(mktemp -d "${TMPDIR:-/tmp}/cut-capture.XXXXXX" 2>/dev/null) || exit 0
-    cc_gate "$s" "$d" </dev/null >/dev/null 2>&1
+    cc_gate "$s" "$d" "$cap" </dev/null >/dev/null 2>&1
     rm -rf "$d"
     exit 0
 }

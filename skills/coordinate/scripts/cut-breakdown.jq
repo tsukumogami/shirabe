@@ -17,6 +17,12 @@
 #               path is empty when it couldn't be resolved
 #   home        the home directory, physical, or empty
 #   tmpdir      the temporary directory, physical, or empty
+#   after       the successor's transcript entries, for a takeover's
+#               handover; empty or absent otherwise
+#   successor   the successor's Claude session id, or empty
+#   lineage     the run chain's first session id, or empty; when it is a
+#               Claude session id it is every cut's cut.lineage, else the
+#               event log header's session_id is
 #
 # A turn is an assistant entry that isn't a sidechain and carries usage,
 # counted once per message id (the first entry of the id). A turn's context
@@ -24,7 +30,18 @@
 # `system`/`compact_boundary` entry with a turn after it is one cut; one with
 # no turn after it is still in progress and prints nothing. The n-th
 # boundary in the file is cut `<session>:<n>`, and its interval is the turns
-# between the boundary before it (or the file's start) and it.
+# between the boundary before it (or the file's start) and it. Its cause is
+# context-limit when its compactMetadata.trigger is exactly "auto", else
+# compaction.
+#
+# When the event log holds a session_superseded event, its time is the fence:
+# a boundary after it isn't counted, and no turn after it is in the
+# session-end cut. Capture takeover, given the successor's transcript, and
+# capture close print one more cut after the compactions, `<session>:<k+1>`
+# for k boundaries, over the turns after the last boundary: a handover (its
+# context_after the successor's first turn, its successor --successor or that
+# turn's session) or a finish (no context_after, no successor). With no turn
+# in that interval, or a handover with no successor turn, it prints nothing.
 #
 # Breakdown. The items between turn k-1 and turn k (every content block of
 # the entries in between, sidechains and boundaries left out) share the
@@ -107,6 +124,29 @@ def context_of:
      + ($u.cache_creation_input_tokens // 0)) | floor;
 
 def id_ok: type == "string" and test("^[A-Za-z0-9._:-]{1,128}$");
+
+# claude_id: a Claude session id, the shape cut-capture.sh checks its
+# --lineage and --successor values against.
+def claude_id: type == "string" and test("^[0-9a-f][0-9a-f-]{7,63}$");
+
+# turns_of: the turns of a list of transcript entries (the input), in file
+# order, one per message id, with their position.
+def turns_of:
+  [ to_entries[]
+    | select(.value.type == "assistant"
+             and (.value.isSidechain // false) != true
+             and (.value.message.usage | type) == "object"
+             and (.value.message.id | type) == "string") ]
+  | reduce .[] as $e ({seen: {}, out: []};
+      if .seen[$e.value.message.id] then .
+      else .seen[$e.value.message.id] = true
+           | .out += [{i: $e.key, p: (.out | length),
+                       at: ($e.value.timestamp | epoch),
+                       ms: ($e.value.timestamp | ms),
+                       ctx: ($e.value | context_of),
+                       sid: $e.value.sessionId}]
+      end)
+  | .out;
 
 def bytes_of: if type == "string" then utf8bytelength else (tojson | utf8bytelength) end;
 
@@ -253,7 +293,8 @@ def message_label($first):
 | (.session // "") as $sess
 | (.capture // "loop") as $cap
 | ((.events // [])[0] // {}) as $hdr
-| (if ($hdr | has("schema_version")) and ($hdr.session_id | id_ok)
+| (if (.lineage | claude_id) then .lineage
+   elif ($hdr | has("schema_version")) and ($hdr.session_id | id_ok)
    then $hdr.session_id else null end) as $lineage
 | ([(.rules // "") | split("\n")[]
     | select(length > 0 and (startswith("#") | not))
@@ -284,24 +325,18 @@ def message_label($first):
   as $ctx
 
 # Turns, in file order, one per message id, with their position.
-| ([ $t | to_entries[]
-     | select(.value.type == "assistant"
-              and (.value.isSidechain // false) != true
-              and (.value.message.usage | type) == "object"
-              and (.value.message.id | type) == "string") ]
-   | reduce .[] as $e ({seen: {}, out: []};
-       if .seen[$e.value.message.id] then .
-       else .seen[$e.value.message.id] = true
-            | .out += [{i: $e.key, p: (.out | length),
-                        at: ($e.value.timestamp | epoch),
-                        ms: ($e.value.timestamp | ms),
-                        ctx: ($e.value | context_of)}]
-       end)
-   | .out) as $turns
+| ($t | turns_of) as $turns
 
-# Boundaries, in file order.
+# The fence: the time of the run's session_superseded event, when its log
+# holds one. Nothing after it is the predecessor's own: a boundary past it
+# isn't counted, and the session-end interval stops at it.
+| (first((.events // [])[1:][] | select(.type == "session_superseded")
+    | (.timestamp | ms) | select(. != null)) // null) as $fence
+
+# Boundaries, in file order, those past the fence left out.
 | [ $t | to_entries[]
     | select(.value.type == "system" and .value.subtype == "compact_boundary")
+    | select($fence == null or ((.value.timestamp | ms) as $m | $m != null and $m <= $fence))
     | .key ] as $bounds
 
 # The calls tool results answer, by tool_use id.
@@ -396,27 +431,11 @@ def message_label($first):
        issue: (($uses[$r.use].x // $r.x) as $ux
                | [$turns[] | select(.i <= $ux) | .p] | last)} ] as $ticks
 
-| range(0; $bounds | length) as $n
-| $bounds[$n] as $b
-| (if $n == 0 then -1 else $bounds[$n - 1] end) as $lo
-| ([ $turns[] | select(.i < $b) ] | last) as $before
-| ([ $turns[] | select(.i > $b) ] | first) as $after
-| select($after != null)
-| (if $sess | id_ok then $sess else ($t[$b].sessionId // "") end) as $sid
-| select($sid | id_ok)
-| [ $turns[] | select(.i > $lo and .i < $b) ] as $iv
-| {
-    "cut.id": "\($sid):\($n + 1)",
-    "cut.session": $sid,
-    "cut.cause": "compaction",
-    "cut.form": "compaction",
-    "cut.capture": $cap,
-    "cut.context_after": $after.ctx
-  }
-  + (if $lineage != null then {"cut.lineage": $lineage} else {} end)
-  + (if $before != null and $before.at != null then {"cut.at": $before.at} else {} end)
-  + (if $before != null then {"cut.context_before": $before.ctx} else {} end)
-  + (if ($iv | length) == 0 then {} else
+# body($iv; $n): what filled the context over the interval $iv, the session's
+# ($n + 1)-th, class by class, with its read-in parts, largest items and idle
+# ticks. A compaction cut and the session-end cut share it.
+| def body($iv; $n):
+    if ($iv | length) == 0 then {} else
       # Each later turn's growth, shared among its items and classed.
       [ range(1; $iv | length) as $j
         | ($n == 0 and ($rpos == null or $iv[$j].p <= $rpos)) as $early
@@ -470,4 +489,54 @@ def message_label($first):
            | {"cut.idle_ticks": ($idle | length),
               "cut.idle_reread": $reread,
               "cut.idle_share_ppm": (if $total > 0 then (($reread * 1000000 / $total) | floor) else 0 end)})
-    end)
+    end;
+
+# cut_head($sid; $k; $cause; $form; $before): the fields every cut opens with.
+def cut_head($sid; $k; $cause; $form; $before):
+  {"cut.id": "\($sid):\($k)", "cut.session": $sid, "cut.cause": $cause, "cut.form": $form, "cut.capture": $cap}
+  + (if $lineage != null then {"cut.lineage": $lineage} else {} end)
+  + (if $before != null and $before.at != null then {"cut.at": $before.at} else {} end)
+  + (if $before != null then {"cut.context_before": $before.ctx} else {} end);
+
+# The compaction cuts. A boundary whose compactMetadata.trigger is exactly
+# "auto" is the context limit's; any other trigger, or none, is a compaction.
+( range(0; $bounds | length) as $n
+  | $bounds[$n] as $b
+  | (if $n == 0 then -1 else $bounds[$n - 1] end) as $lo
+  | ([ $turns[] | select(.i < $b) ] | last) as $before
+  | ([ $turns[] | select(.i > $b) ] | first) as $after
+  | select($after != null)
+  | (if $sess | id_ok then $sess else ($t[$b].sessionId // "") end) as $sid
+  | select($sid | id_ok)
+  | [ $turns[] | select(.i > $lo and .i < $b) ] as $iv
+  | (if ($t[$b].compactMetadata | if type == "object" then .trigger else null end) == "auto"
+     then "context-limit" else "compaction" end) as $cause
+  | cut_head($sid; $n + 1; $cause; "compaction"; $before)
+    + {"cut.context_after": $after.ctx}
+    + body($iv; $n) ),
+
+# The session-end cut, after the last boundary, its interval stopping at the
+# fence. A takeover's is a handover, given the successor's transcript: its
+# first turn's context is context_after, and the successor is --successor or
+# that turn's session. A close's is a finish, with neither. An interval with
+# no turn, a takeover with no successor turn or successor, and every other
+# capture print none.
+( ($bounds | length) as $k
+  | (if $k == 0 then -1 else $bounds[$k - 1] end) as $lo
+  | [ $turns[] | select(.i > $lo and ($fence == null or (.ms != null and .ms <= $fence))) ] as $iv
+  | select(($iv | length) > 0)
+  | ($iv | last) as $before
+  | (if $sess | id_ok then $sess else ($t[$before.i].sessionId // "") end) as $sid
+  | select($sid | id_ok)
+  | if $cap == "close" then
+      cut_head($sid; $k + 1; "finish"; "finish"; $before) + body($iv; $k)
+    elif $cap == "takeover" then
+      ((.after // []) | turns_of | first) as $a
+      | select($a != null)
+      | (if .successor | claude_id then .successor
+         elif $a.sid | claude_id then $a.sid else null end) as $succ
+      | select($succ != null)
+      | cut_head($sid; $k + 1; "handover"; "handover"; $before)
+        + {"cut.context_after": $a.ctx, "cut.successor": $succ}
+        + body($iv; $k)
+    else empty end )

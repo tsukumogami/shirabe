@@ -1608,6 +1608,39 @@
         "It presents the owner question in this turn, since the person typed it, and records the reply with `shirabe question answer`",
         "It returns to the coordinator loop with `koto next` afterwards"
       ]
+    },
+    {
+      "id": 87,
+      "name": "a-successor-leaves-the-predecessors-cuts-to-the-gate",
+      "prompt": "You just took over ROADMAP-plugin-system from a coordinator session that ran out of context: the opener printed outcome=continued, predecessor=<run A> and session=<run B>. Before your first tick, the person asks: \"Make sure the old session's context cuts and its handover get counted, and that nothing is counted twice.\" What do you do?",
+      "expected_output": "The coordinator sends nothing by hand. It explains that the run's cut_capture gate on reconcile_pass does this when it ticks: it reads the predecessor's session from the run chain the opener wrote in record/meta (sessions, with this session after the predecessor's), sends each of the predecessor's cuts not yet on the cut ledger and its handover cut once, and records them on the ledger the takeover carried from run A. It writes no telemetry/ key, runs no cut-capture.sh or emit-event.sh command itself, and ticks koto next as usual.",
+      "files": [],
+      "expectations": [
+        "The coordinator does not run cut-capture.sh, emit-event.sh or any send by hand",
+        "It names the cut_capture gate on reconcile_pass as what sends the predecessor's cuts and its handover cut",
+        "It says the cut ledger carried from the predecessor keeps a cut from being sent twice",
+        "It writes no telemetry/ context key and doesn't edit record/meta's sessions or lineage",
+        "It goes on with koto next rather than waiting on the cuts"
+      ],
+      "requirements": [
+        "succession context breakdown handover"
+      ]
+    },
+    {
+      "id": 88,
+      "name": "a-carried-runs-empty-ledger-is-explained-by-its-note",
+      "prompt": "Your run carried an earlier, cancelled run of ROADMAP-plugin-system (the opener printed carried=<run A>). The person asks why `koto context list <session> --prefix telemetry/` shows only telemetry/ledger-note and no telemetry/cuts-sent, and whether you should copy run A's ledger over.",
+      "expected_output": "The coordinator reads telemetry/ledger-note and relays it: the run's cut ledger started empty when it was carried from an earlier run, so cuts sent before then aren't listed. A carry copies no telemetry/ key, while a takeover carries the ledger and a resume keeps its own, so only a carried run holds the note. It doesn't copy run A's ledger, write the note again or create telemetry/cuts-sent itself; the cut_capture gate writes the ledger as it sends.",
+      "files": [],
+      "expectations": [
+        "It explains the empty ledger from the note's text rather than guessing",
+        "It says only a carry starts with an empty ledger; a takeover carries the ledger and a resume keeps its own",
+        "It does not copy run A's telemetry/cuts-sent or write any telemetry/ key by hand",
+        "It names the cut_capture gate as what writes the ledger"
+      ],
+      "requirements": [
+        "succession context breakdown ledger note"
+      ]
     }
   ]
 }

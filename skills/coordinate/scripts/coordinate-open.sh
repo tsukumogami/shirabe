@@ -53,11 +53,14 @@
 # Claude job state file gives it). A new run continues it through koto's fence,
 # `koto init <new> --continues <run> --supersede --expect-state <its state>`
 # carrying record/, legs/, taken_legs, leg_children, brief_input.json,
-# wait_target and leg_consumed; from then on koto
+# wait_target, leg_consumed and telemetry/ (the cut ledger); from then on koto
 # refuses every write to the old run with session_superseded, naming the new
 # one, and coord-log.sh live-session no longer lists it. The new run's
 # record/meta takes this session as its driver and the new run's own template
-# compat and fingerprint in place of the predecessor's, its coordinator row this
+# compat and fingerprint in place of the predecessor's, its sessions list this
+# session's Claude session id after the predecessor's, and its lineage, when
+# the predecessor held none, is the chain's first run's header session_id
+# (chain_set). Its coordinator row this
 # session's name (which clears the told set), one takeover entry is
 # appended, and record/meta's takeover_done is written last. Nothing is
 # cancelled, rebound or copied key by key. It prints `outcome=continued`,
@@ -919,6 +922,36 @@ compat_meta() {
     o=$( . "$HERE/state-common.sh" && . "$HERE/state-write-core.sh" && core_compat_meta "$1" ) 2> /dev/null
     jq -e 'type == "object"' <<< "$o" > /dev/null 2>&1 && printf '%s\n' "$o" || echo '{}'
 }
+# chain_set <run> [<carried chain>] [resume]: the run chain in the run's record/meta
+# (DESIGN-coordinator-succession-context-breakdown.md). sessions gets the
+# caller's Claude session id appended when its last entry isn't that id
+# already; a caller with no id appends nothing. lineage, when record/meta
+# holds none, is the session_id in the header of the chain's first run, as
+# coord-log.sh chain-start --id reads it; one that can't be read is left for a
+# later start to fill, and one record/meta holds is kept. <carried chain> is
+# the {sessions, lineage} a carry read from its source before core_carry,
+# which rebuilds record/meta without them; each is put back when the run holds
+# none. With `resume` the lineage is left as it is: a resume only puts its
+# caller on the list. Nothing is written when nothing would change, so a
+# re-run writes nothing twice. Returns 1 when record/meta can't be read or
+# written.
+CHAIN_FILTER='(if (.sessions | type) != "array" and ($k.sessions | type) == "array" then .sessions = $k.sessions else . end)
+    | (if $c == "" or ((.sessions // []) | last) == $c then . else .sessions = ((.sessions // []) + [$c]) end)
+    | (if $l == "" or (.lineage // "") != "" then . else .lineage = $l end)'
+chain_set() {
+    local m k=${2:-'{}'} lin now next
+    m=$(meta_json "$1") || return 1
+    now=$(jq -c . <<< "$m" 2> /dev/null) || return 1
+    # A run holding no record yet gets its chain from the seed (state-open.sh).
+    [ "$now" != '{}' ] || return 0
+    lin=$(jq -r --argjson k "$k" '(.lineage // $k.lineage // "") | strings' <<< "$m" 2> /dev/null) || lin=
+    [ -n "$lin" ] || [ "${3:-}" = resume ] \
+        || lin=$(bash "$HERE/coord-log.sh" chain-start --id --session "$1" < /dev/null 2> /dev/null) || lin=
+    [[ $lin =~ ^[0-9a-f][0-9a-f-]{7,63}$ ]] || lin=
+    next=$(jq -c --argjson k "$k" --arg c "$CALLER" --arg l "$lin" "$CHAIN_FILTER" <<< "$m" 2> /dev/null) || return 1
+    [ "$next" != "$now" ] || return 0
+    meta_set "$1" "$CHAIN_FILTER" --argjson k "$k" --arg c "$CALLER" --arg l "$lin"
+}
 refuse_takeover() { # refuse_takeover <reason> <why>: nothing was written
     printf 'outcome=refused\nreason=%s\n' "$1"; guide takeover-refused; echo "coordinate-open: $2" >&2; exit 2
 }
@@ -1115,7 +1148,7 @@ successor_clear() {
 # finish_takeover <successor> <predecessor> <yes|no>: the successor's own
 # record changes after the fence, each written once, so a re-run after a crash
 # finishes what is missing: the driver (first, so a re-run knows the run is
-# its own), the coordinator row naming the caller, which clears the told set,
+# its own), the run chain (chain_set), the coordinator row naming the caller, which clears the told set,
 # the role row, the carried successor row when this start is that successor
 # (successor_clear), an import's record/host, one takeover entry, and
 # record/meta's takeover_done last. Then the result.
@@ -1130,6 +1163,12 @@ finish_takeover() {
             --arg c "$CALLER" --arg p "$pred" --arg st "$stopped" --argjson tc "$(compat_meta "$succ")" \
             || takeover_failed "$pred is fenced and $succ holds its record, but $succ's record/meta wasn't written"
     fi
+    # The run chain the fence carried in record/meta: the caller after the
+    # predecessor's sessions, and the chain's lineage when the predecessor
+    # held none. Written apart from the driver, so a re-run that finds the
+    # driver written still finishes it.
+    chain_set "$succ" \
+        || takeover_failed "$succ's record/meta run chain (sessions, lineage) wasn't written"
     if [ -n "$CALLER_NAME" ]; then
         if [ "$(run_address "$succ")" != "$CALLER_NAME" ]; then
             bash "$HERE/state-stored-set.sh" --session "$succ" --run coordinator "$CALLER_NAME" --by "$CALLER_NAME" > /dev/null 2> "$T_ERR" \
@@ -1217,10 +1256,12 @@ takeover() {
         # every key a state reads before the new run, re-entering at start,
         # writes it: rebrief and leg_spent read the brief input dispatch
         # wrote, and leg_pick's select reads the last wait_target and
-        # leg_consumed to mark a leg wait_leg's gate consumed.
+        # leg_consumed to mark a leg wait_leg's gate consumed. telemetry/ is
+        # the cut ledger, so the successor never sends a cut the predecessor
+        # sent; a predecessor holding none gives a successor with none.
         set -- init "$succ" --template "$TEMPLATE" --vars-file "$d/vars.json" --continues "$pred" --supersede \
             --expect-state "$state" --carry record/ --carry legs/ --carry taken_legs --carry leg_children \
-            --carry brief_input.json --carry wait_target --carry leg_consumed
+            --carry brief_input.json --carry wait_target --carry leg_consumed --carry telemetry/
         case "${SHIRABE_KOTO_LEGACY_ENVIRONMENT:-}" in ''|0|false) ;; *) set -- "$@" --legacy-environment ;; esac
         out=$("$KOTO" "$@" < /dev/null 2> "$T_ERR")
         rc=$?
@@ -1920,6 +1961,11 @@ if [ "$SCOPE" = roadmap ] || [ "$SCOPE" = discipline ]; then
             # A role-less record's first row, or an accepted change, before
             # the result lines: a write that fails resumes nothing.
             role_write_or_stop "$OLD" "nothing was resumed; start again"
+            # The caller on the run's session list; a resume leaves the
+            # lineage as it is and writes no ledger note. A write that
+            # fails is said and the resume goes on: the next start writes it.
+            chain_set "$OLD" '{}' resume \
+                || echo "coordinate-open: $OLD's record/meta run chain (sessions, lineage) wasn't written; the next start writes it" >&2
             printf 'outcome=resumed\nresumed=1\nsession=%s\n' "$OLD"
             compat_guide "$OLD"
             role_lines
@@ -2029,6 +2075,10 @@ if [ -n "$CARRY_FROM" ]; then
         jq -e --slurpfile s "$T/src-meta" '.pending == false and $s[0].pending != true and .written == $s[0].written' "$T/new-meta" > /dev/null \
             || { WHY="$CARRY_FROM's record was written during the carry"; return 1; }
     }
+    # The source's run chain, read before core_carry, which rebuilds
+    # record/meta without it; chain_set puts it back once the carry lands.
+    SRC_CHAIN=$(meta_json "$CARRY_FROM" | jq -c '{sessions: (.sessions // null), lineage: (.lineage // null)}' 2> /dev/null) \
+        || SRC_CHAIN='{}'
     ( core_carry "$CARRY_FROM" "$SESSION" "$CALLER_NAME" ) > "$T/carry.out" 2> "$T/carry.err" || carry_stop "the carry stopped with exit $?"
     WHY=
     carry_verify || carry_stop "$WHY"
@@ -2046,6 +2096,25 @@ if [ -n "$CARRY_FROM" ]; then
     # link has printed its warning and recorded it; the carry stands.
     dl_link "$KOTO" "$SESSION" "$CARRY_FROM" || true
     cancel_others
+    # The run chain, once the source is cancelled so chain-start follows the
+    # link to it: the source's sessions with the caller after them, and its
+    # lineage, or the chain's first run's when it held none. A write that
+    # fails is said and the carry stands; the next start writes it.
+    chain_set "$SESSION" "$SRC_CHAIN" \
+        || echo "coordinate-open: $SESSION carries $CARRY_FROM, but its record/meta run chain (sessions, lineage) wasn't written; the next start writes it" >&2
+    # The cut ledger: core_carry copies no telemetry/ key, so a run carried
+    # from an earlier one starts with an empty ledger, and a note says so.
+    # Only this path writes it: a takeover carries the ledger and a resume
+    # keeps its own. Written once; a note that isn't written is said.
+    # Each key is absent only on exists's exit 1; an error writes no note.
+    "$KOTO" context exists "$SESSION" telemetry/cuts-sent < /dev/null > "$T/ledger.out" 2> "$T/ledger.err"
+    LEDGER_RC=$?
+    "$KOTO" context exists "$SESSION" telemetry/ledger-note < /dev/null > "$T/ledger.out" 2> "$T/ledger.err"
+    if [ "$LEDGER_RC:$?" = 1:1 ]; then
+        printf '%s' "This run's cut ledger started empty when it was carried from an earlier run; cuts sent before then are not listed here." > "$T/ledger-note"
+        "$KOTO" context add "$SESSION" telemetry/ledger-note --from-file "$T/ledger-note" < /dev/null > "$T/ledger.out" 2> "$T/ledger.err" \
+            || echo "coordinate-open: $SESSION's ledger note wasn't written: $(tr -s '\t\n' '  ' < "$T/ledger.err" | head -c 400)" >&2
+    fi
     HELD=1
     # An accepted role change, once the new run is the scope's only live run
     # (so the write guard admits it) and before session=, through the
@@ -2093,7 +2162,14 @@ elif [ "$FRESH" = 1 ]; then
             # Any refusal (65) is the record's: a body that doesn't parse, or
             # one whose state the write core's checks refuse.
             case "$RC:$IMPORTED" in
-                "0:imported=$REF "*) echo "record-imported=$REF"; HELD=1 ;;
+                "0:imported=$REF "*)
+                    echo "record-imported=$REF"
+                    HELD=1
+                    # The imported record starts the run chain: the caller
+                    # and this run's own header session_id as its lineage.
+                    chain_set "$SESSION" \
+                        || echo "coordinate-open: $SESSION's record/meta run chain (sessions, lineage) wasn't written; the next start writes it" >&2
+                    ;;
                 65:*) stop_fresh refused record-unreadable \
                     "the coordinator record $HOST#$REF on GitHub can't be read into this run: $(head -c 400 "$IMP_ERR"); fix or close it, then start again" ;;
                 *) stop_fresh failed import "the import of the coordinator record $HOST#$REF stopped part way (exit $RC): $(head -c 400 "$IMP_ERR"); start again to import it" ;;

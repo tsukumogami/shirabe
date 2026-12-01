@@ -100,6 +100,7 @@ class	engine	scripts/skill-session.sh
 class	engine	skills/coordinate/scripts/board-record.sh
 class	engine	skills/coordinate/scripts/closeout-read.sh
 class	engine	skills/coordinate/scripts/coord-verdict.sh
+class	engine	skills/coordinate/scripts/cut-capture.sh
 class	engine	skills/coordinate/scripts/decision-next.sh
 class	engine	skills/coordinate/scripts/decision-render.sh
 class	engine	skills/coordinate/scripts/deferral-check.sh
@@ -198,6 +199,7 @@ class	engine	skills/coordinate/scripts/board-lib.sh
 class	engine	skills/coordinate/scripts/board-verdict.sh
 class	engine	skills/coordinate/scripts/coord-log.sh
 class	engine	skills/coordinate/scripts/coordinate-report.sh
+class	engine	skills/coordinate/scripts/cut-breakdown.jq
 class	engine	skills/coordinate/scripts/dispatch-common.sh
 class	engine	skills/coordinate/scripts/dispatch-worker.sh
 class	engine	skills/coordinate/scripts/github-refs.sh

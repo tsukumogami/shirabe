@@ -358,6 +358,13 @@ states:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state reconcile_pass --capture "{{RECONCILE_SEAL}}"'
         overridable: false
+      # Informational: on a takeover's successor, sends the predecessor's
+      # last cuts and its handover cut, once. It always exits 0 and prints
+      # nothing, and no transition reads it.
+      cut_capture:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}" --capture takeover'
+        overridable: false
     transitions:
       - target: reconcile
         when:
@@ -2243,15 +2250,40 @@ states:
         values: [closed, handed_over]
         required: true
         description: closed where the posture permits closing; handed_over after handing the close to your reviewer.
+    gates:
+      # The same command as rotation_end's: sends the session's last cuts and
+      # its finish cut, once. It is this state's only gate, and koto compiles
+      # a gate only when a transition routes on it. The script always exits 0;
+      # koto gives a gate that didn't finish (timed out, failed to start, lost)
+      # exit_code -1. So each step's transition comes twice, for 0 and for -1,
+      # both to the same end: the capture never decides where the run goes.
+      cut_capture:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}" --capture close'
+        overridable: false
     transitions:
       - target: done
         when:
           step: closed
+          gates.cut_capture.exit_code: 0
+        context_assignments:
+          outcome: closed
+      - target: done
+        when:
+          step: closed
+          gates.cut_capture.exit_code: -1
         context_assignments:
           outcome: closed
       - target: done_handed_over
         when:
           step: handed_over
+          gates.cut_capture.exit_code: 0
+        context_assignments:
+          outcome: handed-over
+      - target: done_handed_over
+        when:
+          step: handed_over
+          gates.cut_capture.exit_code: -1
         context_assignments:
           outcome: handed-over
 
@@ -2271,6 +2303,13 @@ states:
       reasoning_written:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-stored-set.sh" --session "{{SESSION_NAME}}" --reasoning-check'
+        overridable: false
+      # Informational: sends the session's last cuts and its finish cut,
+      # once. It always exits 0 and prints nothing, and no transition reads
+      # it; roadmap_close_step carries the same command.
+      cut_capture:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}" --capture close'
         overridable: false
     transitions:
       - target: done

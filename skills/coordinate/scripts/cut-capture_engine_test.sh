@@ -372,11 +372,15 @@ if needs_takeover "5: a handover sent at the successor's reconcile_pass"; then
             eq "5: B's ledger holds P:1, P:2 and P:3" "$P_ID:1 $P_ID:2 $P_ID:3" "$(ledger_of "$B" | ledger_ids)"
             ledger_of "$A" >"$T/ledger-a5b"
             cmp -s "$T/ledger-a5" "$T/ledger-a5b" && ok "5: A's ledger is unchanged" || bad "5: A's ledger is unchanged" "$(cat "$T/ledger-a5b")"
-            ledger_of "$B" >"$T/ledger-b5b"
             eq "5: reconcile goes on to pick" pick "$(at --with-data '{"reconciled":"reported"}')"
             eq "5: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
+            # B's own loop pass at pick_facts sends S's compaction from S's
+            # transcript (the after file, which holds one) under S's id: the
+            # loop's cut, not the takeover's. The baseline is taken here.
+            eq "5: B's loop sent S's own compaction, S:1" "$P_ID:2 $P_ID:3 $S_ID:1" "$(sent_ids)"
+            ledger_of "$B" >"$T/ledger-b5b"
             eq "5: moved goes back through reconcile_pass to reconcile" reconcile "$(settle --with-data '{"event":"moved"}')"
-            eq "5: nothing more is sent" "$P_ID:2 $P_ID:3" "$(sent_ids)"
+            eq "5: nothing more is sent" "$P_ID:2 $P_ID:3 $S_ID:1" "$(sent_ids)"
             ledger_of "$B" >"$T/ledger-b5c"
             cmp -s "$T/ledger-b5b" "$T/ledger-b5c" && ok "5: B's ledger is unchanged" || bad "5: B's ledger is unchanged" "$(cat "$T/ledger-b5c")"
             eq "5: B, a takeover's successor, writes no ledger note" "" "$(note_of "$B")"
