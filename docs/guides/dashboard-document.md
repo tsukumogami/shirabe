@@ -28,8 +28,8 @@ the same JSON for now; the human print replaces it in a later step. On a
 failure it prints one line on stderr and, under `--json`, an error document
 on stdout.
 
-The store is the one koto uses. The koto root is `$KOTO_HOME`, or `~/.koto`
-when that's unset. When koto's backend is the cloud bucket
+The store is the one koto uses. The koto root is `$KOTO_HOME`, or a `.koto`
+directory in the user's home when that's unset. When koto's backend is the cloud bucket
 (`KOTO_SESSION_BACKEND=cloud`, or `[session] backend = "cloud"` in the root's
 `config.toml`), the read uses the bucket's local mirror under the root, and
 the document's `store` says `local mirror`. Otherwise the sessions directory
