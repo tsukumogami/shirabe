@@ -97,3 +97,10 @@ jobs:
 
       - name: Check the record of former filters
         run: bash scripts/check-former-filters.sh
+
+      # scripts/misbehavior_test.sh reached the default branch with no
+      # workflow running it (issue #2358), which the layout check above
+      # reports. It runs here until the static-checks list takes it as an
+      # entry with its own paths, in the change that deletes this file.
+      - name: Run the misbehavior reader's tests
+        run: bash scripts/misbehavior_test.sh
