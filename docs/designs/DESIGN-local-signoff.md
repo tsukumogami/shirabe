@@ -612,12 +612,20 @@ scripts/local-ci.sh [--ref <branch>] [--commit <id> --unpushed]
                     [--post [--pr <number>] [--head-wait-secs <n>]]
 ```
 
-With no arguments it tests the pushed head of the current branch. `--ref`
-names another branch on the remote, which is how a commit on a staging branch
-is tested. `--commit --unpushed` tests a local commit and can't be combined
-with `--post`. `--unit` restricts the run to named units and also can't be
-combined with `--post`. `--list` prints the selected units, their classes and
-whether this platform covers them, and runs nothing.
+With no arguments it tests the pushed head of the current branch and refuses
+(code 11) when the local head differs from it. `--ref` names another branch on
+the remote, which is how a commit on a staging branch is tested; the runner
+then tests that branch's remote head and makes no comparison with the local
+head. `--commit --unpushed` tests a local commit and can't be combined with
+`--post`. `--unit` restricts the run to named units and also can't be combined
+with `--post`: a post needs the full selection. `--list` prints the selected
+units, their classes and whether this platform covers them, and runs nothing.
+
+`--post` waits, after a green run, for the tested commit to be the head of a
+pull request from the base repository: the one `--pr` names, or otherwise any
+open pull request the commit-to-pull-request lookup returns for that commit.
+`--head-wait-secs` bounds the wait and defaults to 600. The runner refuses as
+root and never calls `sudo`.
 
 Exit codes, each with a message naming the cause:
 
@@ -629,11 +637,12 @@ Exit codes, each with a message naming the cause:
 | 10 | The branch has no pushed head |
 | 11 | The local head differs from the pushed head |
 | 12 | The commit conflicts with the default branch |
-| 13 | A unit was not run (a pinned tool is missing or at another version) |
+| 13 | A unit was not run (a pinned tool is missing or at another version, or a container unit has no runtime) |
 | 14 | No slot became free within the wait |
 | 15 | Free disk is below the threshold |
 | 16 | The post was refused (R23) |
 | 17 | The post failed at the API |
+| 18 | The tested commit did not become a pull request head within the wait; nothing was posted |
 
 **Map sections**
 
@@ -663,7 +672,9 @@ Exit codes, each with a message naming the cause:
     {"match": {"workflow": ".github/workflows/validate.yml", "job": "validate"}, "reason": "required-check"}
   ],
   "tools": {
-    "cargo-nextest": {"version": "0.9.150", "probe": ["cargo", "nextest", "--version"]}
+    "rustc": {"version": "<pinned>", "probe": ["rustc", "--version"]},
+    "cargo-nextest": {"version": "0.9.150", "probe": ["cargo", "nextest", "--version"],
+                      "sha256": "<digest of the downloaded archive>"}
   },
   "local_ci": {
     "repository": "tsukumogami/koto",
@@ -676,13 +687,27 @@ Exit codes, each with a message naming the cause:
 }
 ```
 
+`required_check` is added with the gate, in Phase 4, not before: until the
+required check lists every job and one job reports under its name, rule 7 of
+the drift check would fail.
+
+The runner reads `local_ci.repository` from the invoking checkout only to
+find the default branch. Once that branch is fetched it reads the whole
+`local_ci` section, `tools` and the existing units from the default-branch
+side, and stops with code 2 if the repository named there differs. `env`
+entries may not set a reserved name (`PATH`, `HOME`, `TMPDIR`, `BASH_ENV`,
+`ENV`, or any name starting with `LD_` or `DYLD_`). A tool that an install
+script downloads carries a checksum, and the install script fails without a
+match.
+
 A unit's `class` is one of `neutral`, `per-platform`, `linux-bound`; absent
 means `linux-bound`. `tree_only` defaults to true. `paths` mirrors the hosted
 workflow's path filter and is absent when the workflow has none. `sliced_by`
 names an environment variable hosted jobs use to split one unit across several
 jobs; the runner runs the unit whole. `container` names an image by digest for
 a unit that needs root; the runner starts that unit in a disposable container
-with the run directory mounted, and reports it as not run when no container
+with the run directory mounted, with fixed flags (not privileged, no runtime
+socket mounted, removed on exit), and reports it as not run when no container
 runtime is present. `local_ci.repository` names the repository whose default
 branch the runner merges with and, when posting, the repository the status is
 written to. The fixed reasons for `hosted_only` are
@@ -691,7 +716,8 @@ written to. The fixed reasons for `hosted_only` are
 
 **The environment a unit sees**
 
-`CI=true`; `HOME` and `TMPDIR` inside the run directory; `PATH` built from the
+`CI=true`; `HOME`, `TMPDIR`, `XDG_CONFIG_HOME` and `GH_CONFIG_DIR` inside the
+run directory; `PATH` built from the
 system directories plus the toolchain directories resolved before the
 environment is cleared; the toolchain manager's home variables; `LANG` and
 `LC_ALL` set to `C.UTF-8`; `TERM=dumb`; then `local_ci.env`, then the unit's
@@ -777,8 +803,8 @@ Inputs: the `needs` results as JSON, the event name, the draft flag, the two
 outputs of `decide`, the workflow file, the map, the gate configuration. It
 fails if `decide` did not succeed. For each job: success passes; failure or
 cancelled fails; skipped passes only when justified. A skip is justified under
-a signoff when the reader finds that every unit the job runs is `tree_only`
-and has a class the reported platforms cover, and under a pre-existing
+a signoff when the reader finds that no unit the job runs is declared
+`tree_only: false` and every one has a class the reported platforms cover, and under a pre-existing
 condition when the job's `if:` text equals an entry on the configured list and
 that entry's predicate holds for this event. Any error from the reader while a
 skip needs justifying fails the check (R26, R27, R28).
@@ -855,11 +881,16 @@ get capacity posts nothing and exits with code 14 or 15.
 
 ### The maintainer's procedure
 
-Nothing in this design applies these; `docs/guides/signoff-gate.md` in koto
-carries them with a verification and an undo for each (R33). In order:
+Nothing in this design applies these. They are written out here because the
+exact changes are part of what the maintainer approves with the design;
+`docs/guides/signoff-gate.md` in koto carries the same steps with a
+verification and an undo for each (R33). In order:
 
 1. **Token.** On the fine-grained token used locally, set repository
    permission "Commit statuses" to "Read and write" for tsukumogami/koto.
+   Recommended instead: create a separate fine-grained token with only that
+   permission on that repository and give it to the post step alone. This
+   step comes before Phase 4 of the implementation; the others come after it.
    Verify with the probe post (Implementation Approach, Phase 4). Undo by
    setting it back to "Read-only".
 2. **Duplicate check name.** Merge the change that renames the `validate` job
@@ -882,8 +913,8 @@ carries them with a verification and an undo for each (R33). In order:
    on a real pull request: promote a tested commit, see `decide` report the
    signoff and the covered jobs skip; then open an unsigned pull request and
    see every job run. Undo by deleting the variable.
-6. **Optional: version tags.** Add a tag ruleset that limits who may create
-   version tags, which closes the one way around the release guard.
+6. **Recommended: version tags.** Add a tag ruleset that limits who may create
+   version tags, which closes the ways around the release guard.
 
 ## Implementation Approach
 
@@ -898,7 +929,7 @@ Extract `verification-lib.sh` from the supervisor with its tests unchanged.
 Build the runner on it: tree preparation, environment, slots, tool checks,
 report and record. Add the map sections to the schema document and a schema
 test that an installed supervisor ignores them. Build the reader and the drift
-check with fixtures for every rule. The runner is usable at the end of this
+check with fixtures for rules 1 to 6; rules 7 and 8 belong to Phase 4. The runner is usable at the end of this
 phase against any repository whose map declares units.
 
 Deliverables:
@@ -912,8 +943,9 @@ Deliverables:
 
 In shirabe, write entry scripts for the checks that are inline today and
 declare every unit and hosted-only job in the map. In koto, write the twelve
-entry scripts, the wrapper, the tool pins and the map with its 21 units, the
-hosted-only entries and the runner pin. At the end of this phase the runner
+entry scripts, the wrapper, the tool pins (the Rust version among them) and
+the map with its 21 units, the hosted-only entries and the runner pin, without
+`required_check`. At the end of this phase the runner
 runs every unit locally in both repositories, and the drift check, run by
 hand, reports exactly the workflow steps that don't yet call the scripts.
 
@@ -929,7 +961,8 @@ entry scripts, `rust-toolchain.toml` lands, tool versions are read from the
 map, and a job runs the drift check from the pinned shirabe commit. The
 toolchain file lands here, not earlier, because once it exists the
 minimum-toolchain job must name its own toolchain explicitly, which is a
-workflow edit. Each change carries the evidence R1 to R20 ask for: a real
+workflow edit. A test holds the file's version equal to the map's `rustc`
+pin, which Phase 2 already checks local runs against. Each change carries the evidence R1 to R20 ask for: a real
 runner run that passes on a commit whose hosted run is green, one that fails
 on a deliberately broken commit on the unit whose hosted job fails, and, in
 koto, a clean-clone test run that no longer shows the 37 failures.
@@ -943,14 +976,17 @@ Deliverables:
 First the token check: `scripts/local-ci/post.sh` gets a probe mode that
 posts a status under a context outside `signoff/` on a throwaway branch in
 koto, reads it back without credentials, records the response, creator, commit
-and time, and deletes the branch (R21). If the post is refused, the phase
-stops there. Then, with no workflow edit: the post and head-wait in the
-runner, the gate configuration, the deciding script, the required-check
-script and the release guard, each with fixtures, and the drift check's
-condition rule. Then one change with every remaining workflow edit: the
-`decide` job, the two lines on each coverable job, the scripted `validate`
-with every job in its needs, the renamed documentation job, and the guard in
-the release workflow. That change carries a real unsigned maintainer pull
+and time, and deletes the branch (R21). The probe needs step 1 of the
+maintainer's procedure, the token permission, which is therefore asked of the
+maintainer before this phase and not with the rest of the procedure. If the
+post is refused, the phase stops there. Then, with no workflow edit: the post
+and head-wait in the runner, the gate configuration, the deciding script, the
+required-check script and the release guard, each with fixtures, and the
+drift check's rules 7 and 8 with theirs. Then one change with every remaining
+workflow edit: the `decide` job, the two lines on each coverable job, the
+scripted `validate` with every job in its needs, the renamed documentation
+job, the guard in the release workflow, and `required_check` in the map,
+which turns rule 7 on. That change carries a real unsigned maintainer pull
 request and a fork pull request (or the dry run R27 defines) showing every job
 running. Last, the guide with the maintainer's procedure.
 
@@ -984,9 +1020,19 @@ every change.
 
 The runner executes the tested commit's scripts as the invoking user, with
 network access. The clean environment keeps results reproducible and keeps
-credentials out of unit processes, but it isn't a sandbox: a unit can still
-read files in the real home directory by absolute path. The guide says to run
-it on your own commits and on commits whose scripts you have read. The runner
+credentials out of a unit's variables, with `gh`'s and the desktop's
+configuration directories pointed into the throwaway home. It isn't a
+sandbox. A unit runs as the same user, so it can read files in the real home
+directory by absolute path, the `gh` credential store among them, and it can
+write to the toolchain manager's directories, where a planted binary would
+outlive the run. The token that posts signoffs is therefore only as safe as
+the commits the runner is pointed at. The guide says to run it on your own
+commits and on commits whose scripts you have read, and the maintainer's
+procedure recommends a separate fine-grained token, limited to commit-status
+write on koto, for the post step. The clone is made with hooks and templates
+disabled and without submodules. After each unit the runner kills the unit's
+process group; a process that deliberately leaves the group is outside that
+guarantee. The runner
 refuses to run as root and never calls `sudo`. A unit that needs root, such as
 the shell reproduction check, declares a container image by digest and the
 runner starts it in a disposable container; without a container runtime the
@@ -998,7 +1044,8 @@ remote.
 
 koto's wrapper fetches shirabe at the commit id in koto's map from a fixed
 URL, checks that the fetched head equals the pin, and re-checks the per-user
-cache on every run (owner, mode 0700, clean tree). `SHIRABE_LOCAL_CI_ROOT` is
+cache on every run (owner, mode 0700, and a working tree whose content hashes
+to the pinned commit's tree, ignored files and hooks included). `SHIRABE_LOCAL_CI_ROOT` is
 honoured only for a clean checkout at the pin. Because GitHub resolves commit
 ids across a fork network, the wrapper also requires the pin to be an ancestor
 of shirabe's default branch. A pin change is a trust decision about every
@@ -1043,11 +1090,13 @@ The release guard requires the tagged commit to be reachable from the default
 branch, finds the push-event run for that commit on that branch, and reads the
 required check's conclusion from it. A tag on a pull request head can't pass
 on the strength of that pull request's skipped run. The guard lives in the
-release workflow at the tagged commit, so someone who can push tags and edit
-workflows can bypass it. It protects against mistakes and hand-pushed tags on
-ordinary commits; a tag ruleset limiting who may create version tags is the
-control against a bad actor, and the maintainer's procedure lists it as
-optional.
+release workflow at the tagged commit, so a tag on a commit from before the
+guard merged, or on a commit that edits the workflow, runs without it. It
+protects against mistakes and hand-pushed tags on ordinary commits; a tag
+ruleset limiting who may create version tags is the control against the rest,
+and the maintainer's procedure recommends it. The guard fails closed: a
+default-branch run that was cancelled or never started leaves the commit
+unreleasable until that run is started again, and the guide says so.
 
 ### Data the runner reads, writes and publishes
 
@@ -1068,13 +1117,24 @@ runs directory that holds the runner's marker file.
 
 ### Residual risks accepted
 
-A holder of the maintainer's token can assert a signoff without a run and can
-edit workflows in the same pull request; review and the push run are the
-controls. A signoff covers the merge with the default branch as it stood, so a
-conflict in meaning that arrives later fails the push run, not the pull
-request. Units have network access on the workstation and can read the real
-home directory. A tag pushed by a token holder can bypass the release guard
-unless a tag ruleset restricts who may create tags.
+These are for the maintainer to accept when approving the gate, not only to
+read.
+
+- A holder of the maintainer's token can assert a signoff without a run and
+  can edit workflows in the same pull request. With one maintainer, no review
+  rule can require a second person; the maintainer's own review and the push
+  run are the controls.
+- Units have network access on the workstation, can read the real home
+  directory including the credential that posts signoffs, and can write to
+  the toolchain directories. A dedicated minimal token for the post step
+  narrows what a leak gives away; it doesn't close the path.
+- A signoff has no age limit. It covers the merge with the default branch as
+  it stood, so a conflict in meaning that arrives later fails the push run,
+  not the pull request. A hosted run on a branch that isn't required to be up
+  to date has the same exposure today.
+- A tag on a commit that predates the guard, or one pushed by a token holder
+  who also edits the workflow, bypasses the release guard unless a tag
+  ruleset restricts who may create version tags.
 
 ## Consequences
 
