@@ -761,6 +761,8 @@ change no skill behavior.
 - `scripts/misbehavior.sh` reader modes (`read`, `stopgaps`) and the shared
   jq library for the `misbehavior/1` id, records and derived state.
 - The product check as a function the reader and `close --dry-run` share.
+- The reader's trust rule: audit comments count only from the writer's own
+  identity or an account with write access to the repository.
 - Unit tests with fixture issues and a stubbed `gh`.
 
 ### Phase 2: The writer, the ask and the answer
@@ -795,7 +797,65 @@ change no skill behavior.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+The finding record is data other people can influence, and it is read back
+to decide what counts as closed. So the design treats everything it reads as
+untrusted, and decides state only from sources a reader can re-check.
+
+**Inputs are data.** The inputs are a session's account, the observation a
+person or coordinator types, issue bodies and audit comments, and pull
+request and tag metadata from other repositories. Account slots are fixed in
+shape, capped in size and stored as canonical JSON. Every script passes them
+to `jq` and `gh` as arguments or files, never through shell interpolation,
+and neither the coordinator nor the session it asks follows an instruction
+found in a quote, an issue body or a pull request title. Rendered issue text
+neutralizes @mentions, issue cross-references and autolinks, so a quoted line
+can't notify anyone or link the finding to unrelated work. The parser trusts
+the stored JSON and its digest, not marker lines inside a quote.
+
+**Who can write.** The record is written through one script with the
+coordinator's own GitHub token. A worker never writes it: it records a
+decision in its own koto session and sends back a block. The one-writer rule
+is a guard against mistakes in the toolkit, held by a structure test; it is
+not a defense against someone who holds the same token, and the design
+doesn't claim it is. Each write leaves an audit comment with a digest of the
+body it wrote, so a direct edit is caught on the next read, reported as
+`edited` and left out of the count. The reader accepts audit comments only
+from the writer's own identity or from accounts with write access to the
+repository, so a stranger commenting on a public issue can't add a record. A
+local close and a dismissal need a person's recorded answer, and the writer
+re-reads the cited decision and refuses one whose decider isn't a person.
+
+**What trust rests on.** An account's authenticity rests on koto's
+attribution and a digest, and its `checked` mark holds only on a host that
+can read the session's store. A forged or edited account can mislead a
+reader, but it can't close a finding or move the share: only a merged pull
+request in the source's own repository closes one, and the reader re-derives
+that from the forge each time. The check requires the pull request to have
+merged after the finding opened, in the cited repository, touching the cited
+path, and the record keeps its author and merge commit so a reviewer can see
+what was credited. A tag is recorded with its commit, since a tag can move. A
+stopgap ends only once the repository's own release list shows a release
+whose commit holds the merge. Reads of other repositories use public data
+and write nothing there.
+
+**Nothing private reaches the issue.** A finding can be read on a public
+host, and an issue's edit history keeps what it once said, so the text scan
+runs over every field before the first write. It refuses, rather than
+redacts, a home path, a token-shaped string, a control character, a private
+repository name (by the forge's visibility flag for each cited repository,
+failing closed when visibility is unknown) and a repository less visible than
+the host. Accounts, observations and quoted tool output are capped, so a
+transcript can't fit. A session is named only by a hash, the coordinator's
+lineage by a hash, and a local stopgap by a label and digest; where a
+standing rule's words would carry private detail, only the digest is stored.
+The ask is built from the finding's own fields by a script that refuses a
+repository name or path, so the ask can't leak either.
+
+**What remains.** The scan is pattern-based and can miss a private detail
+phrased in plain words, a hash of a short label can be guessed, and anyone
+with the token can write the record directly. The label, the audit trail and
+the digest make these cases visible to a reviewer; they don't make them
+impossible.
 
 ## Consequences
 
