@@ -208,9 +208,27 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
   nothing to GitHub. A run changes nothing on the host outside its throwaway
   directory and any shared build output the contributor configured, and removes
   the throwaway directory when it finishes or is interrupted.
-- **R12. Existing users of the map are unaffected.** The verification step of
-  the existing workflows keeps its behaviour, and the map's existing `hosted`
-  field keeps its meaning (a hosted job may stand in for a local command).
+- **R12. Existing users of the map are unaffected until they opt in.** The
+  verification step of the existing workflows keeps its behaviour for every
+  repository that has not taken the step in R12a, and the map's existing
+  `hosted` field keeps its meaning (a hosted job may stand in for a local
+  command).
+- **R12a. One local run, not two.** The maintainer's requirement, added after
+  the first pull request of this work: a local run that backs a signoff must be
+  the run the contributor's workflow already makes, never a second one beside
+  it. Where a repository's coverage units include every command its
+  verification step would select for a change, the verification step runs
+  those checks once, through the runner, on the clean merged copy of the
+  commit, and that one run is both the workflow's verdict and the evidence a
+  signoff rests on. A command with no coverage unit still runs as it does
+  today. No check runs twice on the workstation for one commit, shown by a run
+  whose record lists each check once. The added cost over today's
+  verification is bounded to the clean copy and its build: with a shared
+  build directory configured, a koto run's extra time is measured and stated
+  before the step is turned on there. The existing rule that lets the
+  verification step skip a local run when hosted jobs cover the same commands
+  is reconciled with this one, so a change is never left with neither a local
+  run nor a hosted one.
 
 ### Coverage and drift
 

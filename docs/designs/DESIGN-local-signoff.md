@@ -132,6 +132,21 @@ late.
 - **D8. The existing verification step keeps working.** The `/work-on`
   verification state, its map schema (`shirabe-verification-map/v1`) and the
   `hosted` field's meaning are in use in three repositories.
+- **D8a. One local run, not two (R12a, added after the runner's first pull
+  request).** A separate runner beside an unchanged verification step makes a
+  contributor who wants a signoff run the same checks twice, which moves the
+  wait from hosted runners to the workstation. So the runner has to become
+  the verification step's own way of running covered checks, in the test,
+  then promote, then post order this design already uses: the workflow pushes
+  the commit to a staging ref, verification runs once through the runner on
+  the clean merged copy, and on a pass the commit is promoted and the signoff
+  posted. This design does not yet say how the verification state calls the
+  runner, how its result file maps onto the supervisor's verdict, or how it
+  meets the rule that skips local verification when hosted twins cover a
+  change; that decision is made, and this section replaced, before the issue
+  that wires it in starts. It lands after coverage in a repository is
+  complete, since the swap is safe only when the units include everything
+  verification selects today.
 - **D9. One workstation, many agents.** Several worktrees may run the local
   suite at once; a cold koto build costs about 86 seconds and 19 GB.
 
