@@ -183,6 +183,17 @@ jq '.decisions[0].reason = " "' "$T/dec.json" > "$T/dec-noreason.json"
 refused "a decision row without its reason is refused" "recommendation and reason" "${MO[@]}" "$T/dec-noreason.json"
 jq '.decisions[0].recommendation = ""' "$T/dec.json" > "$T/dec-norec.json"
 refused "a decision row without its recommendation is refused" "recommendation and reason" "${MO[@]}" "$T/dec-norec.json"
+# An entry held by a question carries no Recommendation (shirabe#2306): its
+# cell names the question, with no empty option, and its reason when it has one.
+jq '.decisions[0] += {recommendation: "", reason: "", identity: "raiser-a/000000000002"}' "$T/dec.json" > "$T/dec-q.json"
+OUT=$(bash "$V" "${MO[@]}" "$T/dec-q.json" 2> "$T/err")
+grep -qF '| Blocked on you | Ship without the arm64 build? | N/A | N/A | decide | options and recommendation in question `raiser-a/000000000002` |' <<<"$OUT" \
+    && ok "a held entry with no recommendation names its question" || bad "a held entry with no recommendation names its question" "$OUT $(cat "$T/err")"
+grep -q 'recommended: ,' <<<"$OUT" && bad "no cell renders an empty option" "$OUT" || ok "no cell renders an empty option"
+jq '.decisions[0].reason = "the owner asked"' "$T/dec-q.json" > "$T/dec-q2.json"
+OUT=$(bash "$V" "${MO[@]}" "$T/dec-q2.json" 2> "$T/err")
+grep -qF 'options and recommendation in question `raiser-a/000000000002`, because the owner asked |' <<<"$OUT" \
+    && ok "  ... with its reason when it has one" || bad "  ... with its reason when it has one" "$OUT $(cat "$T/err")"
 
 # Pauses: a line above the table, the paused rows saying so, the table unchanged.
 jq '.pauses = [{standing: "s4", kind: "pause", on: "all", until: "time 2026-10-07T14:00Z", what: "x", owner: "the human", relayed_by: "the process owner", set: "2026-10-01T19:37Z", state: "in-force"},

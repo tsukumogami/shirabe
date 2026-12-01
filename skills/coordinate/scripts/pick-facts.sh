@@ -126,7 +126,7 @@
 #    blocked_by, blocker_landed, holding, landed, paused, awaiting, answered,
 #    follow_up, verdict_owed, rework, assigned?}], holdings: [{worker, unit, phase,
 #    dispatch_status, parked, merged, stopped, pull_request, paused}], decisions: [{decision, question,
-#    state, round, verdict, reason, recommendation, target, owed}], active,
+#    state, round, verdict, reason, recommendation, target, owed, identity}], active,
 #    parked, cap, parked_bound, pauses, go_aheads, paused_all}
 # decisions is the record's unsettled entries (state-decision.sh --list),
 # the rows the progress table renders.
@@ -372,7 +372,8 @@ jq -n --arg scope "$SCOPE" --arg name "$NAME" --arg host "$REPO" --slurpfile u "
      holdings: [$h[0][] | {worker, unit, phase, dispatch_status, parked, merged, stopped, pull_request, paused: ($p.covers[.unit] // null)}],
      decisions: [$d[0].entries[] | select(.state != "settled")
                  | {decision, question, state, round, verdict: (.verdict // ""), reason: (.reason // ""),
-                    recommendation: (.recommendation // ""), target: (.target // ""), owed: (.owed // "")}],
+                    recommendation: (.recommendation // ""), target: (.target // ""), owed: (.owed // ""),
+                    identity: ([(.source // "") | capture("^question (?<id>[^ ]+)") | .id][0])}],
      active: ([$h[0][] | select((.parked | not) and (.merged | not) and (.stopped | not))] | length), parked: ([$h[0][] | select(.parked)] | length),
      cap: $cap, parked_bound: $pb, pauses: $p.pauses, go_aheads: $p.go_aheads, paused_all: $p.all}' > "$T/pick.json" || lib_die2 "jq failed"
 jq -c -L "$HERE" 'include "pick-slice"; pick_slice' "$T/pick.json" > "$T/pick_slice.json" || lib_die2 "jq failed"
