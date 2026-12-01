@@ -557,6 +557,47 @@ if [ "$RC" -eq 0 ] && has_line "$OUT" '^unit strict +neutral +changed +- +defini
     pass "--list shows the unit as changed, with the difference"
 else fail "--list of a changed unit: rc $RC [$OUT]"; fi
 
+echo "--- a commit that widens a unit's paths"
+# main runs `docs` for docs/** only. The topic commit adds src/** to its
+# paths and touches a file under src/: the hosted filter, read from the
+# commit, starts the job, so the unit is selected here by the commit's paths
+# too and shown as changed.
+WIDENED='[
+  {"id": "docs", "run": ["ci/one.sh"], "class": "neutral", "paths": ["docs/**"]},
+  {"id": "always", "run": ["ci/two.sh"], "class": "neutral"}
+]'
+new_fixture widened "$WIDENED"
+q "$WORK" checkout -b topic
+write_map "$WORK" '[
+  {"id": "docs", "run": ["ci/one.sh"], "class": "neutral", "paths": ["docs/**", "src/**"]},
+  {"id": "always", "run": ["ci/two.sh"], "class": "neutral"}
+]'
+echo changed > "$WORK/src/code.txt"
+commit_all "$WORK" "widen the paths of docs, and touch src"
+q "$WORK" push -u origin topic
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 16 ] && ! ran one \
+    && has_line "$OUT" '^unit docs +neutral +not-run +0s +definition changed by the tested commit: paths: default branch \["docs/\*\*"\], tested commit \["docs/\*\*","src/\*\*"\]$'; then
+    pass "a unit whose widened paths reach the change is selected and left not run, exit 16"
+else fail "a commit widened a unit's paths to reach its own change and the run here says rc $RC without the unit, where the hosted run starts it: [$OUT]"; fi
+# A change neither side's paths reach selects the unit on neither side, so a
+# changed field of it is no concern of this run.
+new_fixture unreached "$WIDENED"
+q "$WORK" checkout -b topic
+write_map "$WORK" '[
+  {"id": "docs", "run": ["ci/one.sh"], "class": "neutral", "paths": ["docs/**"], "timeout_secs": 60},
+  {"id": "always", "run": ["ci/two.sh"], "class": "neutral"}
+]'
+echo changed > "$WORK/src/code.txt"
+commit_all "$WORK" "change the timeout of docs, and touch src"
+q "$WORK" push -u origin topic
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 0 ] && ! has_line "$OUT" '^unit docs ' && has_line "$OUT" '^unit always +neutral +passed '; then
+    pass "a changed unit neither side's paths select is not selected, as its hosted job does not start"
+else fail "a changed unit no path reaches: rc $RC [$OUT]"; fi
+
 echo "--- each unit starts from a fresh tree, HOME and TMPDIR"
 # The first unit leaves an untracked file, an ignored build directory, an
 # edit to a tracked file, and a file in HOME and in TMPDIR. The second writes
