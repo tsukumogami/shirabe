@@ -71,8 +71,9 @@ Rounds also repeat verdicts. A blocked panel in `/work-on` already keeps
 passed seats and runs one re-verifier, but three other places re-run every
 seat after a fix:
 
-- `/design` Phase 6: on `rerun`, `loop_back` or Continue-revising, the jury
-  keys are removed and the whole jury runs again (6.2, 6.7).
+- `/design` Phase 6: on `rerun`, `loop_back` or a Continue-revising chosen
+  at 6.7, the jury keys are removed and the whole jury runs again (the reset
+  is written under 6.2 and 6.9).
 - The coordinator's land step: a review round counts only at a fresh reviewed
   head (`skills/coordinate/scripts/land-check.sh`, step 4), so any commit
   after the round, a one-word fix included, needs a new round of at least
@@ -145,8 +146,9 @@ matches goes into that class instead of into none. The shipped file declares
 `fallback other`, floors it at `standard`, and lists it in the cap, which
 becomes `cap light lines<=200 files<=5 classes=docs,test,executable,other`.
 `instruction` stays out. With a fallback declared, `unclassified` can only
-mean an unsized change (a binary file, a rename, a mode change, a submodule
-bump), so it still blocks the cap and the cap code doesn't change.
+mean an unsized change (a binary file, a rename, a mode change, a symlink,
+a submodule bump), so it still blocks the cap and the cap code doesn't
+change. A symlink joins that list because its target isn't in the diff.
 
 Paths the fallback would otherwise send to one seat get classes in the same
 change, because a fallback that admits whatever no row names is only as safe
@@ -160,7 +162,7 @@ as the rows:
   `security` because they do the job a workflow does, building and shipping
   the code, and are often what a workflow calls; the class name tells a
   reader why the path is risky. Both classes floor at `full`.
-- **`security`** takes `**/CODEOWNERS`, git hook directories (`.githooks/`
+- **`security`** takes `**/codeowners`, git hook directories (`.githooks/`
   and `.husky/`, which the existing `**/hooks/**` doesn't cover),
   authentication and authorization paths (an `auth`, `authn` or `authz`
   directory, `auth` as a whole word in a file name, `oauth`, and
@@ -173,21 +175,32 @@ as the rows:
   nobody reviewed, and `standard` with the cap closed already rules that
   out.
 
-Each glob was checked against shirabe's own tree. Globs are bash `case`
-patterns in which `*` also matches `/`, so a broad `**/*auth*.*` would have
-sent 20 routine paths to `full`, every document and eval fixture with
-"author" or "authority" in its path; the rows name `auth` as a directory or
-as a word between `_`, `-` or `.` instead, and match nothing in shirabe
-today. `**/release*` matches a `release/` directory as well as a
-`release.sh`, so it sends 16 shirabe paths to `full` that weren't there
-before: the `release` skill's nine files, five `scripts/release-*` files,
-`scripts/bash-floor/release.list` and `docs/guides/release-adoption.md`.
-That cost is accepted. Most of those paths are the release tooling itself,
-and a glob narrowed to file names would stop covering the scripts inside
-the `release` skill, such as `after-release.sh`. `**/publish*` adds one
-shirabe path, the test beside `publish-scoping-pr.sh`, which is already
-`engine`. The other new globs match nothing in shirabe outside paths
-already `full`.
+Matching folds case. A branch author picks file names, so a row that
+matched only `Makefile` would let `makefile`, `Auth/`, `OAuth` or
+`Permissions.go` fall to `other` and reach one seat, by intent or by
+accident. `review-level.sh` lowercases each path once with `tr` before
+matching (bash 3.2 has no `${p,,}`), every shipped glob is written in lower
+case, and the loader lowercases the globs it reads from a local file. The
+existing globs with capitals, such as `**/SKILL.md`, `**/Cargo.toml` and
+`**/LICENSE`, are rewritten in lower case and match the same shirabe paths
+as before.
+
+Each glob was checked against shirabe's own tree with paths folded. Globs
+are bash `case` patterns in which `*` also matches `/`, so a broad
+`**/*auth*.*` would have sent 20 routine paths to `full`, every document and
+eval fixture with "author" or "authority" in its path; the rows name `auth`
+as a directory or as a word between `_`, `-` or `.` instead, and match
+nothing in shirabe today. `**/release*` matches a `release/` directory as
+well as a `release.sh`, and with case folded it sends 21 shirabe paths to
+`full` that weren't there before: the `release` skill's nine files, five
+`scripts/release-*` files, `scripts/bash-floor/release.list`,
+`docs/guides/release-adoption.md` and the five `RELEASE-NOTES-*` guides
+beside it, which only folding reaches. That cost is accepted. Most of those
+paths are the release tooling itself, and a glob narrowed to file names
+would stop covering the scripts inside the `release` skill, such as
+`after-release.sh`. `**/publish*` adds one shirabe path, the test beside
+`publish-scoping-pr.sh`, which is already `engine`. The other new `ci` and
+`security` globs match nothing in shirabe outside paths already `full`.
 
 The evidence comes from the review records of work-on runs from 2026-10-10
 to 2026-11-30, in which 18% of all runs had a blocking finding:
@@ -296,8 +309,8 @@ Key assumptions:
 - Every reader of the rules reads the stored `review_level_rules.tsv` copy or
   a file it can be pointed at.
 - The default branch's protection makes the copy at its tip trustworthy.
-  The tip is what the pull request merges into, and the branch under review
-  can't move it.
+  The tip is what most pull requests merge into, and the branch under
+  review can't move it.
 - The default branch is resolved from the remote-tracking ref
   (`refs/remotes/origin/HEAD` and the branch it names), not from a local
   branch an agent on the worker's machine can move.
@@ -315,8 +328,8 @@ class:engine`, `class engine **/*-open.sh` and the `template` line for
 `skills/execute/references/step-agent-handoff.md` move verbatim into
 shirabe's own `.claude/shirabe-extensions/review-level-rules.tsv`.
 
-Any repository can keep that file. `review-level.sh init` reads it from the
-tip of the remote default branch, the commit the remote-tracking ref
+Any repository can keep that file. `review-level.sh init` reads it at the
+default-branch tip, the commit the remote-tracking ref
 `refs/remotes/origin/HEAD` points at as of the last fetch, never the working
 tree and never a local branch. When no remote-tracking default ref exists,
 as in a repository with no remote, it falls back to the merge-base of HEAD
@@ -326,7 +339,9 @@ older, weaker local rules: whatever the branch's base, the rules are the
 ones it will merge into. `init` appends the file to the shipped rules,
 validates the whole and stores the result as `review_level_rules.tsv`,
 which every reader already uses, and records the commit it read in the
-session, where the audit pick also reads it (Decision 1). The file may hold
+session whether or not a local file exists there, since the audit pick
+hashes it (Decision 1). A pull request into a branch other than the default
+is still judged by the default branch's local file. The file may hold
 `class` lines and `rule standard` or `rule full` lines, plus Decision 4's
 `carry` row and Decision 5's `light off`, both of which can only tighten. A
 `cap`, `rule light` or `fallback` row is refused. Since every class a path
@@ -538,15 +553,20 @@ bound.
 
 The land step's seat minimum follows the level: 1 at `light`, 3 at
 `standard` and `full`, the jury size for documents. The level isn't taken
-from the worker alone either. The land step recomputes the floor from the
-pull request's own file list and line counts, using the coordinator's
-installed rules plus the repository's local file at the default-branch tip,
-and tests classes and every `full` rule as well as size. A one-seat light
-round lands only when that recomputed level is `light`. A recorded level
-below the recomputed one is `unready level-mismatch`; a recorded level above
-it is accepted, since facts the pull request doesn't show (changed criteria,
-an edited reproducing test) can only raise a level. That refines Decision
-3's reading that the three-seat minimum stays as it is.
+from the worker alone either. For a code level (`light`, `standard` or
+`full`) the land step recomputes the floor from the pull request's own file
+list and line counts, using the coordinator's installed rules plus the
+repository's local file at the default-branch tip, and tests classes and
+every `full` rule as well as size. A one-seat light round lands only when
+that recomputed level is `light`. A recorded code level below the
+recomputed one is `unready level-mismatch`; one above it is accepted, since
+facts the pull request doesn't show (changed criteria, an edited
+reproducing test) can only raise a level. The rules classify code, so a
+document round's `jury:<skill>` level isn't recomputed: the land step checks
+the jury's size and that every file the pull request changes is a document
+of that skill's kind under `docs/`, and refuses any other path as
+`level-mismatch`. That refines Decision 3's reading that the three-seat
+minimum stays as it is.
 
 The evidence: the re-verifier's fix-diff review raised 27 of 285 blocking
 findings (9.5%) in the review records of work-on runs from 2026-10-10 to
@@ -738,7 +758,7 @@ way to say so short of `--fresh` on every run.
 
 #### Chosen: the land step recomputes the level from the coordinator's installed rules
 
-When the land step reads a round's level, it recomputes the floor from the
+When the land step reads a code round's level, it recomputes the floor from the
 pull request's file list and per-file line counts, with the rules the
 coordinator itself runs plus the repository's local file at the
 default-branch tip. The recompute runs the whole rule set, classes and
@@ -752,9 +772,9 @@ the worker whose branch is judged, and a size test misses a CI file or an
 auth path added after the level was set. A recompute from the pull request
 needs nothing from the worker.
 
-**Reading the cap from the rules file at the base branch**: rejected. The
+**Reading the cap from the rules file at the default branch**: rejected. The
 shipped rules file exists at a fixed path only in shirabe's own tree; in any
-other repository the base branch holds at most the local file, and Decision
+other repository the default branch holds at most the local file, and Decision
 2 forbids a cap there. The coordinator's installed rules are the released
 product, which a pull request can't edit, so they meet the requirement that
 a branch never loosens the rules it is judged by.
@@ -772,8 +792,8 @@ systems beyond GitHub Actions, build and release entry points, git hook
 directories, authentication paths, credential files and `CODEOWNERS`, while
 database migrations join `manifest`, which the cap never admits. A
 repository adds its own risk classes in
-`.claude/shirabe-extensions/review-level-rules.tsv`, read from the tip of
-the default branch, and shirabe's engine list moves there. Four seats that
+`.claude/shirabe-extensions/review-level-rules.tsv`, read at the
+default-branch tip, and shirabe's engine list moves there. Four seats that
 rarely block or repeat another check leave the default path, each check
 they made given a home. After a passing verdict, a fix is confirmed by one
 run on the delta and the passed seats carry their verdicts, under one list
@@ -832,8 +852,8 @@ is outside this design.
 All checks use the rules as changed.
 
 **(a) A 60-line change to `skills/foo/scripts/bar.sh`.** In shirabe the
-stored copy is the shipped rules plus shirabe's local file at the tip of the
-default branch. No template runs `bar.sh`, so it isn't in `engine`; its class is
+stored copy is the shipped rules plus shirabe's local file at the
+default-branch tip. No template runs `bar.sh`, so it isn't in `engine`; its class is
 `executable`. `standard:class:executable` and `standard:lines>40` fire, so
 the floor is `standard`. The criteria didn't change, nothing is unsized, 60
 lines and 1 file are inside the bound, and `executable` is listed, so the
@@ -911,9 +931,10 @@ Step 6.5 writes the frontmatter at D3, and one delta run of the
 architecture seat confirms D2 to D3. The land step reads architecture at
 D1, security at D2, links D1 to D2 and D2 to D3, level `jury:design`. Both
 of the jury's two seats passed, the chain is whole, each link is an
-ancestor step, the links from D1 to D3 sum to well under 200 lines, the
-pull request's files are all documents, and D3 is fresh against the ready
-head, so it lands without a new jury. A code round with carried seats lands
+ancestor step, the links from D1 to D3 sum to well under 200 lines, every
+file the pull request changes is a design document under `docs/designs/`
+(the land step runs no code-level recompute for a jury round), and D3 is
+fresh against the ready head, so it lands without a new jury. A code round with carried seats lands
 the same way: `bl_delta_ok` checks each link, the land step sums the chain
 from each carried seat's head and re-checks the `full`-floor paths against
 the pull request's file list, then freshness runs from the chain's last
@@ -930,7 +951,7 @@ such as a Continue-revising that sends the design back to Phase 3.
 
 The level is decided in `review-level.sh` from a rules copy that `init` now
 builds from two sources: the plugin's shipped rules and the repository's
-own file at the tip of the default branch. The panels and juries decide
+own file at the default-branch tip. The panels and juries decide
 which seats run and, with carry-forward, which run again after a fix. The
 coordinator's land step reads the recorded round, which now carries
 per-seat heads and a delta chain, recomputes the level and the audit pick
@@ -946,121 +967,46 @@ edit.
 
 ### Components
 
-**`skills/work-on/references/review-level-rules.tsv`.** Gains the fallback,
-its `standard` rule, the new `ci`, `security` and `manifest` rows and the
-widened cap. `class ci .github/**` replaces the two narrower `.github/`
-lines, and `class security **/.env*` replaces `**/.env` and `**/.env.*`.
-Loses every `class engine` line, `rule full class:engine` and the
-`step-agent-handoff.md` template line. The header comment describes
-`fallback`, the narrowed `unclassified`, and that globs match
-case-sensitively with `*` crossing `/`.
+**Rules and level.** The shipped
+`skills/work-on/references/review-level-rules.tsv` gains the fallback, the
+new `ci`, `security` and `manifest` rows and the widened cap, writes every
+glob in lower case, and gives up its `engine` lines to shirabe's own
+`.claude/shirabe-extensions/review-level-rules.tsv`.
+`skills/work-on/scripts/review-level.sh` builds the stored copy from both
+sources at `init`, folds each path to lower case before matching, puts an
+unmatched path in the fallback class, picks the audit, and gives the land
+step its `recompute`. `review-levels.md` documents all of it.
 
-**`.claude/shirabe-extensions/review-level-rules.tsv` (new, in shirabe).**
-The moved lines, verbatim. `.claude/shirabe-extensions/README.md` gets a
-row for it.
+**Code panel seats.** `panel-scope.sh` drops pragmatic from the review
+panel, and the review, scrutiny and light phase files take its folded
+criteria.
 
-**`skills/work-on/scripts/review-level.sh`.** `load_rules` accepts
-`fallback`, `carry` and `light off`; `path_classes` prints the fallback for
-an unmatched path; `facts` appends it last in `classes`; `render_rules`
-prints one fixed line naming it. A new `rules_effective` function resolves
-the default branch from the remote-tracking ref, reads the local file at
-its tip (or at the merge-base when no such ref exists), makes the
-restricted pass over the local part and validates the merge; `init` stores
-its output and records the commit it read in `review_level_bound.json` as
-`rules_commit`, and a new `rules` subcommand prints it for the readers that
-fall back when no copy is stored (`panel-scope.sh`, `review-packet.sh`,
-`ci-fix-tests.sh`). `rules --check <file>` validates a local file;
-`classify` gains `--local`; `audit` picks by SHA-256 of the session name
-and `rules_commit`, mod 5; a new `recompute` subcommand gives the land step
-the floor for a pull request's file list; `report` gains `--since`,
-`--summary` and twelve columns.
+**Carry.** `scripts/lib/carry.sh` holds the two bounds. `panel-scope.sh
+--plan` walks the trigger list from the carry anchor, `--round` emits the
+version 2 round, and `fix-round.sh --rebased-from` replaces `/execute`'s
+`--fresh` fix round after a resolved conflict or a held re-check.
 
-**`scripts/lib/carry.sh` (new).** `CARRY_LINES=200` and
-`CARRY_FULL_LINES=40`, the bound on a delta that touches a `full`-floor
-path, sourced by `panel-scope.sh`, `jury-scope.sh` and `board-lib.sh`.
+**Document juries.** `/design` Phase 5 writes its security section inline
+against rs-051 to rs-054; Phase 6 runs a two-seat jury with the altitude
+question added to architecture; the brief jury runs content-quality alone.
+`scripts/jury-scope.sh` plans reruns for the design, brief and PRD juries,
+replacing the removal of every jury key (in Phase 6, the reset written under
+6.2 and 6.9), and `review-packet.sh doc --delta-from` builds the confirming
+seat's packet. `shirabe validate` gains warn-stage checks for rs-056 and
+rs-058.
 
-**`skills/work-on/scripts/panel-scope.sh`.** `seats_of review` returns
-`architect maintainer`. `--plan` measures the size row from the carry
-anchor, adds the three new code rows and honors a `carry lines` tightening.
-A new read-only `--round <session>` emits the round from the verdict ledger.
+**Coordinate land step.** `panel-evidence.sh` accepts the version 2 round
+and holds the jury-size table, and `review-round.sh` passes the new fields
+and records carry-audit decisions. `land-check.sh` step 4 confirms the level
+from the session, recomputes a code level from the pull request with the
+local file at the default-branch tip, checks a document round's files,
+recomputes the audit pick and takes its minimum from the level. A new step
+4b checks the delta chain through `bl_delta_ok` in `board-lib.sh`.
 
-**`skills/work-on/scripts/fix-round.sh`.** `start --rebased-from <old step
-head>` checks the ledger's commits against the old head, builds the
-resolution base with `git merge-tree --write-tree`, and records
-`inherited.rebase = {from, onto, base}`.
+**Measurement.** `review-level.sh report` gains `--since`, `--summary` and
+twelve columns, read from session keys work-on already writes.
 
-**Seat phase files.** `phase-4b-review.md` runs two reviewers and gives
-maintainer the dead-code and speculative-generality criteria;
-`phase-4a-scrutiny.md` gives justification the unrequested-scope question;
-`phase-4d-light.md` shares the dead-code sentence and opens with "a small
-documentation, test, script or source change". The `review` directive in
-`skills/work-on/koto-templates/work-on.md` names two reviewers, and
-`pragmatic` stays in `review_vocabulary` so older rounds still record. The
-work-on `SKILL.md` round step pipes `panel-scope.sh --round` into
-`review-round.sh record`.
-
-**`/design` Phase 5 and Phase 6.** `phase-5-security.md` drops the spawn;
-the orchestrator writes the analysis and section against rs-051 to rs-054
-and ingests `research/phase5_security.md`. `phase-6-final-review.md` runs
-architecture and security with `--seat-count 2`, adds the rs-057 question
-to architecture, and replaces "remove every `research/phase6_` key" in 6.2
-and 6.9 with `jury-scope.sh plan`. `design-format.md` and the design
-`SKILL.md` follow, and `shirabe validate` gains warn-stage checks for
-rs-056 and rs-058.
-
-**Brief and PRD juries.** The brief's `phase-4-validate.md` runs
-content-quality alone with the four inherited rules and the writing-style
-judgment checks; `phase-5-finalize.md` and the brief `SKILL.md` follow. The
-brief and PRD `phase-4-validate.md` plan reruns through `jury-scope.sh`.
-
-**`scripts/jury-scope.sh` (new)** for document juries, and
-`scripts/review-packet.sh doc --delta-from <jury head>`, which appends the
-document's diff and the carried seats' question ids.
-
-**Coordinate scripts.** `panel-evidence.sh` accepts the version 2 round and
-holds the jury-size table. `review-round.sh` passes the new fields and
-records carry-audit decisions. `land-check.sh` step 4 builds the pull
-request's per-file line counts from GitHub's file list, reads the local
-rules file at the base branch's tip, runs the coordinator's installed
-`review-level.sh recompute` on them, compares the result with the evidenced
-level, recomputes the audit pick, and takes its minimum from the level. A
-new step 4b checks each delta link through `bl_delta_ok` in `board-lib.sh`,
-sums the chain from each carried seat's head, and re-checks the
-`full`-floor paths. `verification-checklist.md` states the minimum, the
-recompute and the carry fields.
-
-**`skills/execute/SKILL.md`.** "A fix round" passes `--rebased-from`
-instead of `--fresh` for a resolved conflict or held re-check.
-
-**`skills/work-on/references/review-levels.md`** gets the new class table
-(`other`, the new rows, `engine` marked repository-local), seat counts of
-1, 5 and 6, "The light cap" with the widening gate, the audit at one in
-five and how it's picked, "The reversal rule" with all three trips, the
-unwinding order and `light off`, and new sections "Repository rules" and
-"Reading the light share".
-`review-panel-orchestration.md` takes the new seat counts.
-
-**Decider fixtures and the registry.**
-`scripts/jev-criteria/fixtures/work-on-review-level-fits-facts.jsonl` is
-regenerated, since its slices embed the cap line, with good fixtures for a
-60-line `executable` change and an `other` change at `light` and a bad one
-for `instruction` plus `other` at `light`. `references/rule-registry.json`
-re-measures the slice, moves the folded rule notes and gives rs-056 and
-rs-058 `held_by` entries.
-
-**Tests.** `review-level_test.sh` covers the fallback and its refusals,
-`other` at light, an unsized change, an old copy without `fallback`, the
-new rows (including case variants such as `codeowners` and
-`Dockerfile.PROD`, which don't match), the default-tip read (a branch
-deleting its engine line, a branch forked before a line landed, a branch
-adding a `cap` row, a `carry` value above the constant, an invalid local
-file, the merge-base fallback with no remote), `light off`, the audit pick
-and the report. `review-level-rules_engine_test.sh` classifies with
-`--local`. The work-on panel tests drop `pragmatic` rounds, the evals follow
-the new seat lists, and `land-check_test.sh` and `panel-evidence_test.sh`
-gain carried rounds, level minimums, `level-mismatch`, `audit-skipped`, a
-chain whose links pass one by one but sum past the bound, and a CI file
-added after the round.
+The plan enumerates the per-file edits and the tests for each phase.
 
 ### Key Interfaces
 
@@ -1072,17 +1018,17 @@ class	ci	.github/**
 class	ci	.gitlab-ci.yml
 class	ci	.circleci/**
 class	ci	.buildkite/**
-class	ci	**/Jenkinsfile
+class	ci	**/jenkinsfile
 class	ci	azure-pipelines.yml
 class	ci	bitbucket-pipelines.yml
 class	ci	.travis.yml
-class	ci	**/Makefile
+class	ci	**/makefile
 class	ci	**/*.mk
 class	ci	**/justfile
 class	ci	**/release*
 class	ci	**/deploy*
 class	ci	**/publish*
-class	security	**/CODEOWNERS
+class	security	**/codeowners
 class	security	.claude/shirabe-extensions/review-level-rules.tsv
 class	security	.githooks/**
 class	security	.husky/**
@@ -1102,8 +1048,8 @@ class	security	**/.env*
 class	manifest	.claude-plugin/*.json
 class	manifest	**/rust-toolchain.toml
 class	manifest	**/rust-toolchain
-class	manifest	**/Dockerfile
-class	manifest	**/Dockerfile.*
+class	manifest	**/dockerfile
+class	manifest	**/dockerfile.*
 class	manifest	**/*.tf
 class	manifest	**/migrations/**
 class	manifest	**/check-skill.tsv
@@ -1114,20 +1060,32 @@ cap	light	lines<=200	files<=5	classes=docs,test,executable,other
 `class ci .github/**` replaces `.github/workflows/**` and
 `.github/actions/**`, and `class security **/.env*` replaces `**/.env` and
 `**/.env.*`. The existing `**/hooks/**`, `*.pem`, `*token*` and the other
-substring globs stay. `rule standard lines>40` stays. `load_rules` exits 64
-on a second `fallback` row or a `class` line reusing its name, which must
+substring globs stay. `rule standard lines>40` stays. Every `class engine`
+line, `rule full class:engine` and the `template` line for
+`skills/execute/references/step-agent-handoff.md` leave the shipped file
+for shirabe's local file, verbatim. The existing globs with capitals are
+rewritten in lower case: `**/skill.md`, `**/claude.md`,
+`**/claude.local.md`, `**/agents.md`, `**/cargo.toml`, `**/cargo.lock`,
+`**/gemfile`, `**/gemfile.lock` and `**/license`. `load_rules` exits 64 on
+a second `fallback` row or a `class` line reusing its name, which must
 match `[a-z0-9_]`. `render_rules` prints `a path no class names is in
-other`. Matching stays bash `case` matching: case-sensitive, with `*`
-crossing `/`, so `**/release*` covers a `release/` directory and
-`**/permission*` covers `permissions.go`, while the auth globs need `auth`
+other`, and `facts` lists the fallback last in `classes`.
+
+Matching is bash `case` matching on the path folded to lower case:
+`path_classes` lowercases each path once with `tr`, the shipped globs are
+lower case, and the loader lowercases every glob it reads from the local
+file. `*` crosses `/`, so `**/release*` covers a `release/` directory and
+`**/permission*` covers `Permissions.go`, while the auth globs need `auth`
 as a directory or as a word set off by `_`, `-` or `.`, and `author` or
-`authority` matches none of them.
+`authority` matches none of them. A path counts as unsized, and blocks the
+cap, when it is a binary file, a rename or copy, a mode change, or a
+symlink (mode `120000` on either side of `git diff --raw`).
 
 **The repository-local file**, read with `git show <commit>:<path>`, where
-`<commit>` is the tip of the remote default branch (the branch
-`refs/remotes/origin/HEAD` names, as of the last fetch), or the merge-base
-of HEAD with the default branch when no remote-tracking default ref exists.
-It may hold:
+`<commit>` is the default-branch tip (the commit `refs/remotes/origin/HEAD`
+names, as of the last fetch), or the merge-base of HEAD with the default
+branch when no remote-tracking default ref exists. The land step reads it
+at the default-branch tip too, from GitHub. It may hold:
 
 - `class <name> <glob>`: any name, new or shipped. It adds globs and never
   removes one. It may put a path into a lower class such as `docs`, which
@@ -1148,7 +1106,29 @@ exits 64 with `local rules <path> at <commit>, line <n>: ...`. The stored
 copy is the shipped file, a `# repo-local rules: <path> at <commit>
 (default-tip|merge-base)` line (or `none`), then the local file. The header
 line names which source was read, and `rules_commit` in
-`review_level_bound.json` holds the same commit.
+`review_level_bound.json` holds the same commit. `rules_commit` is recorded
+whether or not a local file exists at that commit, because the audit pick
+hashes it: the default-branch tip, the merge-base when there is no remote
+default ref, and `none` when there is neither.
+
+**`review-level.sh` subcommands.** A new `rules_effective` function reads
+the local file, makes the restricted pass over it and validates the merge;
+`init` stores its output as `review_level_rules.tsv`. `rules` prints the
+effective rules for the readers that fall back when no copy is stored
+(`panel-scope.sh`,
+`review-packet.sh`, `ci-fix-tests.sh`), and `rules --check <file>`
+validates a local file. `classify` gains `--local <file>`. `audit` picks by
+SHA-256 of the session name and `rules_commit`, mod 5. `recompute` and
+`report` are described below.
+
+**Seats, carry and fix rounds.** `seats_of review` returns `architect
+maintainer`; `pragmatic` stays in the template's `review_vocabulary` so
+older rounds still record. `carry.sh` sets `CARRY_LINES=200` and
+`CARRY_FULL_LINES=40` for `panel-scope.sh`, `jury-scope.sh` and
+`board-lib.sh`. `panel-scope.sh --round <session>` is read-only. `fix-round.sh
+start --rebased-from <old step head>` checks the ledger's commits against
+the old head, builds the resolution base with `git merge-tree
+--write-tree`, and records `inherited.rebase = {from, onto, base}`.
 
 **The round, version 2**, accepted by `panel-evidence.sh --round`:
 
@@ -1182,18 +1162,23 @@ reasons: `delta-chain` (links don't chain to `reviewed_head`),
 | `source: report`, or a level the session doesn't confirm | 3 |
 
 A level counts only when `review-level.sh level <session>` reads the same
-value. The land step then recomputes the floor itself with the
-coordinator's installed `review-level.sh recompute <numstat-file> [--local
-<file>]`, which reads one `added deleted path` row per file of the pull
-request (a binary file, rename or mode change counts as unsized), applies
-the installed rules plus the local file at the base branch's tip, classes
-and every `full` rule included, then the cap, and prints the level. The
-installed rules are the only place a cap can live.
+value. For a code level (`light`, `standard`, `full`) the land step then
+recomputes the floor itself with the coordinator's installed
+`review-level.sh recompute <numstat-file> [--local <file>]`, which reads
+one `added deleted path` row per file of the pull request (a binary file,
+rename, mode change or symlink counts as unsized), applies the installed
+rules plus the local file at the default-branch tip, classes and every
+`full` rule included, then the cap, and prints `light`, `standard` or
+`full`. The installed rules are the only place a cap can live. A
+`jury:<skill>` level isn't recomputed: the land step checks the jury size
+above and that every file the pull request changes is that skill's kind of
+document, under `docs/designs/`, `docs/briefs/` or `docs/prds/`.
 
 | Land check | Refusal |
 |---|---|
-| The evidenced level is below the recomputed level | `unready level-mismatch` |
-| A one-seat round whose recomputed level isn't `light` | `unready level-mismatch` |
+| The evidenced code level is below the recomputed level | `unready level-mismatch` |
+| A one-seat code round whose recomputed level isn't `light` | `unready level-mismatch` |
+| A `jury:<skill>` round whose pull request changes a file that isn't that skill's kind of document under `docs/` | `unready level-mismatch` |
 | The audit pick, SHA-256 of the session name and its recorded `rules_commit` mod 5, marks a light session and the round carries no full panel | `unready audit-skipped` |
 | A link fails `bl_delta_ok` (not an ancestor step, broken chain, not passed) | `unready stale:delta-<why>` |
 | The links from a carried seat's head to the ready head sum to more than `CARRY_LINES` | `unready stale:delta-lines` |
@@ -1201,7 +1186,7 @@ installed rules are the only place a cap can live.
 | The chain from a carried seat's head touches a `full`-floor path and sums to more than `CARRY_FULL_LINES` | `unready stale:delta-full-lines` |
 
 `level-mismatch` replaces the size-only `light-out-of-cap`. An evidenced
-level above the recomputed one passes, since facts the pull request doesn't
+code level above the recomputed one passes, since facts the pull request doesn't
 show (changed criteria, an edited reproducing test) can only raise it.
 
 **The full-round trigger list**, checked in order by `panel-scope.sh
@@ -1233,7 +1218,9 @@ already reviewed carries only while the delta stays within 40 lines
 `{head, seats: {<seat>: {verdict, head, run}}, deltas: []}`. `plan ...
 --return <rerun|loop_back|revise:<phase>>` prints `full <reason>` (removing
 every jury key) or `delta <seats>` (removing only those). `round` emits the
-version 2 round.
+version 2 round. `review-packet.sh doc --delta-from <jury head>` appends
+the document's diff and the carried seats' question ids to a seat's packet.
+Phase 6 runs its jury with `--seat-count 2`.
 
 **`review-level.sh report [--since <YYYY-MM-DD>] [--summary] [<session>...]`.**
 Appended columns: `started`, `issue`, `rules` (first 12 hex of the SHA-256
@@ -1274,8 +1261,10 @@ like. Exit codes stay 0, or 2 after printing when a ledger was unreadable.
    the local rules file at its tip if there is one (at the merge-base when
    no such ref exists), checks it, appends it to the shipped rules, and
    stores the result with a header naming the commit and the source, and
-   the commit as `rules_commit`. The copy is fixed for the run.
-2. `facts` classifies every changed path against that copy and the floor is
+   the commit as `rules_commit`, with or without a local file there. The
+   copy is fixed for the run.
+2. `facts` classifies every changed path, folded to lower case, against
+   that copy and the floor is
    the highest rule that fires. A `standard` floor inside the cap becomes
    `light` unless the local file says `light off`, and `audit` marks one
    light session in five, by the session name and `rules_commit`.
@@ -1287,11 +1276,13 @@ like. Exit codes stay 0, or 2 after printing when a ledger was unreadable.
    run reviews the delta.
 5. `panel-scope.sh --round` (or `jury-scope.sh round`) emits the round from
    the ledger, and `review-round.sh record` sends it to the coordinator.
-6. `land-check.sh` validates the round, confirms the level from the
-   session, recomputes it from the pull request's file list and line counts
-   with the coordinator's installed rules and the local file at the base
-   branch's tip, recomputes the audit pick from the session name and
-   `rules_commit`, and applies the minimum. It then checks each delta link
+6. `land-check.sh` validates the round and confirms the level from the
+   session. A code level it recomputes from the pull request's file list
+   and line counts with the coordinator's installed rules and the local
+   file at the default-branch tip; for a `jury:<skill>` level it checks
+   that every changed file is that skill's kind of document. It recomputes
+   the audit pick from the session name and `rules_commit`, and applies
+   the minimum. It then checks each delta link
    against GitHub, sums the chain from each carried seat's head, re-checks
    the `full`-floor paths against the pull request's file list, and checks
    freshness to the ready head.
@@ -1308,11 +1299,15 @@ koto template, so they take the full panel themselves.
 
 1. **Repository rules.** `rules_effective`, the default-tip read in `init`
    with its recorded merge-base fallback and `rules_commit`, the restricted
-   loader, `rules`, `rules --check` and `classify --local`; shirabe's local
-   file with the engine lines copied verbatim; its `security` line; the
-   README row; the read tests. The shipped file keeps its engine lines for
-   now, which is harmless: a class is reported once and a repeated rule
-   gives the same floor.
+   loader, `rules`, `rules --check` and `classify --local`; case folding
+   (the lowercased path in `path_classes`, the shipped globs rewritten in
+   lower case, the loader lowercasing local globs), so the local file's
+   globs match the same way from its first release; shirabe's local file
+   with the engine lines copied verbatim; its `security` line; the README
+   row; the read tests. The restricted loader already parses `carry lines`
+   and `light off` records, though they take effect only in Phases 6 and
+   2. The shipped file keeps its engine lines for now, which is harmless: a
+   class is reported once and a repeated rule gives the same floor.
 2. **The light cap.** The shipped rules change with all the new risk rows,
    `fallback` support, `light off`, the audit at mod 5 keyed on the session
    name and `rules_commit`, the regenerated decider fixtures, and the
@@ -1337,8 +1332,9 @@ koto template, so they take the full panel themselves.
    carried-unsupported`, so no carried verdict reaches a merge before the
    land step can check its chain; a worker whose fix carried seats runs a
    fresh round for land, as today.
-7. **The land step.** `review-level.sh recompute`, the level minimum and
-   jury table, `level-mismatch` in place of `light-out-of-cap`,
+7. **The land step.** `review-level.sh recompute` for code levels, the
+   level minimum and jury table, the document-path check for jury rounds,
+   `level-mismatch` in place of `light-out-of-cap`,
    `audit-skipped`, step 4b with the chain sum and the `full`-floor
    re-checks, and the checklist. It needs Phases 5 and 6. Until it ships,
    the land step keeps its three-seat minimum, so no light round lands on
@@ -1379,17 +1375,17 @@ This design changes how much review a pull request gets. It adds no network serv
 
 ### Inputs and trust
 
-Three sources set a change's review level. The shipped rules come from the installed plugin. The repository's local rules file is read from the tip of the remote default branch, the commit the change will merge into, and never from the working tree, HEAD or a merge-base the branch author picks. The merge-base is used only when no remote-tracking default ref exists, and the stored copy records which source was read. The pull request's file list and line counts come from GitHub at the land step. A branch can't edit either rule source before it is judged by it, and the local file's own path is a `security` class, so any edit to it, including adding `light off` or `carry lines`, takes the full panel.
+Three sources set a change's review level. The shipped rules come from the installed plugin. The repository's local rules file is read at the default-branch tip, the commit `refs/remotes/origin/HEAD` names, and never from the working tree, HEAD or a merge-base the branch author picks; a pull request into another base is judged by the same file. The merge-base is used only when no remote-tracking default ref exists, and the stored copy records which source was read. The pull request's file list and line counts come from GitHub at the land step. A branch can't edit either rule source before it is judged by it, and the local file's own path is a `security` class, so any edit to it, including adding `light off` or `carry lines`, takes the full panel.
 
 The local file can only tighten. `cap`, `rule light` and `fallback` rows exit 64; a `class` line adds globs and can't remove a path from a shipped `full` class; `carry lines` can only lower the bound; `light off` can only stop light review. A malformed file fails closed and stops every run in that repository at `init`, a denial of service that the full-panel rule on the file keeps in maintainers' hands.
 
 ### Where the level is checked again
 
-At land, the coordinator recomputes the level from the pull request's own files and line counts, using its installed rules plus the local file at the base tip, classes and every `full` rule included. A one-seat round lands only when that recompute reads `light`, and a recorded level below the recomputed one is refused as `level-mismatch`. The audit pick is recomputed from the recorded values, and a marked light round without a full panel is refused. For carried verdicts, the land step sums the delta chain from each carried seat's head, checks each link against GitHub, and refuses a pull request that adds a `full`-floor path the carried seat's head didn't have. The recompute fails closed on a truncated or unreadable file list.
+At land, the coordinator recomputes a code level from the pull request's own files and line counts, using its installed rules plus the local file at the default-branch tip, classes and every `full` rule included. A one-seat round lands only when that recompute reads `light`, and a recorded level below the recomputed one is refused as `level-mismatch`. A document round's `jury:<skill>` level lands only on a pull request whose every file is that skill's kind of document, so a code path can't ride in under a one-seat brief jury. The audit pick is recomputed from the recorded values, and a marked light round without a full panel is refused. For carried verdicts, the land step sums the delta chain from each carried seat's head, checks each link against GitHub, and refuses a pull request that adds a `full`-floor path the carried seat's head didn't have. The recompute fails closed on a truncated or unreadable file list.
 
 ### Risks and mitigations
 
-Path-based classification can miss risk. A path no row names is `other` and can be light up to 200 lines and 5 files. The shipped rows cover everything under `.github/`, other CI systems, build and release entry points, `release*`, `deploy*` and `publish*` paths, hook directories, authentication names, credential-shaped files and `CODEOWNERS` as `full`, and migrations, Dockerfiles and Terraform as `manifest`, which no cap admits. Renames, mode changes and binaries are unsized and block the cap. Not covered: a script an existing workflow merely calls, build-system files such as `build.rs` or `setup.py`, Helm and Kubernetes manifests, tool configuration such as `.mcp.json` and `.npmrc`, and prompt files outside `.claude/`. A repository names these in its local file. Matching is case-sensitive.
+Path-based classification can miss risk. A path no row names is `other` and can be light up to 200 lines and 5 files. The shipped rows cover everything under `.github/`, other CI systems, build and release entry points, `release*`, `deploy*` and `publish*` paths, hook directories, authentication names, credential-shaped files and `CODEOWNERS` as `full`, and migrations, Dockerfiles and Terraform as `manifest`, which no cap admits. Renames, mode changes, symlinks (mode `120000`, whose target isn't in the diff) and binaries are unsized and block the cap. Matching folds case: `review-level.sh` lowercases each path once with `tr` before matching, the shipped globs are written in lower case, and the loader lowercases globs from the local file, so `makefile`, `Auth/`, `OAuth` or `Permissions.go` lands in the same class as its usual spelling and a branch can't rename a file out of a row. Not covered: a script an existing workflow merely calls, build-system files such as `build.rs` or `setup.py`, Helm and Kubernetes manifests, tool configuration such as `.mcp.json` and `.npmrc`, prompt files outside `.claude/`, and spellings no row names at all, such as `GNUmakefile`. A repository names these in its local file.
 
 A seat's verdict carried across a delta rests on one confirming run. For a delta that touches a `full`-floor path the bound is 40 lines from the anchor, and a path the round hadn't touched forces a full round. A short change to a workflow or permission can still alter its meaning, and one reader judges it.
 
@@ -1403,7 +1399,7 @@ The stored rules copy is fixed at `init`. The remote-tracking ref can be stale o
 
 ### Residual risk
 
-What remains is a classifier that names risk by path, a sampled audit, one confirming reader for short deltas to risky paths, and unchecked seat identities in a round. Each has a recorded signal and a response: the audit, the trip, `light off`, a repository's own classes, and CI. None lets a branch choose its own rules, skip the land recompute, or carry a new risky path past a merge on values it writes.
+What remains is a classifier that names risk by path, a sampled audit, one confirming reader for short deltas to risky paths, and unchecked seat identities in a round. Two more come with one-seat review. The cap is per pull request, so one change split into many light pull requests of under 200 lines each gets one seat apiece, and only the audit and the rate trip see them together. And a light round has a single reader of the diff, untrusted text that may try to steer that reader (prompt injection); a full panel reads the same text with more readers, and for the light seat the one-in-five audit and CI are the backstop. Each has a recorded signal and a response: the audit, the trip, `light off`, a repository's own classes, and CI. None lets a branch choose its own rules, skip the land recompute, or carry a new risky path past a merge on values it writes.
 
 ## Consequences
 
@@ -1435,16 +1431,19 @@ What remains is a classifier that names risk by path, a sampled audit, one confi
 
 - `other` is admitted on 14 runs with no blocking finding, short of its own
   gate's 30-run sample, and the evidence that carries over comes from
-  `executable`, not from source code in other layouts.
+  `executable`, not from source code in other layouts. This is an accepted
+  risk with a revisit point: the first two-week read after the release
+  decides whether `other` stays in the cap, and a single audited `security`
+  miss before then unwinds it first.
 - Shirabe's non-engine scripts run on other people's machines, and a change
   to one can now pass with one seat that doesn't run code.
 - Configuration and code no row names (a Helm chart, a Kubernetes manifest
   not named `deploy*`, access-control code under a name the auth globs
-  miss) can reach one seat at up to 200 lines. Matching is by path and
-  case-sensitive, so `Auth/` or `CODEOWNERS` spelled in lower case slips
-  past the rows.
+  miss) can reach one seat at up to 200 lines. Matching is by path; case is
+  folded, but a spelling no row names, such as `GNUmakefile`, still falls
+  to `other`.
 - The new rows have a cost in shirabe: `**/release*` puts the `release`
-  skill's text and evals and `docs/guides/release-adoption.md` at `full`,
+  skill's text and evals and six guides under `docs/guides/` at `full`,
   along with the release scripts the row is meant for.
 - Folded checks may lose some catches, the receiving seats carry one to
   four extra questions each, and Phase 6 security no longer has a
@@ -1462,7 +1461,7 @@ What remains is a classifier that names risk by path, a sampled audit, one confi
   with no remote reads the file at the merge-base, where a branch can still
   pick an older copy, and `init` reads the tip as of the last fetch.
 - The land step makes more GitHub reads per land: the pull request's file
-  list with line counts and the local file at the base tip.
+  list with line counts and the local file at the default-branch tip.
 - The rollout depends on order: if Phase 2 ships before Phase 1 lands,
   shirabe's engine scripts floor at `standard` for that window.
 - The read sees only retained sessions, and the goal line (26%) and trip
@@ -1479,7 +1478,7 @@ What remains is a classifier that names risk by path, a sampled audit, one confi
 - Unnamed configuration and code: a recurring miss on such a path is the
   signal to give it a class, in the shipped rules or a repository's file.
 - The `release` rows in shirabe: the cost falls on edits to the release
-  skill's own text and one guide. If it turns out to matter, shirabe can't
+  skill's own text and six guides. If it turns out to matter, shirabe can't
   lower a shipped class through its local file, so the fix is a narrower
   shipped glob, judged at `full` like any rules change.
 - Folded checks: a merged pull request later fixed for dead code or
@@ -1508,7 +1507,7 @@ What remains is a classifier that names risk by path, a sampled audit, one confi
 - A bad local file: `rules --check` in the repository's own tests, and an
   exit 64 message naming the file, commit and line.
 - A stale or missing remote ref: the land step recomputes the level against
-  the base branch's tip from GitHub, so a coordinated run judged by older
+  the default-branch tip from GitHub, so a coordinated run judged by older
   local rules is caught as `level-mismatch` before it merges.
 - Rollout order: the release check described in Phase 2, and reverting the
   shipped change restores the old behavior.
