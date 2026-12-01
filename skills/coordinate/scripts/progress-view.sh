@@ -59,6 +59,27 @@
 #                            name), or `for the dispatcher` with NAME `-`,
 #                            the same words surface_check's need carries. A
 #                            teardown stays reserved for a person
+#   --session NAME           the run whose coord/pick.json this is: date the
+#                            facts and say when they may be stale (below)
+#
+# The pick facts are a snapshot: pick_facts writes them, and a run that stays
+# away from pick_facts (held at escalate, say) goes on writing its record
+# while the snapshot stays put. With --session the table says how old its
+# facts are, by the rule the seat-progress view uses
+# (docs/designs/DESIGN-shirabe-seat-progress.md, "The staleness line"). It
+# reads the run's own session twice, `koto context history <session>
+# coord/pick.json` and `koto context history <session> record/meta`, and
+# nothing else: no other session, no store scan, no write. The input must be
+# the newest coord/pick.json that session wrote (its sha256 equals that
+# write's hash), or the table is refused. A first line dates the facts by
+# that write's time, `Pick facts as of <UTC time>.` When the log holds a
+# record/meta write with a higher seq than the snapshot's (every record write
+# ends with one), the facts are stale, reason `record changed after it`, and
+# their stale_as_of is the snapshot's time: the line reads `Pick facts as of
+# <time>, may be stale: record changed after it, at <time of the first
+# record/meta write after them>.` and every row's Status cell ends `(may be
+# stale)`. A tie is never stale. Without --session the table is printed as
+# before, undated, and stderr says so.
 #
 # The decision rows come from the facts' `decisions`, the record's unsettled
 # entries that pick-facts.sh adds.
@@ -80,7 +101,8 @@ set -uo pipefail
 PROG=progress-view
 HERE=$(cd "$(dirname "$0")" && pwd)
 usage() { sed -n '/^# Flags/,/^# Exit codes/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
-IN=/dev/stdin ORDER='' BLOCKED='{}' NEXT='{}' DISPATCHER=''
+KOTO=${KOTO_BIN:-koto}
+IN=/dev/stdin ORDER='' BLOCKED='{}' NEXT='{}' DISPATCHER='' SESSION=''
 pair() { # pair <json-object> <KEY=TEXT>: the object with KEY set to TEXT
     case "$2" in *=*) ;; *) usage ;; esac
     [ -n "${2%%=*}" ] || usage
@@ -97,15 +119,45 @@ while [ $# -gt 0 ]; do
             # A name that is itself hash-shaped would exempt a hash.
             [[ $2 =~ ^[0-9a-f]{7,40}$ ]] && usage
             DISPATCHER=$2; shift 2 ;;
+        --session)
+            [ $# -ge 2 ] || usage
+            [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,255}$ ]] || usage
+            SESSION=$2; shift 2 ;;
         -*) usage ;;
         *) [ "$IN" = /dev/stdin ] && [ -r "$1" ] || usage; IN=$1; shift ;;
     esac
 done
 
 T=$(mktemp "${TMPDIR:-/tmp}/progress-view.XXXXXX")
-trap 'rm -f "$T"' EXIT
+F=$(mktemp "${TMPDIR:-/tmp}/progress-view-facts.XXXXXX")
+trap 'rm -f "$T" "$F"' EXIT
 . "$HERE/phrasing-lib.sh"
 refuse() { echo "$PROG: refused: $*" >&2; exit 65; }
+cat "$IN" > "$F" 2> /dev/null || refuse "the input can't be read"
+
+# The facts' date and staleness, from the run's own log (header). DATED is
+# the line printed above the table; STALE is 1 when the record moved past
+# the facts.
+DATED='' STALE=0
+if [ -n "$SESSION" ]; then
+    PH=$("$KOTO" context history "$SESSION" coord/pick.json </dev/null 2>/dev/null) || refuse "koto can't read $SESSION's coord/pick.json history"
+    MH=$("$KOTO" context history "$SESSION" record/meta </dev/null 2>/dev/null) || refuse "koto can't read $SESSION's record/meta history"
+    if command -v sha256sum > /dev/null 2>&1; then SUM=$(sha256sum < "$F"); else SUM=$(shasum -a 256 < "$F"); fi
+    SUM=${SUM%% *}
+    DATING=$(jq -nr --argjson ph "$PH" --argjson mh "$MH" --arg sum "$SUM" --arg s "$SESSION" '
+        def stamp: sub("T"; " ") | sub(":[0-9]{2}(\\.[0-9]+)?Z$"; " UTC");
+        ($ph | if type == "array" and length > 0 then .[-1] else null end) as $snap
+        | if $snap == null then error("\($s) holds no coord/pick.json")
+          elif $snap.hash != $sum then error("the input is not the newest coord/pick.json the session wrote")
+          else . end
+        | ([($mh // [])[] | select(.seq > $snap.seq)] | sort_by(.seq) | .[0]) as $moved
+        | if $moved == null then "0\tPick facts as of \($snap.timestamp | stamp)."
+          else "1\tPick facts as of \($snap.timestamp | stamp), may be stale: record changed after it, at \($moved.timestamp | stamp)." end
+    ' 2> "$T") || refuse "$(sed -n 's/^jq: error ([^)]*): //p' "$T" | head -1)"
+    STALE=${DATING%%	*} DATED=${DATING#*	}
+else
+    echo "$PROG: the table is undated: pass --session <session> to date its pick facts" >&2
+fi
 # not_a_decision <what> <text>: the phrasing list's backstop on free text.
 not_a_decision() {
     phrase_match decision "$2"
@@ -146,7 +198,7 @@ while IFS= read -r k; do
     [ -n "$k" ] || continue
     not_a_decision "--next for $k" "$(jq -r --arg k "$k" '.[$k]' <<< "$NEXT")"
 done < <(jq -r 'keys[]' <<< "$NEXT")
-OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjson next "$NEXT" --arg disp "$DISPATCHER" '
+OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjson next "$NEXT" --arg disp "$DISPATCHER" --arg dated "$DATED" --argjson stale "$( [ "$STALE" = 1 ] && echo true || echo false)" '
     include "state-schema";
     def cell: tostring | gsub("\n"; " ") | gsub("\\|"; "\\|");
     # The dispatcher is an instance name, whose suffix reads like a hash: it
@@ -164,6 +216,7 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
     def row($kind; $unit; $session; $pr; $status; $next):
         [$kind, $unit, $status, $next] as $plain
         | if any($plain[]; tostring | hashy) then error("\($session): a cell holds a commit hash") else . end
+        | (if $stale then "\($status) (may be stale)" else $status end) as $status
         | "| \($kind) | \($unit | cell) | \($session) | \($pr) | \($status | cell) | \($next | cell) |";
     def unitname: if (.title // "") == "" then .unit else "\(.unit): \(.title)" end;
     def stamp: sub("T"; " ") | sub("Z$"; " UTC");
@@ -194,7 +247,9 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
     | [.units[] | select(.holding == null and (.done | not) and .verdict_owed != true)] as $free
     | ([$free[] | select(.blocked | not)] + [$free[] | select(.blocked)]) as $queue
     | (.pauses // []) as $pz
-    | (if ($pz | length) > 0 then "Paused: " + ([$pz[] | pause_clause] | join("; ")), "" else empty end),
+    | (if $dated != "" then $dated else empty end),
+      (if ($pz | length) > 0 then "Paused: " + ([$pz[] | pause_clause] | join("; ")) else empty end),
+      (if $dated != "" or ($pz | length) > 0 then "" else empty end),
       "| Kind | Unit | Session | PR | Status | Next or needs |",
       "|---|---|---|---|---|---|",
       ($mo | to_entries[] | .key as $i | .value as $w | [$ready[] | select(.worker == $w)][0]
@@ -240,7 +295,7 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
                                 elif (.awaiting // null) != null then "parked until the decision is settled"
                                 elif (.follow_up // null) != null then "its execution: \(.follow_up.next)"
                                 else "assigned as the cap frees, \($i + 1) of \($queue | length) in line" end))))
-' "$IN" 2> "$T") || {
+' "$F" 2> "$T") || {
     WHY=$(sed -n 's/^jq: error ([^)]*): //p' "$T" | head -1)
     echo "$PROG: refused: ${WHY:-the input is not the pick facts}" >&2; exit 65
 }

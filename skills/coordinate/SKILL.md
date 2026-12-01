@@ -153,8 +153,10 @@ human goes in "Blocked on you" rows, never a free-text section.
 The first report, at reconcile, comes before the first pick and has no
 progress table; a start told to stop after it stops before submitting
 `reconciled`. End every later report with the progress table, rendered by
-`koto context get <session> coord/pick.json | progress-view.sh --merge-order
-<sessions> --blocked <session>=<need> --next <session>=<step>`. In any table,
+`koto context get <session> coord/pick.json | progress-view.sh --session
+<session> --merge-order <sessions> --blocked <session>=<need> --next
+<session>=<step>`. `--session` dates the pick facts and, once the record has
+changed after them, says they may be stale and marks every row. In any table,
 a pull request is a link `[#<n>](<URL>)`, a session is inline code, and no
 commit hash appears.
 
