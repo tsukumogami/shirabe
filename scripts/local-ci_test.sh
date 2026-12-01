@@ -768,8 +768,8 @@ chmod +x "$WORKDIR/jq-fails/jq"
 rm -rf "$RECORDS"
 PATH="$WORKDIR/jq-fails:$PATH" run_ci "$WORK"
 if [ "$RC" -eq 13 ] && ! ran one && ! ran two \
-    && has_line "$OUT" '^unit one +neutral +not-run +0s +the definition of the unit could not be read' \
-    && has_line "$OUT" '^unit two +linux-bound +not-run +0s +the definition of the unit could not be read'; then
+    && has_line "$OUT" '^unit selected-unit-1 +unknown +not-run +0s +the fields of the unit could not be read' \
+    && has_line "$OUT" '^unit selected-unit-2 +unknown +not-run +0s +the fields of the unit could not be read'; then
     pass "a unit whose changed fields can't be read is not run, exit 13, with the reason"
 else fail "a failed read of the changed fields let the unit run under the default branch's definition: rc $RC [$OUT] [$ERR]"; fi
 PATH="$WORKDIR/jq-fails:$PATH" run_ci "$WORK" --list
@@ -778,12 +778,27 @@ if [ "$RC" -eq 2 ] && ! has_line "$OUT" ' covered '; then
 else fail "--list with an unreadable selection: rc $RC [$OUT] [$ERR]"; fi
 # A read that succeeds on a selection holding no such entry answers null too,
 # and that null says nothing about the unit: here the same read is given a
-# selection of one entry with no fields.
+# selection of one entry with no fields, in place of the one the runner
+# passes as the value of \$s.
 mkdir -p "$WORKDIR/jq-empties"
 cat > "$WORKDIR/jq-empties/jq" <<EOF
 #!/bin/sh
+hit=0
 for a in "\$@"; do
-    case "\$a" in *'.[\$i].changed'*) echo '[{}]' | "$REAL_JQ" "\$@"; exit \$? ;; esac
+    case "\$a" in *'.[\$i].changed'*) hit=1 ;; esac
+done
+[ "\$hit" -eq 1 ] || exec "$REAL_JQ" "\$@"
+n=\$#
+prev=""
+prev2=""
+while [ "\$n" -gt 0 ]; do
+    a=\$1
+    shift
+    if [ "\$prev2" = --argjson ] && [ "\$prev" = s ]; then a='[{}]'; fi
+    set -- "\$@" "\$a"
+    prev2=\$prev
+    prev=\$a
+    n=\$((n - 1))
 done
 exec "$REAL_JQ" "\$@"
 EOF
@@ -791,7 +806,7 @@ chmod +x "$WORKDIR/jq-empties/jq"
 rm -rf "$RECORDS"
 PATH="$WORKDIR/jq-empties:$PATH" run_ci "$WORK"
 if [ "$RC" -eq 13 ] && ! ran one && ! ran two \
-    && [ "$(count_lines "$OUT" ' not-run +0s +the definition of the unit could not be read')" -eq 2 ]; then
+    && [ "$(count_lines "$OUT" ' not-run +0s +the fields of the unit could not be read')" -eq 2 ]; then
     pass "a unit whose entry holds no changed fields at all, null or otherwise, is not run"
 else fail "a selection entry with no changed key let the unit run: rc $RC [$OUT] [$ERR]"; fi
 

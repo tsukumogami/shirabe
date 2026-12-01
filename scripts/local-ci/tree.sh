@@ -106,7 +106,10 @@
 #
 # The caller's environment decides which repository git reads: a caller that
 # may run inside a git hook unsets GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE
-# before calling anything here, as scripts/local-ci.sh does.
+# before calling anything here, as scripts/local-ci.sh does. The caller's
+# global and system git configuration reach neither clone and no command run
+# in the pristine repository or a unit's tree (lci_tree_git); only the reads
+# of a remote keep them.
 #
 # Written for the bash 3.2 floor, without `set -e`.
 
@@ -290,14 +293,30 @@ lci_tree_repository() {
 
 # lci_tree_git <dir> <git arguments>: git in a repository this file made, the
 # pristine one or a unit's tree before the unit has run, with an identity of
-# its own so nothing depends on the caller's configuration. It is never
-# called on a tree a unit has written to: such a tree is removed, not reused.
+# its own and with the caller's global and the system configuration off, so
+# nothing depends on the caller's configuration: a hosted checkout has no
+# core.autocrlf, filter or attributes file of the caller's, and a tree made
+# under one is not the tree the hosted job sees. It is never called on a tree
+# a unit has written to: such a tree is removed, not reused.
+#
+# The two clones run through lci_tree_clone, under the same two settings. The
+# three reads of a remote (the default branch's name and head, and the tested
+# branch with --ref) are the exception and keep the caller's configuration:
+# they need its credential helper and URL rewrites to reach the remote at
+# all, and they write objects only, never a file of a tree.
 lci_tree_git() {
     local dir=$1
     shift
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
     GIT_AUTHOR_NAME=local-ci GIT_AUTHOR_EMAIL=local-ci@localhost \
     GIT_COMMITTER_NAME=local-ci GIT_COMMITTER_EMAIL=local-ci@localhost \
         git -C "$dir" "$@"
+}
+
+# lci_tree_clone <git clone arguments>: a clone under none of the caller's
+# global or system configuration.
+lci_tree_clone() {
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git clone "$@"
 }
 
 lci_tree_prepare() {
@@ -315,7 +334,7 @@ lci_tree_prepare() {
     # A copy of the objects and nothing else from the source: no hard links
     # into it, no template (a template directory can carry hooks), hooks off,
     # and no work tree.
-    if ! out=$(git clone --quiet --bare --no-hardlinks --template= \
+    if ! out=$(lci_tree_clone --quiet --bare --no-hardlinks --template= \
             -c core.hooksPath=/dev/null "$src" "$dir" 2>&1); then
         echo "local-ci: could not clone $src: $(printf '%s' "$out" | lci_tree_printable)" >&2
         return 2
@@ -354,7 +373,8 @@ lci_tree_prepare() {
             return 2
             ;;
     esac
-    if ! out=$(lci_tree_git "$dir" fetch --quiet --no-tags "$url" "+refs/heads/$LCI_DEFAULT_BRANCH:refs/local-ci/default" 2>&1); then
+    # A read of a remote, under the caller's configuration: see lci_tree_git.
+    if ! out=$(git -C "$dir" fetch --quiet --no-tags "$url" "+refs/heads/$LCI_DEFAULT_BRANCH:refs/local-ci/default" 2>&1); then
         echo "local-ci: could not fetch $LCI_DEFAULT_BRANCH from $url: $(printf '%s' "$out" | lci_tree_printable)" >&2
         return 2
     fi
@@ -441,7 +461,7 @@ lci_tree_unit() {
     # No hard links: a file of this tree's repository is a copy, so a unit
     # that writes to it changes neither the pristine repository nor the tree
     # of a later unit. No template and hooks off, as in the pristine one.
-    if ! out=$(git clone --quiet --no-hardlinks --no-checkout --template= \
+    if ! out=$(lci_tree_clone --quiet --no-hardlinks --no-checkout --template= \
             -c core.hooksPath=/dev/null "$pristine" "$dir" 2>&1); then
         echo "local-ci: could not clone the pristine repository for a unit: $(printf '%s' "$out" | lci_tree_printable)" >&2
         return 2

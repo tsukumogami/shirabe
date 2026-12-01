@@ -82,7 +82,9 @@
 #       temporary directory nothing has written to. Returns 2 with a message
 #       when one can't be made.
 #   lci_env_overlay <json object of strings>
-#       Applies the object's entries to LCI_ENV.
+#       Applies the object's entries to LCI_ENV. Returns 1, having applied
+#       none, when the object could not be read whole; the caller then does
+#       not start the unit.
 #   lci_env_print [<suffix>]
 #       Prints LCI_ENV, one `local-ci: env NAME=value` line each.
 #
@@ -224,10 +226,36 @@ lci_env_dirs() {
 }
 
 lci_env_overlay() {
-    local name value
-    while IFS= read -r -d '' name && IFS= read -r -d '' value; do
+    local name value out rest check count n=0
+    # One checked read: the number of entries, then each name and value on a
+    # line of its own (neither holds a line break: the map's validation
+    # refuses a control character), then a closing line. The object goes in
+    # as an argument, so nothing here needs a temporary file. A read that
+    # fails, or stops short of the closing line, sets nothing and returns 1:
+    # a unit must not start with part of its env.
+    # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
+    out=$(jq -rn --argjson e "$1" '
+        $e
+        | if type != "object" or (all(type == "string" and (test("[[:cntrl:]]") | not)) | not)
+          then error("not an object of one-line strings")
+          else length, (to_entries[] | (.key, .value)), "end-of-env" end' 2>/dev/null) || return 1
+    [ -n "$out" ] || return 1
+    rest="$out"$'\n'
+    count=${rest%%$'\n'*}; rest=${rest#*$'\n'}
+    case "$count" in
+        ""|*[!0-9]*) return 1 ;;
+    esac
+    check=$rest
+    while [ "$n" -lt $((count * 2)) ]; do check=${check#*$'\n'}; n=$((n + 1)); done
+    [ "${check%%$'\n'*}" = end-of-env ] || return 1
+    n=0
+    while [ "$n" -lt "$count" ]; do
+        name=${rest%%$'\n'*}; rest=${rest#*$'\n'}
+        value=${rest%%$'\n'*}; rest=${rest#*$'\n'}
         lci_env_set "$name" "$value"
-    done < <(jq -j 'to_entries[] | (.key, "\u0000", .value, "\u0000")' <<<"$1")
+        n=$((n + 1))
+    done
+    return 0
 }
 
 lci_env_print() {
