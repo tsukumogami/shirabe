@@ -111,9 +111,11 @@
 # doesn't confirm as public refuses with `refused=scan <why>`. It then
 # re-reads the issue and refuses with `refused=stale` when the body, the
 # comment count or the last comment changed since its first read. Only then
-# does it replace the body and post one audit comment. open prints
-# `opened=<n>`; open --security writes nothing and refuses, since a security
-# finding is never filed publicly; a host with issues off refuses with
+# does it replace the body and post one audit comment. open has no earlier
+# issue to read or re-read: it scans the new issue's text and creates it.
+# open prints `opened=<n>`; open --security writes nothing and refuses,
+# since a security finding is never filed publicly; a host with issues off
+# refuses with
 # `refused=issues-disabled`. Session names reach the issue only as 16-hex
 # digests (refs). close --product runs the product check and closes only on
 # `close=product`; --dry-run prints the check's line and writes nothing.
@@ -135,7 +137,8 @@
 # don't match or the account was recorded by the asking session or under
 # its harness (unless the ask was to itself), or `mark=unchecked <why>` when
 # this host can't read the account's session. Only answer and ask --record
-# call `koto decisions record`; neither calls gh.
+# call `koto decisions record`. Neither writes to GitHub: answer never calls
+# gh, and ask only reads the issue.
 #
 # Stated limits. A finding may close locally or be dismissed, but only on a
 # person's recorded answer; that path stays and the reader counts it under
