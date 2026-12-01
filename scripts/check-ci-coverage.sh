@@ -54,8 +54,10 @@
 #   5  A `neutral` unit gives a reason, and a `hosted_only` entry gives one
 #      of the fixed reasons (pr-state, secret, write-token, runner-timing,
 #      clean-install, required-check).
-#   6  A unit's `paths` is its workflow's pull_request path filter, the same
-#      globs in the same order, and absent where the workflow has none.
+#   6  A unit's `paths` is its workflow's path filter (the `paths` of its
+#      pull_request trigger, or of pull_request_target where it has no
+#      pull_request trigger), the same globs in the same order, and absent
+#      where the workflow has none.
 #
 # The reader's header says how a step, a platform and a `hosted_only` match
 # are read.

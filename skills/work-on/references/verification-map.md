@@ -312,7 +312,8 @@ is a finding.
    job on Linux and a job on macOS. A job that runs a unit has no matrix dimension other
    than its runner (two tool versions, say), and no runner that is neither Linux nor macOS.
 5. A `neutral` unit gives a reason, and a `hosted_only` entry gives one of the six.
-6. A unit's `paths` is its workflow's pull-request path filter.
+6. A unit's `paths` is its workflow's path filter: the `paths` of its `pull_request` trigger,
+   or of `pull_request_target` in a workflow that has no `pull_request` trigger.
 
 `scripts/check-ci-coverage.sh --table` prints what it read: one line per step with its job,
 platforms, conditions and the unit it matched.

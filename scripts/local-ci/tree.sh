@@ -94,8 +94,12 @@
 #       earlier unit built, wrote or edited in the tree, and any branch or
 #       tag it made, is gone, as it is between two hosted jobs. Of the
 #       repository's configuration file only origin's URL is put back: a
-#       second remote or a setting a unit added there stays. Returns 2 with
-#       a message when the tree can't be put back.
+#       second remote or a setting a unit added there stays. It needs the
+#       tree lci_tree_prepare made in this shell, whose origin it kept in
+#       LCI_TREE_ORIGIN, and returns 2 without one. Its git starts with none
+#       of the caller's environment and with hooks off, since a unit may have
+#       left a hook or a configured command in the tree. Returns 2 with a
+#       message when the tree can't be put back.
 #
 # The caller's environment decides which repository git reads: a caller that
 # may run inside a git hook unsets GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE
@@ -291,6 +295,21 @@ lci_tree_git() {
         git -C "$dir" "$@"
 }
 
+# lci_tree_git_bare_env <dir> <git arguments>: git in a tested tree a unit may
+# have written to. A unit can edit the tree's configuration and its hooks
+# directory, and git runs what it finds there: a hook, a filter, a monitor
+# command. So this git starts through `env -i` with the search path and
+# nothing else of the runner's environment, reads no user or system
+# configuration, and has hooks and the file system monitor switched off on
+# its command line, which a repository's configuration can't override.
+# Whatever a planted command still reaches sees no more than the unit did.
+lci_tree_git_bare_env() {
+    local dir=$1
+    shift
+    /usr/bin/env -i PATH="$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+        git -C "$dir" -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
+}
+
 lci_tree_prepare() {
     local src=$1 url=$2 dir=$3 out rc head_line tree conflicts fetched
     LCI_DEFAULT_BRANCH=""; LCI_DEFAULT_COMMIT=""; LCI_MERGE_BASE=""; LCI_MERGE_COMMIT=""
@@ -400,26 +419,26 @@ lci_tree_as_fetched() {
     local dir=$1 url=$2 out ref refs
     LCI_TREE_ORIGIN=$url
     # set-url for the clone's own origin; add for a tree a unit took it from.
-    if ! out=$(lci_tree_git "$dir" remote set-url origin "$url" 2>&1) \
-        && ! out=$(lci_tree_git "$dir" remote add origin "$url" 2>&1); then
+    if ! out=$(lci_tree_git_bare_env "$dir" remote set-url origin "$url" 2>&1) \
+        && ! out=$(lci_tree_git_bare_env "$dir" remote add origin "$url" 2>&1); then
         echo "local-ci: could not point the tested tree's origin at $url: $(printf '%s' "$out" | lci_tree_printable)" >&2
         return 2
     fi
-    if ! refs=$(lci_tree_git "$dir" for-each-ref --format='%(refname)' 2>/dev/null); then
+    if ! refs=$(lci_tree_git_bare_env "$dir" for-each-ref --format='%(refname)' 2>/dev/null); then
         echo "local-ci: could not list the refs of the tested tree" >&2
         return 2
     fi
     while IFS= read -r ref; do
         [ -n "$ref" ] || continue
         # --no-deref: origin/HEAD is a symbolic ref, removed as itself.
-        if ! lci_tree_git "$dir" update-ref --no-deref -d "$ref" 2>/dev/null; then
+        if ! lci_tree_git_bare_env "$dir" update-ref --no-deref -d "$ref" 2>/dev/null; then
             echo "local-ci: could not remove the copied ref $(printf '%s' "$ref" | lci_tree_printable) from the tested tree" >&2
             return 2
         fi
     done <<EOF
 $refs
 EOF
-    if ! lci_tree_git "$dir" update-ref "refs/remotes/origin/$LCI_DEFAULT_BRANCH" "$LCI_DEFAULT_COMMIT" 2>/dev/null; then
+    if ! lci_tree_git_bare_env "$dir" update-ref "refs/remotes/origin/$LCI_DEFAULT_BRANCH" "$LCI_DEFAULT_COMMIT" 2>/dev/null; then
         echo "local-ci: could not set origin/$LCI_DEFAULT_BRANCH in the tested tree" >&2
         return 2
     fi
@@ -431,12 +450,14 @@ lci_tree_reset() {
     # The remote and the refs first: a branch or a tag an earlier unit made
     # is gone, origin names the repository again, and origin/<default
     # branch> is back where the run put it.
-    if [ -n "$LCI_TREE_ORIGIN" ]; then
-        lci_tree_as_fetched "$dir" "$LCI_TREE_ORIGIN" || return 2
+    if [ -z "$LCI_TREE_ORIGIN" ]; then
+        echo "local-ci: lci_tree_reset: no tree was prepared" >&2
+        return 2
     fi
-    if ! out=$(lci_tree_git "$dir" -c core.hooksPath=/dev/null -c advice.detachedHead=false \
+    lci_tree_as_fetched "$dir" "$LCI_TREE_ORIGIN" || return 2
+    if ! out=$(lci_tree_git_bare_env "$dir" -c advice.detachedHead=false \
             checkout --quiet --force --detach "$commit" 2>&1) \
-        || ! out=$(lci_tree_git "$dir" -c core.hooksPath=/dev/null reset --quiet --hard "$commit" 2>&1); then
+        || ! out=$(lci_tree_git_bare_env "$dir" reset --quiet --hard "$commit" 2>&1); then
         echo "local-ci: could not put the tested tree back at $commit before the next unit: $(printf '%s' "$out" | lci_tree_printable)" >&2
         return 2
     fi
@@ -444,9 +465,9 @@ lci_tree_reset() {
     # -x takes ignored files, which is where build output is. A directory an
     # earlier unit left read-only is this user's, so it is opened and the
     # clean tried once more.
-    if ! out=$(lci_tree_git "$dir" clean -ffdqx 2>&1); then
+    if ! out=$(lci_tree_git_bare_env "$dir" clean -ffdqx 2>&1); then
         chmod -R u+rwx "$dir" 2>/dev/null
-        if ! out=$(lci_tree_git "$dir" clean -ffdqx 2>&1); then
+        if ! out=$(lci_tree_git_bare_env "$dir" clean -ffdqx 2>&1); then
             echo "local-ci: could not clean the tested tree before the next unit: $(printf '%s' "$out" | lci_tree_printable)" >&2
             return 2
         fi

@@ -157,6 +157,11 @@ reset: the clean copy's own git configuration file, other than the URL of
 `origin`, so a second remote or a setting a unit added there stays; and files
 a unit writes outside the tree and its `HOME` and `TMPDIR`.
 
+The runner's own git commands for this reset run in a repository the last
+unit could write to, hooks and configuration included. They start with none
+of your shell's variables and with hooks switched off, so a hook or a
+configured command a unit left behind sees no more than the unit itself did.
+
 The one exception is the `--shared-build` directory, which is outside the
 tree and is never cleaned. A unit that fails without it fails on the hosted
 run too.
@@ -283,7 +288,7 @@ directory, which you remove yourself.
 | 10 | the branch has no pushed head |
 | 11 | the local head differs from the pushed head |
 | 12 | the commit conflicts with the default branch |
-| 13 | a unit was not run (a pinned tool is missing or at another version, a container unit has no runtime, or its program can't be started) |
+| 13 | a unit was not run (a pinned tool is missing or at another version, a container unit has no runtime, its program can't be started, or the tree, `HOME` and `TMPDIR` could not be made fresh for it) |
 | 14 | no slot became free within the wait |
 | 15 | free disk is below the threshold |
 | 16 | a unit was not run because the tested commit changes its definition; also when another unit was not run for a reason of exit 13 |

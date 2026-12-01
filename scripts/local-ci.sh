@@ -22,7 +22,12 @@
 # starts from a fresh checkout: before a unit runs, the tree is put back at
 # the merge commit, untracked and ignored files are removed, and its HOME
 # and TMPDIR are emptied. Nothing one unit builds or writes reaches the
-# next, except in the --shared-build directory.
+# next, except in the --shared-build directory. Two things are not put
+# back: the clean copy's own git configuration file, other than the URL of
+# origin, and a file a unit writes outside the tree, its HOME and its
+# TMPDIR. The git commands of that reset start with none of your shell's
+# variables and with hooks off, so a hook a unit left runs with no more than
+# the unit had.
 #
 # Usage:
 #   scripts/local-ci.sh [--ref <branch>] [--commit <id> --unpushed]
@@ -207,8 +212,9 @@
 #   11 - the local head differs from the pushed head
 #   12 - the commit conflicts with the default branch
 #   13 - a unit was not run (a pinned tool is missing or at another
-#        version, a container unit has no runtime, or its program can't be
-#        started)
+#        version, a container unit has no runtime, its program can't be
+#        started, or the tree, HOME and TMPDIR could not be made fresh for
+#        it)
 #   14 - no slot became free within the wait
 #   15 - free disk is below the threshold
 #   16 - a unit was not run because the tested commit changes its
