@@ -277,6 +277,12 @@ nothing in shirabe has to merge first.
 - [ ] `.claude/shirabe-extensions/verification-map.json` is not changed in this item, and its check against the workflow files still passes (PRD R15).
 - [ ] Must deliver: `scripts/ci/former-filters.tsv` covering every pull-request job, and `scripts/check-ci-layout.sh` checking list coverage, paths and permissions against it, in place before any workflow file is deleted (required by Issue 9).
 - [ ] Must deliver: the `setup-suites` and `setup-floor-koto` composite actions with the inputs listed above, ready for the new static-checks workflow to call (required by Issue 9).
+- [ ] The guard's concurrency rule no longer asks a workflow triggered only by `pull_request_target` for the standard block, whose `cancel-in-progress` expression is false for that event, so runs would queue and a third arrival would silently displace the pending one. Either the cancel expression covers both events or `pull_request_target` is left out of the rule until such a workflow exists; a fixture per case shows the chosen behavior, and the comment above the block says what it does (PRD R9).
+- [ ] The guard fails a pull-request workflow with a job-level `concurrency` block whose group equals the workflow-level group, a shape that deadlocks, and the macOS floor watchdog's own block still passes; one failing and one passing fixture (PRD R9).
+- [ ] Malformed input (a multi-document YAML file, `jobs` given as a list) makes the guard exit 2 with a one-line message naming the file, not exit 1 with a traceback; a harness case for each (PRD R16).
+- [ ] The comment above the concurrency block in `.github/workflows/cancel-closed-pr-macos-runs.yml` describes that workflow, which fires only on `closed`, and no longer speaks of a newer push superseding the run.
+- [ ] The pull request states what was decided, and why, on two points: whether the `concurrency-sha` rule keeps banning `github.sha` in every workflow's concurrency block or only in those a pull request triggers, and how `.github/workflows/check-ci-layout.yml` gets `yq` without a download on every pull request (a tool the runner image already has, or a cached copy); the code matches the decision.
+- [ ] `setup-suites` installs tsuku at most once per job and koto at most once per job, and makes one bounded retry of each install step when the first attempt fails, so a transient download error at setup does not fail the job; the action's file shows the retry and its bound, and nothing retries a suite (PRD R6, R22).
 
 **Dependencies**: Issue 6, Issue 7
 
