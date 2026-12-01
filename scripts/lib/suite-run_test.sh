@@ -263,6 +263,74 @@ else
     bad "suite_run_write_table writes the table from rows, under set -e, escaping a | in a name" "$out"
 fi
 
+echo "== what a suite starts with =="
+# A suite has to start as it would run by hand: SIGINT and SIGQUIT at their
+# defaults, since a process that starts with a signal ignored can't trap it,
+# and in the runner's process group, which is what a caller that stops or
+# counts the whole group reaches. A bash without job control ignores both
+# signals in a background command, and bash 3.2 and 5.3 pass the ignores on to
+# what that command starts, so these cases are the ones that fail there when
+# the runner starts a suite that way. The suite signals a child, not itself,
+# so it lives to report: 130 and 131 are a child killed by SIGINT and by
+# SIGQUIT, and `ignored` is a child the signal left running. The child is a
+# `sleep`, because a bash ignores SIGQUIT whatever it started with, and it is
+# started under `set -m`, which hands it the suite's own dispositions, and
+# signalled only once `ps` shows the sleep in place of the forked shell. The
+# suite's stdin is empty whatever the runner's holds.
+mkdir -p "$T/suites"
+cat > "$T/suites/starts.sh" <<'EOF'
+#!/usr/bin/env bash
+ulimit -c 0 2>/dev/null
+sent() {
+    local p i=0
+    set -m
+    sleep 30 &
+    p=$!
+    set +m
+    while [ $i -lt 50 ]; do
+        case "$(ps -o comm= -p "$p" 2>/dev/null)" in *sleep*) break ;; esac
+        sleep 0.1
+        i=$((i + 1))
+    done
+    kill -"$1" "$p"
+    i=0
+    while kill -0 "$p" 2>/dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+    if kill -0 "$p" 2>/dev/null; then
+        kill -KILL "$p"
+        wait "$p" 2>/dev/null
+        echo "$2=ignored"
+    else
+        wait "$p" 2>/dev/null
+        echo "$2=$?"
+    fi
+}
+sent INT int
+sent QUIT quit
+echo "pgid=$(ps -o pgid= -p $$ | tr -d ' ')"
+if IFS= read -r line; then echo "stdin=$line"; else echo "stdin=eof"; fi
+EOF
+printf 'starts | pr | * | - | bash "%s"\n' "$T/suites/starts.sh" > "$LIST"
+own_group=$(ps -o pgid= -p $$ | tr -d ' ')
+want="int=130 quit=131 pgid=$own_group stdin=eof "
+# starts_case <label> <runner argument>... [-- VAR=value...]: the runner, in
+# this test's process group with a line on its stdin, and what the suite saw.
+starts_case() {
+    local label=$1 got
+    shift
+    env "$@" >"$T/out" 2>&1 <<<"a line on the runner's stdin"
+    RC=$?
+    got=$(grep -E '^(int|quit|pgid|stdin)=' "$T/out" | tr '\n' ' ')
+    if [ $RC -eq 0 ] && [ "$got" = "$want" ]; then
+        ok "$label: a suite's child sent SIGINT exits 130 and one sent SIGQUIT exits 131, in the runner's process group, with an empty stdin"
+    else
+        bad "$label: a suite's child sent SIGINT exits 130 and one sent SIGQUIT exits 131, in the runner's process group, with an empty stdin" "exit $RC; want $want; got $got; $(cat "$T/out")"
+    fi
+}
+starts_case "SUITE_JOBS unset" bash "$RUNNER" --list "$LIST"
+starts_case "SUITE_JOBS=4" SUITE_JOBS=4 bash "$RUNNER" --list "$LIST"
+starts_case "SUITE_JOBS unset, a named suite" bash "$RUNNER" "$T/suites/starts.sh"
+starts_case "SUITE_JOBS=4, a named suite" SUITE_JOBS=4 bash "$RUNNER" "$T/suites/starts.sh"
+
 echo "== alone =="
 : > "$LIST"
 for n in b1 a1 b2 b3 a2 b4 b5; do
