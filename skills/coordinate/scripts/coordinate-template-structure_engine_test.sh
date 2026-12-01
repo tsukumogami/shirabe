@@ -68,13 +68,15 @@ GOT=$(jq -r '.states | keys[]' "$J" | sort | tr '\n' ' ' | sed 's/ $//')
 
 # The GitHub record's states and its store choice are gone, and a rotation's
 # end and a roadmap's close no longer pass through a close-out on GitHub.
+# A close comes twice, once for cut_capture's exit code 0 and once for -1,
+# both ending the run as closed.
 GONE=$(jq -r '[(.states | keys[] | select(test("^(record_move|predecessor_(handoff|close|step|done|handed_over)|rotation_(close|step|done))$"))),
                (.variables // {} | keys[] | select(. == "STORE"))] | .[]' "$J")
 [ -z "$GONE" ] && pass "no GitHub record state or STORE variable is declared" || fail "no GitHub record state or STORE variable is declared" "$GONE"
 jq -e '([.states.pick_facts.transitions[] | select(.when["gates.pick_facts_verdict.exit_code"] == 32) | .target] == ["rotation_end"])
        and ([.states.wait.transitions[] | select(.when.event == "end" and .when["vars.DISCIPLINE"].is_set == true) | .target] == ["rotation_end"])
        and ([.states.record_find.transitions[] | .when["gates.record_find_verdict.exit_code"] | select(. == 17 or . == 18 or . == 19)] == [])
-       and ([.states.roadmap_close_step.transitions[] | select(.when.step == "closed") | [.target, .context_assignments.outcome]] == [["done", "closed"]])' "$J" >/dev/null \
+       and ([.states.roadmap_close_step.transitions[] | select(.when.step == "closed") | [.target, .context_assignments.outcome]] == [["done", "closed"], ["done", "closed"]])' "$J" >/dev/null \
     && pass "a rotation's end goes straight to rotation_end and a roadmap's close ends the run" \
     || fail "a rotation's end goes straight to rotation_end and a roadmap's close ends the run"
 
