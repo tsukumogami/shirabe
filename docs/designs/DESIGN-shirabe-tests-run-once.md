@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   A work-on change that verifies locally today runs its suites twice: once
   on the workstation through the verification map, and again on the pull
@@ -10,13 +10,39 @@ problem: |
   that load. Nothing records a local pass in a form CI can trust, so neither
   side can stand down for the other, and the route rules that send a change
   local were written for a world where the hosted run always follows.
+decision: |
+  Every check gets one place to run, chosen before anything starts. A local
+  pass is recorded as a signoff/<platform> commit status that the gate
+  designed in #2322 turns into skips, shipped as shirabe reusable workflows
+  that each repository enables, and a host signs only its own platform.
+  work-on's route places each command: coverage units run through
+  local-ci.sh with a signoff only where the gate will honour it, commands a
+  pull-request job already runs go to hosted CI, and commands no job runs
+  stay local. The runner tests and posts before the commit becomes a pull
+  request head, so every hosted run finds the status. koto's suite pool is
+  the host's one counter. A repository with no verification map verifies on
+  hosted CI, or on its own test entry point when it has no checks (#2362).
+  A read-only checker, verified-once.sh, shows per head whether a change ran
+  once.
+rationale: |
+  Hosted macOS capacity is the scarce resource, so a local pass has to make
+  hosted jobs stand down, and only a record the gate can verify does that.
+  Building on the signoff, runner and suite work already in flight avoids a
+  second runner or record. Every doubt resolves hosted, so a failure costs
+  hosted time but never skips a check, and repositories with no gate, which
+  is every repository today, keep hosted CI as their one run. Per-check
+  placement beats a whole-run route because Linux-bound units already split
+  any run on a macOS host. One pool for the host keeps local runs from
+  overloading it without a second counter, and a checker that joins both
+  sides is the only way to see a double run.
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: A change's tests run once
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
@@ -127,14 +153,15 @@ repository with the released tools, sees a change verified once.
 
 ### Decision 1: The record a local pass produces
 
-Run-once needs a local pass recorded in a form hosted CI trusts, and #2322
-designs one. After a green run, `scripts/local-ci.sh` posts a `signoff/linux`
-or `signoff/macos` commit status, in the order test, promote, post. A `decide`
-job turns the event, a repository variable, `.github/signoff-gate.json` and
-the statuses into per-class outputs, coverable jobs skip on one of three class
-conditions, and a scripted required check, `validate`, passes only when every
-job succeeded or was skipped with a justification from the map. #2322 limits
-this to koto and one workflow per repository.
+Delegated to /decision. Run-once needs a local pass recorded in a form hosted
+CI trusts, and #2322 designs one. After a green run, `scripts/local-ci.sh`
+posts a `signoff/linux` or `signoff/macos` commit status, in the order test,
+promote, post. A `decide` job turns the event, a repository variable,
+`.github/signoff-gate.json` and the statuses into per-class outputs, coverable
+jobs skip on one of three class conditions, and a scripted required check,
+`validate`, passes only when every job succeeded or was skipped with a
+justification from the map. #2322 limits this to koto and one workflow per
+repository.
 
 The only local host is a macOS ARM64 workstation, and the organization
 currently has 2 GitHub-hosted macOS runners. Their pull-request load comes
@@ -252,14 +279,14 @@ race with the Linux jobs the push had already started.
 
 ### Decision 2: How work-on's route places each check
 
-Today `run-verification.sh --plan` chooses between a local run, always
-followed by hosted CI, and a hosted-only run. The path rules force the local
-branch because that second run was the protection they bought. Under run-once
-the route has to place each check where its one run happens, and each rule has
-to say what it guards without a second run. The route uses Decision 1's gate
-and #2348's `local-ci.sh --list`, units, record and coverage reader
-(`scripts/ci-coverage-lib.sh`). No repository's units cover all its map's
-commands.
+Delegated to /decision. Today `run-verification.sh --plan` chooses between a
+local run, always followed by hosted CI, and a hosted-only run. The path rules
+force the local branch because that second run was the protection they bought.
+Under run-once the route has to place each check where its one run happens, and
+each rule has to say what it guards without a second run. The route uses
+Decision 1's gate and #2348's `local-ci.sh --list`, units, record and coverage
+reader (`scripts/ci-coverage-lib.sh`). No repository's units cover all its
+map's commands.
 
 Key assumptions:
 
@@ -366,10 +393,10 @@ on.
 
 ### Decision 3: One host budget
 
-Neither local limit is the host's. koto's host pool `suite`, sized by
-`[pools.suite]` in the user's koto config and being trialled at 2, counts the
-verification state, whose background action holds a slot until every process
-exits. #2348's `local-ci.sh` keeps its own directory slots
+Delegated to /decision. Neither local limit is the host's. koto's host pool
+`suite`, sized by `[pools.suite]` in the user's koto config and being trialled
+at 2, counts the verification state, whose background action holds a slot until
+every process exits. #2348's `local-ci.sh` keeps its own directory slots
 (`scripts/local-ci/slots.sh`, default 1, sized by `LOCAL_CI_SLOTS` in the
 caller's environment, a 900-second wait, then exit 14). A koto-started run
 would hold a slot in both, a hand-started one in only the second. #2349's
@@ -474,10 +501,10 @@ queue is smaller than the host.
 
 ### Decision 4: Showing a change was verified once
 
-Showing run-once needs a join nobody makes today. The local side leaves the
-route decision, the `shirabe-local-ci-record/v1` file and the signoff; the
-hosted side leaves runs, attempts and jobs, all readable with read
-access. #2322's `validate` already works out per job whether a skip is
+Delegated to /decision. Showing run-once needs a join nobody makes today. The
+local side leaves the route decision, the `shirabe-local-ci-record/v1` file and
+the signoff; the hosted side leaves runs, attempts and jobs, all readable with
+read access. #2322's `validate` already works out per job whether a skip is
 justified, but only into a run summary nothing can read back. A reviewer in a
 fresh repository needs to see one change verified once, gated or not, and a
 week of real runs needs a computed measure: a denominator, a threshold and a
@@ -560,21 +587,24 @@ can't see a re-run or a late signoff; it stays as the claim.
 access, adds a second published record, and sees neither later attempts nor
 local records.
 
-**Local records only.** Rejected because they can't see the hosted side.
+**Local records only.** Rejected because they can't see the hosted side: a
+local record shows the suite ran on the workstation, but not whether a hosted
+job ran the same suite again, which is the double this checker exists to
+find.
 
 ### Decision 5: A repository with no map
 
-Issue #2362 reports a run that can't finish. In a repository with no
-`.claude/shirabe-extensions/verification-map.json` at the merge-base,
+Resolved inline. Issue #2362 reports a run that can't finish. In a repository
+with no `.claude/shirabe-extensions/verification-map.json` at the merge-base,
 `--plan` resolves local (`run-verification.sh:1714` on main), the local run
 settles `no-map` (`:2118`, and `:2133` does the same for a map that selects
 nothing), and `check-verification.sh` reads `no-map` as cannot-verify, which
-routes to `done_blocked` before `pr_creation`. `VERIFICATION` can't be
-rebound, so the only way out is a restart with `--verification=hosted-ci` that
-repeats every review panel. The reported change was in a configuration
-repository whose hosted workflow already ran the very test script the change
-needed. Under a local-first default the same gap would block every fresh
-repository, so the route a repository with no map takes has to verify.
+routes to `done_blocked` before `pr_creation`. `VERIFICATION` can't be rebound,
+so the only way out is a restart with `--verification=hosted-ci` that repeats
+every review panel. The reported change was in a configuration repository whose
+hosted workflow already ran the very test script the change needed. Under a
+local-first default the same gap would block every fresh repository, so the
+route a repository with no map takes has to verify.
 
 Key assumptions:
 
@@ -642,10 +672,11 @@ hand-written map.
 
 ### Decision 6: A head with no hosted checks
 
-Decision 5 lets a repository with no map verify on its own test entry point
-(`local`) or not at all (`none`). Decision 4's verdicts assume each check has
-a hosted job or a unit, so neither case fits them, and a fresh repository with
-no workflow would fail the checker for doing the only thing it can.
+Resolved inline. Decision 5 lets a repository with no map verify on its own
+test entry point (`local`) or not at all (`none`). Decision 4's verdicts assume
+each check has a hosted job or a unit, so neither case fits them, and a fresh
+repository with no workflow would fail the checker for doing the only thing it
+can.
 
 #### Chosen: `once: local-only` and a recorded `none`
 
@@ -668,9 +699,9 @@ verdict would hide a repository that verifies nothing.
 
 ### Decision 7: Rollout order
 
-The pieces wait on different things: a koto release, #2348's runner changes
-and #2322's gate. They could ship together when the last lands, or in an order
-that lets earlier parts pay off first.
+Resolved inline. The pieces wait on different things: a koto release, #2348's
+runner changes and #2322's gate. They could ship together when the last lands,
+or in an order that lets earlier parts pay off first.
 
 #### Chosen: The parts that need no gate first
 
