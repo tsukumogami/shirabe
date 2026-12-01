@@ -260,7 +260,7 @@ written out in the design and in the guide Issue 16 delivers.
 
 **Group**: equality
 
-**Goal**: Add thirteen scripts under `scripts/ci/` in koto (twelve check scripts, one per check whose logic is inline or mixed in `.github/workflows/validate.yml` today, plus one install script for old releases) and a tools section that pins the toolchain and tool versions with checksums, without editing any workflow file.
+**Goal**: Add thirteen scripts under `scripts/ci/` in koto (twelve check scripts, one per check whose logic is inline or mixed in `.github/workflows/validate.yml` today, plus one install script for old releases) and a tools section that pins the toolchain and tool versions with checksums, without editing any workflow file. **Against koto's current layout this issue is read as follows, and its criteria below are rewritten to match before it starts.** koto's checks are now entries in `scripts/ci/static-checks.list`, `debug-suites.list`, `release-suites.list` and the two plugin lists, run by `scripts/ci/run-suites.sh --list <file>`; 33 entries exist, 19 of them a single command and the rest shell chains. So no new per-check script is written for a check that is already a list entry. What this issue adds instead: an `--entry <name>` option to `scripts/ci/run-suites.sh` that runs exactly one entry of a list, the way the full run would, so one entry is one invocation a unit can name; setup scripts under `scripts/ci/` for what the workflow's job steps do before the suite runner today (installing the old koto releases, which needs a directory the hosted job takes from its runner; the release build; the variables entries read, such as the new binary's path), so a hosted job and the local runner call the same setup; scripts for the two jobs that are still inline shell (`msrv`, and the PR half of the tsuku install job if it is kept); and the tools section with a `rust-toolchain.toml`-backed toolchain pin and pins for nextest, llvm-cov, yq, jq and cargo-audit, which float or are unpinned today. The guard that pins list entries (`scripts/ci/run-suites_test.sh` and `scripts/check-workflow-reservations.sh`) is updated in the same change for anything it pins. Entries that depend on an earlier entry (the one that pre-builds release test binaries for the next five, and the one that relinks `/bin/sh` and must run last) are recorded as such, since a unit that runs alone must do its own setup.
 
 **Acceptance Criteria**:
 
@@ -286,7 +286,7 @@ written out in the design and in the guide Issue 16 delivers.
 
 **Group**: equality
 
-**Goal**: Add koto's `scripts/local-ci.sh` wrapper, which runs shirabe's runner at a pinned commit after verifying it, and declare in koto's map the 21 coverage units, the eight hosted-only jobs, every job of koto's other pull-request workflows, and the `local_ci` section.
+**Goal**: Add koto's `scripts/local-ci.sh` wrapper, which runs shirabe's runner at a pinned commit after verifying it, and declare in koto's map the 21 coverage units, the eight hosted-only jobs, every job of koto's other pull-request workflows, and the `local_ci` section. **Against koto's current layout**, a unit is a list entry, declared as the one invocation `scripts/ci/run-suites.sh --list <file> --entry <name>` with the setup it needs, plus one unit each for the `tests` and `msrv` jobs; the count of units follows the lists (33 entries today) and is no longer 21. Classes are declared per entry from what the entry does: the cargo and shell-suite entries are linux-bound, the entries that only read files are neutral, and these are hosted-only with a stated reason: the four wall-clock cost entries (the hosted runner is the reference machine), the draft-gated artifact check (pull-request state), the advisory-database audit (its result changes with time, not with the commit), the cloud integration job (secrets), and the tsuku install job. koto's map already has commands that overlap list entries under other names and command text; each is either pointed at the entry's invocation or left as a supervisor-only command with a note, so one check is never declared twice with different text. The drift check needs to read list files to do its job here, which is a change to shirabe's reader: it is specified in this issue and built in shirabe before this issue's map can be checked.
 
 **Acceptance Criteria**:
 
@@ -314,7 +314,7 @@ written out in the design and in the guide Issue 16 delivers.
 
 **Group**: equality
 
-**Goal**: Edits workflow files (files under .github/workflows in koto). Pin koto's Rust toolchain, make each covered pull-request job a single call to its entry script or a declared setup script, and run the drift check from the pinned shirabe commit, so the equality layer is complete in koto.
+**Goal**: Edits workflow files (files under .github/workflows in koto). Pin koto's Rust toolchain, make each covered pull-request job a single call to its entry script or a declared setup script, and run the drift check from the pinned shirabe commit, so the equality layer is complete in koto. **Against koto's current layout**, the workflow edit is smaller than first planned: the list jobs already make one call to the suite runner, so the edits are the toolchain pin (no job floats on stable), each job's setup steps replaced by a call to the setup script Issue 8 adds, tool versions read from the map, and the drift-check job. The edit follows the layout guard on koto's default branch (the workflow-level concurrency block, no job-level concurrency) and updates the list-entry pins where it changes one.
 
 **Acceptance Criteria**:
 
@@ -660,7 +660,17 @@ one platform class can't be skipped by a job-level condition alone. How a
 signoff skips entries inside a shared job (a condition on the whole job using
 its most restrictive class, or the suite runner reading which classes are
 covered) is decided in the design before Issue 14, and the design is amended
-then.
+then. What a read of koto's default branch found, for that decision: every
+list job mixes classes (the static list is mostly neutral with a draft-gated
+and a time-varying entry; the debug list has one neutral and two linux-bound
+entries; the release list has seven compatibility entries, one linux-bound
+entry and four cost entries), so a job-level condition fits only the `tests`
+and `msrv` jobs and the two small plugin workflows; the suite runner has no
+way to skip an entry and exits 2 when nothing is left to run; the aggregator
+requires exact success from five jobs, so a skipped job turns it red until its
+result check is rewritten; and the guard pins entry names, order and events
+per list but not command text, is not itself run by a hosted job, and does not
+read the two plugin workflows.
 
 **Parallel work**: Issues 3 and 4 after Issue 2; the shirabe coverage chain
 and the koto equality chain after Issue 5; Issues 12 and 13 after Issue 11;
