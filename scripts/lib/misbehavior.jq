@@ -157,10 +157,12 @@ def mb_state($check):
     else {state: "open", closed_at: null} end;
 
 # Why a locally closed finding closed locally: the design's three kinds.
-#   stopgap_only    a product source exists or nothing but local corrections
-#                   were traced, and a stopgap is recorded
-#   local_source    a traced source is a local form
-#   unknown_source  a source reads unknown, or none was traced
+#   unknown_source  a source reads unknown or doesn't parse, or none was
+#                   traced (checked first)
+#   local_source    otherwise, a traced source is a local form (a brief,
+#                   rule, memory or rule-file line)
+#   stopgap_only    otherwise: every traced source is a product line, yet the
+#                   finding was closed locally, leaving only its stopgap
 def mb_local_kind:
   [ (.sources // [])[] | .source | mb_parse_source | .kind ] as $k
   | if ($k | length) == 0 or any($k[]; . == "unknown" or . == "bad") then "unknown_source"

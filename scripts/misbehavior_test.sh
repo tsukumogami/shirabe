@@ -319,6 +319,20 @@ mk_issue "$H" 501 1 closed '"2026-12-11T09:00:00Z"' "$T/f501.json"
 putj "repos/$H/releases?per_page=100&page=1" '[{"tag_name": "v2.0.0", "draft": false, "prerelease": false}]'
 putj "repos/$H/compare/m51...v2.0.0" '{"status": "ahead"}'
 
+# ---- acme/partial: a memory stopgap listed before one whose release read fails --
+
+P=acme/partial
+putj "repos/$P" '{"default_branch": "main"}'
+putj "repos/$P/collaborators/finding-bot/permission" '{"permission": "admin"}'
+fix_pr "$P" 61 m61 2026-12-10T12:00:00Z "$T/skill-new.md"
+product_parts "$P" 61 2026-12-10T12:00:00Z 2026-12-11T09:00Z \
+    | jq --arg d "$RULE_SHA" '.records += [{seq: 8, kind: "stopgap", writer: "coordinator", at: "2026-12-20T09:00Z"}]
+          | .stopgaps = [{seq: 5, stopgap: ("memory demo-note " + $d)},
+                         {seq: 8, stopgap: ("brief run-rules " + $d), rule_sha256: $d}]' >"$T/p601.json"
+finding 0000000000000601 6000000000000601 false "$(cat "$T/p601.json")" >"$T/f601.json"
+mk_issue "$P" 601 1 closed '"2026-12-11T09:00:00Z"' "$T/f601.json"
+printf 'gh: API rate limit exceeded (HTTP 403)\n' >"$FX/$(key_of "repos/$P/releases?per_page=100&page=1").fail"
+
 # run <name>: run the script, stdout to $T/<name>.out, stderr to .err, exit in RC.
 run() {
     local name=$1
@@ -516,6 +530,13 @@ else
     bad "stopgaps held entry (rc $RC)" "$(cat "$T/sg7.out" "$T/sg7.err")"
 fi
 
+run sg8 stopgaps --repo "$P" --finding 601 --rules "$T/rules.jsonl" --running "$P=2.0.0"
+if [ "$RC" -eq 2 ] && [ ! -s "$T/sg8.out" ] && grep -q 'read failed' "$T/sg8.err"; then
+    ok "stopgaps: a release read that fails after an earlier stopgap was decided prints nothing and exits 2"
+else
+    bad "stopgaps partial failure (rc $RC)" "$(cat "$T/sg8.out" "$T/sg8.err")"
+fi
+
 run sg6 stopgaps --repo "$W" --finding 105 --rules "$T/rules.jsonl"
 if [ "$RC" -eq 1 ] && has sg6 "refused=edited"; then
     ok "stopgaps: an edited finding is refused"
@@ -528,10 +549,12 @@ fi
 run u1 read --repo "$W" --finding 101
 run_rc1=$RC
 run u2 read --since 2026-12-01 --until 2026-12-28
-if [ "$run_rc1" -eq 64 ] && [ "$RC" -eq 64 ]; then
-    ok "usage: read --finding without --json, and a window with no scope, are refused"
+run_rc2=$RC
+run u3 read --repo "$W" --since 2026-12-28 --until 2026-12-01
+if [ "$run_rc1" -eq 64 ] && [ "$run_rc2" -eq 64 ] && [ "$RC" -eq 64 ] && [ ! -s "$T/u3.out" ]; then
+    ok "usage: read --finding without --json, a window with no scope, and a window ending before it starts are refused"
 else
-    bad "usage refusals (rc $run_rc1 and $RC)"
+    bad "usage refusals (rc $run_rc1, $run_rc2 and $RC)"
 fi
 
 echo "misbehavior_test: $PASS passed, $FAIL failed"

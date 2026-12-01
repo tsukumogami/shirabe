@@ -171,6 +171,7 @@ case "$MODE" in
             [ -z "$OWNER$SINCE$UNTIL$RULES$SESSION" ] || usage
         else
             valid_date "$SINCE" && valid_date "$UNTIL" || usage
+            [[ ! $SINCE > $UNTIL ]] || usage
             [ -z "$RULES$SESSION" ] || usage
             if [ -n "$REPO" ]; then valid_repo "$REPO" && [ -z "$OWNER" ] || usage
             else [[ $OWNER =~ ^[A-Za-z0-9_.-]+$ ]] || usage; fi
@@ -251,9 +252,11 @@ contains() {
     return 1
 }
 
+# repo_allowed <repo> <host repo>: 0 when a source may name the repository:
+# the finding's own host, the plugin's repository, or a tool it runs.
 repo_allowed() {
     local r
-    for r in "$HOST_REPO" "$PLUGIN_REPO" $TOOL_REPOS; do
+    for r in "$2" "$PLUGIN_REPO" $TOOL_REPOS; do
         [ "$1" = "$r" ] && return 0
     done
     return 1
@@ -327,10 +330,12 @@ check_fix() {
     echo "pass $merged $sha"
 }
 
-# product_check <view file> <out file>: writes
-# {ok, line, merged_at, passed: [{repo, merge_commit}]} for the view.
+# product_check <view file> <out file> <host repo>: writes
+# {ok, line, merged_at, passed: [{repo, merge_commit}]} for the view, the
+# view being a finding's record after its latest reopen (mb_current). The
+# reader and a later `close --dry-run` share it.
 product_check() {
-    local view=$1 out=$2 self n i k form repo seq fixes j res first line verdict
+    local view=$1 out=$2 host=$3 self n i k form repo seq fixes j res first line verdict
     self=$(jq -r '.self_opened // false' "$view")
     if mjq -e 'include "misbehavior"; any((.sources // [])[]; (.source | mb_parse_source | .kind) as $k
             | $k == "unknown" or $k == "bad")' "$view" >/dev/null; then
@@ -355,7 +360,7 @@ product_check() {
             fi
             i=$((i + 1)); continue
         fi
-        if ! repo_allowed "$repo"; then
+        if ! repo_allowed "$repo" "$host"; then
             jq -n --arg l "refused=repo-not-allowed $seq" '{ok: false, line: $l, merged_at: null, passed: []}' >"$out"; return
         fi
         fixes=$(jq '(.fixes // []) | length' "$T/src.json")
@@ -371,6 +376,8 @@ product_check() {
             [ -n "$res" ] || die_read "the product check of source $seq stopped"
             verdict=${res%% *}
             if [ "$verdict" = pass ]; then
+                # The source's earliest passing fix. merged_at is GitHub's
+                # uniform ISO 8601 UTC form, so text order is time order.
                 set -- $res
                 if [ -z "$first" ] || [[ $2 < ${first%% *} ]]; then first="$2 $3"; fi
             else
@@ -396,7 +403,6 @@ product_check() {
 # and --finding print from.
 read_issue() {
     local repo=$1 num=$2 out=$3 ncom first_author status why
-    HOST_REPO=$repo
     gh_get "repos/$repo/issues/$num" "$T/issue.json" || die_read "repos/$repo/issues/$num: not found"
     ncom=$(jq -r '.comments // 0' "$T/issue.json")
     if [ "$ncom" -gt 0 ]; then
@@ -438,7 +444,7 @@ read_issue() {
     fi
     if [ "$status" = ok ]; then
         mjq 'include "misbehavior"; .finding | mb_current' "$T/chain.json" >"$T/view.json"
-        product_check "$T/view.json" "$T/check.json"
+        product_check "$T/view.json" "$T/check.json" "$repo"
     else
         echo 'null' >"$T/view.json"
         jq -n '{ok: false, line: null, merged_at: null, passed: []}' >"$T/check.json"
@@ -565,6 +571,8 @@ release_state() {
     done
     mjq -r 'include "misbehavior"; [ .[] | select((.draft | not) and (.prerelease | not)) | .tag_name ]
             | sort_by(mb_version_key) | .[]' "$T/releases.json" >"$T/tags.txt"
+    # Oldest release first, so the first tag that holds the merge commit is
+    # the earliest release a user could have installed with the fix.
     tag=
     while IFS= read -r t; do
         if contains "$repo" "$sha" "$t"; then tag=$t; break; fi
@@ -618,5 +626,8 @@ while IFS= read -r sg; do
         if [ "$rs" != ok ]; then line="keep=$row $rs $frepo"; break; fi
     done <"$T/fixes.tsv"
     echo "$line"
-done <"$T/stopgaps.jsonl"
+done <"$T/stopgaps.jsonl" >"$T/stopgaps.out"
+# Printed only once every stopgap is decided, so a release read that fails
+# partway prints nothing.
+cat "$T/stopgaps.out"
 exit 0
