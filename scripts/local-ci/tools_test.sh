@@ -137,13 +137,14 @@ else fail "slashed: rc $RC found [$LCI_TOOL_FOUND]"; fi
 if [ "$PWD" != "$WORKDIR/tree" ]; then pass "a probe leaves the caller's directory as it was"
 else fail "the probe left the caller in the tree"; fi
 
-echo "--- a pin that isn't a dotted version"
-# The probe prints no dotted version, so nothing is "found"; the pin is one
-# whole word of the output all the same. Give it a dotted one beside it.
+echo "--- a pin that isn't the version found"
+# The pin is met only by the version read from the probe's output. Pinned
+# text that is some other whole word of that output meets nothing: a probe
+# could print any word.
 stub "$BIN" odd "odd 0.0.1 release-candidate-7"
 rm -f "$CACHE"/odd.*
 probe odd
-if [ "$RC" -eq 0 ]; then pass "a pin that is one whole word of the probe's output is met"
+if [ "$RC" -eq 1 ] && [ "$LCI_TOOL_FOUND" = 0.0.1 ]; then pass "a pin that is another whole word of the probe's output is not met"
 else fail "odd: rc $RC found [$LCI_TOOL_FOUND]"; fi
 stub "$BIN" odd "odd 0.0.1 release-candidate-70"
 rm -f "$CACHE"/odd.*

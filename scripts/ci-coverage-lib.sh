@@ -213,6 +213,7 @@ def step_cmd:
 def script_shaped: test("/") and (startswith("/") | not) and (test("(^|/)\\.\\.(/|$)") | not);
 
 def cond: if . == null then null elif type == "string" then squash else tojson end;
+# `.["true"]` covers a YAML 1.1 reader, which turns the key `on` into `true`.
 def pr_trigger:
   (.on // .["true"] // null) as $on
   | if ($on | type) == "string" then $on == "pull_request"
@@ -347,17 +348,31 @@ ccov_map_load() {
         echo "ci-coverage: no usable map: $err" >&2
         return 2
     fi
-    # The names a map may not set are the runner's own list.
-    if name=$(lci_env_refused "$(jq -c '.env' <<<"$out")"); then
-        echo "ci-coverage: no usable map: local_ci.env sets $name, which a map may not set" >&2
-        return 2
-    fi
+    # The names a map may not set are the runner's own list. Its check
+    # answers 0 for a reserved name, 1 for none and anything else when it
+    # could not read the names, which refuses the map too.
+    name=$(lci_env_refused "$(jq -c '.env' <<<"$out")")
+    case $? in
+        0)
+            echo "ci-coverage: no usable map: local_ci.env sets $name, which a map may not set" >&2
+            return 2 ;;
+        1) ;;
+        *)
+            echo "ci-coverage: no usable map: the names local_ci.env sets could not be read" >&2
+            return 2 ;;
+    esac
     while IFS= read -r row; do
         [ -n "$row" ] || continue
-        if name=$(lci_env_refused "$(jq -c '.env' <<<"$row")"); then
-            echo "ci-coverage: no usable map: the env of unit $(jq -r '.id' <<<"$row") sets $name, which a map may not set" >&2
-            return 2
-        fi
+        name=$(lci_env_refused "$(jq -c '.env' <<<"$row")")
+        case $? in
+            0)
+                echo "ci-coverage: no usable map: the env of unit $(jq -r '.id' <<<"$row") sets $name, which a map may not set" >&2
+                return 2 ;;
+            1) ;;
+            *)
+                echo "ci-coverage: no usable map: the names the env of unit $(jq -r '.id' <<<"$row") sets could not be read" >&2
+                return 2 ;;
+        esac
     done <<EOF
 $(jq -c '.units[] | select(.env != {}) | {id, env}' <<<"$out")
 EOF

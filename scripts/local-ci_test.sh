@@ -381,9 +381,11 @@ else fail "the run changed the invoking checkout"; fi
 
 echo "--- the default branch is fetched from the map's repository at run time"
 new_fixture default "$TWO_UNITS"
-# The invoking checkout's own remote is a second repository, a fork whose
-# main never moves. The hub's main does.
-FORK="$WORKDIR/default-fork.git"
+# The invoking checkout's own remote is a second copy of the repository, a
+# mirror under the same owner/name whose main never moves. The hub's main
+# does.
+FORK="$WORKDIR/default-mirror/acme/widget.git"
+mkdir -p "$WORKDIR/default-mirror/acme"
 git clone -q --bare "$BARE" "$FORK" || exit 2
 q "$WORK" remote set-url origin "$FORK"
 q "$WORK" checkout -b topic
@@ -409,7 +411,7 @@ if [ "$RC" -eq 0 ] && [ "$SECOND_DEFAULT" = "$NEW_MAIN" ] && [ "$SECOND_DEFAULT"
     pass "after the hub's default branch advances, the next report shows the new id"
 else fail "second run: rc $RC default [$SECOND_DEFAULT], hub at $NEW_MAIN"; fi
 if [ "$SECOND_DEFAULT" != "$FORK_MAIN" ] && [ "$(git -C "$WORK" rev-parse main)" = "$FORK_MAIN" ]; then
-    pass "the default branch came from the map's repository, not the source clone or its remote"
+    pass "the default branch came from the repository's URL, not the source clone or its remote"
 else fail "the default branch id equals the fork's stale main"; fi
 TOPIC=$(git -C "$WORK" rev-parse HEAD)
 if [ "$(cat "$RECORDS/one/parent1")" = "$NEW_MAIN" ] && [ "$(cat "$RECORDS/one/parent2")" = "$TOPIC" ] \
@@ -558,6 +560,36 @@ case "$RC:$ERR" in
     2:*"unit one: class is not neutral, per-platform or linux-bound"*) pass "a unit with an unknown class exits 2" ;;
     *) fail "bad class: rc $RC [$ERR]" ;;
 esac
+# A control character in a `run` element or a `probe` element is refused, NUL
+# included, as it is in an `env` value: each becomes an argument of a program.
+# shellcheck source=local-ci/units.sh
+. "$SCRIPT_DIR/local-ci/units.sh" || exit 2
+# units_error <map json>: the message the field rules refuse the map with.
+units_error() {
+    jq -rn --argjson m "$1" "$LCI_UNITS_DEFS_JQ"'
+        try ($m | side_units("map") | $m | side_tools("map") | "") catch .'
+}
+for esc in '\u0000' '\n' '\t' '\u001b' '\u007f'; do
+    GOT=$(units_error '{"coverage": [{"id": "one", "run": ["ci/one.sh", "a'"$esc"'b"]}]}')
+    case "$GOT" in
+        *"unit one: run holds a control character"*) pass "a run element holding $esc is refused, naming the unit" ;;
+        *) fail "run element with $esc: [$GOT]" ;;
+    esac
+    GOT=$(units_error '{"tools": {"jq": {"version": "1.7", "probe": ["jq", "--vers'"$esc"'ion"]}}}')
+    case "$GOT" in
+        *"tool jq: probe holds a control character"*) pass "a probe element holding $esc is refused, naming the tool" ;;
+        *) fail "probe element with $esc: [$GOT]" ;;
+    esac
+done
+GOT=$(units_error '{"coverage": [{"id": "one", "run": ["ci/one.sh", "two words", "caf\u00e9"]}], "tools": {"jq": {"version": "1.7", "probe": ["jq", "--version"]}}}')
+if [ -z "$GOT" ]; then pass "run and probe elements of plain text, spaces and non-ASCII letters included, are accepted"
+else fail "plain elements were refused: [$GOT]"; fi
+new_fixture ctrl '[{"id": "one", "run": ["ci/one.sh", "a\tb"], "class": "neutral"}]'
+run_ci "$WORK"
+case "$RC:$ERR" in
+    2:*"unit one: run holds a control character"*) pass "the runner exits 2 on a unit whose run holds a control character" ;;
+    *) fail "control character in run: rc $RC [$ERR]" ;;
+esac
 new_fixture norepo "$TWO_UNITS"
 jq 'del(.local_ci)' "$WORK/$MAP" > "$WORK/$MAP.new" && mv "$WORK/$MAP.new" "$WORK/$MAP"
 commit_all "$WORK" "no repository"
@@ -567,8 +599,9 @@ case "$RC:$ERR" in
     2:*"local_ci.repository"*) pass "a map with no local_ci.repository exits 2, naming the field" ;;
     *) fail "no repository: rc $RC [$ERR]" ;;
 esac
-# The invoking checkout names one repository and the default branch it was
-# merged with names another.
+# The tested commit names one repository and the checkout pushes to another.
+# scripts/local-ci-repository_test.sh has the cases where that other
+# repository exists and names itself.
 new_fixture mismatch "$TWO_UNITS"
 q "$WORK" checkout -b topic
 jq '.local_ci.repository = "acme/elsewhere"' "$WORK/$MAP" > "$WORK/$MAP.new" && mv "$WORK/$MAP.new" "$WORK/$MAP"
@@ -578,7 +611,7 @@ git clone -q --bare "$BARE" "$HUB/acme/elsewhere.git" || exit 2
 rm -rf "$RECORDS"
 run_ci "$WORK"
 case "$RC:$ERR" in
-    2:*"acme/elsewhere"*"acme/widget"*) pass "a default branch whose map names another repository exits 2, naming both" ;;
+    2:*"acme/elsewhere"*"acme/widget"*) pass "a commit whose map names another repository than the checkout pushes to exits 2, naming both" ;;
     *) fail "repository mismatch: rc $RC [$ERR]" ;;
 esac
 if ! ran one && ! ran two; then pass "no unit runs when the repositories disagree"

@@ -146,12 +146,17 @@ lci_slot_held() {
 
 # lci_slot_reclaim <slot dir>: removes a dead run's slot. It is moved aside
 # first, in one step, so two runs reclaiming it can't both go on to take it,
-# and looked at again there in case a live run took it in between.
+# and looked at again there in case a live run took it in between. A slot
+# found held there is put back only while its name is free: once another run
+# has made the slot again, moving a directory onto it would put the first
+# inside the second, so it stays aside and the slot counts as busy.
 lci_slot_reclaim() {
     local aside="$1.stale.$$"
     mv "$1" "$aside" 2>/dev/null || return 1
     if lci_slot_held "$aside"; then
-        mv "$aside" "$1" 2>/dev/null
+        if [ ! -e "$1" ] && [ ! -L "$1" ]; then
+            mv "$aside" "$1" 2>/dev/null
+        fi
         return 1
     fi
     rm -rf "$aside"

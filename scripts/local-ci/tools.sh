@@ -34,9 +34,10 @@
 #         LCI_TOOL_FOUND    the version found, empty when there is none
 #         LCI_TOOL_WHY      why there is none, empty otherwise
 #       and returns 0 when the pin is met, 1 when it isn't. The pin is met
-#       when the version found equals it, or when the pinned text is one
-#       whole word of the probe's output. A tool is probed once per run: the
-#       answer is kept under <cache dir> and read back on a later call.
+#       only when the version found equals it, character for character: a
+#       pin is written as lci_tools_version reads the probe's output. A tool
+#       is probed once per run: the answer is kept under <cache dir> and read
+#       back on a later call.
 #
 #   lci_tools_found <cache dir>
 #       Prints a JSON object of every tool probed so far, name to
@@ -118,12 +119,9 @@ lci_tools_probe() {
     printf '%s\n' "$LCI_TOOL_FOUND" > "$cache/$name.found"
     printf '%s\n' "$LCI_TOOL_WHY" > "$cache/$name.why"
     printf '%s\n' "$LCI_TOOL_PINNED" > "$cache/$name.pinned"
-    if [ -n "$LCI_TOOL_FOUND" ]; then
-        if [ "$LCI_TOOL_FOUND" = "$LCI_TOOL_PINNED" ] \
-            || awk -v pin="$LCI_TOOL_PINNED" '{ for (i = 1; i <= NF; i++) if ($i == pin) hit = 1 } END { exit hit ? 0 : 1 }' "$out"; then
-            : > "$cache/$name.met"
-            return 0
-        fi
+    if [ -n "$LCI_TOOL_FOUND" ] && [ "$LCI_TOOL_FOUND" = "$LCI_TOOL_PINNED" ]; then
+        : > "$cache/$name.met"
+        return 0
     fi
     return 1
 }

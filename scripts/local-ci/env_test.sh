@@ -72,10 +72,23 @@ if GOT=$(lci_env_refused '{"A": "1", "B": "2"}'); then fail "an object with no r
 else pass "an object with no reserved name is accepted"; fi
 if lci_env_refused '{}' >/dev/null; then fail "an empty object was refused"
 else pass "an empty object is accepted"; fi
+GOT=$(lci_env_refused '{"A": ')
+RC=$?
+if [ "$RC" -eq 2 ] && [ -z "$GOT" ]; then pass "an object that can't be read returns 2, apart from refused and accepted"
+else fail "unreadable object: rc $RC [$GOT]"; fi
+GOT=$(lci_env_refused '["PATH"]')
+RC=$?
+if [ "$RC" -eq 2 ]; then pass "a value that is no object returns 2 too, never accepted"
+else fail "an array was accepted: rc $RC [$GOT]"; fi
+GOT=$(PATH=/nonexistent lci_env_refused '{"A": "1"}')
+RC=$?
+if [ "$RC" -eq 2 ]; then pass "without jq the answer is 2, not accepted"
+else fail "without jq: rc $RC [$GOT]"; fi
 
 echo "--- the search path"
-GOT=$(lci_env_path linux "/opt/tools/bin"$'\n'"/home/u/.cargo/bin")
-if [ "$GOT" = "/opt/tools/bin:/home/u/.cargo/bin:$LCI_ENV_SYSTEM_PATH_LINUX" ]; then
+CARGO_BIN="/srv/toolchains/cargo/bin"
+GOT=$(lci_env_path linux "/opt/tools/bin"$'\n'"$CARGO_BIN")
+if [ "$GOT" = "/opt/tools/bin:$CARGO_BIN:$LCI_ENV_SYSTEM_PATH_LINUX" ]; then
     pass "the search path is the tool directories, in order, then the system directories"
 else fail "path: [$GOT]"; fi
 GOT=$(lci_env_path macos "")

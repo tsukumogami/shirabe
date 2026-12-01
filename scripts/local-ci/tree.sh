@@ -33,6 +33,25 @@
 #                           fetched from it (ref), empty otherwise
 #         LCI_FETCH_REF     the ref to fetch there, empty otherwise
 #
+#   lci_tree_owner_name
+#       Reads a remote's URL on standard input and prints the `owner/name`
+#       it ends with: the last two path components, a trailing `.git` and
+#       trailing slashes dropped, whatever the scheme (https, ssh, the
+#       `host:owner/name` form, a local path). Returns 1, printing nothing,
+#       when the URL doesn't end in two components of letters, digits, dots,
+#       underscores and dashes.
+#
+#   lci_tree_repository <source>
+#       Names the repository the checkout at <source> pushes to: the push URL
+#       of the remote lci_tree_resolve reads (the current branch's configured
+#       remote, else origin), as an `owner/name`. It is read from the
+#       checkout's git configuration, which no commit can edit. Returns 2
+#       with a message when the checkout has no such remote or its URL names
+#       no `owner/name`. On 0 it leaves:
+#         LCI_REPOSITORY    the owner/name
+#         LCI_PUSH_REMOTE   the remote's name
+#         LCI_PUSH_URL      its push URL, as configured
+#
 #   lci_tree_prepare <source> <default url> <dir>
 #       Builds the tested tree in <dir>, which must not exist, from the
 #       variables lci_tree_resolve left:
@@ -68,6 +87,9 @@ LCI_COMMIT_FROM=""
 LCI_PUSHED=false
 LCI_FETCH_URL=""
 LCI_FETCH_REF=""
+LCI_REPOSITORY=""
+LCI_PUSH_REMOTE=""
+LCI_PUSH_URL=""
 LCI_DEFAULT_BRANCH=""
 LCI_DEFAULT_COMMIT=""
 LCI_MERGE_BASE=""
@@ -185,6 +207,53 @@ lci_tree_resolve() {
             return 2
             ;;
     esac
+    return 0
+}
+
+lci_tree_owner_name() {
+    local url owner name
+    IFS= read -r url || [ -n "$url" ] || return 1
+    while :; do
+        case "$url" in
+            */) url=${url%/} ;;
+            *) break ;;
+        esac
+    done
+    url=${url%.git}
+    case "$url" in
+        */*) ;;
+        *) return 1 ;;
+    esac
+    name=${url##*/}
+    owner=${url%/*}
+    # `host:owner/name` has no slash before the owner.
+    owner=${owner##*/}
+    owner=${owner##*:}
+    case "$owner/$name" in
+        /*|*/|*[!A-Za-z0-9._/-]*|.*|*/.*) return 1 ;;
+    esac
+    printf '%s/%s\n' "$owner" "$name"
+}
+
+lci_tree_repository() {
+    local src=$1 branch
+    LCI_REPOSITORY=""; LCI_PUSH_REMOTE=""; LCI_PUSH_URL=""
+    branch=$(git -C "$src" symbolic-ref --quiet --short HEAD 2>/dev/null)
+    if ! LCI_PUSH_REMOTE=$(lci_tree_remote "$src" "$branch"); then
+        LCI_PUSH_REMOTE=""
+        echo "local-ci: this checkout has no remote, so there is no repository whose default branch the commit can be merged with: the repository is the one the checkout pushes to. Add the remote and run again" >&2
+        return 2
+    fi
+    if ! LCI_PUSH_URL=$(git -C "$src" remote get-url --push "$LCI_PUSH_REMOTE" 2>/dev/null) || [ -z "$LCI_PUSH_URL" ]; then
+        LCI_PUSH_URL=""
+        echo "local-ci: could not read the push URL of the remote $LCI_PUSH_REMOTE" >&2
+        return 2
+    fi
+    if ! LCI_REPOSITORY=$(printf '%s\n' "$LCI_PUSH_URL" | lci_tree_owner_name); then
+        LCI_REPOSITORY=""
+        echo "local-ci: the push URL of the remote $LCI_PUSH_REMOTE, $(printf '%s' "$LCI_PUSH_URL" | lci_tree_printable), does not end in an owner/name, so it names no repository whose default branch the commit can be merged with" >&2
+        return 2
+    fi
     return 0
 }
 

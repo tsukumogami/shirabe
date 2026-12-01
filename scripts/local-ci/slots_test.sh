@@ -172,6 +172,40 @@ if [ "$(ls -A "$SLOTS")" = slot.1 ]; then pass "reclaiming leaves nothing beside
 else fail "reclaim left: $(ls -A "$SLOTS")"; fi
 lci_slot_release
 
+# The race in a reclaim: the slot is moved aside, found held after all, and by
+# then another run has made the slot again. lci_slot_held is replaced for one
+# call so the second run arrives exactly there.
+mkdir "$SLOTS/slot.1"
+printf '%s\n%s\n' 999999999 "Thu Jan  1 00:00:00 1970" > "$SLOTS/slot.1/owner"
+REAL_HELD=$(declare -f lci_slot_held)
+lci_slot_held() {
+    mkdir "$SLOTS/slot.1"
+    echo second > "$SLOTS/slot.1/owner"
+    return 0
+}
+lci_slot_reclaim "$SLOTS/slot.1"
+RC=$?
+eval "$REAL_HELD"
+if [ "$RC" -eq 1 ]; then pass "a reclaim that finds the slot held and made again counts it as busy"
+else fail "raced reclaim: rc $RC"; fi
+if [ "$(cat "$SLOTS/slot.1/owner")" = second ] && [ -z "$(find "$SLOTS/slot.1" -mindepth 1 -type d)" ]; then
+    pass "the slot made in between is left as it is, with nothing moved into it"
+else fail "the aside directory was moved into the new slot: $(find "$SLOTS" | sort | tr '\n' ' ')"; fi
+if [ -d "$SLOTS/slot.1.stale.$$" ]; then pass "the directory moved aside stays aside"
+else fail "the aside directory is gone: $(ls -A "$SLOTS")"; fi
+rm -rf "$SLOTS/slot.1" "$SLOTS/slot.1.stale.$$"
+# With the name still free, a slot found held is put back.
+mkdir "$SLOTS/slot.1"
+echo first > "$SLOTS/slot.1/owner"
+lci_slot_held() { return 0; }
+lci_slot_reclaim "$SLOTS/slot.1"
+RC=$?
+eval "$REAL_HELD"
+if [ "$RC" -eq 1 ] && [ "$(cat "$SLOTS/slot.1/owner" 2>/dev/null)" = first ] && [ "$(ls -A "$SLOTS")" = slot.1 ]; then
+    pass "a reclaim that finds the slot held, its name still free, puts it back"
+else fail "held reclaim: rc $RC, $(ls -A "$SLOTS")"; fi
+rm -rf "$SLOTS/slot.1"
+
 mkdir "$SLOTS/slot.1"
 lci_slot_acquire "$SLOTS" 1 0 2>/dev/null
 RC=$?

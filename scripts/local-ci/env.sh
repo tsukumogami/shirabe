@@ -5,10 +5,17 @@
 # functions that read it, and does nothing else.
 #
 # A unit starts through `env -i`, so it sees the variables this file declares
-# and nothing of the shell the runner was started from: no token, no
-# variable the contributor exported. The declaration is the whole rule; the
-# runner prints the set it produced at the top of its report, so a reader can
-# compare one with the other.
+# and nothing else of the shell the runner was started from: no token, no
+# variable the contributor exported. There is one exception, the toolchain
+# manager's two home variables (LCI_ENV_TOOLCHAIN_HOMES below), which carry
+# the caller's own values when the caller set them. The declaration is the
+# whole rule; the runner prints the set it produced at the top of its report,
+# so a reader can compare one with the other.
+#
+# A container unit is the other exception to `env -i`: it starts through the
+# container runtime, which is handed each entry as an `--env` flag, the
+# search path and the toolchain homes left out, so the unit has the image's
+# own search path.
 #
 # The declaration:
 #
@@ -47,7 +54,9 @@
 #       0 when a map may not set <name>.
 #   lci_env_refused <json object>
 #       Prints the first reserved name the object sets, and returns 0; returns
-#       1, printing nothing, when it sets none.
+#       1, printing nothing, when it sets none, and 2 when the object's names
+#       could not be read (jq failed, or the value is no object). A caller
+#       takes 2 as a refusal too: the check fails closed.
 #   lci_env_path <platform> <tool directories, one per line>
 #       Prints the search path.
 #   lci_env_start <run dir> <platform> <tool directories> <shared build dir or empty>
@@ -88,7 +97,7 @@ lci_env_reserved() {
 
 lci_env_refused() {
     local name names
-    names=$(jq -r 'keys_unsorted[]' <<<"$1") || return 1
+    names=$(jq -r 'if type == "object" then keys_unsorted[] else error("not an object") end' <<<"$1" 2>/dev/null) || return 2
     while IFS= read -r name; do
         [ -n "$name" ] || continue
         if lci_env_reserved "$name"; then

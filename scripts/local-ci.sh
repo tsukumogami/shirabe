@@ -11,11 +11,16 @@
 # repository setting, and it posts nothing.
 #
 # It runs the tested commit's scripts as you, with network access. Each unit
-# sees a stated environment and none of your shell's variables, which keeps
+# sees a stated environment and none of your shell's variables but two
+# toolchain directories (see "A unit's environment"), which keeps
 # results repeatable and tokens out of a unit's variables. It is not a
 # sandbox: a unit can still read your files by path. Run it on your own
 # commits, or on commits whose scripts you have read. It refuses to run as
 # root and never calls for more privilege.
+#
+# Units share one tree and one HOME within a run, so what one unit builds or
+# writes there is visible to the next, unlike separate hosted jobs, each of
+# which starts from a fresh checkout.
 #
 # Usage:
 #   scripts/local-ci.sh [--ref <branch>] [--commit <id> --unpushed]
@@ -35,7 +40,7 @@
 #   --list                    print the selected units, each one's class and
 #                             whether this platform covers it (covered or
 #                             not-covered, in the outcome's place), and run
-#                             none
+#                             none; it exits 0 and writes no record
 #   --shared-build <dir>      let units share build output in this existing
 #                             directory: each unit sees its path in
 #                             LOCAL_CI_SHARED_BUILD, and the report and the
@@ -46,10 +51,12 @@
 #   -h, --help                this message
 #
 # Units:
-#   The map is .claude/shirabe-extensions/verification-map.json. Its
-#   `local_ci.repository` (owner/name), read from the invoking checkout, names
-#   the GitHub repository whose default branch the commit is merged with; the
-#   run stops when that branch's own map names another repository. Its
+#   The map is .claude/shirabe-extensions/verification-map.json. The GitHub
+#   repository whose default branch the commit is merged with is the one the
+#   invoking checkout pushes to: the owner/name its remote's push URL ends
+#   with, which no commit can edit. The map's `local_ci.repository` confirms
+#   it: the run stops, naming both, when the default branch's map or the
+#   tested commit's names another repository, and when neither names one. Its
 #   `coverage` section declares the units: each an `id`, a `run` argument
 #   array, a `class`, and optionally `paths`, `timeout_secs`, `max_procs`,
 #   `reason` (why the class is right), `tools`, `env` and `container`.
@@ -78,13 +85,22 @@
 #   own `env`. The file-creation mask is 022. A map may not set PATH, HOME,
 #   TMPDIR, BASH_ENV, ENV or any name starting LD_ or DYLD_.
 #
+#   Nothing else of your shell reaches a unit, with one exception: RUSTUP_HOME
+#   and CARGO_HOME carry your own values when you have set them, and
+#   otherwise point at the toolchain manager's default directories under
+#   your home when those exist.
+#
 #   A unit's `tools` names entries of the map's `tools` section, each a
 #   pinned `version` and the `probe` that prints the installed one. A unit
 #   whose tool is missing or at another version is not run; nothing is
-#   installed or put in its place. A unit with a `container` (an image named
+#   installed or put in its place. The version the probe prints has to equal
+#   the pin exactly. A unit with a `container` (an image named
 #   by digest) runs in a disposable container from docker or podman, with the
 #   throwaway directory mounted, not privileged and with no runtime socket;
-#   without a runtime it is not run.
+#   without a runtime it is not run. A container unit does not start through
+#   `env -i`: the runtime starts it, handed each variable of the set as an
+#   --env flag except PATH, RUSTUP_HOME and CARGO_HOME, so it has the image's
+#   own search path.
 #
 # Workstation:
 #   One run at a time per machine unless LOCAL_CI_SLOTS says more; a run
@@ -92,28 +108,36 @@
 #   the map's `local_ci.min_free_gb` names (5 GB when it names none), read
 #   from the invoking checkout before anything is cloned, or it exits 15.
 #   Those defaults are defined in local-ci/slots.sh. Slots and records are
-#   kept under $XDG_STATE_HOME/shirabe/local-ci (default ~/.local/state) and
-#   the throwaway directory under $XDG_CACHE_HOME/shirabe/local-ci/runs
-#   (default ~/.cache), all mode 0700; a directory there that is a symbolic
+#   kept under ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/local-ci and the
+#   throwaway directory under ${XDG_CACHE_HOME:-$HOME/.cache}/shirabe/local-ci/runs,
+#   all mode 0700; a directory there that is a symbolic
 #   link or another user's is refused, and no other place is used instead.
 #   What a killed run left is removed at the next start.
 #
 # Report:
-#   The environment set; the tested commit, the default branch's commit, the
-#   merge commit and the platform; then one line per unit with its id, class,
-#   outcome (passed, failed, not-run, not-covered), duration and, for not-run
-#   and not-covered, the reason; then whether shared build output was used,
-#   the record's path and the total wall time. The last 200 lines a failed
-#   unit printed go to stderr. The record is one JSON file per run, mode
-#   0600: the commits, the platform, the variable names, the tool versions
-#   found, each unit's outcome and duration, the shared-build flag and the
-#   total time. It holds no unit output.
+#   The environment set; the tested commit, the repository, the default
+#   branch's commit and the URL it was fetched from, the merge commit and the
+#   platform; then one line per unit with its id, class, outcome (passed,
+#   failed, not-run, not-covered), duration and, for failed, not-run and
+#   not-covered, the reason (a failed unit's is its exit status, or that it
+#   timed out or was stopped); then whether shared build output was used,
+#   the record's path and the total wall time. A line says so when
+#   LOCAL_CI_GITHUB_URL or LOCAL_CI_PLATFORM replaced a default. The last 200
+#   lines a failed unit printed go to stderr. The record is one JSON file per
+#   run, mode 0600: the three commits (tested, default-branch and merge), the
+#   repository and the URL its default branch was fetched from, the platform
+#   (with the override and what uname reports, when overridden), how the
+#   units were selected (by the change's paths, or named with --unit), the
+#   variable names, the tool versions found, each unit's id, platform leg,
+#   outcome and duration, the shared-build flag and the total time. It holds
+#   no unit output.
 #
 # Environment:
 #   LOCAL_CI_PLATFORM     linux or macos: the platform to answer for, in
 #                         place of the one uname reports; it is for tests
 #   LOCAL_CI_GITHUB_URL   the URL the repository name is appended to, in
-#                         place of https://github.com; it is for tests
+#                         place of https://github.com; it is for tests, and
+#                         the report and the record say when it is set
 #   LOCAL_CI_SLOTS        how many runs this machine holds at once
 #   LOCAL_CI_UID          the user id to answer for, in place of the real
 #                         one; it is for tests
@@ -121,14 +145,14 @@
 #                         in place of the measured figure; it is for tests
 #   XDG_CACHE_HOME        the throwaway directory is made under
 #                         $XDG_CACHE_HOME/shirabe/local-ci/runs (default
-#                         ~/.cache) and removed when the run ends
+#                         $HOME/.cache) and removed when the run ends
 #   XDG_STATE_HOME        slots and records are kept under
 #                         $XDG_STATE_HOME/shirabe/local-ci (default
-#                         ~/.local/state)
+#                         $HOME/.local/state)
 #
 # Exit codes:
 #   0  - every selected unit passed or is not covered on this platform
-#   1  - a unit failed
+#   1  - a unit failed; also when another unit of the same run was not run
 #   2  - usage error, or no usable map; also a run that can't be set up
 #        (started as root, a directory of the runner's that is a symbolic
 #        link or another user's, a git too old to build the merge, a remote
@@ -270,38 +294,31 @@ if ! SRC=$(git rev-parse --show-toplevel 2>/dev/null) || [ -z "$SRC" ]; then
     exit 2
 fi
 
-case "${LOCAL_CI_PLATFORM:-}" in
-    linux|macos) PLATFORM=$LOCAL_CI_PLATFORM ;;
+# What uname reports is kept beside the platform answered for, so a record
+# made under LOCAL_CI_PLATFORM says which machine it was really made on.
+UNAME=$(uname -s)
+PLATFORM_OVERRIDE=${LOCAL_CI_PLATFORM:-}
+case "$PLATFORM_OVERRIDE" in
+    linux|macos) PLATFORM=$PLATFORM_OVERRIDE ;;
     "")
-        case "$(uname -s)" in
+        case "$UNAME" in
             Linux) PLATFORM=linux ;;
             Darwin) PLATFORM=macos ;;
-            *) echo "local-ci: unsupported platform $(uname -s): the runner answers for Linux and macOS" >&2; exit 2 ;;
+            *) echo "local-ci: unsupported platform $UNAME: the runner answers for Linux and macOS" >&2; exit 2 ;;
         esac
         ;;
     *) echo "local-ci: LOCAL_CI_PLATFORM is $LOCAL_CI_PLATFORM, not linux or macos" >&2; exit 2 ;;
 esac
 if [ "$PLATFORM" = linux ]; then OTHER_PLATFORM=macos; else OTHER_PLATFORM=linux; fi
 
-# The invoking checkout's map says one thing only: which repository's default
-# branch to merge with. Everything a unit runs from is read after the merge.
+# The invoking checkout's map says one thing only: the free disk a run needs,
+# which is asked before anything is cloned. Everything a unit runs from is
+# read after the merge, and the repository comes from the checkout's remote.
 if ! HERE_MAP=$(verification_map_load "$SRC/$MAP_PATH" 2>&1); then
     echo "local-ci: no usable map in this checkout: ${HERE_MAP#verification-lib: }" >&2
     exit 2
 fi
-REPOSITORY=$(printf '%s' "$HERE_MAP" | jq -r '.local_ci.repository? | if type == "string" then . else "" end')
-case "$REPOSITORY" in
-    ""|*[!A-Za-z0-9._/-]*|/*|*/|*/*/*|.*|*/.*)
-        echo "local-ci: the map's local_ci.repository is not an owner/name: it names the GitHub repository whose default branch the commit is merged with" >&2
-        exit 2 ;;
-    */*) ;;
-    *)
-        echo "local-ci: the map's local_ci.repository is not an owner/name: it names the GitHub repository whose default branch the commit is merged with" >&2
-        exit 2 ;;
-esac
-DEFAULT_URL="${LOCAL_CI_GITHUB_URL:-https://github.com}/$REPOSITORY.git"
-# The free disk a run needs is asked before anything is cloned, so it too is
-# read here; the default branch's figure is checked once that is fetched.
+# The figure of the merged map is checked once the default branch is fetched.
 MIN_FREE_GB=$(printf '%s' "$HERE_MAP" | jq -r --argjson d "$LCI_MIN_FREE_GB_DEFAULT" '
     .local_ci.min_free_gb? as $g
     | if $g == null then $d
@@ -323,6 +340,17 @@ elif [ -n "$REF" ]; then
 else
     lci_tree_resolve "$SRC" head || exit $?
 fi
+
+# --- which repository -------------------------------------------------------------
+
+# The repository whose default branch the commit is merged with is the one
+# this checkout pushes to, read from its git configuration. A commit can edit
+# the map and can't edit that, so the map's local_ci.repository only confirms
+# it, below, once both sides' maps are read.
+lci_tree_repository "$SRC" || exit $?
+REPOSITORY=$LCI_REPOSITORY
+GITHUB_URL=${LOCAL_CI_GITHUB_URL:-https://github.com}
+DEFAULT_URL="$GITHUB_URL/$REPOSITORY.git"
 
 # --- the throwaway directory ------------------------------------------------------
 
@@ -421,21 +449,40 @@ case $? in
     1) MERGED_MAP=null ;;
     *) exit 2 ;;
 esac
-# The repository was named by the invoking checkout, which in the default
-# mode is the tested commit itself. The default branch's own map has the last
-# word: when it names another repository, the commit was merged with a branch
-# that isn't its repository's, and nothing read from it can be relied on. A
-# default branch that names none yet (a repository adopting the runner) has
-# nothing to contradict.
-if [ "$DEFAULT_MAP" != null ]; then
-    DEFAULT_REPOSITORY=$(jq -r '.local_ci.repository? | if type == "string" then . else "" end' <<<"$DEFAULT_MAP")
-    if [ -n "$DEFAULT_REPOSITORY" ] && [ "$DEFAULT_REPOSITORY" != "$REPOSITORY" ]; then
-        echo "local-ci: this checkout's map names the repository $REPOSITORY, and the map on its default branch $LCI_DEFAULT_BRANCH names $(printf '%s' "$DEFAULT_REPOSITORY" | lci_tree_printable): the two must agree" >&2
-        exit 2
+# map_repository_agrees <map json or null> <whose map, for the message>: the
+# map's local_ci.repository confirms the repository the checkout pushes to. A
+# map that names another one stops the run: either the commit was written to
+# be merged with another repository's branch, or this checkout pushes
+# somewhere other than the repository the map is for. A map that names none
+# has nothing to contradict. Prints `named` when the map names it.
+map_repository_agrees() {
+    local named
+    [ "$1" != null ] || return 0
+    named=$(jq -r '.local_ci.repository? | if . == null then "" elif type == "string" then . else "?" end' <<<"$1") || return 2
+    [ -n "$named" ] || return 0
+    case "$named" in
+        *[!A-Za-z0-9._/-]*|/*|*/|*/*/*|.*|*/.*)
+            echo "local-ci: no usable map: local_ci.repository in $2 is not an owner/name" >&2
+            return 2 ;;
+        */*) ;;
+        *)
+            echo "local-ci: no usable map: local_ci.repository in $2 is not an owner/name" >&2
+            return 2 ;;
+    esac
+    if [ "$named" != "$REPOSITORY" ]; then
+        echo "local-ci: $2 names the repository $named in local_ci.repository, and this checkout pushes to $REPOSITORY (the remote $LCI_PUSH_REMOTE, $(printf '%s' "$LCI_PUSH_URL" | lci_tree_printable)): the two must agree. The commit is merged with the default branch of the repository the checkout pushes to, and a map can't name another" >&2
+        return 2
     fi
-fi
+    echo named
+}
+NAMED_DEFAULT=$(map_repository_agrees "$DEFAULT_MAP" "the map on the default branch $LCI_DEFAULT_BRANCH") || exit 2
+NAMED_MERGED=$(map_repository_agrees "$MERGED_MAP" "the tested commit's map") || exit 2
 if [ "$DEFAULT_MAP" = null ] && [ "$MERGED_MAP" = null ]; then
     echo "local-ci: no usable map: neither $LCI_DEFAULT_BRANCH nor the tested commit holds $MAP_PATH" >&2
+    exit 2
+fi
+if [ -z "$NAMED_DEFAULT$NAMED_MERGED" ]; then
+    echo "local-ci: no usable map: local_ci.repository is not set, on $LCI_DEFAULT_BRANCH or in the tested commit. It names the GitHub repository the map is for (owner/name), here $REPOSITORY" >&2
     exit 2
 fi
 
@@ -474,23 +521,37 @@ fi
 
 # A reserved name is refused wherever a map sets it, before any unit starts:
 # each one decides which programs a unit runs or where it writes.
-RUN_ENV_JSON=$(jq -c '.env' <<<"$UNITS")
-if NAME=$(lci_env_refused "$RUN_ENV_JSON"); then
-    echo "local-ci: no usable map: local_ci.env sets $NAME, which a map may not set (PATH, HOME, TMPDIR, BASH_ENV, ENV and every name starting LD_ or DYLD_ are the runner's)" >&2
-    exit 2
-fi
+# env_allowed <json object> <whose env, for the message>: exits 2 when the
+# object sets a reserved name, and when it could not be read at all: a check
+# that can't answer refuses.
+env_allowed() {
+    local name
+    name=$(lci_env_refused "$1")
+    case $? in
+        0)
+            echo "local-ci: no usable map: $2 sets $name, which a map may not set (PATH, HOME, TMPDIR, BASH_ENV, ENV and every name starting LD_ or DYLD_ are the runner's)" >&2
+            exit 2 ;;
+        1) ;;
+        *)
+            echo "local-ci: no usable map: the names $2 sets could not be read, so none of it is taken" >&2
+            exit 2 ;;
+    esac
+}
+RUN_ENV_JSON=$(jq -c '.env' <<<"$UNITS") || { echo "local-ci: could not read local_ci.env" >&2; exit 2; }
+env_allowed "$RUN_ENV_JSON" "local_ci.env"
+UNIT_ENVS=$(jq -c '.units[] | select(.env != {}) | {id, env}' <<<"$UNITS") \
+    || { echo "local-ci: could not read the units' env" >&2; exit 2; }
 while IFS= read -r ROW; do
     [ -n "$ROW" ] || continue
-    if NAME=$(lci_env_refused "$(jq -c '.env' <<<"$ROW")"); then
-        echo "local-ci: no usable map: the env of unit $(jq -r '.id' <<<"$ROW") sets $NAME, which a map may not set (PATH, HOME, TMPDIR, BASH_ENV, ENV and every name starting LD_ or DYLD_ are the runner's)" >&2
-        exit 2
-    fi
-done < <(jq -c '.units[] | select(.env != {}) | {id, env}' <<<"$UNITS")
+    env_allowed "$(jq -c '.env' <<<"$ROW")" "the env of unit $(jq -r '.id' <<<"$ROW")"
+done <<<"$UNIT_ENVS"
 
-# The default branch's own threshold, now that it is known.
-DEFAULT_MIN_FREE_GB=$(jq -r '.min_free_gb // 0' <<<"$UNITS")
-if [ "$DEFAULT_MIN_FREE_GB" -gt "$MIN_FREE_GB" ]; then
-    MIN_FREE_GB=$DEFAULT_MIN_FREE_GB
+# The threshold of the merged local_ci section, now that it is known: the
+# default branch's when that side has the section, else the tested commit's,
+# and the runner's default when the section names none.
+MERGED_MIN_FREE_GB=$(jq -r --argjson d "$LCI_MIN_FREE_GB_DEFAULT" '.min_free_gb // $d' <<<"$UNITS")
+if [ "$MERGED_MIN_FREE_GB" -gt "$MIN_FREE_GB" ]; then
+    MIN_FREE_GB=$MERGED_MIN_FREE_GB
     lci_disk_check "$RUNS" "$MIN_FREE_GB" || exit $?
 fi
 
@@ -584,17 +645,29 @@ if [ "$LIST" -eq 0 ]; then
 fi
 
 echo "local-ci: commit $LCI_COMMIT ($LCI_COMMIT_FROM)"
+echo "local-ci: repository $REPOSITORY (the remote $LCI_PUSH_REMOTE)"
 echo "local-ci: default branch $LCI_DEFAULT_BRANCH at $LCI_DEFAULT_COMMIT, fetched from $DEFAULT_URL"
+if [ -n "${LOCAL_CI_GITHUB_URL:-}" ]; then
+    echo "local-ci: LOCAL_CI_GITHUB_URL is set, so the default branch came from $DEFAULT_URL and not from https://github.com"
+fi
 echo "local-ci: merge commit $LCI_MERGE_COMMIT"
 echo "local-ci: platform $PLATFORM"
+if [ -n "$PLATFORM_OVERRIDE" ]; then
+    echo "local-ci: LOCAL_CI_PLATFORM is set, so the run answers for $PLATFORM; this machine reports $UNAME"
+fi
 
-# unit_line <id> <class> <outcome> <duration or -> <reason>: prints the
-# unit's line, and in a run keeps it for the record.
+# unit_line <shown id> <class> <outcome> <duration or -> <reason>: prints the
+# unit's line, and in a run keeps it for the record. A per-platform leg is
+# shown as <id>@<platform>; the record keeps the map's id and the platform
+# apart.
 unit_line() {
-    local dur=$4
+    local dur=$4 id=$1 leg=""
+    if [ "$2" = per-platform ]; then
+        id=${1%@*}; leg=${1##*@}
+    fi
     if [ "$LIST" -eq 0 ]; then
-        jq -cn --arg id "$1" --arg class "$2" --arg outcome "$3" --arg dur "$4" --arg reason "$5" \
-            '{id: $id, class: $class, outcome: $outcome,
+        jq -cn --arg id "$id" --arg leg "$leg" --arg class "$2" --arg outcome "$3" --arg dur "$4" --arg reason "$5" \
+            '{id: $id, platform: (if $leg == "" then null else $leg end), class: $class, outcome: $outcome,
               duration_secs: (if $dur == "-" then null else ($dur | tonumber) end),
               reason: (if $reason == "" then null else $reason end)}' >> "$RUN/units.jsonl"
     fi
@@ -779,16 +852,26 @@ if ! TOOLS_FOUND=$(lci_tools_found "$RUN/tools") \
         --arg started "$STARTED_AT" --arg commit "$LCI_COMMIT" --arg pushed "$LCI_PUSHED" \
         --arg default_branch "$LCI_DEFAULT_BRANCH" --arg default_commit "$LCI_DEFAULT_COMMIT" \
         --arg merge_commit "$LCI_MERGE_COMMIT" --arg platform "$PLATFORM" \
+        --arg platform_override "$PLATFORM_OVERRIDE" --arg uname "$UNAME" \
+        --arg repository "$REPOSITORY" --arg default_url "$DEFAULT_URL" \
+        --arg github_url_override "${LOCAL_CI_GITHUB_URL:-}" --arg only "$ONLY" \
         --arg env_names "$ENV_NAMES" --argjson tools "$TOOLS_FOUND" --slurpfile units "$RUN/units.jsonl" \
         --arg shared "$SHARED_BUILD" --argjson exit_code "$RC" --argjson total "$TOTAL" \
         '{schema: "shirabe-local-ci-record/v1",
           started_at: $started,
           commit: $commit,
           commit_pushed: ($pushed == "true"),
+          repository: $repository,
+          default_url: $default_url,
+          github_url_overridden: ($github_url_override != ""),
           default_branch: $default_branch,
           default_commit: $default_commit,
           merge_commit: $merge_commit,
           platform: $platform,
+          platform_override: (if $platform_override == "" then null else $platform_override end),
+          platform_uname: $uname,
+          selection: (($only | split("\n") | map(select(length > 0))) as $named
+                      | if ($named | length) > 0 then {mode: "named", units: $named} else {mode: "paths"} end),
           env_names: ($env_names | split("\n") | map(select(length > 0))),
           tools: $tools,
           units: $units,

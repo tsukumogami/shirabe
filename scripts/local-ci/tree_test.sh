@@ -280,6 +280,65 @@ if [ -z "$(git -C "$SRC" for-each-ref refs/local-ci)" ] && ! git -C "$SRC" cat-f
     pass "the source repository gained no ref, no object of the hub's and no worktree"
 else fail "the source repository was changed"; fi
 
+echo "--- the repository a checkout pushes to"
+# owner_name <url> <expected, empty for refused>
+owner_name() {
+    local got rc
+    got=$(printf '%s\n' "$1" | lci_tree_owner_name)
+    rc=$?
+    if [ -n "$2" ] && [ "$rc" -eq 0 ] && [ "$got" = "$2" ]; then pass "$1 names $2"
+    elif [ -z "$2" ] && [ "$rc" -eq 1 ] && [ -z "$got" ]; then pass "$1 names no repository"
+    else fail "$1: rc $rc [$got], expected [$2]"; fi
+}
+owner_name "https://github.com/acme/widget.git" acme/widget
+owner_name "https://github.com/acme/widget" acme/widget
+owner_name "https://github.com/acme/widget.git/" acme/widget
+owner_name "git@github.com:acme/widget.git" acme/widget
+owner_name "ssh://git@github.com/acme/widget.git" acme/widget
+owner_name "ssh://git@github.com:22/acme/wid.get_2" acme/wid.get_2
+owner_name "$WORKDIR/hub/acme/widget.git" acme/widget
+owner_name "widget.git" ""
+owner_name "git@github.com:widget.git" ""
+owner_name "https://github.com/acme/wid get.git" ""
+owner_name "https://github.com/acme/.git" ""
+owner_name "https://github.com/acme/..git" ""
+owner_name "" ""
+# The push URL decides, not the fetch URL, and not a file a commit holds.
+PUSHER="$WORKDIR/pusher"
+git init -q -b trunk "$PUSHER" || exit 2
+q "$PUSHER" remote add origin "https://example.invalid/fetch/side.git"
+q "$PUSHER" remote set-url --push origin "git@example.invalid:acme/widget.git"
+lci_tree_repository "$PUSHER" 2>/dev/null
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$LCI_REPOSITORY" = acme/widget ] && [ "$LCI_PUSH_REMOTE" = origin ] \
+    && [ "$LCI_PUSH_URL" = "git@example.invalid:acme/widget.git" ]; then
+    pass "the repository is read from the remote's push URL"
+else fail "push URL: rc $RC [$LCI_REPOSITORY] [$LCI_PUSH_URL]"; fi
+q "$PUSHER" remote add upstream "https://example.invalid/other/place.git"
+q "$PUSHER" config branch.trunk.remote upstream
+lci_tree_repository "$PUSHER" 2>/dev/null
+if [ "$LCI_REPOSITORY" = other/place ] && [ "$LCI_PUSH_REMOTE" = upstream ]; then
+    pass "the remote is the current branch's configured one, as for the pushed head"
+else fail "branch remote: [$LCI_REPOSITORY] [$LCI_PUSH_REMOTE]"; fi
+q "$PUSHER" remote set-url upstream "nowhere"
+lci_tree_repository "$PUSHER" 2>"$WORKDIR/err"
+RC=$?
+ERR=$(cat "$WORKDIR/err")
+case "$RC:$ERR" in
+    2:*"does not end in an owner/name"*) pass "a push URL that names no owner/name returns 2, saying so" ;;
+    *) fail "unparseable URL: rc $RC [$ERR]" ;;
+esac
+if [ -z "$LCI_REPOSITORY" ]; then pass "a refusal leaves no repository"
+else fail "a refusal left [$LCI_REPOSITORY]"; fi
+BARE_OF_REMOTES="$WORKDIR/no-remote"
+git init -q -b trunk "$BARE_OF_REMOTES" || exit 2
+ERR=$(lci_tree_repository "$BARE_OF_REMOTES" 2>&1)
+RC=$?
+case "$RC:$ERR" in
+    2:*"has no remote"*) pass "a checkout with no remote returns 2, saying so" ;;
+    *) fail "no remote: rc $RC [$ERR]" ;;
+esac
+
 echo
 echo "tree_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" = 0 ]

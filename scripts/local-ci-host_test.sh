@@ -556,6 +556,18 @@ if [ "$RC" -eq 15 ] && has_line "$ERR" 'needs 9 GB' && ! ran one; then
     pass "a commit that lowers the threshold is still held to the default branch's"
 else fail "lowered threshold: rc $RC [$ERR]"; fi
 q "$WORK" checkout main
+# A default branch whose local_ci names no threshold stands for the runner's
+# default, not for none: a checkout that asks for less is held to it.
+push_map '.'
+q "$WORK" checkout -b lowest
+write_map "$WORK" '.local_ci.min_free_gb = 1'
+q "$WORK" add -A; q "$WORK" commit -m "lowest threshold"; q "$WORK" push -u origin lowest
+rm -rf "$RECORDS"
+LOCAL_CI_FREE_GB=$((LCI_MIN_FREE_GB_DEFAULT - 1)) run_ci "$WORK"
+if [ "$RC" -eq 15 ] && has_line "$ERR" "needs $LCI_MIN_FREE_GB_DEFAULT GB" && ! ran one; then
+    pass "a default branch with no threshold holds a run to the default one, whatever the checkout's map says"
+else fail "default threshold on the default branch: rc $RC [$ERR]"; fi
+q "$WORK" checkout main
 
 echo "--- shared build output"
 new_fixture shared
@@ -622,9 +634,46 @@ else fail "the record holds unit output"; fi
 if [ "$(jq -r '.env_names | index("CI") != null and index("HOME") != null' "$REC")" = true ] && ! grep -q "$RUNS" "$REC"; then
     pass "it holds the environment's variable names, not their values"
 else fail "record env: [$(jq -c '.env_names' "$REC")]"; fi
+if [ "$(jq -r '.merge_commit' "$REC")" = "$(sed -n 's/^local-ci: merge commit //p' <<<"$OUT")" ] \
+    && [ "$(jq -r '.merge_commit | length' "$REC")" = 40 ]; then
+    pass "it holds the merge commit, the third of its three commits"
+else fail "record merge commit: [$(jq -c '.merge_commit' "$REC")]"; fi
+if [ "$(jq -c '.selection' "$REC")" = '{"mode":"paths"}' ]; then pass "it says the units were selected by the change's paths"
+else fail "record selection: [$(jq -c '.selection' "$REC")]"; fi
+if [ "$(jq -r '.platform_override' "$REC")" = linux ] && [ "$(jq -r '.platform_uname' "$REC")" = "$(uname -s)" ]; then
+    pass "it holds the platform override and what uname reports"
+else fail "record platform: [$(jq -c '{platform, platform_override, platform_uname}' "$REC")]"; fi
+if has_line "$OUT" "^local-ci: LOCAL_CI_PLATFORM is set, so the run answers for linux; this machine reports $(uname -s)\$"; then
+    pass "the report says the platform was overridden, and the real one"
+else fail "no report line for the platform override: [$OUT]"; fi
+if [ "$(jq -c '[.units[].platform] | unique' "$REC")" = '[null]' ]; then pass "a unit with one leg has no platform in its record line"
+else fail "record unit platforms: [$(jq -c '[.units[].platform]' "$REC")]"; fi
+run_ci "$WORK" --unit two --unit one
+if [ "$(jq -c '.selection' "$(record)")" = '{"mode":"named","units":["two","one"]}' ]; then
+    pass "a run of named units says so in its record, with the ids"
+else fail "record selection for --unit: [$(jq -c '.selection' "$(record)")]"; fi
+REAL_PLATFORM=linux
+[ "$(uname -s)" = Darwin ] && REAL_PLATFORM=macos
+OUT=$(cd "$WORK" && env -u LOCAL_CI_PLATFORM "$RUNNER" 2>/dev/null)
+if [ "$(jq -r '.platform_override' "$(record)")" = null ] && [ "$(jq -r '.platform' "$(record)")" = "$REAL_PLATFORM" ] \
+    && ! has_line "$OUT" 'LOCAL_CI_PLATFORM is set'; then
+    pass "without the override the record holds none, and the report has no such line"
+else fail "no override: [$(jq -c '{platform, platform_override}' "$(record)")]"; fi
+push_map '.coverage[1] = {"id": "two", "run": ["ci/two.sh"], "class": "per-platform", "reason": "one leg each"}'
+run_ci "$WORK"
+REC=$(record)
+if [ "$(jq -c '[.units[] | [.id, .platform, .outcome]]' "$REC")" = '[["one",null,"passed"],["two","linux","failed"],["two","macos","not-covered"]]' ]; then
+    pass "a per-platform unit's record lines keep the map's id, with the leg in platform"
+else fail "record legs: [$(jq -c '.units' "$REC")]"; fi
+if has_line "$OUT" '^unit two@linux +per-platform +failed ' && has_line "$OUT" '^unit two@macos +per-platform +not-covered '; then
+    pass "the report still shows each leg as id@platform"
+else fail "report legs: [$OUT]"; fi
+if has_line "$OUT" '^unit two@linux +per-platform +failed +[0-9]+s +exit status 4$'; then pass "a failed unit's line ends with its reason"
+else fail "failed line: [$OUT]"; fi
+COUNT_BEFORE=$(ls -A "$STATE_DIR/records" | wc -l | tr -d ' ')
 run_ci "$WORK" --list
-if [ "$(ls -A "$STATE_DIR/records" | wc -l | tr -d ' ')" = 1 ]; then pass "--list writes no record"
-else fail "--list wrote a record"; fi
+if [ "$RC" -eq 0 ] && [ "$(ls -A "$STATE_DIR/records" | wc -l | tr -d ' ')" = "$COUNT_BEFORE" ]; then pass "--list exits 0 and writes no record"
+else fail "--list: rc $RC, or it wrote a record"; fi
 
 echo "--- root, and directories of its own"
 FRESH_CACHE="$WORKDIR/fresh-cache"

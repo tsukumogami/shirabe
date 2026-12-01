@@ -26,8 +26,13 @@
 #                             unit names is pinned.
 #       local_ci_ok(<side>)   input a `local_ci` section; passes it through
 #                             when `env` and `min_free_gb` are well formed.
-#       need(<cond>; <msg>), is_int, env_shape
-#                             the helpers the four are written with.
+#       need(<cond>; <msg>), is_int, env_shape, plain
+#                             the helpers the four are written with. `plain`
+#                             is a string with no control character, NUL
+#                             included: the rule for an `env` value, an
+#                             element of a unit's `run` and an element of a
+#                             tool's `probe`, each of which becomes an
+#                             argument or a variable of a started program.
 #
 # The names a map's `env` may not set are not here: they are
 # local-ci/env.sh's, checked by lci_env_refused.
@@ -36,11 +41,11 @@
 LCI_UNITS_DEFS_JQ='
 def is_int: type == "number" and . == floor;
 def need(cond; msg): if cond then . else error(msg) end;
+def plain: type == "string" and (test("[[:cntrl:]]") | not);
 def env_shape:
   type == "object"
   and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]*$"))
-                        and (.value | type) == "string"
-                        and (.value | test("[[:cntrl:]]") | not)));
+                        and (.value | plain)));
 def unit_ok($side; $n):
   need(type == "object"; "\($side): coverage entry \($n) is not an object")
   | need((.id | type) == "string" and (.id | test("^[A-Za-z0-9][A-Za-z0-9._-]*$"));
@@ -48,6 +53,8 @@ def unit_ok($side; $n):
   | .id as $id
   | need((.run | type) == "array" and (.run | length) > 0 and (.run | all(type == "string")) and (.run[0] != "");
          "\($side): unit \($id): run is not a non-empty array of strings")
+  | need(.run | all(plain);
+         "\($side): unit \($id): run holds a control character; each element is one line of text")
   | need((has("class") | not) or .class == "neutral" or .class == "per-platform" or .class == "linux-bound";
          "\($side): unit \($id): class is not neutral, per-platform or linux-bound")
   | need((has("paths") | not) or ((.paths | type) == "array" and (.paths | length) > 0 and (.paths | all(type == "string")));
@@ -95,6 +102,8 @@ def side_tools($side):
                  "\($side): tool \($k): version is not a non-empty string")
           | need((.probe | type) == "array" and (.probe | length) > 0 and (.probe | all(type == "string")) and .probe[0] != "";
                  "\($side): tool \($k): probe is not a non-empty array of strings")
+          | need(.probe | all(plain);
+                 "\($side): tool \($k): probe holds a control character; each element is one line of text")
           | need((has("sha256") | not) or ((.sha256 | type) == "string" and (.sha256 | test("^[0-9a-f]{64}$")));
                  "\($side): tool \($k): sha256 is not 64 hex digits")
           | {key: $k, value: {version, probe}})
