@@ -578,7 +578,8 @@ without case), whether it came as a URL, as `[#n](URL)` from a holding row,
 or as a number beside a repository. The parse is strict: the scheme is
 `https`, the host is exactly `github.com` after lowercasing with no port and
 no user information, the path is exactly `/<owner>/<repo>/pull/<digits>`, and
-query and fragment are dropped. A value that doesn't parse is never joined on
+query and fragment are dropped, and leading zeros in the number are dropped
+so `pull/07` and `pull/7` join. A value that doesn't parse is never joined on
 and is unreadable
 "key fails its schema" for the cells it feeds, as R14 already says, and an
 empty value names no pull request.
@@ -1596,6 +1597,10 @@ Deliverables:
   `dashboard/marks.rs`
 - Fixtures of each skill at the three points; the escalation freeze; a Work
   row older than its worker's terminal; a refused re-entry of `surface_check`
+- A hostile-visibility fixture: a withheld session's dispatch topic matching
+  a public seat's Work row, and a withheld session's need matched by link to
+  a public seat. Neither value appears under `--public`, and each mark stays
+  at its writer's level
 - A blank-fraction report over a two-week sample of live seats, computed by a
   client from documents
 - Under `--public`, a credential need's argument is withheld whatever it
