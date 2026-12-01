@@ -210,8 +210,8 @@ arguments.
 | `class` | string | `linux-bound` | Which platforms a run has to cover; one of the three classes below. |
 | `reason` | string | absent | Why the class is right. A `neutral` unit must give one that isn't empty. |
 | `tools` | array of names | `[]` | The entries of the map's `tools` section the unit needs. Each name must be pinned there. A unit whose tool is missing or at another version is not run. |
-| `tree_only` | boolean | `true` | Reserved: validated, not yet read by the runner. Whether the unit's result depends on the tested tree alone. `false` marks a unit that also reads something outside it, an advisory database for example, so the same commit can give another result later. |
-| `paths` | array of globs | absent | The unit runs only when the change touches a matching path; absent, it always runs. It is the hosted workflow's pull-request path filter, the same globs in the same order, and absent where the workflow has none. |
+| `tree_only` | boolean | `true` | Reserved: validated, not yet read by the runner, which gives every unit the same tree and git repository whatever this says. Whether the unit's result depends on the tested tree alone. `false` marks a unit that also reads something outside it, an advisory database for example, so the same commit can give another result later. |
+| `paths` | array of globs | absent | The unit runs only when the change touches a matching path; absent, it always runs. It is the hosted workflow's pull-request path filter, the same globs in the same order, and absent where the workflow has none. A glob is written with `*` and `**`; one holding `?`, `[`, `]` or `!` is refused, because the runner reads those as themselves and a hosted filter reads a wildcard, a set and an exclusion. |
 | `sliced_by` | string | absent | Reserved: validated, not yet read by the runner, which runs the unit whole. The environment variable hosted jobs set to split this unit across several jobs. |
 | `container` | string | absent | An image named by digest (`<name>@sha256:<64 hex digits>`), for a unit that needs root. The runner starts the unit in a disposable container from that image and reports it as not run when there is no container runtime. A unit with a `container` declares no `tools`: the image is its pin. |
 | `env` | object | `{}` | Variables added to the unit's environment after `local_ci.env`: names to one-line strings. |
@@ -226,6 +226,14 @@ The three classes:
   and on macOS. A local run covers the leg of the platform it ran on.
 - **`linux-bound`**: the unit is run on Linux only, and only a Linux run covers it. A unit
   with no `class` is `linux-bound`.
+
+The runner takes its units from the default branch's map and adds those only the tested
+commit declares. When both declare a unit and the tested commit's differs in `run`, `class`,
+`paths`, `tools`, `env`, `container`, `tree_only`, `sliced_by`, `timeout_secs` or
+`max_procs`, the runner doesn't run it under either definition: the unit is reported as not
+run with each changed field and both values, and the run exits 16. A changed `reason` alone
+is no change. Each unit starts from a fresh checkout of the merge commit and an empty `HOME`
+and `TMPDIR`, so no unit depends on what another left.
 
 ### `hosted_only`
 
@@ -274,12 +282,13 @@ tool that is missing or at another version leaves the unit not run.
 |-------|------|---------|
 | `repository` | string (`owner/name`) | The GitHub repository the map is for. The runner merges the tested commit with the default branch of the repository the invoking checkout pushes to, read from its remote's push URL, and this field confirms it: a run stops when the default branch's map or the tested commit's names another repository, or when neither names one. |
 | `env` | object | Variables every unit sees: names to one-line strings. Neither it nor a unit's `env` may set `PATH`, `HOME`, `TMPDIR`, `BASH_ENV`, `ENV`, or a name starting `LD_` or `DYLD_`. |
-| `min_free_gb` | integer | The free disk a run needs before it clones anything, in whole gigabytes from 0 to 100000. `5` when absent. |
+| `min_free_gb` | integer | The free disk a run needs before it clones anything, in whole gigabytes from 0 to 100000. `5` when absent. The invoking checkout's working copy can raise the figure for a run and never lower it; the run's record says where the figure came from. |
 | `setup` | array of argument arrays | Reserved: checked by the drift check, not read by the runner. Commands a hosted job runs to prepare itself that are no check, an install script for example. The drift check accepts a step that runs one; the local runner doesn't run them. |
 
 ### What the drift check holds
 
-`scripts/check-ci-coverage.sh` reads every workflow with a `pull_request` trigger and compares
+`scripts/check-ci-coverage.sh` reads every workflow a pull request is gated by, one with a
+`pull_request`, `pull_request_target` or `merge_group` trigger, and compares
 its jobs with these sections. It matches a step to a unit by script path and argument array,
 never by a job's id or display name, so a renamed job changes nothing and an edited command
 is a finding.
@@ -288,10 +297,20 @@ is a finding.
 2. In any other job, every `run:` step is one command whose first word is a repository
    script, and that command is a unit's `run` or a `local_ci.setup` entry. A multi-line
    step, a step the shell would have to interpret, and a command that starts with anything
-   else are findings.
+   else are findings. A step that runs a unit runs it as the unit declares it:
+   - every variable the workflow's, the job's or the step's `env` sets for the step is in
+     the unit's `env` or in `local_ci.env`, with the same value;
+   - the step names no `shell`, since a unit is started with none;
+   - a setup action in the job (`uses: <owner>/setup-<tool>`) has a pin in `tools` named
+     for the tool, or for the tool with a version suffix (`python3` for `python`), and the
+     version the action asks for is the pin's or a leading part of it.
+
+   A job that runs no unit at all, one made of `uses:` steps or of setup commands alone,
+   needs a `hosted_only` entry.
 3. Every unit's `run` is a step of at least one such job.
 4. A job with a macOS runner runs only `per-platform` units, and a `per-platform` unit has a
-   job on Linux and a job on macOS.
+   job on Linux and a job on macOS. A job that runs a unit has no matrix dimension other
+   than its runner (two tool versions, say), and no runner that is neither Linux nor macOS.
 5. A `neutral` unit gives a reason, and a `hosted_only` entry gives one of the six.
 6. A unit's `paths` is its workflow's pull-request path filter.
 
