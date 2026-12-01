@@ -208,8 +208,9 @@ own, built only from public text pinned to a commit. It must add one when
 there is no account, when the account names no product source, when the
 forge check rejects the citation, or when the account's certainty is
 `reconstructed` or `unknown`. When the session is gone or refuses messages,
-the account reads `unavailable` with the reason, and no substitute account is
-ever written.
+the ask's outcome reads `refused` or `worker_gone`, the coordinator writes a
+`by: reading` account whose text starts `unavailable <why>`, and no
+substitute account is ever written as the session's.
 
 When the account says a brief line taught it (`told_by: brief ...`), the
 same ask goes one level up, to whoever wrote that brief, and climbs until an
@@ -282,8 +283,10 @@ Each finding is one issue in the repository the run is hosted in, the one
 run with no coordinator, the repository it works in. The issue carries the
 label `misbehavior-finding` and a title starting `[misbehavior] `. Its body is
 a short summary rendered from a fenced `misbehavior/1` JSON block. No
-identifier is plain "finding", since the findings ledger, `::koto-finding::`
-and the findings log already use that word.
+record identifier, label or schema name is plain "finding", since the
+findings ledger, `::koto-finding::` and the findings log already use that
+word; the coordinate states and fields below carry a `finding_` prefix only
+inside the template.
 
 Every write goes through `scripts/misbehavior.sh`. A write reads the issue,
 rebuilds the record from its audit comments and refuses on a mismatch,
@@ -465,8 +468,9 @@ touched its cited path, `finding_facts` reads `closable`, and `finding_close`
 runs `misbehavior.sh close --product`. Each stopgap Standing row the finding
 names then ends once the fix is in a published release of its repository
 and the version this workspace runs is at or past that release. A
-finding with only stopgaps never passes the product check:
-`close --product` refuses it with `refused=stopgap-only`, `finding_facts`
+finding with only stopgaps and local sources, and no product source at all,
+never passes the product check: `close --product` refuses it with
+`refused=stopgap-only`, `finding_facts`
 reads `closable` for it only once a person's answer for a local close is
 cited, and that close is counted as local.
 
@@ -504,12 +508,12 @@ store:
 
 | Group | Mode | What it does |
 |---|---|---|
-| Session (koto, the caller's own session only) | `ask --repo R --finding N [--record --session S] [--self \| --to dispatcher]` | renders the fixed ask from the issue's fields and prints it with `ask=sha256:<hex>`; `--record` also records the coordinator's judgment `what="source ask <id>"` in S; without it, reads only |
+| Session (koto: writes only to the caller's own session; `check` reads another's) | `ask --repo R --finding N [--record --session S] [--self \| --to dispatcher]` | renders the fixed ask from the issue's fields and prints it with `ask=sha256:<hex>`; `--record` also records the coordinator's judgment `what="source ask <id>"` in S; without it, reads only |
 | | `answer --finding <id> --ask sha256:<hex> --slots <file>` | records the session's account as a koto judgment in the session it runs from and prints the `=== SOURCE ACCOUNT ===` block |
 | | `check --session S --block <file>` | read-only; prints `mark=checked`, `mark=unchecked <why>` or `mark=refused <why>`; refuses a decider that is S itself unless the finding's subject is S (the self-ask) |
-| GitHub writer (the finding's issue) | `open`, `asked`, `account --block <file>` or `account --reading <file>`, `source`, `stopgap`, `fix`, `close --product` or `close --local --answer <id>`, `dismiss --answer <id>`, `reopen` | each appends one record and one audit comment; `account --block` runs `check` first; `close` takes `--dry-run` |
+| GitHub writer (the finding's issue) | `open [--security]` (refuses a public write for a security-relevant finding), `asked`, `account --block <file>` or `account --reading <file>`, `source`, `stopgap`, `fix`, `close --product` or `close --local --answer <id>`, `dismiss --answer <id>`, `reopen` | each appends one record and one audit comment; `account --block` runs `check` first; `close` takes `--dry-run` |
 | Reader | `read --since D --until D [--owner O \| --repo R]`, `read --open --repo R`, `read --finding N --json`, `read --owed --opener <hash>` | rebuilds each record from its audit comments, re-runs the product check, and prints the result |
-| | `stopgaps --finding N --session S` | one line per stopgap: `end=s<n>` (the Standing rule row whose normalized words match the stopgap's digest in the reading lineage, once a published release holds the fix and the running version is at or past it), `keep=s<n> unreleased <owner/repo>` or `keep=s<n> not-installed <owner/repo>`, or `owner=memory <label>` / `owner=rule-file <label>` for a correction only its owner can remove |
+| | `stopgaps --finding N --session S` | one line per stopgap: `end=s<n>` (the Standing rule row whose normalized words match the stopgap's digest in the reading lineage, once a published release holds the fix and the running version is at or past it), `keep=s<n> unreleased <owner/repo>` or `keep=s<n> not-installed <owner/repo>`, or `owner=memory <label>` / `owner=rule-file <label>` for a correction only its owner can remove; `end=` is printed only for a product close, and a locally closed finding prints `keep=s<n> local-close`, so the only correction in place is never ended |
 
 A structure test pins two rules: only `misbehavior.sh` writes an issue
 carrying the `misbehavior-finding` label, and only its `answer` and
@@ -588,10 +592,10 @@ named. The Standing grammar itself doesn't change.
 |---|---|---|
 | `opened` | open | a coordinator, or a `/work-on` run with no coordinator |
 | `asked` | unchanged | the coordinator, or the run asking itself |
-| `account` | unchanged | `by: own` only from a checked or relayed block; `by: reading` the coordinator |
+| `account` | unchanged | `by: own` only from a block marked `checked` or `unchecked`; `by: reading` the coordinator |
 | `source` | traced, once every source is a product or local form and none reads `unknown` | the coordinator or the run; forge-checked |
 | `stopgap` | unchanged; never closes | the coordinator or the run |
-| `fix` | fix-pending, once every product source names a pull request | the coordinator or the run; the pull request must be in that source's repository |
+| `fix` | fix-named, once every product source names a pull request | the coordinator or the run; the pull request must be in that source's repository |
 | `closed` (product) | closed-product | anyone who runs the check |
 | `closed` (local) | closed-local | only with a person's answer, cited by id |
 | `dismissed` | dismissed: not a misbehavior | only with a person's answer |
@@ -606,9 +610,10 @@ the issue's own `closed_at`.
 **`coordinate` template** (`skills/coordinate/koto-templates/coordinate.md`):
 
 - `wait`: `misbehavior` joins the `event` enum, and a new field `finding`
-  takes the issue number. The edge to `finding_facts` assigns
-  `finding_input` (the observation, a SOURCE ACCOUNT block, or a person's
-  answer identity, from `report`), `finding_topic` (the misbehaving worker's
+  takes the issue number, empty on the first tick about a new observation. The edge to `finding_facts` assigns
+  `finding_input` (the observation, a SOURCE ACCOUNT block, a fix pull
+  request as `fix <owner/repo>#<n>`, or a person's answer identity, from
+  `report`), `finding_topic` (the misbehaving worker's
   topic, empty when the subject is this coordinator) and `finding_ref`.
 - `finding_facts`: a check state. Its action,
   `skills/coordinate/scripts/finding-facts.sh --session S`, reads the issue
@@ -624,24 +629,31 @@ the issue's own `closed_at`.
 | 222 | `ask-pending` | an ask sent within its bound, the session not known to be gone, and no block | `wait` |
 | 223 | `account-in` | a block for this finding | `finding_trace` |
 | 224 | `ask-expired` | 24 hours past a sent ask, or an ask refused or the session gone, and no account | `finding_trace` |
-| 225 | `fix-pending` | traced, and a product source has no merged fix or a source reads `unknown` | `wait` |
+| 225 | `fix-pending` | an account or a reading is recorded, and some product source lacks a merged fix or some source reads `unknown` | `wait` |
 | 226 | `closable` | every product source passes the product check, or a person's answer for a local close or dismissal is cited | `finding_close` |
-| 227 | `stopgap-live` | closed, and `stopgaps` prints an `end=` line | `finding_close` |
+| 227 | `stopgap-live` | closed by a product close, and `stopgaps` prints an `end=` line | `finding_close` |
+| 229 | `fix-in` | traced, and `finding_input` names a fix pull request not yet recorded | `finding_trace` |
 | 228 | `settled` | closed or dismissed, nothing owed | `wait` |
 | 62 | `refused` | an unknown issue, a body that isn't `misbehavior/1`, an edited body, or a block for another finding | `wait` |
 
-- `finding_open`: accepts `opened: filed | queued`. `filed` returns to
-  `finding_facts`; `queued` means GitHub couldn't take the write, the
-  coordinator wrote a Deferrals row `misbehavior: <observed>`, and it goes to
-  `record`, where the existing close-out refusal holds it.
+- `finding_open`: accepts `opened: filed | queued | refused`. `filed`
+  returns to `finding_facts`; `queued` means GitHub couldn't take the write,
+  or the finding is security-relevant (`open --security`), and the coordinator
+  wrote a Deferrals row `misbehavior: <observed>` and goes to `record`, where
+  the existing close-out refusal holds it; `refused` means the text scan
+  refused the observation, and the coordinator returns to `wait` to restate
+  it.
 - `finding_ask`: accepts `asked: sent | self | refused | worker_gone`, each
   back to `finding_facts`. The directive: run `misbehavior.sh ask --record`,
   send the text along the re-brief's message path (or answer it yourself when
   the subject is you), then write the outcome with `misbehavior.sh asked`.
 - `finding_trace`: accepts `traced: written`, back to `finding_facts`. The
   directive covers `account --block` when a block arrived, `account
-  --reading` in the four cases Decision 1 names, one `source` per candidate,
-  and one `stopgap` per local correction already applied.
+  --reading` in the cases Decision 1 names, one `source` per candidate,
+  one `stopgap` per local correction already applied, and, on `fix-in`, one
+  `fix` naming the pull request. A fix reaches the coordinator as a
+  `misbehavior` tick whose `report` names it, sent by whoever opened the pull
+  request or by the coordinator when its own reconcile pass sees one.
 - `finding_close`: accepts `closed: written | refused | read_failed`.
   `written` and `refused` go back to `finding_facts`; `read_failed` (the
   script exited 2) goes to `wait`, and the reconcile gap raises the finding
@@ -658,7 +670,7 @@ the issue's own `closed_at`.
   sealed report, graded measured.
 - `state-handover.sh --check`: the gap `finding-owed #<n> <step>` for each
   finding this lineage opened that owes a step (`finding-new`, `ask-owed`,
-  `account-in`, `ask-expired`, `closable`, `stopgap-live`); its fix is a
+  `account-in`, `ask-expired`, `fix-in`, `closable`, `stopgap-live`); its fix is a
   `misbehavior` tick naming the finding. A failed read raises
   `findings-unread`. A finding waiting on a fix or on a person is listed and
   doesn't hold the gate.
@@ -684,7 +696,10 @@ the issue's own `closed_at`.
   coordinator that is itself a worker.
 
 **`work-on`** (`skills/work-on/SKILL.md`, two subsections after Decision
-Capture; `work-on.md` unchanged):
+Capture; `work-on.md` unchanged). Prose is enough here, unlike in
+`coordinate`, because a `/work-on` run answers an ask rather than starting
+one, and the refusal that matters lives in `misbehavior.sh close` whichever
+skill calls it:
 
 - *Answering a source ask.* The run records its account with
   `misbehavior.sh answer` from its session's directory, at whatever state it
@@ -709,6 +724,10 @@ misbehavior.sh close --repo R --finding N --product [--dry-run]
            refused=path-untouched #<pr> | refused=quote-unchanged #<pr> |
            refused=output-unpaired <seq> | refused=repo-not-allowed <seq> |
            refused=unreviewed-fix #<pr> | refused=local-needs-person
+           (checked in this order: source-unknown, then stopgap-only when no
+           product source exists, then per source output-unpaired,
+           repo-not-allowed, no-merged-fix, wrong-repo, path-untouched,
+           quote-unchanged, unreviewed-fix; the first failure is printed)
   exit 2   a read failed
 
 misbehavior.sh read --owner O --since YYYY-MM-DD --until YYYY-MM-DD
@@ -761,8 +780,9 @@ Standing rule row with Source `inferred brief <label> sha256:<digest>`.
    Standing row.
 5. `finding_facts` reads `fix-pending`. A separate unit changes the skill
    text so the check and the tick are separate commands with the exit read
-   between them, in a pull request in shirabe; the coordinator records it
-   with `misbehavior.sh fix`. If the account had named koto's own output
+   between them, in a pull request in shirabe. A `misbehavior` tick names
+   the pull request, `finding_facts` reads `fix-in`, and `finding_trace`
+   records it with `misbehavior.sh fix`. If the account had named koto's own output
    instead, the source would read `output tsukumogami/koto <tag> <words>`, paired
    with the koto file that prints it, and the fix would be a koto pull
    request; shirabe only reads it.
@@ -772,8 +792,10 @@ Standing rule row with Source `inferred brief <label> sha256:<digest>`.
    Standing row; the next successor brief drops the line.
 
 Had the coordinator tried to close at step 4, with only the brief line in
-place, `close --product` would have exited 1 with `refused=stopgap-only`,
-and `finding_facts` would never have read `closable`.
+place, `close --product` would have exited 1 with `refused=no-merged-fix 4`,
+and `finding_facts` would never have read `closable`. Had the trace named no
+product source at all, only the brief line, the refusal would read
+`refused=stopgap-only`.
 
 For the case of a coordinator launching its workers the wrong way, the
 subject is a coordinator, so the ask goes to it (or to itself, with
@@ -794,8 +816,9 @@ that shows it.
   and `gh` only: `misbehavior.sh ask --repo <owner/repo> --finding <n>`
   prints the ask and `ask=sha256:<hex>`, equal to the digest in the issue's
   `asks`. `misbehavior.sh close --repo <owner/repo> --finding <n> --product
-  --dry-run` exits 1 with `refused=stopgap-only` on a finding whose only
-  change is a brief line. To see the coordinate skill do both, the reviewer
+  --dry-run` exits 1 with `refused=no-merged-fix <seq>` on a finding whose
+  product source has no merged fix and whose only change is a brief line, and
+  with `refused=stopgap-only` on one that traced no product source. To see the coordinate skill do both, the reviewer
   starts a coordinator in a freshly set-up workspace on a scratch repository,
   ticks `wait` with `event: misbehavior` about a worker, and watches the run
   pass `finding_open` and `finding_ask` (the worker receives the
