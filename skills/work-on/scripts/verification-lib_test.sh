@@ -412,12 +412,11 @@ loads() {
     local err rc
     err=$("$2" 2>&1 >/dev/null)
     rc=$?
-    if [ "$rc" -eq 2 ] && printf '%s' "$err" | grep -q '^Usage: run-verification.sh' \
-        && ! printf '%s' "$err" | grep -q 'verification-lib'; then
-        pass "the supervisor loads the library $1"
-    else
-        fail "$1: rc $rc, stderr [$err]"
-    fi
+    case "$rc:$err" in
+        2:*verification-lib*) fail "$1: rc $rc, stderr [$err]" ;;
+        2:"Usage: run-verification.sh"*) pass "the supervisor loads the library $1" ;;
+        *) fail "$1: rc $rc, stderr [$err]" ;;
+    esac
 }
 loads "from beside itself" "$SUP"
 stand_in "$WORKDIR/linked"
@@ -436,11 +435,11 @@ stand_in "$WORKDIR/copied"
 cp "$SUP" "$WORKDIR/copied/run-verification.sh"
 ERR=$("$WORKDIR/copied/run-verification.sh" 2>&1 >/dev/null)
 RC=$?
-if [ "$RC" -eq 2 ] && printf '%s' "$ERR" | grep -q 'run-verification: cannot load verification-lib.sh'; then
-    pass "a copied supervisor with no library beside it stops, saying so"
-else
-    fail "a copied supervisor with no library: rc $RC, stderr [$ERR]"
-fi
+case "$RC:$ERR" in
+    2:*"run-verification: cannot load verification-lib.sh"*)
+        pass "a copied supervisor with no library beside it stops, saying so" ;;
+    *) fail "a copied supervisor with no library: rc $RC, stderr [$ERR]" ;;
+esac
 
 if grep -q '^\. "\$LIB_DIR/verification-lib.sh" ||' "$SUP"; then
     pass "run-verification.sh sources verification-lib.sh"
