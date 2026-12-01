@@ -54,6 +54,17 @@
 #      uses a local action (`uses: ./...`) is a finding: the steps inside it
 #      are not read. A job that runs no unit at all (steps that are all
 #      `uses:`, or setup commands alone) has a `hosted_only` entry.
+#      A job that runs a unit runs one unit, and nothing before it but the
+#      listed actions: a `local_ci.setup` command before the unit's step is
+#      a finding, since the runner starts a unit from a fresh checkout and
+#      runs no setup entry, and so is a second unit in the same job. Before
+#      the unit's step a `uses:` step is `actions/checkout`, given no key
+#      but `fetch-depth`, `persist-credentials` and `show-progress`, or
+#      `actions/setup-<tool>`, given no key but the one naming its version.
+#      Any other action there, and any other `with` key on those two, is a
+#      finding: `ref`, `submodules` or `lfs` on a checkout, an action that
+#      installs a tool under another name, one that generates code. A step
+#      after the unit's is not held to the list.
 #   3  Every unit's `run` is a step of at least one such job.
 #   4  A job with a macOS runner runs only `per-platform` units, and a
 #      `per-platform` unit has a job on Linux and a job on macOS. A unit
@@ -69,8 +80,9 @@
 #      where the workflow has none.
 #
 # The reader's header says how a step, a platform, a runner label and a
-# `hosted_only` match are read. An action that installs a tool and is not
-# named `setup-<tool>` is not recognised, and no rule holds it to a pin.
+# `hosted_only` match are read, and holds the list of actions and `with`
+# keys. scripts/local-ci.sh runs this check on the merged tree in every run
+# that selects a unit.
 #
 # Requires jq and mikefarah yq v4.
 #
@@ -202,6 +214,34 @@ def list: if . == null then "none" else tojson end;
        # open: what it runs is in no unit.
        (.local_actions[]
         | "rule 2: \($at): step \(.n) uses the local action \(.uses), whose steps the check does not read; a job that needs one says so with a hosted_only entry"),
+       # What a job does around its unit. The runner starts each unit from a
+       # fresh clone of the merge commit and runs nothing before it, so a
+       # hosted unit that starts from more than its checkout and its pinned
+       # tools is not the unit the local run covers.
+       ([.steps[] | select(.unit != null)] as $us
+        | select(($us | length) > 0)
+        | ($us | map(.unit) | unique) as $ids
+        | (if ($ids | length) > 1 then
+             "rule 2: \($at): runs more than one unit (\($ids | join(", "))); the runner starts each unit from a fresh checkout, and here a later one starts from what an earlier one left"
+           else empty end),
+          # A setup command before a unit. The runner accepts local_ci.setup
+          # in a map and runs none of its entries, so until it does, a job
+          # whose unit needs one is hosted-only.
+          ($j.steps[] | select(.kind == "command" and .setup and (.workdir | not)) | . as $s
+           | (first($us[] | select(.n > $s.n)) // null) as $u
+           | select($u != null)
+           | "rule 2: \($at): \($s | step_name) runs \($s.argv | cmd) before unit \($u.unit), and the runner runs no local_ci.setup entry: the unit starts there from the checkout alone, without what this step leaves"),
+          # An action before a unit that is not on the list, or a listed one
+          # given a key that is not. A local action is reported above.
+          ($j.uses_steps[] | select(.uses | startswith("./") | not) | . as $a
+           | (first($us[] | select(.n > $a.n)) // null) as $u
+           | select($u != null)
+           | if ($a.listed | not) then
+               "rule 2: \($at): step \($a.n) uses \($a.uses) before unit \($u.unit), and it is not one of the actions a job that runs a unit may use before it (actions/checkout, actions/setup-<tool>): what it installs or writes is nothing the local run has"
+             else
+               ($a.with_unlisted[]
+                | "rule 2: \($at): step \($a.n) uses \($a.uses) with \(.) before unit \($u.unit), and \(.) is not a key the check lists for that action, so the tree or the tools the unit sees can differ from the local run")
+             end)),
        # A job that runs a unit runs it on the runner itself, or in the
        # image the unit declares, and with no service beside it: the local
        # run starts neither.
