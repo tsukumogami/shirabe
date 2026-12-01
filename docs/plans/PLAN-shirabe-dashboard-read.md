@@ -61,7 +61,7 @@ page tests for the session and error kinds. It runs on koto 0.44.1 with the
 crate at its current pin. Step 2 finishes the slice an operator can run and
 share: the human print, `--sources`, the two visibility lists and `--public`.
 
-Step 3 adds the seat rules and `shirabe seat read`, from file reads alone.
+Step 3 adds the seat rules and `shirabe seat read`, from file reads alone, once the seat design it implements is accepted.
 Step 4 lands Phase 4's surface before the floor, as the design allows: the
 listing, the seat view, the hidden names subcommand and the two completion
 scripts exist, print their usage and error documents, and exit 3
@@ -246,7 +246,7 @@ with the fixture store, run `shirabe dashboard --session <fixture name>
 
 ### Step 3: `shirabe seat read <session>` prints the seat design's `seat_` fields from file reads, writing nothing to koto
 
-The seat rules run in Rust over the read seam and match the seat design's expected `seat_` output on its fixtures, with the holder count reading `required_read_missing` until the crate walk is pinned.
+Once `docs/designs/DESIGN-coordinator-seat-and-role.md` is accepted, the seat rules run in Rust over the read seam and match the seat design's expected `seat_` output on its fixtures, with the holder count reading `required_read_missing` until the crate walk is pinned.
 
 ### Step 4: `shirabe seats`, `shirabe dashboard <seat>` and completion exit 3 `required_read_missing` naming `session names` until the crate walk is pinned
 
@@ -262,15 +262,18 @@ The seat view walks the reports read (tsukumogami/koto#666) from the named seat,
 
 ## Implementation Sequence
 
-The steps run in order. Steps 3 and 4 each need only Step 1 and can run
-beside Step 2 and beside each other; Step 5 needs Steps 2, 3 and 4 and the koto
-floor, since its `--public` listing uses Step 2's lists and redaction; Step 6 needs Step 5.
+The steps run in order. Step 4 needs only Step 1 and can run beside Step 2;
+Step 3 needs Step 1 and the seat design's acceptance; Step 5 needs Steps 2, 3
+and 4 and the koto floor, since its `--public` listing uses Step 2's lists and
+redaction and its pin move turns on Step 3's holder count; Step 6 needs Step 5.
+Steps 1 and 2, the `--session` slice, depend on neither external gate and
+come first.
 
-**What lands before the koto floor.** Steps 1 to 4 land on koto 0.44.1 with
-the crate at its current pin. After Step 4, `shirabe dashboard --session
-<name>` works, full and `--public`; `shirabe seat read` prints every `seat_`
-field except the holder count, which reads `required_read_missing`;
-`shirabe seats` and `shirabe dashboard <seat>` exit 3 with
+**What lands before the koto floor.** Steps 1, 2 and 4 land on koto 0.44.1
+with the crate at its current pin, and Step 3 does too once the seat design
+is accepted. After them, `shirabe dashboard --session <name>` works, full and
+`--public`; `shirabe seat read` prints every `seat_` field except the holder
+count, which reads `required_read_missing`; `shirabe seats` and `shirabe dashboard <seat>` exit 3 with
 `required_read_missing` naming `session names`; and the completion function
 offers nothing and returns 0 to the shell. The production reader's
 `session_names`, `holder_chain` and `reports` return the missing-read error
@@ -290,14 +293,15 @@ waits for a second pin move to the release that does. Until a step's read is
 pinned, its commands keep Step 4's exit 3; a koto upgrade alone turns nothing
 on.
 
-**Step 3 and the seat design.** Step 3's `seat_` contract and conformance
-fixtures come from `docs/designs/DESIGN-coordinator-seat-and-role.md`, which
-is still Proposed, and `skills/coordinate/scripts/seat-read.sh` isn't in the
-tree yet. Step 3 builds `shirabe seat read` against that design's contract
-as it stands when the step is detailed. The design counts making
-`seat-read.sh` a wrapper over `shirabe seat read` as part of this feature;
-this plan narrows that to Step 3 making it a wrapper where the script
-exists, and leaves adding the script itself to the seat design's own plan.
+**Step 3 and the seat design.** Step 3 implements the seat rules of
+`docs/designs/DESIGN-coordinator-seat-and-role.md` in Rust and proves them by
+a conformance test against that design's fixtures. That design is still
+Proposed, so its rules and fixtures can still change, and Step 3 waits on its
+acceptance as an external dependency, the way Steps 5 and 6 wait on the koto
+floor. `skills/coordinate/scripts/seat-read.sh` isn't in the tree yet either.
+The dashboard design counts making that script a wrapper over `shirabe seat
+read` as part of this feature; this plan leaves the wrapper to whichever plan
+adds the script, the seat design's own, and doesn't carry it.
 
 **Where each PRD acceptance criterion is met.** A criterion that spans the
 three commands is met in parts: Steps 1 and 2 meet its `--session` part, and
@@ -309,7 +313,7 @@ the floor.
 |------|-----------------------|-------|
 | 1 | AC18, AC20, AC22, AC26, AC27, AC33, AC40, AC44, AC48, AC49, AC52, AC53, AC62, AC63, AC64 (all but the hand-started dispatcher), AC65, AC66 (`merged`), AC68, AC70, AC71, AC72, AC76 (each for `--session` and the error document where it spans commands) | today's koto |
 | 2 | AC16, AC29, AC45, AC50 (a session's class), AC51, AC60, AC61, AC69, AC78 (each for `--session`) | today's koto |
-| 3 | AC47 (the `seat_` fields equal the seat reader's) | today's koto, the seat design's contract |
+| 3 | AC47 (the `seat_` fields equal the seat reader's) | today's koto, and the seat design accepted |
 | 4 | AC25 (exit 3 `required_read_missing`), AC27 (completion), AC59, AC60 (the other commands) | today's koto |
 | 5 | AC1, AC2, AC3, AC4, AC5, AC10, AC14 (the dispatcher case), AC15, AC16, AC18, AC20, AC26, AC30, AC31, AC32, AC33, AC36, AC41, AC44, AC50, AC51, AC52, AC53, AC54, AC55, AC58, AC62, AC64 (the hand-started dispatcher), AC65, AC72, AC73, AC77, AC78 (the listing and completion parts, and `--session`'s dispatcher once the chain walk is pinned) | the koto floor (Phase 4) |
 | 6 | AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14, AC15, AC17, AC19, AC20, AC21, AC23, AC24, AC25 (exit 4), AC29, AC30, AC33, AC34, AC35, AC36, AC37, AC38, AC39, AC41, AC42, AC43, AC44, AC46, AC47, AC52, AC53, AC55, AC56, AC57, AC58, AC61, AC62, AC63, AC66, AC67, AC70, AC72, AC74, AC75, AC76, AC78 (the seat-view parts) | the koto floor (Phase 4), including the reports read |
