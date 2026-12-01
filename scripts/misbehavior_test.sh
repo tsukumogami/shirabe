@@ -21,6 +21,9 @@
 #                  marker but no label) and 304 closed locally
 #   acme/quoteleft 201, whose fix merged but left the quoted line in place,
 #                  with the GitHub issue closed; kept out of both window sets
+#   acme/renamed   401, whose fix only renamed the cited file, quote and all
+#   acme/held      501, product-closed, with a later entry for its stopgap
+#                  recording that the stopgap's ending was refused
 #
 # Usage: bash scripts/misbehavior_test.sh [--keep DIR]
 #   --keep DIR leaves the stub in DIR/bin and the fixtures in DIR/fx; the
@@ -287,6 +290,35 @@ fix_pr "$Q" 21 m21 2026-12-10T12:00:00Z "$T/skill-old.md"
 finding 0000000000000201 3000000000000201 false "$(product_parts "$Q" 21 2026-12-10T12:00:00Z 2026-12-11T09:00Z)" >"$T/f201.json"
 mk_issue "$Q" 201 1 closed '"2026-12-11T09:00:00Z"' "$T/f201.json"
 
+# ---- acme/renamed: a fix that only renamed the cited file ----------------------
+
+N=acme/renamed
+putj "repos/$N" '{"default_branch": "main"}'
+putj "repos/$N/collaborators/finding-bot/permission" '{"permission": "admin"}'
+fix_pr "$N" 41 m41 2026-12-10T12:00:00Z "$T/skill-old.md"
+rm -f "$FX/$(key_of "repos/$N/contents/skills/demo/SKILL.md?ref=m41")"
+putj "repos/$N/pulls/41/files?per_page=100&page=1" \
+    '[{"filename": "README.md", "status": "modified"},
+      {"filename": "skills/demo/GUIDE.md", "previous_filename": "skills/demo/SKILL.md", "status": "renamed"}]'
+putj "repos/$N/contents/skills/demo/GUIDE.md?ref=m41" \
+    "$(jq -n --rawfile f "$T/skill-old.md" '{encoding: "base64", content: ($f | @base64)}')"
+finding 0000000000000401 4000000000000401 false "$(product_parts "$N" 41 2026-12-10T12:00:00Z 2026-12-11T09:00Z)" >"$T/f401.json"
+mk_issue "$N" 401 1 closed '"2026-12-11T09:00:00Z"' "$T/f401.json"
+
+# ---- acme/held: a product-closed finding whose stopgap's ending was refused ----
+
+H=acme/held
+putj "repos/$H" '{"default_branch": "main"}'
+putj "repos/$H/collaborators/finding-bot/permission" '{"permission": "admin"}'
+fix_pr "$H" 51 m51 2026-12-10T12:00:00Z "$T/skill-new.md"
+product_parts "$H" 51 2026-12-10T12:00:00Z 2026-12-11T09:00Z \
+    | jq --arg d "$RULE_SHA" '.records += [{seq: 8, kind: "stopgap", writer: "coordinator", at: "2026-12-20T09:00Z"}]
+          | .stopgaps += [{seq: 8, stopgap: ("brief run-rules " + $d), rule_sha256: $d, held: "not-found"}]' >"$T/p501.json"
+finding 0000000000000501 5000000000000501 false "$(cat "$T/p501.json")" >"$T/f501.json"
+mk_issue "$H" 501 1 closed '"2026-12-11T09:00:00Z"' "$T/f501.json"
+putj "repos/$H/releases?per_page=100&page=1" '[{"tag_name": "v2.0.0", "draft": false, "prerelease": false}]'
+putj "repos/$H/compare/m51...v2.0.0" '{"status": "ahead"}'
+
 # run <name>: run the script, stdout to $T/<name>.out, stderr to .err, exit in RC.
 run() {
     local name=$1
@@ -313,6 +345,14 @@ if [ "$RC" -eq 0 ] && jq -e '.issue_state == "closed" and .state != "closed-prod
     ok "read --finding: a merged fix that left the quoted line doesn't read closed by product, issue closed or not"
 else
     bad "read --finding: quote left in place (rc $RC)" "$(cat "$T/q201.out" "$T/q201.err")"
+fi
+
+run r401 read --repo "$N" --finding 401 --json
+if [ "$RC" -eq 0 ] && jq -e '.state != "closed-product" and .product_check == "refused=quote-unchanged #41"' \
+        "$T/r401.out" >/dev/null; then
+    ok "read --finding: a fix that only renamed the cited file reads the quote at the new path, not closed by product"
+else
+    bad "read --finding: rename-only fix (rc $RC)" "$(cat "$T/r401.out" "$T/r401.err")"
 fi
 
 run l102 read --repo "$W" --finding 102 --json
@@ -467,6 +507,13 @@ if [ "$RC" -eq 0 ] && has sg5 "keep=- no-row 5"; then
     ok "stopgaps: a stopgap no Standing rule row matches is kept and named by its seq"
 else
     bad "stopgaps no row (rc $RC)" "$(cat "$T/sg5.out" "$T/sg5.err")"
+fi
+
+run sg7 stopgaps --repo "$H" --finding 501 --rules "$T/rules.jsonl" --running "$H=2.0.0"
+if [ "$RC" -eq 0 ] && has sg7 "keep=s3 end-refused" && [ "$(wc -l <"$T/sg7.out" | tr -d ' ')" = 1 ]; then
+    ok "stopgaps: a held entry appended for a stopgap folds into it, printing keep end-refused and no end= line"
+else
+    bad "stopgaps held entry (rc $RC)" "$(cat "$T/sg7.out" "$T/sg7.err")"
 fi
 
 run sg6 stopgaps --repo "$W" --finding 105 --rules "$T/rules.jsonl"

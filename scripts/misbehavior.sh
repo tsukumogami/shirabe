@@ -188,8 +188,9 @@ esac
 PLUGIN_REPO=$(jq -r '.repository // "" | sub("^https://github.com/"; "") | sub("\\.git$"; "") | sub("/$"; "")' \
     "$PLUGIN_ROOT/.claude-plugin/plugin.json") || PLUGIN_REPO=
 
-# The reading token's own login, or empty when the token can't say (an
-# app token): audit comments then count by permission alone.
+# The reading token's own login, or empty when GitHub answers 404 for it:
+# audit comments then count by permission alone. Any other failure of this
+# read (an app token's 403 among them) ends the read like every other.
 VIEWER=
 if gh_get user "$T/user.json"; then
     VIEWER=$(jq -r '.login // ""' "$T/user.json")
@@ -263,7 +264,7 @@ repo_allowed() {
 # check_fix <source file> <fix index> <self_opened>: prints
 # `pass <merged_at> <merge_commit>` or `fail <refusal>` for one fix.
 check_fix() {
-    local src=$1 i=$2 self=$3 seq repo path commit quote frepo pr merged base sha changed author
+    local src=$1 i=$2 self=$3 seq repo path commit quote frepo pr merged base sha changed author target
     seq=$(jq -r '.seq' "$src")
     repo=$(jq -r '.parsed.repo' "$src")
     path=$(jq -r '.parsed.path' "$src")
@@ -295,9 +296,20 @@ check_fix() {
     if [ -z "$quote" ]; then
         echo "fail refused=quote-unchanged #$pr"; return
     fi
-    if gh_get "repos/$repo/contents/$path?ref=$sha" "$T/content.json"; then
+    # Where the cited file stands after the fix: removed (the quote went with
+    # it), or at its own path or, renamed, at its new one. A rename alone
+    # moves the quote, so its text is read at the new path. A file the list
+    # says is still there but that can't be read at the merge commit shows
+    # nothing changed.
+    target=$(jq -r --arg p "$path" '[ .[] | select(.filename == $p or .previous_filename == $p) ]
+        | (map(select(.filename == $p)) + map(select(.previous_filename == $p))) | .[0]
+        | if .status == "removed" then "" else .filename end' "$T/files.json")
+    if [ -n "$target" ]; then
+        if ! gh_get "repos/$repo/contents/$target?ref=$sha" "$T/content.json"; then
+            echo "fail refused=quote-unchanged #$pr"; return
+        fi
         [ "$(jq -r '.encoding // ""' "$T/content.json")" = base64 ] \
-            || die_read "repos/$repo/contents/$path: no base64 content"
+            || die_read "repos/$repo/contents/$target: no base64 content"
         if jq -e --arg q "$quote" 'include "misbehavior";
                 (.content | gsub("\\s"; "") | @base64d | mb_norm_ws) as $f
                 | ($q | mb_norm_ws) as $n | $n != "" and ($f | contains($n))' \
@@ -441,7 +453,11 @@ read_issue() {
             issue_state: ($i.state // null),
             finding: (if $status == "ok" then $chain[0].finding else null end),
             view: $v,
-            opened_at: (if $status == "ok" then ($chain[0].finding.records[0].at // null) else null end)}
+            # A reopened finding is open from its latest reopening.
+            opened_at: (if $status == "ok"
+                        then ([ $chain[0].finding.records[] | select(.kind == "reopened") ] | last | .at)
+                             // ($chain[0].finding.records[0].at // null)
+                        else null end)}
          + (if $status == "ok" then ($v | mb_state($c)) else {state: null, closed_at: null} end)
          + {product_check: (if $status == "ok" then $c.line else null end), passed_fixes: $c.passed}' >"$out"
 }
@@ -564,7 +580,13 @@ release_state() {
 }
 
 state=$(jq -r '.state' "$T/one.json")
-jq -c '(.view.stopgaps // [])[]' "$T/one.json" >"$T/stopgaps.jsonl"
+# One line per stopgap, not per entry: a later entry for the same stopgap
+# (the one `stopgap --end-refused` appends to set `held`) folds into the
+# first, keeping its seq and taking the latest held reason.
+jq -c '(.view.stopgaps // []) as $s
+       | [ $s[].stopgap ] | reduce .[] as $k ([]; if index([$k]) then . else . + [$k] end)
+       | .[] as $k | [ $s[] | select(.stopgap == $k) ] as $e
+       | $e[0] + {held: ([ $e[].held | select(. != null) ] | last)}' "$T/one.json" >"$T/stopgaps.jsonl"
 while IFS= read -r sg; do
     printf '%s' "$sg" >"$T/sg.json"
     form=$(mjq -r 'include "misbehavior"; .stopgap | mb_parse_source | .form' "$T/sg.json")
