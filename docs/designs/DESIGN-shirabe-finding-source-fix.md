@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Planned
 problem: |
   When a session driven by shirabe's skills does something wrong, nothing in
   the toolkit asks it where it learned the wrong usage, and nothing stops the
@@ -40,7 +40,7 @@ upstream: docs/briefs/BRIEF-shirabe-finding-source-fix.md
 
 ## Status
 
-Proposed
+Planned
 
 ## Context and Problem Statement
 
