@@ -11,7 +11,7 @@
 # every job, not from the tree).
 #
 # Passing cases (exit 0):
-#   agree                  one job, one unit, one setup command
+#   agree                  one job, one unit, one setup command after it
 #   renamed-job            agree's map, the job's id and name changed
 #   hosted-only-inline     a hosted_only job holding inline steps on macOS
 #   no-class               a unit with no class, on a Linux job
@@ -441,7 +441,7 @@ if grep -qxF "$WANT" <<<"$OUT"; then
 else
     fail "the table lacks the covered step: $OUT"
 fi
-WANT=".github/workflows/ci.yml${TAB}lint${TAB}linux${TAB}-${TAB}#2${TAB}-${TAB}./scripts/install.sh${TAB}setup${TAB}-"
+WANT=".github/workflows/ci.yml${TAB}lint${TAB}linux${TAB}-${TAB}#3${TAB}-${TAB}./scripts/install.sh${TAB}setup${TAB}-"
 if grep -qxF "$WANT" <<<"$OUT"; then
     pass "the table marks a setup command"
 else

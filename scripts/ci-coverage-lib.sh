@@ -56,8 +56,14 @@
 #     `services`.
 #   - A setup action is a `uses:` step whose action is named `setup-<tool>`;
 #     its version is the first `with` key ending `-version`, and its version
-#     file the first ending `-version-file`. An action that installs a tool
-#     under any other name is not recognised.
+#     file the first ending `-version-file`.
+#   - Every `uses:` step is read against the list of actions a job that runs
+#     a unit may use before the unit: `actions/checkout` with the keys
+#     `fetch-depth`, `persist-credentials` and `show-progress`, and
+#     `actions/setup-<tool>` with its version key. An action that is not on
+#     the list is marked so, and so is each `with` key a listed action is
+#     given that the list does not name. `uses_listing` is the one place the
+#     list is kept.
 #   - A local action is a `uses:` step whose value starts `./`. The steps
 #     inside it are not read.
 #   - A `hosted_only` entry accounts for a job when its `match` is `{"run":
@@ -102,7 +108,7 @@
 #         {"workflow", "job", "name", "uses", "if", "platforms",
 #          "filter", "paths_ignore", "workdir", "hosted_only", "steps",
 #          "runners", "container", "services", "setup_actions",
-#          "local_actions"}
+#          "local_actions", "uses_steps"}
 #       where `hosted_only` is the entry that accounts for the job or null,
 #       `filter` the workflow's path filter or null, `runners` is
 #       {"labels": [...], "unknown": [<label the reader can't place>...],
@@ -110,7 +116,8 @@
 #        matrix is one expression>}, `container` is {"image"} or null,
 #       `services` the names of the job's services, each setup action is
 #       {"n", "uses", "tool", "version", "version_file"}, each local action
-#       {"n", "uses"}, and each `run:` step is
+#       {"n", "uses"}, each of `uses_steps` (every `uses:` step of the job)
+#       {"n", "uses", "listed", "with_unlisted"}, and each `run:` step is
 #         {"n", "name", "if", "kind", "text", "argv", "why",
 #          "unit", "setup", "near", "workdir", "shell", "shell_from",
 #          "env": [{"name", "value", "from"}...]}
@@ -358,6 +365,35 @@ def setup_action:
            version_file: (first($with[] | select(.key | endswith("-version-file")) | .key) // null)}
       end
   end;
+# uses_listing: a `uses:` step read against the list of actions a job that
+# runs a unit may use before the unit, as {listed, with_unlisted}. The list
+# is short on purpose. A unit starts from a fresh clone of the merge commit
+# with the pinned tools, and each entry is an action the local run has an
+# equal of:
+#   actions/checkout         the clone. It may be given fetch-depth,
+#                            persist-credentials and show-progress, which
+#                            change no file of the tree. Any other key
+#                            (ref, repository, path, submodules, lfs,
+#                            sparse-checkout and the rest) gives the hosted
+#                            unit another tree than the local one.
+#   actions/setup-<tool>     a tool the map pins. It may be given the key
+#                            that names the version; setup_action below
+#                            holds that version to the pin.
+# Every other action is not listed, whatever it does: one that installs a
+# tool under another name, one that generates code, one that restores a
+# cache into the tree. `with_unlisted` holds the keys a listed action was
+# given that the list does not name. This is the one place the list is kept;
+# skills/work-on/references/verification-map.md states it for a reader.
+def uses_listing:
+  (.uses | uses_name) as $a
+  | ((.with? // {}) | if type == "object" then keys else ["(a with that is not a mapping)"] end) as $keys
+  | if $a == "actions/checkout" then
+      {listed: true,
+       with_unlisted: [$keys[] | select(. as $k | ["fetch-depth", "persist-credentials", "show-progress"] | index($k) == null)]}
+    elif ($a | test("^actions/setup-[A-Za-z0-9_.-]+$")) then
+      {listed: true,
+       with_unlisted: [$keys[] | select((endswith("-version") or endswith("-version-file")) | not)]}
+    else {listed: false, with_unlisted: []} end;
 # local_action: whether a step calls an action kept in the repository.
 def local_action: (.uses? | type) == "string" and (.uses | startswith("./"));
 def platforms:
@@ -446,7 +482,10 @@ def shaped($wf):
         setup_actions: [($job.steps // []) | to_entries[]
                         | .key as $i | (.value | setup_action) | select(. != null) | . + {n: ($i + 1)}],
         local_actions: [($job.steps // []) | to_entries[]
-                        | select(.value | local_action) | {n: (.key + 1), uses: .value.uses}]}]
+                        | select(.value | local_action) | {n: (.key + 1), uses: .value.uses}],
+        uses_steps: [($job.steps // []) | to_entries[]
+                     | select((.value.uses? | type) == "string")
+                     | {n: (.key + 1), uses: .value.uses} + (.value | uses_listing)]}]
     | if $found == null then
         {candidates: ([.[].steps[] | select(.kind == "command" and (.first | script_shaped)) | .argv[0]] | unique)}
       else {map: $cov, jobs: .} end
