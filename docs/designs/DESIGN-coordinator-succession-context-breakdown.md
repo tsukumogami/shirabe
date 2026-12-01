@@ -948,3 +948,7 @@ design, each in one line:
 - Gate cost: the gate's pre-check returns in well under 100 ms when nothing
   is pending, and beyond the gate's own evaluation line the capture writes
   nothing to koto unless it sends.
+- A partial ledger line: koto replaces a key's value in place and reads it
+  back unchecked, so a write cut short (a full disk, a power loss) can leave
+  the cut ledger's last line without its newline. The capture ends that
+  line before appending, so a partial last line causes no resend.

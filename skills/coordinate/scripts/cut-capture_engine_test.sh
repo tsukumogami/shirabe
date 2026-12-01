@@ -112,7 +112,7 @@ sent_count() { cuts_sent | wc -l | tr -d ' '; }
 sent_record() {
     cuts_sent | sed -n "${1}p" | tr ' ' '\n' | grep '=' \
         | jq -R -s -c -S 'split("\n") | map(select(length > 0) | capture("^(?<k>[^=]+)=(?<v>.*)$"))
-            | map({(.k): (if (.v | test("^[0-9]+$")) then (.v | tonumber) else .v end)}) | add'
+            | map({(.k): (if (.v | test("^-?[0-9]+$")) then (.v | tonumber) else .v end)}) | add'
 }
 sent_head() { cuts_sent | sed -n "${1}p" | cut -d' ' -f1-5; }
 ledger() { (cd "$WD" && koto context get "$S" telemetry/cuts-sent 2>/dev/null); }
@@ -351,6 +351,11 @@ if needs_takeover "5: a handover sent at the successor's reconcile_pass"; then
     cp "$FXH/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
     cp "$FXH/after.jsonl" "$HOME/.claude/projects/$S_ID.jsonl"
     if chain_open cut-hand; then
+        # A ledger whose last line has no newline, deliberately: koto's
+        # context add replaces a value in place (fs::write truncates, then
+        # writes) and its get checks no hash, so a write cut short can leave
+        # a partial last line. The capture ends it before appending, so the
+        # cuts it records here stay on their own lines and none is resent.
         put_key "$S" telemetry/cuts-sent "$P_ID:1 1795946403"
         ledger_of "$S" >"$T/ledger-a5"
         A_LINE=$(hdr_of "$S")
@@ -415,7 +420,7 @@ if needs_takeover "6: a predecessor opened before the session list"; then
     cp "$FXH/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
     cp "$FXH/after.jsonl" "$HOME/.claude/projects/$S_ID.jsonl"
     if chain_open cut-nolist nolist; then
-        put_key "$S" telemetry/cuts-sent "$P_ID:1 1795946403"
+        put_key "$S" telemetry/cuts-sent "$P_ID:1 1795946403"$'\n'
         ledger_of "$S" >"$T/ledger-a6"
         if take_over cut-nolist; then
             eq "6: B ticks through reconcile_pass to reconcile" reconcile "$(settle)"
@@ -485,7 +490,7 @@ cp "$FXF/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
 if open_to_reconcile cut-carry && set_driver "$P_ID"; then
     A=$S
     A_LINE=$(hdr_of "$A")
-    put_key "$A" telemetry/cuts-sent "$P_ID:1 1795946403"
+    put_key "$A" telemetry/cuts-sent "$P_ID:1 1795946403"$'\n'
     meta_edit "$A" --arg p "$P_ID" --arg l "$A_LINE" '.sessions = [$p] | .lineage = $l'
     A_META=$(meta_of "$A" '{sessions, lineage}')
     # A run that isn't live is carried, not resumed or taken over.
@@ -504,7 +509,18 @@ if open_to_reconcile cut-carry && set_driver "$P_ID"; then
             "$(jq -c --arg q "$Q_ID" '.sessions += [$q]' <<<"$A_META")" "$(meta_of "$C" '{sessions, lineage}')"
         eq "8: C ticks through reconcile_pass to reconcile" reconcile "$(settle)"
         eq "8: reconcile goes on through pick_facts to pick" pick "$(at --with-data '{"reconciled":"reported"}')"
-        eq "8: C's ledger note is the sentence" "$NOTE" "$(note_of "$C")"
+        NOTE8=$(note_of "$C")
+        if [ "$NOTE8" = "$NOTE" ]; then
+            ok "8: C's ledger note is the sentence"
+        else
+            # Why it's missing: each key's exists status now, and what the
+            # opener said when it opened C (the note is written there).
+            (cd "$WD" && koto context exists "$C" telemetry/cuts-sent </dev/null >/dev/null 2>&1)
+            RC_LEDGER=$?
+            (cd "$WD" && koto context exists "$C" telemetry/ledger-note </dev/null >/dev/null 2>&1)
+            RC_NOTE=$?
+            bad "8: C's ledger note is the sentence" "want [$NOTE], got [$NOTE8]; exists now: telemetry/cuts-sent rc=$RC_LEDGER, telemetry/ledger-note rc=$RC_NOTE; the opener's stderr: [$(tail -n 20 "$T/open.err" 2>/dev/null)]"
+        fi
         note_of "$C" >"$T/note-8"
         eq "8: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
         eq "8: resume goes through pick_facts to pick" pick "$(at --with-data '{"event":"resume"}')"
@@ -524,7 +540,7 @@ reset_case
 put_transcript
 if open_to_reconcile cut-resume; then
     R=$S
-    put_key "$R" telemetry/cuts-sent "$SID:1 1795946403"
+    put_key "$R" telemetry/cuts-sent "$SID:1 1795946403"$'\n'
     ledger_of "$R" >"$T/ledger-9"
     export CLAUDE_CODE_SESSION_ID=$SID
     if open_run cut-resume; then

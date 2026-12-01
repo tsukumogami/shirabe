@@ -430,6 +430,13 @@ cc_send() {
         : >"$d/ledger"
     fi
     cp "$d/ledger" "$d/ledger.new" || return 0
+    # koto replaces a value in place and reads it back unchecked, so a write
+    # cut short can leave a last line with no newline. End it before
+    # appending, or the next id joins that line, is never found there, and
+    # is sent again.
+    if [ -s "$d/ledger.new" ] && [ -n "$(tail -c 1 "$d/ledger.new")" ]; then
+        printf '\n' >>"$d/ledger.new" || return 0
+    fi
 
     while IFS= read -r line; do
         id=$(printf '%s' "$line" | jq -r '."cut.id" // ""' 2>/dev/null) || continue
