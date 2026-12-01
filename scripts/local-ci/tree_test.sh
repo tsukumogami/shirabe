@@ -188,6 +188,12 @@ HUB_HEAD=$(git -C "$ADV" rev-parse HEAD)
 mkdir -p "$SRC/.git/hooks"
 printf '#!/bin/sh\necho ran > "%s/hook-ran"\n' "$WORKDIR" > "$SRC/.git/hooks/post-checkout"
 chmod +x "$SRC/.git/hooks/post-checkout"
+# And a template directory git would copy hooks from into any new repository:
+# with it honoured and hooks on, the clone's own checkout would run this one.
+mkdir -p "$WORKDIR/template/hooks"
+printf '#!/bin/sh\necho ran > "%s/template-hook-ran"\n' "$WORKDIR" > "$WORKDIR/template/hooks/post-checkout"
+chmod +x "$WORKDIR/template/hooks/post-checkout"
+export GIT_TEMPLATE_DIR="$WORKDIR/template"
 lci_tree_resolve "$SRC" ref topic 2>/dev/null
 DIR="$WORKDIR/tree-clean"
 lci_tree_prepare "$SRC" "$HUB" "$DIR" 2>"$WORKDIR/stderr"
@@ -213,6 +219,10 @@ if [ ! -e "$WORKDIR/hook-ran" ] && [ "$(git -C "$DIR" config core.hooksPath)" = 
 else fail "a hook ran, or hooks are on in the clone"; fi
 if [ -z "$(ls -A "$DIR/.git/hooks" 2>/dev/null)" ]; then pass "the clone was made with no template hooks"
 else fail "the clone has template hooks: $(ls "$DIR/.git/hooks")"; fi
+if [ ! -e "$WORKDIR/template-hook-ran" ] && [ ! -e "$DIR/.git/hooks/post-checkout" ]; then
+    pass "a template directory's hook is neither copied into the clone nor run by its checkout"
+else fail "the template's hook reached the clone"; fi
+unset GIT_TEMPLATE_DIR
 if [ -z "$(git -C "$DIR" status --porcelain)" ]; then pass "the prepared tree is clean"
 else fail "the prepared tree has changes"; fi
 ERR=$(lci_tree_prepare "$SRC" "$HUB" "$DIR" 2>&1)

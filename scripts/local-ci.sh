@@ -29,13 +29,16 @@
 #   --unit <id>               run only this unit, whatever the change's paths
 #                             select; may be given more than once
 #   --list                    print the selected units, each one's class and
-#                             whether this platform covers it, and run none
+#                             whether this platform covers it (covered or
+#                             not-covered, in the outcome's place), and run
+#                             none
 #   -h, --help                this message
 #
 # Units:
 #   The map is .claude/shirabe-extensions/verification-map.json. Its
 #   `local_ci.repository` (owner/name), read from the invoking checkout, names
-#   the GitHub repository whose default branch the commit is merged with. Its
+#   the GitHub repository whose default branch the commit is merged with; the
+#   run stops when that branch's own map names another repository. Its
 #   `coverage` section declares the units: each an `id`, a `run` argument
 #   array, a `class`, and optionally `paths`, `timeout_secs` and `max_procs`.
 #   The units are those the default branch's map declares, together with any
@@ -69,11 +72,18 @@
 # Exit codes:
 #   0  - every selected unit passed or is not covered on this platform
 #   1  - a unit failed
-#   2  - usage error, or no usable map
+#   2  - usage error, or no usable map; also a run that can't be set up
+#        (a git too old to build the merge, a remote or URL that doesn't
+#        answer, a commit with no history in common with the default branch)
 #   10 - the branch has no pushed head
 #   11 - the local head differs from the pushed head
 #   12 - the commit conflicts with the default branch
 #   13 - a unit was not run
+#
+# Signals:
+#   Interrupted by SIGINT or SIGTERM, it stops the running unit and
+#   everything the unit started, removes the throwaway directory, and exits
+#   with the shell's status for the signal, 130 or 143.
 #
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
 
@@ -270,6 +280,19 @@ case $? in
     1) MERGED_MAP=null ;;
     *) exit 2 ;;
 esac
+# The repository was named by the invoking checkout, which in the default
+# mode is the tested commit itself. The default branch's own map has the last
+# word: when it names another repository, the commit was merged with a branch
+# that isn't its repository's, and nothing read from it can be relied on. A
+# default branch that names none yet (a repository adopting the runner) has
+# nothing to contradict.
+if [ "$DEFAULT_MAP" != null ]; then
+    DEFAULT_REPOSITORY=$(jq -r '.local_ci.repository? | if type == "string" then . else "" end' <<<"$DEFAULT_MAP")
+    if [ -n "$DEFAULT_REPOSITORY" ] && [ "$DEFAULT_REPOSITORY" != "$REPOSITORY" ]; then
+        echo "local-ci: this checkout's map names the repository $REPOSITORY, and the map on its default branch $LCI_DEFAULT_BRANCH names $(printf '%s' "$DEFAULT_REPOSITORY" | lci_tree_printable): the two must agree" >&2
+        exit 2
+    fi
+fi
 if [ "$DEFAULT_MAP" = null ] && [ "$MERGED_MAP" = null ]; then
     echo "local-ci: no usable map: neither $LCI_DEFAULT_BRANCH nor the tested commit holds $MAP_PATH" >&2
     exit 2
@@ -346,7 +369,17 @@ fi
 # supervisor's schema, each unit with `paths` an entry of its own, and
 # verification_map_select answers which of those the changed paths reach. A
 # second call, with every unit matching, gives each unit's validated row with
-# the library's defaults applied.
+# the library's defaults applied. For the units
+#     {"id": "code", "run": ["ci/a.sh"], "paths": ["src/**"]}
+#     {"id": "lint", "run": ["ci/b.sh"]}
+# the map by path is
+#     commands {"code": {"run": ["ci/a.sh"]}, "lint": {"run": ["ci/b.sh"]}}
+#     entries  [{"paths": ["src/**"], "commands": ["code"]}]
+# and the map of every unit has the entries
+#     [{"paths": ["**"], "commands": ["code"]}, {"paths": ["**"], "commands": ["lint"]}]
+# selected against the one path ".", which `**` matches. A change to
+# docs/x.md reaches no entry of the first, so `lint` runs alone (it has no
+# `paths`), with the row the second map gave it.
 # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
 AS_MAP_JQ='
 {schema: .schema,

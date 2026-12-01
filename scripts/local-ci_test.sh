@@ -197,6 +197,7 @@ case "$UNIT_PWD" in
 esac
 # Here the tested commit is the default branch's head, so the commit the unit
 # ran on has that one parent; the two-parent merge is a later case.
+# (git commit-tree drops a parent given twice, and both would be that head.)
 if [ "$(cat "$RECORDS/one/parent1")" = "$MAIN_ID" ] && [ "$(cat "$RECORDS/one/head")" != "$HEAD_ID" ]; then
     pass "a unit runs on a commit the runner made on top of the default branch's head"
 else fail "tested commit: head [$(cat "$RECORDS/one/head")] parent [$(cat "$RECORDS/one/parent1")]"; fi
@@ -558,6 +559,22 @@ case "$RC:$ERR" in
     2:*"local_ci.repository"*) pass "a map with no local_ci.repository exits 2, naming the field" ;;
     *) fail "no repository: rc $RC [$ERR]" ;;
 esac
+# The invoking checkout names one repository and the default branch it was
+# merged with names another.
+new_fixture mismatch "$TWO_UNITS"
+q "$WORK" checkout -b topic
+jq '.local_ci.repository = "acme/elsewhere"' "$WORK/$MAP" > "$WORK/$MAP.new" && mv "$WORK/$MAP.new" "$WORK/$MAP"
+commit_all "$WORK" "name another repository"
+q "$WORK" push -u origin topic
+git clone -q --bare "$BARE" "$HUB/acme/elsewhere.git" || exit 2
+rm -rf "$RECORDS"
+run_ci "$WORK"
+case "$RC:$ERR" in
+    2:*"acme/elsewhere"*"acme/widget"*) pass "a default branch whose map names another repository exits 2, naming both" ;;
+    *) fail "repository mismatch: rc $RC [$ERR]" ;;
+esac
+if ! ran one && ! ran two; then pass "no unit runs when the repositories disagree"
+else fail "a unit ran although the repositories disagree"; fi
 NOREPO="$WORKDIR/not-a-repo"
 mkdir -p "$NOREPO"
 run_ci "$NOREPO"
@@ -576,12 +593,63 @@ if [ "$RC" -eq 0 ] && ! ran one && has_line "$OUT" '^local-ci: no unit is select
     pass "a change no unit's paths reach runs nothing and exits 0, saying so"
 else fail "nothing selected: rc $RC [$OUT]"; fi
 
+echo "--- an interrupted run"
+new_fixture interrupt '[{"id": "slow", "run": ["ci/slow.sh"], "class": "neutral"}]'
+# The unit starts a child and records both pids before it waits.
+cat > "$WORK/ci/slow.sh" <<EOF
+#!/usr/bin/env bash
+mkdir -p "$RECORDS"
+sleep 60 &
+echo "\$!" > "$RECORDS/slow.child"
+echo "\$\$" > "$RECORDS/slow.pid"
+wait
+EOF
+chmod +x "$WORK/ci/slow.sh"
+commit_all "$WORK" "slow unit"
+q "$WORK" push origin main
+rm -rf "$RECORDS"
+(cd "$WORK" && exec "$RUNNER" >"$WORKDIR/int.out" 2>"$WORKDIR/int.err") &
+RUNNER_PID=$!
+n=0
+while [ ! -s "$RECORDS/slow.pid" ] && [ "$n" -lt 150 ]; do sleep 0.1; n=$((n + 1)); done
+if [ -s "$RECORDS/slow.pid" ]; then
+    UNIT_PID=$(cat "$RECORDS/slow.pid")
+    CHILD_PID=$(cat "$RECORDS/slow.child")
+    kill -TERM "$RUNNER_PID"
+    wait "$RUNNER_PID"
+    RC=$?
+    if [ "$RC" -eq 143 ]; then pass "a run interrupted by SIGTERM exits 143"
+    else fail "SIGTERM: rc $RC [$(cat "$WORKDIR/int.err")]"; fi
+    n=0
+    while { kill -0 "$UNIT_PID" 2>/dev/null || kill -0 "$CHILD_PID" 2>/dev/null; } && [ "$n" -lt 30 ]; do sleep 0.1; n=$((n + 1)); done
+    if ! kill -0 "$UNIT_PID" 2>/dev/null && ! kill -0 "$CHILD_PID" 2>/dev/null; then
+        pass "the interrupted unit and the process it started are stopped"
+    else
+        fail "the interrupted unit or its child is still running"
+        kill -KILL "$UNIT_PID" "$CHILD_PID" 2>/dev/null
+    fi
+    if [ -z "$(ls -A "$XDG_CACHE_HOME/shirabe/local-ci/runs" 2>/dev/null)" ]; then
+        pass "an interrupted run removes its throwaway directory"
+    else fail "the interrupted run left $(ls -A "$XDG_CACHE_HOME/shirabe/local-ci/runs")"; fi
+else
+    kill -KILL "$RUNNER_PID" 2>/dev/null
+    wait "$RUNNER_PID" 2>/dev/null
+    fail "the slow unit never started: [$(cat "$WORKDIR/int.err")]"
+fi
+
 echo "--- the runner's own shape"
 HELP=$("$RUNNER" --help 2>&1)
 RC=$?
 if [ "$RC" -eq 0 ] && has_line "$HELP" '^Exit codes:$' && has_line "$HELP" '^ +--list '; then
     pass "--help prints the options and the exit codes, and exits 0"
 else fail "--help: rc $RC"; fi
+# The header's list is the statuses the runner exits with by its own choice.
+LISTED=$(sed -n '/^Exit codes:$/,/^$/s/^ *\([0-9][0-9]*\) *- .*/\1/p' <<<"$HELP" | sort -n | tr '\n' ' ')
+if [ "$LISTED" = "0 1 2 10 11 12 13 " ]; then pass "--help lists the exit codes 0, 1, 2, 10, 11, 12 and 13"
+else fail "--help lists the exit codes [$LISTED]"; fi
+if has_line "$HELP" '^Signals:$' && has_line "$HELP" '130 or 143'; then
+    pass "--help says what an interrupted run exits with"
+else fail "--help does not name the statuses of an interrupted run"; fi
 LIBRARY_CALLS=0
 for fn in verification_map_load verification_map_validate verification_map_select verification_exec verification_exec_stop verification_exec_resolve; do
     grep -Eq "(^|[^A-Za-z_])$fn( |\$)" "$RUNNER" && LIBRARY_CALLS=$((LIBRARY_CALLS + 1))

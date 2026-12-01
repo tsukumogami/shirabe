@@ -37,8 +37,11 @@
 #       Builds the tested tree in <dir>, which must not exist, from the
 #       variables lci_tree_resolve left:
 #         1. clones <source> into <dir> with no hard links, no checkout, no
-#            template directory and hooks off, and fetches the commit from
-#            LCI_FETCH_URL when the clone doesn't hold it;
+#            template directory and hooks off. With LCI_FETCH_URL set (ref)
+#            it then fetches LCI_FETCH_REF from there, always, and returns 2
+#            when what arrives isn't LCI_COMMIT: the branch moved since it
+#            was resolved. Without it, it copies the commit from <source>
+#            when the clone doesn't hold it, as with a commit no ref reaches;
 #         2. fetches the default branch's head from <default url>, never
 #            from <source>;
 #         3. merges the two without a work tree, and makes a merge commit
@@ -53,6 +56,10 @@
 #         LCI_DEFAULT_COMMIT   its head, as fetched
 #         LCI_MERGE_BASE       the merge base of the two
 #         LCI_MERGE_COMMIT     the merge commit that is checked out
+#
+# The caller's environment decides which repository git reads: a caller that
+# may run inside a git hook unsets GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE
+# before calling anything here, as scripts/local-ci.sh does.
 #
 # Written for the bash 3.2 floor, without `set -e`.
 
