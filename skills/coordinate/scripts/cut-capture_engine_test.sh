@@ -485,6 +485,11 @@ else
 fi
 
 echo "== 8. a carried run's empty ledger =="
+# The opener writes the note from its own scratch directory right after the
+# carry branch's chain_set. That write takes the record lock in a ( )
+# subshell, which used to chain the opener's EXIT trap and remove the
+# directory as it exited, so the note was never stored (shirabe#2345).
+# state-write-race_test.sh case 5 pins the lock side of it.
 reset_case
 cp "$FXF/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
 if open_to_reconcile cut-carry && set_driver "$P_ID"; then

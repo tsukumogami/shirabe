@@ -147,9 +147,18 @@ core_lock() {
     while :; do
         if (set -C && printf '%s %s\n' "$$" "$(date +%s)" > "$p") 2> /dev/null; then
             CORE_LOCK=$p
-            prev=$(trap -p EXIT)
-            prev=${prev#"trap -- "} prev=${prev%" EXIT"}
-            [ -n "$prev" ] && eval "prev=$prev"
+            # A prior EXIT trap is chained only when this shell set it: the
+            # top shell, or the subshell the core set its own trap in
+            # (CORE_TRAP_DEPTH). Inside a ( ) subshell, trap -p still prints
+            # the parent's trap, which bash reset there; chaining that text
+            # would run the parent's cleanup when the subshell exits and
+            # remove the parent's scratch directory under it.
+            prev=
+            if [ "$BASH_SUBSHELL" = 0 ] || [ "${CORE_TRAP_DEPTH:-}" = "$BASH_SUBSHELL" ]; then
+                prev=$(trap -p EXIT)
+                prev=${prev#"trap -- "} prev=${prev%" EXIT"}
+                [ -n "$prev" ] && eval "prev=$prev"
+            fi
             # shellcheck disable=SC2064
             trap "core_unlock; ${prev:-:}" EXIT
             return 0
@@ -806,6 +815,7 @@ core_import_open() {
     [ -n "$1" ] || lib_die2 "the import needs the run's session"
     T=$(mktemp -d "${TMPDIR:-/tmp}/state-import.XXXXXX") || lib_die2 "cannot make a temporary directory"
     trap 'rm -rf "$T" ${CORE_CLEANUP:+"$CORE_CLEANUP"}' EXIT
+    CORE_TRAP_DEPTH=$BASH_SUBSHELL
     rs_key "$1" record/meta "$T/meta.now"
     case $? in
         1) ;;
@@ -830,6 +840,7 @@ core_write() {
 
     T=$(mktemp -d "${TMPDIR:-/tmp}/state-write.XXXXXX") || lib_die2 "cannot make a temporary directory"
     trap 'rm -rf "$T" ${CORE_CLEANUP:+"$CORE_CLEANUP"}' EXIT
+    CORE_TRAP_DEPTH=$BASH_SUBSHELL
 
     # The next state, as the writer built it from the version it read (its
     # written time that version's), checked whole by state-schema.jq before the
