@@ -189,9 +189,17 @@ sections, in this order, each line carrying its grade:
      that GitHub never started (a job with no step, such as one refused for
      an account billing block), which only whoever holds the account clears. A holding
      whose pull request was closed is yours to re-dispatch or drop, so it is
-     in Ongoing. It is derived at each report and never stored.
+     in Ongoing. It is derived at each report and never stored. A decision
+     held by an owner question also follows koto's read of that question: one
+     koto shows answered, settled or withdrawn sits under Ongoing, and one
+     whose read failed stays where the record puts it, marked unknown and
+     listed as not verified. An entry with no recommended option names the
+     question that holds its options instead of printing an empty one.
   3. **Ongoing:** every other session in flight, with its pull request link if
-     it has one, its status as just read, and what happens next.
+     it has one, its status as just read, and what happens next. An owner
+     answer koto hasn't recorded is an Ongoing row saying so, with its tries
+     and last cause, until a retry records it; the report's "Owner answers"
+     section then names it. Keep these rows as printed.
   4. **Waiting to be assigned:** reconcile reads the record, not the scope's
      unassigned work, so its row is N/A. Fill it from the scope read that
      follows, in the order the work will be assigned as the cap frees.

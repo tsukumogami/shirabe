@@ -2578,11 +2578,6 @@ blocked on you, ongoing, then waiting to be assigned, which you fill from the
 scope read that follows. Keep that table, its order and its form (pull
 requests as links, sessions as code, no commit hash); its "Blocked on you"
 rows are what waits on the human, derived at this report and never stored.
-They come from koto's read of each question too: one koto shows answered,
-settled or withdrawn sits under Ongoing, one whose read failed stays where the
-record puts it marked unknown, and an owner answer koto hasn't recorded is an
-Ongoing row saying so until a retry records it, when the report's "Owner
-answers" section names it. Keep those rows as printed.
 This first report has no progress table; the next one starts it.
 Pasted as printed, it keeps the record line first and the Scope line
 (where the scripts ran and, for an imported run, the sentence naming
@@ -3060,16 +3055,9 @@ First, every time you are here, check that this run has reconciled on this
 host: `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/reconcile-report-get.sh" --session {{SESSION_NAME}} --check`.
 Exit 3 means it was imported to this host and hasn't reconciled here since:
 tick `moved` before anything else, and take the event you came with on the
-tick after the reconcile. The check reads what the run holds, so it holds
-after a restart.
-
-Then retry any owner answer koto hasn't recorded:
-`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session
-{{SESSION_NAME}} --retry`. It does nothing when the record has no owed-answer
-row, writes each answer at most once even when a reconcile pass tries it at
-the same moment, and leaves a row that still fails in place, saying why. Never
-run an owed answer's command yourself, and never ask the owner again while its
-row stands.
+tick after the reconcile. Then run
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session {{SESSION_NAME}} --retry`
+for owed answers.
 
 Tick on each message or notification and name the `event`, with the `unit` it is
 about; never poll. `progress` for a worker's checkpoint report that only says
@@ -3181,7 +3169,6 @@ takeover rings this run's wake file once, so a watch that wakes with no
 worker's message behind it may be that ring: the tick it brings is refused. Stop: tick
 nothing more, write nothing, and don't re-arm the watch or arm a new one. Report
 the newest session's name to whoever launched this session, and end your turn.
-Nothing is lost: the newest session holds the record and the legs.
 
 **Handing over:** add `successor_input.json` (a brief input with its `topic`
 and no role, scope or repository; unseen owner answers too, as `rotation_end`
