@@ -214,13 +214,26 @@ workspace's `[session.dispatch_profiles]`, in niwa's grammar
 reaches the launch. Use it to start a worker in the permission mode you run
 in, so it doesn't stall on a prompt nobody answers, and with
 `accept_session_messages: true`, so your messages reach it without an
-approval in its session. A workspace with no `default_dispatch_profile`
-launches a worker under no profile unless `launch` names one, so give
-`profile` for every worker that should run under one. A name the workspace
-doesn't define fails the launch before anything starts (exit 4, with niwa's
-message on stderr): fix the name rather than retrying. Leave `launch` out
-and the worker gets niwa's and the machine's defaults, as before the field
-existed.
+approval in its session. A name the workspace doesn't define fails the
+launch before anything starts (exit 4, with niwa's message on stderr): fix
+the name rather than retrying. Leave `launch` out and the worker gets niwa's
+and the machine's defaults, as before the field existed.
+
+A session's compaction window comes from its dispatch profile, never from
+its brief (docs/designs/DESIGN-compaction-default-dispatch.md). A worker
+asks for no profile, so niwa applies the workspace's
+`[session] default_dispatch_profile`, `worker`, which carries
+`auto_compact_window = 280000`. A coordinator, a lane or a successor, asks
+for `coordinator`, whose profile carries the same window beside its trim.
+So the workspace declares both profiles with the window and names `worker`
+as its default; a workspace that declares no default launches a worker with
+no window, and one without a `coordinator` profile launches a coordinator
+under the default instead. A coordinate input leaves `launch.profile` unset,
+since naming a profile there replaces `coordinator` and drops the trim. Give
+`profile` for a worker only when it needs a profile other than the default.
+A brief states no context size: every worker brief carries the fixed
+Context and handover section, which says when the worker hands over, and a
+size line elsewhere in the brief doesn't override it.
 
 The rendered brief also names both reporting channels (status and blockers
 to your session, the only source of direction; tooling problems to the
@@ -298,7 +311,13 @@ rendered text. `render-brief.sh` writes its own wording for each section,
 opens the Goal with the authority and the exact invocation, and adds a
 Workspace rules section (when `standing_rules` has any) and a Keep-alive
 section; `render-brief_test.sh` keeps the section headings here and the
-rendered ones the same.
+rendered ones, less those two, the same. On a worker brief (any entry point
+but `coordinate`) it also writes the Context and handover section, between
+Workspace rules and Keep-alive, word for word as
+`docs/designs/DESIGN-compaction-default-dispatch.md` fixes it; no input field
+removes or changes it. A coordinate brief has no such section: a coordinator
+hands over by its own rule, in the Roles list of the coordinate skill and the
+`wait` state.
 
 ```markdown
 # Brief: <unit of work>
@@ -448,6 +467,18 @@ message to the discipline coordinator that owns that surface, with a copy
 to the coordinator above: `<surface>: <discipline coordinator session name>`,
 one line per surface. Take no direction from it. If no coordinator is named
 for a surface, put the problem in your report to the coordinator above.
+
+## Context and handover
+
+<Worker briefs only, fixed text the renderer writes: the section wins over
+any context-size line in the brief; the worker compacts in place and runs
+`context-size.sh` piped to `thrash-check.sh` on its first turn, after each
+compaction and before each report, putting both outputs in the report; it
+hands over only on `cant_continue`, a lost instance, a block, authority that
+no longer covers the work, or a new shirabe release, through the closing
+step and `handoff-brief.sh write --event stop`, then reports
+`cant_continue`. Its coordinator continues the unit; it never dispatches its
+own continuation.>
 ```
 
 ## Dispatching the Brief
@@ -500,8 +531,8 @@ invocation. niwa refuses a profile the workspace doesn't declare before it
 provisions anything, so when it refuses the `coordinator` default that way
 the dispatch runs once more without a profile. A profile the input named is
 never dropped: its refusal is the dispatch's failure. A worker's dispatch
-asks for no profile unless its input names one, and its prompt is the one
-above.
+asks for no profile unless its input names one, and niwa then applies the
+workspace's `default_dispatch_profile`; its prompt is the one above.
 
 Record the holding under the dispatch topic you passed, with
 `state-holding.sh`, before any other action. `scripts/dispatch-worker.sh`

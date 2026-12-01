@@ -6,8 +6,8 @@ the mechanics three of them need when they run: the order of reads in a
 full reconcile, the issue-timeline read before dispatching an issue, and
 the shape of an escalation. Load it on the first turn after a start or
 restart, before dispatching an issue, whenever the failure branch fires,
-when a new decision arrives, and when a worker's report rests on a premise
-you would act on. The land step's table and merge confirmation are in
+when a new decision arrives, when a worker's report rests on a premise
+you would act on, and before you hand over. The land step's table and merge confirmation are in
 `references/verification-checklist.md`.
 
 ## A Full Reconcile, in Order
@@ -370,6 +370,60 @@ Work.
 
 A run another session has taken over (`session_superseded`) loses nothing
 when it stops: the newest session holds the record and the legs.
+
+## Handing over
+
+The coordinator's can't-continue rule, for a lane and a successor alike
+(`docs/designs/DESIGN-compaction-default-dispatch.md`, Decision 3). The Roles
+list in `SKILL.md` and the `wait` state point here; their byte budgets leave
+no room for the whole rule.
+
+A session compacts in place at every cut. No context size below your hard
+stop is a reason to hand over, and a context-size line in your brief doesn't
+make one. It hands over only when it can't continue:
+
+- `thrash-check.sh` prints `cant_continue`: past the hard stop (above 1.25
+  times the window in force, 350000 under 280000), or thrashing (three
+  boundaries within 30 assistant turns);
+- its instance is lost or the work moves to another host;
+- it's blocked and parks;
+- its authority no longer covers the work;
+- a new shirabe release needs a fresh session.
+
+`roadmap_close_step` and `rotation_end` hand over as they do now. The session
+runs the check on its first turn, after each cut once the re-anchor steps
+are done (so always on a later turn than the cut, since the reader can return
+the pre-cut figure on the first turn after one), and before each report up.
+The report carries the reader's lines and the check's status lines. The
+check:
+
+```sh
+t=$(ls "$HOME"/.claude/projects/*/"$CLAUDE_CODE_SESSION_ID".jsonl)
+r=$("${CLAUDE_PLUGIN_ROOT}/scripts/context-size.sh" "$t")
+printf '%s\n' "$r"
+printf '%s\n' "$r" | "${CLAUDE_PLUGIN_ROOT}/scripts/thrash-check.sh"
+```
+
+To hand over from `wait`, add `successor_input.json` (a brief input with its
+`topic` and no role, scope or repository; unseen owner answers too, as
+`rotation_end` says) to the run's context and dispatch the successor with
+`dispatch-worker.sh --session <run> --successor`, or, started by hand,
+`niwa dispatch --profile coordinator` with the invocation on the prompt's
+first line. A coordinator dispatches its own successor from `wait`, or its
+reviewer starts one if it can't.
+
+Message each worker you hold whose brief carries a context-size line that
+size lines in their briefs no longer apply: it compacts in place and hands
+over only for a reason above.
+
+A worker never dispatches its own continuation: it runs the closing step,
+writes its brief with `handoff-brief.sh write --event stop`, and reports
+`cant_continue`. In `wait`, send that report to `failure` at once with a
+redispatch: tick `redispatch` with its unit (no quiet check first), then
+submit `move: redispatch` at `failure`. The redispatch input's `read_first`
+names `"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" read --session <the
+worker's koto session>`, so the next worker starts from the stopped one's
+brief.
 
 ## More Worked Examples
 
