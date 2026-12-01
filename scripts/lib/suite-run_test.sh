@@ -255,9 +255,9 @@ fi
 printf 'a/b_test.sh\tpassed\t3\nodd|name\tfailed\t0\nc\tnot run\t\n' > "$T/rows.tsv"
 out=$(bash -c 'set -euo pipefail; . "$1"; suite_run_write_table "$2"' _ "$HERE/suite-run.sh" "$T/rows.tsv" 2>&1)
 if [ "$(printf '%s\n' "$out" | grep -c '^| ')" = 4 ] &&
-    printf '%s\n' "$out" | grep -Fxq '| a/b_test.sh | passed | 3 |' &&
-    printf '%s\n' "$out" | grep -Fxq '| odd\|name | failed | 0 |' &&
-    printf '%s\n' "$out" | grep -Fxq '| c | not run | - |'; then
+    grep -Fxq '| a/b_test.sh | passed | 3 |' <<<"$out" &&
+    grep -Fxq '| odd\|name | failed | 0 |' <<<"$out" &&
+    grep -Fxq '| c | not run | - |' <<<"$out"; then
     ok "suite_run_write_table writes the table from rows, under set -e, escaping a | in a name"
 else
     bad "suite_run_write_table writes the table from rows, under set -e, escaping a | in a name" "$out"
@@ -356,7 +356,7 @@ cat > "$LIST" <<EOF
 
 # a comment
    # an indented comment
-piped | pr | * | - | echo "a b c" | tr a-c A-C | grep -q "A B C" && touch "$MARKS/piped"
+piped | pr | * | - | echo "a b c" | tr a-c A-C | grep "A B C" >/dev/null && touch "$MARKS/piped"
   spaced   |  pr , push|docs/**|-|   touch "$MARKS/spaced"
 EOF
 run_list SUITE_EVENT=push
@@ -369,7 +369,7 @@ cat > "$LIST" <<EOF
 
 # a comment
    # an indented comment
-piped | pr | * | - | echo "a b c" | tr a-c A-C | grep -q "A B C" && touch "$MARKS/piped"
+piped | pr | * | - | echo "a b c" | tr a-c A-C | grep "A B C" >/dev/null && touch "$MARKS/piped"
   spaced   |  pr,push|docs/**|-|   touch "$MARKS/spaced"
 EOF
 run_list

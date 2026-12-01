@@ -1,21 +1,35 @@
 name: Check CI layout
 
-# scripts/check-ci-layout.sh holds the rules the pull-request CI's layout
-# depends on: every pull-request workflow carries the one concurrency block
-# (macos-floor-watchdog.yml is the named exception), no concurrency block
-# falls back to the commit SHA, no reusable workflow has a block, and no two
-# workflows share a name. This runs the guard's harness and then the guard
-# over this repository's workflows.
+# Two guards on the pull-request CI's layout, each with its harness.
 #
-# No `paths:` filter: the guard reads every workflow, and a pull request that
+# scripts/check-ci-layout.sh holds the rules the layout depends on. On the
+# workflow files: every pull-request workflow carries the one concurrency
+# block (macos-floor-watchdog.yml is the named exception), no concurrency
+# block falls back to the commit SHA, no job waits on its own run's group,
+# no reusable workflow has a block, and no two workflows share a name. On
+# the whole tree: every test suite is run by something, every recorded
+# pull-request job is still answered for, a suite list entry's paths are no
+# narrower than the filter of the job it came from, and a job added since
+# the record gets `contents: read` and nothing more.
+#
+# scripts/check-former-filters.sh holds the record those rules read,
+# scripts/ci/former-filters.tsv: it derives every row again from the
+# workflow files of the commit the record names and prints the row count
+# beside the count of pull-request jobs it found. That commit is not in a
+# shallow checkout, so a step fetches it first.
+#
+# No `paths:` filter: the guards read every workflow, and a pull request that
 # adds one anywhere must be checked.
 #
-# This workflow is temporary. The guard and its harness move into the list a
-# single static-checks job runs, and this file is deleted with that change.
+# This workflow is temporary. The guards and their harnesses move into the
+# list a single static-checks job runs, and this file is deleted with that
+# change.
 #
-# yq is pinned here rather than taken from the runner image, as in
-# check-macos-floor-legs.yml, so the image moving to another yq can't change
-# what the guard parses.
+# yq is the pinned build, as in check-macos-floor-legs.yml, so the runner
+# image moving to another yq can't change what the guards parse. It is kept
+# in the Actions cache under a key made of the version and the checksum, so
+# a pull request downloads it from the release only when the cache has no
+# copy; the checksum is verified either way, a restored copy included.
 
 on:
   pull_request:
@@ -42,12 +56,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore the pinned yq from the cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4.2.3
+        with:
+          path: ${{ runner.temp }}/yq-bin
+          key: yq-linux-amd64-${{ env.YQ_VERSION }}-${{ env.YQ_SHA256 }}
+
       - name: Install pinned mikefarah yq
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/yq-bin"
           mkdir -p "$dir"
-          curl -fsSL -o "$dir/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
+          if [ ! -f "$dir/yq" ]; then
+            curl -fsSL -o "$dir/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
+          fi
           echo "${YQ_SHA256}  $dir/yq" | sha256sum -c -
           chmod +x "$dir/yq"
           out=$("$dir/yq" --version)
@@ -57,8 +79,26 @@ jobs:
           esac
           echo "$dir" >> "$GITHUB_PATH"
 
+      - name: Fetch the commit the record of former filters names
+        run: |
+          set -euo pipefail
+          commit=$(sed -n 's/^# commit: \([0-9a-f]\{40\}\)$/\1/p' scripts/ci/former-filters.tsv | head -n 1)
+          if [ -z "$commit" ]; then
+            echo "scripts/ci/former-filters.tsv has no '# commit: <40 hex>' header line" >&2
+            exit 1
+          fi
+          if ! git cat-file -e "$commit^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$commit"
+          fi
+
       - name: Run check-ci-layout tests
         run: bash scripts/check-ci-layout_test.sh
 
-      - name: Check the workflows' layout
+      - name: Check the layout
         run: bash scripts/check-ci-layout.sh
+
+      - name: Run check-former-filters tests
+        run: bash scripts/check-former-filters_test.sh
+
+      - name: Check the record of former filters
+        run: bash scripts/check-former-filters.sh

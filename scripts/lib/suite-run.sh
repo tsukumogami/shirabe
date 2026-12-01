@@ -381,7 +381,7 @@ suite_run_select() {
         [ "$rc" = 0 ] || return 2
         i=0
         while [ "$i" -lt "$SR_COUNT" ]; do
-            if [ "${SR_STATE[$i]}" = pending ] && ! printf '%s\n' "$kept" | grep -Fqx -- "${SR_NAME[$i]}"; then
+            if [ "${SR_STATE[$i]}" = pending ] && ! grep -Fqx -- "${SR_NAME[$i]}" <<<"$kept"; then
                 SR_STATE[$i]=dropped
             fi
             i=$((i + 1))
