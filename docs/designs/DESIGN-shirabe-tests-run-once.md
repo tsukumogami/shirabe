@@ -35,6 +35,7 @@ rationale: |
   any run on a macOS host. One pool for the host keeps local runs from
   overloading it without a second counter, and a checker that joins both
   sides is the only way to see a double run.
+upstream: docs/prds/PRD-lighter-work-on-runs.md
 decision_provenance: inline-resolved
 ---
 
@@ -46,8 +47,11 @@ Accepted
 
 ## Context and Problem Statement
 
-`/work-on` verifies a change in one of two places. `VERIFICATION=auto`, the
-default since `DESIGN-lighter-work-on-runs.md` (Q5), asks
+This design takes up a problem `PRD-lighter-work-on-runs.md` names, that the
+same suites run locally and then again in hosted CI, and revises how its route
+requirement (R8) chooses between the two. `/work-on` verifies a change in one
+of two places. `VERIFICATION=auto`, the default since
+`DESIGN-lighter-work-on-runs.md` (Q5), asks
 `skills/work-on/scripts/run-verification.sh --plan` where to go: hosted CI
 when every command the change selects has a `hosted` twin in the merge-base's
 verification map and no changed path is in the ci, security, template or
