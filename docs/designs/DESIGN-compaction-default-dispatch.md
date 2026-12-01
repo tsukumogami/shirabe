@@ -310,6 +310,9 @@ The rule lives in shirabe's dispatch path, not in briefs. For coordinators,
 lane and successor alike, it goes in the Roles list of
 `skills/coordinate/SKILL.md` and the "Handing over" paragraph of the `wait`
 state in `koto-templates/coordinate.md`, which every coordinator re-reads.
+Both carry a byte ceiling, so each holds a pointer that states the default
+(compact in place, hand over only as the rule says), and the full
+coordinator rule is in `skills/coordinate/references/loop.md`, "Handing over".
 For workers, `render-brief.sh` writes it as a fixed section, the way it
 writes Keep-alive, which the brief input can't remove. It writes that section
 only when the entry point isn't `coordinate`: a coordinator's brief would

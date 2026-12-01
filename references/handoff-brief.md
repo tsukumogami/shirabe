@@ -775,7 +775,9 @@ listing while the script runs, so a watch carries no secret.
 ## Reading the size after a compaction
 
 `scripts/context-size.sh <transcript.jsonl>` reports a session's own size from
-its transcript, correct on the first read after a compaction. It takes the
+its transcript, correct once the transcript holds the cut: a figure taken on
+the turn of a compaction can still be the pre-cut one, so read it on a later
+turn than the cut. It takes the
 transcript's path and reads nothing from the working directory, so it gives
 the same report from an instance, a worktree or the workspace root. Its
 output is line-oriented, so a session can send it to a supervisor as text:
@@ -839,9 +841,12 @@ received, before any line is read.
 
 The values are the design's: three within 30 sits far from both the one
 thrashing session on hand, which put three boundaries within 2 turns, and
-the tightest healthy three-boundary span, 284 turns. Each role's hard stop is
-1.25 times its window: workers 350K over a 280K window, coordinators 375K
-over 300K.
+the tightest healthy three-boundary span, 284 turns. The hard stop is 1.25
+times the window, and every role runs the same window and stop: 350K over
+280K (`docs/designs/DESIGN-compaction-default-dispatch.md`). Compaction fires
+below the window, not at it: the measured cuts at 280K sit at about 88% to
+90% of it, the worker read below at 252,957 and a lane coordinator's trial at
+about 247K to 251K, so the stop sits about 100K above the real cut.
 
 ## Switching roles on
 
@@ -859,12 +864,15 @@ workspace installs both hooks: `PreCompact` runs
 `shirabe compaction pre-compact` and `SessionStart` on `compact` runs
 `shirabe compaction re-anchor`, each through a two-line script that exits 0
 when the shirabe binary is missing, so a host without shirabe compacts as
-before. A worker gets the window only when its dispatch names the profile
-(`niwa dispatch --profile worker`); niwa renders it into the `env` block of
-the launch `--settings` document. The profile isn't the workspace default,
-because a default would reach every dispatch that names no profile,
-coordinators' successor dispatches among them, and niwa 0.45.0 gives a
-dispatch no way to opt out of a default (tsukumogami/niwa#579).
+before. niwa renders the window into the `env` block of the launch
+`--settings` document. The workspace names `worker` as its
+`[session] default_dispatch_profile`
+(`docs/designs/DESIGN-compaction-default-dispatch.md`), so a worker
+dispatch that names no profile takes it. The default doesn't reach
+coordinators: a lane or a successor asks for the `coordinator` profile,
+which carries the same window beside its trim. A workspace without the
+default gets the window for a worker only when its dispatch names the
+profile (`niwa dispatch --profile worker`).
 
 The identity read for a worker launch, on Claude Code 2.1.332:
 

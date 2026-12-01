@@ -30,6 +30,10 @@ worker window would reach coordinators before step 8 switches them on. niwa
 0.45.0 gives a dispatch no way to opt out of a default; until it does
 (tsukumogami/niwa#579), the window stays in the named profile. This narrows
 which sessions get a window and changes nothing else in the step.
+`docs/designs/DESIGN-compaction-default-dispatch.md` later makes `worker` the
+workspace's `default_dispatch_profile`: a coordinator, lane or successor,
+asks for the `coordinator` profile, which carries the same window, so the
+default never reaches it.
 
 Amended on 2026-11-25, for step 8: the gate step 8 states has changed, and
 its text stays as the record of the original plan. The superseding decision
@@ -44,12 +48,16 @@ and neither hook said so (#2135, fixed by #2146). So coordinate's own
 re-anchor (R19) is no longer a gate; it follows as an improvement. The one
 gate left is the stale-note flag step 4 promises, as #2146 fixes it, released
 and installed. After that, coordinators switch on one at a time, each taking
-the 280K window at dispatch from a named coordinator profile, never from a
-default. The 350K stop is what the trial ran, and this amendment sets no new
-stop rule. A switched-on coordinator that acts against its record after a
-cut, misses something that arrived during one, lands above 180K after one, or
-thrashes sends coordinators back to handing over to a successor until
-coordinate's re-anchor after a compaction lands.
+the 280K window at dispatch from the named `coordinator` profile, never from
+the workspace default (`docs/designs/DESIGN-compaction-default-dispatch.md`
+gives that profile the window beside its trim). The 350K stop is what the
+trial ran, and this amendment sets no new stop rule. A switched-on
+coordinator that acts against its record after a cut, misses something that
+arrived during one, lands above 180K after one, or thrashes hands over to a
+successor; only that session goes back to handing over. Sending a whole role
+back is a maintainer decision, made by editing the coordinate rule, as that
+design says. The coordinator identity read this switch-on waits on is
+recorded in `references/handoff-brief.md`, under "Lane coordinators".
 
 ## Scope Summary
 
