@@ -920,7 +920,7 @@ can't loop. The exception is a map that exists and doesn't parse: `--plan`
 returns 1 for it, and `verification` keeps Decision 2's fail-closed
 cannot-verify verdict. Each record, with the repository and local-only results,
 is also appended to a dated file under
-`~/.local/state/shirabe/verification-plans/`, so it outlives the koto session.
+`$XDG_STATE_HOME/shirabe/verification-plans/`, so it outlives the koto session.
 
 **work-on.md transitions.** `verification_plan` routes exits 2, -1 and 3 as
 above. `verification`, on a `local-signoff` resolution, pushes HEAD before
