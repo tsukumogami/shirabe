@@ -427,6 +427,10 @@ grep -qF "| Blocked on you | Keep the old flag? | N/A | N/A | decide | options a
   && ok "a held entry with no recommendation names its question, with no empty option" \
   || bad "a held entry with no recommendation names its question, with no empty option" "$t"
 grep -q 'recommended: ,' <<<"$t" && bad "no recommendation cell renders an empty option" "$t" || ok "no recommendation cell renders an empty option"
+t=$(qtable "$(qdec "$(qf true)" "  " "")")
+grep -qF "| decide | options and recommendation in question \`$QID\` |" <<<"$t" \
+  && ok "  ... and so does one whose recommendation is only spaces" \
+  || bad "  ... and so does one whose recommendation is only spaces" "$t"
 t=$(qtable "$(qdec "$(qf true)" "" "the owner asked for it")")
 grep -qF "options and recommendation in question \`$QID\`, because the owner asked for it |" <<<"$t" \
   && ok "  ... and adds its reason when it has one" || bad "  ... and adds its reason when it has one" "$t"

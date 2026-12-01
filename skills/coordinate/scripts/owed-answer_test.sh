@@ -129,6 +129,19 @@ eq "  ... one recorded it" recorded "$(cat "$T/first.json" "$T/second.json" | jq
 f=$(retry --identity "$QA")
 eq "  ... and an attempt after it finds it answered, writing nothing" "already_answered 1" "$(jq -r .state <<<"$f") $(answers)"
 
+echo "== a lock its taker left with no pid =="
+fresh
+err_file "$QA" any
+bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+hist "$QA" true
+LK="$HOME/.cache/shirabe/owed-answer/$SR/$(printf '%s' "$QA" | tr '/' '_').lock"
+mkdir -p "$LK"
+f=$(retry)
+eq "a lock being taken, with no pid yet, is held" "owed 0" "$(jq -r .state <<<"$f") $(answers)"
+touch -t 202001010000 "$LK"
+f=$(retry)
+eq "  ... but one left with no pid for over a minute is taken over" "recorded 1" "$(jq -r .state <<<"$f") $(answers)"
+
 echo "== an answer's retry and its harness session =="
 fresh
 err_file "$QA" harness_session h-owner

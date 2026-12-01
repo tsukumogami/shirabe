@@ -186,9 +186,20 @@ lock() {
     d="$base/$(printf '%s' "$1" | tr '/' '_').lock"
     if ! mkdir "$d" 2> /dev/null; then
         pid=$(cat "$d/pid" 2> /dev/null)
-        # A lock with no pid yet is being taken: it is held.
-        if [ -n "$pid" ] && ! kill -0 "$pid" 2> /dev/null; then
-            rm -rf "$d"
+        # A lock with no pid yet is being taken: it is held, unless it has
+        # had no pid for over a minute, when its taker died between the
+        # mkdir and the pid write and would hold the question forever.
+        if { [ -n "$pid" ] && ! kill -0 "$pid" 2> /dev/null; } \
+            || { [ -z "$pid" ] && [ -n "$(find "$d" -maxdepth 0 -mmin +1 2> /dev/null)" ]; }; then
+            # Two waiters can both find it stale: the rename is atomic, so
+            # only one moves it aside, and the other finds it held. One that
+            # moved a lock another waiter had just taken again puts it back.
+            mv "$d" "$d.stale.$$" 2> /dev/null || return 1
+            if [ "$(cat "$d.stale.$$/pid" 2> /dev/null)" != "$pid" ]; then
+                mv "$d.stale.$$" "$d" 2> /dev/null || rm -rf "$d.stale.$$"
+                return 1
+            fi
+            rm -rf "$d.stale.$$"
             mkdir "$d" 2> /dev/null || return 1
         else
             return 1

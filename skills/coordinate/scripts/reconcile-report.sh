@@ -645,7 +645,7 @@ def changes_of($written):
   # options and recommendation are koto'"'"'s, so the cell names the question
   # rather than print an empty option.
   def rec_cell: (if .reason != "" then ", because " + .reason else "" end) as $why
-    | if .recommendation != "" then "recommended: " + .recommendation + $why
+    | if ((.recommendation // "") | test("^\\s*$") | not) then "recommended: " + .recommendation + $why
       elif .identity != null then "options and recommendation in question `" + .identity + "`" + $why
       else "no recommendation recorded" + $why end;
   def answer_unit: "answer to `" + .identity + "`";
@@ -698,7 +698,7 @@ def changes_of($written):
     + [.answers[] | select(.koto != null and (.koto.status // "") == "ok" and .koto.open == true)
        | {kind: "Ongoing", unit: answer_unit, session: null, pr: null,
           status: "answered here, still open in koto; nothing retries it",
-          next: "nothing to do: the coordinator records your answer in koto"}])
+          next: "nothing to do: the coordinator still has to record your answer in koto"}])
 '
 
 if [ "$SCHEMA" = coordinate-reconcile-report/v1 ]; then
