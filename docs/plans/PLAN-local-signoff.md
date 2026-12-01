@@ -13,7 +13,7 @@ split_rationale: |
 tracking_level: none
 upstream: docs/designs/DESIGN-local-signoff.md
 milestone: "Local signoff"
-issue_count: 16
+issue_count: 17
 ---
 
 # PLAN: Local signoff
@@ -357,7 +357,7 @@ written out in the design and in the guide Issue 16 delivers.
 - [ ] The change set edits no file under `.github/workflows`, and it changes no ruleset, branch protection, repository variable or token; the token permission is stated, not applied. (R21)
 - [ ] `scripts/check-bash-floor.sh` passes for `scripts/local-ci/post.sh`, and the unit tests run with the repository's existing test entry point and pass on Linux. (R36)
 
-**Dependencies**: Blocked by <<ISSUE:7>>, <<ISSUE:10>>
+**Dependencies**: Blocked by <<ISSUE:7>>, <<ISSUE:10>>, <<ISSUE:17>>
 
 ### Issue 12: feat(local-ci): post a platform signoff after a green run
 
@@ -365,7 +365,7 @@ written out in the design and in the guide Issue 16 delivers.
 
 **Group**: gate-support
 
-**Goal**: Add `--post`, `--pr` and `--head-wait-secs` to the runner so that a green full run waits for the tested commit to be a pull request head, posts `signoff/linux` or `signoff/macos` through `gh api` with a fixed description, writes the local record, and reports whether the hosted decision was already made.
+**Goal**: Add `--post`, `--pr` and `--head-wait-secs` to the runner so that a green full run waits for the tested commit to be a pull request head, posts `signoff/linux` or `signoff/macos` through `gh api` with a fixed description, writes the local record, and reports whether the hosted decision was already made. This issue also adds the promote and post steps to the `/work-on` verification state that Issue 17 wired to the runner, run by the workflow engine and never by an agent's instruction (R12b). Before any code, the design states: exactly what the staging ref is, who can push to it and when it is deleted; evidence that a push to it starts no hosted workflow run in shirabe or koto, read from every workflow's triggers, push filters and concurrency groups; what promotion is in git terms (the pull request branch is moved to exactly the tested commit) and that it refuses when the branch moved in between; and that the post uses the result Issue 17 stored for that commit, so posting never starts a second run. In the verification record a failed post and a runner refusal are distinct outcomes, each with its reason, and each leaves the change to the full hosted run; a pass with no covered unit is recorded as no coverage and posts nothing. A commit already posted for is not posted for again.
 
 **Acceptance Criteria**:
 
@@ -493,6 +493,32 @@ written out in the design and in the guide Issue 16 delivers.
 
 **Dependencies**: Blocked by <<ISSUE:14>>, <<ISSUE:15>>
 
+### Issue 17: feat(work-on): run covered checks once, through the runner, in the verification state
+
+**Repo**: tsukumogami/shirabe
+
+**Group**: verify-step
+
+**Goal**: Make the runner the `/work-on` verification state's way of running covered checks, run by the workflow engine itself, so a contributor's one local run is both the workflow's verdict and the evidence a later signoff rests on, and no check runs twice on the workstation. This is its own pull request: it changes what `/work-on` does on every run for every user of the skill, so it is reviewable and revertable alone. It posts no status; Issue 12 builds the post on this step.
+
+**Acceptance Criteria**:
+
+- [ ] The design's decision for this step is written before any code: how the verification state calls the runner, how the runner's record maps onto the verdict the later states read, that this step runs the runner on the local commit with no push of any kind (the staging ref and the promotion belong to Issue 12), how a stored result is reused, and how the rule that lets verification skip a local run when hosted jobs cover the same commands is reconciled so a change is never left with neither a local run nor a hosted one. The design's section on the one-run requirement is replaced by that decision in this change. (R12a, R12b)
+- [ ] With no covered unit selected for a change, the verification state behaves exactly as today: every existing verification and work-on suite passes unchanged, and a run on a repository whose map has no `coverage` section executes the same commands, in the same tree, with the same result file as before. (R12)
+- [ ] A check that has a coverage unit runs once, through the runner, on the clean merged copy of the commit, and not in the working tree. Its outcome reaches the verification record in the shape the later states already read (the per-command results, the verdict, the head it was run at), so no later state changes. A command with no coverage unit still runs as it does today, in the same verification run. (R12a)
+- [ ] The dual run is shown gone with a before and after count on one fixture change that selects at least two covered checks and one uncovered command: before, each covered check's command is started twice across the verification step and a runner run; after, the record lists each check once and the count of commands started equals the number of checks. (R12a)
+- [ ] The workflow engine performs the step itself: the runner call is an action or gate of the template's verification state, and the template's tests show a run going from a committed change to a passed verification with no agent-submitted evidence in between. No instruction in the skill's prose tells an agent to run the runner by hand as part of the workflow. (R12b)
+- [ ] On a pass nothing is added to what the agent is shown. On a failed unit the run takes the path a verification failure takes today, carrying the unit's id and the tail of its output. (R12b)
+- [ ] A runner refusal is its own outcome in the verification record and never a pass: a conflict with the default branch, a missing or mismatched pinned tool, no free slot, low disk, and a unit whose definition the commit changed each stop the run in the verification state with the runner's reason, and none falls back to the working-tree run as a pass. Each has a template test. (R12a, R12b)
+- [ ] A commit is run once. The result is stored against the tested commit and the set of checks selected, and any later entry to the verification state at the same commit (a resumed session, a rewind, a later work item or fix round that added no commit, a second workflow run on the same pull request) reuses it and starts no check, shown by a template test that enters the state twice at one head and counts one run. A new commit on top is a new run. The default branch moving does not by itself start one, as it does not re-run a hosted pull-request run; the record says which default-branch commit the result was merged with. (R12a)
+- [ ] A pass adds nothing to the agent's context, and it is still recorded: the verification record a later state or a person reads shows which checks ran, through which path (the runner or the working tree), on which commit, merged with which default-branch commit, and each outcome. A run in which no covered unit was selected is recorded as no coverage, never as a covered pass. (R12b)
+- [ ] The pull request states how the change reaches a user (a shirabe release carrying the template and scripts) and what happens with the koto versions the skill supports: the template's new state works on the skill's koto floor, or the skill's preflight refuses an older koto with a message naming the version needed, shown by the floor suite. (R12a)
+- [ ] The extra time over today's verification is measured on shirabe for one change and stated in the pull request; the koto figure, with a shared build directory, is measured before koto's map turns the step on, and this change turns it on for no repository but shirabe. (R12a)
+- [ ] The skill's evals and the template's suites are updated for the new state behaviour, the definition-of-done check for the work-on skill passes, and the new and edited scripts pass the bash 3.2 floor check. (R36)
+- [ ] The change set edits no file under `.github/workflows`, posts no commit status and reads no signoff. (R35)
+
+**Dependencies**: Blocked by <<ISSUE:7>>
+
 ## Dependency Graph
 
 ```mermaid
@@ -512,6 +538,9 @@ graph TD
         I8["Issue 8: entry scripts and tool pins"]
         I9["Issue 9: wrapper, pin and coverage"]
         I10["Issue 10: toolchain and workflow edits (koto)"]
+    end
+    subgraph SV["shirabe / verify-step"]
+        I17["Issue 17: runner as the verification step"]
     end
     subgraph SG["shirabe / gate-support"]
         I11["Issue 11: status probe and token check"]
@@ -533,7 +562,8 @@ graph TD
     I5 --> I8
     I8 --> I9
     I9 --> I10
-    I7 --> I11
+    I7 --> I17
+    I17 --> I11
     I10 --> I11
     I11 --> I12
     I11 --> I13
@@ -548,7 +578,7 @@ graph TD
     classDef blocked fill:#fff9c4
 
     class I1 ready
-    class I2,I3,I4,I5,I6,I7,I8,I9,I10,I11,I12,I13,I14,I15,I16 blocked
+    class I2,I3,I4,I5,I6,I7,I8,I9,I10,I11,I12,I13,I14,I15,I16,I17 blocked
 ```
 
 **Legend**: Green = done, Blue = ready, Yellow = blocked
@@ -566,16 +596,21 @@ graph TD
    equality evidence: a real runner run passing on a commit whose hosted run
    is green and one failing on a deliberately broken commit, and for koto the
    clean-clone test run that no longer shows 37 failures.
-3. `shirabe/gate-support` (Issues 11 to 13). No workflow edits. Merges only
-   after both groups in step 2 have merged, and stops at Issue 11 if the
-   token check is refused.
-4. `koto/gate` (Issues 14 to 16). Ends with the last workflow-editing issue
+3. `shirabe/verify-step` (Issue 17). No workflow edits. Its own pull request,
+   after `shirabe/coverage` has merged: the runner becomes the verification
+   state's way of running covered checks, once, run by the workflow engine.
+4. `shirabe/gate-support` (Issues 11 to 13). No workflow edits. Merges only
+   after `koto/equality` and `shirabe/verify-step` have merged, so the post is
+   built on the wired step, and stops at Issue 11 if the token check is
+   refused.
+5. `koto/gate` (Issues 14 to 16). Ends with the last workflow-editing issue
    and merges with the gate dormant.
 
 **Merges gate the order.** Merging is the maintainer's step. Each group's
 branch is cut from the default branch once the groups it waits on have merged,
-so the work pauses four times for a merge: after `shirabe/runner`, after the
-two groups in step 2, after `shirabe/gate-support`, and after `koto/gate`. A
+so the work pauses five times for a merge: after `shirabe/runner`, after the
+two groups in step 2, after `shirabe/verify-step`, after
+`shirabe/gate-support`, and after `koto/gate`. A
 group is built, reviewed and green before it is offered for merge, and the two
 groups in step 2 are offered together, so each pause asks for as few merges as
 the order allows. The token check in Issue 11 needs the maintainer to have
