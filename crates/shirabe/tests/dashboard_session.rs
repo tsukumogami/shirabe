@@ -197,12 +197,16 @@ fn no_output_says_dispatched_by_hand_or_started_by_a_person() {
         "execute-no-dispatcher",
         "execute-bad-link",
         "execute-nothing",
+        // Error documents: an absent name and a usage error.
+        "execute-absent",
     ] {
         for args in [
             vec!["dashboard", "--session", name, "--json"],
             vec!["dashboard", "--session", name],
+            vec!["dashboard", "--json", "--session", name, "stray"],
         ] {
             let run = store.run(&args);
+            assert!(!run.stdout.is_empty() || !run.stderr.is_empty(), "{args:?}");
             let all = format!("{}{}", run.text(), run.stderr).to_lowercase();
             assert!(!all.contains("dispatched by hand"), "{args:?}");
             assert!(!all.contains("started by a person"), "{args:?}");
