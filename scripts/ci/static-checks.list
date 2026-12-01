@@ -62,6 +62,10 @@ check-cost-rows | pr,push | skills/*/scripts/*_test.sh,skills/*/check-skill.tsv,
 test | pr | scripts/coordination-gate-refs.sh,scripts/coordination-gate-refs_test.sh,skills/execute/scripts/testdata/rendered-body-*.md,.github/workflows/lifecycle.yml,.github/workflows/check-coordination-gate-refs.yml | - | bash scripts/coordination-gate-refs_test.sh
 check-tool-diagnostic-discards | pr | skills/**,references/tool-diagnostic-discards.md,scripts/check-tool-diagnostic-discards.sh,scripts/check-tool-diagnostic-discards_test.sh,.github/workflows/check-tool-diagnostic-discards.yml | - | bash scripts/check-tool-diagnostic-discards_test.sh
 check-evals | pr | skills/** | - | scripts/check-evals-exist.sh
+# The finding reader's suite, on fixture issues a stubbed gh serves: it needs
+# jq and no network. No workflow ran it before this entry (shirabe#2358), so
+# the record has no row for it; the paths are what the reader loads.
+misbehavior | pr | scripts/misbehavior.sh,scripts/misbehavior_test.sh,scripts/lib/misbehavior.jq,skills/coordinate/scripts/state-stored-set.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior_test.sh
 
 # -- the template checks ------------------------------------------------------
 interpolation | pr | skills/*/koto-templates/**,skills/*/scripts/**,scripts/**,.github/workflows/check-templates.yml | - | bash scripts/check-template-interpolation_test.sh && bash scripts/check-template-interpolation.sh

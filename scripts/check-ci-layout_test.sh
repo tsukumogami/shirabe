@@ -102,7 +102,8 @@ fi
 
 # pull_request_target alone is left out of the rule: the block's
 # cancel-in-progress is false for that event, so it would queue runs, not
-# cancel them. With pull_request beside it the workflow is asked as before.
+# cancel them. With pull_request beside it no block is right, and the
+# workflow fails with the block as without it.
 good "$T/target-only"
 workflow "$T/target-only" target.yaml "Target checks" 'on: [pull_request_target]'
 guard "$T/target-only"
@@ -115,10 +116,22 @@ fi
 good "$T/target-and-pr"
 workflow "$T/target-and-pr" target.yaml "Target checks" 'on: [pull_request_target, pull_request]'
 guard "$T/target-and-pr"
-if [ "$RC" -eq 1 ] && has "target.yaml: concurrency-block: " && [ "$(count ': concurrency-block: ')" -eq 1 ]; then
+if [ "$RC" -eq 1 ] && has "target.yaml: concurrency-block: the workflow runs on both pull_request and pull_request_target" \
+    && [ "$(count ': concurrency-block: ')" -eq 1 ]; then
     pass "a workflow triggered by pull_request_target and pull_request missing the block fails"
 else
     fail "pull_request_target with pull_request, no block (rc=$RC): $OUT"
+fi
+
+good "$T/target-and-pr-block"
+workflow "$T/target-and-pr-block" target.yaml "Target checks" 'on: [pull_request_target, pull_request]' "$GROUP"
+guard "$T/target-and-pr-block"
+if grep -qF "group: $GROUP" "$T/target-and-pr-block/target.yaml" && [ "$RC" -eq 1 ] \
+    && has "target.yaml: concurrency-block: the workflow runs on both pull_request and pull_request_target" \
+    && has "Give each event its own workflow file" && [ "$(count ': concurrency-block: ')" -eq 1 ]; then
+    pass "a workflow triggered by pull_request_target and pull_request fails with the standard block too: its target runs would queue"
+else
+    fail "the layout guard takes the standard block on a workflow of both pull_request and pull_request_target (rc=$RC): $OUT"
 fi
 
 # A changed expression, three ways: another group key, a block that never
@@ -290,6 +303,18 @@ else
     fail "job-level block on the workflow's group (rc=$RC): $OUT"
 fi
 
+# The same group spaced another way is the same group to GitHub.
+good "$T/job-deadlock-spaced"
+job_block "$T/job-deadlock-spaced" job-block.yml '${{github.workflow}}-${{ github.event.pull_request.number||github.run_id }}'
+guard "$T/job-deadlock-spaced"
+if grep -qF 'number||github.run_id' "$T/job-deadlock-spaced/job-block.yml" && [ "$RC" -eq 1 ] \
+    && has "job-block.yml: job-concurrency: job check has a concurrency block whose group is the workflow-level group" \
+    && [ "$(count ': job-concurrency: ')" -eq 1 ]; then
+    pass "a job-level block on the workflow-level group fails when only its white space differs"
+else
+    fail "the layout guard misses a job-level block on the workflow's group spaced another way (rc=$RC): $OUT"
+fi
+
 # The good directory's watchdog carries its own workflow-level block; a job
 # with a group of its own is no deadlock either.
 good "$T/job-own-group"
@@ -415,6 +440,39 @@ if [ "$RC" -eq 1 ] && has "scripts/orphan_test.sh: suite-coverage: the suite is 
     pass "a scripts/ suite and a nested skill suite that nothing runs fail, each named"
 else
     fail "orphan suites (rc=$RC): $OUT"
+fi
+
+# A suite anywhere in the tree has to be run by something: beside a hook, in
+# a skill's directory outside scripts/, at the root. Directories whose names
+# start with a dot, and build output, are not searched.
+outside() { # <root>: suites outside scripts/ and skills/<skill>/scripts/
+    mkdir -p "$1/hooks" "$1/skills/plan/legacy" "$1/.cache" "$1/target/debug" "$1/web/node_modules/pkg"
+    for suite in hooks/guard_test.sh skills/plan/legacy/import_test.sh root_test.sh \
+        .cache/copy_test.sh target/debug/built_test.sh web/node_modules/pkg/dep_test.sh; do
+        printf '#!/usr/bin/env bash\nexit 0\n' >"$1/$suite"
+    done
+}
+tree "$T/tree-outside"
+outside "$T/tree-outside"
+tree_guard "$T/tree-outside"
+if [ "$RC" -eq 1 ] && has "hooks/guard_test.sh: suite-coverage: the suite is run by no suite list" \
+    && has "skills/plan/legacy/import_test.sh: suite-coverage: " && has "root_test.sh: suite-coverage: " \
+    && [ "$(count ': suite-coverage: ')" -eq 3 ]; then
+    pass "a suite beside a hook, in a skill's directory outside scripts/ and at the root fails when nothing runs it; dot directories and build output are not searched"
+else
+    fail "the layout guard misses suites outside scripts/ and skills/*/scripts/ (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-outside-run"
+outside "$T/tree-outside-run"
+printf 'hooks | pr | * | - | bash hooks/guard_test.sh && bash root_test.sh\n' >>"$T/tree-outside-run/scripts/ci/static.list"
+printf 'workflow: .github/workflows/pr.yml\nskills/plan/legacy/import_test.sh\n' \
+    >"$T/tree-outside-run/scripts/bash-floor/legacy.list"
+tree_guard "$T/tree-outside-run"
+if [ "$RC" -eq 0 ] && has "3 list entries, 7 suites,"; then
+    pass "those suites pass once a list entry or a bash-floor list of an existing workflow runs them, and are counted"
+else
+    fail "suites outside scripts/ that a list runs (rc=$RC): $OUT"
 fi
 
 tree "$T/tree-no-gate"
