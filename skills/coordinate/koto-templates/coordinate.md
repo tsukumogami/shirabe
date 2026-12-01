@@ -4482,8 +4482,8 @@ when the conflict means two units disagree about something only a decision can
 settle. The escalation's shape is in `references/loop.md`; a re-dispatch writes
 its brief from `references/brief-template.md`.
 
-A worker that reported `cant_continue` (`wait`, "A worker that can't
-continue") hasn't failed its unit; it stopped at a handover. Redispatch the
+A worker that reported `cant_continue` (`references/loop.md`, "Handing
+over") hasn't failed its unit; it stopped at a handover. Redispatch the
 unit, with `"{{PLUGIN_ROOT}}/scripts/handoff-brief.sh" read --session <the
 worker's koto session>` in the new brief input's `read_first`, so the next
 worker starts from the stopped one's brief.
