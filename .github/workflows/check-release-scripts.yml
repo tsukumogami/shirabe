@@ -7,6 +7,8 @@ name: Check release scripts
 # runs against a stub niwa with no koto. after-release.sh runs the installs a
 # repository declares under `## After release`; its suite stubs koto, gh and
 # niwa, and reads this repository's own release extension.
+# head-ci.sh is the job-level read of every push run at one commit, which
+# /release's CI check and main-job-watch.yml run; its suite stubs gh.
 # release-koto-reader.sh, a release check, names the koto release the binary's
 # session reader is pinned to in crates/shirabe/Cargo.toml and Cargo.lock; its
 # suite runs on throwaway copies of the two files and on the repository's own.
@@ -126,6 +128,10 @@ jobs:
       - name: Run the after-release install tests (Linux)
         if: runner.os == 'Linux'
         run: bash skills/release/scripts/after-release_test.sh
+
+      - name: Run the head CI read tests (Linux)
+        if: runner.os == 'Linux'
+        run: bash skills/release/scripts/head-ci_test.sh
 
       - name: Run the koto session reader pin tests (Linux)
         if: runner.os == 'Linux'
