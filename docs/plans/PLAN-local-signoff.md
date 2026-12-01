@@ -13,7 +13,7 @@ split_rationale: |
 tracking_level: none
 upstream: docs/designs/DESIGN-local-signoff.md
 milestone: "Local signoff"
-issue_count: 17
+issue_count: 18
 ---
 
 # PLAN: Local signoff
@@ -227,7 +227,7 @@ written out in the design and in the guide Issue 16 delivers.
 - [ ] `scripts/check-bash-floor.sh` passes for every new script under `scripts/ci/`, each is listed wherever the floor check requires, and each has a shebang and a `_test.sh` or fixture beside it where the repository's convention calls for one. (R36)
 - [ ] The existing verification-map tests pass unchanged, and the map's `commands`, `entries`, `default`, `always_required` and `hosted` fields are left as they were. (R12)
 
-**Dependencies**: Blocked by <<ISSUE:5>>
+**Dependencies**: Blocked by <<ISSUE:18>>
 
 ### Issue 7: ci: call entry scripts from shirabe's workflows and run the drift check
 
@@ -519,6 +519,29 @@ written out in the design and in the guide Issue 16 delivers.
 
 **Dependencies**: Blocked by <<ISSUE:7>>
 
+### Issue 18: fix(local-ci): close the ways a local run can read green where a hosted run would not
+
+**Repo**: tsukumogami/shirabe
+
+**Group**: coverage
+
+**Goal**: Close the eight gaps a review of the merged runner reproduced, before any coverage is added on top of it and before a run counts for anything (Issue 17). This is the first work of the coverage group: Issue 6 starts after it. Each gap gets a test that is seen failing before its fix.
+
+**Acceptance Criteria**:
+
+- [ ] Per-unit reads fail closed. Every field the runner reads for a unit (its argument array, timeout, process bound, container, env, tools, class and the changed decision) comes from one checked read that asserts each field's type; any failure of that read marks the unit not run, never run with a field missing. The count of selected units is validated as a number, and a failed read of it stops the run with a non-zero exit instead of running no unit and exiting 0. Tests force each read to fail, including through a full temporary directory on bash 3.2, and show: a unit that fails under its env does not pass, a unit pinned at a version not installed does not pass, a container unit does not run on the host, and a failing neutral unit is not reported as not covered. (R1, R7)
+- [ ] Steps around a unit are not ignored. Until the runner executes `local_ci.setup`, the drift check reports any step that runs before a unit's step in the same job, and reports a job that runs more than one unit, so a hosted job whose earlier step changes the tree its unit sees cannot be declared as covered. Fixtures for both. (R19)
+- [ ] A workflow-only edit cannot pass. The drift check runs on the merged tree as part of every runner run that selects at least one unit (as an always-selected unit, or as a step before a pass counts), so a commit that changes a hosted step and leaves the map alone does not exit 0. A fixture commit that edits only a workflow step shows the run not passing and naming the finding. (R7, R19)
+- [ ] A tool only the tested commit adds does not change what an unchanged unit runs with. A unit's search path is built from the default branch's tools, or every unit is marked changed when the tools section differs; a fixture where the commit adds a tool whose directory holds a program named like a system one (for example `git`) shows the unchanged unit either running with the default path or reported as changed, and never passing silently under the added directory. (R5, R7)
+- [ ] A tool's probe cannot be a script from the tested tree. A probe whose program is a tree-relative path is refused in validation with a message, on both sides, and the cached read-back of probe answers from files is removed so nothing a probe or unit writes can answer for a tool. (R5)
+- [ ] The drift check allows only a listed set of `uses:` steps, and of `with:` keys on them, in a job that runs a unit: a tool-installing action not on the list, a checkout with `ref`, `submodules` or `lfs`, and any other action before the unit are findings. The list and its reasons are in the schema reference. Fixtures for each. (R19)
+- [ ] The caller's git configuration does not reach the tested tree. The runner's own git calls and both clones run with the global and system configuration off; a fixture with `core.autocrlf` set in the caller's global configuration shows a script in the tested tree with unchanged line endings. (R6)
+- [ ] The guide and the schema reference say what a run record is and is not: it is evidence of what an honest run did, the pristine source and the record directory are writable by the same user the units run as, so a record is not evidence against a hostile author, and the later gate relies on the signoff's creator and the pull request's author being the maintainer, not on the record resisting tampering. (R31)
+- [ ] An unknown key on a unit and a tool's `sha256` are compared, not dropped, when deciding whether a definition changed; and the guide's sentence about which fields are compared matches the code. (R7)
+- [ ] Every runner, drift-check and supervisor suite passes at the head, the new and edited suites pass under bash 3.2, and the change set edits no file under `.github/workflows`. (R36)
+
+**Dependencies**: Blocked by <<ISSUE:5>>
+
 ## Dependency Graph
 
 ```mermaid
@@ -531,6 +554,7 @@ graph TD
         I5["Issue 5: guide and seed coverage"]
     end
     subgraph SC["shirabe / coverage"]
+        I18["Issue 18: close the runner's known gaps"]
         I6["Issue 6: entry scripts and full coverage"]
         I7["Issue 7: workflow edits (shirabe)"]
     end
@@ -557,7 +581,8 @@ graph TD
     I2 --> I4
     I3 --> I5
     I4 --> I5
-    I5 --> I6
+    I5 --> I18
+    I18 --> I6
     I6 --> I7
     I5 --> I8
     I8 --> I9
@@ -578,7 +603,7 @@ graph TD
     classDef blocked fill:#fff9c4
 
     class I1 ready
-    class I2,I3,I4,I5,I6,I7,I8,I9,I10,I11,I12,I13,I14,I15,I16,I17 blocked
+    class I2,I3,I4,I5,I6,I7,I8,I9,I10,I11,I12,I13,I14,I15,I16,I17,I18 blocked
 ```
 
 **Legend**: Green = done, Blue = ready, Yellow = blocked
@@ -591,8 +616,11 @@ graph TD
 
 1. `shirabe/runner` (Issues 1 to 5). No workflow edits. The runner is usable
    in shirabe when this merges.
-2. `shirabe/coverage` (Issues 6 and 7) and `koto/equality` (Issues 8 to 10),
-   in parallel. Each ends with its one workflow-editing issue and carries the
+2. `shirabe/coverage` (Issue 18, then Issues 6 and 7, worked in that order
+   whatever their numbers) and `koto/equality` (Issues 8 to 10), in parallel.
+   Issue 18 closes the gaps a review of the merged runner found, so no
+   coverage is added on a runner that can read green where a hosted run would
+   not, and Issue 17 cannot start before it. Each ends with its one workflow-editing issue and carries the
    equality evidence: a real runner run passing on a commit whose hosted run
    is green and one failing on a deliberately broken commit, and for koto the
    clean-clone test run that no longer shows 37 failures.
