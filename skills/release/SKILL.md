@@ -220,11 +220,12 @@ All must pass before proceeding:
      failure or error. Stop and don't release from this commit, even while other
      legs are still queued.
    - Exit 3: nothing has failed, but the `pending:` lines name jobs still queued
-     or running. Not a failure: go on, and name the pending jobs in the Phase 2
-     summary.
+     or running. Not a failure, since a queued leg may wait hours for a shared
+     runner: go on, and name the pending jobs in the Phase 2 summary.
    - Exit 0: every job finished and none failed, or the commit has no push run
      at all (`no push run at this commit`, common for a squash-merge commit whose
-     CI ran on its pull request). Not a failure either.
+     CI ran on its pull request). Not a failure either. A commit that isn't
+     pushed has no push run too, so release only from a pushed HEAD.
    - Exit 2: the read itself failed. Stop and run it again; never read it as
      green.
 

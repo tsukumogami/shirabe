@@ -140,6 +140,8 @@ trap 'rm -rf "$TMPD"' EXIT
 # the number of runs waited on (for --watch) to $TMPD/waiting. Returns the
 # one-shot exit code.
 read_head() {
+    # A failed read leaves no report, so a stale one is never printed for it.
+    rm -f "$TMPD/report"
     : >"$TMPD/runs.raw"
     if ! gh api --method GET "repos/$REPO/actions/runs?head_sha=$SHA&event=push&per_page=100" \
             --paginate >"$TMPD/runs.raw" 2>"$TMPD/err"; then

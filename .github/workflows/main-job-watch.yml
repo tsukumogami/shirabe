@@ -9,9 +9,12 @@ name: Main job watch
 # This watches every push run at its own commit, job by job, through
 # skills/release/scripts/head-ci.sh --watch, and fails as soon as any job
 # there has failed, so the failure concludes in a run of its own while the run
-# that holds it may still be waiting on a macOS runner. It stops green once no
-# run with a macOS leg still has a non-macOS job going: a run with no macOS
-# leg concludes on its own, and it never waits on a queued macOS leg. The
+# that holds it may still be waiting on a macOS runner. It waits on a run with
+# no job listed yet, and on a run with a macOS leg whose non-macOS jobs are
+# still going or whose listed jobs all finished before the run did (a job that
+# `needs:` others is listed late), and stops green once none is left. A run
+# with no macOS leg concludes on its own, and it never waits on a queued macOS
+# leg. The
 # rules and the exit codes are in the script's header, and its harness pins
 # them. /release's CI check runs the same script on the commit it releases
 # from.
