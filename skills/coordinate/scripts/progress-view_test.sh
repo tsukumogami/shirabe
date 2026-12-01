@@ -5,6 +5,7 @@
 # code, and no commit hash.
 # Usage: bash skills/coordinate/scripts/progress-view_test.sh
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
 V="$HERE/progress-view.sh"
@@ -13,7 +14,7 @@ PASS=0 FAIL=0
 ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n%s\n' "$1" "${2-}"; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/progress-view-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+ktg_on_exit 'rm -rf "$T"'
 kinds() { printf '%s\n' "$1" | tail -n +3 | awk -F' \\| ' '{print $1}' | sed 's/^| //' | tr '\n' ','; }
 col() { printf '%s\n' "$1" | tail -n +3 | awk -F' \\| ' -v c="$2" '{print $c}' | tr '\n' ','; }
 
@@ -183,6 +184,17 @@ jq '.decisions[0].reason = " "' "$T/dec.json" > "$T/dec-noreason.json"
 refused "a decision row without its reason is refused" "recommendation and reason" "${MO[@]}" "$T/dec-noreason.json"
 jq '.decisions[0].recommendation = ""' "$T/dec.json" > "$T/dec-norec.json"
 refused "a decision row without its recommendation is refused" "recommendation and reason" "${MO[@]}" "$T/dec-norec.json"
+# An entry held by a question carries no Recommendation (shirabe#2306): its
+# cell names the question, with no empty option, and its reason when it has one.
+jq '.decisions[0] += {recommendation: "", reason: "", identity: "raiser-a/000000000002"}' "$T/dec.json" > "$T/dec-q.json"
+OUT=$(bash "$V" "${MO[@]}" "$T/dec-q.json" 2> "$T/err")
+grep -qF '| Blocked on you | Ship without the arm64 build? | N/A | N/A | decide | options and recommendation in question `raiser-a/000000000002` |' <<<"$OUT" \
+    && ok "a held entry with no recommendation names its question" || bad "a held entry with no recommendation names its question" "$OUT $(cat "$T/err")"
+grep -q 'recommended: ,' <<<"$OUT" && bad "no cell renders an empty option" "$OUT" || ok "no cell renders an empty option"
+jq '.decisions[0].reason = "the owner asked"' "$T/dec-q.json" > "$T/dec-q2.json"
+OUT=$(bash "$V" "${MO[@]}" "$T/dec-q2.json" 2> "$T/err")
+grep -qF 'options and recommendation in question `raiser-a/000000000002`, because the owner asked |' <<<"$OUT" \
+    && ok "  ... with its reason when it has one" || bad "  ... with its reason when it has one" "$OUT $(cat "$T/err")"
 
 # Pauses: a line above the table, the paused rows saying so, the table unchanged.
 jq '.pauses = [{standing: "s4", kind: "pause", on: "all", until: "time 2026-10-07T14:00Z", what: "x", owner: "the human", relayed_by: "the process owner", set: "2026-10-01T19:37Z", state: "in-force"},
@@ -206,6 +218,88 @@ grep -qF '| held by pause s4 |' <<<"$f2_rows" \
 NOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$F" 2> "$T/err")
 [ "$(head -1 <<<"$NOUT")" = "| Kind | Unit | Session | PR | Status | Next or needs |" ] \
     && ok "with no pause the table starts at its header" || bad "with no pause the table starts at its header" "$NOUT"
+grep -qF 'the table is undated: pass --session' "$T/err" \
+    && ok "without --session stderr says the table is undated" || bad "without --session stderr says the table is undated" "$(cat "$T/err")"
+
+# --session: the facts are dated by their own coord/pick.json write and read
+# stale once a record/meta write has a higher seq (the seat-progress design's
+# rule). A stub koto answers `context history` from files and logs each call.
+mkdir -p "$T/bin" "$T/hist"
+cat > "$T/bin/koto" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$STUB_DIR/calls"
+[ "$1 $2" = "context history" ] || exit 9
+[ "$3" = run-a ] || exit 1
+case "$4" in
+    coord/pick.json) cat "$STUB_DIR/pick.hist" ;;
+    record/meta) cat "$STUB_DIR/meta.hist" ;;
+    *) exit 9 ;;
+esac
+STUB
+chmod +x "$T/bin/koto"
+export STUB_DIR="$T/hist"
+if command -v sha256sum > /dev/null 2>&1; then SUM=$(sha256sum < "$F"); else SUM=$(shasum -a 256 < "$F"); fi
+SUM=${SUM%% *}
+# hist <file> <seq:time:hash>...: a history array, oldest first.
+hist() {
+    local out=$1; shift
+    printf '%s\n' "$@" | jq -R 'split("|") | {seq: (.[0] | tonumber), timestamp: .[1], writer: "agent", hash: .[2], size: 1, state: .[3]}' \
+        | jq -s . > "$out"
+}
+sv() { KOTO_BIN="$T/bin/koto" bash "$V" --merge-order plugin-sandbox,plugin-manifest --session run-a "$F" 2> "$T/err"; }
+rows() { printf '%s\n' "$1" | grep '^| ' | grep -vc '^| Kind |'; }
+
+# Fresh: the newest record/meta write is older than the facts.
+hist "$T/hist/pick.hist" "40|2026-11-28T10:00:00.000Z|0000|pick_facts" "100|2026-11-29T22:10:31.512Z|$SUM|pick_facts"
+hist "$T/hist/meta.hist" "90|2026-11-29T22:09:02.000Z|aa|record"
+: > "$T/hist/calls"
+FOUT=$(sv); RC=$?
+[ "$RC" = 0 ] && ok "fresh facts render with --session" || bad "fresh facts render with --session" "exit $RC: $(cat "$T/err")"
+[ "$(head -1 <<<"$FOUT")" = "Pick facts as of 2026-11-29 22:10 UTC." ] \
+    && ok "the first line dates the facts by their own write" || bad "the first line dates the facts" "$FOUT"
+[ "$(sed -n 3p <<<"$FOUT")" = "| Kind | Unit | Session | PR | Status | Next or needs |" ] \
+    && ok "a blank line separates the date from the table" || bad "a blank line separates the date from the table" "$FOUT"
+if grep -qF 'may be stale' <<<"$FOUT"; then bad "fresh facts carry no stale mark" "$FOUT"; else ok "fresh facts carry no stale mark"; fi
+[ "$(tail -n +3 <<<"$FOUT")" = "$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$F" 2>/dev/null)" ] \
+    && ok "fresh facts render the same rows as without --session" || bad "fresh facts render the same rows" "$FOUT"
+[ "$(sort "$T/hist/calls")" = "$(printf 'context history run-a coord/pick.json\ncontext history run-a record/meta')" ] \
+    && ok "the reads are two context histories of the run's own session" || bad "the reads" "$(cat "$T/hist/calls")"
+
+# Held at escalate: decision_raise wrote the record after the facts, and the
+# record kept changing while the escalation's render failed; pick_facts never
+# ran again.
+hist "$T/hist/meta.hist" "90|2026-11-29T22:09:02.000Z|aa|record" "120|2026-11-29T23:01:44.100Z|bb|decision_raise" "160|2026-11-30T09:15:00.000Z|cc|escalate"
+SOUT=$(sv); RC=$?
+[ "$RC" = 0 ] && ok "stale facts still render" || bad "stale facts still render" "exit $RC: $(cat "$T/err")"
+[ "$(head -1 <<<"$SOUT")" = "Pick facts as of 2026-11-29 22:10 UTC, may be stale: record changed after it, at 2026-11-29 23:01 UTC." ] \
+    && ok "a run held at escalate: the facts read stale, as of their write, since the first record write after them" \
+    || bad "a run held at escalate: the stale line" "$SOUT"
+NR=$(rows "$SOUT"); NM=$(grep -c '(may be stale) |' <<<"$SOUT")
+[ "$NR" -gt 0 ] && [ "$NR" = "$NM" ] && ok "every row's Status cell is marked (may be stale)" || bad "every row is marked" "$NR rows, $NM marked: $SOUT"
+grep -qF '| Waiting to be assigned | Feature 2: Plugin loader | N/A | N/A | waits on feature 1 (may be stale) |' <<<"$SOUT" \
+    && ok "a queued row's status keeps its words and adds the mark" || bad "a queued row's mark" "$SOUT"
+
+# A tie is never stale.
+hist "$T/hist/meta.hist" "100|2026-11-29T22:10:31.512Z|aa|pick_facts"
+if sv | grep -qF 'may be stale'; then bad "a tie is never stale" "$(sv)"; else ok "a tie is never stale"; fi
+# No record/meta write at all: fresh.
+echo '[]' > "$T/hist/meta.hist"
+[ "$(sv | head -1)" = "Pick facts as of 2026-11-29 22:10 UTC." ] && ok "a run with no record write reads fresh" || bad "no record write" "$(sv)"
+
+# The input must be the newest coord/pick.json the session wrote.
+hist "$T/hist/pick.hist" "100|2026-11-29T22:10:31.512Z|$SUM|pick_facts" "200|2026-11-30T10:00:00.000Z|ffff|pick_facts"
+ROUT=$(sv); RC=$?
+[ "$RC" = 65 ] && [ -z "$ROUT" ] && grep -qF 'not the newest coord/pick.json' "$T/err" \
+    && ok "an older copy of the facts is refused" || bad "an older copy is refused" "exit $RC: $ROUT $(cat "$T/err")"
+echo '[]' > "$T/hist/pick.hist"
+ROUT=$(sv); RC=$?
+[ "$RC" = 65 ] && grep -qF 'run-a holds no coord/pick.json' "$T/err" \
+    && ok "a session with no pick facts is refused" || bad "no pick facts" "exit $RC: $ROUT $(cat "$T/err")"
+ROUT=$(KOTO_BIN="$T/bin/koto" bash "$V" --merge-order plugin-sandbox,plugin-manifest --session run-b "$F" 2> "$T/err"); RC=$?
+[ "$RC" = 65 ] && grep -qF "koto can't read run-b's coord/pick.json history" "$T/err" \
+    && ok "a koto read that fails refuses the table" || bad "a failed koto read" "exit $RC: $ROUT $(cat "$T/err")"
+bash "$V" --session 'bad name' "$F" > /dev/null 2>&1; RC=$?
+[ "$RC" = 64 ] && ok "a malformed session name is a usage error" || bad "a malformed session name" "exit $RC"
 
 echo
 echo "progress-view: $PASS passed, $FAIL failed"

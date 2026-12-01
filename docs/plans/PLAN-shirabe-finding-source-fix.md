@@ -74,15 +74,15 @@ issues, and on step 2, whose `open` fails loudly where issues are disabled.
 
 **Acceptance Criteria**:
 
-- [ ] `misbehavior.sh read --finding <n> --json` on the product-closed fixture prints the record with its state re-derived as closed by product, and its close time is the fix's `merged_at`, not the issue's `closed_at`.
-- [ ] A further fixture, kept out of the window sets below, whose fix pull request merged but left the quoted line in the cited path doesn't read as closed by product, even with the GitHub issue itself closed.
-- [ ] A fixture whose body changed after its last audit comment is reported under `edited` and left out of every count; one whose first audit comment comes from an account without write access is reported under `foreign` and not counted.
-- [ ] `misbehavior.sh read --repo <fixture> --since <date> --until <date>` over the six fixtures prints `closed: 2`, `closed_product: 1`, `closed_local: 1`, `share_local: 0.5`, `dismissed: 1`, `share_dismissed` of one in three (0.33 to two places), `open: 1` and `bar: 0.25`, with the edited and stranger fixtures in neither `closed` nor `open`, and exits 1.
-- [ ] A second fixture set with three findings closed by product and one closed locally, and no dismissal, prints `share_local: 0.25` and exits 0; a window with nothing closed prints `share_local: null` and exits 0.
-- [ ] When the stubbed `gh` returns a rate limit, a result-cap hit or a truncated page, the read exits 2 and prints no partial count.
-- [ ] An issue that carries the `misbehavior/1` marker without the label is counted and reported under `unlabelled`.
-- [ ] `misbehavior.sh stopgaps` prints `keep=s<n> unreleased <owner/repo>` for a product-closed finding whose fix no published release holds, `keep=s<n> not-installed <owner/repo>` when a release holds it but the running version is older, `end=s<n>` once the fixture release list holds the merge commit and the running version is at or past that release, and `keep=s<n> local-close` for a locally closed finding.
-- [ ] Stated limit, carried for the milestone verdict: the record lives only in GitHub issues, so it works on GitHub hosts with issues enabled, and a misbehavior nobody opens as a finding appears in no count. The fixture sets' counts above come from their issues alone.
+- [x] `misbehavior.sh read --finding <n> --json` on the product-closed fixture prints the record with its state re-derived as closed by product, and its close time is the fix's `merged_at`, not the issue's `closed_at`.
+- [x] A further fixture, kept out of the window sets below, whose fix pull request merged but left the quoted line in the cited path doesn't read as closed by product, even with the GitHub issue itself closed.
+- [x] A fixture whose body changed after its last audit comment is reported under `edited` and left out of every count; one whose first audit comment comes from an account without write access is reported under `foreign` and not counted.
+- [x] `misbehavior.sh read --repo <fixture> --since <date> --until <date>` over the six fixtures prints `closed: 2`, `closed_product: 1`, `closed_local: 1`, `share_local: 0.5`, `dismissed: 1`, `share_dismissed` of one in three (0.33 to two places), `open: 1` and `bar: 0.25`, with the edited and stranger fixtures in neither `closed` nor `open`, and exits 1.
+- [x] A second fixture set with three findings closed by product and one closed locally, and no dismissal, prints `share_local: 0.25` and exits 0; a window with nothing closed prints `share_local: null` and exits 0.
+- [x] When the stubbed `gh` returns a rate limit, a result-cap hit or a truncated page, the read exits 2 and prints no partial count.
+- [x] An issue that carries the `misbehavior/1` marker without the label is counted and reported under `unlabelled`.
+- [x] `misbehavior.sh stopgaps` prints `keep=s<n> unreleased <owner/repo>` for a product-closed finding whose fix no published release holds, `keep=s<n> not-installed <owner/repo>` when a release holds it but the running version is older, `end=s<n>` once the fixture release list holds the merge commit and the running version is at or past that release, and `keep=s<n> local-close` for a locally closed finding.
+- [x] Stated limit, carried for the milestone verdict: the record lives only in GitHub issues, so it works on GitHub hosts with issues enabled, and a misbehavior nobody opens as a finding appears in no count. The fixture sets' counts above come from their issues alone.
 
 **Check**: From a clone, run the step's reader test with `PATH` set to put its stubbed `gh` first, then run `scripts/misbehavior.sh read --repo <fixture repo> --since 2026-12-01 --until 2026-12-28` the same way. Look for `closed: 2` and `share_local: 0.5` against `bar: 0.25` with exit 1, the edited fixture under `edited` and the stranger's under `foreign`.
 

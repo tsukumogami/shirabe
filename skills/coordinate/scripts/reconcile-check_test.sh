@@ -127,6 +127,7 @@ case "$name:$1:$2" in
     git:*) key=ls-remote ;;
     niwa:list:*) key=niwa-list ;;
     koto:request:get) key=koto-request ;;
+    koto:decisions:history) key=koto-history ;;
     board-verdict.sh:*) key=board ;;
     deferral-check.sh:*) key=deferral ;;
     *) echo "stub: unexpected call: $name $*" >&2; exit 99 ;;
@@ -406,6 +407,28 @@ serve koto-request 1 "$REQ_JSON"
 out=$(TMPDIR="$CASE/no-such-dir" run leg --return-path 'leg req1:deliver' 2>/dev/null)
 expect "with no private directory a read fails closed, not as not found" '.status == "not_verified" and (.reason | test("exit 125"))' "$out"
 [ -s "$CASE/log" ] && bad "with no private directory no read runs" "$(cat "$CASE/log")" || ok "with no private directory no read runs"
+
+echo "== question (shirabe#2306) =="
+QID=raiser-a/000000000002
+new_case question-open
+serve koto-history 1 '{"identity":"raiser-a/000000000002","open":true}'
+expect "an open question reads open" '.kind == "question" and .status == "ok" and .open == true and .outcome == ""' "$(run question --identity "$QID")"
+grep -q "^koto decisions history $QID\$" "$CASE/log" && ok "  ... with one koto decisions history read" || bad "  ... with one koto decisions history read" "$(cat "$CASE/log")"
+for o in answered settled withdrawn; do
+    new_case "question-$o"
+    serve koto-history 1 "{\"identity\":\"$QID\",\"open\":false,\"answer\":{\"session\":\"s\",\"id\":3,\"outcome\":\"$o\",\"text\":\"x\"}}"
+    expect "a question closed as $o reads closed, saying how" ".status == \"ok\" and .open == false and .outcome == \"$o\"" "$(run question --identity "$QID")"
+done
+new_case question-slow
+serve koto-history 1 '{"identity":"raiser-a/000000000002","open":true}'
+echo 4 > "$CASE/koto-history.sleep.1"
+expect "a read past its deadline is unknown, not open or closed" '.status == "not_verified" and .reason == "timed out after 1s" and (has("open") | not)' "$(DL=1 run question --identity "$QID")"
+new_case question-fails
+fail_with koto-history 1 2 '{"code":"decision_not_found"}'
+expect "a read koto refuses is unknown" '.status == "not_verified" and .reason == "koto could not read the question"' "$(run question --identity "$QID")"
+new_case question-bad
+expect "an identity that isn't one reaches no command" '.status == "not_verified"' "$(run question --identity '../x/1')"
+[ -s "$CASE/log" ] && bad "  ... making no call" "$(cat "$CASE/log")" || ok "  ... making no call"
 
 echo "== inventory =="
 # A real clone in a temp instance. ls-remote is served; every other git call
@@ -1039,7 +1062,7 @@ echo "== read-only =="
 ALL="$T/all.log"
 cat "$T"/case-*/log > "$ALL"
 [ "$(wc -l < "$ALL" | tr -d ' ')" -gt 40 ] && ok "the read-only check sees every case's calls" || bad "the read-only check sees every case's calls"
-ALLOW='^(gh pr view [0-9]+ --repo [^ ]+ --json [a-zA-Z,]+|gh pr list --repo [^ ]+ --head [^ ]+ --state all --json [a-z,]+|gh issue view [0-9]+ --repo [^ ]+ --json [a-z]+|gh api repos/[^ ]+ --jq .*|gh api repos/[^ ]+ --paginate --jq .*|gh api --method GET repos/[^ ]+|gh auth git-credential get|board-verdict\.sh --repo [^ ]+ --sha [0-9a-f]{40} --base [^ ]+|deferral-check\.sh --row-file [^ ]+ --run-start [^ ]+( --chain-start [^ ]+)?|niwa list --json|koto request get [a-z0-9_-]+|git --no-optional-locks -c core\.fsmonitor= -c core\.hooksPath=/dev/null -c protocol\.allow=never (-C / -c protocol\.https\.allow=always -c protocol\.file\.allow=always -c core\.askPass= -c credential\.interactive=false -c credential\.helper= -c credential\.https://github\.com\.helper= -c credential\.helper=!gh auth git-credential ls-remote --symref https://github\.com/[^ ]+\.git( refs/heads/[^ ]+)?|-C [^ ]+ (config --get remote\.origin\.url|rev-parse --path-format=absolute --git-common-dir --show-toplevel|cat-file --batch-check=.*|cat-file -e [0-9a-f]{40}\^\{commit\}|symbolic-ref -q HEAD|rev-parse --verify --quiet .*|rev-list --stdin --count|rev-list --walk-reflogs --count refs/stash|merge-base [0-9a-f]{40} [0-9a-f]{40}|diff --name-only -z [0-9a-f]{40} [0-9a-f]{40}|for-each-ref refs/heads refs/tags --format=.*|ls-files -z -s -v|hash-object --no-filters --stdin|ls-files -z --others --exclude-standard|ls-tree -r -z --full-tree HEAD|hash-object --no-filters --stdin-paths|worktree list --porcelain)))$'
+ALLOW='^(gh pr view [0-9]+ --repo [^ ]+ --json [a-zA-Z,]+|gh pr list --repo [^ ]+ --head [^ ]+ --state all --json [a-z,]+|gh issue view [0-9]+ --repo [^ ]+ --json [a-z]+|gh api repos/[^ ]+ --jq .*|gh api repos/[^ ]+ --paginate --jq .*|gh api --method GET repos/[^ ]+|gh auth git-credential get|board-verdict\.sh --repo [^ ]+ --sha [0-9a-f]{40} --base [^ ]+|deferral-check\.sh --row-file [^ ]+ --run-start [^ ]+( --chain-start [^ ]+)?|niwa list --json|koto request get [a-z0-9_-]+|koto decisions history [A-Za-z0-9][A-Za-z0-9._-]*/[0-9]{12}|git --no-optional-locks -c core\.fsmonitor= -c core\.hooksPath=/dev/null -c protocol\.allow=never (-C / -c protocol\.https\.allow=always -c protocol\.file\.allow=always -c core\.askPass= -c credential\.interactive=false -c credential\.helper= -c credential\.https://github\.com\.helper= -c credential\.helper=!gh auth git-credential ls-remote --symref https://github\.com/[^ ]+\.git( refs/heads/[^ ]+)?|-C [^ ]+ (config --get remote\.origin\.url|rev-parse --path-format=absolute --git-common-dir --show-toplevel|cat-file --batch-check=.*|cat-file -e [0-9a-f]{40}\^\{commit\}|symbolic-ref -q HEAD|rev-parse --verify --quiet .*|rev-list --stdin --count|rev-list --walk-reflogs --count refs/stash|merge-base [0-9a-f]{40} [0-9a-f]{40}|diff --name-only -z [0-9a-f]{40} [0-9a-f]{40}|for-each-ref refs/heads refs/tags --format=.*|ls-files -z -s -v|hash-object --no-filters --stdin|ls-files -z --others --exclude-standard|ls-tree -r -z --full-tree HEAD|hash-object --no-filters --stdin-paths|worktree list --porcelain)))$'
 off=$(grep -vE "$ALLOW" "$ALL" || true)
 [ -z "$off" ] && ok "every call matches the read allowlist" || bad "every call matches the read allowlist" "$off"
 # --method is allowed only as `--method GET`, the merge check's reads.
