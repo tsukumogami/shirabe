@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   /work-on's light review level almost never fires. The shipped rules let a
   change reach it only when every path is documentation or a test, every
@@ -52,7 +52,7 @@ upstream: docs/prds/PRD-lighter-work-on-runs.md
 
 ## Status
 
-Accepted
+Planned
 
 ## Context and Problem Statement
 
