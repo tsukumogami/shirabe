@@ -14,7 +14,8 @@ goals: |
   pull request that passed the local run on a platform skips the hosted jobs
   that run covers, while fork pull requests and unsigned pull requests get every
   hosted job they get today.
-upstream: docs/briefs/BRIEF-local-signoff.md
+absorbed:
+  - docs/briefs/BRIEF-local-signoff.md
 ---
 
 # PRD: Local signoff
@@ -22,6 +23,36 @@ upstream: docs/briefs/BRIEF-local-signoff.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-local-signoff](docs/briefs/BRIEF-local-signoff.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because a test run on a contributor's machine can't be
+trusted to say what hosted CI will say about a commit in koto or shirabe, so
+failures a workstation could have found wait in the hosted queue, and no local
+result is good enough to stand in for a hosted job. The brief traced that to
+four gaps: the local run reaches a small part of what hosted CI runs, builds
+with a different compiler, tests a different tree, and runs in a different
+environment. This document's Problem Statement states them in full, with the
+measurements.
+
+The outcome it asked for is a contributor who runs one command and learns what
+hosted CI would say, an equality that a hosted check keeps from drifting, and,
+in koto only, a maintainer whose passed local run on a platform lets the hosted
+jobs it covers be skipped while everyone else sees no change. Those are the
+Goals. Its six journeys (an agent about to push, the maintainer signing off on
+Linux, the maintainer on a Mac, an outside contributor with a fork, a
+contributor adding a hosted check, the maintainer turning the gate on) are the
+first six User Stories; three more were added for the risks the gate brings.
+
+Its boundary fixed the order (the local run and its coverage first and usable
+alone, the koto gate last), gave every covered check a platform class, and kept
+out a gate for shirabe, macOS signoffs for shirabe's and niwa's macOS jobs, any
+change in niwa, containerized Linux runs on macOS, applying repository
+settings, and the work on job count and run cancellation. Those are this
+document's Requirements and Out of Scope, which also carry the wait-time
+thresholds for the later shirabe decision.
 
 ## Problem Statement
 
