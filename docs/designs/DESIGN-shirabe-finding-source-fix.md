@@ -33,6 +33,7 @@ rationale: |
   check every route reads puts the refusal in a single place. Folding into
   existing states, a coordinate-record section, Standing rows, the findings
   ledger and a work-on gate were weighed and rejected.
+upstream: docs/briefs/BRIEF-shirabe-finding-source-fix.md
 ---
 
 # DESIGN: Closing a misbehavior finding at its source
