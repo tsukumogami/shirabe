@@ -133,7 +133,7 @@ written out in the design and in the guide Issue 16 delivers.
 
 **Group**: runner
 
-**Goal**: Make every unit the runner starts run under a stated, allow-listed environment with checked tool pins, optional container isolation and bounded workstation use, and make the runner's own state handling safe, leaving no trace outside its throwaway directory.
+**Goal**: Make every unit the runner starts run under a stated, allow-listed environment with checked tool pins, optional container isolation and bounded workstation use, and make the runner's own state handling safe, leaving no trace outside its throwaway directory. This builds on `scripts/local-ci.sh` and `scripts/local-ci/tree.sh` as Issue 2 left them: the runner already takes `--ref`, `--commit --unpushed`, `--unit` and `--list`, exits 0, 1, 2, 10, 11, 12 or 13 (130 or 143 when interrupted), keeps its run directory under `$XDG_CACHE_HOME/shirabe/local-ci/runs`, clones with hooks and templates off, refuses a default-branch map that names another repository, takes a unit declared on both sides of the merge whole from the default branch, and prints per-platform units as `<id>@linux` and `<id>@macos` lines. Tests override the platform with `LOCAL_CI_PLATFORM` and the remote with `LOCAL_CI_GITHUB_URL`. Still to add here: the `env -i` allow-list, tool pins, containers, slots, the disk check, the JSON record, the refusal to run as root, and the unit row's reason, tools, env and container fields. New suites go in `scripts/bash-floor/work-on.list` beside Issue 2's.
 
 **Acceptance Criteria**:
 
