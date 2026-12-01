@@ -2083,6 +2083,136 @@ else
     fail "--list, slice 1/2 (rc=$RC) listed [$LISTED]: $OUT"
 fi
 
+# -- What a suite starts with, and the runner it starts through -------------------
+# A suite is a background job of the check, and a bash without job control
+# starts one with SIGINT and SIGQUIT ignored; bash 3.2 and 5.3 hand the
+# ignores on to what the job starts. The check starts each suite through the
+# suite runner library's suite_run_direct, which gives both back. The suite
+# signals a `sleep` it started under `set -m` (which hands the child the
+# suite's own dispositions) and records how it ended: 130 and 131 are a child
+# killed by SIGINT and by SIGQUIT, `ignored` one the signal left running.
+SIGNAL_MARKS="$WORK/signal-marks"
+export SIGNAL_MARKS
+signal_tree() {
+    new_tree
+    mkdir -p "$ROOT/skills/demo/scripts"
+    cat > "$ROOT/skills/demo/scripts/starts_test.sh" <<'EOF'
+ulimit -c 0 2>/dev/null
+sent() {
+    local p i=0
+    set -m
+    sleep 30 &
+    p=$!
+    set +m
+    while [ $i -lt 50 ]; do
+        case "$(ps -o comm= -p "$p" 2>/dev/null)" in *sleep*) break ;; esac
+        sleep 0.1
+        i=$((i + 1))
+    done
+    kill -"$1" "$p"
+    i=0
+    while kill -0 "$p" 2>/dev/null && [ $i -lt 15 ]; do sleep 0.1; i=$((i + 1)); done
+    if kill -0 "$p" 2>/dev/null; then
+        kill -KILL "$p"
+        wait "$p" 2>/dev/null
+        echo "$2=ignored" >> "$SIGNAL_MARKS"
+    else
+        wait "$p" 2>/dev/null
+        echo "$2=$?" >> "$SIGNAL_MARKS"
+    fi
+}
+sent INT int
+sent QUIT quit
+echo "args=$*" >> "$SIGNAL_MARKS"
+EOF
+    : > "$SIGNAL_MARKS"
+}
+signal_tree
+run_check
+GOT=$(tr '\n' ' ' < "$SIGNAL_MARKS" | sed 's/ $//')
+if [ "$RC" = 0 ] && [ "$GOT" = "int=130 quit=131 args=" ]; then
+    pass "a suite starts with SIGINT and SIGQUIT at their defaults (a child sent each exits 130 and 131)"
+else
+    fail "a suite's signals (rc=$RC): got [$GOT], want [int=130 quit=131 args=]"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+# The same suite started the way the check started suites before, from a
+# plain background subshell, where this bash hands the ignores on: the case
+# above is what fails without suite_run_direct. A bash that does not hand
+# them on (5.2) shows nothing here, and the case says so.
+: > "$SIGNAL_MARKS"
+( "$BASH_BIN" "$ROOT/skills/demo/scripts/starts_test.sh" </dev/null >/dev/null 2>&1 ) &
+wait "$!"
+GOT=$(tr '\n' ' ' < "$SIGNAL_MARKS" | sed 's/ $//')
+case "$GOT" in
+    "int=ignored quit=ignored args=")
+        pass "  ... and started from a plain background subshell the same suite has both ignored, on this bash" ;;
+    "int=130 quit=131 args=")
+        pass "  ... (this bash does not hand a background job's ignores on, so the plain start shows no difference here)" ;;
+    *) fail "the plain background start: got [$GOT]" ;;
+esac
+
+# On such a bash the run above can't tell the two starts apart, so the launch
+# itself is read too: the one line that starts a suite goes through
+# suite_run_direct, and no line starts one with a bare `bash "${suites[...`.
+if grep -Eq '^[[:space:]]*suite_run_direct bash .*"\$\{suites\[\$i\]\}"' "$CHECK_SH" \
+    && ! grep -Eq '^[[:space:]]*bash "\$\{suites\[' "$CHECK_SH"; then
+    pass "check-skill.sh starts a suite through suite_run_direct, and nowhere with a bare bash"
+else
+    fail "check-skill.sh's launch line does not go through suite_run_direct"
+fi
+
+# A skill's row of scripts/ci/skill-paths.tsv may name the runner its suites
+# start through. The stand-in runner records its arguments and runs the suite.
+runner_table() { # runner_table <runner field>
+    signal_tree
+    mkdir -p "$ROOT/scripts/ci"
+    cat > "$ROOT/scripts/wrap.sh" <<'EOF'
+echo "wrap $*" >> "$SIGNAL_MARKS"
+for last in "$@"; do :; done
+exec bash "$last" via-wrap
+EOF
+    printf '# skill\trunner\tjobs\tpaths\nother\tscripts/nope.sh\tw/j\tskills/other/**\ndemo\t%s\tw/j\tskills/demo/**\n' "$1" \
+        > "$ROOT/scripts/ci/skill-paths.tsv"
+}
+runner_table "scripts/wrap.sh --suite"
+run_check
+if [ "$RC" = 0 ] && grep -qxF "wrap --suite skills/demo/scripts/starts_test.sh" "$SIGNAL_MARKS" \
+    && grep -qxF "args=via-wrap" "$SIGNAL_MARKS" && grep -qxF "int=130" "$SIGNAL_MARKS" \
+    && out_has "check-skill: each suite starts through bash scripts/wrap.sh --suite" \
+    && out_has "ok: bash skills/demo/scripts/starts_test.sh"; then
+    pass "a runner on the skill's row: each suite starts as bash <runner> <suite>, signals at their defaults"
+else
+    fail "a runner on the skill's row (rc=$RC): $(tr '\n' ' ' < "$SIGNAL_MARKS")"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+runner_table "-"
+run_check
+if [ "$RC" = 0 ] && grep -qxF "args=" "$SIGNAL_MARKS" && ! grep -q '^wrap' "$SIGNAL_MARKS" \
+    && ! out_has "each suite starts through"; then
+    pass "a row whose runner is - starts each suite with bash"
+else
+    fail "a - runner (rc=$RC): $(tr '\n' ' ' < "$SIGNAL_MARKS")"
+fi
+runner_table "scripts/missing.sh"
+run_check
+expect "a runner that is not a file is refused before any suite starts" 2 \
+    "the runner of demo, scripts/missing.sh, is not a file"
+[ ! -s "$SIGNAL_MARKS" ] || fail "  ... but a suite ran"
+for bad in '/bin/echo' '../wrap.sh' 'scripts/wrap.sh;id' '-c id'; do
+    runner_table "$bad"
+    run_check
+    if [ "$RC" = 2 ] && [ ! -s "$SIGNAL_MARKS" ] && out_has "the runner of demo"; then
+        pass "a runner [$bad] is refused before any suite starts"
+    else
+        fail "a runner [$bad] (rc=$RC): $OUT"
+    fi
+done
+runner_table "scripts/missing.sh"
+OUT=$(cd "$WORK" && SKILL_GATE_PART=checks CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" "$BASH_BIN" "$CHECK_SH" demo 2>&1)
+RC=$?
+expect "the checks part starts no suite, so it reads no runner" 0 "check-skill: demo passed"
+
 echo ""
 echo "check-skill_test: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

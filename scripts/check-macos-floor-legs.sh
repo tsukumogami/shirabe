@@ -53,6 +53,20 @@
 #         (shirabe#1342). No pull request run has a macOS leg to restart, so
 #         the trigger's types are not checked when every such job takes it.
 #     These are the one copies of the two expressions.
+#     A job that runs on macOS alone, its suites' Linux run being the skill
+#     gate's or a suite list's, has no Linux leg for a matrix to keep. It
+#     takes `runs-on: macos-latest`, no `os` in its matrix, and one of two
+#     job-level conditions that do what the two matrices do: DRAFT_IF, which
+#     skips the job while the pull request is a draft (the trigger must then
+#     list PR_TYPES, as for DRAFT_MATRIX), or PUSH_ONLY_IF, which skips it on
+#     every pull request run. Any other condition, or none, fails as a fixed
+#     macOS runner always has.
+#
+# A job counts for the last two rules when it runs a floor script, or when a
+# step that can run on macOS makes a floor call that names its suite, so a
+# job left with its floor call alone is still held to the concurrency block
+# and the draft rule. A floor call whose suite is named at run time
+# (macos-floor.yml's, which no pull request starts) does not make it one.
 #
 # Not suite runs, so not checked: `bash -c`, and an installer piped into
 # `| bash`.
@@ -216,8 +230,30 @@ DRAFT_MATRIX = (
 PUSH_ONLY_MATRIX = (
     "${{ fromJSON(github.event_name == 'pull_request'"
     " && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}")
+# A job that runs on macOS alone, its Linux work done elsewhere (the skill
+# gate, a suite list), has no Linux leg for a matrix to keep: its runner is
+# macos-latest, its matrix names no `os`, and one of these two job-level
+# conditions does what the two matrices above do. DRAFT_IF skips the job
+# while the pull request is a draft, and needs PR_TYPES as DRAFT_MATRIX does;
+# PUSH_ONLY_IF skips it on every pull request run. The condition is the same
+# for every slice of a sliced job, so it skips all of them or none.
+DRAFT_IF = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+PUSH_ONLY_IF = "github.event_name != 'pull_request'"
+MACOS_ONLY_RUNNER = "macos-latest"
 # Naming any type replaces GitHub's default three, so they are listed too.
 PR_TYPES = ["opened", "synchronize", "reopened", "ready_for_review"]
+
+
+def macos_only_condition(job):
+    """DRAFT_IF or PUSH_ONLY_IF when the job is in the macOS-only shape with
+    that condition, else None."""
+    matrix = (job.get("strategy") or {}).get("matrix")
+    if isinstance(matrix, dict) and "os" in matrix:
+        return None
+    if job.get("runs-on") != MACOS_ONLY_RUNNER:
+        return None
+    cond = job.get("if")
+    return cond if cond in (DRAFT_IF, PUSH_ONLY_IF) else None
 
 
 def pull_request_trigger(wf):
@@ -241,6 +277,8 @@ for job_name, job in (wf.get("jobs") or {}).items():
     if "macos" not in where:
         continue
     runs_suites = False
+    # The suites its floor calls name, in steps that can run on macOS. A job
+    # with one runs a suite there even when no line names a floor script.
     floor_suites = set()
     linux_suites = []  # (step name, floor script) run by Linux-only steps
     for index, step in enumerate(job.get("steps") or []):
@@ -298,7 +336,7 @@ for job_name, job in (wf.get("jobs") or {}).items():
                     violations.append((job_name, name, script,
                         "a floor script run outside the floor runner gets whatever bash "
                         "runs it, and " + BASH5))
-    if runs_suites:
+    if runs_suites or floor_suites:
         suite_jobs.append(job_name)
     if runs_suites and not floor_suites:
         violations.append((job_name, "(whole job)", "no floor step",
@@ -338,7 +376,11 @@ if suite_jobs and on_pull_request:
         job = wf["jobs"][job_name]
         matrix = (job.get("strategy") or {}).get("matrix")
         os_expr = matrix.get("os") if isinstance(matrix, dict) else None
-        if (os_expr not in (DRAFT_MATRIX, PUSH_ONLY_MATRIX)
+        alone = macos_only_condition(job)
+        if alone is not None:
+            if alone == PUSH_ONLY_IF:
+                push_only += 1
+        elif (os_expr not in (DRAFT_MATRIX, PUSH_ONLY_MATRIX)
                 or job.get("runs-on") != "${{ matrix.os }}"):
             draft_problems.append(
                 f"{label}: draft: job {job_name} runs shell suites on macOS for a draft pull "
@@ -346,7 +388,12 @@ if suite_jobs and on_pull_request:
                 f"      os: {DRAFT_MATRIX}\n"
                 "    so the macOS leg waits until the pull request is ready, or with\n"
                 f"      os: {PUSH_ONLY_MATRIX}\n"
-                "    so it runs on the push to main and never on a pull request")
+                "    so it runs on the push to main and never on a pull request; or, for a "
+                "job that runs on macOS alone\n"
+                f"    (runs-on: {MACOS_ONLY_RUNNER}, no os in its matrix), give the job\n"
+                f"      if: {DRAFT_IF}\n"
+                "    or\n"
+                f"      if: {PUSH_ONLY_IF}")
         elif os_expr == PUSH_ONLY_MATRIX:
             push_only += 1
     missing = [t for t in PR_TYPES if t not in (pr_types or [])]

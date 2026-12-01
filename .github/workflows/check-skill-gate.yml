@@ -17,10 +17,20 @@ name: Check skill gate
 # runs the cases against the tree's shirabe too. The Linux legs run it under bash 5,
 # the macOS legs as the skill-gate floor suite on bash 3.2.
 #
-# test-check-skill runs the suites of check-skill.sh and skill-gate.sh, which
-# build throwaway skills and repositories with stand-in shirabe, koto, claude,
-# check-skill.sh and script-cases.py. The shape checker's suite runs in the
-# build-and-test job, as the test-evals-shape entry of
+# skill-gate-suites' Linux legs are the one place a skill's script suites run
+# on Linux: the workflows that ran one skill's suites each keep only their
+# macOS legs. So the suites part selects a skill on more than its own
+# directory, by the path filter that skill's workflow had
+# (scripts/ci/skill-paths.tsv), and runs a suite the way that workflow did:
+# coordinate's through its offline runner, work-on's through run-suites.sh,
+# with the checkout's shirabe on PATH. Its step summary lists every skill
+# suite of the slice, the ones the change doesn't reach as `skipped`.
+#
+# test-check-skill runs the suites of check-skill.sh and skill-gate.sh on the
+# macOS floor; they build throwaway skills and repositories with stand-in
+# shirabe, koto, claude, check-skill.sh and script-cases.py. On Linux those
+# two suites, and the shape checker's, run in the build-and-test job, as the
+# test-check-skill and test-evals-shape entries of
 # scripts/ci/build-and-test.list. None of them needs a model or a secret.
 #
 # Read-only: the jobs run shell from the pull request's own tree, as the
@@ -59,6 +69,28 @@ on:
       - 'references/**'
       - 'koto-templates/**'
       - 'scripts/bash-floor/skill-gate.list'
+      # The suites job is the one Linux runner of every skill's script
+      # suites, and selects a skill on the path filter its own workflow had
+      # (scripts/ci/skill-paths.tsv). These are the globs of that table the
+      # lists above don't already cover; scripts/check-ci-layout.sh fails a
+      # table row this filter would not start the job for.
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.claude/shirabe-extensions/release.md'
+      - '.claude/shirabe-extensions/verification-map.json'
+      - '.claude/shirabe-extensions/work-on.md'
+      - 'docs/guides/doc-validation.md'
+      - '.github/workflows/check-comp-scripts.yml'
+      - '.github/workflows/check-coordinate-scripts.yml'
+      - '.github/workflows/check-coordinate-reconcile-scripts.yml'
+      - '.github/workflows/check-deliver-scripts.yml'
+      - '.github/workflows/check-execute-scripts.yml'
+      - '.github/workflows/check-explore-scripts.yml'
+      - '.github/workflows/check-plan-scripts.yml'
+      - '.github/workflows/check-release-scripts.yml'
+      - '.github/workflows/check-scope-scripts.yml'
+      - '.github/workflows/check-work-on-scripts.yml'
   push:
     branches: [main]
     # Must match the pull_request paths list above. A merge cancels the pull
@@ -81,6 +113,23 @@ on:
       - 'references/**'
       - 'koto-templates/**'
       - 'scripts/bash-floor/skill-gate.list'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.claude/shirabe-extensions/release.md'
+      - '.claude/shirabe-extensions/verification-map.json'
+      - '.claude/shirabe-extensions/work-on.md'
+      - 'docs/guides/doc-validation.md'
+      - '.github/workflows/check-comp-scripts.yml'
+      - '.github/workflows/check-coordinate-scripts.yml'
+      - '.github/workflows/check-coordinate-reconcile-scripts.yml'
+      - '.github/workflows/check-deliver-scripts.yml'
+      - '.github/workflows/check-execute-scripts.yml'
+      - '.github/workflows/check-explore-scripts.yml'
+      - '.github/workflows/check-plan-scripts.yml'
+      - '.github/workflows/check-release-scripts.yml'
+      - '.github/workflows/check-scope-scripts.yml'
+      - '.github/workflows/check-work-on-scripts.yml'
 
 permissions:
   contents: read
@@ -94,13 +143,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # macOS only: on Linux the two suites are the test-check-skill entry of
+  # scripts/ci/build-and-test.list.
   test-check-skill:
-    strategy:
-      matrix:
-        # No macOS leg while the pull request is a draft (shirabe#1300);
-        # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
-    runs-on: ${{ matrix.os }}
+    # macOS only, and not while the pull request is a draft (shirabe#1300);
+    # scripts/check-macos-floor-legs.sh holds the one copy of this line.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -122,19 +171,11 @@ jobs:
           command -v koto
           scripts/assert-koto-floor.sh
 
-      - name: Run the suite (Linux)
-        if: runner.os == 'Linux'
-        run: bash scripts/check-skill_test.sh
-
-      - name: Run the skill-gate suite (Linux)
-        if: runner.os == 'Linux'
-        run: bash scripts/skill-gate_test.sh
-
       # A bare `bash` on a macOS runner is Homebrew's bash 5; only /bin/bash
       # is 3.2 (shirabe#416), and the runner is the one way onto it. The
-      # check-skill floor suite holds both suites above.
+      # check-skill floor suite holds check-skill_test.sh and
+      # skill-gate_test.sh.
       - name: Run the suite on the bash 3.2 floor (macOS, system bash)
-        if: runner.os == 'macOS'
         run: scripts/check-bash-floor.sh --backend system check-skill
 
   # The pull request gate's script suites: check-skill.sh's step 4 for each
@@ -184,6 +225,45 @@ jobs:
         run: |
           command -v koto
           scripts/assert-koto-floor.sh
+
+      # The Linux legs are the one place a skill's suites run on Linux, so
+      # they get what the skills' own workflows gave them. The scope
+      # substrate, work-on and coordinate engine jobs built shirabe from the
+      # checkout and put a copy on PATH: suites such as
+      # skills/scope/scripts/scope-substrate_test.sh look for `shirabe`
+      # there and skip with exit 0 without it, which would report green
+      # having asserted nothing. The copy sits outside the checkout, as it
+      # did in those jobs. No step sets SHIRABE_BIN: check-skill.sh finds the
+      # build this step leaves in target/release and exports it to the
+      # suites.
+      - name: Install Rust toolchain (Linux)
+        if: runner.os == 'Linux'
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8  # stable
+
+      - name: Build and install shirabe (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --release --locked -p shirabe
+          mkdir -p "$RUNNER_TEMP/skill-gate-bin"
+          install -m 0755 target/release/shirabe "$RUNNER_TEMP/skill-gate-bin/shirabe"
+          echo "$RUNNER_TEMP/skill-gate-bin" >> "$GITHUB_PATH"
+
+      # A suite that lacks a tool skips with exit 0, so the tools the former
+      # jobs asserted are asserted here: jq, which most suites read koto's
+      # answers with; the shirabe on PATH; and a koto with
+      # `init --supersede`, without which the coordinate takeover suites run
+      # only their refusal.
+      - name: Assert the suites' tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          command -v jq
+          command -v shirabe
+          shirabe --version
+          koto version
+          case "$(koto init --help)" in
+            *--supersede*) ;;
+            *) echo "::error::this koto has no init --supersede, so the takeover suites would run only their refusal"; exit 1 ;;
+          esac
 
       # The gate diffs HEAD against SKILL_GATE_BASE, which this step writes to
       # the job's environment. On a pull request the checkout is the merge

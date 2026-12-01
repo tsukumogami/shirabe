@@ -888,6 +888,171 @@ else
     fail "malformed record row (rc=$RC): $OUT"
 fi
 
+# --- The skill gate's path table (rule skill-paths) --------------------------
+#
+# gated <root> [<row's globs>] [<row's jobs>] [<runner>] [<skill>]: the good
+# tree with one more recorded job, of a workflow that is gone and whose
+# suites the skill gate runs, and a table row that answers for it.
+PLAN_GLOBS='skills/plan/**,scripts/lib/**'
+gated() {
+    local root=$1
+    tree "$root"
+    row check-plan-scripts.yml test-plan pr,push "$PLAN_GLOBS" = - >>"$root/scripts/ci/former-filters.tsv"
+    printf '# skill\trunner\tjobs\tpaths\n%s\t%s\t%s\t%s\n' "${5:-plan}" "${4:--}" \
+        "${3:-check-plan-scripts/test-plan}" "${2:-$PLAN_GLOBS}" >"$root/scripts/ci/skill-paths.tsv"
+}
+# gate_workflow <root> <on block>: a workflow that runs the gate in a step of
+# its own, with the triggers and path filters given.
+gate_workflow() {
+    {
+        printf 'name: Gate\n%s\npermissions:\n  contents: read\n' "$2"
+        printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "$GROUP" "$CANCEL"
+        printf 'jobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps:\n'
+        printf '      - run: bash scripts/skill-gate.sh\n'
+    } >"$1/.github/workflows/gate.yml"
+}
+
+gated "$T/gated-good"
+tree_guard "$T/gated-good"
+if [ "$RC" -eq 0 ] && has "6 recorded jobs, layout rules hold"; then
+    pass "a job whose workflow is gone is answered for by the path table's row, with the gate run from a list"
+else
+    fail "gated tree (rc=$RC): $OUT"
+fi
+
+gated "$T/gated-no-table"
+rm "$T/gated-no-table/scripts/ci/skill-paths.tsv"
+tree_guard "$T/gated-no-table"
+if [ "$RC" -eq 1 ] && has "check-plan-scripts.yml: recorded-job: the record holds job test-plan and the workflow is gone" \
+    && has "no row of scripts/ci/skill-paths.tsv names check-plan-scripts/test-plan"; then
+    pass "the same job with no row in the table fails recorded-job, naming the row that would answer"
+else
+    fail "gated tree with no table (rc=$RC): $OUT"
+fi
+
+gated "$T/gated-narrow" 'skills/plan/**'
+tree_guard "$T/gated-narrow"
+if [ "$RC" -eq 1 ] && has "scripts/ci/skill-paths.tsv: skill-paths: the row of plan is narrower than the recorded filter of job check-plan-scripts/test-plan: no glob of the row matches scripts/lib/**" \
+    && [ "$(count ': skill-paths: ')" -eq 1 ]; then
+    pass "a row narrower than the recorded filter fails, naming the glob it lost"
+else
+    fail "narrow row (rc=$RC): $OUT"
+fi
+
+gated "$T/gated-wide" 'skills/**,scripts/**,docs/x.md'
+tree_guard "$T/gated-wide"
+if [ "$RC" -eq 0 ]; then
+    pass "a row wider than the recorded filter passes"
+else
+    fail "wide row (rc=$RC): $OUT"
+fi
+
+gated "$T/gated-unknown-job" "$PLAN_GLOBS" 'check-plan-scripts/test-plan,check-plan-scripts/renamed'
+tree_guard "$T/gated-unknown-job"
+if [ "$RC" -eq 1 ] && has "skill-paths: the row of plan names job check-plan-scripts/renamed, which the record does not hold"; then
+    pass "a row naming a job the record does not hold fails"
+else
+    fail "unknown job in a row (rc=$RC): $OUT"
+fi
+
+gated "$T/gated-no-skill" "$PLAN_GLOBS" '' '' nope
+tree_guard "$T/gated-no-skill"
+if [ "$RC" -eq 1 ] && has "skill-paths: the row of nope names no directory under skills/"; then
+    pass "a row for a skill the tree does not have fails"
+else
+    fail "row for a missing skill (rc=$RC): $OUT"
+fi
+
+gated "$T/gated-runner" "$PLAN_GLOBS" '' 'scripts/wrap.sh --suite'
+tree_guard "$T/gated-runner"
+MISSING_RC=$RC
+MISSING_OUT=$OUT
+printf '#!/usr/bin/env bash\nexec bash "$2"\n' >"$T/gated-runner/scripts/wrap.sh"
+tree_guard "$T/gated-runner"
+if [ "$MISSING_RC" -eq 1 ] && grep -qF "skill-paths: the runner of plan, scripts/wrap.sh, is not a file of this tree" <<<"$MISSING_OUT" \
+    && [ "$RC" -eq 0 ]; then
+    pass "a row's runner has to be a file of the tree"
+else
+    fail "row runner (missing rc=$MISSING_RC: $MISSING_OUT; present rc=$RC: $OUT)"
+fi
+
+gated "$T/gated-twice"
+printf 'plan\t-\tcheck-plan-scripts/test-plan\t%s\n' "$PLAN_GLOBS" >>"$T/gated-twice/scripts/ci/skill-paths.tsv"
+tree_guard "$T/gated-twice"
+if [ "$RC" -eq 1 ] && has "skill-paths: skill plan has more than one row"; then
+    pass "two rows for one skill fail"
+else
+    fail "two rows for one skill (rc=$RC): $OUT"
+fi
+
+# With nothing running the gate, the table selects nothing and answers for nothing.
+gated "$T/gated-no-gate"
+sed '/^skill-gate /d' "$T/tree-good/scripts/ci/static.list" >"$T/gated-no-gate/scripts/ci/static.list"
+tree_guard "$T/gated-no-gate"
+if [ "$RC" -eq 1 ] && has "scripts/ci/skill-paths.tsv: skill-paths: the table has rows and no workflow step runs scripts/skill-gate.sh" \
+    && has "check-plan-scripts.yml: recorded-job: "; then
+    pass "a table with no workflow running the gate fails, and its rows answer for no job"
+else
+    fail "table without the gate (rc=$RC): $OUT"
+fi
+
+# A workflow that runs the gate has to start on every path a row selects by.
+gated "$T/gated-filter"
+gate_workflow "$T/gated-filter" "on:
+  pull_request:
+    paths:
+      - 'skills/**'
+      - 'scripts/lib/**'
+  push:
+    branches: [main]
+    paths:
+      - 'skills/**'
+      - 'scripts/**'"
+tree_guard "$T/gated-filter"
+if [ "$RC" -eq 0 ]; then
+    pass "a gate workflow whose pull_request and push filters cover the row's globs passes"
+else
+    fail "gate workflow with covering filters (rc=$RC): $OUT"
+fi
+
+gated "$T/gated-filter-narrow"
+gate_workflow "$T/gated-filter-narrow" "on:
+  pull_request:
+    paths:
+      - 'skills/**'
+      - 'scripts/*'
+  push:
+    branches: [main]
+    paths:
+      - 'skills/**'"
+tree_guard "$T/gated-filter-narrow"
+if [ "$RC" -eq 1 ] && has "gate.yml: skill-paths: the pull_request path filter does not start the workflow on scripts/lib/**, a path of the row of plan" \
+    && has "gate.yml: skill-paths: the push path filter does not start the workflow on scripts/lib/**" \
+    && [ "$(count ': skill-paths: ')" -eq 2 ]; then
+    pass "a gate workflow whose filter misses a row's glob fails for each trigger (a single * stops at /)"
+else
+    fail "gate workflow with a narrow filter (rc=$RC): $OUT"
+fi
+
+gated "$T/gated-no-push"
+gate_workflow "$T/gated-no-push" "on:
+  pull_request:"
+tree_guard "$T/gated-no-push"
+if [ "$RC" -eq 1 ] && has "gate.yml: skill-paths: the workflow runs scripts/skill-gate.sh and has no push trigger, and the row of plan answers for a job recorded as running on a push"; then
+    pass "a gate workflow with no push trigger fails when a row's job ran on push"
+else
+    fail "gate workflow with no push trigger (rc=$RC): $OUT"
+fi
+
+gated "$T/gated-bad-row"
+printf 'plan\t-\tskills/plan/**\n' >>"$T/gated-bad-row/scripts/ci/skill-paths.tsv"
+tree_guard "$T/gated-bad-row"
+if one_line_refusal "skill-paths.tsv:3: not a row of 4 tab-separated fields"; then
+    pass "a table row with a missing field exits 2 with one line"
+else
+    fail "malformed table row (rc=$RC): $OUT"
+fi
+
 guard --root
 USAGE_RC=$RC
 guard "$T/good" extra

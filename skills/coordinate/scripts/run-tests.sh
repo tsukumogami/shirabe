@@ -24,7 +24,14 @@
 # slice. Unset or empty, every suite runs. --list prints the suites this run
 # would run, one per line, and runs none.
 #
+# --suite <file> runs one suite, a *_test.sh beside this script, in the
+# environment its name selects (an *_engine_test.sh gets the engine one), with
+# no slice. scripts/check-skill.sh starts each of coordinate's suites this
+# way (the coordinate row of scripts/ci/skill-paths.tsv), so the skill gate
+# runs a suite as this runner does.
+#
 # Usage: bash skills/coordinate/scripts/run-tests.sh [--engine] [--list]
+#        bash skills/coordinate/scripts/run-tests.sh --suite <file>
 # Exit codes: 0 every suite passed; 1 a suite failed, or the suite list is
 # empty; 2 a bad argument, or a SUITE_SLICE, cost table or SUITE_JOBS the
 # runner refuses.
@@ -33,13 +40,43 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ENGINE=0
 LIST=0
-for arg in "$@"; do
-    case "$arg" in
+ONE=""
+while [ $# -gt 0 ]; do
+    case "$1" in
         --engine) ENGINE=1 ;;
         --list) LIST=1 ;;
-        *) echo "run-tests: unknown argument: $arg" >&2; exit 2 ;;
+        --suite)
+            [ $# -ge 2 ] || { echo "run-tests: --suite needs a suite file" >&2; exit 2; }
+            ONE=$2
+            shift
+            ;;
+        *) echo "run-tests: unknown argument: $1" >&2; exit 2 ;;
     esac
+    shift
 done
+# --suite <file>: that one suite, which must be a *_test.sh beside this
+# script, whatever directory the path was written from. Its name says which
+# environment it gets, and no slice applies: the caller chose the suite.
+if [ -n "$ONE" ]; then
+    if [ "$ENGINE" = 1 ] || [ "$LIST" = 1 ]; then
+        echo "run-tests: --suite takes no other argument" >&2
+        exit 2
+    fi
+    ONE_NAME=$(basename "$ONE")
+    case "$ONE_NAME" in
+        *_test.sh) ;;
+        *) echo "run-tests: --suite $ONE is not a *_test.sh" >&2; exit 2 ;;
+    esac
+    if [ ! -f "$ONE" ] || [ ! -f "$HERE/$ONE_NAME" ] \
+        || [ "$(cd "$(dirname "$ONE")" && pwd -P)" != "$(cd "$HERE" && pwd -P)" ]; then
+        echo "run-tests: --suite $ONE is not a suite beside run-tests.sh" >&2
+        exit 2
+    fi
+    case "$ONE_NAME" in
+        *_engine_test.sh) ENGINE=1 ;;
+    esac
+    unset SUITE_SLICE SUITE_SLICE_COSTS
+fi
 
 # The suites this run selects, in glob order, then this job's slice of them.
 # A function, not a loop written inside $(...): bash 3.2 can't parse a case
@@ -55,7 +92,11 @@ list_suites() {
         printf '%s\n' "$t"
     done
 }
-ALL=$(list_suites)
+if [ -n "$ONE" ]; then
+    ALL="$HERE/$ONE_NAME"
+else
+    ALL=$(list_suites)
+fi
 TOTAL=$(printf '%s\n' "$ALL" | awk 'NF > 0' | wc -l | tr -d ' ')
 SELECTED=$(printf '%s\n' "$ALL" | bash "$HERE/../../../scripts/lib/suite-slice.sh" run-tests.sh) || exit $?
 if [ "$LIST" = 1 ]; then

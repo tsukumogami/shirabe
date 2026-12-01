@@ -88,10 +88,24 @@
 #   - recorded-job: every row of the record is still answered for. Either the
 #     workflow file exists and has the job, or a list entry carries its name:
 #     the job's identifier, or `<workflow file stem>/<job>` (required when two
-#     recorded workflows have a job of that name). A renamed or deleted job
-#     with no entry fails. A job that became several entries (one per matrix
+#     recorded workflows have a job of that name), or, for a job whose suites
+#     the skill gate now runs, a row of scripts/ci/skill-paths.tsv names it
+#     as `<workflow file stem>/<job>` while a workflow runs the gate. A
+#     renamed or deleted job with none of these fails. A job that became several entries (one per matrix
 #     leg, say) names them `<name>@<part>`: an entry carries the name before
 #     its first `@`, and every rule below holds each such entry to the row.
+#
+#   - skill-paths: scripts/ci/skill-paths.tsv, the table the skill gate's
+#     suites part selects skills by, holds what it replaced. Each row's skill
+#     is a directory under skills/, with one row at most; its runner is `-`
+#     or a file of the tree; each job it names is in the record; its globs
+#     are no narrower than the recorded pull_request filter of every job it
+#     names (and the push filter where that differs), compared as list-paths
+#     compares an entry; and every workflow that runs scripts/skill-gate.sh
+#     starts on each of the row's globs, on a pull request and, when a named
+#     job was recorded as running on a push, on a push too, so no row selects
+#     by a path the gate never starts on. A table with rows and no workflow
+#     that runs the gate fails.
 #
 #   - list-paths: a list entry that carries a recorded job's name has paths no
 #     narrower than the recorded pull_request filter: each recorded glob is
@@ -447,10 +461,32 @@ def check_suite_coverage(workflows, tree):
                "and by no workflow step; add it to a list entry's command")
 
 
+GATE = "scripts/skill-gate.sh"
+TABLE = "scripts/ci/skill-paths.tsv"
+
+
+def gate_workflows(workflows, tree):
+    """The workflows that run the skill gate: in a step's `run:`, or through
+    a suite list one of whose entries runs it."""
+    lists = {entry["list"] for entry in tree["lists"] if names_path(entry["command"], GATE)}
+    found = []
+    for name, raw, wf in workflows:
+        texts = list(run_texts([(name, raw, wf)]))
+        if any(names_path(text, GATE) or any(names_path(text, path) for path in lists)
+               for text in texts):
+            found.append((name, wf))
+    return found
+
+
 def check_recorded_job(workflows, tree):
     jobs = {name: set(wf["jobs"]) for name, _raw, wf in workflows}
     carried = {entry_job(entry["name"]) for entry in tree["lists"]}
     names = record_names(tree)
+    # A job whose suites the skill gate took over is answered for by the row
+    # of the path table that names it, as long as a workflow runs the gate.
+    gated = set()
+    if gate_workflows(workflows, tree):
+        gated ={job for row in tree["skill_paths"] for job in row["jobs"]}
     for row in tree["record"]:
         if row["job"] in jobs.get(row["workflow"], ()):
             continue
@@ -458,12 +494,122 @@ def check_recorded_job(workflows, tree):
         own = [n for n, rows in names.items() if rows == [row]]
         if any(n in carried for n in own):
             continue
+        if f"{stem}/{row['job']}" in gated:
+            continue
         gone = "has no such job" if row["workflow"] in jobs else "is gone"
         yield (row["workflow"], "recorded-job",
                f"the record holds job {row['job']} and the workflow {gone}; no suite list "
                f"entry is named {stem}/{row['job']}"
                + (f" or {row['job']}" if row["job"] in own else "")
+               + f", and no row of {TABLE} names {stem}/{row['job']}"
                + ", so nothing answers for what the job ran")
+
+
+def filter_covers(workflow_glob, recorded):
+    """A workflow path filter's glob matches at least what the recorded glob
+    names. In a filter `*` stops at `/` and `**` crosses it."""
+    if workflow_glob == "**" or workflow_glob == recorded:
+        return True
+    pattern = ""
+    i = 0
+    while i < len(workflow_glob):
+        if workflow_glob.startswith("**", i):
+            pattern += ".*"
+            i += 2
+        elif workflow_glob[i] == "*":
+            pattern += "[^/]*"
+            i += 1
+        elif workflow_glob[i] == "?":
+            pattern += "[^/]"
+            i += 1
+        else:
+            pattern += re.escape(workflow_glob[i])
+            i += 1
+    return re.fullmatch(pattern, recorded) is not None
+
+
+def trigger_paths(wf, trigger):
+    """(the workflow has the trigger, its `paths` list or None for no filter)."""
+    on = wf.get("on")
+    if isinstance(on, str):
+        return on == trigger, None
+    if isinstance(on, list):
+        return trigger in on, None
+    if isinstance(on, dict) and trigger in on:
+        paths = (on[trigger] or {}).get("paths")
+        return True, [paths] if isinstance(paths, str) else paths
+    return False, None
+
+
+def check_skill_paths(workflows, tree):
+    rows = tree["skill_paths"]
+    if not rows:
+        return
+    record = {}
+    for row in tree["record"]:
+        record[f"{row['workflow'].rsplit('.', 1)[0]}/{row['job']}"] = row
+    gates = gate_workflows(workflows, tree)
+    if not gates:
+        yield (TABLE, "skill-paths",
+               f"the table has rows and no workflow step runs {GATE}, so nothing selects a "
+               "skill by them")
+    seen = set()
+    for row in rows:
+        skill = row["skill"]
+        if skill in seen:
+            yield (TABLE, "skill-paths", f"skill {skill} has more than one row")
+        seen.add(skill)
+        if skill not in tree["skills"]:
+            yield (TABLE, "skill-paths", f"the row of {skill} names no directory under skills/")
+        runner = row["runner"].split()[0]
+        if runner != "-" and not os.path.isfile(os.path.join(tree["root"], runner)):
+            yield (TABLE, "skill-paths",
+                   f"the runner of {skill}, {runner}, is not a file of this tree")
+        on_push = False
+        for job in row["jobs"]:
+            recorded = record.get(job)
+            if recorded is None:
+                yield (TABLE, "skill-paths",
+                       f"the row of {skill} names job {job}, which the record does not hold "
+                       "(a job is named `<workflow file stem>/<job>`)")
+                continue
+            on_push = on_push or "push" in recorded["events"].split(",")
+            filters = [("filter", recorded["paths"])]
+            if recorded["push_paths"] not in ("-", "="):
+                filters.append(("push filter", recorded["push_paths"]))
+            for which, recorded_globs in filters:
+                for glob in recorded_globs.split(","):
+                    if glob.startswith("!"):
+                        continue
+                    if glob == "*":
+                        covered = "*" in row["paths"] or "**" in row["paths"]
+                    else:
+                        covered = any(glob_covers(g, glob) for g in row["paths"])
+                    if not covered:
+                        yield (TABLE, "skill-paths",
+                               f"the row of {skill} is narrower than the recorded {which} of "
+                               f"job {job}: no glob of the row matches {glob}")
+        # The gate has to start on every path a row selects by, or the row
+        # selects nothing on the change that touches only that path.
+        for name, wf in gates:
+            triggers_wanted = [("pull_request", "pull request")]
+            if on_push:
+                triggers_wanted.append(("push", "push"))
+            for trigger, word in triggers_wanted:
+                has, paths = trigger_paths(wf, trigger)
+                if not has:
+                    yield (name, "skill-paths",
+                           f"the workflow runs {GATE} and has no {trigger} trigger, and the "
+                           f"row of {skill} answers for a job recorded as running on a {word}")
+                    continue
+                if paths is None:
+                    continue
+                for glob in row["paths"]:
+                    if not any(filter_covers(p, glob) for p in paths if isinstance(p, str)):
+                        yield (name, "skill-paths",
+                               f"the {trigger} path filter does not start the workflow on "
+                               f"{glob}, a path of the row of {skill} in {TABLE}, so the gate "
+                               "never selects the skill by it")
 
 
 def check_list_paths(_workflows, tree):
@@ -651,6 +797,7 @@ CHECKS = [
 TREE_CHECKS = [
     check_suite_coverage,
     check_recorded_job,
+    check_skill_paths,
     check_list_paths,
     check_list_events,
     check_list_conditions,
@@ -670,7 +817,28 @@ def refuse(message):
 
 
 def read_tree(root, lists_path):
-    tree = {"lists": [], "record": [], "suites": [], "floor_lists": []}
+    tree = {"lists": [], "record": [], "suites": [], "floor_lists": [],
+            "skill_paths": [], "skills": set(), "root": root}
+    # The skill gate's path table, when the tree has one: skill, runner, the
+    # former jobs the row answers for, and the path globs.
+    table_path = os.path.join(root, "scripts", "ci", "skill-paths.tsv")
+    if os.path.isfile(table_path):
+        with open(table_path, encoding="utf-8") as fh:
+            for number, line in enumerate(fh.read().split("\n"), 1):
+                if not line.strip() or line.startswith("#"):
+                    continue
+                fields = line.split("\t")
+                if len(fields) != 4 or any(not f.strip() for f in fields):
+                    refuse(f"{table_path}:{number}: not a row of 4 tab-separated fields "
+                           "(skill, runner, jobs, paths)")
+                tree["skill_paths"].append({
+                    "skill": fields[0], "runner": fields[1],
+                    "jobs": [j for j in fields[2].split(",") if j],
+                    "paths": [p for p in fields[3].split(",") if p]})
+    skills_dir = os.path.join(root, "skills")
+    if os.path.isdir(skills_dir):
+        tree["skills"] = {d for d in os.listdir(skills_dir)
+                          if os.path.isdir(os.path.join(skills_dir, d))}
     with open(lists_path, encoding="utf-8") as fh:
         for line in fh.read().splitlines():
             fields = line.split("\x1f")

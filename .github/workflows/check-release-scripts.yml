@@ -10,20 +10,24 @@ name: Check release scripts
 # release-koto-reader.sh, a release check, names the koto release the binary's
 # session reader is pinned to in crates/shirabe/Cargo.toml and Cargo.lock; its
 # suite runs on throwaway copies of the two files and on the repository's own.
-# The state suite drives the real koto in a
-# store isolated by KOTO_SESSIONS_BASE with a stubbed gh, extracts the Phase 4
-# blocks out of SKILL.md at run time, and also reads the prose, so a change to
-# SKILL.md has to run it. It skips the engine
-# cases with exit 0 when koto is absent. The Linux leg installs koto and
-# asserts it meets the floor before the suite runs, so a skip cannot pass as
-# green. The macOS leg runs the suite on the bash 3.2 floor through
+# The state suite drives the real koto in a store isolated by
+# KOTO_SESSIONS_BASE with a stubbed gh, extracts the Phase 4 blocks out of
+# SKILL.md at run time, and also reads the prose, so a change to SKILL.md has
+# to run it.
+#
+# This workflow is those suites' macOS leg alone: the bash 3.2 floor through
 # scripts/check-bash-floor.sh; koto is absent there, so the stand-in and prose
-# cases run on 3.2 and the engine cases run on Linux.
+# cases run on 3.2. On Linux /release's suites run in the skill gate (the
+# skill-gate-suites job of check-skill-gate.yml), which selects /release on
+# the paths below (scripts/ci/skill-paths.tsv), with koto installed and
+# checked against the floor, so the engine cases run there; the koto reader
+# pin's suite is the test-release-scripts@release-koto-reader entry of
+# scripts/ci/static-checks.list.
 
 on:
   # The two paths lists below must match; edit both together.
   pull_request:
-    # ready_for_review runs the macOS leg a draft skipped.
+    # ready_for_review runs the job a draft skipped.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'skills/release/scripts/**'
@@ -69,8 +73,8 @@ on:
       - '.github/workflows/check-release-scripts.yml'
 
 env:
-  # `tsuku install` calls the GitHub API; the token
-  # keeps shared runners from hitting the unauthenticated rate limit.
+  # Kept from the job's Linux leg, whose `tsuku install` called the GitHub
+  # API; macos-floor.yml's daily run copies this job's environment.
   GITHUB_TOKEN: ${{ github.token }}
 
 # A newer push to the same pull request supersedes this run, so it is
@@ -83,54 +87,15 @@ concurrency:
 
 jobs:
   test-release-scripts:
-    strategy:
-      fail-fast: false
-      matrix:
-        # No macOS leg while the pull request is a draft (shirabe#1300);
-        # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
-    runs-on: ${{ matrix.os }}
+    # macOS only, and not while the pull request is a draft (shirabe#1300);
+    # scripts/check-macos-floor-legs.sh holds the one copy of this line.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install jq (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get install -y jq
-
       - name: Install jq (macOS)
-        if: runner.os == 'macOS'
         run: brew install jq
 
-      - name: Install tsuku (Linux)
-        if: runner.os == 'Linux'
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
-
-      - name: Install project tools (Linux)
-        if: runner.os == 'Linux'
-        env:
-          TSUKU_TELEMETRY: "0"
-        run: tsuku install -y
-
-      - name: Assert koto meets the floor (Linux)
-        if: runner.os == 'Linux'
-        run: bash scripts/assert-koto-floor.sh
-
-      - name: Run release script tests (Linux)
-        if: runner.os == 'Linux'
-        run: bash skills/release/scripts/release-state_test.sh
-
-      - name: Run the grant read tests (Linux)
-        if: runner.os == 'Linux'
-        run: bash skills/release/scripts/release-grant_test.sh
-
-      - name: Run the after-release install tests (Linux)
-        if: runner.os == 'Linux'
-        run: bash skills/release/scripts/after-release_test.sh
-
-      - name: Run the koto session reader pin tests (Linux)
-        if: runner.os == 'Linux'
-        run: bash scripts/release-koto-reader_test.sh
-
       - name: Run release script tests on the bash 3.2 floor (macOS, system bash)
-        if: runner.os == 'macOS'
         run: scripts/check-bash-floor.sh --backend system release
