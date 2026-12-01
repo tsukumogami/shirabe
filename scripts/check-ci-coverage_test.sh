@@ -58,7 +58,15 @@
 #   setup-no-version       a setup action with no `-version` key
 #   setup-version-file     a setup action that reads its version from a file
 #   matrix-expression      a matrix written as one expression
+#   setup-before-unit      a local_ci.setup command before the unit's step
+#   two-units-job          one job that runs two units
+#   uses-unlisted-installer, uses-codegen
+#                          an action off the list before the unit's step
+#   checkout-ref, checkout-submodules, checkout-lfs
+#                          a checkout given a `with` key off the list
 # More passing cases:
+#   uses-listed            the listed actions and keys, and an action after
+#                          the unit's step
 #   env-declared           the unit and local_ci.env declare what the step sees
 #   setup-pinned           a setup action whose tool the map pins
 #   container-declared     the unit declares the job's container image, written
@@ -273,6 +281,35 @@ expect_finding setup-no-version "rule 2" "job lint" "actions/setup-python@v5" "n
 expect_finding setup-version-file "rule 2" "job lint" "actions/setup-python@v5" "python-version-file" "does not read"
 expect_finding matrix-expression "rule 4" "job lint" "unit lint" "matrix" "one expression"
 expect_pass runner-exempt-labels
+
+# --- the check: what a job does around its unit ------------------------------
+
+# The runner starts a unit from a fresh checkout and runs no local_ci.setup
+# entry, so a command a hosted job runs before its unit is a finding, and so is
+# a job that runs two units: the second starts from what the first left.
+expect_finding setup-before-unit "rule 2" "job lint" "step 2" "scripts/install.sh" "before unit lint" "local_ci.setup"
+expect_finding two-units-job "rule 2" "job checks" "more than one unit" "lint" "test"
+# A job that runs a unit uses only the listed actions before it, and gives
+# them only the listed `with` keys.
+expect_finding uses-unlisted-installer "rule 2" "job lint" "step 2" "example/install-tool@v1" "before unit lint" "not one of the actions"
+expect_finding uses-codegen "rule 2" "job lint" "step 2" "example/generate-code@v2" "before unit lint" "not one of the actions"
+expect_finding checkout-ref "rule 2" "job lint" "step 1" "actions/checkout@v4" "with ref" "before unit lint"
+expect_finding checkout-submodules "rule 2" "job lint" "step 1" "actions/checkout@v4" "with submodules" "before unit lint"
+expect_finding checkout-lfs "rule 2" "job lint" "step 1" "actions/checkout@v4" "with lfs" "before unit lint"
+# The listed actions with the listed keys, and any action after the unit.
+expect_pass uses-listed
+# A tool's probe is a program on the search path or an absolute path, never a
+# script of the tree the check reads.
+ROOT=$(build setup-pinned)
+jq '.tools.python3.probe = ["scripts/probe.sh", "--version"]' "$FIXTURES/setup-pinned/map.json" \
+    > "$ROOT/.claude/shirabe-extensions/verification-map.json"
+RC=0
+OUT=$("$BASH_BIN" "$CHECK" --root "$ROOT" 2>&1) || RC=$?
+case "$RC:$OUT" in
+    2:*"tool python3: probe"*"scripts/probe.sh"*"path inside the tested tree"*) pass "a tool whose probe is a tree-relative path is refused" ;;
+    *) fail "a tree-relative probe: exit $RC: $OUT" ;;
+esac
+
 # A hosted_only entry accounts for a job that runs no unit.
 ROOT=$(build no-unit-job)
 jq '.hosted_only = [{"match": {"workflow": ".github/workflows/ci.yml", "job": "prepare"}, "reason": "clean-install"}]' \
@@ -295,7 +332,8 @@ for name in uncovered-script unit-not-run neutral-macos per-platform-no-macos \
     trigger-merge-group env-unit-only env-local-ci-only shell-job-default \
     shell-workflow-default shell-step-over-default container-job container-differs \
     container-unit-only services-job local-action setup-no-version setup-version-file \
-    matrix-expression; do
+    matrix-expression setup-before-unit two-units-job uses-unlisted-installer \
+    uses-codegen checkout-ref checkout-submodules checkout-lfs; do
     run_case "$name"
     count=$(printf '%s\n' "$OUT" | grep -c '^check-ci-coverage: rule ')
     if [ "$count" -eq 1 ]; then
