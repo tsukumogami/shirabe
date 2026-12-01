@@ -938,16 +938,24 @@ compat_meta() {
 CHAIN_FILTER='(if (.sessions | type) != "array" and ($k.sessions | type) == "array" then .sessions = $k.sessions else . end)
     | (if $c == "" or ((.sessions // []) | last) == $c then . else .sessions = ((.sessions // []) + [$c]) end)
     | (if $l == "" or (.lineage // "") != "" then . else .lineage = $l end)'
+# chain_lineage <run> <record/meta> <carried chain> [resume]: the lineage
+# CHAIN_FILTER is given: record/meta's own, else the carried chain's, else
+# (unless resuming) the chain's first run's; empty when none reads as one.
+chain_lineage() {
+    local lin
+    lin=$(jq -r --argjson k "$3" '(.lineage // $k.lineage // "") | strings' <<< "$2" 2> /dev/null) || lin=
+    [ -n "$lin" ] || [ "${4:-}" = resume ] \
+        || lin=$(bash "$HERE/coord-log.sh" chain-start --id --session "$1" < /dev/null 2> /dev/null) || lin=
+    [[ $lin =~ ^[0-9a-f][0-9a-f-]{7,63}$ ]] || lin=
+    printf '%s' "$lin"
+}
 chain_set() {
     local m k=${2:-'{}'} lin now next
     m=$(meta_json "$1") || return 1
     now=$(jq -c . <<< "$m" 2> /dev/null) || return 1
     # A run holding no record yet gets its chain from the seed (state-open.sh).
     [ "$now" != '{}' ] || return 0
-    lin=$(jq -r --argjson k "$k" '(.lineage // $k.lineage // "") | strings' <<< "$m" 2> /dev/null) || lin=
-    [ -n "$lin" ] || [ "${3:-}" = resume ] \
-        || lin=$(bash "$HERE/coord-log.sh" chain-start --id --session "$1" < /dev/null 2> /dev/null) || lin=
-    [[ $lin =~ ^[0-9a-f][0-9a-f-]{7,63}$ ]] || lin=
+    lin=$(chain_lineage "$1" "$m" "$k" "${3:-}")
     next=$(jq -c --argjson k "$k" --arg c "$CALLER" --arg l "$lin" "$CHAIN_FILTER" <<< "$m" 2> /dev/null) || return 1
     [ "$next" != "$now" ] || return 0
     meta_set "$1" "$CHAIN_FILTER" --argjson k "$k" --arg c "$CALLER" --arg l "$lin"
@@ -1158,15 +1166,20 @@ finish_takeover() {
         # The fence carried the predecessor's record/meta whole, its template
         # compat with it; the successor runs this plugin's template, so its
         # own compat replaces it in the same write.
+        # The run chain the fence carried in record/meta goes in the same
+        # write: the caller after the predecessor's sessions, and the
+        # chain's lineage when the predecessor held none. One write, so the
+        # takeover's record/meta writes stay the driver's, the row's and
+        # takeover_done's.
         meta_set "$succ" '.driver = $c | .takeover_done = false | .takeover = {predecessor: $p, predecessor_stopped: $st}
-                | del(.template_compat, .template_fingerprint) + $tc' \
+                | del(.template_compat, .template_fingerprint) + $tc | '"$CHAIN_FILTER" \
             --arg c "$CALLER" --arg p "$pred" --arg st "$stopped" --argjson tc "$(compat_meta "$succ")" \
+            --argjson k '{}' --arg l "$(chain_lineage "$succ" "$(meta_json "$succ" 2> /dev/null || echo '{}')" '{}')" \
             || takeover_failed "$pred is fenced and $succ holds its record, but $succ's record/meta wasn't written"
     fi
-    # The run chain the fence carried in record/meta: the caller after the
-    # predecessor's sessions, and the chain's lineage when the predecessor
-    # held none. Written apart from the driver, so a re-run that finds the
-    # driver written still finishes it.
+    # The run chain again, writing nothing when the write above holds it: a
+    # re-run that finds the driver written skips that write, and this
+    # finishes the chain for it.
     chain_set "$succ" \
         || takeover_failed "$succ's record/meta run chain (sessions, lineage) wasn't written"
     if [ -n "$CALLER_NAME" ]; then
@@ -2075,11 +2088,18 @@ if [ -n "$CARRY_FROM" ]; then
         jq -e --slurpfile s "$T/src-meta" '.pending == false and $s[0].pending != true and .written == $s[0].written' "$T/new-meta" > /dev/null \
             || { WHY="$CARRY_FROM's record was written during the carry"; return 1; }
     }
-    # The source's run chain, read before core_carry, which rebuilds
-    # record/meta without it; chain_set puts it back once the carry lands.
+    # The source's run chain, read before core_carry, which writes the new
+    # run's record/meta once, last: the chain goes in that write, the source's
+    # sessions with the caller after them and its lineage. A source holding no
+    # lineage gets the chain's first run's, walked from the source itself:
+    # the new run's walk would reach the same run through the source, but
+    # only once the link and the cancel below exist.
     SRC_CHAIN=$(meta_json "$CARRY_FROM" | jq -c '{sessions: (.sessions // null), lineage: (.lineage // null)}' 2> /dev/null) \
         || SRC_CHAIN='{}'
-    ( core_carry "$CARRY_FROM" "$SESSION" "$CALLER_NAME" ) > "$T/carry.out" 2> "$T/carry.err" || carry_stop "the carry stopped with exit $?"
+    CARRY_LIN=$(chain_lineage "$CARRY_FROM" "$SRC_CHAIN" '{}')
+    CARRY_CHAIN=$(jq -cn --argjson k "$SRC_CHAIN" --arg c "$CALLER" --arg l "$CARRY_LIN" "{} | $CHAIN_FILTER" 2> /dev/null) \
+        || CARRY_CHAIN='{}'
+    ( core_carry "$CARRY_FROM" "$SESSION" "$CALLER_NAME" "$CARRY_CHAIN" ) > "$T/carry.out" 2> "$T/carry.err" || carry_stop "the carry stopped with exit $?"
     WHY=
     carry_verify || carry_stop "$WHY"
     CARRIER=$(sed -n 's/^carrier_row=//p' "$T/carry.out")
@@ -2097,9 +2117,10 @@ if [ -n "$CARRY_FROM" ]; then
     dl_link "$KOTO" "$SESSION" "$CARRY_FROM" || true
     cancel_others
     # The run chain, once the source is cancelled so chain-start follows the
-    # link to it: the source's sessions with the caller after them, and its
-    # lineage, or the chain's first run's when it held none. A write that
-    # fails is said and the carry stands; the next start writes it.
+    # link to it. The carry's record/meta already holds it, so this writes
+    # nothing unless the walk before the carry couldn't read the lineage and
+    # this one can. A write that fails is said and the carry stands; the next
+    # start writes it.
     chain_set "$SESSION" "$SRC_CHAIN" \
         || echo "coordinate-open: $SESSION carries $CARRY_FROM, but its record/meta run chain (sessions, lineage) wasn't written; the next start writes it" >&2
     # The cut ledger: core_carry copies no telemetry/ key, so a run carried

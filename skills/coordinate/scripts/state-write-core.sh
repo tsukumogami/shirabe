@@ -590,10 +590,12 @@ core_flush_window() {
     done
 }
 
-# core_carry <from> <to> [<carrier>]: copy a record, its state and its
+# core_carry <from> <to> [<carrier>] [<chain>]: copy a record, its state and its
 # account, from run <from> into the new run <to> on this host: every record/
 # and legs/ key (PRD R12; Decision 6), but two. record/meta is written fresh
-# (below). And given <carrier>, the name of the Claude session carrying it,
+# (below), with <chain>'s `sessions` and `lineage` (a JSON object, the run
+# chain the opener reads from the source) when given, so the chain lands in
+# that one write. And given <carrier>, the name of the Claude session carrying it,
 # record/run is copied with the carrier's own coordinator row when the
 # source's names anyone else (lib_carrier_row: the row a `--run coordinator`
 # write makes, `told` and `pending` rows dropped), so the row lands with the
@@ -628,7 +630,8 @@ core_flush_window() {
 # source holds no record; 12 it was being written; 65 refused (the reason on
 # stderr); 11 a write failed; 2 a read failed.
 core_carry() {
-    local from=$1 to=$2 carrier=${3:-} d k n rc secs help win= crow=
+    local from=$1 to=$2 carrier=${3:-} chain=${4:-'{}'} d k n rc secs help win= crow=
+    jq -e 'type == "object"' <<< "$chain" > /dev/null 2>&1 || chain='{}'
     d=$(mktemp -d "${TMPDIR:-/tmp}/state-carry.XXXXXX") || lib_die2 "mktemp failed"
     rs_session_read "$d/rec" "$from" "$SCOPE" "$NAME"; rc=$?
     case $rc in
@@ -708,11 +711,12 @@ core_carry() {
     # and the Standing rows': the next id in the new run is above all of them.
     # The new run's own template compat, never the source's: the two may run
     # different templates. Before standing_used, in the order a seed leaves.
-    jq -c --rawfile e "$d/used" --slurpfile m "$d/rec.meta" --argjson tc "$(core_compat_meta "$to")" '
+    jq -c --rawfile e "$d/used" --slurpfile m "$d/rec.meta" --argjson tc "$(core_compat_meta "$to")" --argjson ch "$chain" '
         {scope, store: "session", written, pending: false} + $tc
         + {standing_used: ([($m[0].standing_used | if type == "number" then . else 0 end),
                             ($e | split("\n")[] | select(. != "") | tonumber),
-                            ((.standing // [])[] | .standing[1:] | tonumber)] | max)}' \
+                            ((.standing // [])[] | .standing[1:] | tonumber)] | max)}
+        + ($ch | {sessions, lineage} | with_entries(select(.value != null)))' \
         "$d/rec.state" > "$d/meta" || { rm -rf "$d"; lib_die2 "jq failed"; }
     "$KOTO" context add "$to" record/meta --from-file "$d/meta" < /dev/null > /dev/null 2> "$d/k.err" \
         || { echo "$PROG: the carry into $to failed at record/meta: $(lib_scrub < "$d/k.err")" >&2; rm -rf "$d"; exit 11; }
