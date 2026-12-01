@@ -526,7 +526,7 @@ write nothing:
 |---|---|---|
 | Session (koto: writes only to the caller's own session; `check` reads another's) | `ask --repo R --finding N [--record --session S] [--self \| --to dispatcher]` | renders the fixed ask from the issue's fields and prints it with `ask=sha256:<hex>`; `--record` also records the coordinator's judgment `what="source ask <id>"` in S; without it, reads only |
 | | `answer --finding <id> --ask sha256:<hex> --slots <file>` | records the session's account as a koto judgment in the session it runs from and prints the `=== SOURCE ACCOUNT ===` block |
-| | `check --session S --block <file>` | read-only; prints `mark=checked`, `mark=unchecked <why>` or `mark=refused <why>`; refuses a decider that is S itself or S's harness unless the ask in the block was sent to S (a self-ask, including a told-by step up to the brief's author) |
+| | `check --session S --block <file> --ref <hash>` | read-only; prints `mark=checked`, `mark=unchecked <why>` or `mark=refused <why>`; refuses a decider that is S itself or S's harness unless the ask in the block was sent to S (a self-ask, including a told-by step up to the brief's author) |
 | GitHub writer (the finding's issue) | `open [--recurs <n>] [--security]` (prints `opened=<n>`; refuses a public write for a security-relevant finding), `asked`, `account --block <file>` or `account --reading <file>`, `source`, `stopgap`, `fix`, `close --product` or `close --local --answer <id>`, `dismiss --answer <id>`, `reopen` | each appends one record and one audit comment; `account --block` runs `check` first; `close` takes `--dry-run` |
 | Reader | `read --since D --until D [--owner O \| --repo R]`, `read --open --repo R` (open findings, and product-closed ones whose stopgaps still print `end=`), `read --finding N --json`, `read --owed --opener <hash>` | rebuilds each record from its audit comments, re-runs the product check, and prints the result |
 | | `stopgaps --finding N --session S` | one line per stopgap: `end=s<n>` (the Standing rule row whose normalized words match the stopgap's digest in the reading lineage, once a published release holds the fix and the running version is at or past it), `keep=s<n> unreleased <owner/repo>` or `keep=s<n> not-installed <owner/repo>`, or `owner=memory <label>` / `owner=rule-file <label>` for a correction only its owner can remove; `end=` is printed only for a product close, and a locally closed finding prints `keep=s<n> local-close`, so the only correction in place is never ended |
@@ -652,13 +652,26 @@ the issue's own `closed_at`.
 | 221 | `ask-owed` | an issue with no `asked` record, or a told-by step one level up owed | `finding_ask` |
 | 222 | `ask-pending` | an `asked` record of `sent` or `self` within its 24 hours, the session not known to be gone, and no block | `wait` |
 | 223 | `account-in` | a block for this finding whose digest isn't already in `accounts` | `finding_trace` |
-| 224 | `ask-expired` | 24 hours past a `sent` or `self` ask, or an ask refused or the session gone, and no account of either kind (`by: own` or `by: reading`) | `finding_trace` |
+| 224 | `ask-expired` | the latest ask at some level is 24 hours past (`sent` or `self`), refused, or its session gone, and no account of either kind (`by: own` or `by: reading`) answers that level | `finding_trace` |
 | 225 | `fix-pending` | an account or a reading is recorded, and some product source lacks a merged fix, or some source reads `unknown`, or a person's question is raised and not yet answered | `wait` |
-| 226 | `closable` | not yet closed or dismissed, and every product source passes the product check or a person's answer for a local close or dismissal is cited | `finding_close` |
+| 226 | `closable` | not yet closed or dismissed, and at least one product source exists and every one passes the product check, or a person's answer bound to this finding's question is cited | `finding_close` |
 | 227 | `stopgap-live` | closed by a product close, and `stopgaps` prints an `end=` line | `finding_close` |
 | 228 | `settled` | closed or dismissed, nothing owed | `wait` |
-| 229 | `fix-in` | traced, and `finding_input` names a fix pull request not yet recorded | `finding_trace` |
-| 230 | `person-owed` | an account or a reading is recorded, no product source exists, and no `asked` record `to: person` | `finding_ask` |
+| 229 | `fix-in` | traced or fix-named, and `finding_input` names a fix pull request not yet recorded | `finding_trace` |
+| 230 | `person-owed` | an account or a reading is recorded, no product source exists, no ask at any level is owed or within its 24 hours, and no `asked` record `to: person` | `finding_ask` |
+
+Every row reads only the records after the finding's latest `reopened`
+record, or all of them when there is none. A reopened finding therefore owes
+a new ask, then a new trace, and a new question to a person if the trace
+still names no product source; its `coord/finding.json` carries no
+`person_answer` until a new answer arrives. `finding-facts.sh` resolves
+`person_answer` from the question id in the latest `asked` record `to:
+person`, not from the tick alone, so an answer survives a failed close. A
+`closable` read applies the same binding test the writer does, and `close
+--local` and `dismiss` refuse an answer to an earlier question with
+`refused=answer-mismatch`. Input that matches no row (a fix before any trace,
+say) is cleared with the next edge and named in the step's output so the
+sender can resend it.
 | 62 | `refused` | an unknown issue, a body that isn't `misbehavior/1`, an edited body, or a block for another finding | `wait` |
 
 When more than one row holds, `finding-facts.sh` prints the first in this
@@ -788,8 +801,15 @@ misbehavior.sh close --repo R --finding N --product [--dry-run]
            quote-unchanged, unreviewed-fix; the first failure is printed)
   exit 2   a read failed
 misbehavior.sh close --repo R --finding N --local --answer <id>
+misbehavior.sh dismiss --repo R --finding N --answer <id>
   exit 1   refused=local-needs-person (the cited decision's decider isn't a person)
+           | refused=answer-mismatch (the decision doesn't answer the question
+           id in this finding's latest `asked` record `to: person`, its
+           choice isn't `local-close` for `close --local` or `dismiss` for
+           `dismiss`, or it predates that ask)
   exit 2   a read failed
+  (the decider and the choice are read from the host's koto store by the
+  decision id alone; nothing the tick's sender says about them is used)
 
 misbehavior.sh read --owner O --since YYYY-MM-DD --until YYYY-MM-DD
   prints {window, closed, closed_product, closed_local: {stopgap_only, local_source},
@@ -1019,7 +1039,9 @@ repository has none, to its maintainers privately.
 **Nothing private reaches the issue.** A finding can be read on a public
 host, and an issue's edit history keeps what it once said, so the text scan
 runs over every field before the first write. It refuses, rather than
-redacts, a home path, a token-shaped string, a control character, and any
+redacts, a home path, a token-shaped string, a control character, any
+session name, worker topic or instance name the coordinator's lineage knows
+(`finding_topic` among them) or the workspace configuration lists, and any
 repository less visible than the host. Every `owner/repo`-shaped token in
 every text field is checked, not only cited sources, along with any
 repository name the workspace configuration lists as private, and visibility
@@ -1029,15 +1051,16 @@ public `skill` or `doc` file at its commit; whatever the session says its
 `read_kind` or `told_by` was, any other quote (a memory note, a brief line, a
 rule, tool output, or an unknown source) goes in only as a digest, and the
 words stay in the session's own koto judgment. Accounts, observations and quoted tool output are capped, so a
-transcript can't fit. A session is named only by a hash, the coordinator's
+transcript can't fit. In every structured field a session is named only by a hash, the coordinator's
 lineage by a hash, and a local stopgap by a label and digest only; its words
 never reach the issue, and the `end=` match needs only the digest.
 The ask is built from the finding's own fields by a script that refuses a
 repository name or path, so the ask can't leak either.
 
 **What remains.** The scan is pattern-based and can miss a private detail
-phrased in plain words, most likely in an `inferred` slot that goes in as
-written beside a public quote, a hash of a short label can be guessed, and anyone
+phrased in plain words, most likely in `observed` or in an `inferred` slot
+that goes in as written beside a public quote, or a session name no list on
+the host knows, a hash of a short label can be guessed, and anyone
 with the token can write the record directly. Treating quotes and issue text
 as data depends on the sessions reading them doing so. A person's answer
 can't be verified away from the host that holds it. And someone with merge
