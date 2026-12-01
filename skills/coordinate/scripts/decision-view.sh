@@ -8,7 +8,9 @@
 # An entry held by a question (state-schema.jq's d_identity) keeps its state
 # and its wording in koto, not the record, so for each such row:
 #   - one `koto decisions history <identity>`: a question koto shows closed
-#     (answered or withdrawn) waits on nobody, and its row is dropped;
+#     (answered or withdrawn) waits on nobody, so its row is dropped, whatever
+#     its state or target; an answer still owed a settle is the settle check's
+#     to report (decision-next --owed), not a table row;
 #   - for a row still open and escalated to `a person`, one
 #     `koto decisions content read <identity>`: its first option is the
 #     recommendation (`options[0].label`, `.reason`); a need gives `need` and
@@ -26,8 +28,8 @@
 # Cost: one koto read per question-held row, a second for an open one
 # escalated to a person; a row no question holds costs none. Each read names
 # one question, but koto answers it by reading every session in its local
-# store (its decisions index scan), so one read costs what the store's size
-# does: about 2 s on a store of some 10,000 sessions.
+# store (its decisions index scan), so a read grows with the store; seconds,
+# on a store of thousands of sessions.
 #
 # Exit 0 with the array on stdout; 2 when stdin is not a JSON array; 64 usage.
 # Requires: bash 3.2+, jq, koto (KOTO_BIN overrides), state-schema.jq beside

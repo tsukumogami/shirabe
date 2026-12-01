@@ -229,7 +229,8 @@ jq -c --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson import "$IMP
 # takes its wording from koto. Each read walks koto's local store, so the
 # reads get only what is left of this reader's deadline, and none when less
 # than a second is left; when they don't finish, every question-held row is
-# kept and marked unread (decision-view.sh prints only once all are read), and
+# kept and marked unread (decision-view.sh prints only once all are read; on a
+# large store a few held rows can use up the default 8 s this way), and
 # the report says koto couldn't be read for it rather than print it as
 # current. A record with no question-held escalation makes no koto read, and
 # its rows carry no identity or wording.

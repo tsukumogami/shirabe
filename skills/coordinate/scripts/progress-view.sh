@@ -15,7 +15,11 @@
 #   2. Blocked on you   holdings --blocked names, with what each needs; then
 #                       each decision entry escalated to a person: its
 #                       question, status `decide`, and "recommended: <option>,
-#                       because <reason>", refused when either is empty
+#                       because <reason>" (koto's own, for a question-held
+#                       entry; "needed (<kind>): <what>" for a need; "koto
+#                       could not be read for question `<id>`" when koto's
+#                       view is missing); a row the record words itself is
+#                       refused when either is empty
 #   3. Ongoing          every other holding, its status and what's next; then
 #                       each entry escalated to a coordinator ("with `<topic>`
 #                       for a decision") and each proposed or unjudged entry
@@ -60,8 +64,9 @@
 #                            the same words surface_check's need carries. A
 #                            teardown stays reserved for a person
 #
-# The decision rows come from the facts' `decisions`, the record's unsettled
-# entries that pick-facts.sh adds.
+# The decision rows come from the facts' `decisions`: the record's unsettled
+# entries, as koto shows them (pick-facts.sh runs them through
+# decision-view.sh, which drops a question koto shows closed).
 #
 # The pauses come from the facts' `pauses` (pause-read.sh, through
 # pick-facts.sh). When any stands, one line goes above the table, `Paused:`
