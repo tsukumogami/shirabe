@@ -683,7 +683,7 @@ rules_effective() {
     local out="$1" commit="" source="" entry mode where header="# repo-local rules: none"
     RULES_COMMIT=none
     if git rev-parse --git-dir >/dev/null 2>&1; then
-        commit=$(git rev-parse -q --verify "refs/remotes/origin/HEAD^{commit}" 2>/dev/null) && source=default-tip
+        commit=$(git rev-parse -q --verify "refs/remotes/origin/HEAD^{commit}") && source=default-tip
         if [ -z "$source" ]; then
             commit=$(default_merge_base)
             [ -z "$commit" ] || source=merge-base
