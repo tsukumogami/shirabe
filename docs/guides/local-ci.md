@@ -1,0 +1,252 @@
+# Running Hosted Checks Locally
+
+`scripts/local-ci.sh` runs a repository's declared checks on one commit, on
+your own machine, the way a hosted pull-request run does. It tests a commit,
+never a working directory: it clones the repository into a throwaway
+directory, fetches the default branch's current head from GitHub, merges the
+two as a hosted pull-request run does, and runs each selected check from that
+clean copy. It needs no workflow session, no token for a public repository and
+no repository setting, and it posts nothing.
+
+## Read this first
+
+**The runner executes the tested commit's scripts as you, with network
+access. It is not a sandbox.** Each check sees a stated set of variables and
+none of your shell's, which keeps results repeatable and keeps tokens out of a
+check's variables, but a check can still read any file your user can read, by
+path. Run it only on your own commits, or on commits whose scripts you have
+read.
+
+The runner refuses to run as root and never asks for more privilege.
+
+## The command
+
+```bash
+scripts/local-ci.sh [--ref <branch>] [--commit <id> --unpushed]
+                    [--unit <id>]... [--list]
+                    [--shared-build <dir>] [--wait-secs <n>]
+```
+
+With no option it tests the pushed head of the branch you are on. It refuses
+when the branch has no pushed head, and when your local head is another commit
+than the pushed one: push first, or name what you mean with an option.
+
+### `--ref <branch>`
+
+Tests that branch's head on the remote. Your local head isn't compared with
+it, so this works from any checkout of the repository.
+
+### `--commit <id> --unpushed`
+
+Tests a commit of your local repository that the remote may not have. The two
+are given together, and the report says the commit is unpushed. Nobody else
+can reproduce a run of an unpushed commit, so use it to try a change before
+you push it and not as the record of a result.
+
+### `--unit <id>`
+
+Runs only the named unit, whatever the change's paths would select. Give it
+more than once to run several. An id the map doesn't declare is a usage error.
+
+### `--list`
+
+Prints the selected units, each one's class and whether this platform covers
+it (`covered` or `not-covered`, where a run prints the outcome), and runs
+none.
+
+### `--shared-build <dir>`
+
+Lets units share build output in an existing directory. Each unit sees the
+path in `LOCAL_CI_SHARED_BUILD` and decides what to build there; the report
+and the record say that it was used. It is the one place outside the
+throwaway directory that a run writes. Without the option the report says no
+shared build output was used.
+
+### `--wait-secs <n>`
+
+How long to wait for a slot when the machine is already running its limit of
+runs. The default is 900 seconds. `--wait-secs 0` doesn't wait.
+
+### `--help`
+
+`-h` or `--help` prints the runner's own reference and exits.
+
+## What it runs
+
+The checks are the units of the `coverage` section of
+`.claude/shirabe-extensions/verification-map.json`. Each unit is an id, a
+`run` argument array started from the root of the clean copy with no shell, a
+class, and optionally the paths it applies to, the tools it needs, variables
+of its own and a container image.
+`skills/work-on/references/verification-map.md` has every field.
+
+The units are those the default branch's map declares, together with any the
+tested commit adds. A unit both sides declare is taken from the default
+branch's side, so a commit can't remove or weaken the check that would fail
+it. The map's `tools` and `local_ci` sections are read from the default
+branch's side in the same way, and what that side doesn't have yet comes from
+the tested commit.
+
+A unit with `paths` runs when the change touches a path one of its globs
+matches. A unit without `paths` always runs.
+
+The map's `local_ci.repository` names the GitHub repository whose default
+branch the commit is merged with. The run stops when that branch's own map
+names another repository.
+
+## Not covered on this platform
+
+A unit's class says which platform's run counts for it:
+
+| Class | Covered by |
+|-------|------------|
+| `neutral` | a run on any platform |
+| `linux-bound`, and a unit with no class | a run on Linux only |
+| `per-platform` | one leg per platform, printed as `<id>@linux` and `<id>@macos`; a run covers the leg of the platform it ran on |
+
+A unit or leg this platform can't cover is printed with the outcome
+`not-covered` and the reason. It isn't a failure and doesn't change the exit
+code: a run where every selected unit passed or is not covered exits 0. The
+other platform's run, local or hosted, is what covers it.
+
+## The environment a unit sees
+
+Every unit starts through `env -i`, so it sees these variables and no others:
+
+| Variable | Value |
+|----------|-------|
+| `CI` | `true` |
+| `LANG`, `LC_ALL` | `C.UTF-8` |
+| `TERM` | `dumb` |
+| `HOME`, `TMPDIR`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR` | directories inside the run's throwaway directory |
+| `PATH` | the directory of each pinned tool, then the system directories of the platform |
+| `RUSTUP_HOME`, `CARGO_HOME` | the toolchain manager's home directories |
+| `LOCAL_CI_SHARED_BUILD` | the `--shared-build` directory, only when the option is given |
+| the map's `local_ci.env` | as written |
+| the unit's own `env` | as written, after `local_ci.env` |
+
+The file-creation mask is 022. The declaration is in
+`scripts/local-ci/env.sh`, and the first lines of every report print the
+resulting set, so a report shows what its units ran with.
+
+A map's `local_ci.env` and a unit's `env` may add any variable except `PATH`,
+`HOME`, `TMPDIR`, `BASH_ENV`, `ENV` and any name starting `LD_` or `DYLD_`; a
+map that sets one of those is refused before any unit starts. `GH_CONFIG_DIR`,
+`XDG_CONFIG_HOME` and `CI` are not reserved, so a map can set them, and a
+value given there replaces the one in the table.
+
+Nothing from your shell reaches a unit: not a token variable, not your search
+path beyond the pinned tools' directories.
+
+### Tool pins
+
+A unit's `tools` names entries of the map's `tools` section, each a pinned
+`version` and a `probe` command that prints the installed version. Before the
+unit runs, the runner starts the probe and compares. A unit whose tool is
+missing or at another version is not run, and its line names the tool, the
+pinned version and what was found. The runner installs nothing and puts no
+other version in the tool's place: install the pinned version yourself and put
+it first on your search path.
+
+A tool entry may carry a `sha256`. The runner checks its shape and doesn't use
+it yet.
+
+`local_ci.setup` lists commands a hosted job runs to prepare itself. The
+runner doesn't read it and doesn't run them.
+
+### Containers
+
+A unit that declares a `container` (an image named by digest) runs in a
+disposable container from docker or podman, with the throwaway directory
+mounted, not privileged and with no runtime socket. With neither runtime on
+the search path the unit is not run.
+
+Under a rootful runtime a container unit can leave files owned by another
+user in the throwaway directory. The run can't remove those; it says so and
+leaves the directory, which you remove yourself.
+
+## Exit codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | every selected unit passed or is not covered on this platform |
+| 1 | a unit failed |
+| 2 | usage error, or no usable map; also a run that can't be set up (started as root, a directory of the runner's that is a symbolic link or another user's, a git too old to build the merge, a remote or URL that doesn't answer, a commit with no history in common with the default branch) |
+| 10 | the branch has no pushed head |
+| 11 | the local head differs from the pushed head |
+| 12 | the commit conflicts with the default branch |
+| 13 | a unit was not run (a pinned tool is missing or at another version, a container unit has no runtime, or its program can't be started) |
+| 14 | no slot became free within the wait |
+| 15 | free disk is below the threshold |
+
+Interrupted by SIGINT or SIGTERM, the runner stops the running unit and
+everything the unit started, removes the throwaway directory, gives its slot
+back, writes no record, and ends with the shell's status for the signal.
+
+## Defaults and limits
+
+| Setting | Default | Change it with |
+|---------|---------|----------------|
+| Runs at once on one machine | 1 slot | `LOCAL_CI_SLOTS` in your shell |
+| Wait for a slot | 900 seconds, then exit 14 | `--wait-secs <n>` |
+| Free disk a run needs | 5 GB, or exit 15 | `local_ci.min_free_gb` in the map |
+
+The three defaults are defined in `scripts/local-ci/slots.sh`. The free-disk
+figure is read from the invoking checkout before anything is cloned and
+checked again against the default branch's map after the fetch, so a commit
+can't lower it. shirabe's map sets `min_free_gb` to 5.
+
+A unit's own deadline is its `timeout_secs`, 1800 seconds when it names none.
+
+## Where a run writes
+
+| What | Where |
+|------|-------|
+| The throwaway directory | `$XDG_CACHE_HOME/shirabe/local-ci/runs` (default `~/.cache`), removed when the run ends |
+| Slots and run records | `$XDG_STATE_HOME/shirabe/local-ci` (default `~/.local/state`) |
+
+All of them are mode 0700. A directory there that is a symbolic link or
+another user's is refused, and no other place is used instead. What a killed
+run left is removed at the next start. Your home directory and the checkout
+you started the run from are not written to.
+
+## The report and the record
+
+A report prints the environment set, then the tested commit, the default
+branch's commit, the merge commit and the platform, then one line per unit:
+
+```text
+unit check-sentinel                   neutral      passed          1s
+unit check-status-words-test          linux-bound  passed          2s
+```
+
+Each line has the unit's id, class, outcome (`passed`, `failed`, `not-run`,
+`not-covered`) and duration, and a `not-run` or `not-covered` line ends with
+the reason. After the units come whether shared build output was used, the
+record's path and the total wall time. The last 200 lines a failed unit
+printed go to standard error.
+
+Each run that finishes writes one JSON record, mode 0600: the two commits,
+the platform, the variable names, the tool versions found, each unit's
+outcome and duration, the shared-build flag and the total time. It holds no
+unit output. Records are not pruned.
+
+## shirabe's seed units
+
+shirabe's map declares four units, for the hosted checks that are one script
+each:
+
+| Unit | Runs | Class |
+|------|------|-------|
+| `check-sentinel` | `scripts/check-sentinel.sh` | `neutral` |
+| `check-no-duplicate-rule-list` | `scripts/check-no-duplicate-rule-list.sh` | `neutral` |
+| `check-status-words-test` | `scripts/check-status-words_test.sh` | `linux-bound` |
+| `check-status-words` | `scripts/check-status-words.sh` | `neutral` |
+
+It pins `jq` at 1.7 and `python3` at 3.12.3, the versions the hosted Linux
+runner has. The other hosted checks have no unit yet, so a green local run
+says these four pass and nothing about the rest.
+
+`scripts/check-ci-coverage.sh` compares the units with the workflows and lists
+every place they disagree. Its rules are in
+`skills/work-on/references/verification-map.md`.

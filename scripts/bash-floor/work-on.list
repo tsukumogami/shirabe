@@ -138,6 +138,9 @@ scripts/local-ci/slots_test.sh
 # The coverage reader and the drift check against workflow and map
 # fixtures: jq and mikefarah yq v4, and it skips without that yq.
 scripts/check-ci-coverage_test.sh
+# The runner's guide against the runner's own help: its options and exit
+# codes, read from both. It starts the runner only for `--help`.
+scripts/local-ci-guide_test.sh
 # The supervisor's map parse, launcher and verdict on a map with the
 # local runner's sections and on the same map without them: git fixtures
 # and a koto stand-in, so every case runs on the floor.
@@ -270,3 +273,4 @@ cost: scripts/local-ci/tree_test.sh 1
 cost: scripts/local-ci/env_test.sh 1
 cost: skills/work-on/scripts/verification-map-sections_test.sh 7
 cost: scripts/check-ci-coverage_test.sh 4
+cost: scripts/local-ci-guide_test.sh 1
