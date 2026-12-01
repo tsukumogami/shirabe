@@ -200,6 +200,7 @@ class	engine	skills/coordinate/scripts/board-verdict.sh
 class	engine	skills/coordinate/scripts/coord-log.sh
 class	engine	skills/coordinate/scripts/coordinate-report.sh
 class	engine	skills/coordinate/scripts/cut-breakdown.jq
+class	engine	skills/coordinate/scripts/cut-classes.tsv
 class	engine	skills/coordinate/scripts/dispatch-common.sh
 class	engine	skills/coordinate/scripts/dispatch-worker.sh
 class	engine	skills/coordinate/scripts/github-refs.sh
