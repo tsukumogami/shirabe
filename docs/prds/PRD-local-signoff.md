@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A test run on a contributor's machine can't predict what hosted CI will say
   about a pushed commit in koto or shirabe. The local check lists reach a small
@@ -21,7 +21,7 @@ upstream: docs/briefs/BRIEF-local-signoff.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
