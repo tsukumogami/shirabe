@@ -263,8 +263,10 @@ reasons:
    computed from the coordinator's record (`coord/pick.json`, the only one the
    document reads today), and the same log holds a `context_added` for
    `record/meta` with a higher `seq` than the snapshot's.
-2. **its state ran again.** The fact comes from a key a check state's action
-   writes, and the log holds a state move into that same state with a higher
+2. **its state ran again.** The fact comes from a key on a closed list kept
+   in `stale.rs`, which this design sets to `coord/need.json` (the need
+   `surface_check` writes); pull request keys are never on it. The log holds
+   a state move into the state that writes the key with a higher
    `seq` than the key's write and no later write of the key: the state that
    computes it ran again and didn't recompute it (its action failed and the
    run sits at the fallback, or the check refused).
@@ -544,7 +546,11 @@ count as verified, and which state's own action clears it before rewriting.
 changes. Every link is put in one canonical form,
 `https://github.com/<owner>/<repo>/pull/<n>` (owner and repository compared
 without case), whether it came as a URL, as `[#n](URL)` from a holding row,
-or as a number beside a repository. A value that doesn't parse is unreadable
+or as a number beside a repository. The parse is strict: the scheme is
+`https`, the host is exactly `github.com` after lowercasing with no port and
+no user information, the path is exactly `/<owner>/<repo>/pull/<digits>`, and
+query and fragment are dropped. A value that doesn't parse is never joined on
+and is unreadable
 "key fails its schema" for the cells it feeds, as R14 already says, and an
 empty value names no pull request.
 
@@ -1093,6 +1099,11 @@ until that read exists; never a partial count.
 | deliver | `plan_path` | produced, kind `plan` | never | none |
 | scope | `forced_artifact` | produced, kind `brief`, `prd` or `design` | never | none |
 
+"Verified when written" says whether the write itself counts as verified.
+A link written as a claim still becomes verified when a GitHub-reading gate
+in the marks table (work-on's `ci_passing`, for one) passes on it in a later
+visit, or when a sealed board check names it.
+
 The document `kind` list grows from `plan` to `plan`, `brief`, `prd`,
 `design`, and `relation` `produced` is now used. `verified_head` gains the
 single-pr execute `merge_verdict` source. coordinate contributes no key.
@@ -1280,13 +1291,14 @@ after the snapshot, so nothing is flagged, and the rows show the snapshot's
 time as their age, which is the "shows when it was computed" half of the
 rule. `surface_check` accepted and then `wait` writes only `coord/` keys, so
 `coord/pick.json` still matches the record and nothing is flagged. The second
-reason, "its state ran again", fires on a check-written key whose state was
-re-entered and didn't rewrite it: a later `surface_check` that refused a
+reason, "its state ran again", fires on a key from its closed list whose
+writing state was re-entered and didn't rewrite it: a later `surface_check` that refused a
 need leaves the earlier `coord/need.json` in place, and the need cell reads
 as of that write, may be stale. The third, "seat finished after it", fires
 when a worker reached `done` after its dispatcher's Work row was last
 `updated`: the next-step cell keeps the row's text and says it may be stale.
-A pull request fact never goes stale under this rule: it is a dated statement
+No pull request key is on the second reason's list, so a pull request fact
+never goes stale under this rule: it is a dated statement
 ("verified at head X"), and `merged` stays null until the GitHub read lands.
 
 #### Blocked on and the count
@@ -1362,7 +1374,7 @@ independently of the chain and reports walks' floor.
 
 | Issue | Disposition | What the cell shows meanwhile |
 |---|---|---|
-| tsukumogami/shirabe#1742 (an escalation's addressee from a stale variable) | Moot for the view through the ladder's records; left open for its routing and decider ask | The addressee koto recorded for the pass-up, which is where the question went. An older entry escalated without an identity shows its stored `target`, recorded. The view never substitutes the reports-to row. |
+| tsukumogami/shirabe#1742 (an escalation's addressee from a stale variable) | Overtaken in part: moot for the view through the ladder's records; left open for its routing and decider ask | The addressee koto recorded for the pass-up, which is where the question went. An older entry escalated without an identity shows its stored `target`, recorded. The view never substitutes the reports-to row. |
 | tsukumogami/shirabe#1743 (one overwritten need slot) | Moot for needs a worker raises on the record (per worker, addressed, timed, open or closed in koto); left to other work for needs a coordinator surfaces itself | A coordinator-surfaced need shows on the coordinator's row as the last one accepted, with the key's time, "may already be met", recorded. It reaches a worker's row only when its argument names the worker's pull request link; otherwise no worker carries it. |
 | tsukumogami/shirabe#1744 (the bound check that never runs) | Left to the coordinator-authority work, which replaces the bound-check wording | The addressee `need-check.sh` stored, recorded. The view doesn't fall back to the reports-to row. |
 | tsukumogami/shirabe#1745 (no worker-side record of a wait) | Moot through the ladder: the wait, its addressee, its raise time and its end are in the worker's own session, including before the coordinator reads the report | "Blocked on" the addressee koto names, from the worker's own record. A worker that ended at `done_blocked` isn't waiting: its row reads finished, with `failure_reason` as a claim. |
@@ -1499,13 +1511,19 @@ first four phases run on today's koto; only the last waits.
 The new facts, keys, closed lists and the eighth source, with the revision
 raised, built and tested from in-memory documents with no store. The
 `blocked_on` fact and the count exist from the start, null with "waits on
-later work", so clients see the final shape at once.
+later work", so clients see the final shape at once. The koto change for
+the questions read is the long-lead item: it is asked of koto before this
+phase starts, since no koto issue tracks it yet.
 
 Deliverables:
 - `dashboard/schema.rs` and `dashboard/model.rs` changes; `render_human.rs`
   for the step line, the Blocked-on line, the need label and the stale suffix
+- `koto_store.rs`: `CtxValue.seq`, and the seam's `questions` returning
+  `ReadError::Missing` naming the read, which Phases 3 to 5 build on
 - `docs/guides/dashboard-document.md` rows for every new field, value and
-  rule, including the blank and unmapped counts and the koto#833 case
+  rule, including the blank and unmapped counts and the koto#833 case, and
+  the warning that next step and need text are the cells most likely to
+  refer to private work
 - Page tests and goldens updated for the new revision
 
 ### Phase 2: The display table and its two-way test
@@ -1527,6 +1545,10 @@ the document keys and the `merge_verdict` head. Runs on today's koto.
 
 Deliverables:
 - `dashboard/produced.rs`, replacing the three-key read in `assemble.rs`
+- `dashboard/marks.rs` with the per-template table of GitHub-reading gates
+  and actions, which the per-write marks of produced entries need
+- Hostile-link tests: lookalike hosts, a port, user information, percent
+  encoding, a non-numeric number
 - A fixture per template at the "finished with a pull request" point, plus
   execute's CI-wait clear window and deliver's probe rewrite
 
@@ -1540,7 +1562,9 @@ dashboard design's crate floor is in place, and the session document gets
 its cells before that.
 
 Deliverables:
-- `dashboard/progress.rs`, `dashboard/marks.rs`, `dashboard/stale.rs`
+- `dashboard/progress.rs`, `dashboard/stale.rs` (with the closed key list
+  for "its state ran again"), and the marks on every progress cell from
+  `dashboard/marks.rs`
 - Fixtures of each skill at the three points; the escalation freeze; a Work
   row older than its worker's terminal; a refused re-entry of `surface_check`
 - A blank-fraction report over a two-week sample of live seats, computed by a
@@ -1558,8 +1582,8 @@ exists, the crate pin moves to it (pinned by commit with the lockfile
 committed), and the cells turn on.
 
 Deliverables:
-- `koto_store.rs` `questions` and the stand-in's fixture answers;
-  `dashboard/questions.rs`
+- The crate call behind `koto_store.rs` `questions`, the stand-in's fixture
+  answers, and `dashboard/questions.rs`
 - Fixtures: a question its manager answers; a question passed up to the seat
   above; one passed on to a person; the credential-and-teardown lane record
   with the teardown addressed to the director; an owner-addressed need after
@@ -1568,8 +1592,12 @@ Deliverables:
 - In a public document the count of open questions waiting on a person
   covers only questions raised by public rows, and the question files enter
   the change token through the same public partition
-- The pin move's review covers the questions read's file opening (symlinks,
-  FIFOs, bounded lookup)
+- A symlink fixture and a FIFO fixture where the questions read looks: the
+  command returns within its timeout, reads nothing through the link and
+  reports a fixed-word reason. Passing them gates the pin move, and a gap
+  they find goes to koto as an issue before the pin move merges
+- A private need matched by link to a public seat doesn't appear under
+  `--public`
 
 ## Security Considerations
 
@@ -1583,18 +1611,31 @@ type, before anything prints.
 closed table compiled into the producer, the coordinator's record, and, once
 koto ships it, question records. No value from any of them is used to build a
 path; session names keep the single-path-component check, and an unknown key
-never adds a row. Pull request links are parsed as strings only: the
-canonical form accepts an `https` link to a pull request on `github.com` and
-drops user information, query and fragment, and a link that doesn't parse
-shows as unreadable instead of raw. Values that join one session's text to
-another seat's row (the dispatcher's need matched by pull request link, the
-Work row matched by dispatch topic) never raise a mark above what their own
-writer earned. The questions read runs inside the koto crate and opens files
+never adds a row. Pull request links are parsed as strings only, by the
+strict canonical form in Decision 3: scheme `https`, host exactly
+`github.com` after lowercasing with no port or user information, path
+exactly `/<owner>/<repo>/pull/<digits>`, query and fragment dropped. A link
+that doesn't parse shows as unreadable instead of raw and is never joined
+on. Values that join one session's text to another seat's row (the
+dispatcher's need matched by pull request link, the Work row matched by
+dispatch topic) never raise a mark above what their own writer earned, and
+they are redacted and partitioned by the visibility of the session they
+came from, not the row they land in: a value from a withheld session is
+left out of a public document. An agent that writes another seat's link
+or topic can attach a claim to that seat's row, but only as a claim, marked
+so. The new key reads and the questions read count against the inherited
+per-item and per-command caps (256 MiB in all), and the questions read
+considers at most a fixed number of questions per session; past that the
+cell is unreadable with a named reason. The questions read runs inside the koto crate and opens files
 there, so a symlink or a FIFO planted in the store could be followed or
-block. The pin move that brings it in is reviewed for that; the read must be
-a lookup keyed by question and never a sweep of the store, and it must return
-missing where it can't be bounded. A gap found there goes to koto as an issue
-and stays stated here until it's fixed. Planting a file needs write access to
+block. The pin move that brings it in is gated on a symlink fixture and a
+FIFO fixture where the read looks: the command must return within its
+timeout, read nothing through the link and report a fixed-word reason. The
+read must be a lookup keyed by question and never a sweep of the store, it
+must return missing where it can't be bounded, and it isn't called at all
+while the crate pin is below the koto floor. A gap the fixtures find goes to
+koto as an issue before the pin move merges and stays stated here until it's
+fixed. Planting a file needs write access to
 the operator's own store. The reasons the read reports for entries it
 couldn't open are fixed words with no path or content.
 
