@@ -2578,6 +2578,11 @@ blocked on you, ongoing, then waiting to be assigned, which you fill from the
 scope read that follows. Keep that table, its order and its form (pull
 requests as links, sessions as code, no commit hash); its "Blocked on you"
 rows are what waits on the human, derived at this report and never stored.
+They come from koto's read of each question too: one koto shows answered,
+settled or withdrawn sits under Ongoing, one whose read failed stays where the
+record puts it marked unknown, and an owner answer koto hasn't recorded is an
+Ongoing row saying so until a retry records it, when the report's "Owner
+answers" section names it. Keep those rows as printed.
 This first report has no progress table; the next one starts it.
 Pasted as printed, it keeps the record line first and the Scope line
 (where the scripts ran and, for an imported run, the sentence naming
@@ -3058,6 +3063,14 @@ tick `moved` before anything else, and take the event you came with on the
 tick after the reconcile. The check reads what the run holds, so it holds
 after a restart.
 
+Then retry any owner answer koto hasn't recorded:
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session
+{{SESSION_NAME}} --retry`. It does nothing when the record has no owed-answer
+row, writes each answer at most once even when a reconcile pass tries it at
+the same moment, and leaves a row that still fails in place, saying why. Never
+run an owed answer's command yourself, and never ask the owner again while its
+row stands.
+
 Tick on each message or notification and name the `event`, with the `unit` it is
 about; never poll. `progress` for a worker's checkpoint report that only says
 where it is (its brief asks for one at each checkpoint, and it is never the
@@ -3436,7 +3449,12 @@ alternatives, each with its explanation.
   {{SESSION_NAME}} --chosen <outcome> --reason <reason>`. When koto shows an
   answer the owner already gave that covers it (`koto decisions precedent
   --person owner --chain {{SESSION_NAME}} --label <its label>`), add `--basis
-  <session>:<answer id>` naming that answer: no prompt is needed for it.
+  <session>:<answer id>` naming that answer: no prompt is needed for it. A
+  settle that exits 10 (`not_recorded`) is owed, not lost: keep what it
+  printed in a file, run `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh"
+  --session {{SESSION_NAME}} --add <file>`, then hold the entry (`--hold
+  --reason <the settle is owed to koto>`) and submit `hold`: it settles from
+  koto once a retry has recorded the answer.
 - `escalate`: it changes the effort's scope, reverses or extends a decision the
   dispatcher supplied, needs a step that isn't yours to take (a merge, close or
   release goes to the coordinator that dispatched you when your session is
@@ -3551,6 +3569,16 @@ stand, and record the choice with `shirabe question answer <identity> --in
 from koto. koto records an answer in the session it is given in and never in
 the asker's, so a question this session raised itself can't be answered here:
 it stays open for the owner, who answers it from another session.
+
+When `shirabe question answer` exits 10 (`not_recorded`), koto didn't record
+the answer and the owner isn't asked again: keep what it printed in a file and
+run `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session
+{{SESSION_NAME}} --add <file> --label <the option the owner chose>`, then
+submit `answered: recorded`. The answer is owed from then on, retried at every
+wait turn and every reconcile until koto holds it; `decision_next` settles the
+entry once it does. Exit 6 means the write's outcome is unknown: read the
+question's history (`koto decisions history <identity>`) before doing anything
+else, since it may be recorded.
 
 <!-- details -->
 

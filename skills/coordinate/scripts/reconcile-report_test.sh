@@ -446,7 +446,7 @@ done
 
 t=$(facts '[]' | jq -c --argjson d "$(qdec "$QNV" keep r)" '.decisions = $d' | render)
 grep -qF "| Blocked on you | Keep the old flag? | N/A | N/A | decide; koto not read (timed out after 8s) | recommended: keep, because r |" <<<"$t" \
-  && grep -qF "- question \`$QID\`: koto not read: timed out after 8s" <<<"$t" \
+  && grep -qF -e "- question \`$QID\`: koto not read: timed out after 8s" <<<"$t" \
   && ok "a timed-out koto read leaves the row as it was, marked unknown and not verified" \
   || bad "a timed-out koto read leaves the row as it was, marked unknown and not verified" "$t"
 
@@ -463,7 +463,7 @@ t=$(facts '[]' | jq -c --argjson a "$SA3" '.answers = $a' | render)
 grep -q "answer to \`$QID\`" <<<"$t" && bad "  ... nor when koto holds the answer" "$t" || ok "  ... nor when koto holds the answer"
 SA4=$(printf '%s' "$SA" | jq -c --argjson k "$QNV" '.[0].koto = $k')
 t=$(facts '[]' | jq -c --argjson a "$SA4" '.answers = $a' | render)
-grep -qF "- answer to \`$QID\`: koto not read: timed out after 8s" <<<"$t" \
+grep -qF -e "- answer to \`$QID\`: koto not read: timed out after 8s" <<<"$t" \
   && ok "  ... and an unread one is not verified, never read as answered" || bad "  ... and an unread one is not verified" "$t"
 
 OW() { jq -nc --arg id "$QID" --argjson f "$1" '[{identity: $id, row: {item: $id, kind: "owed-answer", who: "coord-x",
@@ -474,7 +474,7 @@ grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recor
   || bad "an owed answer whose retry keeps failing stays owed and is shown" "$t"
 t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"recorded","read_at":"t"}')" '.owed_answers = $o' | render)
 grep -q "^| Ongoing | answer to" <<<"$t" && bad "an owed answer recorded by this pass leaves the table" "$t" \
-  || { grep -qF "- answer to \`$QID\`: recorded in koto by this pass" <<<"$t" \
+  || { grep -qF -e "- answer to \`$QID\`: recorded in koto by this pass" <<<"$t" \
         && ok "an owed answer recorded by this pass leaves the table and is told" \
         || bad "an owed answer recorded by this pass leaves the table and is told" "$t"; }
 t=$(facts '[]' | jq -c --argjson o "$(OW "$QNV")" '.owed_answers = $o' | render)

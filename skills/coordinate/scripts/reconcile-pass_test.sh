@@ -169,6 +169,7 @@ case "$sub" in
     teardown) echo '{"kind":"teardown","status":"ok","verdict":"confirmed","reason":"","reads":1,"read_at":"t"}' ;;
     deferral) echo '{"kind":"deferral","status":"ok","disposed":false,"how":"no disposition","read_at":"t"}' ;;
     files) echo '{"kind":"files","status":"ok","paths":["docs/a.md"],"truncated":false,"read_at":"t"}' ;;
+    question) echo '{"kind":"question","status":"ok","open":true,"outcome":"","read_at":"t"}' ;;
 esac
 STUB
 
@@ -344,6 +345,14 @@ cat > "$SC/reconcile-owe.sh" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >> "$STUB_DIR/owes"
 cat "$STUB_DIR/owe.out" 2>/dev/null || echo '{"kind":"owe","status":"ok","owed":[],"reason":"","read_at":"t"}'
+STUB
+# An owed answer's retry, the pass's write for an owner answer koto hasn't
+# recorded (shirabe#2306): logs its arguments to <case>/oweds and prints
+# <case>/owed.out, else a fact still owed.
+cat > "$SC/owed-answer.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$STUB_DIR/oweds"
+cat "$STUB_DIR/owed.out" 2>/dev/null || echo '{"kind":"owed","status":"ok","state":"owed","tries":1,"cause":"koto_timeout","reason":"","read_at":"t"}'
 STUB
 chmod +x "$SC"/*.sh "$T/bin/koto" "$T/bin/git"
 
@@ -678,6 +687,49 @@ nv=$(ctx reconcile/report.md | sed -n '/^## Not verified/,$p')
 grep -q 'the record refused the write' <<<"$nv"; check "a refused settle is listed as not verified" $? "$(ctx reconcile/report.md)"
 chg=$(ctx reconcile/report.md | sed -n '/^## Changed since then/,/^## /p')
 grep -q 'settled' <<<"$chg" && bad "and not reported as changed" || ok "and not reported as changed"
+
+echo "== owner questions and owed answers (shirabe#2306) =="
+# The record read's decisions carry a question's identity, its answers and
+# owed_answers come from Standing and Work. Each question gets one koto read
+# (reconcile-check.sh question), and each owed answer one retry, the pass's
+# write (owed-answer.sh --retry), run by the session holding it.
+QA=raiser-a/000000000002
+QB=raiser-a/000000000003
+owed_record() {
+    record "[]"
+    jq -c --arg a "$QA" --arg b "$QB" '
+        .decisions = [{decision: "1", question: "Keep the old flag?", target: "a person", state: "escalated",
+                       recommendation: "", reason: "", source: "question \($a)", identity: $a},
+                      {decision: "2", question: "Rename the module?", target: "a person", state: "escalated",
+                       recommendation: "", reason: "", source: "question \($b)", identity: $b}]
+        | .owed_answers = [{identity: $b, row: {item: $b, kind: "owed-answer", who: "coordinate-holder-a",
+                            next: "nothing to do: your answer (yes) is kept and will be recorded when koto answers", updated: "2026-09-26T11:00Z"}}]
+        | .answers = []' "$CASE/read.out" > "$CASE/read.tmp" && mv "$CASE/read.tmp" "$CASE/read.out"
+}
+new_case owed-still
+owed_record
+pass
+case "$LINE" in "reconciled "*) ok "a visit with an owed answer seals in one pass" ;; *) bad "a visit with an owed answer seals in one pass" "$LINE $(cat "$CASE/stderr")" ;; esac
+[ "$(grep -c ' question --identity ' "$CASE/checks")" = 2 ]; check "  ... each question gets one koto read" $? "$(cat "$CASE/checks")"
+[ "$(cat "$CASE/oweds" 2>/dev/null)" = "--session $SESSION --retry --identity $QB --holder coordinate-holder-a --json --read-deadline 4 --retry-deadline 10" ]
+check "  ... the owed answer is retried once, by the session holding it" $? "$(cat "$CASE/oweds" 2>/dev/null)"
+rep=$(ctx reconcile/report.json)
+[ "$(jq -r '[.table[] | select(.unit == "answer to `'"$QB"'`") | .kind + "|" + .status][0]' <<<"$rep")" = "Ongoing|owner answered; not recorded in koto (tries 1, last koto_timeout)" ]
+check "  ... a retry that fails leaves it owed and shown, with its tries" $? "$(jq -c .table <<<"$rep")"
+[ "$(jq '[.table[] | select(.kind == "Blocked on you" and .unit == "Rename the module?")] | length' <<<"$rep")" = 0 ]
+check "  ... and its question is not shown as waiting on the owner" $? "$(jq -c .table <<<"$rep")"
+[ "$(jq -r '[.table[] | select(.unit == "Keep the old flag?") | .kind][0]' <<<"$rep")" = "Blocked on you" ]
+check "  ... while a question koto shows open and nobody answered stays Blocked on you" $? "$(jq -c .table <<<"$rep")"
+new_case owed-recorded
+owed_record
+echo '{"kind":"owed","status":"ok","state":"recorded","tries":2,"cause":"koto_timeout","reason":"","read_at":"t"}' > "$CASE/owed.out"
+echo '{"kind":"question","status":"ok","open":false,"outcome":"answered","read_at":"t"}' > "$CASE/check.question.raiser-a_000000000003.1"
+pass
+case "$LINE" in "reconciled "*) ok "a later pass whose retry is recorded seals" ;; *) bad "a later pass whose retry is recorded seals" "$LINE $(cat "$CASE/stderr")" ;; esac
+md=$(ctx reconcile/report.md)
+grep -q "answer to \`$QB\`: recorded in koto by this pass; its Work row left" <<<"$md"
+check "  ... and the report names it under Owner answers" $? "$md"
+grep -q 'owner answered; not recorded in koto' <<<"$md" && bad "  ... with no owed row left" "$md" || ok "  ... with no owed row left"
 
 echo "== a pending Run successor row =="
 # The record read's successor (the Run successor row) is settled by
@@ -1322,8 +1374,9 @@ eq "  ... the visit sealed" reconciled "${MANY% *}"
 eq "  ... reading no entry and never listing record/" "0 0" \
     "$(grep -c '^koto context get [^ ]* record/entries/' "$T/kc.calls") $(grep -c '^koto context list [^ ]* --prefix record/$' "$T/kc.calls")"
 # The pass reads the Run section beside the other four, for the successor
-# row the pass settles; each section is still got once.
-eq "  ... the five sections of the view, each got once" "decisions deferrals holdings run side-effects" \
+# row the pass settles, and Standing and Work for the owner's answers
+# (shirabe#2306); each section is still got once.
+eq "  ... the seven sections of the view, each got once" "decisions deferrals holdings run side-effects standing work" \
     "$(sed -n "s|^koto context get $SESSION record/\([a-z-]*\)\$|\1|p" "$T/kc.calls" | grep -vx meta | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 
 echo

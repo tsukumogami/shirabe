@@ -16,7 +16,7 @@
 # the gh login (github-refs.sh), and, inside a
 # worker's instance, with reads that neither take the index lock nor run
 # anything the clone's config names (rd_git); `niwa` only with `list`; `koto`
-# only with `request get`.
+# only with `request get` and `decisions history`.
 #
 # Usage:
 #   reconcile-check.sh pr       --repo R --number N
@@ -31,6 +31,7 @@
 #   reconcile-check.sh teardown  --topic T
 #   reconcile-check.sh leg       --return-path "leg <request>:<leg>"
 #   reconcile-check.sh inventory --path <instance directory>
+#   reconcile-check.sh question  --identity <session>/<12 digits>
 #
 # Exit codes: 0 a fact printed; 64 usage error.
 #
@@ -87,7 +88,7 @@ usage() {
 SUB=$1
 shift
 REPO="" NUMBER="" SHA="" BASE="" BRANCH="" KIND="" VHEAD="" ROWFILE="" RUNSTART="" CHAINSTART=""
-TOPIC="" RETURN_PATH="" IPATH=""
+TOPIC="" RETURN_PATH="" IPATH="" IDENTITY=""
 while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage
     case "$1" in
@@ -104,6 +105,7 @@ while [ $# -gt 0 ]; do
         --topic) TOPIC=$2 ;;
         --return-path) RETURN_PATH=$2 ;;
         --path) IPATH=$2 ;;
+        --identity) IDENTITY=$2 ;;
         *) usage ;;
     esac
     shift 2
@@ -886,6 +888,28 @@ leg)
              end),
            read_at: $t}' 2>/dev/null \
         || refuse leg "the request has no readable leg by that name"
+    ;;
+
+question)
+    # koto's view of an owner question the record shows waiting, or answered
+    # here (shirabe#2306): one `koto decisions history` read under the
+    # deadline. Closed only when the read succeeds and says so; a read that
+    # fails or times out, whatever koto's exit, is not verified, so the row
+    # stays as the record has it.
+    [[ $IDENTITY =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}$ ]] || refuse question "invalid question identity in the record row"
+    OUT=$(rd_deadline "$DEADLINE" koto decisions history "$IDENTITY" </dev/null 2>/dev/null)
+    rc=$?
+    [ "$rc" -eq 124 ] && refuse question "timed out after ${DEADLINE}s"
+    [ "$rc" -ne 0 ] && refuse question "koto could not read the question"
+    printf '%s' "$OUT" | jq -ce --arg t "$(rd_now)" '
+        select((.open | type) == "boolean")
+        | {kind: "question", status: "ok", open,
+           outcome: (if .open then ""
+                     elif (.answer.outcome // "") == "withdrawn" then "withdrawn"
+                     elif (.answer.outcome // "") == "settled" then "settled"
+                     else "answered" end),
+           read_at: $t}' 2>/dev/null \
+        || refuse question "koto's answer could not be read"
     ;;
 
 inventory)

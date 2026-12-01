@@ -287,6 +287,31 @@ question settle --owner-note` as this session's own decision. A reply the
 owner types instead of answering a prompt isn't an answer either; the owner
 started that turn, so present the question in it.
 
+An answer koto didn't record. When `shirabe question answer` or `settle`
+exits 10 (`not_recorded`), koto couldn't read the question in time and
+nothing was written. The owner's answer is owed, not lost: keep the error
+with `owed-answer.sh --session <run> --add <file>`, which writes an
+`owed-answer` Work row naming the question and keeps the exact command that
+records it. From then on the answer is retried at the start of every wait turn
+and in every reconcile pass, and each attempt first reads the question's
+history in koto. A question koto already shows answered ends the row with no
+write. Two attempts close together, one from the turn and one from a pass,
+make one write: each takes a lock on the question, and the second finds it
+answered. A retry that keeps failing leaves the row standing, its tries and
+last cause in the reconcile report's Ongoing rows, with a Next line saying the
+owner has nothing to do. Never re-run the command by hand, and never ask the
+owner again while the row stands.
+
+An answer's retry belongs to the session the owner answered in: koto takes it
+only from that harness session, and the retry in any other session is not run
+(the row says it waits on that session). The owner is asked a question twice
+in one case only: the session they answered in has ended with the answer
+still owed. Then end the row with `owed-answer.sh --end <identity> --reason
+<why>` and present the question again in a turn the owner starts, saying their
+earlier answer couldn't be recorded. A settle's retry runs from any session.
+A question koto shows withdrawn while an answer was owed keeps its row,
+marked withdrawn, until a person says whether the answer still stands.
+
 Passing questions up. A question is held and passed up by its koto identity,
 never re-worded. Passing a decision up (`state-decision.sh --escalate`) needs
 your own undecided attempt at it, recorded with `shirabe question attempt`; a

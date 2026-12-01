@@ -209,7 +209,7 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
       ($h[] | select(.worker as $w | $bk | index($w) != null) | .worker as $w
         | row("Blocked on you"; .unit; code($w); (.pull_request | link($w)); "blocked"; $blocked[$w])),
       # An entry held by a question has no Recommendation: its options are
-      # koto's, so the cell names the question rather than print an empty
+      # held by koto, so the cell names the question rather than print an empty
       # option (shirabe#2306). Any other entry needs both.
       ($dec[] | select(.state == "escalated" and .target == "a person")
         | ((.identity // null) // ([(.source // "") | capture("^question (?<id>[^ ]+)") | .id][0])) as $qid

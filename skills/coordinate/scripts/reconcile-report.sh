@@ -652,13 +652,17 @@ def changes_of($written):
   def owed_done: .fact != null and (.fact.status // "") == "ok" and (.fact.state == "recorded" or .fact.state == "already_answered");
   .owner_answers = [.owed_answers[] | select(owed_done)
       | answer_unit + ": " + (if .fact.state == "recorded" then "recorded in koto by this pass" else "koto already held it" end) + "; its Work row left"]
-  | .table = (
+  # A question the owner has answered, with that answer owed to koto, waits on
+  # koto rather than on them: its owed row says so, under Ongoing.
+  | [.owed_answers[] | select(owed_done | not) | .identity] as $oids
+  | def owed: . as $d | $d.identity != null and any($oids[]; . == $d.identity);
+  .table = (
     [.holdings[] | select(.next_code == "land" or .next_code == "held") | row("Ready to merge")]
     # A person is asked only about an escalated decision entry or a step the
     # workspace reserves for one. A holding whose pull request was closed is
     # a call for the coordinator (it holds the dispatch), so it stays Ongoing,
     # and a coordinator that cannot make it raises a decision entry for it.
-    + [.decisions[] | select(.target == "a person" and (qclosed | not))
+    + [.decisions[] | select(.target == "a person" and (qclosed | not) and (owed | not))
        | {kind: "Blocked on you", unit: .question, session: null, pr: null,
           status: ("decide" + (if qunread then "; " + unread_note(.koto) else "" end)),
           next: rec_cell}]
