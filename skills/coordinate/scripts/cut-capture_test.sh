@@ -213,19 +213,19 @@ separate git repo.
 EOF
 out=$(bash "$CC" repos --from "$W/public/pub/docs"); rc=$?
 [ "$rc" = 0 ] && ok "repos exits 0" || bad "repos exits 0" "rc=$rc"
-printf '%s\n' "$out" | grep -qxF "public	$W/public/pub" \
+grep -qxF "public	$W/public/pub" <<<"$out" \
     && ok "a clone listed under public/ is public" || bad "a clone listed under public/ is public" "$out"
-printf '%s\n' "$out" | grep -qxF "private	$W/private/priv" \
+grep -qxF "private	$W/private/priv" <<<"$out" \
     && ok "a clone listed under private/ is private" || bad "a clone listed under private/ is private" "$out"
-printf '%s\n' "$out" | grep -qxF "private	$W/public/flip" \
+grep -qxF "private	$W/public/flip" <<<"$out" \
     && ok "a public-listed clone whose CLAUDE.md says Private is private" \
     || bad "a public-listed clone whose CLAUDE.md says Private is private" "$out"
-printf '%s\n' "$out" | grep -qxF "private	$W/vendored/lib" \
+grep -qxF "private	$W/vendored/lib" <<<"$out" \
     && ok "a clone listed under another heading is private" || bad "a clone listed under another heading is private" "$out"
-printf '%s\n' "$out" | grep -qxF "private	$W/loose/q" \
+grep -qxF "private	$W/loose/q" <<<"$out" \
     && ok "a clone listed under a malformed '### public' heading is private" \
     || bad "a clone listed under a malformed '### public' heading is private" "$out"
-[ -n "$out" ] && ! printf '%s\n' "$out" | grep -q 'escape' \
+[ -n "$out" ] && case "$out" in *escape*) false ;; *) true ;; esac \
     && ok "an entry holding .. is skipped" || bad "an entry holding .. is skipped" "$out"
 want=$(printf 'private\t%s\nprivate\t%s\nprivate\t%s\npublic\t%s\nprivate\t%s' \
     "$W/loose/q" "$W/private/priv" "$W/public/flip" "$W/public/pub" "$W/vendored/lib")
