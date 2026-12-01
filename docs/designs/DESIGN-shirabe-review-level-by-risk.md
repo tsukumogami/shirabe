@@ -45,6 +45,7 @@ rationale: |
   classes. Rejected: listing source layouts, a local file that can loosen
   review, keeping leaving seats at full only, and widening land freshness
   to accept an unreviewed delta.
+upstream: docs/prds/PRD-lighter-work-on-runs.md
 ---
 
 # DESIGN: Review level by size and path risk
@@ -61,7 +62,9 @@ its size, the path classes it touches, and a few booleans
 `skills/work-on/references/review-level-rules.tsv`. Three levels exist:
 `light` runs one seat, `standard` runs scrutiny and review (six seats), and
 `full` adds a QA tester (seven). The light cap, shipped as the first step of
-the lighter work-on runs design, lowers a `standard` floor to `light` for a
+the lighter work-on runs design
+(`docs/designs/DESIGN-lighter-work-on-runs.md`, under
+`docs/prds/PRD-lighter-work-on-runs.md`, which this design extends), lowers a `standard` floor to `light` for a
 change of at most 200 lines and 5 files whose paths are all in the `docs` or
 `test` class.
 
