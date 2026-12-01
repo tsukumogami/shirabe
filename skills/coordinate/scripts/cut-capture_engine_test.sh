@@ -23,6 +23,16 @@
 #   4. No transcript, then the off switch, then a sender that fails: the
 #      first two send nothing and leave no ledger, so the cut is still
 #      pending; the third reaches the sender and records the cut.
+#   5. A takeover: run A (driver P, sessions [P], ledger P:1) is taken over
+#      by S into B, which holds A's ledger and sessions [P, S]; B's
+#      reconcile_pass sends P:2 and P:3, the handover cut, once, under A's
+#      header id as lineage, and a later pass sends nothing. A fresh run
+#      sends nothing and writes no telemetry/ key.
+#   6. The same takeover from an A with no session list sends nothing.
+#   7. A discipline run's end: rotation_end sends the finish cut P:3, and
+#      roadmap_close_step carries the same gate.
+#   8. A carry by another caller: C holds no ledger, A's lineage, and the
+#      ledger note, written once.
 #
 # Then scripts/check-event-sender-names.sh still exits 0 on the tree.
 #
@@ -240,6 +250,281 @@ if open_to_reconcile cut-off; then
     eq "4: and is on the ledger" "$SID:1 1795946700" "$(ledger)"
 else
     bad "4: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+unset CLAUDE_CODE_SESSION_ID
+
+# ---- the session-end cut and the run chain (cases 5 to 8) --------------------
+# P is the predecessor's Claude session, S_ID the successor's, Q_ID a third
+# caller; each is a fixture-style id, no 12-digit tail.
+P_ID=4e5f6071-aaaa-4bbb-8ccc-33333333
+S_ID=3d4e5f60-aaaa-4bbb-8ccc-22222222
+Q_ID=6f708192-aaaa-4bbb-8ccc-88888888
+FXH="$HERE/testdata/cuts/handover"
+FXF="$HERE/testdata/cuts/finish"
+NOTE="This run's cut ledger started empty when it was carried from an earlier run; cuts sent before then are not listed here."
+. "$HERE/testdata/takeover-flags.sh"
+
+ledger_of() { (cd "$WD" && koto context get "$1" telemetry/cuts-sent 2>/dev/null); }       # ledger_of <session>
+note_of() { (cd "$WD" && koto context get "$1" telemetry/ledger-note 2>/dev/null); }      # note_of <session>
+tele_keys() { (cd "$WD" && koto context list "$1" --prefix telemetry/ 2>/dev/null) | jq -r 'join(" ")'; }
+meta_of() { (cd "$WD" && koto context get "$1" record/meta 2>/dev/null) | jq -cr "$2"; }   # meta_of <session> <jq>
+hdr_of() { head -n 1 "$(koto session dir "$1")/koto-$1.state.jsonl" | jq -r '.session_id // empty'; }
+ledger_ids() { jq -R -s -r 'split("\n") | map(select(length > 0) | split(" ")[0]) | join(" ")'; }
+put_key() { # put_key <session> <key> <content>
+    printf '%s' "$3" >"$T/put-key"
+    (cd "$WD" && koto context add "$1" "$2" --from-file "$T/put-key" >/dev/null 2>&1)
+}
+meta_edit() { # meta_edit <session> [jq args...] <jq>: rewrite the run's record/meta
+    local s=$1
+    shift
+    (cd "$WD" && koto context get "$s" record/meta 2>/dev/null) | jq -c "$@" >"$T/meta-edit.json" \
+        && (cd "$WD" && koto context add "$s" record/meta --from-file "$T/meta-edit.json" >/dev/null 2>&1)
+}
+# settle [koto next args...]: one advance, then up to 3 bare re-ticks while
+# the time-budgeted reconcile_pass holds the run; prints the state reached.
+settle() {
+    local st n=0
+    st=$(at "$@")
+    while [ "$st" = reconcile_pass ] && [ "$n" -lt 3 ]; do
+        n=$((n + 1))
+        st=$(at)
+    done
+    printf '%s' "$st"
+}
+sent_ids() { # the received cuts' ids, in order
+    local n=1 c ids=
+    c=$(sent_count)
+    while [ "$n" -le "$c" ]; do
+        ids="$ids${ids:+ }$(sent_record "$n" | jq -r '."cut.id"')"
+        n=$((n + 1))
+    done
+    printf '%s' "$ids"
+}
+sent_by_id() { # sent_by_id <cut id>: that received cut's fields, keys sorted
+    local n=1 c r
+    c=$(sent_count)
+    while [ "$n" -le "$c" ]; do
+        r=$(sent_record "$n")
+        [ "$(jq -r '."cut.id"' <<<"$r")" = "$1" ] && { printf '%s' "$r"; return 0; }
+        n=$((n + 1))
+    done
+    return 1
+}
+fx_line() { sed -n "${2}p" "$1/expected.ndjson" | jq -c -S 'del(."cut.lineage")'; } # fx_line <fixture dir> <n>
+# chain_open <name> [nolist]: run A of <name> at wait with no caller id, its
+# driver P, its record/meta.sessions [P] (none with nolist) and no lineage,
+# as a run opened before the stored lineage holds it. The engine lib's seed
+# writes record/meta whole, so the list is put here rather than by a start.
+chain_open() {
+    open_to_reconcile "$1" || return 1
+    set_driver "$P_ID" || { echo "set_driver failed on $S" >>"$T/open.err"; return 1; }
+    if [ "${2-}" = nolist ]; then
+        meta_edit "$S" 'del(.sessions) | del(.lineage)'
+    else
+        meta_edit "$S" --arg p "$P_ID" '.sessions = [$p] | del(.lineage)'
+    fi || { echo "record/meta edit failed on $S" >>"$T/open.err"; return 1; }
+    [ "$(at --with-data '{"reconciled":"reported"}')" = pick ] || { echo "A didn't reach pick" >>"$T/open.err"; return 1; }
+    [ "$(at --with-data '{"choice":"hold"}')" = wait ] || { echo "A didn't reach wait" >>"$T/open.err"; return 1; }
+}
+# take_over <name>: with the caller S_ID, the opener takes the scope's run A
+# over into B; sets A, B (and S to B).
+take_over() {
+    A=$S
+    export CLAUDE_CODE_SESSION_ID=$S_ID
+    open_run "$1" || { echo "the takeover opened nothing: $OPEN_OUT" >>"$T/open.err"; return 1; }
+    B=$S
+    case "$OPEN_OUT" in
+        *outcome=continued*) ;;
+        *) echo "the start wasn't a takeover: $OPEN_OUT" >>"$T/open.err"; return 1 ;;
+    esac
+}
+
+echo "== 5. a handover sent at the successor's reconcile_pass =="
+if needs_takeover "5: a handover sent at the successor's reconcile_pass"; then
+    reset_case
+    cp "$FXH/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+    cp "$FXH/after.jsonl" "$HOME/.claude/projects/$S_ID.jsonl"
+    if chain_open cut-hand; then
+        put_key "$S" telemetry/cuts-sent "$P_ID:1 1795946403"
+        ledger_of "$S" >"$T/ledger-a5"
+        A_LINE=$(hdr_of "$S")
+        if take_over cut-hand; then
+            ledger_of "$B" >"$T/ledger-b5"
+            [ -s "$T/ledger-a5" ] && cmp -s "$T/ledger-a5" "$T/ledger-b5" && ok "5: B holds A's ledger byte for byte" \
+                || bad "5: B holds A's ledger byte for byte" "A: [$(cat "$T/ledger-a5")] B: [$(cat "$T/ledger-b5")]"
+            eq "5: B's record/meta.sessions is [P, S]" "[\"$P_ID\",\"$S_ID\"]" "$(meta_of "$B" '.sessions')"
+            eq "5: B ticks through reconcile_pass to reconcile" reconcile "$(settle)"
+            from_to reconcile_pass reconcile && ok "5: reconcile_pass took its reconcile transition" || bad "5: reconcile_pass took its reconcile transition"
+            eq "5: the sender received P:2 and P:3, once each" "$P_ID:2 $P_ID:3" "$(sent_ids)"
+            eq "5: P:2 is the fixture's second record" "$(fx_line "$FXH" 2)" "$(sent_by_id "$P_ID:2" | jq -c -S 'del(."cut.lineage")')"
+            eq "5: P:3 is a handover to S whose successor's context is 30000" "handover handover $S_ID 30000 takeover" \
+                "$(sent_by_id "$P_ID:3" | jq -r '"\(."cut.cause") \(."cut.form") \(."cut.successor") \(."cut.context_after") \(."cut.capture")"')"
+            [ -n "$A_LINE" ] && ok "5: A's log header carries a session_id" || bad "5: A's log header carries a session_id" "none"
+            eq "5: both records' lineage is A's header session_id" "${A_LINE:-A has none} ${A_LINE:-A has none}" \
+                "$(sent_by_id "$P_ID:2" | jq -r '."cut.lineage"') $(sent_by_id "$P_ID:3" | jq -r '."cut.lineage"')"
+            eq "5: B's record/meta.lineage is that id, carried from A" "${A_LINE:-A has none}" "$(meta_of "$B" '.lineage // "none"')"
+            eq "5: B's ledger holds P:1, P:2 and P:3" "$P_ID:1 $P_ID:2 $P_ID:3" "$(ledger_of "$B" | ledger_ids)"
+            ledger_of "$A" >"$T/ledger-a5b"
+            cmp -s "$T/ledger-a5" "$T/ledger-a5b" && ok "5: A's ledger is unchanged" || bad "5: A's ledger is unchanged" "$(cat "$T/ledger-a5b")"
+            ledger_of "$B" >"$T/ledger-b5b"
+            eq "5: reconcile goes on to pick" pick "$(at --with-data '{"reconciled":"reported"}')"
+            eq "5: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
+            eq "5: moved goes back through reconcile_pass to reconcile" reconcile "$(settle --with-data '{"event":"moved"}')"
+            eq "5: nothing more is sent" "$P_ID:2 $P_ID:3" "$(sent_ids)"
+            ledger_of "$B" >"$T/ledger-b5c"
+            cmp -s "$T/ledger-b5b" "$T/ledger-b5c" && ok "5: B's ledger is unchanged" || bad "5: B's ledger is unchanged" "$(cat "$T/ledger-b5c")"
+            eq "5: B, a takeover's successor, writes no ledger note" "" "$(note_of "$B")"
+        else
+            bad "5: the opener takes A over into B" "$(tail -5 "$T/open.err" 2>/dev/null)"
+        fi
+    else
+        bad "5: run A reaches wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+    fi
+    # A fresh run with no predecessor, through reconcile_pass and pick_facts
+    # with the caller set: nothing sent, no telemetry/ key.
+    N5=$(sent_count)
+    export CLAUDE_CODE_SESSION_ID=$P_ID
+    seed_roadmap cut-fresh
+    seed_record cut-fresh
+    if open_run cut-fresh; then
+        eq "5: a fresh run ticks through reconcile_pass to reconcile" reconcile "$(settle)"
+        eq "5: and on through pick_facts to pick" pick "$(at --with-data '{"reconciled":"reported"}')"
+        eq "5: a fresh run sends nothing" "$N5" "$(sent_count)"
+        eq "5: a fresh run writes no telemetry/ key" "" "$(tele_keys "$S")"
+    else
+        bad "5: a fresh run opens" "$OPEN_OUT $(tail -5 "$T/open.err" 2>/dev/null)"
+    fi
+    unset CLAUDE_CODE_SESSION_ID
+fi
+
+echo "== 6. a predecessor opened before the session list =="
+if needs_takeover "6: a predecessor opened before the session list"; then
+    reset_case
+    cp "$FXH/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+    cp "$FXH/after.jsonl" "$HOME/.claude/projects/$S_ID.jsonl"
+    if chain_open cut-nolist nolist; then
+        put_key "$S" telemetry/cuts-sent "$P_ID:1 1795946403"
+        ledger_of "$S" >"$T/ledger-a6"
+        if take_over cut-nolist; then
+            eq "6: B ticks through reconcile_pass to reconcile" reconcile "$(settle)"
+            eq "6: with no session list to read, nothing is sent" 0 "$(sent_count)"
+            ledger_of "$B" >"$T/ledger-b6"
+            [ -s "$T/ledger-a6" ] && cmp -s "$T/ledger-a6" "$T/ledger-b6" && ok "6: B's ledger stays the carried copy" \
+                || bad "6: B's ledger stays the carried copy" "A: [$(cat "$T/ledger-a6")] B: [$(cat "$T/ledger-b6")]"
+        else
+            bad "6: the opener takes A over into B" "$(tail -5 "$T/open.err" 2>/dev/null)"
+        fi
+    else
+        bad "6: run A reaches wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+    fi
+    unset CLAUDE_CODE_SESSION_ID
+fi
+
+echo "== 7. a finish sent at rotation_end =="
+reset_case
+cp "$FXF/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+unset CLAUDE_CODE_SESSION_ID
+# A discipline-scope run, its driver P, at reconcile with no caller id.
+seed_record cut-rota "$(record_json discipline cut-rota | jq -c --argjson h "$(holding feat-1 '{"unit": "Feature 1", "branch": "", "verified_head": "", "pull_request": "", "return_path": "message"}')" '.holdings = [$h]')"
+WD=$T/work
+jq -nc --arg n cut-rota '["--discipline", $n, "--role", "manager"]' >"$T/args.json"
+OPEN_OUT=$(cd "$WD" && bash "$PS/coordinate-open.sh" --plugin-root "$PR" "$T/args.json" 2>"$T/open.err")
+S=$(printf '%s\n' "$OPEN_OUT" | sed -n 's/^session=//p')
+R7=
+if [ -n "$S" ] && (cd "$WD" && session_seed "$S" "$(cat "$T/seed-cut-rota.json")") && set_driver "$P_ID"; then
+    rm -f "$T/seed-cut-rota.json"
+    R7=$(settle)
+fi
+if [ "$R7" = reconcile ]; then
+    export CLAUDE_CODE_SESSION_ID=$P_ID
+    eq "7: reconcile goes on to pick" pick "$(at --with-data '{"reconciled":"reported"}')"
+    eq "7: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
+    eq "7: the loop sent P:1 and P:2" "$P_ID:1 $P_ID:2" "$(sent_ids)"
+    eq "7: end goes to rotation_end" rotation_end "$(at --with-data '{"event":"end"}')"
+    from_to wait rotation_end && ok "7: wait took its rotation_end transition" || bad "7: wait took its rotation_end transition"
+    eq "7: the sender received one more record, P:3" "$P_ID:1 $P_ID:2 $P_ID:3" "$(sent_ids)"
+    eq "7: P:3 is a finish captured at close, with no successor's context" "finish finish close none" \
+        "$(sent_by_id "$P_ID:3" | jq -r '"\(."cut.cause") \(."cut.form") \(."cut.capture") \(."cut.context_after" // "none")"')"
+    eq "7: P:3 is the finish fixture's third record" "$(fx_line "$FXF" 3)" "$(sent_by_id "$P_ID:3" | jq -c -S 'del(."cut.lineage")')"
+    tick >/dev/null
+    eq "7: a tick with no evidence sends nothing more" "$P_ID:1 $P_ID:2 $P_ID:3" "$(sent_ids)"
+else
+    bad "7: the discipline run reaches reconcile" "$OPEN_OUT $(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+unset CLAUDE_CODE_SESSION_ID
+CJ=$(koto template compile "$TPL" 2>/dev/null)
+if [ -n "$CJ" ] && [ -f "$CJ" ]; then
+    jq -e '(.states.rotation_end.gates.cut_capture.command // null) as $r
+           | $r != null and (.states.roadmap_close_step.gates.cut_capture.command // null) == $r' "$CJ" >/dev/null \
+        && ok "7: roadmap_close_step's cut_capture command equals rotation_end's" \
+        || bad "7: roadmap_close_step's cut_capture command equals rotation_end's" \
+            "$(jq -c '[.states.rotation_end.gates.cut_capture.command, .states.roadmap_close_step.gates.cut_capture.command]' "$CJ")"
+else
+    bad "7: the template compiles" "$CJ"
+fi
+
+echo "== 8. a carried run's empty ledger =="
+reset_case
+cp "$FXF/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+if open_to_reconcile cut-carry && set_driver "$P_ID"; then
+    A=$S
+    A_LINE=$(hdr_of "$A")
+    put_key "$A" telemetry/cuts-sent "$P_ID:1 1795946403"
+    meta_edit "$A" --arg p "$P_ID" --arg l "$A_LINE" '.sessions = [$p] | .lineage = $l'
+    A_META=$(meta_of "$A" '{sessions, lineage}')
+    # A run that isn't live is carried, not resumed or taken over.
+    (cd "$WD" && koto cancel "$A" </dev/null >/dev/null 2>&1)
+    export CLAUDE_CODE_SESSION_ID=$Q_ID
+    if open_run cut-carry; then
+        C=$S
+        case "$OPEN_OUT" in
+            *"carried=$A"*) ok "8: the start carries A into C" ;;
+            *) bad "8: the start carries A into C" "$OPEN_OUT" ;;
+        esac
+        eq "8: C holds no telemetry/cuts-sent" "" "$(ledger_of "$C")"
+        [ -n "$A_LINE" ] && ok "8: A's log header carries a session_id" || bad "8: A's log header carries a session_id" "none"
+        eq "8: C's record/meta.lineage is the first run's" "${A_LINE:-A has none}" "$(meta_of "$C" '.lineage // "none"')"
+        eq "8: C's sessions and lineage are A's, byte for byte, plus the caller" \
+            "$(jq -c --arg q "$Q_ID" '.sessions += [$q]' <<<"$A_META")" "$(meta_of "$C" '{sessions, lineage}')"
+        eq "8: C ticks through reconcile_pass to reconcile" reconcile "$(settle)"
+        eq "8: reconcile goes on through pick_facts to pick" pick "$(at --with-data '{"reconciled":"reported"}')"
+        eq "8: C's ledger note is the sentence" "$NOTE" "$(note_of "$C")"
+        note_of "$C" >"$T/note-8"
+        eq "8: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
+        eq "8: resume goes through pick_facts to pick" pick "$(at --with-data '{"event":"resume"}')"
+        note_of "$C" >"$T/note-8b"
+        [ -s "$T/note-8" ] && cmp -s "$T/note-8" "$T/note-8b" && ok "8: a second pass leaves the note byte-identical" \
+            || bad "8: a second pass leaves the note byte-identical" "[$(cat "$T/note-8b")]"
+    else
+        bad "8: the start opens C" "$OPEN_OUT $(tail -5 "$T/open.err" 2>/dev/null)"
+    fi
+else
+    bad "8: run A reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+unset CLAUDE_CODE_SESSION_ID
+
+echo "== 9. a restart that resumes keeps its ledger and writes no note =="
+reset_case
+put_transcript
+if open_to_reconcile cut-resume; then
+    R=$S
+    put_key "$R" telemetry/cuts-sent "$SID:1 1795946403"
+    ledger_of "$R" >"$T/ledger-9"
+    export CLAUDE_CODE_SESSION_ID=$SID
+    if open_run cut-resume; then
+        case "$OPEN_OUT" in
+            *"outcome=resumed"*) ok "9: the start resumes the same run" ;;
+            *) bad "9: the start resumes the same run" "$OPEN_OUT" ;;
+        esac
+        eq "9: the resumed run is R" "$R" "$S"
+        ledger_of "$R" >"$T/ledger-9b"
+        cmp -s "$T/ledger-9" "$T/ledger-9b" && ok "9: R's ledger is unchanged" || bad "9: R's ledger is unchanged" "[$(cat "$T/ledger-9b")]"
+        eq "9: R holds no ledger note" "" "$(note_of "$R")"
+    else
+        bad "9: the start resumes R" "$OPEN_OUT $(tail -5 "$T/open.err" 2>/dev/null)"
+    fi
+else
+    bad "9: run R reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
 fi
 unset CLAUDE_CODE_SESSION_ID
 

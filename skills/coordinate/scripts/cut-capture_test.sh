@@ -31,7 +31,9 @@ bash "$CC" compute --transcript "$T/$SID.jsonl" --events "$FX/events.jsonl" --ca
 [ "$rc" = 0 ] && ok "compute exits 0" || bad "compute exits 0" "rc=$rc"
 [ "$(wc -l <"$T/out1" | tr -d ' ')" = 1 ] && ok "prints exactly one line" || bad "prints exactly one line" "$(cat "$T/out1")"
 cmp -s "$T/out1" "$FX/expected.ndjson" && ok "the record equals the hand-computed fixture" || bad "the record equals the hand-computed fixture" "$(cat "$T/out1")"
-for f in cut.id:"$SID:1" cut.cause:compaction cut.form:compaction cut.capture:loop \
+# The boundary's compactMetadata.trigger is exactly "auto", so the cause is
+# context-limit; the form stays compaction.
+for f in cut.id:"$SID:1" cut.cause:context-limit cut.form:compaction cut.capture:loop \
     cut.lineage:7f3e9a10-1111-4222-8333-44445555 cut.session:"$SID" \
     cut.at:1795946700 cut.context_before:153005 cut.context_after:21003; do
     k=${f%%:*}
@@ -105,12 +107,16 @@ for f in one-compaction fresh-compaction takeover-compaction compaction compacti
     want=$(jq -cS . "$d/expected.ndjson")
     [ "$got" = "$want" ] && ok "$f: the records equal the hand-computed ones" \
         || bad "$f: the records equal the hand-computed ones" "$(diff <(printf '%s\n' "$want") <(printf '%s\n' "$got"))"
-    jq -se 'length > 0 and all(.[]; . as $r
-        | $r["cut.cause"] == "compaction"
+    # one-compaction is the only one of these whose boundary carries a trigger,
+    # and it is "auto"; the others carry none and stay compaction.
+    case $f in one-compaction) cause=context-limit ;; *) cause=compaction ;; esac
+    jq -se --arg c "$cause" 'length > 0 and all(.[]; . as $r
+        | $r["cut.cause"] == $c
         and ([$r | to_entries[] | select(.key | startswith("cut.class.")) | .value] | add) == $r["cut.context_before"]
         and ($r["cut.class.other"] + $r["cut.class.unattributed"]) * 10 <= $r["cut.context_before"])' "$T/$f.1" >/dev/null \
-        && ok "$f: the classes sum to the context and 90% sit in named classes" \
-        || bad "$f: the classes sum to the context and 90% sit in named classes"
+        && ok "$f: the cause is $cause, the classes sum to the context and 90% sit in named classes" \
+        || bad "$f: the cause is $cause, the classes sum to the context and 90% sit in named classes" \
+            "$(jq -r '."cut.cause"' "$T/$f.1" | tr '\n' ' ')"
 done
 two=$(wc -l <"$T/compaction.1" | tr -d ' ')
 [ "$two" = 2 ] && ok "the in-place fixture gives two records" || bad "the in-place fixture gives two records" "got $two"
@@ -164,6 +170,144 @@ for f in one-compaction fresh-compaction takeover-compaction compaction compacti
         "$T/lab-$f.1" >/dev/null \
         && ok "$f: every listed item has a label, and no label holds the root, the marker or a character outside the alphabet" \
         || bad "$f: every listed item has a label, and no label holds the root, the marker or a character outside the alphabet"
+done
+
+P=4e5f6071-aaaa-4bbb-8ccc-33333333
+S=3d4e5f60-aaaa-4bbb-8ccc-22222222
+L=11111111-2222-4333-8444-55555555
+HDR=7f3e9a10-1111-4222-8333-44445555
+# run_fx <fixture> <out>: compute over the fixture with its args file, one
+# flag or value per line, a *.jsonl value taken relative to the fixture.
+run_fx() {
+    local d="$HERE/testdata/cuts/$1" a
+    local -a fa=()
+    while IFS= read -r a; do
+        case $a in *.jsonl) fa+=("$d/$a") ;; *) fa+=("$a") ;; esac
+    done <"$d/args"
+    bash "$CC" compute --transcript "$d/transcript.jsonl" --events "$d/events.jsonl" \
+        --home /home/u --tmpdir /tmp-fixture "${fa[@]}" >"$2"
+}
+# fx_check <fixture>: compute exits 0, two runs print byte-identical output,
+# the records equal the hand-computed ones, and every record keeps the rows
+# that tie its cause to its form.
+fx_check() {
+    local f=$1 d="$HERE/testdata/cuts/$1" rc1 rc2 got want
+    run_fx "$f" "$T/fx-$f.1" 2>"$T/fx-$f.err"; rc1=$?
+    run_fx "$f" "$T/fx-$f.2" 2>/dev/null; rc2=$?
+    [ "$rc1" = 0 ] && [ "$rc2" = 0 ] && [ -s "$T/fx-$f.1" ] && cmp -s "$T/fx-$f.1" "$T/fx-$f.2" \
+        && ok "$f: compute exits 0 and two runs print byte-identical output" \
+        || bad "$f: compute exits 0 and two runs print byte-identical output" "rc=$rc1/$rc2 $(cat "$T/fx-$f.err")"
+    got=$(jq -cS . "$T/fx-$f.1" 2>/dev/null)
+    want=$(jq -cS . "$d/expected.ndjson")
+    [ "$got" = "$want" ] && ok "$f: the records equal the hand-computed ones" \
+        || bad "$f: the records equal the hand-computed ones" "$(diff <(printf '%s\n' "$want") <(printf '%s\n' "$got"))"
+    jq -se 'length > 0 and all(.[]; . as $r
+        | ([$r | to_entries[] | select(.key | startswith("cut.class.")) | .value] | add) == $r["cut.context_before"]
+        and (($r["cut.form"] == "finish") == ($r | has("cut.context_after") | not))
+        and (($r["cut.form"] == "handover") == ($r | has("cut.successor")))
+        and ($r["cut.cause"] != "finish" or $r["cut.form"] == "finish")
+        and ($r["cut.cause"] != "context-limit" or $r["cut.form"] == "compaction")
+        and ($r["cut.form"] != "handover" or $r["cut.cause"] == "handover"))' "$T/fx-$f.1" >/dev/null 2>&1 \
+        && ok "$f: every record's cause agrees with its form and its fields" \
+        || bad "$f: every record's cause agrees with its form and its fields"
+}
+
+echo "== causes =="
+# A boundary is context-limit only when its trigger is exactly "auto"; manual,
+# missing and any other value (AUTO included) stay compaction. Each trigger
+# fixture is one-compaction with only the boundary's compactMetadata changed,
+# so its record differs from one-compaction's in the cause alone.
+got=$(jq -r '."cut.cause"' "$FX/expected.ndjson")
+[ "$got" = context-limit ] && ok "one-compaction's expected cause is context-limit" \
+    || bad "one-compaction's expected cause is context-limit" "got $got"
+for f in trigger-manual trigger-missing trigger-unknown; do
+    fx_check "$f"
+    got=$(jq -r '."cut.cause"' "$T/fx-$f.1" 2>/dev/null)
+    [ "$got" = compaction ] && ok "$f: the cause is compaction" || bad "$f: the cause is compaction" "got $got"
+    a=$(jq -cS 'del(."cut.cause")' "$HERE/testdata/cuts/$f/expected.ndjson")
+    b=$(jq -cS 'del(."cut.cause")' "$FX/expected.ndjson")
+    [ "$a" = "$b" ] && ok "$f: its record differs from one-compaction's only in the cause" \
+        || bad "$f: its record differs from one-compaction's only in the cause" "$(diff <(printf '%s\n' "$b") <(printf '%s\n' "$a"))"
+done
+
+echo "== session-end =="
+# --capture takeover (with --after) and --capture close print, after the
+# compaction cuts, one session-end cut: id <session>:<k+1>, handover with the
+# successor's first-turn context and cut.successor, finish with neither.
+for f in handover handover-auto finish; do
+    fx_check "$f"
+    n=$(jq -s 'length' "$T/fx-$f.1" 2>/dev/null)
+    [ "$n" = 3 ] && ok "$f: two compaction cuts and one session-end cut" \
+        || bad "$f: two compaction cuts and one session-end cut" "got ${n:-no} records"
+    got=$(jq -sr '[.[]."cut.id"] | join(" ")' "$T/fx-$f.1" 2>/dev/null)
+    [ "$got" = "$P:1 $P:2 $P:3" ] && ok "$f: the session-end cut's id is the next after the compactions" \
+        || bad "$f: the session-end cut's id is the next after the compactions" "got $got"
+done
+jq -se --arg s "$S" '.[2] | ."cut.cause" == "handover" and ."cut.form" == "handover" and ."cut.successor" == $s
+    and ."cut.context_after" == 30000 and ."cut.context_before" == 6000 and ."cut.at" == 1795946412
+    and ."cut.capture" == "takeover"' "$T/fx-handover.1" >/dev/null 2>&1 \
+    && ok "handover: the end cut is a handover to the after file's session, after 30000" \
+    || bad "handover: the end cut is a handover to the after file's session, after 30000"
+jq -se 'all(.[]; ."cut.context_before" != 9000 and ."cut.at" != 1795946440) and length > 0' "$T/fx-handover.1" >/dev/null 2>&1 \
+    && ok "handover: no turn after session_superseded is in any record" \
+    || bad "handover: no turn after session_superseded is in any record"
+jq -se --arg l "$L" 'length == 3 and all(.[]; ."cut.lineage" == $l)' "$T/fx-handover.1" >/dev/null 2>&1 \
+    && ok "handover: --lineage overrides the header id on every record" \
+    || bad "handover: --lineage overrides the header id on every record"
+jq -se '[.[]."cut.cause"] == ["context-limit", "compaction", "handover"]' "$T/fx-handover-auto.1" >/dev/null 2>&1 \
+    && ok "handover-auto: an auto boundary is context-limit, a manual one compaction, the end cut handover" \
+    || bad "handover-auto: an auto boundary is context-limit, a manual one compaction, the end cut handover" \
+        "$(jq -r '."cut.cause"' "$T/fx-handover-auto.1" 2>/dev/null | tr '\n' ' ')"
+jq -se '.[2] | ."cut.cause" == "finish" and ."cut.form" == "finish" and ."cut.capture" == "close"
+    and (has("cut.context_after") | not) and (has("cut.successor") | not)' "$T/fx-finish.1" >/dev/null 2>&1 \
+    && ok "finish: the end cut is a finish with no context_after and no successor" \
+    || bad "finish: the end cut is a finish with no context_after and no successor"
+jq -se --arg h "$HDR" 'length == 3 and (.[0:2] | all(."cut.cause" == "compaction" and ."cut.capture" == "close"))
+    and all(.[]; ."cut.lineage" == $h)' "$T/fx-finish.1" >/dev/null 2>&1 \
+    && ok "finish: the flushed compactions keep their cause, and no --lineage leaves the header id" \
+    || bad "finish: the flushed compactions keep their cause, and no --lineage leaves the header id"
+
+# The flags one at a time, over the handover fixture's inputs.
+HD="$HERE/testdata/cuts/handover"
+hcompute() { # hcompute <out> <flags...>
+    local o=$1; shift
+    bash "$CC" compute --transcript "$HD/transcript.jsonl" --events "$HD/events.jsonl" \
+        --home /home/u --tmpdir /tmp-fixture "$@" >"$o" 2>/dev/null
+}
+hcompute "$T/h-badlin" --capture takeover --after "$HD/after.jsonl" --session "$P" --lineage not-an-id; rc=$?
+got=$(jq -sr '[.[]."cut.lineage"] | unique | join(" ")' "$T/h-badlin" 2>/dev/null)
+[ "$rc" = 0 ] && [ "$got" = "$HDR" ] && ok "a --lineage that isn't id-shaped is ignored" \
+    || bad "a --lineage that isn't id-shaped is ignored" "rc=$rc lineage=$got"
+SUCC2=5e6f7081-aaaa-4bbb-8ccc-77777777
+hcompute "$T/h-succ" --capture takeover --after "$HD/after.jsonl" --session "$P" --successor "$SUCC2"; rc=$?
+got=$(jq -sr '.[2]."cut.successor" // "none"' "$T/h-succ" 2>/dev/null)
+[ "$rc" = 0 ] && [ "$got" = "$SUCC2" ] && ok "--successor names the handover's successor" \
+    || bad "--successor names the handover's successor" "rc=$rc successor=$got"
+hcompute "$T/h-noafter" --capture takeover --session "$P"; rc=$?
+got=$(jq -sr '"\(length) \([.[] | select(."cut.form" == "handover")] | length)"' "$T/h-noafter" 2>/dev/null)
+[ "$rc" = 0 ] && [ "$got" = "2 0" ] && ok "--capture takeover without --after prints no session-end cut" \
+    || bad "--capture takeover without --after prints no session-end cut" "rc=$rc got $got"
+hcompute "$T/h-loop" --capture loop --session "$P"; rc=$?
+got=$(jq -sr 'length' "$T/h-loop" 2>/dev/null)
+[ "$rc" = 0 ] && [ "$got" = 2 ] && ok "--capture loop prints no session-end cut" \
+    || bad "--capture loop prints no session-end cut" "rc=$rc got $got records"
+printf '%s\n' '{"type":"user","sessionId":"3d4e5f60-aaaa-4bbb-8ccc-22222222","timestamp":"2026-11-29T10:00:00.000Z","message":{"role":"user","content":"take over the run"}}' >"$T/noturn.jsonl"
+hcompute "$T/h-noturn" --capture takeover --after "$T/noturn.jsonl" --session "$P" --lineage "$L"; rc=$?
+got=$(jq -sr '"\(length) \([.[] | select(."cut.form" == "handover")] | length)"' "$T/h-noturn" 2>/dev/null)
+[ "$rc" = 0 ] && [ "$got" = "2 0" ] && ok "a handover whose after file holds no turn isn't printed" \
+    || bad "a handover whose after file holds no turn isn't printed" "rc=$rc got $got"
+
+echo "== gate =="
+# The gate exits 0 and prints nothing in every mode: an unknown --capture
+# value is refused like any unknown argument, and with no caller id the
+# takeover and close modes send nothing. HOME is an empty directory, so
+# anything written under it would show.
+mkdir -p "$T/gh"
+for c in bogus takeover close loop; do
+    out=$(cd "$T" && unset CLAUDE_CODE_SESSION_ID && HOME="$T/gh" bash "$CC" gate --session cut-x --capture "$c" 2>&1); rc=$?
+    [ "$rc" = 0 ] && [ -z "$out" ] && [ -z "$(find "$T/gh" -mindepth 1)" ] \
+        && ok "gate --capture $c with no caller exits 0, prints nothing and writes nothing" \
+        || bad "gate --capture $c with no caller exits 0, prints nothing and writes nothing" "rc=$rc out=$out"
 done
 
 echo "== repos =="
