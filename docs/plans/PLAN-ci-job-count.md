@@ -369,6 +369,8 @@ nothing in shirabe has to merge first.
 - [ ] The guards that read the deleted jobs (`scripts/check-macos-floor-legs.sh`, `scripts/check-suite-slices.sh`, `scripts/check-macos-floor-setup.sh`) pass on the new layout, and no suite that appears in a `scripts/bash-floor/*.list` falls out of every list or the gate (PRD R16).
 - [ ] Must deliver: `scripts/ci/skill-paths.tsv` with each former workflow's path globs verbatim, and a statement of which per-skill workflows still hold macOS legs, so the floor lists can take those globs (required by Issue 13).
 - [ ] Must deliver: `check-skill-gate.yml` with its Linux job set final (four `skill-gate-suites` slices plus `skill-gate (ubuntu-latest)`) and no `ready_for_review` dependency for Linux suites (required by Issue 13).
+- [ ] `scripts/check-skill.sh` starts each skill suite through the suite runner library's `suite_run_direct`, so a suite the gate runs gets the default SIGINT and SIGQUIT a direct run has. Its own background launcher no longer hands suites ignored signals, and a test fails without it (PRD R5).
+- [ ] The five entries that `scripts/ci/build-and-test.list` runs while their former jobs still exist for their macOS matrices (`test-plan-scripts`, `test-koto-open`, `test-preflight-scripts`, `test-skill-session`, `test-check-skill`), and the rule-registry suites that `static-checks.list` runs beside `check-rule-registry.yml`'s Linux legs, are named in the pull request as running twice until the macOS item removes the Linux legs, or this item removes the Linux leg where no guard pins it (PRD R5).
 
 **Dependencies**: Issue 10
 
