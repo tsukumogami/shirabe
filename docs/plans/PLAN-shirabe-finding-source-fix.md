@@ -81,7 +81,7 @@ issues, and on step 2, whose `open` fails loudly where issues are disabled.
 - [ ] A second fixture set with three findings closed by product and one closed locally, and no dismissal, prints `share_local: 0.25` and exits 0; a window with nothing closed prints `share_local: null` and exits 0.
 - [ ] When the stubbed `gh` returns a rate limit, a result-cap hit or a truncated page, the read exits 2 and prints no partial count.
 - [ ] An issue that carries the `misbehavior/1` marker without the label is counted and reported under `unlabelled`.
-- [ ] `misbehavior.sh stopgaps` prints `keep=s<n> unreleased <owner/repo>` for a product-closed finding whose fix no published release holds, `end=s<n>` once the fixture release list holds the merge commit, and `keep=s<n> local-close` for a locally closed finding.
+- [ ] `misbehavior.sh stopgaps` prints `keep=s<n> unreleased <owner/repo>` for a product-closed finding whose fix no published release holds, `keep=s<n> not-installed <owner/repo>` when a release holds it but the running version is older, `end=s<n>` once the fixture release list holds the merge commit and the running version is at or past that release, and `keep=s<n> local-close` for a locally closed finding.
 - [ ] Stated limit, carried for the milestone verdict: the record lives only in GitHub issues, so it works on GitHub hosts with issues enabled, and a misbehavior nobody opens as a finding appears in no count. The fixture sets' counts above come from their issues alone.
 
 **Check**: From a clone, run the step's reader test with `PATH` set to put its stubbed `gh` first, then run `scripts/misbehavior.sh read --repo <fixture repo> --since 2026-12-01 --until 2026-12-28` the same way. Look for `closed: 2` and `share_local: 0.5` against `bar: 0.25` with exit 1, the edited fixture under `edited` and the stranger's under `foreign`.
@@ -104,7 +104,7 @@ issues, and on step 2, whose `open` fails loudly where issues are disabled.
 - [ ] `misbehavior.sh check`, run from the asking session, prints `mark=checked` for that block; it prints `mark=refused <why>` for an account recorded under the asking session's own harness when the ask wasn't a self-ask, for a block whose `ask` slot doesn't equal the digest of the ask recorded, and for a block whose digest doesn't match the stored judgment's reason.
 - [ ] `close --product --dry-run` exits 1 with `refused=stopgap-only` on a finding whose only recorded change is a brief stopgap, with `refused=no-merged-fix <seq>` when a product source has no merged fix, with `refused=path-untouched #<pr>` for a merged fix that didn't touch the cited path, with `refused=quote-unchanged #<pr>` for one that left the quoted line in place, and with `refused=unreviewed-fix #<pr>` on a self-opened finding whose fix nobody else approved; it exits 0 with `close=product merged_at=<time>`, the time equal to the fixture fix's merge time, once that fix merged in the source's repository, touched the cited path and removed the quoted line.
 - [ ] `misbehavior.sh reopen --reason <text>` on a locally closed finding appends a `reopened` record carrying that reason, a reason that fails the outward text scan is refused, and step 1's `read --finding <n> --json` reads the finding as open again.
-- [ ] Stated limit, carried for the milestone verdict: a finding may also close locally or be dismissed, but only on a person's recorded answer. `close --local --answer <id>` and `dismiss --answer <id>` exit 1 with `refused=local-needs-person` when the cited decision's decider isn't a person and `refused=answer-mismatch` when it doesn't answer the finding's latest question to a person; with a matching person's answer they succeed, and step 1's read counts the result under `closed_local` or `dismissed`. The milestone outcome names only the product close; this person-gated path stays and is counted.
+- [ ] Stated limit, carried for the milestone verdict: a finding may also close locally or be dismissed, but only on a person's recorded answer. `close --local --answer <id>` and `dismiss --answer <id>` exit 1 with `refused=local-needs-person` when the cited decision's decider isn't a person and `refused=answer-mismatch` when it doesn't answer the finding's latest question to a person or its choice isn't `local-close` for `close --local` or `dismiss` for `dismiss`; with a matching person's answer they succeed, and step 1's read counts the result under `closed_local` or `dismissed`. The milestone outcome names only the product close; this person-gated path stays and is counted.
 - [ ] Stated limit, carried for the milestone verdict: `open` against a repository with issues disabled exits non-zero, names the failure and records nothing, so findings are held only where GitHub issues are enabled.
 - [ ] The structure test fails when any script other than `misbehavior.sh` writes an issue carrying the `misbehavior-finding` label, or when anything other than its `answer` and `ask --record` modes calls `koto decisions record`.
 
@@ -124,8 +124,8 @@ Starts only after tsukumogami/shirabe#2321 has merged, rebased on main after it:
 
 ## Implementation Sequence
 
-The steps run in order. Steps 1 and 2 touch only new files and can start at
-once, step 2 after step 1.
+The steps run in order. Step 1 can start at once, and step 2 follows it;
+neither touches a file that exists on main today.
 
 Step 3 starts only after tsukumogami/shirabe#2299, #2302 and #2333 have
 merged, and its branch is rebased on main after them. It changes
@@ -142,7 +142,9 @@ it.
 
 After each of those merges, the step it gates re-reads `coordinate.md`,
 `render-brief.sh`, `standing-provenance.sh`, `state-keys.md`,
-`state-handover.sh` and `skills/work-on/SKILL.md` before it builds, so it
+`state-handover.sh`, `reconcile-pass.sh`, `closeout-read.sh` and
+`skills/work-on/SKILL.md`, along with every other file in its list above,
+before it builds, so it
 starts from the merged text rather than the text this plan was written
 against.
 
