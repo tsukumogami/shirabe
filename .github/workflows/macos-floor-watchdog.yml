@@ -29,10 +29,12 @@ on:
 
 # Watchdog runs on main never overlap, so two can't both dispatch; a newer
 # pending run replaces an older pending one, which loses nothing. A pull
-# request's dry run gets a group of its own.
+# request's dry run gets a group of its own, and a newer push to the pull
+# request cancels the dry run it supersedes. This is the one pull-request
+# workflow without the standard block; scripts/check-ci-layout.sh names it.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
 
