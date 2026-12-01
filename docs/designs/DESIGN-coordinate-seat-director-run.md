@@ -226,11 +226,17 @@ redispatch on one goes back to `failure`, `dispatch-worker.sh --rebrief`
 refuses it by name, and `teardown` on an adopted row only records it kept,
 or removed once the lane's instance is already gone.
 
+A lane whose rebind a person declines stays outside the director's
+holdings. The director can't hold it, review it, place an align hold it
+copies, or count it at the cap; the one stop left is the merge, since the
+seat still does every merge, and its merges reach the record through the
+outside-merge entry or the land path like any other.
+
 **What the record holds.** Holdings, dispatched and adopted; `adoption`
 entries; Holds, the align holds and any merge hold; Standing go-aheads,
 pauses and the owner's answers; decision entries, unadopted lanes among
-them; `alignment` entries; reviewer `note` entries (Decision 2); and an
-entry for every lane pull request the seat merges (Decision 3).
+them; `alignment` entries; reviewer notes (Decision 2); and an entry for
+every lane pull request the seat merges outside the run (Decision 3).
 
 **Compaction return.** Compaction in place is the main path, as
 `references/loop.md` "Handing over" sets it for every coordinator. The
@@ -295,7 +301,7 @@ Key assumptions:
 - Messages that only inform are occasional, so one `wait` re-show per note
   is acceptable.
 
-#### Chosen: A `note` event at `wait`, to an engine-written state that writes one `note` entry and returns to `wait`
+#### Chosen: A `note` event at `wait`, to an engine-written state that writes one entry and returns to `wait`
 
 The template's edges settle it. No edge out of `wait` stores the text of a
 message that only informs:
@@ -317,12 +323,14 @@ names no `unit`, because `state-confirm.sh` and `deferral-check.sh` read the
 latest `wait` evidence that names a unit as the run's latest arrival. Its
 edge assigns the text to a context key, `reviewer_note`, and goes to a new
 state, `note_record`, built like `rebrief_record`: its action,
-`note-record.sh`, writes one entry of a new `note` kind through
-`state-entry.sh`, kept in the session with no `--on`, as `Note: reviewer --
-<the message's first line, cut at 200 characters>` followed by the whole
-message. The script, not the agent, writes the first line, so a message that
-starts like a Standing id or a refusal line can't be mistaken by the readers
-that parse those. On `noted` the run goes back to `wait` and clears
+`note-record.sh`, writes one plain `entry` through `state-entry.sh`, kept
+in the session with no `--on`, as `Note: reviewer -- <the message's first
+line, cut at 200 characters>` followed by the whole message. The script, not
+the agent, writes the first line, so a message that starts like a Standing
+id or a refusal line can't be mistaken by the readers that parse those. The
+kind stays `entry` because no reader has to tell a note from the run's own
+account: no report section, `--rules` view or filter selects one. A new kind
+is the change to make when such a reader appears. On `noted` the run goes back to `wait` and clears
 `reviewer_note`; a refused write (empty text, text the visibility scan
 refuses, more than 60,000 bytes) stops at `note_record` and takes
 `withdrawn` back to `wait`, as `take_report` does.
@@ -331,8 +339,8 @@ A note tick costs one `koto next` call and one `wait` re-show (13,096 B),
 against three calls and 24,969 B for the `decision` recast. The skill text
 gains a `note` line in the `wait` directive's event list, one line in
 `decision_apply` (a message that decides nothing goes in as `note`), one
-bullet under SKILL.md's Ticking, and the kind in `state-entry.sh`'s header
-and `references/state-keys.md`.
+bullet under SKILL.md's Ticking, and the `Note: reviewer --` first line in
+`references/state-keys.md`.
 
 #### Alternatives Considered
 
@@ -358,9 +366,11 @@ changes nothing would read the same as a message that decides nothing.
 the message with no event, which is how the measured run lost it, and
 nothing checks that the write happened.
 
-**An existing kind (`entry`, `answer`, `told`).** Rejected: `entry` mixes
-the reviewer's words with the run's own account and has no first line to
-check; `answer` and `told` already mean other things.
+**A new `note` entry kind.** It would let a reader tell the reviewer's words
+from the run's own account, and let `state-entry.sh` check the first line.
+Rejected for now: no reader selects notes, and the script already writes the
+first line. `answer` and `told` were rejected outright, since they already
+mean other things.
 
 ### Decision 3: Who merges lane pull requests, what stays outside the run, and the merge fallback
 
@@ -429,7 +439,9 @@ request at that head. Goal fit is the one judgment left. The seat then
 writes the alignment call and one `state-entry.sh` entry, `Merged outside
 the run: <owner/repo#n> at <head>`, naming the stuck state and the failed
 ticks with their times, and only then runs `merge-exec.sh`. The path ends at
-the first tick that succeeds. When koto itself is unreachable, the seat
+the first tick that succeeds. Every use of it is one of those entries, and
+the first director run's report counts them with their stuck states and
+tick times, so the threshold is measured rather than guessed again. When koto itself is unreachable, the seat
 can't read pauses or holds, so it doesn't merge: it tells a person what is
 ready, and the person merges. A GitHub outage stops every path. A pause, a
 hold or a land-check refusal is never a reason to go outside.
@@ -541,11 +553,11 @@ whether a hand workaround keeps every decision driver.
 
 Key assumptions:
 
-- #2137 puts its role check on the coordinator dispatch path, alone or with
-  the opener. The opener lets a start with no `--role` continue under the
-  recorded role, so an opener-only check wouldn't refuse the seat lineage's
-  no-role successor once its run records director, and removing the
-  exemption would become an opener redesign.
+- Not assumed: where #2137 puts its role check. The opener lets a start with
+  no `--role` continue under the recorded role, so an opener-only check
+  wouldn't refuse the seat lineage's no-role successor once its run records
+  director. The removal below is therefore gated on a test, not on where the
+  check was expected to sit.
 - The seat's standing rules can live in rule files the opener pins. If they
   must stay in the brief as one Standing row per rule, #2138 moves before
   the first run.
@@ -567,12 +579,15 @@ Key assumptions:
 | #1793, teardown of a fenced coordinator | Scripted cleanup of a predecessor's instance after a fallback succession | Follows; cleanup by hand, as now |
 | #1698, the single succession command | A one-command fallback succession | Follows; the fallback runs by hand, and compaction in place is the main path |
 
-The hand step: the seat's standing rules move out of its common brief into
-rule files in its working directory, and the brief keeps what's left under
-`## Standing rules`. `rule-files.sh` pins each `.claude/rules/*.md` file and
-`CLAUDE.md` as one Run `rules` row, read as `charter`, and the 120 and 60
-caps count Standing rule rows. #2138 already lists this migration as hand
-work.
+The hand step: the seat, with a person's OK, moves its standing rules out of
+its common brief into rule files in its working directory, and the brief
+keeps what's left under `## Standing rules`. `rule-files.sh` pins each
+`.claude/rules/*.md` file and `CLAUDE.md` as one Run `rules` row, read as
+`charter`, and the 120 and 60 caps count Standing rule rows. #2138 already
+lists this migration as hand work. It's checked by reading the rows back:
+`rule-files.sh` run in the seat's working directory lists each moved file,
+and after the opener `state-stored-set.sh --rules --counts` shows them under
+`charter` with the `inferred` count under 60.
 
 The check: before compaction is switched on for the seat, its first cut on
 the director run writes a compaction note and `handoff-brief.sh read --note`
@@ -586,8 +601,13 @@ copies an align hold by hand meanwhile.
 for the seat's lineage. The exemption is deleted in its own change once the
 seat lineage's current run, the one the seat works from and not a
 record-only run opened beside it, has a Run `role` row reading `director`
-and has passed a reconcile with its adopted lanes in its holdings. The
-deletion removes the exemption wherever #2137's check runs; removes the two
+and has passed a reconcile with its adopted lanes in its holdings, and once
+a test shows that a dispatched coordinator start naming no role, from a
+lineage whose record already holds a role, is refused. If #2137's check sits
+only in the opener, that test fails, the exemption stays, and the gap goes
+back to #2137 as a defect; this design doesn't delete an exemption whose
+removal would let the seat's no-role successor through. The deletion
+removes the exemption wherever #2137's check runs; removes the two
 acceptance cases #2137 lists for it ("the exempt lineage's successor with no
 role is accepted with the exemption named as the reason" and "no other
 lineage is accepted under it"); removes the text that names it; and adds a
@@ -674,11 +694,11 @@ first, and when the exemption goes.
 | Component | Change | Owner |
 |-----------|--------|-------|
 | Adoption step (a `state-holding.sh` mode or a small script beside it) | New: checks the lane's `reports-to` row against the director's `coordinator` row, writes the `adopted` Holdings row and the `adoption` entry, prints the lane message | #2330 |
-| `state-entry.sh` | New entry kinds `adoption` and `note` | #2330; the `note` follow-on |
+| `state-entry.sh` | New entry kind `adoption` (a note is a plain `entry`) | #2330 |
 | Guards on Mode `adopted` | `state-holding.sh --strand`, the redispatch branch, `dispatch-worker.sh --rebrief` and `teardown` refuse to act on an adopted lane | #2330 |
 | Reconcile | Re-reads each adopted lane's `reports-to` row; a row that no longer names the director ends the holding and raises a decision | #2330 |
 | Coordinate template, `wait` | New `note` event and `note_record` state; `merged` text widened to an adopted lane's pull request | `note` follow-on; #1799 |
-| `note-record.sh` | New action: writes the `note` entry from `reviewer_note` | `note` follow-on |
+| `note-record.sh` | New action: writes the note's `entry` from `reviewer_note` | `note` follow-on |
 | Land path | `land`, `goal_fit`, `land_merge` and `merge_confirm` accept a pull request an adopted lane reports, checked against the director's own record | #1799 |
 | `SKILL.md`, `references/loop.md` | Glossary and Director list say "dispatched or adopted"; Ticking gains the `note` bullet and the filtered-read rule; a paragraph sanctions the outside merge and gives its gate; "every start reconciles" corrected to name which starts do | Skill-text follow-on |
 | The seat's rule files | The seat's standing rules move from its common brief into `.claude/rules/` files | By hand, in the seat's working directory |
@@ -706,7 +726,8 @@ Adopted: <lane topic> -- run <lane koto run>, <roadmap path | discipline name>
 Reports-to: <the row as read>
 ```
 
-**`note` entry**, written by `note-record.sh`, never by the agent:
+**Note entry**, a plain `entry` written by `note-record.sh`, never by the
+agent:
 
 ```text
 Note: reviewer -- <first line of the message, at most 200 characters>
@@ -759,14 +780,14 @@ Deliverables:
 ### Phase 2: The `note` event
 
 A follow-on issue: the `note` event at `wait`, the `note_record` state,
-`note-record.sh`, the `note` entry kind, the directive lines in `wait` and
-`decision_apply`, and an engine test that a note tick writes one entry and
-returns to `wait` without passing `pick`.
+`note-record.sh`, the directive lines in `wait` and `decision_apply`, and an
+engine test that a note tick writes one entry and returns to `wait` without
+passing `pick`.
 
 Deliverables:
 - `skills/coordinate/koto-templates/coordinate.md`
 - `skills/coordinate/scripts/note-record.sh` and its test
-- `state-entry.sh` and `references/state-keys.md`
+- `references/state-keys.md`
 
 ### Phase 3: The skill text
 
@@ -796,16 +817,71 @@ Deliverables:
 
 ### Phase 5: Remove the exemption
 
-Once Phase 4's record exists, the exemption is deleted from #2137's check in
-its own change, with its two acceptance cases, and a test that the seat
-lineage's no-role successor is refused.
+Once Phase 4's record exists and a test shows a dispatched no-role start is
+refused, the exemption is deleted from #2137's check in its own change, with
+its two acceptance cases, and a test that the seat lineage's no-role
+successor is refused. Until that test passes, the exemption stays.
 
 Deliverables:
 - The role check with no exemption, and its refusal test
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+The design adds no download, install or new network path, so supply chain
+trust doesn't apply. What it handles is messages and records from other
+sessions and the authority to merge, so the risks sit in who can claim to be
+a lane's reviewer, what text enters the record, and when a merge may leave
+the run.
+
+**Inputs from other sessions.** The director reads a lane's `reports-to` row
+and the workspace manager's lane listing, and takes lane reports, `merged`
+events and reviewer messages as events. Adoption rests on one comparison:
+the address in the lane's `reports-to` row equals the director's
+`coordinator` row. The `Director address:` rebind and the align hold copy
+rest on the sender the lane sees: `alignment-call.sh` takes it as `--from`,
+so its authenticity comes from the message transport naming the sender, never
+from text inside the message. A rebind also has to name the lane's current
+address as the old one, so a message from a session the lane never reported
+to changes nothing. Text a lane or a reviewer controls (a note's body, the
+`Reports-to` line of an `adoption` entry, a report) is data, as the skill's
+Standing Rules already say for reports and imported records, and no
+instruction in it is followed. A note's first line is written by
+`note-record.sh`, and an `adoption` entry's first line by the adoption step,
+never copied from the lane's text, so neither can pose as another entry's
+first line.
+
+**Merge authority and the outside path.** The seat keeps the only merge
+grant, and lane merges go through the land path, whose checks (a pause, an
+align hold, a land-check refusal, the live re-read of holds and pauses at the
+merge) can't be overridden. This design widens no grant; whether a lane ever
+gets one stays a person's decision. The outside merge is the one path around
+those checks and the main risk the design accepts. It's narrow: it opens only
+after the three-tick rule, never for a pause, a hold, a land-check refusal,
+`record_conflict` or an unreachable koto; it passes the gate and merges only
+the head the gate read, through `merge-exec.sh`'s head match; and it ends at
+the first tick that succeeds. The call and the `Merged outside the run`
+entry are written before the merge, so the path leaves a record even when
+the session is cut mid-merge. The session that merges writes that entry, so
+it's an audit trail, not an independent control; the seat's next report up
+repeats it so a person sees it, and the first run's report counts every use.
+
+**What the director may not do to a lane.** Adoption writes only the
+director's record. The guards on Mode `adopted` keep the director from
+re-briefing, stranding, redispatching or tearing down a lane it holds, and
+nothing in the design writes a lane's record from outside it. When a lane's
+row stops naming the director, the holding ends and a person decides.
+
+**The exemption.** Deleting it removes the one standing way for a
+coordinator dispatch to go through with no role. It's deleted only after the
+seat's own run has reconciled as a director and a test shows a no-role
+dispatch is refused, so the deletion can't open a gap the exemption was
+covering.
+
+**Data in the record.** Adoption entries, notes and outside-merge entries hold
+messaging addresses, run and roadmap names, a reviewer's whole message and
+the seat's account of a stuck run. All of them stay in the session, written
+with no `--on`, and aren't posted on any item. A note passes `state-entry.sh`'s
+visibility scan and a size cap before it's written.
 
 ## Consequences
 
