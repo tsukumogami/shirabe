@@ -316,7 +316,7 @@ written out in the design and in the guide Issue 16 delivers.
 
 **Group**: equality
 
-**Goal**: Edits workflow files (files under .github/workflows in koto). Pin koto's Rust toolchain, make each covered pull-request job a single call to its entry script or a declared setup script, and run the drift check from the pinned shirabe commit, so the equality layer is complete in koto. **Against koto's current layout**, the workflow edit is smaller than first planned: the list jobs already make one call to the suite runner, so the edits are the toolchain pin (no job floats on stable), each job's setup steps replaced by a call to the setup script Issue 8 adds, tool versions read from the map, and the drift-check job. The edit follows the layout guard on koto's default branch (the workflow-level concurrency block, no job-level concurrency) and updates the list-entry pins where it changes one.
+**Goal**: Edits workflow files (files under .github/workflows in koto). Pin koto's Rust toolchain, make each covered pull-request job a single call to its entry script or a declared setup script, and run the drift check from the pinned shirabe commit, so the equality layer is complete in koto. **Against koto's current layout**, the workflow edit is smaller than first planned: the list jobs already make one call to the suite runner, so the edits are the toolchain pin (no job floats on stable), each job's setup steps replaced by a call to the setup script Issue 8 adds, tool versions read from the map, and the drift-check job. The edit follows the layout guard on koto's default branch (the workflow-level concurrency block, no job-level concurrency) and updates the list-entry pins where it changes one. Since this issue edits koto's CI anyway, it also closes one small gap in the existing guard: `scripts/check-workflow-reservations.sh` and its test are extended to read the two plugin workflow files, so dropping the step that runs a plugin list is reported, with a test case seen failing first.
 
 **Acceptance Criteria**:
 
@@ -676,9 +676,15 @@ entry and four cost entries), so a job-level condition fits only the `tests`
 and `msrv` jobs and the two small plugin workflows; the suite runner has no
 way to skip an entry and exits 2 when nothing is left to run; the aggregator
 requires exact success from five jobs, so a skipped job turns it red until its
-result check is rewritten; and the guard pins entry names, order and events
-per list but not command text, is not itself run by a hosted job, and does not
-read the two plugin workflows.
+result check is rewritten; and the pinning of entry names, order and events
+per list (not command text) is enforced on every pull request, because
+`scripts/ci/run-suites_test.sh` and `scripts/check-workflow-reservations_test.sh`
+are themselves entries of the static list and cover the two plugin lists as
+well. So a change here that adds or renames an entry, or adds an option to the
+suite runner, updates the pinned names in the same commit or the static job
+goes red. What no hosted job does is run `scripts/check-workflow-reservations.sh`
+itself, and that script does not read the two plugin workflow files, so a
+change that drops the step running a plugin list fails nothing.
 
 **Parallel work**: Issues 3 and 4 after Issue 2; the shirabe coverage chain
 and the koto equality chain after Issue 5; Issues 12 and 13 after Issue 11;
