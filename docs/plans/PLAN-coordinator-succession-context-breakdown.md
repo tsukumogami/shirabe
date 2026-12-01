@@ -335,7 +335,9 @@ This step adds no crash, no reap, no stale-run check, no deadline and no `cut.br
   The codes were first only 0 and -1. koto 0.44.1 matches an exit code by exact equality and has no catch-all, so a capture ending with any unlisted code would leave the close waiting. The script now runs its capture in a subshell and always exits 0; the other codes are koto's (-1 for a timeout, a wait error or a spawn failure; 1 for a process killed by a signal) and `/bin/sh`'s (126 and 127 when the script can't start; 128+n when it is killed by signal n, 137 and 143 listed). Other signals remain a known gap until koto has a catch-all match.
 - [ ] `cut-capture.sh gate` takes `--capture <loop|takeover|close>`, with `loop` as the default. Any other value, like any other unknown argument, exits 0 and sends nothing.
   - In every mode the gate exits 0 and prints nothing.
-  - The caller check is the same in every mode: `CLAUDE_CODE_SESSION_ID` must equal the run's `record/meta` `driver`, or the run must have none recorded.
+  - The caller check: `CLAUDE_CODE_SESSION_ID` must equal the run's `record/meta` `driver`. `loop` and `close` also accept a run with no driver recorded; `takeover` requires the recorded driver, since with none nobody is proven the successor, and a takeover gate on such a run sends nothing.
+
+  Amended during implementation: this criterion first said the check was the same in every mode. The takeover gate was written to require the recorded driver, and the criterion now says so; engine case 12 pins it.
 - [ ] `compute` takes these new flags. All of them are optional.
   - `--after <file>`: the successor's transcript.
   - `--successor <id>`: defaults to the `--after` file's name when that is a session id, else the `sessionId` of the after file's first turn.

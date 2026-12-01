@@ -39,6 +39,9 @@
 #      is there, sends P:2 and the one handover cut P:3.
 #  11. A capture whose ledger read kills the shell that made it: the gate
 #      still exits 0, prints nothing, sends nothing and writes no ledger.
+#  12. A takeover gate on a successor run with no driver recorded sends
+#      nothing: unlike loop and close, takeover requires the recorded
+#      driver. With the driver put back, the same gate sends P:2 and P:3.
 #
 # Then scripts/check-event-sender-names.sh still exits 0 on the tree.
 #
@@ -644,6 +647,42 @@ EOF
     has_ledger && bad "11: no ledger" "$(ledger)" || ok "11: no ledger"
 else
     bad "11: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 12. a takeover gate on a run with no driver recorded =="
+if needs_takeover "12: a takeover gate on a run with no driver recorded"; then
+    reset_case
+    cp "$FXH/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+    cp "$FXH/after.jsonl" "$HOME/.claude/projects/$S_ID.jsonl"
+    if chain_open cut-nodrv; then
+        put_key "$S" telemetry/cuts-sent "$P_ID:1 1795946403"$'\n'
+        if take_over cut-nodrv; then
+            eq "12: the takeover itself sends nothing" 0 "$(sent_count)"
+            ledger_of "$B" >"$T/ledger-b12"
+            # The gate is called by hand, as reconcile_pass would call it, so
+            # the run's other gates don't decide what this case sees.
+            meta_edit "$B" 'del(.driver)'
+            eq "12: B's record/meta has no driver" "" "$(meta_of "$B" '.driver // ""')"
+            (cd "$WD" && CLAUDE_CODE_SESSION_ID=$S_ID \
+                bash "$HERE/cut-capture.sh" gate --session "$B" --capture takeover >"$T/nodrv.out" 2>&1)
+            eq "12: the gate exits 0" 0 "$?"
+            eq "12: the gate printed nothing" "" "$(cat "$T/nodrv.out")"
+            eq "12: with no driver recorded, nothing is sent" 0 "$(sent_count)"
+            ledger_of "$B" >"$T/ledger-b12n"
+            [ -s "$T/ledger-b12" ] && cmp -s "$T/ledger-b12" "$T/ledger-b12n" && ok "12: B's ledger stays the carried copy" \
+                || bad "12: B's ledger stays the carried copy" "before: [$(cat "$T/ledger-b12")] after: [$(cat "$T/ledger-b12n")]"
+            # The control: the same call with S recorded as the driver sends.
+            meta_edit "$B" --arg d "$S_ID" '.driver = $d'
+            (cd "$WD" && CLAUDE_CODE_SESSION_ID=$S_ID \
+                bash "$HERE/cut-capture.sh" gate --session "$B" --capture takeover >"$T/nodrv.out" 2>&1)
+            eq "12: with S recorded as the driver, the same gate sends P:2 and P:3" "$P_ID:2 $P_ID:3" "$(sent_ids)"
+        else
+            bad "12: the opener takes A over into B" "$(tail -5 "$T/open.err" 2>/dev/null)"
+        fi
+    else
+        bad "12: run A reaches wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+    fi
+    unset CLAUDE_CODE_SESSION_ID
 fi
 
 echo "== the sender is named only by the helper =="
