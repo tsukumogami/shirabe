@@ -69,7 +69,8 @@ change of at most 200 lines and 5 files whose paths are all in the `docs` or
 `test` class.
 
 Light review reaches almost nobody. Across the review records of work-on runs
-from 2026-10-10 to 2026-11-30 (887 runs with recorded facts), 754 ended at
+from 2026-10-10 to 2026-11-30 (887 runs with recorded facts; 877 recorded a
+final level), 754 ended at
 `full`, 103 at `standard` and 20 at `light`. Since the release that set the
 level from facts alone, 49 runs recorded a level and none was `light`. Three
 things in the shipped rules explain it:
@@ -566,7 +567,7 @@ stays for fixes to items a jury passed.
 
 One trigger list (under Key Interfaces) covers code panels, fix rounds,
 `/execute`'s rebased steps, document juries and the land step. The size row
-now measures from the oldest head among the kept seats, so laps can't pass
+now measures from the oldest head among the kept seats (the carry anchor), so laps can't pass
 the threshold unseen. For a rebase, `fix-round.sh` builds a base with `git
 merge-tree` so the delta is exactly what the resolver wrote. A delta that
 touches a path in a `full`-floor class carries only up to 40 lines from the
@@ -582,7 +583,10 @@ reviewed head, and the land step checks that chain instead of demanding a
 new round. It doesn't take the worker's checks on trust. The 200-line bound
 applies to the whole chain from each carried seat's head to the ready head,
 not to each link, so the land step sums the links; a chain of small links
-can't add up to a large change no full round saw. The land step also
+can't add up to a large change no full round saw. It measures each link's
+lines and touched paths itself, from GitHub's compare of the link's `from`
+against its `head` and from the pull request's file list, and never reads
+the `lines` the round records, which is informational. The land step also
 re-evaluates the `full`-floor triggers itself, from the pull request's file
 list against each carried seat's head: a path in a `full`-floor class that
 the pull request changes and the diff at that seat's head didn't forces a
@@ -602,9 +606,8 @@ facts the pull request doesn't show (changed criteria, an edited
 reproducing test) can only raise a level. The rules classify code, so a
 document round's `jury:<skill>` level isn't recomputed: the land step checks
 the jury's size and that every file the pull request changes is a document
-of that skill's kind under `docs/`, and refuses any other path as
-`level-mismatch`. That refines Decision 3's reading that the three-seat
-minimum stays as it is.
+of that skill's kind (a regular file at that skill's document path, as Key
+Interfaces defines it), and refuses any other file as `level-mismatch`.
 
 The evidence: the re-verifier's fix-diff review raised 27 of 285 blocking
 findings (9.5%) in the review records of work-on runs from 2026-10-10 to
@@ -643,8 +646,8 @@ reviewed. A delta past the bound gets the whole panel back, not a second
 seat.
 
 **Check each link against the bound at land, as the worker's plan does
-per lap**: rejected because a chain of up to ten links could then carry
-verdicts from the first head across roughly ten times the bound. The
+per lap**: rejected because a chain of many small links could then carry
+verdicts from the first head across many times the bound. The
 worker measures from the anchor and the land step sums the chain, so both
 sides read the same cumulative number.
 
@@ -801,8 +804,8 @@ pull request's file list and per-file line counts, with the rules the
 coordinator itself runs plus the repository's local file at the
 default-branch tip. The recompute runs the whole rule set, classes and
 `full` rules included, and the cap after them, so a one-seat light round
-lands only when the pull request itself is light. The old size-only test,
-`light-out-of-cap`, becomes the `level-mismatch` refusal.
+lands only when the pull request itself is light. A recorded level below the
+recompute is refused as `level-mismatch`.
 
 **Trusting the worker's recorded level and testing only the cap's size
 bounds**: rejected. The round, the session and the level are all written by
@@ -844,8 +847,9 @@ the rate trip will notice if it admits the wrong changes, and each trip
 removes one class before touching size; a repository that can't wait for a
 trip writes `light off`. The land step can accept a one-seat round because
 it recomputes the level from the pull request's own files with rules the
-branch can't touch, and recomputes the audit pick from values the worker
-didn't choose. And the carry triggers read the same rules copy the level
+branch can't touch, and recomputes the audit pick from the session name and
+the commit `init` recorded, so a worker can't pick a name that dodges it
+without also rewriting the recorded commit or abandoning the session. And the carry triggers read the same rules copy the level
 came from, the land step checks them again against the pull request, and
 the chain is bounded as a whole, so a fix that wanders into a `full`-floor
 path, or a run of small fixes that adds up, gets the full panel back.
@@ -854,8 +858,8 @@ path, or a run of small fixes that adds up, gets the full panel back.
 
 On a small script or source change, one light seat, and for one run in five
 an audit by the full panel. On a mid-sized change, five seats. On anything
-touching CI, security paths, koto templates or a repository's declared risk
-classes, six seats at any size. After a CI fix or a small follow-up commit,
+touching CI, security paths, koto templates or a risk class a repository
+floors with `rule full`, six seats at any size. After a CI fix or a small follow-up commit,
 one re-verifier reads the new lines and answers each open finding by id;
 the other verdicts stand, unless the follow-up runs past 40 lines on a
 `full`-floor path. A design's final review is two seats, and a rerun
@@ -1204,27 +1208,38 @@ value. For a code level (`light`, `standard`, `full`) the land step then
 recomputes the floor itself with the coordinator's installed
 `review-level.sh recompute <numstat-file> [--local <file>]`, which reads
 one `added deleted path` row per file of the pull request (a binary file,
-rename, mode change or symlink counts as unsized), applies the installed
+rename, mode change or symlink counts as unsized, and a rename's old path,
+GitHub's `previous_filename`, is classified too, so moving a file out of a
+`full` class doesn't lower the level), applies the installed
 rules plus the local file at the default-branch tip, classes and every
 `full` rule included, then the cap, and prints `light`, `standard` or
-`full`. The installed rules are the only place a cap can live. A
+`full`. A local file at the tip that is malformed or unreadable at land
+time is `unready`, not a pass. The installed rules are the only place a cap can live. A
 `jury:<skill>` level isn't recomputed: the land step checks the jury size
-above and that every file the pull request changes is that skill's kind of
-document, under `docs/designs/`, `docs/briefs/` or `docs/prds/`.
+above and that every file the pull request changes is a document of that
+skill's kind. **A document of that skill's kind** is a regular file whose
+case-folded path matches `docs/designs/design-*.md` for `jury:design`,
+`docs/briefs/brief-*.md` for `jury:brief` or `docs/prds/prd-*.md` for
+`jury:prd`; a symlink, rename, copy or mode change isn't one, and is
+`level-mismatch`.
 
 | Land check | Refusal |
 |---|---|
 | The evidenced code level is below the recomputed level | `unready level-mismatch` |
 | A one-seat code round whose recomputed level isn't `light` | `unready level-mismatch` |
-| A `jury:<skill>` round whose pull request changes a file that isn't that skill's kind of document under `docs/` | `unready level-mismatch` |
+| A `jury:<skill>` round whose pull request changes a file that isn't a document of that skill's kind (defined above) | `unready level-mismatch` |
 | The audit pick, SHA-256 of the session name and its recorded `rules_commit` mod 5, marks a light session and the round carries no full panel | `unready audit-skipped` |
 | A link fails `bl_delta_ok` (not an ancestor step, broken chain, not passed) | `unready stale:delta-<why>` |
 | The links from a carried seat's head to the ready head sum to more than `CARRY_LINES` | `unready stale:delta-lines` |
 | The pull request changes a path in a `full`-floor class that the diff at a carried seat's head didn't | `unready stale:delta-full-path` |
 | The chain from a carried seat's head touches a `full`-floor path and sums to more than `CARRY_FULL_LINES` | `unready stale:delta-full-lines` |
 
-`level-mismatch` replaces the size-only `light-out-of-cap`. An evidenced
-code level above the recomputed one passes, since facts the pull request doesn't
+The land step measures each link's lines and touched paths from GitHub's
+compare of the link's `from` against its `head` and from the pull request's
+file list. It never reads the round's `lines` field, which is
+informational.
+
+An evidenced code level above the recomputed one passes, since facts the pull request doesn't
 show (changed criteria, an edited reproducing test) can only raise it.
 
 **The full-round trigger list**, checked in order by `panel-scope.sh
@@ -1245,6 +1260,9 @@ again on its side, from the pull request (the table above).
 | 10 | The delta touches a path in such a class and changes more than `CARRY_FULL_LINES` (40) lines from the anchor | new | n/a |
 | 11 | A rebase resolution touches such a path | new | n/a |
 | 12 | Section set or order changed, or the run returned to a phase that re-makes a decision | n/a | new |
+
+The carry anchor is the oldest head among the seats a plan keeps (the
+jury's head for a document jury).
 
 A seat's own finding in the changed lines isn't a trigger (the confirming
 run answers it by id), and neither is wording versus substance or a merge
@@ -1287,7 +1305,9 @@ widen_gate  <met|not met>  (>=30 finished light runs, <=5% blocking, 0 security)
 trip        <none|miss-security|miss-correctness|rate>  next step <remove other|remove executable|size 40/3>
 ```
 
-`light_blocking` reads `insufficient` below 10 finished light runs.
+`light_blocking` reads `insufficient` below 10 finished light runs; from 10
+to 19 it reads the band but the rate trip stays off, which needs 20 on the
+current rules.
 `light_abandoned` counts light sessions that ended without an audit result,
 the issues they belong to, and how many of those issues had another session
 started after one was abandoned, which is what a re-rolled audit pick looks
@@ -1318,7 +1338,8 @@ like. Exit codes stay 0, or 2 after printing when a ledger was unreadable.
    session. A code level it recomputes from the pull request's file list
    and line counts with the coordinator's installed rules and the local
    file at the default-branch tip; for a `jury:<skill>` level it checks
-   that every changed file is that skill's kind of document. It recomputes
+   that every changed file is a document of that skill's kind, as Key
+   Interfaces defines it. It recomputes
    the audit pick from the session name and `rules_commit`, and applies
    the minimum. It then checks each delta link
    against GitHub, sums the chain from each carried seat's head, re-checks
@@ -1360,7 +1381,14 @@ koto template, so they take the full panel themselves.
    `review` directive, the seat counts in the two references, and the panel
    tests and evals.
 5. **Document juries.** The one-seat brief jury, Phase 5's inline step, the
-   two-seat Phase 6 jury, the warn-stage checks and the registry moves.
+   two-seat Phase 6 jury, the warn-stage checks and the registry moves,
+   together with the land step's jury rows: `panel-evidence.sh --round`
+   accepts a round's `level: jury:<skill>`, and `land-check.sh` takes a
+   document round's minimum from the jury-size rows of the table (design 2,
+   brief 1, PRD 3) and checks that every changed file is a document of that
+   skill's kind. A smaller jury ships only with the land step that accepts
+   it, so no coordinated design or brief round is refused for too few
+   seats.
 6. **Carry in code runs.** `carry.sh` with both bounds, the new `--plan`
    rows, `--round`, the version 2 round in `panel-evidence.sh` and
    `review-round.sh`, the work-on round step, `fix-round.sh --rebased-from`
@@ -1371,12 +1399,12 @@ koto template, so they take the full panel themselves.
    land step can check its chain; a worker whose fix carried seats runs a
    fresh round for land, as today.
 7. **The land step.** `review-level.sh recompute` for code levels, the
-   level minimum and jury table, the document-path check for jury rounds,
-   `level-mismatch` in place of `light-out-of-cap`,
+   code-level minimum rows, the `level-mismatch` refusal,
    `audit-skipped`, step 4b with the chain sum and the `full`-floor
    re-checks, and the checklist. It needs Phases 5 and 6. Until it ships,
-   the land step keeps its three-seat minimum, so no light round lands on
-   worker-reported facts alone.
+   the land step keeps its three-seat minimum for code rounds, so no light
+   round lands on worker-reported facts alone; document rounds already take
+   their jury minimum from Phase 5.
 8. **Carry in document juries.** `jury-scope.sh`, `review-packet.sh doc
    --delta-from`, and the rerun paths in the design, brief and PRD phases.
    It needs Phases 5 to 7.
@@ -1419,7 +1447,7 @@ The local file can only tighten. `cap`, `rule light` and `fallback` rows exit 64
 
 ### Where the level is checked again
 
-At land, the coordinator recomputes a code level from the pull request's own files and line counts, using its installed rules plus the local file at the default-branch tip, classes and every `full` rule included. A one-seat round lands only when that recompute reads `light`, and a recorded level below the recomputed one is refused as `level-mismatch`. A document round's `jury:<skill>` level lands only on a pull request whose every file is that skill's kind of document, so a code path can't ride in under a one-seat brief jury. The audit pick is recomputed from the recorded values, and a marked light round without a full panel is refused. For carried verdicts, the land step sums the delta chain from each carried seat's head, checks each link against GitHub, and refuses a pull request that adds a `full`-floor path the carried seat's head didn't have. The recompute fails closed on a truncated or unreadable file list.
+At land, the coordinator recomputes a code level from the pull request's own files and line counts, using its installed rules plus the local file at the default-branch tip, classes and every `full` rule included. A one-seat round lands only when that recompute reads `light`, and a recorded level below the recomputed one is refused as `level-mismatch`. A document round's `jury:<skill>` level lands only on a pull request whose every file is a document of that skill's kind, a regular file at that skill's document path as Key Interfaces defines it, so a code path, a symlink or a renamed file can't ride in under a one-seat brief jury. The audit pick is recomputed from the recorded values, and a marked light round without a full panel is refused. For carried verdicts, the land step measures each link itself from GitHub's compare and the pull request's file list, never from the `lines` the round records, sums the delta chain from each carried seat's head, and refuses a pull request that adds a `full`-floor path the carried seat's head didn't have. The recompute fails closed on a truncated or unreadable file list, and a malformed or unreadable local rules file at the default-branch tip at land time is `unready`, not a pass.
 
 ### Risks and mitigations
 
@@ -1427,7 +1455,7 @@ Path-based classification can miss risk. A path no row names is `other` and can 
 
 A seat's verdict carried across a delta rests on one confirming run. For a delta that touches a `full`-floor path the bound is 40 lines from the anchor, and a path the round hadn't touched forces a full round. A short change to a workflow or permission can still alter its meaning, and one reader judges it.
 
-The audit and the rate trip are detective. One light run in five goes to the full panel, an audited block stops the pull request, and one `security` miss or two `correctness` misses, or a blocking rate above the trip line, unwinds the cap in order: `other`, then `executable`, then size. The pick hashes the session name with the commit `init` recorded. A worker can still abandon a session and start another, which `report` counts but doesn't prevent, and a worker able to rewrite the recorded commit can re-roll in place. The seat run names in a round can't be checked by the coordinator, so a worker writing both the round and the ledger could claim a seat that didn't run. CI on every pull request and branch protection stay the backstop for both.
+The audit, the rate trip and the carry audit, which runs the full round on one carried round in ten, are detective. One light run in five goes to the full panel, an audited block stops the pull request, and one `security` miss or two `correctness` misses, or a blocking rate above the trip line, unwinds the cap in order: `other`, then `executable`, then size. The pick hashes the session name with the commit `init` recorded. A worker can still abandon a session and start another, which `report` counts but doesn't prevent, and a worker able to rewrite the recorded commit can re-roll in place. The seat run names in a round can't be checked by the coordinator, so a worker writing both the round and the ledger could claim a seat that didn't run. CI on every pull request and branch protection stay the backstop for both.
 
 The stored rules copy is fixed at `init`. The remote-tracking ref can be stale or moved on a worker's machine, so an uncoordinated run can be judged by older local rules. The land recompute catches this for coordinated runs. When work-on runs inside shirabe's own checkout, the plugin root must be an installed release or the default-branch checkout, not the branch under review.
 
@@ -1445,15 +1473,15 @@ What remains is a classifier that names risk by path, a sampled audit, one confi
 
 - Small script changes in shirabe and small source changes anywhere get one
   seat, with no rule file. On the October to November records the admitted
-  set is roughly 50 to 65 runs, about 6% to 7%, against 20 light runs
+  set is roughly 50 to 64 runs, about 6% to 7%, against 20 light runs
   before.
 - Every risky path keeps the full panel, and everything under `.github/`,
   CI files outside GitHub Actions, build and release entry points, git hook
   directories, authentication paths, credential files and `CODEOWNERS` now
   count as risky in every repository, while migrations keep `standard`.
-- A branch can't choose its own rules by forking from an old commit, and
-  the land step no longer takes the worker's word for the level, the audit
-  pick or the carry checks.
+- A branch can't choose its own rules by forking from an old commit. The
+  land step no longer takes the worker's word for the level or the carry
+  checks, and recomputes the audit pick from recorded values.
 - koto, niwa and any other repository can declare their own risk classes,
   and shirabe's engine list stops misfiring in repositories that happen to
   have a `scripts/emit-event.sh`.
@@ -1535,10 +1563,10 @@ What remains is a classifier that names risk by path, a sampled audit, one confi
   `security` or `correctness` miss on a `full`-floor path, ships
   `CARRY_LINES=0` until the trigger list is revised. A document jury whose carried seats fail
   their next full round at first-round rates drops back to full reruns.
-  The anchor-based size row, the land step's sum over the whole chain, the
-  40-line bound on deltas that touch `full`-floor paths, its own re-check of
-  those paths against the pull request, and the land walk's ten-commit cap
-  bound chains.
+  Four things bound chains: the anchor-based size row, the land step's sum
+  over the whole chain against the cumulative 200-line bound, the 40-line
+  bound on deltas that touch `full`-floor paths, and the land step's own
+  re-check of those paths against the pull request.
 - The audit returns to one in ten after 30 audited runs with no trip. A
   restarted run lands in `light_abandoned`, and the land step refuses a
   light round the recorded pick marked and no full panel reviewed.
