@@ -161,8 +161,13 @@ else fail "LANG [$(entry LANG)] LC_ALL [$(entry LC_ALL)], host locale [$(lci_env
 echo "--- a fresh HOME and TMPDIR for each unit"
 echo left > "$RUN/home/left"
 echo left > "$RUN/tmp/left"
-mkdir -p "$RUN/home/.config/gh/deep"
-if lci_env_fresh "$RUN" && [ ! -e "$RUN/home/left" ] && [ ! -e "$RUN/tmp/left" ] && [ ! -e "$RUN/home/.config/gh/deep" ]; then
+# A directory nested in the deepest run directory the declaration names.
+GH_REL=""
+for pair in $LCI_ENV_RUN_DIRS; do
+    case "$pair" in GH_CONFIG_DIR=*) GH_REL=${pair#*=} ;; esac
+done
+mkdir -p "$RUN/$GH_REL/deep"
+if [ -n "$GH_REL" ] && lci_env_fresh "$RUN" && [ ! -e "$RUN/home/left" ] && [ ! -e "$RUN/tmp/left" ] && [ ! -e "$RUN/$GH_REL/deep" ]; then
     pass "lci_env_fresh empties the run directories a unit writes to"
 else fail "lci_env_fresh left a unit's files behind"; fi
 OK=1
