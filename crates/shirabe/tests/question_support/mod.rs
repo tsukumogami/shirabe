@@ -110,6 +110,7 @@ impl Standin {
                     || l.starts_with("decisions answer")
                     || l.starts_with("decisions readdress")
                     || l.starts_with("session anchor")
+                    || l.starts_with("session cleanup")
                     || l.starts_with("next")
             })
             .collect()

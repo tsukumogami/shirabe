@@ -31,7 +31,11 @@
 #     one of them renders once that one is answered
 #   bare: with no --in, pending opens nothing, answer opens one anchor for the
 #     harness session and records the owner's answer there, verified; a
-#     second command reuses that anchor
+#     second command reuses that anchor; an anchor holding the owner's
+#     answer is not closed by `anchor close` (shirabe's anchors are not
+#     observed), is kept by the prune preview and refused by cleanup, with
+#     pending and precedent reading the answer as before, and once removed
+#     with --force the question reads waiting again and precedent drops it
 #   answer in worker: qw is closed in every listing and koto's open read, and
 #     manager and director list the answer as unseen
 #   provisional: an unattended attempt is listed awaiting review at manager;
@@ -460,6 +464,73 @@ if [ "$(anchors_for "$HB_ANSWER")" = 1 ] && cmp -s "$T/ks.out" "$T/ks2.out"; the
 else
     fail "anchor after the record is gone: anchors $(anchors_for "$HB_ANSWER"): $(cat "$T/ks2.err")"
 fi
+
+# The anchor's end of life, on a question of its own so the forced removal
+# below reopens nothing another group reads. An anchor shirabe opens is not
+# observed, so close records nothing for it; it stays open, so prune keeps it;
+# cleanup refuses it while it holds the owner's verified answer, and pending
+# and precedent read the answer as before. Removed with --force, the answer
+# is gone and the question reads open again.
+raise solo "eol store" "Which store should the end-of-life case use?"
+QE=$RID
+answer_in "$QE" "" SQLite
+HE=$AH
+AE=$(jq -r '.recorded_in // empty' "$T/a.out")
+if [ "$RC" -eq 0 ] && [ "$AE" = "anchor-$HE" ] && [ "$(jq -r .reading "$T/a.out")" = verified ]; then
+    pass "end of life: the owner's answer is recorded in a fresh anchor, verified"
+else
+    fail "end-of-life answer: exit $RC, recorded_in [$AE]: $(cat "$T/a.out" "$T/a.err")"
+fi
+answered_in() { jq --arg q "$2" '[(.answered // [])[] | .. | strings | select(. == $q)] | length' "$1" 2>>"$T/stderr.log"; }
+# precedent_has <precedent output> <label>: the answers listed under the label
+precedent_has() { jq --arg l "$2" '[(.answers // [])[] | select(.label == $l)] | length' "$1" 2>>"$T/stderr.log"; }
+koto session anchor close --key "$HE" --harness-session "$HE" >"$T/close.out" 2>"$T/close.err"
+RC=$?
+koto session anchor open --harness-session="$HE" --source=other >"$T/reopen.out" 2>>"$T/stderr.log"
+if [ "$RC" -eq 0 ] && grep -qx 'closed=0' "$T/close.out" && grep -qx 'observed=no' "$T/reopen.out" \
+    && grep -qx 'opened=continued' "$T/reopen.out" && [ "$(anchors_for "$HE")" = 1 ]; then
+    pass "end of life: close records nothing for an anchor shirabe opened (not observed), and the anchor stays open"
+else
+    fail "anchor close: exit $RC: $(cat "$T/close.out" "$T/close.err" "$T/reopen.out")"
+fi
+rm -f "$RECORDS/$HE.jsonl"
+koto session prune --all >"$T/prune.out" 2>"$T/prune.err"
+RC=$?
+if [ "$RC" -eq 0 ] \
+    && jq -e --arg a "$AE" '[.kept[] | .detail // "" | select(contains("alive: " + $a))] | length >= 1' "$T/prune.out" >/dev/null 2>>"$T/stderr.log" \
+    && jq -e --arg a "$AE" 'del(.kept) | [.. | strings | select(. == $a)] | length == 0' "$T/prune.out" >/dev/null 2>>"$T/stderr.log" \
+    && [ "$(anchors_for "$HE")" = 1 ]; then
+    pass "end of life: the prune preview keeps the anchor holding the answer, as alive, and removes nothing"
+else
+    fail "prune preview: exit $RC: $(cut -c1-800 "$T/prune.out") $(cat "$T/prune.err")"
+fi
+koto session cleanup "$AE" >"$T/clean.out" 2>"$T/clean.err"
+RC=$?
+q pending --in solo >"$T/pe1.out" 2>>"$T/stderr.log"
+q precedent --in solo >"$T/pr1.out" 2>>"$T/stderr.log"
+if [ "$RC" -eq 2 ] && [ "$(jq -r .error.code "$T/clean.out")" = holds_question ] \
+    && [ "$(jq -r '.error.questions[0].held' "$T/clean.out")" = person_answer ] \
+    && [ "$(anchors_for "$HE")" = 1 ] \
+    && [ "$(in_list "$T/pe1.out" "$QE")" = 0 ] && [ "$(answered_in "$T/pe1.out" "$QE")" -ge 1 ] \
+    && [ "$(precedent_has "$T/pr1.out" "eol store")" -ge 1 ]; then
+    pass "end of life: cleanup refuses the anchor while it holds the verified answer; pending lists the question answered and precedent lists the answer"
+else
+    fail "cleanup of the answer's anchor: exit $RC: $(cat "$T/clean.out" "$T/clean.err"); pending $(jq -c '{n: (.questions | length), answered}' "$T/pe1.out"); precedent $(cut -c1-400 "$T/pr1.out")"
+fi
+koto session cleanup --force "$AE" >"$T/force.out" 2>"$T/force.err"
+RC=$?
+q pending --in solo >"$T/pe2.out" 2>>"$T/stderr.log"
+q precedent --in solo >"$T/pr2.out" 2>>"$T/stderr.log"
+if [ "$RC" -eq 0 ] && [ "$(anchors_for "$HE")" = 0 ] \
+    && jq -e --arg q "$QE" '[.orphaned_questions[] | select(.question == $q and .held == "person_answer")] | length == 1' "$T/force.out" >/dev/null 2>>"$T/stderr.log" \
+    && [ "$(in_list "$T/pe2.out" "$QE")" = 1 ] && [ "$(answered_in "$T/pe2.out" "$QE")" = 0 ] \
+    && [ "$(precedent_has "$T/pr2.out" "eol store")" = 0 ]; then
+    pass "end of life: cleanup --force removes the anchor and its answer; pending lists the question as waiting again and precedent no longer lists the answer"
+else
+    fail "forced cleanup: exit $RC: $(cat "$T/force.out" "$T/force.err"); pending $(jq -c '{n: (.questions | length), answered}' "$T/pe2.out"); precedent $(cut -c1-400 "$T/pr2.out")"
+fi
+q withdraw "$QE" --in solo --reason "end-of-life case done" >/dev/null 2>>"$T/stderr.log" \
+    || fail "withdraw the end-of-life question: $(tail -3 "$T/stderr.log")"
 
 # A bare harness session raises a question: nothing dispatched its anchor,
 # and koto reads that origin as none, not unrecorded. So the question goes to
