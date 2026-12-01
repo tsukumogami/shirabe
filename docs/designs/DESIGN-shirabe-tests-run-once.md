@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   A work-on change that verifies locally today runs its suites twice: once
   on the workstation through the verification map, and again on the pull
@@ -45,7 +45,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
