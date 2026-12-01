@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A test run on a contributor's machine can't predict what hosted CI will say
   about a pushed commit in koto or shirabe. The local check lists reach a small
@@ -22,7 +22,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-local-signoff](docs/briefs/BRIEF-local-signoff.md); carried in Absorbed Brief.
 
