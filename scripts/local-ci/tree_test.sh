@@ -1,0 +1,275 @@
+#!/usr/bin/env bash
+# tree_test.sh -- does local-ci/tree.sh name the commit to test, and build a
+# clean copy of it merged with the default branch?
+#
+# scripts/local-ci_test.sh drives tree.sh through the runner. This suite
+# sources it alone and calls its functions by name, against fixture
+# repositories and never the network, for what the runner's report doesn't
+# show: the variables each function leaves, its return code for each refusal,
+# that sourcing does nothing, and what the clone does and doesn't carry over
+# from the source.
+#
+# Usage: tree_test.sh
+# Exit codes: 0 all pass, 1 any failed, 2 a missing tool.
+#
+# Bash 3.2: no associative arrays, no mapfile.
+
+set -uo pipefail
+
+SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
+LIB="$SCRIPT_DIR/tree.sh"
+
+for tool in git awk sed tr; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "tree_test: $tool is not on PATH" >&2; exit 2; }
+done
+
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { echo "PASS: $*"; PASS_COUNT=$((PASS_COUNT+1)); }
+fail() { echo "FAIL: $*"; FAIL_COUNT=$((FAIL_COUNT+1)); }
+
+WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/local-ci-tree-test.XXXXXX") || exit 2
+WORKDIR=$(CDPATH='' cd "$WORKDIR" && pwd -P) || exit 2
+trap 'rm -rf "$WORKDIR"' EXIT
+
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+export HOME="$WORKDIR/home"
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid
+export GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
+mkdir -p "$HOME"
+
+q() {
+    local dir=$1
+    shift
+    git -C "$dir" "$@" >/dev/null 2>&1 || { echo "tree_test: setup failed in $dir: git $*" >&2; exit 2; }
+}
+
+echo "--- sourcing"
+SOURCED=$(env -i PATH="$PATH" bash --norc -uc '. "$1"' _ "$LIB" 2>&1 </dev/null)
+RC=$?
+if [ "$RC" -eq 0 ] && [ -z "$SOURCED" ]; then pass "sourcing alone, under set -u, exits 0 and prints nothing"
+else fail "sourcing alone: rc $RC, output [$SOURCED]"; fi
+# shellcheck source=tree.sh
+. "$LIB" || { echo "tree_test: could not source tree.sh" >&2; exit 1; }
+for fn in lci_tree_git_ok lci_tree_resolve lci_tree_prepare; do
+    if [ "$(type -t "$fn")" = function ]; then pass "tree.sh defines $fn"
+    else fail "tree.sh does not define $fn"; fi
+done
+if lci_tree_git_ok 2>/dev/null; then pass "this git can build a merge without a work tree"
+else fail "lci_tree_git_ok refused this git"; fi
+# A git too old to build the merge, answered by a stand-in on PATH.
+mkdir -p "$WORKDIR/oldgit"
+printf '#!/bin/sh\necho "git version 2.30.1"\n' > "$WORKDIR/oldgit/git"
+chmod +x "$WORKDIR/oldgit/git"
+ERR=$(PATH="$WORKDIR/oldgit:$PATH" lci_tree_git_ok 2>&1)
+RC=$?
+case "$RC:$ERR" in
+    2:*"git 2.30.1 is too old"*) pass "a git older than 2.38 is refused with 2, naming the version" ;;
+    *) fail "old git: rc $RC [$ERR]" ;;
+esac
+
+# The fixture: a hub repository standing in for GitHub, the remote the
+# checkout pushes to (a second repository, so the two can differ), and the
+# checkout.
+HUB="$WORKDIR/hub.git"
+REMOTE="$WORKDIR/remote.git"
+SRC="$WORKDIR/src"
+git init -q --bare -b trunk "$HUB" || exit 2
+git init -q -b trunk "$SRC" || exit 2
+echo one > "$SRC/file.txt"
+echo keep > "$SRC/other.txt"
+q "$SRC" add -A
+q "$SRC" commit -m base
+q "$SRC" push "$HUB" trunk
+git clone -q --bare "$HUB" "$REMOTE" || exit 2
+q "$SRC" remote add origin "$REMOTE"
+q "$SRC" push -u origin trunk
+BASE=$(git -C "$SRC" rev-parse HEAD)
+
+echo "--- resolving the commit"
+lci_tree_resolve "$SRC" head 2>/dev/null
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$LCI_COMMIT" = "$BASE" ] && [ "$LCI_PUSHED" = true ] && [ -z "$LCI_FETCH_URL" ]; then
+    pass "head: the pushed head of the current branch, marked pushed, with nothing to fetch"
+else fail "head: rc $RC commit [$LCI_COMMIT] pushed [$LCI_PUSHED]"; fi
+case "$LCI_COMMIT_FROM" in
+    "the pushed head of origin/trunk") pass "head: the report phrase names the remote branch" ;;
+    *) fail "head: phrase [$LCI_COMMIT_FROM]" ;;
+esac
+q "$SRC" checkout -b topic
+ERR=$(lci_tree_resolve "$SRC" head 2>&1)
+RC=$?
+case "$RC:$ERR" in
+    10:*"the branch topic has no pushed head"*) pass "head: a branch the remote lacks returns 10" ;;
+    *) fail "head, unpushed branch: rc $RC [$ERR]" ;;
+esac
+echo two > "$SRC/file.txt"
+q "$SRC" commit -am "topic change"
+q "$SRC" push -u origin topic
+TOPIC=$(git -C "$SRC" rev-parse HEAD)
+echo three > "$SRC/file.txt"
+q "$SRC" commit -am "not pushed"
+AHEAD=$(git -C "$SRC" rev-parse HEAD)
+ERR=$(lci_tree_resolve "$SRC" head 2>&1)
+RC=$?
+case "$RC:$ERR" in
+    11:*"$AHEAD"*"$TOPIC"*) pass "head: a local head ahead of the pushed one returns 11, naming both ids" ;;
+    *) fail "head, differing: rc $RC [$ERR]" ;;
+esac
+# A branch pushed under another name is read by its upstream's name.
+q "$SRC" checkout -b renamed "$TOPIC"
+q "$SRC" branch --set-upstream-to=origin/topic
+lci_tree_resolve "$SRC" head 2>/dev/null
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$LCI_COMMIT" = "$TOPIC" ] && [ "$LCI_COMMIT_FROM" = "the pushed head of origin/topic" ]; then
+    pass "head: a branch tracking another name is compared with its upstream"
+else fail "head, renamed upstream: rc $RC [$LCI_COMMIT_FROM]"; fi
+lci_tree_resolve "$SRC" ref topic 2>/dev/null
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$LCI_COMMIT" = "$TOPIC" ] && [ "$LCI_PUSHED" = true ] \
+    && [ "$LCI_FETCH_URL" = "$REMOTE" ] && [ "$LCI_FETCH_REF" = refs/heads/topic ]; then
+    pass "ref: the remote branch's head, with the URL and ref to fetch it from"
+else fail "ref: rc $RC commit [$LCI_COMMIT] url [$LCI_FETCH_URL] ref [$LCI_FETCH_REF]"; fi
+lci_tree_resolve "$SRC" ref absent 2>/dev/null
+RC=$?
+if [ "$RC" -eq 10 ] && [ -z "$LCI_COMMIT" ]; then pass "ref: a branch the remote lacks returns 10 and leaves no commit"
+else fail "ref, absent: rc $RC commit [$LCI_COMMIT]"; fi
+# ls-remote matches a pattern at any depth; only the exact branch counts.
+q "$SRC" push origin "$BASE:refs/heads/nested/topic"
+q "$SRC" push origin --delete topic
+lci_tree_resolve "$SRC" ref topic 2>/dev/null
+RC=$?
+if [ "$RC" -eq 10 ]; then pass "ref: a deeper branch ending in the same name is not taken for it"
+else fail "ref, nested name: rc $RC commit [$LCI_COMMIT]"; fi
+q "$SRC" push origin "$TOPIC:refs/heads/topic"
+lci_tree_resolve "$SRC" commit "$AHEAD" 2>/dev/null
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$LCI_COMMIT" = "$AHEAD" ] && [ "$LCI_PUSHED" = false ]; then
+    pass "commit: a local commit, marked not pushed"
+else fail "commit: rc $RC commit [$LCI_COMMIT] pushed [$LCI_PUSHED]"; fi
+case "$LCI_COMMIT_FROM" in
+    unpushed:*) pass "commit: the report phrase says unpushed" ;;
+    *) fail "commit: phrase [$LCI_COMMIT_FROM]" ;;
+esac
+lci_tree_resolve "$SRC" commit "$(git -C "$SRC" rev-parse --short "$AHEAD")" 2>/dev/null
+if [ "$LCI_COMMIT" = "$AHEAD" ]; then pass "commit: a short id is resolved to the full one"
+else fail "commit, short id: [$LCI_COMMIT]"; fi
+lci_tree_resolve "$SRC" commit nonesuch 2>/dev/null
+RC=$?
+if [ "$RC" -eq 2 ] && [ -z "$LCI_COMMIT" ]; then pass "commit: an id naming no commit returns 2"
+else fail "commit, bad id: rc $RC"; fi
+NOREMOTE="$WORKDIR/noremote"
+git init -q -b trunk "$NOREMOTE" || exit 2
+echo x > "$NOREMOTE/x"
+q "$NOREMOTE" add -A
+q "$NOREMOTE" commit -m x
+lci_tree_resolve "$NOREMOTE" head 2>/dev/null
+RC=$?
+if [ "$RC" -eq 10 ]; then pass "head: a checkout with no remote returns 10"
+else fail "head, no remote: rc $RC"; fi
+q "$NOREMOTE" remote add origin "$WORKDIR/does-not-exist.git"
+lci_tree_resolve "$NOREMOTE" head 2>/dev/null
+RC=$?
+if [ "$RC" -eq 2 ]; then pass "head: a remote that doesn't answer returns 2, not 10"
+else fail "head, dead remote: rc $RC"; fi
+
+echo "--- preparing the tree"
+# The hub's trunk moves on after the topic branched; the checkout's remote
+# keeps the old trunk.
+ADV="$WORKDIR/adv"
+git clone -q "$HUB" "$ADV" || exit 2
+echo moved > "$ADV/other.txt"
+q "$ADV" commit -am "trunk moves"
+q "$ADV" push origin trunk
+HUB_HEAD=$(git -C "$ADV" rev-parse HEAD)
+# A hook and a template in the source, neither of which may run in the clone.
+mkdir -p "$SRC/.git/hooks"
+printf '#!/bin/sh\necho ran > "%s/hook-ran"\n' "$WORKDIR" > "$SRC/.git/hooks/post-checkout"
+chmod +x "$SRC/.git/hooks/post-checkout"
+lci_tree_resolve "$SRC" ref topic 2>/dev/null
+DIR="$WORKDIR/tree-clean"
+lci_tree_prepare "$SRC" "$HUB" "$DIR" 2>"$WORKDIR/stderr"
+RC=$?
+if [ "$RC" -eq 0 ]; then pass "a commit that merges cleanly is prepared"
+else fail "prepare: rc $RC [$(cat "$WORKDIR/stderr")]"; fi
+if [ "$LCI_DEFAULT_BRANCH" = trunk ] && [ "$LCI_DEFAULT_COMMIT" = "$HUB_HEAD" ]; then
+    pass "the default branch's name and head come from the URL, not the source's remote"
+else fail "default: [$LCI_DEFAULT_BRANCH] [$LCI_DEFAULT_COMMIT], hub at $HUB_HEAD"; fi
+if [ "$LCI_MERGE_BASE" = "$BASE" ]; then pass "the merge base is left for the caller's diff"
+else fail "merge base [$LCI_MERGE_BASE]"; fi
+if [ "$(git -C "$DIR" rev-parse HEAD)" = "$LCI_MERGE_COMMIT" ] \
+    && [ "$(git -C "$DIR" rev-parse HEAD^1)" = "$HUB_HEAD" ] && [ "$(git -C "$DIR" rev-parse HEAD^2)" = "$TOPIC" ]; then
+    pass "the merge commit is checked out: first parent the default head, second the tested commit"
+else fail "merge commit parents"; fi
+if ! git -C "$DIR" symbolic-ref -q HEAD >/dev/null; then pass "the checkout is detached"
+else fail "the checkout is on a branch"; fi
+if [ "$(cat "$DIR/file.txt")" = two ] && [ "$(cat "$DIR/other.txt")" = moved ]; then
+    pass "the tree holds both sides' changes"
+else fail "tree content: [$(cat "$DIR/file.txt")] [$(cat "$DIR/other.txt")]"; fi
+if [ ! -e "$WORKDIR/hook-ran" ] && [ "$(git -C "$DIR" config core.hooksPath)" = /dev/null ]; then
+    pass "the source's hook didn't run, and the clone has hooks off"
+else fail "a hook ran, or hooks are on in the clone"; fi
+if [ -z "$(ls -A "$DIR/.git/hooks" 2>/dev/null)" ]; then pass "the clone was made with no template hooks"
+else fail "the clone has template hooks: $(ls "$DIR/.git/hooks")"; fi
+if [ -z "$(git -C "$DIR" status --porcelain)" ]; then pass "the prepared tree is clean"
+else fail "the prepared tree has changes"; fi
+ERR=$(lci_tree_prepare "$SRC" "$HUB" "$DIR" 2>&1)
+RC=$?
+if [ "$RC" -eq 2 ]; then pass "a directory that already exists is refused"
+else fail "existing directory: rc $RC [$ERR]"; fi
+
+echo "--- a conflict, and what can't be merged"
+q "$ADV" checkout -b clash
+echo clash > "$ADV/file.txt"
+q "$ADV" commit -am "clashes with topic"
+q "$ADV" push origin clash:trunk
+lci_tree_resolve "$SRC" ref topic 2>/dev/null
+DIR="$WORKDIR/tree-conflict"
+# Not in a command substitution: the variables it leaves are read below.
+lci_tree_prepare "$SRC" "$HUB" "$DIR" 2>"$WORKDIR/stderr"
+RC=$?
+ERR=$(cat "$WORKDIR/stderr")
+case "$RC:$ERR" in
+    12:*"conflicts with trunk"*"file.txt"*) pass "a conflict returns 12, naming the branch and the path" ;;
+    *) fail "conflict: rc $RC [$ERR]" ;;
+esac
+if [ -z "$LCI_MERGE_COMMIT" ] && [ "$(ls -A "$DIR")" = .git ]; then
+    pass "a conflict leaves no merge commit and nothing checked out"
+else fail "conflict left a tree: [$LCI_MERGE_COMMIT] [$(ls -A "$DIR")]"; fi
+ALIEN="$WORKDIR/alien.git"
+git init -q --bare -b trunk "$ALIEN" || exit 2
+ALIEN_WORK="$WORKDIR/alien-work"
+git init -q -b trunk "$ALIEN_WORK" || exit 2
+echo alien > "$ALIEN_WORK/a"
+q "$ALIEN_WORK" add -A
+q "$ALIEN_WORK" commit -m alien
+q "$ALIEN_WORK" push "$ALIEN" trunk
+ERR=$(lci_tree_prepare "$SRC" "$ALIEN" "$WORKDIR/tree-alien" 2>&1)
+RC=$?
+case "$RC:$ERR" in
+    2:*"shares no history"*) pass "a default branch with no common history returns 2, saying so" ;;
+    *) fail "unrelated history: rc $RC [$ERR]" ;;
+esac
+ERR=$(lci_tree_prepare "$SRC" "$WORKDIR/no-such-hub.git" "$WORKDIR/tree-dead" 2>&1)
+RC=$?
+case "$RC:$ERR" in
+    2:*"could not read the default branch"*) pass "a URL that doesn't answer returns 2, naming it" ;;
+    *) fail "dead URL: rc $RC [$ERR]" ;;
+esac
+LCI_COMMIT=""
+ERR=$(lci_tree_prepare "$SRC" "$HUB" "$WORKDIR/tree-none" 2>&1)
+RC=$?
+if [ "$RC" -eq 2 ] && [ ! -e "$WORKDIR/tree-none" ]; then pass "with no commit resolved nothing is cloned"
+else fail "no commit: rc $RC"; fi
+
+echo "--- the source is left alone"
+if [ -z "$(git -C "$SRC" for-each-ref refs/local-ci)" ] && ! git -C "$SRC" cat-file -e "$HUB_HEAD" 2>/dev/null \
+    && [ "$(git -C "$SRC" worktree list | wc -l | tr -d ' ')" = 1 ]; then
+    pass "the source repository gained no ref, no object of the hub's and no worktree"
+else fail "the source repository was changed"; fi
+
+echo
+echo "tree_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
+[ "$FAIL_COUNT" = 0 ]

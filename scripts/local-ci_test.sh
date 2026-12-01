@@ -1,0 +1,598 @@
+#!/usr/bin/env bash
+# local-ci_test.sh -- does scripts/local-ci.sh test a pushed commit on a clean
+# merged copy, select the declared units, and report each one's outcome?
+#
+# Every case runs the runner against fixture repositories and never the
+# network. A local bare repository stands in for GitHub: the runner builds the
+# default branch's URL from LOCAL_CI_GITHUB_URL and the map's
+# local_ci.repository, so pointing the first at a directory makes
+# <directory>/acme/widget.git the repository it fetches. A working clone of it
+# is the invoking checkout. Unit scripts are committed in the fixture and
+# write what they saw (their arguments, their own path, their directory, the
+# commit they ran on) under a records directory whose absolute path is written
+# into them, so a case reads what a unit did without anything passing through
+# the runner's environment.
+#
+# The one case that isn't here is the real run against GitHub, which needs
+# the network and a pushed commit.
+#
+# Usage: local-ci_test.sh
+# Exit codes: 0 all pass, 1 any failed, 2 a missing tool.
+#
+# Bash 3.2: no associative arrays, no mapfile.
+
+set -uo pipefail
+
+SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
+RUNNER="$SCRIPT_DIR/local-ci.sh"
+
+for tool in git jq awk sed; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "local-ci_test: $tool is not on PATH" >&2; exit 2; }
+done
+
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { echo "PASS: $*"; PASS_COUNT=$((PASS_COUNT+1)); }
+fail() { echo "FAIL: $*"; FAIL_COUNT=$((FAIL_COUNT+1)); }
+
+WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/local-ci-test.XXXXXX") || exit 2
+WORKDIR=$(CDPATH='' cd "$WORKDIR" && pwd -P) || exit 2
+trap 'rm -rf "$WORKDIR"' EXIT
+
+# Nothing of the caller's git or home reaches a case, and no token variable.
+unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+export HOME="$WORKDIR/home"
+export XDG_CACHE_HOME="$WORKDIR/cache"
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid
+export GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
+mkdir -p "$HOME"
+
+HUB="$WORKDIR/hub"
+export LOCAL_CI_GITHUB_URL="$HUB"
+export LOCAL_CI_PLATFORM=linux
+RECORDS="$WORKDIR/records"
+MAP=.claude/shirabe-extensions/verification-map.json
+
+# q <dir> <git arguments>: git there, quietly; a failure fails the suite's
+# setup loudly instead of leaving a case to pass on a broken fixture.
+q() {
+    local dir=$1
+    shift
+    git -C "$dir" "$@" >/dev/null 2>&1 || { echo "local-ci_test: setup failed in $dir: git $*" >&2; exit 2; }
+}
+
+# unit_script <checkout> <path> <name> <exit status>: a unit that records
+# what it saw under $RECORDS/<name> and exits with that status.
+unit_script() {
+    mkdir -p "$1/$(dirname "$2")"
+    cat > "$1/$2" <<EOF
+#!/usr/bin/env bash
+d="$RECORDS/$3"
+mkdir -p "\$d"
+printf '%s\n' "\$#" > "\$d/argc"
+: > "\$d/argv"
+for a in "\$@"; do printf '[%s]\n' "\$a" >> "\$d/argv"; done
+printf '%s\n' "\$0" > "\$d/self"
+pwd -P > "\$d/pwd"
+git rev-parse HEAD > "\$d/head" 2>/dev/null
+git rev-parse HEAD^1 > "\$d/parent1" 2>/dev/null
+git rev-parse HEAD^2 > "\$d/parent2" 2>/dev/null
+echo "unit $3 ran"
+exit $4
+EOF
+    chmod +x "$1/$2"
+}
+
+# write_map <checkout> <coverage json>: a map the supervisor's schema accepts,
+# with the coverage section given and local_ci.repository naming the hub.
+write_map() {
+    mkdir -p "$1/$(dirname "$MAP")"
+    jq -n --argjson coverage "$2" '{
+        schema: "shirabe-verification-map/v1",
+        commands: {"noop": {"run": ["true"]}},
+        entries: [],
+        default: ["noop"],
+        coverage: $coverage,
+        local_ci: {repository: "acme/widget"}
+    }' > "$1/$MAP"
+}
+
+# new_fixture <name> <coverage json>: a hub repository whose main holds the
+# map and two passing unit scripts, and a clone of it at $WORKDIR/<name>. Sets
+# WORK to the clone and BARE to the hub repository.
+new_fixture() {
+    local name=$1
+    HUB="$WORKDIR/hub-$name"
+    export LOCAL_CI_GITHUB_URL="$HUB"
+    BARE="$HUB/acme/widget.git"
+    WORK="$WORKDIR/$name"
+    rm -rf "$RECORDS"
+    mkdir -p "$HUB/acme" "$WORK"
+    git init -q --bare -b main "$BARE" || exit 2
+    git init -q -b main "$WORK" || exit 2
+    write_map "$WORK" "$2"
+    unit_script "$WORK" ci/one.sh one 0
+    unit_script "$WORK" ci/two.sh two 0
+    mkdir -p "$WORK/src" "$WORK/docs"
+    echo base > "$WORK/src/code.txt"
+    echo base > "$WORK/docs/guide.txt"
+    q "$WORK" add -A
+    q "$WORK" commit -m "base"
+    q "$WORK" remote add origin "$BARE"
+    q "$WORK" push -u origin main
+}
+
+# commit_all <checkout> <message>
+commit_all() {
+    q "$1" add -A
+    q "$1" commit -m "$2"
+}
+
+# run_ci <checkout> [arguments]: runs the runner there, leaving OUT (stdout),
+# ERR (stderr) and RC.
+run_ci() {
+    local dir=$1
+    shift
+    OUT=$(cd "$dir" && "$RUNNER" "$@" 2>"$WORKDIR/stderr")
+    RC=$?
+    ERR=$(cat "$WORKDIR/stderr")
+}
+
+# has_line <text> <extended regex>: 0 when a line of the text matches.
+has_line() { grep -Eq -- "$2" <<<"$1"; }
+# count_lines <text> <extended regex>
+count_lines() { grep -Ec -- "$2" <<<"$1"; }
+# ran <name>: 0 when the unit of that name left a record.
+ran() { [ -f "$RECORDS/$1/argc" ]; }
+
+TWO_UNITS='[
+  {"id": "one", "run": ["ci/one.sh"], "class": "neutral", "reason": "reads text"},
+  {"id": "two", "run": ["ci/two.sh", "--flag", "two words"], "class": "linux-bound"}
+]'
+
+echo "--- two passing units, no session and no token"
+new_fixture basic "$TWO_UNITS"
+run_ci "$WORK"
+if [ "$RC" -eq 0 ]; then pass "a run of two passing units exits 0"
+else fail "two passing units: rc $RC, stderr [$ERR]"; fi
+if has_line "$OUT" '^unit one +neutral +passed +[0-9]+s$' && has_line "$OUT" '^unit two +linux-bound +passed +[0-9]+s$'; then
+    pass "each unit has a line with its id, class, outcome passed and duration"
+else fail "unit lines: [$OUT]"; fi
+if [ "$(count_lines "$OUT" '^unit ')" -eq 2 ]; then pass "the report has one line per unit"
+else fail "expected two unit lines: [$OUT]"; fi
+if [ "$(tail -n 1 <<<"$OUT" | grep -Ec '^local-ci: total wall time [0-9]+s$')" -eq 1 ]; then
+    pass "the report ends with the total wall time"
+else fail "last line: [$(tail -n 1 <<<"$OUT")]"; fi
+HEAD_ID=$(git -C "$WORK" rev-parse HEAD)
+MAIN_ID=$(git -C "$BARE" rev-parse main)
+if has_line "$OUT" "^local-ci: commit $HEAD_ID \\(the pushed head of origin/main\\)$"; then
+    pass "the report prints the tested commit id and that it is the pushed head"
+else fail "commit line: [$OUT]"; fi
+if has_line "$OUT" "^local-ci: default branch main at $MAIN_ID, fetched from $BARE$"; then
+    pass "the report prints the default branch's commit id and where it was fetched"
+else fail "default branch line: [$OUT]"; fi
+if has_line "$OUT" '^local-ci: platform linux$'; then pass "the report prints the platform"
+else fail "platform line: [$OUT]"; fi
+if [ -z "$(ls -A "$XDG_CACHE_HOME/shirabe/local-ci/runs" 2>/dev/null)" ]; then
+    pass "the throwaway directory is removed when the run ends"
+else fail "the run left $(ls -A "$XDG_CACHE_HOME/shirabe/local-ci/runs")"; fi
+
+echo "--- the argument array, and where a unit runs"
+if [ "$(cat "$RECORDS/two/argc")" = 2 ] && [ "$(cat "$RECORDS/two/argv")" = "[--flag]"$'\n'"[two words]" ]; then
+    pass "a unit gets exactly its run array's arguments, an argument with a space whole"
+else fail "unit two saw argc [$(cat "$RECORDS/two/argc")] argv [$(cat "$RECORDS/two/argv")]"; fi
+if [ "$(cat "$RECORDS/two/self")" = ci/two.sh ] && [ "$(cat "$RECORDS/one/self")" = ci/one.sh ]; then
+    pass "a unit is started by the path its run array names"
+else fail "unit paths: [$(cat "$RECORDS/one/self")] [$(cat "$RECORDS/two/self")]"; fi
+if [ "$(cat "$RECORDS/one/argc")" = 0 ]; then pass "a unit with no arguments gets none"
+else fail "unit one saw $(cat "$RECORDS/one/argc") arguments"; fi
+UNIT_PWD=$(cat "$RECORDS/one/pwd")
+case "$UNIT_PWD" in
+    "$WORK"|"$WORK"/*) fail "the unit ran inside the invoking checkout: $UNIT_PWD" ;;
+    "$XDG_CACHE_HOME"/shirabe/local-ci/runs/*/tree) pass "a unit runs from the throwaway copy, not the invoking checkout" ;;
+    *) fail "the unit ran from an unexpected directory: $UNIT_PWD" ;;
+esac
+# Here the tested commit is the default branch's head, so the commit the unit
+# ran on has that one parent; the two-parent merge is a later case.
+if [ "$(cat "$RECORDS/one/parent1")" = "$MAIN_ID" ] && [ "$(cat "$RECORDS/one/head")" != "$HEAD_ID" ]; then
+    pass "a unit runs on a commit the runner made on top of the default branch's head"
+else fail "tested commit: head [$(cat "$RECORDS/one/head")] parent [$(cat "$RECORDS/one/parent1")]"; fi
+
+echo "--- a failing unit"
+new_fixture failing "$TWO_UNITS"
+unit_script "$WORK" ci/two.sh two 1
+commit_all "$WORK" "break two"
+q "$WORK" push origin main
+run_ci "$WORK"
+if [ "$RC" -eq 1 ]; then pass "a failing unit makes the run exit 1"
+else fail "failing unit: rc $RC, stderr [$ERR]"; fi
+if has_line "$OUT" '^unit two +linux-bound +failed +[0-9]+s +exit status 1$' \
+    && has_line "$OUT" '^unit one +neutral +passed ' \
+    && [ "$(count_lines "$OUT" ' failed ')" -eq 1 ]; then
+    pass "failed is on the failing unit's line only"
+else fail "unit lines: [$OUT]"; fi
+case "$ERR" in
+    *"unit two ran"*) pass "a failed unit's output is shown" ;;
+    *) fail "the failed unit's output is missing from stderr: [$ERR]" ;;
+esac
+
+echo "--- a unit that can't start, and one past its limit"
+new_fixture notrun '[
+  {"id": "one", "run": ["ci/one.sh"], "class": "neutral"},
+  {"id": "ghost", "run": ["ci/absent.sh"], "class": "neutral"}
+]'
+run_ci "$WORK"
+if [ "$RC" -eq 13 ] && has_line "$OUT" '^unit ghost +neutral +not-run +0s +could not start: ci/absent.sh is not an executable program'; then
+    pass "a unit whose program is missing is not run, with the reason, and the run exits 13"
+else fail "not-run: rc $RC [$OUT]"; fi
+new_fixture slow '[{"id": "slow", "run": ["ci/slow.sh"], "class": "neutral", "timeout_secs": 1}]'
+printf '#!/usr/bin/env bash\nsleep 30\n' > "$WORK/ci/slow.sh"
+chmod +x "$WORK/ci/slow.sh"
+commit_all "$WORK" "slow unit"
+q "$WORK" push origin main
+run_ci "$WORK"
+if [ "$RC" -eq 1 ] && has_line "$OUT" '^unit slow +neutral +failed +[0-9]+s +timed out after 1s$'; then
+    pass "a unit past its timeout_secs fails, saying it timed out"
+else fail "timeout: rc $RC [$OUT]"; fi
+
+echo "--- platform classes"
+CLASSES='[
+  {"id": "any", "run": ["ci/one.sh"], "class": "neutral"},
+  {"id": "bound", "run": ["ci/two.sh"], "class": "linux-bound"},
+  {"id": "unclassed", "run": ["ci/two.sh"]},
+  {"id": "both", "run": ["ci/one.sh"], "class": "per-platform"}
+]'
+new_fixture classes "$CLASSES"
+LOCAL_CI_PLATFORM=macos run_ci "$WORK"
+if [ "$RC" -eq 0 ]; then pass "on macOS a run whose units pass or are not covered exits 0"
+else fail "macOS classes: rc $RC, stderr [$ERR]"; fi
+if has_line "$OUT" '^unit bound +linux-bound +not-covered +- +a linux-bound unit is covered only by a run on Linux$' \
+    && has_line "$OUT" '^unit unclassed +linux-bound +not-covered +- +a linux-bound unit'; then
+    pass "on macOS a linux-bound unit, and one with no class, is not covered, with the reason"
+else fail "macOS linux-bound lines: [$OUT]"; fi
+if has_line "$OUT" '^unit both@macos +per-platform +passed ' \
+    && has_line "$OUT" '^unit both@linux +per-platform +not-covered +- +the linux leg is covered only by a run on linux$'; then
+    pass "on macOS a per-platform unit's macOS leg runs and its Linux leg is not covered"
+else fail "macOS per-platform lines: [$OUT]"; fi
+if has_line "$OUT" '^unit any +neutral +passed ' && has_line "$OUT" '^local-ci: platform macos$'; then
+    pass "on macOS a neutral unit runs"
+else fail "macOS neutral line: [$OUT]"; fi
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 0 ] \
+    && has_line "$OUT" '^unit both@linux +per-platform +passed ' \
+    && has_line "$OUT" '^unit both@macos +per-platform +not-covered +- +the macos leg is covered only by a run on macos$' \
+    && has_line "$OUT" '^unit bound +linux-bound +passed ' \
+    && has_line "$OUT" '^unit unclassed +linux-bound +passed '; then
+    pass "on Linux the Linux leg and linux-bound units run, and the macOS leg is not covered"
+else fail "Linux classes: rc $RC [$OUT]"; fi
+if has_line "$OUT" '^local-ci: 4 passed, 0 failed, 0 not run, 1 not covered on linux$'; then
+    pass "the report counts each outcome"
+else fail "count line: [$OUT]"; fi
+LOCAL_CI_PLATFORM=plan9 run_ci "$WORK"
+if [ "$RC" -eq 2 ]; then pass "a platform other than linux or macos is refused with exit 2"
+else fail "unknown platform: rc $RC"; fi
+
+echo "--- no pushed head, and a local head that differs"
+new_fixture pushed "$TWO_UNITS"
+q "$WORK" checkout -b topic
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 10 ] && ! ran one; then pass "a branch with no pushed head exits 10 and runs no unit"
+else fail "no pushed head: rc $RC"; fi
+case "$ERR" in
+    *"the branch topic has no pushed head"*) pass "the exit 10 message names the cause" ;;
+    *) fail "exit 10 message: [$ERR]" ;;
+esac
+q "$WORK" push -u origin topic
+echo more > "$WORK/src/code.txt"
+commit_all "$WORK" "local only"
+LOCAL_ONLY=$(git -C "$WORK" rev-parse HEAD)
+run_ci "$WORK"
+if [ "$RC" -eq 11 ] && ! ran one; then pass "a local head that differs from the pushed head exits 11 and runs no unit"
+else fail "differing head: rc $RC"; fi
+case "$ERR" in
+    *"the local head differs from the pushed head of topic"*) pass "the exit 11 message names the cause" ;;
+    *) fail "exit 11 message: [$ERR]" ;;
+esac
+run_ci "$WORK" --commit "$LOCAL_ONLY" --unpushed
+if [ "$RC" -eq 0 ] && ran one && has_line "$OUT" "^local-ci: commit $LOCAL_ONLY \\(unpushed: "; then
+    pass "--commit <id> --unpushed runs on the same branch, and the report says the commit is unpushed"
+else fail "--commit --unpushed: rc $RC [$OUT] [$ERR]"; fi
+run_ci "$WORK" --commit "$LOCAL_ONLY"
+if [ "$RC" -eq 2 ]; then pass "--commit without --unpushed is a usage error"
+else fail "--commit alone: rc $RC"; fi
+run_ci "$WORK" --unpushed
+if [ "$RC" -eq 2 ]; then pass "--unpushed without --commit is a usage error"
+else fail "--unpushed alone: rc $RC"; fi
+run_ci "$WORK" --commit no-such-commit --unpushed
+if [ "$RC" -eq 2 ]; then pass "--commit with an id that names no commit exits 2"
+else fail "--commit bad id: rc $RC"; fi
+q "$WORK" checkout --detach
+run_ci "$WORK"
+case "$RC:$ERR" in
+    2:*"on no branch"*) pass "a detached checkout with no option is refused, naming the options" ;;
+    *) fail "detached head: rc $RC [$ERR]" ;;
+esac
+# A commit no ref reaches isn't in a clone; the runner still copies it.
+q "$WORK" checkout topic
+q "$WORK" reset --hard HEAD^
+rm -rf "$RECORDS"
+run_ci "$WORK" --commit "$LOCAL_ONLY" --unpushed
+if [ "$RC" -eq 0 ] && [ "$(cat "$RECORDS/one/parent2" 2>/dev/null)" = "$LOCAL_ONLY" ]; then
+    pass "--commit tests a commit no branch reaches"
+else fail "unreachable commit: rc $RC [$ERR]"; fi
+
+echo "--- --ref tests the remote branch's head"
+new_fixture ref "$TWO_UNITS"
+# The staging branch is pushed from a second clone, so its head isn't in the
+# invoking checkout at all.
+OTHER="$WORKDIR/ref-other"
+git clone -q "$BARE" "$OTHER" || exit 2
+q "$OTHER" checkout -b staging
+echo staged > "$OTHER/src/code.txt"
+commit_all "$OTHER" "staged"
+q "$OTHER" push origin staging
+STAGED=$(git -C "$OTHER" rev-parse HEAD)
+echo unpushed > "$WORK/docs/guide.txt"
+commit_all "$WORK" "local, not pushed"
+rm -rf "$RECORDS"
+run_ci "$WORK" --ref staging
+if [ "$RC" -eq 0 ] && has_line "$OUT" "^local-ci: commit $STAGED \\(the pushed head of origin/staging\\)$"; then
+    pass "--ref tests the remote branch's head, with the local branch at another commit"
+else fail "--ref: rc $RC [$OUT] [$ERR]"; fi
+if [ "$(cat "$RECORDS/one/parent2" 2>/dev/null)" = "$STAGED" ]; then pass "the units ran on the remote branch's head"
+else fail "--ref ran on [$(cat "$RECORDS/one/parent2" 2>/dev/null)]"; fi
+run_ci "$WORK" --ref no-such-branch
+if [ "$RC" -eq 10 ]; then pass "--ref with a branch the remote lacks exits 10"
+else fail "--ref missing branch: rc $RC"; fi
+run_ci "$WORK" --ref staging --commit "$STAGED" --unpushed
+if [ "$RC" -eq 2 ]; then pass "--ref with --commit is a usage error"
+else fail "--ref with --commit: rc $RC"; fi
+
+echo "--- the invoking checkout's uncommitted state"
+new_fixture dirty "$TWO_UNITS"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$WORK/ci/one.sh"
+echo stray > "$WORK/untracked.txt"
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 0 ] && has_line "$OUT" '^unit one +neutral +passed '; then
+    pass "an uncommitted edit that breaks a unit doesn't change the pushed head's result"
+else fail "dirty checkout: rc $RC [$OUT]"; fi
+UNIT_PWD=$(cat "$RECORDS/one/pwd" 2>/dev/null)
+if [ -n "$UNIT_PWD" ] && [ "$UNIT_PWD" != "$WORK" ] && [ ! -e "$UNIT_PWD/untracked.txt" ]; then
+    pass "the unit ran from another directory, which the untracked file never reached"
+else fail "dirty checkout: the unit ran from [$UNIT_PWD]"; fi
+if [ "$(cat "$WORK/untracked.txt")" = stray ] && [ "$(sed -n 2p "$WORK/ci/one.sh")" = "exit 1" ]; then
+    pass "the invoking checkout's uncommitted state is left as it was"
+else fail "the run changed the invoking checkout"; fi
+
+echo "--- the default branch is fetched from the map's repository at run time"
+new_fixture default "$TWO_UNITS"
+# The invoking checkout's own remote is a second repository, a fork whose
+# main never moves. The hub's main does.
+FORK="$WORKDIR/default-fork.git"
+git clone -q --bare "$BARE" "$FORK" || exit 2
+q "$WORK" remote set-url origin "$FORK"
+q "$WORK" checkout -b topic
+echo topic > "$WORK/docs/guide.txt"
+commit_all "$WORK" "topic"
+q "$WORK" push -u origin topic
+FORK_MAIN=$(git -C "$FORK" rev-parse main)
+run_ci "$WORK"
+FIRST_DEFAULT=$(sed -n 's/^local-ci: default branch main at \([0-9a-f]*\),.*/\1/p' <<<"$OUT")
+if [ "$RC" -eq 0 ] && [ "$FIRST_DEFAULT" = "$(git -C "$BARE" rev-parse main)" ]; then
+    pass "the default-branch id in the report is the hub's head"
+else fail "first run: rc $RC default [$FIRST_DEFAULT] [$ERR]"; fi
+ADVANCE="$WORKDIR/default-advance"
+git clone -q "$BARE" "$ADVANCE" || exit 2
+echo advanced > "$ADVANCE/src/code.txt"
+commit_all "$ADVANCE" "advance main"
+q "$ADVANCE" push origin main
+NEW_MAIN=$(git -C "$ADVANCE" rev-parse HEAD)
+rm -rf "$RECORDS"
+run_ci "$WORK"
+SECOND_DEFAULT=$(sed -n 's/^local-ci: default branch main at \([0-9a-f]*\),.*/\1/p' <<<"$OUT")
+if [ "$RC" -eq 0 ] && [ "$SECOND_DEFAULT" = "$NEW_MAIN" ] && [ "$SECOND_DEFAULT" != "$FIRST_DEFAULT" ]; then
+    pass "after the hub's default branch advances, the next report shows the new id"
+else fail "second run: rc $RC default [$SECOND_DEFAULT], hub at $NEW_MAIN"; fi
+if [ "$SECOND_DEFAULT" != "$FORK_MAIN" ] && [ "$(git -C "$WORK" rev-parse main)" = "$FORK_MAIN" ]; then
+    pass "the default branch came from the map's repository, not the source clone or its remote"
+else fail "the default branch id equals the fork's stale main"; fi
+TOPIC=$(git -C "$WORK" rev-parse HEAD)
+if [ "$(cat "$RECORDS/one/parent1")" = "$NEW_MAIN" ] && [ "$(cat "$RECORDS/one/parent2")" = "$TOPIC" ] \
+    && [ "$(cat "$RECORDS/one/head")" != "$TOPIC" ]; then
+    pass "a commit that merges cleanly is tested as a merge commit with those two parents"
+else fail "merge commit parents: [$(cat "$RECORDS/one/parent1")] [$(cat "$RECORDS/one/parent2")]"; fi
+MERGE_ID=$(sed -n 's/^local-ci: merge commit \([0-9a-f]*\)$/\1/p' <<<"$OUT")
+if [ -n "$MERGE_ID" ] && [ "$MERGE_ID" = "$(cat "$RECORDS/one/head")" ]; then
+    pass "the report names the merge commit the units ran on"
+else fail "merge commit line [$MERGE_ID], unit head [$(cat "$RECORDS/one/head")]"; fi
+if ! git -C "$WORK" cat-file -e "$NEW_MAIN" 2>/dev/null && [ -z "$(git -C "$WORK" for-each-ref refs/local-ci)" ]; then
+    pass "the fetch left nothing in the invoking repository"
+else fail "the invoking repository gained the default branch's commit or a ref"; fi
+
+echo "--- a commit that conflicts with the default branch"
+echo "topic's line" > "$WORK/src/code.txt"
+commit_all "$WORK" "conflict with main"
+q "$WORK" push origin topic
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 12 ] && ! ran one && ! ran two; then pass "a conflicting commit exits 12 and no unit runs"
+else fail "conflict: rc $RC [$OUT]"; fi
+case "$ERR" in
+    *"conflicts with main"*"src/code.txt"*) pass "the exit 12 message names the conflict and the path" ;;
+    *) fail "exit 12 message: [$ERR]" ;;
+esac
+if [ -z "$(ls -A "$XDG_CACHE_HOME/shirabe/local-ci/runs" 2>/dev/null)" ]; then
+    pass "a refused run removes its throwaway directory too"
+else fail "the refused run left $(ls -A "$XDG_CACHE_HOME/shirabe/local-ci/runs")"; fi
+
+echo "--- selection by path"
+PATHED='[
+  {"id": "code", "run": ["ci/one.sh"], "class": "neutral", "paths": ["src/**"]},
+  {"id": "docs", "run": ["ci/two.sh"], "class": "neutral", "paths": ["docs/**", "*.md"]},
+  {"id": "always", "run": ["ci/one.sh", "always"], "class": "neutral"}
+]'
+new_fixture paths "$PATHED"
+q "$WORK" checkout -b topic
+echo changed > "$WORK/src/code.txt"
+commit_all "$WORK" "touch src only"
+q "$WORK" push -u origin topic
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 0 ] && has_line "$OUT" '^unit code +neutral +passed ' && has_line "$OUT" '^unit always +neutral +passed ' \
+    && ! has_line "$OUT" '^unit docs ' && ! ran two; then
+    pass "a change under one unit's paths runs it and the unit with no paths, not the unit whose paths exclude it"
+else fail "path selection: rc $RC [$OUT]"; fi
+run_ci "$WORK" --list
+if [ "$RC" -eq 0 ] && has_line "$OUT" '^unit code +neutral +covered +-$' && has_line "$OUT" '^unit always +neutral +covered +-$' \
+    && ! has_line "$OUT" '^unit docs '; then
+    pass "--list prints the selected units, each class and that this platform covers it, and exits 0"
+else fail "--list: rc $RC [$OUT]"; fi
+rm -rf "$RECORDS"
+run_ci "$WORK" --list
+if ! ran one && ! ran two; then pass "--list runs no unit"
+else fail "--list ran a unit"; fi
+LOCAL_CI_GITHUB_URL="$WORKDIR/hub-classes" LOCAL_CI_PLATFORM=macos run_ci "$WORKDIR/classes" --list
+if [ "$RC" -eq 0 ] && has_line "$OUT" '^unit bound +linux-bound +not-covered +- +a linux-bound unit' \
+    && has_line "$OUT" '^unit both@macos +per-platform +covered +-$' \
+    && has_line "$OUT" '^unit both@linux +per-platform +not-covered '; then
+    pass "--list says which units this platform doesn't cover, and why"
+else fail "--list on macOS: rc $RC [$OUT]"; fi
+rm -rf "$RECORDS"
+run_ci "$WORK" --unit docs
+if [ "$RC" -eq 0 ] && [ "$(count_lines "$OUT" '^unit ')" -eq 1 ] && has_line "$OUT" '^unit docs +neutral +passed ' && ran two && ! ran one; then
+    pass "--unit runs only the named unit"
+else fail "--unit: rc $RC [$OUT]"; fi
+run_ci "$WORK" --unit nonesuch
+case "$RC:$ERR" in
+    2:*"nonesuch"*) pass "--unit with an unknown id exits 2, naming it" ;;
+    *) fail "--unit unknown: rc $RC [$ERR]" ;;
+esac
+run_ci "$WORK" --frobnicate
+if [ "$RC" -eq 2 ]; then pass "an unknown option exits 2"
+else fail "unknown option: rc $RC"; fi
+
+echo "--- the units come from the default branch's side, plus those the commit adds"
+# main declares `guard` as linux-bound. The topic commit deletes `guard`,
+# redeclares `code` as another class and adds `fresh`.
+new_fixture sides '[
+  {"id": "guard", "run": ["ci/one.sh", "guard"], "class": "linux-bound"},
+  {"id": "code", "run": ["ci/two.sh"], "class": "linux-bound"}
+]'
+q "$WORK" checkout -b topic
+write_map "$WORK" '[
+  {"id": "code", "run": ["ci/two.sh"], "class": "neutral"},
+  {"id": "fresh", "run": ["ci/fresh.sh"], "class": "neutral"}
+]'
+unit_script "$WORK" ci/fresh.sh fresh 0
+commit_all "$WORK" "delete guard, reclass code, add fresh"
+q "$WORK" push -u origin topic
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 0 ] && has_line "$OUT" '^unit guard +linux-bound +passed ' && [ "$(cat "$RECORDS/one/argv" 2>/dev/null)" = "[guard]" ]; then
+    pass "a commit that deletes a unit's map entry still has that unit run"
+else fail "deleted unit: rc $RC [$OUT]"; fi
+if has_line "$OUT" '^unit fresh +neutral +passed ' && ran fresh; then pass "a commit that adds a unit has the added unit run"
+else fail "added unit: [$OUT]"; fi
+if has_line "$OUT" '^unit code +linux-bound +passed '; then
+    pass "a unit both sides declare keeps the default branch's class"
+else fail "class of a unit on both sides: [$OUT]"; fi
+LOCAL_CI_PLATFORM=macos run_ci "$WORK" --list
+if has_line "$OUT" '^unit code +linux-bound +not-covered ' && has_line "$OUT" '^unit fresh +neutral +covered '; then
+    pass "the default branch's class decides coverage: the commit's neutral doesn't cover it on macOS"
+else fail "class on macOS: [$OUT]"; fi
+
+echo "--- no usable map"
+new_fixture nomap "$TWO_UNITS"
+q "$WORK" checkout -b topic
+git -C "$WORK" rm -q "$MAP"
+commit_all "$WORK" "no map"
+q "$WORK" push -u origin topic
+run_ci "$WORK"
+case "$RC:$ERR" in
+    2:*"no usable map in this checkout"*) pass "a checkout with no map exits 2" ;;
+    *) fail "no map: rc $RC [$ERR]" ;;
+esac
+new_fixture nocoverage "$TWO_UNITS"
+jq 'del(.coverage)' "$WORK/$MAP" > "$WORK/$MAP.new" && mv "$WORK/$MAP.new" "$WORK/$MAP"
+commit_all "$WORK" "no coverage"
+q "$WORK" push origin main
+rm -rf "$RECORDS"
+run_ci "$WORK"
+case "$RC:$ERR" in
+    2:*"no coverage section"*) pass "a map with no coverage section exits 2" ;;
+    *) fail "no coverage: rc $RC [$ERR]" ;;
+esac
+new_fixture badschema "$TWO_UNITS"
+jq '.schema = "something-else/v9"' "$WORK/$MAP" > "$WORK/$MAP.new" && mv "$WORK/$MAP.new" "$WORK/$MAP"
+commit_all "$WORK" "bad schema"
+q "$WORK" push origin main
+run_ci "$WORK"
+case "$RC:$ERR" in
+    2:*"schema is not shirabe-verification-map/v1"*) pass "a map the library refuses exits 2, with the library's reason" ;;
+    *) fail "bad schema: rc $RC [$ERR]" ;;
+esac
+new_fixture badunit '[{"id": "one", "run": "ci/one.sh", "class": "neutral"}]'
+run_ci "$WORK"
+case "$RC:$ERR" in
+    2:*"unit one: run is not a non-empty array of strings"*) pass "a unit whose run is not an array exits 2, naming the unit" ;;
+    *) fail "bad unit: rc $RC [$ERR]" ;;
+esac
+new_fixture badclass '[{"id": "one", "run": ["ci/one.sh"], "class": "windows"}]'
+run_ci "$WORK"
+case "$RC:$ERR" in
+    2:*"unit one: class is not neutral, per-platform or linux-bound"*) pass "a unit with an unknown class exits 2" ;;
+    *) fail "bad class: rc $RC [$ERR]" ;;
+esac
+new_fixture norepo "$TWO_UNITS"
+jq 'del(.local_ci)' "$WORK/$MAP" > "$WORK/$MAP.new" && mv "$WORK/$MAP.new" "$WORK/$MAP"
+commit_all "$WORK" "no repository"
+q "$WORK" push origin main
+run_ci "$WORK"
+case "$RC:$ERR" in
+    2:*"local_ci.repository"*) pass "a map with no local_ci.repository exits 2, naming the field" ;;
+    *) fail "no repository: rc $RC [$ERR]" ;;
+esac
+NOREPO="$WORKDIR/not-a-repo"
+mkdir -p "$NOREPO"
+run_ci "$NOREPO"
+if [ "$RC" -eq 2 ]; then pass "outside a git checkout the runner exits 2"
+else fail "outside a checkout: rc $RC"; fi
+
+echo "--- no selected unit"
+new_fixture nothing '[{"id": "code", "run": ["ci/one.sh"], "class": "neutral", "paths": ["src/**"]}]'
+q "$WORK" checkout -b topic
+echo doc > "$WORK/docs/guide.txt"
+commit_all "$WORK" "docs only"
+q "$WORK" push -u origin topic
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 0 ] && ! ran one && has_line "$OUT" '^local-ci: no unit is selected for this change$'; then
+    pass "a change no unit's paths reach runs nothing and exits 0, saying so"
+else fail "nothing selected: rc $RC [$OUT]"; fi
+
+echo "--- the runner's own shape"
+HELP=$("$RUNNER" --help 2>&1)
+RC=$?
+if [ "$RC" -eq 0 ] && has_line "$HELP" '^Exit codes:$' && has_line "$HELP" '^ +--list '; then
+    pass "--help prints the options and the exit codes, and exits 0"
+else fail "--help: rc $RC"; fi
+LIBRARY_CALLS=0
+for fn in verification_map_load verification_map_validate verification_map_select verification_exec verification_exec_stop verification_exec_resolve; do
+    grep -Eq "(^|[^A-Za-z_])$fn( |\$)" "$RUNNER" && LIBRARY_CALLS=$((LIBRARY_CALLS + 1))
+done
+if [ "$LIBRARY_CALLS" -eq 6 ] && grep -q 'verification-lib.sh' "$RUNNER"; then
+    pass "the runner sources verification-lib.sh and calls its loader, validator, selector and execution"
+else fail "the runner calls $LIBRARY_CALLS of the library's six functions"; fi
+if ! grep -Eq 'set -m|ps -A -o pgid=|def glob_re' "$RUNNER" "$SCRIPT_DIR/local-ci/tree.sh"; then
+    pass "the runner copies none of the library's process-group or glob code"
+else fail "the runner holds a copy of library code"; fi
+
+echo
+echo "local-ci_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
+[ "$FAIL_COUNT" = 0 ]

@@ -118,6 +118,12 @@ skills/work-on/scripts/run-verification_test.sh
 # The library the runner sources, alone: jq, ps and awk, a koto stub that
 # must not be called, and no repository, so every case runs on the floor.
 skills/work-on/scripts/verification-lib_test.sh
+# The local runner, which sources that library: git fixtures with a local
+# bare repository standing in for GitHub, jq, and no network or koto, so
+# every case runs on the floor.
+scripts/local-ci_test.sh
+# The runner's tree preparation alone, against git fixtures.
+scripts/local-ci/tree_test.sh
 # The suite's host pool: the shipped action's fields and the launcher's
 # --hold run on the floor, against git fixtures; the queue cases drive a
 # real koto and skip without one that has pools.
@@ -206,6 +212,7 @@ cost: skills/work-on/scripts/check-branch-output_test.sh 19
 cost: skills/work-on/scripts/panel-retry-budget_test.sh 18
 cost: skills/work-on/scripts/work-on-open_test.sh 17
 cost: skills/work-on/scripts/verification-pool_test.sh 25
+cost: scripts/local-ci_test.sh 16
 cost: skills/work-on/scripts/red-first-routes_test.sh 15
 cost: skills/work-on/scripts/red-first_test.sh 11
 cost: skills/work-on/scripts/pr-checks_test.sh 11
@@ -238,3 +245,4 @@ cost: skills/work-on/scripts/extract-context_test.sh 1
 cost: skills/work-on/scripts/decision-reasons_test.sh 1
 cost: skills/work-on/scripts/cascade-chaining_test.sh 1
 cost: scripts/lib/claude-md-header_test.sh 1
+cost: scripts/local-ci/tree_test.sh 1
