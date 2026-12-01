@@ -58,6 +58,13 @@ export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid
 export GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
 export LOCAL_CI_PLATFORM=linux
 mkdir -p "$HOME"
+# The fixtures here hold no hosted workflow, so the drift check a run makes is
+# answered by a stand-in that agrees. scripts/local-ci_test.sh runs the real
+# one.
+DRIFT_STUB="$WORKDIR/drift-agrees"
+printf '#!/bin/sh\nexit 0\n' > "$DRIFT_STUB"
+chmod +x "$DRIFT_STUB"
+export LOCAL_CI_DRIFT_CHECK="$DRIFT_STUB"
 
 RUNS="$XDG_CACHE_HOME/shirabe/local-ci/runs"
 STATE_DIR="$XDG_STATE_HOME/shirabe/local-ci"
@@ -896,6 +903,146 @@ rm -rf "$RECORDS"
 run_ci "$WORK"
 if [ "$RC" -eq 0 ] && [ ! -s "$RECORDS/one/submodule" ]; then pass "the clone is made without submodules"
 else fail "submodule: rc $RC [$(cat "$RECORDS/one/submodule" 2>/dev/null)] [$ERR]"; fi
+
+echo "--- a read of a unit's fields that fails"
+# The runner reads each unit's fields with jq. A jq on the search path that
+# fails the calls a case names stands in for a read that fails for any
+# reason: a full disk, a killed process. Whatever field the failed read
+# held, the unit is not run with the field missing, and the run is not a pass.
+JQ_REAL=$(command -v jq)
+FAULTY="$WORKDIR/faulty-bin"
+mkdir -p "$FAULTY"
+cat > "$FAULTY/jq" <<EOF
+#!/bin/sh
+# jq, but for a call with an argument equal to FAULTY_JQ_EXACT or holding
+# FAULTY_JQ_HOLDS, which fails.
+for a in "\$@"; do
+    if [ -n "\${FAULTY_JQ_EXACT:-}" ] && [ "\$a" = "\$FAULTY_JQ_EXACT" ]; then exit 5; fi
+    if [ -n "\${FAULTY_JQ_HOLDS:-}" ]; then
+        case "\$a" in *"\$FAULTY_JQ_HOLDS"*) exit 5 ;; esac
+    fi
+done
+exec "$JQ_REAL" "\$@"
+EOF
+chmod +x "$FAULTY/jq"
+# faulty_run <checkout> <search path after the faulty jq>: a run whose jq
+# fails as FAULTY_JQ_EXACT and FAULTY_JQ_HOLDS say.
+faulty_run() {
+    RUN_PATH="$FAULTY:$2"
+    run_ci "$1"
+    RUN_PATH=""
+}
+
+# A unit that fails under the variable its env declares.
+new_fixture readenv '.coverage[0].env = {"MUST_FAIL": "yes"}'
+# shellcheck disable=SC2016 # the unit's own variable, expanded when it runs
+unit_script "$WORK" ci/one.sh one '[ "${MUST_FAIL:-}" != yes ] || exit 1'
+q "$WORK" add -A; q "$WORK" commit -m "a unit that fails under its env"; q "$WORK" push origin main
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 1 ] && has_line "$OUT" '^unit one +neutral +failed'; then pass "the fixture's unit fails under the env it declares"
+else fail "the env fixture does not fail as built: rc $RC [$OUT] [$ERR]"; fi
+# shellcheck disable=SC2016 # a fragment of a jq program, not a shell variable
+FAULTY_JQ_HOLDS='.[$i].env' faulty_run "$WORK" "$PATH"
+if [ "$RC" -ne 0 ] && ! has_line "$OUT" '^unit one +neutral +passed'; then
+    pass "a failed read of a unit's env does not let a unit that fails under it pass"
+else fail "with the read of its env failing, a unit that fails under that env passed: rc $RC [$OUT] [$ERR]"; fi
+
+# A unit pinned at a version that is not installed.
+new_fixture readtools "$PINNED"
+pintool 1.2.4
+# shellcheck disable=SC2016 # a fragment of a jq program, not a shell variable
+FAULTY_JQ_HOLDS='.[$i].tools[]' faulty_run "$WORK" "$TOOLBIN:$STUBS:$ORIGINAL_PATH"
+pintool 1.2.3
+if [ "$RC" -ne 0 ] && ! ran one && ! has_line "$OUT" '^unit one +neutral +passed'; then
+    pass "a failed read of a unit's tools does not start a unit whose pinned version is not installed"
+else fail "with the read of its tools failing, a unit pinned at a version not installed ran: rc $RC [$OUT] [$ERR]"; fi
+
+# A container unit, with no runtime on the search path.
+new_fixture readcontainer ".coverage[0].container = \"$IMAGE\""
+# shellcheck disable=SC2016 # a fragment of a jq program, not a shell variable
+FAULTY_JQ_HOLDS='.[$i].container' faulty_run "$WORK" "$BARE_BIN"
+if [ "$RC" -ne 0 ] && ! ran one; then
+    pass "a failed read of a unit's container does not start the unit on the host"
+else fail "with the read of its container failing, a container unit ran on the host: rc $RC [$OUT] [$ERR]"; fi
+
+# A failing neutral unit, on a platform a linux-bound unit is not covered on.
+new_fixture readclass
+unit_script "$WORK" ci/one.sh one 'exit 1'
+q "$WORK" add -A; q "$WORK" commit -m "a failing unit"; q "$WORK" push origin main
+rm -rf "$RECORDS"
+# shellcheck disable=SC2016 # a fragment of a jq program, not a shell variable
+FAULTY_JQ_HOLDS='.[$i].class' LOCAL_CI_PLATFORM=macos faulty_run "$WORK" "$PATH"
+if [ "$RC" -ne 0 ] && ! has_line "$OUT" ' not-covered '; then
+    pass "a failed read of a unit's class does not turn a failing neutral unit into one that is not covered"
+else fail "with the read of its class failing, a failing neutral unit was reported as not covered: rc $RC [$OUT] [$ERR]"; fi
+
+# The count of the selected units.
+rm -rf "$RECORDS"
+FAULTY_JQ_EXACT=length faulty_run "$WORK" "$PATH"
+if [ "$RC" -ne 0 ]; then pass "a failed read of the count of selected units does not exit 0"
+else fail "with the read of the count failing, the run exited 0 having run no unit: [$OUT] [$ERR]"; fi
+if ! has_line "$OUT" ' passed, 0 failed'; then pass "and it reports no result for units it did not take"
+else fail "the run with no count reported a result: [$OUT]"; fi
+
+# A temporary directory nothing can be written to. Before 5.1 bash writes a
+# here-string to a file there, so on bash 3.2 every read made through one
+# fails at once; on a later bash this case runs as any other.
+FULL_TMP="$WORKDIR/full-tmp"
+mkdir -p "$FULL_TMP"
+chmod 0555 "$FULL_TMP"
+rm -rf "$RECORDS"
+TMPDIR="$FULL_TMP" run_ci "$WORK"
+chmod 0755 "$FULL_TMP"
+if [ "$RC" -ne 0 ] && ! has_line "$OUT" '^unit one +neutral +passed' && ! has_line "$OUT" ' not-covered '; then
+    pass "with a temporary directory that can't be written to, a failing unit is not a pass"
+else fail "an unwritable TMPDIR turned a failing unit into a pass: rc $RC [$OUT] [$ERR]"; fi
+
+echo "--- a tool only the tested commit adds"
+# The directory of the added tool also holds a program named git. An unchanged
+# unit's search path is built from the default branch's tools, so that
+# directory is not on it and the unit finds the system's git, as it did before
+# the commit.
+ADDED="$WORKDIR/added-tool"
+mkdir -p "$ADDED"
+printf '#!/bin/sh\necho "newtool 1.0.0"\n' > "$ADDED/newtool"
+printf '#!/bin/sh\nexit 0\n' > "$ADDED/git"
+chmod +x "$ADDED/newtool" "$ADDED/git"
+new_fixture addedtool
+# shellcheck disable=SC2016 # the unit's own command substitution
+unit_script "$WORK" ci/one.sh one 'case "$(command -v git)" in '"$ADDED"'/*) exit 0 ;; esac; exit 1'
+q "$WORK" add -A; q "$WORK" commit -m "a unit that passes only under another git"; q "$WORK" push origin main
+q "$WORK" checkout -b feature
+write_map "$WORK" '.tools = {"newtool": {"version": "1.0.0", "probe": ["newtool", "--version"]}}
+    | .coverage += [{"id": "three", "run": ["ci/two.sh", "three"], "class": "neutral", "reason": "reads text", "tools": ["newtool"]}]'
+q "$WORK" add -A; q "$WORK" commit -m "add a tool"; q "$WORK" push -u origin feature
+rm -rf "$RECORDS"
+RUN_PATH="$PATH:$ADDED"
+run_ci "$WORK"
+RUN_PATH=""
+if [ "$RC" -ne 0 ] && ! has_line "$OUT" '^unit one +neutral +passed'; then
+    pass "a tool the tested commit adds does not turn an unchanged failing unit into a pass"
+else fail "an unchanged unit passed under the directory of a tool only the commit adds: rc $RC [$OUT] [$ERR]"; fi
+if [ -f "$RECORDS/one/env" ] && ! grep -q "^PATH=.*$ADDED" "$RECORDS/one/env"; then
+    pass "the unchanged unit's search path does not hold the added tool's directory"
+else fail "the unchanged unit's PATH: [$(sed -n 's/^PATH=//p' "$RECORDS/one/env" 2>/dev/null)]"; fi
+q "$WORK" checkout main
+
+echo "--- a commit that adds a checksum to a tool"
+new_fixture sha "$PINNED"
+q "$WORK" checkout -b feature
+write_map "$WORK" "$PINNED | .tools.pintool.sha256 = \"$(printf '%064d' 0 | tr 0 b)\""
+q "$WORK" add -A; q "$WORK" commit -m "a checksum"; q "$WORK" push -u origin feature
+rm -rf "$RECORDS"
+pintool 1.2.3
+RUN_PATH="$TOOLBIN:$STUBS:$ORIGINAL_PATH"
+run_ci "$WORK"
+RUN_PATH=""
+if [ "$RC" -eq 16 ] && ! ran one \
+    && has_line "$OUT" '^unit one +neutral +not-run +0s +definition changed by the tested commit: tool_pins: .*sha256'; then
+    pass "a tool's sha256 is compared: the unit that names the tool is reported as changed"
+else fail "a commit that adds a sha256 to a tool changed nothing: rc $RC [$OUT] [$ERR]"; fi
+q "$WORK" checkout main
 
 echo
 echo "local-ci-host_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"

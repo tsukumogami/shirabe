@@ -386,6 +386,36 @@ case "$RC:$ERR" in
     *) fail "no remote: rc $RC [$ERR]" ;;
 esac
 
+echo "--- the caller's git configuration"
+# A caller whose global configuration converts line endings: a hosted checkout
+# has no such setting, so a script of the tested tree keeps the line endings
+# it was committed with.
+CRLF_HUB="$WORKDIR/crlf-hub.git"
+CRLF_SRC="$WORKDIR/crlf-src"
+git init -q --bare -b trunk "$CRLF_HUB" || exit 2
+git init -q -b trunk "$CRLF_SRC" || exit 2
+printf '#!/bin/sh\necho ok\n' > "$CRLF_SRC/run.sh"
+chmod +x "$CRLF_SRC/run.sh"
+q "$CRLF_SRC" add -A
+q "$CRLF_SRC" commit -m base
+q "$CRLF_SRC" remote add origin "$CRLF_HUB"
+q "$CRLF_SRC" push -u origin trunk
+printf '[core]\n\tautocrlf = true\n\teol = crlf\n' > "$WORKDIR/crlf-gitconfig"
+export GIT_CONFIG_GLOBAL="$WORKDIR/crlf-gitconfig"
+lci_tree_resolve "$CRLF_SRC" head 2>/dev/null
+lci_tree_prepare "$CRLF_SRC" "$CRLF_HUB" "$WORKDIR/crlf-pristine.git" 2>"$WORKDIR/stderr" \
+    && lci_tree_unit "$WORKDIR/crlf-pristine.git" "$WORKDIR/crlf-tree" 2>>"$WORKDIR/stderr"
+RC=$?
+export GIT_CONFIG_GLOBAL=/dev/null
+if [ "$RC" -eq 0 ] && [ -f "$WORKDIR/crlf-tree/run.sh" ] && cmp -s "$CRLF_SRC/run.sh" "$WORKDIR/crlf-tree/run.sh"; then
+    pass "with core.autocrlf in the caller's global configuration a script of the tree keeps its line endings"
+else
+    fail "the caller's core.autocrlf reached the tested tree: rc $RC, first line [$(sed -n 1p "$WORKDIR/crlf-tree/run.sh" 2>/dev/null | od -c | sed -n 1p)] [$(cat "$WORKDIR/stderr")]"
+fi
+if [ -z "$(git -C "$WORKDIR/crlf-tree" status --porcelain 2>/dev/null)" ] && [ "$RC" -eq 0 ]; then
+    pass "that tree is clean"
+else fail "the tree made under the caller's configuration has changes"; fi
+
 echo
 echo "tree_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" = 0 ]
