@@ -186,7 +186,9 @@ the gate the same ones.
 Four fields are reserved: `tree_only`, `sliced_by`, a tool's `sha256` and `local_ci.setup`.
 Each is checked for its shape (`local_ci.setup` by the drift check, the other three by
 `units.sh`), and the runner doesn't read any of them yet. They record what a later reader
-needs, and a map can carry them now.
+needs, and a map can carry them now. A reserved field of a unit is still part of the unit's
+definition: a commit that changes a unit's `tree_only` or `sliced_by` changes the unit, and
+the runner reports it as it reports any other changed field.
 
 The gate reads none of the four. A map that carries them selects the same commands and
 settles on the same verdict as the same map without them, and a supervisor installed before
@@ -228,12 +230,19 @@ The three classes:
   with no `class` is `linux-bound`.
 
 The runner takes its units from the default branch's map and adds those only the tested
-commit declares. When both declare a unit and the tested commit's differs in `run`, `class`,
-`paths`, `tools`, `env`, `container`, `tree_only`, `sliced_by`, `timeout_secs` or
-`max_procs`, the runner doesn't run it under either definition: the unit is reported as not
-run with each changed field and both values, and the run exits 16. A changed `reason` alone
-is no change. Each unit starts from a fresh checkout of the merge commit and an empty `HOME`
-and `TMPDIR`, so no unit depends on what another left.
+commit declares. It compares each selected unit as it would run here with the same unit as
+the tested commit's map alone gives it, which is what a hosted run of that commit starts.
+Every field of the unit is compared except `reason`: no list of names is kept, so a field
+added to this table later is compared from the day it is read. The reserved fields count
+too, so a change to `tree_only` or `sliced_by` is a changed definition. Two parts of the
+comparison come from outside the unit: `env` is compared as the unit's effective
+environment, `local_ci.env` with the unit's own `env` over it, and `tool_pins` is the
+`version` and `probe` of every tool the unit names. A commit that changes a pin or
+`local_ci.env` therefore changes every unit that uses it, including a unit the commit adds.
+A unit with any difference isn't run under either definition: it is reported as not run with
+each changed field and both values, and the run exits 16. A changed `reason` alone is no
+change. Each unit starts from a clone of its own at the merge commit and an empty `HOME` and
+`TMPDIR`, so no unit depends on what another left, in the tree or in its repository.
 
 ### `hosted_only`
 
@@ -271,10 +280,12 @@ one tool:
 | `probe` | array of strings | yes | The argv that prints the installed version, for example `["cargo", "nextest", "--version"]`. No element holds a control character. |
 | `sha256` | string | no | Reserved: validated, not yet read by the runner. The digest of the downloaded archive, 64 hex digits, for a tool an install script downloads. |
 
-The runner installs nothing. Before a unit runs it starts each named tool's probe, reads the
-first version-shaped word of what it prints (digits and dots, with any suffix written against
-them), and requires that word to equal `version` exactly: `1.7` is not met by `1.7.1`. A
-tool that is missing or at another version leaves the unit not run.
+The runner installs nothing. Before the first unit runs it starts the probe of each tool a
+unit it is about to start names, reads the first version-shaped word of what it prints
+(digits and dots, with any suffix written against them), and requires that word to equal
+`version` exactly: `1.7` is not met by `1.7.1`. A tool that is missing or at another version
+leaves the unit not run. The pins a run uses are the default branch's; a unit whose pin the
+tested commit changes is reported as changed and not run.
 
 ### `local_ci`
 
@@ -282,7 +293,7 @@ tool that is missing or at another version leaves the unit not run.
 |-------|------|---------|
 | `repository` | string (`owner/name`) | The GitHub repository the map is for. The runner merges the tested commit with the default branch of the repository the invoking checkout pushes to, read from its remote's push URL, and this field confirms it: a run stops when the default branch's map or the tested commit's names another repository, or when neither names one. |
 | `env` | object | Variables every unit sees: names to one-line strings. Neither it nor a unit's `env` may set `PATH`, `HOME`, `TMPDIR`, `BASH_ENV`, `ENV`, or a name starting `LD_` or `DYLD_`. |
-| `min_free_gb` | integer | The free disk a run needs before it clones anything, in whole gigabytes from 0 to 100000. `5` when absent. The invoking checkout's working copy can raise the figure for a run and never lower it; the run's record says where the figure came from. |
+| `min_free_gb` | integer | The free disk a run needs before it clones anything, in whole gigabytes from 0 to 100000. `5` when absent. The invoking checkout's working copy can raise the figure for a run and never lower it; the run's record says where the figure came from, as one of `default-branch`, `tested-commit`, `runner-default` and `working-copy`. |
 | `setup` | array of argument arrays | Reserved: checked by the drift check, not read by the runner. Commands a hosted job runs to prepare itself that are no check, an install script for example. The drift check accepts a step that runs one; the local runner doesn't run them. |
 
 ### What the drift check holds
@@ -299,21 +310,42 @@ is a finding.
    step, a step the shell would have to interpret, and a command that starts with anything
    else are findings. A step that runs a unit runs it as the unit declares it:
    - every variable the workflow's, the job's or the step's `env` sets for the step is in
-     the unit's `env` or in `local_ci.env`, with the same value;
-   - the step names no `shell`, since a unit is started with none;
+     the unit's `env` or in `local_ci.env`, with the same value, and every variable the
+     unit's `env` or `local_ci.env` declares is one the step is given;
+   - the step has no shell, since a unit is started with none: not its own `shell`, and not
+     a `defaults.run.shell` of its job or its workflow (the step's wins over the job's,
+     which wins over the workflow's, and the finding says which one it was);
+   - the job has no `services`, and no `container` unless the unit's `container` is that
+     same image, whether the job writes `container: <image>` or `container: {image: ...}`;
    - a setup action in the job (`uses: <owner>/setup-<tool>`) has a pin in `tools` named
      for the tool, or for the tool with a version suffix (`python3` for `python`), and the
-     version the action asks for is the pin's or a leading part of it.
+     version the action asks for is the pin's or a leading part of it. The version is
+     normalised before the comparison: a leading `v` and a trailing `.x` are dropped, and
+     what is left matches the pin when it is the pin or a prefix of it that ends at a dot
+     (`3.12` matches a pin at `3.12.3`). A setup action with no `-version` key, or one
+     that takes its version from a file (a `-version-file` key), is a finding, because
+     there is nothing to compare with the pin;
+   - no step of the job uses a local action (`uses: ./...`), since the steps inside one
+     are not read.
 
    A job that runs no unit at all, one made of `uses:` steps or of setup commands alone,
    needs a `hosted_only` entry.
 3. Every unit's `run` is a step of at least one such job.
 4. A job with a macOS runner runs only `per-platform` units, and a `per-platform` unit has a
    job on Linux and a job on macOS. A job that runs a unit has no matrix dimension other
-   than its runner (two tool versions, say), and no runner that is neither Linux nor macOS.
+   than its runner (two tool versions, say), no matrix written as one expression
+   (`matrix: ${{ ... }}`, whose legs are not in the file), and no runner that is neither
+   Linux nor macOS. A runner label is known when it says `ubuntu`, `linux` or `macos`;
+   `self-hosted`, the processor labels `x64`, `arm64` and `arm`, and a `${{ }}` expression
+   name no operating system and are set aside, and any other label is a finding.
 5. A `neutral` unit gives a reason, and a `hosted_only` entry gives one of the six.
 6. A unit's `paths` is its workflow's path filter: the `paths` of its `pull_request` trigger,
    or of `pull_request_target` in a workflow that has no `pull_request` trigger.
+
+One shape the check does not read: an action that installs a tool and is not named
+`setup-<tool>` (an installer published under another name, or one that installs several
+tools). The check can't tell such an action from any other `uses:` step, so no rule holds
+the tool it installs to a pin in `tools`.
 
 `scripts/check-ci-coverage.sh --table` prints what it read: one line per step with its job,
 platforms, conditions and the unit it matched.

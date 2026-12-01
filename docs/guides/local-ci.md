@@ -59,9 +59,11 @@ more than once to run several. An id the map doesn't declare is a usage error.
 
 ### `--list`
 
-Prints the selected units, each one's class and whether this platform covers
-it (`covered` or `not-covered`, where a run prints the outcome), and runs
-none. It exits 0 and writes no record.
+Prints the selected units and each one's class, and runs none. Where a run
+prints the outcome, the line says `covered`, `not-covered` (this platform
+can't cover the unit or the leg) or `changed` (the tested commit changes the
+unit's definition, so a run would not start it). It exits 0 and writes no
+record.
 
 ### `--shared-build <dir>`
 
@@ -69,9 +71,8 @@ Lets units share build output in an existing directory. Each unit sees the
 path in `LOCAL_CI_SHARED_BUILD` and decides what to build there; the report
 and the record say that it was used. It is the one place outside the
 throwaway directory that a run writes, and the only thing that survives from
-one unit to the next: everything else a unit leaves is removed before the
-next one starts. Without the option the report says no shared build output
-was used.
+one unit to the next: everything else a unit leaves is removed when the unit
+ends. Without the option the report says no shared build output was used.
 
 ### `--wait-secs <n>`
 
@@ -96,7 +97,9 @@ tested commit adds. A unit both sides declare is taken from the default
 branch's side, so a commit can't remove or weaken the check that would fail
 it. The map's `tools` and `local_ci` sections are read from the default
 branch's side in the same way, and what that side doesn't have yet comes from
-the tested commit.
+the tested commit. A commit that changes a pin or `local_ci.env` doesn't get
+its units run under the old one: see
+[A commit that changes a unit](#a-commit-that-changes-a-unit).
 
 A unit with `paths` runs when the change touches a path one of its globs
 matches. A unit without `paths` always runs. Write a glob with `*` and `**`
@@ -107,22 +110,36 @@ here while its hosted job runs.
 
 ### A commit that changes a unit
 
-When the tested commit changes a unit the default branch also declares, the
-hosted run starts the changed command, and the default branch's definition no
-longer stands for it. The runner doesn't run that unit under either
-definition. Its line reads `not-run` and names each changed field with both
-values:
+When the tested commit changes a unit, the hosted run starts the changed
+unit, and the default branch's definition no longer stands for it. The runner
+doesn't run that unit under either definition. Its line reads `not-run` and
+names each changed field with both values:
 
 ```text
 unit lint   neutral   not-run   0s  definition changed by the tested commit: run: default branch ["ci/lint.sh"], tested commit ["ci/lint.sh","strict"]
 ```
 
 The run exits 16, and the record keeps the same fields under the unit's
-`definition_changed`. The fields compared are `run`, `class`, `paths`,
-`tools`, `env`, `container`, `tree_only`, `sliced_by`, `timeout_secs` and
-`max_procs`; a changed `reason` alone changes nothing. Until the change is on
-the default branch, the hosted run is what covers that unit. `--list` shows
-such a unit as `changed`.
+`definition_changed`. Until the change is on the default branch, the hosted
+run is what covers that unit. `--list` shows such a unit as `changed`.
+
+What is compared is the unit as it would run on each side: here, under the
+default branch's map, and on a hosted run, under the tested commit's own.
+That is more than the unit's own entry:
+
+- every field of the unit except `reason`, whatever the field is. No list of
+  names is kept, so a field the map gains later is compared too. The reserved
+  fields `tree_only` and `sliced_by` count: the runner reads nothing from
+  them, and a commit that changes one has still changed the unit;
+- `env`, compared as the unit's effective environment: the map's
+  `local_ci.env` with the unit's own `env` over it. A commit that changes
+  `local_ci.env` changes every unit;
+- `tool_pins`, the pinned `version` and the `probe` of each tool the unit
+  names. A commit that changes a pin changes every unit that names the tool.
+
+A unit the commit adds is compared the same way, since it would run here
+under the default branch's `local_ci.env` and pins. A changed `reason` alone
+changes nothing.
 
 A commit that changes a unit's `paths` is selected by either side's globs. The
 hosted path filter is read from the commit, so a commit that widens `paths` to
@@ -147,24 +164,29 @@ repository itself. A checkout with no remote can't be run from at all.
 ### Each unit starts fresh
 
 Every unit starts as a hosted job does, from a fresh checkout on a fresh
-machine. Before a unit runs, the runner checks the merge commit out again
-over whatever the last unit edited, removes every untracked and ignored file,
-and empties the unit's `HOME`, `TMPDIR` and configuration directories. It
-also removes any branch or tag the last unit made and points `origin` back
-at the repository. A unit never sees what an earlier one built or wrote, so
-it can't pass only because of what another left behind. Two things are not
-reset: the clean copy's own git configuration file, other than the URL of
-`origin`, so a second remote or a setting a unit added there stays; and files
-a unit writes outside the tree and its `HOME` and `TMPDIR`.
+machine. The runner builds the merge once, in a repository of its own that
+no unit is given, and keeps it read-only. For each unit it makes a new
+directory, clones that repository into it without sharing a file with it,
+checks the merge commit out, and makes an empty `HOME`, `TMPDIR` and
+configuration directories beside the tree. When the unit ends, the whole
+directory is removed.
 
-The runner's own git commands for this reset run in a repository the last
-unit could write to, hooks and configuration included. They start with none
-of your shell's variables and with hooks switched off, so a hook or a
-configured command a unit left behind sees no more than the unit itself did.
+So nothing a unit does to its copy reaches the next one. That covers the
+files of the tree, and it covers the repository behind them: a hook, a
+setting in its configuration file (a second remote, a work tree set
+elsewhere, a configured command), attributes and exclude files, a sparse
+checkout, a skip-worktree flag on a file, a branch or a tag, and a submodule
+the unit initialised. The first unit's tree is made the same way as every
+other, so each one is exactly what the preparation gives. The runner's own
+git commands never run in a repository a unit has written to.
 
-The one exception is the `--shared-build` directory, which is outside the
-tree and is never cleaned. A unit that fails without it fails on the hosted
-run too.
+Two things are outside this. Files a unit writes outside the directory it is
+given are not undone: a unit runs as you. And the `--shared-build` directory
+is never cleaned, since sharing is what it is for. A unit that fails without
+it fails on the hosted run too.
+
+A fresh clone for each unit copies the repository's history each time, so a
+run of many units on a large repository spends time and disk on it.
 
 ### The git state a unit sees
 
@@ -185,7 +207,8 @@ unit that reads history passes here, and its hosted job passes only when its
 workflow fetches that history.
 
 A unit's `tree_only` field is reserved: the runner checks its shape and reads
-nothing from it, and every unit gets the repository described here.
+nothing from it, and every unit gets the repository described here. A commit
+that changes the field has still changed the unit's definition.
 
 ## Not covered on this platform
 
@@ -213,7 +236,7 @@ variables and no others:
 | `TERM` | `dumb` |
 | `TZ` | `UTC`, the hosted runner's time zone, whatever your machine's is |
 | `LANG`, `LC_ALL` | `C.UTF-8` where `locale -a` lists it; `C` on a host that has no `C.UTF-8`, an older macOS for example. The report prints the one used and the record keeps it as `locale` |
-| `HOME`, `TMPDIR`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR` | directories inside the run's throwaway directory, emptied before each unit |
+| `HOME`, `TMPDIR`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR` | directories inside the unit's own directory, made empty for each unit |
 | `PATH` | the directory of each pinned tool, then the system directories of the platform |
 | `RUSTUP_HOME`, `CARGO_HOME` | your own value when your shell sets one; otherwise the toolchain manager's default directory under your home when it exists; otherwise unset |
 | `LOCAL_CI_SHARED_BUILD` | the `--shared-build` directory, only when the option is given |
@@ -239,12 +262,17 @@ it sets them, so that a unit finds the toolchains you have installed.
 
 A unit's `tools` names entries of the map's `tools` section, each a pinned
 `version` and a `probe` command that prints the installed version. Before the
-unit runs, the runner starts the probe and compares: the version it prints
-has to equal the pin exactly, so a pin of `1.7` is not met by `1.7.1`. A unit whose tool is
+first unit runs, the runner starts the probe of every tool a unit it is about
+to start names, once each, and compares: the version it prints has to equal
+the pin exactly, so a pin of `1.7` is not met by `1.7.1`. A unit whose tool is
 missing or at another version is not run, and its line names the tool, the
 pinned version and what was found. The runner installs nothing and puts no
 other version in the tool's place: install the pinned version yourself and put
 it first on your search path.
+
+The pins a run checks are the default branch's. A commit that changes a pin
+is not tested under the old one: every unit that names the tool is reported
+as changed, as [above](#a-commit-that-changes-a-unit).
 
 A tool no unit lists is not pinned. bash, git, awk and every other program a
 unit calls without naming it in `tools` run at whatever version your machine
@@ -261,9 +289,10 @@ runner doesn't read it and doesn't run them.
 ### Containers
 
 A unit that declares a `container` (an image named by digest) runs in a
-disposable container from docker or podman, with the throwaway directory
-mounted, not privileged and with no runtime socket. With neither runtime on
-the search path the unit is not run.
+disposable container from docker or podman, not privileged and with no
+runtime socket. The one directory mounted is the unit's own, with its tree,
+`HOME` and `TMPDIR`; the runner's part of the throwaway directory is not
+mounted. With neither runtime on the search path the unit is not run.
 
 A container unit does not start through `env -i`. The container runtime
 starts it, and the runner hands the runtime each variable of the table as an
@@ -272,11 +301,13 @@ therefore has the image's own search path and toolchain, and nothing of the
 host's.
 
 The container runs as your user and group, not as the image's root, so the
-files it writes in the throwaway directory are yours and the run removes
-them. Under podman the runner also keeps your user id inside the container. A
-unit that needs root inside its container can't have it this way. If a unit
-still leaves files the run can't remove, the run says so and leaves the
-directory, which you remove yourself.
+files it writes in its directory are yours and the runner removes them. Under
+podman that runs rootless, which podman itself reports, the runner also keeps
+your user id inside the container; under podman run as root it doesn't ask
+for that. A unit that needs root inside its container can't have it this way.
+If a unit still leaves files the runner can't remove, the next unit is not
+run, the message names the directory, and you remove it as an administrator
+before running again.
 
 ## Exit codes
 
@@ -288,7 +319,7 @@ directory, which you remove yourself.
 | 10 | the branch has no pushed head |
 | 11 | the local head differs from the pushed head |
 | 12 | the commit conflicts with the default branch |
-| 13 | a unit was not run (a pinned tool is missing or at another version, a container unit has no runtime, its program can't be started, or the tree, `HOME` and `TMPDIR` could not be made fresh for it) |
+| 13 | a unit was not run (a pinned tool is missing or at another version, a container unit has no runtime, its program can't be started, its own tree, `HOME` and `TMPDIR` could not be made, or its definition could not be read) |
 | 14 | no slot became free within the wait |
 | 15 | free disk is below the threshold |
 | 16 | a unit was not run because the tested commit changes its definition; also when another unit was not run for a reason of exit 13 |
@@ -315,9 +346,9 @@ to 5.
 
 The first figure is your working copy's, uncommitted edits included. It can
 only raise the committed figure, never lower it, and the report and the
-record say which figure the run was held to and where it came from: the
-default branch's map, the tested commit's map, the runner's default, or your
-working copy.
+record say which figure the run was held to and where it came from, as one
+of four words: `default-branch` (the default branch's map), `tested-commit`
+(the tested commit's map), `runner-default` or `working-copy`.
 
 A unit's own deadline is its `timeout_secs`, 1800 seconds when it names none.
 
@@ -333,6 +364,21 @@ another user's is refused, and no other place is used instead. What a killed
 run left is removed at the next start. Your home directory and the checkout
 you started the run from are not written to.
 
+A run's throwaway directory has two parts:
+
+| Part | Holds | Who is given it |
+|------|-------|-----------------|
+| `unit` | the tree, `HOME` and `TMPDIR` of the unit that is running, made before it and removed after it | the unit: its variables point there, and a container mounts it |
+| `runner` | the repository every tree is cloned from, kept read-only; each unit's log; the tool probes' output | the runner only: no unit's variable points there and no container mounts it |
+
+What the runner decides from is not read back from a file a unit ran beside.
+Each unit's line for the record and each tool's probe answer are held in the
+runner's own memory, and every tool is probed before the first unit starts.
+A unit that writes a probe answer or a unit line into the throwaway directory
+changes no result. This keeps one unit from answering for another by
+accident or by a path it was handed; it is not a lock, since a unit runs as
+you and can write wherever you can.
+
 ## The report and the record
 
 A report prints the environment set; the bash and git versions, the runner's
@@ -346,8 +392,11 @@ unit check-no-duplicate-rule-list     neutral      passed          2s
 ```
 
 The runner's own commit is the commit of the checkout `scripts/local-ci.sh`
-was started from, and the line says when that checkout has uncommitted
-changes. A run made by an edited runner is not a run of the committed one.
+was started from, and the line says when the runner's own files there have
+uncommitted changes: `scripts/local-ci.sh`, `scripts/local-ci/` and
+`skills/work-on/scripts/verification-lib.sh`. A run made by an edited runner
+is not a run of the committed one; an edit elsewhere in that checkout changes
+nothing the runner does and is not counted.
 
 Each line has the unit's id, class, outcome (`passed`, `failed`, `not-run`,
 `not-covered`) and duration. A `failed`, `not-run` or `not-covered` line ends
@@ -362,31 +411,54 @@ the default branch is fetched from, and `LOCAL_CI_PLATFORM` replaces the
 platform the machine reports. A run made under either is not a result for the
 real repository or platform.
 
-Each run that finishes writes one JSON record, mode 0600. It holds:
+Each run that finishes writes one JSON record, mode 0600. These are all of
+its fields:
 
-- the three commits: the tested one, the default branch's and the merge
-  commit the units ran on;
-- `repository`, and `default_url`, the URL the default branch was fetched
-  from, with `github_url_overridden`;
-- `platform`, with `platform_override` and `platform_uname` (what the machine
-  reports) so an overridden platform can be told from a real one;
-- `selection`: `{"mode": "paths"}` when the change's paths chose the units,
-  or `{"mode": "named", "units": [...]}` with the ids given to `--unit`;
-- `outcome`, the run in one word: `passed`, `failed`, `incomplete` (a unit
-  was not run), `no-units` (the change selected none) or `not-covered` (no
-  selected unit is covered on this platform). The last two exit 0 and are not
-  a pass: read `outcome`, not the exit code, before treating a record as
-  coverage;
-- `runner`: the runner's own `commit` and `uncommitted_changes`, both null
-  when it isn't run from a git checkout;
-- the variable names, `locale`, the tool versions found, and `host_tools`,
-  the bash and git versions no unit pins;
-- `min_free_gb`: the threshold in `gb` and where it came `from`;
-- one line per unit: `id` as the map writes it, `platform` for a leg of a
-  `per-platform` unit (the `<id>@<platform>` form is the report's only),
-  `class`, `outcome`, `duration_secs`, `reason`, and `definition_changed`,
-  null unless the tested commit changes the unit;
-- the shared-build flag, the exit code and the total time.
+| Field | Holds |
+|-------|-------|
+| `schema` | `shirabe-local-ci-record/v1` |
+| `started_at`, `total_secs` | when the run started, in UTC, and how long it took |
+| `outcome` | the run in one word; see below |
+| `exit_code` | the code the run exited with, decided by the same rule as `outcome` |
+| `commit`, `commit_pushed` | the tested commit, and whether it was read from the remote |
+| `default_branch`, `default_commit` | the default branch's name and the head that was fetched |
+| `merge_commit` | the merge of the two, which the units ran on |
+| `maps` | `default_branch` and `merge_commit`: the map file of each of those two commits as git names it (a blob id), null for a side with no map. Two records with the same pair were produced with the same unit definitions, pins and `local_ci` section |
+| `repository`, `default_url`, `github_url_overridden` | the repository, the URL its default branch was fetched from, and whether `LOCAL_CI_GITHUB_URL` replaced the real one |
+| `platform`, `platform_override`, `platform_uname` | the platform the run answers for, the override when one was set (else null), and what the machine reports |
+| `selection` | `{"mode": "paths"}` when the change's paths chose the units, or `{"mode": "named", "units": [...]}` with the ids given to `--unit` |
+| `units_not_selected` | the ids of the declared units this run did not select |
+| `runner` | the runner's own `commit` and `uncommitted_changes` (its own files only), both null when it isn't run from a git checkout |
+| `env_names`, `locale` | the names of the variables every unit got, never their values, and the locale used |
+| `min_free_gb` | the threshold in `gb`, and `from`: `default-branch`, `tested-commit`, `runner-default` or `working-copy` |
+| `host_tools` | the `bash` and `git` versions no unit pins, null for one that is not on the unit's search path |
+| `tools` | for each tool that was probed: `pinned`, the pinned version; `found`, the version found or null; `why`, the reason when none was found, else null |
+| `units` | one entry per unit line; see below |
+| `shared_build` | `used`, and the directory's `path` or null |
+
+`outcome` and `exit_code` come from one rule, read from the top:
+
+| `outcome` | `exit_code` | When |
+|-----------|-------------|------|
+| `failed` | 1 | a unit failed |
+| `definition-changed` | 16 | no unit failed, and the tested commit changes the definition of a selected unit |
+| `incomplete` | 13 | neither of those, and a unit was not run for another reason |
+| `no-units` | 0 | the change selected no unit |
+| `not-covered` | 0 | no selected unit is covered on this platform |
+| `passed` | 0 | every unit that this platform covers ran and passed |
+
+Three outcomes exit 0 and only `passed` is a pass: read `outcome`, not the
+exit code, before treating a record as coverage.
+
+Each entry of `units` has `id` as the map writes it; `platform`, the
+platform the line answers for, which is never null (the leg of a
+`per-platform` unit, `linux` for a `linux-bound` unit wherever the run was,
+and the run's platform for a `neutral` one; the `<id>@<platform>` form is the
+report's only); `class`; `outcome`; `duration_secs`, null for a line that is
+not covered; `reason`, null for a unit that passed, and otherwise a sentence
+that stands without the report beside it; and `definition_changed`, null
+unless the tested commit changes the unit, and then each changed field with
+both values.
 
 It holds no unit output. Records are not pruned, and `--list` writes none.
 
