@@ -343,9 +343,19 @@ record() { # <root>: the record's rows for the good tree
         row old.yml lint pr 'scripts/**,docs/guides/*.md' - -
     } >"$1/scripts/ci/former-filters.tsv"
 }
+# runs_list <root> <on block>: the workflow that runs the tree's suite list.
+runs_list() {
+    {
+        printf 'name: Static\n%s\npermissions:\n  contents: read\n' "$2"
+        printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "$GROUP" "$CANCEL"
+        printf 'jobs:\n  static:\n    runs-on: ubuntu-latest\n    steps:\n'
+        printf '      - run: bash scripts/run-suites.sh --list scripts/ci/static.list\n'
+    } >"$1/.github/workflows/static.yml"
+}
 tree() {
     local root=$1
     good "$root/.github/workflows"
+    runs_list "$root" "$ON_PR_PUSH"
     mkdir -p "$root/scripts/ci" "$root/scripts/bash-floor" "$root/skills/plan/scripts"
     for suite in scripts/a_test.sh scripts/b_test.sh scripts/floor_test.sh skills/plan/scripts/c_test.sh; do
         printf '#!/usr/bin/env bash\nexit 0\n' >"$root/$suite"
@@ -364,7 +374,7 @@ tree_guard() { guard --root "$1"; }
 
 tree "$T/tree-good"
 tree_guard "$T/tree-good"
-if [ "$RC" -eq 0 ] && has "6 workflows, 2 list entries, 4 suites, 5 recorded jobs, layout rules hold"; then
+if [ "$RC" -eq 0 ] && has "7 workflows, 2 list entries, 4 suites, 5 recorded jobs, layout rules hold"; then
     pass "a tree whose suites are all run, whose record is answered for and whose paths are no narrower passes"
 else
     fail "good tree (rc=$RC): $OUT"
@@ -508,6 +518,144 @@ if [ "$RC" -eq 1 ] && has "old.yml: recorded-job: the record holds job lint and 
     pass "a recorded job of a deleted workflow with no list entry of its name fails"
 else
     fail "recorded job nothing answers for (rc=$RC): $OUT"
+fi
+
+# A job that became several entries: each `<name>@<part>` entry answers for the
+# job and is held to its row.
+tree "$T/tree-parts"
+sed 's/^lint | pr | \([^|]*\) | - | \(.*\)$/lint@a | pr | \1 | - | \2\
+lint@b | pr | scripts\/** | - | true/' "$T/tree-good/scripts/ci/static.list" >"$T/tree-parts/scripts/ci/static.list"
+tree_guard "$T/tree-parts"
+if grep -q '^lint@b ' "$T/tree-parts/scripts/ci/static.list" && [ "$RC" -eq 1 ] \
+    && has "list-paths: entry lint@b has paths narrower than the recorded filter of old.yml job lint" \
+    && [ "$(count ': list-paths: ')" -eq 1 ] && [ "$(count ': recorded-job: ')" -eq 0 ]; then
+    pass "entries named <job>@<part> answer for the recorded job, and each is held to its paths"
+else
+    fail "entries named <job>@<part> (rc=$RC): $OUT"
+fi
+
+# with_row <root> <events> <paths> <push paths> <conditions>: the good record
+# with old.yml's lint row rewritten.
+with_row() {
+    {
+        printf '# commit: 0000000000000000000000000000000000000000\n'
+        sed -n '2,5p' "$T/tree-good/scripts/ci/former-filters.tsv"
+        row old.yml lint "$2" "$3" "$4" "$5"
+    } >"$1/scripts/ci/former-filters.tsv"
+}
+RECORDED_PATHS='scripts/**,docs/guides/*.md'
+
+# Events against the record: an entry that drops one the job ran on fails.
+tree "$T/tree-event-dropped"
+with_row "$T/tree-event-dropped" pr,push "$RECORDED_PATHS" = -
+tree_guard "$T/tree-event-dropped"
+EVENT_RC=$RC EVENT_OUT=$OUT
+tree "$T/tree-event-kept"
+with_row "$T/tree-event-kept" pr,push "$RECORDED_PATHS" = -
+sed 's/^lint | pr |/lint | pr,push |/' "$T/tree-good/scripts/ci/static.list" >"$T/tree-event-kept/scripts/ci/static.list"
+tree_guard "$T/tree-event-kept"
+if [ "$EVENT_RC" -eq 1 ] && [ "$RC" -eq 0 ] \
+    && grep -qF "scripts/ci/static.list: list-events: entry lint is not listed for push, and old.yml job lint is recorded as running on it" <<<"$EVENT_OUT" \
+    && [ "$(grep -c ': list-events: ' <<<"$EVENT_OUT")" -eq 1 ]; then
+    pass "an entry that drops the push event of the recorded job fails, naming the entry, and passes with it"
+else
+    fail "dropped push event (rc=$EVENT_RC, with it rc=$RC): $EVENT_OUT $OUT"
+fi
+
+# A list's entries run somewhere: a workflow runs the list and triggers on
+# each event an entry names.
+tree "$T/tree-no-trigger"
+runs_list "$T/tree-no-trigger" "$ON_PR"
+tree_guard "$T/tree-no-trigger"
+if [ "$RC" -eq 1 ] && has "scripts/ci/static.list: list-events: entry skill-gate is listed for push, and static.yml, which runs the list, has no push trigger" \
+    && [ "$(count ': list-events: ')" -eq 1 ]; then
+    pass "an entry listed for an event the list's workflow doesn't trigger on fails"
+else
+    fail "event with no trigger (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-unrun-list"
+rm "$T/tree-unrun-list/.github/workflows/static.yml"
+tree_guard "$T/tree-unrun-list"
+if [ "$RC" -eq 1 ] && has "scripts/ci/static.list: list-events: no workflow step runs this list" \
+    && [ "$(count ': list-events: ')" -eq 1 ]; then
+    pass "a list no workflow step runs fails"
+else
+    fail "list run by no workflow (rc=$RC): $OUT"
+fi
+
+# A push filter of its own is held like the pull_request one.
+tree "$T/tree-push-paths"
+with_row "$T/tree-push-paths" pr,push "$RECORDED_PATHS" 'scripts/**,hooks/**' -
+sed 's/^lint | pr |/lint | pr,push |/' "$T/tree-good/scripts/ci/static.list" >"$T/tree-push-paths/scripts/ci/static.list"
+tree_guard "$T/tree-push-paths"
+PUSH_RC=$RC PUSH_OUT=$OUT
+sed 's/^lint | pr | \([^|]*\) |/lint | pr,push | \1,hooks\/** |/' "$T/tree-good/scripts/ci/static.list" \
+    >"$T/tree-push-paths/scripts/ci/static.list"
+tree_guard "$T/tree-push-paths"
+if [ "$PUSH_RC" -eq 1 ] && [ "$RC" -eq 0 ] \
+    && grep -qF "list-paths: entry lint has paths narrower than the recorded push filter of old.yml job lint: no glob of the entry matches hooks/**" <<<"$PUSH_OUT" \
+    && [ "$(grep -c ': list-paths: ' <<<"$PUSH_OUT")" -eq 1 ]; then
+    pass "an entry narrower than the recorded push filter fails, and passes once it covers it"
+else
+    fail "push filter (rc=$PUSH_RC, covered rc=$RC): $PUSH_OUT $OUT"
+fi
+
+# Conditions against the record. A macOS leg or a koto pin stays only in the
+# job's own workflow, so an entry for a job that is gone drops it.
+for condition in macos-ready-only macos-off-pr koto-pin=floor; do
+    tree "$T/tree-condition"
+    with_row "$T/tree-condition" pr "$RECORDED_PATHS" - "$condition"
+    tree_guard "$T/tree-condition"
+    if [ "$RC" -eq 1 ] && has "scripts/ci/static.list: list-conditions: entry lint drops $condition: old.yml job lint is recorded with it, the workflow no longer has the job" \
+        && [ "$(count ': list-conditions: ')" -eq 1 ]; then
+        pass "an entry for a deleted job recorded with $condition fails, naming the entry"
+    else
+        fail "dropped $condition (rc=$RC): $OUT"
+    fi
+    rm -rf "$T/tree-condition"
+done
+
+# While the workflow keeps the job, and its macOS runner, the condition is
+# kept there and the entry passes; without the macOS runner it fails.
+macos_job() { # <root> <runs-on value>
+    {
+        printf 'name: Old\n%s\n' "$ON_PR"
+        printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "$GROUP" "$CANCEL"
+        printf 'jobs:\n  lint:\n    strategy:\n      matrix:\n        os: %s\n' "$2"
+        printf '    runs-on: ${{ matrix.os }}\n    steps:\n      - run: "true"\n'
+    } >"$1/.github/workflows/old.yml"
+}
+tree "$T/tree-macos-kept"
+with_row "$T/tree-macos-kept" pr "$RECORDED_PATHS" - macos-ready-only
+macos_job "$T/tree-macos-kept" '[ubuntu-latest, macos-latest]'
+tree_guard "$T/tree-macos-kept"
+KEPT_RC=$RC KEPT_OUT=$OUT
+tree "$T/tree-macos-gone"
+with_row "$T/tree-macos-gone" pr "$RECORDED_PATHS" - macos-ready-only
+macos_job "$T/tree-macos-gone" '[ubuntu-latest]'
+tree_guard "$T/tree-macos-gone"
+if [ "$KEPT_RC" -eq 0 ] && [ "$RC" -eq 1 ] \
+    && has "list-conditions: entry lint drops macos-ready-only: old.yml job lint is recorded with it, and the job no longer names a macOS runner" \
+    && [ "$(count ': list-conditions: ')" -eq 1 ]; then
+    pass "an entry beside a job that keeps its macOS leg passes, and fails once the job has no macOS runner"
+else
+    fail "macOS leg kept (rc=$KEPT_RC) or gone (rc=$RC): $KEPT_OUT $OUT"
+fi
+
+# `ready-only` skips draft pull requests, which only a job recorded as
+# skipping them did.
+tree "$T/tree-ready-only"
+sed 's/^lint | pr | \([^|]*\) | - |/lint | pr | \1 | ready-only |/' "$T/tree-good/scripts/ci/static.list" >"$T/tree-ready-only/scripts/ci/static.list"
+tree_guard "$T/tree-ready-only"
+READY_RC=$RC READY_OUT=$OUT
+with_row "$T/tree-ready-only" pr "$RECORDED_PATHS" - draft-skip
+tree_guard "$T/tree-ready-only"
+if grep -q '| ready-only |' "$T/tree-ready-only/scripts/ci/static.list" && [ "$READY_RC" -eq 1 ] && [ "$RC" -eq 0 ] \
+    && grep -qF "list-conditions: entry lint is \`ready-only\`, and old.yml job lint is not recorded as skipping draft pull requests" <<<"$READY_OUT"; then
+    pass "a ready-only entry fails for a job that ran on drafts, and passes for one recorded draft-skip"
+else
+    fail "ready-only (rc=$READY_RC, draft-skip rc=$RC): $READY_OUT $OUT"
 fi
 
 # Permissions: a job the record does not hold gets exactly contents: read.

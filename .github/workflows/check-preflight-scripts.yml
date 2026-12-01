@@ -179,7 +179,8 @@ jobs:
       # through its `#!/usr/bin/env bash` shebang, so both legs test the
       # interpreter that runs at skill load. The suites call that interpreter
       # explicitly; the by-path half (the committed exec bit and the #! line)
-      # is held by check-directive-invocations.yml.
+      # is held by the check-directive-invocations entry of ci-static.yml's
+      # suite list.
       #
       # The two legs together are the cross-version output check: the same
       # tests, with the same recorded expectations, have to pass under bash 3.2

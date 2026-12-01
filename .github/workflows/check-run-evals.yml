@@ -9,24 +9,14 @@ name: Check run-evals
 # koto and checks it against the floor first: both suites fail rather than
 # skip without it.
 #
-# The release eval check (scripts/release-eval-check.sh) and its pass-rate
-# record script (scripts/lib/eval-pass-rates.py) run their suites here too:
-# the record script's unittest suite, and the check's suite, which runs the
-# check and the real scripts/lib/script-cases.py on fixture skills in
-# throwaway repositories, with stub gh, koto and claude and a stub
-# run-evals.sh that record any call, so neither needs a model, koto, the
-# network or a token.
-# The retired scheduled runner (scripts/scheduled-evals.py) keeps its suite,
-# which checks that it refuses every argument list and starts nothing.
-#
-# test-eval-workflows runs scripts/eval-workflows_test.sh, which reads the
-# workflows that could run eval cases with yq: run-evals.yml must stay
-# dispatch-only, and check-evals.yml and check-skill-gate.yml must trigger on
-# pull_request and never pull_request_target, declare
-# `permissions: contents: read`, read no repository secret and run on
-# GitHub-hosted runners. It installs the yq check-macos-floor-legs.yml pins,
-# so the runner image moving to another yq can't change what the test reads,
-# and it starts when any of those workflows changes.
+# The suites beside it that need no koto run as entries of
+# scripts/ci/static-checks.list, in the static-checks job of ci-static.yml:
+# the pass-rate record script's (test-eval-pass-rates), the release eval
+# check's (test-release-eval-check), the retired scheduled runner's
+# (test-scheduled-evals), and scripts/eval-workflows_test.sh
+# (test-eval-workflows), which reads the workflows that could run eval cases.
+# The paths below are still the whole filter those jobs shared, so this job
+# starts on the changes it always started on.
 
 on:
   pull_request:
@@ -54,7 +44,8 @@ on:
       - 'scripts/scheduled-evals.py'
       - 'scripts/scheduled-evals_test.py'
       - '.github/workflows/check-run-evals.yml'
-      # The workflows eval-workflows_test.sh reads, and the test.
+      # The workflows eval-workflows_test.sh read when it ran here, and the
+      # test. check-evals.yml is gone; its line keeps the filter as recorded.
       - '.github/workflows/run-evals.yml'
       - '.github/workflows/check-evals.yml'
       - '.github/workflows/check-skill-gate.yml'
@@ -98,65 +89,3 @@ jobs:
 
       - name: Run check-handoff tests
         run: bash scripts/check-handoff_test.sh
-
-  test-eval-pass-rates:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
-
-      - name: Run eval-pass-rates tests
-        run: python3 scripts/lib/eval-pass-rates_test.py
-
-  test-release-eval-check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
-
-      - name: Run release-eval-check tests
-        run: bash scripts/release-eval-check_test.sh
-
-  test-scheduled-evals:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
-
-      - name: Run scheduled-evals tests
-        run: python3 scripts/scheduled-evals_test.py
-
-  test-eval-workflows:
-    runs-on: ubuntu-latest
-    env:
-      YQ_VERSION: v4.47.1
-      YQ_SHA256: 0fb28c6680193c41b364193d0c0fc4a03177aecde51cfc04d506b1517158c2fb
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install pinned mikefarah yq
-        run: |
-          set -euo pipefail
-          dir="$RUNNER_TEMP/yq-bin"
-          mkdir -p "$dir"
-          curl -fsSL -o "$dir/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
-          echo "${YQ_SHA256}  $dir/yq" | sha256sum -c -
-          chmod +x "$dir/yq"
-          out=$("$dir/yq" --version)
-          case "$out" in
-            *mikefarah/yq*" version ${YQ_VERSION}") ;;
-            *) echo "unexpected yq version: $out" >&2; exit 1 ;;
-          esac
-          echo "$dir" >> "$GITHUB_PATH"
-
-      - name: Run eval-workflows tests
-        run: bash scripts/eval-workflows_test.sh

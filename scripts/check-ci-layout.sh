@@ -77,12 +77,33 @@
 #     workflow file exists and has the job, or a list entry carries its name:
 #     the job's identifier, or `<workflow file stem>/<job>` (required when two
 #     recorded workflows have a job of that name). A renamed or deleted job
-#     with no entry fails.
+#     with no entry fails. A job that became several entries (one per matrix
+#     leg, say) names them `<name>@<part>`: an entry carries the name before
+#     its first `@`, and every rule below holds each such entry to the row.
 #
 #   - list-paths: a list entry that carries a recorded job's name has paths no
 #     narrower than the recorded pull_request filter: each recorded glob is
 #     matched by one of the entry's globs (`*` crosses `/`, as in the runner),
-#     and a recorded `*` needs `*`.
+#     and a recorded `*` needs `*`. A recorded push filter that differs from
+#     the pull_request one is held the same way: an entry has one paths
+#     field, so it covers both.
+#
+#   - list-events: a list entry that carries a recorded job's name lists
+#     every event the record gives the job (pr, push, schedule, dispatch).
+#     And a list's entries run somewhere: a workflow step's `run:` names the
+#     list, and the workflows that do trigger, between them, on every event
+#     an entry of the list names. A list no workflow runs fails, as does an
+#     entry for an event none of them starts on.
+#
+#   - list-conditions: a list entry that carries a recorded job's name keeps
+#     the conditions the record gives the job. `ready-only` on an entry is
+#     allowed only when the job was recorded `draft-skip`: the entry would
+#     otherwise skip the draft pull requests the job ran on. A job recorded
+#     with a macOS leg (`macos-ready-only`, `macos-off-pr`) or a koto pin
+#     (`koto-pin=...`) keeps it only in its own workflow so far, so an entry
+#     for such a job passes while that workflow still has the job (with a
+#     macOS runner, for a macOS leg) and fails once it is gone. The change
+#     that moves those legs or pins teaches this rule where they went.
 #
 #   - permissions: a pull-request workflow's job the record does not hold (a
 #     job added since, which is what a merged job is) has exactly
@@ -344,6 +365,11 @@ def record_names(tree):
     return names
 
 
+def entry_job(name):
+    """The recorded name an entry carries: its own name up to the first `@`."""
+    return name.split("@", 1)[0]
+
+
 def names_path(text, path):
     """The text names the path itself: `scripts/a_test.sh` or `./scripts/a_test.sh`,
     not `other/scripts/a_test.sh` and not `scripts/a_test.sh.bak`."""
@@ -386,7 +412,7 @@ def check_suite_coverage(workflows, tree):
 
 def check_recorded_job(workflows, tree):
     jobs = {name: set(wf["jobs"]) for name, _raw, wf in workflows}
-    carried = {entry["name"] for entry in tree["lists"]}
+    carried = {entry_job(entry["name"]) for entry in tree["lists"]}
     names = record_names(tree)
     for row in tree["record"]:
         if row["job"] in jobs.get(row["workflow"], ()):
@@ -406,20 +432,97 @@ def check_recorded_job(workflows, tree):
 def check_list_paths(_workflows, tree):
     names = record_names(tree)
     for entry in tree["lists"]:
-        for row in names.get(entry["name"], ()):
+        for row in names.get(entry_job(entry["name"]), ()):
             globs = entry["paths"].split(",")
-            for recorded in row["paths"].split(","):
-                if recorded.startswith("!"):
+            filters = [("filter", row["paths"])]
+            # `-` is no push trigger and `=` the pull_request filter again.
+            if row["push_paths"] not in ("-", "="):
+                filters.append(("push filter", row["push_paths"]))
+            for which, recorded_globs in filters:
+                for recorded in recorded_globs.split(","):
+                    if recorded.startswith("!"):
+                        continue
+                    if recorded == "*":
+                        covered = "*" in globs or "**" in globs
+                    else:
+                        covered = any(glob_covers(glob, recorded) for glob in globs)
+                    if not covered:
+                        yield (entry["list"], "list-paths",
+                               f"entry {entry['name']} has paths narrower than the recorded "
+                               f"{which} of {row['workflow']} job {row['job']}: no glob of the "
+                               f"entry matches {recorded}")
+
+
+# A list's event names and the workflow triggers that start them.
+EVENT_TRIGGERS = {
+    "pr": "pull_request",
+    "push": "push",
+    "schedule": "schedule",
+    "dispatch": "workflow_dispatch",
+}
+
+
+def list_runners(workflows, list_path):
+    """The workflows with a step whose `run:` names the list."""
+    return [(name, wf) for name, raw, wf in workflows
+            if any(names_path(text, list_path) for text in run_texts([(name, raw, wf)]))]
+
+
+def check_list_events(workflows, tree):
+    names = record_names(tree)
+    for entry in tree["lists"]:
+        events = entry["events"].split(",")
+        for row in names.get(entry_job(entry["name"]), ()):
+            for recorded in row["events"].split(","):
+                if recorded in EVENT_TRIGGERS and recorded not in events:
+                    yield (entry["list"], "list-events",
+                           f"entry {entry['name']} is not listed for {recorded}, and "
+                           f"{row['workflow']} job {row['job']} is recorded as running on it")
+    for list_path in sorted({entry["list"] for entry in tree["lists"]}):
+        runners = list_runners(workflows, list_path)
+        if not runners:
+            yield (list_path, "list-events",
+                   "no workflow step runs this list, so its entries run nowhere; run it with "
+                   f"`bash scripts/run-suites.sh --list {list_path}`")
+            continue
+        started = set().union(*(triggers(wf) for _name, wf in runners))
+        ran_by = ", ".join(name for name, _wf in runners)
+        for entry in tree["lists"]:
+            if entry["list"] != list_path:
+                continue
+            for event in entry["events"].split(","):
+                if EVENT_TRIGGERS[event] not in started:
+                    yield (list_path, "list-events",
+                           f"entry {entry['name']} is listed for {event}, and {ran_by}, which "
+                           f"runs the list, has no {EVENT_TRIGGERS[event]} trigger")
+
+
+def check_list_conditions(workflows, tree):
+    jobs = {name: wf["jobs"] for name, _raw, wf in workflows}
+    names = record_names(tree)
+    for entry in tree["lists"]:
+        flags = entry["flags"].split(",")
+        for row in names.get(entry_job(entry["name"]), ()):
+            conditions = [] if row["conditions"] == "-" else row["conditions"].split(",")
+            where = f"{row['workflow']} job {row['job']}"
+            if "ready-only" in flags and "draft-skip" not in conditions:
+                yield (entry["list"], "list-conditions",
+                       f"entry {entry['name']} is `ready-only`, and {where} is not recorded as "
+                       "skipping draft pull requests, so the entry would skip runs the job had")
+            job = jobs.get(row["workflow"], {}).get(row["job"])
+            for condition in conditions:
+                if condition == "draft-skip":
                     continue
-                if recorded == "*":
-                    covered = "*" in globs or "**" in globs
-                else:
-                    covered = any(glob_covers(glob, recorded) for glob in globs)
-                if not covered:
-                    yield (entry["list"], "list-paths",
-                           f"entry {entry['name']} has paths narrower than the recorded filter "
-                           f"of {row['workflow']} job {row['job']}: no glob of the entry "
-                           f"matches {recorded}")
+                if not isinstance(job, dict):
+                    yield (entry["list"], "list-conditions",
+                           f"entry {entry['name']} drops {condition}: {where} is recorded with "
+                           "it, the workflow no longer has the job, and a list entry can't "
+                           "carry it")
+                elif condition.startswith("macos-") and "macos" not in json.dumps(
+                        [job.get("runs-on"), job.get("strategy")]):
+                    yield (entry["list"], "list-conditions",
+                           f"entry {entry['name']} drops {condition}: {where} is recorded with "
+                           "it, and the job no longer names a macOS runner")
 
 
 # The pull-request workflows that need write scopes.
@@ -468,6 +571,8 @@ TREE_CHECKS = [
     check_suite_coverage,
     check_recorded_job,
     check_list_paths,
+    check_list_events,
+    check_list_conditions,
     check_permissions,
 ]
 

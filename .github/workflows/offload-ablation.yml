@@ -7,6 +7,11 @@ name: Check offload ablation
 # own. None runs a model session, and none needs a secret. Ubuntu only: the
 # harness is an operator tool that no skill invokes on a user's machine, so it
 # sits with run-evals.sh among the bash-floor exemptions.
+#
+# The two jobs here need koto. The criteria that need only a checkout are
+# entries of scripts/ci/static-checks.list, which the static-checks job of
+# ci-static.yml runs: normal-runs-unchanged, public-content, ablation-figures
+# and fixture-rule.
 
 on:
   # The two paths: lists below must match; edit both together.
@@ -21,12 +26,7 @@ on:
       - 'skills/*/references/**'
       - '.github/workflows/offload-ablation.yml'
   # Also on main, so an edit to a file the ablation pins shows on the push that
-  # lands it, not on the next unrelated pull request. The two jobs that need a
-  # pull request (normal-runs-unchanged compares it with its base;
-  # public-content reads its added lines and body) run on pull requests only.
-  # The skills/* entries are deliberately wide, so an edit to a template or
-  # reference trips the check on its own PR (#572); that width is why
-  # normal-runs-unchanged needs its guard step, so don't trim them back.
+  # lands it, not on the next unrelated pull request.
   push:
     branches: [main]
     # Must match the pull_request paths: list above.
@@ -51,71 +51,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Nothing a normal run of a shipped skill loads may change: every path the
-  # offload baseline's load manifest lists, and every koto template.
-  normal-runs-unchanged:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      # This job guards the ablation harness's own changes. The path filter
-      # also admits ordinary edits to skill templates and references, which
-      # this comparison would rightly refuse, so it steps aside for a pull
-      # request that touches none of the harness's files. The grep below is the
-      # paths: entries except skills/*: a new harness file goes here and in both
-      # paths: lists.
-      - name: Find out whether the harness changed
-        id: harness
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          if git diff --name-only "$BASE...$HEAD" | grep -qE '^(scripts/ablation/|scripts/run-evals\.sh|scripts/run-evals_test\.sh|scripts/offload-baseline\.sh|docs/measurement/|\.github/workflows/offload-ablation\.yml)'; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "No harness file changed; nothing to compare."
-          fi
-
-      - name: Test the check
-        if: steps.harness.outputs.changed == 'true'
-        run: bash scripts/ablation/check-normal-runs-unchanged_test.sh
-
-      - name: Compare with the pull request's base
-        if: steps.harness.outputs.changed == 'true'
-        # The PR's own head, not the merge commit CI checks out: commits that
-        # landed on main meanwhile are not this PR's.
-        run: scripts/ablation/check-normal-runs-unchanged.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
-
-  # No home-directory path, wip/ file path, session or job identifier,
-  # hosted-session URL or secret shape in the lines this pull request adds, or
-  # in its body. Names that must not appear are checked only against a list a
-  # maintainer supplies from outside the repository; no such list is wired
-  # here, so the job prints that the denylisted-term check did not run.
-  public-content:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Test the check
-        run: bash scripts/ablation/check-public-content_test.sh
-
-      - name: Check the added lines
-        run: scripts/ablation/check-public-content.sh --diff "${{ github.event.pull_request.base.sha }}" --head "${{ github.event.pull_request.head.sha }}"
-
-      # The body arrives through the environment, never interpolated into the
-      # script, so nothing in it can run.
-      - name: Check the pull request body
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: printf '%s\n' "$PR_BODY" | scripts/ablation/check-public-content.sh -
-
   # The harness itself: case validation, span resolution and its refusals, the
   # checks' reason codes, audit sampling, and stub-agent runs that drive the
   # real koto through the wrapper (delivery, no delivery, no second production,
@@ -166,37 +101,6 @@ jobs:
 
       - name: Run the harness tests
         run: python3 -W error::ResourceWarning scripts/ablation/ablation_test.py -v
-
-  # Every figure a committed ablation summary reports, regenerated from the
-  # committed records alone, with no model session; a changed figure fails
-  # the job naming the line.
-  ablation-figures:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
-
-      - name: Regenerate the committed figures
-        run: python3 scripts/ablation/ablation.py check-figures
-
-  # An ablation run's koto sessions are recognised as fixtures by their
-  # template source directory alone, including a session whose template hash
-  # equals a pinned one; a session from an installed plugin is not.
-  fixture-rule:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
-
-      - name: Classify synthetic session headers
-        run: python3 -m unittest -v ablation_test.FixtureRule
-        working-directory: scripts/ablation
 
   # Without --withhold, the eval runner takes exactly the path it took before
   # this feature. run-evals_test.sh runs /deliver's hand-off case, which

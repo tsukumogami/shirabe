@@ -13,8 +13,9 @@
 # request CI runs only when the check-skill scripts change, so a pull request
 # that added a suite without a row stayed green and the daily macOS floor
 # caught it on main (shirabe#1116). It compares two lists and runs no suite,
-# so .github/workflows/check-cost-rows.yml runs it on every pull request that
-# adds or removes a suite or edits a check-skill.tsv. check-skill_test.sh
+# so the static-checks job (.github/workflows/ci-static.yml, entry
+# check-cost-rows of scripts/ci/static-checks.list) runs it on every pull
+# request that adds or removes a suite or edits a check-skill.tsv. check-skill_test.sh
 # still calls it, so the macOS floor checks the same thing.
 #
 # With no argument, a skill with no check-skill.tsv, or with one that holds
