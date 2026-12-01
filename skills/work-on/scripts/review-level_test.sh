@@ -248,8 +248,10 @@ echo "--- script: the rules file"
 fixture rules
 run init "$SESSION" "" ""
 expect_rc "the shipped rules file loads" 0
-cmp -s "$(store review_level_rules.tsv)" "$RULES" && pass "init stores a copy of the shipped rules" \
-    || fail "review_level_rules.tsv is not the shipped file"
+{ cat "$RULES"; printf '# repo-local rules: none\n'; } > "$WORKDIR/shipped-none.tsv"
+cmp -s "$(store review_level_rules.tsv)" "$WORKDIR/shipped-none.tsv" \
+    && pass "init stores the shipped rules and a none header when the repository has no local file" \
+    || fail "review_level_rules.tsv is not the shipped file plus the none header"
 grep -q "^class	security	skills/work-on/references/review-level-rules.tsv$" "$RULES" \
     && pass "the rules file is in the security class" || fail "the rules file is not in the security class"
 
@@ -285,8 +287,12 @@ expect_rc "init" 0
 [ "$(events)" = bound ] && pass "init appends one bound line" || fail "ledger events are [$(events)]"
 GOT=$(ledger | jq -c '{floor, ceiling}')
 [ "$GOT" = '{"floor":"standard","ceiling":"full"}' ] && pass "the bound line carries the bound" || fail "bound line is $GOT"
-GOT=$(jq -c . "$(store review_level_bound.json)")
+GOT=$(jq -c '{floor, ceiling}' "$(store review_level_bound.json)")
 [ "$GOT" = '{"floor":"standard","ceiling":"full"}' ] && pass "review_level_bound.json holds the bound" || fail "bound key is $GOT"
+# On main with no remote, the merge-base of HEAD with main is HEAD itself.
+GOT=$(jq -r '.rules_commit' "$(store review_level_bound.json)")
+[ "$GOT" = "$BASE" ] && pass "review_level_bound.json records the commit the local rules were read at" \
+    || fail "rules_commit is [$GOT], expected [$BASE]"
 GOT=$(cat "$(store review_level_criteria.txt)")
 case "$GOT" in
     *"it works"*) case "$GOT" in *"free text"*) fail "criteria copy runs past its section: [$GOT]" ;;
@@ -756,17 +762,273 @@ N=$(printf '%s\n' "$NAMED" | grep -c .)
 for want in skills/work-on/scripts/review-level.sh skills/work-on/scripts/panel-scope.sh; do
     grep -qxF "$want" <<<"$NAMED" && pass "the extraction finds $want" || fail "the extraction misses $want"
 done
+# The engine lines are shirabe's own: they hold through its local rules file,
+# so the check classifies with a shipped copy that has none of them.
+SHIRABE_LOCAL="$PLUGIN_DIR/.claude/shirabe-extensions/review-level-rules.tsv"
+grep -v '^class	engine	\|^rule	full	class:engine$' "$RULES" > "$WORKDIR/no-engine.tsv"
+grep -q '^class	engine	' "$WORKDIR/no-engine.tsv" && fail "setup: the stripped shipped copy still has engine lines"
 # shellcheck disable=SC2086
-UNCOVERED=$(cd "$PLUGIN_DIR" && "$SCRIPT" classify $NAMED | awk -F'\t' '$2 !~ /(^|,)engine(,|$)/ { print $1 }')
+UNCOVERED=$(cd "$PLUGIN_DIR" && REVIEW_LEVEL_RULES="$WORKDIR/no-engine.tsv" "$SCRIPT" classify --local "$SHIRABE_LOCAL" $NAMED \
+    | awk -F'\t' '$2 !~ /(^|,)engine(,|$)/ { print $1 }')
 [ -z "$UNCOVERED" ] && pass "every script a template's gate or default_action names is in the engine class" \
     || fail "scripts named by a template but not in the engine class: $(printf '%s' "$UNCOVERED" | tr '\n' ' ')"
 OPENERS=$(cd "$PLUGIN_DIR" && git ls-files -- '*-open.sh' 2>/dev/null)
 # shellcheck disable=SC2086
-UNCOVERED=$( [ -z "$OPENERS" ] || "$SCRIPT" classify $OPENERS | awk -F'\t' '$2 !~ /(^|,)engine(,|$)/ { print $1 }')
+UNCOVERED=$( [ -z "$OPENERS" ] || REVIEW_LEVEL_RULES="$WORKDIR/no-engine.tsv" "$SCRIPT" classify --local "$SHIRABE_LOCAL" $OPENERS \
+    | awk -F'\t' '$2 !~ /(^|,)engine(,|$)/ { print $1 }')
 [ -n "$OPENERS" ] && [ -z "$UNCOVERED" ] && pass "every *-open.sh is in the engine class" \
     || fail "openers outside the engine class: [$UNCOVERED] (openers: [$OPENERS])"
 GOT=$("$SCRIPT" classify skills/work-on/scripts/not-a-gate.sh | cut -f2)
 [ "$GOT" = executable ] && pass "a script no template names is not in the engine class" || fail "not-a-gate.sh is [$GOT]"
+
+echo "--- script: repository rules read at the default-branch tip"
+
+LOCAL=.claude/shirabe-extensions/review-level-rules.tsv
+# put_local <content>: a command for commit that writes the local rules file.
+put_local() { printf 'mkdir -p .claude/shirabe-extensions && printf %q > %s' "$1" "$LOCAL"; }
+# origin_head <commit>: refs/remotes/origin/HEAD names origin/main at <commit>,
+# as a fetch would leave them; no remote is contacted.
+origin_head() {
+    (cd "$FX/repo" && git update-ref refs/remotes/origin/main "$1" \
+        && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main) || fail "setup: origin/HEAD"
+}
+rev() { (cd "$FX/repo" && git rev-parse "$1"); }
+# expect_stored <label> <header> <commit or empty>: the stored copy is the
+# shipped file, <header>, then the local file at <commit>, byte for byte.
+expect_stored() {
+    { cat "$RULES"; printf '%s\n' "$2"; [ -z "$3" ] || (cd "$FX/repo" && git show "$3:$LOCAL"); } > "$WORKDIR/expected.tsv"
+    cmp -s "$(store review_level_rules.tsv)" "$WORKDIR/expected.tsv" && pass "$1" \
+        || fail "$1: stored copy differs: $(diff "$WORKDIR/expected.tsv" "$(store review_level_rules.tsv)" | head -5)"
+}
+rules_commit() { jq -r '.rules_commit' "$(store review_level_bound.json)" 2>/dev/null; }
+CLASS_LINE=$(printf 'class\tcorex\tinternal/x/**')
+RULE_LINE=$(printf 'rule\tfull\tclass:corex')
+
+# A branch forked before the file's newest line still gets the tip's file;
+# a local main that deletes it, a staged and an uncommitted edit don't count.
+fixture lr-tip
+commit "local rules" "$(put_local "$CLASS_LINE
+")"
+(cd "$FX/repo" && git checkout -q -b work) || fail "setup: branch"
+(cd "$FX/repo" && git checkout -q main) || fail "setup: main"
+commit "tighten" "$(put_local "$CLASS_LINE
+$RULE_LINE
+")"
+TIP=$(rev HEAD)
+origin_head "$TIP"
+commit "local main deletes the file" "rm $LOCAL"
+(cd "$FX/repo" && git checkout -q work && : > "$LOCAL" && git add "$LOCAL" && printf '# edited\n' > "$LOCAL") \
+    || fail "setup: work edits"
+run init "$SESSION" "" ""
+expect_rc "init reads the local rules at the default-branch tip" 0
+expect_stored "  ... the stored copy is the shipped file, the default-tip header and the tip's file" \
+    "# repo-local rules: $LOCAL at $TIP (default-tip)" "$TIP"
+[ "$(rules_commit)" = "$TIP" ] && pass "  ... rules_commit is the tip's full SHA" || fail "  ... rules_commit is [$(rules_commit)]"
+run rules
+expect_rc "rules" 0
+# $(...) drops the final newline the stored copy has; compare the text.
+[ "$OUT" = "$(cat "$(store review_level_rules.tsv)")" ] && pass "  ... rules prints what init stored" \
+    || fail "  ... rules differs from the stored copy"
+(cd "$FX/repo" && "$SCRIPT" rules > "$WORKDIR/rules-bytes.tsv")
+cmp -s "$WORKDIR/rules-bytes.tsv" "$(store review_level_rules.tsv)" && pass "  ... byte for byte" \
+    || fail "  ... rules output is not byte-identical to the stored copy"
+
+# With no remote default ref, the merge-base's file, not the newer local tip's.
+fixture lr-mb
+commit "local rules" "$(put_local "$CLASS_LINE
+")"
+MB=$(rev HEAD)
+(cd "$FX/repo" && git checkout -q -b work) || fail "setup: branch"
+(cd "$FX/repo" && git checkout -q main) || fail "setup: main"
+commit "tighten on local main" "$(put_local "$CLASS_LINE
+$RULE_LINE
+")"
+(cd "$FX/repo" && git checkout -q work) || fail "setup: work"
+commit "branch work" 'printf "x\n" >> docs/other.md'
+run init "$SESSION" "" ""
+expect_rc "init with no remote default ref" 0
+expect_stored "  ... reads the merge-base's file with a merge-base header" \
+    "# repo-local rules: $LOCAL at $MB (merge-base)" "$MB"
+[ "$(rules_commit)" = "$MB" ] && pass "  ... rules_commit is the merge-base" || fail "  ... rules_commit is [$(rules_commit)]"
+
+# A tip with no file: the tip's SHA and a none header.
+fixture lr-nofile
+origin_head "$BASE"
+run init "$SESSION" "" ""
+expect_rc "init at a tip with no local file" 0
+expect_stored "  ... the none header" "# repo-local rules: none" ""
+[ "$(rules_commit)" = "$BASE" ] && pass "  ... rules_commit is still the tip's SHA" || fail "  ... rules_commit is [$(rules_commit)]"
+
+# Neither a remote default ref nor a merge-base: none.
+fixture lr-none
+(cd "$FX/repo" && git branch -q -m main trunk) || fail "setup: rename main"
+run init "$SESSION" "" ""
+expect_rc "init with neither a default ref nor a merge-base" 0
+expect_stored "  ... the none header" "# repo-local rules: none" ""
+[ "$(rules_commit)" = none ] && pass "  ... rules_commit is none" || fail "  ... rules_commit is [$(rules_commit)]"
+
+# A tip whose file classes internal/x/** as corex and floors it at full.
+fixture lr-facts
+commit "local rules" "$(put_local "$CLASS_LINE
+$RULE_LINE
+")"
+TIP=$(rev HEAD)
+origin_head "$TIP"
+printf '%s\n' "$TIP" > "$(store impl_base)"
+(cd "$FX/repo" && git checkout -q -b work) || fail "setup: branch"
+run init "$SESSION" "" ""
+expect_rc "init with a corex rule at the tip" 0
+GOT=$(grep '^# repo-local rules:' "$(store review_level_rules.tsv)")
+[ "$GOT" = "# repo-local rules: $LOCAL at $TIP (default-tip)" ] && pass "  ... the header names the tip" || fail "  ... header is [$GOT]"
+[ "$(rules_commit)" = "$TIP" ] && pass "  ... rules_commit is the same SHA" || fail "  ... rules_commit is [$(rules_commit)]"
+commit "core" 'mkdir -p internal/x && printf "x\n" > internal/x/y.go'
+run facts "$SESSION" light
+expect_rc "  ... facts" 0
+[ "$(fact '.floor' | tr -d '"')" = full ] && pass "  ... a change to internal/x/y.go floors at full" \
+    || fail "  ... floor is $(fact '{floor, rule, classes}')"
+
+# A malformed file at the tip: 64 and no bound line, until the tip is fixed.
+fixture lr-bad
+commit "bad local rules" "$(put_local "# a comment
+$(printf 'cap\tlight\tlines<=1\tfiles<=1\tclasses=docs')
+")"
+origin_head "$(rev HEAD)"
+BADTIP=$(rev HEAD)
+run init "$SESSION" "" ""
+expect_rc "init on a malformed local file" 64
+case "$ERR" in
+    *"local rules $LOCAL at $BADTIP, line 2: "*) pass "  ... names the file, the commit and the line" ;;
+    *) fail "  ... stderr is [$ERR]" ;;
+esac
+[ ! -f "$(store review_level.jsonl)" ] && [ ! -f "$(store review_level_bound.json)" ] \
+    && pass "  ... writes no bound line and no bound" || fail "  ... wrote [$(events)]"
+commit "fix local rules" "$(put_local "$CLASS_LINE
+")"
+origin_head "$(rev HEAD)"
+run init "$SESSION" "" ""
+expect_rc "a second init after the tip is fixed" 0
+[ "$(events)" = bound ] && pass "  ... appends the bound line" || fail "  ... events [$(events)]"
+
+for kind in symlink directory; do
+    fixture "lr-$kind"
+    if [ "$kind" = symlink ]; then
+        commit "$kind" "mkdir -p .claude/shirabe-extensions && ln -s ../../docs/other.md $LOCAL"
+    else
+        commit "$kind" "mkdir -p $LOCAL && printf 'x\n' > $LOCAL/inner"
+    fi
+    origin_head "$(rev HEAD)"
+    run init "$SESSION" "" ""
+    expect_rc "a $kind at the local rules path" 64
+    [ ! -f "$(store review_level.jsonl)" ] && pass "  ... no bound line" || fail "  ... wrote [$(events)]"
+done
+
+echo "--- script: the restricted loader"
+
+# check_bad <label> <record>: a local file whose line 2 is <record> exits 64
+# under rules --check, naming the file and line 2.
+check_bad() {
+    local f="$WORKDIR/local-$2.tsv"
+    printf '# line one\n%s\n' "$3" > "$f"
+    OUT=$("$SCRIPT" rules --check "$f" 2>"$WORKDIR/stderr"); RC=$?; ERR=$(cat "$WORKDIR/stderr")
+    expect_rc "rules --check refuses $1" 64
+    case "$ERR" in *"local rules $f, line 2: "*) pass "  ... names the file and line 2" ;; *) fail "  ... stderr is [$ERR]" ;; esac
+}
+check_bad "a cap" cap "$(printf 'cap\tlight\tlines<=200\tfiles<=5\tclasses=docs')"
+check_bad "a light rule" rule-light "$(printf 'rule\tlight\tlines>1')"
+check_bad "a fallback" fallback "$(printf 'fallback\tother')"
+check_bad "light on" light-on "$(printf 'light\ton')"
+check_bad "carry files" carry-files "$(printf 'carry\tfiles\t3')"
+check_bad "a non-numeric carry" carry-x "$(printf 'carry\tlines\tx')"
+check_bad "a capitalised class name" class-caps "$(printf 'class\tEngine\tx/**')"
+check_bad "a class name with a letter outside a-z" class-accent "$(printf 'class\tcor\303\251\tx/**')"
+check_bad "an unknown record type" unknown "$(printf 'path\tci\tx/**')"
+check_bad "a rule naming a class neither file defines" rule-undefined "$(printf 'rule\tfull\tclass:nosuch')"
+
+printf '%s\n%s\n%s\n%s\n' "$CLASS_LINE" "$RULE_LINE" "$(printf 'carry\tlines\t100')" "$(printf 'light\toff')" > "$WORKDIR/local-ok.tsv"
+OUT=$("$SCRIPT" rules --check "$WORKDIR/local-ok.tsv" 2>&1); RC=$?
+expect_rc "rules --check accepts classes, rules, carry lines and light off" 0
+printf '%s\n' "$(printf 'rule\tstandard\tclass:docs')" > "$WORKDIR/local-shipped-class.tsv"
+OUT=$("$SCRIPT" rules --check "$WORKDIR/local-shipped-class.tsv" 2>&1); RC=$?
+expect_rc "rules --check accepts a rule naming a shipped class" 0
+
+# Glob text is matched, never evaluated.
+mkdir -p "$WORKDIR/evalcheck"
+printf 'class\tcorex\t$(touch evaluated)/**\nclass\tcorex\t`touch evaluated2`/**\n' > "$WORKDIR/local-eval.tsv"
+OUT=$(cd "$WORKDIR/evalcheck" && "$SCRIPT" classify --local "$WORKDIR/local-eval.tsv" '$(touch evaluated)/a' 'other/a' 2>&1); RC=$?
+expect_rc "classify --local with \$(...) and backticks in a glob" 0
+[ ! -e "$WORKDIR/evalcheck/evaluated" ] && [ ! -e "$WORKDIR/evalcheck/evaluated2" ] \
+    && pass "  ... nothing in a glob is evaluated" || fail "  ... a glob was evaluated"
+FIRST=${OUT%%$'\n'*}
+[ "${FIRST#*	}" = corex ] && pass "  ... the glob matches its own text" \
+    || fail "  ... output [$OUT]"
+
+# carry lines and light off load in facts, slice and project and change nothing yet.
+fixture lr-light-off
+run init "$SESSION" "" ""
+commit "docs" 'printf "x\n" >> docs/readme.md'
+run facts "$SESSION" light
+expect_rc "facts without light off" 0
+WITHOUT=$(fact '{floor, rule}')
+printf 'carry\tlines\t100\nlight\toff\n' >> "$(store review_level_rules.tsv)"
+run facts "$SESSION" light
+expect_rc "facts with carry lines and light off in the stored copy" 0
+[ "$(fact '{floor, rule}')" = "$WITHOUT" ] && pass "  ... the same floor and rule ($WITHOUT)" \
+    || fail "  ... $(fact '{floor, rule}') against $WITHOUT"
+run slice "$SESSION" light
+expect_rc "  ... slice loads it" 0
+run project "$(store review_facts.json)" light "$(store review_level_rules.tsv)"
+expect_rc "  ... project loads it" 0
+
+echo "--- script: case folding"
+
+run classify skills/x/SKILL.md skills/x/skill.md skills/work-on/scripts/Review-Level.sh
+printf '%s\n' "$OUT" | awk -F'\t' '$1 == "skills/x/SKILL.md" && $2 ~ /(^|,)instruction(,|$)/ { f = 1 } END { exit !f }' \
+    && pass "classify keeps skills/x/SKILL.md as given and puts it in instruction" || fail "classify printed [$OUT]"
+printf '%s\n' "$OUT" | awk -F'\t' '$1 == "skills/x/skill.md" && $2 ~ /(^|,)instruction(,|$)/ { f = 1 } END { exit !f }' \
+    && pass "  ... and skills/x/skill.md" || fail "  ... skill.md: [$OUT]"
+printf '%s\n' "$OUT" | awk -F'\t' '$1 == "skills/work-on/scripts/Review-Level.sh" && $2 ~ /(^|,)engine(,|$)/ { f = 1 } END { exit !f }' \
+    && pass "  ... and Review-Level.sh in engine" || fail "  ... Review-Level.sh: [$OUT]"
+GOT=$(grep -E '^class' "$RULES" | grep '[A-Z]')
+[ -z "$GOT" ] && pass "no shipped class glob has a capital" || fail "capitalised globs: [$GOT]"
+printf 'class\tcorex\tInternal/X/**\n' > "$WORKDIR/local-caps.tsv"
+OUT=$("$SCRIPT" classify --local "$WORKDIR/local-caps.tsv" internal/x/y.go INTERNAL/x/Y.go 2>&1)
+[ "$(printf '%s\n' "$OUT" | awk -F'\t' '$2 ~ /(^|,)corex(,|$)/ { n++ } END { print n + 0 }')" -eq 2 ] \
+    && pass "a local Internal/X/** puts internal/x/y.go and INTERNAL/x/Y.go in corex" || fail "classify --local printed [$OUT]"
+
+# A stored copy written before the shipped globs were lower case still matches.
+fixture lr-old-copy
+run init "$SESSION" "" ""
+sed -e 's#^class	instruction	\*\*/skill\.md$#class	instruction	**/SKILL.md#' \
+    -e 's#^class	manifest	\*\*/cargo\.toml$#class	manifest	**/Cargo.toml#' \
+    "$(store review_level_rules.tsv)" > "$WORKDIR/old-caps.tsv"
+grep -q '\*\*/SKILL\.md$' "$WORKDIR/old-caps.tsv" && grep -q '\*\*/Cargo\.toml$' "$WORKDIR/old-caps.tsv" \
+    || fail "setup: the old copy has no capitalised globs"
+cp "$WORKDIR/old-caps.tsv" "$(store review_level_rules.tsv)"
+commit "instruction and manifest" 'mkdir -p skills/x && printf "x\n" > skills/x/SKILL.md && printf "x\n" > Cargo.toml'
+run facts "$SESSION" light
+expect_rc "facts over an old stored copy" 0
+GOT=$(fact '.classes | map(select(. == "instruction" or . == "manifest")) | sort | join(",")' | tr -d '"')
+[ "$GOT" = instruction,manifest ] && pass "  ... SKILL.md is instruction and Cargo.toml manifest" \
+    || fail "  ... classes $(fact '.classes')"
+run slice "$SESSION" light
+expect_rc "  ... slice" 0
+case "$OUT" in *'"instruction"'*'"manifest"'*|*'"manifest"'*'"instruction"'*) pass "  ... the slice carries both classes" ;;
+    *) fail "  ... slice [$OUT]" ;; esac
+
+echo "--- script: shirabe's own local rules"
+
+grep -E '^class	engine	|^rule	full	class:engine$|^class	template	skills/execute/references/step-agent-handoff\.md$' "$RULES" \
+    > "$WORKDIR/moving.tsv"
+[ -s "$WORKDIR/moving.tsv" ] && pass "the shipped file still holds the engine lines, the rule and the template line" \
+    || fail "the shipped file lost them"
+GOT=$(grep -v -x -F -f "$SHIRABE_LOCAL" "$WORKDIR/moving.tsv")
+[ -z "$GOT" ] && pass "shirabe's local file holds each of them verbatim" || fail "missing from the local file: [$GOT]"
+OUT=$("$SCRIPT" rules --check "$SHIRABE_LOCAL" 2>&1); RC=$?
+expect_rc "rules --check on shirabe's local file" 0
+grep -qxF "$(printf 'class\tsecurity\t.claude/shirabe-extensions/review-level-rules.tsv')" "$RULES" \
+    && pass "the local rules file is in the shipped security class" || fail "no security line for the local rules file"
+grep -qxF "$(printf 'cap\tlight\tlines<=200\tfiles<=5\tclasses=docs,test')" "$RULES" \
+    && pass "the shipped cap is unchanged" || fail "the shipped cap changed"
 
 echo "--- script: the larger of the two bases"
 

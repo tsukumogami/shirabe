@@ -26,8 +26,9 @@
 # shared branch's linear history the closest one is the last counted. It then
 # classifies the diff from that commit to HEAD with
 # scripts/lib/test-classify.sh, using the `review_level_rules.tsv` copy stored
-# in the same child's session, or the rules /work-on ships when that child has
-# none.
+# in the same child's session, or, when that child has none, the effective
+# rules `review-level.sh rules` prints (the shipped rules plus the
+# repository's own, as init would store them).
 #
 # It only reads: no koto context write, no git write, nothing to GitHub.
 #
@@ -45,7 +46,7 @@ set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 PLUGIN_ROOT_SELF=$(cd "$HERE/../../.." && pwd)
-RULES_SHIPPED="$PLUGIN_ROOT_SELF/skills/work-on/references/review-level-rules.tsv"
+REVIEW_LEVEL="$PLUGIN_ROOT_SELF/skills/work-on/scripts/review-level.sh"
 COUNTED_KEY=counted_head
 RULES_KEY=review_level_rules.tsv
 GROUP_KEY=step_group.jsonl
@@ -141,7 +142,9 @@ rc=$?
 case "$rc" in
     0) koto context get "$NEWEST_CHILD" "$RULES_KEY" > "$WORK/rules" 2>"$WORK/koto.err" < /dev/null \
            || undecided "koto context get $NEWEST_CHILD $RULES_KEY failed: $(tail -n 1 "$WORK/koto.err")" ;;
-    1) cp "$RULES_SHIPPED" "$WORK/rules" 2>/dev/null || undecided "cannot read the shipped rules $RULES_SHIPPED" ;;
+    # No stored copy: the effective rules, as init would store them. A
+    # non-zero exit is an unreadable rules file.
+    1) bash "$REVIEW_LEVEL" rules > "$WORK/rules" 2>/dev/null || undecided "cannot read the effective rules from $REVIEW_LEVEL rules" ;;
     *) undecided "koto context exists $NEWEST_CHILD $RULES_KEY failed (exit $rc): $(tail -n 1 "$WORK/koto.err")" ;;
 esac
 

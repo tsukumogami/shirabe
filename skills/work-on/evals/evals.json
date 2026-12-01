@@ -1432,6 +1432,13 @@
       "run": "scripts/cases/work-on-record-choice.sh"
     },
     {
+      "id": 99,
+      "name": "review-level-local-rules",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/work-on-review-level-local-rules.sh"
+    },
+    {
       "id": 98,
       "name": "unattended-analysis-choice-provisional",
       "tier": 1,

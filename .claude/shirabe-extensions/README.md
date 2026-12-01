@@ -10,6 +10,29 @@ but no skill needs loaded (it is **not** imported).
 | `work-on.md` | `/work-on` | where the verification map lives (imported, minimal) |
 | `verification-map.json` | `/work-on` | the verification map for the definition-of-done gate |
 | `release.md` | `/shirabe:release` | the release checks and release assets, including the eval check |
+| `review-level-rules.tsv` | `/work-on` (`review-level.sh`) | shirabe's own review-level rules, on top of the shipped ones: the engine class and its `full` rule |
+
+## `review-level-rules.tsv` — shirabe's own review-level rules
+
+`review-level.sh init` stores the rules a run's review level is set from: the shipped
+`skills/work-on/references/review-level-rules.tsv`, a header line, then this file. It reads
+this file with `git show` at the commit `origin/HEAD` names, the default-branch tip, not at
+the merge-base the verification map is read from, so a rule merged to `main` reaches every
+run from then on, including runs on branches forked before it. With no remote default ref it
+falls back to the merge-base with the default branch. The working tree, the index and the
+branch's own commits never reach it, so a branch can't loosen the rules it is reviewed under.
+The file is in the shipped `security` class, so a change to it is reviewed at `full`.
+
+The file can only add and tighten: `class` lines, `rule standard` and `rule full` lines,
+`carry lines <n>` and `light off`. A cap, a `light` rule, a fallback or anything else is
+refused with exit 64, naming the file, the commit and the line. Check an edit with
+`review-level.sh rules --check .claude/shirabe-extensions/review-level-rules.tsv` before
+committing it, and see what a run would store with `review-level.sh rules`.
+
+shirabe keeps its `engine` class here: every `class engine` line, `rule full class:engine`
+and the step-agent-handoff `template` line, copied verbatim from the shipped file, which still
+carries them too. `review-level-rules_engine_test.sh` checks the engine rows against this file
+with the shipped engine rows stripped.
 
 ## `verification-map.json` — the verification map
 

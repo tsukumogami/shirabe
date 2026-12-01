@@ -27,7 +27,8 @@
 #   review-level.sh level  <session> [--exit]
 #   review-level.sh raise  <session> <level> --reason <why>
 #   review-level.sh audit  <session>
-#   review-level.sh classify <path>...
+#   review-level.sh classify [--local <file>] <path>...
+#   review-level.sh rules  [--check <file>]
 #
 # <floor>, <ceiling> and the <level> of facts/check/agree/slice may be empty (an
 # unset template variable); <level> for set must be one of the three names.
@@ -35,9 +36,13 @@
 #   init    run by analysis's action as the run enters analysis, and again
 #           by fix_determination's, where it is a no-op unless analysis's
 #           failed and was recovered by hand. Stores the bound in
-#           `review_level_bound.json`, the acceptance-criteria text in
-#           `review_level_criteria.txt` and a copy of the rules file in
-#           `review_level_rules.tsv`, then appends one `bound` line. A second
+#           `review_level_bound.json` (floor, ceiling and `rules_commit`, see
+#           Repository rules below), the acceptance-criteria text in
+#           `review_level_criteria.txt` and the effective rules in
+#           `review_level_rules.tsv`, then appends one `bound` line. A local
+#           rules file the restricted loader refuses exits 64 before anything
+#           is written, so no `bound` line exists and a later init, once the
+#           file is fixed at the commit it is read from, runs again. A second
 #           run finds the `bound` line and writes nothing, except the
 #           criteria copy when the first run found no context.md and one
 #           exists now.
@@ -166,9 +171,46 @@
 #   audit   exit 0 when the session's name is audited (its SHA-256, read as a
 #           number, is 0 mod 10), 1 when it isn't. Read-only, and the same
 #           answer on every call. light_review's `audited` gate runs it.
-#   classify  one tab-separated row per path: the path, then the classes the
-#           shipped rules file puts it in, comma-separated, or `-` for none.
+#   classify  one tab-separated row per path: the path as given, then the
+#           classes the shipped rules file puts it in, comma-separated, or `-`
+#           for none. With --local <file>, the shipped rules plus <file>,
+#           checked as a repository's local file is (64 when it is refused).
 #           Read-only; no session.
+#   rules   prints the effective rules, byte for byte what init stores for the
+#           same repository state, for readers with no stored copy to fall
+#           back on. --check <file> exits 0 when <file> is a valid local rules
+#           file and 64, naming the file and line, when it isn't. Read-only;
+#           no session.
+#
+# Repository rules. The effective rules are the shipped file, one header line,
+# then the repository's own `.claude/shirabe-extensions/review-level-rules.tsv`
+# read with `git show <commit>:<path>`, where <commit> is the default-branch
+# tip, the commit refs/remotes/origin/HEAD names as of the last fetch, or, when
+# no remote default ref exists, the merge-base of HEAD with the default
+# branch. Nothing is fetched, and the working tree, the index, HEAD's tree and
+# a local branch's tip are never read, so a branch can't loosen the rules it
+# is judged by. The header line is one of:
+#   # repo-local rules: .claude/shirabe-extensions/review-level-rules.tsv at <commit> (default-tip)
+#   # repo-local rules: .claude/shirabe-extensions/review-level-rules.tsv at <commit> (merge-base)
+#   # repo-local rules: none
+# `rules_commit` in `review_level_bound.json` is that commit's full SHA,
+# recorded whether or not the file exists there (a tip with no file gives the
+# tip's SHA and the `none` header), or `none` when there is neither a remote
+# default ref nor a merge-base. `none` names no commit: a reader that needs
+# the commit reads it as unreadable.
+#
+# The local file can only tighten. Its restricted loader admits
+# `class <name> <glob>` (<name> in [a-z0-9_]), `rule standard <fact>`,
+# `rule full <fact>`, `carry lines <n>` (a non-negative integer), `light off`,
+# and blank and `#` lines; anything else, or a rule naming a class neither
+# file defines, exits 64 with `local rules <path> at <commit>, line <n>:
+# <reason>`, the line counted in the local file. A symlink or directory at the
+# path exits 64 too. The full loader then checks the merged whole. Globs are
+# matched as text, never evaluated. `carry lines` and `light off` load and
+# change no level yet.
+#
+# Matching folds case: path_classes lowercases each path once and the loader
+# lowercases every glob, so a branch can't rename a file out of a class.
 #
 # The acceptance-criteria text is the session's `context.md` section headed
 # "Acceptance Criteria" or "Done when" (a markdown heading or a bold label),
@@ -179,7 +221,7 @@
 #                          ../koto-templates/work-on.md beside this script.
 #                          koto refuses an attach whose template hash differs
 #                          from the session's, so a wrong path fails closed.
-#   REVIEW_LEVEL_RULES     the rules file `init` copies; default
+#   REVIEW_LEVEL_RULES     the shipped rules file; default
 #                          ../references/review-level-rules.tsv.
 #
 # Exit codes:
@@ -198,7 +240,8 @@
 #   4  -- level --exit: the ledger records no level
 #   11, 12, 13 -- level --exit: light, standard, full
 #   64 -- usage: unknown subcommand, a bad level, session name, flag or rules
-#         file, a --shared-branch that isn't a branch name, or no git base to
+#         file, a local rules file the restricted loader refuses (or a
+#         symlink or directory at its path), a --shared-branch that isn't a branch name, or no git base to
 #         diff (on a shared branch, no impl_base)
 #   66 -- a koto call failed: the rebind, or a context read or write (for
 #         level, a ledger that exists but can't be read, or a session koto
@@ -222,6 +265,8 @@ LEDGER=review_level.jsonl
 BOUND_KEY=review_level_bound.json
 CRITERIA_KEY=review_level_criteria.txt
 RULES_KEY=review_level_rules.tsv
+# A repository's own rules, read at the default-branch tip (rules_effective).
+LOCAL_RULES_PATH=.claude/shirabe-extensions/review-level-rules.tsv
 FACTS_KEY=review_facts.json
 # A fix round's record of the run it fixes, and the rule naming that run's floor.
 FIX_ROUND_KEY=fix_round.json
@@ -260,7 +305,8 @@ usage: review-level.sh init   <session> <floor> <ceiling>
        review-level.sh level  <session> [--exit]
        review-level.sh raise  <session> <level> --reason <why>
        review-level.sh audit  <session>
-       review-level.sh classify <path>..."
+       review-level.sh classify [--local <file>] <path>...
+       review-level.sh rules  [--check <file>]"
 }
 
 # rank <level>: 1 light, 2 standard, 3 full, 0 empty or unknown.
@@ -427,9 +473,30 @@ load_cap() {
     NCAP=$((NCAP + 1))
 }
 
+# fact_problem <fact>: prints why a rule's fact is refused, or nothing when the
+# loader accepts it.
+fact_problem() {
+    case "$1" in
+        class:*) ;;
+        lines\>*|files\>*)
+            case "${1#*>}" in ""|*[!0-9]*) echo "bad threshold in [$1]" ;; esac
+            ;;
+        tests_changed|tests_edited|red_test_edited|criteria_changed|unclassified) ;;
+        *) echo "unknown fact [$1]" ;;
+    esac
+}
+
+# lower <text>: the text with ASCII capitals folded to lower case.
+lower() { printf '%s\n' "$1" | LC_ALL=C tr 'A-Z' 'a-z'; }
+
 # load_rules <file>: parses and validates; dies 64 on anything it doesn't know.
+# Every glob is folded to lower case as it loads, as path_classes folds each
+# path, so a stored copy written before the shipped globs were lower case
+# still matches. `carry lines <n>` and `light off` are the two records a
+# repository's local file may add beyond classes and rules (rules_effective);
+# they are checked here and change no level yet.
 load_rules() {
-    local file="$1" n=0 type a b rest i j found name c
+    local file="$1" n=0 type a b rest i j found name c why g
     [ -f "$file" ] || die 64 "rules file [$file] is not a file"
     NCLASS=0
     NRULE=0
@@ -447,14 +514,8 @@ load_rules() {
                 ;;
             rule)
                 valid_level "$a" || die 64 "rules line $n: unknown level [$a]"
-                case "$b" in
-                    class:*) ;;
-                    lines\>*|files\>*)
-                        case "${b#*>}" in ""|*[!0-9]*) die 64 "rules line $n: bad threshold in [$b]" ;; esac
-                        ;;
-                    tests_changed|tests_edited|red_test_edited|criteria_changed|unclassified) ;;
-                    *) die 64 "rules line $n: unknown fact [$b]" ;;
-                esac
+                why=$(fact_problem "$b")
+                [ -z "$why" ] || die 64 "rules line $n: $why"
                 RULE_LEVEL[$NRULE]="$a"
                 RULE_FACT[$NRULE]="$b"
                 NRULE=$((NRULE + 1))
@@ -462,9 +523,23 @@ load_rules() {
             cap)
                 load_cap "$n" "$a" "$b${rest:+ $rest}"
                 ;;
+            carry)
+                [ "$a" = lines ] && [ -z "$rest" ] || die 64 "rules line $n: a carry record is carry lines <n>"
+                case "$b" in ""|*[!0-9]*) die 64 "rules line $n: bad carry bound [$b]" ;; esac
+                ;;
+            light)
+                [ "$a" = off ] && [ -z "$b" ] && [ -z "$rest" ] || die 64 "rules line $n: a light record is light off"
+                ;;
             *) die 64 "rules line $n: unknown record type [$type]" ;;
         esac
     done < "$file"
+    if [ "$NCLASS" -gt 0 ]; then
+        i=0
+        while IFS= read -r g; do
+            CLASS_GLOB[$i]="$g"
+            i=$((i + 1))
+        done < <(printf '%s\n' "${CLASS_GLOB[@]:0:$NCLASS}" | LC_ALL=C tr 'A-Z' 'a-z')
+    fi
     i=0
     while [ "$i" -lt "$NCAP" ]; do
         for c in ${CAP_CLASSES[$i]}; do
@@ -502,6 +577,136 @@ glob_match() {
             ;;
     esac
     return 1
+}
+
+# ------------------------------------------------------- repository rules ----
+
+# local_die <where> <line> <reason>: the restricted pass's refusal.
+local_die() {
+    die 64 "local rules $1, line $2: $3"
+}
+
+# check_local <file> <where>: the restricted pass over a repository's local
+# rules file, which may only tighten. It admits `class <name> <glob>`,
+# `rule standard|full <fact>`, `carry lines <n>`, `light off`, and blank and
+# `#` lines, and dies 64 naming <where> and the line, counted in <file>, on
+# anything else. A rule's class must be defined by the shipped rules, loaded
+# before this runs, or by the file itself. Globs are text: the bash `case`
+# match never evaluates `$(...)` or backticks in a pattern. Class names are
+# checked against the letters spelled out, since a range such as [a-z] is
+# collated by locale and can admit capitals.
+check_local() {
+    local file="$1" where="$2" n=0 type a b rest why names=" " refs="" r c i=0
+    while [ "$i" -lt "$NCLASS" ]; do
+        names="$names${CLASS_NAME[$i]} "
+        i=$((i + 1))
+    done
+    while IFS=$'\t' read -r type a b rest || [ -n "$type" ]; do
+        n=$((n + 1))
+        case "$type" in
+            ""|"#"*) continue ;;
+            class)
+                case "$a" in ""|*[!abcdefghijklmnopqrstuvwxyz0123456789_]*) local_die "$where" "$n" "bad class name [$a]: a class name is [a-z0-9_]" ;; esac
+                [ -n "$b" ] || local_die "$where" "$n" "class [$a] has no glob"
+                [ -z "$rest" ] || local_die "$where" "$n" "class [$a] takes one glob"
+                names="$names$a "
+                ;;
+            rule)
+                case "$a" in
+                    standard|full) ;;
+                    light) local_die "$where" "$n" "a local file can't add a light rule: it may only tighten" ;;
+                    *) local_die "$where" "$n" "unknown level [$a]" ;;
+                esac
+                [ -z "$rest" ] || local_die "$where" "$n" "a rule takes one fact"
+                why=$(fact_problem "$b")
+                [ -z "$why" ] || local_die "$where" "$n" "$why"
+                case "$b" in
+                    class:*)
+                        c="${b#class:}"
+                        case "$c" in ""|*[!abcdefghijklmnopqrstuvwxyz0123456789_]*) local_die "$where" "$n" "rule names class [$c], which no class line defines" ;; esac
+                        refs="$refs$n:$c "
+                        ;;
+                esac
+                ;;
+            carry)
+                [ "$a" = lines ] || local_die "$where" "$n" "a carry record is carry lines <n>, not carry [$a]"
+                case "$b" in ""|*[!0-9]*) local_die "$where" "$n" "carry lines needs a non-negative integer, not [$b]" ;; esac
+                [ -z "$rest" ] || local_die "$where" "$n" "carry lines takes one number"
+                ;;
+            light)
+                [ "$a" = off ] && [ -z "$b" ] && [ -z "$rest" ] \
+                    || local_die "$where" "$n" "a light record is light off, which only tightens"
+                ;;
+            cap) local_die "$where" "$n" "a local file can't add a cap: it may only tighten" ;;
+            fallback) local_die "$where" "$n" "a local file can't set the fallback class" ;;
+            *) local_die "$where" "$n" "unknown record type [$type]" ;;
+        esac
+    done < "$file"
+    for r in $refs; do
+        case "$names" in
+            *" ${r#*:} "*) ;;
+            *) local_die "$where" "${r%%:*}" "rule names class [${r#*:}], which neither the shipped rules nor this file define" ;;
+        esac
+    done
+}
+
+# compose <out> <header> [<local-file> <where>]: writes the shipped rules, the
+# header line, then the local file (after its restricted pass) to <out>, and
+# loads the whole with the full loader, which dies 64 on anything it refuses.
+compose() {
+    local out="$1" header="$2" local_file="${3:-}" where="${4:-}"
+    load_rules "$RULES_SHIPPED"
+    [ -z "$local_file" ] || check_local "$local_file" "$where"
+    {
+        cat "$RULES_SHIPPED"
+        # A shipped file with no final newline still gets the header on a line
+        # of its own.
+        [ -z "$(tail -c 1 "$RULES_SHIPPED")" ] || echo
+        printf '%s\n' "$header"
+        [ -z "$local_file" ] || cat "$local_file"
+    } > "$out" || die 66 "could not write the effective rules"
+    load_rules "$out"
+}
+
+# rules_effective <out>: the rules a session is judged by, written to <out>
+# and loaded; sets RULES_COMMIT. The repository's local file is read with
+# `git show <commit>:<path>` at the commit refs/remotes/origin/HEAD names (the
+# default-branch tip as of the last fetch), or, with no remote default ref, at
+# the merge-base of HEAD with the default branch (default_merge_base). Nothing
+# is fetched, and the working tree, the index, HEAD's own tree and a local
+# branch's tip are never read, so a branch can't loosen the rules it is judged
+# by. RULES_COMMIT is that commit's full SHA whether or not the file exists
+# there, or `none` when there is neither commit; `none` names no commit. A
+# symlink, directory or anything but a regular file at the path dies 64, as
+# does a file the restricted pass refuses.
+rules_effective() {
+    local out="$1" commit="" source="" entry mode where header="# repo-local rules: none"
+    RULES_COMMIT=none
+    if git rev-parse --git-dir >/dev/null 2>&1; then
+        commit=$(git rev-parse -q --verify "refs/remotes/origin/HEAD^{commit}" 2>/dev/null) && source=default-tip
+        if [ -z "$source" ]; then
+            commit=$(default_merge_base)
+            [ -z "$commit" ] || source=merge-base
+        fi
+    fi
+    if [ -z "$source" ]; then
+        compose "$out" "$header"
+        return 0
+    fi
+    RULES_COMMIT="$commit"
+    where="$LOCAL_RULES_PATH at $commit"
+    entry=$(git ls-tree --full-tree "$commit" -- "$LOCAL_RULES_PATH") || die 64 "could not list $where"
+    if [ -z "$entry" ]; then
+        compose "$out" "$header"
+        return 0
+    fi
+    mode="${entry%% *}"
+    case "$mode" in
+        100644|100755) ;;
+        *) die 64 "local rules $where: not a regular file (mode $mode)" ;;
+    esac
+    git show --no-textconv "$commit:$LOCAL_RULES_PATH" > "$WORK/local_rules" || die 64 "could not read $where"
+    compose "$out" "# repo-local rules: $where ($source)" "$WORK/local_rules" "$where"
 }
 
 # ------------------------------------------------------------ criteria --------
@@ -570,17 +775,19 @@ cmd_init() {
         store_criteria "$s"
         exit 0
     fi
-    load_rules "$RULES_SHIPPED"
+    # The rules are read and checked before anything is written, so a local
+    # file the loader refuses leaves no bound and a later init tries again.
+    rules_effective "$WORK/effective"
 
-    jq -nc --arg f "$floor" --arg c "$ceiling" \
-        '{floor: (if $f == "" then null else $f end), ceiling: (if $c == "" then null else $c end)}' \
+    jq -nc --arg f "$floor" --arg c "$ceiling" --arg r "$RULES_COMMIT" \
+        '{floor: (if $f == "" then null else $f end), ceiling: (if $c == "" then null else $c end), rules_commit: $r}' \
         > "$WORK/bound"
     ctx_put "$s" "$BOUND_KEY" "$WORK/bound" || die 66 "could not write $BOUND_KEY"
     store_criteria "$s"
-    ctx_put "$s" "$RULES_KEY" "$RULES_SHIPPED" || die 66 "could not write $RULES_KEY"
+    ctx_put "$s" "$RULES_KEY" "$WORK/effective" || die 66 "could not write $RULES_KEY"
 
     # The bound line goes last: its presence is what says init finished.
-    jq -nc --arg ts "$(now)" --slurpfile b "$WORK/bound" '{ts: $ts, event: "bound"} + $b[0]' > "$WORK/new"
+    jq -nc --arg ts "$(now)" --slurpfile b "$WORK/bound" '{ts: $ts, event: "bound"} + ($b[0] | {floor, ceiling})' > "$WORK/new"
     cat "$WORK/ledger" "$WORK/new" > "$WORK/ledger.next"
     ctx_put "$s" "$LEDGER" "$WORK/ledger.next" || die 66 "could not write $LEDGER"
     exit 0
@@ -858,14 +1065,17 @@ measure() {
 }
 
 # path_classes <path>: the classes the path is in, one per line, in the rules
-# file's order, each once.
+# file's order, each once. The path is folded to lower case once, before any
+# glob sees it, and load_rules folds every glob, so a branch can't rename a
+# file out of a class by changing its case.
 path_classes() {
-    local i=0 seen=" "
+    local i=0 seen=" " p
+    p=$(lower "$1")
     while [ "$i" -lt "$NCLASS" ]; do
         case "$seen" in
             *" ${CLASS_NAME[$i]} "*) ;;
             *)
-                if glob_match "$1" "${CLASS_GLOB[$i]}"; then
+                if glob_match "$p" "${CLASS_GLOB[$i]}"; then
                     seen="$seen${CLASS_NAME[$i]} "
                     echo "${CLASS_NAME[$i]}"
                 fi
@@ -1431,13 +1641,47 @@ cmd_agree() {
 # ---------------------------------------------------------------- classify ----
 
 cmd_classify() {
-    [ $# -ge 1 ] || usage "classify takes <path>..."
-    local p c
-    load_rules "$RULES_SHIPPED"
+    local p c local_file=""
+    if [ "${1:-}" = --local ]; then
+        [ $# -ge 2 ] || usage "classify --local takes <file>"
+        local_file="$2"
+        shift 2
+    fi
+    [ $# -ge 1 ] || usage "classify takes [--local <file>] <path>..."
+    if [ -n "$local_file" ]; then
+        local_file_ok "$local_file"
+        compose "$WORK/merged" "# repo-local rules: $local_file" "$local_file" "$local_file"
+    else
+        load_rules "$RULES_SHIPPED"
+    fi
     for p in "$@"; do
         c=$(path_classes "$p" | paste -sd, -)
         printf '%s\t%s\n' "$p" "${c:--}"
     done
+    exit 0
+}
+
+# ---------------------------------------------------------------- rules -------
+
+# local_file_ok <file>: dies 64 unless <file> is a readable regular file.
+local_file_ok() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] || die 64 "local rules $1: not a readable regular file"
+}
+
+cmd_rules() {
+    case "${1:-}" in
+        "")
+            [ $# -eq 0 ] || usage "rules takes no argument, or --check <file>"
+            rules_effective "$WORK/effective"
+            cat "$WORK/effective" || die 66 "could not print the effective rules"
+            ;;
+        --check)
+            [ $# -eq 2 ] || usage "rules --check takes <file>"
+            local_file_ok "$2"
+            compose "$WORK/merged" "# repo-local rules: $2" "$2" "$2"
+            ;;
+        *) usage "rules takes no argument, or --check <file>; unknown argument [$1]" ;;
+    esac
     exit 0
 }
 
@@ -1707,6 +1951,7 @@ case "$SUB" in
     check)  cmd_check "$@" ;;
     agree)  cmd_agree "$@" ;;
     classify) cmd_classify "$@" ;;
+    rules)  cmd_rules "$@" ;;
     slice)  cmd_slice "$@" ;;
     project) cmd_project "$@" ;;
     report) cmd_report "$@" ;;
