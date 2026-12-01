@@ -267,7 +267,7 @@ repo_allowed() {
 # check_fix <source file> <fix index> <self_opened>: prints
 # `pass <merged_at> <merge_commit>` or `fail <refusal>` for one fix.
 check_fix() {
-    local src=$1 i=$2 self=$3 seq repo path commit quote frepo pr merged base sha changed author target
+    local src=$1 i=$2 self=$3 seq repo path commit quote frepo pr merged base def sha changed author target
     seq=$(jq -r '.seq' "$src")
     repo=$(jq -r '.parsed.repo' "$src")
     path=$(jq -r '.parsed.path' "$src")
@@ -285,7 +285,10 @@ check_fix() {
     sha=$(jq -r '.merge_commit_sha // ""' "$T/pr.json")
     changed=$(jq -r '.changed_files // 0' "$T/pr.json")
     author=$(jq -r '.user.login // ""' "$T/pr.json")
-    if [ -z "$merged" ] || [ -z "$sha" ] || [ "$base" != "$(default_branch "$repo")" ] \
+    # Read here, not inside the test below: a failed read must end check_fix
+    # with 2, and a substitution in the test would swallow it.
+    def=$(default_branch "$repo") || exit 2
+    if [ -z "$merged" ] || [ -z "$sha" ] || [ "$base" != "$def" ] \
         || ! contains "$repo" "$commit" "$sha"; then
         echo "fail refused=no-merged-fix $seq"; return
     fi

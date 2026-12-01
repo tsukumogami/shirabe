@@ -454,6 +454,11 @@ run rate read --repo "$W" --since 2026-12-01 --until 2026-12-28
 fails rate "a rate limit"
 rm -f "$FX/$LP.fail"
 
+putfail "repos/$W" 'gh: API rate limit exceeded for user ID 1. (HTTP 403)'
+run branch read --repo "$W" --since 2026-12-01 --until 2026-12-28
+fails branch "a default-branch read inside the product check"
+rm -f "$FX/$(key_of "repos/$W").fail"
+
 jq '.total_count = 1200' "$SAVE" >"$FX/$LP"
 run cap read --repo "$W" --since 2026-12-01 --until 2026-12-28
 fails cap "a search past the 1000-result cap"
