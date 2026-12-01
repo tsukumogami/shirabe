@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Draft
 problem: |
   A work-on change that verifies locally today runs its suites twice: once
   on the workstation through the verification map, and again on the pull
@@ -10,31 +10,6 @@ problem: |
   that load. Nothing records a local pass in a form CI can trust, so neither
   side can stand down for the other, and the route rules that send a change
   local were written for a world where the hosted run always follows.
-decision: |
-  Every check gets one place to run, chosen before anything starts. A local
-  pass is recorded as a signoff/<platform> commit status that the gate
-  designed in #2322 turns into skips, shipped as shirabe reusable workflows
-  that each repository enables, and a host signs only its own platform.
-  work-on's route places each command: coverage units run through
-  local-ci.sh with a signoff only where the gate will honour it, commands a
-  pull-request job already runs go to hosted CI, and commands no job runs
-  stay local. The runner tests and posts before the commit becomes a pull
-  request head, so every hosted run finds the status. koto's suite pool is
-  the host's one counter. A repository with no verification map verifies on
-  hosted CI, or on its own test entry point when it has no checks (#2362).
-  A read-only checker, verified-once.sh, shows per head whether a change ran
-  once.
-rationale: |
-  Hosted macOS capacity is the scarce resource, so a local pass has to make
-  hosted jobs stand down, and only a record the gate can verify does that.
-  Building on the signoff, runner and suite work already in flight avoids a
-  second runner or record. Every doubt resolves hosted, so a failure costs
-  hosted time but never skips a check, and repositories with no gate, which
-  is every repository today, keep hosted CI as their one run. Per-check
-  placement beats a whole-run route because Linux-bound units already split
-  any run on a macOS host. One pool for the host keeps local runs from
-  overloading it without a second counter, and a checker that joins both
-  sides is the only way to see a double run.
 upstream: docs/prds/PRD-lighter-work-on-runs.md
 decision_provenance: inline-resolved
 ---
@@ -43,7 +18,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Accepted
+Draft
 
 ## Context and Problem Statement
 
