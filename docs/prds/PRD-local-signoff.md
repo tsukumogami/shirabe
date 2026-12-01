@@ -229,6 +229,20 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
   verification step skip a local run when hosted jobs cover the same commands
   is reconciled with this one, so a change is never left with neither a local
   run nor a hosted one.
+- **R12b. The workflow does it, not the agent.** Also the maintainer's
+  requirement: nothing in R12a depends on an agent carrying out instructions.
+  The workflow engine itself pushes the commit to the staging ref, runs the
+  runner, promotes the commit and posts the signoff, as it already starts and
+  judges the verification run today. On success none of it reaches the
+  agent's context. The agent is brought in only when a step fails: a failed
+  check (with the unit and its output), a refusal (a conflict with the default
+  branch, a missing or mismatched pinned tool, no free slot, low disk), or a
+  post that did not land, each with what to do next. A signoff that cannot be
+  posted is recorded with its reason and the change gets the full hosted run;
+  no agent chooses to skip or to post one. No instruction file tells an agent
+  to run the runner or post a status by hand as part of the workflow, shown by
+  a workflow run that reaches a posted signoff with no agent-submitted
+  evidence between the commit and the post.
 
 ### Coverage and drift
 

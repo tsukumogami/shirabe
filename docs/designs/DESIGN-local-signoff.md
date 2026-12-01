@@ -147,6 +147,16 @@ late.
   that wires it in starts. It lands after coverage in a repository is
   complete, since the swap is safe only when the units include everything
   verification selects today.
+- **D8b. Run by the workflow engine, surfaced only on failure (R12b).** The
+  staging push, the runner call, the promotion and the post are actions and
+  gates of the verification state that the engine runs itself, the way it
+  starts and judges the supervisor today; none is an instruction an agent
+  follows. A pass routes onward with nothing added to the agent's context. A
+  failure routes to the state that already takes a verification failure,
+  carrying the unit, its output or the refusal's reason. Because the workflow
+  is then the only path that posts, a signoff cannot exist for a commit whose
+  run did not happen, which is the answer to an agent posting without
+  running.
 - **D9. One workstation, many agents.** Several worktrees may run the local
   suite at once; a cold koto build costs about 86 seconds and 19 GB.
 
