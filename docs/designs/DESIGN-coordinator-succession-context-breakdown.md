@@ -826,7 +826,9 @@ so a file that quotes one changes no cause and creates no cut. A session id,
 from the environment, the reap step or the record, must match the sender's
 `id` shape before it's used in a path, and must be a session the opener
 recorded for the run being captured: the gate uses `CLAUDE_CODE_SESSION_ID`
-only when it equals the run's recorded driver (or the run records none), the
+only when it equals the run's recorded driver (the loop and close captures
+also accept a run that records none; the takeover capture requires the
+recorded driver, since with none nobody is proven the successor), the
 takeover capture takes the predecessor's session only from the predecessor
 run's `record/meta.sessions`, and `reap` acts only on an id recorded as
 the driver of a non-terminal coordinate run in this workspace. A forged id
