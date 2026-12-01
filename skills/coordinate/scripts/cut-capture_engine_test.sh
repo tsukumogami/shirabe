@@ -33,6 +33,10 @@
 #      roadmap_close_step carries the same gate.
 #   8. A carry by another caller: C holds no ledger, A's lineage, and the
 #      ledger note, written once.
+#   9. A restart that resumes keeps its ledger and writes no note.
+#  10. A takeover whose successor's transcript is missing sends nothing and
+#      leaves the carried ledger as it was; a later pass, once the transcript
+#      is there, sends P:2 and the one handover cut P:3.
 #
 # Then scripts/check-event-sender-names.sh still exits 0 on the tree.
 #
@@ -316,6 +320,20 @@ sent_by_id() { # sent_by_id <cut id>: that received cut's fields, keys sorted
     done
     return 1
 }
+handovers() { # the received handover cuts: their count, then the last one's id and successor
+    local n=1 c r h=0 id="" su=""
+    c=$(sent_count)
+    while [ "$n" -le "$c" ]; do
+        r=$(sent_record "$n")
+        if [ "$(jq -r '."cut.cause"' <<<"$r")" = handover ]; then
+            h=$((h + 1))
+            id=$(jq -r '."cut.id"' <<<"$r")
+            su=$(jq -r '."cut.successor"' <<<"$r")
+        fi
+        n=$((n + 1))
+    done
+    printf '%s %s %s' "$h" "$id" "$su"
+}
 fx_line() { sed -n "${2}p" "$1/expected.ndjson" | jq -c -S 'del(."cut.lineage")'; } # fx_line <fixture dir> <n>
 # chain_open <name> [nolist]: run A of <name> at wait with no caller id, its
 # driver P, its record/meta.sessions [P] (none with nolist) and no lineage,
@@ -564,6 +582,38 @@ else
     bad "9: run R reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
 fi
 unset CLAUDE_CODE_SESSION_ID
+
+echo "== 10. a takeover whose successor's transcript isn't there yet =="
+if needs_takeover "10: a takeover whose successor's transcript isn't there yet"; then
+    reset_case
+    cp "$FXH/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+    if chain_open cut-late; then
+        put_key "$S" telemetry/cuts-sent "$P_ID:1 1795946403"$'\n'
+        ledger_of "$S" >"$T/ledger-a10"
+        if take_over cut-late; then
+            eq "10: B ticks through reconcile_pass to reconcile" reconcile "$(settle)"
+            eq "10: with S's transcript missing, nothing is sent" 0 "$(sent_count)"
+            ledger_of "$B" >"$T/ledger-b10"
+            [ -s "$T/ledger-a10" ] && cmp -s "$T/ledger-a10" "$T/ledger-b10" && ok "10: B's ledger stays the carried copy" \
+                || bad "10: B's ledger stays the carried copy" "A: [$(cat "$T/ledger-a10")] B: [$(cat "$T/ledger-b10")]"
+            # Through pick_facts with S's transcript still missing, so the
+            # loop gate sends nothing either; then the transcript arrives.
+            eq "10: reconcile goes on to pick" pick "$(at --with-data '{"reconciled":"reported"}')"
+            eq "10: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
+            eq "10: still nothing sent" 0 "$(sent_count)"
+            cp "$FXH/after.jsonl" "$HOME/.claude/projects/$S_ID.jsonl"
+            eq "10: moved goes back through reconcile_pass to reconcile" reconcile "$(settle --with-data '{"event":"moved"}')"
+            eq "10: the later pass sends P:2 and P:3, once each" "$P_ID:2 $P_ID:3" "$(sent_ids)"
+            eq "10: exactly one handover record, P:3 to S" "1 $P_ID:3 $S_ID" "$(handovers)"
+            eq "10: B's ledger holds P:1, P:2 and P:3" "$P_ID:1 $P_ID:2 $P_ID:3" "$(ledger_of "$B" | ledger_ids)"
+        else
+            bad "10: the opener takes A over into B" "$(tail -5 "$T/open.err" 2>/dev/null)"
+        fi
+    else
+        bad "10: run A reaches wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+    fi
+    unset CLAUDE_CODE_SESSION_ID
+fi
 
 echo "== the sender is named only by the helper =="
 bash "$SRC/scripts/check-event-sender-names.sh" "$SRC" >"$T/names.out" 2>&1

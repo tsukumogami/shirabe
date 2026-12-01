@@ -317,11 +317,18 @@ This step adds no crash, no reap, no stale-run check, no deadline and no `cut.br
   - A resume writes nothing.
   - `cut-capture.sh gate` reads `record/meta.lineage` and passes it to `compute` as `--lineage` in every mode, `loop` included. With no id-shaped value stored, it passes nothing and the run's own header id stands in. The capture never runs `chain-start`.
 - [ ] A carried run's empty ledger is stated in plain words. The first gate pass, in any mode, that finds no `telemetry/cuts-sent` in a run whose `record/meta.sessions` holds an entry written before the run opened writes `telemetry/ledger-note` once, holding exactly: `This run's cut ledger started empty when it was carried from an earlier run; cuts sent before then are not listed here.` A later pass, or a run with a ledger, a fresh run or a takeover (whose ledger the fence carried), writes no note. The gate still prints nothing.
-- [ ] The template gains three `cut_capture` command gates, each `overridable: false`, each read by no transition, and each beside the state's existing gates:
+- [ ] The template gains three `cut_capture` command gates, each `overridable: false`, and each beside the state's existing gates. Each is read by no transition, except `roadmap_close_step`'s: that state has no other gate, so twin transitions read it, one on exit code 0 and one on -1 for each step value, both to the same target, as the DESIGN records:
   - `reconcile_pass`: `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}" --capture takeover`
   - `rotation_end` and `roadmap_close_step`: the same command with `--capture close`.
 
   The `pick_facts` and `take_report` gates are unchanged, and a gate given no `--capture` runs as `loop`. `wait` still has no action and no gate.
+
+  Amended during implementation. The criterion first said every new gate is read by no transition. koto refuses a state none of whose gates a transition routes on, unless the template is compiled with `--allow-legacy-gates`. That flag would make the capture a pass/block gate, so a failed capture would block the close. That rule is inferred from these compiles under `koto 0.44.1 (2303c56)`. In each, `notwins` is the template with `roadmap_close_step`'s two transitions reading no `gates.cut_capture` clause:
+  - `koto template compile coordinate.md` exits 0, and `roadmap_close_step` compiles with `cut_capture` and four reading transitions.
+  - `koto template compile notwins.md` exits 1: `validation error: state "roadmap_close_step": gate "cut_capture" has no gates.* routing`.
+  - `koto template compile --allow-legacy-gates notwins.md` exits 0, with `warning: state "roadmap_close_step": gate "cut_capture" has no gates.* routing (legacy behavior)`.
+
+  In `pick_facts`, `reconcile_pass`, `rotation_end` and `take_report`, another gate is routed, and `cut_capture` compiles there read by no transition.
 - [ ] `cut-capture.sh gate` takes `--capture <loop|takeover|close>`, with `loop` as the default. Any other value, like any other unknown argument, exits 0 and sends nothing.
   - In every mode the gate exits 0 and prints nothing.
   - The caller check is the same in every mode: `CLAUDE_CODE_SESSION_ID` must equal the run's `record/meta` `driver`, or the run must have none recorded.

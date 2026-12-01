@@ -917,10 +917,16 @@ design, each in one line:
   `compactMetadata.trigger`, that the runtime writes but doesn't document,
   sampled on one date. Nothing marks a handover as forced, so a coordinator
   that hands over because its context is full is counted as `handover`.
-- `roadmap_close_step` has no other gate, and koto compiles a gate only when
-  a transition routes on it, so its close capture is read by twin
-  transitions on exit code 0 and -1 with the same target. A capture that
-  times out or is lost (-1) advances the close exactly as a pass does, so the
+- `roadmap_close_step` has no other gate, and koto refuses a state none of
+  whose gates a transition routes on, unless the template is compiled with
+  `--allow-legacy-gates`. That flag would make the capture a pass/block
+  gate, so a failed capture would block the close. So its close capture is
+  read by twin transitions on exit code 0 and -1 with the same target. In
+  the four other states that carry the capture, another gate is routed, so
+  the capture there is read by no transition. (This rule is inferred from
+  compiling the template with and without the twins under koto 0.44.1.) A
+  capture that times out or is lost (-1) advances the close exactly as a pass
+  does, so the
   step's own evidence has to carry any failure; the capture records none.
 
 ### Mitigations

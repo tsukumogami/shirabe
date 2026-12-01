@@ -19,7 +19,7 @@
 #      line naming manager or director, and its keep-alive line names niwa;
 #      `--run successor` is still a usage error that leaves the Run section
 #      as it was, and the record holding the row reads back; the run's compat
-#      reads 4;
+#      reads 5;
 #   2. the successor's opener, started from another Claude session with the
 #      brief's tokens in its args file and --dispatched-by naming the
 #      predecessor, prints outcome=continued and predecessor=<run>, only

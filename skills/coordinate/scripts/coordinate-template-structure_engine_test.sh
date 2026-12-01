@@ -111,10 +111,13 @@ BADCHECK=$(jq -r --argjson skip "$DISPATCH_STATES" '.states | to_entries[] | sel
 # states, reconcile_pass (a takeover's handover) and the two end states
 # (rotation_end and roadmap_close_step, a finish), each carrying its capture,
 # and it can't move a run. Only roadmap_close_step, whose only gate it is,
-# reads it, because koto compiles a gate only when a transition routes on it:
-# there every read is exit_code 0 or -1 (a gate that didn't finish), and each
-# transition reading 0 has a twin reading -1 with the same target, evidence
-# and assignments, so either outcome lands in the same place.
+# reads it, because koto refuses a state none of whose gates a transition
+# routes on (short of --allow-legacy-gates, which would make the capture a
+# pass/block gate): there every read is exit_code 0 or -1 (a gate that didn't
+# finish), and each transition reading 0 has a twin reading -1 with the same
+# target, evidence and assignments, so either outcome lands in the same place.
+# In every other state that carries it, another gate is routed and no
+# transition reads it.
 CUTGATE=$(jq -r '[.states | to_entries[] | select(.value.gates.cut_capture != null) | .key] | sort | join(" ")' "$J")
 [ "$CUTGATE" = "pick_facts reconcile_pass roadmap_close_step rotation_end take_report" ] \
     && pass "cut_capture sits on pick_facts, take_report, reconcile_pass, rotation_end and roadmap_close_step only" \
@@ -139,6 +142,13 @@ CUTPAIR=$(jq -r '.states.roadmap_close_step.transitions as $t
 [ "$CUTPAIR" = "gates.cut_capture.exit_code=-1 gates.cut_capture.exit_code=0|2|2 2" ] \
     && pass "  ... each read 0 and -1 in a twin pair with the same target, evidence and assignments" \
     || fail "  ... each read 0 and -1 in a twin pair with the same target, evidence and assignments" "$CUTPAIR"
+# Each pair, exactly: the state has four transitions, every one reads
+# cut_capture, and each target's two read exit_code 0 and -1, one each.
+CUTTWIN=$(jq -r '.states.roadmap_close_step.transitions
+    | "\(length)|" + ([group_by(.target)[] | "\(.[0].target):\([.[] | (.when // {})["gates.cut_capture.exit_code"]] | sort | map(tostring) | join(","))"] | join(" "))' "$J")
+[ "$CUTTWIN" = "4|done:-1,0 done_handed_over:-1,0" ] \
+    && pass "  ... the four are done and done_handed_over, each on exit_code 0 and -1 once" \
+    || fail "  ... the four are done and done_handed_over, each on exit_code 0 and -1 once" "$CUTTWIN"
 
 # The dispatch path's action states: no polling or confirmation, every gate
 # overridable: false, and each gate the one the design names.

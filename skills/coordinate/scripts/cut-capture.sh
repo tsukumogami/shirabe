@@ -404,7 +404,10 @@ cc_gate() {
         [[ "$psess" =~ $RE_CLAUDE_ID ]] || return 0
         t=$(cc_transcript "$psess") || return 0
         events=$(cc_log "$pred") || return 0
-        after=$(cc_transcript "$caller") || after=""
+        # Either transcript missing sends nothing and writes no ledger, so a
+        # later pass, once the caller's transcript exists, still sends the
+        # handover with the rest.
+        after=$(cc_transcript "$caller") || return 0
         cc_compute "$t" "$events" takeover "$psess" "$d/workspace" "$HOME" "${TMPDIR:-/tmp}" \
             "$after" "$caller" "$lin" >"$d/cuts" || return 0
     else

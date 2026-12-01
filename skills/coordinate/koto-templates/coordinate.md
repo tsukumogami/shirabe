@@ -2252,8 +2252,10 @@ states:
         description: closed where the posture permits closing; handed_over after handing the close to your reviewer.
     gates:
       # The same command as rotation_end's: sends the session's last cuts and
-      # its finish cut, once. It is this state's only gate, and koto compiles
-      # a gate only when a transition routes on it. The script always exits 0;
+      # its finish cut, once. It is this state's only gate, and koto refuses a
+      # state none of whose gates a transition routes on, unless compiled with
+      # --allow-legacy-gates, which would make it a pass/block gate and let a
+      # failed capture block the close. The script always exits 0;
       # koto gives a gate that didn't finish (timed out, failed to start, lost)
       # exit_code -1. So each step's transition comes twice, for 0 and for -1,
       # both to the same end: the capture never decides where the run goes.
