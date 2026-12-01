@@ -1399,7 +1399,7 @@ koto template, so they take the full panel themselves.
    land step can check its chain; a worker whose fix carried seats runs a
    fresh round for land, as today.
 7. **The land step.** `review-level.sh recompute` for code levels, the
-   code-level minimum rows, the `level-mismatch` refusal,
+   code-level minimum rows, the code-level `level-mismatch` refusal,
    `audit-skipped`, step 4b with the chain sum and the `full`-floor
    re-checks, and the checklist. It needs Phases 5 and 6. Until it ships,
    the land step keeps its three-seat minimum for code rounds, so no light
