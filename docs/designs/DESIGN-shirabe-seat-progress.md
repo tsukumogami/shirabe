@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The seat dashboard document shows each seat's holder, unit, workflow state
   and last koto write, but not what a seat running work-on, execute, deliver,
@@ -11,13 +11,42 @@ problem: |
   This design decides how those cells are derived from what the skills
   already record in koto, without any agent writing anything new for the
   view, and how a cell that may be stale says so.
+decision: |
+  The cells are new facts in the dashboard document's next revision, built by
+  its one producer and redacted once. Each cell has one owning source: what a
+  seat is doing now comes from its own log, and the next step and the need
+  from the newest statement. Every value carries a mark: verified when a
+  GitHub-reading gate or action stood behind it, recorded when the
+  coordinator wrote it, claim otherwise. Staleness is read from the log's
+  own order, so a snapshot the record has moved past says when it was taken
+  and that it may be stale. A display table compiled into the producer, and
+  tested both ways against the shipped templates, maps states and gates to
+  shown names and hides internal steps. A per-template alias table turns each
+  skill's pull request keys into one produced list. "Blocked on" and the
+  count of open questions waiting on a person come from a new koto crate read
+  of questions and stay blank, saying why, until that read ships. No
+  template or script changes.
+rationale: |
+  Reading only what koto already holds keeps the constraint that agents
+  write nothing new and their koto calls cost what they did, and the log's
+  own order is the one clock that tells a frozen snapshot from a current one
+  without a GitHub read. A compiled table with a two-way test catches a
+  template change on the pull request that makes it, where a convention or a
+  template field would drift or add work to the agent. Waiting on koto's own
+  question read, rather than counting the coordinator's rows or scanning the
+  store, keeps a passed-up question counted once and keeps the producer free
+  of koto subprocesses. The cost is two blank cells until a koto release
+  carries the read, and a revision of the document every client has to
+  accept.
+upstream: docs/prds/PRD-shirabe-dashboard-read.md
+user_visible_surface: true
 ---
 
 # DESIGN: Seat progress for the workflow skills
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
