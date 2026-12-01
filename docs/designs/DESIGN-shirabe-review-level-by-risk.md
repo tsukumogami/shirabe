@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   /work-on's light review level almost never fires. The shipped rules let a
   change reach it only when every path is documentation or a test, every
@@ -51,7 +51,7 @@ rationale: |
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
