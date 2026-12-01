@@ -26,6 +26,10 @@ In Progress
 
 Absorbed [BRIEF-local-signoff](docs/briefs/BRIEF-local-signoff.md); carried in Absorbed Brief.
 
+Amended during design: R25 now sends a pull request that changes the gate's
+own files to the full hosted run, and R27 says where the stricter required
+check differs from today's.
+
 ## Absorbed Brief
 
 The feature exists because a test run on a contributor's machine can't be
@@ -300,7 +304,11 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
   and linux-bound units are skipped on hosted runners. With only a valid
   `signoff/macos`, neutral units are skipped. A per-platform unit's leg is
   skipped only by its own platform's signoff. Units declared under R15 and jobs
-  declared hosted-only are never skipped by a signoff.
+  declared hosted-only are never skipped by a signoff. A pull request that
+  changes the gate's own files (a workflow file, the map, or a script or
+  configuration file the gate reads) gets the full hosted run whatever signoff
+  it carries, because a local run can't show that such a change works on
+  hosted runners.
 - **R26. One required check, and it is a GitHub Actions job.** The check that
   branch protection requires is a hosted job, never a signoff status. It passes
   only when the job that decides validity succeeded and every pull-request job
@@ -310,7 +318,10 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
   cancelled job fails it. Every pull-request job is among the jobs it checks.
 - **R27. No signoff means the full hosted run.** A pull request from a fork,
   and any pull request without a valid signoff, runs every hosted job that runs
-  today, and the required check gives the result it gives today.
+  today, and the required check gives the result it gives today for every run
+  in which each job ended in success or failure. A run with a cancelled job,
+  or a job skipped for a reason not on R26's list, fails the check where today
+  it passes.
 - **R28. The default branch always gets a full hosted run.** No job is skipped
   on a push to the default branch.
 - **R29. Dormant until the maintainer enables it.** After the gate merges and
@@ -477,7 +488,9 @@ is R1 to R20; the **gate** is R21 to R33 and applies to koto only.
 - [ ] With the gate enabled, a maintainer pull request carrying only a valid
       `signoff/macos` skips the neutral units and runs every linux-bound unit;
       one carrying a valid `signoff/linux` skips neutral and linux-bound units;
-      in both, the dependency audit and every hosted-only job run. A fixture
+      in both, the dependency audit and every hosted-only job run. A signed
+      pull request that changes a workflow file, the map or a gate script runs
+      every job. A fixture
       with a per-platform unit shows its Linux leg skipped only under
       `signoff/linux` and its macOS leg only under `signoff/macos`. (R25)
 - [ ] The required-check logic, exercised with fixtures, fails for: a skipped
