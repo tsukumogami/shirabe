@@ -10,6 +10,33 @@ problem: |
   that load. Nothing records a local pass in a form CI can trust, so neither
   side can stand down for the other, and the route rules that send a change
   local were written for a world where the hosted run always follows.
+decision: |
+  Every check gets one place to run, chosen before anything starts. work-on's
+  route places each command: coverage units run through local-ci.sh with a
+  signoff only where the gate will honour it, commands a pull-request job
+  already runs go to hosted CI, and commands no job runs stay local. A local
+  pass is recorded with the signoff and gate the local-signoff work designs
+  in #2322, built on as written. The one decision taken about that work is
+  its scope: the gate applies in any repository that enables it, not in koto
+  alone. Five other changes to #2322's design are written proposals (post
+  before push, gate scripts from shirabe, renumbered post exits, koto's suite
+  pool as the one host count, a dedicated signer); each states what holds
+  until it is taken or declined, and the phases that need it wait for it. A
+  repository with no verification map verifies on hosted CI, or on its own
+  test entry point when it has no checks (#2362). A read-only checker,
+  verified-once.sh, shows per head whether a change ran once.
+rationale: |
+  Hosted macOS capacity is the scarce resource, and koto runs no macOS job on
+  pull requests, so a koto-only gate spares neither of the 2 hosted macOS
+  runners; the gate has to reach shirabe and niwa, the step #2322's PRD left
+  to a later decision against measured waits, and the gate's phases go ahead
+  only when the baseline meets that PRD's figure. Changing #2322's own
+  decisions here would leave two documents disagreeing about one gate, so
+  every other change goes to that work as a proposal, and the first four
+  phases need none of them. Every doubt resolves hosted, so a failure costs
+  hosted time but never skips a check. Per-check placement beats a whole-run
+  route because Linux-bound units already split any run on a macOS host, and
+  a checker that joins both sides is the only way to see a double run.
 upstream: docs/prds/PRD-lighter-work-on-runs.md
 decision_provenance: inline-resolved
 ---
@@ -200,14 +227,10 @@ a gate in shirabe (Implementation Approach, Phase 6).
 `shirabe-local-ci-record/v1` record #2348 writes; and `decide`'s run summary.
 This design asks for the record to carry the post's outcome too.
 
-**Who signs.** As written, #2322's gate accepts a status only when the
-configured maintainer account created it, compared by account id (its PRD's
-R24). GitHub records which account created a status, not which credential, so
-that check accepts a status from any of the maintainer's credentials. This
-design proposes a dedicated signer in its place (Proposals to the
-local-signoff work, under Decision Outcome); until that work takes or declines
-it, the maintainer-account rule holds, and Security Considerations states what
-follows from it.
+**Who signs, the delivery and the order.** #2322's as written: the
+maintainer-account rule (its PRD's R24), the gate's scripts in each gated
+repository's own tree, and its test, promote, post order. Proposals 5, 2 and 1
+under Decision Outcome would change each, and say what holds until then.
 
 **The job condition.** #2322's class conditions already start with
 `!cancelled()` and compare `decide`'s outputs with `'true'`, so a failed or
@@ -225,14 +248,6 @@ shirabe, niwa once its macOS leg is its own job, tsuku, koto. A job can only
 coverable workflow each one calls `decide`, ends in its own aggregator, and
 drops its workflow-level path filter, or that required check would never
 report. That follows from the extension, and this design asks #2322 for it.
-
-**Delivery.** As written, #2322's gate scripts (`signoff-decide.sh`,
-`required-check.sh`, `release-guard.sh`) live in koto's own tree beside its
-gate config. Extended under this decision, each adopting repository carries
-the same files in its own tree, starting with shirabe. This design proposes
-shipping them once, from shirabe, as reusable workflows called by full commit
-id; until that is taken or declined, they are per repository. Either way
-`docs/guides/signoff-gate.md` holds the maintainer procedure.
 
 **What a macOS host signs.** Only the platform it is. #2322's runner already
 refuses to post a context for a platform it isn't running on; this design asks
@@ -252,16 +267,6 @@ configured maintainer; and the default-branch push run and daily macOS floor
 run, which run everything. This design asks for three more gate paths: the
 runner pin, `.github/actions/**`, and dependency manifests and lock files,
 which pull in code nobody reviewed line by line.
-
-**Order.** As written, #2322's runner tests the commit on a ref that starts no
-hosted run, the commit is then promoted to the pull request head, and the
-runner waits up to 600 seconds for the head to match before it posts; `decide`
-re-reads statuses for 30 seconds by default to cover the gap. This design
-builds on that order. It proposes posting to the tested commit as soon as the
-test passes, before the commit reaches the pull request, so every run of the
-head finds the status already there; until that is taken or declined, a
-signoff that arrives after `decide` finished leaves that run's covered jobs
-running, which is a second run of them and never a skipped check.
 
 On a maintainer pull request that passes locally and touches no gate path,
 shirabe's four slices (two waves on the 2 hosted runners today) and niwa's leg
