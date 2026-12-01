@@ -1518,7 +1518,7 @@ done)
     # ITEM leaves it in place.
     KEEP=verdict-owed
     if [ "${OWED_ANSWER_WRITER:-}" != 1 ]; then
-        [ "$KIND" != owed-answer ] || refuse "an owed-answer row leaves Work only through owed-answer.sh: --retry once koto holds the answer, or --end with a reason"
+        [ "$KIND" != owed-answer ] || refuse "an owed-answer row leaves Work only through owed-answer.sh, by its retry once the answer is recorded or by its end with a reason"
         KEEP="verdict-owed owed-answer"
     fi
     # --who (only beside --kind holding) narrows it to that worker's row.
