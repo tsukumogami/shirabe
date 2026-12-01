@@ -140,8 +140,8 @@ cat "$IN" > "$F" 2> /dev/null || refuse "the input can't be read"
 # the facts.
 DATED='' STALE=0
 if [ -n "$SESSION" ]; then
-    PH=$("$KOTO" context history "$SESSION" coord/pick.json </dev/null 2>/dev/null) || refuse "koto can't read $SESSION's coord/pick.json history"
-    MH=$("$KOTO" context history "$SESSION" record/meta </dev/null 2>/dev/null) || refuse "koto can't read $SESSION's record/meta history"
+    PH=$("$KOTO" context history "$SESSION" coord/pick.json </dev/null) || refuse "koto can't read $SESSION's coord/pick.json history"
+    MH=$("$KOTO" context history "$SESSION" record/meta </dev/null) || refuse "koto can't read $SESSION's record/meta history"
     if command -v sha256sum > /dev/null 2>&1; then SUM=$(sha256sum < "$F"); else SUM=$(shasum -a 256 < "$F"); fi
     SUM=${SUM%% *}
     DATING=$(jq -nr --argjson ph "$PH" --argjson mh "$MH" --arg sum "$SUM" --arg s "$SESSION" '
