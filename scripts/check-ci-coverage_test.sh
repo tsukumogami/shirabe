@@ -52,6 +52,7 @@
 #                          the step's own shell is the one reported
 #   container-job          a job container on a unit that declares none
 #   container-differs      a job container that is not the unit's image
+#   container-unit-only    a unit that declares a container, on a job with none
 #   services-job           a job with services beside a matched step
 #   local-action           a `uses: ./...` step in a job that is not hosted-only
 #   setup-no-version       a setup action with no `-version` key
@@ -264,6 +265,7 @@ expect_finding shell-step-over-default "rule 2" "job lint" "shell: pwsh" "the st
 # A job's container is the unit's, and a unit has no service beside it.
 expect_finding container-job "rule 2" "job lint" "unit lint" "ghcr.io/example/build:latest" "no container"
 expect_finding container-differs "rule 2" "job lint" "unit lint" "sha256:2222" "sha256:1111"
+expect_finding container-unit-only "rule 2" "job lint" "unit lint" "no container" "declares the container" "sha256:1111"
 expect_pass container-declared
 expect_finding services-job "rule 2" "job lint" "unit lint" "services" "db"
 expect_finding local-action "rule 2" "job lint" "step 2" "./.github/actions/prepare" "local action"
@@ -292,7 +294,8 @@ for name in uncovered-script unit-not-run neutral-macos per-platform-no-macos \
     setup-version-differs uses-only-job no-unit-job trigger-pull-request-target \
     trigger-merge-group env-unit-only env-local-ci-only shell-job-default \
     shell-workflow-default shell-step-over-default container-job container-differs \
-    services-job local-action setup-no-version setup-version-file matrix-expression; do
+    container-unit-only services-job local-action setup-no-version setup-version-file \
+    matrix-expression; do
     run_case "$name"
     count=$(printf '%s\n' "$OUT" | grep -c '^check-ci-coverage: rule ')
     if [ "$count" -eq 1 ]; then

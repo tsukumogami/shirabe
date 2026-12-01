@@ -45,7 +45,8 @@
 #      is given, and the step has no shell, neither its own `shell` nor a
 #      `defaults.run.shell` of its job or its workflow. The job of such a
 #      step has no `services`, and no `container` but the image the unit
-#      declares in its own `container`. A setup action
+#      declares in its own `container`; a unit that declares one has no job
+#      that runs it without. A setup action
 #      (`uses: <owner>/setup-<tool>`) has a pin for that tool in the map's
 #      `tools`, at the version it asks for; one with no `-version` key, or
 #      one that reads the version from a file (a `-version-file` key), is a
@@ -210,7 +211,14 @@ def list: if . == null then "none" else tojson end;
              | ($map.units[] | select(.id == $id)) as $u
              | select($u.container == null or $u.container != $j.container.image)
              | "rule 2: \($at): runs unit \($id) in the container \($j.container.image // "(no image)"), and unit \($id) declares \(if $u.container == null then "no container" else "the container " + $u.container end)"
-           else empty end),
+           # The other direction: the local run starts the unit in the image
+           # it declares, and this job starts it on the runner itself.
+           else
+             $ids[] as $id
+             | ($map.units[] | select(.id == $id)) as $u
+             | select($u.container != null)
+             | "rule 2: \($at): runs unit \($id) with no container, and unit \($id) declares the container \($u.container), which a local run starts it in"
+           end),
           (if (.services | length) > 0 and ($ids | length) > 0 then
              "rule 2: \($at): runs \($ids | map("unit " + .) | join(", ")) beside services (\(.services | join(", "))); a unit is started with no service beside it"
            else empty end)),

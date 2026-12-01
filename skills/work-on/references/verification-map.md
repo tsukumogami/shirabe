@@ -316,7 +316,9 @@ is a finding.
      a `defaults.run.shell` of its job or its workflow (the step's wins over the job's,
      which wins over the workflow's, and the finding says which one it was);
    - the job has no `services`, and no `container` unless the unit's `container` is that
-     same image, whether the job writes `container: <image>` or `container: {image: ...}`;
+     same image, whether the job writes `container: <image>` or `container: {image: ...}`.
+     The rule reads both ways: a unit that declares a `container` is a finding on a job
+     that has none, since the local run starts it in the image and the job does not;
    - a setup action in the job (`uses: <owner>/setup-<tool>`) has a pin in `tools` named
      for the tool, or for the tool with a version suffix (`python3` for `python`), and the
      version the action asks for is the pin's or a leading part of it. The version is
