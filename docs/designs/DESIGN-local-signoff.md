@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The verification-map supervisor in shirabe runs a path-selected handful of
   commands in an agent's working tree under a workflow session, and koto's
@@ -10,14 +10,36 @@ problem: |
   which hosted check each local command equals. Without that, a local result
   can't predict the hosted one, and a signoff status built on it would vouch for
   a different run.
+decision: |
+  shirabe gets a standalone bash runner, built on code extracted from the
+  supervisor, that tests a pushed commit from a throwaway clone merged with the
+  default branch under a clean-slate environment; koto uses it at a pinned
+  commit. Each repository's map declares coverage units as script invocations
+  with a platform class, and a drift check holds workflows and map together by
+  script path. In koto only, the runner posts per-platform signoff statuses
+  through the GitHub API, a deciding job turns them into two outputs behind a
+  repository variable, coverable jobs skip on fixed class conditions, a scripted
+  required check justifies every skip from the map, and a guard keeps releases
+  off commits without a successful full run.
+rationale: |
+  Declaring units as argument arrays makes equality a mechanical comparison, so
+  the drift check, the runner and the gate all read one declaration and nothing
+  keeps a list of job names that the concurrent workflow consolidation could
+  break. Bash on the supervisor's extracted code keeps about 7,000 lines of
+  tests and the 3.2 floor. The gate keeps the paths that can grant a skip short
+  (an event check, a variable no pull request can set, a status read) and puts
+  the parser only where an error rejects a skip, so every failure falls toward
+  the full hosted run. Workflow edits stay mechanical and late.
 upstream: docs/prds/PRD-local-signoff.md
+user_visible_surface: true
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Local signoff
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
