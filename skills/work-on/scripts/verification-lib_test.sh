@@ -16,6 +16,10 @@
 # Bash 3.2: no associative arrays, no mapfile.
 
 set -uo pipefail
+# The last section puts a stand-in koto on PATH to show the library never
+# calls it. The guard keeps a real koto, were one reached, off the caller's
+# store.
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 LIB="$SCRIPT_DIR/verification-lib.sh"
@@ -37,7 +41,7 @@ cleanup() {
     for p in $LEFT_PIDS; do kill -KILL "$p" 2>/dev/null; done
     rm -rf "$WORKDIR"
 }
-trap cleanup EXIT
+ktg_on_exit cleanup
 
 # alive <pid>: 0 while the process exists.
 alive() { kill -0 "$1" 2>/dev/null; }
