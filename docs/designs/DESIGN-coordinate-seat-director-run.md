@@ -45,13 +45,13 @@ Proposed
 
 ## Context and Problem Statement
 
-The director-manager-split roadmap, Milestone 15, sets the outcome: "The
+The milestone this design serves sets the outcome: "The
 merge seat runs on koto with the director role in its record, which is what
 it returns to after a compaction; when it is succeeded, at the fallback, its
 successor launches as a director, starts from that run and reports as a
 director; and the exemption Milestone 14 made for the seat's lineage is gone,
 so no coordinator dispatch in the workspace, the seat's included, is accepted
-without a role." Under Left open it names three questions for a design: how
+without a role." It leaves three questions open for a design: how
 the seat runs on koto; who merges lane worker pull requests under a director,
 a director land path or merge grants for lanes; and how the seat keeps
 merging while its run won't tick. tsukumogami/shirabe#2139 tracks this design.
