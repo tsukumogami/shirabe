@@ -52,11 +52,14 @@ gone() {
 
 echo "--- sourcing"
 # A fresh shell with no supervisor variable set: nothing on either output.
-SOURCED=$(env -i PATH="$PATH" bash -c '. "$1"' _ "$LIB" 2>&1)
+# --norc and the closed standard input keep the fresh shell from reading a
+# system startup file, which bash does for a command string when its input
+# is a network connection, as a remote run's is.
+SOURCED=$(env -i PATH="$PATH" bash --norc -c '. "$1"' _ "$LIB" 2>&1 </dev/null)
 RC=$?
 if [ "$RC" -eq 0 ] && [ -z "$SOURCED" ]; then pass "sourcing alone in a fresh shell exits 0 and prints nothing"
 else fail "sourcing alone: rc $RC, output [$SOURCED]"; fi
-SOURCED=$(env -i PATH="$PATH" bash -uc '. "$1"' _ "$LIB" 2>&1)
+SOURCED=$(env -i PATH="$PATH" bash --norc -uc '. "$1"' _ "$LIB" 2>&1 </dev/null)
 RC=$?
 if [ "$RC" -eq 0 ] && [ -z "$SOURCED" ]; then pass "sourcing under set -u exits 0 and prints nothing"
 else fail "sourcing under set -u: rc $RC, output [$SOURCED]"; fi
@@ -114,8 +117,8 @@ refused() {
         fail "$1: rc $rc, out [$out], stderr [$(cat "$WORKDIR/load.err")]; wanted rc 1 naming [$3]"
     fi
 }
-jq '.schema = "shirabe-verification-map/v2"' "$MAPS/good.json" > "$MAPS/v2.json"
-refused "another schema string" "$MAPS/v2.json" "schema is not shirabe-verification-map/v1"
+jq '.schema = "shirabe-verification-map/v0"' "$MAPS/good.json" > "$MAPS/other.json"
+refused "another schema string" "$MAPS/other.json" "schema is not shirabe-verification-map/v1"
 jq 'del(.schema)' "$MAPS/good.json" > "$MAPS/noschema.json"
 refused "a map with no schema" "$MAPS/noschema.json" "schema is not shirabe-verification-map/v1"
 jq '.entries[0].commands = ["nope"]' "$MAPS/good.json" > "$MAPS/undefined.json"
@@ -132,7 +135,7 @@ WHY=$(verification_map_validate "$(cat "$MAPS/good.json")")
 RC=$?
 if [ "$RC" -eq 0 ] && [ -z "$WHY" ]; then pass "validating a good map returns 0 and prints nothing"
 else fail "validating a good map: rc $RC, [$WHY]"; fi
-WHY=$(verification_map_validate "$(cat "$MAPS/v2.json")")
+WHY=$(verification_map_validate "$(cat "$MAPS/other.json")")
 RC=$?
 if [ "$RC" -eq 1 ] && [ "$WHY" = "schema is not shirabe-verification-map/v1" ]; then
     pass "validating another schema returns 1 with the reason alone"
@@ -161,7 +164,7 @@ selects "falls through to the default for a path no entry matches" '["README.md"
 selects "adds the default beside an entry when one path matches nothing" '["src/a.c", "README.md"]' \
     '[.invocations[].check] == ["unit", "fallback"]'
 selects "selects nothing for no changed path" '[]' '.invocations == [] and .attended == []'
-SEL=$(verification_map_select "$(cat "$MAPS/v2.json")" '["src/a.c"]')
+SEL=$(verification_map_select "$(cat "$MAPS/other.json")" '["src/a.c"]')
 RC=$?
 if [ "$RC" -eq 0 ] && [ "$(printf '%s' "$SEL" | jq -r '.error')" = "schema is not shirabe-verification-map/v1" ]; then
     pass "the selector answers a refused map with its error, exit 0"
@@ -365,14 +368,14 @@ else
 fi
 # shellcheck disable=SC2016 # the script is the inner shell's, read as written
 OUT=$(cd "$BARE" && env -i PATH="$STUBS:$PATH" HOME="$BARE_HOME" GIT_CEILING_DIRECTORIES="$WORKDIR" \
-    bash -uc '
+    bash --norc -uc '
         . "$1" || exit 90
         map=$(verification_map_load "$2") || exit 91
         sel=$(verification_map_select "$map" "[\"src/a.c\"]") || exit 92
         printf "%s\n" "$sel" | jq -r ".invocations[0].check"
         verification_exec 30 64 "$3" "$4" one || exit 93
         cat "$3"
-    ' _ "$LIB" "$MAPS/good.json" "$WORKDIR/bare.log" "$BIN/args.sh" 2>"$WORKDIR/bare.err")
+    ' _ "$LIB" "$MAPS/good.json" "$WORKDIR/bare.log" "$BIN/args.sh" 2>"$WORKDIR/bare.err" </dev/null)
 RC=$?
 WANT="unit
 count=1
@@ -392,6 +395,53 @@ else fail "it called koto: $(cat "$WORKDIR/koto.calls")"; fi
 
 echo "--- the supervisor reads the map and runs commands through the library"
 SUP="$SCRIPT_DIR/run-verification.sh"
+
+# The supervisor finds the library beside itself. A plugin root that links the
+# supervisor alone has none, and there it is read from beside the file the
+# link names, by an absolute link or a relative one. A root holding a copy of
+# the supervisor and no library has nowhere to read it from, and says so.
+# No arguments: the supervisor prints its usage and exits 2 once it has
+# loaded what it sources, so anything else on stderr is a failed load.
+# stand_in <dir>: a plugin scripts directory with the one other file the
+# supervisor sources before the library.
+stand_in() {
+    mkdir -p "$1" && ln -s "$SCRIPT_DIR/verification-eligibility.sh" "$1/verification-eligibility.sh"
+}
+# loads <label> <supervisor path>
+loads() {
+    local err rc
+    err=$("$2" 2>&1 >/dev/null)
+    rc=$?
+    if [ "$rc" -eq 2 ] && printf '%s' "$err" | grep -q '^Usage: run-verification.sh' \
+        && ! printf '%s' "$err" | grep -q 'verification-lib'; then
+        pass "the supervisor loads the library $1"
+    else
+        fail "$1: rc $rc, stderr [$err]"
+    fi
+}
+loads "from beside itself" "$SUP"
+stand_in "$WORKDIR/linked"
+ln -s "$SUP" "$WORKDIR/linked/run-verification.sh"
+loads "through an absolute link, in a root that has none" "$WORKDIR/linked/run-verification.sh"
+# A relative link is resolved from the directory the link is in. The work
+# directory may sit on another volume than the checkout, where no relative
+# path reaches it, so this root links to a second root that holds the library.
+stand_in "$WORKDIR/real"
+ln -s "$SUP" "$WORKDIR/real/run-verification.sh"
+ln -s "$LIB" "$WORKDIR/real/verification-lib.sh"
+stand_in "$WORKDIR/relative"
+ln -s ../real/run-verification.sh "$WORKDIR/relative/run-verification.sh"
+loads "through a relative link" "$WORKDIR/relative/run-verification.sh"
+stand_in "$WORKDIR/copied"
+cp "$SUP" "$WORKDIR/copied/run-verification.sh"
+ERR=$("$WORKDIR/copied/run-verification.sh" 2>&1 >/dev/null)
+RC=$?
+if [ "$RC" -eq 2 ] && printf '%s' "$ERR" | grep -q 'run-verification: cannot load verification-lib.sh'; then
+    pass "a copied supervisor with no library beside it stops, saying so"
+else
+    fail "a copied supervisor with no library: rc $RC, stderr [$ERR]"
+fi
+
 if grep -q '^\. "\$LIB_DIR/verification-lib.sh" ||' "$SUP"; then
     pass "run-verification.sh sources verification-lib.sh"
 else

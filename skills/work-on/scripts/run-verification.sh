@@ -1228,11 +1228,10 @@ supervise() {
         else
             unset SHIRABE_VERIFY_BASE
         fi
-        # Where the command leaves its suite summary. Exported for this one
-        # command, and gone before the next thing the supervisor starts.
-        export SHIRABE_SUITE_SUMMARY="$sumf"
-        verification_exec "$limit" "$maxp" "$log" "${argv[@]}"
-        unset SHIRABE_SUITE_SUMMARY
+        # Where the command leaves its suite summary: set for this one call,
+        # so the command inherits it and the supervisor's own environment
+        # stays as it was.
+        SHIRABE_SUITE_SUMMARY=$sumf verification_exec "$limit" "$maxp" "$log" "${argv[@]}"
         pid=$VL_PID; status=$VL_STATUS; timed_out=$VL_TIMED_OUT; runaway=$VL_RUNAWAY
         suites=$(suites_of "$sumf")
         outcome=$(outcome_of "$status" "$timed_out" "$runaway" "$suites" "$form" "$log")
