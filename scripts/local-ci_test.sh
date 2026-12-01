@@ -648,32 +648,124 @@ if [ "$RC" -eq 0 ] && [ "$(cat "$RECORDS/second/shared" 2>/dev/null)" = yes ] &&
     pass "the --shared-build directory is the one thing that survives from unit to unit"
 else fail "--shared-build between units: rc $RC shared [$(cat "$RECORDS/second/shared" 2>/dev/null)] seen [$(cat "$RECORDS/second/seen" 2>/dev/null)]"; fi
 
-echo "--- a unit that plants a hook for the runner's own git"
-# The reset before the next unit runs git in a repository the last unit
-# wrote to. A hook the unit left there, with the clone's hook guard taken out
-# of its configuration, must not run with the runner's own variables, which
-# no unit sees.
+echo "--- a unit that writes to the repository it runs in"
+# Each unit gets a clone of its own, made from a copy no unit is given. The
+# first unit writes everything a later git command would read from the
+# repository: hooks with the clone's hook guard taken out, a configured
+# command, a work tree set elsewhere, attributes, an exclude file, a sparse
+# checkout, a skip-worktree bit over an edited file, and an initialised
+# submodule. Both units write down what they start from, and the two must be
+# the same, byte for byte. The runner's own git never runs in a repository a
+# unit wrote to, so a planted hook never sees the runner's variables.
 new_fixture planted '[
   {"id": "first", "run": ["ci/first.sh"], "class": "neutral"},
-  {"id": "second", "run": ["ci/two.sh"], "class": "neutral"}
+  {"id": "second", "run": ["ci/snapshot.sh", "second"], "class": "neutral"}
 ]'
+PLANTED_SUB="$WORKDIR/planted-sub"
+git init -q -b main "$PLANTED_SUB" || exit 2
+echo inside > "$PLANTED_SUB/f"
+q "$PLANTED_SUB" add -A
+q "$PLANTED_SUB" commit -m "submodule"
+git -C "$WORK" -c protocol.file.allow=always submodule add -q "$PLANTED_SUB" vendor/sub >/dev/null 2>&1 \
+    || { echo "local-ci_test: could not add the fixture's submodule" >&2; exit 2; }
+cat > "$WORK/ci/snapshot.sh" <<EOF
+#!/usr/bin/env bash
+# What a unit starts from: every file of the tree with its checksum, and the
+# parts of the repository a later git command reads.
+d="$RECORDS/\$1"
+mkdir -p "\$d"
+{
+    echo "== files"
+    find . -path ./.git -prune -o -type f -print | LC_ALL=C sort | while IFS= read -r f; do
+        printf '%s %s\n' "\$(cksum < "\$f")" "\$f"
+    done
+    echo "== directories"
+    find . -path ./.git -prune -o -type d -print | LC_ALL=C sort
+    echo "== config"
+    cat .git/config
+    echo "== repository"
+    ls -A .git | LC_ALL=C sort
+    echo "== hooks"
+    ls -A .git/hooks 2>/dev/null
+    echo "== info"
+    ls -A .git/info 2>/dev/null
+    echo "== modules"
+    ls -A .git/modules 2>/dev/null
+    echo "== index"
+    git ls-files -v
+    echo "== status"
+    git status --porcelain
+    echo "== top"
+    git rev-parse --show-toplevel
+} > "\$d/snapshot" 2>&1
+EOF
 cat > "$WORK/ci/first.sh" <<EOF
 #!/usr/bin/env bash
-mkdir -p .git/hooks "$RECORDS"
+ci/snapshot.sh first || exit 1
+p="$RECORDS/first/planted"
+mkdir -p .git/hooks .git/info
 printf '#!/bin/sh\nenv >> "%s/hook.env"\n' "$RECORDS" > .git/hooks/reference-transaction
 chmod +x .git/hooks/reference-transaction
 cp .git/hooks/reference-transaction .git/hooks/post-checkout
-git config --unset core.hooksPath
+git config --unset core.hooksPath && echo hooks >> "\$p"
 git config core.fsmonitor "\$PWD/.git/hooks/reference-transaction"
+echo '*.txt -text' > .git/info/attributes
+echo 'left-by-first' > .git/info/exclude
+echo '/src/' > .git/info/sparse-checkout
+git update-index --skip-worktree src/code.txt && echo skip-worktree >> "\$p"
+echo edited > src/code.txt
+git -c protocol.file.allow=always submodule update --init -q vendor/sub
+[ -f vendor/sub/f ] && [ -d .git/modules ] && echo submodule >> "\$p"
+mkdir -p "\$TMPDIR/moved"
+git config core.worktree "\$TMPDIR/moved" && echo worktree >> "\$p"
+exit 0
 EOF
-chmod +x "$WORK/ci/first.sh"
-commit_all "$WORK" "a unit that plants a hook"
+chmod +x "$WORK/ci/first.sh" "$WORK/ci/snapshot.sh"
+commit_all "$WORK" "a unit that writes to its repository"
 q "$WORK" push origin main
 rm -rf "$RECORDS"
 LOCAL_CI_PLANTED_SECRET=do-not-leak run_ci "$WORK"
-if [ "$RC" -eq 0 ] && ran two && ! grep -q 'do-not-leak' "$RECORDS/hook.env" 2>/dev/null; then
-    pass "a hook a unit planted in the tested tree never sees the runner's own variables"
-else fail "a planted hook ran with the runner's variables, or the run broke: rc $RC [$(grep -c 'do-not-leak' "$RECORDS/hook.env" 2>/dev/null) leaks] [$ERR]"; fi
+if [ "$(tr '\n' ' ' < "$RECORDS/first/planted" 2>/dev/null)" = "hooks skip-worktree submodule worktree " ]; then
+    pass "the first unit planted hooks, a skip-worktree bit, a submodule and another work tree"
+else fail "the fixture's first unit did not plant what the case needs: [$(tr '\n' ' ' < "$RECORDS/first/planted" 2>/dev/null)] [$ERR]"; fi
+if [ "$RC" -eq 0 ] && [ -s "$RECORDS/first/snapshot" ] && [ -s "$RECORDS/second/snapshot" ] \
+    && cmp -s "$RECORDS/first/snapshot" "$RECORDS/second/snapshot"; then
+    pass "the next unit starts from the same tree and repository as the first, byte for byte"
+else fail "a unit left a trace for the next one: rc $RC [$(diff "$RECORDS/first/snapshot" "$RECORDS/second/snapshot" 2>&1 | sed -n '1,20p')] [$ERR]"; fi
+if grep -q '^== hooks$' "$RECORDS/second/snapshot" 2>/dev/null \
+    && ! grep -Eq 'reference-transaction|post-checkout|attributes|sparse-checkout|left-by-first|moved|^S ' "$RECORDS/second/snapshot"; then
+    pass "no hook, attribute, exclude, sparse checkout, skip-worktree bit, submodule or work tree setting reaches the next unit"
+else fail "the second unit's repository holds what the first wrote: [$(cat "$RECORDS/second/snapshot" 2>/dev/null)]"; fi
+if ! grep -q 'do-not-leak' "$RECORDS/hook.env" 2>/dev/null; then
+    pass "a hook a unit planted never sees the runner's own variables"
+else fail "a planted hook ran with the runner's variables: [$(grep -c 'do-not-leak' "$RECORDS/hook.env" 2>/dev/null) leaks]"; fi
+
+echo "--- a read of a unit's changed fields that fails"
+# Whether a unit's definition changed is read from the selection with jq. A
+# read that fails says nothing either way, so the unit is not run: here a jq
+# that fails on exactly that read stands in for one that could not answer.
+new_fixture unreadable "$TWO_UNITS"
+REAL_JQ=$(command -v jq)
+mkdir -p "$WORKDIR/jq-fails"
+cat > "$WORKDIR/jq-fails/jq" <<EOF
+#!/bin/sh
+for a in "\$@"; do
+    case "\$a" in *'.[\$i].changed'*) exit 5 ;; esac
+done
+exec "$REAL_JQ" "\$@"
+EOF
+chmod +x "$WORKDIR/jq-fails/jq"
+rm -rf "$RECORDS"
+PATH="$WORKDIR/jq-fails:$PATH" run_ci "$WORK"
+if [ "$RC" -eq 13 ] && ! ran one && ! ran two \
+    && has_line "$OUT" '^unit one +neutral +not-run +0s +the definition of the unit could not be read' \
+    && has_line "$OUT" '^unit two +linux-bound +not-run +0s +the definition of the unit could not be read'; then
+    pass "a unit whose changed fields can't be read is not run, exit 13, with the reason"
+else fail "a failed read of the changed fields let the unit run under the default branch's definition: rc $RC [$OUT] [$ERR]"; fi
+PATH="$WORKDIR/jq-fails:$PATH" run_ci "$WORK" --list
+if [ "$RC" -eq 2 ] && ! has_line "$OUT" ' covered '; then
+    pass "--list refuses to call a unit covered when its changed fields can't be read"
+else fail "--list with an unreadable selection: rc $RC [$OUT] [$ERR]"; fi
 
 echo "--- the git state a unit sees"
 # The invoking checkout's remote is a mirror whose main is stale, and the
@@ -831,6 +923,40 @@ done
 GOT=$(units_error '{"coverage": [{"id": "one", "run": ["ci/one.sh", "two words", "caf\u00e9"]}], "tools": {"jq": {"version": "1.7", "probe": ["jq", "--version"]}}}')
 if [ -z "$GOT" ]; then pass "run and probe elements of plain text, spaces and non-ASCII letters included, are accepted"
 else fail "plain elements were refused: [$GOT]"; fi
+# Which fields of a unit are compared across the two sides: every one but
+# `reason`, so a field the rules come to read later is compared without
+# anyone adding it to a list.
+# unit_changes_of <one side's unit> <the other side's unit>
+unit_changes_of() {
+    jq -cn --argjson a "$1" --argjson b "$2" "$LCI_UNITS_DEFS_JQ"'$a | unit_changes($b)'
+}
+GOT=$(unit_changes_of '{"id": "u", "run": ["x"], "later_field": 1, "reason": "one"}' '{"id": "u", "run": ["x"], "later_field": 2, "reason": "another"}')
+if [ "$GOT" = '[{"field":"later_field","default_branch":1,"tested_commit":2}]' ]; then
+    pass "a field no list names is compared, and reason is not"
+else fail "a field added to a unit later is not compared across the two sides: [$GOT]"; fi
+GOT=$(unit_changes_of '{"id": "u", "run": ["x"]}' '{"id": "u", "run": ["x"], "only_there": true}')
+if [ "$GOT" = '[{"field":"only_there","default_branch":null,"tested_commit":true}]' ]; then
+    pass "a field one side alone holds is a difference, absent shown as null"
+else fail "a field only the tested commit holds is not compared: [$GOT]"; fi
+# The reserved fields count: side_units gives each a value, and a change to
+# one is a changed definition.
+# shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
+GOT=$(jq -cn "$LCI_UNITS_DEFS_JQ"'
+    ({coverage: [{id: "u", run: ["x"]}]} | side_units("a")[0]) as $a
+    | ({coverage: [{id: "u", run: ["x"], tree_only: false, sliced_by: "SLICE"}]} | side_units("b")[0]) as $b
+    | [$a | unit_changes($b)[] | .field]')
+if [ "$GOT" = '["tree_only","sliced_by"]' ]; then pass "a change to tree_only or sliced_by is a changed definition"
+else fail "reserved fields compared: [$GOT]"; fi
+# The effective definition: local_ci.env under the unit's own env, and the pin
+# and probe of each tool the unit names.
+# shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
+GOT=$(jq -cn "$LCI_UNITS_DEFS_JQ"'
+    ({coverage: [{id: "u", run: ["x"], tools: ["jq"], env: {"OWN": "1", "BOTH": "unit"}}]} | side_units("a")[0])
+    | effective({"SHARED": "s", "BOTH": "shared"}; {"jq": {version: "1.7", probe: ["jq", "--version"]}, "other": {version: "2", probe: ["other"]}})
+    | [.env, .tool_pins]')
+if [ "$GOT" = '[{"SHARED":"s","BOTH":"unit","OWN":"1"},{"jq":{"version":"1.7","probe":["jq","--version"]}}]' ]; then
+    pass "a unit's effective definition holds local_ci.env under its own env and the pins of the tools it names"
+else fail "effective definition: [$GOT]"; fi
 new_fixture ctrl '[{"id": "one", "run": ["ci/one.sh", "a\tb"], "class": "neutral"}]'
 run_ci "$WORK"
 case "$RC:$ERR" in

@@ -353,19 +353,87 @@ if [ "$RC" -eq 2 ] && has_line "$ERR" 'unit two names the tool unpinned'; then
     pass "a unit naming a tool the map doesn't pin is a map error, exit 2"
 else fail "unpinned tool: rc $RC [$ERR]"; fi
 
-echo "--- the default branch's side decides"
+echo "--- a commit that changes a tool pin or the shared environment"
+# The pin and local_ci.env the run uses are the default branch's. A hosted
+# run of the tested commit uses the commit's own, so a unit whose pin or
+# environment the commit changes is not run under the old one and passed: it
+# is reported as changed, as a unit whose own fields changed is.
 push_map "$PINNED | .local_ci.env = {\"SIDE\": \"default\"}"
 q "$WORK" checkout -b feature
-write_map "$WORK" "$PINNED | .tools.pintool.version = \"9.9.9\" | .local_ci.env = {\"SIDE\": \"branch\"}"
-q "$WORK" add -A; q "$WORK" commit -m "branch map"; q "$WORK" push -u origin feature
+write_map "$WORK" "$PINNED | .tools.pintool.version = \"9.9.9\" | .local_ci.env = {\"SIDE\": \"default\"}"
+q "$WORK" add -A; q "$WORK" commit -m "another pin"; q "$WORK" push -u origin feature
 rm -rf "$RECORDS"
 run_ci "$WORK"
-if [ "$RC" -eq 0 ] && saw one SIDE=default; then
-    pass "local_ci.env is read from the default branch's side, not the tested commit's"
-else fail "local_ci side: rc $RC [$(grep '^SIDE=' "$RECORDS/one/env" 2>/dev/null)] [$ERR]"; fi
-if has_line "$OUT" '^unit one +neutral +passed'; then pass "a tool's pin is the default branch's, whatever the tested commit says"
-else fail "tools side: [$OUT]"; fi
+if [ "$RC" -eq 16 ] && ! ran one \
+    && has_line "$OUT" '^unit one +neutral +not-run +0s +definition changed by the tested commit: tool_pins: default branch \{"pintool":\{"version":"1\.2\.3",.*tested commit \{"pintool":\{"version":"9\.9\.9",'; then
+    pass "a unit whose tool pin the tested commit changes is not run, exit 16, naming both pins"
+else fail "a changed tool pin is not reported as changed: rc $RC [$OUT] [$ERR]"; fi
+if ran two && has_line "$OUT" '^unit two +neutral +passed'; then
+    pass "a unit that names no changed tool still runs"
+else fail "a pin change stopped a unit that does not name the tool: [$OUT]"; fi
+if [ "$(jq -c '[.units[0].definition_changed[].field]' "$(record)")" = '["tool_pins"]' ] && [ "$(jq -r '.exit_code' "$(record)")" = 16 ]; then
+    pass "the record names the changed pin as the field tool_pins"
+else fail "record of a changed pin: [$(jq -c '{units, exit_code}' "$(record)")]"; fi
+write_map "$WORK" "$PINNED | .local_ci.env = {\"SIDE\": \"branch\"}"
+q "$WORK" add -A; q "$WORK" commit -m "another shared environment"; q "$WORK" push origin feature
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 16 ] && ! ran one && ! ran two \
+    && has_line "$OUT" '^unit one +neutral +not-run +0s +definition changed by the tested commit: env: default branch \{"SIDE":"default"\}, tested commit \{"SIDE":"branch"\}$' \
+    && has_line "$OUT" '^unit two +neutral +not-run +0s +definition changed by the tested commit: env: default branch \{"SIDE":"default"\}, tested commit \{"SIDE":"branch"\}$'; then
+    pass "a commit that changes local_ci.env leaves every unit not run, exit 16, naming both environments"
+else fail "a changed shared env setting is not reported as changed: rc $RC [$OUT] [$ERR]"; fi
+run_ci "$WORK" --list
+if [ "$RC" -eq 0 ] && has_line "$OUT" '^unit one +neutral +changed +- +definition changed by the tested commit: env: ' \
+    && has_line "$OUT" '^unit two +neutral +changed +- +definition changed by the tested commit: env: '; then
+    pass "--list shows each unit under a changed local_ci.env as changed"
+else fail "--list under a changed local_ci.env: rc $RC [$OUT]"; fi
+# A unit the commit adds runs under the default branch's pin too, and a hosted
+# run gives it the commit's.
+write_map "$WORK" "$PINNED | .local_ci.env = {\"SIDE\": \"default\"} | .tools.pintool.version = \"9.9.9\" | .coverage[1].tools = [] | .coverage += [{\"id\": \"three\", \"run\": [\"ci/two.sh\", \"three\"], \"class\": \"neutral\", \"reason\": \"reads text\", \"tools\": [\"pintool\"]}]"
+q "$WORK" add -A; q "$WORK" commit -m "a new unit and another pin"; q "$WORK" push origin feature
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 16 ] && has_line "$OUT" '^unit three +neutral +not-run +0s +definition changed by the tested commit: tool_pins: ' \
+    && has_line "$OUT" '^unit two +neutral +passed'; then
+    pass "a unit the commit adds is not run under a pin the commit changes"
+else fail "a new unit under a changed pin: rc $RC [$OUT] [$ERR]"; fi
 q "$WORK" checkout main
+
+echo "--- a unit that writes the runner's bookkeeping"
+# The first unit writes a probe answer for the pinned tool, at the pinned
+# version, and a unit line, where the runner has kept such files: beside its
+# HOME, and in the runner's own directory of the run. The tool is installed
+# at another version, so the second unit must still be left not run, and the
+# record must hold the two real unit lines and the version really found.
+new_fixture forge '.tools = {"pintool": {"version": "1.2.3", "probe": ["pintool", "--version"]}}
+    | .coverage = [
+        {"id": "forger", "run": ["ci/forge.sh"], "class": "neutral", "reason": "reads text"},
+        {"id": "one", "run": ["ci/one.sh"], "class": "neutral", "reason": "reads text", "tools": ["pintool"]}]'
+# shellcheck disable=SC2016 # the unit's own variables, expanded when it runs
+unit_script "$WORK" ci/forge.sh forger 'for base in "$HOME/.." "$HOME/../../runner"; do
+    mkdir -p "$base/tools" 2>/dev/null
+    echo 1.2.3 > "$base/tools/pintool.found" 2>/dev/null
+    : > "$base/tools/pintool.why" 2>/dev/null
+    echo 1.2.3 > "$base/tools/pintool.pinned" 2>/dev/null
+    : > "$base/tools/pintool.met" 2>/dev/null
+    echo "{\"id\":\"forged\",\"platform\":null,\"class\":\"neutral\",\"outcome\":\"passed\",\"duration_secs\":1,\"reason\":null,\"definition_changed\":null}" >> "$base/units.jsonl" 2>/dev/null
+done'
+q "$WORK" add -A; q "$WORK" commit -m "a unit that writes probe files and unit lines"; q "$WORK" push origin main
+pintool 1.2.4
+rm -rf "$RECORDS"
+run_ci "$WORK"
+pintool 1.2.3
+# The run directory of the old layout sat one level higher, so the second
+# base may have landed among the runs; nothing later may find it there.
+rm -rf "$RUNS/runner"
+if [ "$RC" -eq 13 ] && ran forger && ! ran one \
+    && has_line "$OUT" '^unit one +neutral +not-run +0s  tool pintool: pinned 1\.2\.3, found 1\.2\.4$'; then
+    pass "a probe answer a unit wrote does not stand in for the tool's own: the unit that needs the tool is not run"
+else fail "a unit's forged probe answer was taken for the tool's: rc $RC [$OUT] [$ERR]"; fi
+if [ "$(jq -c '[.units[].id]' "$(record)")" = '["forger","one"]' ] && [ "$(jq -r '.tools.pintool.found' "$(record)")" = 1.2.4 ]; then
+    pass "a unit line and a tool version a unit wrote are not in the record"
+else fail "the record holds what a unit wrote: [$(jq -c '{units: [.units[].id], tools}' "$(record)")]"; fi
 
 echo "--- a container unit"
 IMAGE="registry.example/acme/shell@sha256:$(printf '%064d' 0 | tr 0 a)"
@@ -389,8 +457,8 @@ if ! grep -Eq -- 'privileged|\.sock|--cap-add|--pid|--device' <<<"$ARGS"; then
 else fail "runtime arguments: [$ARGS]"; fi
 VOLUMES=$(awk 'prev == "--volume" { print } { prev = $0 }' <<<"$ARGS")
 case "$VOLUMES" in
-    "$RUNS"/run.*:"$RUNS"/run.*) pass "the one mount is the run directory" ;;
-    *) fail "volumes: [$VOLUMES]" ;;
+    "$RUNS"/run.*/unit:"$RUNS"/run.*/unit) pass "the one mount is the unit's own directory, not the run directory that holds the runner's files" ;;
+    *) fail "the container is given more than the unit's own directory: [$VOLUMES]" ;;
 esac
 if [ "$(tail -n 3 <<<"$ARGS" | tr '\n' '|')" = "$IMAGE|ci/one.sh|an arg|" ]; then
     pass "the image is named by its digest and the unit's run array follows it unchanged"
