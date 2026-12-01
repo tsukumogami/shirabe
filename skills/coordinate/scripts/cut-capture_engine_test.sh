@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# cut-capture_engine_test.sh -- the cut_capture gate on a real coordinate run.
+# cut-capture_engine_test.sh -- the cut_capture gates on a real coordinate run.
 #
 # A stub sender sits on the discovery path scripts/emit-event.sh checks and
 # appends each event it receives, one line per call, to a file under HOME.
@@ -495,11 +495,11 @@ fi
 unset CLAUDE_CODE_SESSION_ID
 CJ=$(koto template compile "$TPL" 2>/dev/null)
 if [ -n "$CJ" ] && [ -f "$CJ" ]; then
-    jq -e '(.states.rotation_end.gates.cut_capture.command // null) as $r
-           | $r != null and (.states.roadmap_close_step.gates.cut_capture.command // null) == $r' "$CJ" >/dev/null \
-        && ok "7: roadmap_close_step's cut_capture command equals rotation_end's" \
-        || bad "7: roadmap_close_step's cut_capture command equals rotation_end's" \
-            "$(jq -c '[.states.rotation_end.gates.cut_capture.command, .states.roadmap_close_step.gates.cut_capture.command]' "$CJ")"
+    jq -e '(.states.rotation_end.gates.cut_capture_close.command // null) as $r
+           | $r != null and (.states.roadmap_close_step.gates.cut_capture_close.command // null) == $r' "$CJ" >/dev/null \
+        && ok "7: roadmap_close_step's cut_capture_close command equals rotation_end's" \
+        || bad "7: roadmap_close_step's cut_capture_close command equals rotation_end's" \
+            "$(jq -c '[.states.rotation_end.gates.cut_capture_close.command, .states.roadmap_close_step.gates.cut_capture_close.command]' "$CJ")"
 else
     bad "7: the template compiles" "$CJ"
 fi

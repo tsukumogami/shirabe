@@ -23,14 +23,14 @@ event computed from the session transcript and the koto event log, so a reader
 on any machine can see what filled each cut, why, and what grew. The work adds
 `cut-breakdown.jq`, `cut-classes.tsv` and `cut-capture.sh` under
 `skills/coordinate/scripts/`, a `coordinator-cut` scope in
-`scripts/emit-event.sh`, informational `cut_capture` gates in the coordinate
+`scripts/emit-event.sh`, informational cut capture gates in the coordinate
 template, a reap call from `unit-removed.sh record`, and a reference page with
 the backend queries.
 
 ## Decomposition Strategy
 
 Walking skeleton. Step 1 crosses every integration the design adds on one
-saved compaction: the `cut_capture` gates on `pick_facts` and `take_report`,
+saved compaction: the `cut_capture_loop` gates on `pick_facts` and `take_report`,
 the loop's two read states and the design's two compaction triggers, run
 `cut-capture.sh gate`, which reads the ledger, finds the pending cut in the
 transcript, computes a minimal record with `cut-breakdown.jq`, sends it
@@ -44,7 +44,7 @@ and write the reads down.
 
 ### Step 1: A compaction cut is sent once from the coordinator's loop
 
-**Goal**: The thinnest path from a compaction to one sent record. Both of a coordinate run's loop read states, `pick_facts` and `take_report`, carry an informational `cut_capture` command gate that runs `cut-capture.sh gate`, and whichever of them the compacted session reaches first after the cut sends it. The gate finds the transcript of the session driving the run, sees one `compact_boundary` whose cut id isn't on the `telemetry/cuts-sent` ledger yet, has `cut-capture.sh compute` and `cut-breakdown.jq` turn the transcript and the run's koto event log into one record, sends it through `scripts/emit-event.sh` under the new `coordinator-cut` scope and kind `cut`, and writes the cut id to the ledger. This step covers only the `compaction` cause and the fields needed to identify and time that one cut, plus its before and after context: `cut.id`, `cut.lineage`, `cut.session`, `cut.cause`, `cut.form`, `cut.capture`, `cut.at`, `cut.context_before` and `cut.context_after`. Class splits, items and labels, the other cut kinds and triggers, the stale-run check, and the deadline and retry record are hard-coded or left out, and later steps add them.
+**Goal**: The thinnest path from a compaction to one sent record. Both of a coordinate run's loop read states, `pick_facts` and `take_report`, carry an informational `cut_capture_loop` command gate that runs `cut-capture.sh gate`, and whichever of them the compacted session reaches first after the cut sends it. The gate finds the transcript of the session driving the run, sees one `compact_boundary` whose cut id isn't on the `telemetry/cuts-sent` ledger yet, has `cut-capture.sh compute` and `cut-breakdown.jq` turn the transcript and the run's koto event log into one record, sends it through `scripts/emit-event.sh` under the new `coordinator-cut` scope and kind `cut`, and writes the cut id to the ledger. This step covers only the `compaction` cause and the fields needed to identify and time that one cut, plus its before and after context: `cut.id`, `cut.lineage`, `cut.session`, `cut.cause`, `cut.form`, `cut.capture`, `cut.at`, `cut.context_before` and `cut.context_after`. Class splits, items and labels, the other cut kinds and triggers, the stale-run check, and the deadline and retry record are hard-coded or left out, and later steps add them.
 
 **Acceptance Criteria**:
 
@@ -291,7 +291,7 @@ Both test files end with `0 failed` and exit 0. Every `cmp` and every `diff` pri
 
 ### Step 4: Handovers and finishes are sent by the step that owns them
 
-**Goal**: A handover and a finish each become one record, sent from the state that owns them, and every record's cause comes from one cause order. `reconcile_pass`, `rotation_end` and `roadmap_close_step` each gain an informational `cut_capture` gate. A takeover opens a new koto run (`coordinate-open.sh`'s `koto init <new> --continues <pred> --supersede`), so this step also makes the takeover carry the ledger and has the opener record which Claude sessions started each run. On a takeover, the successor's `reconcile_pass` finds the run it continues, takes the predecessor's agent session from that run's `record/meta.sessions`, and sends that session's last interval as a `handover`. The after figure is the context at the successor's own first turn, and the record names the successor in `cut.successor`. In the same pass it sends any compaction the predecessor never sent. At `rotation_end` and `roadmap_close_step` the driving session sends its own last interval as a `finish`, with no after figure, plus any compaction it hadn't sent yet.
+**Goal**: A handover and a finish each become one record, sent from the state that owns them, and every record's cause comes from one cause order. `reconcile_pass` gains an informational `cut_capture_takeover` gate, and `rotation_end` and `roadmap_close_step` each gain an informational `cut_capture_close` gate. A takeover opens a new koto run (`coordinate-open.sh`'s `koto init <new> --continues <pred> --supersede`), so this step also makes the takeover carry the ledger and has the opener record which Claude sessions started each run. On a takeover, the successor's `reconcile_pass` finds the run it continues, takes the predecessor's agent session from that run's `record/meta.sessions`, and sends that session's last interval as a `handover`. The after figure is the context at the successor's own first turn, and the record names the successor in `cut.successor`. In the same pass it sends any compaction the predecessor never sent. At `rotation_end` and `roadmap_close_step` the driving session sends its own last interval as a `finish`, with no after figure, plus any compaction it hadn't sent yet.
 
 `cut-capture.sh compute` learns `--capture takeover` and `--capture close`. For those two it prints, after the compaction cuts, one session-end cut whose id is the next number after the session's compactions. It also applies the cause order to every cut. A compaction is `context-limit` when its `compact_boundary` has `compactMetadata.trigger` exactly `auto`, and `compaction` otherwise. A handover is always `handover`, and a `finish` applies only to the session-end cut.
 
@@ -317,18 +317,20 @@ This step adds no crash, no reap, no stale-run check, no deadline and no `cut.br
   - A resume writes nothing.
   - `cut-capture.sh gate` reads `record/meta.lineage` and passes it to `compute` as `--lineage` in every mode, `loop` included. With no id-shaped value stored, it passes nothing and the run's own header id stands in. The capture never runs `chain-start`.
 - [ ] A carried run's empty ledger is stated in plain words. The first gate pass, in any mode, that finds no `telemetry/cuts-sent` in a run whose `record/meta.sessions` holds an entry written before the run opened writes `telemetry/ledger-note` once, holding exactly: `This run's cut ledger started empty when it was carried from an earlier run; cuts sent before then are not listed here.` A later pass, or a run with a ledger, a fresh run or a takeover (whose ledger the fence carried), writes no note. The gate still prints nothing.
-- [ ] The template gains three `cut_capture` command gates, each `overridable: false`, and each beside the state's existing gates. Each is read by no transition, except `roadmap_close_step`'s: that state has no other gate, so transitions read it on each exit code the gate can end with (0, -1, 1, 126, 127, 137 and 143) for each step value, fourteen in all, every one to the step's own target, as the DESIGN records:
+- [ ] The template gains three command gates, `cut_capture_takeover` on `reconcile_pass` and `cut_capture_close` on the two end states, each `overridable: false`, and each beside the state's existing gates. Each is read by no transition, except `roadmap_close_step`'s: that state has no other gate, so transitions read it on each exit code the gate can end with (0, -1, 1, 126, 127, 137 and 143) for each step value, fourteen in all, every one to the step's own target, as the DESIGN records:
   - `reconcile_pass`: `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}" --capture takeover`
   - `rotation_end` and `roadmap_close_step`: the same command with `--capture close`.
 
-  The `pick_facts` and `take_report` gates are unchanged, and a gate given no `--capture` runs as `loop`. `wait` still has no action and no gate.
+  The `pick_facts` and `take_report` gates keep their command, under the name `cut_capture_loop`, and a gate given no `--capture` runs as `loop`. `wait` still has no action and no gate.
 
-  Amended during implementation. The criterion first said every new gate is read by no transition. koto refuses a state none of whose gates a transition routes on, unless the template is compiled with `--allow-legacy-gates`. That flag would make the capture a pass/block gate, so a failed capture would block the close. That rule is inferred from these compiles under `koto 0.44.1 (2303c56)`. In each, `notwins` is the template with `roadmap_close_step`'s two transitions reading no `gates.cut_capture` clause:
-  - `koto template compile coordinate.md` exits 0, and `roadmap_close_step` compiles with `cut_capture` and fourteen reading transitions, `done` and `done_handed_over` each on 0, -1, 1, 126, 127, 137 and 143.
+  Amended during implementation: step 1's gate was named `cut_capture`, and the first cut of this step reused the name on all five states. `scripts/validate-template-mermaid.sh` check 4 refuses one gate name with different commands within a template, on purpose (its own test: "A gate name repeated within one template must agree with itself"), so each capture has its own name.
+
+  Amended during implementation. The criterion first said every new gate is read by no transition. koto refuses a state none of whose gates a transition routes on, unless the template is compiled with `--allow-legacy-gates`. That flag would make the capture a pass/block gate, so a failed capture would block the close. That rule is inferred from these compiles under `koto 0.44.1 (2303c56)`. In each, `notwins` is the template with `roadmap_close_step`'s two transitions reading no `gates.cut_capture` clause (measured before the rename, under the name `cut_capture`):
+  - `koto template compile coordinate.md` exits 0, and `roadmap_close_step` compiles with `cut_capture_close` and fourteen reading transitions, `done` and `done_handed_over` each on 0, -1, 1, 126, 127, 137 and 143.
   - `koto template compile notwins.md` exits 1: `validation error: state "roadmap_close_step": gate "cut_capture" has no gates.* routing`.
   - `koto template compile --allow-legacy-gates notwins.md` exits 0, with `warning: state "roadmap_close_step": gate "cut_capture" has no gates.* routing (legacy behavior)`.
 
-  In `pick_facts`, `reconcile_pass`, `rotation_end` and `take_report`, another gate is routed, and `cut_capture` compiles there read by no transition.
+  In `pick_facts`, `reconcile_pass`, `rotation_end` and `take_report`, another gate is routed, and the cut capture gate compiles there read by no transition.
 
   The codes were first only 0 and -1. koto 0.44.1 matches an exit code by exact equality and has no catch-all, so a capture ending with any unlisted code would leave the close waiting. The script now runs its capture in a subshell and always exits 0; the other codes are koto's (-1 for a timeout, a wait error or a spawn failure; 1 for a process killed by a signal) and `/bin/sh`'s (126 and 127 when the script can't start; 128+n when it is killed by signal n, 137 and 143 listed). Other signals remain a known gap until koto has a catch-all match.
 - [ ] `cut-capture.sh gate` takes `--capture <loop|takeover|close>`, with `loop` as the default. Any other value, like any other unknown argument, exits 0 and sends nothing.
@@ -479,7 +481,7 @@ Every test file ends with `0 failed` and exits 0, and both checks exit 0. Every 
    1. Take a discipline-scope run with driver P and the `compaction` transcript at `P.jsonl`, `CLAUDE_CODE_SESSION_ID=P`. Bring it to `wait`, which sends `P:1` and `P:2` through its loop.
    2. The `end` event takes it to `rotation_end`. Assert the stub then received one more record, `P:3`, with cause `finish`, form `finish`, capture `close`, and no `cut.context_after`. The transition taken out of `wait` is the one taken with no gate.
    3. A tick with no evidence at `rotation_end` sends nothing more.
-   4. For `roadmap_close_step`, assert that the compiled template's `cut_capture` gate command there equals `rotation_end`'s.
+   4. For `roadmap_close_step`, assert that the compiled template's `cut_capture_close` gate command there equals `rotation_end`'s.
 
 8. **A carried run's empty ledger:** carry a run with driver P, whose ledger holds `P:1`, into run C through the opener's carry, with `CLAUDE_CODE_SESSION_ID=Q`. Assert that C holds no `telemetry/cuts-sent`, that its `record/meta.lineage` equals the first run's, and that C's first pass through `pick_facts` writes `telemetry/ledger-note` with exactly the sentence above. A second pass leaves the note byte-identical. A fresh run's first pass, and case 5's run B, write no note.
 

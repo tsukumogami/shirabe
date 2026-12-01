@@ -10,7 +10,7 @@ problem: |
   why it was cut, or which sources grow from one cut to the next.
 decision: |
   Each cut is sent by the first step that runs after it and owns its cause:
-  informational `cut_capture` gates in the coordinator's read states for a
+  informational cut capture gates in the coordinator's read states for a
   compaction, the successor's takeover for a handover, the closing states for
   a finish, and niwa's reap or a stale-run check for a crash. One script,
   `cut-capture.sh`, computes every cut not yet on the run's ledger from the
@@ -150,7 +150,7 @@ exists:
 
 - **Compaction**: the compacted session's next pass through the loop's read
   states, `pick_facts` and `take_report`, through an informational gate
-  `cut_capture` that always exits 0 and that no transition reads. The `wait`
+  `cut_capture_loop` that always exits 0 and that no transition reads. The `wait`
   hub stays as it is, with no action and no gate, so an idle tick still
   appends nothing to the log.
 - **Handover**: the successor's `reconcile_pass`, in the new run the takeover
@@ -523,7 +523,7 @@ writes: the Claude sessions that have started the run.
 
 - **`skills/coordinate/scripts/cut-capture.sh`**, the entry point, with three
   modes:
-  - `cut-capture.sh gate --session <koto session>`: run by the `cut_capture`
+  - `cut-capture.sh gate --session <koto session>`: run by the cut capture
     gates. `--session` is the coordinator's koto session name, which the
     gate's template variable already holds; the agent session driving it is
     `CLAUDE_CODE_SESSION_ID`, checked as Key Interfaces says. Sends the pending compaction cuts of the session driving the run (in
@@ -555,9 +555,11 @@ writes: the Claude sessions that have started the run.
   holds the list of known programs a command label may name and the deny
   patterns for secret-looking file names.
 - **`skills/coordinate/koto-templates/coordinate.md`**: an informational
-  `cut_capture` command gate on `pick_facts`, `take_report`,
-  `reconcile_pass`, `rotation_end` and `roadmap_close_step`. `wait` is left
-  alone.
+  command gate on `pick_facts` and `take_report` (`cut_capture_loop`),
+  `reconcile_pass` (`cut_capture_takeover`), and `rotation_end` and
+  `roadmap_close_step` (`cut_capture_close`). Each capture has its own gate
+  name because `scripts/validate-template-mermaid.sh` holds one gate name to
+  one command within a template. `wait` is left alone.
 - **`skills/coordinate/scripts/coordinate-open.sh`**: the takeover's `koto
   init` adds `--carry telemetry/`, every start appends the caller's Claude
   session id to `record/meta.sessions`, and an open or continue with no
@@ -758,7 +760,7 @@ Deliverables:
 ### Phase 3: The triggers
 
 The `gate` and `reap` modes with the ledger and the stale-run check; the
-`cut_capture` gates in the coordinate template; the takeover's ledger carry
+cut capture gates in the coordinate template; the takeover's ledger carry
 and the session list in `coordinate-open.sh`; the call from
 `unit-removed.sh record`. Depends on phases 1 and 2; its live sends also
 wait on the allow-list rows Phase 2 names, which land outside this

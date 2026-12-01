@@ -48,10 +48,12 @@
 # control character or `..` is skipped. No workspace-context.md above <dir>
 # prints nothing; repos always exits 0 once its arguments parse.
 #
-# gate is the cut_capture gate. It always exits 0 and prints nothing, so the
+# gate is the cut_capture_loop, cut_capture_takeover and cut_capture_close
+# gate, one name per --capture. It always exits 0 and prints nothing, so the
 # capture never decides where a run goes: only roadmap_close_step reads it,
-# with each step's transition twinned on 0 and -1 to the same target, since
-# koto refuses a state none of whose gates a transition routes on. Every step
+# with each step's transition listed once per code the gate can end with (0,
+# -1, 1, 126, 127, 137, 143), all to the same target, since koto refuses a
+# state none of whose gates a transition routes on. Every step
 # that can't go on stops quietly; a --capture outside loop, takeover and close
 # does nothing. --capture loop,
 # the default, is the gate on the loop read states (pick_facts and

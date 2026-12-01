@@ -361,7 +361,7 @@ states:
       # Informational: on a takeover's successor, sends the predecessor's
       # last cuts and its handover cut, once. It always exits 0 and prints
       # nothing, and no transition reads it.
-      cut_capture:
+      cut_capture_takeover:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}" --capture takeover'
         overridable: false
@@ -459,7 +459,7 @@ states:
         overridable: false
       # Informational: sends a context cut the session hasn't sent yet. It
       # always exits 0 and prints nothing, and no transition reads it.
-      cut_capture:
+      cut_capture_loop:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}"'
         overridable: false
@@ -955,7 +955,7 @@ states:
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/report-source.sh" --session "{{SESSION_NAME}}"'
         overridable: false
       # Informational, as on pick_facts: no transition reads it.
-      cut_capture:
+      cut_capture_loop:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}"'
         overridable: false
@@ -2269,7 +2269,7 @@ states:
       # SIGKILL (the OOM killer), 143 for SIGTERM. Any other signal (129 HUP,
       # 130 INT, 134 ABRT, 139 SEGV) still leaves the close waiting, until
       # koto has a catch-all match.
-      cut_capture:
+      cut_capture_close:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}" --capture close'
         overridable: false
@@ -2277,85 +2277,85 @@ states:
       - target: done
         when:
           step: closed
-          gates.cut_capture.exit_code: 0
+          gates.cut_capture_close.exit_code: 0
         context_assignments:
           outcome: closed
       - target: done
         when:
           step: closed
-          gates.cut_capture.exit_code: -1
+          gates.cut_capture_close.exit_code: -1
         context_assignments:
           outcome: closed
       - target: done
         when:
           step: closed
-          gates.cut_capture.exit_code: 1
+          gates.cut_capture_close.exit_code: 1
         context_assignments:
           outcome: closed
       - target: done
         when:
           step: closed
-          gates.cut_capture.exit_code: 126
+          gates.cut_capture_close.exit_code: 126
         context_assignments:
           outcome: closed
       - target: done
         when:
           step: closed
-          gates.cut_capture.exit_code: 127
+          gates.cut_capture_close.exit_code: 127
         context_assignments:
           outcome: closed
       - target: done
         when:
           step: closed
-          gates.cut_capture.exit_code: 137
+          gates.cut_capture_close.exit_code: 137
         context_assignments:
           outcome: closed
       - target: done
         when:
           step: closed
-          gates.cut_capture.exit_code: 143
+          gates.cut_capture_close.exit_code: 143
         context_assignments:
           outcome: closed
       - target: done_handed_over
         when:
           step: handed_over
-          gates.cut_capture.exit_code: 0
+          gates.cut_capture_close.exit_code: 0
         context_assignments:
           outcome: handed-over
       - target: done_handed_over
         when:
           step: handed_over
-          gates.cut_capture.exit_code: -1
+          gates.cut_capture_close.exit_code: -1
         context_assignments:
           outcome: handed-over
       - target: done_handed_over
         when:
           step: handed_over
-          gates.cut_capture.exit_code: 1
+          gates.cut_capture_close.exit_code: 1
         context_assignments:
           outcome: handed-over
       - target: done_handed_over
         when:
           step: handed_over
-          gates.cut_capture.exit_code: 126
+          gates.cut_capture_close.exit_code: 126
         context_assignments:
           outcome: handed-over
       - target: done_handed_over
         when:
           step: handed_over
-          gates.cut_capture.exit_code: 127
+          gates.cut_capture_close.exit_code: 127
         context_assignments:
           outcome: handed-over
       - target: done_handed_over
         when:
           step: handed_over
-          gates.cut_capture.exit_code: 137
+          gates.cut_capture_close.exit_code: 137
         context_assignments:
           outcome: handed-over
       - target: done_handed_over
         when:
           step: handed_over
-          gates.cut_capture.exit_code: 143
+          gates.cut_capture_close.exit_code: 143
         context_assignments:
           outcome: handed-over
 
@@ -2379,7 +2379,7 @@ states:
       # Informational: sends the session's last cuts and its finish cut,
       # once. It always exits 0 and prints nothing, and no transition reads
       # it; roadmap_close_step carries the same command.
-      cut_capture:
+      cut_capture_close:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}" --capture close'
         overridable: false

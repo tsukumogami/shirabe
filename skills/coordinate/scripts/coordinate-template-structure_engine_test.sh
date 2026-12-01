@@ -5,8 +5,9 @@
 # Proves the check-state contract holds for every state with a default action:
 # no accepts block (evidence can't skip the read), no polling or confirmation,
 # every gate overridable: false, the only command gate is coord-verdict.sh over
-# the state's own capture (save the informational cut_capture gate, which sits
-# on pick_facts and take_report only and no transition reads), and a context gate appears only on a decider
+# the state's own capture (save the informational cut_capture_loop,
+# cut_capture_takeover and cut_capture_close gates, pinned below), and a
+# context gate appears only on a decider
 # input's key (context-exists), or on coord/pick.json, the facts pick_facts
 # cuts the pick decider's input, coord/pick_slice.json, from. One command gate
 # reads another state's capture on purpose:
@@ -68,7 +69,7 @@ GOT=$(jq -r '.states | keys[]' "$J" | sort | tr '\n' ' ' | sed 's/ $//')
 
 # The GitHub record's states and its store choice are gone, and a rotation's
 # end and a roadmap's close no longer pass through a close-out on GitHub.
-# A close comes seven times, once for each code cut_capture can end with
+# A close comes seven times, once for each code cut_capture_close can end with
 # (0, -1, 1, 126, 127, 137 and 143), all ending the run as closed.
 GONE=$(jq -r '[(.states | keys[] | select(test("^(record_move|predecessor_(handoff|close|step|done|handed_over)|rotation_(close|step|done))$"))),
                (.variables // {} | keys[] | select(. == "STORE"))] | .[]' "$J")
@@ -98,7 +99,7 @@ BADCHECK=$(jq -r --argjson skip "$DISPATCH_STATES" '.states | to_entries[] | sel
           elif $s == "report_questions" and .key == "report_holding" then
             (if (.value.command | test("coord-verdict\\.sh\" --session \"\\{\\{SESSION_NAME\\}\\}\" --state report_facts --capture \"\\{\\{REPORT\\}\\}\"")) then empty
              else "\($s).\(.key): not coord-verdict over report_facts\u0027 capture" end)
-          elif .key == "cut_capture" then
+          elif (.key | test("^cut_capture_(loop|takeover|close)$")) then
             (if .value.type == "command" and (.value.command | test("^\"\\{\\{PLUGIN_ROOT\\}\\}/skills/coordinate/scripts/cut-capture\\.sh\" gate --session \"\\{\\{SESSION_NAME\\}\\}\"( --capture (takeover|close))?$")) then empty
              else "\($s).\(.key): not cut-capture.sh gate over its own session" end)
           elif .value.type == "command" and ((.value.command | test("coord-verdict\\.sh\" --session \"\\{\\{SESSION_NAME\\}\\}\" --state " + $s + " --capture \"\\{\\{" + $cap + "\\}\\}\"")) | not) then "\($s).\(.key): not coord-verdict over its own capture"
@@ -107,10 +108,13 @@ BADCHECK=$(jq -r --argjson skip "$DISPATCH_STATES" '.states | to_entries[] | sel
           else empty end) ] | .[]' "$J")
 [ -z "$BADCHECK" ] && pass "every check state keeps the contract" || fail "every check state keeps the contract" "$BADCHECK"
 
-# The cut_capture gate is informational: it sits on exactly the two loop read
-# states, reconcile_pass (a takeover's handover) and the two end states
-# (rotation_end and roadmap_close_step, a finish), each carrying its capture,
-# and it can't move a run. Only roadmap_close_step, whose only gate it is,
+# The cut capture gates are informational: cut_capture_loop sits on exactly
+# the two loop read states, cut_capture_takeover on reconcile_pass (a
+# takeover's handover) and cut_capture_close on the two end states
+# (rotation_end and roadmap_close_step, a finish), each named for the capture
+# it carries, and none can move a run. Each capture has its own gate name
+# because scripts/validate-template-mermaid.sh check 4 holds one gate name to
+# one command within a template too. Only roadmap_close_step, whose only gate it is,
 # reads it, because koto refuses a state none of whose gates a transition
 # routes on (short of --allow-legacy-gates, which would make the capture a
 # pass/block gate). koto 0.44.1 has no catch-all match, so there each step's
@@ -122,34 +126,35 @@ BADCHECK=$(jq -r --argjson skip "$DISPATCH_STATES" '.states | to_entries[] | sel
 # the same place.
 # In every other state that carries it, another gate is routed and no
 # transition reads it.
-CUTGATE=$(jq -r '[.states | to_entries[] | select(.value.gates.cut_capture != null) | .key] | sort | join(" ")' "$J")
-[ "$CUTGATE" = "pick_facts reconcile_pass roadmap_close_step rotation_end take_report" ] \
-    && pass "cut_capture sits on pick_facts, take_report, reconcile_pass, rotation_end and roadmap_close_step only" \
-    || fail "cut_capture sits on pick_facts, take_report, reconcile_pass, rotation_end and roadmap_close_step only" "$CUTGATE"
-CUTMODE=$(jq -r '[.states | to_entries[] | select(.value.gates.cut_capture != null) | .key as $s | .value.gates.cut_capture
-    | "\($s):\(if .overridable == false then "" else "overridable," end)\([.command | capture("--capture (?<m>[a-z]+)$") | .m][0] // "loop")"] | sort | join(" ")' "$J")
+CUTGATE=$(jq -r '[.states | to_entries[] | .key as $s | (.value.gates // {}) | keys[] | select(startswith("cut_capture")) | "\($s):\(.)"] | sort | join(" ")' "$J")
+[ "$CUTGATE" = "pick_facts:cut_capture_loop reconcile_pass:cut_capture_takeover roadmap_close_step:cut_capture_close rotation_end:cut_capture_close take_report:cut_capture_loop" ] \
+    && pass "cut_capture_loop sits on pick_facts and take_report, cut_capture_takeover on reconcile_pass, cut_capture_close on rotation_end and roadmap_close_step, and nowhere else" \
+    || fail "cut_capture_loop sits on pick_facts and take_report, cut_capture_takeover on reconcile_pass, cut_capture_close on rotation_end and roadmap_close_step, and nowhere else" "$CUTGATE"
+CUTMODE=$(jq -r '[.states | to_entries[] | .key as $s | (.value.gates // {}) | to_entries[] | select(.key | startswith("cut_capture")) | .key as $g | .value
+    | ([.command | capture("--capture (?<m>[a-z]+)$") | .m][0] // "loop") as $m
+    | "\($s):\(if .overridable == false then "" else "overridable," end)\($m)\(if $g == "cut_capture_" + $m then "" else ",named-" + $g end)"] | sort | join(" ")' "$J")
 [ "$CUTMODE" = "pick_facts:loop reconcile_pass:takeover roadmap_close_step:close rotation_end:close take_report:loop" ] \
-    && pass "each cut_capture gate is overridable: false and carries its state's capture" \
-    || fail "each cut_capture gate is overridable: false and carries its state's capture" "$CUTMODE"
+    && pass "each cut capture gate is overridable: false and carries the capture it is named for" \
+    || fail "each cut capture gate is overridable: false and carries the capture it is named for" "$CUTMODE"
 CUTREAD=$(jq -r '[.states | to_entries[] | .key as $s | (.value.transitions // [])[] | select((.when // {}) | keys | any(startswith("gates.cut_capture"))) | $s] | join(" ")' "$J")
 [ "$CUTREAD" = "$(printf 'roadmap_close_step %.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 | sed 's/ $//')" ] \
-    && pass "only roadmap_close_step's fourteen transitions read cut_capture" \
-    || fail "only roadmap_close_step's fourteen transitions read cut_capture" "$CUTREAD"
-# Each transition, with its cut_capture read taken out, appears exactly seven
+    && pass "only roadmap_close_step's fourteen transitions read cut_capture_close" \
+    || fail "only roadmap_close_step's fourteen transitions read cut_capture_close" "$CUTREAD"
+# Each transition, with its cut_capture_close read taken out, appears exactly seven
 # times, once per code, and the state reads nothing else of it.
 CUTPAIR=$(jq -r '.states.roadmap_close_step.transitions as $t
     | ([$t[] | (.when // {}) | to_entries[] | select(.key | startswith("gates.cut_capture")) | "\(.key)=\(.value)"] | sort | unique | join(" ")) as $reads
     | ([$t[] | {target, when: ((.when // {}) | with_entries(select(.key | startswith("gates.cut_capture") | not))), context_assignments}]
        | group_by(.) | map(length) | unique | join(" ")) as $groups
-    | ([$t[] | (.when // {})["gates.cut_capture.exit_code"]] | group_by(.) | map(length) | join(" ")) as $codes
+    | ([$t[] | (.when // {})["gates.cut_capture_close.exit_code"]] | group_by(.) | map(length) | join(" ")) as $codes
     | "\($reads)|\($groups)|\($codes)"' "$J")
-[ "$CUTPAIR" = "gates.cut_capture.exit_code=-1 gates.cut_capture.exit_code=0 gates.cut_capture.exit_code=1 gates.cut_capture.exit_code=126 gates.cut_capture.exit_code=127 gates.cut_capture.exit_code=137 gates.cut_capture.exit_code=143|7|2 2 2 2 2 2 2" ] \
+[ "$CUTPAIR" = "gates.cut_capture_close.exit_code=-1 gates.cut_capture_close.exit_code=0 gates.cut_capture_close.exit_code=1 gates.cut_capture_close.exit_code=126 gates.cut_capture_close.exit_code=127 gates.cut_capture_close.exit_code=137 gates.cut_capture_close.exit_code=143|7|2 2 2 2 2 2 2" ] \
     && pass "  ... each step read on 0, -1, 1, 126, 127, 137 and 143 with the same target, evidence and assignments" \
     || fail "  ... each step read on 0, -1, 1, 126, 127, 137 and 143 with the same target, evidence and assignments" "$CUTPAIR"
-# Exactly: the state has fourteen transitions, every one reads cut_capture,
+# Exactly: the state has fourteen transitions, every one reads cut_capture_close,
 # and each target's seven read the seven codes, one each.
 CUTTWIN=$(jq -r '.states.roadmap_close_step.transitions
-    | "\(length)|" + ([group_by(.target)[] | "\(.[0].target):\([.[] | (.when // {})["gates.cut_capture.exit_code"]] | sort | map(tostring) | join(","))"] | join(" "))' "$J")
+    | "\(length)|" + ([group_by(.target)[] | "\(.[0].target):\([.[] | (.when // {})["gates.cut_capture_close.exit_code"]] | sort | map(tostring) | join(","))"] | join(" "))' "$J")
 [ "$CUTTWIN" = "14|done:-1,0,1,126,127,137,143 done_handed_over:-1,0,1,126,127,137,143" ] \
     && pass "  ... the fourteen are done and done_handed_over, each on 0, -1, 1, 126, 127, 137 and 143 once" \
     || fail "  ... the fourteen are done and done_handed_over, each on 0, -1, 1, 126, 127, 137 and 143 once" "$CUTTWIN"
