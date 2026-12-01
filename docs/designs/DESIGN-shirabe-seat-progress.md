@@ -1390,7 +1390,7 @@ template, script or skill text changes for this design.
 | Session headers (`template_name`), logs, events (`transitioned`, `directed_transition`, `rewound`, `gate_evaluated` with its outcome, exit code, `reason` and `not_ready`, `context_added` and `context_removed` with their writer, `default_action_executed`), context-key files with writer and time | `koto-session-reader` crate | Yes; shirabe pins the crate at koto v0.42.0, and the installed koto is 0.44.1 | Nothing needed: the step, gates, doing now, produced entries and marks, next step, the coordinator's need and the staleness reasons all run on it |
 | The coordinator's record and snapshots (`record/meta`, `record/holdings`, `record/work`, `record/decisions`, `coord/pick.json`, `coord/need.json`) | crate context-key file reads, as the dashboard design already makes | Yes | Nothing needed |
 | Question records: `escalate` with typed recipient, `need`, `label`, `state`; `readdress`; `answer` (`answered`, `settled`, `withdrawn`) | written by koto and shirabe's skills | Yes, since koto v0.42.0 (shirabe 0.59.0 skills write them); 0.44.1 installed | They exist, but nothing the producer may call reads them |
-| The questions read: a session's raised and passed-up questions with koto's addressee history, current addressee, open state and entry in effect | crate call | No; in no koto release, and no koto issue tracks it yet; it must return what Key Interfaces lists | `blocked_on`, the "passed up to" part, a need taken from a question, and `open_questions_to_person` are null "waits on later work"; the blocked pile's next cell shows the recorded `target` |
+| The questions read: a session's raised and passed-up questions with koto's addressee history, current addressee, open state and entry in effect | crate call | No; in no koto release, tracked as tsukumogami/koto#852; it must return what Key Interfaces lists | `blocked_on`, the "passed up to" part, a need taken from a question, and `open_questions_to_person` are null "waits on later work"; the blocked pile's next cell shows the recorded `target` |
 | A question-keyed lookup of answers and pass-ups | inside the questions read | No; tsukumogami/koto#841 proposes indexing aimed entries by target for koto's own `show` and `list`, which is the index such a lookup would use, not the read itself | As above |
 | `koto decisions open --person`, `--at`, `koto decisions history` | not called | Yes, since koto v0.42.0 | Each is a subprocess that scans every local session |
 | `koto next`'s `questions` array | not called | Yes, since koto v0.42.0 | `koto next` is a tick, a write |
@@ -1545,7 +1545,7 @@ raised, built and tested from in-memory documents with no store. The
 `blocked_on` fact and the count exist from the start, null with "waits on
 later work", so clients see the final shape at once. The koto change for
 the questions read is the long-lead item: it is asked of koto before this
-phase starts, since no koto issue tracks it yet.
+phase starts (tsukumogami/koto#852).
 
 Deliverables:
 - `dashboard/schema.rs` and `dashboard/model.rs` changes; `render_human.rs`
@@ -1739,7 +1739,7 @@ carry such references and are only as safe as what agents wrote.
 ### Negative
 
 - The Blocked-on cells and the count are blank until koto ships a crate
-  questions read that no koto issue tracks yet, and its bounded lookup
+  questions read, tracked as tsukumogami/koto#852, and its bounded lookup
   depends on an index like the one koto#841 proposes.
 - The producer carries four closed tables (display, alias, GitHub-reading
   gates, record-derived snapshots) that must follow five skills' templates.
