@@ -340,6 +340,9 @@ nothing in shirabe has to merge first.
 - [ ] Must deliver: `build-and-test` as the job that builds `shirabe` and holds every non-skill suite, with the verification map already updated, so no later skill-gate change has to touch the map (required by Issue 11).
 - [ ] Must deliver: `scripts/ci/build-and-test.list` with the commands of the former per-skill workflows that were not skill suites moved by name, such as the template compat check (required by Issue 11).
 - [ ] Must deliver: the setup of the floor koto release left untouched and `build-and-test`'s composite-action setup in place, so the floor workflow can be rewritten independently (required by Issue 12).
+- [ ] List entries follow the naming the static list set: an entry answers for a recorded job by carrying its name (the job id when unique in the record, else `<workflow file stem>/<job>`), and a job split into parts is named `<job>@<part>`. A Python entry that imports from the tree sets `PYTHONDONTWRITEBYTECODE` (PRD R3).
+- [ ] Moving a job the record holds with a koto pin or a macOS leg (the contract and ablation jobs) extends the layout guard's `list-conditions` rule so the entry is checked against the recorded condition instead of refused, with a fixture that drops the pin and fails (PRD R4, R16).
+- [ ] `build-and-test` does its setup through `.github/actions/setup-suites` (one tsuku install and one koto install per job, one retry each) and reports every entry as `not run` when setup fails (PRD R7).
 
 **Dependencies**: Issue 9
 
