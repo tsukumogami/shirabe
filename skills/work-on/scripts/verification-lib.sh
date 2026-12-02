@@ -215,6 +215,14 @@ verification_map_load() {
     printf '%s' "$map" | jq -c .
 }
 
+# verification_map_single <id> <argv-json>: a map whose one command, <id>,
+# runs <argv-json> as the default for every changed path. The no-map plan
+# runs a repository's test entry point through it.
+verification_map_single() {
+    jq -nc --arg id "$1" --argjson argv "$2" \
+        '{schema: "shirabe-verification-map/v1", commands: {($id): {run: $argv}}, entries: [], default: [$id]}'
+}
+
 # --- execution: one argument array, its own process group, a deadline -----------
 
 # The running command's process group, empty between commands.

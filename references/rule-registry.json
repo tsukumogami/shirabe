@@ -2425,7 +2425,7 @@
       "summary": "A BRIEF's frontmatter summary disagrees with the section it summarizes",
       "text": {
         "path": "skills/brief/references/phases/phase-4-validate.md",
-        "first": "6. **Frontmatter consistency with body.**",
+        "first": "10. **Frontmatter consistency with body.**",
         "last": "elaborates. Paraphrase is fine; contradiction is not."
       },
       "check": {
@@ -2452,7 +2452,7 @@
         "skills/brief/references/phases/phase-4-validate.md#L235-L238"
       ],
       "aliases": [],
-      "notes": "A document criterion graded per unit in shadow (references/jev-criteria.md, brief-rs-012).",
+      "notes": "A document criterion graded per unit in shadow (references/jev-criteria.md, brief-rs-012). The /brief jury's content-quality seat judges it as item 10.",
       "jev": {
         "state": "untrusted",
         "pairs": [
@@ -3621,7 +3621,7 @@
     },
     {
       "id": "rs-026",
-      "status": "active",
+      "status": "retired",
       "summary": "A BRIEF's frontmatter lacks a required field or carries an invalid status",
       "text": {
         "path": "skills/brief/references/phases/phase-4-validate.md",
@@ -3645,11 +3645,11 @@
       "baseline_keys": [],
       "aliases": [],
       "held_by": "docs/required-fields",
-      "notes": "A jury rubric item: the /brief jury's structural-format seat judges it and returns its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key. held_by names docs/required-fields, the document check that decides the same item, so a fix answering this item's FAIL joins that check."
+      "notes": "Was a jury rubric item: the /brief jury's structural-format seat judged it and returned its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key. held_by names docs/required-fields, the document check that decides the same item, so a fix answering an old FAIL on this item joins that check. Retired: the /brief jury no longer judges it; docs/required-fields decides it at block in the pre-jury check."
     },
     {
       "id": "rs-027",
-      "status": "active",
+      "status": "retired",
       "summary": "A BRIEF required section is missing or out of order",
       "text": {
         "path": "skills/brief/references/phases/phase-4-validate.md",
@@ -3673,11 +3673,11 @@
       "baseline_keys": [],
       "aliases": [],
       "held_by": "docs/required-sections",
-      "notes": "A jury rubric item: the /brief jury's structural-format seat judges it and returns its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key. held_by names docs/required-sections, the document check that decides the same item, so a fix answering this item's FAIL joins that check."
+      "notes": "Was a jury rubric item: the /brief jury's structural-format seat judged it and returned its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key. held_by names docs/required-sections, the document check that decides the same item, so a fix answering an old FAIL on this item joins that check. Retired: the /brief jury no longer judges it; docs/required-sections decides it at block in the pre-jury check."
     },
     {
       "id": "rs-028",
-      "status": "active",
+      "status": "retired",
       "summary": "A BRIEF's body Status line is not the bare frontmatter status word",
       "text": {
         "path": "skills/brief/references/phases/phase-4-validate.md",
@@ -3701,7 +3701,7 @@
       "baseline_keys": [],
       "aliases": [],
       "held_by": "docs/status-matches-body",
-      "notes": "A jury rubric item: the /brief jury's structural-format seat judges it and returns its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key. held_by names docs/status-matches-body, the document check that decides the same item, so a fix answering this item's FAIL joins that check."
+      "notes": "Was a jury rubric item: the /brief jury's structural-format seat judged it and returned its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key. held_by names docs/status-matches-body, the document check that decides the same item, so a fix answering an old FAIL on this item joins that check. Retired: the /brief jury no longer judges it; docs/status-matches-body decides it at block in the pre-jury check."
     },
     {
       "id": "rs-029",
@@ -3709,7 +3709,7 @@
       "summary": "A public BRIEF references a private path, repository, file or issue number",
       "text": {
         "path": "skills/brief/references/phases/phase-4-validate.md",
-        "first": "4. **Public-visibility cleanliness.**",
+        "first": "8. **Public-visibility cleanliness.**",
         "last": "positives are acceptable"
       },
       "check": {
@@ -3728,7 +3728,7 @@
       "withhold": "never",
       "baseline_keys": [],
       "aliases": [],
-      "notes": "A jury rubric item: the /brief jury's structural-format seat judges it and returns its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key."
+      "notes": "A jury rubric item: the /brief jury's content-quality seat judges it as item 8 and returns its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key."
     },
     {
       "id": "rs-030",
@@ -3736,7 +3736,7 @@
       "summary": "A BRIEF section holds placeholder text instead of content",
       "text": {
         "path": "skills/brief/references/phases/phase-4-validate.md",
-        "first": "5. **No placeholders.**",
+        "first": "9. **No placeholders.**",
         "last": "will fill this>\". All required sections must carry real content."
       },
       "check": {
@@ -3755,7 +3755,7 @@
       "withhold": "never",
       "baseline_keys": [],
       "aliases": [],
-      "notes": "A jury rubric item: the /brief jury's structural-format seat judges it and returns its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key."
+      "notes": "A jury rubric item: the /brief jury's content-quality seat judges it as item 9 and returns its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key."
     },
     {
       "id": "rs-031",
@@ -3763,7 +3763,7 @@
       "summary": "A BRIEF past Draft status still has an Open Questions section",
       "text": {
         "path": "skills/brief/references/phases/phase-4-validate.md",
-        "first": "7. **Open Questions is Draft-only (if present).**",
+        "first": "11. **Open Questions is Draft-only (if present).**",
         "last": "Questions."
       },
       "check": {
@@ -3782,7 +3782,7 @@
       "withhold": "never",
       "baseline_keys": [],
       "aliases": [],
-      "notes": "A jury rubric item: the /brief jury's structural-format seat judges it and returns its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key."
+      "notes": "A jury rubric item: the /brief jury's content-quality seat judges it as item 11 and returns its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key."
     },
     {
       "id": "rs-032",
@@ -3790,8 +3790,8 @@
       "summary": "A BRIEF's prose breaks a writing-style rule",
       "text": {
         "path": "skills/brief/references/phases/phase-4-validate.md",
-        "first": "8. **Writing style.** Check the prose against the rules in",
-        "last": "attribution, and flag specific offending phrases."
+        "first": "12. **Writing style a matcher cannot decide.**",
+        "last": "    offending phrase."
       },
       "check": {
         "kind": "none"
@@ -3809,8 +3809,7 @@
       "withhold": "never",
       "baseline_keys": [],
       "aliases": [],
-      "held_by": "prose/banned-word",
-      "notes": "A jury rubric item: the /brief jury's structural-format seat judges it and returns its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key. held_by names prose/banned-word, the document check that decides the same item, so a fix answering this item's FAIL joins that check."
+      "notes": "A jury rubric item: the /brief jury's content-quality seat judges it as item 12 and returns its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key. The item is the writing-style rules no matcher can apply (the judgment_only list); the banned words are prose/banned-word's, which the pre-jury check runs."
     },
     {
       "id": "rs-033",
@@ -4390,7 +4389,7 @@
     },
     {
       "id": "rs-055",
-      "status": "active",
+      "status": "retired",
       "summary": "A design's required sections are missing or out of the canonical order",
       "text": {
         "path": "skills/design/references/phases/phase-6-final-review.md",
@@ -4414,16 +4413,16 @@
       "baseline_keys": [],
       "aliases": [],
       "held_by": "docs/required-sections",
-      "notes": "A jury rubric item: the /design jury's structural-format seat judges it and returns its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key. held_by names docs/required-sections, the document check that decides the same item, so a fix answering this item's FAIL joins that check."
+      "notes": "Was a jury rubric item: the /design jury's structural-format seat judged it and returned its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key. held_by names docs/required-sections, the document check that decides the same item, so a fix answering an old FAIL on this item joins that check. Retired: the /design jury no longer judges it; docs/required-sections decides it at block in the pre-jury check."
     },
     {
       "id": "rs-056",
       "status": "active",
-      "summary": "A design's frontmatter fields are out of order or in the wrong shape",
+      "summary": "A design's frontmatter keys are out of order or a summary key is not a literal block scalar",
       "text": {
-        "path": "skills/design/references/phases/phase-6-final-review.md",
-        "first": "2. Frontmatter field order: does `schema: design/v1` come first, then",
-        "last": "follow in the format reference's order?"
+        "path": "skills/design/references/design-format.md",
+        "first": "A design's frontmatter keys appear in this order:",
+        "last": "the first key out of place as FC24, a notice that changes no exit status."
       },
       "check": {
         "kind": "none"
@@ -4441,16 +4440,17 @@
       "withhold": "never",
       "baseline_keys": [],
       "aliases": [],
-      "notes": "A jury rubric item: the /design jury's structural-format seat judges it and returns its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key."
+      "notes": "Once a /design jury rubric item; no seat judges it now. held_by names design/frontmatter-order, the validator's FC24, which reports keys out of order and a problem, decision, rationale or motivating_context not written as a literal block scalar, as a notice that changes no exit status, so a fix answering an old verdict on this item joins that check. No script or Jev criterion checks it under this id, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key.",
+      "held_by": "design/frontmatter-order"
     },
     {
       "id": "rs-057",
       "status": "active",
-      "summary": "A design section holds content of another document's altitude",
+      "summary": "A design section holds content of another document's altitude, or misses a context-aware section its context calls for",
       "text": {
         "path": "skills/design/references/phases/phase-6-final-review.md",
-        "first": "3. Section-altitude conformance: does each section contain the",
-        "last": "requirements, no PLAN-altitude atomic issues)?"
+        "first": "6. Section-altitude conformance: does each section contain the",
+        "last": "calls for that is missing is a FAIL on document."
       },
       "check": {
         "kind": "none"
@@ -4468,22 +4468,22 @@
       "withhold": "never",
       "baseline_keys": [],
       "aliases": [],
-      "notes": "A jury rubric item: the /design jury's structural-format seat judges it and returns its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key."
+      "notes": "A jury rubric item: the /design jury's architecture seat judges it as question 6, section altitude and the context-aware sections, and returns its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key."
     },
     {
       "id": "rs-058",
       "status": "active",
       "summary": "A design section runs more than half again over its documented length budget",
       "text": {
-        "path": "skills/design/references/phases/phase-6-final-review.md",
-        "first": "4. R19 budget-vs-spec: heuristic check on section length.",
-        "last": "flagging healthy detail and surfaces only meaningful overshoot."
+        "path": "skills/design/references/design-format.md",
+        "first": "### Section length budgets",
+        "last": "one exactly half again over passes. The notice never changes the exit status."
       },
       "check": {
         "kind": "none"
       },
       "fixtures": [
-        "scripts/review-events_test.sh"
+        "crates/shirabe-validate/tests/summary_order_provenance.rs"
       ],
       "level": "shadow",
       "timing": [
@@ -4495,7 +4495,7 @@
       "withhold": "never",
       "baseline_keys": [],
       "aliases": [],
-      "notes": "A jury rubric item: the /design jury's structural-format seat judges it and returns its verdict in a review-verdicts block (references/review-verdicts.md), which scripts/review-events.sh records as telemetry. No script or Jev criterion checks it, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key."
+      "notes": "Once a /design jury rubric item; no seat judges it now. The validator reports it as FC26, a notice that changes no exit status, for a required section whose prose runs more than half again over its budget in design-format.md. FC26 is not yet one of the notices the document gates select, so it has no held_by. No script or Jev criterion checks it under this id, so it has no criteria.json row. Registered after the baseline pin, so it has no baseline key."
     },
     {
       "id": "rs-059",

@@ -565,7 +565,7 @@ job_block() { # job_block <workflow> <job>: the job's lines, up to the next job
 }
 
 FLOOR_YML="$WORKFLOWS/macos-floor.yml"
-LEGS_YML="$WORKFLOWS/check-macos-floor-legs.yml"
+LEGS_LIST="$SCRIPT_DIR/ci/static-checks.list"
 
 if job_block "$FLOOR_YML" floor | grep -qx "    timeout-minutes: 90"; then
     pass "macos-floor.yml's floor job declares timeout-minutes: 90 at job level, the rule's 90 minutes"
@@ -588,14 +588,17 @@ else
     fail "macos-floor.yml's report job: $report_block"
 fi
 
+legs_entry=$(grep -E '^check-macos-floor-legs \|' "$LEGS_LIST")
+legs_paths=$(printf '%s\n' "$legs_entry" | awk -F' [|] ' '{ print $3 }')
 missing=""
 for p in scripts/macos-floor-verdict.sh scripts/macos-floor-report.sh scripts/macos-floor-verdict_test.sh; do
-    grep -qx "      - '$p'" "$LEGS_YML" || missing="$missing $p"
+    grep -qxF "$p" <<<"$(tr ',' '\n' <<<"$legs_paths")" || missing="$missing $p"
 done
-if [ -z "$missing" ] && grep -qx "        run: bash scripts/macos-floor-verdict_test.sh" "$LEGS_YML"; then
-    pass "check-macos-floor-legs.yml starts on a change to either script or this harness, and runs it"
+if [ -n "$legs_entry" ] && [ -z "$missing" ] \
+    && grep -qE '&& bash scripts/macos-floor-verdict_test\.sh( |$)' <<<"$legs_entry"; then
+    pass "the check-macos-floor-legs entry of static-checks.list starts on a change to either script or this harness, and runs it"
 else
-    fail "check-macos-floor-legs.yml: missing path$missing, or no step running this harness"
+    fail "static-checks.list's check-macos-floor-legs entry: missing path$missing, or it doesn't run this harness"
 fi
 
 # The run's title and the suites job's name are read outside the workflow:

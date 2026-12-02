@@ -43,7 +43,7 @@ matches:
 
 ### 6.1 Launch Review Agents
 
-**Seat commissioning** (per `${CLAUDE_PLUGIN_ROOT}/references/review-seat-commissioning.md`): Architecture and Security run on `model: "sonnet"` with an 8-call budget; Structural Format runs on `model: "haiku"` with a 6-call budget, since its criteria are a closed checklist. Packet: `"${CLAUDE_PLUGIN_ROOT}/scripts/review-packet.sh" doc --doc docs/designs/DESIGN-<topic>.md --format skills/design/references/design-format.md --scratch <scratch>`. `<scratch>` is a directory from `skill-session.sh scratch` that holds only the packet and is removed once the round is aggregated.
+**Seat commissioning** (per `${CLAUDE_PLUGIN_ROOT}/references/review-seat-commissioning.md`): Architecture and Security run on `model: "sonnet"` with an 8-call budget. Packet: `"${CLAUDE_PLUGIN_ROOT}/scripts/review-packet.sh" doc --doc docs/designs/DESIGN-<topic>.md --format skills/design/references/design-format.md --scratch <scratch>`. `<scratch>` is a directory from `skill-session.sh scratch` that holds only the packet and is removed once the round is aggregated.
 
 Allocate a private directory outside the work tree for the reviews and keep
 the path it prints, `<reviews-dir>`:
@@ -81,10 +81,10 @@ review does; `${CLAUDE_PLUGIN_ROOT}/references/review-verdicts.md` describes
 the verdict block each reviewer ends its file with and the calls here:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/review-events.sh" round-started --skill design --topic <topic> --doc docs/designs/DESIGN-<topic>.md --seat-count 3
+"${CLAUDE_PLUGIN_ROOT}/scripts/review-events.sh" round-started --skill design --topic <topic> --doc docs/designs/DESIGN-<topic>.md --seat-count 2
 ```
 
-Launch three review agents in parallel using the Agent tool with `run_in_background: true`.
+Launch two review agents in parallel using the Agent tool with `run_in_background: true`.
 Reviewers never call koto: each writes one file in `<reviews-dir>`, which the
 orchestrator ingests.
 
@@ -102,17 +102,24 @@ Questions:
    and an architecture section that builds on another, or a component
    described two incompatible ways, is a FAIL. Passages that use the same
    term about different things pass.
+6. Section-altitude conformance: does each section contain the
+   altitude of content the reference prescribes (no PRD-altitude
+   requirements, no PLAN-altitude atomic issues)? The reference is
+   skills/design/references/design-format.md, and its Context-Aware
+   Sections table counts here too: a section the design's context
+   calls for that is missing is a FAIL on document.
 
 [Include Solution Architecture and Implementation Approach sections for
-questions 1 to 4, and the whole document for question 5]
+questions 1 to 4, and the whole document for questions 5 and 6]
 
 Write full analysis to <reviews-dir>/phase6_architecture-review.md, and nowhere else.
 End the file with a fenced block tagged review-verdicts holding a JSON array:
 one {"rule_id", "section", "verdict"} entry per question per section you
 judged it on (verdict PASS or FAIL; section a heading slug such as
 solution-architecture, or document). Question ids: 1 rs-047, 2 rs-048,
-3 rs-049, 4 rs-050, 5 rs-009. Question 5 is judged on document, once for
-the whole design.
+3 rs-049, 4 rs-050, 5 rs-009, 6 rs-057. Question 5 is judged on document,
+once for the whole design; question 6 on each section you judged, and on
+document for a missing context-aware section.
 Return only key findings and recommendations.
 ```
 
@@ -137,76 +144,36 @@ security-considerations, or document). Question ids: 1 rs-051, 2 rs-052,
 Return only key findings and recommendations.
 ```
 
-**Structural-format reviewer:**
-```
-Review the design document's artifact-shape conformance against the
-canonical DESIGN format reference.
+Running under a parent (the Resume Logic's first row found a
+`chain/dispatch` key naming `design` in `scope-<topic>`) still spawns the
+jury: the serial self-review fallback below applies only when the harness
+can't spawn subagents, as `${CLAUDE_PLUGIN_ROOT}/references/fixes/sub-agent-dispatch.md`
+describes.
 
-Reference: skills/design/references/design-format.md.
-
-Questions covering the four named items:
-1. Section presence and order: do all nine required sections appear
-   in the canonical order (Status, Context and Problem Statement,
-   Decision Drivers, Considered Options, Decision Outcome, Solution
-   Architecture, Implementation Approach, Security Considerations,
-   Consequences)?
-2. Frontmatter field order: does `schema: design/v1` come first, then
-   `status: Draft` and `problem` in the canonical order with the
-   documented YAML literal block scalar shape? (`decision` and
-   `rationale` are written at step 6.5, after this review, so their
-   absence passes.) Do optional fields (upstream, spawned_from,
-   motivating_context, user_visible_surface, decision_provenance)
-   follow in the format reference's order?
-3. Section-altitude conformance: does each section contain the
-   altitude of content the reference prescribes (no PRD-altitude
-   requirements, no PLAN-altitude atomic issues)?
-4. R19 budget-vs-spec: heuristic check on section length. If any
-   section's prose exceeds the reference's documented budget by
-   more than 50%, flag the overshoot and ask whether content
-   belongs at a different altitude. The >50% threshold avoids
-   flagging healthy detail and surfaces only meaningful overshoot.
-
-The reviewer dereferences references/fixes/sub-agent-dispatch.md
-when this run is under a parent (the Resume Logic's first row found a
-`chain/dispatch` key naming `design` in `scope-<topic>`). Running
-under a parent still spawns the jury; the serial-self-jury fallback
-applies only when the harness can't spawn subagents.
-
-[Include all nine required sections plus the frontmatter]
-
-Write full analysis to <reviews-dir>/phase6_structural-format-review.md, and nowhere else.
-End the file with a fenced block tagged review-verdicts holding a JSON array:
-one {"rule_id", "section", "verdict"} entry per question per section you
-judged it on (verdict PASS or FAIL; section a heading slug such as
-decision-outcome, frontmatter, or document). Question ids: 1 rs-055,
-2 rs-056, 3 rs-057, 4 rs-058.
-Return only key findings and recommendations.
-```
-
-The structural-format reviewer is "in addition to" the existing
-architecture and security reviewers (per AC4.4). Reach for it on
-every design; the reviewer's checks are mechanically applicable
-against the format reference and surface drift the discretionary
-reviewers do not catch.
+No seat checks the format. `shirabe validate` reports it instead: required
+sections missing or out of order (`docs/required-sections`, a block-stage
+rule the pre-jury check above already ran), frontmatter keys out of order or
+a summary key not written as a literal block scalar (FC24), and a section
+running more than half again over its length budget in the format reference
+(FC26). FC24 and FC26 are notices that change no exit status. Altitude and the
+context-aware sections are the architecture seat's question 6.
 
 **Serial self-review fallback.** When the harness can't spawn subagents, run
-the three seats yourself, one after another, with the same prompts. The round
+the two seats yourself, one after another, with the same prompts. The round
 still records `round-started` above, with `--fallback`. Each seat writes the
 same file a parallel reviewer writes, in the same `<reviews-dir>`, ending
 with the same review-verdicts block:
-`<reviews-dir>/phase6_architecture-review.md`,
-`<reviews-dir>/phase6_security-review.md` and
-`<reviews-dir>/phase6_structural-format-review.md`. Step 6.2 then runs the
+`<reviews-dir>/phase6_architecture-review.md` and
+`<reviews-dir>/phase6_security-review.md`. Step 6.2 then runs the
 same verdicts, agreement and ingest calls on that directory, so the round's
-`research/phase6_architecture-review.md`, `research/phase6_security-review.md`
-and `research/phase6_structural-format-review.md` keys exist exactly as after
-a parallel round. A resume after this round's 6.5 finds them, so SKILL.md's
-Resume Logic takes the `Proposed` as reviewed and doesn't run the jury a
-second time.
+`research/phase6_architecture-review.md` and `research/phase6_security-review.md`
+keys exist exactly as after a parallel round. A resume after this round's
+6.5 finds them, so SKILL.md's Resume Logic takes the `Proposed` as reviewed
+and doesn't run the jury a second time.
 
 ### 6.2 Process Review Feedback
 
-After all three agents complete, record their verdict blocks as telemetry, then
+After both agents complete, record their verdict blocks as telemetry, then
 turn the reviews into keys (`ingest` removes the directory, so the verdicts
 call comes first):
 
@@ -222,7 +189,6 @@ Then consolidate feedback:
 |--------|----------|--------|---------|
 | Architecture | <finding> | <action> | [ ] |
 | Security | <finding> | <action> | [ ] |
-| Structural-Format | <finding> | <action> | [ ] |
 
 Apply changes to the design doc. If a review finding requires significant rework,
 discuss with the user before making changes.
@@ -432,8 +398,8 @@ repository's permanent git history, so private content must not be included:
 
 **Description field:** Ground the recommendation in the step 6.2 consolidated
 feedback -- name which reviewers raised findings, what was applied, and any
-residual concern left standing (e.g., "Architecture and structural-format
-cleared after the two applied fixes; security flagged the token path as
+residual concern left standing (e.g., "Architecture cleared after the two
+applied fixes; security flagged the token path as
 worth revisiting post-merge but not blocking. Recommending Approved."). If a
 residual finding makes acceptance the weaker call, recommend Continue-revising
 instead and cite the finding that drove it.

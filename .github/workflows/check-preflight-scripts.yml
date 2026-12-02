@@ -3,7 +3,7 @@ name: Check preflight scripts
 on:
   # The two paths lists below must match; edit both together.
   pull_request:
-    # ready_for_review runs the macOS leg a draft skipped.
+    # ready_for_review starts a Linux-only run like any other pull request event.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'scripts/skill-preflight.sh'
@@ -79,9 +79,11 @@ jobs:
       # no check having run.
       fail-fast: false
       matrix:
-        # No macOS leg while the pull request is a draft (shirabe#1300);
+        # No macOS leg on any pull request run, draft or ready: hosted macOS
+        # runners are scarce, so macOS runs after merge, on the push to main
+        # where this workflow has one and in macos-floor.yml before a release.
         # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -98,8 +100,8 @@ jobs:
       #
       # gh, jq, git, and python3 come with both runner images. shirabe is built
       # from this checkout, following .github/workflows/validate-docs.yml, and
-      # koto arrives through tsuku from .tsuku.toml, following
-      # .github/workflows/validate-templates.yml, and niwa through tsuku too. Nothing here installs jq: the
+      # koto arrives through tsuku from .tsuku.toml, as in
+      # .github/workflows/build-and-test.yml, and niwa through tsuku too. Nothing here installs jq: the
       # suites parse no JSON. The declarations are tab-separated, the probe
       # reads --help text, and the reports are prose.
       # ---------------------------------------------------------------------
@@ -179,7 +181,8 @@ jobs:
       # through its `#!/usr/bin/env bash` shebang, so both legs test the
       # interpreter that runs at skill load. The suites call that interpreter
       # explicitly; the by-path half (the committed exec bit and the #! line)
-      # is held by check-directive-invocations.yml.
+      # is held by the check-directive-invocations entry of ci-static.yml's
+      # suite list.
       #
       # The two legs together are the cross-version output check: the same
       # tests, with the same recorded expectations, have to pass under bash 3.2
