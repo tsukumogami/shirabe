@@ -364,7 +364,14 @@ hosted jobs as they are; a `hosted_only` entry is how it says a job is accounted
      that takes its version from a file (a `-version-file` key), is a finding, because
      there is nothing to compare with the pin;
    - no step of the job uses a local action (`uses: ./...`), since the steps inside one
-     are not read;
+     are not read. The one exception is `./.github/actions/setup-suites`, before the unit,
+     given no input but `jq` and `yq`. With `yq: 'true'` it installs yq at the `YQ_VERSION`
+     of its `action.yml`, and the check reads that version from the tree under check (a
+     leading `v` dropped) and holds it to the map's `yq` pin: a pin at another version, no
+     pin, and an action file it can't read are findings. jq is not pinned by the action;
+     on the hosted runner it comes from the runner image or apt, as any unpinned tool does.
+     Given any other input (`rust`, `cargo-cache`, `shirabe`, `tsuku`, `koto`) the action is
+     a local action like any other;
    - the job runs one unit. The runner starts each unit from a fresh clone, and a second
      unit in the same job starts from what the first left;
    - the `run:` steps before the unit's step are exactly the unit's `setup`, the same
@@ -385,6 +392,7 @@ hosted jobs as they are; a `hosted_only` entry is how it says a job is accounted
    |--------|-------------|------------------|
    | `actions/checkout` | `fetch-depth`, `persist-credentials`, `show-progress` | The runner's own clone of the merge commit is its equal. The three keys change no file of the tree. Every other key is a finding, because it gives the hosted unit another tree: `ref` and `repository` check out another commit, `submodules` and `lfs` fetch files the local clone never has, `path` and `sparse-checkout` move or trim the tree. |
    | `actions/setup-<tool>` | the key ending `-version` (and `-version-file`, which is a finding of its own) | It installs a tool the map pins, and the bullet above holds its version to the pin. Any other key is a finding: a cache or a registry setting is something the local run doesn't have. |
+   | `actions/cache`, before the unit only | `path`, `key`, `restore-keys` | Every `path` line is under `${{ runner.temp }}`, so the cache holds tools (a pinned download, say) and never content of the tree. A path anywhere else (a cargo `target` directory) is a finding, and so is the action after the unit. |
 
    Any other action in the unit's job is a finding, whatever it does: an installer published
    under another name, one that installs several tools, one that generates code or restores

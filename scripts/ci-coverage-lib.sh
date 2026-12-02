@@ -66,13 +66,19 @@
 #     file the first ending `-version-file`.
 #   - Every `uses:` step is read against the list of actions a job that runs
 #     a unit may use, before the unit or after it: `actions/checkout` with the keys
-#     `fetch-depth`, `persist-credentials` and `show-progress`, and
-#     `actions/setup-<tool>` with its version key. An action that is not on
+#     `fetch-depth`, `persist-credentials` and `show-progress`,
+#     `actions/setup-<tool>` with its version key, and, before the unit
+#     only, `actions/cache` of paths under `${{ runner.temp }}` with `path`,
+#     `key` and `restore-keys`. An action that is not on
 #     the list is marked so, and so is each `with` key a listed action is
 #     given that the list does not name. `uses_listing` is the one place the
 #     list is kept.
 #   - A local action is a `uses:` step whose value starts `./`. The steps
-#     inside it are not read.
+#     inside it are not read. `./.github/actions/setup-suites` given no
+#     input but `jq` and `yq` is not counted as one: it is a job's
+#     `suites_actions` entry, and with `yq` the version its action.yml
+#     installs (YQ_VERSION) is read from the tree for the check to hold to
+#     the map's yq pin.
 #   - A step runs a suite list when it is `scripts/run-suites.sh --list
 #     <file>`, through `bash` or not; with `--report-not-run` after it, it
 #     runs no entry. Its kind is `list`. A unit whose `run` is
@@ -120,12 +126,13 @@
 #   ccov_model <root> <map json file> <workflows file>
 #       Prints the join as one JSON object, {"map": ..., "jobs": [...],
 #       "lists": {"files": {<path>: {"ok", "entries" or "error"}},
-#       "protected": [<path>...]}}, `protected` being the runner's
-#       SUITE_RUN_PROTECTED. <map json file> holds what ccov_map_load
+#       "protected": [<path>...], "setup_suites": {"ok", "version" or
+#       "error"}}}, `protected` being the runner's SUITE_RUN_PROTECTED and
+#       `setup_suites` the yq version the suites setup action installs. <map json file> holds what ccov_map_load
 #       printed. Each job of a pull-request workflow is
 #         {"workflow", "job", "name", "uses", "if", "platforms",
 #          "pr_started", "filter", "paths_ignore", "workdir", "hosted_only", "steps",
-#          "list_units",
+#          "list_units", "suites_actions",
 #          "runners", "container", "services", "setup_actions",
 #          "local_actions", "uses_steps"}
 #       where `hosted_only` is the entry that accounts for the job or null,
@@ -135,8 +142,10 @@
 #        matrix is one expression>}, `container` is {"image"} or null,
 #       `services` the names of the job's services, each setup action is
 #       {"n", "uses", "tool", "version", "version_file"}, each local action
-#       {"n", "uses"}, each of `uses_steps` (every `uses:` step of the job)
-#       {"n", "uses", "listed", "with_unlisted"}, and each `run:` step is
+#       {"n", "uses"}, each suites setup action {"n", "uses", "yq"}, each
+#       of `uses_steps` (every `uses:` step of the job) {"n", "uses",
+#       "listed", "before_only", "outside", "with_unlisted"}, and each
+#       `run:` step is
 #         {"n", "name", "if", "kind", "text", "argv", "why",
 #          "unit", "setup", "near", "workdir", "list", "shell", "shell_from",
 #          "env": [{"name", "value", "from"}...]}
@@ -418,7 +427,7 @@ def runners:
 # version in a `with` key ending -version, and may be told to read it from a
 # file with a key ending -version-file, which is then the name of that key.
 def setup_action:
-  if (.uses? | type) != "string" then null
+  if (.uses? | type) != "string" or (.uses | startswith("./")) then null
   else (.uses | sub("@[^@]*$"; "") | split("/") | last) as $last
     | if ($last | startswith("setup-") | not) or ($last | length) <= 6 then null
       else ((.with? // {}) | if type == "object" then to_entries else [] end) as $with
@@ -445,21 +454,43 @@ def setup_action:
 #                            only because setup_action reports it itself:
 #                            the version is then in a file the check does
 #                            not read.
+#   actions/cache            before a unit only, given `path` and `key` and
+#                            optionally `restore-keys`, every path line
+#                            under ${{ runner.temp }}: a cache there holds
+#                            tools, never content of the tree. `outside`
+#                            holds each path line that is not.
 # Every other action is not listed, whatever it does: one that installs a
 # tool under another name, one that generates code, one that restores a
 # cache into the tree. `with_unlisted` holds the keys a listed action was
-# given that the list does not name. This is the one place the list is kept;
+# given that the list does not name, and `before_only` marks an action
+# allowed before a unit and not after it. This is the one place the list is
+# kept, with suites_ok below for the one local action it allows;
 # skills/work-on/references/verification-map.md states it for a reader.
 def uses_listing:
   (.uses | uses_name) as $a
   | ((.with? // {}) | if type == "object" then keys else ["(a with that is not a mapping)"] end) as $keys
   | if $a == "actions/checkout" then
-      {listed: true,
+      {listed: true, before_only: false, outside: [],
        with_unlisted: [$keys[] | select(. as $k | ["fetch-depth", "persist-credentials", "show-progress"] | index($k) == null)]}
     elif ($a | test("^actions/setup-[A-Za-z0-9_.-]+$")) then
-      {listed: true,
+      {listed: true, before_only: false, outside: [],
        with_unlisted: [$keys[] | select((endswith("-version") or endswith("-version-file")) | not)]}
-    else {listed: false, with_unlisted: []} end;
+    elif $a == "actions/cache" then
+      {listed: true, before_only: true,
+       with_unlisted: [$keys[] | select(. as $k | ["path", "key", "restore-keys"] | index($k) == null)],
+       outside: [((.with? // {}) | if type == "object" then (.path? // "") else "" end | env_text
+                  | split("\n")[] | trimmed | select(length > 0))
+                 | select((test("^\\$\\{\\{ *runner\\.temp *\\}\\}(/|$)") and (test("(^|/)\\.\\.(/|$)") | not)) | not)]}
+    else {listed: false, before_only: false, outside: [], with_unlisted: []} end;
+# suites_ok: whether a `uses:` step is .github/actions/setup-suites given
+# no input but `jq` and `yq`. That local action installs jq from the runner
+# image or apt and yq at the version its action.yml pins, which the check
+# holds to the map`s yq pin; with any other input it installs what no pin
+# stands for, and it is a local action like any other.
+def suites_ok:
+  (.uses? | type) == "string" and (.uses | uses_name) == "./.github/actions/setup-suites"
+  and ((.with? // {}) | type) == "object"
+  and ((((.with? // {}) | keys) - ["jq", "yq"]) | length) == 0;
 # local_action: whether a step calls an action kept in the repository.
 def local_action: (.uses? | type) == "string" and (.uses | startswith("./"));
 def platforms:
@@ -568,7 +599,11 @@ def shaped($wf):
         setup_actions: [($job.steps // []) | to_entries[]
                         | .key as $i | (.value | setup_action) | select(. != null) | . + {n: ($i + 1)}],
         local_actions: [($job.steps // []) | to_entries[]
-                        | select(.value | local_action) | {n: (.key + 1), uses: .value.uses}],
+                        | select((.value | local_action) and (.value | suites_ok | not)) | {n: (.key + 1), uses: .value.uses}],
+        suites_actions: [($job.steps // []) | to_entries[]
+                         | select(.value | suites_ok)
+                         | {n: (.key + 1), uses: .value.uses,
+                            yq: (((.value.with.yq? // false) | tostring) == "true")}],
         uses_steps: [($job.steps // []) | to_entries[]
                      | select((.value.uses? | type) == "string")
                      | {n: (.key + 1), uses: .value.uses} + (.value | uses_listing)]}]
@@ -728,7 +763,7 @@ ccov_list_read() {
 # named, read as the runner reads them, and the paths a change to which makes
 # the runner skip no entry, written to <out file> as one JSON object.
 ccov_lists() {
-    local root=$1 first=$2 out=$3 file lib protected rows
+    local root=$1 first=$2 out=$3 file lib protected rows suites yqv suites_err
     lib="$(CDPATH='' cd "$CCOV_LIB_DIR" && pwd)/lib/suite-run.sh" || return 2
     # shellcheck disable=SC2016 # the script is bash -c's, run with its own $1
     protected=$(bash -c '. "$1" || exit 3; printf "%s\n" $SUITE_RUN_PROTECTED' _ "$lib") || {
@@ -742,8 +777,24 @@ ccov_lists() {
     done <<EOF
 $(jq -r '.lists[]?' "$first")
 EOF
-    printf '%s' "$rows" | jq -sc --arg p "$protected" \
-        '{files: (map({(.file): .}) | add // {}), protected: ($p | split("\n") | map(select(length > 0)))}' > "$out" || {
+    # The yq version .github/actions/setup-suites installs, from its
+    # YQ_VERSION line in the tree under check, without a leading v.
+    suites="$root/.github/actions/setup-suites/action.yml"
+    yqv=""
+    suites_err=""
+    if [ -f "$suites" ] && [ -r "$suites" ]; then
+        yqv=$(sed -n 's/^[[:space:]]*YQ_VERSION:[[:space:]]*//p' "$suites" | sed -n '1p')
+        yqv=${yqv%%[[:space:]#]*}
+        yqv=${yqv#[\"\']}
+        yqv=${yqv%[\"\']}
+        yqv=${yqv#v}
+        [ -n "$yqv" ] || suites_err="it has no YQ_VERSION line"
+    else
+        suites_err="the file is not there or can't be read"
+    fi
+    printf '%s' "$rows" | jq -sc --arg p "$protected" --arg v "$yqv" --arg e "$suites_err" \
+        '{files: (map({(.file): .}) | add // {}), protected: ($p | split("\n") | map(select(length > 0))),
+          setup_suites: (if $e == "" then {ok: true, version: $v} else {ok: false, error: $e} end)}' > "$out" || {
         echo "ci-coverage: could not write the suite lists" >&2
         return 2
     }

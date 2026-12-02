@@ -668,11 +668,8 @@ list_ci "$ROOT" "    services:
         image: postgres" "" "" "" ""
 bound "services beside the list's job are a finding" "rule 2" "job checks" "services" "db"
 ROOT=$(build list-agree)
-list_ci "$ROOT" "" "      - uses: actions/cache@v4
-        with:
-          path: x
-          key: y" "" "" ""
-bound "an action off the list in the list's job is a finding" "rule 2" "job checks" "actions/cache@v4" "not one of the actions"
+list_ci "$ROOT" "" "      - uses: example/install-tool@v1" "" "" ""
+bound "an action off the list in the list's job is a finding" "rule 2" "job checks" "example/install-tool@v1" "not one of the actions"
 ROOT=$(build list-agree)
 list_ci "$ROOT" "" "      - uses: actions/checkout@v4
         with:
@@ -686,6 +683,104 @@ list_ci "$ROOT" "" "      - uses: actions/setup-python@v5
         with:
           python-version: '3.12'" "" "" ""
 bound "a setup action for a tool the map does not pin, in the list's job, is a finding" "rule 2" "job checks" "actions/setup-python@v5" "pins no"
+# A cache under the runner's temporary directory holds tools, never tested
+# content, so it may come before a unit; a cache anywhere else, or given
+# another key, may not.
+# agrees <what>: the check on $ROOT exits 0.
+agrees() {
+    RC=0
+    OUT=$("$BASH_BIN" "$CHECK" --root "$ROOT" 2>&1) || RC=$?
+    if [ "$RC" -eq 0 ]; then pass "$1"; else fail "$1: exit $RC, want 0: $OUT"; fi
+}
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" "      - uses: actions/cache@v4
+        with:
+          path: \${{ runner.temp }}/yq-bin
+          key: yq-\${{ hashFiles('x') }}
+          restore-keys: yq-" "" "" ""
+agrees "a cache of a directory under runner.temp before the list's step agrees"
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" "      - uses: actions/cache@v4
+        with:
+          path: |
+            \${{ runner.temp }}/yq-bin
+            target
+          key: k" "" "" ""
+bound "a cache of a path outside runner.temp is a finding" "rule 2" "job checks" "actions/cache@v4" "target" "runner.temp"
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" "      - uses: actions/cache@v4
+        with:
+          path: \${{ runner.temp }}/x
+          key: k
+          enableCrossOsArchive: true" "" "" ""
+bound "a cache given a key off the list is a finding" "rule 2" "job checks" "actions/cache@v4" "with enableCrossOsArchive"
+ROOT=$(build agree)
+cat > "$ROOT/.github/workflows/ci.yml" <<'EOF'
+name: CI
+on:
+  pull_request:
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/install.sh
+      - name: Lint
+        run: scripts/lint.sh --all
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/x
+          key: k
+EOF
+bound "a cache after the unit is a finding: it is allowed before a unit only" "rule 2" "job lint" "actions/cache@v4" "after unit lint"
+
+# The suites setup action, given jq and yq alone, may come before a unit;
+# the yq it installs is the map's pin, read from the action in the tree.
+# suites_action <root> <version line>: the action file, with that YQ_VERSION.
+suites_action() {
+    mkdir -p "$1/.github/actions/setup-suites"
+    printf 'name: Set up suites\nruns:\n  using: composite\n  steps:\n    - shell: bash\n      env:\n%s\n      run: echo\n' "$2" \
+        > "$1/.github/actions/setup-suites/action.yml"
+}
+SUITES_STEP="      - uses: ./.github/actions/setup-suites
+        with:
+          jq: 'true'
+          yq: 'true'"
+YQ_PIN='.tools = {"yq": {"version": "4.47.1", "probe": ["yq", "--version"]}}'
+ROOT=$(build list-agree)
+list_map "$YQ_PIN"
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
+list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
+agrees "the suites setup action with jq and yq, and yq pinned at its version, agrees"
+ROOT=$(build list-agree)
+list_map '.tools = {"yq": {"version": "4.40.0", "probe": ["yq", "--version"]}}'
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
+list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
+bound "the suites setup action's yq at another version than the pin is a finding" "rule 2" "job checks" "setup-suites" "4.47.1" "pins yq at 4.40.0"
+ROOT=$(build list-agree)
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
+list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
+bound "the suites setup action's yq with no pin is a finding" "rule 2" "job checks" "setup-suites" "pins no yq"
+ROOT=$(build list-agree)
+list_map "$YQ_PIN"
+list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
+bound "the suites setup action's yq, with no action file to read, is a finding" "rule 2" "job checks" "setup-suites" "could not read"
+ROOT=$(build list-agree)
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
+list_ci "$ROOT" "" "      - uses: ./.github/actions/setup-suites
+        with:
+          jq: 'true'" "" "" ""
+agrees "the suites setup action with jq alone needs no pin"
+ROOT=$(build list-agree)
+list_map "$YQ_PIN"
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
+list_ci "$ROOT" "" "      - uses: ./.github/actions/setup-suites
+        with:
+          yq: 'true'
+          rust: 'true'" "" "" ""
+bound "the suites setup action given another input is a finding" "rule 2" "job checks" "local action" "setup-suites"
+
 ROOT=$(build list-agree)
 list_ci "$ROOT" "" "" "" "macos-latest" ""
 bound "a list's job on macOS runs only per-platform units" "rule 4" "job checks" "macOS leg" "unit lint"

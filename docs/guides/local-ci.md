@@ -261,13 +261,23 @@ and the unit's own setup:
 - a job runs one unit. A second unit in the same job starts from what the
   first left, and here each starts fresh;
 - in the unit's job, a `uses:` step is `actions/checkout` or
-  `actions/setup-<tool>`, with a short list of `with` keys. A checkout given
-  `ref`, `submodules` or `lfs`, an action that installs a tool under another
-  name, and one that generates code are findings. A `uses:` step after the
-  unit's is held to the same list: it changes nothing the unit sees, and
-  when it fails, the hosted job fails where the local run passed.
+  `actions/setup-<tool>`, with a short list of `with` keys, or, before the
+  unit only, `actions/cache` of paths under `${{ runner.temp }}`, which hold
+  tools and never content of the tree. A checkout given `ref`, `submodules`
+  or `lfs`, an action that installs a tool under another name, one that
+  generates code, and a cache of any other path (a cargo `target` directory,
+  say) are findings. A `uses:` step after the unit's is held to the same
+  list: it changes nothing the unit sees, and when it fails, the hosted job
+  fails where the local run passed.
   `skills/work-on/references/verification-map.md` has the list and the
-  reason for each entry.
+  reason for each entry;
+- a local action is a finding, since the check doesn't read its steps, with
+  one exception: `./.github/actions/setup-suites` before the unit, given no
+  input but `jq` and `yq`. With `yq` it installs yq at the version its
+  `action.yml` names, and the map has to pin yq at that version; the check
+  reads it from the tree under test. jq is not pinned by that action: on the
+  hosted runner it comes from the runner image or apt, as any unpinned tool
+  does, and a unit that needs it names the map's `jq` pin.
 
 A commit that changes a unit's `paths` is selected by either side's globs. The
 hosted path filter is read from the commit, so a commit that widens `paths` to

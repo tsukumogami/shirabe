@@ -57,8 +57,8 @@
 #      `tools`, at the version it asks for; one with no `-version` key, or
 #      one that reads the version from a file (a `-version-file` key), is a
 #      finding, since there is nothing to compare with the pin. A step that
-#      uses a local action (`uses: ./...`) is a finding: the steps inside it
-#      are not read. A job that runs no unit at all, one made of `uses:`
+#      uses a local action (`uses: ./...`) is a finding, but for the suites
+#      setup action below: the steps inside it are not read. A job that runs no unit at all, one made of `uses:`
 #      steps or of setup commands alone, is listed as not covered until a
 #      `hosted_only` entry accounts for it, and so is a job that calls a
 #      reusable workflow no `hosted_only` entry names.
@@ -69,14 +69,24 @@
 #      command anywhere but before its unit are findings, and so is a second
 #      unit in the same job. In
 #      the unit's job a `uses:` step is `actions/checkout`, given no key
-#      but `fetch-depth`, `persist-credentials` and `show-progress`, or
-#      `actions/setup-<tool>`, given no key but the one naming its version.
-#      Any other action there, and any other `with` key on those two, is a
-#      finding: `ref`, `submodules` or `lfs` on a checkout, an action that
-#      installs a tool under another name, one that generates code. A
-#      `uses:` step after the unit's is held to the same list: it changes
-#      nothing the unit sees, and when it fails the hosted job fails where
-#      the local run passed.
+#      but `fetch-depth`, `persist-credentials` and `show-progress`;
+#      `actions/setup-<tool>`, given no key but the one naming its version;
+#      or, before the unit only, `actions/cache` given `path` and `key` (and
+#      optionally `restore-keys`) with every path line under
+#      `${{ runner.temp }}`, where a cache holds tools and never content of
+#      the tree. Any other action there, any other `with` key on those, a
+#      cache of any other path, and a cache after the unit is a finding:
+#      `ref`, `submodules` or `lfs` on a checkout, an action that installs a
+#      tool under another name, one that generates code, a cargo `target`
+#      cache. A `uses:` step after the unit's is held to the same list: it
+#      changes nothing the unit sees, and when it fails the hosted job fails
+#      where the local run passed. One local action is allowed, before the
+#      unit: `./.github/actions/setup-suites` given no input but `jq` and
+#      `yq`. With `yq: 'true'` the map pins yq at the version its
+#      action.yml installs (its YQ_VERSION, a leading `v` dropped); a pin
+#      at another version, no pin, and an action file the check can't read
+#      are findings. Given any other input it is a local action like any
+#      other.
 #   3  Every unit's `run` is a step of at least one such job, in a workflow
 #      a pull request itself starts (a `pull_request` or
 #      `pull_request_target` trigger). A workflow only `merge_group` starts
@@ -231,6 +241,17 @@ def unit_ids: ([.steps[] | select(.unit != null) | .unit] + [.list_units[].unit]
 def trimmed: sub("^[ \\t]+"; "") | sub("[ \\t]+$"; "");
 def kept_once: reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end);
 def is_expr: test("\\$\\{\\{");
+# uses_held($at; $ctx; $after): input a listed `uses:` step of a job that
+# runs a unit. What it may not do there: come after the unit when it is
+# allowed before one only, and cache a path outside the runner`s temporary
+# directory.
+def uses_held($at; $ctx; $after):
+  . as $a
+  | (if $a.before_only and $after then
+       "rule 2: \($at): step \($a.n) uses \($a.uses) \($ctx), and it may come only before a unit: after one, the hosted job can fail there where the local run passes"
+     else empty end),
+    ($a.outside[]
+     | "rule 2: \($at): step \($a.n) uses \($a.uses) with the path \(.) \($ctx), which is not under ${{ runner.temp }}: a cache anywhere else can put into the tree what the local run does not have");
 ($m[0]) as $model
 | $model.map as $map
 | ($model.lists // {}) as $lists
@@ -326,10 +347,11 @@ def is_expr: test("\\$\\{\\{");
            | $us[0] as $u
            | (if $a.n < $u.n then "before" else "after" end) as $where
            | if ($a.listed | not) then
-               "rule 2: \($at): step \($a.n) uses \($a.uses) \($where) unit \($u.unit), and it is not one of the actions a job that runs a unit may use (actions/checkout, actions/setup-<tool>): \(if $where == "before" then "what it installs or writes is nothing the local run has" else "the local run has no such step, so the hosted job can fail there where the local run passes" end)"
+               "rule 2: \($at): step \($a.n) uses \($a.uses) \($where) unit \($u.unit), and it is not one of the actions a job that runs a unit may use (actions/checkout, actions/setup-<tool>, actions/cache under runner.temp): \(if $where == "before" then "what it installs or writes is nothing the local run has" else "the local run has no such step, so the hosted job can fail there where the local run passes" end)"
              else
                ($a.with_unlisted[]
-                | "rule 2: \($at): step \($a.n) uses \($a.uses) with \(.) \($where) unit \($u.unit), and \(.) is not a key the check lists for that action, so the hosted job can differ from the local run")
+                | "rule 2: \($at): step \($a.n) uses \($a.uses) with \(.) \($where) unit \($u.unit), and \(.) is not a key the check lists for that action, so the hosted job can differ from the local run"),
+               ($a | uses_held($at; "\($where) unit \($u.unit)"; $where == "after"))
              end)),
        # The job of a list the entries of units run from is held to the same
        # list of actions, before the list`s step and after it: an action
@@ -338,14 +360,35 @@ def is_expr: test("\\$\\{\\{");
        # passes. A local action is reported above.
        (if (.list_units | length) > 0 and ([.steps[] | select(.unit != null)] | length) == 0 then
           ([.list_units[].unit] | unique | join(", ")) as $names
+          | ([.list_units[].n] | min) as $ln
           | ($j.uses_steps[] | select(.uses | startswith("./") | not) | . as $a
              | if ($a.listed | not) then
-                 "rule 2: \($at): step \($a.n) uses \($a.uses) in the job that runs the list entries of units \($names), and it is not one of the actions a job that runs a unit may use (actions/checkout, actions/setup-<tool>): the local run has no such step"
+                 "rule 2: \($at): step \($a.n) uses \($a.uses) in the job that runs the list entries of units \($names), and it is not one of the actions a job that runs a unit may use (actions/checkout, actions/setup-<tool>, actions/cache under runner.temp): the local run has no such step"
                else
                  ($a.with_unlisted[]
-                  | "rule 2: \($at): step \($a.n) uses \($a.uses) with \(.) in the job that runs the list entries of units \($names), and \(.) is not a key the check lists for that action, so the hosted job can differ from the local run")
+                  | "rule 2: \($at): step \($a.n) uses \($a.uses) with \(.) in the job that runs the list entries of units \($names), and \(.) is not a key the check lists for that action, so the hosted job can differ from the local run"),
+                 ($a | uses_held($at; "in the job that runs the list entries of units \($names)"; $a.n > $ln))
                end)
         else empty end),
+       # The suites setup action given jq and yq alone: before the unit it
+       # prepares, and the yq it installs is the map`s pin, read from its
+       # action file in the tree under check.
+       (.suites_actions[] | . as $sa
+        | ([($j.steps[] | select(.unit != null) | .n), ($j.list_units[].n)] | min) as $fu
+        | (if $fu != null and $sa.n > $fu then
+             "rule 2: \($at): step \($sa.n) uses \($sa.uses) after the unit it would prepare, and it may come only before one: after one, the hosted job can fail there where the local run passes"
+           else empty end),
+          (if $sa.yq then
+             ($lists.setup_suites // {ok: false, error: "it was not read"}) as $f
+             | (first($map.tools | to_entries[] | select(.key == "yq")) // null) as $pin
+             | if ($f.ok | not) then
+                 "rule 2: \($at): step \($sa.n) uses \($sa.uses) with yq, and the check could not read the version it installs from .github/actions/setup-suites/action.yml: \($f.error)"
+               elif $pin == null then
+                 "rule 2: \($at): step \($sa.n) uses \($sa.uses), which installs yq \($f.version), and the tools section pins no yq"
+               elif $pin.value.version != $f.version then
+                 "rule 2: \($at): step \($sa.n) uses \($sa.uses), which installs yq \($f.version), and the tools section pins yq at \($pin.value.version)"
+               else empty end
+           else empty end)),
        # A job that runs a unit runs it on the runner itself, or in the
        # image the unit declares, and with no service beside it: the local
        # run starts neither.
