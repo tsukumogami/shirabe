@@ -835,6 +835,7 @@ EOF
 chmod +x "$FLOOR_STANDIN"
 mkdir -p "$STDIN_REPO/scripts/lib"
 cp "$SCRIPT_DIR/lib/suite-slice.sh" "$STDIN_REPO/scripts/lib/suite-slice.sh"
+cp "$SCRIPT_DIR/lib/suite-run.sh" "$STDIN_REPO/scripts/lib/suite-run.sh"
 cp "$RUNNER" "$STDIN_REPO/scripts/check-bash-floor.sh"
 sed "s#/bin/bash#$FLOOR_STANDIN#g" "$RUNNER" >"$STDIN_REPO/scripts/check-bash-floor-system.sh"
 chmod +x "$STDIN_REPO/scripts/check-bash-floor-system.sh"
@@ -851,6 +852,10 @@ echo reader >>"$FLOOR_STDIN_MARKS"
 EOF
 echo 'echo second >>"$FLOOR_STDIN_MARKS"' >"$STDIN_REPO/scripts/stdin-second.sh"
 echo 'echo third >>"$FLOOR_STDIN_MARKS"' >"$STDIN_REPO/scripts/stdin-third.sh"
+# A suite whose one harness fails, for a run of several suites.
+printf '%s\n' 'workflow: .github/workflows/none.yml' scripts/failing-one.sh \
+    >"$STDIN_REPO/scripts/bash-floor/failing.list"
+echo 'echo failing >>"$FLOOR_STDIN_MARKS"; exit 1' >"$STDIN_REPO/scripts/failing-one.sh"
 
 # The slice fixtures: four harnesses that record their name and the slice they
 # see. `slice` is sliced, `slice-pass` passes its slice through, and
@@ -953,6 +958,62 @@ test_a_suite_that_runs_short_fails() {
             pass "$name" ;;
         *) fail "$name" "the failure doesn't name the gap: $STDIN_OUT" ;;
     esac
+}
+
+# -- a run of several suites names each one's result ---------------------------
+#
+# macos-floor.yml's folded job runs several suites in one floor call. Every
+# suite still runs after one fails, the log has one result line per suite,
+# the step summary gets a table of the suites, and under GitHub Actions each
+# failed suite, and only a failed one, gets an error annotation naming it,
+# which scripts/macos-floor-verdict.sh reads.
+test_a_run_of_several_suites_names_each_result() {
+    local name="a run of several suites names each suite's result in the log, the summary and an annotation per failed suite"
+    local summary="$STUB_ROOT/several-summary.md"
+    rm -f "$STDIN_MARKS" "$summary"
+    STDIN_RC=0
+    STDIN_OUT=$(env -u SHIRABE_FLOOR_REQUIRE_ROOTLESS -u SUITE_SLICE -u SUITE_SLICE_COSTS \
+        GITHUB_ACTIONS=true GITHUB_STEP_SUMMARY="$summary" FLOOR_STDIN_MARKS="$STDIN_MARKS" \
+        "$STDIN_REPO/scripts/check-bash-floor-system.sh" --backend system failing stdin </dev/null 2>&1) \
+        || STDIN_RC=$?
+    if [ "$STDIN_RC" -ne 1 ] || [ "$(stdin_marks)" != "failing reader second third " ]; then
+        fail "$name" "marks: $(stdin_marks) (exit $STDIN_RC): $STDIN_OUT"
+        return
+    fi
+    case "$STDIN_OUT" in
+        *"check-bash-floor: suite failing: failed"*"check-bash-floor: suite stdin: passed"*) ;;
+        *) fail "$name" "no result line per suite: $STDIN_OUT"; return ;;
+    esac
+    if ! grep -qxF "::error title=bash 3.2 floor: failing::failing failed on the bash 3.2 floor" <<<"$STDIN_OUT" \
+        || grep -qF "title=bash 3.2 floor: stdin" <<<"$STDIN_OUT"; then
+        fail "$name" "not one annotation for the failed suite alone: $STDIN_OUT"
+        return
+    fi
+    if ! grep -q '^| failing | failed | [0-9]* |$' "$summary" 2>/dev/null \
+        || ! grep -q '^| stdin | passed | [0-9]* |$' "$summary"; then
+        fail "$name" "the summary has no row per suite: $(cat "$summary" 2>/dev/null)"
+        return
+    fi
+    pass "$name"
+}
+
+# A single suite outside GitHub Actions: its result line, no annotation, and
+# no table of suites under the harnesses'.
+test_one_suite_has_no_suite_table_or_annotation_outside_actions() {
+    local name="one failed suite outside GitHub Actions: a result line, no annotation, no suite table"
+    local summary="$STUB_ROOT/one-summary.md"
+    rm -f "$STDIN_MARKS" "$summary"
+    STDIN_RC=0
+    STDIN_OUT=$(env -u SHIRABE_FLOOR_REQUIRE_ROOTLESS -u SUITE_SLICE -u SUITE_SLICE_COSTS -u GITHUB_ACTIONS \
+        GITHUB_STEP_SUMMARY="$summary" FLOOR_STDIN_MARKS="$STDIN_MARKS" \
+        "$STDIN_REPO/scripts/check-bash-floor-system.sh" --backend system failing </dev/null 2>&1) \
+        || STDIN_RC=$?
+    if [ "$STDIN_RC" -eq 1 ] && grep -qF "check-bash-floor: suite failing: failed" <<<"$STDIN_OUT" \
+        && ! grep -qF "::error" <<<"$STDIN_OUT" && ! grep -qF "| Suite |" "$summary" 2>/dev/null; then
+        pass "$name"
+    else
+        fail "$name" "exit $STDIN_RC: $STDIN_OUT; summary: $(cat "$summary" 2>/dev/null)"
+    fi
 }
 
 # -- slicing a suite's harness list ---------------------------------------------
@@ -1078,6 +1139,8 @@ test_image_recipe
 test_system_backend_runs_every_harness_after_a_stdin_reader
 test_docker_backend_runs_every_harness_after_a_stdin_reader
 test_a_suite_that_runs_short_fails
+test_a_run_of_several_suites_names_each_result
+test_one_suite_has_no_suite_table_or_annotation_outside_actions
 test_a_sliced_suite_runs_its_slice_only
 test_the_slices_together_run_every_harness_once
 test_slice_pass_runs_every_harness_with_the_slice
