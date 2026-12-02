@@ -1,0 +1,1285 @@
+#!/usr/bin/env bash
+#
+# local-ci.sh - run a repository's declared checks on a pushed commit, the
+# way a hosted pull-request run does
+#
+# Tests one commit, never a working directory. It clones the repository into
+# a throwaway directory, fetches the default branch's current head from
+# GitHub, merges the two as a hosted pull-request run does, and runs each
+# selected coverage unit of the verification map from that clean copy. It
+# needs no workflow session, no token for a public repository, and no
+# repository setting, and it posts nothing.
+#
+# It runs the tested commit's scripts as you, with network access. Each unit
+# sees a stated environment and none of your shell's variables but two
+# toolchain directories (see "A unit's environment"), which keeps
+# results repeatable and tokens out of a unit's variables. It is not a
+# sandbox: a unit can still read your files by path. Run it on your own
+# commits, or on commits whose scripts you have read. It refuses to run as
+# root and never calls for more privilege.
+#
+# Every unit starts from a tree, HOME and TMPDIR of its own, as each hosted
+# job starts from a fresh checkout: the merged commit is kept in a repository
+# no unit is given, and each unit gets a new clone of it, checked out at the
+# merge commit, in a directory made for that unit and removed when it ends.
+# Nothing one unit builds or writes reaches the next, in the tree or in its
+# git repository (hooks, configuration, index flags, submodules), except in
+# the --shared-build directory. A file a unit writes outside the directory it
+# is given is not undone: a unit runs as you, and this is not a sandbox.
+#
+# Usage:
+#   scripts/local-ci.sh [--ref <branch>] [--commit <id> --unpushed]
+#                       [--unit <id>]... [--list]
+#                       [--shared-build <dir>] [--wait-secs <n>]
+#
+# Options:
+#   (none)                    test the pushed head of the current branch; it
+#                             refuses when the branch has no pushed head or
+#                             the local head is another commit
+#   --ref <branch>            test that branch's head on the remote, with no
+#                             comparison with the local head
+#   --commit <id> --unpushed  test a commit of the local repository; the
+#                             report says it is unpushed
+#   --unit <id>               run only this unit, whatever the change's paths
+#                             select; may be given more than once
+#   --list                    print the selected units and each one's class,
+#                             with covered, not-covered or changed in the
+#                             outcome's place (changed: the tested commit
+#                             changes the unit's definition, so a run would
+#                             not start it), and run none; it writes no
+#                             record and exits 0, or 2 when a selected
+#                             unit's definition could not be read, since it
+#                             can then call the unit neither covered nor
+#                             changed
+#   --shared-build <dir>      let units share build output in this existing
+#                             directory: each unit sees its path in
+#                             LOCAL_CI_SHARED_BUILD, and the report and the
+#                             record say it was used. It is the one place
+#                             outside the throwaway directory a run writes,
+#                             and the one thing that survives from a unit
+#                             to the next
+#   --wait-secs <n>           how long to wait for a slot when the machine is
+#                             already running its limit of runs (default 900)
+#   -h, --help                this message
+#
+# Units:
+#   The map is .claude/shirabe-extensions/verification-map.json. The GitHub
+#   repository whose default branch the commit is merged with is the one the
+#   invoking checkout pushes to: the owner/name its remote's push URL ends
+#   with, which no commit can edit. The map's `local_ci.repository` confirms
+#   it: the run stops, naming both, when the default branch's map or the
+#   tested commit's names another repository, and when neither names one. Its
+#   `coverage` section declares the units: each an `id`, a `run` argument
+#   array, a `class`, and optionally `paths`, `timeout_secs`, `max_procs`,
+#   `reason` (why the class is right), `tools`, `env` and `container`.
+#   The units are those the default branch's map declares, together with any
+#   the tested commit adds. A unit both sides declare is taken from the
+#   default branch's side, so a commit can't remove or weaken the unit that
+#   would fail it. When the tested commit changes a unit, the hosted run
+#   starts the changed unit and the default branch's no longer stands for
+#   it, so the unit is not run: its line and its record entry name each
+#   changed field with both values, and the run exits 16. What is compared
+#   is the unit as it would run on each side: every field of the unit but
+#   `reason` (the reserved `tree_only` and `sliced_by` included, and any
+#   field added later), its effective `env` (the map's `local_ci.env` with
+#   the unit's own over it) and `tool_pins`, the pin and probe of each tool
+#   it names. So a commit that changes a pin or `local_ci.env` changes every
+#   unit that uses it, a unit the commit adds included. The hosted run is
+#   what covers a changed unit until the change is on the default branch.
+#
+#   A unit with `paths` runs when the change touches a path one of its globs
+#   matches; a unit without runs always. A unit the tested commit gives other
+#   `paths` is selected when either side's reach the change, since the hosted
+#   filter is the commit's. A glob is written with `*` and `**`: one holding
+#   `?`, `[`, `]` or `!` is refused, since a hosted path filter reads those
+#   another way.
+#
+#   A unit's class says which platform covers it: `neutral` on any,
+#   `linux-bound` (also the class of a unit that declares none) on Linux
+#   only, and `per-platform` one leg per platform, each covered only by a run
+#   there. A unit or leg this platform can't cover is listed as not covered,
+#   with the reason, and doesn't fail the run.
+#
+#   The map's `local_ci`, `tools` and units are read from the default
+#   branch's side of the merge. What that side doesn't have yet (a new unit,
+#   a new tool, the `local_ci` section itself) comes from the tested commit.
+#
+# A unit's environment:
+#   Each unit starts through `env -i` with the set local-ci/env.sh declares:
+#   CI=true; HOME, TMPDIR, XDG_CONFIG_HOME and GH_CONFIG_DIR inside the
+#   unit's own directory; a PATH of the pinned tools' directories and the
+#   system directories; the toolchain manager's home variables; TERM=dumb;
+#   TZ=UTC; LANG and LC_ALL C.UTF-8, or C on a host whose `locale -a` lists
+#   no C.UTF-8 (the report prints which); then the map's `local_ci.env`, then
+#   the unit's own `env`. The file-creation mask is 022. A map may not set
+#   PATH, HOME, TMPDIR, BASH_ENV, ENV or any name starting LD_ or DYLD_.
+#
+#   Nothing else of your shell reaches a unit, with one exception: RUSTUP_HOME
+#   and CARGO_HOME carry your own values when you have set them, and
+#   otherwise point at the toolchain manager's default directories under
+#   your home when those exist. Through them a unit reads your cargo
+#   configuration and any registry credentials kept there.
+#
+#   The tested tree is a git repository whose `origin` is the URL the default
+#   branch was fetched from and whose one ref is origin/<default branch>, at
+#   the commit the run merged; HEAD is the merge commit, detached. None of
+#   your checkout's branches, tags or remotes are in it. It holds the whole
+#   history, where a hosted checkout at its default depth holds one commit.
+#   A unit's `tree_only` is reserved and changes none of this. The tree is a
+#   clone made for the unit, so its repository holds no hook, setting, index
+#   flag or initialised submodule of an earlier unit's.
+#
+#   The run's directory has two parts. `unit` is what a unit is given: its
+#   tree, HOME and TMPDIR. `runner` is the runner's own: the repository the
+#   trees are cloned from, kept read-only, the units' logs and the tool
+#   probes' output. No unit's variables point into `runner` and no container
+#   mounts it. What the runner decides from (each unit's line for the
+#   record, each tool's probe answer) is held in its own memory, so a file a
+#   unit writes there changes no result.
+#
+#   A tool no unit lists in `tools` is not pinned: bash, git, awk and the
+#   rest run at whatever version the unit's search path holds. The report
+#   and the record give the versions of bash and git the run used.
+#
+#   A unit's `tools` names entries of the map's `tools` section, each a
+#   pinned `version` and the `probe` that prints the installed one. Every
+#   tool a unit about to start names is probed once, before the first unit
+#   runs. A unit whose tool is missing or at another version is not run;
+#   nothing is installed or put in its place. The version the probe prints
+#   has to equal the pin exactly. A unit with a `container` (an image named
+#   by digest) runs in a disposable container from docker or podman, with the
+#   unit's own directory mounted and nothing else, not privileged, with no
+#   runtime socket, and as your user and group (--user, and under podman
+#   that runs rootless --userns=keep-id), so what it writes there is yours;
+#   without a runtime it is not run. A container unit does not start through
+#   `env -i`: the runtime starts it, handed each variable of the set as an
+#   --env flag except PATH, RUSTUP_HOME and CARGO_HOME, so it has the image's
+#   own search path.
+#
+# Workstation:
+#   One run at a time per machine unless LOCAL_CI_SLOTS says more; a run
+#   beyond that waits (--wait-secs), then exits 14. A run needs the free disk
+#   the map's `local_ci.min_free_gb` names (5 GB when it names none), read
+#   from the invoking checkout before anything is cloned, or it exits 15.
+#   That first figure is the working copy's, uncommitted edits included; the
+#   figure of the committed map the run uses is enforced once it is fetched,
+#   so the working copy can only raise it, and the report and the record say
+#   which figure held and where it came from.
+#   Those defaults are defined in local-ci/slots.sh. Slots and records are
+#   kept under ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/local-ci and the
+#   throwaway directory under ${XDG_CACHE_HOME:-$HOME/.cache}/shirabe/local-ci/runs,
+#   all mode 0700; a directory there that is a symbolic
+#   link or another user's is refused, and no other place is used instead.
+#   What a killed run left is removed at the next start.
+#
+# Report:
+#   The environment set; the versions of bash and git, the runner's own
+#   commit (the checkout this script runs from, and whether the runner's own
+#   files there have uncommitted changes) and the free-disk threshold; the
+#   tested commit, the repository, the default branch's commit and the URL it
+#   was fetched from, the merge commit and the
+#   platform; then one line per unit with its id, class, outcome (passed,
+#   failed, not-run, not-covered), duration and, for failed, not-run and
+#   not-covered, the reason (a failed unit's is its exit status, or that it
+#   timed out or was stopped); then whether shared build output was used,
+#   the record's path and the total wall time. A line says so when
+#   LOCAL_CI_GITHUB_URL or LOCAL_CI_PLATFORM replaced a default. The last 200
+#   lines a failed unit printed go to stderr.
+#
+#   The record is one JSON file per run, mode 0600. It holds `schema`,
+#   `started_at`, `total_secs` and `exit_code`; `outcome`, the run in one
+#   word, decided by the same ladder as the exit code: `failed` (1),
+#   `definition-changed` (16: the tested commit changes a selected unit),
+#   `incomplete` (13: a unit was not run for another reason), `no-units`
+#   (the change selected none), `not-covered` (none of the selected units is
+#   covered on this platform) or `passed`; the last three exit 0, and only
+#   `passed` is a pass. The three commits, `commit` (with `commit_pushed`),
+#   `default_commit` (with `default_branch`) and `merge_commit`; `maps`, the
+#   map file of the default branch's commit and of the merge commit as git
+#   names them (blob ids, null for a side with no map), which say what
+#   definitions the result was produced with; `repository`, `default_url`
+#   and `github_url_overridden`; `platform`, `platform_override` and
+#   `platform_uname`; `selection` (by the change's paths, or the ids named
+#   with --unit) and `units_not_selected`, the declared units the run did
+#   not select; `runner` (its commit, and whether its own files had
+#   uncommitted changes: this script, local-ci/ and verification-lib.sh);
+#   `env_names` and `locale`; `min_free_gb` (the threshold, and `from`, one
+#   of default-branch, tested-commit, runner-default, working-copy);
+#   `host_tools`, the bash and git versions, null for one not on the unit's
+#   search path; `tools`, for each probed tool the pinned version, the one
+#   found and, when none was, why; `shared_build`; and `units`, one line
+#   each: `id`, `platform` (the one the line answers for, never null: the
+#   leg of a per-platform unit, linux for a linux-bound one, the run's for a
+#   neutral one), `class`, `outcome`, `duration_secs`, `reason` (which
+#   stands alone, without the report beside it) and `definition_changed`,
+#   each changed field with both values, null for an unchanged unit. It
+#   holds no unit output.
+#
+# Environment:
+#   LOCAL_CI_PLATFORM     linux or macos: the platform to answer for, in
+#                         place of the one uname reports; it is for tests
+#   LOCAL_CI_GITHUB_URL   the URL the repository name is appended to, in
+#                         place of https://github.com; it is for tests, and
+#                         the report and the record say when it is set
+#   LOCAL_CI_SLOTS        how many runs this machine holds at once
+#   LOCAL_CI_UID          the user id to answer for, in place of the real
+#                         one; it is for tests
+#   LOCAL_CI_FREE_GB      the free disk to answer with, in whole gigabytes,
+#                         in place of the measured figure; it is for tests
+#   XDG_CACHE_HOME        the throwaway directory is made under
+#                         $XDG_CACHE_HOME/shirabe/local-ci/runs (default
+#                         $HOME/.cache) and removed when the run ends
+#   XDG_STATE_HOME        slots and records are kept under
+#                         $XDG_STATE_HOME/shirabe/local-ci (default
+#                         $HOME/.local/state)
+#
+# Exit codes:
+#   0  - every selected unit passed or is not covered on this platform; also
+#        a run that selected no unit, which the record's `outcome` tells
+#        apart
+#   1  - a unit failed; also when another unit of the same run was not run
+#   2  - usage error, or no usable map; also --list when a selected unit's
+#        definition could not be read; also a run that can't be set up
+#        (started as root, a directory of the runner's that is a symbolic
+#        link or another user's, a git too old to build the merge, a remote
+#        or URL that doesn't answer, a commit with no history in common with
+#        the default branch)
+#   10 - the branch has no pushed head
+#   11 - the local head differs from the pushed head
+#   12 - the commit conflicts with the default branch
+#   13 - a unit was not run (a pinned tool is missing or at another
+#        version, a container unit has no runtime, its program can't be
+#        started, its own tree, HOME and TMPDIR could not be made, or its
+#        definition could not be read)
+#   14 - no slot became free within the wait
+#   15 - free disk is below the threshold
+#   16 - a unit was not run because the tested commit changes its
+#        definition; also when another unit was not run for a reason of 13
+#
+# Signals:
+#   Interrupted by SIGINT or SIGTERM, it stops the running unit and
+#   everything the unit started, removes the throwaway directory, gives its
+#   slot back, writes no record, and exits with the shell's status for the
+#   signal, 130 or 143.
+#
+# bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
+
+set -uo pipefail
+
+case "${1:-}" in
+    -h|--help) sed -n '2,/^$/{s/^# \{0,1\}//;p;}' "$0"; exit 0 ;;
+esac
+
+SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
+MAP_PATH=.claude/shirabe-extensions/verification-map.json
+# How many lines of a failed unit's output the report shows.
+FAILED_LOG_LINES=200
+
+# The map's reading and a command's bounded execution are the work-on
+# supervisor's, sourced from the library it sources, so the two runners of
+# the map can't come to read it differently.
+# shellcheck source=../skills/work-on/scripts/verification-lib.sh
+. "$SCRIPT_DIR/../skills/work-on/scripts/verification-lib.sh" \
+    || { echo "local-ci: cannot load verification-lib.sh from $SCRIPT_DIR/../skills/work-on/scripts" >&2; exit 2; }
+# shellcheck source=local-ci/tree.sh
+. "$SCRIPT_DIR/local-ci/tree.sh" \
+    || { echo "local-ci: cannot load local-ci/tree.sh from $SCRIPT_DIR" >&2; exit 2; }
+# shellcheck source=local-ci/env.sh
+. "$SCRIPT_DIR/local-ci/env.sh" \
+    || { echo "local-ci: cannot load local-ci/env.sh from $SCRIPT_DIR" >&2; exit 2; }
+# shellcheck source=local-ci/units.sh
+. "$SCRIPT_DIR/local-ci/units.sh" \
+    || { echo "local-ci: cannot load local-ci/units.sh from $SCRIPT_DIR" >&2; exit 2; }
+# shellcheck source=local-ci/tools.sh
+. "$SCRIPT_DIR/local-ci/tools.sh" \
+    || { echo "local-ci: cannot load local-ci/tools.sh from $SCRIPT_DIR" >&2; exit 2; }
+# shellcheck source=local-ci/slots.sh
+. "$SCRIPT_DIR/local-ci/slots.sh" \
+    || { echo "local-ci: cannot load local-ci/slots.sh from $SCRIPT_DIR" >&2; exit 2; }
+
+# Before anything is made: a unit is a commit's own script, and as root it
+# could change the whole machine.
+if [ "$(lci_uid)" = 0 ]; then
+    echo "local-ci: refusing to run as root: a unit is the tested commit's own script and would run as root too. Run it as yourself; a unit that needs root declares a container" >&2
+    exit 2
+fi
+
+usage_error() {
+    echo "local-ci: $*" >&2
+    echo "usage: local-ci.sh [--ref <branch>] [--commit <id> --unpushed] [--unit <id>]... [--list] [--shared-build <dir>] [--wait-secs <n>]" >&2
+    exit 2
+}
+
+# --- options ----------------------------------------------------------------------
+
+REF=""
+COMMIT=""
+UNPUSHED=0
+LIST=0
+# The ids --unit named, one per line.
+ONLY=""
+SHARED_BUILD=""
+WAIT_SECS=$LCI_WAIT_SECS_DEFAULT
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --ref)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || usage_error "--ref needs a branch name"
+            REF=$2; shift 2 ;;
+        --commit)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || usage_error "--commit needs a commit id"
+            COMMIT=$2; shift 2 ;;
+        --unpushed) UNPUSHED=1; shift ;;
+        --unit)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || usage_error "--unit needs a unit id"
+            ONLY="$ONLY$2"$'\n'; shift 2 ;;
+        --list) LIST=1; shift ;;
+        --shared-build)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || usage_error "--shared-build needs a directory"
+            SHARED_BUILD=$2; shift 2 ;;
+        --wait-secs)
+            [ "$#" -ge 2 ] || usage_error "--wait-secs needs a number of seconds"
+            case "$2" in
+                ""|*[!0-9]*) usage_error "--wait-secs is $2, not a whole number of seconds" ;;
+            esac
+            [ "${#2}" -le 6 ] || usage_error "--wait-secs is $2, longer than a wait can be"
+            WAIT_SECS=$((10#$2)); shift 2 ;;
+        -h|--help) sed -n '2,/^$/{s/^# \{0,1\}//;p;}' "$0"; exit 0 ;;
+        *) usage_error "unknown argument: $1" ;;
+    esac
+done
+if [ -n "$COMMIT" ] && [ "$UNPUSHED" -eq 0 ]; then
+    usage_error "--commit tests a commit that may not be pushed, and needs --unpushed to say so"
+fi
+if [ -z "$COMMIT" ] && [ "$UNPUSHED" -eq 1 ]; then
+    usage_error "--unpushed goes with --commit <id>"
+fi
+if [ -n "$COMMIT" ] && [ -n "$REF" ]; then
+    usage_error "--ref and --commit name two different commits; give one"
+fi
+
+if [ -n "$SHARED_BUILD" ]; then
+    if [ ! -d "$SHARED_BUILD" ]; then
+        usage_error "--shared-build $SHARED_BUILD is not an existing directory; the runner makes nothing outside its own directories"
+    fi
+    SHARED_BUILD=$(CDPATH='' cd "$SHARED_BUILD" && pwd -P) || usage_error "--shared-build: could not enter the directory"
+fi
+SLOTS=${LOCAL_CI_SLOTS:-$LCI_SLOTS_DEFAULT}
+case "$SLOTS" in
+    ""|*[!0-9]*|0*|????*) echo "local-ci: LOCAL_CI_SLOTS is $SLOTS, not a number of runs from 1 to 999" >&2; exit 2 ;;
+esac
+
+for tool in git jq awk sed tr ps df find; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "local-ci: $tool is not on PATH" >&2; exit 2; }
+done
+
+# --- the invoking checkout --------------------------------------------------------
+
+# A caller inside a git hook has these set; they would point every git call
+# below at the caller's repository, the clone's included.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX
+
+if ! SRC=$(git rev-parse --show-toplevel 2>/dev/null) || [ -z "$SRC" ]; then
+    echo "local-ci: not inside a git checkout" >&2
+    exit 2
+fi
+
+# What uname reports is kept beside the platform answered for, so a record
+# made under LOCAL_CI_PLATFORM says which machine it was really made on.
+UNAME=$(uname -s)
+PLATFORM_OVERRIDE=${LOCAL_CI_PLATFORM:-}
+case "$PLATFORM_OVERRIDE" in
+    linux|macos) PLATFORM=$PLATFORM_OVERRIDE ;;
+    "")
+        case "$UNAME" in
+            Linux) PLATFORM=linux ;;
+            Darwin) PLATFORM=macos ;;
+            *) echo "local-ci: unsupported platform $UNAME: the runner answers for Linux and macOS" >&2; exit 2 ;;
+        esac
+        ;;
+    *) echo "local-ci: LOCAL_CI_PLATFORM is $LOCAL_CI_PLATFORM, not linux or macos" >&2; exit 2 ;;
+esac
+if [ "$PLATFORM" = linux ]; then OTHER_PLATFORM=macos; else OTHER_PLATFORM=linux; fi
+
+# The invoking checkout's map says one thing only: the free disk a run needs,
+# which is asked before anything is cloned. Everything a unit runs from is
+# read after the merge, and the repository comes from the checkout's remote.
+if ! HERE_MAP=$(verification_map_load "$SRC/$MAP_PATH" 2>&1); then
+    echo "local-ci: no usable map in this checkout: ${HERE_MAP#verification-lib: }" >&2
+    exit 2
+fi
+# The figure of the merged map is checked once the default branch is fetched.
+MIN_FREE_GB=$(printf '%s' "$HERE_MAP" | jq -r --argjson d "$LCI_MIN_FREE_GB_DEFAULT" '
+    .local_ci.min_free_gb? as $g
+    | if $g == null then $d
+      elif ($g | type) == "number" and $g == ($g | floor) and $g >= 0 and $g <= 100000 then $g
+      else "refused" end')
+if [ "$MIN_FREE_GB" = refused ]; then
+    echo "local-ci: the map's local_ci.min_free_gb is not a whole number of gigabytes from 0 to 100000" >&2
+    exit 2
+fi
+
+lci_tree_git_ok || exit 2
+
+# --- which commit -----------------------------------------------------------------
+
+if [ -n "$COMMIT" ]; then
+    lci_tree_resolve "$SRC" commit "$COMMIT" || exit $?
+elif [ -n "$REF" ]; then
+    lci_tree_resolve "$SRC" ref "$REF" || exit $?
+else
+    lci_tree_resolve "$SRC" head || exit $?
+fi
+
+# --- which repository -------------------------------------------------------------
+
+# The repository whose default branch the commit is merged with is the one
+# this checkout pushes to, read from its git configuration. A commit can edit
+# the map and can't edit that, so the map's local_ci.repository only confirms
+# it, below, once both sides' maps are read.
+lci_tree_repository "$SRC" || exit $?
+REPOSITORY=$LCI_REPOSITORY
+GITHUB_URL=${LOCAL_CI_GITHUB_URL:-https://github.com}
+DEFAULT_URL="$GITHUB_URL/$REPOSITORY.git"
+
+# --- the throwaway directory ------------------------------------------------------
+
+START=$(date +%s)
+STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+RUN=""
+# The container runtime and the name of the container a unit is running in,
+# empty between container units.
+RUNTIME=""
+CONTAINER=""
+# Whether podman runs rootless, asked once: true, false, or unknown.
+RUNTIME_ROOTLESS=""
+container_stop() {
+    [ -n "$CONTAINER" ] || return 0
+    "$RUNTIME" rm -f "$CONTAINER" >/dev/null 2>&1
+    CONTAINER=""
+}
+cleanup() {
+    # Out of the tree first: a directory can't be removed from inside it on
+    # every platform.
+    cd / 2>/dev/null
+    if [ -n "$RUN" ] && ! lci_remove_tree "$RUN"; then
+        echo "local-ci: could not remove the throwaway directory $RUN: $LCI_UNREMOVABLE" >&2
+    fi
+    lci_slot_release
+}
+interrupted() {
+    # The unit has its own process group, so the signal that reached this
+    # shell never reached it.
+    verification_exec_stop
+    container_stop
+    echo "local-ci: interrupted" >&2
+    exit "$1"
+}
+trap cleanup EXIT
+trap 'interrupted 130' INT
+trap 'interrupted 143' TERM
+
+CACHE=${XDG_CACHE_HOME:-}
+STATE=${XDG_STATE_HOME:-}
+if [ -z "$CACHE" ] || [ -z "$STATE" ]; then
+    if [ -z "${HOME:-}" ]; then
+        echo "local-ci: HOME is not set, and XDG_CACHE_HOME and XDG_STATE_HOME are not both set, so there is nowhere to keep the throwaway directory and the slots" >&2
+        exit 2
+    fi
+    [ -n "$CACHE" ] || CACHE="$HOME/.cache"
+    [ -n "$STATE" ] || STATE="$HOME/.local/state"
+fi
+RUNS="$CACHE/shirabe/local-ci/runs"
+SLOTS_DIR="$STATE/shirabe/local-ci/slots"
+RECORDS_DIR="$STATE/shirabe/local-ci/records"
+lci_dir_private "$CACHE" shirabe local-ci runs || exit $?
+lci_dir_private "$STATE" shirabe local-ci slots || exit $?
+lci_dir_private "$STATE" shirabe local-ci records || exit $?
+
+lci_runs_sweep "$RUNS"
+lci_slot_acquire "$SLOTS_DIR" "$SLOTS" "$WAIT_SECS" || exit $?
+lci_disk_check "$RUNS" "$MIN_FREE_GB" || exit $?
+
+RUN=$(umask 077 && mktemp -d "$RUNS/run.XXXXXX") || { RUN=""; echo "local-ci: could not make a throwaway directory under $RUNS" >&2; exit 2; }
+lci_run_mark "$RUN" || { echo "local-ci: could not mark $RUN as this run's" >&2; exit 2; }
+# Two directories, and a unit is given one of them. $RUN/runner is the
+# runner's own: the pristine repository every unit's tree is cloned from, the
+# units' logs and the tool probes' output. No unit's HOME, TMPDIR or tree is
+# under it, and no container mounts it. $RUN/unit is what a unit is given: its
+# tree, HOME and TMPDIR, made before the unit and removed after it. What the
+# runner decides from (each unit's line, each tool's probe answer) is held in
+# this shell's variables and never read back from a file a unit ran beside.
+RUNNER_DIR="$RUN/runner"
+UNIT_DIR="$RUN/unit"
+PRISTINE="$RUNNER_DIR/pristine.git"
+TREE="$UNIT_DIR/tree"
+mkdir "$RUNNER_DIR" "$RUNNER_DIR/logs" "$RUNNER_DIR/tools" \
+    || { echo "local-ci: could not make the run's directories under $RUN" >&2; exit 2; }
+# One JSON line per unit, in the order the units were taken.
+UNIT_LINES=""
+
+# --- the tested commit, merged ----------------------------------------------------
+
+lci_tree_prepare "$SRC" "$DEFAULT_URL" "$PRISTINE" || exit $?
+
+# --- the units --------------------------------------------------------------------
+
+# side_map <commit> <file>: writes that commit's map to <file> and prints it
+# validated. Returns 1, printing nothing, when the commit has no map, and 2
+# with a message when it has one the library refuses.
+side_map() {
+    local why
+    git -C "$PRISTINE" cat-file -e "$1:$MAP_PATH" 2>/dev/null || return 1
+    if ! git -C "$PRISTINE" show "$1:$MAP_PATH" > "$2" 2>/dev/null; then
+        echo "local-ci: could not read the map of $1" >&2
+        return 2
+    fi
+    if ! why=$(verification_map_load "$2" 2>&1); then
+        echo "local-ci: no usable map at $1: ${why#verification-lib: }" >&2
+        return 2
+    fi
+    printf '%s' "$why"
+}
+
+DEFAULT_MAP=$(side_map "$LCI_DEFAULT_COMMIT" "$RUNNER_DIR/default-map.json")
+case $? in
+    0) ;;
+    1) DEFAULT_MAP=null ;;
+    *) exit 2 ;;
+esac
+MERGED_MAP=$(side_map "$LCI_MERGE_COMMIT" "$RUNNER_DIR/merged-map.json")
+case $? in
+    0) ;;
+    1) MERGED_MAP=null ;;
+    *) exit 2 ;;
+esac
+# The two map files as git names them, for the record: a result is the result
+# of these two maps, and a reader holding the same two can tell.
+DEFAULT_MAP_BLOB=$(git -C "$PRISTINE" rev-parse --verify --quiet "$LCI_DEFAULT_COMMIT:$MAP_PATH" 2>/dev/null) || DEFAULT_MAP_BLOB=""
+MERGED_MAP_BLOB=$(git -C "$PRISTINE" rev-parse --verify --quiet "$LCI_MERGE_COMMIT:$MAP_PATH" 2>/dev/null) || MERGED_MAP_BLOB=""
+# map_repository_agrees <map json or null> <whose map, for the message>: the
+# map's local_ci.repository confirms the repository the checkout pushes to. A
+# map that names another one stops the run: either the commit was written to
+# be merged with another repository's branch, or this checkout pushes
+# somewhere other than the repository the map is for. A map that names none
+# has nothing to contradict. Prints `named` when the map names it.
+map_repository_agrees() {
+    local named
+    [ "$1" != null ] || return 0
+    named=$(jq -r '.local_ci.repository? | if . == null then "" elif type == "string" then . else "?" end' <<<"$1") || return 2
+    [ -n "$named" ] || return 0
+    case "$named" in
+        *[!A-Za-z0-9._/-]*|/*|*/|*/*/*|.*|*/.*)
+            echo "local-ci: no usable map: local_ci.repository in $2 is not an owner/name" >&2
+            return 2 ;;
+        */*) ;;
+        *)
+            echo "local-ci: no usable map: local_ci.repository in $2 is not an owner/name" >&2
+            return 2 ;;
+    esac
+    if [ "$named" != "$REPOSITORY" ]; then
+        echo "local-ci: $2 names the repository $named in local_ci.repository, and this checkout pushes to $REPOSITORY (the remote $LCI_PUSH_REMOTE, $(printf '%s' "$LCI_PUSH_URL" | lci_tree_printable)): the two must agree. The commit is merged with the default branch of the repository the checkout pushes to, and a map can't name another" >&2
+        return 2
+    fi
+    echo named
+}
+NAMED_DEFAULT=$(map_repository_agrees "$DEFAULT_MAP" "the map on the default branch $LCI_DEFAULT_BRANCH") || exit 2
+NAMED_MERGED=$(map_repository_agrees "$MERGED_MAP" "the tested commit's map") || exit 2
+if [ "$DEFAULT_MAP" = null ] && [ "$MERGED_MAP" = null ]; then
+    echo "local-ci: no usable map: neither $LCI_DEFAULT_BRANCH nor the tested commit holds $MAP_PATH" >&2
+    exit 2
+fi
+if [ -z "$NAMED_DEFAULT$NAMED_MERGED" ]; then
+    echo "local-ci: no usable map: local_ci.repository is not set, on $LCI_DEFAULT_BRANCH or in the tested commit. It names the GitHub repository the map is for (owner/name), here $REPOSITORY" >&2
+    exit 2
+fi
+
+# The units of both sides, validated: the default branch's, then those the
+# tested commit adds. $d and $m are the two maps, null for a side with none.
+# The field rules are local-ci/units.sh's, which the coverage reader shares.
+# shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
+UNITS_JQ="$LCI_UNITS_DEFS_JQ"'
+try (
+  ($d | side_units("the default branch map")) as $du
+  | ($m | side_units("the tested commit map")) as $mu
+  # The default branch pins a tool; the tested commit adds only new names.
+  | ($m | side_tools("the tested commit map")) as $mtools
+  | ($mtools + ($d | side_tools("the default branch map"))) as $tools
+  # The local_ci section the run uses, and which side it is from, as the
+  # token the record holds.
+  | (if $d != null and ($d | has("local_ci")) then ["the default branch map", "default-branch", $d.local_ci]
+     elif $m != null and ($m | has("local_ci")) then ["the tested commit map", "tested-commit", $m.local_ci]
+     else ["the map", "runner-default", {}] end) as [$lside, $ltoken, $lc]
+  | ($lc | local_ci_ok($lside))
+  # The tested commit own section, which a hosted run of the commit uses.
+  | (if $m != null and ($m | has("local_ci")) then ($m.local_ci | local_ci_ok("the tested commit map")) else {} end) as $mlc
+  | ($lc.env // {}) as $env
+  | ($mlc.env // {}) as $menv
+  # Each unit is compared as it would run on each side. `used` is what this
+  # run would start: the unit, under the local_ci.env and the pins above.
+  # `theirs` is what a hosted run of the tested commit starts: the commit own
+  # unit, local_ci.env and pins. Any difference means the default branch side
+  # no longer stands for the hosted run, so the unit is not run. A unit the
+  # commit removes has no `theirs` and runs as the default branch has it.
+  | def compared($used; $theirs):
+      if $theirs == null then []
+      else ($used | effective($env; $tools)) | unit_changes($theirs | effective($menv; $mtools)) end;
+    ([$du[] | . as $u
+      | (first($mu[] | select(.id == $u.id)) // null) as $o
+      # tested_paths: the paths the tested commit gives the unit, which is
+      # what the hosted path filter is read from.
+      | $u + {changed: compared($u; $o),
+              tested_paths: (if $o == null then $u.paths else $o.paths end)}]
+     # A unit the commit adds is its own on both sides, and still runs here
+     # under the default branch env and pins.
+     + [$mu[] | select(.id as $i | $du | all(.id != $i))
+        | . as $u | $u + {changed: compared($u; $u), tested_paths: $u.paths}]) as $units
+  | tools_pinned($units; $tools)
+  | {declared: (($d != null and ($d | has("coverage"))) or ($m != null and ($m | has("coverage")))),
+     schema: (if $d != null then $d.schema else $m.schema end),
+     units: $units, tools: $tools, env: $env, min_free_gb: ($lc.min_free_gb // null),
+     min_free_from: (if ($lc.min_free_gb // null) != null then $ltoken else "runner-default" end)}
+) catch {error: (if type == "string" then . else tostring end)}
+'
+UNITS=$(jq -cn --argjson d "$DEFAULT_MAP" --argjson m "$MERGED_MAP" "$UNITS_JQ") \
+    || { echo "local-ci: could not read the coverage units" >&2; exit 2; }
+ERR=$(jq -r '.error // empty' <<<"$UNITS")
+if [ -n "$ERR" ]; then
+    echo "local-ci: no usable map: $ERR" >&2
+    exit 2
+fi
+if [ "$(jq -r '.declared' <<<"$UNITS")" != true ]; then
+    echo "local-ci: the map has no coverage section, on $LCI_DEFAULT_BRANCH or in the tested commit, so there is no unit to run" >&2
+    exit 2
+fi
+
+# A reserved name is refused wherever a map sets it, before any unit starts:
+# each one decides which programs a unit runs or where it writes.
+# env_allowed <json object> <whose env, for the message>: exits 2 when the
+# object sets a reserved name, and when it could not be read at all: a check
+# that can't answer refuses.
+env_allowed() {
+    local name
+    name=$(lci_env_refused "$1")
+    case $? in
+        0)
+            echo "local-ci: no usable map: $2 sets $name, which a map may not set (PATH, HOME, TMPDIR, BASH_ENV, ENV and every name starting LD_ or DYLD_ are the runner's)" >&2
+            exit 2 ;;
+        1) ;;
+        *)
+            echo "local-ci: no usable map: the names $2 sets could not be read, so none of it is taken" >&2
+            exit 2 ;;
+    esac
+}
+RUN_ENV_JSON=$(jq -c '.env' <<<"$UNITS") || { echo "local-ci: could not read local_ci.env" >&2; exit 2; }
+env_allowed "$RUN_ENV_JSON" "local_ci.env"
+UNIT_ENVS=$(jq -c '.units[] | select(.env != {}) | {id, env}' <<<"$UNITS") \
+    || { echo "local-ci: could not read the units' env" >&2; exit 2; }
+while IFS= read -r ROW; do
+    [ -n "$ROW" ] || continue
+    env_allowed "$(jq -c '.env' <<<"$ROW")" "the env of unit $(jq -r '.id' <<<"$ROW")"
+done <<<"$UNIT_ENVS"
+
+# The threshold of the merged local_ci section, now that it is known: the
+# default branch's when that side has the section, else the tested commit's,
+# and the runner's default when the section names none.
+MERGED_MIN_FREE_GB=$(jq -r --argjson d "$LCI_MIN_FREE_GB_DEFAULT" '.min_free_gb // $d' <<<"$UNITS")
+# Where the figure the run was held to came from, one of four tokens:
+# default-branch, tested-commit, runner-default or working-copy. The invoking
+# checkout's is read from its working copy, uncommitted edits included, so it
+# can only raise the figure of the committed maps, and the record says when
+# it did.
+MIN_FREE_FROM=$(jq -r '.min_free_from' <<<"$UNITS")
+if [ "$MERGED_MIN_FREE_GB" -gt "$MIN_FREE_GB" ]; then
+    MIN_FREE_GB=$MERGED_MIN_FREE_GB
+    lci_disk_check "$RUNS" "$MIN_FREE_GB" || exit $?
+elif [ "$MIN_FREE_GB" -gt "$MERGED_MIN_FREE_GB" ]; then
+    MIN_FREE_FROM=working-copy
+fi
+
+UNKNOWN=$(jq -rn --argjson u "$UNITS" --arg only "$ONLY" \
+    '$only | split("\n") | map(select(length > 0)) | map(select(. as $i | $u.units | all(.id != $i))) | join(", ")')
+if [ -n "$UNKNOWN" ]; then
+    echo "local-ci: --unit names no declared unit: $(printf '%s' "$UNKNOWN" | lci_tree_printable)" >&2
+    exit 2
+fi
+
+# The paths the change touches, as a hosted path filter sees them: the tested
+# commit against its merge base with the default branch, a rename counted on
+# both sides.
+if ! CHANGED_PATHS=$(git -C "$PRISTINE" diff --name-only --no-renames -z "$LCI_MERGE_BASE" "$LCI_COMMIT" \
+        | jq -Rs 'split("\u0000") | map(select(length > 0))'); then
+    echo "local-ci: could not list the paths the commit changes" >&2
+    exit 2
+fi
+
+# Selection is the library's. The units become the commands of a map in the
+# supervisor's schema, each unit with `paths` an entry of its own, and
+# verification_map_select answers which of those the changed paths reach. A
+# second call, with every unit matching, gives each unit's validated row with
+# the library's defaults applied. For the units
+#     {"id": "code", "run": ["ci/a.sh"], "paths": ["src/**"]}
+#     {"id": "lint", "run": ["ci/b.sh"]}
+# the map by path is
+#     commands {"code": {"run": ["ci/a.sh"]}, "lint": {"run": ["ci/b.sh"]}}
+#     entries  [{"paths": ["src/**"], "commands": ["code"]}]
+# and the map of every unit has the entries
+#     [{"paths": ["**"], "commands": ["code"]}, {"paths": ["**"], "commands": ["lint"]}]
+# selected against the one path ".", which `**` matches. A change to
+# docs/x.md reaches no entry of the first, so `lint` runs alone (it has no
+# `paths`), with the row the second map gave it.
+# shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
+AS_MAP_JQ='
+{schema: .schema,
+ commands: (.units | map({key: .id,
+                          value: ({run} + (if has("timeout_secs") then {timeout_secs} else {} end)
+                                        + (if has("max_procs") then {max_procs} else {} end))})
+            | from_entries),
+ entries: [.units[] | select($every or .paths != null) | {paths: (if $every then ["**"] else .paths end), commands: [.id]}]}
+'
+# A third map selects by the paths the tested commit gives each unit. A
+# hosted path filter is read from the commit, so a commit that widens a
+# unit's `paths` to reach its own change starts the hosted job; selecting by
+# the default branch's paths alone would leave the unit out here and the run
+# green. A unit either side's paths select is selected, and when the two
+# definitions differ it is then reported as changed and not run.
+EVERY_MAP=$(jq -c --argjson every true "$AS_MAP_JQ" <<<"$UNITS") \
+    && BY_PATH_MAP=$(jq -c --argjson every false "$AS_MAP_JQ" <<<"$UNITS") \
+    && BY_TESTED_PATH_MAP=$(jq -c --argjson every false '.units |= map(.paths = .tested_paths) | '"$AS_MAP_JQ" <<<"$UNITS") \
+    || { echo "local-ci: could not read the coverage units" >&2; exit 2; }
+if ! ERR=$(verification_map_validate "$EVERY_MAP"); then
+    echo "local-ci: no usable map: the coverage units are refused: $ERR" >&2
+    exit 2
+fi
+EVERY=$(verification_map_select "$EVERY_MAP" '["."]') \
+    && BY_PATH=$(verification_map_select "$BY_PATH_MAP" "$CHANGED_PATHS") \
+    && BY_TESTED_PATH=$(verification_map_select "$BY_TESTED_PATH_MAP" "$CHANGED_PATHS") \
+    || { echo "local-ci: the selection program failed" >&2; exit 2; }
+
+# The selected units in declaration order: those --unit named, or else every
+# unit without `paths` and every unit the changed paths reach, on the default
+# branch's side or the tested commit's.
+SELECTED=$(jq -cn --argjson u "$UNITS" --argjson every "$EVERY" --argjson by "$BY_PATH" \
+        --argjson by_tested "$BY_TESTED_PATH" --arg only "$ONLY" '
+    def show: if . == null then "absent" else tojson end;
+    ($only | split("\n") | map(select(length > 0))) as $named
+    | (($by.invocations + $by_tested.invocations) | map(.id)) as $reached
+    | [$u.units[]
+       | select(if ($named | length) > 0 then (.id as $i | $named | index($i) != null)
+                else (.paths == null or .tested_paths == null
+                      or (.id as $i | $reached | index($i) != null)) end)
+       | . as $unit
+       | ($every.invocations[] | select(.id == $unit.id)) as $row
+       | {id: $unit.id, class: $unit.class, argv: $row.argv, timeout_secs: $row.timeout_secs, max_procs: $row.max_procs,
+          tools: $unit.tools, env: $unit.env, container: $unit.container,
+          changed: (if ($unit.changed | length) == 0 then null else $unit.changed end),
+          changed_reason: (if ($unit.changed | length) == 0 then ""
+                           else "definition changed by the tested commit: "
+                                + ([$unit.changed[]
+                                    | "\(.field): default branch \(.default_branch | show), tested commit \(.tested_commit | show)"]
+                                   | join("; ")) end)}]') \
+    || { echo "local-ci: could not select the units" >&2; exit 2; }
+COUNT=$(jq -r 'length' <<<"$SELECTED")
+# The declared units this run did not select, for the record: a reader can
+# tell a unit that passed from one the change never reached.
+NOT_SELECTED=$(jq -cn --argjson u "$UNITS" --argjson s "$SELECTED" '[$u.units[].id] - [$s[].id]') \
+    || { echo "local-ci: could not list the units that were not selected" >&2; exit 2; }
+
+# --- the report -------------------------------------------------------------------
+
+TOOLS=$(jq -c '.tools' <<<"$UNITS")
+# The set every unit starts with, kept so each unit's own entries are laid
+# over a fresh copy of it.
+RUN_ENV=()
+if [ "$LIST" -eq 0 ]; then
+    lci_env_start "$UNIT_DIR" "$PLATFORM" "$(lci_tools_dirs "$TOOLS")" "$SHARED_BUILD" || exit $?
+    lci_env_overlay "$RUN_ENV_JSON"
+    RUN_ENV=("${LCI_ENV[@]}")
+    lci_env_print
+    i=0
+    while [ "$i" -lt "$COUNT" ]; do
+        LCI_ENV=()
+        lci_env_overlay "$(jq -c --argjson i "$i" '.[$i].env' <<<"$SELECTED")"
+        if [ "${#LCI_ENV[@]}" -gt 0 ]; then
+            lci_env_print " (unit $(jq -r --argjson i "$i" '.[$i].id' <<<"$SELECTED"))"
+        fi
+        i=$((i + 1))
+    done
+    echo "local-ci: env umask $LCI_ENV_MASK"
+fi
+
+# The runner's own commit: the checkout this script is run from, when it is a
+# git checkout that tracks the script, and whether the runner's own files
+# there have uncommitted changes: this script, the local-ci/ directory beside
+# it and the library both source. A run by an edited runner is not the
+# committed one's; an edit elsewhere in that checkout changes nothing the
+# runner does, so it is not counted.
+RUNNER_COMMIT=""
+RUNNER_DIRTY=""
+if git -C "$SCRIPT_DIR" ls-files --error-unmatch local-ci.sh >/dev/null 2>&1; then
+    RUNNER_COMMIT=$(git -C "$SCRIPT_DIR" rev-parse --verify --quiet 'HEAD^{commit}' 2>/dev/null) || RUNNER_COMMIT=""
+fi
+if [ -n "$RUNNER_COMMIT" ]; then
+    # The pathspecs are read from the scripts directory, where -C puts git.
+    if [ -n "$(git -C "$SCRIPT_DIR" status --porcelain -- local-ci.sh local-ci \
+            ../skills/work-on/scripts/verification-lib.sh 2>/dev/null)" ]; then
+        RUNNER_DIRTY=true
+    else
+        RUNNER_DIRTY=false
+    fi
+fi
+
+# host_tool <name>: the first line the tool prints for --version, as a unit
+# would find it on its search path, and nothing when it is not there. No unit
+# pins these.
+host_tool() {
+    local p
+    if ! p=$(PATH=$LCI_ENV_PATH; type -P "$1") || [ -z "$p" ]; then
+        return 0
+    fi
+    "$p" --version 2>/dev/null | sed -n '1p' | lci_tree_printable
+}
+HOST_BASH=""
+HOST_GIT=""
+# What the report prints for one that is absent; the record holds null.
+HOST_TOOL_ABSENT="not found on the unit's search path"
+if [ "$LIST" -eq 0 ]; then
+    HOST_BASH=$(host_tool bash)
+    HOST_GIT=$(host_tool git)
+    echo "local-ci: unpinned bash ${HOST_BASH:-$HOST_TOOL_ABSENT}"
+    echo "local-ci: unpinned git ${HOST_GIT:-$HOST_TOOL_ABSENT}"
+    if [ -z "$RUNNER_COMMIT" ]; then
+        echo "local-ci: runner not in a git checkout, so its commit is unknown"
+    elif [ "$RUNNER_DIRTY" = true ]; then
+        echo "local-ci: runner $RUNNER_COMMIT, with uncommitted changes to the runner's own files"
+    else
+        echo "local-ci: runner $RUNNER_COMMIT"
+    fi
+    echo "local-ci: free disk threshold $MIN_FREE_GB GB, from $MIN_FREE_FROM"
+fi
+
+echo "local-ci: commit $LCI_COMMIT ($LCI_COMMIT_FROM)"
+echo "local-ci: repository $REPOSITORY (the remote $LCI_PUSH_REMOTE)"
+echo "local-ci: default branch $LCI_DEFAULT_BRANCH at $LCI_DEFAULT_COMMIT, fetched from $DEFAULT_URL"
+if [ -n "${LOCAL_CI_GITHUB_URL:-}" ]; then
+    echo "local-ci: LOCAL_CI_GITHUB_URL is set, so the default branch came from $DEFAULT_URL and not from https://github.com"
+fi
+echo "local-ci: merge commit $LCI_MERGE_COMMIT"
+echo "local-ci: platform $PLATFORM"
+if [ -n "$PLATFORM_OVERRIDE" ]; then
+    echo "local-ci: LOCAL_CI_PLATFORM is set, so the run answers for $PLATFORM; this machine reports $UNAME"
+fi
+
+# unit_line <shown id> <class> <outcome> <duration or -> <reason> [<changed
+# fields, json>]: prints the unit's line, and in a run keeps it for the
+# record. A per-platform leg is shown as <id>@<platform>; the record keeps
+# the map's id and the platform apart. The record's platform is the one the
+# line answers for and is never null: the leg of a per-platform unit, linux
+# for a linux-bound unit wherever the run is, and the run's platform for a
+# neutral one. The changed fields are those of a unit whose definition the
+# tested commit changes, null for any other.
+unit_line() {
+    local dur=$4 id=$1 answers_for=$PLATFORM line
+    case "$2" in
+        per-platform) id=${1%@*}; answers_for=${1##*@} ;;
+        linux-bound) answers_for=linux ;;
+    esac
+    if [ "$LIST" -eq 0 ]; then
+        # Kept in this shell and not in a file: a unit runs as the same user
+        # beside the run's directory, and the record is written from this.
+        if ! line=$(jq -cn --arg id "$id" --arg platform "$answers_for" --arg class "$2" --arg outcome "$3" --arg dur "$4" --arg reason "$5" \
+            --argjson changed "${6:-null}" \
+            '{id: $id, platform: $platform, class: $class, outcome: $outcome,
+              duration_secs: (if $dur == "-" then null else ($dur | tonumber) end),
+              reason: (if $reason == "" then null else $reason end),
+              definition_changed: $changed}'); then
+            echo "local-ci: could not keep the line of unit $1 for the record" >&2
+            exit 2
+        fi
+        UNIT_LINES="$UNIT_LINES$line"$'\n'
+    fi
+    [ "$dur" = - ] || dur="${dur}s"
+    if [ -n "$5" ]; then
+        printf 'unit %-32s %-12s %-11s %6s  %s\n' "$1" "$2" "$3" "$dur" "$5"
+    else
+        printf 'unit %-32s %-12s %-11s %6s\n' "$1" "$2" "$3" "$dur"
+    fi
+}
+
+PASSED=0
+FAILED=0
+NOT_RUN=0
+NOT_COVERED=0
+# Of the units not run, those whose definition the tested commit changes.
+DEFINITION_CHANGED=0
+
+# not_run <shown id> <class> <reason>
+not_run() {
+    NOT_RUN=$((NOT_RUN + 1))
+    unit_line "$1" "$2" not-run 0 "$3"
+}
+
+# start_unit <index> <shown id> <class>: the unit, or the leg, this platform
+# covers. A unit whose definition the tested commit changes is not run: the
+# default branch's definition is no longer what the hosted run starts, and
+# the commit's own is not trusted to stand for the check that would fail it.
+# With --list the line says `changed` or `covered` and nothing runs.
+#
+# Whether it changed is read as the structured value, a list of changed
+# fields or null, and only null starts the unit. A read that fails, or gives
+# anything else, has not said the unit is unchanged, so the unit is not run.
+# The unit's entry has to be there and to hold the key: a null that only
+# means "no such entry" or "no such key" is not an answer either.
+start_unit() {
+    local i=$1 why changed
+    # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
+    if ! changed=$(jq -c --argjson i "$i" \
+            '.[$i].changed as $c
+             | if (.[$i] | type) != "object" or (.[$i] | has("changed") | not) then error("no changed fields recorded for the unit")
+               elif $c == null or (($c | type) == "array" and ($c | length) > 0) then $c
+               else error("not a list of changed fields") end' \
+            <<<"$SELECTED" 2>/dev/null) || [ -z "$changed" ]; then
+        why="the definition of the unit could not be read, so it was not compared with the tested commit's and the unit was not started"
+        if [ "$LIST" -eq 1 ]; then
+            echo "local-ci: unit $2: $why" >&2
+            exit 2
+        fi
+        not_run "$2" "$3" "$why"
+        return
+    fi
+    if [ "$changed" = null ]; then
+        if [ "$LIST" -eq 1 ]; then
+            unit_line "$2" "$3" covered - ""
+        else
+            run_unit "$i" "$2" "$3"
+            # The unit's directory goes as soon as the unit has ended, so
+            # nothing it left is on disk while the next one runs. A removal
+            # that fails has said so on stderr, and its status is not acted
+            # on here: unit_dir_fresh removes the directory again before the
+            # next unit and leaves that unit not run when it still can't,
+            # which is what keeps a unit out of a directory another left.
+            unit_dir_remove
+        fi
+        return
+    fi
+    why=$(jq -r --argjson i "$i" '.[$i].changed_reason' <<<"$SELECTED" 2>/dev/null | lci_tree_printable)
+    [ -n "$why" ] || why="definition changed by the tested commit"
+    if [ "$LIST" -eq 1 ]; then
+        unit_line "$2" "$3" changed - "$why"
+        return
+    fi
+    NOT_RUN=$((NOT_RUN + 1))
+    DEFINITION_CHANGED=$((DEFINITION_CHANGED + 1))
+    unit_line "$2" "$3" not-run 0 "$why" "$changed"
+}
+
+# unit_dir_remove: removes the directory the last unit was given, with its
+# tree, HOME and TMPDIR. Returns 2 with a message when something is left.
+unit_dir_remove() {
+    lci_remove_tree "$UNIT_DIR" && return 0
+    echo "local-ci: could not remove $UNIT_DIR: $LCI_UNREMOVABLE" >&2
+    return 2
+}
+
+# unit_dir_fresh: gives the next unit a directory of its own: a clone of the
+# pristine repository at the merge commit, and an empty HOME and TMPDIR.
+# Nothing of an earlier unit can be in it, since nothing of an earlier unit's
+# directory is kept. Returns 2 with a message when it can't be made.
+unit_dir_fresh() {
+    unit_dir_remove || return 2
+    if ! mkdir "$UNIT_DIR"; then
+        echo "local-ci: could not make $UNIT_DIR" >&2
+        return 2
+    fi
+    lci_tree_unit "$PRISTINE" "$TREE" || return 2
+    lci_env_dirs "$UNIT_DIR"
+}
+
+# tool_unmet <tool>: prints why the tool's pin is not met, from the answers
+# probe_tools read before any unit ran, and nothing when it is met.
+tool_unmet() {
+    # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
+    jq -r --arg t "$1" '
+        .[$t] as $a
+        | if $a == null then "tool \($t): its probe was not run"
+          elif $a.found == null then "tool \($t): pinned \($a.pinned), found none (\($a.why // "no reason given"))"
+          elif $a.found != $a.pinned then "tool \($t): pinned \($a.pinned), found \($a.found)"
+          else empty end' <<<"$TOOLS_FOUND" 2>/dev/null \
+        || echo "tool $1: its probe answer could not be read"
+}
+
+# probe_tools: probes every tool a unit this run would start names, once,
+# before the first unit runs, and leaves the answers in TOOLS_FOUND. A unit
+# can't answer for a tool a later unit needs, since every answer is in this
+# shell's memory before any unit has run. The probes run from a unit
+# directory of their own, as a unit would find the tools.
+TOOLS_FOUND='{}'
+probe_tools() {
+    local names tool
+    # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
+    names=$(jq -r --arg platform "$PLATFORM" '
+        [.[] | select(.changed == null and .container == null
+                      and (.class != "linux-bound" or $platform == "linux"))
+         | .tools[]] | unique | .[]' <<<"$SELECTED") \
+        || { echo "local-ci: could not list the tools the units name" >&2; return 2; }
+    [ -n "$names" ] || return 0
+    unit_dir_fresh || return 2
+    while IFS= read -r tool; do
+        [ -n "$tool" ] || continue
+        lci_tools_probe "$TOOLS" "$tool" "$RUNNER_DIR/tools" "$TREE" "$LCI_ENV_PATH" "${RUN_ENV[@]}"
+    done <<EOF
+$names
+EOF
+    TOOLS_FOUND=$(lci_tools_found "$RUNNER_DIR/tools") \
+        || { echo "local-ci: could not read what the tool probes found" >&2; return 2; }
+    unit_dir_remove
+}
+
+# run_unit <index> <shown id> <class>: runs the unit from the tested tree
+# with exactly its `run` array, under its stated environment, and prints its
+# line.
+run_unit() {
+    local i=$1 shown=$2 class=$3 limit maxp log a reason image tool e was_mask unmet
+    local argv cmd
+    argv=()
+    while IFS= read -r -d '' a; do argv+=("$a"); done \
+        < <(jq -j --argjson i "$i" '.[$i].argv[] | (., "\u0000")' <<<"$SELECTED")
+    limit=$(jq -r --argjson i "$i" '.[$i].timeout_secs' <<<"$SELECTED")
+    maxp=$(jq -r --argjson i "$i" '.[$i].max_procs' <<<"$SELECTED")
+    image=$(jq -r --argjson i "$i" '.[$i].container // ""' <<<"$SELECTED")
+    log="$RUNNER_DIR/logs/$i.log"
+    # Every unit starts from a clone of its own at the merge commit and from
+    # an empty HOME and TMPDIR, as a hosted job starts from a fresh checkout
+    # on a fresh machine: nothing an earlier unit built, edited or wrote is
+    # there, in the tree or in its repository. The --shared-build directory
+    # is outside the unit's directory and is kept.
+    if ! unit_dir_fresh; then
+        not_run "$shown" "$class" "the unit's own tree, HOME and TMPDIR could not be made, so it was not started"
+        return
+    fi
+    LCI_ENV=("${RUN_ENV[@]}")
+    lci_env_overlay "$(jq -c --argjson i "$i" '.[$i].env' <<<"$SELECTED")"
+
+    if [ -n "$image" ]; then
+        # The image is the unit's whole toolchain, so nothing of this host's
+        # search path or toolchain goes in with it.
+        if [ -z "$RUNTIME" ]; then
+            RUNTIME=$(type -P docker 2>/dev/null) || RUNTIME=$(type -P podman 2>/dev/null) || RUNTIME=""
+        fi
+        if [ -z "$RUNTIME" ]; then
+            not_run "$shown" "$class" "needs a container ($(printf '%s' "$image" | lci_tree_printable)), and neither docker nor podman is on PATH"
+            return
+        fi
+        CONTAINER="local-ci-${RUN##*/run.}-$i"
+        # Fixed: removed on exit, never privileged, and one mount, the unit's
+        # own directory, so neither a runtime socket nor the runner's own
+        # directory of the run reaches the unit.
+        cmd=("$RUNTIME" run --rm --name "$CONTAINER" --volume "$UNIT_DIR:$UNIT_DIR" --workdir "$TREE")
+        # As the invoking user and group, not the image's root: what the unit
+        # writes in its directory is this user's, so the runner can remove
+        # it. Rootless podman maps the container's ids, and keeps this one
+        # only when told to. Rootful podman, like docker, takes --user as it
+        # is and has no use for the flag, so it is passed only when podman
+        # itself reports that it runs rootless.
+        if [ "${RUNTIME##*/}" = podman ]; then
+            if [ -z "$RUNTIME_ROOTLESS" ]; then
+                RUNTIME_ROOTLESS=$("$RUNTIME" info --format '{{.Host.Security.Rootless}}' 2>/dev/null) || RUNTIME_ROOTLESS=unknown
+                [ -n "$RUNTIME_ROOTLESS" ] || RUNTIME_ROOTLESS=unknown
+            fi
+            [ "$RUNTIME_ROOTLESS" = true ] && cmd+=(--userns=keep-id)
+        fi
+        cmd+=(--user "$(id -u):$(id -g)")
+        if [ -n "$SHARED_BUILD" ]; then
+            cmd+=(--volume "$SHARED_BUILD:$SHARED_BUILD")
+        fi
+        for e in "${LCI_ENV[@]}"; do
+            case "$e" in
+                PATH=*|RUSTUP_HOME=*|CARGO_HOME=*) ;;
+                *) cmd+=(--env "$e") ;;
+            esac
+        done
+        cmd+=("$image" "${argv[@]}")
+    else
+        while IFS= read -r tool; do
+            [ -n "$tool" ] || continue
+            unmet=$(tool_unmet "$tool")
+            if [ -n "$unmet" ]; then
+                not_run "$shown" "$class" "$unmet"
+                return
+            fi
+        done < <(jq -r --argjson i "$i" '.[$i].tools[]' <<<"$SELECTED")
+        # `env` reads a first word with an equals sign as a variable and one
+        # with a leading dash as an option; neither is a program it can start.
+        case "${argv[0]}" in
+            -*|*=*)
+                not_run "$shown" "$class" "could not start: $(printf '%s' "${argv[0]}" | lci_tree_printable) is not a program name the runner can pass through env"
+                return ;;
+        esac
+        if ! (PATH=$LCI_ENV_PATH; verification_exec_resolve "$TREE" "${argv[0]}") >/dev/null; then
+            not_run "$shown" "$class" "could not start: $(printf '%s' "${argv[0]}" | lci_tree_printable) is not an executable program in the tested tree or on the unit's search path"
+            return
+        fi
+        cmd=(/usr/bin/env -i "${LCI_ENV[@]}" "${argv[@]}")
+    fi
+
+    echo "local-ci: running $shown" >&2
+    # From the tested tree, with the array as the map gives it: a script path
+    # stays relative, as the hosted step writes it.
+    cd "$TREE" || { echo "local-ci: the tested tree is gone" >&2; exit 2; }
+    was_mask=$(umask)
+    umask "$LCI_ENV_MASK"
+    verification_exec "$limit" "$maxp" "$log" "${cmd[@]}"
+    umask "$was_mask"
+    cd / || exit 2
+    if [ -n "$image" ]; then
+        # Stopping the runtime's client doesn't stop the container.
+        if [ "$VL_TIMED_OUT" = true ] || [ "$VL_RUNAWAY" = true ]; then
+            container_stop
+        fi
+        CONTAINER=""
+    fi
+    if [ "$VL_TIMED_OUT" = true ]; then
+        reason="timed out after ${limit}s"
+    elif [ "$VL_RUNAWAY" = true ]; then
+        reason="stopped: more than $maxp processes"
+    elif [ "$VL_STATUS" -ne 0 ]; then
+        reason="exit status $VL_STATUS"
+    else
+        PASSED=$((PASSED + 1))
+        unit_line "$shown" "$class" passed "$VL_DURATION_SECS" ""
+        return
+    fi
+    FAILED=$((FAILED + 1))
+    unit_line "$shown" "$class" failed "$VL_DURATION_SECS" "$reason"
+    {
+        echo "--- $shown: the last $FAILED_LOG_LINES lines of its output"
+        tail -n "$FAILED_LOG_LINES" "$log"
+        echo "--- $shown: end of output"
+    } >&2
+}
+
+# not_covered <shown id> <class> <reason>
+not_covered() {
+    NOT_COVERED=$((NOT_COVERED + 1))
+    unit_line "$1" "$2" not-covered - "$3"
+}
+
+if [ "$COUNT" -eq 0 ]; then
+    echo "local-ci: no unit is selected for this change"
+fi
+
+if [ "$LIST" -eq 0 ]; then
+    probe_tools || exit $?
+fi
+
+i=0
+while [ "$i" -lt "$COUNT" ]; do
+    ID=$(jq -r --argjson i "$i" '.[$i].id' <<<"$SELECTED")
+    CLASS=$(jq -r --argjson i "$i" '.[$i].class' <<<"$SELECTED")
+    case "$CLASS" in
+        neutral)
+            start_unit "$i" "$ID" "$CLASS"
+            ;;
+        per-platform)
+            # Two legs: this platform's runs here, and the other's is covered
+            # only by a run there.
+            start_unit "$i" "$ID@$PLATFORM" "$CLASS"
+            not_covered "$ID@$OTHER_PLATFORM" "$CLASS" "the $OTHER_PLATFORM leg is covered only by a run on $OTHER_PLATFORM"
+            ;;
+        *)
+            if [ "$PLATFORM" = linux ]; then
+                start_unit "$i" "$ID" "$CLASS"
+            else
+                not_covered "$ID" "$CLASS" "a linux-bound unit is covered only by a run on Linux"
+            fi
+            ;;
+    esac
+    i=$((i + 1))
+done
+
+if [ "$LIST" -eq 1 ]; then
+    exit 0
+fi
+
+# The run's outcome in one word and its exit code, from one ladder, so the
+# two can't come to say different things: the first line that holds decides
+# both. Exit 0 covers three outcomes, and only `passed` says a unit ran here
+# and passed.
+if [ "$FAILED" -gt 0 ]; then
+    OUTCOME=failed; RC=1
+elif [ "$DEFINITION_CHANGED" -gt 0 ]; then
+    OUTCOME=definition-changed; RC=16
+elif [ "$NOT_RUN" -gt 0 ]; then
+    OUTCOME=incomplete; RC=13
+elif [ "$COUNT" -eq 0 ]; then
+    OUTCOME=no-units; RC=0
+elif [ "$PASSED" -eq 0 ]; then
+    OUTCOME=not-covered; RC=0
+else
+    OUTCOME=passed; RC=0
+fi
+TOTAL=$(($(date +%s) - START))
+
+# The record: what was tested and how each unit ended, and none of what a
+# unit printed.
+RECORD="$RECORDS_DIR/$(date -u +%Y%m%dT%H%M%SZ)-$(printf '%.12s' "$LCI_COMMIT")-$$.json"
+ENV_NAMES=$(for e in "${RUN_ENV[@]}"; do printf '%s\n' "${e%%=*}"; done)
+if ! UNITS_RECORD=$(printf '%s' "$UNIT_LINES" | jq -cs '.') \
+    || ! (umask 077 && jq -n \
+        --arg started "$STARTED_AT" --arg commit "$LCI_COMMIT" --arg pushed "$LCI_PUSHED" \
+        --arg default_branch "$LCI_DEFAULT_BRANCH" --arg default_commit "$LCI_DEFAULT_COMMIT" \
+        --arg merge_commit "$LCI_MERGE_COMMIT" --arg platform "$PLATFORM" \
+        --arg platform_override "$PLATFORM_OVERRIDE" --arg uname "$UNAME" \
+        --arg repository "$REPOSITORY" --arg default_url "$DEFAULT_URL" \
+        --arg github_url_override "${LOCAL_CI_GITHUB_URL:-}" --arg only "$ONLY" \
+        --arg env_names "$ENV_NAMES" --argjson tools "$TOOLS_FOUND" --argjson units "$UNITS_RECORD" \
+        --argjson not_selected "$NOT_SELECTED" \
+        --arg default_map "$DEFAULT_MAP_BLOB" --arg merged_map "$MERGED_MAP_BLOB" \
+        --arg shared "$SHARED_BUILD" --argjson exit_code "$RC" --argjson total "$TOTAL" \
+        --arg outcome "$OUTCOME" --arg runner_commit "$RUNNER_COMMIT" --arg runner_dirty "$RUNNER_DIRTY" \
+        --arg host_bash "$HOST_BASH" --arg host_git "$HOST_GIT" --arg locale "$LCI_ENV_LOCALE_USED" \
+        --argjson min_free_gb "$MIN_FREE_GB" --arg min_free_from "$MIN_FREE_FROM" \
+        '{schema: "shirabe-local-ci-record/v1",
+          started_at: $started,
+          outcome: $outcome,
+          runner: {commit: (if $runner_commit == "" then null else $runner_commit end),
+                   uncommitted_changes: (if $runner_dirty == "" then null else $runner_dirty == "true" end)},
+          commit: $commit,
+          commit_pushed: ($pushed == "true"),
+          repository: $repository,
+          default_url: $default_url,
+          github_url_overridden: ($github_url_override != ""),
+          default_branch: $default_branch,
+          default_commit: $default_commit,
+          merge_commit: $merge_commit,
+          maps: {default_branch: (if $default_map == "" then null else $default_map end),
+                 merge_commit: (if $merged_map == "" then null else $merged_map end)},
+          platform: $platform,
+          platform_override: (if $platform_override == "" then null else $platform_override end),
+          platform_uname: $uname,
+          selection: (($only | split("\n") | map(select(length > 0))) as $named
+                      | if ($named | length) > 0 then {mode: "named", units: $named} else {mode: "paths"} end),
+          env_names: ($env_names | split("\n") | map(select(length > 0))),
+          locale: $locale,
+          min_free_gb: {gb: $min_free_gb, from: $min_free_from},
+          host_tools: {bash: (if $host_bash == "" then null else $host_bash end),
+                       git: (if $host_git == "" then null else $host_git end)},
+          tools: $tools,
+          units: $units,
+          units_not_selected: $not_selected,
+          shared_build: {used: ($shared != ""), path: (if $shared == "" then null else $shared end)},
+          exit_code: $exit_code,
+          total_secs: $total}' > "$RECORD"); then
+    echo "local-ci: could not write the run's record under $RECORDS_DIR" >&2
+    exit 2
+fi
+
+if [ -n "$SHARED_BUILD" ]; then
+    echo "local-ci: shared build output: used, at $SHARED_BUILD"
+else
+    echo "local-ci: shared build output: none used"
+fi
+echo "local-ci: record $RECORD"
+echo "local-ci: $PASSED passed, $FAILED failed, $NOT_RUN not run, $NOT_COVERED not covered on $PLATFORM"
+echo "local-ci: total wall time ${TOTAL}s"
+
+exit "$RC"
