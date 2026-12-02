@@ -21,7 +21,9 @@
 # (`jury:<skill>`, one the jury table below names). A round without it is
 # read as before.
 #
-# The jury table, the one place a document jury's size and documents live:
+# The jury table. JURIES below is the one place a document jury's size and
+# documents are read from; this copy is for the reader, so change the two
+# together:
 #
 #   level         seats  documents (matched against the path folded to
 #                        lower case)
