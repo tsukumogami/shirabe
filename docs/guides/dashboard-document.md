@@ -415,8 +415,9 @@ that file, reads `withheld` with the time and source of its entry's `link`.
 The pull request list's own time is the newest of its entries' times again.
 No part of the head appears in either output. With the dispatcher shown, a
 head shows only when its whole value is 7 to 64 lowercase hex characters,
-since an agent writes that row too; any other head reads `withheld` the
-same way, and an empty one reads as not recorded.
+since an agent writes that row too; any other head, an uppercase hex one
+among them, reads `withheld` the same way, and an empty one reads as not
+recorded.
 
 Free text. A `template`, `state`, `assistant_session_id`, or a document's
 `path` or `status` reads `withheld`, keeping its own time and source, when
@@ -429,17 +430,19 @@ name of a repository on the private list, a link to a host other than
 plainly. A link in free text reads as its `owner/repo` only when the rest
 of its path is plain segments of letters, digits and `._~%-`, with no `.`
 or `..` segment and no `/` or `\` in its query or fragment; trailing
-punctuation such as a closing comma or full stop is allowed. A free-text
-cell holding a control or escape character other than a tab (a newline,
-ESC, DEL or a C1 control), a Unicode format character (a soft hyphen, a
-zero-width or bidirectional character, a byte order mark or a tag
-character, among others) or a line or paragraph separator reads `withheld`
-under `--public`, whatever it names, because `--json` prints the value as
-written, escape payloads and invisible characters included. Otherwise the
-match runs after folding fullwidth forms and folding ASCII case, and looks
-for whole words. It's a best effort, not a guarantee: free text
-is whatever an agent wrote, and a name can be spelled in ways no matcher
-catches. Keep anything that must not leak out of free-text cells.
+punctuation such as a closing comma or full stop is allowed. Under
+`--public` a free-text cell shows only when every character in it is
+printable ASCII, from space (0x20) to tilde (0x7E); any other character,
+a tab, a newline, an accented letter or an invisible character among
+them, makes it read `withheld` whatever it names. `--json` prints a value
+as written, so outside ASCII an escape payload, an invisible character
+inside a name or a look-alike letter from another script could show a
+name the match never read, and one allowlist closes all of them without
+tracking a Unicode version. Only an all-ASCII cell is matched, after
+folding ASCII case, looking for whole words. It's a best effort, not a
+guarantee: free text is whatever an agent wrote, and a name can be
+spelled in ways no matcher catches. Keep anything that must not leak out
+of free-text cells.
 
 A withheld fact isn't unreadable. A holdings read that failed behind a
 withheld dispatcher adds nothing to `incomplete_reasons`, and the public
