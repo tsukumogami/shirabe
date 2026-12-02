@@ -14,6 +14,3 @@ jobs:
           python-version: '3.12'
       - name: Lint
         run: scripts/lint.sh --all
-      - uses: example/upload-report@v1
-        with:
-          path: report.txt

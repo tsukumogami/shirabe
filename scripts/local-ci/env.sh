@@ -113,15 +113,19 @@ lci_env_locale() {
     # A host with no `locale` program, or one that lists nothing, gets the
     # fallback: every host has the C locale.
     listed=$(locale -a 2>/dev/null) || listed=""
-    while IFS= read -r name; do
+    # Split in this shell: before 5.1 bash writes a here-document to a
+    # temporary file and skips the loop when that file can't be made, which
+    # would answer with the fallback on a host that has the wanted locale.
+    listed="$listed"$'\n'
+    while [ -n "$listed" ]; do
+        name=${listed%%$'\n'*}
+        listed=${listed#*$'\n'}
         case "$name" in
             C.UTF-8|C.utf8|C.UTF8|C.utf-8)
                 printf '%s\n' "$LCI_ENV_LOCALE_WANTED"
                 return 0 ;;
         esac
-    done <<EOF
-$listed
-EOF
+    done
     printf '%s\n' "$LCI_ENV_LOCALE_FALLBACK"
 }
 

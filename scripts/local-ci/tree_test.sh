@@ -477,6 +477,19 @@ export GIT_CONFIG_PARAMETERS="'core.autocrlf=true'"
 crlf_tree envparams
 unset GIT_CONFIG_PARAMETERS
 crlf_kept envparams "core.autocrlf in the caller's GIT_CONFIG_PARAMETERS"
+# GIT_ATTR_SOURCE names a tree whose attributes git uses in place of the
+# checkout's own: here a commit of the fixture that sets `eol=crlf`.
+ATTR_SRC="$WORKDIR/attr-src"
+git clone -q "$CRLF_HUB" "$ATTR_SRC" || exit 2
+printf '* text eol=crlf\n' > "$ATTR_SRC/.gitattributes"
+q "$ATTR_SRC" add -A
+q "$ATTR_SRC" commit -m "attributes"
+q "$CRLF_SRC" fetch "$ATTR_SRC" HEAD
+GIT_ATTR_SOURCE=$(git -C "$ATTR_SRC" rev-parse HEAD)
+export GIT_ATTR_SOURCE
+crlf_tree attrsource
+unset GIT_ATTR_SOURCE
+crlf_kept attrsource "a tree of attributes named by the caller's GIT_ATTR_SOURCE"
 
 echo
 echo "tree_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"

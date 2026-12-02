@@ -284,7 +284,7 @@ one tool:
 | Field | Type | Required | Meaning |
 |-------|------|----------|---------|
 | `version` | string | yes | The version a unit that names the tool runs with. |
-| `probe` | array of strings | yes | The argv that prints the installed version, for example `["cargo", "nextest", "--version"]`. No element holds a control character. Its first element is a program name found on the unit's search path, or an absolute path. A path inside the tree (`ci/version.sh`, `./ci/version.sh`) is refused, in the default branch's map and in the tested commit's: it would be the commit's own script answering for the tool. |
+| `probe` | array of strings | yes | The argv that prints the installed version, for example `["cargo", "nextest", "--version"]`. No element holds a control character. Its first element is a program name found on the unit's search path, or an absolute path. A path inside the tree (`ci/version.sh`, `./ci/version.sh`) is refused, in the default branch's map and in the tested commit's: it would be the commit's own script answering for the tool. A probe starts in the file system's root and not in the tree, so a later element written as a relative path (`["bash", "ci/version.sh"]`) reaches no script of the commit: the probe fails and the unit is not run. |
 | `sha256` | string | no | Reserved: validated and compared between the two sides, not otherwise used by the runner. The digest of the downloaded archive, 64 hex digits, for a tool an install script downloads. |
 
 The runner installs nothing. Before the first unit runs it starts the probe of each tool a
@@ -321,18 +321,30 @@ its jobs with these sections. It matches a step to a unit by script path and arg
 never by a job's id or display name, so a renamed job changes nothing and an edited command
 is a finding.
 
-Only a declared unit's disagreement fails the check. A job is a unit's when one of its steps
-runs the unit, or runs the unit's script with other arguments. What rule 2 finds in any
-other job is not covered: the check prints each such line with `not covered:` before its
-rule, then their count, and exits 0 when no finding names a unit, a unit's job or a
-`hosted_only` entry. A repository can so declare a few units and leave its other hosted jobs
-as they are; a `hosted_only` entry is how it says a job is accounted for.
+Three things fail the check, with exit 1:
+
+- a declared unit's disagreement: a finding of rules 2 to 6 that names a unit or a unit's
+  job. A job is a unit's when one of its steps runs the unit, or names the unit's script
+  without being its `run` (through `bash` or `sh`, behind a longer path, or with other
+  arguments);
+- a unit the default branch's map declares and the map under test does not (rule 7, checked
+  when the check is given the default branch's map, as the runner gives it);
+- a `hosted_only` entry whose reason is off the fixed list (rule 5).
+
+A map that can't be read or that breaks a field rule is no finding: the check exits 2 and
+compares nothing. What rule 2 finds in a job that is no unit's is only listed: the check
+prints each such line with `not covered:` before its rule, then their count, and none of
+them changes the exit code. A repository can so declare a few units and leave its other
+hosted jobs as they are; a `hosted_only` entry is how it says a job is accounted for.
 
 1. A job a `hosted_only` entry matches is accounted for and read no further.
 2. In any other job, every `run:` step is one command whose first word is a repository
    script, and that command is a unit's `run` or a command of that unit's `setup`. A multi-line
    step, a step the shell would have to interpret, and a command that starts with anything
-   else are findings. A step that runs a unit runs it as the unit declares it:
+   else are findings. A step whose text names a unit's script without being the unit's
+   `run` is that unit's step, and the finding names the unit: `bash scripts/x.sh`, a longer
+   path that ends in the script, the script with other arguments. A step that runs a unit
+   runs it as the unit declares it:
    - every variable the workflow's, the job's or the step's `env` sets for the step is in
      the unit's `env` or in `local_ci.env`, with the same value, and every variable the
      unit's `env` or `local_ci.env` declares is one the step is given;
@@ -359,25 +371,29 @@ as they are; a `hosted_only` entry is how it says a job is accounted for.
      commands in the same order, which the runner starts in the unit's clone before the
      unit. A step there that the unit doesn't declare, a setup command the job leaves out,
      and a setup command anywhere but before its unit are findings;
-   - before the unit's step, every `uses:` step is on the list below, with no `with` key
-     the list does not name. A step after the unit's is not held to the list.
+   - every `uses:` step of the job is on the list below, with no `with` key the list does
+     not name, before the unit's step and after it. A step after the unit's changes nothing
+     the unit sees, and when it fails the hosted job fails where the local run passed.
 
    A job that runs no unit at all, one made of `uses:` steps or of setup commands alone,
-   is listed as not covered until a `hosted_only` entry accounts for it.
+   is listed as not covered until a `hosted_only` entry accounts for it, and so is a job
+   that calls a reusable workflow no `hosted_only` entry names.
 
-   The actions a job may use before its unit, and why each is there:
+   The actions a job that runs a unit may use, and why each is there:
 
    | Action | `with` keys | Why it is listed |
    |--------|-------------|------------------|
    | `actions/checkout` | `fetch-depth`, `persist-credentials`, `show-progress` | The runner's own clone of the merge commit is its equal. The three keys change no file of the tree. Every other key is a finding, because it gives the hosted unit another tree: `ref` and `repository` check out another commit, `submodules` and `lfs` fetch files the local clone never has, `path` and `sparse-checkout` move or trim the tree. |
    | `actions/setup-<tool>` | the key ending `-version` (and `-version-file`, which is a finding of its own) | It installs a tool the map pins, and the bullet above holds its version to the pin. Any other key is a finding: a cache or a registry setting is something the local run doesn't have. |
 
-   Any other action before the unit is a finding, whatever it does: an installer published
+   Any other action in the unit's job is a finding, whatever it does: an installer published
    under another name, one that installs several tools, one that generates code or restores
    a cache into the tree. The check can't tell what such an action leaves behind, and the
    local run has none of it. A job that needs one has a `hosted_only` entry. The list is
    kept in one place, `uses_listing` in `scripts/ci-coverage-lib.sh`.
-3. Every unit's `run` is a step of at least one such job.
+3. Every unit's `run` is a step of at least one such job, in a workflow a pull request
+   itself starts (a `pull_request` or `pull_request_target` trigger). A workflow only
+   `merge_group` starts is read by rule 2 and does not count as running a unit.
 4. A job with a macOS runner runs only `per-platform` units, and a `per-platform` unit has a
    job on Linux and a job on macOS. A job that runs a unit has no matrix dimension other
    than its runner (two tool versions, say), no matrix written as one expression
@@ -388,10 +404,16 @@ as they are; a `hosted_only` entry is how it says a job is accounted for.
 5. A `neutral` unit gives a reason, and a `hosted_only` entry gives one of the six.
 6. A unit's `paths` is its workflow's path filter: the `paths` of its `pull_request` trigger,
    or of `pull_request_target` in a workflow that has no `pull_request` trigger.
+7. With the default branch's map given (`--default-map`): every unit that map declares is
+   declared by the map under test. A unit the commit removed is a finding, so its hosted
+   job can't be turned into one that is not covered.
 
-`scripts/local-ci.sh` runs this check itself, on a clone of the merge commit, in every run
-that selects a unit: a commit that edits a workflow step and leaves the map alone would
-otherwise pass every unit. A finding makes that run exit 17 (what is not covered is counted
+`scripts/local-ci.sh` runs this check itself, on a clone of the merge commit and with the
+default branch's map, in every run in which a unit is declared, whether or not the change
+selects one: a commit that edits a workflow step and leaves the map alone would otherwise
+pass every unit, and one that also widens the workflow's path filter to reach its own
+change selects no unit at all. The check's code and its list of allowed actions come from
+the checkout the runner is started from. A finding makes that run exit 17 (what is not covered is counted
 in the report and is no finding), and a check that could not be
 made leaves it incomplete, exit 13. A unit that failed (1) or that the commit changes (16)
 decides the exit code first; neither outcome is a pass.

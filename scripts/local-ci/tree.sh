@@ -330,13 +330,19 @@ lci_tree_git() {
 # names another (an `eol` or `filter` attribute there rewrites files as
 # core.autocrlf does), the system's attributes file, and configuration handed
 # over in the environment, GIT_CONFIG_COUNT with its keys and values and
-# GIT_CONFIG_PARAMETERS, which this replaces with its own.
+# GIT_CONFIG_PARAMETERS, which this replaces with its own. GIT_ATTR_SOURCE
+# names a tree to read attributes from in place of the checkout's own; git
+# has no value that means "none" for it, so it is unset, in a subshell that
+# leaves the caller's shell as it was.
 lci_tree_git_alone() {
-    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 \
-    GIT_CONFIG_PARAMETERS='' GIT_CONFIG_COUNT=2 \
-    GIT_CONFIG_KEY_0=core.attributesFile GIT_CONFIG_VALUE_0=/dev/null \
-    GIT_CONFIG_KEY_1=core.excludesFile GIT_CONFIG_VALUE_1=/dev/null \
-        git "$@"
+    (
+        unset GIT_ATTR_SOURCE
+        GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 \
+        GIT_CONFIG_PARAMETERS='' GIT_CONFIG_COUNT=2 \
+        GIT_CONFIG_KEY_0=core.attributesFile GIT_CONFIG_VALUE_0=/dev/null \
+        GIT_CONFIG_KEY_1=core.excludesFile GIT_CONFIG_VALUE_1=/dev/null \
+            git "$@"
+    )
 }
 
 # lci_tree_clone <git clone arguments>: a clone under none of the caller's

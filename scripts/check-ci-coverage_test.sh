@@ -72,9 +72,9 @@
 #                          an action off the list before the unit's step
 #   checkout-ref, checkout-submodules, checkout-lfs
 #                          a checkout given a `with` key off the list
+#   uses-after-unit        an action off the list after the unit's step
 # More passing cases:
-#   uses-listed            the listed actions and keys, and an action after
-#                          the unit's step
+#   uses-listed            the listed actions and keys
 #   env-declared           the unit and local_ci.env declare what the step sees
 #   setup-pinned           a setup action whose tool the map pins
 #   container-declared     the unit declares the job's container image, written
@@ -412,8 +412,12 @@ expect_finding uses-codegen "rule 2" "job lint" "step 2" "example/generate-code@
 expect_finding checkout-ref "rule 2" "job lint" "step 1" "actions/checkout@v4" "with ref" "before unit lint"
 expect_finding checkout-submodules "rule 2" "job lint" "step 1" "actions/checkout@v4" "with submodules" "before unit lint"
 expect_finding checkout-lfs "rule 2" "job lint" "step 1" "actions/checkout@v4" "with lfs" "before unit lint"
-# The listed actions with the listed keys, and any action after the unit.
+# The listed actions with the listed keys.
 expect_pass uses-listed
+# An action after the unit is held to the same list: it runs in the unit's
+# job, and one that fails there fails the hosted job where the local run
+# passes.
+expect_finding uses-after-unit "rule 2" "job lint" "step 3" "example/upload-report@v1" "after unit lint" "not one of the actions"
 # A tool's probe is a program on the search path or an absolute path, never a
 # script of the tree the check reads.
 ROOT=$(build setup-pinned)
@@ -449,7 +453,7 @@ for name in uncovered-script unit-not-run neutral-macos per-platform-no-macos \
     shell-workflow-default shell-step-over-default container-job container-differs \
     container-unit-only services-job local-action setup-no-version setup-version-file \
     matrix-expression setup-before-unit two-units-job uses-unlisted-installer \
-    uses-codegen checkout-ref checkout-submodules checkout-lfs \
+    uses-codegen checkout-ref checkout-submodules checkout-lfs uses-after-unit \
     setup-missing setup-after-unit; do
     run_case "$name"
     count=$(printf '%s\n' "$OUT" | grep -c -E '^check-ci-coverage: (not covered: )?rule ')
@@ -459,6 +463,142 @@ for name in uncovered-script unit-not-run neutral-macos per-platform-no-macos \
         fail "$name: $count findings, want 1: $OUT"
     fi
 done
+
+# --- the check: a unit is bound to its job -----------------------------------
+
+# A step that names a unit's script is that unit's step, however it starts
+# the script: through a shell, or with other arguments. The original job's
+# step is edited so that it no longer reads as the unit's `run`, and another
+# job runs the unit unchanged; the edited step is still a finding naming the
+# unit.
+# other_job <root> <workflow file name> <trigger>: a second workflow whose
+# one job runs agree's unit as the map declares it.
+other_job() {
+    cat > "$1/.github/workflows/$2" <<EOF
+name: Other
+on: [$3]
+jobs:
+  elsewhere:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/install.sh
+      - run: scripts/lint.sh --all
+EOF
+}
+# edited_job <root> <the step's run line>: agree's workflow with the unit's
+# step replaced.
+edited_job() {
+    cat > "$1/.github/workflows/ci.yml" <<EOF
+name: CI
+on:
+  pull_request:
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint
+        run: $2
+EOF
+}
+# bound <what> <text>...: the check on $ROOT exits 1 with one finding line
+# that holds every <text>.
+bound() {
+    local what=$1 want ok found=0 line
+    shift
+    RC=0
+    OUT=$("$BASH_BIN" "$CHECK" --root "$ROOT" 2>/dev/null) || RC=$?
+    while IFS= read -r line; do
+        ok=1
+        case "$line" in "check-ci-coverage: rule "*) ;; *) ok=0 ;; esac
+        for want in "$@"; do
+            case "$line" in *"$want"*) ;; *) ok=0 ;; esac
+        done
+        [ "$ok" -eq 1 ] && found=1
+    done <<EOF
+$OUT
+EOF
+    if [ "$RC" -eq 1 ] && [ "$found" -eq 1 ]; then pass "$what"
+    else fail "$what: exit $RC, want 1 with a finding holding ($*): $OUT"; fi
+}
+ROOT=$(build agree)
+edited_job "$ROOT" "bash scripts/lint.sh --strict"
+other_job "$ROOT" other.yml pull_request
+bound "a unit's script run through bash in its own job is a finding naming the unit, though another pull-request job runs the unit" \
+    "rule 2" "ci.yml: job lint" "unit lint" "scripts/lint.sh"
+ROOT=$(build agree)
+edited_job "$ROOT" "sh ./scripts/lint.sh --all"
+other_job "$ROOT" other.yml pull_request
+bound "a unit's script run through sh with a leading ./ is a finding naming the unit" \
+    "rule 2" "ci.yml: job lint" "unit lint" "scripts/lint.sh"
+ROOT=$(build agree)
+edited_job "$ROOT" "bash scripts/lint.sh --strict"
+other_job "$ROOT" queue.yml merge_group
+bound "the same edit is a finding when the unchanged unit is in a workflow only merge_group starts" \
+    "rule 2" "ci.yml: job lint" "unit lint" "scripts/lint.sh"
+# A workflow no pull request starts does not count as running the unit: the
+# merge queue's run comes after the pull request's checks.
+ROOT=$(build agree)
+rm -f "$ROOT/.github/workflows/ci.yml"
+other_job "$ROOT" queue.yml merge_group
+bound "a unit only a merge_group workflow runs is run by no pull-request job" \
+    "rule 3" "unit lint" "no pull-request job runs"
+ROOT=$(build agree)
+rm -f "$ROOT/.github/workflows/ci.yml"
+other_job "$ROOT" target.yml pull_request_target
+RC=0
+OUT=$("$BASH_BIN" "$CHECK" --root "$ROOT" 2>&1) || RC=$?
+if [ "$RC" -eq 0 ]; then pass "a unit a pull_request_target workflow runs is run by a pull-request job"
+else fail "a unit in a pull_request_target workflow: exit $RC: $OUT"; fi
+
+# --- the check: a unit the default branch declares ---------------------------
+
+# The runner hands the check the default branch's map. A unit that map
+# declares and the map under test does not is a finding: the commit under
+# test can't take a unit out of what is declared.
+ROOT=$(build agree)
+jq '.coverage = []' "$FIXTURES/agree/map.json" > "$ROOT/.claude/shirabe-extensions/verification-map.json"
+RC=0
+OUT=$("$BASH_BIN" "$CHECK" --root "$ROOT" --default-map "$FIXTURES/agree/map.json" 2>&1) || RC=$?
+case "$RC:$OUT" in
+    1:*"check-ci-coverage: rule 7: unit lint is declared by the default branch"*)
+        pass "a unit the default branch declares and the map under test removes is a finding naming the unit" ;;
+    *) fail "a removed unit with --default-map: exit $RC, want 1 naming rule 7 and unit lint: $OUT" ;;
+esac
+ROOT=$(build agree)
+RC=0
+OUT=$("$BASH_BIN" "$CHECK" --root "$ROOT" --default-map "$FIXTURES/agree/map.json" 2>&1) || RC=$?
+if [ "$RC" -eq 0 ]; then pass "a map that keeps the default branch's units agrees with --default-map"
+else fail "--default-map with the same units: exit $RC: $OUT"; fi
+RC=0
+OUT=$("$BASH_BIN" "$CHECK" --root "$ROOT" --default-map "$FIXTURES/malformed-map/map.json" 2>&1) || RC=$?
+if [ "$RC" -eq 2 ]; then pass "a default-branch map that can't be read exits 2"
+else fail "--default-map with a malformed map: exit $RC, want 2: $OUT"; fi
+
+# --- the check: a read that prints nothing is not agreement -------------------
+
+# The findings are read behind a closing line. A jq that prints nothing for
+# that one read and exits 0 (killed, or out of disk) leaves no closing line,
+# which is a failed read and never "no finding".
+REAL_JQ=$(command -v jq)
+mkdir -p "$T/quiet-jq"
+cat > "$T/quiet-jq/jq" <<EOF
+#!/bin/sh
+for a in "\$@"; do
+    case "\$a" in *'no pull-request job runs'*) exit 0 ;; esac
+done
+exec "$REAL_JQ" "\$@"
+EOF
+chmod +x "$T/quiet-jq/jq"
+ROOT=$(build args-changed)
+RC=0
+OUT=$(PATH="$T/quiet-jq:$PATH" "$BASH_BIN" "$CHECK" --root "$ROOT" 2>"$T/stderr") || RC=$?
+if [ "$RC" -eq 2 ] && grep -q 'could not compare the workflows with the map' "$T/stderr"; then
+    pass "a findings read that prints nothing exits 2, not 0"
+else
+    fail "a findings read that prints nothing: exit $RC, want 2: $OUT $(cat "$T/stderr")"
+fi
 
 # --- the check: what it can't read -----------------------------------------
 

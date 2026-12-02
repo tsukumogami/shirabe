@@ -144,15 +144,23 @@ That is more than the unit's own entry:
 
 A unit the commit adds is compared the same way, since it would run here
 under the default branch's `local_ci.env` and pins. A changed `reason` alone
-changes nothing. A unit may not itself set `changed`, `tested_paths` or
+changes nothing.
+
+A unit the commit removes from the map is changed too. The hosted run of the
+commit starts no such unit, so the default branch's definition doesn't stand
+for it, and the commit can't take the unit out of the run either. Its line
+reads `not-run` with `removed by the tested commit`, and the run exits 16. A unit may not itself set `changed`, `tested_paths` or
 `tool_pins`: the runner keeps those names for what it works out, and a map
 that sets one is refused.
 
 ### A read that fails
 
-The runner reads each selected unit's fields once, together, and checks each
-one's type as it does. When that read fails (a full disk, a `jq` that is
-killed) the unit is not run and the run exits 13. A unit is never started
+The runner reads each selected unit's fields together, by one checked read
+each time they are needed, and checks each one's type as it does. When that
+read fails (a full disk, a `jq` that is killed) the unit is not run and the
+run exits 13. Nothing of such a unit is known, its id and class included, so
+its line and its record entry carry the id `selected-unit-N`, where N is its
+place in the selection, and the class `unknown`. A unit is never started
 with a field missing: without its `env` it could pass where the hosted job
 fails, without its `tools` it would skip the pin check, and without its
 `container` it would run on your machine. The count of selected units is read
@@ -162,10 +170,18 @@ the same way, and a run that can't read it stops with exit 2.
 
 A unit that passes here stands for a hosted job only while that job runs what
 the unit declares. A commit can edit a workflow step and leave the map alone,
-and nothing about the units would show it. So every run that selects a unit
-first runs `scripts/check-ci-coverage.sh` on a clone of the merge commit: the
-tested tree's workflows against the tested tree's map. It is the runner's own
-copy of the check, never the tested commit's.
+and nothing about the units would show it. So every run in which a unit is
+declared first runs `scripts/check-ci-coverage.sh` on a clone of the merge
+commit: the tested tree's workflows against the tested tree's map. It runs
+whether or not the change selects a unit. A commit can edit a unit's hosted
+step and widen the workflow's own path filter to reach that edit, which
+selects no unit here while the hosted run starts the edited step.
+
+The check's code and its list of allowed actions come from the checkout the
+runner is started from, never from the tree under test. Started from the
+checkout of the commit under test, they are that commit's, and only the
+recorded runner commit shows it: run the runner from a checkout of the
+default branch when the commit touches the check.
 
 ```text
 local-ci: drift check: the hosted workflows and the map agree
@@ -173,22 +189,43 @@ local-ci: drift check: the hosted workflows and the map agree
 
 A finding is printed on standard error, the units still run, and the run
 exits 17 with the outcome `workflows-disagree`. `--list` makes no drift check,
-and neither does a run that selects no unit.
+and neither does a run in which no unit is declared, by the merged map or by
+the default branch's.
 
-Only a declared unit's disagreement is a finding. A hosted job that runs no
-unit is not covered: a local run doesn't stand for it, and it fails nothing,
-so a repository can declare a few units and leave its other jobs as they are.
-The report counts what the check found in such jobs, and
+Three things are findings, and each fails the run:
+
+- a declared unit's disagreement: a finding that names a unit or a unit's
+  job. A job is a unit's when one of its steps runs the unit, or names the
+  unit's script without being its `run`: through `bash` or `sh`, behind a
+  longer path, or with other arguments. So a commit that adds an argument to
+  a unit's step, or puts `bash` in front of it, and leaves the map alone is
+  a finding that names the unit, even when another job still runs the unit
+  as declared;
+- a unit the default branch's map declares and the tested commit's map does
+  not. The runner hands the check the default branch's map, so a commit
+  can't take a unit out of what is declared and leave its hosted job not
+  covered;
+- a `hosted_only` entry whose reason is off the fixed list.
+
+A map that can't be read, or that breaks a field rule, is no finding: the
+check can't be made, and the run is incomplete, exit 13 (or exit 2 when the
+runner itself refuses the map first).
+
+Everything else is only listed. A hosted job that is no unit's is not
+covered: a local run doesn't stand for it, and it fails nothing, so a
+repository can declare a few units and leave its other jobs as they are. The
+report counts what the check found in such jobs, and
 `scripts/check-ci-coverage.sh`, run by hand, lists each line with
 `not covered:` before its rule and still exits 0:
 
 ```text
-local-ci: drift check: 345 not covered: found in hosted jobs that run no unit, which this run does not stand for and which fail nothing; scripts/check-ci-coverage.sh lists them
+local-ci: drift check: 361 not covered: found in hosted jobs that run no unit, which this run does not stand for and which fail nothing; scripts/check-ci-coverage.sh lists them
 ```
 
-A job is a unit's when one of its steps runs the unit, or runs the unit's
-script with other arguments. So a commit that adds an argument to a unit's
-step and leaves the map alone is still a finding, and names the unit.
+A unit counts as run only by a job of a workflow a pull request itself
+starts, one with a `pull_request` or `pull_request_target` trigger. A workflow
+only the merge queue starts is read, and a unit that runs nowhere else is a
+finding.
 
 The check reads the workflows with [mikefarah `yq`](https://github.com/mikefarah/yq)
 v4, which has to be on your search path; the units themselves don't need it.
@@ -221,10 +258,12 @@ and the unit's own setup:
   its unit are findings;
 - a job runs one unit. A second unit in the same job starts from what the
   first left, and here each starts fresh;
-- before the unit's step, a `uses:` step is `actions/checkout` or
+- in the unit's job, a `uses:` step is `actions/checkout` or
   `actions/setup-<tool>`, with a short list of `with` keys. A checkout given
   `ref`, `submodules` or `lfs`, an action that installs a tool under another
-  name, and one that generates code are findings.
+  name, and one that generates code are findings. A `uses:` step after the
+  unit's is held to the same list: it changes nothing the unit sees, and
+  when it fails, the hosted job fails where the local run passed.
   `skills/work-on/references/verification-map.md` has the list and the
   reason for each entry.
 
@@ -241,6 +280,21 @@ checkout pushes to: the `owner/name` that the push URL of the branch's remote
 ends with (`origin` when the branch has none configured). That comes from
 your checkout's git configuration, which a commit can't edit, so a commit
 can't choose the branch it is tested against.
+
+The default branch is fetched under your git configuration, so that a
+credential helper or a proxy can reach a private repository. A
+`url.<base>.insteadOf` rewrite there can also send the read to another
+server, a stale mirror included, and the run then passes against an old
+default branch. The report says when a rewrite answered, and the record
+holds the URL that did in `default_url_effective`, with
+`default_url_rewritten` true:
+
+```text
+local-ci: a URL rewrite in your git configuration answered for https://github.com/acme/widget.git: the default branch was read from https://mirror.example/acme/widget.git
+```
+
+That line is a report, not a check. Anything that trusts a result compares
+the record's `default_commit` with the real default branch itself.
 
 The map's `local_ci.repository` confirms it. The run stops with exit 2, naming
 both, when the default branch's map or the tested commit's map names another
@@ -360,7 +414,10 @@ it first on your search path.
 A probe's program is a name found on the unit's search path, or an absolute
 path. A path inside the tree, such as `ci/version.sh`, is refused when the map
 is read, on the default branch's side and on the tested commit's: it would be
-the commit's own script answering for the tool.
+the commit's own script answering for the tool. A probe starts in the file
+system's root and not in the tree, so an argument written as a relative path
+(`bash ci/version.sh`) reaches no script of the commit either: the probe
+fails, and the unit is not run.
 
 The pins a run checks are the default branch's. A commit that changes a pin
 is not tested under the old one: every unit that names the tool is reported
@@ -390,6 +447,11 @@ unit's environment, before the unit, so what they leave is there for that unit
 and for no other. A setup command that fails leaves the unit not run, with the
 command named, and the run exits 13. A unit with setup pays for it on every
 run. A map-wide `local_ci.setup` is refused: setup belongs to a unit.
+
+For a container unit, each setup command and the unit itself run in separate
+containers from the same image. Only what setup writes into the unit's own
+directory (its tree, `HOME` and `TMPDIR`) is there for the unit: a package
+installed into the image's own file system is gone when that container ends.
 
 ### Containers
 
@@ -424,10 +486,10 @@ before running again.
 | 10 | the branch has no pushed head |
 | 11 | the local head differs from the pushed head |
 | 12 | the commit conflicts with the default branch |
-| 13 | a unit was not run (a pinned tool is missing or at another version, a container unit has no runtime, its program can't be started, its own tree, `HOME` and `TMPDIR` could not be made, or its fields could not be read); also when the drift check could not be made. In both cases only when no unit failed (1), none was changed (16) and the drift check has no finding (17) |
+| 13 | a unit was not run (a pinned tool is missing or at another version, a container unit has no runtime, its program can't be started, a setup command of its own failed or could not start, its own tree, `HOME` and `TMPDIR` could not be made, or its fields or its `env` could not be read); also when the drift check could not be made. In both cases only when no unit failed (1), none was changed (16) and the drift check has no finding (17) |
 | 14 | no slot became free within the wait |
 | 15 | free disk is below the threshold |
-| 16 | a unit was not run because the tested commit changes its definition; also when another unit was not run for a reason of exit 13 |
+| 16 | a unit was not run because the tested commit changes its definition or removes it from the map; also when another unit was not run for a reason of exit 13 |
 | 17 | the drift check has a finding: the tested tree's hosted workflows and its map disagree, and no unit failed or was changed |
 
 Interrupted by SIGINT or SIGTERM, the runner stops the running unit and
@@ -555,8 +617,10 @@ unit check-no-duplicate-rule-list     neutral      passed          2s
 
 The runner's own commit is the commit of the checkout `scripts/local-ci.sh`
 was started from, and the line says when the runner's own files there have
-uncommitted changes: `scripts/local-ci.sh`, `scripts/local-ci/` and
-`skills/work-on/scripts/verification-lib.sh`. A run made by an edited runner
+uncommitted changes: `scripts/local-ci.sh`, `scripts/local-ci/`,
+`skills/work-on/scripts/verification-lib.sh`, and the drift check's
+`scripts/check-ci-coverage.sh` and `scripts/ci-coverage-lib.sh`, which decide
+exit 17. A run made by an edited runner
 is not a run of the committed one; an edit elsewhere in that checkout changes
 nothing the runner does and is not counted.
 
@@ -589,7 +653,8 @@ its fields:
 | `default_branch`, `default_commit` | the default branch's name and the head that was fetched |
 | `merge_commit` | the merge of the two, which the units ran on |
 | `maps` | `default_branch` and `merge_commit`: the map file of each of those two commits as git names it (a blob id), null for a side with no map. Two records with the same pair were produced with the same unit definitions, pins and `local_ci` section |
-| `repository`, `default_url`, `github_url_overridden` | the repository, the URL its default branch was fetched from, and whether `LOCAL_CI_GITHUB_URL` replaced the real one |
+| `repository`, `default_url`, `github_url_overridden` | the repository, the URL its default branch was asked from, and whether `LOCAL_CI_GITHUB_URL` replaced the real one |
+| `default_url_effective`, `default_url_rewritten` | the URL git read after any `insteadOf` rewrite of your configuration, and whether it differs from `default_url` |
 | `platform`, `platform_override`, `platform_uname` | the platform the run answers for, the override when one was set (else null), and what the machine reports |
 | `selection` | `{"mode": "paths"}` when the change's paths chose the units, or `{"mode": "named", "units": [...]}` with the ids given to `--unit` |
 | `units_not_selected` | the ids of the declared units this run did not select |
@@ -598,7 +663,7 @@ its fields:
 | `min_free_gb` | the threshold in `gb`, and `from`: `default-branch`, `tested-commit`, `runner-default` or `working-copy` |
 | `host_tools` | the `bash` and `git` versions no unit pins, null for one that is not on the unit's search path |
 | `tools` | for each tool that was probed: `pinned`, the pinned version; `found`, the version found or null; `why`, the reason when none was found, else null |
-| `drift_check` | `outcome`: `agree`, `findings`, `not-run`, or `not-needed` for a run that selected no unit; `findings`, each finding as the check printed it; `reason`, why it was not run, else null; `program_overridden`, true when `LOCAL_CI_DRIFT_CHECK` replaced the check |
+| `drift_check` | `outcome`: `agree`, `findings`, `not-run`, or `not-needed` for a run in which no unit is declared; `findings`, each finding as the check printed it; `reason`, why it was not run, else null; `program_overridden`, true when `LOCAL_CI_DRIFT_CHECK` replaced the check |
 | `units` | one entry per unit line; see below |
 | `shared_build` | `used`, and the directory's `path` or null |
 
@@ -607,7 +672,7 @@ its fields:
 | `outcome` | `exit_code` | When |
 |-----------|-------------|------|
 | `failed` | 1 | a unit failed |
-| `definition-changed` | 16 | no unit failed, and the tested commit changes the definition of a selected unit |
+| `definition-changed` | 16 | no unit failed, and the tested commit changes the definition of a selected unit or removes it from the map |
 | `workflows-disagree` | 17 | neither of those, and the drift check has a finding |
 | `incomplete` | 13 | none of those, and a unit was not run for another reason or the drift check could not be made |
 | `no-units` | 0 | the change selected no unit |
@@ -617,7 +682,8 @@ its fields:
 Three outcomes exit 0 and only `passed` is a pass: read `outcome`, not the
 exit code, before treating a record as coverage.
 
-Each entry of `units` has `id` as the map writes it; `platform`, the
+Each entry of `units` has `id` as the map writes it, or `selected-unit-N`
+with the class `unknown` for a unit whose fields could not be read; `platform`, the
 platform the line answers for, which is never null (the leg of a
 `per-platform` unit, `linux` for a `linux-bound` unit wherever the run was,
 and the run's platform for a `neutral` one; the `<id>@<platform>` form is the

@@ -33,6 +33,13 @@
 #     a slash and names a file under the root. Every other `run:` step is
 #     inline. A leading `./` is set aside on both sides of a comparison.
 #     `bash scripts/x.sh` is inline: its first word is `bash`.
+#   - A step that is neither a unit's `run` nor a setup command, and whose
+#     text names a unit's script as a word of its own (through `bash` or
+#     `sh`, behind a longer path, or with other arguments), is `near` that
+#     unit: it is the unit's step, run another way than the unit declares.
+#   - A workflow a pull request itself starts has a `pull_request` or
+#     `pull_request_target` trigger. One that only `merge_group` starts is
+#     read, and its jobs do not count as running a unit.
 #   - A job's platforms are read from the text of its `runs-on` and of every
 #     matrix value that text names: `linux` when it says ubuntu or linux,
 #     `macos` when it says macos. A matrix written as one expression counts
@@ -58,7 +65,7 @@
 #     its version is the first `with` key ending `-version`, and its version
 #     file the first ending `-version-file`.
 #   - Every `uses:` step is read against the list of actions a job that runs
-#     a unit may use before the unit: `actions/checkout` with the keys
+#     a unit may use, before the unit or after it: `actions/checkout` with the keys
 #     `fetch-depth`, `persist-credentials` and `show-progress`, and
 #     `actions/setup-<tool>` with its version key. An action that is not on
 #     the list is marked so, and so is each `with` key a listed action is
@@ -105,7 +112,7 @@
 #       <map json file> holds what ccov_map_load printed. Each job of a
 #       pull-request workflow is
 #         {"workflow", "job", "name", "uses", "if", "platforms",
-#          "filter", "paths_ignore", "workdir", "hosted_only", "steps",
+#          "pr_started", "filter", "paths_ignore", "workdir", "hosted_only", "steps",
 #          "runners", "container", "services", "setup_actions",
 #          "local_actions", "uses_steps"}
 #       where `hosted_only` is the entry that accounts for the job or null,
@@ -122,8 +129,9 @@
 #          "env": [{"name", "value", "from"}...]}
 #       with `kind` "command" or "inline", `why` saying what makes it
 #       inline, `unit` the id of the unit whose `run` equals `argv` or null,
-#       `setup` whether `argv` is a setup command of some unit, `near` a unit that names
-#       the same script with other arguments, and `shell_from` the level
+#       `setup` whether `argv` is a setup command of some unit, `near` a unit whose
+#       script the step's text names without being its `run`, `pr_started`
+#       whether a pull request itself starts the job's workflow, and `shell_from` the level
 #       the shell came from, null with no shell. Returns 2, with the
 #       reason on stderr, for a workflow whose jobs or steps aren't shaped
 #       as a workflow's are.
@@ -252,12 +260,28 @@ def cond: if . == null then null elif type == "string" then squash else tojson e
 # the one in the base repository, and the merge queue.
 def pr_triggers: ["pull_request", "pull_request_target", "merge_group"];
 # `.["true"]` covers a YAML 1.1 reader, which turns the key `on` into `true`.
-def pr_trigger:
+def on_any($names):
   (.on // .["true"] // null) as $on
-  | if ($on | type) == "string" then (pr_triggers | index($on)) != null
-    elif ($on | type) == "array" then any(pr_triggers[]; . as $t | ($on | index($t)) != null)
-    elif ($on | type) == "object" then any(pr_triggers[]; . as $t | $on | has($t))
+  | if ($on | type) == "string" then ($names | index($on)) != null
+    elif ($on | type) == "array" then any($names[]; . as $t | ($on | index($t)) != null)
+    elif ($on | type) == "object" then any($names[]; . as $t | $on | has($t))
     else false end;
+def pr_trigger: on_any(pr_triggers);
+# pr_started: whether a pull request itself starts the workflow. The merge
+# queue starts its run after the checks of the pull request have passed, so
+# a unit only a merge_group workflow runs is run by no job of a pull request.
+def pr_started: on_any(["pull_request", "pull_request_target"]);
+# names_unit($units): input the text of a step. Output the id of the first
+# unit whose script the text names as a word of its own: bare, behind `./`
+# or a longer path, after a shell (`bash scripts/x.sh`), with any arguments.
+# The words are the runs of characters a path is written with. null when it
+# names none. A unit whose first word has no slash (a program on the search
+# path) is named by no step this way.
+def names_unit($units):
+  [splits("[^A-Za-z0-9_./@%+-]+") | select(length > 0) | ltrimstr("./")] as $words
+  | first($units[] | (.run | norm)[0] as $script
+          | select(($script | test("/")) and any($words[]; . == $script or endswith("/" + $script)))
+          | .id) // null;
 # The path filter is that of the pull_request trigger, or of
 # pull_request_target when the workflow has no pull_request trigger. The
 # merge queue has none.
@@ -454,13 +478,14 @@ def shaped($wf):
                         elif $wf_shell != null then "the defaults.run.shell of the workflow"
                         else null end)}
         | . as $s
-        | if .kind == "command" then
-            . + {unit: (first($cov.units[] | select((.run | norm) == $s.argv) | .id) // null),
-                 setup: any($cov.units[].setup[]; norm == $s.argv)}
-            | . + {near: (if .unit == null and (.setup | not)
-                          then (first($cov.units[] | select((.run | norm)[0] == $s.argv[0]) | .id) // null)
-                          else null end)}
-          else . + {unit: null, setup: false, near: null} end] as $steps
+        | (if .kind == "command" then
+             . + {unit: (first($cov.units[] | select((.run | norm) == $s.argv) | .id) // null),
+                  setup: any($cov.units[].setup[]; norm == $s.argv)}
+           else . + {unit: null, setup: false} end)
+        # A step that is no unit and no setup command, and whose text names
+        # the script of a unit, is still the step of that unit, command or
+        # inline.
+        | . + {near: (if .unit == null and (.setup | not) then ($s.text | names_unit($cov.units)) else null end)}] as $steps
      | ([$steps[] | select(.kind == "command") | .argv]) as $cmds
      | (first($cov.hosted_only[]
               | select(if (.match | has("run")) then (.match.run | norm) as $r | any($cmds[]; . == $r)
@@ -471,6 +496,7 @@ def shaped($wf):
      | {workflow: $wf, job: $id, name: ($job.name // null | if . == null then null else tostring end),
         uses: ($job.uses // null | if . == null then null else tostring end),
         if: ($job.if // null | cond), platforms: ($job | platforms),
+        pr_started: ($doc | pr_started),
         filter: (if ($pr.paths | type) == "array" then $pr.paths else null end),
         paths_ignore: ($pr | has("paths-ignore")),
         workdir: ($wf_workdir or $job_workdir), hosted_only: $hosted, steps: $steps,

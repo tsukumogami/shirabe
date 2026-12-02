@@ -32,16 +32,6 @@
      "tools": ["python3"],
      "paths": ["skills/**", "crates/**", "scripts/check-no-duplicate-rule-list.sh"]}
   ],
-  "hosted_only": [
-    {"match": {"uses": "./.github/workflows/pr-body.yml"}, "reason": "pr-state"},
-    {"match": {"uses": "./.github/workflows/lifecycle.yml"}, "reason": "pr-state"},
-    {"match": {"workflow": ".github/workflows/check-public-content.yml", "job": "shipped-paths"}, "reason": "pr-state"},
-    {"match": {"workflow": ".github/workflows/offload-ablation.yml", "job": "public-content"}, "reason": "pr-state"},
-    {"match": {"workflow": ".github/workflows/cancel-closed-pr-macos-runs.yml", "job": "cancel"}, "reason": "write-token"},
-    {"match": {"workflow": ".github/workflows/macos-floor-watchdog.yml", "job": "watchdog"}, "reason": "write-token"},
-    {"match": {"workflow": ".github/workflows/main-job-watch.yml", "job": "watch"}, "reason": "secret"},
-    {"match": {"workflow": ".github/workflows/validate-tsuku-recipe.yml", "job": "install-latest"}, "reason": "clean-install"}
-  ],
   "tools": {
     "jq": {"version": "1.7", "probe": ["jq", "--version"]},
     "python3": {"version": "3.12.3", "probe": ["python3", "--version"]}

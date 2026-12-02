@@ -29,7 +29,11 @@
 #   lci_tools_probe <tools json> <name> <output dir> <directory> <search path> <NAME=value>...
 #       Runs the tool's probe from <directory> through `env -i` with the
 #       assignments given, resolving a bare program name on <search path>
-#       only, and compares what it printed with the pin. Leaves:
+#       only, and compares what it printed with the pin. The runner gives the
+#       file system's root as <directory>, never the tested tree: only the
+#       probe's program is held to the rule below, and from the tree an
+#       argument such as `ci/version.sh` after `bash` would be a script of
+#       the tested commit all the same. Leaves:
 #         LCI_TOOL_PINNED   the pinned version
 #         LCI_TOOL_FOUND    the version found, empty when there is none
 #         LCI_TOOL_WHY      why there is none, empty otherwise
