@@ -131,8 +131,9 @@ pub fn cut(value: &str, max: usize) -> String {
 /// `c` with a fullwidth form (U+FF01 to U+FF5E, and the ideographic space)
 /// folded to its ASCII character: the part of NFKC that maps onto the
 /// characters a name, a repository or a link is written in.
-// Still matters on the name and withheld-value side; a public cell is
-// all printable ASCII by the time it is folded, so it has nothing to fold.
+///
+/// Still matters on the name and withheld-value side; a public cell is
+/// all printable ASCII by the time it is folded, so it has nothing to fold.
 fn fold_width(c: char) -> char {
     match c {
         '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xff01 + 0x21).unwrap_or(c),

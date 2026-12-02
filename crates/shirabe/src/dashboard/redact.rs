@@ -508,13 +508,14 @@ impl<'a> FreeText<'a> {
     /// one rule that doesn't depend on a Unicode version. See
     /// [`is_public_ascii`]. For an all-ASCII cell [`fold`] only lowers its
     /// case; its fullwidth folding matters for the names it is matched
-    /// against, not for the cell.
+    /// against, not for the cell. The name match takes the cell as written,
+    /// since a case change in it ends a word (see [`contains_word`]).
     fn names_withheld(&self, text: &str) -> bool {
         if !is_public_ascii(text) {
             return true;
         }
         let folded = fold(text);
-        self.words.iter().any(|w| contains_word(&folded, w))
+        self.words.iter().any(|w| contains_word(text, w))
             || names_non_public_repo(&folded, self.lists)
     }
 
@@ -527,32 +528,59 @@ impl<'a> FreeText<'a> {
     }
 }
 
-/// Whether `c` continues a word: an ASCII letter or digit. Any other
-/// character ends one, `_`, `-` and `~` included, so a name wrapped in
-/// markdown emphasis, strikethrough or a joining hyphen still matches.
-/// That withholds a name inside a longer hyphenated one too, such as
-/// `internal` in `my-internal-plan`; over-withholding is the accepted
-/// direction.
+/// Whether `c` continues a word: an ASCII letter. Any other character ends
+/// one, a digit, `_`, `-` and `~` included, so a name wrapped in markdown
+/// emphasis, strikethrough or a joining hyphen, or joined to a number as in
+/// `internal2`, still matches. That withholds a name inside a longer
+/// hyphenated or numbered one too, such as `internal` in `my-internal-plan`
+/// or `unit-12` in `unit-123`; over-withholding is the accepted direction,
+/// since a name a reader sees plainly must never show.
 fn is_word_char(c: char) -> bool {
-    c.is_ascii_alphanumeric()
+    c.is_ascii_alphabetic()
 }
 
-/// Whether `needle` occurs in `hay` with no word character right before or
-/// right after it. The public free-text name match, its only caller.
+/// Whether a case change between `a` and `b`, with `c` after them, ends a
+/// word in text as written: a lowercase letter then an uppercase one
+/// (`my|Internal`), or the last capital of a run before a capitalized word
+/// (`INTERNAL|Plan`).
+fn case_break(a: Option<char>, b: Option<char>, c: Option<char>) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
+        return false;
+    };
+    b.is_ascii_uppercase()
+        && (a.is_ascii_lowercase()
+            || (a.is_ascii_uppercase() && c.is_some_and(|c| c.is_ascii_lowercase())))
+}
+
+/// Whether `needle`, already folded, occurs in `hay` as a whole word. `hay`
+/// is the cell as written: the match runs on its ASCII lowercase, which
+/// keeps every byte offset, and a match counts when each end meets a
+/// character that isn't a word character ([`is_word_char`]) or a case
+/// change in `hay` itself ([`case_break`]). Folding alone would hide
+/// `internal` in `myInternal` or `internalNotes`, which a reader sees
+/// plainly; reading the case where the text was written keeps the check
+/// failing closed. The public free-text name match, its only caller.
 fn contains_word(hay: &str, needle: &str) -> bool {
     if needle.is_empty() {
         return false;
     }
+    let folded = hay.to_ascii_lowercase();
     let mut from = 0;
-    while let Some(i) = hay[from..].find(needle) {
+    while let Some(i) = folded[from..].find(needle) {
         let start = from + i;
         let end = start + needle.len();
+        let mut head = hay[start..].chars();
+        let (first, second) = (head.next(), head.next());
         let before = hay[..start].chars().next_back();
-        let after = hay[end..].chars().next();
-        if !before.is_some_and(is_word_char) && !after.is_some_and(is_word_char) {
+        let last = hay[..end].chars().next_back();
+        let mut tail = hay[end..].chars();
+        let (after, after2) = (tail.next(), tail.next());
+        let starts = !before.is_some_and(is_word_char) || case_break(before, first, second);
+        let ends = !after.is_some_and(is_word_char) || case_break(last, after, after2);
+        if starts && ends {
             return true;
         }
-        from = start + hay[start..].chars().next().map_or(1, char::len_utf8);
+        from = start + first.map_or(1, char::len_utf8);
     }
     false
 }
@@ -1088,7 +1116,7 @@ mod tests {
         ] {
             assert!(contains_word(hay, "internal"), "{hay:?}");
         }
-        // Any character that isn't ASCII alphanumeric ends a word, so
+        // Any character that isn't an ASCII letter ends a word, so
         // markup and joining punctuation don't hide a name.
         for hay in [
             "_internal_",
