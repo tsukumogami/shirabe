@@ -647,7 +647,7 @@ fi
 
 EXTENSION="$REPO_ROOT/.claude/shirabe-extensions/release.md"
 checks=$(sed -n '/^## Release checks$/,/^## /p' "$EXTENSION")
-section=$(sed -n '/^## The macOS floor run$/,/^## The koto session reader$/p' "$EXTENSION")
+section=$(sed -n '/^## The macOS floor run$/,/^## /p' "$EXTENSION")
 if grep -qxF -- '- `scripts/release-floor-check.sh`' <<<"$checks" \
     && grep -qF 'scripts/release-floor-check.sh' <<<"$section" \
     && grep -qF 'RELEASE_CONFIRMED_FLOOR' <<<"$section" \
