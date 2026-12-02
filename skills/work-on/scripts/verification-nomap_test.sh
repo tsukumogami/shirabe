@@ -31,6 +31,8 @@
 #   - --deferral exits 0 for twins, 4 for a no-map hosted plan, 3 for none,
 #     and 1 for a plan with no hosted or none record, which it writes as an
 #     undecided hosted-ci record; a koto failure is exit 2 and writes nothing;
+#   - --twins keeps a no-map hosted plan and an undecided one hosted when the
+#     default branch has no map, since neither started a command with a twin;
 #   - --zero-checks reads no checks only where it could route, starts the
 #     window on the first empty read at a head, and past it exits 3 for a
 #     hosted plan, 5 for none or a local plan that ran here, and 0 otherwise.
@@ -417,6 +419,24 @@ mode broken-koto --deferral
 eq "koto can't be read: --deferral exits 2" 2 "$RC"
 [ ! -e "$KOTO_STUB_STORE/broken-koto/verification_plan" ] && pass "koto can't be read: nothing is written" \
     || fail "koto can't be read: a record was written"
+
+# --- --twins ------------------------------------------------------------------------
+#
+# ci_monitor's twin re-check reads the default branch's map. In a repository
+# with none, a hosted record that started no command must stay hosted.
+
+echo "--- --twins"
+cd "$WORKDIR/r-hosted" || exit 2
+[ -z "$(git ls-tree origin/main -- .claude/shirabe-extensions/verification-map.json)" ] \
+    && pass "twins: the default branch has no map" || fail "twins: the default branch has a map"
+mode n-hosted --twins
+eq "twins: a no-map hosted plan stays hosted (exit 0)" 0 "$RC"
+eq "twins: it says nothing about a lost twin" "" "$ERR"
+mode t-undecided --deferral
+eq "twins: an undecided record is written first" 1 "$RC"
+mode t-undecided --twins
+eq "twins: an undecided hosted record stays hosted (exit 0)" 0 "$RC"
+eq "twins: --resolved still reads hosted-ci" hosted-ci "$("$RV" --resolved --session t-undecided)"
 
 # --- --zero-checks ------------------------------------------------------------------
 

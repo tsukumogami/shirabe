@@ -235,7 +235,10 @@
 #       default) and the route past it.
 #   --twins --session <s> [--base-ref <ref>]
 #       ci_monitor's re-check, before its green edge. Exit 0 when the run did
-#       not resolve to hosted-ci (as --resolved decides). Otherwise it fetches
+#       not resolve to hosted-ci (as --resolved decides), and when the record
+#       started no command: a hosted resolution with no map behind it (the
+#       repository's pull-request workflow, or a plan that could not decide)
+#       resolved with no twin, so none can go. Otherwise it fetches
 #       the default branch when it is a remote-tracking ref (origin/<b>), reads
 #       its current map, and exits 0 when each started command of the record
 #       still has one of the twins it resolved with: the same workflow, job
@@ -437,7 +440,9 @@
 # Exit status: 0 the launcher did its job (a result exists, or a supervisor is
 # running, or --archive archived); 1 --archive refused; 2 it could not decide
 # (usage, a missing tool, no HEAD, no merge-base, no state directory). The
-# verdict is never this script's exit. --await-removals has its own (above).
+# verdict is never this script's exit. --await-removals has its own (above),
+# and so does each mode a gate routes on (--plan, --deferral, --zero-checks,
+# --twins): its exit is the route, as its entry above says.
 #
 # Written for the bash 3.2 floor, without `set -e`, and without the GNU-only
 # time-limit and new-session commands, which the macOS floor lacks.
@@ -2205,6 +2210,15 @@ fi
 
 if [ "$MODE" = --twins ]; then
     plan_hosted || exit 0
+    # A hosted record that started no command has no twin to lose: the
+    # no-map hosted case (a pull-request workflow reaches the change) and an
+    # undecided plan both record started: []. Reading the default branch's
+    # map here would find none in a repository without one and send the run
+    # back to local verification, which is the route those records exist to
+    # avoid.
+    N_STARTED=$(printf '%s' "$CTX_VALUE" | jq -r '.started // [] | length') \
+        || die "could not read the started commands from $PLAN_KEY"
+    [ "$N_STARTED" -gt 0 ] || exit 0
     # The current default branch, fetched first when it is a remote-tracking
     # ref, so a twin removed on the remote since the run began is seen.
     case "$BASE_RESOLVED" in
