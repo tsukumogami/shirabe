@@ -722,18 +722,17 @@ test_every_list_names_a_workflow_and_scripts() {
 
 # A list edit re-runs its suite's floor only through the workflow's path
 # filter, so every workflow that runs a suite on the macOS floor has to name
-# that suite's list in its paths. A workflow with no path filter at all (no
-# `paths:` or `paths-ignore:`) runs on every change, a list edit included, so
-# it has nothing to name; macos-floor-pr.yml is one. Every suite of a floor
-# call that names several is read.
+# that suite's list in its paths; a workflow with no path filter names none,
+# so each of its suites is reported. macos-floor.yml names its suites at run
+# time, so no call of its is read. Every suite of a floor call that names
+# several is read.
 #
 # lists_missing_from_filters <workflow>...: prints `<file>:<suite>` for each
 # suite a floor call hands the system backend whose list the workflow's
-# filter leaves out.
+# paths leave out.
 lists_missing_from_filters() {
     local wf suite
     for wf in "$@"; do
-        grep -Eq '^[[:space:]]*paths(-ignore)?:' "$wf" || continue
         for suite in $(grep -o 'check-bash-floor\.sh --backend system [a-z0-9 -]*' "$wf" \
                 | sed 's/^check-bash-floor\.sh --backend system //'); do
             grep -qF "'scripts/bash-floor/$suite.list'" "$wf" || printf '%s:%s\n' "$(basename "$wf")" "$suite"
@@ -753,10 +752,10 @@ test_every_macos_workflow_names_its_list() {
 }
 
 # The rule above, on fixtures: a workflow with a path filter must name every
-# suite's list, the second suite of a call included; one with no filter
-# passes without naming any.
+# suite's list, the second suite of a call included; one with no filter names
+# none, and fails for each.
 test_list_filter_rule_on_fixtures() {
-    local name="a filtered workflow must name each floor suite's list; an unfiltered one need not"
+    local name="a floor workflow must name each floor suite's list in its path filter"
     local dir got
 
     dir=$(mktemp -d) || { fail "$name" "mktemp failed"; return; }
@@ -768,14 +767,14 @@ test_list_filter_rule_on_fixtures() {
         > "$dir/unfiltered.yml"
     got=$(lists_missing_from_filters "$dir/filtered.yml" "$dir/unfiltered.yml" | tr '\n' ' ')
     rm -rf "$dir"
-    if [ "$got" = "filtered.yml:two " ]; then
+    if [ "$got" = "filtered.yml:two unfiltered.yml:one unfiltered.yml:two " ]; then
         pass "$name"
     else
-        fail "$name" "reported [$got], expected [filtered.yml:two ]"
+        fail "$name" "reported [$got], expected [filtered.yml:two unfiltered.yml:one unfiltered.yml:two ]"
     fi
 }
 
-# The smoke suite (macos-floor-pr.yml's macos-smoke job) runs the scripts of
+# The smoke suite (run in macos-floor.yml's floor matrix) runs the scripts of
 # the skill-session and koto-open suites with koto installed, so its list
 # names exactly theirs.
 test_smoke_list_is_skill_session_and_koto_open() {

@@ -11,7 +11,9 @@ name: macOS floor
 # keep their macOS jobs as the setup copied below, but no pull request or
 # push starts them, so this run is their only macOS read of any commit
 # (scripts/check-macos-floor-setup.sh records them and fails if one leaves
-# the matrix).
+# the matrix). Two more, hooks and smoke, have no macOS job anywhere else:
+# no pull request starts one, and this run is their macOS read, with koto
+# installed.
 # This runs every macOS floor suite against main once a day, and against any ref
 # when dispatched; the release procedure dispatches it on the commit a release
 # is cut from (.claude/shirabe-extensions/release.md). A run with a failed
@@ -186,7 +188,9 @@ jobs:
       # Each input names the suites whose own job installs that tool. koto
       # stands for tsuku, `tsuku install -y` and the floor assertion together,
       # as in preflight's, check-skill's and skill-gate's own jobs. hooks and
-      # smoke are macos-floor-pr.yml's macos-smoke job's suites.
+      # smoke have no macOS job but this one (check-macos-floor-setup.sh
+      # records them), so the setup here is their own: the shirabe build for
+      # hooks, and the newest koto for both, so smoke's engine cases run.
       - name: Set up the suite's tools
         uses: ./.github/actions/setup-suites
         with:
@@ -256,7 +260,10 @@ jobs:
       - name: Run the folded suites on the bash 3.2 floor (macOS, system bash)
         env:
           FOLDED: ${{ needs.suites.outputs.folded }}
-        run: scripts/check-bash-floor.sh --backend system $FOLDED
+        # FOLDED is split on purpose: one argument per suite.
+        run: |
+          # shellcheck disable=SC2086
+          scripts/check-bash-floor.sh --backend system $FOLDED
 
   # A run with a failed suite files an issue under TRACKING_TITLE, or comments
   # on the open one, with the run, the commit and the suites that failed.

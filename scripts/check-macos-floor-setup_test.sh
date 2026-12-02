@@ -48,10 +48,14 @@ edit() {
 # The floor-only suites the check holds; none unless a case sets them, since
 # the recorded ones name the repository's suites, not the fixtures'.
 FLOOR_ONLY=""
+# macos-floor.yml's own suites, likewise none unless a case sets them. A case
+# that does names a suite with a list in the repository (hooks), since the
+# check looks for one.
+NET_SUITES=""
 check() { # check [--suites|--workflows]
     RC=0
     OUT=$(CHECK_MACOS_FLOOR_SETUP_DIR="$CASE" CHECK_MACOS_FLOOR_SETUP_FLOOR_ONLY="$FLOOR_ONLY" \
-        "$CHECK" "$@" 2>&1) || RC=$?
+        CHECK_MACOS_FLOOR_SETUP_NET_SUITES="$NET_SUITES" "$CHECK" "$@" 2>&1) || RC=$?
 }
 # The floor-only shapes, as check-macos-floor-legs.sh spells them.
 FLOOR_ONLY_MATRIX="\${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'push') && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}"
@@ -441,6 +445,55 @@ else
     fail "floor-only leg back on pull requests (rc=$RC): $OUT"
 fi
 FLOOR_ONLY=""
+
+# -- macos-floor.yml's own suites ----------------------------------------------
+# A suite with no macOS job but macos-floor.yml's: it joins the matrix, and
+# whatever setup the matrix gives it is its own.
+fresh
+NET_SUITES="hooks"
+set_input floor koto "\${{ matrix.suite == 'hooks' }}"
+check --suites
+SUITES_OUT=$OUT
+check
+if [ "$SUITES_OUT" = '["demo", "hooks", "other", "short"]' ] && [ "$RC" -eq 0 ] \
+    && has "gives all 4 floor suites their own setup, 3 in a job each and 1 in the folded job"; then
+    pass "a suite of macos-floor.yml's own joins --suites and its setup there passes"
+else
+    fail "own suite (suites=$SUITES_OUT, rc=$RC): $OUT"
+fi
+
+# Folding it fails: the folded job's setup is its suites' own jobs'.
+yq -i '.env.FLOOR_FOLDED_SUITES = "short hooks"' "$CASE/macos-floor.yml"
+check
+if [ "$RC" -eq 1 ] && has "suite hooks: is macos-floor.yml's own suite, with no job of its own"; then
+    pass "  ... and folding it fails"
+else
+    fail "own suite folded (rc=$RC): $OUT"
+fi
+
+# Recorded as macos-floor.yml's own while another workflow's macOS job runs it.
+fresh
+NET_SUITES="demo"
+check
+if [ "$RC" -eq 1 ] && has "suite demo: is recorded as macos-floor.yml's own suite, but floor-a.yml job test runs it on macOS too"; then
+    pass "a suite recorded as macos-floor.yml's own that another workflow runs on macOS fails"
+else
+    fail "own suite run elsewhere (rc=$RC): $OUT"
+fi
+
+# Recorded with no list, so the floor runner has no such suite.
+fresh
+NET_SUITES="no-such-suite"
+check --suites
+SUITES_OUT=$OUT
+check
+if [ "$SUITES_OUT" = '["demo", "other", "short"]' ] && [ "$RC" -eq 1 ] \
+    && has "suite no-such-suite: is recorded as macos-floor.yml's own suite, but scripts/bash-floor/no-such-suite.list is missing"; then
+    pass "a suite recorded as macos-floor.yml's own with no list fails and stays out of --suites"
+else
+    fail "own suite with no list (suites=$SUITES_OUT, rc=$RC): $OUT"
+fi
+NET_SUITES=""
 
 fresh
 rm "$CASE/macos-floor.yml"

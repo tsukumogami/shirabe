@@ -147,10 +147,9 @@ concurrency:
 
 jobs:
   # Whether this run's skill-gate jobs get their macOS legs. Hosted macOS
-  # runners are scarce, so a pull request starts no macOS job but two: the
+  # runners are scarce, so a pull request starts no macOS job but one: the
   # skill-gate slice, on a ready pull request that changes skills/**, since
-  # that is the gate a skill change has to pass, and the short smoke job of
-  # macos-floor-pr.yml on every ready pull request. Every other macOS leg runs
+  # that is the gate a skill change has to pass. Every other macOS leg runs
   # on the push to main and in macos-floor.yml before a release. The output
   # is true only for such a pull request; skill-gate-suites and skill-gate
   # read it in their os line, and a push gets both legs whatever it says.

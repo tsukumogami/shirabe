@@ -280,15 +280,15 @@ else
     fail "macos-only-weak-if workflow (rc=$RC): $OUT"
 fi
 
-# The draft condition keeps the job on a ready pull request, which only the
-# smoke workflow may do.
+# The draft condition keeps the job on a ready pull request, which no
+# macOS-only job may do.
 sed "s/^    if: .*/    if: github.event_name != 'pull_request' || !github.event.pull_request.draft/" "$MO" >"$T/macos-only-draft-if.yml"
 lint "$T/macos-only-draft-if.yml"
 if grep -qF "|| !github.event.pull_request.draft" "$T/macos-only-draft-if.yml" && [ "$RC" -eq 1 ] \
     && has "macos-only-draft-if.yml: pull request: job test can run shell suites on macOS for a pull request"; then
-    pass "a macOS-only job with the draft condition outside macos-floor-pr.yml fails"
+    pass "a macOS-only job skipped only while the pull request is a draft fails"
 else
-    fail "macos-only-draft-if workflow (rc=$RC): $OUT"
+    fail "draft-if workflow (rc=$RC): $OUT"
 fi
 
 # The push-only condition has no leg for ready_for_review to restart.
@@ -348,61 +348,6 @@ if [ "$RC" -eq 1 ] && has "macos-only-plain-bash.yml: job test: step \"Run one m
     pass "a macOS-only job that runs a suite with plain bash fails"
 else
     fail "macos-only-plain-bash workflow (rc=$RC): $OUT"
-fi
-
-# The macos-smoke job of macos-floor-pr.yml, read against the real registry:
-# as written it passes; without its draft condition, without ready_for_review,
-# with a step running a floor script outside the floor runner, or under
-# another name, it fails. The altered copies keep the workflow's name, the
-# one the draft condition is allowed in.
-SMOKE="$SCRIPT_DIR/../.github/workflows/macos-floor-pr.yml"
-lint_real() { # lint_real <workflow>...
-    RC=0
-    OUT=$("$LINT" "$@" 2>&1) || RC=$?
-}
-lint_real "$SMOKE"
-if [ "$RC" -eq 0 ]; then
-    pass "macos-floor-pr.yml's macos-smoke job passes"
-else
-    fail "macos-floor-pr.yml (rc=$RC): $OUT"
-fi
-
-mkdir -p "$T/smoke-no-if"
-grep -v '^    if: ' "$SMOKE" >"$T/smoke-no-if/macos-floor-pr.yml"
-lint_real "$T/smoke-no-if/macos-floor-pr.yml"
-if ! grep -q '^    if: ' "$T/smoke-no-if/macos-floor-pr.yml" && [ "$RC" -eq 1 ] \
-    && has "pull request: job macos-smoke can run shell suites on macOS for a pull request"; then
-    pass "macos-smoke with no draft condition fails"
-else
-    fail "smoke-no-if workflow (rc=$RC): $OUT"
-fi
-
-mkdir -p "$T/smoke-no-ready"
-sed "s/, ready_for_review//" "$SMOKE" >"$T/smoke-no-ready/macos-floor-pr.yml"
-lint_real "$T/smoke-no-ready/macos-floor-pr.yml"
-if [ "$RC" -eq 1 ] && has "pull request: the pull_request trigger lacks ready_for_review;" \
-    && ! has "pull request: job"; then
-    pass "macos-smoke without ready_for_review in its trigger fails"
-else
-    fail "smoke-no-ready workflow (rc=$RC): $OUT"
-fi
-
-cp "$SMOKE" "$T/smoke-other.yml"
-lint_real "$T/smoke-other.yml"
-if [ "$RC" -eq 1 ] && has "smoke-other.yml: pull request: job macos-smoke can run shell suites on macOS"; then
-    pass "the smoke job's draft condition in another workflow fails"
-else
-    fail "smoke-other workflow (rc=$RC): $OUT"
-fi
-
-mkdir -p "$T/smoke-plain-bash"
-awk '{ print } /check-bash-floor.sh --backend system hooks smoke/ { print "      - name: Run one more"; print "        run: bash scripts/skill-session_test.sh" }' "$SMOKE" >"$T/smoke-plain-bash/macos-floor-pr.yml"
-lint_real "$T/smoke-plain-bash/macos-floor-pr.yml"
-if grep -q 'Run one more' "$T/smoke-plain-bash/macos-floor-pr.yml" && [ "$RC" -eq 1 ] \
-    && has "job macos-smoke: step \"Run one more\": bash scripts/skill-session_test.sh"; then
-    pass "macos-smoke running a floor script outside the floor runner fails"
-else
-    fail "smoke-plain-bash workflow (rc=$RC): $OUT"
 fi
 
 # The skill-gate exception: check-skill-gate.yml, a job that needs

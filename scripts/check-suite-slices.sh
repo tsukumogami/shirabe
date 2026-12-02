@@ -19,11 +19,10 @@
 #   - the job has no job-level `if:` and no `continue-on-error`, so no slice
 #     is skipped or passes having failed. One `if:` is allowed: a job that
 #     runs on macOS alone (`runs-on: macos-latest`, no `os` in its matrix),
-#     its suites' Linux run being elsewhere, may carry exactly one of the two
-#     conditions scripts/check-macos-floor-legs.sh gives such a job, which
-#     skip it while the pull request is a draft or on every pull request
-#     run. Either holds for every slice alike, so the slices all run or all
-#     skip, and a skipped job is never read as a passed one: these are not
+#     its suites' Linux run being elsewhere, may carry the condition
+#     scripts/check-macos-floor-legs.sh gives such a job to skip it on every
+#     pull request run. It holds for every slice alike, so the slices all run
+#     or all skip, and a skipped job is never read as a passed one: these are not
 #     the skill gate's jobs, which take no `if:` at all (below);
 #   - no `run:` body in the job holds `${{ matrix`: matrix values reach a
 #     step through `env:` only.
@@ -89,18 +88,17 @@ violation() {
     rc=1
 }
 
-# The two job-level conditions a sliced job may carry, and only when it runs
-# on macOS alone (see the header). They are scripts/check-macos-floor-legs.sh's
-# DRAFT_IF and PUSH_ONLY_IF; a change to either belongs in both files.
-DRAFT_IF="github.event_name != 'pull_request' || !github.event.pull_request.draft"
+# The job-level condition a sliced job may carry, and only when it runs on
+# macOS alone (see the header). It is scripts/check-macos-floor-legs.sh's
+# PUSH_ONLY_IF; a change to it belongs in both files.
 PUSH_ONLY_IF="github.event_name != 'pull_request'"
 
-# macos_only_if <file> <job>: the job's `if:` is one of the two conditions,
-# its runner is macos-latest, and its matrix names no `os`.
+# macos_only_if <file> <job>: the job's `if:` is that condition, its runner is
+# macos-latest, and its matrix names no `os`.
 macos_only_if() {
     local f=$1 j=$2 cond
     cond=$(J=$j yq -r '.jobs[strenv(J)].if' "$f")
-    [ "$cond" = "$DRAFT_IF" ] || [ "$cond" = "$PUSH_ONLY_IF" ] || return 1
+    [ "$cond" = "$PUSH_ONLY_IF" ] || return 1
     [ "$(J=$j yq -r '.jobs[strenv(J)]."runs-on"' "$f")" = macos-latest ] || return 1
     [ "$(J=$j yq -r '.jobs[strenv(J)].strategy.matrix // {} | has("os")' "$f")" = false ] || return 1
     return 0

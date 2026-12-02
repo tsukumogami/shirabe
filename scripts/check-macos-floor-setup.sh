@@ -84,6 +84,15 @@
 # must stay in the floor-only shape check-macos-floor-legs.sh defines, so a
 # pull request leg doesn't come back unnoticed.
 #
+# Two suites have no macOS job of their own at all: hooks and smoke run on
+# macOS only in macos-floor.yml (NET_SUITES below), with koto installed, so
+# the setup macos-floor.yml gives them is theirs and is compared with
+# nothing. Each is added to the floor suites as long as its list,
+# scripts/bash-floor/<suite>.list, exists; it must run in the `floor` matrix,
+# since the folded job takes its setup from its suites' own jobs; and no
+# other workflow's macOS job may run it, since that job's setup would then be
+# the one to compare against.
+#
 # The same parse gives macos-floor.yml its suites (--suites), so the suites it
 # runs and the suites this checks can't disagree, and gives
 # cancel-closed-pr-macos-runs.yml the workflows whose runs it cancels when a
@@ -110,6 +119,9 @@
 #   CHECK_MACOS_FLOOR_SETUP_FLOOR_ONLY
 #                                 the floor-only suites, space-separated, in
 #                                 place of the recorded ones (the tests)
+#   CHECK_MACOS_FLOOR_SETUP_NET_SUITES
+#                                 macos-floor.yml's own suites, space-separated,
+#                                 in place of the recorded ones (the tests)
 #
 # Requires mikefarah yq v4 (to read the YAML) and python3.
 #
@@ -161,10 +173,10 @@ if [ "$MODE" = check ]; then
     fi
 fi
 
-python3 - "$MODE" "$T/json" "$T/action.json" <<'PY'
+python3 - "$MODE" "$T/json" "$T/action.json" "$REPO_ROOT/scripts/bash-floor" <<'PY'
 import json, os, re, sys
 
-mode, json_dir, action_file = sys.argv[1], sys.argv[2], sys.argv[3]
+mode, json_dir, action_file, lists_dir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 # The safety net: the one workflow that runs every floor suite after merge.
 NET = "macos-floor.yml"
 # The composite action macos-floor.yml sets up through, as a step names it.
@@ -179,6 +191,12 @@ FLOOR_ONLY_SUITES = ("deliver", "jev-withhold", "offload-baseline", "plan", "rul
 override = os.environ.get("CHECK_MACOS_FLOOR_SETUP_FLOOR_ONLY")
 if override is not None:
     FLOOR_ONLY_SUITES = tuple(override.split())
+# The suites whose one macOS run is NET's, with no job of their own in any
+# other workflow: the setup NET's floor matrix gives them is their own.
+NET_SUITES = ("hooks", "smoke")
+override = os.environ.get("CHECK_MACOS_FLOOR_SETUP_NET_SUITES")
+if override is not None:
+    NET_SUITES = tuple(override.split())
 # check-macos-floor-legs.sh's FLOOR_ONLY_MATRIX and FLOOR_ONLY_IF; a change to
 # either belongs in both files.
 FLOOR_ONLY_MATRIX = (
@@ -330,6 +348,19 @@ for wf_name, wf in workflows.items():
                 floor_workflows.add(wf_name)
                 suite_jobs.setdefault(suite, []).append((entry["where"], floor_only_shape(job)))
 
+for suite in NET_SUITES:
+    if suite in suites:
+        problems.append((suite, f"is recorded as {NET}'s own suite, but {suites[suite]['where']} "
+                         "runs it on macOS too; take it out of NET_SUITES, so that job's setup "
+                         f"is the one {NET}'s is compared with"))
+        continue
+    if not os.path.isfile(os.path.join(lists_dir, f"{suite}.list")):
+        problems.append((suite, f"is recorded as {NET}'s own suite, but "
+                         f"scripts/bash-floor/{suite}.list is missing, so the floor runner has "
+                         "no such suite"))
+        continue
+    suites[suite] = {"where": f"{NET} (its own suite)", "setup": [], "net": True}
+
 if not suites:
     print("check-macos-floor-setup: no workflow runs a macOS floor suite", file=sys.stderr)
     sys.exit(2)
@@ -436,7 +467,8 @@ def read_setup(steps):
 
 
 for entry in suites.values():
-    entry["tools"], entry["steps"] = read_setup(entry["setup"])
+    if not entry.get("net"):
+        entry["tools"], entry["steps"] = read_setup(entry["setup"])
 
 
 def show(tools, steps):
@@ -574,6 +606,8 @@ for job_name, job, floor_at in matrix_jobs:
     have, net_checkout = job_setup(job_name, job, floor_at, alone, per_suite=True)
     for suite in alone:
         own = suites[suite]
+        if own.get("net"):
+            continue
         if have[suite] != (own["tools"], own["steps"]):
             problems.append((suite, f"setup differs from {own['where']}\n"
                              f"      own:         {show(own['tools'], own['steps'])}\n"
@@ -589,6 +623,10 @@ for job_name, job, floor_at in folded_jobs:
     need = set()
     for suite in folded:
         own = suites[suite]
+        if own.get("net"):
+            problems.append((suite, f"is {NET}'s own suite, with no job of its own for the folded "
+                             "job to take its setup from; run it in the floor matrix"))
+            continue
         need |= own["tools"]
         if own["steps"]:
             problems.append((suite, f"is folded, but {own['where']} has setup steps setup-suites "
@@ -601,7 +639,8 @@ for job_name, job, floor_at in folded_jobs:
                          "      fix: give the folded job's setup-suites step exactly the tools its "
                          "suites' own jobs install, and no other step"))
     for suite in folded:
-        compare_floor_step(suite, job_name, job, floor_at, net_checkout)
+        if not suites[suite].get("net"):
+            compare_floor_step(suite, job_name, job, floor_at, net_checkout)
 
 for suite in FLOOR_ONLY_SUITES:
     if suite not in suites:

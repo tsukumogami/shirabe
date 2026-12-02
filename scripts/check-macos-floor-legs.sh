@@ -42,7 +42,7 @@
 #     commit must not share a group. scripts/check-ci-layout.sh requires the
 #     same block of every pull-request workflow;
 #   - when that workflow runs on pull_request, no such job starts a macOS leg
-#     for a pull request, with two exceptions. Hosted macOS runners are scarce
+#     for a pull request, with one exception. Hosted macOS runners are scarce
 #     and shared, and pull request legs queued behind each other and held up
 #     unrelated work, so macOS is checked after merge instead: on the push to
 #     main, and in macos-floor.yml, which runs every floor suite daily and on
@@ -57,7 +57,7 @@
 #         so the suite's macOS read is macos-floor.yml's alone, which copies
 #         the job's macOS steps. The types are not checked for it either.
 #         check-macos-floor-setup.sh records which suites take this shape;
-#       - SKILL_GATE_MATRIX is the first exception, allowed only in
+#       - SKILL_GATE_MATRIX is the exception, allowed only in
 #         check-skill-gate.yml, on a job that needs that workflow's
 #         skill-changes job: it keeps macOS on a pull request when
 #         skill-changes says the pull request is ready and changes skills/**,
@@ -69,12 +69,9 @@
 #     gate's or a suite list's, has no Linux leg for a matrix to keep. It
 #     takes `runs-on: macos-latest`, no `os` in its matrix, and a job-level
 #     condition: PUSH_ONLY_IF, which skips it on every pull request run, or
-#     FLOOR_ONLY_IF, which skips it on every pull request and push run. The
-#     second exception is DRAFT_IF, which skips the job only while the pull
-#     request is a draft, allowed only in macos-floor-pr.yml, whose one short
-#     smoke job runs on every ready pull request; its trigger must list
-#     PR_TYPES too. Any other condition, or none, fails as a fixed macOS
-#     runner always has. These are the one copies of the five expressions.
+#     FLOOR_ONLY_IF, which skips it on every pull request and push run. Any
+#     other condition, or none, fails as a fixed macOS runner always has.
+#     These are the one copies of the five expressions.
 #
 # A job counts for the last two rules when it runs a floor script, or when a
 # step that can run on macOS makes a floor call that names its suite, so a
@@ -247,7 +244,7 @@ PUSH_ONLY_MATRIX = (
 FLOOR_ONLY_MATRIX = (
     "${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'push')"
     " && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}")
-# The first exception: check-skill-gate.yml's skill-gate slice keeps its
+# The exception: check-skill-gate.yml's skill-gate slice keeps its
 # macOS leg on a ready pull request that changes skills/**, which the
 # workflow's skill-changes job reports as its `macos` output.
 SKILL_GATE_WORKFLOW = "check-skill-gate.yml"
@@ -262,16 +259,10 @@ SKILL_GATE_MATRIX = (
 # the matrices above do. PUSH_ONLY_IF skips it on every pull request run,
 # FLOOR_ONLY_IF on every pull request and push run. The condition is the same
 # for every slice of a sliced job, so it skips all of them or none.
-# scripts/check-suite-slices.sh holds a copy of DRAFT_IF and PUSH_ONLY_IF, to
-# let a sliced macOS-only job carry one; a change to either string belongs in
-# both files.
+# scripts/check-suite-slices.sh holds a copy of PUSH_ONLY_IF, to let a sliced
+# macOS-only job carry it; a change to the string belongs in both files.
 PUSH_ONLY_IF = "github.event_name != 'pull_request'"
 FLOOR_ONLY_IF = "github.event_name != 'pull_request' && github.event_name != 'push'"
-# The second exception: macos-floor-pr.yml's smoke job runs on every ready
-# pull request, skipped only while it is a draft, and needs PR_TYPES so
-# marking a draft ready starts it.
-SMOKE_WORKFLOW = "macos-floor-pr.yml"
-DRAFT_IF = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
 MACOS_ONLY_RUNNER = "macos-latest"
 # Naming any type replaces GitHub's default three, so they are listed too.
 PR_TYPES = ["opened", "synchronize", "reopened", "ready_for_review"]
@@ -418,7 +409,7 @@ if suite_jobs and wf.get("concurrency") != CONCURRENCY:
 draft_problems = []
 on_pull_request, pr_types = pull_request_trigger(wf)
 if suite_jobs and on_pull_request:
-    pr_macos_jobs = 0  # the exceptions: jobs with a macOS leg on a ready pull request
+    pr_macos_jobs = 0  # the exception: jobs with a macOS leg on a ready pull request
     for job_name in suite_jobs:
         job = wf["jobs"][job_name]
         matrix = (job.get("strategy") or {}).get("matrix")
@@ -430,8 +421,6 @@ if suite_jobs and on_pull_request:
         if alone in (PUSH_ONLY_IF, FLOOR_ONLY_IF):
             continue
         if from_matrix and os_expr == SKILL_GATE_MATRIX and skill_gate_exception(job):
-            pr_macos_jobs += 1
-        elif alone == DRAFT_IF and os.path.basename(label) == SMOKE_WORKFLOW:
             pr_macos_jobs += 1
         else:
             draft_problems.append(
@@ -449,10 +438,8 @@ if suite_jobs and on_pull_request:
                 f"      if: {FLOOR_ONLY_IF}\n"
                 "    Only " + SKILL_GATE_WORKFLOW + "'s skill-gate slice, on a job that needs "
                 + SKILL_CHANGES_JOB + ", may keep a macOS leg on a pull request, with\n"
-                f"      os: {SKILL_GATE_MATRIX}\n"
-                "    and only " + SMOKE_WORKFLOW + "'s smoke job, with\n"
-                f"      if: {DRAFT_IF}")
-    # Only the two exceptions have a macOS leg for ready_for_review to start;
+                f"      os: {SKILL_GATE_MATRIX}")
+    # Only the exception has a macOS leg for ready_for_review to start;
     # a push-only or floor-only job has none, so its trigger's types are not
     # checked.
     missing = [t for t in PR_TYPES if t not in (pr_types or [])]
