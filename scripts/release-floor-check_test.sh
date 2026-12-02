@@ -75,9 +75,43 @@ case "$*" in
         if [ -d "$STUB_DIR/after-rerun-$rid" ]; then
             cp "$STUB_DIR/after-rerun-$rid"/* "$STUB_DIR/"
         fi ;;
+    *"/actions/runs/"*"/cancel"*)
+        fails cancel
+        if [ -f "$STUB_DIR/cancel-409-$rid" ]; then
+            echo "gh: Cannot cancel a workflow run that is completed. (HTTP 409)" >&2; exit 1
+        fi
+        echo "$rid" >>"$STUB_DIR/cancelled"
+        jq -c --argjson id "$rid" 'if .id == $id then .status = "completed" else . end' \
+            "$STUB_DIR/pr-runs" >"$STUB_DIR/pr-runs.next" && mv "$STUB_DIR/pr-runs.next" "$STUB_DIR/pr-runs" ;;
+    *"/actions/runs/"*"/rerun")
+        fails prrerun
+        echo "$rid" >>"$STUB_DIR/pr-reran" ;;
+    *"/actions/runs -f event=pull_request"*)
+        # The pull request runs in one status, from pr-runs. The second pass
+        # (its queued listing) brings in the runs a case put in pr-later.
+        fails prlist
+        st=""
+        for a in "$@"; do case "$a" in status=*) st=${a#status=} ;; esac; done
+        if [ "$st" = queued ]; then
+            echo x >>"$STUB_DIR/pr-passes"
+            if [ "$(grep -c . "$STUB_DIR/pr-passes")" = 2 ] && [ -f "$STUB_DIR/pr-later" ]; then
+                cat "$STUB_DIR/pr-later" >>"$STUB_DIR/pr-runs"
+            fi
+        fi
+        jq -s --arg s "$st" '{workflow_runs: map(select(.status == $s))}' "$STUB_DIR/pr-runs" | out ;;
     *"/actions/runs/"*"/jobs"*)
         fails jobs
-        jq -s '{jobs: .}' "$STUB_DIR/jobs-$rid" | out ;;
+        # jobs-status-<id>, one status per line, read like status-<id>: what
+        # each read gives every job's status.
+        js=""
+        f="$STUB_DIR/jobs-status-$rid"
+        if [ -f "$f" ]; then
+            js=$(sed -n 1p "$f")
+            if [ "$(grep -c . "$f")" -gt 1 ]; then
+                sed 1d "$f" >"$f.next" && mv "$f.next" "$f"
+            fi
+        fi
+        jq -s --arg s "$js" '{jobs: map(if $s == "" then . else .status = $s end)}' "$STUB_DIR/jobs-$rid" | out ;;
     *"/actions/runs/"*)
         # One run: its status and attempt. status-<id> holds one status per
         # line; each read takes the first while more than one is left, so the
@@ -113,6 +147,19 @@ case "$*" in
             fi
         fi
         jq -s '{workflow_runs: .}' "$STUB_DIR/runs" | out ;;
+    *"/actions/workflows/"*"/runs"*)
+        # A floor workflow's pull request runs on one branch, from pr-runs.
+        fails newest
+        wf="" br=""
+        for a in "$@"; do
+            case "$a" in
+                repos/*/actions/workflows/*/runs) wf=${a#*/actions/workflows/}; wf=${wf%/runs} ;;
+                branch=*) br=${a#branch=} ;;
+            esac
+        done
+        jq -s --arg p ".github/workflows/$wf" --arg b "$br" \
+            '{workflow_runs: map(select(.event == "pull_request" and .path == $p and .head_branch == $b))}' \
+            "$STUB_DIR/pr-runs" | out ;;
     *) echo "gh stub: unhandled: $*" >&2; exit 1 ;;
 esac
 exit 0
@@ -157,8 +204,33 @@ CASE=""
 fresh() { # a new stub directory in $CASE, with no runs
     N=$((N + 1))
     CASE="$T/case$N"
-    mkdir "$CASE" && : >"$CASE/runs"
+    mkdir "$CASE" && : >"$CASE/runs" && : >"$CASE/pr-runs"
 }
+
+# pr <id> <status> [key=value...]: one pull request run as the API lists it,
+# by default a run of floor-a.yml on feature/x from this repository. into=pr-later
+# makes it arrive on the second cancelling pass.
+pr() {
+    local id=$1 status=$2 event=pull_request branch=feature/x path=.github/workflows/floor-a.yml
+    local repo=owner/repo into="$CASE/pr-runs" kv
+    shift 2
+    for kv in "$@"; do
+        case "$kv" in
+            event=*) event=${kv#event=} ;;
+            branch=*) branch=${kv#branch=} ;;
+            path=*) path=${kv#path=} ;;
+            repo=*) repo=${kv#repo=} ;;
+            into=*) into="$CASE/${kv#into=}" ;;
+        esac
+    done
+    jq -n -c --argjson id "$id" --arg s "$status" --arg e "$event" --arg b "$branch" \
+        --arg p "$path" --arg r "$repo" \
+        '{id: $id, status: $s, event: $e, head_branch: $b, path: $p,
+          head_repository: {full_name: $r}, html_url: "https://github.com/owner/repo/actions/runs/\($id)"}' >>"$into"
+}
+
+# The cancels and re-runs a case expects, each a sorted space-separated list.
+ids() { if [ -f "$CASE/$1" ]; then sort -n "$CASE/$1" | tr '\n' ' ' | sed 's/ $//'; fi; }
 
 # suites <dir> <id> [attempt=<n>] [listed=no] <suite>=<passed|failed|lost>...:
 # the jobs of one run as scripts/macos-floor-verdict.sh reads them, and the
@@ -234,6 +306,7 @@ run() { # run [VAR=value...]: the check over $CASE, in $CLONE
     RC=0
     OUT=$(cd "$CLONE" && env PATH="$T/bin:$PATH" STUB_DIR="$CASE" GITHUB_REPOSITORY=owner/repo \
         RELEASE_FLOOR_POLL_SECONDS=0 RELEASE_DRY_RUN=0 RELEASE_CONFIRMED_FLOOR= \
+        RELEASE_FLOOR_WORKFLOWS='["floor-a.yml", "floor-b.yml"]' \
         "$@" bash "$SCRIPT" 2>&1) || RC=$?
 }
 has() { grep -qF -- "$1" <<<"$OUT"; }
@@ -622,6 +695,209 @@ if [ "$RC" -eq 0 ] && ! posted && has "runs/7, in_progress" && ! grep -q "/actio
     pass "RELEASE_DRY_RUN=1 on an unfinished run prints its status and doesn't wait"
 else
     fail "dry run, unfinished (rc=$RC): $OUT"
+fi
+
+# --- Making room: pull request runs cancelled, then re-run -------------------
+
+calls_line() { # calls_line <first|last> <fixed string>: its line number in calls
+    if [ "$1" = first ]; then
+        grep -n -F -- "$2" "$CASE/calls" | head -n 1 | cut -d: -f1
+    else
+        grep -n -F -- "$2" "$CASE/calls" | tail -n 1 | cut -d: -f1
+    fi
+}
+
+fresh
+add 7 0 into="$CASE/on-dispatch" statuses=queued,completed
+pr 51 queued branch=feature/a
+pr 52 in_progress branch=feature/b path=.github/workflows/floor-b.yml
+pr 53 waiting branch=feature/c
+pr 60 queued branch=feature/y event=push
+pr 61 queued branch=main
+pr 62 queued branch=feature/y event=schedule
+pr 63 queued branch=feature/y event=workflow_dispatch
+pr 64 queued branch=feature/y path=.github/workflows/macos-floor.yml
+pr 65 queued branch=feature/y path=.github/workflows/lint.yml
+pr 66 queued branch=feature/y repo=fork/repo
+pr 67 completed branch=feature/y
+run
+first_cancel=$(calls_line first "/cancel")
+dispatch_at=$(calls_line first "/dispatches")
+if [ "$RC" -eq 0 ] && [ "$(ids cancelled)" = "51 52 53" ] && [ "$(ids pr-reran)" = "51 52 53" ] \
+    && [ -n "$first_cancel" ] && [ -n "$dispatch_at" ] && [ "$first_cancel" -lt "$dispatch_at" ] \
+    && [ "$(last_line)" = "The macOS floor is green on $SHA." ]; then
+    pass "before it dispatches it cancels the unfinished pull_request runs of the floor workflows, never a push, main, schedule, dispatch, macos-floor.yml, other workflow, fork or finished run, and re-runs each once the floor is done"
+else
+    fail "cancel before dispatch (rc=$RC, cancelled: $(ids cancelled), re-ran: $(ids pr-reran)): $OUT"
+fi
+
+fresh
+add 7 1 statuses=queued,queued,in_progress,completed
+echo completed >"$CASE/jobs-status-7"
+pr 51 queued branch=feature/a
+pr 52 queued branch=feature/b into=pr-later
+run
+if [ "$RC" -eq 0 ] && none dispatched && [ "$(ids cancelled)" = "51 52" ] && [ "$(ids pr-reran)" = "51 52" ] \
+    && [ "$(count pr-passes)" = 2 ]; then
+    pass "on each poll while the floor run is queued it cancels again, taking runs queued since, and stops once nothing of the floor is queued"
+else
+    fail "cancel on each queued poll (rc=$RC, passes: $(count pr-passes), cancelled: $(ids cancelled)): $OUT"
+fi
+
+fresh
+add 7 1 statuses=in_progress,in_progress,completed
+printf 'queued\ncompleted\n' >"$CASE/jobs-status-7"
+pr 51 queued branch=feature/a
+run
+if [ "$RC" -eq 0 ] && [ "$(ids cancelled)" = 51 ] && [ "$(ids pr-reran)" = 51 ] && [ "$(count pr-passes)" = 1 ]; then
+    pass "a running floor run with a queued job makes room too"
+else
+    fail "queued job (rc=$RC, passes: $(count pr-passes), cancelled: $(ids cancelled)): $OUT"
+fi
+
+fresh
+add 7 1 statuses=in_progress,in_progress,completed
+pr 51 queued branch=feature/a
+run
+if [ "$RC" -eq 0 ] && none cancelled pr-reran pr-passes; then
+    pass "a floor run whose jobs all have runners cancels nothing"
+else
+    fail "nothing queued (rc=$RC, cancelled: $(ids cancelled)): $OUT"
+fi
+
+fresh
+add 7 0 into="$CASE/on-dispatch"
+pr 51 queued branch=feature/a
+pr 58 completed branch=feature/a
+pr 59 completed branch=feature/a repo=fork/repo path=.github/workflows/floor-b.yml
+pr 52 queued branch=feature/b path=.github/workflows/floor-b.yml
+pr 57 completed branch=feature/b path=.github/workflows/floor-b.yml repo=fork/repo
+run
+if [ "$RC" -eq 0 ] && [ "$(ids cancelled)" = "51 52" ] && [ "$(ids pr-reran)" = 52 ] \
+    && has "Not re-running pull request run 51: run 58 of floor-a.yml on feature/a is newer."; then
+    pass "a cancelled run with a newer run of its workflow on its branch is not re-run; a fork's run of the same name doesn't count as newer"
+else
+    fail "superseded (rc=$RC, re-ran: $(ids pr-reran)): $OUT"
+fi
+
+fresh
+add 7 0 into="$CASE/on-dispatch" -- plan=failed scope=passed
+pr 51 queued branch=feature/a
+run
+if [ "$RC" -eq 1 ] && [ "$(ids pr-reran)" = 51 ] && has "Suites that failed: plan" \
+    && [ "$(last_line)" = "A failed suite stops the release, and no confirmation passes it." ]; then
+    pass "a red floor still re-runs the runs it cancelled, before the outcome"
+else
+    fail "re-run on red (rc=$RC, re-ran: $(ids pr-reran)): $OUT"
+fi
+
+fresh
+add 7 0 into="$CASE/on-dispatch" statuses=queued,completed
+pr 51 queued branch=feature/a
+: >"$CASE/fail-run"
+run
+if [ "$RC" -eq 1 ] && [ "$(ids cancelled)" = 51 ] && [ "$(ids pr-reran)" = 51 ] && has "could not read floor run 7"; then
+    pass "a check that stops on a failed read still re-runs the runs it cancelled"
+else
+    fail "re-run on a failed read (rc=$RC, re-ran: $(ids pr-reran)): $OUT"
+fi
+
+fresh
+add 7 3 -- plan=passed scope=lost
+after_rerun 7 plan=passed scope=lost
+pr 51 queued branch=feature/a
+run
+if [ "$RC" -eq 5 ] && reran_once 7 && [ "$(ids cancelled)" = 51 ] && [ "$(ids pr-reran)" = 51 ] \
+    && [ "$(last_line)" = "$CONFIRM_LINE" ]; then
+    pass "while the floor's re-run is queued it makes room, and an incomplete run still ends with the confirm: line"
+else
+    fail "re-run queued, exit 5 (rc=$RC, last: $(last_line), cancelled: $(ids cancelled)): $OUT"
+fi
+
+fresh
+add 7 0 into="$CASE/on-dispatch"
+pr 51 queued branch=feature/a
+pr 52 queued branch=feature/b
+: >"$CASE/cancel-409-51"
+run
+if [ "$RC" -eq 0 ] && [ "$(ids cancelled)" = 52 ] && [ "$(ids pr-reran)" = 52 ] && has "run 51 was not cancelled"; then
+    pass "a cancel GitHub refuses is a warning: that run is not re-run, the others are, and the check passes"
+else
+    fail "refused cancel (rc=$RC, cancelled: $(ids cancelled), re-ran: $(ids pr-reran)): $OUT"
+fi
+
+fresh
+add 7 0 into="$CASE/on-dispatch"
+pr 51 queued branch=feature/a
+: >"$CASE/fail-prlist"
+run
+if [ "$RC" -eq 0 ] && none cancelled pr-reran && has "none cancelled on this pass" && [ "$(count dispatched)" = 1 ]; then
+    pass "a refused listing of pull request runs is a warning, and the floor is still dispatched"
+else
+    fail "refused pull request listing (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 0 into="$CASE/on-dispatch"
+pr 51 queued branch=feature/a
+: >"$CASE/fail-prrerun"
+run
+if [ "$RC" -eq 0 ] && [ "$(ids cancelled)" = 51 ] && has "re-run it by hand"; then
+    pass "a refused re-run of a cancelled run is a warning naming the run, and the check's exit is unchanged"
+else
+    fail "refused re-run (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 0 into="$CASE/on-dispatch"
+pr 51 queued branch=feature/a
+run RELEASE_FLOOR_WORKFLOWS="not a list"
+if [ "$RC" -eq 0 ] && none cancelled && ! grep -q "event=pull_request" "$CASE/calls" \
+    && has "could not list the floor workflows" && [ "$(count dispatched)" = 1 ]; then
+    pass "floor workflows that can't be listed cancel nothing, with a warning, and the floor is still dispatched"
+else
+    fail "no floor workflows (rc=$RC): $OUT"
+fi
+
+if command -v yq >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+    fresh
+    add 7 0 into="$CASE/on-dispatch"
+    pr 51 queued branch=feature/a
+    pr 52 queued branch=feature/b path=.github/workflows/lint.yml
+    run RELEASE_FLOOR_WORKFLOWS= CHECK_MACOS_FLOOR_SETUP_DIR="$SCRIPT_DIR/check-macos-floor-setup/fixtures/clean"
+    if [ "$RC" -eq 0 ] && [ "$(ids cancelled)" = 51 ] && has 'Floor workflows: ["floor-a.yml", "floor-b.yml"]'; then
+        pass "without RELEASE_FLOOR_WORKFLOWS the floor workflows are check-macos-floor-setup.sh --workflows's"
+    else
+        fail "floor workflows from the setup check (rc=$RC): $OUT"
+    fi
+else
+    echo "SKIP: the floor workflows from check-macos-floor-setup.sh need yq and python3"
+fi
+
+# --- One floor at a time -----------------------------------------------------
+
+fresh
+add 6 1 title="macOS floor on $OTHER_SHA" statuses=in_progress,in_progress,completed
+add 7 0 into="$CASE/on-dispatch"
+run
+last_other=$(calls_line last "actions/runs/6")
+dispatch_at=$(calls_line first "/dispatches")
+if [ "$RC" -eq 0 ] && [ "$(count dispatched)" = 1 ] && has "is still in_progress; waiting for it to finish" \
+    && [ -n "$last_other" ] && [ -n "$dispatch_at" ] && [ "$last_other" -lt "$dispatch_at" ] \
+    && has "The macOS floor is green on $SHA"; then
+    pass "an unfinished floor run it dispatched for another commit is waited for before it dispatches for this one"
+else
+    fail "second floor (rc=$RC, calls: $(cat "$CASE/calls")): $OUT"
+fi
+
+fresh
+add 5 1 title="macOS floor on main" statuses=in_progress
+add 7 0 into="$CASE/on-dispatch"
+run
+if [ "$RC" -eq 0 ] && [ "$(count dispatched)" = 1 ] && ! grep -q "actions/runs/5" "$CASE/calls"; then
+    pass "an unfinished run titled \"macOS floor on main\" is not one of its own and doesn't hold the dispatch"
+else
+    fail "watchdog's run (rc=$RC): $OUT"
 fi
 
 # --- The commit is origin/main's head after a fetch --------------------------
