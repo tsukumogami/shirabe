@@ -22,7 +22,7 @@ use super::schema::{
     AbsentReason, DocumentKind, ProducedKey, Relation, Source, UnreadableReason, Visibility,
 };
 use super::time::Timestamp;
-use super::visibility::{mention_of_link, mentions_of_holdings, RepoMention};
+use super::visibility::{holding_link, mention_of_link, mentions_of_holdings, RepoMention};
 use crate::koto_store::{
     CtxRead, LinkKind, LogRead, ManifestRead, NamesRead, SessionLog, SessionName, StoreReader,
 };
@@ -446,17 +446,6 @@ pub enum Holdings {
     Unreadable,
 }
 
-/// The URL inside a holdings row's `[#n](URL)`.
-pub fn holding_link(cell: &str) -> Option<String> {
-    let rest = cell.strip_prefix("[#")?;
-    let (n, rest) = rest.split_once("](")?;
-    if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let url = rest.strip_suffix(')')?;
-    (!url.is_empty()).then(|| url.to_string())
-}
-
 /// Parse a `record/holdings` value: a JSON array of row objects.
 pub fn parse_holdings(bytes: &[u8]) -> Option<Vec<HoldingRow>> {
     let v: serde_json::Value = serde_json::from_slice(bytes).ok()?;
@@ -730,17 +719,6 @@ mod tests {
         );
         assert_eq!(reduce_path("/"), None);
         assert_eq!(reduce_path("/a/.."), None);
-    }
-
-    #[test]
-    fn a_holdings_cell_gives_its_url() {
-        assert_eq!(
-            holding_link("[#12](https://github.com/example/tools/pull/12)").as_deref(),
-            Some("https://github.com/example/tools/pull/12")
-        );
-        assert_eq!(holding_link(""), None);
-        assert_eq!(holding_link("[#x](u)"), None);
-        assert_eq!(holding_link("https://github.com/a/b/pull/1"), None);
     }
 
     #[test]

@@ -289,6 +289,19 @@ pub fn mention_of_repo_field(value: &str) -> Option<RepoMention> {
     Some(found.map_or(RepoMention::Unparseable, RepoMention::Repo))
 }
 
+/// The URL inside a holdings row's `[#n](URL)`. Assembly reads a row's
+/// link through it too, so the classification and the section agree on
+/// what a row links to.
+pub fn holding_link(cell: &str) -> Option<String> {
+    let rest = cell.strip_prefix("[#")?;
+    let (n, rest) = rest.split_once("](")?;
+    if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let url = rest.strip_suffix(')')?;
+    (!url.is_empty()).then(|| url.to_string())
+}
+
 /// Every repository a coordinator's `record/holdings` value names: each
 /// holding's `repo` and the `owner/repo` of its pull request link
 /// (`[#n](URL)`). `None` when the value isn't a JSON array, so the caller
@@ -313,7 +326,7 @@ pub fn mentions_of_holdings(bytes: &[u8]) -> Option<Vec<RepoMention>> {
             None | Some(serde_json::Value::Null) => {}
             Some(serde_json::Value::String(s)) if trim(s).is_empty() => {}
             Some(serde_json::Value::String(s)) => {
-                out.push(match super::assemble::holding_link(trim(s)) {
+                out.push(match holding_link(trim(s)) {
                     Some(url) => mention_of_link(&url).unwrap_or(RepoMention::Unparseable),
                     None => RepoMention::Unparseable,
                 });
@@ -750,6 +763,17 @@ mod tests {
             mention_of_repo_field("https://gitlab.com/example/tools"),
             Some(RepoMention::Unparseable)
         );
+    }
+
+    #[test]
+    fn a_holdings_cell_gives_its_url() {
+        assert_eq!(
+            holding_link("[#12](https://github.com/example/tools/pull/12)").as_deref(),
+            Some("https://github.com/example/tools/pull/12")
+        );
+        assert_eq!(holding_link(""), None);
+        assert_eq!(holding_link("[#x](u)"), None);
+        assert_eq!(holding_link("https://github.com/a/b/pull/1"), None);
     }
 
     #[test]
