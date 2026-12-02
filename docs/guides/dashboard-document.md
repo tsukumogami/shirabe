@@ -522,7 +522,8 @@ source <(shirabe completion zsh)    # after compinit
 ```
 
 To load it in every new shell, save the bash script where bash-completion
-finds it, such as `~/.local/share/bash-completion/completions/shirabe`, or
+finds it, such as
+`${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/shirabe`, or
 the zsh script as `_shirabe` in a directory on `$fpath`.
 
 Both scripts complete shirabe's subcommands, the flags of `shirabe

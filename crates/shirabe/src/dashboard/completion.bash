@@ -5,7 +5,7 @@
 #   source <(shirabe completion bash)
 #
 # or save it where bash-completion finds it, such as
-# ~/.local/share/bash-completion/completions/shirabe.
+# ${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/shirabe.
 #
 # Tab after `shirabe dashboard ` offers this host's seat names in the order
 # shirabe gives them, which bash 4.4 or later keeps. The names come from
