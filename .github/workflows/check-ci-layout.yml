@@ -105,3 +105,9 @@ jobs:
       # entry with its own paths, in the change that deletes this file.
       - name: Run the misbehavior reader's tests
         run: bash scripts/misbehavior_test.sh
+
+      # The structure check reads every script in the tree, so it runs here,
+      # with no paths filter, beside the reader's tests. The writer and
+      # session suites need koto and run in check-misbehavior-scripts.yml.
+      - name: Check where misbehavior findings are written from
+        run: bash scripts/misbehavior-structure_test.sh
