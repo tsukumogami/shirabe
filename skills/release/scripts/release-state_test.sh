@@ -534,7 +534,7 @@ gn commit -q --allow-empty -m "chore(release): set version to v0.2.0"
 gn tag v0.2.0
 gn checkout -q docs/named
 gn commit -q --allow-empty -m "feat: c (#3)"
-NC=$(gn rev-parse HEAD)
+NCOM=$(gn rev-parse HEAD)
 gn commit -q --allow-empty -m "feat: d (#4)"
 gn commit -q --allow-empty -m "chore: e"
 gn tag v0.3.0
@@ -562,11 +562,11 @@ assert_eq "a named commit behind HEAD: the range ends at the commit" "v0.1.0..$N
 assert_eq "a named commit behind HEAD: work/head is the commit" "$NA" "$(nget named-behind work/head)"
 assert_eq "a named commit behind HEAD: the pull requests stop at the commit" "1" "$(nget named-behind work/prs)"
 
-nrs named-offbranch "$NC"
+nrs named-offbranch "$NCOM"
 assert_eq "a previous tag off the branch whose parent is on it: exits 0" "0" "$RC"
-assert_eq "a previous tag off the branch whose parent is on it is found" "v0.2.0..$NC" "$(nget named-offbranch work/range)"
+assert_eq "a previous tag off the branch whose parent is on it is found" "v0.2.0..$NCOM" "$(nget named-offbranch work/range)"
 assert_eq "a newer tag on a later commit is not picked for an earlier named commit" "3" "$(nget named-offbranch work/prs)"
-assert_eq "a named commit: work/head is the commit" "$NC" "$(nget named-offbranch work/head)"
+assert_eq "a named commit: work/head is the commit" "$NCOM" "$(nget named-offbranch work/head)"
 
 nrs named-bad "$NB"
 assert_eq "a named commit right at the off-branch tag's parent finds that tag" "v0.2.0..$NB" "$(nget named-bad work/range)"
