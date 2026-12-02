@@ -173,10 +173,10 @@ env:
 
 # A newer push to the same pull request supersedes this run, so it is
 # cancelled rather than left holding a macOS runner. The group is this
-# workflow plus the pull request; any other event groups on its own commit
+# workflow plus the pull request; any other event groups on its own run
 # and is never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -378,7 +378,7 @@ jobs:
           echo "$HOME/.scope-bin" >> "$GITHUB_PATH"
 
       - name: Install tsuku
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@d45bd520886554384942a6e017908bdf6b8cf0b9  # installs tsuku 0.15.2
+        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
 
       - name: Install koto
         env:

@@ -50,6 +50,10 @@
 # invocation; unseen_answers renders its section on a coordinate brief only;
 # a bad identity, answer or key is refused, and their identities are the
 # only UUID-shaped values a brief takes.
+# Every worker brief carries the fixed Context and handover section word for
+# word, after Workspace rules (or Reporting) and before Keep-alive, with no
+# session id, whatever its standing rules say; a coordinate brief, a lane's or
+# a successor's, carries no such heading.
 #
 # Usage: bash skills/coordinate/scripts/render-brief_test.sh
 # Exit codes: 0 all pass; 1 a failure. Needs jq. bash 3.2.
@@ -116,7 +120,7 @@ eq  "written: the path under the real root, not the clone's" "$BRIEFS/plugin-api
 B=$(cat "$BRIEFS/plugin-api.md")
 
 order=$(printf '%s\n' "$B" | grep '^## ' | tr '\n' '|')
-eq  "sections: in the template's order" "## Goal|## Checkpoints|## Decisions already made|## Read first|## Acceptance criteria|## Out of scope|## Reporting|## Workspace rules|## Keep-alive|" "$order"
+eq  "sections: in the template's order" "## Goal|## Checkpoints|## Decisions already made|## Read first|## Acceptance criteria|## Out of scope|## Reporting|## Workspace rules|## Context and handover|## Keep-alive|" "$order"
 
 has "goal: authority"            "$B" "You are working for the owner on acme/widgets to build feature 2."
 has "goal: the goal"             "$B" "The plugin API ships with its loader."
@@ -214,11 +218,12 @@ L=$(bash "$S" --input "$BASE" --return-path req_1:deliver --stdout)
 has "return path: the brief's invocation carries the leg" "$L" 'Run `/shirabe:deliver plugin-api --auto --no-merge --koto-leg=req_1:deliver` in acme/widgets.'
 
 # The template's own headings, read from references/brief-template.md's fenced
-# brief, are the rendered brief's first seven, in order: the renderer and the
+# brief, are the rendered brief's, in order, less Workspace rules and
+# Keep-alive, which the template's prose names instead: the renderer and the
 # prose template can't drift apart unnoticed.
 TPL="$HERE/../references/brief-template.md"
 WANT=$(awk '/^```markdown/{f=1;next} /^```/{f=0} f && /^## /' "$TPL" | tr '\n' '|')
-GOT=$(grep '^## ' <<<"$B" | head -7 | tr '\n' '|')
+GOT=$(grep '^## ' <<<"$B" | grep -v -x -e '## Workspace rules' -e '## Keep-alive' | tr '\n' '|')
 eq  "template: the rendered headings are the template's" "$WANT" "$GOT"
 
 # An --interactive run mode is allowed (the human's decisions may ask for it,
@@ -863,6 +868,61 @@ has "successor: a coordinate brief's keep-alive line names niwa" "$(section "$SU
 lacks "successor: ... and never the workspace manager" "$SUCC_B" "workspace manager"
 has "successor: a lane brief's keep-alive line names niwa too" "$(section "$LB" Keep-alive)" "niwa schedules your keep-alive at dispatch. Don't schedule one."
 has "successor: a worker brief keeps its keep-alive line" "$(section "$B" Keep-alive)" "The workspace manager schedules your keep-alive at dispatch. Don't schedule one."
+
+# --- the Context and handover section ------------------------------------------------
+#
+# docs/designs/DESIGN-compaction-default-dispatch.md, Decision 3 and Key
+# Interfaces. A worker brief carries the fixed section word for word, after
+# Workspace rules (or Reporting, with none) and before Keep-alive, with the
+# literal ${CLAUDE_PLUGIN_ROOT} paths and no session id; nothing in the input
+# removes or changes it. A coordinate brief, a lane's or a successor's,
+# carries no such heading.
+# The section's body as `section` prints it: a blank line, then the text. A
+# heredoc inside $(...) trips bash 3.2 on the text's apostrophes, so the text
+# goes through a file.
+cat > "$T/ch-want.txt" <<'EOF'
+This section wins over any context-size line elsewhere in this brief, the
+Workspace rules included. You compact in place: no context size below your
+hard stop is a reason to stop. Run this check on your first turn, after each
+compaction once the re-anchor steps are done (on a later turn than the cut),
+and before each report:
+```sh
+t=$(ls "$HOME"/.claude/projects/*/"$CLAUDE_CODE_SESSION_ID".jsonl)
+r=$("${CLAUDE_PLUGIN_ROOT}/scripts/context-size.sh" "$t")
+printf '%s\n' "$r"
+printf '%s\n' "$r" | "${CLAUDE_PLUGIN_ROOT}/scripts/thrash-check.sh"
+```
+Put the reader's lines and the status lines in your report. If the reader
+prints window: unset, say so in your first report: you have no hard stop and
+hand over only on thrash or a reason below. If it can't find or read your
+transcript (no match, several matches, or a refusal), say so and hand over
+only for a reason below.
+Hand over only when the check prints cant_continue, or when your instance is
+lost, you're blocked, your authority no longer covers the work, or a new
+shirabe release needs a fresh session. To hand over, follow the closing step
+in ${CLAUDE_PLUGIN_ROOT}/references/handoff-brief.md (closing-step.sh, then
+handoff-brief.sh write --event stop with its reasoning file, then the
+closing step again), and report cant_continue as Reporting says. Your
+coordinator continues the unit. Never dispatch your own continuation.
+EOF
+CH_WANT=$'\n'"$(cat "$T/ch-want.txt")"
+eq "handover: a worker brief carries the section word for word" "$CH_WANT" "$(section "$B" 'Context and handover')"
+eq "handover: ... between Workspace rules and Keep-alive" "## Workspace rules|## Context and handover|## Keep-alive|" \
+    "$(printf '%s\n' "$B" | grep '^## ' | tail -3 | tr '\n' '|')"
+eq "handover: with no Workspace rules, between Reporting and Keep-alive" "## Reporting|## Context and handover|## Keep-alive|" \
+    "$(printf '%s\n' "$M" | grep '^## ' | tail -3 | tr '\n' '|')"
+eq "handover: the min brief carries the same section" "$CH_WANT" "$(section "$M" 'Context and handover')"
+eq "handover: a leg brief carries the same section" "$CH_WANT" "$(section "$L" 'Context and handover')"
+eq "handover: the heading appears once" 1 "$(printf '%s\n' "$B" | grep -c -x '## Context and handover')"
+eq "handover: the section holds no UUID-shaped token, so no session id" 0 \
+    "$(section "$B" 'Context and handover' | grep -c -i -E '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')"
+# A standing rule naming a size line doesn't remove or change the section: it
+# wins over the rule, by its own first sentence.
+SZ=$(bash "$S" --input "$(variant handover-size '.standing_rules += ["Hand over at 180K and stop all work at 210K."]')" --stdout)
+eq "handover: a size line in the Workspace rules leaves the section as it is" "$CH_WANT" "$(section "$SZ" 'Context and handover')"
+lacks "handover: a lane coordinate brief carries no such heading" "$LB" "## Context and handover"
+lacks "handover: a successor coordinate brief carries no such heading" "$SUCC_B" "## Context and handover"
+lacks "handover: ... nor the section's text" "$SUCC_B$LB" "Never dispatch your own continuation."
 refused "successor: false"            "$(variant succ-false "$COORD"' | .role = "manager" | .successor = false')"         'successor: true or absent, never false'
 refused "successor: a string"         "$(variant succ-str "$COORD"' | .role = "manager" | .successor = "yes"')"         'successor: true or absent, never "yes"'
 refused "successor: on a worker entry point" "$(variant succ-worker '.successor = true')"                           'successor: only on a coordinate brief, not on deliver: true'

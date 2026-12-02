@@ -410,7 +410,10 @@
 # written only by
 # roadmap-status.sh --confirm, so --work refuses its kind too; --done
 # --kind rework removes it, which dispatch-worker.sh does once a worker is
-# dispatched for the milestone.
+# dispatched for the milestone. An owed-answer row (an owner's answer koto
+# hasn't recorded, shirabe#2306) is written and removed only by
+# owed-answer.sh, which sets OWED_ANSWER_WRITER: --work refuses its kind
+# otherwise, --done --kind owed-answer is refused, and a bare --done keeps it.
 #
 # A holding's row carries its Wakes: at each --work write, this run's wakes
 # for the holding (coord-log.sh wakes: its worker's topic, and its leg's
@@ -1443,6 +1446,9 @@ work)
         holding|local-agent|decision|follow-up) ;;
         verdict-owed) echo "$PROG: a verdict-owed row is written only by roadmap-status.sh --unit, on a milestone roadmap" >&2; exit 64 ;;
         rework) echo "$PROG: a rework row is written only by roadmap-status.sh --confirm, from a confirmed changes-needed verdict or reopen" >&2; exit 64 ;;
+        owed-answer)
+            [ "${OWED_ANSWER_WRITER:-}" = 1 ] || { echo "$PROG: an owed-answer row is written only by owed-answer.sh --add, from a not_recorded answer or settle" >&2; exit 64; }
+            [[ $ITEM =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}$ ]] || refuse "an owed-answer row's Item is a question identity (<session>/<12 digits>)" ;;
         *) echo "$PROG: --kind takes holding, local-agent, decision or follow-up" >&2; exit 64 ;;
     esac
     if [ "$KIND" = holding ]; then
@@ -1507,10 +1513,18 @@ done)
     # A verdict-owed row leaves only when its verdict's roadmap edit is
     # confirmed (roadmap-status.sh --confirm), never by hand.
     [ "$KIND" != verdict-owed ] || refuse "a verdict-owed row leaves Work only through roadmap-status.sh --confirm, once its verdict's roadmap edit is on the default branch"
+    # An owed-answer row leaves only once koto holds the answer, or by a
+    # person's end with a reason, both through owed-answer.sh; a bare --done
+    # ITEM leaves it in place.
+    KEEP=verdict-owed
+    if [ "${OWED_ANSWER_WRITER:-}" != 1 ]; then
+        [ "$KIND" != owed-answer ] || refuse "an owed-answer row leaves Work only through owed-answer.sh, by its retry once the answer is recorded or by its end with a reason"
+        KEEP="verdict-owed owed-answer"
+    fi
     # --who (only beside --kind holding) narrows it to that worker's row.
-    jq -e --arg i "$ITEM" --arg k "$KIND" --arg w "$WHO" 'any((.work // [])[]; .item == $i and .kind != "verdict-owed" and ($k == "" or .kind == $k) and ($w == "" or .who == $w))' "$P" > /dev/null \
+    jq -e --arg i "$ITEM" --arg k "$KIND" --arg w "$WHO" --arg keep "$KEEP" '($keep | split(" ")) as $kp | any((.work // [])[]; .item == $i and (.kind as $x | $kp | index($x) | not) and ($k == "" or .kind == $k) and ($w == "" or .who == $w))' "$P" > /dev/null \
         || refuse "no Work row for $ITEM${KIND:+ of kind $KIND}${WHO:+ and worker $WHO}"
-    jq --arg i "$ITEM" --arg k "$KIND" --arg w "$WHO" '.work = [(.work // [])[] | select(.item != $i or .kind == "verdict-owed" or ($k != "" and .kind != $k) or ($w != "" and .who != $w))]' "$P" > "$WD/next.json" || lib_die2 "jq failed"
+    jq --arg i "$ITEM" --arg k "$KIND" --arg w "$WHO" --arg keep "$KEEP" '($keep | split(" ")) as $kp | .work = [(.work // [])[] | select(.item != $i or (.kind as $x | $kp | index($x)) or ($k != "" and .kind != $k) or ($w != "" and .who != $w))]' "$P" > "$WD/next.json" || lib_die2 "jq failed"
     EKIND=work ETEXT="$ITEM${KIND:+ ($KIND${WHO:+, $WHO})} is done and leaves Work."
     ;;
 esac

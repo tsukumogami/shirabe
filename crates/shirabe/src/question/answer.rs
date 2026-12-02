@@ -63,9 +63,72 @@ pub fn record_path(home: &std::path::Path, sid: &str) -> Option<PathBuf> {
 /// The latest question-tool call in the record whose question at some
 /// position has `header`: `(call id, 1-based position)`.
 pub fn find_call(path: &std::path::Path, header: &str) -> Option<(String, usize)> {
+    let mut latest = None;
+    each_question(path, |id, pos, q| {
+        if q.get("header").and_then(Value::as_str) == Some(header) {
+            latest = Some((id.to_string(), pos));
+        }
+    })?;
+    latest
+}
+
+/// Where the record holds a question with `question` as its text and
+/// `labels` as its option labels, in order: what koto's `question-text` and
+/// `options` checks compare. Returns the latest such `(call id, 1-based
+/// position)`, with `ambiguous` set when matching calls carry different
+/// headers, so they may be different questions with the same words and only
+/// the question's own header can tell them apart. `None` when the record
+/// can't be read; an empty match is `Some` with no call.
+pub struct ByText {
+    pub latest: Option<(String, usize)>,
+    pub ambiguous: bool,
+}
+
+pub fn find_call_by_text(
+    path: &std::path::Path,
+    question: &str,
+    labels: &[&str],
+) -> Option<ByText> {
+    let mut latest = None;
+    let mut headers: Vec<String> = Vec::new();
+    each_question(path, |id, pos, q| {
+        if q.get("question").and_then(Value::as_str) != Some(question) {
+            return;
+        }
+        let got: Vec<&str> = q
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|o| {
+                o.iter()
+                    .filter_map(|o| o.get("label").and_then(Value::as_str))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if got != labels {
+            return;
+        }
+        let h = q
+            .get("header")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if !headers.contains(&h) {
+            headers.push(h);
+        }
+        latest = Some((id.to_string(), pos));
+    })?;
+    Some(ByText {
+        latest,
+        ambiguous: headers.len() > 1,
+    })
+}
+
+/// Call `f` with each question of each question-tool call in the record, in
+/// record order: `(call id, 1-based position, question)`. `None` when the
+/// record can't be read or holds a line past koto's bound.
+fn each_question(path: &std::path::Path, mut f: impl FnMut(&str, usize, &Value)) -> Option<()> {
     let file = File::open(path).ok()?;
     let mut reader = BufReader::new(file);
-    let mut latest: Option<(String, usize)> = None;
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -100,15 +163,12 @@ pub fn find_call(path: &std::path::Path, header: &str) -> Option<(String, usize)
             let Some(qs) = part.pointer("/input/questions").and_then(Value::as_array) else {
                 continue;
             };
-            if let Some(pos) = qs
-                .iter()
-                .position(|q| q.get("header").and_then(Value::as_str) == Some(header))
-            {
-                latest = Some((id.to_string(), pos + 1));
+            for (i, q) in qs.iter().enumerate() {
+                f(id, i + 1, q);
             }
         }
     }
-    latest
+    Some(())
 }
 
 /// The person's reply to the question at `position` (1-based) of
@@ -175,6 +235,45 @@ pub fn reply_text(path: &std::path::Path, call: &str, position: usize) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scratch(rows: &[&str]) -> PathBuf {
+        let mut rnd = [0u8; 8];
+        getrandom::getrandom(&mut rnd).unwrap();
+        let hex: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
+        let path = std::env::temp_dir().join(format!("shirabe-bytext-{hex}.jsonl"));
+        std::fs::write(&path, rows.join("\n")).unwrap();
+        path
+    }
+
+    #[test]
+    fn the_call_is_found_by_question_text_and_option_labels() {
+        let path = scratch(&[
+            r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c1","name":"AskUserQuestion","input":{"questions":[{"question":"Other","header":"#x","options":[{"label":"A"}]},{"question":"Q","header":"#h","options":[{"label":"SQLite"},{"label":"Postgres"}]}]}}]}}"##,
+            r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c2","name":"AskUserQuestion","input":{"questions":[{"question":"Q","header":"#h","options":[{"label":"SQLite"},{"label":"Postgres"}]}]}}]}}"##,
+            r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c3","name":"AskUserQuestion","input":{"questions":[{"question":"Q","header":"#h","options":[{"label":"Postgres"},{"label":"SQLite"}]}]}}]}}"##,
+        ]);
+        // The latest call with the same text and labels in the same order;
+        // c3's labels are in another order, which koto's options check refuses.
+        let b = find_call_by_text(&path, "Q", &["SQLite", "Postgres"]).unwrap();
+        assert_eq!(b.latest, Some(("c2".to_string(), 1)));
+        assert!(!b.ambiguous);
+        let none = find_call_by_text(&path, "Q", &["SQLite"]).unwrap();
+        assert_eq!(none.latest, None);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn calls_with_the_same_words_and_different_headers_are_a_tie() {
+        let path = scratch(&[
+            r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c1","name":"AskUserQuestion","input":{"questions":[{"question":"Q","header":"#one","options":[{"label":"Yes"}]}]}}]}}"##,
+            r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c2","name":"AskUserQuestion","input":{"questions":[{"question":"Q","header":"#two","options":[{"label":"Yes"}]}]}}]}}"##,
+        ]);
+        let b = find_call_by_text(&path, "Q", &["Yes"]).unwrap();
+        assert!(b.ambiguous);
+        // The tie is broken by the header koto prints.
+        assert_eq!(find_call(&path, "#one"), Some(("c1".to_string(), 1)));
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn the_reply_is_read_from_the_calls_result_by_position() {

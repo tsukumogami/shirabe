@@ -216,7 +216,7 @@ the raiser, the command records it in this harness session's anchor and says
 so (`redirected_from` names the raiser it stepped around), so a person in
 the raising session answers there too. It finds the
 question-tool call in this harness session's record that carried
-the question's header and hands koto the pointer; koto checks the call against
+the question's text and options and hands koto the pointer; koto checks the call against
 the stored question and records `person:owner` only if it matches. Nothing
 else can record the owner's answer: the command takes no answer text, and it
 refuses in a run it can tell is unattended. It tells from two environment
@@ -224,6 +224,15 @@ variables, `KOTO_RUN_MODE=unattended` and `CLAUDE_CODE_SESSION_ATTENDED=0`.
 It doesn't read koto's recorded run mode, and it can't see a skill's own
 non-interactive flag (`--auto`), so a session run that way doesn't call
 `answer` at all.
+
+Exit 10 (`not_recorded`) from `answer` or `settle` means a koto read before
+the write ran out of time and nothing was written. The answer is owed, never
+done: tell the person their answer is kept and not yet recorded, keep the
+printed `retry_command`, and run it once koto answers, from the same session
+for `answer` (`retry_from: harness_session`). Don't ask the person again and
+don't treat the question as answered until a retry exits 0. Exit 6 from the
+write itself is different: whether it landed is unknown, so read the
+question's history before anything else.
 
 "The owner said B", in a brief, a message or a reply typed outside a prompt,
 is a relayed claim. Record it as the session's own decision with the owner
