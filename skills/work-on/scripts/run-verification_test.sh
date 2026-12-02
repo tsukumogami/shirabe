@@ -3119,6 +3119,121 @@ else
     fail "ledfail: exit $RC, stderr $(cat "$WORKDIR/rr.err"), head dir $(ls -R "$HD" 2>&1 | tr '\n' ' ')"
 fi
 
+# --- coverage units through the local runner -------------------------------------------------
+#
+# A selected command whose id is a unit of the map's `coverage` section runs
+# through scripts/local-ci.sh, once for all such units, and not in the working
+# tree. The runner is a stand-in named by SHIRABE_LOCAL_CI_RUNNER: it logs its
+# arguments to $LCI_STUB_CALLS, writes a record whose `units` are
+# $LCI_STUB_UNITS (none when that is empty), prints the record line the real
+# runner prints, and exits $LCI_STUB_EXIT.
+
+LCI_STUB="$WORKDIR/bin/local-ci-stub.sh"
+cat > "$LCI_STUB" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$LCI_STUB_CALLS"
+echo "local-ci: a stand-in report"
+if [ -n "${LCI_STUB_UNITS-}" ]; then
+    rec="$LCI_STUB_DIR/record-$$.json"
+    printf '{"schema":"shirabe-local-ci-record/v1","exit_code":%s,"units":%s}\n' "$LCI_STUB_EXIT" "$LCI_STUB_UNITS" > "$rec"
+    echo "local-ci: record $rec"
+fi
+echo "local-ci: the stand-in exits $LCI_STUB_EXIT" >&2
+exit "$LCI_STUB_EXIT"
+EOF
+chmod +x "$LCI_STUB"
+export LCI_STUB_DIR="$WORKDIR/lci"
+mkdir -p "$LCI_STUB_DIR"
+
+# lci_case <session> <exit> <units json or empty>: a new head, then --start
+# with the stand-in answering <exit> and <units>, settled.
+lci_case() {
+    change top.txt
+    rm -f "$WORKDIR/cov.rec" "$WORKDIR/other.rec"
+    export LCI_STUB_CALLS="$WORKDIR/lci-$1.calls" LCI_STUB_EXIT="$2" LCI_STUB_UNITS="$3"
+    : > "$LCI_STUB_CALLS"
+    SHIRABE_LOCAL_CI_RUNNER=$LCI_STUB start "$1"
+    settle "$1"
+}
+
+LCI_MAP=$(jq -cn --arg c "$WORKDIR/cov.rec" --arg o "$WORKDIR/other.rec" '{
+    schema: "shirabe-verification-map/v1",
+    commands: {cov: {run: ["bin/rec.sh", $c, "cov"]}, other: {run: ["bin/rec.sh", $o, "other"]}},
+    entries: [], default: ["cov", "other"],
+    coverage: [{id: "cov", run: ["bin/rec.sh", $c, "cov"], class: "neutral"}]}')
+mkrepo lci "$LCI_MAP"
+
+echo "--- coverage units: a unit the runner passes"
+lci_case s-lci-pass 0 '[{"id":"cov","outcome":"passed","reason":null}]'
+expect_rc "lci pass" 0
+HEAD_NOW=$(git rev-parse HEAD)
+[ "$(cat "$LCI_STUB_CALLS")" = "--commit $HEAD_NOW --unpushed --unit cov" ] \
+    && pass "lci pass: the runner ran once, on the head, unpushed, for the unit" \
+    || fail "lci pass: the runner was called with [$(cat "$LCI_STUB_CALLS")]"
+[ ! -e "$WORKDIR/cov.rec" ] && pass "lci pass: the unit did not also run in the working tree" \
+    || fail "lci pass: the unit ran in the working tree too"
+[ -s "$WORKDIR/other.rec" ] && pass "lci pass: the other command ran in the working tree as before" \
+    || fail "lci pass: the other command did not run"
+expect_record "lci pass" s-lci-pass cov '.outcome == "passed" and .exit_status == 0 and .local_ci.exit == 0'
+LCI_HD=$(dirname "$(result_of s-lci-pass)")
+jq -e '.schema == "shirabe-local-ci-record/v1"' "$LCI_HD/local-ci.json" >/dev/null 2>&1 \
+    && pass "lci pass: the runner's record is kept in the head's directory" \
+    || fail "lci pass: no runner record at $LCI_HD/local-ci.json"
+SHIRABE_LOCAL_CI_RUNNER=$LCI_STUB start s-lci-pass
+settle s-lci-pass
+[ "$(grep -c . "$LCI_STUB_CALLS")" = 1 ] && pass "lci pass: a second --start reuses the result and runs the runner no more" \
+    || fail "lci pass: the runner ran $(grep -c . "$LCI_STUB_CALLS") times"
+
+echo "--- coverage units: a unit the runner fails"
+lci_case s-lci-fail 1 '[{"id":"cov","outcome":"failed","reason":"exit 3"}]'
+expect_rc "lci fail" 1
+expect_rule "lci fail" verification/command-failed
+expect_record "lci fail" s-lci-fail cov '.outcome == "failed" and (.log | endswith("/local-ci.log")) and .local_ci.outcome == "failed"'
+expect_record "lci fail: the log" s-lci-fail cov '.log as $l | ($l | type) == "string"'
+LCI_LOG=$(jq -r '.commands[] | select(.id == "cov") | .log' "$(result_of s-lci-fail)")
+grep -q "the stand-in exits 1" "$LCI_LOG" 2>/dev/null \
+    && pass "lci fail: the command's log is the runner's output" \
+    || fail "lci fail: the log [$LCI_LOG] does not hold the runner's output"
+[ ! -e "$WORKDIR/cov.rec" ] && pass "lci fail: the unit did not also run in the working tree" \
+    || fail "lci fail: the unit ran in the working tree too"
+
+echo "--- coverage units: not run here because of this host"
+lci_case s-lci-pin 13 '[{"id":"cov","outcome":"not-run","reason":"jq: pinned 1.7, found 1.6"}]'
+expect_rc "lci pin" 0
+expect_no_finding "lci pin"
+expect_record "lci pin" s-lci-pin cov '.outcome == "not-run-here" and (.local_ci.reason | contains("pinned 1.7"))'
+[ ! -e "$WORKDIR/cov.rec" ] && pass "lci pin: a unit not run here is not run in the working tree either" \
+    || fail "lci pin: the unit ran in the working tree"
+lci_case s-lci-plat 0 '[{"id":"cov","outcome":"not-covered","reason":"linux-bound: this run is on macos"}]'
+expect_rc "lci not covered" 0
+expect_record "lci not covered" s-lci-plat cov '.outcome == "not-run-here" and (.local_ci.reason | contains("macos"))'
+
+echo "--- coverage units: a runner failure about the change"
+for lci_code in 12 16 17; do
+    lci_case "s-lci-x$lci_code" "$lci_code" ''
+    expect_rc "lci exit $lci_code" 1
+    expect_rule "lci exit $lci_code" verification/command-failed
+    expect_record "lci exit $lci_code" "s-lci-x$lci_code" cov ".outcome == \"failed\" and .exit_status == $lci_code"
+    [ ! -e "$WORKDIR/cov.rec" ] && pass "lci exit $lci_code: no fallback to the working tree" \
+        || fail "lci exit $lci_code: the unit ran in the working tree"
+done
+
+echo "--- coverage units: the runner refuses, and the unit runs in the working tree"
+lci_case s-lci-refuse 2 ''
+expect_rc "lci refuse" 0
+[ -s "$WORKDIR/cov.rec" ] && pass "lci refuse: the unit ran in the working tree" \
+    || fail "lci refuse: the unit did not run after the runner refused"
+expect_record "lci refuse" s-lci-refuse cov '.outcome == "passed" and (.local_ci.fallback | contains("exited 2"))'
+change top.txt
+rm -f "$WORKDIR/cov.rec"
+SHIRABE_LOCAL_CI_RUNNER="$WORKDIR/no-such-runner" start s-lci-none
+settle s-lci-none
+expect_rc "lci no runner" 0
+[ -s "$WORKDIR/cov.rec" ] && pass "lci no runner: the unit ran in the working tree" \
+    || fail "lci no runner: the unit did not run"
+expect_record "lci no runner" s-lci-none cov '(.local_ci.fallback | type) == "string"'
+unset LCI_STUB_CALLS LCI_STUB_EXIT LCI_STUB_UNITS
+
 # --- a real koto ---------------------------------------------------------------------------
 
 echo "--- engine: the launcher as a default_action, the verdict as a poll: gate"
