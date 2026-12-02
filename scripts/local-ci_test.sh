@@ -1466,17 +1466,21 @@ cp "$SCRIPT_DIR/../skills/work-on/scripts/verification-lib.sh" "$RUNNER_COPY/ski
 git init -q -b main "$RUNNER_COPY" || exit 2
 commit_all "$RUNNER_COPY" "the runner"
 new_fixture runnerdirty "$TWO_UNITS"
-# runner_copy_dirty: what the copy's run records about its own files.
-runner_copy_dirty() {
+# runner_copy_run: a run by the copy, leaving OUT, RC and DIRTY, what the
+# record says about the copy's own files.
+runner_copy_run() {
     OUT=$(cd "$WORK" && "$RUNNER_COPY/scripts/local-ci.sh" 2>"$WORKDIR/stderr")
     RC=$?
-    jq -c '.runner.uncommitted_changes' "$(record_of "$OUT")" 2>/dev/null
+    DIRTY=$(jq -c '.runner.uncommitted_changes' "$(record_of "$OUT")" 2>/dev/null)
 }
-if [ "$(runner_copy_dirty)" = false ]; then pass "a committed copy of the runner records no uncommitted change"
+runner_copy_run
+if [ "$DIRTY" = false ] && ! has_line "$OUT" 'with uncommitted changes'; then
+    pass "a committed copy of the runner records no uncommitted change"
 else fail "a committed copy of the runner: rc $RC [$OUT] [$(cat "$WORKDIR/stderr")]"; fi
 for own in check-ci-coverage.sh ci-coverage-lib.sh; do
     echo "# edited" >> "$RUNNER_COPY/scripts/$own"
-    if [ "$(runner_copy_dirty)" = true ] && has_line "$OUT" "with uncommitted changes to the runner's own files\$"; then
+    runner_copy_run
+    if [ "$DIRTY" = true ] && has_line "$OUT" "with uncommitted changes to the runner's own files\$"; then
         pass "an uncommitted edit to $own is recorded as a change to the runner's own files"
     else fail "an uncommitted edit to $own is not counted as the runner's: rc $RC [$(jq -c '.runner' "$(record_of "$OUT")" 2>/dev/null)]"; fi
     q "$RUNNER_COPY" checkout -- "scripts/$own"

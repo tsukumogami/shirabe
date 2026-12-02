@@ -149,9 +149,11 @@ changes nothing.
 A unit the commit removes from the map is changed too. The hosted run of the
 commit starts no such unit, so the default branch's definition doesn't stand
 for it, and the commit can't take the unit out of the run either. Its line
-reads `not-run` with `removed by the tested commit`, and the run exits 16. A unit may not itself set `changed`, `tested_paths` or
-`tool_pins`: the runner keeps those names for what it works out, and a map
-that sets one is refused.
+reads `not-run` with `removed by the tested commit`, and the run exits 16.
+
+A unit may not itself set `changed`, `tested_paths` or `tool_pins`: the
+runner keeps those names for what it works out, and a map that sets one is
+refused.
 
 ### A read that fails
 
