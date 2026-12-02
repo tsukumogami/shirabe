@@ -10,9 +10,9 @@ problem: |
 goals: |
   A floor reading is either complete or it is not a reading. A lost runner is
   retried and never reported as a break, a failing suite gets one issue that
-  blocks a release and closes when the suite passes, main is read within 12
-  hours of a merge, and a release can't be cut from a red or unread commit
-  unless a person accepts an incomplete reading.
+  blocks a release and closes when the suite passes, a floor run starts
+  within 12 hours of a merge, and a release can't be cut from a red or unread
+  commit unless a person accepts an incomplete reading.
 upstream: docs/briefs/BRIEF-macos-floor-reliability.md
 ---
 
@@ -53,8 +53,10 @@ below has a label, and each requirement names the fault it answers.
   believe it: an open suite issue means that suite failed the last time it
   ran on main.
 - A day when GitHub drops jobs produces no report of a break.
-- A contributor whose merge breaks a suite on macOS learns within 12 hours,
-  with the range of commits since the suite last passed.
+- A floor run starts on a merged commit, or a later one, within 12 hours of
+  the merge. A contributor whose merge breaks a suite learns from the issue
+  that run files at its final outcome, with the range of commits since the
+  suite last passed.
 - A release can't be published from a commit whose floor reading is red, and
   can't be published from one whose reading is incomplete unless a person
   accepts that.
@@ -82,9 +84,10 @@ below has a label, and each requirement names the fault it answers.
    complete reading of main created in the last 24 hours" to mean main is
    good on macOS, so that I don't have to inspect a run's job list to know
    whether it counted.
-5. As a contributor whose merge broke a suite, I want an issue within 12
-   hours that links the commits since the suite last passed, so that I can
-   fix it before a release trips over it.
+5. As a contributor whose merge broke a suite, I want a floor run started on
+   my commit or a later one within 12 hours of the merge, and an issue at
+   that run's final outcome linking the commits since the suite last passed,
+   so that I can fix it before a release trips over it.
 
 ## Requirements
 
@@ -111,7 +114,8 @@ All days and times in this document are UTC.
   and red when at least one failed. A run with any `unread` suite is not a
   reading of its commit, whatever its conclusion. A run's **final outcome**
   is its state once no automatic retry (R5) remains: complete green,
-  complete red, or incomplete.
+  complete red, or incomplete. A commit's reading is that of the newest
+  floor run for it that has a final outcome.
 - **R3** (F9, F10). A complete reading counts for its commit whatever
   started the run: the schedule, the watchdog, a release, or a person.
 
@@ -137,9 +141,10 @@ All days and times in this document are UTC.
   it is stopped.
 - **R9** (F7). Floor runs never run their suite jobs at the same time as
   another floor run's, and at most 3 floor suite jobs run at any moment.
-- **R10** (F7, F9). A floor run requested for a release commit is never
-  cancelled or displaced by another floor run, and at most one other floor
-  run executes between its request and its own start.
+- **R10** (F7, F9). A floor run for a release commit is never displaced:
+  no other floor run's creation cancels it or removes it from the queue.
+  At most one other floor run executes suite jobs between its creation and
+  its first suite job's start.
 - **R11** (F7). A floor run on main that is cancelled or displaced before it
   reads every suite is not a reading (R2). Main's next run is started
   automatically at the first check (R12) at which R13 permits it.
@@ -153,8 +158,8 @@ All days and times in this document are UTC.
   commit is in flight; no release-commit run is in flight; and R13 permits.
   A run is **in flight** when it is queued, running, or waiting for an
   automatic retry.
-- **R13** (F10). Automatic starts for main are at least 6 hours apart, so at
-  most 4 a day. A release-commit run is not an automatic start and does not
+- **R13** (F10). Automatic starts for main are at least 6 hours apart,
+  measured between the runs' creation times, so at most 4 a day. A release-commit run is not an automatic start and does not
   reset this interval.
 - **R14** (F5). When main's newest complete reading was created more than 24
   hours ago, the check starts a run on main's head even if that commit
@@ -198,15 +203,17 @@ All days and times in this document are UTC.
   release procedure's declared checks, run by the release skill with its
   other checks, and no longer a prose step.
 - **R23** (F9, R3). The check passes without starting a run when the release
-  commit already has a complete green reading. Otherwise it uses a floor run
+  commit's reading (R2) is complete green, and stops under R24 without
+  starting one when it is complete red. Otherwise it uses a floor run
   already in flight for that commit, or starts one, and waits for its final
-  outcome, retries included.
+  outcome, retries included. It waits at most 8 hours; a run with no final
+  outcome by then is treated as an incomplete outcome (R25).
 - **R24** (F9). A final outcome with any `failed` suite stops the release,
   whether or not other suites are `unread`. No confirmation overrides a
   failing suite.
 - **R25** (F9). An incomplete final outcome with no `failed` suite stops the
-  release with the release skill's confirmation request, naming the unread
-  suites. The check goes on only when the skill re-runs it with that
+  release with the release skill's confirmation request (exit code 5 and a
+  final `confirm:` line), naming the unread suites. The check goes on only when the skill re-runs it with that
   confirmation set, which the skill does only on a person's answer; the
   check reads the confirmation from nowhere else.
 - **R26** (F9). An open suite issue (R15) or floor-failure issue (R18) stops
@@ -214,8 +221,9 @@ All days and times in this document are UTC.
   precondition, and in the check itself, which exits without starting or
   waiting on a run when one is open.
 - **R27** (F9). Under the release procedure's dry run the check starts no
-  floor run and waits on none. It prints the release commit and its current
-  state: complete green, complete red, incomplete, in flight, or no run.
+  floor run and waits on none. It prints the release commit and one state:
+  in flight when a run for the commit is in flight; otherwise the commit's
+  reading (complete green, complete red or incomplete); otherwise no run.
 
 ### Non-functional
 
@@ -246,7 +254,9 @@ Criteria marked *(observed)* are judged from this repository's run and issue
 history over the first 7 consecutive days after the work is on main. A
 **replay** runs the new reporting and retry logic in a dry-run mode against a
 named past run, real or recorded, and prints what it would do without doing
-it. The rest are judged when the work lands.
+it. The **week's record** is the written summary of that observation, with
+links to the runs it cites, which the plan's last item produces. The rest
+are judged when the work lands.
 
 **Readings and lost runners**
 
@@ -364,8 +374,12 @@ it. The rest are judged when the work lands.
     when the confirmation variable holds the offered value (R25);
   - a non-zero exit other than 5, with no dispatch and no wait, when an open
     issue labelled `blocks-release` was opened by the floor (R26);
+  - exit as for an incomplete outcome when the run has no final outcome
+    after 8 hours, and a stop with no dispatch when the commit's reading is
+    complete red (R23);
   - under `RELEASE_DRY_RUN`, no dispatch, no wait, and output naming the
-    commit and one of the five states in R27 (R27).
+    commit and the right state in one case per state in R27, including a
+    run in flight after an earlier incomplete one (R27).
 - [ ] The check reads its confirmation only from the `RELEASE_CONFIRMED_*`
   variable it names in its `confirm:` line, and the release extension file
   tells no session to set it. (R25)
@@ -384,6 +398,8 @@ it. The rest are judged when the work lands.
   runner-minutes and acquisitions of three groups: first attempts of
   automatic main starts, retries, and release-commit runs. The first group
   is at or under 808 minutes and 80 acquisitions on every day. (R28)
+- [ ] The plan states the expected macOS runner-minutes and acquisitions a
+  day for each of the three groups and their total. (R28)
 
 ## Out of Scope
 
@@ -409,10 +425,13 @@ it. The rest are judged when the work lands.
   places no macOS jobs for hours, the run stays incomplete and the reading
   of main waits for the next automatic start. R17 bounds how long that stays
   silent.
-- The delay between a breaking merge and its issue is the 6-hour interval
-  plus the run's length when merges keep arriving, and can reach 12 hours in
-  a quiet period, when the next check comes from a schedule that GitHub may
-  fire late (F5). Several commits can share a suspect range.
+- The 12-hour bound is on a run starting, not on the issue. The issue
+  follows at the run's final outcome: 67 to 77 minutes later for a run that
+  loses no jobs, and up to about 6 hours later when both retries are used.
+  The start itself can take up to the 6-hour interval while merges keep
+  arriving, and longer in a quiet period, when the next check comes from a
+  schedule that GitHub may fire late (F5). Several commits can share a
+  suspect range.
 - A job that loses its runner part-way and is recorded by GitHub as a
   failure is classified `failed`, since nothing in the job's record tells it
   from a failing test. It gets a suite issue that closes on the next pass.
@@ -438,8 +457,11 @@ it. The rest are judged when the work lands.
   36-hour threshold is the watchdog's existing one.
 - **Retry twice, 30 to 60 minutes apart.** An immediate retry lost the same
   jobs within 15 to 31 minutes (F4), and losses cluster in a six-hour window
-  (F5). Three attempts of up to 77 minutes each with two waits of up to 60
-  minutes end within 6 hours, the interval between automatic starts.
+  (F5). A floor run drains in 67 to 77 minutes as measured, so three
+  attempts with two waits of up to 60 minutes end in about 351 minutes,
+  inside the 6-hour interval between automatic starts. Attempts that run to
+  the 90-minute ceiling would overrun it by half an hour, which R12's
+  in-flight condition absorbs: no new start is made for that commit.
 - **Six hours between automatic starts.** Four runs a day bound the cost at
   four times today's (R28). A start on every merge would exceed the five
   macOS slots on a busy day.
