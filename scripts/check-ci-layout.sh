@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# check-ci-layout.sh -- fail a workflow directory whose layout breaks a rule
-# the pull-request CI depends on.
+# check-ci-layout.sh -- fail a tree whose CI layout breaks a rule the
+# pull-request CI depends on.
 #
 # The rules, each one a function in the Python below (see CHECKS there; a new
-# rule is a new function added to that list):
+# rule is a new function added to one of the two lists).
 #
-#   - concurrency-block: every workflow whose triggers include pull_request or
-#     pull_request_target carries, at the top level and verbatim,
+# Rules on the workflow files alone:
+#
+#   - concurrency-block: every workflow whose triggers include pull_request
+#     carries, at the top level and verbatim,
 #
 #       concurrency:
 #         group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
@@ -18,6 +20,19 @@
 #     running and one pending run, so a push run and a scheduled or dispatched
 #     run on one commit must not share one.
 #
+#     A workflow triggered by pull_request_target and not by pull_request is
+#     not asked for the block. Its event name is never `pull_request`, so the
+#     block would never cancel: the pull request's runs would queue in one
+#     group, and a third arrival would displace the pending one without a
+#     word. No such workflow exists here; the one that comes first has to
+#     bring a block of its own and a rule for it.
+#
+#     A workflow triggered by both fails whatever it carries. The block would
+#     put its pull_request_target runs in the pull request's group, where
+#     they are never cancelled: they queue behind the pull_request runs and
+#     displace each other, as above. Without the block its pull_request runs
+#     are never superseded. So the two events go in two files.
+#
 #     macos-floor-watchdog.yml is the only exception. Its runs on main share
 #     one group on purpose, so two can't both dispatch and a newer pending run
 #     replaces an older one. It must carry its own block instead, which
@@ -28,7 +43,17 @@
 #         cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 #
 #   - concurrency-sha: no concurrency block, workflow-level or job-level, in
-#     any workflow names github.sha.
+#     any workflow names github.sha. The rule covers every workflow, not only
+#     the ones a pull request triggers: a push run and a scheduled or
+#     dispatched run on one commit share a SHA-keyed group whatever triggers
+#     the file, and no workflow here needs the commit in its group.
+#
+#   - job-concurrency: in a workflow a pull request triggers, no job has a
+#     concurrency block whose group is the workflow-level group. The run
+#     holds that group for as long as it lasts, so its own job would wait on
+#     it and never start. The two groups are compared with their white space
+#     removed, so the same expression spaced another way is still caught; a
+#     group written as a different expression of the same value is not.
 #
 #   - reusable-concurrency: a workflow with a workflow_call trigger has no
 #     concurrency block. Inside a called workflow github.workflow is the
@@ -41,16 +66,83 @@
 #     runs. A file with no `name:` is known to GitHub by its path, which is
 #     what is compared.
 #
-# Usage: scripts/check-ci-layout.sh [<workflows-dir>]
-#        (default: .github/workflows/ of this repository)
+# Rules on the whole tree, which read the suite lists (scripts/ci/*.list, in
+# the format scripts/lib/suite-run.sh defines and through its parser, so a
+# list `run-suites.sh --list` accepts is accepted here) and the record of
+# what every pull-request job ran on before the jobs were merged
+# (scripts/ci/former-filters.tsv; scripts/check-former-filters.sh holds it):
+#
+#   - suite-coverage: every *_test.sh in the tree is run by something,
+#     wherever it sits (hooks/, a skill's directory outside scripts/, any
+#     directory added later). Directories whose names start with a dot, and
+#     `target` and `node_modules`, are not searched: they hold no suite of
+#     this repository's. What runs a suite: a suite list entry whose command
+#     names it; the skill
+#     gate, which runs each skills/<skill>/scripts/<name>_test.sh, as long as
+#     a workflow step or a list entry runs scripts/skill-gate.sh; a
+#     scripts/bash-floor/*.list that names it and whose `workflow:` file
+#     exists; or, while the former workflows are still there, a workflow
+#     step's `run:` that names it. Deleting a workflow, or dropping a suite
+#     from a list entry, without moving the suite fails here, naming it.
+#
+#   - recorded-job: every row of the record is still answered for. Either the
+#     workflow file exists and has the job, or a list entry carries its name:
+#     the job's identifier, or `<workflow file stem>/<job>` (required when two
+#     recorded workflows have a job of that name). A renamed or deleted job
+#     with no entry fails.
+#
+#   - list-paths: a list entry that carries a recorded job's name has paths no
+#     narrower than the recorded pull_request filter: each recorded glob is
+#     matched by one of the entry's globs (`*` crosses `/`, as in the runner),
+#     and a recorded `*` needs `*`. An entry under any other name is not
+#     compared with anything: the record holds a filter per job, not per
+#     suite, so there is no recorded filter to hold such an entry to. What
+#     keeps a former filter from being lost is recorded-job, which requires
+#     an entry under the job's name for every job that is gone. A suite moved
+#     from that entry to one under another name, with narrower paths, is not
+#     caught here.
+#
+#   - permissions: a pull-request workflow's job the record does not hold (a
+#     job added since) declares `permissions:`, on the job or on the workflow,
+#     and what is in effect depends on what the job runs:
+#
+#       - a job that runs a suite list, meaning one with a step whose `run:`
+#         calls `run-suites.sh ... --list`, is a merged job: it stands in for
+#         several former jobs, and it has exactly `contents: read`, so merging
+#         them gains no privilege. Other steps beside the list run change
+#         nothing: the job is still held to exactly that.
+#
+#       - any other job is a new workflow's own, and may need to read more
+#         than the tree. Each scope it declares is `read` or `none`, and a
+#         scope at `read` is one of READ_SCOPES in the Python below (contents,
+#         actions, statuses, checks, pull-requests). A `write` scope, a scope
+#         at `read` that the list does not name, or a bare string such as
+#         `write-all` or `read-all` fails, naming the scope. A job that needs
+#         another scope to read adds its name to that list, in a change a
+#         reviewer sees.
+#
+#     A job with no `permissions:` on the job or the workflow fails in both
+#     cases: it would get the repository's default token.
+#     cancel-closed-pr-macos-runs.yml and macos-floor-watchdog.yml need write
+#     scopes and are left out.
+#
+# Usage: scripts/check-ci-layout.sh
+#            every rule, on this repository
+#        scripts/check-ci-layout.sh --root <dir>
+#            every rule, on the tree at <dir> (for tests)
+#        scripts/check-ci-layout.sh <workflows-dir>
+#            the rules on the workflow files alone, on that directory
 #
 # Requires mikefarah yq v4 (to read the YAML) and python3.
 #
 # Exit codes:
 #   0 -- no violations
 #   1 -- one or more violations, each printed as "<file>: <rule>: <what>"
-#   2 -- a workflow could not be read, the directory is missing or holds no
-#        workflow, or a prerequisite is missing
+#   2 -- usage; a workflow, a suite list or the record could not be read or is
+#        malformed (a list line `run-suites.sh --list` would refuse, a file
+#        of several YAML documents, `jobs` that is not a mapping); the
+#        directory is missing or holds no workflow; or a prerequisite is
+#        missing. One line names the file.
 
 set -uo pipefail
 
@@ -60,11 +152,31 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 command -v yq >/dev/null 2>&1 || { echo "check-ci-layout: yq (mikefarah v4) is required" >&2; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "check-ci-layout: python3 is required" >&2; exit 2; }
 
-if [ $# -gt 1 ]; then
-    echo "usage: check-ci-layout.sh [<workflows-dir>]" >&2
+usage() {
+    echo "usage: check-ci-layout.sh [--root <dir> | <workflows-dir>]" >&2
     exit 2
-fi
-DIR="${1:-$REPO_ROOT/.github/workflows}"
+}
+
+# ROOT is the tree the whole-tree rules read; empty when only a workflow
+# directory was given, and those rules are left out.
+ROOT=$REPO_ROOT
+case "${1:-}" in
+    --root)
+        [ $# -eq 2 ] || usage
+        ROOT=$2
+        DIR="$ROOT/.github/workflows"
+        ;;
+    -*) usage ;;
+    "")
+        [ $# -eq 0 ] || usage
+        DIR="$ROOT/.github/workflows"
+        ;;
+    *)
+        [ $# -eq 1 ] || usage
+        ROOT=""
+        DIR=$1
+        ;;
+esac
 if [ ! -d "$DIR" ]; then
     echo "check-ci-layout: no such directory: $DIR" >&2
     exit 2
@@ -80,7 +192,7 @@ for wf in "$DIR"/*.yml "$DIR"/*.yaml; do
     [ -f "$wf" ] || continue
     n=$((n + 1))
     if ! yq -o=json '.' "$wf" >"$T/$n.json" 2>"$T/yq.err"; then
-        echo "check-ci-layout: could not read $wf: $(cat "$T/yq.err")" >&2
+        echo "check-ci-layout: could not read $wf: $(tr '\n' ' ' <"$T/yq.err")" >&2
         exit 2
     fi
     printf '%s\t%s\t%s\n' "$(basename "$wf")" "$wf" "$T/$n.json" >>"$T/index.tsv"
@@ -90,8 +202,40 @@ if [ "$n" -eq 0 ]; then
     exit 2
 fi
 
-python3 - "$T/index.tsv" <<'PY'
+# The suite lists, read by the runner's own parser so this check and
+# `run-suites.sh --list` agree on what a list is. One line per entry, the
+# fields separated by the unit separator: list, name, events, paths, flags,
+# command.
+: >"$T/lists.txt"
+if [ -n "$ROOT" ]; then
+    if [ ! -f "$ROOT/scripts/ci/former-filters.tsv" ]; then
+        echo "check-ci-layout: no record at $ROOT/scripts/ci/former-filters.tsv" >&2
+        exit 2
+    fi
+    # shellcheck source=scripts/lib/suite-run.sh
+    . "$SCRIPT_DIR/lib/suite-run.sh" || exit 2
+    SUITE_RUN_LABEL=check-ci-layout
+    for list in "$ROOT"/scripts/ci/*.list; do
+        [ -f "$list" ] || continue
+        SR_COUNT=0
+        if ! suite_run_load_list "$list"; then
+            echo "check-ci-layout: $list is not a suite list run-suites.sh --list accepts" >&2
+            exit 2
+        fi
+        i=0
+        while [ "$i" -lt "$SR_COUNT" ]; do
+            printf '%s\037%s\037%s\037%s\037%s\037%s\n' "scripts/ci/$(basename "$list")" \
+                "${SR_NAME[$i]}" "${SR_EVENTS[$i]}" "${SR_PATHS[$i]}" "${SR_FLAGS[$i]}" \
+                "${SR_CMD[$i]}" >>"$T/lists.txt"
+            i=$((i + 1))
+        done
+    done
+fi
+
+python3 - "$T/index.tsv" "$ROOT" "$T/lists.txt" <<'PY'
 import json
+import os
+import re
 import sys
 
 GROUP = "${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}"
@@ -108,6 +252,9 @@ def block_text(group):
 
 def indented(text):
     return "".join("    " + line + "\n" for line in text.splitlines())
+
+
+PR_TRIGGERS = {"pull_request", "pull_request_target"}
 
 
 def triggers(wf):
@@ -131,7 +278,16 @@ def concurrency_blocks(wf):
 def check_concurrency_block(workflows):
     for name, raw, wf in workflows:
         on = triggers(wf)
-        if "workflow_call" in on or not on & {"pull_request", "pull_request_target"}:
+        # pull_request_target alone is left out: the header says why.
+        if "workflow_call" in on or "pull_request" not in on:
+            continue
+        if "pull_request_target" in on:
+            # No block is right for both events: the header says why.
+            yield (name, "concurrency-block",
+                   "the workflow runs on both pull_request and pull_request_target; the "
+                   "block would put its pull_request_target runs in the pull request's "
+                   "group, where they are never cancelled, and without it the pull_request "
+                   "runs are never superseded. Give each event its own workflow file")
             continue
         group = EXCEPTION_GROUP if name == EXCEPTION else GROUP
         want = block_text(group)
@@ -162,6 +318,30 @@ def check_concurrency_sha(workflows):
                        "fall back to github.run_id")
 
 
+def unspaced(group):
+    """A concurrency group with its white space removed: `${{ a||b }}` and
+    `${{ a || b }}` are one group to GitHub."""
+    return "".join(str(group).split())
+
+
+def check_job_concurrency(workflows):
+    for name, _raw, wf in workflows:
+        if not triggers(wf) & PR_TRIGGERS:
+            continue
+        top = wf.get("concurrency")
+        group = top.get("group") if isinstance(top, dict) else top
+        if group in (None, ""):
+            continue
+        for job_name, job in wf["jobs"].items():
+            block = job.get("concurrency") if isinstance(job, dict) else None
+            job_group = block.get("group") if isinstance(block, dict) else block
+            if job_group not in (None, "") and unspaced(job_group) == unspaced(group):
+                yield (name, "job-concurrency",
+                       f"job {job_name} has a concurrency block whose group is the "
+                       "workflow-level group; the run already holds that group, so the job "
+                       "would wait on its own run and never start. Remove the job's block")
+
+
 def check_reusable_concurrency(workflows):
     for name, _raw, wf in workflows:
         if "workflow_call" not in triggers(wf):
@@ -190,14 +370,263 @@ def check_unique_names(workflows):
                    "groups are keyed on the name, so the two would cancel each other's runs")
 
 
-# Every rule: a function taking the list of (file name, raw text, parsed
-# workflow) and yielding (file name, rule, what is wrong).
+def glob_covers(entry_glob, recorded):
+    """The list glob matches at least what the recorded glob names."""
+    if entry_glob in ("*", "**") or entry_glob == recorded:
+        return True
+    pattern = "".join(".*" if c == "*" else "." if c == "?" else re.escape(c)
+                      for c in entry_glob)
+    # `**` and `*` both cross `/` in the runner, so `a/**` is `a/.*`.
+    return re.fullmatch(pattern, recorded) is not None
+
+
+def record_names(tree):
+    """{entry name: [record row, ...]} for the names a list entry may carry."""
+    by_job = {}
+    for row in tree["record"]:
+        by_job.setdefault(row["job"], []).append(row)
+    names = {}
+    for row in tree["record"]:
+        stem = row["workflow"].rsplit(".", 1)[0]
+        names[f"{stem}/{row['job']}"] = [row]
+        if len(by_job[row["job"]]) == 1:
+            names[row["job"]] = [row]
+    return names
+
+
+def names_path(text, path):
+    """The text names the path itself: `scripts/a_test.sh` or `./scripts/a_test.sh`,
+    not `other/scripts/a_test.sh` and not `scripts/a_test.sh.bak`."""
+    pattern = r"(?<![A-Za-z0-9_./-])(?:\./)?" + re.escape(path) + r"(?![A-Za-z0-9_./-])"
+    return re.search(pattern, text) is not None
+
+
+def run_texts(workflows):
+    """Every step's `run:` body, shell comment lines dropped."""
+    for _name, _raw, wf in workflows:
+        for job in wf["jobs"].values():
+            if not isinstance(job, dict):
+                continue
+            for step in job.get("steps") or []:
+                if isinstance(step, dict) and isinstance(step.get("run"), str):
+                    yield "\n".join(line for line in step["run"].splitlines()
+                                    if not line.lstrip().startswith("#"))
+
+
+def check_suite_coverage(workflows, tree):
+    commands = [entry["command"] for entry in tree["lists"]]
+    runs = list(run_texts(workflows))
+    present = {name for name, _raw, _wf in workflows}
+    floor = "\n".join(text for workflow, text in tree["floor_lists"]
+                      if os.path.basename(workflow) in present)
+    floor_lines = {line.strip() for line in floor.splitlines()}
+    gate = any("scripts/skill-gate.sh" in text for text in commands + runs)
+    for suite in tree["suites"]:
+        parts = suite.split("/")
+        if gate and len(parts) == 4 and parts[0] == "skills" and parts[2] == "scripts":
+            continue
+        if suite in floor_lines:
+            continue
+        if any(names_path(text, suite) for text in commands + runs):
+            continue
+        yield (suite, "suite-coverage",
+               "the suite is run by no suite list (scripts/ci/*.list), not by the skill gate, "
+               "and by no workflow step; add it to a list entry's command")
+
+
+def check_recorded_job(workflows, tree):
+    jobs = {name: set(wf["jobs"]) for name, _raw, wf in workflows}
+    carried = {entry["name"] for entry in tree["lists"]}
+    names = record_names(tree)
+    for row in tree["record"]:
+        if row["job"] in jobs.get(row["workflow"], ()):
+            continue
+        stem = row["workflow"].rsplit(".", 1)[0]
+        own = [n for n, rows in names.items() if rows == [row]]
+        if any(n in carried for n in own):
+            continue
+        gone = "has no such job" if row["workflow"] in jobs else "is gone"
+        yield (row["workflow"], "recorded-job",
+               f"the record holds job {row['job']} and the workflow {gone}; no suite list "
+               f"entry is named {stem}/{row['job']}"
+               + (f" or {row['job']}" if row["job"] in own else "")
+               + ", so nothing answers for what the job ran")
+
+
+def check_list_paths(_workflows, tree):
+    names = record_names(tree)
+    for entry in tree["lists"]:
+        for row in names.get(entry["name"], ()):
+            globs = entry["paths"].split(",")
+            for recorded in row["paths"].split(","):
+                if recorded.startswith("!"):
+                    continue
+                if recorded == "*":
+                    covered = "*" in globs or "**" in globs
+                else:
+                    covered = any(glob_covers(glob, recorded) for glob in globs)
+                if not covered:
+                    yield (entry["list"], "list-paths",
+                           f"entry {entry['name']} has paths narrower than the recorded filter "
+                           f"of {row['workflow']} job {row['job']}: no glob of the entry "
+                           f"matches {recorded}")
+
+
+# The pull-request workflows that need write scopes.
+PERMISSION_EXEMPT = {"cancel-closed-pr-macos-runs.yml", "macos-floor-watchdog.yml"}
+
+
+# The scopes a pull-request job that runs no suite list may hold at `read`.
+# A job that needs to read another one adds its name here.
+READ_SCOPES = ("contents", "actions", "statuses", "checks", "pull-requests")
+
+# A call of the suite runner with a list: `run-suites.sh`, under any directory,
+# and `--list` after it in the same command.
+LIST_RUN = re.compile(
+    r"(?<![A-Za-z0-9_.-])run-suites\.sh(?![A-Za-z0-9_.-])[^\n;|&]*?"
+    r"(?<![A-Za-z0-9_-])--list(?![A-Za-z0-9_-])")
+
+
+def runs_suite_list(job):
+    """The job has a step whose `run:` calls run-suites.sh with --list."""
+    for step in job.get("steps") or []:
+        if not isinstance(step, dict) or not isinstance(step.get("run"), str):
+            continue
+        # A command continued over several lines is one command; a shell
+        # comment line is no command.
+        text = "\n".join(line for line in step["run"].replace("\\\n", " ").splitlines()
+                         if not line.lstrip().startswith("#"))
+        if LIST_RUN.search(text):
+            return True
+    return False
+
+
+def scope_faults(scopes):
+    """What is wrong with the `permissions:` of a job that runs no suite list."""
+    if not isinstance(scopes, dict):
+        shown = "" if scopes is None else f" {scopes}"
+        yield (f"`permissions:{shown}` names no scope, so nothing says which ones the job "
+               "holds; declare each scope it reads")
+        return
+    for scope, level in scopes.items():
+        if level == "none":
+            continue
+        if level != "read":
+            yield f"`{scope}: {level}` is not `read` or `none`"
+        elif scope not in READ_SCOPES:
+            yield (f"`{scope}: read` is a scope outside the ones such a job may read, which "
+                   f"READ_SCOPES in scripts/check-ci-layout.sh lists ({', '.join(READ_SCOPES)})")
+
+
+def check_permissions(workflows, tree):
+    recorded = {(row["workflow"], row["job"]) for row in tree["record"]}
+    for name, _raw, wf in workflows:
+        if name in PERMISSION_EXEMPT or not triggers(wf) & PR_TRIGGERS:
+            continue
+        for job_name, job in wf["jobs"].items():
+            if (name, job_name) in recorded or not isinstance(job, dict):
+                continue
+            merged = runs_suite_list(job)
+            if "permissions" in job:
+                where, scopes = "the job", job["permissions"]
+            elif "permissions" in wf:
+                where, scopes = "the workflow", wf["permissions"]
+            else:
+                if merged:
+                    want = ("it runs a suite list, so it is a merged job: declare "
+                            "`permissions: contents: read`")
+                else:
+                    want = ("it runs no suite list: declare `permissions:` with the scopes "
+                            "it reads, each at `read`")
+                yield (name, "permissions",
+                       f"job {job_name} runs on a pull request with no `permissions:` on the "
+                       f"job or the workflow, so it gets the repository's default token; {want}")
+                continue
+            declares = (f"job {job_name} runs on a pull request and {where} declares "
+                        f"`permissions: {json.dumps(scopes)}`; ")
+            if merged:
+                if scopes != {"contents": "read"}:
+                    yield (name, "permissions",
+                           declares + "the job runs a suite list, so it is a merged job, and a "
+                           "merged job gets exactly `contents: read`")
+                continue
+            faults = list(scope_faults(scopes))
+            if faults:
+                yield (name, "permissions",
+                       declares + "the job runs no suite list, so it may hold read scopes "
+                       "only, and " + "; ".join(faults))
+
+
+# Every rule on the workflow files alone: a function taking the list of
+# (file name, raw text, parsed workflow) and yielding (file, rule, what is
+# wrong).
 CHECKS = [
     check_concurrency_block,
     check_concurrency_sha,
+    check_job_concurrency,
     check_reusable_concurrency,
     check_unique_names,
 ]
+
+# Every rule on the whole tree: the same, with the tree (the suite lists, the
+# record, the suites found and the bash-floor lists) as a second argument.
+TREE_CHECKS = [
+    check_suite_coverage,
+    check_recorded_job,
+    check_list_paths,
+    check_permissions,
+]
+
+
+# Directories the search for suites leaves out, beside those whose names start
+# with a dot: build output and installed packages, which hold no suite of this
+# repository's.
+UNSEARCHED = {"target", "node_modules"}
+
+
+def refuse(message):
+    print(f"check-ci-layout: {message}", file=sys.stderr)
+    sys.exit(2)
+
+
+def read_tree(root, lists_path):
+    tree = {"lists": [], "record": [], "suites": [], "floor_lists": []}
+    with open(lists_path, encoding="utf-8") as fh:
+        for line in fh.read().splitlines():
+            fields = line.split("\x1f")
+            tree["lists"].append(dict(zip(
+                ["list", "name", "events", "paths", "flags", "command"], fields)))
+    record_path = os.path.join(root, "scripts", "ci", "former-filters.tsv")
+    with open(record_path, encoding="utf-8") as fh:
+        for number, line in enumerate(fh.read().split("\n"), 1):
+            if not line.strip() or line.startswith("#"):
+                continue
+            fields = line.split("\t")
+            if len(fields) != 6 or any(not f for f in fields):
+                refuse(f"{record_path}:{number}: not a record row of 6 tab-separated fields")
+            tree["record"].append(dict(zip(
+                ["workflow", "job", "events", "paths", "push_paths", "conditions"], fields)))
+    # Every *_test.sh in the tree, not only those where suites sit today: a
+    # suite in a directory this walk left out could be dropped with the
+    # workflow that ran it and nothing would say so.
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in UNSEARCHED]
+        rel = os.path.relpath(folder, root).replace(os.sep, "/")
+        prefix = "" if rel == "." else rel + "/"
+        tree["suites"].extend(prefix + f for f in files if f.endswith("_test.sh"))
+    tree["suites"].sort()
+    floor_dir = os.path.join(root, "scripts", "bash-floor")
+    if os.path.isdir(floor_dir):
+        for name in sorted(os.listdir(floor_dir)):
+            if not name.endswith(".list"):
+                continue
+            with open(os.path.join(floor_dir, name), encoding="utf-8") as fh:
+                text = fh.read()
+            match = re.search(r"^workflow:\s*(\S+)\s*$", text, re.M)
+            if match:
+                tree["floor_lists"].append((match.group(1), text))
+    return tree
+
 
 workflows = []
 with open(sys.argv[1], encoding="utf-8") as index:
@@ -206,17 +635,31 @@ with open(sys.argv[1], encoding="utf-8") as index:
         with open(raw_path, encoding="utf-8") as fh:
             raw = fh.read()
         with open(json_path, encoding="utf-8") as fh:
-            wf = json.load(fh)
+            text = fh.read()
+        try:
+            wf, end = json.JSONDecoder().raw_decode(text)
+        except ValueError:
+            refuse(f"{name} is not a workflow (it does not parse as one YAML document)")
+        if text[end:].strip():
+            refuse(f"{name} holds more than one YAML document; a workflow is one")
         if not isinstance(wf, dict):
-            print(f"check-ci-layout: {name} is not a workflow (no top-level mapping)",
-                  file=sys.stderr)
-            sys.exit(2)
+            refuse(f"{name} is not a workflow (no top-level mapping)")
+        if not isinstance(wf.get("jobs"), dict):
+            refuse(f"{name}: `jobs` is not a mapping of job names to jobs")
         workflows.append((name, raw, wf))
 
+root = sys.argv[2]
 violations = [v for check in CHECKS for v in check(workflows)]
+if root:
+    tree = read_tree(root, sys.argv[3])
+    violations += [v for check in TREE_CHECKS for v in check(workflows, tree)]
 for name, rule, what in violations:
     print(f"{name}: {rule}: {what}")
 if violations:
     sys.exit(1)
-print(f"check-ci-layout: {len(workflows)} workflows, layout rules hold")
+if root:
+    print(f"check-ci-layout: {len(workflows)} workflows, {len(tree['lists'])} list entries, "
+          f"{len(tree['suites'])} suites, {len(tree['record'])} recorded jobs, layout rules hold")
+else:
+    print(f"check-ci-layout: {len(workflows)} workflows, layout rules hold")
 PY
