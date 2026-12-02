@@ -6,15 +6,20 @@ name: macOS floor watchdog
 # this repository's scheduled runs have started from 49 minutes to over seven
 # hours after their cron (shirabe#993). This notices a day with no completed
 # floor run on main, files or comments on "CI: the macOS floor run is
-# missing", and dispatches one floor run to replace the missing one. The rules
-# (36 hours, at most one dispatch a day, never while a floor run is queued or
-# running, one open issue closed by the next completed run) are in
+# missing", and dispatches one floor run to replace the missing one. A run
+# that ended failure counts as completed only when every suite in it ran,
+# which scripts/macos-floor-verdict.sh decides; when the newest completed run
+# only lost jobs to runners that never came, on its first attempt, this asks
+# once for a re-run of its failed jobs. The rules (36 hours, at most one
+# dispatch a day, never while a floor run is queued or running, the one
+# re-run, one open issue closed by the next completed run) are in
 # scripts/macos-floor-watchdog.sh, and its harness pins each one.
 #
 # It runs on a cron of its own, every four hours, so one late or dropped fire
 # of it doesn't matter, and on every push to main, which doesn't go through the
-# scheduler at all. On a pull request that changes it, it runs as a dry run
-# against the live runs: it decides and prints, and writes nothing.
+# scheduler at all. On a pull request that changes it, or the verdict script
+# it calls, it runs as a dry run against the live runs: it decides and prints,
+# and writes nothing.
 
 on:
   schedule:
@@ -26,6 +31,7 @@ on:
     paths:
       - '.github/workflows/macos-floor-watchdog.yml'
       - 'scripts/macos-floor-watchdog.sh'
+      - 'scripts/macos-floor-verdict.sh'
 
 # Watchdog runs on main never overlap, so two can't both dispatch; a newer
 # pending run replaces an older pending one, which loses nothing. A pull
@@ -42,7 +48,8 @@ jobs:
   watchdog:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Listing and dispatching floor runs, and the tracking issue. The checkout
+    # Listing, re-running and dispatching floor runs, and the tracking issue.
+    # Reading a run's jobs for its verdict needs no more. The checkout
     # needs no contents permission because the repository is public; a
     # private copy would need contents: read.
     permissions:
