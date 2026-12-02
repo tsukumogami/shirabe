@@ -158,7 +158,9 @@ All days and times in this document are UTC.
   automatically, with no person involved. A run gets at most 2 automatic
   retries, and each starts between 30 and 60 minutes after the attempt
   before it ended. A run that was cancelled as a whole, by a person or by
-  another run, is not retried; R11 covers it.
+  another run, is not retried; R11 covers it. A run in which a suite also
+  `failed` is not retried either: its final outcome is that attempt's, the
+  failed suite is reported, and the unread suites wait for main's next run.
 - **R6** (F2). A suite that `failed` is never re-run automatically.
 - **R7** (F1). When the retries are used up and suites are still `unread`,
   the run's final outcome is incomplete. Nothing is reported for it beyond
@@ -299,8 +301,8 @@ are judged when the work lands.
   ones it would re-run, and names no issue it would open or comment on.
   (R2, R4, R5, R33)
 - [ ] A replay of a recorded run in which one job ran and failed and another
-  never got a runner lists only the second as a job it would re-run. (R5,
-  R6)
+  never got a runner lists no job it would re-run, and prints the issue it
+  would open for the failed suite. (R5, R6, R15)
 - [ ] A test shows no retry is started for a run that was cancelled as a
   whole, none after 2 retries, and none sooner than 30 minutes after the
   attempt ended. (R5)
@@ -308,7 +310,8 @@ are judged when the work lands.
   issue write, and that a run with a retry still to come makes none either.
   (R7, R19)
 - [ ] *(observed)* Every floor run that ended an attempt with jobs that
-  never got a runner, and was not cancelled as a whole, shows a next attempt
+  never got a runner, had no failed suite and was not cancelled as a whole,
+  shows a next attempt
   that re-ran those jobs only, started 30 to 60 minutes after the attempt
   ended; no run shows more than 2 automatic retries. If no run lost a job in
   the week, the week's record says so and the replay criteria above stand.
@@ -505,6 +508,12 @@ are judged when the work lands.
 - **The suite-list failure gets its own issue (R18).** It is deterministic
   and blocks every reading, so waiting 36 hours for the staleness notice
   would hide a broken floor.
+- **A run with a failed suite is not retried (R5).** GitHub re-runs several
+  jobs in one attempt only through its "failed jobs" call, which would also
+  re-run the suite that failed, and R6 forbids that. Such a run is rare: no
+  suite failed for a platform reason in the 90 days measured. The failed
+  suite is reported and blocks a release, and the next run on main reads the
+  rest.
 - **A whole-run cancellation is not retried (R5).** A person who cancels a
   run means it, and a displaced run is replaced through R11 by a run on
   main's newer head, which is the commit worth reading.
