@@ -226,11 +226,11 @@ echo "== koto's view of a decision row's question (shirabe#2333) =="
 # pv <facts>: the table, its exit status in $RC, the stub's calls in $CALLS.
 pv() { : > "$QSTUB/calls"; OUT=$(bash "$V" "${MO[@]}" "$1" 2> "$T/err"); RC=$?; CALLS=$(cat "$QSTUB/calls"); }
 QROW='| Ship without the arm64 build? | N/A | N/A |'
-SUM0=$(cksum < "$T/dec-q.json")
+cp "$T/dec-q.json" "$T/dec-q.orig"
 pv "$T/dec-q.json"
 [ "$CALLS" = "$(printf 'decisions history raiser-a/000000000002\ndecisions content read raiser-a/000000000002')" ] \
     && ok "an open entry escalated to a person costs one history read and one content read" || bad "the reads for an open escalated entry" "$CALLS"
-[ "$(cksum < "$T/dec-q.json")" = "$SUM0" ] \
+cmp -s "$T/dec-q.json" "$T/dec-q.orig" \
     && ok "  ... and the input facts are left as they were" || bad "  ... and the input facts are left as they were" "$(cat "$T/dec-q.json")"
 for o in withdrawn answered; do
     echo "{\"identity\":\"raiser-a/000000000002\",\"open\":false,\"answer\":{\"session\":\"s\",\"id\":3,\"outcome\":\"$o\",\"text\":\"x\"}}" > "$QK.history"
