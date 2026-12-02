@@ -410,6 +410,134 @@ fn the_dispatcher_shows_only_when_its_holdings_name_only_public_repositories() {
     );
 }
 
+/// A shown dispatcher's verified heads, each with what a withheld head
+/// must not show: `Some(marker)` when the head must read withheld, `None`
+/// when it is plain lowercase hex of 7 to 64 characters and stays shown.
+fn heads() -> Vec<(String, Option<String>)> {
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    vec![
+        ("example/hidden".into(), Some("hidden".into())),
+        (
+            "abc1234 see example/internal".into(),
+            Some("internal".into()),
+        ),
+        (format!("{sha} x"), Some(sha.into())),
+        (
+            "abc1234\u{1b}]0;internal\u{7}".into(),
+            Some("internal".into()),
+        ),
+        (" ".into(), Some(String::new())),
+        ("abc123".into(), Some("abc123".into())),
+        ("ABC1234".into(), Some("ABC1234".into())),
+        ("a".repeat(65), Some("a".repeat(65))),
+        (sha.into(), None),
+        ("abc1234".into(), None),
+        ("f".repeat(64), None),
+    ]
+}
+
+/// Under `--public`, a shown dispatcher's verified head shows only when the
+/// whole value is plain lowercase hex: anything else the holdings row wrote
+/// reads `withheld` with its entry's link time and source, in the document
+/// and in the human print, and neither output holds it. Every head is
+/// checked in both outputs before the test fails.
+#[test]
+fn a_shown_dispatchers_head_shows_only_when_it_is_plain_hex() {
+    let store = fixture();
+    let mut failures = Vec::new();
+    for (i, (head, leaks)) in heads().into_iter().enumerate() {
+        let coord = format!("coordinate-head{i}-demo-20261101T000000Z");
+        let name = format!("execute-head-{i}");
+        let pr = tools_pr(300 + i as u32);
+        store.add_coordinator(
+            &coord,
+            &[holding("head", &name, "example/tools", &head, Some(&pr))],
+            HOLDINGS_AT,
+        );
+        store.add_session(&Spec::worker(&name).dispatched_by(&coord, LINK_AT).key(
+            "pr_url",
+            pr.clone(),
+            PR_AT,
+        ));
+        let json = public_json(&store, &name);
+        let human = public_human(&store, &name);
+        if json.code != 0 || human.code != 0 {
+            failures.push(format!(
+                "{head:?}: exit {} and {}: {}{}",
+                json.code, human.code, json.stderr, human.stderr
+            ));
+            continue;
+        }
+        let doc = json.doc();
+        let session = &doc["session"];
+        if session["dispatcher"]["value"] != coord.as_str() {
+            failures.push(format!("{head:?}: the dispatcher isn't shown"));
+        }
+        let entry = &session["pull_requests"]["value"][0];
+        let got = &entry["verified_head"];
+        let human_text = human.text();
+        let (json_ok, human_ok) = match &leaks {
+            Some(_) => (
+                got["value"] == "withheld"
+                    && got["recorded_at"] == entry["link"]["recorded_at"]
+                    && got["source"] == entry["link"]["source"],
+                human_text.contains(&format!("{pr} verified at head withheld (")),
+            ),
+            None => (
+                got["value"] == head.as_str(),
+                human_text.contains(&format!("{pr} verified at head {head} (")),
+            ),
+        };
+        let want = if leaks.is_some() { "withheld" } else { "shown" };
+        for (output, printed, ok) in [
+            ("--public --json", json.text(), json_ok),
+            ("--public", human_text.clone(), human_ok),
+        ] {
+            if let Some(marker) = leaks.as_deref().filter(|m| !m.is_empty()) {
+                if printed.contains(marker) {
+                    failures.push(format!("{head:?}: {output} holds {marker:?}"));
+                }
+            }
+            if !ok {
+                failures.push(format!("{head:?}: {output} doesn't read {want}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// A holdings row whose verified head is empty records no head: the entry
+/// reads absent, `not recorded`, under `--public` as in full mode, and
+/// shows no head value.
+#[test]
+fn a_shown_dispatchers_empty_head_reads_not_recorded() {
+    let store = fixture();
+    let coord = "coordinate-headempty-demo-20261101T000000Z";
+    let name = "execute-head-empty";
+    let pr = tools_pr(399);
+    store.add_coordinator(
+        coord,
+        &[holding("head", name, "example/tools", "", Some(&pr))],
+        HOLDINGS_AT,
+    );
+    store.add_session(&Spec::worker(name).dispatched_by(coord, LINK_AT).key(
+        "pr_url",
+        pr.clone(),
+        PR_AT,
+    ));
+    let json = public_json(&store, name);
+    assert_eq!(json.code, 0, "{}", json.stderr);
+    let doc = json.doc();
+    assert_eq!(doc["session"]["dispatcher"]["value"], coord);
+    let got = &doc["session"]["pull_requests"]["value"][0]["verified_head"];
+    assert_eq!(got["value"], Value::Null, "{got}");
+    assert_eq!(got["absent"], "not recorded", "{got}");
+    let human = public_human(&store, name);
+    assert_eq!(human.code, 0, "{}", human.stderr);
+    let text = human.text();
+    assert!(text.contains(&format!("{pr} not verified (")), "{text}");
+}
+
 #[test]
 fn a_withheld_dispatchers_verified_head_reads_withheld_and_appears_nowhere() {
     let store = fixture();
