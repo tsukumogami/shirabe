@@ -421,8 +421,12 @@ it names something a public document must not show: a session the read
 touched that isn't a public row's own (a withheld dispatcher's name among
 them), a withheld row's unit, branch or pull request, a repository that
 isn't public (`owner/repo`, `owner/repo#n` or a `github.com` link), the bare
-name of a repository on the private list, or a link to a host other than
-`github.com`. The match runs after removing control sequences, zero-width
+name of a repository on the private list, a link to a host other than
+`github.com`, or a `github.com` link whose repository can't be read
+plainly. A link in free text reads as its `owner/repo` only when the rest
+of its path is plain segments of letters, digits and `._~%-`, with no `.`
+or `..` segment and no `/` in its query or fragment; trailing punctuation
+such as a closing comma or full stop is allowed. The match runs after removing control sequences, zero-width
 and bidirectional characters, folding fullwidth forms and folding ASCII
 case, and looks for whole words. It's a best effort, not a guarantee: free
 text is whatever an agent wrote, and a name can be spelled in ways no
