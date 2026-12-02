@@ -234,7 +234,8 @@ done < <(jq -r 'keys[]' <<< "$NEXT")
 # taken as not read. koto is KOTO_BIN when it is set, the koto on PATH else.
 QPATH=$PATH
 if [ -n "${KOTO_BIN:-}" ] && KP=$(command -v "$KOTO_BIN" 2>/dev/null) && [ -n "$KP" ]; then
-    KD=$(mktemp -d "${TMPDIR:-/tmp}/progress-view-koto.XXXXXX") && ln -s "$KP" "$KD/koto" && QPATH="$KD:$PATH"
+    KD=$(mktemp -d "${TMPDIR:-/tmp}/progress-view-koto.XXXXXX") || refuse "a temporary directory can't be made"
+    ln -s "$KP" "$KD/koto" && QPATH="$KD:$PATH"
 fi
 trap 'rm -f "$T" "$F"; rm -rf "${KD:-}"' EXIT
 QREADS=$(jq -r '
