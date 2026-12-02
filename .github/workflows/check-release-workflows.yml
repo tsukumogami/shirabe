@@ -17,6 +17,7 @@ on:
       - '.github/workflows/finalize-release.yml'
       - '.github/workflows/check-release-workflows.yml'
       - 'scripts/release-workflow-inputs_test.sh'
+      - 'scripts/release-named-commit_test.sh'
 
 permissions:
   contents: read
@@ -57,3 +58,6 @@ jobs:
 
       - name: Run release workflows with hostile inputs
         run: bash scripts/release-workflow-inputs_test.sh
+
+      - name: Release from a named commit
+        run: bash scripts/release-named-commit_test.sh
