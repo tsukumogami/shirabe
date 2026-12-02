@@ -1070,9 +1070,24 @@ mod tests {
         assert!(contains_word("x/internal.md", "internal"));
         assert!(!contains_word("internals", "internal"));
         assert!(!contains_word("myinternal", "internal"));
-        assert!(!contains_word("internal2", "internal"));
+        assert!(!contains_word("INTERNALS", "internal"));
+        assert!(!contains_word("Internally", "internal"));
         assert!(contains_word("é internal", "internal"));
         assert!(!contains_word("", "x"));
+        // A digit ends a word, and so does a case change in the text as
+        // written, so a name joined to a number or into a camelCase word
+        // still matches.
+        for hay in [
+            "internal2",
+            "2internal",
+            "my2internal3",
+            "myInternal",
+            "internalNotes",
+            "MyINTERNALPlan",
+            "INTERNALNotes",
+        ] {
+            assert!(contains_word(hay, "internal"), "{hay:?}");
+        }
         // Any character that isn't ASCII alphanumeric ends a word, so
         // markup and joining punctuation don't hide a name.
         for hay in [
@@ -1105,6 +1120,35 @@ mod tests {
             }
         }
         for text in ["see example/tools", "internally", "see internals"] {
+            assert!(!withheld_text(&i, text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn free_text_naming_a_name_next_to_a_digit_or_a_case_change_is_withheld() {
+        // A person reads `internal` plainly in `internal2` or `myInternal`,
+        // so a digit or a case change in the cell as written ends a word.
+        let i = inputs(true);
+        for name in ["internal", "coordinate-x-20261101T000000Z", "secret-unit"] {
+            let mut capital = name.to_string();
+            capital[..1].make_ascii_uppercase();
+            for text in [
+                format!("see {name}2"),
+                format!("see 2{name}"),
+                format!("see my{capital}"),
+                format!("see {name}Notes"),
+                format!("see My{}Plan", name.to_ascii_uppercase()),
+            ] {
+                assert!(withheld_text(&i, &text), "{text:?}");
+            }
+        }
+        for text in [
+            "see example/tools",
+            "see internally",
+            "see internals",
+            "see Internally",
+            "see INTERNALS",
+        ] {
             assert!(!withheld_text(&i, text), "{text:?}");
         }
     }

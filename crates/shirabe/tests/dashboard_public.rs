@@ -1312,6 +1312,50 @@ fn free_text_naming_a_name_wrapped_in_punctuation_reads_withheld_in_both_outputs
         }
     }
     cases.push(("see example/tools".to_string(), "internal", true));
+    cases.push(("see internally".to_string(), "internal", true));
+    assert_template_cases(cases);
+}
+
+/// A public session's template naming the private bare name `internal`, or
+/// the withheld dispatcher's session name, next to a digit or joined into a
+/// camelCase word reads withheld under `--public`, in the document and in
+/// the human print, and neither output holds the name in any case. A word
+/// that only starts with the name stays shown.
+#[test]
+fn free_text_naming_a_name_next_to_a_digit_or_a_case_change_reads_withheld_in_both_outputs() {
+    let mut cases: Vec<(String, &str, bool)> = Vec::new();
+    for text in [
+        "see internal2",
+        "see 2internal",
+        "see myInternal",
+        "see internalNotes",
+        "see MyINTERNALPlan",
+    ] {
+        cases.push((text.to_string(), "internal", false));
+    }
+    for text in [
+        format!("see {COORD_PRIV}2"),
+        format!("see {COORD_PRIV}Notes"),
+    ] {
+        cases.push((text, COORD_PRIV, false));
+    }
+    for text in [
+        "see example/tools",
+        "see internally",
+        "see internals",
+        "see INTERNALS",
+    ] {
+        cases.push((text.to_string(), "internal", true));
+    }
+    assert_template_cases(cases);
+}
+
+/// Each `(template, name, stays_shown)` case as a public session's template
+/// under `--public`, in the document and in the human print: a shown case
+/// reads exactly as written, and a withheld one reads `withheld` and holds
+/// `name` in neither output, whatever its case. Every case is checked in
+/// both outputs before the test fails.
+fn assert_template_cases(cases: Vec<(String, &str, bool)>) {
     let store = fixture();
     let mut failures = Vec::new();
     for (i, (text, name, stays_shown)) in cases.into_iter().enumerate() {
@@ -1350,7 +1394,11 @@ fn free_text_naming_a_name_wrapped_in_punctuation_reads_withheld_in_both_outputs
             ("--public --json", json.text(), json_ok),
             ("--public", human_text.clone(), human_ok),
         ] {
-            if printed.contains(name) {
+            if !stays_shown
+                && printed
+                    .to_ascii_lowercase()
+                    .contains(&name.to_ascii_lowercase())
+            {
                 failures.push(format!("{text:?}: {output} shows {name:?}"));
             }
             if !ok {
