@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   Pull requests merge without waiting on macOS, so the macOS floor run is the
   detector of macOS breaks on main and before a release. It gave a complete
@@ -21,7 +21,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-macos-floor-reliability](docs/briefs/BRIEF-macos-floor-reliability.md); carried in Absorbed Brief.
 
