@@ -106,7 +106,10 @@
 #
 # The caller's environment decides which repository git reads: a caller that
 # may run inside a git hook unsets GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE
-# before calling anything here, as scripts/local-ci.sh does.
+# before calling anything here, as scripts/local-ci.sh does. The caller's
+# global and system git configuration reach neither clone and no command run
+# in the pristine repository or a unit's tree (lci_tree_git); only the reads
+# of a remote keep them.
 #
 # Written for the bash 3.2 floor, without `set -e`.
 
@@ -290,14 +293,62 @@ lci_tree_repository() {
 
 # lci_tree_git <dir> <git arguments>: git in a repository this file made, the
 # pristine one or a unit's tree before the unit has run, with an identity of
-# its own so nothing depends on the caller's configuration. It is never
-# called on a tree a unit has written to: such a tree is removed, not reused.
+# its own and with the caller's global and the system configuration off, so
+# nothing depends on the caller's configuration: a hosted checkout has no
+# core.autocrlf, filter or attributes file of the caller's, and a tree made
+# under one is not the tree the hosted job sees. It is never called on a tree
+# a unit has written to: such a tree is removed, not reused.
+#
+# The two clones run through lci_tree_clone, under the same settings
+# (lci_tree_git_alone). Commands that only read the caller's own checkout
+# (its branch, its remote, a commit id) run under the caller's configuration
+# and write nothing.
+#
+# The reads of a remote are the exception and keep the caller's configuration:
+# the ls-remote of the tested branch's pushed head (lci_tree_remote_head), the
+# ls-remote of the default branch's name, the fetch of the default branch's
+# head, and with --ref the fetch of the tested branch. They are the only
+# commands that talk to a server, and they need the caller's credential
+# helper, URL rewrites, proxy and certificates to reach a private repository
+# at all; the runner takes no token of its own. They can't change what is
+# tested: each writes objects and one ref into a repository with no work
+# tree, so nothing is checked out under the caller's settings, an object is
+# named by its content, and the commits are read back by id afterwards. The
+# caller's configuration decides only which server answers for the URL.
 lci_tree_git() {
     local dir=$1
     shift
     GIT_AUTHOR_NAME=local-ci GIT_AUTHOR_EMAIL=local-ci@localhost \
     GIT_COMMITTER_NAME=local-ci GIT_COMMITTER_EMAIL=local-ci@localhost \
-        git -C "$dir" "$@"
+        lci_tree_git_alone -C "$dir" "$@"
+}
+
+# lci_tree_git_alone <git arguments>: git with nothing of the caller's that
+# decides what a checkout writes. The two configuration files are off. So is
+# what git takes from outside them: the user's attributes and excludes files,
+# which it reads from $XDG_CONFIG_HOME/git or $HOME/.config/git when no setting
+# names another (an `eol` or `filter` attribute there rewrites files as
+# core.autocrlf does), the system's attributes file, and configuration handed
+# over in the environment, GIT_CONFIG_COUNT with its keys and values and
+# GIT_CONFIG_PARAMETERS, which this replaces with its own. GIT_ATTR_SOURCE
+# names a tree to read attributes from in place of the checkout's own; git
+# has no value that means "none" for it, so it is unset, in a subshell that
+# leaves the caller's shell as it was.
+lci_tree_git_alone() {
+    (
+        unset GIT_ATTR_SOURCE
+        GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 \
+        GIT_CONFIG_PARAMETERS='' GIT_CONFIG_COUNT=2 \
+        GIT_CONFIG_KEY_0=core.attributesFile GIT_CONFIG_VALUE_0=/dev/null \
+        GIT_CONFIG_KEY_1=core.excludesFile GIT_CONFIG_VALUE_1=/dev/null \
+            git "$@"
+    )
+}
+
+# lci_tree_clone <git clone arguments>: a clone under none of the caller's
+# settings, as lci_tree_git_alone runs it.
+lci_tree_clone() {
+    lci_tree_git_alone clone "$@"
 }
 
 lci_tree_prepare() {
@@ -315,7 +366,7 @@ lci_tree_prepare() {
     # A copy of the objects and nothing else from the source: no hard links
     # into it, no template (a template directory can carry hooks), hooks off,
     # and no work tree.
-    if ! out=$(git clone --quiet --bare --no-hardlinks --template= \
+    if ! out=$(lci_tree_clone --quiet --bare --no-hardlinks --template= \
             -c core.hooksPath=/dev/null "$src" "$dir" 2>&1); then
         echo "local-ci: could not clone $src: $(printf '%s' "$out" | lci_tree_printable)" >&2
         return 2
@@ -354,7 +405,8 @@ lci_tree_prepare() {
             return 2
             ;;
     esac
-    if ! out=$(lci_tree_git "$dir" fetch --quiet --no-tags "$url" "+refs/heads/$LCI_DEFAULT_BRANCH:refs/local-ci/default" 2>&1); then
+    # A read of a remote, under the caller's configuration: see lci_tree_git.
+    if ! out=$(git -C "$dir" fetch --quiet --no-tags "$url" "+refs/heads/$LCI_DEFAULT_BRANCH:refs/local-ci/default" 2>&1); then
         echo "local-ci: could not fetch $LCI_DEFAULT_BRANCH from $url: $(printf '%s' "$out" | lci_tree_printable)" >&2
         return 2
     fi
@@ -412,16 +464,19 @@ lci_tree_drop_refs() {
         echo "local-ci: could not list the refs of $dir" >&2
         return 2
     fi
-    while IFS= read -r ref; do
+    # Split in this shell, not read through a here-document: before 5.1 bash
+    # writes one to a file, and where that file can't be made the loop would
+    # be skipped and every ref left, with nothing said.
+    refs="$refs"$'\n'
+    while [ -n "$refs" ]; do
+        ref=${refs%%$'\n'*}; refs=${refs#*$'\n'}
         [ -n "$ref" ] || continue
         # --no-deref: origin/HEAD is a symbolic ref, removed as itself.
         if ! lci_tree_git "$dir" update-ref --no-deref -d "$ref" 2>/dev/null; then
             echo "local-ci: could not remove the copied ref $(printf '%s' "$ref" | lci_tree_printable) from $dir" >&2
             return 2
         fi
-    done <<EOF
-$refs
-EOF
+    done
     return 0
 }
 
@@ -441,7 +496,7 @@ lci_tree_unit() {
     # No hard links: a file of this tree's repository is a copy, so a unit
     # that writes to it changes neither the pristine repository nor the tree
     # of a later unit. No template and hooks off, as in the pristine one.
-    if ! out=$(git clone --quiet --no-hardlinks --no-checkout --template= \
+    if ! out=$(lci_tree_clone --quiet --no-hardlinks --no-checkout --template= \
             -c core.hooksPath=/dev/null "$pristine" "$dir" 2>&1); then
         echo "local-ci: could not clone the pristine repository for a unit: $(printf '%s' "$out" | lci_tree_printable)" >&2
         return 2
