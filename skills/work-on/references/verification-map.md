@@ -379,7 +379,8 @@ is a finding.
 `scripts/local-ci.sh` runs this check itself, on a clone of the merge commit, in every run
 that selects a unit: a commit that edits a workflow step and leaves the map alone would
 otherwise pass every unit. A finding makes that run exit 17, and a check that could not be
-made leaves it incomplete.
+made leaves it incomplete, exit 13. A unit that failed (1) or that the commit changes (16)
+decides the exit code first; neither outcome is a pass.
 
 `scripts/check-ci-coverage.sh --table` prints what it read: one line per step with its job,
 platforms, conditions and the unit it matched.

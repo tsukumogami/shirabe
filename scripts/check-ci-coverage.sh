@@ -227,6 +227,8 @@ def list: if . == null then "none" else tojson end;
           # A setup command before a unit. The runner accepts local_ci.setup
           # in a map and runs none of its entries, so until it does, a job
           # whose unit needs one is hosted-only.
+          # A setup command that sets a working directory is left to the
+          # working-directory finding below, which every such step gets.
           ($j.steps[] | select(.kind == "command" and .setup and (.workdir | not)) | . as $s
            | (first($us[] | select(.n > $s.n)) // null) as $u
            | select($u != null)

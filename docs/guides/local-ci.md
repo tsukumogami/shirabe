@@ -177,9 +177,12 @@ and neither does a run that selects no unit.
 
 The check reads the workflows with [mikefarah `yq`](https://github.com/mikefarah/yq)
 v4, which has to be on your search path; the units themselves don't need it.
-Without it the check is not made. The units still run, and the run is
-`incomplete`, exit 13, whatever they did, since nothing has said the hosted
-jobs run what the units declare:
+Without it the check is not made. The units still run, and a run whose units
+all pass is then `incomplete`, exit 13, not a pass, since nothing has said
+the hosted jobs run what the units declare. A unit that fails still makes
+the run exit 1, and a unit the commit changes still makes it exit 16: both
+come before 13 in [the exit codes](#exit-codes). The report says why the
+check was not made:
 
 ```text
 local-ci: drift check: not run: it exited 2: ci-coverage: yq (mikefarah v4) is not on PATH
@@ -401,7 +404,7 @@ before running again.
 | 10 | the branch has no pushed head |
 | 11 | the local head differs from the pushed head |
 | 12 | the commit conflicts with the default branch |
-| 13 | a unit was not run (a pinned tool is missing or at another version, a container unit has no runtime, its program can't be started, its own tree, `HOME` and `TMPDIR` could not be made, or its fields could not be read); also when the drift check could not be made |
+| 13 | a unit was not run (a pinned tool is missing or at another version, a container unit has no runtime, its program can't be started, its own tree, `HOME` and `TMPDIR` could not be made, or its fields could not be read); also when the drift check could not be made. In both cases only when no unit failed (1), none was changed (16) and the drift check has no finding (17) |
 | 14 | no slot became free within the wait |
 | 15 | free disk is below the threshold |
 | 16 | a unit was not run because the tested commit changes its definition; also when another unit was not run for a reason of exit 13 |

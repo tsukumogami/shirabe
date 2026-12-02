@@ -377,8 +377,12 @@ def setup_action:
 #                            sparse-checkout and the rest) gives the hosted
 #                            unit another tree than the local one.
 #   actions/setup-<tool>     a tool the map pins. It may be given the key
-#                            that names the version; setup_action below
-#                            holds that version to the pin.
+#                            that names the version (`*-version`);
+#                            setup_action below holds that version to the
+#                            pin. A `*-version-file` key is let through here
+#                            only because setup_action reports it itself:
+#                            the version is then in a file the check does
+#                            not read.
 # Every other action is not listed, whatever it does: one that installs a
 # tool under another name, one that generates code, one that restores a
 # cache into the tree. `with_unlisted` holds the keys a listed action was

@@ -294,7 +294,8 @@
 #        version, a container unit has no runtime, its program can't be
 #        started, its own tree, HOME and TMPDIR could not be made, or its
 #        fields could not be read); also when the drift check could not be
-#        made
+#        made. In both cases only when no unit failed (1), none was changed
+#        (16) and the drift check has no finding (17)
 #   14 - no slot became free within the wait
 #   15 - free disk is below the threshold
 #   16 - a unit was not run because the tested commit changes its
@@ -890,9 +891,17 @@ PATH_TOOLS=$(jq -cn --argjson u "$UNITS" '$u.path_tools | if type == "object" th
 # fields one to a line, the two lists each behind its length, and a closing
 # line; anything else (jq failing, a field of another type, output that stops
 # short) returns 1 with nothing to act on, and the caller leaves the unit not
-# run. No field is read on its own anywhere else: a unit run with one field
-# missing runs without its env, its tool pins or its container, and a missing
-# class or changed decision reads as "not covered" or "unchanged".
+# run. Nothing that decides how a unit is started or reported reads one of
+# its fields on its own: a unit run with one field missing runs without its
+# env, its tool pins or its container, and a missing class or changed decision
+# reads as "not covered" or "unchanged".
+#
+# Two reads of the selection are made apart from this one, each before any
+# unit starts and each checked whole in its own way. The check of reserved
+# names reads every unit's id and env together and stops the run when a read
+# fails. probe_tools lists the tools the units about to start name, behind a
+# closing line, and a list that stops short stops the run; a tool it leaves
+# out has no answer, and a unit that names a tool with no answer is not run.
 #
 # The selected units go in as an argument and the lines are split in this
 # shell, so the read needs no temporary file: before 5.1 bash writes a
