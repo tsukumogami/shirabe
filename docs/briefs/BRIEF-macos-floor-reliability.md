@@ -103,7 +103,7 @@ reading at all, so main isn't shown as current on the strength of it, and
 the maintainer is told only that main has gone unread, through the notice
 that already exists for a missing run.
 
-### A release is cut from main's head
+### A release is cut
 
 A person, or an agent session holding the release grant, runs the release.
 The release procedure itself starts the floor on the commit being released
@@ -150,10 +150,9 @@ not have counted and a broken suite would have an issue.
 - Regrouping or removing the macOS legs that run on pull requests and on
   pushes to main. They stay as they are; that choice waits on a week of
   floor data.
-- The floor's per-suite setup steps and the checks that guard them
-  (`scripts/check-macos-floor-setup.sh`, `scripts/check-macos-floor-legs.sh`),
-  and the job that cancels a closed pull request's macOS runs. The job-count
-  work owns those files.
+- The floor's per-suite setup steps and the checks that guard them, and the
+  job that cancels a closed pull request's macOS runs. The job-count work
+  owns those.
 - Which suites the floor runs. The list stays derived from the workflows.
 - Self-hosted runners or paid capacity. The floor stays on free hosted
   runners.
