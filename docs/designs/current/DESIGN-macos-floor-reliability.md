@@ -239,6 +239,26 @@ starts nothing, prints the commit and what it found, and exits 0. The wait
 has no cap of its own: each suite job is bounded by its timeout, and a
 person watching a release can stop the check.
 
+**Amendment: making room on the runners.** A release floor once waited more
+than seven hours behind pull request macOS jobs queued after it, so the check
+also frees runners for its own run. Right before it dispatches, and on each
+poll while the floor run or one of its jobs is queued, it cancels the
+unfinished `pull_request` runs of the floor workflows. The selection is
+`scripts/cancel-closed-pr-runs.sh`'s without the parts that name one pull
+request: event `pull_request` only, head branch not main, head repository
+this one, a floor workflow from `scripts/check-macos-floor-setup.sh
+--workflows`, and never `macos-floor.yml`. When the floor run finishes, and on
+any other exit, it re-runs each run it cancelled. It skips one whose
+workflow has a newer run on the same branch, since re-running the older
+run would cancel the newer one through its cancel-in-progress group. Cancelling and
+re-running only make room. A refused call there is a warning, as is a host
+without the `yq` v4 and `python3` the workflow list needs, and none of them
+changes an exit in the table. The check also never dispatches while a floor
+run it dispatched for another commit is unfinished; it waits for that run
+first. No workflow, trigger, permission or concurrency block changes. Whether
+the freed runners go to the floor's queued jobs stays unmeasured until the
+first release after this lands.
+
 #### Alternatives Considered
 
 - **A required status check on main.** Pull requests don't wait for macOS,
@@ -430,7 +450,11 @@ authorization boundary: anyone with a shell on the release host can set a
 variable. It can only pass a run with no failed suite, for the one commit it
 names. A failed suite has no confirmation. The check's dispatch and re-run
 use the releaser's own `gh` login, and it counts only runs of
-`macos-floor.yml` whose event is `workflow_dispatch`.
+`macos-floor.yml` whose event is `workflow_dispatch`. The same login cancels
+and re-runs other people's pull request runs of the floor workflows during a
+release. It touches only `pull_request` runs from this repository, off main,
+never a fork's, and gives back each one it cancelled unless a newer run has
+replaced it.
 
 ## Consequences
 
@@ -448,6 +472,8 @@ use the releaser's own `gh` login, and it counts only runs of
 - The retry waits for the watchdog's next run, up to four hours.
 - A scheduled run and a release run can still overlap and ask for six macOS
   jobs against five.
+- During a release, open pull requests lose their running floor jobs and
+  start them again from the beginning once the floor is done.
 - The job token's right to call `rerun-failed-jobs` from the watchdog is
   taken from GitHub's reference until the first lost job after merge.
 - Whether GitHub records a job stopped by `timeout-minutes` as `cancelled`

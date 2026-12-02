@@ -63,10 +63,13 @@
 # cancel, a failed read included. Cancelling and re-running only make room:
 # a call refused there is a warning, and never changes the check's exit.
 #
-# It never dispatches while an unfinished floor run it dispatched for another
-# commit (a dispatched run titled "macOS floor on <another full sha>") is
-# still running, as when main moved since an earlier pass. It waits for that
-# run to finish, then dispatches for the commit.
+# Stopping the check by hand exits through the same path, so the runs it
+# cancelled are re-run then too.
+#
+# It never dispatches while any dispatched floor run for another commit (a
+# run titled "macOS floor on <another full sha>", the title this check's own
+# dispatches get) is unfinished, as when main moved since an earlier pass. It
+# waits for that run to finish, then dispatches for the commit.
 #
 # With RELEASE_DRY_RUN=1 it starts nothing: no dispatch, no re-run and no
 # wait. It prints the commit and the run it found with its verdict (or its
@@ -192,18 +195,15 @@ RESTORED=""
 
 warn() { echo "release-floor-check: warning: $*" >&2; }
 
-# api <out> <args...>: gh api into <out>. Returns 0 on success, 3 when the
-# token is refused (403) or the run already finished (409), 1 otherwise; the
-# error goes to stderr either way. As in cancel-closed-pr-runs.sh.
+# api <out> <args...>: gh api into <out>; on failure the error goes to stderr
+# and it returns 1. Every failure here is a warning, a refusal (403), a run
+# already finished (409) or anything else alike.
 api() {
     local out=$1; shift
     if gh api "$@" >"$out" 2>"$T/err"; then
         return 0
     fi
     cat "$T/err" >&2
-    if grep -q 'HTTP 40[39]' "$T/err"; then
-        return 3
-    fi
     return 1
 }
 
@@ -301,9 +301,10 @@ restore_runs() {
 floor_queued() {
     local n
     case "$1" in queued|waiting|pending|requested) return 0 ;; in_progress) ;; *) return 1 ;; esac
-    n=$(gh api -X GET "repos/$R/actions/runs/$RUN/jobs" \
-        --jq '[.jobs[] | select(.status == "queued" or .status == "waiting" or .status == "pending")] | length' \
-        2>/dev/null) || return 1
+    gh api --paginate -X GET "repos/$R/actions/runs/$RUN/jobs" -f per_page=100 \
+        --jq '.jobs[] | select(.status == "queued" or .status == "waiting" or .status == "pending") | .id' \
+        >"$T/queued-jobs" 2>/dev/null || return 1
+    n=$(grep -c . "$T/queued-jobs")
     [ "${n:-0}" -gt 0 ] 2>/dev/null
 }
 
@@ -333,8 +334,8 @@ wait_for() {
     done
 }
 
-# other_run: an unfinished dispatched run titled for another full sha, one
-# this check started for an earlier commit, into RUN, RUN_STATUS and RUN_URL
+# other_run: an unfinished dispatched run titled for another full sha, as this
+# check's dispatch for an earlier commit is, into RUN, RUN_STATUS and RUN_URL
 # from the listing find_run left in $T/runs; RUN stays empty when there is none.
 other_run() {
     local line
@@ -372,11 +373,19 @@ read_verdict() {
     echo "Floor run $RUN_URL: verdict $verdict, attempt $attempt; failed: ${failed:-none}; not run: ${not_run:-none}"
 }
 
+OTHER_TITLE=""
+WAITED="" # the runs waited for, which a listing may still show unfinished
+
 find_run
 
 if [ "$DRY_RUN" = 1 ]; then
     if [ -z "$RUN" ]; then
-        echo "Dry run: found no dispatched floor run titled \"$TITLE\"; would dispatch one."
+        other_run
+        if [ -n "$RUN" ]; then
+            echo "Dry run: found no dispatched floor run titled \"$TITLE\"; floor run $RUN_URL (\"$OTHER_TITLE\") is still $RUN_STATUS, so it would wait for that run, then dispatch one."
+        else
+            echo "Dry run: found no dispatched floor run titled \"$TITLE\"; would dispatch one."
+        fi
     elif [ "$RUN_STATUS" != completed ]; then
         echo "Dry run: found floor run $RUN_URL, $RUN_STATUS; would wait for it."
     else
@@ -386,11 +395,9 @@ if [ "$DRY_RUN" = 1 ]; then
     exit 0
 fi
 
-OTHER_TITLE=""
-WAITED="" # the runs waited for, which a listing may still show unfinished
 while [ -z "$RUN" ]; do
-    # A floor run this check dispatched for another commit, still unfinished:
-    # wait for it rather than start a second floor beside it.
+    # A dispatched floor run for another commit, still unfinished: wait for
+    # it rather than start a second floor beside it.
     other_run
     [ -n "$RUN" ] || break
     echo "Floor run $RUN_URL (\"$OTHER_TITLE\") is still $RUN_STATUS; waiting for it to finish before dispatching on $SHA."

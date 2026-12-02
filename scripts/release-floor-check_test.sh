@@ -900,6 +900,15 @@ else
     fail "watchdog's run (rc=$RC): $OUT"
 fi
 
+fresh
+add 6 1 title="macOS floor on $OTHER_SHA" statuses=in_progress
+run RELEASE_DRY_RUN=1
+if [ "$RC" -eq 0 ] && ! posted && has "runs/6" && has "would wait for that run, then dispatch one"; then
+    pass "RELEASE_DRY_RUN=1 with an unfinished floor run for another commit says it would wait for it first"
+else
+    fail "dry run, other floor (rc=$RC): $OUT"
+fi
+
 # --- The commit is origin/main's head after a fetch --------------------------
 
 {

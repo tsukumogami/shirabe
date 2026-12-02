@@ -71,10 +71,11 @@ workflows, picked the way `scripts/cancel-closed-pr-runs.sh` picks them: never
 a push, schedule or dispatch run, never a run on main, never a fork's, and
 never `macos-floor.yml`. When the floor is done it re-runs each run it
 cancelled, unless a newer run of that workflow on that branch exists, and it
-does so on any exit, a failed one included. A refused cancel or re-run is a
-warning and never changes the check's exit. It also never dispatches while a
-floor run it dispatched for another commit is unfinished, as when main moved
-since an earlier pass: it waits for that run first.
+does so on any exit, a failed one or a person stopping the check included. A
+refused cancel or re-run is a warning and never changes the check's exit. It
+also never dispatches while any dispatched floor run for another commit is
+unfinished, as when main moved since an earlier pass: it waits for that run
+first.
 
 A call that fails stops the release with exit 1: a failed `git fetch`, a
 refused `gh` call for the floor run, or a run the verdict script can't read. The wait has no
