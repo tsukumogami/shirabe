@@ -3,7 +3,7 @@ name: Check plan scripts
 on:
   # The two paths lists below must match; edit both together.
   pull_request:
-    # ready_for_review runs the macOS leg a draft skipped.
+    # ready_for_review starts a Linux-only run like any other pull request event.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'skills/plan/scripts/**'
@@ -57,9 +57,11 @@ jobs:
   test-plan-scripts:
     strategy:
       matrix:
-        # No macOS leg while the pull request is a draft (shirabe#1300);
+        # No macOS leg on any pull request run, draft or ready: hosted macOS
+        # runners are scarce, so macOS runs after merge, on the push to main
+        # where this workflow has one and in macos-floor.yml before a release.
         # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

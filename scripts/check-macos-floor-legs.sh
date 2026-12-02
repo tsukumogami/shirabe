@@ -41,17 +41,25 @@
 #     ID, not the commit: a push run and a scheduled or dispatched run on one
 #     commit must not share a group. scripts/check-ci-layout.sh requires the
 #     same block of every pull-request workflow;
-#   - when that workflow runs on pull_request, each such job takes its runner
-#     from a matrix whose `os` is one of two expressions below, and every
-#     workflow's copy must match one of them exactly:
-#       - DRAFT_MATRIX drops macOS while the pull request is a draft. The
-#         pull_request trigger must then list the types in PR_TYPES, so
-#         ready_for_review starts the run that adds it back on the same head
-#         (shirabe#1300);
+#   - when that workflow runs on pull_request, no such job starts a macOS leg
+#     for a pull request, with one exception. Hosted macOS runners are scarce
+#     and shared, and pull request legs queued behind each other and held up
+#     unrelated work, so macOS is checked after merge instead: on the push to
+#     main, and in macos-floor.yml, which runs every floor suite daily and on
+#     the commit a release is cut from. Each such job takes its runner from a
+#     matrix whose `os` matches one of two expressions below exactly:
 #       - PUSH_ONLY_MATRIX drops macOS on every pull_request run, draft or
-#         ready, and keeps it on any other event, a push to main among them
-#         (shirabe#1342). No pull request run has a macOS leg to restart, so
-#         the trigger's types are not checked when every such job takes it.
+#         ready, and keeps it on any other event, a push to main among them.
+#         This is the rule. No pull request run has a macOS leg to restart,
+#         so the trigger's types are not checked for it;
+#       - SKILL_GATE_MATRIX is the exception, allowed only in
+#         check-skill-gate.yml, on a job that needs that workflow's
+#         skill-changes job: it keeps macOS on a pull request when
+#         skill-changes says the pull request is ready and changes skills/**,
+#         since the skill-gate slice is the gate a skill change has to pass.
+#         The pull_request trigger must then list the types in PR_TYPES, so
+#         ready_for_review starts the run that adds the macOS legs a draft
+#         skipped.
 #     These are the one copies of the two expressions.
 #
 # Not suite runs, so not checked: `bash -c`, and an installer piped into
@@ -125,7 +133,7 @@ for wf in "$@"; do
     fi
     rc=0
     python3 - "${wf#"$REPO_ROOT"/}" "$T/wf.json" "$T/registry.tsv" <<'PY' || rc=$?
-import json, re, sys
+import json, os, re, sys
 
 label, path, registry_path = sys.argv[1], sys.argv[2], sys.argv[3]
 with open(path) as fh:
@@ -204,20 +212,39 @@ CONCURRENCY = {
     "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
 }
 
-# The hosted macOS pool is small and shared, and a draft pull request's pushes
-# used to hold it while releases and pushes to main waited (shirabe#1300). A
-# draft runs only the Linux leg; marking it ready runs both legs on the same
-# head. A push, and a pull request that is not a draft, run both as before.
-DRAFT_MATRIX = (
-    "${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft"
-    " && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}")
-# A suite whose macOS leg runs on the push to main and in macos-floor.yml's
-# daily run, and on no pull request (shirabe#1342).
+# The hosted macOS pool is small and shared, and pull request legs queued
+# behind each other while the Linux legs finished in minutes. A suite's macOS
+# leg runs on the push to main and in macos-floor.yml, daily and before a
+# release, and on no pull request.
 PUSH_ONLY_MATRIX = (
     "${{ fromJSON(github.event_name == 'pull_request'"
     " && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}")
+# The one exception: check-skill-gate.yml's skill-gate slice keeps its macOS
+# leg on a ready pull request that changes skills/**, which the workflow's
+# skill-changes job reports as its `macos` output.
+SKILL_GATE_WORKFLOW = "check-skill-gate.yml"
+SKILL_CHANGES_JOB = "skill-changes"
+SKILL_GATE_MATRIX = (
+    "${{ fromJSON(github.event_name == 'pull_request'"
+    " && needs.skill-changes.outputs.macos != 'true'"
+    " && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}")
 # Naming any type replaces GitHub's default three, so they are listed too.
 PR_TYPES = ["opened", "synchronize", "reopened", "ready_for_review"]
+
+
+def needs_of(job):
+    needs = job.get("needs") or []
+    return [needs] if isinstance(needs, str) else list(needs)
+
+
+def skill_gate_exception(job):
+    """Whether this job may take SKILL_GATE_MATRIX: it is in
+    check-skill-gate.yml, needs skill-changes, and that job reports `macos`."""
+    changes = (wf.get("jobs") or {}).get(SKILL_CHANGES_JOB)
+    return (os.path.basename(label) == SKILL_GATE_WORKFLOW
+            and SKILL_CHANGES_JOB in needs_of(job)
+            and isinstance(changes, dict)
+            and "macos" in (changes.get("outputs") or {}))
 
 
 def pull_request_trigger(wf):
@@ -333,28 +360,34 @@ if suite_jobs and wf.get("concurrency") != CONCURRENCY:
 draft_problems = []
 on_pull_request, pr_types = pull_request_trigger(wf)
 if suite_jobs and on_pull_request:
-    push_only = 0
+    skill_gate_jobs = 0
     for job_name in suite_jobs:
         job = wf["jobs"][job_name]
         matrix = (job.get("strategy") or {}).get("matrix")
         os_expr = matrix.get("os") if isinstance(matrix, dict) else None
-        if (os_expr not in (DRAFT_MATRIX, PUSH_ONLY_MATRIX)
-                or job.get("runs-on") != "${{ matrix.os }}"):
+        from_matrix = job.get("runs-on") == "${{ matrix.os }}"
+        if from_matrix and os_expr == PUSH_ONLY_MATRIX:
+            continue
+        if from_matrix and os_expr == SKILL_GATE_MATRIX and skill_gate_exception(job):
+            skill_gate_jobs += 1
+        else:
             draft_problems.append(
-                f"{label}: draft: job {job_name} runs shell suites on macOS for a draft pull "
-                "request; take the runner from the matrix (runs-on: ${{ matrix.os }}) with\n"
-                f"      os: {DRAFT_MATRIX}\n"
-                "    so the macOS leg waits until the pull request is ready, or with\n"
+                f"{label}: pull request: job {job_name} can run shell suites on macOS for a "
+                "pull request; take the runner from the matrix (runs-on: ${{ matrix.os }}) "
+                "with\n"
                 f"      os: {PUSH_ONLY_MATRIX}\n"
-                "    so it runs on the push to main and never on a pull request")
-        elif os_expr == PUSH_ONLY_MATRIX:
-            push_only += 1
+                "    so the macOS leg runs on the push to main and in macos-floor.yml, and "
+                "never on a pull request. Only " + SKILL_GATE_WORKFLOW + "'s skill-gate "
+                "slice, on a job that needs " + SKILL_CHANGES_JOB + ", may keep it with\n"
+                f"      os: {SKILL_GATE_MATRIX}")
+    # Only the skill-gate exception has a macOS leg for ready_for_review to
+    # start; a push-only job has none, so its trigger's types are not checked.
     missing = [t for t in PR_TYPES if t not in (pr_types or [])]
-    if missing and push_only < len(suite_jobs):
+    if missing and skill_gate_jobs:
         draft_problems.append(
-            f"{label}: draft: the pull_request trigger lacks {', '.join(missing)}; list\n"
+            f"{label}: pull request: the pull_request trigger lacks {', '.join(missing)}; list\n"
             f"      types: [{', '.join(PR_TYPES)}]\n"
-            "    so marking a draft ready runs the macOS leg it skipped")
+            "    so marking a draft ready runs the skill-gate macOS legs it skipped")
 
 for job_name, name, command, why in violations:
     print(f"{label}: job {job_name}: step \"{name}\": {command}")
