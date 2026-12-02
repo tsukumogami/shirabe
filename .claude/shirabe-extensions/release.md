@@ -64,7 +64,8 @@ confirmation. A red run stays red until a person re-runs its failed jobs on
 GitHub, and the check then reads that run's newest attempt.
 
 The floor shares the hosted macOS runners with every open pull request, and
-pull request runs queued before it take them first. So just before it
+pull request jobs, even ones queued after it, can take them first. So just
+before it
 dispatches, and on each poll while the floor run or one of its jobs is
 queued, the check cancels the unfinished `pull_request` runs of the floor
 workflows, picked the way `scripts/cancel-closed-pr-runs.sh` picks them: never

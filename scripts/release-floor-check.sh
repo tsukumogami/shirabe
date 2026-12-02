@@ -44,7 +44,8 @@
 # macos-floor.yml, and a person watching a release can stop the check.
 #
 # A release's floor competes for the same hosted macOS runners as every open
-# pull request, and pull request runs queued before it take them first. So
+# pull request, and pull request jobs, even ones queued after it, can take them
+# first. So
 # right before it dispatches, and on each poll while the floor run is queued
 # or has a queued job, the check cancels the unfinished pull_request runs of
 # the floor workflows, with the selection scripts/cancel-closed-pr-runs.sh

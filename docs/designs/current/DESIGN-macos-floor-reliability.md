@@ -253,8 +253,8 @@ workflow has a newer run on the same branch, since re-running the older
 run would cancel the newer one through its cancel-in-progress group. Cancelling and
 re-running only make room. A refused call there is a warning, as is a host
 without the `yq` v4 and `python3` the workflow list needs, and none of them
-changes an exit in the table. The check also never dispatches while a floor
-run it dispatched for another commit is unfinished; it waits for that run
+changes an exit in the table. The check also never dispatches while any
+dispatched floor run for another commit is unfinished; it waits for that run
 first. No workflow, trigger, permission or concurrency block changes. Whether
 the freed runners go to the floor's queued jobs stays unmeasured until the
 first release after this lands.
