@@ -17,8 +17,9 @@ name: Cancel a closed pull request's macOS runs
 # The workflows it covers are the ones scripts/check-macos-floor-setup.sh
 # --workflows lists, the same parse that gives macos-floor.yml its suites, so
 # a new floor workflow is covered without an edit here. The guards (only
-# pull_request runs of this PR's branch and commits, never main, never
-# macos-floor.yml, never another PR's run, never this run) are in
+# pull_request runs of this PR's branch and commits created before it closed,
+# never main, never macos-floor.yml, never another PR's run, never this run)
+# are in
 # scripts/cancel-closed-pr-runs.sh, and its harness pins each one.
 #
 # pull_request, not pull_request_target: a fork PR's token is read-only, so
@@ -92,6 +93,9 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Only runs created before this moment are the closed PR's; a PR
+          # reopened at once starts runs of its own after it.
+          PR_CLOSED_AT: ${{ github.event.pull_request.closed_at }}
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: scripts/cancel-closed-pr-runs.sh
