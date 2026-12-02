@@ -564,8 +564,8 @@ design was first written with the four-slice workflow as its choice.
 - One job is added. A new workflow, `macos-floor-pr.yml`, triggers on
   `opened`, `synchronize`, `reopened` and `ready_for_review` and has one
   job, `macos-smoke`, with a job-level condition that the pull request is
-  not a draft. It installs tsuku and koto, builds `shirabe`, runs
-  `cargo test --workspace`, and calls `check-bash-floor.sh --backend system`
+  not a draft. It installs tsuku and koto, builds `shirabe`, and calls
+  `check-bash-floor.sh --backend system`
   on the hooks list and on a smoke floor list that names the scripts of the
   skill-session and koto-open suites. Those two suites run on macOS today
   with no koto on the host, so their engine cases skip; the smoke job is
