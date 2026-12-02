@@ -941,12 +941,20 @@ else
     fail "check-release-scripts.yml's paths lists differ or miss a path"
 fi
 
-step=$(grep -B 2 -xF '        run: bash scripts/release-floor-check_test.sh' "$WORKFLOW")
-if grep -qxF "        if: runner.os == 'Linux'" <<<"$step" \
-    && [ "$(grep -cF 'release-floor-check_test.sh' <<<"$(grep -F 'run:' "$WORKFLOW")")" = 1 ]; then
-    pass "the Linux leg of check-release-scripts.yml has one step that runs this harness"
+# On Linux the harness is an entry of the static-checks list; the workflow is
+# the macOS leg alone and runs it only through the bash 3.2 floor.
+STATIC_LIST="$REPO_ROOT/scripts/ci/static-checks.list"
+entry=$(grep -E '^test-release-scripts@release-floor-check \|' "$STATIC_LIST")
+ok=1
+for p in scripts/release-floor-check.sh scripts/release-floor-check_test.sh scripts/macos-floor-verdict.sh; do
+    grep -qF ",$p," <<<"$entry" || ok=""
+done
+if [ -n "$ok" ] && [ "$(grep -c . <<<"$entry")" = 1 ] \
+    && grep -qE '\| bash scripts/release-floor-check_test\.sh$' <<<"$entry" \
+    && ! grep -F 'run:' "$WORKFLOW" | grep -qF 'release-floor-check_test.sh'; then
+    pass "scripts/ci/static-checks.list has one entry that runs this harness on Linux, on the check, its test and the verdict script"
 else
-    fail "check-release-scripts.yml has no Linux step running this harness, or more than one"
+    fail "static-checks.list has no entry running this harness on those paths, or check-release-scripts.yml runs it directly"
 fi
 
 events=$(sed -n '/^on:$/,/^env:$/p' "$WORKFLOW" | grep -E '^  [a-z_]+:' | tr -d ' \n')
