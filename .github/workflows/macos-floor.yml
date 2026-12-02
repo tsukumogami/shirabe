@@ -48,9 +48,10 @@ name: macOS floor
 # suite's job took under two minutes in every completed scheduled or
 # dispatched run read for it. The folded job's setup is every tool its suites
 # need, and a suite whose own job has a step setup-suites has no input for
-# stays out of it. Its one floor call runs the suites in turn, and its log,
-# its summary and an error annotation per failed suite name each suite's
-# result, so scripts/macos-floor-verdict.sh still reads a result per suite.
+# stays out of it. Its one floor call runs the suites in turn, its log and
+# its summary name each suite's result, and an error annotation names the
+# failed ones, so scripts/macos-floor-verdict.sh still reads a result per
+# suite.
 
 # The ref is in the run's name so a dispatcher can find its own run. Two
 # scripts find a run by this title: scripts/macos-floor-watchdog.sh takes a
@@ -224,9 +225,12 @@ jobs:
 
   # The short suites, one after another on one runner. The floor call runs
   # every suite even after one fails; its log has a result line per suite, its
-  # summary a row per suite, and a failed suite an error annotation titled
-  # "bash 3.2 floor: <suite>", which scripts/macos-floor-verdict.sh reads to
-  # name it. The job's name is the one that script looks for.
+  # summary a row per suite, and one error annotation titled
+  # "bash 3.2 floor: failed suites" names the suites that failed, which
+  # scripts/macos-floor-verdict.sh reads. The job's name is the one that
+  # script looks for. It runs beside the floor matrix's three, so the run
+  # holds four macOS runners at most, for the folded job's few minutes,
+  # where it held three for each of these suites' jobs before.
   folded:
     needs: suites
     if: needs.suites.outputs.folded != ''

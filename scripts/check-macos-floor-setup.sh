@@ -29,8 +29,12 @@
 # tools its inputs turn on, koto counting as tsuku, koto and the floor
 # assertion. Any other step is a step, compared by everything but its name
 # and condition. Two setups match when they have the same tools and the same
-# steps in the same order; where a tool step stood among the steps is not
-# compared.
+# steps in the same order. Where a tool step stood among the steps is not
+# compared, since setup-suites installs its tools in an order of its own and
+# macos-floor.yml can't interleave them with copied steps. The cargo cache's
+# key is not compared either: setup-suites keys every job's cache on
+# Cargo.lock, while the suites' own jobs spell the key their own ways
+# (`Cargo.lock`, `**/Cargo.lock`) for the one lock file the repository has.
 #
 # macos-floor.yml has two jobs whose floor call names its suites at run time:
 # `floor`, whose matrix runs a suite per job, and the folded job, with no
@@ -50,9 +54,7 @@
 # The folded job's setup applies to all its suites, so it takes no `if` and
 # no per-suite input. Its tools must be every tool its suites' own jobs
 # install, and no more; a suite whose own job has a step that isn't a tool
-# can't be folded, since the job would give that step to every suite. At
-# most FOLD_MAX suites are folded: a failed folded suite is named by an error
-# annotation, and GitHub keeps ten error annotations per step.
+# can't be folded, since the job would give that step to every suite.
 #
 # For every suite, the env its job's floor step sees (its own, the job's and
 # the workflow's) must hold every variable the suite's own floor step sees,
@@ -108,9 +110,6 @@
 #   CHECK_MACOS_FLOOR_SETUP_FLOOR_ONLY
 #                                 the floor-only suites, space-separated, in
 #                                 place of the recorded ones (the tests)
-#   CHECK_MACOS_FLOOR_SETUP_FOLD_MAX
-#                                 the most suites the folded job may run, in
-#                                 place of 10 (the tests)
 #
 # Requires mikefarah yq v4 (to read the YAML) and python3.
 #
@@ -180,9 +179,6 @@ FLOOR_ONLY_SUITES = ("deliver", "jev-withhold", "offload-baseline", "plan", "rul
 override = os.environ.get("CHECK_MACOS_FLOOR_SETUP_FLOOR_ONLY")
 if override is not None:
     FLOOR_ONLY_SUITES = tuple(override.split())
-# The most suites the folded job may run: each failed one is named by an
-# error annotation, and GitHub keeps ten of those per step.
-FOLD_MAX = int(os.environ.get("CHECK_MACOS_FLOOR_SETUP_FOLD_MAX") or 10)
 # check-macos-floor-legs.sh's FLOOR_ONLY_MATRIX and FLOOR_ONLY_IF; a change to
 # either belongs in both files.
 FLOOR_ONLY_MATRIX = (
@@ -476,9 +472,6 @@ for stale in sorted(set(fold_list) - set(suites)):
     problems.append((stale, "is in FLOOR_FOLDED_SUITES, but no workflow runs it on the macOS floor"))
 folded = sorted(set(fold_list) & set(suites))
 alone = sorted(set(suites) - set(folded))
-if len(folded) > FOLD_MAX:
-    problems.append(("(folded)", f"{len(folded)} suites are folded, more than {FOLD_MAX}: a failed "
-                     "folded suite is named by an error annotation, and GitHub keeps ten per step"))
 
 
 def job_setup(job_name, job, floor_at, runs, per_suite):

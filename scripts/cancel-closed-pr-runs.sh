@@ -31,7 +31,8 @@
 #   - it was created before the PR closed (PR_CLOSED_AT, the event's
 #     closed_at). A PR closed and at once reopened starts new runs on the same
 #     branch and commits, and those belong to the reopened PR: a run created at
-#     the close's second or later is left alone;
+#     the close's second or later is left alone, and so is a run the API
+#     lists with no creation time, the safe side;
 #   - it is not this run.
 #
 # A fork PR's token is read-only, so for a head repository other than this one

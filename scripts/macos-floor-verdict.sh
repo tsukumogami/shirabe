@@ -28,10 +28,12 @@
 # "macOS floor (folded)". Its suites are the ones the suites job's notice
 # annotation titled "macOS floor: folded" lists, and the job's result, by the
 # same rule, is each one's: passed, or not run. When the job failed, a suite
-# is failed when the job has an error annotation titled
-# "bash 3.2 floor: <suite>" (scripts/check-bash-floor.sh writes one per
-# failed suite) and passed otherwise; a failed job with no such annotation
-# for any of its suites (its setup failed, or it timed out) fails them all.
+# is failed when the job's error annotation titled
+# "bash 3.2 floor: failed suites" names it (scripts/check-bash-floor.sh
+# writes that one annotation, naming every failed suite, so GitHub's ten
+# error annotations per step never crowd one out) and passed otherwise; a
+# failed job whose annotation names none of its suites, or that has none (its
+# setup failed, or it timed out), fails them all.
 # When the suites job left no list, the folded job counts as one suite named
 # `folded`, unless it was skipped, which folds nothing.
 #
@@ -71,11 +73,11 @@ die() { echo "macos-floor-verdict: $*" >&2; exit 2; }
 JOB_PREFIX="macOS floor: "
 TIMEOUT_SECONDS=5400
 # The folded job, the suites job's annotation listing its suites, and the
-# title prefix of the annotation scripts/check-bash-floor.sh writes for a
-# failed suite. macos-floor.yml writes the first two.
+# title of the annotation scripts/check-bash-floor.sh writes naming the
+# failed suites. macos-floor.yml writes the first two.
 FOLDED_JOB="macOS floor (folded)"
 FOLD_TITLE="macOS floor: folded"
-FAILED_TITLE="bash 3.2 floor: "
+FAILED_TITLE="bash 3.2 floor: failed suites"
 
 [ "$#" -eq 1 ] || die "usage: macos-floor-verdict.sh <run-id>"
 RUN=$1
@@ -147,18 +149,19 @@ if [ -n "$folded_job" ]; then
     fi
     : >"$T/fold-failed"
     if [ "$fold_result" = failed ] && [ -n "$fold_list" ]; then
+        # The failed suites the annotation names, one per line.
         annotations "$(jq -r '.id' <<<"$folded_job")" \
-            "select(.annotation_level == \"failure\") | .title // empty" \
+            "select(.annotation_level == \"failure\" and .title == \"$FAILED_TITLE\") | .message | split(\" \")[] | select(. != \"\")" \
             "$T/fold-failed" || die "could not read the annotations of run $RUN's folded job"
     fi
     named=0
     for s in $fold_list; do
-        grep -qxF "$FAILED_TITLE$s" "$T/fold-failed" && named=1
+        grep -qxF "$s" "$T/fold-failed" && named=1
     done
     for s in $fold_list; do
         r=$fold_result
         if [ "$fold_result" = failed ] && [ "$named" = 1 ] \
-            && ! grep -qxF "$FAILED_TITLE$s" "$T/fold-failed"; then
+            && ! grep -qxF "$s" "$T/fold-failed"; then
             r=passed
         fi
         jq -n -c --arg s "$s" --arg r "$r" '{suite: $s, result: $r}' >>"$T/fold"

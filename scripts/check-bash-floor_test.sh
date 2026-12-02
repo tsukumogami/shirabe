@@ -852,10 +852,13 @@ echo reader >>"$FLOOR_STDIN_MARKS"
 EOF
 echo 'echo second >>"$FLOOR_STDIN_MARKS"' >"$STDIN_REPO/scripts/stdin-second.sh"
 echo 'echo third >>"$FLOOR_STDIN_MARKS"' >"$STDIN_REPO/scripts/stdin-third.sh"
-# A suite whose one harness fails, for a run of several suites.
+# Two suites whose one harness fails, for a run of several suites.
 printf '%s\n' 'workflow: .github/workflows/none.yml' scripts/failing-one.sh \
     >"$STDIN_REPO/scripts/bash-floor/failing.list"
 echo 'echo failing >>"$FLOOR_STDIN_MARKS"; exit 1' >"$STDIN_REPO/scripts/failing-one.sh"
+printf '%s\n' 'workflow: .github/workflows/none.yml' scripts/failing-two.sh \
+    >"$STDIN_REPO/scripts/bash-floor/failing-too.list"
+echo 'echo failing-too >>"$FLOOR_STDIN_MARKS"; exit 1' >"$STDIN_REPO/scripts/failing-two.sh"
 
 # The slice fixtures: four harnesses that record their name and the slice they
 # see. `slice` is sliced, `slice-pass` passes its slice through, and
@@ -964,32 +967,34 @@ test_a_suite_that_runs_short_fails() {
 #
 # macos-floor.yml's folded job runs several suites in one floor call. Every
 # suite still runs after one fails, the log has one result line per suite,
-# the step summary gets a table of the suites, and under GitHub Actions each
-# failed suite, and only a failed one, gets an error annotation naming it,
-# which scripts/macos-floor-verdict.sh reads.
+# the step summary gets a table of the suites, and under GitHub Actions one
+# error annotation names the failed suites, and only those, which
+# scripts/macos-floor-verdict.sh reads. One annotation, however many fail:
+# GitHub keeps ten error annotations per step.
 test_a_run_of_several_suites_names_each_result() {
-    local name="a run of several suites names each suite's result in the log, the summary and an annotation per failed suite"
+    local name="a run of several suites names each suite's result in the log, the summary and one annotation naming the failed suites"
     local summary="$STUB_ROOT/several-summary.md"
     rm -f "$STDIN_MARKS" "$summary"
     STDIN_RC=0
     STDIN_OUT=$(env -u SHIRABE_FLOOR_REQUIRE_ROOTLESS -u SUITE_SLICE -u SUITE_SLICE_COSTS \
         GITHUB_ACTIONS=true GITHUB_STEP_SUMMARY="$summary" FLOOR_STDIN_MARKS="$STDIN_MARKS" \
-        "$STDIN_REPO/scripts/check-bash-floor-system.sh" --backend system failing stdin </dev/null 2>&1) \
+        "$STDIN_REPO/scripts/check-bash-floor-system.sh" --backend system failing stdin failing-too </dev/null 2>&1) \
         || STDIN_RC=$?
-    if [ "$STDIN_RC" -ne 1 ] || [ "$(stdin_marks)" != "failing reader second third " ]; then
+    if [ "$STDIN_RC" -ne 1 ] || [ "$(stdin_marks)" != "failing reader second third failing-too " ]; then
         fail "$name" "marks: $(stdin_marks) (exit $STDIN_RC): $STDIN_OUT"
         return
     fi
     case "$STDIN_OUT" in
-        *"check-bash-floor: suite failing: failed"*"check-bash-floor: suite stdin: passed"*) ;;
+        *"check-bash-floor: suite failing: failed"*"check-bash-floor: suite stdin: passed"*"check-bash-floor: suite failing-too: failed"*) ;;
         *) fail "$name" "no result line per suite: $STDIN_OUT"; return ;;
     esac
-    if ! grep -qxF "::error title=bash 3.2 floor: failing::failing failed on the bash 3.2 floor" <<<"$STDIN_OUT" \
-        || grep -qF "title=bash 3.2 floor: stdin" <<<"$STDIN_OUT"; then
-        fail "$name" "not one annotation for the failed suite alone: $STDIN_OUT"
+    if [ "$(grep -c '^::error' <<<"$STDIN_OUT")" -ne 1 ] \
+        || ! grep -qxF "::error title=bash 3.2 floor: failed suites::failing failing-too" <<<"$STDIN_OUT"; then
+        fail "$name" "not one annotation naming the failed suites alone: $STDIN_OUT"
         return
     fi
     if ! grep -q '^| failing | failed | [0-9]* |$' "$summary" 2>/dev/null \
+        || ! grep -q '^| failing-too | failed | [0-9]* |$' "$summary" \
         || ! grep -q '^| stdin | passed | [0-9]* |$' "$summary"; then
         fail "$name" "the summary has no row per suite: $(cat "$summary" 2>/dev/null)"
         return

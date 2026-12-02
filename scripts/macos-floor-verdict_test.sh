@@ -407,8 +407,8 @@ fi
 
 # --- The folded job ---
 # The suites that take under two minutes run in one job. The suites job's
-# notice lists them; the folded job's error annotations name the ones that
-# failed.
+# notice lists them; the folded job's one failed-suites error annotation
+# names the ones that failed.
 
 fresh
 build 40
@@ -429,18 +429,19 @@ fresh
 build 41
 suite plan success
 folded failure
-fold_list "comp explore release"
-annotate "macOS floor (folded)" failure "bash 3.2 floor: explore" "explore failed on the bash 3.2 floor"
-annotate "macOS floor (folded)" warning "bash 3.2 floor: comp" "a warning is not a failure"
+fold_list "comp explore release skill-session"
+annotate "macOS floor (folded)" failure "bash 3.2 floor: failed suites" "explore skill-session"
+annotate "macOS floor (folded)" warning "bash 3.2 floor: failed suites" "comp"
+annotate "macOS floor (folded)" failure "Process completed with exit code 1." "release"
 verdict 41
-show "a folded job with one failed suite, verdict:"
+show "a folded job with two failed suites, verdict:"
 if [ "$RC" -eq 0 ] && is "verdict=red
-failed=explore
+failed=explore skill-session
 not_run=
 attempt=1"; then
-    pass "a failed folded job names the suite its error annotation names, and passes the others"
+    pass "a failed folded job fails the suites its failed-suites error annotation names, and passes the others"
 else
-    fail "folded, one failed (rc=$RC): $OUT $ERR"
+    fail "folded, two failed (rc=$RC): $OUT $ERR"
 fi
 
 fresh
@@ -549,7 +550,7 @@ build 49
 suite plan success
 folded failure
 fold_list "comp explore"
-annotate "macOS floor (folded)" failure "bash 3.2 floor: comp"
+annotate "macOS floor (folded)" failure "bash 3.2 floor: failed suites" "comp"
 issue 7
 report 49
 if [ "$RC" -eq 0 ] && [ "$(count commented-on)" -eq 1 ] \
@@ -763,7 +764,7 @@ fi
 # check-bash-floor.sh's annotation title.
 if job_block "$FLOOR_YML" folded | grep -qxF "    name: 'macOS floor (folded)'" \
     && grep -qF 'echo "::notice title=macOS floor: folded::$folded"' "$FLOOR_YML" \
-    && grep -qF '::error title=bash 3.2 floor: $suite::' "$SCRIPT_DIR/check-bash-floor.sh"; then
+    && grep -qF '::error title=bash 3.2 floor: failed suites::' "$SCRIPT_DIR/check-bash-floor.sh"; then
     pass "the folded job's name, the suites job's notice and the failed-suite annotation are the ones the rule reads"
 else
     fail "macos-floor.yml's folded job name, its notice, or check-bash-floor.sh's annotation title changed without the rule"

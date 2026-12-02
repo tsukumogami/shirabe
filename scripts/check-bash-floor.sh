@@ -76,9 +76,10 @@
 #                                   No harness sees the variable. A run of
 #                                   more than one suite adds a table of the
 #                                   suites, one row each with its result.
-#   GITHUB_ACTIONS                  true under GitHub Actions: each failed
-#                                   suite also gets an error annotation titled
-#                                   "bash 3.2 floor: <suite>"
+#   GITHUB_ACTIONS                  true under GitHub Actions: a run with a
+#                                   failed suite also gets one error
+#                                   annotation, titled "bash 3.2 floor: failed
+#                                   suites", naming them
 #   SHIRABE_FLOOR_IMAGE             override the container image tag that gets
 #                                   built
 #   SHIRABE_BIN                     a shirabe binary to inject instead of
@@ -910,19 +911,23 @@ fi
 
 # Each suite's result, so a run of several suites in one job (macos-floor.yml's
 # folded job) names every suite and how it ended, not only the harnesses. The
-# log gets one line per suite. Under GitHub Actions a failed suite also gets an
-# error annotation titled "bash 3.2 floor: <suite>", which
+# log gets one line per suite. Under GitHub Actions a run with a failed suite
+# also gets one error annotation titled "bash 3.2 floor: failed suites" whose
+# message is the failed suites, space-separated, which
 # scripts/macos-floor-verdict.sh reads to name the failed suites of the folded
-# job; and with a step summary and more than one suite, a table of the suites
-# goes in it under the harnesses'.
+# job. One annotation rather than one per suite: GitHub keeps ten error
+# annotations per step, and the step's own exit-code error counts among them,
+# so per-suite annotations could crowd one out however few suites fail. And
+# with a step summary and more than one suite, a table of the suites goes in
+# it under the harnesses'.
 echo ""
 printf '%s' "$SUITE_RESULTS" | while read -r suite result secs; do
     [ -n "$suite" ] || continue
     echo "check-bash-floor: suite $suite: $result (${secs}s)"
-    if [ "$result" = failed ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
-        echo "::error title=bash 3.2 floor: $suite::$suite failed on the bash 3.2 floor"
-    fi
 done
+if [ -n "$FAILED" ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+    echo "::error title=bash 3.2 floor: failed suites::${FAILED# }"
+fi
 if [ -n "$STEP_SUMMARY" ] && [ "$(printf '%s' "$SUITE_RESULTS" | grep -c .)" -gt 1 ]; then
     {
         echo ""

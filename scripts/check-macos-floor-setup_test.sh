@@ -162,6 +162,15 @@ if [ "$RC" -eq 0 ]; then
 else
     fail "copied step (rc=$RC): $OUT"
 fi
+cp "$CASE/macos-floor.yml" "$CASE/copied-step.yml.keep"
+edit macos-floor.yml "s/if: matrix.suite == 'other'/if: matrix.suite == 'other' || matrix.suite == 'gone'/"
+check
+if [ "$RC" -eq 1 ] && has "suite gone: step \"Extra\" names a suite no workflow runs"; then
+    pass "  ... and a copied step's condition naming a suite no workflow runs fails"
+else
+    fail "copied step, stale suite (rc=$RC): $OUT"
+fi
+cp "$CASE/copied-step.yml.keep" "$CASE/macos-floor.yml"
 edit macos-floor.yml "s/if: matrix.suite == 'other'/if: runner.os == 'macOS'/"
 check
 if [ "$RC" -eq 1 ] && has "is not matrix.suite == '<suite>' clauses joined by ||"; then
@@ -293,16 +302,10 @@ fi
 fresh
 yq -i '.env.FLOOR_FOLDED_SUITES = "short other"' "$CASE/macos-floor.yml"
 check
-OUT_TWO=$OUT
-RC_TWO=$RC
-CHECK_MACOS_FLOOR_SETUP_FOLD_MAX=1
-export CHECK_MACOS_FLOOR_SETUP_FOLD_MAX
-check
-unset CHECK_MACOS_FLOOR_SETUP_FOLD_MAX
-if [ "$RC_TWO" -eq 0 ] && [ "$RC" -eq 1 ] && has "2 suites are folded, more than 1"; then
-    pass "more folded suites than the annotation limit allows fails"
+if [ "$RC" -eq 0 ] && has "1 in a job each and 2 in the folded job"; then
+    pass "folding a second suite with no setup of its own passes"
 else
-    fail "fold limit (rc=$RC_TWO then $RC): $OUT_TWO / $OUT"
+    fail "two folded (rc=$RC): $OUT"
 fi
 
 fresh
