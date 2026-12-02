@@ -6003,9 +6003,9 @@ deferral in Part 2, under a `Verification` heading, with the three lines
 `Reason: ` followed by the `verification_deferral` value verbatim, and that
 hosted CI is the build of record for this change.
 
-A run whose plan resolved none (`run-verification.sh --resolved --session
-{{SESSION_NAME}}` prints `none`: no verification map, no pull-request workflow
-that reaches the change, no test entry point) verified nothing, and the body says
+A run whose plan resolved none (`run-verification.sh --resolved` prints `none`
+for this session: no verification map, no pull-request workflow that reaches
+the change, no test entry point) verified nothing, and the body says
 so under either setting, on a line of its own in the Verification section:
 
 ```text

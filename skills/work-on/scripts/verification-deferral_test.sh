@@ -289,7 +289,8 @@ case "$ZON" in
     *) fail "ci_monitor's exit-5 edge: [$ZON]" ;;
 esac
 OPEN=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "ci_monitor" && $3 ~ /ci_outcome: failing_/')
-if [ -n "$OPEN" ] && ! printf '%s\n' "$OPEN" | grep -v 'gates.zero_checks_route.exit_code: 0;' | grep -q .; then
+UNGUARDED=$(grep -v 'gates.zero_checks_route.exit_code: 0;' <<<"$OPEN")
+if [ -n "$OPEN" ] && [ -z "$UNGUARDED" ]; then
     pass "ci_monitor's failing_* evidence edges need zero_checks_route 0"
 else
     fail "a failing_* edge without zero_checks_route 0: [$OPEN]"

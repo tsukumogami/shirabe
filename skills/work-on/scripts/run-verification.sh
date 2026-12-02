@@ -1846,10 +1846,10 @@ nomap_entry_point() {
 }
 
 # nomap_map <argv>: a map whose one command, ENTRY_ID, runs <argv> as the
-# default for every changed path.
+# default for every changed path. The library builds it, since the map's
+# schema is the library's alone.
 nomap_map() {
-    jq -nc --arg id "$ENTRY_ID" --argjson argv "$1" \
-        '{schema: "shirabe-verification-map/v1", commands: {($id): {run: $argv}}, entries: [], default: [$id]}'
+    verification_map_single "$ENTRY_ID" "$1"
 }
 
 # plan_nomap <why>: the three cases, for a plan with no map or a map that
