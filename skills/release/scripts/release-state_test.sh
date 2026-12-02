@@ -574,6 +574,19 @@ RC=0
 (cd "$NAMED" && PATH="$TOOLS_KOTO:$SYS_PATH" "$BASH_BIN" "$RS" membership named-bad HEAD) >"$T/stdout" 2>"$T/stderr" || RC=$?
 assert_eq "a commit that is not a full sha is refused as usage" "64" "$RC"
 
+# A prerelease and its final release on a later commit: the final release is
+# the previous release, not the rc, which git's default version sort ranks
+# above it.
+gn commit -q --allow-empty -m "feat: f (#5)"
+gn tag v0.4.0-rc.1
+gn commit -q --allow-empty -m "feat: g (#6)"
+gn tag v0.4.0
+gn commit -q --allow-empty -m "feat: h (#7)"
+nrs named-prerelease
+assert_eq "a final release sorts above its rc: exits 0" "0" "$RC"
+assert_eq "a final release sorts above its rc: the range starts at the final release" "v0.4.0..HEAD" "$(nget named-prerelease work/range)"
+assert_eq "a final release sorts above its rc: only the later pull request is in the range" "7" "$(nget named-prerelease work/prs)"
+
 # membership outside a git work tree is refused.
 NOREPO="$T/norepo"
 mkdir -p "$NOREPO"

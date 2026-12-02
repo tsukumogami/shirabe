@@ -247,8 +247,10 @@ cmd_membership() {
     # first parent is. The second case is a release cut from a named commit
     # after the branch moved: that tag sits off the branch and only its parent
     # is on it. release.yml's "Resolve release commit" step uses the same rule.
+    # versionsort.suffix=- sorts a prerelease (v1.0.0-rc.1) below its final
+    # release (v1.0.0); git's default puts it above.
     last_tag=""
-    for t in $(git tag --list 'v*' --sort=-v:refname); do
+    for t in $(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname); do
         tc=$(git rev-parse -q --verify "$t^{commit}") || continue
         if git merge-base --is-ancestor "$tc" "$rel_sha"; then
             last_tag="$t"
