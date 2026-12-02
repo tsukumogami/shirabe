@@ -39,8 +39,9 @@ own macOS result is often never reported. The `macos-floor.yml` run is the
 only macOS check after merge.
 
 The `scripts/release-floor-check.sh` check runs every floor suite on the
-commit the release is cut from. It fetches `origin/main` and takes its head's
-full sha, then reads the newest dispatched run of `macos-floor.yml` titled
+commit the release is cut from. When `/release` got `--commit`, that is the
+full sha in `RELEASE_COMMIT`; otherwise the check fetches `origin/main` and
+takes its head's full sha. It then reads the newest dispatched run of `macos-floor.yml` titled
 `macOS floor on <full sha>`. When the commit has no such run it dispatches
 one with `ref=<full sha>`; it never dispatches a second run for a commit that
 has one. It waits for the run and reads it by the rule the floor's own report

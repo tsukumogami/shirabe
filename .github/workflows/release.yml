@@ -230,17 +230,17 @@ jobs:
           # or when its parent is (a release cut from a named commit after ref
           # had moved). This is the same rule release-state.sh uses to find the
           # previous release.
+          # tag_reaches <tag> <commit>: the tagged commit, or its first parent,
+          # is an ancestor of <commit>.
+          tag_reaches() {
+            local parent
+            git merge-base --is-ancestor "$1" "$2" && return 0
+            parent=$(git rev-parse -q --verify "$1^{commit}^1") || return 1
+            git merge-base --is-ancestor "$parent" "$2"
+          }
           LATER=""
           for T in $(git tag --list 'v*'); do
-            if git merge-base --is-ancestor "$T" "$TIP"; then
-              ANCHOR="$T"
-            elif PARENT=$(git rev-parse -q --verify "$T^{commit}^1") \
-                && git merge-base --is-ancestor "$PARENT" "$TIP"; then
-              ANCHOR="$PARENT"
-            else
-              continue
-            fi
-            if ! git merge-base --is-ancestor "$ANCHOR" "$COMMIT"; then
+            if tag_reaches "$T" "$TIP" && ! tag_reaches "$T" "$COMMIT"; then
               LATER="$LATER $T"
             fi
           done

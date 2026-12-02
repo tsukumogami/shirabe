@@ -13,7 +13,7 @@
 #
 # Usage:
 #   release-state.sh topic
-#   release-state.sh membership <topic>
+#   release-state.sh membership <topic> [<commit>]
 #   release-state.sh read <topic> <range|prs|unattributed|notes|head>
 #   release-state.sh version <value>
 #   release-state.sh go <topic> [--unresolved]
@@ -37,15 +37,22 @@
 #   membership   in the live release-<topic>, from the git repository in the
 #             current directory, computes what the release contains and writes
 #             it as four keys, replacing any value an earlier run left:
-#               work/range          the last v* tag's range <tag>..HEAD, or
-#                                   HEAD when no v* tag exists (a first release)
+#               work/range          the previous release's range <tag>..<release
+#                                   commit>, or the release commit alone when no
+#                                   v* tag applies (a first release). The release
+#                                   commit is <commit> (a full sha) when given,
+#                                   else HEAD, written as the word HEAD. The
+#                                   previous release is the newest v* tag (version
+#                                   order) whose commit is an ancestor of the
+#                                   release commit, or whose commit's first parent
+#                                   is (a release cut from a named commit)
 #               work/prs            the pull request numbers named by "(#N)"
 #                                   at the end of a subject in the range, one
 #                                   per line, numerically sorted, unique
 #               work/unattributed   "<short hash> <subject>" for each commit in
 #                                   the range whose subject names no pull
 #                                   request
-#               work/head           the full hash of HEAD, the commit the
+#               work/head           the full hash of the release commit, the commit the
 #                                   release is cut from; after-release.sh reads
 #                                   the committed extension there
 #             A list with nothing in it is an empty key. It also removes the
@@ -121,13 +128,14 @@ KOTO="${KOTO_BIN:-koto}"
 
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
 RE_VERSION='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+RE_SHA='^[0-9a-f]{40}$'
 
 say() { printf '%s: %s\n' "$PROG" "$*" >&2; }
 
 usage() {
     printf 'error=usage\n'
     say "$1"
-    say "usage: release-state.sh topic | membership <topic> | read <topic> <range|prs|unattributed|notes|head> | version <value> | go <topic> [--unresolved] | mark <topic> (dispatched <version> | concluded <success|failure|timeout>) (see the header of this script)"
+    say "usage: release-state.sh topic | membership <topic> [<commit>] | read <topic> <range|prs|unattributed|notes|head> | version <value> | go <topic> [--unresolved] | mark <topic> (dispatched <version> | concluded <success|failure|timeout>) (see the header of this script)"
     exit 64
 }
 
@@ -207,10 +215,15 @@ put_file() {
 }
 
 cmd_membership() {
-    local topic s last_tag range count_prs count_un
-    [ "$#" -eq 1 ] || usage "membership takes <topic>"
+    local topic s last_tag range count_prs count_un rel_ref rel_sha t tc tp
+    [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage "membership takes <topic> [<commit>]"
     topic="$1"
     check_topic "$topic"
+    rel_ref="HEAD"
+    if [ "$#" -eq 2 ]; then
+        [[ "$2" =~ $RE_SHA ]] || usage "membership's commit must be a full 40-character lowercase hex sha"
+        rel_ref="$2"
+    fi
     need_koto
     need_tool git "install git"
     s="release-$topic"
@@ -224,18 +237,36 @@ cmd_membership() {
         say "$s is not live; open it first with skill-session.sh open release $topic"
         exit 2
     fi
+    rel_sha=$(git rev-parse --verify "$rel_ref^{commit}") || { say "$rel_ref is not a commit in this repository"; exit 1; }
 
     TMPD=$(mktemp -d "${TMPDIR:-/tmp}/release-state.XXXXXX") || { say "cannot make a temporary directory"; exit 1; }
     trap cleanup EXIT
 
-    last_tag=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo "")
+    # The previous release: the newest v* tag (version order) whose tagged
+    # commit is an ancestor of the release commit, or whose tagged commit's
+    # first parent is. The second case is a release cut from a named commit
+    # after the branch moved: that tag sits off the branch and only its parent
+    # is on it. release.yml's "Resolve release commit" step uses the same rule.
+    last_tag=""
+    for t in $(git tag --list 'v*' --sort=-v:refname); do
+        tc=$(git rev-parse -q --verify "$t^{commit}") || continue
+        if git merge-base --is-ancestor "$tc" "$rel_sha"; then
+            last_tag="$t"
+            break
+        fi
+        tp=$(git rev-parse -q --verify "$tc^1") || continue
+        if git merge-base --is-ancestor "$tp" "$rel_sha"; then
+            last_tag="$t"
+            break
+        fi
+    done
     # An empty last tag is the first release. The guard is load-bearing:
     # "..HEAD" is a range git accepts, and it resolves to zero commits, so
     # without it a first release derives an empty set silently.
     if [ -n "$last_tag" ]; then
-        range="$last_tag..HEAD"
+        range="$last_tag..$rel_ref"
     else
-        range="HEAD"
+        range="$rel_ref"
     fi
     printf '%s\n' "$range" >"$TMPD/range"
 
@@ -250,7 +281,7 @@ cmd_membership() {
     git log --format='%h %s' "$range" >"$TMPD/log" || { say "git log $range failed"; exit 1; }
     { grep -vE '\(#[0-9]+\)$' "$TMPD/log" || true; } >"$TMPD/unattributed"
 
-    git rev-parse --verify HEAD >"$TMPD/head" || { say "git rev-parse HEAD failed"; exit 1; }
+    printf '%s\n' "$rel_sha" >"$TMPD/head"
 
     # Nothing an earlier run wrote survives into this one: its notes, its
     # dispatch and installs, and its membership keys, which go before any new

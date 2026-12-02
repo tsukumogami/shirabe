@@ -903,6 +903,31 @@ else
     fail "fetch moves origin/main (rc=$RC): $OUT"
 fi
 
+# --- RELEASE_COMMIT names the commit instead of origin/main's head ------------
+
+# The orphan clone can't fetch: a named commit reads no origin/main, and the
+# run on record for the named commit (an older one than origin's head) counts.
+fresh
+add 7 3
+CLONE="$T/orphan"
+run RELEASE_COMMIT="$SHA"
+CLONE="$T/clone"
+if [ "$RC" -eq 0 ] && none dispatched reran && has "Release commit: $SHA (RELEASE_COMMIT)" \
+    && ! has "could not fetch" && has "The macOS floor is green on $SHA"; then
+    pass "RELEASE_COMMIT is the release commit: no fetch, and the run on record for that commit is read"
+else
+    fail "RELEASE_COMMIT named commit (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 3
+run RELEASE_COMMIT="${SHA%?}"
+if [ "$RC" -eq 1 ] && [ ! -f "$CASE/calls" ] && has "RELEASE_COMMIT is not a full sha"; then
+    pass "a RELEASE_COMMIT that is not a full sha is refused before any gh call"
+else
+    fail "bad RELEASE_COMMIT (rc=$RC): $OUT"
+fi
+
 # --- The files that declare and run it ---------------------------------------
 
 EXTENSION="$REPO_ROOT/.claude/shirabe-extensions/release.md"
