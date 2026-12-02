@@ -25,7 +25,7 @@ use shirabe::koto_store::{locate_store, FixtureAccess, KotoEnv};
 pub const MACHINE: &str = "fixture-host";
 pub const HOST_ID: &str = "5eed0001";
 pub const COORD: &str = "coordinate-roadmap-demo-20261101T000000Z";
-pub const ANCHOR_ID: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+pub const ANCHOR_ID: &str = "example-assistant-session";
 pub const WORKER: &str = "execute-demo";
 pub const PR12: &str = "https://github.com/example/tools/pull/12";
 

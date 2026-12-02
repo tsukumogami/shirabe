@@ -9,7 +9,7 @@ template: execute (4d)
 state: implementation (4d)
 last write: 2026-11-01T09:40:00Z (4d)
 dispatcher: coordinate-roadmap-demo-20261101T000000Z (4d)
-assistant session id: 7c9e6679-7425-40de-944b-e07fc1f90ae7 (4d)
+assistant session id: example-assistant-session (4d)
 documents (4d):
   docs/plans/PLAN-x.md (4d)
     kind: plan (4d)
