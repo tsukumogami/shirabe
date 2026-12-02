@@ -66,6 +66,11 @@ check-evals | pr | skills/** | - | scripts/check-evals-exist.sh
 # jq and no network. No workflow ran it before this entry (shirabe#2358), so
 # the record has no row for it; the paths are what the reader loads.
 misbehavior | pr | scripts/misbehavior.sh,scripts/misbehavior_test.sh,scripts/lib/misbehavior.jq,skills/coordinate/scripts/state-stored-set.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior_test.sh
+# Where a finding may be written from: the suite reads every script and
+# workflow file in the tree, so any path can change its result. It starts no
+# koto. The writer and session suites do, and are entries of
+# scripts/ci/build-and-test.list.
+misbehavior-structure | pr | * | - | bash scripts/misbehavior-structure_test.sh
 
 # -- the template checks ------------------------------------------------------
 interpolation | pr | skills/*/koto-templates/**,skills/*/scripts/**,scripts/**,.github/workflows/check-templates.yml | - | bash scripts/check-template-interpolation_test.sh && bash scripts/check-template-interpolation.sh

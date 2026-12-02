@@ -129,6 +129,16 @@ test-koto-open | pr,push | scripts/koto-open.sh,scripts/koto-open_test.sh,script
 test-preflight-scripts | pr,push | scripts/skill-preflight.sh,scripts/skill-preflight_test.sh,scripts/lib/preflight-*.sh,scripts/lib/tool-routes.tsv,scripts/check-skill-requires.sh,scripts/check-skill-requires_test.sh,skills/*/requires.tsv,references/tool-declaration-policy.md,skills/inflight/evals/fixtures/preflight-liveness/**,.github/workflows/check-preflight-scripts.yml,.tsuku.toml,scripts/assert-koto-floor.sh,scripts/check-bash-floor.sh,scripts/bash-floor/preflight.list,scripts/check-skill-injection.sh,scripts/check-skill-injection_test.sh,scripts/check-tool-diagnostic-discards.sh,scripts/check-tool-diagnostic-discards_test.sh | - | export PATH="${SHIRABE_BIN_DIR:-$PWD/target/release}:$PATH"; bash scripts/skill-preflight_test.sh && bash scripts/lib/preflight-probe_test.sh && bash scripts/lib/preflight-report_test.sh && bash scripts/lib/preflight-minimum_test.sh && bash scripts/check-skill-requires_test.sh && bash scripts/check-skill-requires.sh
 test-skill-session | pr,push | scripts/skill-session.sh,scripts/skill-session_test.sh,koto-templates/skill-session.md,scripts/koto-open.sh,scripts/assert-koto-floor.sh,scripts/lib/dispatch-link.sh,scripts/check-bash-floor.sh,scripts/bash-floor/skill-session.list,.tsuku.toml,.github/workflows/check-skill-session.yml | - | bash scripts/skill-session_test.sh
 
+# -- the finding writer and its session modes ---------------------------------
+# Both suites record judgments with the newest koto in a scratch koto home and
+# reach GitHub only through a stubbed gh. They were the two steps of the
+# check-misbehavior-scripts job, so each is a part of that job, under the
+# record's filter for it plus what the suites and scripts/misbehavior.sh load.
+# The reader's suite and the structure check need no koto and are entries of
+# scripts/ci/static-checks.list.
+check-misbehavior-scripts@writer | pr | scripts/misbehavior.sh,scripts/misbehavior-session_test.sh,scripts/misbehavior-writer_test.sh,scripts/lib/misbehavior.jq,scripts/lib/misbehavior-testlib.sh,scripts/lib/koto-test-guard.sh,skills/coordinate/scripts/state-stored-set.sh,.claude-plugin/plugin.json,.tsuku.toml,scripts/assert-koto-floor.sh,.github/actions/setup-suites/**,.github/workflows/check-misbehavior-scripts.yml | - | bash scripts/misbehavior-writer_test.sh
+check-misbehavior-scripts@session | pr | scripts/misbehavior.sh,scripts/misbehavior-session_test.sh,scripts/misbehavior-writer_test.sh,scripts/lib/misbehavior.jq,scripts/lib/misbehavior-testlib.sh,scripts/lib/koto-test-guard.sh,skills/coordinate/scripts/state-stored-set.sh,.claude-plugin/plugin.json,.tsuku.toml,scripts/assert-koto-floor.sh,.github/actions/setup-suites/**,.github/workflows/check-misbehavior-scripts.yml | - | bash scripts/misbehavior-session_test.sh
+
 # -- the koto contract suite, on its pinned releases --------------------------
 koto-contract | pr,push | scripts/skill-session.sh,scripts/skill-session-koto-contract_test.sh,scripts/lib/koto-test-guard.sh,.github/workflows/check-skill-session-koto-contract.yml,scripts/ci/koto-contract.sh | alone | KOTO_RELEASES="${KOTO_RELEASES:-}" KOTO_PREINDEX_RELEASE="${KOTO_PREINDEX_RELEASE:-}" bash scripts/ci/koto-contract.sh scripts/skill-session-koto-contract_test.sh
 
