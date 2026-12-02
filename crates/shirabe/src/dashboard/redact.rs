@@ -1062,8 +1062,43 @@ mod tests {
         assert!(contains_word("internal", "internal"));
         assert!(contains_word("x/internal.md", "internal"));
         assert!(!contains_word("internals", "internal"));
-        assert!(!contains_word("my-internal", "internal"));
+        assert!(!contains_word("myinternal", "internal"));
+        assert!(!contains_word("internal2", "internal"));
         assert!(contains_word("é internal", "internal"));
         assert!(!contains_word("", "x"));
+        // Any character that isn't ASCII alphanumeric ends a word, so
+        // markup and joining punctuation don't hide a name.
+        for hay in [
+            "_internal_",
+            "__internal__",
+            "~internal~",
+            "internal-",
+            "-internal",
+            "my-internal",
+            "internal_notes",
+        ] {
+            assert!(contains_word(hay, "internal"), "{hay:?}");
+        }
+    }
+
+    #[test]
+    fn free_text_naming_a_name_wrapped_in_punctuation_is_withheld() {
+        let i = inputs(true);
+        for name in ["internal", "coordinate-x-20261101T000000Z", "secret-unit"] {
+            for text in [
+                format!("see _{name}_"),
+                format!("see {name}-"),
+                format!("see -{name}"),
+                format!("see ~{name}~"),
+                format!("see __{name}__"),
+                format!("see {name}_notes"),
+                format!("see {name}."),
+            ] {
+                assert!(withheld_text(&i, &text), "{text:?}");
+            }
+        }
+        for text in ["see example/tools", "internally", "see internals"] {
+            assert!(!withheld_text(&i, text), "{text:?}");
+        }
     }
 }

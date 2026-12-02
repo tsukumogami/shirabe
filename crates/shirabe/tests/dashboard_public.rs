@@ -1282,6 +1282,85 @@ fn free_text_holding_an_invisible_character_reads_withheld_in_both_outputs() {
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
+/// Free text naming `name` wrapped in punctuation that reads as markup or as
+/// the end of a sentence, never as part of the name: markdown emphasis,
+/// strikethrough, a leading or trailing hyphen, a suffix after an
+/// underscore, a full stop.
+fn wrapped(name: &str) -> [String; 7] {
+    [
+        format!("see _{name}_"),
+        format!("see {name}-"),
+        format!("see -{name}"),
+        format!("see ~{name}~"),
+        format!("see __{name}__"),
+        format!("see {name}_notes"),
+        format!("see {name}."),
+    ]
+}
+
+/// A public session's template naming the private bare name `internal`, or
+/// the withheld dispatcher's session name, wrapped in `_`, `-`, `~` or `.`,
+/// reads withheld under `--public`, in the document and in the human print,
+/// and neither output holds the name. A plain public cell stays shown.
+/// Every case is checked in both outputs before the test fails.
+#[test]
+fn free_text_naming_a_name_wrapped_in_punctuation_reads_withheld_in_both_outputs() {
+    let mut cases: Vec<(String, &str, bool)> = Vec::new();
+    for name in ["internal", COORD_PRIV] {
+        for text in wrapped(name) {
+            cases.push((text, name, false));
+        }
+    }
+    cases.push(("see example/tools".to_string(), "internal", true));
+    let store = fixture();
+    let mut failures = Vec::new();
+    for (i, (text, name, stays_shown)) in cases.into_iter().enumerate() {
+        let session = format!("execute-wrapped-{i}");
+        store.add_session(
+            &Spec::worker(&session)
+                .template(&text)
+                .dispatched_by(COORD_PRIV, LINK_AT)
+                .key("pr_url", tools_pr(600 + i as u32), PR_AT),
+        );
+        let json = public_json(&store, &session);
+        let human = public_human(&store, &session);
+        if json.code != 0 || human.code != 0 {
+            failures.push(format!(
+                "{text:?}: exit {} and {}: {}{}",
+                json.code, human.code, json.stderr, human.stderr
+            ));
+            continue;
+        }
+        let doc = json.doc();
+        let cell = doc["session"]["template"]["value"].as_str().unwrap_or("");
+        let human_text = human.text();
+        let (json_ok, human_ok) = if stays_shown {
+            (
+                cell == text,
+                human_text.contains(&format!("\ntemplate: {text} (")),
+            )
+        } else {
+            (
+                cell == "withheld",
+                human_text.contains("\ntemplate: withheld ("),
+            )
+        };
+        let want = if stays_shown { "shown" } else { "withheld" };
+        for (output, printed, ok) in [
+            ("--public --json", json.text(), json_ok),
+            ("--public", human_text.clone(), human_ok),
+        ] {
+            if printed.contains(name) {
+                failures.push(format!("{text:?}: {output} shows {name:?}"));
+            }
+            if !ok {
+                failures.push(format!("{text:?}: {output} doesn't read {want}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
 // ---------------------------------------------------------------------------
 // A link names a repository only when the whole value is one pull request link
 // ---------------------------------------------------------------------------
