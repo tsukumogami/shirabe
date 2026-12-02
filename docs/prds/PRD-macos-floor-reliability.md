@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   Pull requests merge without waiting on macOS, so the macOS floor run is the
   detector of macOS breaks on main and before a release. It gave a complete
@@ -20,7 +20,7 @@ upstream: docs/briefs/BRIEF-macos-floor-reliability.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
