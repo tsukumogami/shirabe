@@ -230,8 +230,11 @@ pub enum RepoClass {
     Neither,
 }
 
-/// Trim the whitespace the lists and the link fields ignore.
-fn trim(text: &str) -> &str {
+/// Trim the whitespace the lists and the link fields ignore: ASCII
+/// whitespace only. Assembly reads a produced link key through this too,
+/// so the classification and the section trim a link the same way, and a
+/// value with other surrounding whitespace is no link in either.
+pub fn trim_space(text: &str) -> &str {
     text.trim_matches(|c: char| c.is_ascii_whitespace())
 }
 
@@ -301,7 +304,7 @@ fn github_repo_link(text: &str) -> Option<RepoRef> {
 /// first repository; so is any other non-empty value. An empty value names
 /// nothing.
 pub fn mention_of_link(value: &str) -> Option<RepoMention> {
-    let value = trim(value);
+    let value = trim_space(value);
     if value.is_empty() {
         return None;
     }
@@ -315,7 +318,7 @@ pub fn mention_of_link(value: &str) -> Option<RepoMention> {
 /// non-empty value is [`RepoMention::Unparseable`]. An empty value names
 /// nothing.
 pub fn mention_of_repo_field(value: &str) -> Option<RepoMention> {
-    let value = trim(value);
+    let value = trim_space(value);
     if value.is_empty() {
         return None;
     }
@@ -365,7 +368,7 @@ fn is_dot_segment(segment: &str) -> bool {
 /// repository for a link that goes on past it. [`mention_of_link`] reads
 /// those, and names a repository only for the whole value.
 pub(super) fn mention_of_link_in_text(link: &str) -> RepoMention {
-    let found = github_path(trim(link)).and_then(|path| {
+    let found = github_path(trim_space(link)).and_then(|path| {
         let (path, query) = path.split_at(path.find(['?', '#']).unwrap_or(path.len()));
         // Dot segments are looked for before the trailing run is set
         // aside, so `tools/..` can't pass as `tools/`.
@@ -418,9 +421,9 @@ pub fn mentions_of_holdings(bytes: &[u8]) -> Option<Vec<RepoMention>> {
         }
         match row.get("pull_request") {
             None | Some(serde_json::Value::Null) => {}
-            Some(serde_json::Value::String(s)) if trim(s).is_empty() => {}
+            Some(serde_json::Value::String(s)) if trim_space(s).is_empty() => {}
             Some(serde_json::Value::String(s)) => {
-                out.push(match holding_link(trim(s)) {
+                out.push(match holding_link(trim_space(s)) {
                     Some(url) => mention_of_link(&url).unwrap_or(RepoMention::Unparseable),
                     None => RepoMention::Unparseable,
                 });
@@ -545,7 +548,7 @@ fn parse_text(text: &str) -> (BTreeSet<RepoRef>, Option<Defect>) {
     let mut first_bad: Option<usize> = None;
     let mut more = 0;
     for (i, line) in text.split('\n').enumerate() {
-        let entry = trim(line.split('#').next().unwrap_or(""));
+        let entry = trim_space(line.split('#').next().unwrap_or(""));
         if entry.is_empty() {
             continue;
         }

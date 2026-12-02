@@ -7,12 +7,12 @@
 //! and nowhere else: assembly, the classification and the renderers never
 //! withhold a value. A session that isn't classified public becomes the
 //! `unknown_name` error a name the store doesn't hold gives. A public
-//! session's dispatcher reads `withheld` unless its holdings name only public
-//! repositories, its `verified_head`s then read `withheld` too, and a
-//! free-text cell that names something not public, or holds a control or
-//! escape character, reads `withheld`. A
-//! withheld fact keeps the time and source of the public row that refers to
-//! it, and is never null.
+//! session's dispatcher reads `withheld` unless its holdings name only
+//! public repositories, and its `verified_head`s then read `withheld` too.
+//! A shown dispatcher's `verified_head` reads `withheld` unless it is plain
+//! hex. A free-text cell that names something not public, or holds a
+//! control or escape character, reads `withheld`. A withheld fact keeps the
+//! time and source of the public row that refers to it, and is never null.
 //!
 //! `Published`'s field is private to this module, so building one anywhere
 //! else doesn't compile:
@@ -336,6 +336,8 @@ fn public_section(
 
     let pull_requests = match pull_requests.get() {
         Some(entries) => {
+            let heads_withheld =
+                dispatcher_withheld || entries.iter().any(|e| !head_shown(&e.verified_head));
             let entries: Vec<PrEntry> = entries
                 .iter()
                 .cloned()
@@ -343,7 +345,7 @@ fn public_section(
                 .collect();
             // A withheld head takes its entry's link time, so a composed
             // list takes the newest time again.
-            let newest = dispatcher_withheld
+            let newest = heads_withheld
                 .then(|| {
                     entries
                         .iter()
@@ -395,6 +397,18 @@ fn public_document(entry: DocumentEntry, check: &FreeText<'_>) -> DocumentEntry 
     }
 }
 
+/// Whether a public section may show `head` as its holdings row wrote it:
+/// a head with no value, or one whose whole value is 7 to 64 lowercase hex
+/// characters, a short or full commit id. A verified head isn't free text,
+/// and the free-text check never reads it, but an agent writes the row, so
+/// a value of any other shape could carry a name or an escape sequence;
+/// it is withheld rather than read.
+fn head_shown(head: &Fact<String>) -> bool {
+    head.get().is_none_or(|h| {
+        (7..=64).contains(&h.len()) && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
 /// A pull request entry as a public section shows it.
 fn public_pull_request(entry: PrEntry, dispatcher_withheld: bool) -> PrEntry {
     let PrEntry {
@@ -402,7 +416,8 @@ fn public_pull_request(entry: PrEntry, dispatcher_withheld: bool) -> PrEntry {
         // repository only when the whole of it is one pull request link,
         // so a public section's links name only public repositories.
         link,
-        // Exempt from the free-text check: the dispatcher rule decides it.
+        // Exempt from the free-text check: the dispatcher rule and the
+        // plain-hex rule decide it.
         verified_head,
         // Exempt: a flag.
         merged,
@@ -411,10 +426,14 @@ fn public_pull_request(entry: PrEntry, dispatcher_withheld: bool) -> PrEntry {
     } = entry;
     // A withheld dispatcher's holdings are a withheld row's file, so a
     // verified head, read only from them, is withheld with its entry's
-    // link time and source.
-    let verified_head = match (dispatcher_withheld, link.get(), link.recorded_at()) {
+    // link time and source. A shown dispatcher's head is whatever its
+    // holdings row wrote, so it shows only when it is plain hex and is
+    // otherwise withheld the same way.
+    let withheld = dispatcher_withheld || !head_shown(&verified_head);
+    let verified_head = match (withheld, link.get(), link.recorded_at()) {
         (true, Some(_), Some(t)) => Fact::value(WITHHELD.to_string(), *t, link.source()),
-        _ => verified_head,
+        (true, _, _) => withhold(&verified_head),
+        (false, _, _) => verified_head,
     };
     PrEntry {
         link,
@@ -424,13 +443,17 @@ fn public_pull_request(entry: PrEntry, dispatcher_withheld: bool) -> PrEntry {
     }
 }
 
-/// The free-text check, a best effort: a cell that names, after stripping
-/// control sequences, zero-width and bidirectional characters, folding
-/// fullwidth forms and folding ASCII case, a session the read touched that
-/// isn't a public row's own, a withheld row's unit, branch or pull request,
-/// a repository not on the public list (`owner/repo`, `owner/repo#n` or a
-/// `github.com` link), the bare name of a repository on the private list, or
-/// a link on any other host reads `withheld`.
+/// The free-text check, a best effort. A cell whose raw value holds a
+/// control or escape character other than a tab reads `withheld` outright,
+/// since the document prints the value as written and the match below
+/// reads it stripped (see [`has_control`]). Otherwise a cell reads
+/// `withheld` when it names, after removing zero-width and bidirectional
+/// characters, folding fullwidth forms and folding ASCII case, a session
+/// the read touched that isn't a public row's own, a withheld row's unit,
+/// branch or pull request, a repository not on the public list
+/// (`owner/repo`, `owner/repo#n` or a `github.com` link), the bare name of
+/// a repository on the private list, a link on any other host, or a
+/// `github.com` link whose repository can't be read.
 struct FreeText<'a> {
     lists: &'a VisibilityLists,
     /// Folded names and withheld values, matched as whole words.

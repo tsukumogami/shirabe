@@ -22,7 +22,9 @@ use super::schema::{
     AbsentReason, DocumentKind, ProducedKey, Relation, Source, UnreadableReason, Visibility,
 };
 use super::time::Timestamp;
-use super::visibility::{holding_link, mention_of_link, mentions_of_holdings, RepoMention};
+use super::visibility::{
+    holding_link, mention_of_link, mentions_of_holdings, trim_space, RepoMention,
+};
 use crate::koto_store::{
     CtxRead, LinkKind, LogRead, ManifestRead, NamesRead, SessionLog, SessionName, StoreReader,
 };
@@ -577,9 +579,9 @@ fn verified_head_fact(holdings: Option<&Holdings>, link: &str) -> Fact<String> {
 /// What a produced pull-request key's value reads as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkValue {
-    /// Empty or only whitespace: the key names nothing.
+    /// Empty or only ASCII whitespace: the key names nothing.
     Empty,
-    /// A link, as written apart from surrounding whitespace. It may hold
+    /// A link, as written apart from surrounding ASCII whitespace. It may hold
     /// control characters or an in-cell newline: the document carries it
     /// whole, JSON-encoded, and the human print strips what it shows.
     Link(String),
@@ -587,12 +589,14 @@ pub enum LinkValue {
     Invalid,
 }
 
-/// Read a `pr_url` or `home_pr` value.
+/// Read a `pr_url` or `home_pr` value. It is trimmed by
+/// [`trim_space`], the trim the classification reads the same value with,
+/// so a value the classification can't read as a link isn't one here.
 pub fn link_value(bytes: &[u8]) -> LinkValue {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return LinkValue::Invalid;
     };
-    let text = text.trim();
+    let text = trim_space(text);
     if text.is_empty() {
         return LinkValue::Empty;
     }
