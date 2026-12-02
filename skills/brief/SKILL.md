@@ -55,7 +55,7 @@ quality guidance. Load it during Phases 2, 3, and 4.
 
 When invoked as `/brief`, this skill drives a six-phase workflow that
 scopes the feature conversationally, drafts the four content sections,
-runs a two-reviewer jury, and finalizes through explicit human
+runs a one-reviewer jury, and finalizes through explicit human
 approval.
 
 The skill produces a BRIEF document. Use `/brief` to capture a
@@ -131,7 +131,7 @@ files. `adopt` exiting 3 is the two-parents case below.
 |-----|-----------|-------|
 | `work/context.md` | Phase 0 | entry mode, grounding path, visibility, artifact decision, phase |
 | `work/discover.md` | Phase 1 | the scoping conversation's output |
-| `research/phase4_content-quality.md`, `research/phase4_structural-format.md` | Phase 4 | the jury's verdicts, ingested from a scratch directory |
+| `research/phase4_content-quality.md` | Phase 4 | the jury's verdict, ingested from a scratch directory |
 
 Keys are read and written with koto against `brief-<topic>`: `koto context
 exists brief-<topic> <key>` tests one (exit 0 present, 1 absent), `koto
@@ -157,7 +157,7 @@ dispatch read brief <topic> prints parent=<session>
                                                          -> run under that parent; see ${CLAUDE_PLUGIN_ROOT}/references/fixes/sub-agent-dispatch.md
 BRIEF exists with status "Accepted" or "Done"            -> Offer to revise or start fresh
 BRIEF exists with status "Draft"                         -> Offer to continue from Phase 2 or 3
-keys research/phase4_* exist in brief-<topic>            -> Resume at Phase 4 (aggregate)
+key research/phase4_content-quality.md in brief-<topic>  -> Resume at Phase 4 (read the verdict)
 BRIEF has User Journeys section with real content        -> Resume at Phase 4
 BRIEF has Problem Statement section                      -> Resume at Phase 3
 key work/discover.md exists in brief-<topic>             -> Resume at Phase 2
@@ -220,7 +220,7 @@ Execute phases sequentially by reading the corresponding phase file:
 3. **Structural Fill**: User Journeys, Scope Boundary, optional sections
    - Instructions: `references/phases/phase-3-structural-fill.md`
 
-4. **Validate**: two-reviewer jury (parallel agents)
+4. **Validate**: one-reviewer jury (a content-quality agent)
    - Instructions: `references/phases/phase-4-validate.md`
 
 5. **Finalize**: approval + status transition + PR (no PR under `/scope`)
@@ -236,14 +236,16 @@ via `shirabe transition <brief-path> Accepted`.
 
 ## Team Shape
 
-`/brief` spawns agents in one phase only. At Phase 4 it starts two
-reviewers in parallel, a content-quality reviewer (Problem Statement, User
-Outcome, Journeys and Scope Boundary) and a structural-format reviewer
-(schema, headings and format), and folds their verdicts into one result.
-Every other phase runs in your own context. The two reviewers spawn
-nothing: each reads the draft and writes one verdict file.
+`/brief` spawns agents in one phase only. At Phase 4 it starts one
+reviewer, a content-quality reviewer (Problem Statement, User Outcome,
+Journeys and Scope Boundary, plus public-visibility cleanliness,
+placeholders, frontmatter agreement with the body, Open Questions past Draft
+and the writing-style rules no matcher can apply). The schema, the required
+headings and the banned words are the pre-jury document check's, not the
+reviewer's. Every other phase runs in your own context. The reviewer spawns
+nothing: it reads the draft and writes one verdict file.
 
-Under `/scope` the same two reviewers run from whichever agent is running
+Under `/scope` the same reviewer runs from whichever agent is running
 `/scope`; the nesting rule in
 [`parent-skill-pattern.md`](${CLAUDE_PLUGIN_ROOT}/references/parent-skill-pattern.md)
 (`team_primitive`) says why that is allowed.

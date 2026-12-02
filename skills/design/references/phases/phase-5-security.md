@@ -9,14 +9,18 @@ the design doc will fail validation in Phase 6.
 
 ## Goal
 
-A dedicated security researcher agent analyzes the design and recommends one
-of three outcomes:
+You analyze the design's security yourself, inline, and land on one of three
+outcomes:
 1. **Findings need design changes** -- loop back to Phase 3 or 4
 2. **Considerations worth documenting** -- write Security Considerations section
 3. **N/A with justification** -- brief self-contained explanation of why no
    security dimensions apply
 
 The review is always thorough. What varies is the design doc output.
+
+This phase launches no agent. Phase 6's security seat judges the section you
+write here against four questions (rs-051 to rs-054), so you write it to those
+questions from the start and the seat stays the gate.
 
 ## Resume Check
 
@@ -26,11 +30,9 @@ recommended outcome. Skip to Phase 6.
 
 ## Steps
 
-### 5.1 Launch Security Researcher
+### 5.1 Analyze Security
 
-**Seat commissioning** (per `${CLAUDE_PLUGIN_ROOT}/references/review-seat-commissioning.md`): the security researcher runs on `model: "sonnet"` with a 12-call budget. Packet: `"${CLAUDE_PLUGIN_ROOT}/scripts/review-packet.sh" doc --doc docs/designs/DESIGN-<topic>.md --format skills/design/references/design-format.md --scratch <scratch>`. `<scratch>` is a directory from `skill-session.sh scratch` that holds only the packet and is removed once the round is aggregated.
-
-Before launching the researcher, commit the draft as Phases 3 and 4 left it
+Before the analysis, commit the draft as Phases 3 and 4 left it
 (`docs(design): draft design for <topic>`) under the commit rule in
 `${CLAUDE_PLUGIN_ROOT}/references/doc-check-steps.md` (Committing a partial
 document): the draft is still `status: Draft`, so the hook takes it, and when
@@ -51,27 +53,15 @@ with `--answers check_fail` until the post-fix check exits 0. A `doc-check: unre
 present the findings to the user before going on, or under `--auto` stop the
 run and report them.
 
-Allocate a private directory outside the work tree for the report and keep the
-path it prints, `<research-dir>`:
+Allocate a private directory outside the work tree for the analysis and keep
+the path it prints, `<research-dir>`:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" scratch
 ```
 
-Launch a dedicated security agent using the Agent tool with `run_in_background: true`.
-It never calls koto: it writes one file, which the orchestrator ingests.
-
-**Security researcher prompt:**
-
-```
-You are a security researcher reviewing a technical design.
-
-## Design Document
-[Full design doc content -- all sections written so far]
-
-## Security Dimensions
-
-Analyze each dimension that applies to this design. Common dimensions include:
+Read the whole design as written so far and work through each security
+dimension that applies to it. Common dimensions include:
 
 1. **External artifact handling**: Does this design download, execute, or process
    external inputs? How are they validated?
@@ -82,24 +72,31 @@ Analyze each dimension that applies to this design. Common dimensions include:
 4. **Data exposure**: What user or system data does this feature access or
    transmit?
 
-If your project has defined additional domain-specific security dimensions (via
+If the project has defined additional domain-specific security dimensions (via
 `@.claude/shirabe-extensions/design.md`), apply those as well.
 
-For each dimension: if it applies, assess severity and suggest mitigations.
-If it doesn't apply, explain concretely why not.
+For each dimension: if it applies, identify the specific risks, assess their
+severity and name mitigations. If it doesn't apply, explain concretely why not
+(e.g., "this design only produces markdown files and does not download or
+execute anything").
 
-## Instructions
+Then hold the analysis to the four questions Phase 6's security seat asks of
+the section. Its prompt in `phase-6-final-review.md` carries them as written:
 
-1. For each dimension, determine if it applies to this design
-2. If applicable: identify specific risks, assess severity, suggest mitigations
-3. If not applicable: explain concretely why not (e.g., "this design only produces
-   markdown files and does not download or execute anything")
+1. Are there attack vectors not considered? (rs-051)
+2. Are mitigations sufficient for identified risks? (rs-052)
+3. Are any "not applicable" justifications actually applicable? (rs-053)
+4. Is there residual risk that should be escalated? (rs-054)
 
-## Output
+Each gap they find goes back into the analysis before you choose an outcome:
+an attack vector left out becomes a risk with a mitigation, a mitigation that
+falls short is strengthened or its risk named as residual, an N/A that turns
+out to apply becomes an applicable dimension, and residual risk that should be
+escalated points to Option 1 or is named in the section.
 
-Write your full analysis to `<research-dir>/phase5_security.md`, and nowhere else.
+Write the analysis to `<research-dir>/phase5_security.md`:
 
-Format:
+```
 # Security Review: <topic>
 
 ## Dimension Analysis
@@ -128,16 +125,13 @@ Choose one:
 
 **OPTION 3 - N/A with justification:**
 <Self-contained explanation of why no dimensions apply. This text will appear
-in the design doc as-is, so it must make sense without the full report.>
+in the design doc as-is, so it must make sense without the full analysis.>
 
 ## Summary
 <2-3 sentences: verdict and reasoning>
-
-Return the Summary and Recommended Outcome choice to this conversation.
 ```
 
-When the agent returns, turn the report into a key (`ingest` removes the
-directory):
+Then turn the file into a key (`ingest` removes the directory):
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" ingest design-<topic> research <research-dir>
@@ -145,7 +139,7 @@ directory):
 
 ### 5.2 Apply Outcome
 
-Based on the security researcher's recommendation:
+Based on the analysis's recommended outcome:
 
 **Option 1 -- Design changes needed:**
 - Present the security findings to the user
@@ -156,16 +150,17 @@ Based on the security researcher's recommendation:
   design-<topic> research/phase5_security.md`) and re-run Phase 5
 
 **Option 2 -- Document considerations:**
-- Write the "Security Considerations" section in the design doc using the
-  researcher's draft, replacing the section's stub marker line (don't add
+- Write the "Security Considerations" section in the design doc from the
+  analysis's draft, replacing the section's stub marker line (don't add
   below it)
 - Include: applicable dimensions, risks, mitigations, residual risk
 
 **Option 3 -- N/A with justification:**
 - Write a brief "Security Considerations" section with the self-contained
-  justification from the researcher, replacing the section's stub marker line
-- The justification must make sense on its own -- the full report is a session
-  key, not part of the repository, so future readers won't have access to it
+  justification from the analysis, replacing the section's stub marker line
+- The justification must make sense on its own -- the full analysis is a
+  session key, not part of the repository, so future readers won't have
+  access to it
 
 Once the outcome is applied (Option 2 or 3), commit the section
 (`docs(design): add security considerations for <topic>`) under the commit
@@ -202,8 +197,9 @@ nothing.
 ## Quality Checklist
 
 Before proceeding:
-- [ ] Security researcher agent was launched and completed
-- [ ] Full report stored as key `research/phase5_security.md` in `design-<topic>`
+- [ ] Security analyzed inline, with no agent launched, and held to the four
+      questions of Phase 6's security seat
+- [ ] Full analysis stored as key `research/phase5_security.md` in `design-<topic>`
 - [ ] All security dimensions addressed (applicable or justified N/A)
 
 ## Artifact State

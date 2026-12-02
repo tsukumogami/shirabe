@@ -5185,19 +5185,59 @@ pub const DESIGN_KEY_ORDER: &[&str] = &[
     "decision_provenance",
 ];
 
-/// FC24 -- a DESIGN's frontmatter keys appear in [`DESIGN_KEY_ORDER`].
+/// The DESIGN frontmatter keys FC24 requires as a YAML literal block scalar,
+/// `key: |`.
+pub const DESIGN_LITERAL_BLOCK_KEYS: &[&str] =
+    &["problem", "decision", "rationale", "motivating_context"];
+
+/// FC24 -- a DESIGN's frontmatter keys appear in [`DESIGN_KEY_ORDER`], and
+/// each of [`DESIGN_LITERAL_BLOCK_KEYS`] it carries is a literal block
+/// scalar.
 ///
-/// Notice-level (in `is_intrinsic_notice`). The listed keys the document
-/// carries, in written order, are compared with the same keys in canonical
-/// order; the finding is at the first position where they differ, naming
-/// the key written there. So `upstream:` written before `problem:` is
-/// reported at the `upstream:` line, the key that moved, rather than at
-/// every key after it. One finding per document: once one key is out of
-/// place, the positions after it say nothing new.
+/// Notice-level (in `is_intrinsic_notice`). Two parts, as
+/// `skills/design/references/design-format.md` ("Frontmatter") states them.
+///
+/// Order: the listed keys the document carries, in written order, are
+/// compared with the same keys in canonical order; the finding is at the
+/// first position where they differ, naming the key written there. So
+/// `upstream:` written before `problem:` is reported at the `upstream:` line,
+/// the key that moved, rather than at every key after it. One order finding
+/// per document: once one key is out of place, the positions after it say
+/// nothing new.
+///
+/// Shape: each of `problem`, `decision`, `rationale` and
+/// `motivating_context` that is present is written as `key: |` (`|-` and `|+`
+/// too), read from [`crate::doc::FieldValue::literal_block`]. One finding per
+/// key that is not, at the key's line, naming the key. A folded `>` block
+/// and a plain value on the key's line both fail. An absent key is FC01's or
+/// optional, and a value built in code (no source to read) is skipped. The
+/// order finding, when there is one, comes first.
 pub fn check_fc24_key_order(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationError> {
     if spec.id != FormatId::Design {
         return Vec::new();
     }
+    let mut errs = fc24_order(doc);
+    for key in DESIGN_LITERAL_BLOCK_KEYS {
+        let Some(field) = doc.fields.get(*key) else {
+            continue;
+        };
+        if field.literal_block != Some(false) {
+            continue;
+        }
+        errs.push(ValidationError {
+            file: doc.path.clone(),
+            line: field.line,
+            code: "FC24".to_string(),
+            message: format!(
+                "[FC24] frontmatter '{key}' is not a literal block scalar; a design writes problem, decision, rationale and motivating_context as `key: |`"
+            ),
+        });
+    }
+    errs
+}
+
+/// FC24's order part: at most one finding, at the first key out of place.
+fn fc24_order(doc: &Doc) -> Vec<ValidationError> {
     let mut written: Vec<(usize, &str)> = DESIGN_KEY_ORDER
         .iter()
         .filter_map(|key| doc.fields.get(*key).map(|f| (f.line, *key)))
@@ -5328,6 +5368,121 @@ pub fn check_fc25_provenance_opener(doc: &Doc, spec: &FormatSpec) -> Vec<Validat
             message: format!(
                 "[FC25] Considered Options entry {} {why}; with decision_provenance set, each entry's first line starts with 'Resolved inline.' or 'Delegated to /decision.'",
                 n + 1
+            ),
+        });
+    }
+    errs
+}
+
+/// The word budget of each of a DESIGN's nine required sections (FC26).
+///
+/// The figures are the table in `skills/design/references/design-format.md`
+/// ("Section length budgets"), which also gives the corpus they were
+/// calibrated on; change the two together.
+pub const DESIGN_SECTION_BUDGETS: &[(&str, usize)] = &[
+    ("Status", 100),
+    ("Context and Problem Statement", 800),
+    ("Decision Drivers", 400),
+    ("Considered Options", 4500),
+    ("Decision Outcome", 800),
+    ("Solution Architecture", 2500),
+    ("Implementation Approach", 900),
+    ("Security Considerations", 1200),
+    ("Consequences", 600),
+];
+
+/// The words in `lines`, a section's body, counted as FC26 counts them.
+///
+/// `in_code` flags the lines inside a code block, one per line of `lines`;
+/// those lines are skipped. So is a table row (a line whose first non-blank
+/// character is `|`) and the text of an HTML comment (`<!--` to `-->`, on one
+/// line or across several). A word is a run of non-whitespace characters.
+fn section_prose_words(lines: &[String], in_code: &[bool]) -> usize {
+    let mut words = 0;
+    let mut in_comment = false;
+    for (line, &code) in lines.iter().zip(in_code) {
+        if code {
+            continue;
+        }
+        if !in_comment && line.trim_start().starts_with('|') {
+            continue;
+        }
+        let mut rest = line.as_str();
+        loop {
+            if in_comment {
+                match rest.find("-->") {
+                    Some(i) => {
+                        rest = &rest[i + "-->".len()..];
+                        in_comment = false;
+                    }
+                    None => break,
+                }
+            } else {
+                match rest.find("<!--") {
+                    Some(i) => {
+                        words += rest[..i].split_whitespace().count();
+                        rest = &rest[i + "<!--".len()..];
+                        in_comment = true;
+                    }
+                    None => {
+                        words += rest.split_whitespace().count();
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    words
+}
+
+/// FC26 -- each of a DESIGN's required sections stays within half again
+/// its word budget in [`DESIGN_SECTION_BUDGETS`].
+///
+/// Notice-level (in `is_intrinsic_notice`). A section runs from the line
+/// after its `## ` heading to the next `## ` heading outside a code block, or
+/// the end of the body; a heading inside a code block neither starts nor
+/// ends one. Its words are counted by `section_prose_words`, so fenced and
+/// indented code, table rows and HTML comments are left out. A section whose
+/// count is more than 50% over its budget (more than one and a half times
+/// it) gets one finding at its heading, naming the section, the count and
+/// the budget; exactly one and a half times passes. A `## ` heading that
+/// names no required section is not measured.
+pub fn check_fc26_section_length(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationError> {
+    if spec.id != FormatId::Design {
+        return Vec::new();
+    }
+    let in_code = code_block_lines(&doc.body);
+    let outside = |i: usize| !in_code.get(i).copied().unwrap_or(false);
+
+    // Each `## ` heading outside a code block, as (body index, section name).
+    let headings: Vec<(usize, &str)> = doc
+        .sections
+        .iter()
+        .filter_map(|s| {
+            let i = s.line.checked_sub(doc.body_start_line)?;
+            (i < doc.body.len() && outside(i)).then_some((i, s.name.trim_end()))
+        })
+        .collect();
+
+    let mut errs = Vec::new();
+    for (n, &(start, name)) in headings.iter().enumerate() {
+        let Some(&(_, budget)) = DESIGN_SECTION_BUDGETS.iter().find(|(s, _)| *s == name) else {
+            continue;
+        };
+        let end = headings
+            .get(n + 1)
+            .map(|&(i, _)| i)
+            .unwrap_or(doc.body.len());
+        let words = section_prose_words(&doc.body[start + 1..end], &in_code[start + 1..end]);
+        if words * 2 <= budget * 3 {
+            continue;
+        }
+        errs.push(ValidationError {
+            file: doc.path.clone(),
+            line: doc.body_start_line + start,
+            code: "FC26".to_string(),
+            message: format!(
+                "[FC26] section '{name}' runs {words} words, more than 50% over its {budget}-word budget"
             ),
         });
     }
@@ -5726,6 +5881,7 @@ mod tests {
                 line: 7,
                 entries: FieldEntries::Sequence(entries.iter().map(|e| (*e).to_string()).collect()),
                 source_lines: None,
+                literal_block: None,
             }
         };
         let mut fields = HashMap::new();
@@ -6228,6 +6384,7 @@ mod tests {
             line,
             entries: FieldEntries::Sequence(items.iter().map(|s| s.to_string()).collect()),
             source_lines: None,
+            literal_block: None,
         }
     }
 
@@ -6291,6 +6448,7 @@ mod tests {
                     line: 9,
                     entries,
                     source_lines: None,
+                    literal_block: None,
                 },
             );
             let doc = make_doc("plan/v1", "Draft", fields, vec![], vec![]);
@@ -6342,6 +6500,7 @@ mod tests {
                 line: 2,
                 entries: FieldEntries::Other,
                 source_lines: None,
+                literal_block: None,
             },
         );
         let doc = make_doc("plan/v1", "Draft", fields, vec![], vec![]);

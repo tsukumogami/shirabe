@@ -286,7 +286,7 @@ who passed a roadmap should learn from the run what the field ended up holding.
 BRIEF has no visibility-gated section, so `shirabe validate` runs no custom check
 for the type. The recorded value still matters at Phase 4: a public BRIEF must not
 reference private paths, repos, filenames, or issue numbers, and its `upstream:`
-field must not point at a private artifact. Phase 4's structural-format reviewer
+field must not point at a private artifact. Phase 4's content-quality reviewer
 checks this; Phase 0 just records the value.
 
 ## 0.5 Record the Artifact Decision
