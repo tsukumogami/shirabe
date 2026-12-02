@@ -205,6 +205,8 @@ $STUBBED
     terminal: true
   verification:
     terminal: true
+  verification_plan:
+    terminal: true
   done_blocked:
     terminal: true
     failure: true
@@ -227,6 +229,9 @@ Stand-in terminal for the hosted-of-record read; a run with no record never reac
 
 ## verification
 Stand-in terminal for the hosted-twin re-check's way back; its gate is stubbed to pass.
+
+## verification_plan
+Stand-in terminal for the zero-checks way back; its gate is stubbed to pass.
 
 ## done_blocked
 Blocked.

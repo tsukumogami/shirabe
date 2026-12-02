@@ -2673,10 +2673,13 @@ if engine_to_qa_retry "$S"; then
     panel_round_runs "$S" qa "$WORKDIR/r.json"
     "$SCRIPT" --record qa "$S" "$WORKDIR/r.json" || fail "$S: --record qa failed"
     tick "$S"
-    # koto runs verification itself on entry; this fixture commits no
-    # verification map, so the run fails closed there in the same tick. The
-    # transition into verification in koto's log is the advance.
-    { [ "$NEXT_STATE" = verification ] || [ "$(visits "$S" verification)" = 1 ]; } \
+    # The run is VERIFICATION=auto, so QA's way into verification is
+    # verification_plan, which decides in the same tick. This fixture has no
+    # verification map, no pull-request workflow and no test entry point, so
+    # the plan resolves none and the run goes on through verification_deferred
+    # rather than failing closed at done_blocked.
+    RES=$(koto context get "$S" verification_plan 2>/dev/null | jq -r '.resolution // empty' 2>/dev/null)
+    { [ "$RES" = none ] && [ "$(visits "$S" verification_deferred)" = 1 ] && [ "$NEXT_STATE" != done_blocked ]; } \
         && pass "the recorded re-check advances to verification" \
         || fail "the recorded re-check went to [$NEXT_STATE]"
 fi

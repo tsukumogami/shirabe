@@ -146,6 +146,9 @@ stub_gates() {
             # The hosted-twin re-check passes, as it does for any run that
             # did not resolve to hosted CI under VERIFICATION=auto.
             if (gate == "hosted_twins") { print "        command: \"exit 0\""; next }
+            # The zero-checks route passes, as it does for any run with checks
+            # on its head (verification-deferral_test.sh drives it).
+            if (gate == "zero_checks_route") { print "        command: \"exit 0\""; next }
         }
         { print }
     '
@@ -180,6 +183,8 @@ $(stub_gates "$CI_PASS_COUNTING" "${3:-0}" "${4:-0}" "${5:-0}")
     terminal: true
   verification:
     terminal: true
+  verification_plan:
+    terminal: true
   done:
     terminal: true
   done_blocked:
@@ -204,6 +209,9 @@ Stub terminal for ci_pass_counting's test_gap edges, which no case here takes.
 
 ## verification
 Stub terminal for the hosted-twin re-check's way back, which a run with its twins never takes.
+
+## verification_plan
+Stub terminal for the zero-checks way back, which a head with checks never takes.
 
 ## ci_pass_counting
 Counts the pass, then routes on is_root.
