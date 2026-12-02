@@ -511,7 +511,9 @@ Top-level `permissions: {}`; the one job, on `ubuntu-latest` with
 `cancel-in-progress: false`. The job carries an `if:` that, for a
 `workflow_run` event, requires the triggering run's `path`, `event`,
 repository and `head_branch` to be those of a floor run, so a run that only
-shares the floor's name starts no job and gets no token. It checks out the
+shares the floor's name starts no job and gets no token. The same `if:`
+requires the follower's own ref to be the default branch, so a dispatch of a
+branch's copy of the file starts no job either. It checks out the
 default branch with `persist-credentials: false` and runs the script with
 the run id passed through `env`; no other field of the event is used in an
 expression or a command. The script checks the dispatched `run_id` is digits
@@ -800,9 +802,11 @@ job's log or error message is copied into an issue.
 **The follower's token.** Top-level `permissions: {}`; the one job has
 `contents: read`, `actions: write` and `issues: write`, and no secret.
 `actions: write` could cancel or re-run any run and dispatch any workflow,
-so the script calls exactly two write endpoints: `rerun-failed-jobs` on a
-run the classifier has accepted, and a dispatch of
-`macos-floor-watchdog.yml`. It runs the default branch's copy of the script,
+so the script calls exactly two write endpoints on Actions:
+`rerun-failed-jobs` on a run the classifier has accepted, and a dispatch of
+`macos-floor-watchdog.yml`. Its test's stub `gh` fails on any other write
+call, so a later change that adds one fails the suite. The job's `if:` also
+refuses a dispatch from any ref but the default branch. It runs the default branch's copy of the script,
 checked out with `persist-credentials: false`, never checks out the commit
 the floor read, and downloads no artifact. Only the run id is taken from the
 event, through `env`. A dispatch of the follower with `dry_run` off lets a
@@ -828,8 +832,19 @@ its built-in `--jq`, `git` and bash, as the watchdog does, and the follower uses
 `actions/checkout` reference as the sibling workflows. Everything read and
 written (run and job metadata, commit ids, links) is already public.
 
+The suite-name pattern is matched against the whole name, so a name holding
+a newline fails it. The exact form of a run's `path` field is taken from the
+recorded fixtures of real runs in Phase 1, not assumed; a mismatch there
+would make every run `not-floor`, which stops the floor from being read but
+lets nothing through.
+
 Residual risk: a maintainer with write access can still spend macOS minutes
-by dispatching the floor by hand, as today; and until the first lost job
+by dispatching the floor by hand, as today, and can dispatch it on an older
+commit of main whose failing suite would open a `blocks-release` issue,
+which delays a release and nothing more. A job can fail between the
+follower's read and its re-run call and be re-run with the lost ones; the
+follower's check of the new attempt's job list catches that and stops before
+reporting. And until the first lost job
 after merge, the job token's right to call `rerun-failed-jobs` is assumed
 from GitHub's reference. A refusal there leaves a run incomplete, which is
 the safe direction.
