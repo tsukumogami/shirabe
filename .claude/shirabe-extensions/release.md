@@ -53,15 +53,11 @@ run because its job never got a runner.
 | A suite failed | exits 1 and names each failed suite; no variable changes this |
 | The suites could not be listed, so no suite ran | exits 1 |
 | Suites not run, none failed, on the run's first attempt | asks GitHub once to re-run the run's failed jobs, waits, and reads the run again |
-| Suites still not run after that re-run, or the run was already on a later attempt | exits 5, lists them, and ends with `confirm: RELEASE_CONFIRMED_FLOOR=<first 12 characters of the sha>` |
-| The same, with `RELEASE_CONFIRMED_FLOOR` set to that value | exits 0 |
+| Suites still not run after that re-run, or the run was already on a later attempt | exits 1 and lists them |
 
-Exit 5 is the release procedure's question to a person: the floor is
-incomplete on this commit, no suite failed, and these suites never ran. A yes
-runs the check once more with `RELEASE_CONFIRMED_FLOOR` set, and it passes for
-that commit only. The variable passes nothing else: a failed suite has no
-confirmation. A red run stays red until a person re-runs its failed jobs on
-GitHub, and the check then reads that run's newest attempt.
+No variable passes an incomplete or a red floor: the tests stay in the
+release. A run stays incomplete or red until a person re-runs its failed jobs
+on GitHub, and the check, run again, then reads that run's newest attempt.
 
 The floor shares the hosted macOS runners with every open pull request, and
 pull request jobs, even ones queued after it, can take them first. So just

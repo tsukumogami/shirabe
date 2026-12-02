@@ -9,7 +9,9 @@
 # every call and every issue write. Two job lists are recorded from real runs
 # and kept under scripts/macos-floor-verdict/fixtures/, trimmed to the fields
 # the rule reads: run 41874534268, in which three jobs never got a runner in
-# two attempts, and run 46325385606, which was green. The other cases build
+# two attempts, and run 46325385606, which was green. A third,
+# unacquired-failure, is written by hand in the same shape: two jobs GitHub
+# ended as failure without ever giving them a runner. The other cases build
 # their job list a job at a time, so each reads as the record it tests.
 # The last cases read the two workflows back: the floor job's timeout, which
 # the rule's 90 minutes mirrors, the report job's step and permissions, and
@@ -218,6 +220,18 @@ attempt=1"; then
     pass "the recorded green run: verdict=green, failed= and not_run= empty"
 else
     fail "green run (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+load unacquired-failure 9
+verdict 9
+if [ "$RC" -eq 0 ] && is "verdict=none
+failed=
+not_run=plan scope
+attempt=1"; then
+    pass "a job ended as failure with no runner (null or empty runner_name) never ran: it is under not_run=, never failed="
+else
+    fail "unacquired failure (rc=$RC): $OUT $ERR"
 fi
 
 fresh

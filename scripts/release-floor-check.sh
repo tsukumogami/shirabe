@@ -31,11 +31,8 @@
 #   suites not run, none failed, attempt 1  asks GitHub once to re-run the
 #                                           run's failed jobs, waits, and
 #                                           reads the run again
-#   suites still not run after that, or     exit 5, listing them, with the last
-#   the run was already on a later attempt  line of output
-#                                           confirm: RELEASE_CONFIRMED_FLOOR=<first 12 of the sha>
-#   the same, with RELEASE_CONFIRMED_FLOOR  exit 0
-#   set to that value
+#   suites still not run after that, or     exit 1, listing them; no variable
+#   the run was already on a later attempt  changes this
 #
 # The watchdog neither counts nor re-runs this run, since its title is never
 # "macOS floor on main"; the one re-run here is this check's own.
@@ -85,9 +82,6 @@
 # Environment:
 #   RELEASE_DRY_RUN             1 to read and print without starting anything;
 #                               default 0
-#   RELEASE_CONFIRMED_FLOOR     the first 12 characters of the commit a person
-#                               confirmed an incomplete run for; it passes
-#                               nothing else
 #   GITHUB_REPOSITORY           owner/repo; default `gh repo view`'s
 #   RELEASE_FLOOR_POLL_SECONDS  seconds between two reads while waiting;
 #                               default 60
@@ -101,14 +95,11 @@
 # yq v4 and python3, and without them the check warns and cancels nothing.
 #
 # Exit codes:
-#   0 -- every suite passed on the commit; or a person confirmed an incomplete
-#        run for it; or a dry run
-#   1 -- a suite failed, the suites could not be listed, or the floor could
-#        not be read: a failed fetch, a refused gh call, the verdict script's
-#        exit 2
+#   0 -- every suite passed on the commit; or a dry run
+#   1 -- a suite failed, suites were still not run after the one re-run, the
+#        suites could not be listed, or the floor could not be read: a failed
+#        fetch, a refused gh call, the verdict script's exit 2
 #   2 -- the environment is incomplete
-#   5 -- the run is incomplete after its one re-run; the last line names the
-#        confirmation
 #
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
 
@@ -124,7 +115,6 @@ FLOOR_WORKFLOW=macos-floor.yml
 # scripts/macos-floor-verdict_test.sh fails when the two differ.
 TITLE_PREFIX="macOS floor on "
 DRY_RUN=${RELEASE_DRY_RUN:-0}
-CONFIRMED=${RELEASE_CONFIRMED_FLOOR:-}
 POLL=${RELEASE_FLOOR_POLL_SECONDS:-60}
 
 case "$DRY_RUN" in 0|1) ;; *) die "RELEASE_DRY_RUN is not 0 or 1: $DRY_RUN" ;; esac
@@ -149,7 +139,6 @@ SHA=$(git rev-parse --verify --quiet 'origin/main^{commit}') \
     || fail "could not read origin/main's head"
 case "$SHA" in *[!0-9a-f]*|"") fail "origin/main's head is not a full sha: $SHA" ;; esac
 [ "${#SHA}" -eq 40 ] || fail "origin/main's head is not a full sha: $SHA"
-SHORT=${SHA:0:12}
 TITLE="$TITLE_PREFIX$SHA"
 echo "Release commit: $SHA (origin/main)"
 
@@ -458,7 +447,7 @@ case "$outcome" in
     failed)
         echo "The macOS floor failed on $SHA. Suites that failed: $failed"
         [ -z "$not_run" ] || echo "Suites not run: $not_run"
-        echo "A failed suite stops the release, and no confirmation passes it."
+        echo "A failed suite stops the release."
         exit 1 ;;
     green)
         echo "The macOS floor is green on $SHA."
@@ -468,12 +457,7 @@ case "$outcome" in
         exit 1 ;;
 esac
 
-if [ -n "$CONFIRMED" ] && [ "$CONFIRMED" = "$SHORT" ]; then
-    echo "The macOS floor is incomplete on $SHA, and RELEASE_CONFIRMED_FLOOR confirms it for this commit. Suites not run: $not_run"
-    exit 0
-fi
-
 echo "The macOS floor is incomplete on $SHA: no suite failed, and these never ran, on attempt $attempt: $not_run"
 echo "Run: $RUN_URL"
-echo "confirm: RELEASE_CONFIRMED_FLOOR=$SHORT"
-exit 5
+echo "An incomplete floor stops the release; re-run the run's failed jobs on GitHub, then run the check again."
+exit 1

@@ -14,8 +14,10 @@
 # of the failed ones. Each job named "macOS floor: <suite>" gets one result:
 #
 #   passed   conclusion success
-#   failed   conclusion failure or timed_out; or cancelled with a runner_name
-#            and at least 90 minutes between started_at and completed_at.
+#   failed   conclusion failure with a runner_name, or timed_out; or cancelled
+#            with a runner_name and at least 90 minutes between started_at
+#            and completed_at. GitHub can end a job it never gave a runner as
+#            failure, so a failure with an empty runner_name is not run.
 #            90 minutes is the floor job's own timeout-minutes in
 #            macos-floor.yml, so a job GitHub stopped at the timeout ran at
 #            least that long; change the two together.
@@ -83,6 +85,7 @@ if ! jq -r -s --arg prefix "$JOB_PREFIX" --argjson timeout "$TIMEOUT_SECONDS" '
       else (.completed_at | ts) - (.started_at | ts) end;
     def result:
       if .conclusion == "success" then "passed"
+      elif .conclusion == "failure" and ((.runner_name // "") == "") then "not_run"
       elif .conclusion == "failure" or .conclusion == "timed_out" then "failed"
       elif .conclusion == "cancelled" and ((.runner_name // "") != "")
            and ran_seconds >= $timeout then "failed"

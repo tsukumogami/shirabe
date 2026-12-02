@@ -190,7 +190,6 @@ commit() { # commit <work tree> <message>: one more commit on main, pushed to or
 SHA=$(g -C "$T/clone" rev-parse origin/main)
 SHORT=${SHA:0:12}
 OTHER_SHA=0123456789abcdef0123456789abcdef01234567
-OTHER_SHORT=${OTHER_SHA:0:12}
 CLONE="$T/clone"
 
 # A fixed clock for the runs' created_at: 2026-10-22T12:00:00Z.
@@ -305,7 +304,7 @@ OUT=""
 run() { # run [VAR=value...]: the check over $CASE, in $CLONE
     RC=0
     OUT=$(cd "$CLONE" && env PATH="$T/bin:$PATH" STUB_DIR="$CASE" GITHUB_REPOSITORY=owner/repo \
-        RELEASE_FLOOR_POLL_SECONDS=0 RELEASE_DRY_RUN=0 RELEASE_CONFIRMED_FLOOR= \
+        RELEASE_FLOOR_POLL_SECONDS=0 RELEASE_DRY_RUN=0 \
         RELEASE_FLOOR_WORKFLOWS='["floor-a.yml", "floor-b.yml"]' \
         "$@" bash "$SCRIPT" 2>&1) || RC=$?
 }
@@ -321,7 +320,7 @@ count() { # count <file>: its lines, 0 when it is missing
     if [ -f "$CASE/$1" ]; then grep -c . "$CASE/$1"; else echo 0; fi
 }
 last_line() { tail -n 1 <<<"$OUT"; }
-CONFIRM_LINE="confirm: RELEASE_CONFIRMED_FLOOR=$SHORT"
+STOP_LINE="An incomplete floor stops the release; re-run the run's failed jobs on GitHub, then run the check again."
 reran_once() { # reran_once <id>: one re-run was asked for, of that run
     [ "$(count reran)" = 1 ] && [ "$(cat "$CASE/reran")" = "$1" ] \
         && [ "$(grep -c -- "-X POST repos/owner/repo/actions/runs/$1/rerun-failed-jobs" "$CASE/calls")" = 1 ]
@@ -424,31 +423,28 @@ else
     fail "scheduled run (rc=$RC): $OUT"
 fi
 
-# --- A failed suite stops the release, whatever is set -----------------------
+# --- A failed suite stops the release -----------------------------------------
 
 for shape in "attempt=1 plan=failed scope=passed" "attempt=1 plan=failed scope=lost review=failed" \
     "attempt=2 plan=failed scope=passed" "attempt=3 plan=failed scope=lost"; do
     ok=1
     detail=""
-    for confirmed in "" "$SHORT" "$OTHER_SHORT" "yes"; do
-        fresh
-        # shellcheck disable=SC2086
-        add 7 3 -- $shape
-        run RELEASE_CONFIRMED_FLOOR="$confirmed"
-        if [ "$RC" -ne 1 ] || posted || ! none reran dispatched || ! has "Suites that failed: plan" \
-            || has "confirm:"; then
-            ok=""
-            detail="$detail [RELEASE_CONFIRMED_FLOOR=$confirmed rc=$RC: $OUT]"
-        fi
-        case "$shape" in
-            *review=failed*) has "Suites that failed: plan review" || { ok=""; detail="$detail [review not named]"; } ;;
-        esac
-        case "$shape" in
-            *scope=lost*) has "Suites not run: scope" || { ok=""; detail="$detail [not run not listed]"; } ;;
-        esac
-    done
+    fresh
+    # shellcheck disable=SC2086
+    add 7 3 -- $shape
+    run
+    if [ "$RC" -ne 1 ] || posted || ! none reran dispatched || ! has "Suites that failed: plan"; then
+        ok=""
+        detail="$detail [rc=$RC: $OUT]"
+    fi
+    case "$shape" in
+        *review=failed*) has "Suites that failed: plan review" || { ok=""; detail="$detail [review not named]"; } ;;
+    esac
+    case "$shape" in
+        *scope=lost*) has "Suites not run: scope" || { ok=""; detail="$detail [not run not listed]"; } ;;
+    esac
     if [ -n "$ok" ]; then
-        pass "a failed suite exits 1 with and without RELEASE_CONFIRMED_FLOOR, names each failed suite and gets no re-run ($shape)"
+        pass "a failed suite exits 1, names each failed suite and gets no re-run ($shape)"
     else
         fail "failed suite ($shape):$detail"
     fi
@@ -487,72 +483,51 @@ fresh
 add 7 3 -- plan=passed scope=lost review=lost
 after_rerun 7 plan=passed scope=lost review=passed
 run
-if [ "$RC" -eq 5 ] && reran_once 7 && none dispatched && [ "$(last_line)" = "$CONFIRM_LINE" ] \
-    && has "these never ran, on attempt 2: scope"; then
-    pass "a run still incomplete after its one re-run exits 5, lists the suites not run, with the confirm: line last"
+if [ "$RC" -eq 1 ] && reran_once 7 && none dispatched && [ "$(last_line)" = "$STOP_LINE" ] \
+    && has "these never ran, on attempt 2: scope" && ! has "confirm:"; then
+    pass "a run still incomplete after its one re-run exits 1, lists the suites not run, and offers no confirmation"
 else
     fail "still incomplete (rc=$RC, last: $(last_line)): $OUT"
 fi
-# The same run, read again as /release does once a person confirmed.
+# The same run, read again with the variable an earlier version honoured.
 run RELEASE_CONFIRMED_FLOOR="$SHORT"
-if [ "$RC" -eq 0 ] && reran_once 7 && none dispatched && has "confirms it for this commit"; then
-    pass "run again with RELEASE_CONFIRMED_FLOOR set to the confirm: value it exits 0 and asks for no further re-run"
+if [ "$RC" -eq 1 ] && reran_once 7 && none dispatched && [ "$(last_line)" = "$STOP_LINE" ]; then
+    pass "run again with RELEASE_CONFIRMED_FLOOR set to the commit, an incomplete floor still exits 1 and asks for no further re-run"
 else
-    fail "confirmed (rc=$RC, reran: $(cat "$CASE/reran" 2>/dev/null)): $OUT"
-fi
-run RELEASE_CONFIRMED_FLOOR="$OTHER_SHORT"
-if [ "$RC" -eq 5 ] && reran_once 7 && [ "$(last_line)" = "$CONFIRM_LINE" ]; then
-    pass "run again with another commit's value it exits 5 again"
-else
-    fail "confirmed for another commit (rc=$RC): $OUT"
-fi
-run RELEASE_CONFIRMED_FLOOR="$SHA"
-if [ "$RC" -eq 5 ] && [ "$(last_line)" = "$CONFIRM_LINE" ]; then
-    pass "only the first 12 characters confirm: the full sha exits 5"
-else
-    fail "confirmed with the full sha (rc=$RC): $OUT"
+    fail "variable set (rc=$RC, reran: $(cat "$CASE/reran" 2>/dev/null)): $OUT"
 fi
 
 for attempt in 2 3; do
     fresh
     add 7 3 -- attempt=$attempt plan=passed scope=lost
     run
-    first_rc=$RC
-    first_last=$(last_line)
-    first_posted=""
-    posted && first_posted=1
-    run RELEASE_CONFIRMED_FLOOR="$SHORT"
-    if [ "$first_rc" -eq 5 ] && [ "$first_last" = "$CONFIRM_LINE" ] && [ -z "$first_posted" ] \
-        && [ "$RC" -eq 0 ] && ! posted && none reran dispatched; then
-        pass "a run already on attempt $attempt with suites not run and none failed gets no re-run: exit 5, then 0 with the variable set"
+    if [ "$RC" -eq 1 ] && [ "$(last_line)" = "$STOP_LINE" ] && ! posted && none reran dispatched; then
+        pass "a run already on attempt $attempt with suites not run and none failed gets no re-run and exits 1"
     else
-        fail "attempt $attempt, not run (first rc=$first_rc last=$first_last, then rc=$RC): $OUT"
+        fail "attempt $attempt, not run (rc=$RC, last: $(last_line)): $OUT"
     fi
 done
 
 fresh
 add 7 3 -- plan=passed scope=lost
 after_rerun 7 plan=passed scope=failed
-run RELEASE_CONFIRMED_FLOOR="$SHORT"
-if [ "$RC" -eq 1 ] && reran_once 7 && has "Suites that failed: scope" && ! has "confirm:"; then
-    pass "a suite that fails on the re-run exits 1, confirmation or not"
+run
+if [ "$RC" -eq 1 ] && reran_once 7 && has "Suites that failed: scope"; then
+    pass "a suite that fails on the re-run exits 1"
 else
     fail "failed on the re-run (rc=$RC): $OUT"
 fi
 
 # --- No suite ran, and calls that fail ---------------------------------------
 
-for confirmed in "" "$SHORT"; do
-    fresh
-    add 7 3 -- listed=no
-    run RELEASE_CONFIRMED_FLOOR="$confirmed"
-    if [ "$RC" -eq 1 ] && ! posted && none reran dispatched && ! has "confirm:" \
-        && has "could not be listed"; then
-        pass "a run whose suites could not be listed exits 1 with no re-run and no confirm: line (RELEASE_CONFIRMED_FLOOR=${confirmed:-unset})"
-    else
-        fail "suites not listed (rc=$RC): $OUT"
-    fi
-done
+fresh
+add 7 3 -- listed=no
+run
+if [ "$RC" -eq 1 ] && ! posted && none reran dispatched && has "could not be listed"; then
+    pass "a run whose suites could not be listed exits 1 with no re-run"
+else
+    fail "suites not listed (rc=$RC): $OUT"
+fi
 
 fresh
 add 7 3
@@ -577,10 +552,10 @@ fi
 fresh
 add 7 3
 : >"$CASE/fail-jobs"
-run RELEASE_CONFIRMED_FLOOR="$SHORT"
+run
 if [ "$RC" -eq 1 ] && ! posted && has "macos-floor-verdict: could not list the jobs" \
     && has "could not read the verdict of floor run 7"; then
-    pass "the verdict script's exit 2 exits 1, confirmation or not"
+    pass "the verdict script's exit 2 exits 1"
 else
     fail "verdict exit 2 (rc=$RC): $OUT"
 fi
@@ -598,9 +573,9 @@ fi
 fresh
 add 7 3 -- plan=passed scope=lost
 : >"$CASE/fail-rerun"
-run RELEASE_CONFIRMED_FLOOR="$SHORT"
-if [ "$RC" -eq 1 ] && none reran && has "was refused" && ! has "confirm:"; then
-    pass "a refused rerun-failed-jobs call exits 1, never 5 and never 0 on a confirmation"
+run
+if [ "$RC" -eq 1 ] && none reran && has "was refused"; then
+    pass "a refused rerun-failed-jobs call exits 1"
 else
     fail "refused re-run (rc=$RC): $OUT"
 fi
@@ -785,7 +760,7 @@ add 7 0 into="$CASE/on-dispatch" -- plan=failed scope=passed
 pr 51 queued branch=feature/a
 run
 if [ "$RC" -eq 1 ] && [ "$(ids pr-reran)" = 51 ] && has "Suites that failed: plan" \
-    && [ "$(last_line)" = "A failed suite stops the release, and no confirmation passes it." ]; then
+    && [ "$(last_line)" = "A failed suite stops the release." ]; then
     pass "a red floor still re-runs the runs it cancelled, before the outcome"
 else
     fail "re-run on red (rc=$RC, re-ran: $(ids pr-reran)): $OUT"
@@ -807,11 +782,11 @@ add 7 3 -- plan=passed scope=lost
 after_rerun 7 plan=passed scope=lost
 pr 51 queued branch=feature/a
 run
-if [ "$RC" -eq 5 ] && reran_once 7 && [ "$(ids cancelled)" = 51 ] && [ "$(ids pr-reran)" = 51 ] \
-    && [ "$(last_line)" = "$CONFIRM_LINE" ]; then
-    pass "while the floor's re-run is queued it makes room, and an incomplete run still ends with the confirm: line"
+if [ "$RC" -eq 1 ] && reran_once 7 && [ "$(ids cancelled)" = 51 ] && [ "$(ids pr-reran)" = 51 ] \
+    && [ "$(last_line)" = "$STOP_LINE" ]; then
+    pass "while the floor's re-run is queued it makes room, and an incomplete run still ends with its outcome last"
 else
-    fail "re-run queued, exit 5 (rc=$RC, last: $(last_line), cancelled: $(ids cancelled)): $OUT"
+    fail "re-run queued, incomplete (rc=$RC, last: $(last_line), cancelled: $(ids cancelled)): $OUT"
 fi
 
 fresh
@@ -935,7 +910,7 @@ checks=$(sed -n '/^## Release checks$/,/^## /p' "$EXTENSION")
 section=$(sed -n '/^## The macOS floor run$/,/^## /p' "$EXTENSION")
 if grep -qxF -- '- `scripts/release-floor-check.sh`' <<<"$checks" \
     && grep -qF 'scripts/release-floor-check.sh' <<<"$section" \
-    && grep -qF 'RELEASE_CONFIRMED_FLOOR' <<<"$section" \
+    && ! grep -qF 'RELEASE_CONFIRMED_FLOOR' <<<"$section" \
     && grep -qF 'RELEASE_DRY_RUN=1' <<<"$section" \
     && ! grep -qF 'gh run watch' <<<"$section" && ! grep -qF 'gh workflow run' <<<"$section"; then
     pass "release.md lists the check under ## Release checks, and its floor section describes the check in place of the manual commands"

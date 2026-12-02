@@ -84,7 +84,8 @@ as not run.
 release procedure's own list of checks runs the floor on the commit the
 release is cut from and reads the result by R2's rules. A failed suite stops
 the release and can't be overridden. A run that is still incomplete after
-its one retry stops the release until a person confirms it for that commit.
+its one retry stops the release too, with no override: the tests stay in the
+release.
 A green verdict for the commit passes, including one that already exists.
 In a dry run the check starts nothing and prints what it found.
 
@@ -108,9 +109,8 @@ Done means:
   from the watchdog and no comment on the tracking issue, shown by linking
   the run (R2, R3).
 - `.claude/shirabe-extensions/release.md` lists the floor check under its
-  release checks, and tests show it exits 0 on a green verdict, 1 on a
-  failed suite with or without a confirmation, and 5 with a `confirm:` line
-  on an incomplete run, then 0 when run again with that confirmation (R4).
+  release checks, and tests show it exits 0 on a green verdict, and 1 on a
+  failed suite and on a run still incomplete after its one retry (R4).
 - The next release after merge shows the check's output in its record (R4).
 
 Considered and left out as unneeded now; each can come back if a week of
@@ -207,8 +207,8 @@ The release skill runs each command listed under `## Release checks` in
 `.claude/shirabe-extensions/release.md`. It stops on a non-zero exit, and on
 exit 5 with a last line `confirm: <NAME>=<value>` it asks a person, even in
 a session that holds the release grant, then runs the command once more with
-that variable set. It empties every `RELEASE_CONFIRMED_*` variable before a
-check's first run.
+that variable set. The floor check doesn't use that question: an incomplete
+floor is not something a person can pass.
 
 #### Chosen: a check script in that list
 
@@ -229,8 +229,7 @@ one retry:
 | A suite failed | 1, naming the suites; no variable changes this |
 | The suites could not be listed, so no suite ran | 1 |
 | Some suites not run, none failed, first attempt | re-runs the failed jobs once, waits, reads again |
-| Still not run after the retry | 5, listing the suites, last line `confirm: RELEASE_CONFIRMED_FLOOR=<first 12 of sha>` |
-| Same, with `RELEASE_CONFIRMED_FLOOR` naming this commit | 0 |
+| Still not run after the retry, or already past the first attempt | 1, listing the suites; no variable changes this |
 
 A green run that already exists for the commit passes without a new run.
 A call that fails, the verdict script's exit 2 included, exits 1: a check
@@ -313,8 +312,8 @@ each job named `macOS floor: <suite>` one result:
 | Result | Job record |
 |---|---|
 | passed | conclusion `success` |
-| failed | conclusion `failure` or `timed_out`; or `cancelled` with a non-empty `runner_name` and at least 90 minutes between `started_at` and `completed_at` |
-| not run | anything else: never given a runner (empty `runner_name`), cancelled before the timeout, skipped or unfinished |
+| failed | conclusion `failure` with a non-empty `runner_name`, or `timed_out`; or `cancelled` with a non-empty `runner_name` and at least 90 minutes between `started_at` and `completed_at` |
+| not run | anything else: never given a runner (empty `runner_name`, whether it ended `cancelled` or `failure`), cancelled before the timeout, skipped or unfinished |
 
 The 90 minutes is the job's own timeout, so a job GitHub stops at the
 timeout has run at least that long and there is no tolerance to choose. Not
@@ -379,7 +378,7 @@ the stub, which is what covers that script on the bash 3.2 floor.
 ### Key Interfaces
 
 Callers read the verdict script's four lines and nothing else. The release
-contract is exit 0 pass, 1 stop, 5 with the `confirm:` line.
+contract is exit 0 pass, 1 stop.
 
 ### Data Flow
 
@@ -388,8 +387,8 @@ tracking issue with its name. If macOS jobs were only lost, nothing is written;
 the watchdog's next run asks for them again, and after that attempt the run
 is a verdict or it isn't, and the watchdog's existing rules decide whether
 main has gone too long without one. At a release, the check runs the floor
-on the release commit, retries lost jobs once, stops on a failed suite, and
-asks a person when the run is still incomplete.
+on the release commit, retries lost jobs once, and stops on a failed suite
+or a run still incomplete.
 
 ### Layout guard and other work
 
@@ -445,10 +444,8 @@ workflow's own commit to run one script, without persisting credentials.
 Suite names come from the workflow's own matrix, as they do in today's
 comment; nothing from a job's log is copied anywhere.
 
-`RELEASE_CONFIRMED_FLOOR` is a check that a person looked, not an
-authorization boundary: anyone with a shell on the release host can set a
-variable. It can only pass a run with no failed suite, for the one commit it
-names. A failed suite has no confirmation. The check's dispatch and re-run
+No variable passes the check: only a green run for the commit does. The
+check's dispatch and re-run
 use the releaser's own `gh` login, and it counts only runs of
 `macos-floor.yml` whose event is `workflow_dispatch`. The same login cancels
 and re-runs other people's pull request runs of the floor workflows during a
