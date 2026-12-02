@@ -693,6 +693,125 @@ fn free_text_naming_anything_not_public_reads_withheld_in_both_outputs() {
     }
 }
 
+/// The section's strings that aren't free text, by JSON pointer with each
+/// array position written `[]`, and why each is exempt. Every other string
+/// a public section holds must read `withheld` when the cell names
+/// something not public, so a new field that holds text fails the walk
+/// below until it's checked or listed here.
+const EXEMPT_PATHS: &[(&str, &str)] = &[
+    (
+        "/session/name",
+        "the session's own name, public by its class",
+    ),
+    ("/session/visibility", "a closed list"),
+    ("/session/last_write/value", "a time"),
+    ("/session/documents/value/[]/kind/value", "a closed list"),
+    ("/session/documents/value/[]/source_key", "a closed list"),
+    ("/session/documents/value/[]/relation", "a closed list"),
+    (
+        "/session/pull_requests/value/[]/source_key",
+        "a closed list",
+    ),
+    (
+        "/session/pull_requests/value/[]/link/value",
+        "read by the classification: a public section links only public repositories",
+    ),
+];
+
+/// A fact's keys that aren't free text, wherever the fact sits: a time and
+/// three closed lists. `koto_state` and `mark` aren't listed, so text in
+/// either fails the walk.
+const EXEMPT_FACT_KEYS: &[&str] = &["recorded_at", "source", "absent", "unreadable"];
+
+/// Every string under `v`: its JSON pointer, the pointer with array
+/// positions written `[]`, the value, and whether it's a fact's exempt key.
+fn walk_strings(v: &Value, at: &str, generic: &str, out: &mut Vec<(String, String, String, bool)>) {
+    match v {
+        Value::Object(o) => {
+            let is_fact = o.contains_key("list_time");
+            for (k, x) in o {
+                let (p, g) = (format!("{at}/{k}"), format!("{generic}/{k}"));
+                if let Value::String(s) = x {
+                    let exempt = is_fact && EXEMPT_FACT_KEYS.contains(&k.as_str());
+                    out.push((p, g, s.clone(), exempt));
+                } else {
+                    walk_strings(x, &p, &g, out);
+                }
+            }
+        }
+        Value::Array(a) => {
+            for (i, x) in a.iter().enumerate() {
+                let (p, g) = (format!("{at}/{i}"), format!("{generic}/[]"));
+                if let Value::String(s) = x {
+                    out.push((p, g, s.clone(), false));
+                } else {
+                    walk_strings(x, &p, &g, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn every_string_in_a_public_section_is_withheld_or_exempt() {
+    // A session whose every free-text cell names something a public
+    // document withholds: the template a private repository, the state a
+    // withheld row's unit, the assistant session id and the dispatcher the
+    // withheld dispatcher, the plan path a private repository's bare name,
+    // and the verified head a withheld row's file.
+    let store = fixture();
+    let name = "execute-every-cell";
+    store.add_session(
+        &Spec::worker(name)
+            .template("fix example/internal")
+            .state("secret-unit", "2026-11-01T09:05:00Z")
+            .plan_doc("docs/internal/PLAN.md")
+            .dispatched_by(COORD_PRIV, LINK_AT)
+            .key(
+                &format!("koto/links/held-by/anchor-{COORD_PRIV}"),
+                "{}",
+                "2026-11-01T09:00:03Z",
+            )
+            .key("pr_url", tools_pr(21), PR_AT),
+    );
+    let full = store.session(name);
+    assert_eq!(full.code, 0, "{}", full.stderr);
+    let full = full.doc();
+    let public = public_json(&store, name);
+    assert_eq!(public.code, 0, "{}", public.stderr);
+    let doc = public.doc();
+    assert_eq!(doc["session"]["visibility"], "public");
+
+    let mut found = Vec::new();
+    walk_strings(&doc["session"], "/session", "/session", &mut found);
+    let mut checked = BTreeSet::new();
+    for (pointer, generic, value, fact_key) in &found {
+        if *fact_key || EXEMPT_PATHS.iter().any(|(p, _)| p == generic) {
+            continue;
+        }
+        assert_eq!(value, "withheld", "{pointer} prints as written");
+        // The full document holds the value the public one withheld.
+        let before = full.pointer(pointer).and_then(Value::as_str);
+        assert!(
+            before.is_some_and(|b| b != "withheld"),
+            "{pointer}: {before:?}"
+        );
+        checked.insert(generic.as_str());
+    }
+    // The fixture reaches every free-text cell that holds a value.
+    for cell in [
+        "/session/template/value",
+        "/session/state/value",
+        "/session/dispatcher/value",
+        "/session/assistant_session_id/value",
+        "/session/documents/value/[]/path/value",
+        "/session/pull_requests/value/[]/verified_head/value",
+    ] {
+        assert!(checked.contains(cell), "{cell} not reached: {checked:?}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // One redact per run, and what it receives and returns
 // ---------------------------------------------------------------------------

@@ -62,7 +62,8 @@ use serde::{Serialize, Serializer};
 
 use super::error::PUBLIC_UNKNOWN_NAME_MESSAGE;
 use super::model::{
-    Document, ErrorDoc, ErrorKind, Fact, SchemaRevision, SchemaVersion, SessionDoc,
+    Document, DocumentEntry, ErrorDoc, ErrorKind, Fact, PrEntry, SchemaRevision, SchemaVersion,
+    SessionDoc, SessionSection,
 };
 use super::schema::{
     AbsentReason, EnvelopeVisibility, ErrorCode, IncompleteReason, Kind, Source, UnreadableReason,
@@ -271,43 +272,7 @@ fn public_session(mut doc: SessionDoc, inputs: &RedactInputs) -> SessionDoc {
         .as_ref()
         .filter(|d| !dispatcher_shown(RedactionMode::Public, d.class));
     let check = FreeText::new(inputs, &doc.session.name, withheld_dispatcher);
-    let s = &mut doc.session;
-
-    if withheld_dispatcher.is_some() {
-        s.dispatcher = withhold(&s.dispatcher);
-    }
-
-    // A withheld dispatcher's holdings are a withheld row's file, so every
-    // verified head, read only from them, is withheld with its entry's link
-    // time and source.
-    if let (Some(_), Some(entries)) = (withheld_dispatcher, s.pull_requests.get()) {
-        let mut entries = entries.clone();
-        for e in &mut entries {
-            if let (Some(_), Some(t)) = (e.link.get(), e.link.recorded_at()) {
-                e.verified_head = Fact::value(WITHHELD.to_string(), *t, e.link.source());
-            }
-        }
-        let newest = entries
-            .iter()
-            .flat_map(|e| [e.link.recorded_at(), e.verified_head.recorded_at()])
-            .flatten()
-            .max()
-            .copied();
-        s.pull_requests = relist(&s.pull_requests, entries, newest);
-    }
-
-    s.template = check.cell(&s.template);
-    s.state = check.cell(&s.state);
-    s.assistant_session_id = check.cell(&s.assistant_session_id);
-    if let Some(entries) = s.documents.get() {
-        let mut entries = entries.clone();
-        for e in &mut entries {
-            e.path = check.cell(&e.path);
-            e.status = check.cell(&e.status);
-        }
-        // A withheld cell keeps its time, so the list's time stands.
-        s.documents = relist(&s.documents, entries, None);
-    }
+    doc.session = public_section(doc.session, &check, withheld_dispatcher.is_some());
 
     // A withheld fact isn't unreadable, so `unreadable` follows what the
     // public section still holds.
@@ -318,6 +283,143 @@ fn public_session(mut doc: SessionDoc, inputs: &RedactInputs) -> SessionDoc {
     }
     doc.complete = doc.incomplete_reasons.is_empty();
     doc
+}
+
+// The section and its entries are taken apart field by field, with no rest
+// pattern, so each field either goes through the free-text check or says
+// why it's exempt. A field added to `SessionSection`, `DocumentEntry` or
+// `PrEntry` doesn't compile here until someone decides which.
+
+/// A public session's section: the dispatcher rule, then the free-text
+/// check on every cell that can hold free text.
+fn public_section(
+    section: SessionSection,
+    check: &FreeText<'_>,
+    dispatcher_withheld: bool,
+) -> SessionSection {
+    let SessionSection {
+        // Exempt: the session's own name, public or the run prints
+        // `unknown_name` instead.
+        name,
+        // Exempt: a closed list.
+        visibility,
+        template,
+        state,
+        // Exempt: a time.
+        last_write,
+        // Exempt from the free-text check: the dispatcher rule decides it.
+        dispatcher,
+        assistant_session_id,
+        documents,
+        pull_requests,
+    } = section;
+
+    let dispatcher = if dispatcher_withheld {
+        withhold(&dispatcher)
+    } else {
+        dispatcher
+    };
+
+    let documents = match documents.get() {
+        Some(entries) => {
+            let entries = entries
+                .iter()
+                .cloned()
+                .map(|e| public_document(e, check))
+                .collect();
+            // A withheld cell keeps its time, so the list's time stands.
+            relist(&documents, entries, None)
+        }
+        None => documents,
+    };
+
+    let pull_requests = match pull_requests.get() {
+        Some(entries) => {
+            let entries: Vec<PrEntry> = entries
+                .iter()
+                .cloned()
+                .map(|e| public_pull_request(e, dispatcher_withheld))
+                .collect();
+            // A withheld head takes its entry's link time, so a composed
+            // list takes the newest time again.
+            let newest = dispatcher_withheld
+                .then(|| {
+                    entries
+                        .iter()
+                        .flat_map(|e| [e.link.recorded_at(), e.verified_head.recorded_at()])
+                        .flatten()
+                        .max()
+                        .copied()
+                })
+                .flatten();
+            relist(&pull_requests, entries, newest)
+        }
+        None => pull_requests,
+    };
+
+    SessionSection {
+        name,
+        visibility,
+        template: check.cell(&template),
+        state: check.cell(&state),
+        last_write,
+        dispatcher,
+        assistant_session_id: check.cell(&assistant_session_id),
+        documents,
+        pull_requests,
+    }
+}
+
+/// A document entry as a public section shows it.
+fn public_document(entry: DocumentEntry, check: &FreeText<'_>) -> DocumentEntry {
+    let DocumentEntry {
+        path,
+        // Exempt: a closed list.
+        kind,
+        status,
+        // Exempt: a flag.
+        path_reduced,
+        // Exempt: a closed list.
+        source_key,
+        // Exempt: a closed list.
+        relation,
+    } = entry;
+    DocumentEntry {
+        path: check.cell(&path),
+        kind,
+        status: check.cell(&status),
+        path_reduced,
+        source_key,
+        relation,
+    }
+}
+
+/// A pull request entry as a public section shows it.
+fn public_pull_request(entry: PrEntry, dispatcher_withheld: bool) -> PrEntry {
+    let PrEntry {
+        // Exempt: the classification read it, so a public section's links
+        // name only public repositories.
+        link,
+        // Exempt from the free-text check: the dispatcher rule decides it.
+        verified_head,
+        // Exempt: a flag.
+        merged,
+        // Exempt: a closed list.
+        source_key,
+    } = entry;
+    // A withheld dispatcher's holdings are a withheld row's file, so a
+    // verified head, read only from them, is withheld with its entry's
+    // link time and source.
+    let verified_head = match (dispatcher_withheld, link.get(), link.recorded_at()) {
+        (true, Some(_), Some(t)) => Fact::value(WITHHELD.to_string(), *t, link.source()),
+        _ => verified_head,
+    };
+    PrEntry {
+        link,
+        verified_head,
+        merged,
+        source_key,
+    }
 }
 
 /// The free-text check, a best effort: a cell that names, after stripping
@@ -543,35 +645,64 @@ impl Published {
                 facts: Vec::new(),
             },
             Document::Session(d) => {
-                let s = &d.session;
+                // Taken apart with no rest pattern, as the public pass
+                // does, so a field added to the section or an entry
+                // doesn't compile here until it's viewed or set aside.
+                let SessionSection {
+                    name,
+                    visibility,
+                    template,
+                    state,
+                    last_write,
+                    dispatcher,
+                    assistant_session_id,
+                    documents,
+                    pull_requests,
+                } = &d.session;
                 let mut facts = vec![
-                    view("template".into(), &s.template, text),
-                    view("state".into(), &s.state, text),
-                    view("last_write".into(), &s.last_write, |t| FactValue::Time(*t)),
-                    view("dispatcher".into(), &s.dispatcher, text),
-                    view("assistant_session_id".into(), &s.assistant_session_id, text),
-                    view("documents".into(), &s.documents, |v| {
+                    view("template".into(), template, text),
+                    view("state".into(), state, text),
+                    view("last_write".into(), last_write, |t| FactValue::Time(*t)),
+                    view("dispatcher".into(), dispatcher, text),
+                    view("assistant_session_id".into(), assistant_session_id, text),
+                    view("documents".into(), documents, |v| {
                         FactValue::Entries(v.len())
                     }),
                 ];
-                for (i, e) in s.documents.get().into_iter().flatten().enumerate() {
-                    facts.push(view(format!("documents[{i}].path"), &e.path, text));
-                    facts.push(view(format!("documents[{i}].kind"), &e.kind, |k| {
+                for (i, e) in documents.get().into_iter().flatten().enumerate() {
+                    let DocumentEntry {
+                        path,
+                        kind,
+                        status,
+                        // Not facts: a flag and two closed lists.
+                        path_reduced: _,
+                        source_key: _,
+                        relation: _,
+                    } = e;
+                    facts.push(view(format!("documents[{i}].path"), path, text));
+                    facts.push(view(format!("documents[{i}].kind"), kind, |k| {
                         FactValue::Text(k.as_str().to_string())
                     }));
-                    facts.push(view(format!("documents[{i}].status"), &e.status, text));
+                    facts.push(view(format!("documents[{i}].status"), status, text));
                 }
-                facts.push(view("pull_requests".into(), &s.pull_requests, |v| {
+                facts.push(view("pull_requests".into(), pull_requests, |v| {
                     FactValue::Entries(v.len())
                 }));
-                for (i, e) in s.pull_requests.get().into_iter().flatten().enumerate() {
-                    facts.push(view(format!("pull_requests[{i}].link"), &e.link, text));
+                for (i, e) in pull_requests.get().into_iter().flatten().enumerate() {
+                    let PrEntry {
+                        link,
+                        verified_head,
+                        merged,
+                        // Not a fact: a closed list.
+                        source_key: _,
+                    } = e;
+                    facts.push(view(format!("pull_requests[{i}].link"), link, text));
                     facts.push(view(
                         format!("pull_requests[{i}].verified_head"),
-                        &e.verified_head,
+                        verified_head,
                         text,
                     ));
-                    facts.push(view(format!("pull_requests[{i}].merged"), &e.merged, |b| {
+                    facts.push(view(format!("pull_requests[{i}].merged"), merged, |b| {
                         FactValue::Bool(*b)
                     }));
                 }
@@ -582,8 +713,8 @@ impl Published {
                     change_token: Some(d.change_token.clone()),
                     complete: Some(d.complete),
                     incomplete_reasons: d.incomplete_reasons.clone(),
-                    name: Some(s.name.clone()),
-                    section_visibility: Some(s.visibility),
+                    name: Some(name.clone()),
+                    section_visibility: Some(*visibility),
                     error: None,
                     facts,
                 }
