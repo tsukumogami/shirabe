@@ -373,26 +373,62 @@ fi
 # always_required turns ci_monitor's relevant-checks wait on, and each entry
 # is a check the run waits on whatever the change touches. So the key is a
 # row of the top-level table, CI_WAIT=all is documented as the opt-out, and
-# shirabe's list is held to its workflows: well formed, the public-content
-# check (the one that guards what a public repository ships) among them, and
-# each entry a job of a workflow that runs on every pull request. A paths:
-# filter on the trigger is refused: such a workflow reports nothing on a
-# change outside its paths, and the run would wait for a check that never
-# comes.
+# shirabe's list is held to its workflows: well formed, the job that runs the
+# public-content check (the one that guards what a public repository ships)
+# among them, and each entry a job of a workflow that runs on every pull
+# request. A paths: filter on the trigger is refused: such a workflow reports
+# nothing on a change outside its paths, and the run would wait for a check
+# that never comes.
+#
+# The public-content check is the `shipped-paths` entries of the suite list
+# the static-checks job runs, so the map names that job, and the list is held
+# to running them on every pull request, whatever paths it touches.
 
 Q_ALWAYS='(.always_required | type) == "array" and (.always_required | length) > 0
     and (.always_required | all(type == "object" and (keys == ["job", "workflow"])
         and all(.workflow, .job; type == "string" and . != "")
         and (.workflow | startswith(".github/workflows/") and (split("/") | all(. != ".." and . != "." and . != "")))))'
-Q_ALWAYS_SECURITY='any(.always_required[]; . == {"workflow": ".github/workflows/check-public-content.yml", "job": "shipped-paths"})'
+Q_ALWAYS_SECURITY='any(.always_required[]; . == {"workflow": ".github/workflows/ci-static.yml", "job": "static-checks"})'
 check "always_required is a non-empty list of {workflow, job} under .github/workflows/" "$Q_ALWAYS"
-check "always_required holds the public-content check" "$Q_ALWAYS_SECURITY"
+check "always_required holds the job that runs the public-content check" "$Q_ALWAYS_SECURITY"
 neg "an always_required entry without a job is refused" "$Q_ALWAYS" '.always_required[0] |= del(.job)'
 neg "an always_required workflow outside .github/workflows/ is refused" "$Q_ALWAYS" \
     '.always_required[0].workflow = "scripts/x.yml"'
 neg "an always_required that isn't an array is refused" "$Q_ALWAYS" '.always_required = {}'
-neg "an always_required without the public-content check is refused" "$Q_ALWAYS_SECURITY" \
-    '.always_required |= map(select(.workflow != ".github/workflows/check-public-content.yml"))'
+neg "an always_required without the job that runs the public-content check is refused" "$Q_ALWAYS_SECURITY" \
+    '.always_required |= map(select(.workflow != ".github/workflows/ci-static.yml"))'
+
+# shipped_paths_always <list> <workflow>: the list has the two shipped-paths
+# entries, each for pull requests and on every path, running the check; and
+# the workflow's static-checks job runs that list.
+STATIC_LIST="$ROOT/scripts/ci/static-checks.list"
+STATIC_WF="$ROOT/.github/workflows/ci-static.yml"
+shipped_paths_always() {
+    local list=$1 wf=$2 name
+    for name in shipped-paths shipped-paths@body; do
+        if ! grep -Eq "^$name \| pr(,[a-z,]+)? \| \* \| [^|]+ \| .*scripts/ablation/check-public-content\.sh " "$list"; then
+            echo "$list has no '$name | pr | * | ...' entry running scripts/ablation/check-public-content.sh"
+            return 1
+        fi
+    done
+    if ! awk '/^  static-checks:/ { in_job = 1; next } /^  [A-Za-z_-]+:/ { in_job = 0 }
+              in_job && /run: bash scripts\/run-suites\.sh --list scripts\/ci\/static-checks\.list$/ { found = 1 }
+              END { exit !found }' "$wf"; then
+        echo "$wf has no static-checks job running scripts/ci/static-checks.list"
+        return 1
+    fi
+}
+twin_expect "static-checks runs the public-content check on every pull request" \
+    shipped_paths_always "$STATIC_LIST" "$STATIC_WF"
+sed 's/^shipped-paths | pr | \* |/shipped-paths | pr | docs\/** |/' "$STATIC_LIST" > "$WORKDIR/narrow.list"
+twin_refused "negative: shipped-paths limited to some paths fails" "has no 'shipped-paths | pr | * | ...' entry" \
+    shipped_paths_always "$WORKDIR/narrow.list" "$STATIC_WF"
+grep -v '^shipped-paths@body ' "$STATIC_LIST" > "$WORKDIR/no-body.list"
+twin_refused "negative: a list without the pull request body check fails" "has no 'shipped-paths@body | pr | * | ...' entry" \
+    shipped_paths_always "$WORKDIR/no-body.list" "$STATIC_WF"
+grep -v 'run-suites.sh --list scripts/ci/static-checks.list$' "$STATIC_WF" > "$WORKDIR/no-run.yml"
+twin_refused "negative: a static-checks job that doesn't run the list fails" "has no static-checks job running" \
+    shipped_paths_always "$STATIC_LIST" "$WORKDIR/no-run.yml"
 
 # always_row <file>: the reference's `## The file` table has an
 # `always_required` row.
@@ -439,8 +475,9 @@ while [ "$i" -lt "$n" ]; do
     twin_expect "always_required: $wf runs on every pull request, with no paths filter" always_unfiltered "$ROOT/$wf"
     i=$((i + 1))
 done
+printf 'on:\n  pull_request:\n    paths:\n      - scripts/**\njobs: {}\n' > "$WORKDIR/paths.yml"
 twin_refused "negative: a workflow filtered by paths can't be always required" "filters its pull_request trigger" \
-    always_unfiltered "$ROOT/.github/workflows/check-pipe-readers.yml"
+    always_unfiltered "$WORKDIR/paths.yml"
 printf 'on:\n  pull_request:\n    paths-ignore:\n      - docs/**\njobs: {}\n' > "$WORKDIR/ignore.yml"
 twin_refused "negative: a paths-ignore filter is refused too" "filters its pull_request trigger" \
     always_unfiltered "$WORKDIR/ignore.yml"

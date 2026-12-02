@@ -1,4 +1,4 @@
-workflow: .github/workflows/check-template-consistency.yml
+workflow: .github/workflows/ci-static.yml
 scripts/validate-template-mermaid.sh
 scripts/validate-template-mermaid_test.sh
 scripts/ci-gate-expression_test.sh

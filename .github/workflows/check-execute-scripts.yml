@@ -217,7 +217,7 @@ jobs:
       # that orchestrator_setup's gate holds the state when the settled branch
       # was not recorded, which cannot be checked without the engine that
       # evaluates the gate. koto arrives through the project tool manifest, the
-      # same way validate-templates.yml gets it.
+      # same way the build-and-test job gets it.
       - name: Install tsuku (Linux)
         if: runner.os == 'Linux'
         uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6

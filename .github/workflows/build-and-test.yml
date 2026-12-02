@@ -1,5 +1,39 @@
 name: Build and Test
 
+# One job, `build-and-test`, builds shirabe from the checkout and runs every
+# suite outside a skill that needs that binary, the newest koto or a pinned
+# koto release. The suites are the entries of scripts/ci/build-and-test.list,
+# each under the name of the job a pull request used to start for it, and
+#
+#   cargo build --release
+#   bash scripts/run-suites.sh --list scripts/ci/build-and-test.list
+#
+# runs the same list from a checkout. scripts/lib/suite-run.sh has the rules:
+# up to SUITE_JOBS suites at once, each suite's output whole in its own log
+# group, one `::error title=<suite>::` annotation per failed suite, every
+# suite run whatever the ones before it did, and a table of suite, result and
+# seconds in the job's summary.
+#
+# No `paths:` filter. The job's own suites, `cargo test` and the format check
+# run on every pull request and every push to main, so the workflow always
+# starts, and the runner skips an entry none of whose paths changed,
+# reporting it `skipped`. A change to the list, the runner, a composite
+# action or a workflow file skips nothing.
+#
+# Setup goes through .github/actions/setup-suites, then the release build and
+# the pinned tools. When a setup step fails, the runner step never starts;
+# the last step then writes the summary with every suite as `not run`, so a
+# broken build can't be read as a suite's failure or as a pass.
+#
+# The token. Only the steps that run `tsuku install` hold it, to keep them
+# off the anonymous API allowance; the suites run without it.
+#
+# scripts/check-ci-layout.sh holds this file and the list to the layout
+# rules: the concurrency block below, `contents: read` and nothing more, an
+# entry's events and paths no narrower than the record of the job it came
+# from, a trigger here for every event an entry names, and the koto pins
+# below kept for the entries whose former jobs had them.
+
 on:
   pull_request:
   push:
@@ -15,115 +49,220 @@ concurrency:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
+    env:
+      # Four suites at once: the runner has four cores.
+      SUITE_JOBS: "4"
+      SUITE_EVENT: ${{ github.event_name == 'pull_request' && 'pr' || 'push' }}
+      SUITE_READY: ${{ github.event.pull_request.draft && '0' || '1' }}
+      # The releases the koto contract suite runs, each opened through
+      # scripts/skill-session.sh, so each must be at or above shirabe's koto
+      # floor; scripts/koto-minimum-consistency_test.sh fails when one isn't.
+      KOTO_RELEASES: "0.42.0 0.43.0"
+      # The release that writes the contract suite's parent sessions before
+      # the name index existed. It runs koto directly and never through
+      # skill-session.sh, so the floor doesn't apply to it.
+      KOTO_PREINDEX_RELEASE: "0.34.0"
+      # minio/minio is archived; this is its last release that publishes
+      # server binaries as release assets.
+      MINIO_RELEASE: RELEASE.2025-09-07T16-13-09Z
+      # The linux-amd64 asset's sha256, as the release publishes it beside
+      # the binary (minio.linux-amd64.<release>.sha256sum) and as GitHub
+      # records the asset's digest.
+      MINIO_SHA256: 7c5bd8512c6e966455b1d198209358b2d191c77a83ab377c4073281065fb855f
     steps:
+      # Full history: the runner's path skipping needs the diff, and several
+      # entries read the base (the changed PLAN documents, the compat table's
+      # judge, the ablation span tests, the recorded baseline's commits).
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-
-      - name: Install Rust toolchain
-        # SHA pin for dtolnay/rust-toolchain@stable (resolved from the stable branch HEAD).
-        # The action reads rust-toolchain.toml at the repo root and installs the pinned channel.
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8  # stable
-
-      - name: Cache Cargo
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4.2.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
+          fetch-depth: 0
+          persist-credentials: false
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      # jq and the pinned yq for the suites, the Rust toolchain
+      # (rust-toolchain.toml names the channel) and the cargo cache for the
+      # build, and the newest koto the project manifest allows, checked
+      # against the floor. tsuku and koto are installed once, with one retry.
+      - name: Set up the tools, the toolchain and the newest koto
+        uses: ./.github/actions/setup-suites
+        with:
+          jq: 'true'
+          yq: 'true'
+          rust: 'true'
+          cargo-cache: 'true'
+          koto: 'true'
+
+      # The binary the suites run. It stays in target/release and off PATH, as
+      # it was before this job had a list: an entry whose former job put
+      # shirabe on PATH prefixes PATH itself, and the rest run without one.
+      # SHIRABE_BIN_DIR holds a copy outside the checkout for the entries
+      # whose former job installed one there: the preflight probe does not
+      # run a binary that resolves under the directory it was invoked from.
       - name: Cargo build (release)
-        run: cargo build --release
-
-      # The setup script niwa runs in each product repository clone on every
-      # apply, scripts/setup/shirabe-pre-commit.sh, driven through each case
-      # it decides in throwaway repositories, against the binary just built:
-      # the hook it installs is the one this commit's install-hooks writes.
-      - name: Pre-commit setup script suite
-        run: PATH="$PWD/target/release:$PATH" bash scripts/shirabe-pre-commit_test.sh
-
-      # The check the reusable lifecycle workflow runs in each repository that
-      # carries a copy of the setup script, against this commit's canonical copy.
-      - name: Setup script copy check suite
-        run: bash scripts/check-setup-script-copy_test.sh
-
-      # The posture-to-mode resolution behind the reusable lifecycle workflow's
-      # `posture` input. shirabe's own caller uses `auto`, so this suite is the
-      # only place the `draft` path runs in this repository's CI.
-      - name: Lifecycle posture resolution suite
-        run: bash scripts/lifecycle-posture-mode_test.sh
-
-      # The plugin's pre-action hook, run through the command hooks/hooks.json
-      # declares, against the binary just built. This workflow runs on every
-      # pull request, so it covers every path a change to the hook can come
-      # from: hooks/, crates/, the registry and the conformance reference.
-      - name: Pre-action hook suite
-        run: PATH="$PWD/target/release:$PATH" bash hooks/pre-action-deny_test.sh
-
-      # The question guard, hooks/question-guard.sh, run through the command
-      # hooks/hooks.json declares against the fixtures copied from the
-      # harness's own hook inputs and session records.
-      - name: Question guard suite
-        run: PATH="$PWD/target/release:$PATH" bash hooks/question-guard_test.sh
-
-      # The compaction note writer, scripts/handoff-brief.sh note, against a
-      # stub koto, and the two `shirabe compaction` hooks reading back what it
-      # wrote, against the binary just built; then the brief a run hands
-      # forward, handoff-brief.sh write and read, against a file-backed koto
-      # stand-in and a gh stand-in.
-      - name: Compaction note and hooks suite
-        run: PATH="$PWD/target/release:$PATH" bash scripts/handoff-brief_test.sh
-
-      # The closing step a run takes before its brief, scripts/closing-step.sh,
-      # against a throwaway clone pushed to a local bare remote.
-      - name: Closing step suite
-        run: bash scripts/closing-step_test.sh
-
-      # The context reader, scripts/context-size.sh, against synthetic
-      # transcripts, and the thrash check, scripts/thrash-check.sh, against
-      # the reports it prints.
-      - name: Context reader and thrash check suites
         run: |
-          bash scripts/context-size_test.sh
-          bash scripts/thrash-check_test.sh
+          set -euo pipefail
+          cargo build --release
+          dir="$RUNNER_TEMP/shirabe-bin"
+          mkdir -p "$dir"
+          install -m 0755 target/release/shirabe "$dir/shirabe"
+          echo "SHIRABE_BIN_DIR=$dir" >> "$GITHUB_ENV"
 
-      - name: Install tsuku
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
-
-      - name: Install project tools
+      # /coordinate declares the workspace manager, niwa, for presence, and
+      # the preflight suites run every shipped declaration against this host.
+      # The bare name is ambiguous in tsuku's registry, so it's named by its
+      # recipe source.
+      - name: Install niwa
         env:
           TSUKU_TELEMETRY: "0"
           GITHUB_TOKEN: ${{ github.token }}
-        run: tsuku install -y
-
-      - name: Assert koto meets the floor
-        run: bash scripts/assert-koto-floor.sh
-
-      # The secret shapes built into `shirabe question raise` equal the
-      # public-content check's own copy.
-      - name: Secret shapes consistency
-        run: bash scripts/secret-shapes-consistency_test.sh
-
-      # `shirabe question` against the real koto: the recipient, the attempt
-      # basis, the twenty-question limit and the checks koto makes of a
-      # recorded question prompt before it records the owner's answer.
-      - name: Question commands suite
-        run: PATH="$PWD/target/release:$PATH" bash scripts/question-commands_test.sh
-
-      # The commands /pending runs, against the real koto: the listing in
-      # five sessions, settle and pass-up, no prompt input in a turn no
-      # person typed, four then two, the anchor of a session no workflow
-      # drives, provisional review and a need. Then the check that the
-      # skill points at the question procedure and restates none of it.
-      - name: Pending skill suites
         run: |
-          SHIRABE_BIN="$PWD/target/release/shirabe" bash skills/pending/scripts/pending_test.sh
-          bash skills/pending/scripts/thin-skill_test.sh
+          set -euo pipefail
+          # Two attempts, no more.
+          if ! tsuku install -y tsukumogami/niwa; then
+            echo "::warning title=build-and-test::installing niwa failed; trying once more"
+            sleep 10
+            tsuku install -y tsukumogami/niwa
+          fi
 
-      - name: Cargo test (workspace)
-        run: cargo test --workspace
+      # The koto releases some entries are pinned to: the contract suite's
+      # (KOTO_PREINDEX_RELEASE and KOTO_RELEASES) and the one the offload
+      # baseline's hashes were computed under. They go into a tsuku home of
+      # their own, so the newest koto stays the one on PATH, and each is
+      # linked as $SHIRABE_KOTO_PINS/<release>/koto once it reports exactly
+      # its release. tsuku verifies each download as it always did.
+      - name: Install the pinned koto releases
+        env:
+          TSUKU_TELEMETRY: "0"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pins="$RUNNER_TEMP/koto-pins"
+          home="$RUNNER_TEMP/koto-pins-tsuku"
+          baseline=$(jq -r .koto_version docs/measurement/offload-baseline/template-pin.json)
+          for v in $KOTO_PREINDEX_RELEASE $KOTO_RELEASES $baseline; do
+            if [ -e "$pins/$v/koto" ]; then
+              continue
+            fi
+            # Two attempts, no more.
+            if ! TSUKU_HOME="$home" tsuku install -y "tsukumogami/koto@$v"; then
+              echo "::warning title=build-and-test::installing koto $v failed; trying once more"
+              sleep 10
+              TSUKU_HOME="$home" tsuku install -y "tsukumogami/koto@$v"
+            fi
+            bin="$home/tools/koto-$v/bin/koto"
+            if [ ! -x "$bin" ]; then
+              echo "no koto binary at $bin" >&2
+              exit 1
+            fi
+            got=$("$bin" version | head -1 | sed -n 's/^koto v\{0,1\}\([0-9][0-9.]*\).*$/\1/p')
+            if [ "$got" != "$v" ]; then
+              echo "$bin is ${got:-unknown}, expected $v" >&2
+              exit 1
+            fi
+            mkdir -p "$pins/$v"
+            ln -s "$bin" "$pins/$v/koto"
+            echo "$pins/$v/koto is $v"
+          done
+          echo "SHIRABE_KOTO_PINS=$pins" >> "$GITHUB_ENV"
+
+      # The ablation harness copies this checkout's templates into each
+      # fixture, so it needs a koto that compiles them: the repository's koto
+      # floor (scripts/assert-koto-floor.sh), not the offload baseline's
+      # pinned koto, which only has to compile the templates at the pinned
+      # commit. Each version's sha256 is recorded here rather than read from
+      # the release it came from; a floor with no entry fails until one is
+      # added. The asset is public, so the download takes no token.
+      - name: Download koto at the repository floor
+        run: |
+          set -euo pipefail
+          KOTO_FLOOR_RELEASE=$(scripts/assert-koto-floor.sh --print-floor)
+          case "$KOTO_FLOOR_RELEASE" in
+            0.14.1) KOTO_SHA256=b3facd75f310b5f1a3dc8a500c3ff414e03fbe755c0e72c27771ecc74b60514a ;;
+            0.15.0) KOTO_SHA256=a3778d90112473c718ea8d3f67a822d63bf3acd1cfbbbac40e192bed89200b4e ;;
+            0.20.0) KOTO_SHA256=3ab3b605b3b149911bb6a4aa5b4220a37f8e15ef5635c32c6236e475393d6330 ;;
+            0.21.0) KOTO_SHA256=aeeddada7cb480b37d0eae224b5f2185d40c0e623ead47a3abb6ab45984de358 ;;
+            0.22.0) KOTO_SHA256=35a570ef5f19e9a4d4562a3b24680135717248ab96d431dde3ce9b6d710ad5f9 ;;
+            0.31.0) KOTO_SHA256=b30ae47c330ea5128769fd7acc5981a146ab7fdf46d235c8c6394111b9a09f83 ;;
+            0.33.0) KOTO_SHA256=a9402bbb19953e2b6df95b5a6f893a1eb61862f8953baeda9b9fc84418268405 ;;
+            0.37.0) KOTO_SHA256=35fbb66349d45e84c4854bf2b6bdeec8add9d3730a5107c86db8a160f2a07205 ;;
+            0.42.0) KOTO_SHA256=e4974d96fa3b66ac5e553f9a289aac852e557ad24e38e4ddc9e8ad19c02388be ;;
+            *) echo "no recorded sha256 for koto $KOTO_FLOOR_RELEASE, the repository floor; add one here" >&2; exit 1 ;;
+          esac
+          dir="$SHIRABE_KOTO_PINS/floor"
+          mkdir -p "$dir"
+          fetch_floor() {
+            curl -fsSL -o "$dir/koto" "https://github.com/tsukumogami/koto/releases/download/v${KOTO_FLOOR_RELEASE}/koto-linux-amd64" \
+              && echo "$KOTO_SHA256  $dir/koto" | sha256sum -c -
+          }
+          # Two attempts, no more.
+          if ! fetch_floor; then
+            echo "::warning title=build-and-test::downloading koto $KOTO_FLOOR_RELEASE failed; trying once more"
+            sleep 10
+            fetch_floor
+          fi
+          chmod +x "$dir/koto"
+          echo "$dir/koto is the floor, $KOTO_FLOOR_RELEASE"
+          echo "KOTO_FLOOR_RELEASE=$KOTO_FLOOR_RELEASE" >> "$GITHUB_ENV"
+
+      # The end-to-end install of the latest released shirabe, which the
+      # install-latest entry then runs. Best-effort, as that job was: a
+      # failure here is a warning in the entry's log, not a failed job. It
+      # goes into a tsuku home of its own, so the released binary never
+      # shadows the one this job built.
+      - name: Install the latest released shirabe (best effort)
+        continue-on-error: true
+        env:
+          TSUKU_TELEMETRY: "0"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          home="$RUNNER_TEMP/shirabe-latest-tsuku"
+          TSUKU_HOME="$home" tsuku install -y tsukumogami/shirabe
+          echo "SHIRABE_LATEST_HOME=$home" >> "$GITHUB_ENV"
+
+      # Some suites commit in scratch repositories.
+      - name: Give git an identity
+        run: |
+          git config --global user.email ci@example.com
+          git config --global user.name ci
+
+      # What the runner diffs against to skip an entry no changed path
+      # reaches. On a pull request the checkout is the merge commit, and its
+      # first parent is the commit the pull request merges into;
+      # pull_request.base.sha can be older than that. On a push it is the
+      # commit the push replaced. A base the clone doesn't have skips nothing.
+      - name: Choose the base for path skipping
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = pull_request ]; then
+            base=$(git rev-parse HEAD^1)
+          else
+            base=$PUSH_BEFORE
+          fi
+          echo "SUITE_BASE=$base" >> "$GITHUB_ENV"
+          echo "path skipping compares with ${base:-nothing}"
+
+      - name: Run the suites
+        id: suites
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CI_BASE_REF: ${{ github.base_ref }}
+          REPO_VISIBILITY: ${{ github.repository_visibility }}
+        run: bash scripts/run-suites.sh --list scripts/ci/build-and-test.list
+
+      # A setup step failed, so the runner step was skipped and no suite
+      # started. A failure of the runner step itself is a suite's, and its
+      # own summary and annotations already say which.
+      - name: Report every suite as not run
+        if: failure() && steps.suites.outcome == 'skipped'
+        run: bash scripts/run-suites.sh --list scripts/ci/build-and-test.list --report-not-run

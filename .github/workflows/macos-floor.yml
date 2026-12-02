@@ -70,7 +70,7 @@ env:
 jobs:
   suites:
     runs-on: ubuntu-latest
-    # yq is pinned, as in check-macos-floor-legs.yml, so the image moving to
+    # yq is pinned, as in .github/actions/setup-suites, so the image moving to
     # another yq can't change which suites the list finds.
     env:
       YQ_VERSION: v4.47.1
