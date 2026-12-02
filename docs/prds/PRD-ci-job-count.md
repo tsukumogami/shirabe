@@ -172,7 +172,8 @@ command that runs today on a push to the default branch, on a schedule or on
 a manual dispatch still runs on that event. That includes the macOS legs
 that run today on a push to the default branch: the first stage leaves them
 in place, and a later regrouping of the macOS legs has to keep them on that
-event.
+event. One stated exception: the macOS legs of five suite lists (rule-registry, plan, deliver, offload-baseline and jev-withhold) stop running on pull requests and on pushes and run only in the
+scheduled macOS floor; Decisions and Trade-offs records why.
 
 **R4. Conditions are preserved.** A check that today skips draft pull requests
 still runs on every ready pull request. A check that today runs on macOS for
@@ -180,7 +181,8 @@ ready pull requests still runs on macOS for ready pull requests. A check that
 runs against a specific koto release still runs against that release. In the
 first stage the macOS legs keep the jobs they run in today, so this holds
 without any of them moving; the smoke job is added beside them and replaces
-none.
+none. The five suite lists named under R3 are the exception: their macOS
+legs leave ready pull requests for the scheduled floor.
 
 **R5. Duplicates may run once.** A command that today runs more than once for
 the same head commit under identical conditions (the same command, runner
@@ -564,9 +566,25 @@ repositories on the free plan. Using one requires a ruleset change and a
 `merge_group` trigger on every required workflow, and it moves failures from
 the pull request to the queue. Both are outside this work.
 
-**No suite moves to a later stage.** Running a suite only on ready pull
-requests, only in a queue or only after merge would cut jobs further. Each
-changes when a failure is seen. None is adopted.
+**No suite moves to a later stage, with one exception on macOS.** Running a
+suite only on ready pull requests, only in a queue or only after merge would
+cut jobs further. Each changes when a failure is seen. None is adopted on
+Linux.
+
+**Five suite lists leave macOS on pull requests and pushes.** The macOS legs
+exist to catch what only macOS shows: bash 3.2 and a BSD userland. A census
+of the floor lists found five whose suites exercise no code with a macOS-only
+path, meaning no BSD fallback, no deadline or job-control code and no path
+canonicalization: rule-registry, plan, deliver, offload-baseline and jev-withhold. Their macOS legs,
+eight jobs counting slices and about 44 macOS minutes for rule-registry alone,
+stop running on pull requests and on pushes to the default branch. The same
+suites keep running on Linux on every pull request and push, and on macOS in
+the scheduled floor run, which is where a macOS regression in them would now
+be seen, up to a day after merge instead of before it. This amends R3 and R4
+for those five lists only. Each list is read again for those constructs
+before its leg is removed, and a list that has one keeps its leg. The
+repository's owner decided this to shorten the macOS queue now, since 27 legs
+against 5 macOS slots is the tightest queue in the system.
 
 **Run every suite, fail at the end.** Separate jobs don't stop each other
 today, so one push shows every failing suite. Stopping a merged job at its
