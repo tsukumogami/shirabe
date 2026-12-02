@@ -826,9 +826,12 @@ An inferred twin is found through the coverage reader (`scripts/ci-coverage-lib.
 short: the workflow is started by `pull_request` (or `pull_request_target`) with filters
 that admit the change on every push; the job has no `if` other than
 `github.event_name == 'pull_request'`, calls no reusable workflow, sets no working directory
-and runs on Linux for a pull request; and the step has no `if` other
-than `runner.os == 'Linux'`, sets no working directory, and runs the argv word for word. A
-job only a macOS runner runs for a pull request is no twin. The lookup only ever finds fewer
+and runs on a Linux or macOS runner for a pull request; and the step has no `if` other
+than `runner.os == 'Linux'` or `runner.os == 'macOS'` naming one of those runners, sets no
+working directory, and runs the argv word for word. A macOS job counts, since the local run
+it stands in for is on a macOS host, but a job a pull request skips does not, whatever it
+runs on the default branch: a job whose `if` is anything else, `always()` included, is no
+twin, so its command runs here as well as there. The lookup only ever finds fewer
 jobs than run, so a doubt costs a local run, never a skipped check. Without mikefarah yq v4
 on the host, or with a workflow the reader can't read, no twin is inferred.
 

@@ -22,12 +22,12 @@
 #     `units`, are placed as units on the job that runs them;
 #   - `local_only: true` keeps a command here beside a hosted one: exit 1,
 #     --start runs only it, --resolved reads local;
-#   - a command only a macOS job and an `if: always()` job run, and one whose
-#     workflow's paths filter leaves the change out, are local_only; with
-#     nothing else, the run resolves local;
-#   - a command whose only job is a macOS one a pull request skips (its
-#     `if:` names push) is local_only, and hosted once main gains an ubuntu
-#     job with `if: github.event_name == 'pull_request'` running it;
+#   - a command a macOS job runs on every pull request is hosted on it, and
+#     one whose workflow's paths filter leaves the change out is local_only;
+#   - a command whose only jobs are a macOS one a pull request skips (its
+#     `if:` names push) and an `if: always()` one is local_only, and the run
+#     resolves local; it is hosted once main gains an ubuntu job with
+#     `if: github.event_name == 'pull_request'` running it;
 #   - a malformed `local_only` or `units` resolves local, naming the row;
 #   - --twins keeps an inferred twin while the default branch's workflow still
 #     runs the argv and loses it once that step is gone;
@@ -222,7 +222,7 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - run: scripts/mac.sh
+      - run: scripts/twin.sh
   macos-push:
     if: github.event_name == '"'"'push'"'"'
     runs-on: macos-latest
@@ -291,23 +291,25 @@ k=0
 while [ ! -f "$RES" ] && [ "$k" -lt 150 ]; do sleep 0.2; k=$((k + 1)); done
 eq "no plan: the result holds both" '["lo","unit-a"]' "$(jq -c '[.commands[].check] | sort' "$RES" 2>/dev/null)"
 
-echo "--- a macOS-only job and a filtered-out workflow"
+echo "--- a macOS job a pull request runs, and a filtered-out workflow"
+# The macos job has no if: and a pull request runs it, so it is mac's twin:
+# the local run it stands in for is on a macOS host too. The filtered
+# workflow's paths leave this change out, so filtered stays here.
 git checkout -q -B mac main
 change mac/x.txt f/x.txt
 plan mac
-eq "mac and filtered: --plan exits 1 (local)" 1 "$RC"
-eq "mac and filtered: it resolves local" local "$(recq .resolution)"
-case "$OUT" in
-    "local: no hosted twin, declared or inferred, for: mac, filtered"*|"local: no hosted twin, declared or inferred, for: filtered, mac"*)
-        pass "mac and filtered: the reason names both" ;;
-    *) fail "mac and filtered: printed [$OUT]" ;;
-esac
-eq "mac and filtered: both local_only" '["local_only","local_only"]' "$(recq '[.placements[].place] | tojson')"
+eq "mac and filtered: --plan exits 1 (filtered runs here)" 1 "$RC"
+eq "mac and filtered: it resolves hosted-ci" hosted-ci "$(recq .resolution)"
+has "mac and filtered: the reason names filtered alone" "the local-only ones run here: filtered" "$(printf '%s\n' "$OUT" | sed -n 1p)"
+eq "mac and filtered: mac is hosted on the macOS job, filtered local_only" \
+    '[{"check":"filtered","place":"local_only","job":null},{"check":"mac","place":"hosted","job":".github/workflows/ci.yml/macos"}]' \
+    "$(recq '[.placements[] | {check, place, job}] | sort_by(.check) | tojson')"
 
-echo "--- a macOS twin a pull request skips, then a Linux one it runs"
-# The only job running scripts/twin.sh is a macOS job whose if: keeps it off
-# pull requests: no twin, so it stays here. Once main gains an ubuntu job
-# running the same argv on every pull request, that job is its twin.
+echo "--- jobs a pull request skips or may skip, then a Linux one it runs"
+# Two jobs run scripts/twin.sh: a macOS job whose if: keeps it off pull
+# requests, and an ubuntu job under if: always(), an if the lookup does not
+# read. Neither is a twin, so twin stays here. Once main gains an ubuntu job
+# whose if: is the pull_request event, that job is its twin.
 git checkout -q -B mac-if main
 change twin/x.txt
 plan mac-if
@@ -325,7 +327,7 @@ eq "an ubuntu job whose if: is the pull_request event: --plan exits 0" 0 "$RC"
 eq "an ubuntu job a pull request runs: twin is hosted on it" '[{"check":"twin","place":"hosted","job":".github/workflows/ci.yml/linux"}]' "$(placed)"
 
 echo "--- malformed placement fields"
-git checkout -q -B bad main
+git checkout -q -B bad origin/main
 jq '.commands.lo.local_only = "yes"' .claude/shirabe-extensions/verification-map.json > m.json
 mv m.json .claude/shirabe-extensions/verification-map.json
 git commit -q -am "a bad local_only"

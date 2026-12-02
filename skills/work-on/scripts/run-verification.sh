@@ -170,7 +170,7 @@
 #         - `hosted`: on its declared twin (the row's `hosted`), else on an
 #           inferred one, a pull-request job of the workflows at HEAD that
 #           runs exactly its argv (ci-argv-jobs.sh says which jobs count:
-#           Linux on a pull request, no `if` but the pull_request event,
+#           Linux or macOS on a pull request, no `if` but the pull_request event,
 #           no reusable workflow);
 #         - `local_only` otherwise: nothing hosted runs it.
 #       Nothing hosted: `local` (exit 1), reason `no hosted twin, declared

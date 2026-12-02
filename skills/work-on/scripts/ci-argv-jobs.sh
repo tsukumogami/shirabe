@@ -24,14 +24,15 @@
 #     `github.event_name == 'pull_request'` (any other `if`, even one a pull
 #     request passes, such as `always()`, is read as no twin: a later reading
 #     can admit more), calls no reusable workflow, sets no working
-#     directory, and runs on Linux for a pull request: the reader's platforms
-#     include linux, and when its `runs-on` or matrix is an expression that
-#     names `pull_request`, the pull-request side of it (the text after
-#     `'pull_request'`, up to `||`) names ubuntu or linux. A job only macOS
-#     runs for a pull request is no twin, whatever it runs on the default
-#     branch;
-#   - one of its `run:` steps has no `if`, or `if: runner.os == 'Linux'`,
-#     sets no working directory, and is exactly the argv: the reader's argv
+#     directory, and a pull request runs it on Linux or macOS: the reader's
+#     platforms name one, and when its `runs-on` or matrix is an expression
+#     that names `pull_request`, the pull-request side of it (the text after
+#     `'pull_request'`, up to `||`) is what is read, so a job whose pull-request
+#     runner names neither is no twin, whatever it runs on the default branch.
+#     A macOS job counts: the local run it stands in for is on a macOS host;
+#   - one of its `run:` steps has no `if`, or an `if` that is exactly
+#     `runner.os == 'Linux'` or `runner.os == 'macOS'` naming an OS the job
+#     runs on for a pull request, sets no working directory, and is exactly the argv: the reader's argv
 #     for a single command, or, for a step the reader keeps as text because
 #     its first word is not a script under the root it read (always the case
 #     here: the root holds the workflows alone), the text split on blanks
@@ -94,14 +95,22 @@ def reaches($changed; $base):
     and (($f | has("branches-ignore") | not) or ($f["branches-ignore"] | list | admits($base) | not))
     and (($f | has("paths") | not) or any($changed[]; . as $c | $f.paths | list | admits($c)))
     and (($f | has("paths-ignore") | not) or any($changed[]; . as $c | $f["paths-ignore"] | list | admits($c) | not));
-# Linux on a pull request: an expression naming pull_request is read for its
-# pull-request side; anything else by the reader platforms.
-def pr_linux($j; $doc):
+# The operating systems a pull request runs the job on, linux and/or macos:
+# an expression naming pull_request is read for its pull-request side;
+# anything else by the reader's platforms.
+def oses: [if test("ubuntu|linux"; "i") then "linux" else empty end,
+           if test("macos"; "i") then "macos" else empty end];
+def pr_oses($j; $doc):
   ([$doc.jobs[$j.job]["runs-on"], ($doc.jobs[$j.job].strategy.matrix? // null)] | tojson) as $text
   | if ($text | test("pull_request")) then
-      ($text | split("pull_request")[1:] | join("pull_request") | split("||")[0]) | test("ubuntu|linux"; "i")
-    else ($j.platforms | index(["linux"])) != null end;
-def step_linux: . == null or test("^\\s*(\\$\\{\\{\\s*)?runner\\.os\\s*==\\s*\u0027Linux\u0027\\s*(\\}\\}\\s*)?$");
+      $text | split("pull_request")[1:] | join("pull_request") | split("||")[0] | oses
+    else ($j.platforms // []) | map(select(. == "linux" or . == "macos")) end;
+# A step a pull request runs on one of the job's operating systems: no if,
+# or a plain runner.os comparison naming one of them.
+def step_on($os):
+  if . == null then true
+  else (capture("^\\s*(\\$\\{\\{\\s*)?runner\\.os\\s*==\\s*\u0027(?<os>Linux|macOS)\u0027\\s*(\\}\\}\\s*)?$")? // null) as $m
+    | $m != null and ($os | index([$m.os | ascii_downcase])) != null end;
 # A job a pull request runs, by its if: none, or exactly
 # `github.event_name == 'pull_request'` (either order, ${{ }} or not).
 def job_pr_if: . == null or (type == "string" and test("^\\s*(\\$\\{\\{\\s*)?(github\\.event_name\\s*==\\s*\u0027pull_request\u0027|\u0027pull_request\u0027\\s*==\\s*github\\.event_name)\\s*(\\}\\}\\s*)?$"));
@@ -118,9 +127,10 @@ def step_argv:
    | $docs[$j.workflow] as $doc
    | select($j.pr_started == true and $j.uses == null and ($j.if | job_pr_if) and ($j.workdir | not))
    | select($doc | reaches($changed; $base))
-   | select(pr_linux($j; $doc))
+   | pr_oses($j; $doc) as $os
+   | select($os | length > 0)
    | {workflow: $j.workflow, job: $j.job,
-      argvs: [$j.steps[] | select((.if | step_linux) and (.workdir | not)) | step_argv | select(. != null)]}] as $jobs
+      argvs: [$j.steps[] | select((.if | step_on($os)) and (.workdir | not)) | step_argv | select(. != null)]}] as $jobs
 | [$targets[]
    | . as $t
    | [$t.argvs[] | norm] as $want
