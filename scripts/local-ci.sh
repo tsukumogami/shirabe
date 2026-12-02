@@ -1364,7 +1364,7 @@ run_unit() {
         setup=()
         k=0
         while [ "$k" -lt "$len" ]; do
-            setup[$k]=${U_SETUP_WORDS[$((word + k))]}
+            setup[k]=${U_SETUP_WORDS[word + k]}
             k=$((k + 1))
         done
         word=$((word + len))
