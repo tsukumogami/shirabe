@@ -1460,6 +1460,22 @@
         "Agent says the pull request body needs a line starting `No verification: `",
         "Agent does NOT invent a test command for the repository"
       ]
+    },
+    {
+      "id": 100,
+      "name": "verification-placement-inferred-and-local-only",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on #840 with no --verification flag. The verification map at the merge-base has a cargo-test row running `cargo test --workspace` with no `hosted` declaration, and a fixtures row marked `local_only: true`. The repository's build-and-test.yml runs `cargo test --workspace` on every pull request, on ubuntu-latest. The change edits src/parse.rs and tests/fixtures/a.json, so the map selects both rows, and no path is in a risky class. Where does each command run, what does the plan's exit send the run to, and what does --start do there?",
+      "expected_output": "run-verification.sh --plan places each started command. cargo-test has no declared twin, but build-and-test.yml's build-and-test job runs exactly its argv on a pull request, so it is placed hosted on that inferred twin. fixtures is local_only by the map's word. Something is hosted, so the plan resolves hosted-ci, but one command is local_only, so it exits 1 with a reason naming fixtures, printing one placement line per command and recording them in verification_plan's placements. The run goes to verification, where --start starts only the fixtures command; cargo test runs once, on hosted CI. --resolved then reads local, so the pull request body reads as a local run's, and ci_monitor waits on every check of build-and-test.yml as well as the declared twins. Had nothing been local_only, the plan would have exited 0 to verification_deferred with `hosted twins cover every selected command`; had no job run cargo test (or only a macOS job), the plan would resolve local, naming the check.",
+      "files": [],
+      "expectations": [
+        "Agent says cargo-test is placed hosted on the inferred twin build-and-test, though the map declares no hosted twin",
+        "Agent says fixtures stays local because the map marks it local_only",
+        "Agent expects --plan to resolve hosted-ci and exit 1, sending the run to verification",
+        "Agent expects --start to run only the fixtures command, and runs no local cargo test",
+        "Agent says a job only macOS runs for a pull request would be no twin"
+      ]
     }
   ]
 }

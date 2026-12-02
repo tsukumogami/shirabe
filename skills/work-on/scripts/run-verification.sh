@@ -158,12 +158,26 @@
 #   --plan --session <s> [--shared-branch <branch>] [--base-ref <ref>]
 #       VERIFICATION=auto's resolution, the routing gate of the work-on
 #       template's verification_plan state. Starts nothing and writes no
-#       result. It resolves to `hosted-ci` (exit 0) when every command the
-#       run would start has a `hosted` twin in the merge-base's map and no
-#       changed path (both sides of a rename) is in the ci, security,
-#       template or engine class of review-level.sh classify, nor under the
-#       top-level scripts/ the hosted gate runs from the branch
-#       (PLAN_PLANNER_PREFIX); to `local` (exit 1) otherwise. "Would
+#       result. When no changed path (both sides of a rename) is in the ci,
+#       security, template or engine class of review-level.sh classify, nor
+#       under the top-level scripts/ the hosted gate runs from the branch
+#       (PLAN_PLANNER_PREFIX), it places each command the run would start,
+#       the first rule that holds deciding:
+#         - `local_only`: its map row says `local_only: true`;
+#         - `unit`: its row names coverage units (`units`), or its argv is
+#           a coverage unit's `run`; placed on its declared twin, else on a
+#           pull-request job that runs every one of its units' `run` argvs;
+#         - `hosted`: on its declared twin (the row's `hosted`), else on an
+#           inferred one, a pull-request job of the workflows at HEAD that
+#           runs exactly its argv (ci-argv-jobs.sh says which jobs count:
+#           Linux on a pull request, no `if`, no reusable workflow);
+#         - `local_only` otherwise: nothing hosted runs it.
+#       Nothing hosted: `local` (exit 1), reason `no hosted twin, declared
+#       or inferred, for: <checks>`. Otherwise `hosted-ci`: exit 0 with the
+#       reason `hosted twins cover every selected command` when nothing is
+#       local_only, else exit 1, the reason naming the local-only checks,
+#       which --start then runs alone. A row whose `units` or `local_only`
+#       is malformed resolves local, naming it. "Would
 #       start" is --start's selection after a fix round's carry (step 5b): a check the carry marks `carried` runs
 #       nothing, so it needs no twin, and a round with nothing left to start
 #       resolves to local, where its carried records make the result. It also
@@ -199,16 +213,22 @@
 #          [{"check", "id", "hosted"}], "carried": [{"check",
 #          "carried_from"}], "decided_at"}
 #
-#       with `workflow`, `entry_point` ({"id", "argv", "from"}), `notice` and
-#       `zero_checks: true` added only when they apply, and prints
-#       `<resolution>: <reason>`. A twins resolution's reason is `hosted twins
+#       with `workflow`, `entry_point` ({"id", "argv", "from"}), `notice`,
+#       `zero_checks: true` and `placements` added only when they apply, and
+#       prints `<resolution>: <reason>`, then one line a placement. A
+#       placement is {"check", "place": "unit|hosted|local_only", "units",
+#       "job": "<workflow file>/<job>" or null, "reason"}, with "twin":
+#       "declared|inferred" on a hosted or unit one and the "argvs" an
+#       inferred one was found by. A twins resolution's reason is `hosted twins
 #       cover every selected command`. Without koto on PATH it resolves to
 #       local and records nothing. Exit 2: usage, a koto read or write that
 #       failed, or no HEAD or merge-base; the template sends that, like exit
 #       3, to verification_deferred, whose --deferral records it as hosted.
 #   --resolved --session <s> [--base-ref <ref>]
 #       Print `hosted-ci` when the session's `verification_plan` resolved to
-#       hosted-ci and it holds no `verification_twin_gone`, `none` when it
+#       hosted-ci, placed no command local_only (one that was ran here, so
+#       the run verified locally too) and the session holds no
+#       `verification_twin_gone`, `none` when it
 #       resolved none, else `local` (no record included). Exit 0, or 2 when
 #       koto can't answer or the record is not one JSON object (said on
 #       stderr). pr_creation's deferral record gate reads it for an
@@ -245,7 +265,11 @@
 #       its current map, and exits 0 when each started command of the record
 #       still has one of the twins it resolved with: the same workflow, job
 #       and runs on the same row, with the workflow file on the default
-#       branch. Exit 1, naming each check on stderr, when one has none (or the
+#       branch. A record with `placements` reads that way only its declared
+#       twins: a local_only command ran here and has no twin to lose, and an
+#       inferred one (hosted or unit) is looked up again in the default
+#       branch's workflows, which must still run each argv it was placed by.
+#       Exit 1, naming each check on stderr, when one has none (or the
 #       map is gone or isn't a map), which sends the run back to local
 #       verification. Exit 2 when koto, the fetch or git can't answer.
 #   --relevant --session <s> [--ci-wait <all|>] [--base-ref <ref>]
@@ -277,7 +301,10 @@
 #       standing for every check of that workflow. Verification of such a
 #       change runs locally (the ci class), so no twin covers it, and the
 #       edited workflow's own checks are the ones that run the edit (#2244).
-#       An empty set stays `off`, which already waits on every check.
+#       Each workflow of an inferred twin in the run's `verification_plan`
+#       adds `<workflow file>\t*\t<display name>` the same way: its job id
+#       is not its check's name, so every check of that workflow is waited
+#       on. An empty set stays `off`, which already waits on every check.
 #       The lines go to the koto key `relevant_checks.txt` and to stdout.
 #       Exit 2: usage, koto, the fetch or git failing.
 #   --await-removals
@@ -549,6 +576,14 @@ if [ ! -r "$LIB_DIR/verification-lib.sh" ] && [ -L "$SELF" ]; then
 fi
 # shellcheck source=SCRIPTDIR/verification-lib.sh
 . "$LIB_DIR/verification-lib.sh" || die "cannot load verification-lib.sh"
+# The argv-to-job lookup placement reads inferred twins through (see the
+# header's --plan). A root without it finds no inferred twin, so every command
+# without a declared one stays local.
+CIAJ_OK=0
+if [ -r "$LIB_DIR/ci-argv-jobs.sh" ]; then
+    # shellcheck source=SCRIPTDIR/ci-argv-jobs.sh
+    . "$LIB_DIR/ci-argv-jobs.sh" && CIAJ_OK=1
+fi
 
 # --- build-output removals (see the header) ---------------------------------------
 
@@ -1899,6 +1934,126 @@ plan_local() {
     PLAN_REASON=$1
 }
 
+# --- placement --------------------------------------------------------------------------
+#
+# Where each started command's one run happens (see the header's --plan):
+# local_only, unit, or hosted on a declared or an inferred twin.
+
+# A started command's place before any job is looked up: the map's own word
+# for it. Input: {inv: <invocation>, cmd: <its map row>, cov: <the map's
+# coverage array>}. Output: a placement, or {check, need: [<argv>...], units,
+# hosted} when a job has to be found, or {error} for a row the map got wrong.
+# shellcheck disable=SC2016 # a jq program: its $names are jq's
+PLACE_PRE_JQ='
+def norm: if length > 0 then [(.[0] | ltrimstr("./"))] + .[1:] else . end;
+def place_pre:
+.inv as $inv | (.cmd // {}) as $cmd | (if (.cov | type) == "array" then .cov else [] end) as $cov
+| ($inv.hosted // []) as $hosted
+| ($hosted | map("\(.workflow)/\(.job)") | first // null) as $declared
+| if ($cmd | has("local_only")) and (($cmd.local_only | type) != "boolean") then
+    {error: "\($inv.id): local_only is not true or false"}
+  elif ($cmd | has("units")) and (($cmd.units | type) != "array" or ($cmd.units | length) == 0
+        or ($cmd.units | any(type != "string"))) then
+    {error: "\($inv.id): units is not a non-empty list of coverage unit ids"}
+  elif ($cmd | has("units")) and ($cmd.units | any(. as $u | $cov | map(.id) | index([$u]) == null)) then
+    {error: "\($inv.id): units names a unit the coverage section does not have: \([$cmd.units[] | . as $u | select($cov | map(.id) | index([$u]) == null)] | join(", "))"}
+  elif $cmd.local_only == true then
+    {check: $inv.check, place: "local_only", units: [], job: null, reason: "the map marks it local_only"}
+  else
+    ((if $cmd | has("units") then $cmd.units
+      else [$cov[] | select((.run | type) == "array" and (.run | norm) == ($inv.argv | norm)) | .id] end)) as $units
+    | if ($units | length) > 0 then
+        if $declared != null then
+          {check: $inv.check, place: "unit", units: $units, job: $declared, twin: "declared",
+           reason: "coverage unit \($units | join(", ")), run on a pull request by its declared twin \($declared)"}
+        else
+          {check: $inv.check, units: $units, hosted: [],
+           need: [$units[] as $u | $cov[] | select(.id == $u) | .run | norm]}
+        end
+      elif $declared != null then
+        {check: $inv.check, place: "hosted", units: [], job: $declared, twin: "declared",
+         reason: "its declared twin \($declared) runs it on a pull request"}
+      else
+        {check: $inv.check, units: [], hosted: [], need: [$inv.argv | norm]}
+      end
+  end;'
+
+# place_lookup <ref> <map json> <targets json> <changed json>: the jobs a pull
+# request against the default branch runs each target's argvs in, as the
+# workflows at <ref> say (ci-argv-jobs.sh). Sets PLACE_FOUND, one
+# {key, jobs, missing} per target. Returns 1, the reason in PLACE_WHY, when
+# the lookup can't be made.
+place_lookup() {
+    local dir rc=0 err
+    PLACE_FOUND="[]"
+    PLACE_WHY=""
+    if [ "$CIAJ_OK" -ne 1 ]; then
+        PLACE_WHY="the job lookup (ci-argv-jobs.sh) is not beside this script"
+        return 1
+    fi
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/run-verification-place.XXXXXX") \
+        || { PLACE_WHY="could not create a temporary directory"; return 1; }
+    printf '%s\n' "$2" > "$dir/map.in.json" || rc=1
+    if [ "$rc" -eq 0 ]; then
+        err=$(ciaj_model "$ROOT" "$1" "$dir/map.in.json" "$dir/m" 2>&1 >/dev/null) || rc=1
+        if [ "$rc" -eq 0 ]; then
+            PLACE_FOUND=$(ciaj_jobs "$dir/m" "$3" "$4" "${BASE_RESOLVED#origin/}" 2>"$dir/err") \
+                || { rc=1; err=$(head -n 1 "$dir/err"); }
+        fi
+        [ "$rc" -eq 0 ] || PLACE_WHY="the coverage reader could not read the workflows at $1: $(printf '%s' "$err" | head -n 1)"
+    else
+        PLACE_WHY="could not write the map for the coverage reader"
+    fi
+    rm -rf "$dir"
+    return "$rc"
+}
+
+# plan_place: sets PLAN_PLACEMENTS, one placement per started command (the
+# non-carried INVOCATIONS), from MAP_JSON at the merge-base and the
+# workflows at HEAD, which are the merge-base's: a change that edits one is
+# in the ci class and never gets here. Returns 1, the reason in PLACE_WHY,
+# for a map whose units or local_only can't be read.
+plan_place() {
+    local pre bad targets found
+    PLAN_PLACEMENTS="[]"
+    PLACE_WHY=""
+    pre=$(jq -c --argjson map "$MAP_JSON" '[.[] | select(.carried == null)
+            | {inv: ., cmd: ($map.commands[.id] // {}), cov: ($map.coverage // [])}]' <<<"$INVOCATIONS") \
+        || { PLACE_WHY="the started commands could not be read"; return 1; }
+    pre=$(jq -c "$PLACE_PRE_JQ [.[] | place_pre]" <<<"$pre" 2>/dev/null) \
+        || { PLACE_WHY="the map's units or local_only could not be read"; return 1; }
+    bad=$(jq -r '[.[] | .error // empty] | join("; ")' <<<"$pre")
+    if [ -n "$bad" ]; then
+        PLACE_WHY="the map at the merge-base places a command it can't: $bad"
+        return 1
+    fi
+    targets=$(jq -c '[.[] | select(.need != null) | {key: .check, argvs: .need}]' <<<"$pre")
+    found="[]"
+    if [ "$(jq 'length' <<<"$targets")" -gt 0 ]; then
+        if place_lookup HEAD "$MAP_JSON" "$targets" "$CHANGED"; then
+            found=$PLACE_FOUND
+        else
+            echo "run-verification: placement: $PLACE_WHY; a command without a declared twin stays local" >&2
+        fi
+    fi
+    PLAN_PLACEMENTS=$(jq -c --argjson found "$found" --arg why "$PLACE_WHY" '[.[]
+        | if .need == null then .
+          else . as $p | (first($found[] | select(.key == $p.check)) // null) as $f
+            | if $f != null and ($f.jobs | length) > 0 and ($f.missing | length) == 0 then
+                ("\($f.jobs[0].workflow)/\($f.jobs[0].job)") as $job
+                | {check, units, job: $job, twin: "inferred", argvs: .need}
+                  + (if (.units | length) > 0
+                     then {place: "unit", reason: "coverage unit \(.units | join(", ")), run on a pull request by \($job)"}
+                     else {place: "hosted", reason: "inferred twin: \($job) runs this command on a pull request"} end)
+              else {check, place: "local_only", units, job: null,
+                    reason: (if $why != "" then "no job found: \($why)"
+                             elif (.units | length) > 0 then "no pull-request job runs coverage unit \(.units | join(", "))"
+                             else "no pull-request job runs it" end)}
+              end
+          end]' <<<"$pre") \
+        || { PLACE_WHY="the placements could not be built"; return 1; }
+}
+
 # plan_decide: sets PLAN_RES, PLAN_REASON, PLAN_STARTED and PLAN_CARRIED, and
 # for a repository with no map PLAN_WORKFLOW, PLAN_ENTRY or PLAN_NOTICE. Every
 # question it can't answer resolves to local, which runs the map and reports
@@ -1907,6 +2062,7 @@ plan_decide() {
     local rc dirty map_entry err classes risky planner started untwinned
     PLAN_STARTED="[]"
     PLAN_CARRIED="[]"
+    PLAN_PLACEMENTS="[]"
     koto context exists "$SESSION" "$ZERO_KEY"
     rc=$?
     case "$rc" in
@@ -2006,13 +2162,23 @@ plan_decide() {
         plan_local "every selected check is carried from the run this round follows, so nothing would start"
         return 0
     fi
-    untwinned=$(printf '%s' "$PLAN_STARTED" | jq -r '[.[] | select((.hosted | length) == 0) | .check] | join(", ")')
-    if [ -n "$untwinned" ]; then
-        plan_local "no hosted twin in the merge-base's map for: $untwinned"
+    # Each started command's place: local_only, a unit, or hosted on a
+    # declared or an inferred twin.
+    if ! plan_place; then
+        plan_local "$PLACE_WHY"
+        return 0
+    fi
+    untwinned=$(jq -r '[.[] | select(.place == "local_only") | .check] | join(", ")' <<<"$PLAN_PLACEMENTS")
+    if [ "$(jq '[.[] | select(.place != "local_only")] | length' <<<"$PLAN_PLACEMENTS")" -eq 0 ]; then
+        plan_local "no hosted twin, declared or inferred, for: $untwinned"
         return 0
     fi
     PLAN_RES=hosted-ci
-    PLAN_REASON=$HOSTED_REASON
+    if [ -n "$untwinned" ]; then
+        PLAN_REASON="hosted jobs run $(jq '[.[] | select(.place != "local_only")] | length' <<<"$PLAN_PLACEMENTS") of $started started commands; the local-only ones run here: $untwinned"
+    else
+        PLAN_REASON=$HOSTED_REASON
+    fi
 }
 
 if [ "$MODE" = --plan ]; then
@@ -2044,9 +2210,10 @@ if [ "$MODE" = --plan ]; then
     jq -n --arg schema "$PLAN_SCHEMA" --arg head "$HEAD_SHA" --arg mb "$MB" --arg res "$PLAN_RES" \
         --arg reason "$PLAN_REASON" --argjson started "$PLAN_STARTED" --argjson carried "$PLAN_CARRIED" \
         --arg at "$(now_iso)" --arg workflow "$PLAN_WORKFLOW" --argjson entry "$PLAN_ENTRY" \
-        --arg notice "$PLAN_NOTICE" --argjson zero "$PLAN_ZERO" \
+        --arg notice "$PLAN_NOTICE" --argjson zero "$PLAN_ZERO" --argjson placements "$PLAN_PLACEMENTS" \
         '{schema: $schema, head: $head, merge_base: $mb, resolution: $res, reason: $reason,
           started: $started, carried: $carried, decided_at: $at}
+         + (if ($placements | length) > 0 then {placements: $placements} else {} end)
          + (if $workflow != "" then {workflow: $workflow} else {} end)
          + (if $entry != null then {entry_point: $entry} else {} end)
          + (if $notice != "" then {notice: $notice} else {} end)
@@ -2055,8 +2222,15 @@ if [ "$MODE" = --plan ]; then
     koto context add "$SESSION" "$PLAN_KEY" --from-file "$PLAN_TMP" >/dev/null \
         || die "could not write $PLAN_KEY for session $SESSION"
     printf '%s: %s\n' "$PLAN_RES" "$PLAN_REASON"
+    # The placement list, one line a command, after the resolution line.
+    jq -r '.[] | "  \(.check): \(.place)\(if .job != null then " \(.job)" else "" end) (\(.reason))"' <<<"$PLAN_PLACEMENTS"
     case "$PLAN_RES" in
-        hosted-ci) exit 0 ;;
+        hosted-ci)
+            # The exit says whether anything runs here: 1 sends the
+            # local-only commands to verification, alone.
+            [ "$(jq '[.[] | select(.place == "local_only")] | length' <<<"$PLAN_PLACEMENTS")" -eq 0 ] && exit 0
+            exit 1
+            ;;
         none)
             # Said when the plan runs, before anything else: the one case in
             # which nothing verifies the change.
@@ -2091,7 +2265,14 @@ if [ "$MODE" = --resolved ]; then
     # plan_hosted read the record in this shell (and died on a koto failure),
     # so CTX_PRESENT and CTX_VALUE are its read when it returns 1.
     if plan_hosted; then
-        echo hosted-ci
+        # A hosted plan that placed a command local_only ran it here, in
+        # verification: the run verified locally as well, so its body reads
+        # as a local run's.
+        if [ "$(printf '%s' "$CTX_VALUE" | jq '[.placements // [] | .[]? | select(.place == "local_only")] | length' 2>/dev/null)" = 0 ]; then
+            echo hosted-ci
+        else
+            echo local
+        fi
     elif ctx_malformed; then
         die "$PLAN_KEY for session $SESSION is not one JSON object"
     elif [ "$CTX_PRESENT" -eq 1 ] \
@@ -2261,7 +2442,14 @@ if [ "$MODE" = --twins ]; then
     # the same workflow, job and runs on the same row, and the workflow file
     # still on the default branch.
     GONE=""
-    STARTED=$(printf '%s' "$CTX_VALUE" | jq -c '.started // [] | .[]') || die "could not read the started commands from $PLAN_KEY"
+    # A record with placements: a local_only command ran here and has no twin
+    # to lose, and an inferred twin is re-read from the default branch's
+    # workflows below; only a declared twin is read from the map here.
+    PLACED=$(printf '%s' "$CTX_VALUE" | jq -c '.placements // [] | if type == "array" then . else [] end') \
+        || die "could not read the placements from $PLAN_KEY"
+    STARTED=$(printf '%s' "$CTX_VALUE" | jq -c --argjson placed "$PLACED" '.started // [] | .[]
+        | . as $s | select(all($placed[]; .check != $s.check or .twin == "declared"))') \
+        || die "could not read the started commands from $PLAN_KEY"
     while IFS= read -r inv; do
         [ -n "$inv" ] || continue
         check=$(printf '%s' "$inv" | jq -r '.check')
@@ -2281,6 +2469,21 @@ EOF
     done <<EOF
 $STARTED
 EOF
+    # Each inferred twin: a pull-request job on the default branch still runs
+    # every argv it was placed on. A lookup that can't be made confirms none.
+    TARGETS=$(jq -c '[.[] | select(.twin == "inferred" and .place != "local_only")
+        | {key: .check, argvs: (.argvs // [])}]' <<<"$PLACED") || die "could not read the inferred twins from $PLAN_KEY"
+    if [ "$(jq 'length' <<<"$TARGETS")" -gt 0 ]; then
+        CHANGED=$(git -C "$ROOT" diff --name-only -z "$MB..HEAD" | jq -Rs 'split("\u0000") | map(select(length > 0))') \
+            || die "could not list the changed paths"
+        if place_lookup "$BASE_RESOLVED" "$CUR_MAP" "$TARGETS" "$CHANGED"; then
+            LOST=$(jq -r '[.[] | select((.jobs | length) == 0 or (.missing | length) > 0) | .key] | join(", ")' <<<"$PLACE_FOUND")
+            [ -z "$LOST" ] || GONE="$GONE${GONE:+, }$LOST"
+        else
+            echo "run-verification: twins: $PLACE_WHY" >&2
+            GONE="$GONE${GONE:+, }$(jq -r '[.[].key] | join(", ")' <<<"$TARGETS")"
+        fi
+    fi
     if [ -n "$GONE" ]; then
         echo "run-verification: twins: the default branch ($BASE_RESOLVED) no longer has a hosted twin this run resolved with for: $GONE; the run goes back to local verification" >&2
         exit 1
@@ -2404,7 +2607,19 @@ if [ "$MODE" = --relevant ]; then
             echo "run-verification: relevant: $MAP_PATH at $BASE_RESOLVED: $REL_WHY, so it adds nothing to the merge-base's set" >&2
         fi
     fi
-    UNION=$(jq -cn --argjson a "$MB_SET" --argjson b "$CUR_SET" '$a + $b | unique') \
+    # An inferred twin the plan placed a command on: its job id is not the
+    # check's name (a job's `name:` or matrix renames the check), so every
+    # check of its workflow is waited on.
+    INFERRED="[]"
+    ctx_read "$PLAN_KEY" || die "could not read $PLAN_KEY for session $SESSION"
+    if [ "$CTX_PRESENT" -eq 1 ]; then
+        INFERRED=$(printf '%s' "$CTX_VALUE" | jq -c --arg every "$REL_EVERY_JOB" '
+            [(.placements // []) | if type == "array" then .[] else empty end
+             | select(.twin == "inferred" and .place != "local_only" and (.job | type) == "string")
+             | .job | capture("^(?<workflow>\\.github/workflows/[^/\\t\\n\\r]+)/") | {workflow, job: $every}] | unique' 2>/dev/null) \
+            || INFERRED="[]"
+    fi
+    UNION=$(jq -cn --argjson a "$MB_SET" --argjson b "$CUR_SET" --argjson c "$INFERRED" '$a + $b + $c | unique') \
         || die "could not join the two reads"
     [ "$(jq 'length' <<<"$UNION")" -gt 0 ] \
         || rel_off "the relevant set is empty: no selected command has a hosted twin, and always_required is empty"
@@ -2555,6 +2770,28 @@ fi
 INVOCATIONS=$(printf '%s' "$SELECTION" | jq -c '.invocations') || die "could not read the selection"
 
 carry
+
+# 5c. Under a hosted plan for this head and merge-base, a command placed on a
+#     hosted job runs there and not here: only the local_only ones start (a
+#     carried one still writes its record). A plan with no local_only command
+#     never sends the run here, so an empty set runs everything, as before.
+start_placed() {
+    local local_checks kept
+    command -v koto >/dev/null 2>&1 || return 0
+    plan_hosted || return 0
+    local_checks=$(printf '%s' "$CTX_VALUE" | jq -c --arg head "$HEAD_SHA" --arg mb "$MB" '
+        if .head == $head and .merge_base == $mb and (.placements | type) == "array"
+        then [.placements[] | select(.place == "local_only") | .check] else [] end' 2>/dev/null) \
+        || return 0
+    [ "$(jq 'length' <<<"$local_checks")" -gt 0 ] || return 0
+    kept=$(jq -c --argjson local "$local_checks" \
+        '[.[] | select(.carried != null or (.check as $c | $local | index([$c]) != null))]' <<<"$INVOCATIONS") \
+        || die "could not apply the plan's placements"
+    [ "$(jq '[.[] | select(.carried == null)] | length' <<<"$kept")" -gt 0 ] || return 0
+    echo "run-verification: hosted jobs run the rest of the selection; starting only the local-only commands: $(jq -r 'join(", ")' <<<"$local_checks")" >&2
+    INVOCATIONS=$kept
+}
+start_placed
 
 # 5. One supervisor per head. The lock is a symlink whose target is a pid:
 #    creating one is atomic. It names the supervisor from the moment it is

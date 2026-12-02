@@ -89,6 +89,8 @@ Each value under `commands` is an object with these fields:
 | `max_procs` | integer | `256` | The most processes the command's process group may hold at once. A command that grows past it is killed and counts as not passed. |
 | `timeout_form` | string (regular expression) | absent | How a timeout inside the command reads, for a command that can time out inside itself (a test that gives up waiting under load) rather than at `timeout_secs`. A nonzero exit is recorded as `timed-out-inside` only when the command's log reports at least one failure line and every failure line matches this expression; otherwise it is `failed`. See [Command records](#command-records). |
 | `hosted` | array of objects | absent | The hosted CI jobs that run this command's suites, for a command whose run can be settled by hosted CI instead. Each entry has three non-empty strings: `workflow`, the workflow file, a path under `.github/workflows/`; `job`, the job's name as GitHub reports it, matrix leg included (`skill-gate (ubuntu-latest)`, not `skill-gate`); and `runs`, the line of the job's plan that runs this command, with `{skill}` standing for the last component of the `each` directory the invocation runs for. Each invocation carries the row's validated `hosted` (`[]` when the row declares none). The hosted-of-record route reads it: when this row's check times out, `verification-route.sh` reads the declaration from the merge-base's map and settles the check on these jobs (see [The hosted-of-record route](#the-hosted-of-record-route)). A row without `hosted` keeps the route closed for its check. Under `VERIFICATION=auto` the entry is also the command's twin: a run whose every started command has one verifies on hosted CI instead of here (see [Hosted CI as the build of record](#hosted-ci-as-the-build-of-record)). |
+| `units` | array of strings | absent | The [`coverage`](#coverage) units this command runs, by `id`. Placement reads it: the command is placed as those units, on its declared twin, or else on a pull-request job that runs every one of the units' `run` argvs. Without it, a command whose `run` is exactly a unit's `run` is that unit. Every id must name a unit of `coverage`. |
+| `local_only` | boolean | `false` | `true` keeps the command on the host whatever hosted CI runs: placement puts it `local_only` before looking for a twin. For a command whose result a hosted job can't stand for. |
 
 A map does not parse when it isn't valid JSON, when `schema` is missing or different, when a
 required field is missing or has the wrong type, when an entry or `default` names an id that
@@ -803,10 +805,42 @@ request's hosted CI with a stated reason. `auto`, the default, decides per run, 
 is verified once: on hosted CI when hosted CI runs every command that would run here, and
 here otherwise. `--verification=local` is the opt-out.
 
-On each way into verification, `run-verification.sh --plan` resolves `auto`:
+On each way into verification, `run-verification.sh --plan` places each command the run
+would start, then resolves `auto` from the placements.
 
-- to **`hosted-ci`** when every command the run would start has a `hosted` twin in the
-  merge-base's map and no changed path, either side of a rename, is in the ci, security,
+### Placement
+
+A command's one run happens in one place. The first rule that holds decides it:
+
+1. **`local_only`**, when its row says `local_only: true`.
+2. **`unit`**, when its row names `units`, or its `run` is exactly a `coverage` unit's
+   `run`: on its declared `hosted` twin, or else on a pull-request job that runs every one
+   of those units' `run` argvs. No such job places it `local_only`.
+3. **`hosted`**, on its declared `hosted` twin, or else on an **inferred twin**: a job of
+   the workflows at the run's head that a pull request against the default branch runs, and
+   that has a step running exactly the command's argv.
+4. **`local_only`** otherwise.
+
+An inferred twin is found through the coverage reader (`scripts/ci-coverage-lib.sh`) by
+`skills/work-on/scripts/ci-argv-jobs.sh`, which says in its header which jobs count. In
+short: the workflow is started by `pull_request` (or `pull_request_target`) with filters
+that admit the change on every push; the job has no `if`, calls no reusable workflow, sets
+no working directory and runs on Linux for a pull request; and the step has no `if` other
+than `runner.os == 'Linux'`, sets no working directory, and runs the argv word for word. A
+job only a macOS runner runs for a pull request is no twin. The lookup only ever finds fewer
+jobs than run, so a doubt costs a local run, never a skipped check. Without mikefarah yq v4
+on the host, or with a workflow the reader can't read, no twin is inferred.
+
+`--plan` prints the resolution line, then one line a placement, and records the placements
+in `verification_plan` as `placements`: `{"check", "place", "units", "job", "reason"}`,
+with `job` the `<workflow file>/<job>` the command runs on (`null` when local), and `twin`
+(`declared` or `inferred`) on a hosted or unit one. A row whose `units` or `local_only` is
+malformed resolves the run `local`, naming the row.
+
+### Resolution
+
+- **`hosted-ci`, nothing here** (exit 0): every started command is placed `hosted` or
+  `unit`, and no changed path, either side of a rename, is in the ci, security,
   template or engine class of `skills/work-on/references/review-level-rules.tsv`
   (`review-level.sh classify`). Those classes can change what CI itself runs, or what
   decides the run's route, so they keep it local. A changed path under the top-level
@@ -815,8 +849,13 @@ On each way into verification, `run-verification.sh --plan` resolves `auto`:
   itself, so a change there could let the twin pass without running a suite. A skill's own
   `skills/<name>/scripts/` is not part of it. "Would start" is `--start`'s selection
   after a fix round's carry: a check the carry marks `carried` runs nothing, so it needs no
-  twin, and its carried result stays as recorded;
-- to **`local`** otherwise: a started command with no twin, a path in one of those classes
+  placement, and its carried result stays as recorded;
+- **`hosted-ci`, with local-only commands** (exit 1): the same, but some commands are
+  placed `local_only`. The run goes to verification, where `--start` starts only those;
+  hosted CI runs the rest. The reason names the local-only checks, and `--resolved` reads
+  `local`, since the run verified here too;
+- to **`local`** otherwise: no started command placed on a hosted job (the reason reads
+  `no hosted twin, declared or inferred, for: <checks>`), a path in one of those classes
   or under the top-level `scripts/`,
   a fix round with nothing left to start, a step on `/execute`'s shared branch, a dirty
   tree, no map or a bad one, a selection of nothing, an attended command, or anything the
@@ -831,7 +870,9 @@ The twins are read from the merge-base's map, like everything else here, and rea
 the current default branch's map at `ci_monitor`, before its green edge
 (`run-verification.sh --twins`, which fetches the default branch first). A twin that is gone
 there, or whose workflow file is, sends the run back to local verification, and the run
-stays local from then on (`verification_twin_gone`). A twin that runs and fails is a failing
+stays local from then on (`verification_twin_gone`). An inferred twin is looked up again
+in the default branch's workflows, which must still run every argv it was placed by; a
+`local_only` command has no twin to lose. A twin that runs and fails is a failing
 check like any other.
 
 ## Waiting only on relevant checks
@@ -896,6 +937,12 @@ path-filtered edited workflow holds the run that long at most. A head with no ru
 starts no clock, so the workflow stays pending until a run appears. When the runs can't be
 read, an edited workflow with no check stays pending until they can, and one with checks is
 judged on those checks alone.
+
+An inferred twin (see [Placement](#placement)) adds the same kind of `*` line for its
+workflow: the plan knows the job's id, not the name GitHub reports its check under (a job's
+`name:` or matrix changes it), so every check of that workflow is waited on. The job has no
+`if:` of its own and its workflow's filters admit the change, so it runs; a job it `needs:`
+that fails is a failed check of the same workflow and holds the run.
 
 A reusable workflow reports under its caller: its jobs are the caller's checks and its runs
 carry the caller's path. An edited reusable file has no run or check of its own, so it is
