@@ -1001,6 +1001,31 @@ mod tests {
     }
 
     #[test]
+    fn free_text_holding_an_invisible_character_is_withheld() {
+        // These render as nothing but aren't format characters, so the
+        // match reads the name split while it renders whole.
+        let i = inputs(false);
+        for c in [
+            '\u{fe0f}',
+            '\u{e0100}',
+            '\u{34f}',
+            '\u{115f}',
+            '\u{3164}',
+            '\u{ffa0}',
+            '\u{17b4}',
+            '\u{180b}',
+            '\u{2800}',
+        ] {
+            for text in [format!("example/oth{c}er"), format!("see int{c}ernal")] {
+                assert!(withheld_text(&i, &text), "{text:?}");
+            }
+        }
+        for text in ["see example/tools", "\u{ac00}\u{ac01}", "caf\u{e9}"] {
+            assert!(!withheld_text(&i, text), "{text:?}");
+        }
+    }
+
+    #[test]
     fn a_shown_dispatchers_name_and_rows_are_not_withheld() {
         let i = inputs(false);
         assert!(!withheld_text(&i, "see coordinate-x-20261101T000000Z"));

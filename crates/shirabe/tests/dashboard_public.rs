@@ -1137,6 +1137,116 @@ fn free_text_holding_a_format_character_reads_withheld_in_both_outputs() {
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
+/// Characters that render as nothing but aren't format characters: a
+/// variation selector, a supplementary variation selector, the combining
+/// grapheme joiner, the Hangul fillers, a Khmer inherent vowel, a Mongolian
+/// variation selector, and the braille blank.
+const INVISIBLE: [char; 9] = [
+    '\u{fe0f}',
+    '\u{e0100}',
+    '\u{34f}',
+    '\u{115f}',
+    '\u{3164}',
+    '\u{ffa0}',
+    '\u{17b4}',
+    '\u{180b}',
+    '\u{2800}',
+];
+
+/// `name` with `c` inserted after its third character.
+fn split_by(name: &str, c: char) -> String {
+    let (head, tail) = name.split_at(3);
+    format!("{head}{c}{tail}")
+}
+
+/// Free text naming the unlisted `example/hidden` or the private bare name
+/// `internal` with an invisible character inside the name, and whether the
+/// cell stays shown under `--public`. The match reads the name split, while
+/// the name renders whole. A plain public cell stays shown.
+fn invisible_characters_in_text() -> Vec<(String, &'static str, bool)> {
+    let mut cases = Vec::new();
+    for c in INVISIBLE {
+        cases.push((
+            format!("example/{}", split_by("hidden", c)),
+            "hidden",
+            false,
+        ));
+        cases.push((
+            format!("see {}", split_by("internal", c)),
+            "internal",
+            false,
+        ));
+    }
+    cases.push(("see example/tools".to_string(), "hidden", true));
+    cases
+}
+
+/// A public session's free text that names something not public with an
+/// invisible character inside the name reads withheld under `--public`, in
+/// the document and in the human print, and neither output holds the name,
+/// plain or split. Every case is checked in both outputs before the test
+/// fails.
+#[test]
+fn free_text_holding_an_invisible_character_reads_withheld_in_both_outputs() {
+    let store = fixture();
+    let mut failures = Vec::new();
+    for (i, (text, name, stays_shown)) in invisible_characters_in_text().into_iter().enumerate() {
+        let session = format!("execute-invisible-{i}");
+        store.add_session(&Spec::worker(&session).template(&text).plan_doc(&text).key(
+            "pr_url",
+            tools_pr(500 + i as u32),
+            PR_AT,
+        ));
+        let json = public_json(&store, &session);
+        let human = public_human(&store, &session);
+        if json.code != 0 || human.code != 0 {
+            failures.push(format!(
+                "{text:?}: exit {} and {}: {}{}",
+                json.code, human.code, json.stderr, human.stderr
+            ));
+            continue;
+        }
+        let doc = json.doc();
+        let cells = [
+            doc["session"]["template"]["value"].as_str().unwrap_or(""),
+            doc["session"]["documents"]["value"][0]["path"]["value"]
+                .as_str()
+                .unwrap_or(""),
+        ];
+        let human_text = human.text();
+        let shown = strip(&text);
+        let (json_ok, human_ok) = if stays_shown {
+            (
+                cells.iter().all(|c| *c == text),
+                human_text.contains(&format!("\ntemplate: {shown} ("))
+                    && human_text.contains(&format!("\n  {shown} (")),
+            )
+        } else {
+            (
+                cells.iter().all(|c| *c == "withheld"),
+                human_text.contains("\ntemplate: withheld (")
+                    && human_text.contains("\n  withheld ("),
+            )
+        };
+        let want = if stays_shown { "shown" } else { "withheld" };
+        let split: Vec<String> = INVISIBLE.iter().map(|c| split_by(name, *c)).collect();
+        for (output, printed, ok) in [
+            ("--public --json", json.text(), json_ok),
+            ("--public", human_text.clone(), human_ok),
+        ] {
+            for spelled in std::iter::once(name.to_string()).chain(split.iter().cloned()) {
+                if printed.contains(&spelled) {
+                    failures.push(format!("{text:?}: {output} shows {spelled:?}"));
+                }
+            }
+            if !ok {
+                failures.push(format!("{text:?}: {output} doesn't read {want}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
 // ---------------------------------------------------------------------------
 // A link names a repository only when the whole value is one pull request link
 // ---------------------------------------------------------------------------
