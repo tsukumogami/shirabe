@@ -915,11 +915,19 @@ mkdir -p "$FAULTY"
 cat > "$FAULTY/jq" <<EOF
 #!/bin/sh
 # jq, but for a call with an argument equal to FAULTY_JQ_EXACT or holding
-# FAULTY_JQ_HOLDS, which fails.
+# FAULTY_JQ_HOLDS, which fails. With FAULTY_JQ_AFTER=<n> the first n such
+# calls of a run are let through and the later ones fail.
+hit() {
+    [ -n "\${FAULTY_JQ_AFTER:-}" ] || exit 5
+    n=\$(cat "$FAULTY/count" 2>/dev/null || echo 0)
+    n=\$((n + 1))
+    echo "\$n" > "$FAULTY/count"
+    [ "\$n" -le "\$FAULTY_JQ_AFTER" ] || exit 5
+}
 for a in "\$@"; do
-    if [ -n "\${FAULTY_JQ_EXACT:-}" ] && [ "\$a" = "\$FAULTY_JQ_EXACT" ]; then exit 5; fi
+    if [ -n "\${FAULTY_JQ_EXACT:-}" ] && [ "\$a" = "\$FAULTY_JQ_EXACT" ]; then hit; break; fi
     if [ -n "\${FAULTY_JQ_HOLDS:-}" ]; then
-        case "\$a" in *"\$FAULTY_JQ_HOLDS"*) exit 5 ;; esac
+        case "\$a" in *"\$FAULTY_JQ_HOLDS"*) hit; break ;; esac
     fi
 done
 exec "$JQ_REAL" "\$@"
@@ -928,6 +936,7 @@ chmod +x "$FAULTY/jq"
 # faulty_run <checkout> <search path after the faulty jq>: a run whose jq
 # fails as FAULTY_JQ_EXACT and FAULTY_JQ_HOLDS say.
 faulty_run() {
+    rm -f "$FAULTY/count"
     RUN_PATH="$FAULTY:$2"
     run_ci "$1"
     RUN_PATH=""
@@ -965,6 +974,27 @@ FAULTY_JQ_HOLDS='.[$i].container' faulty_run "$WORK" "$BARE_BIN"
 if [ "$RC" -ne 0 ] && ! ran one; then
     pass "a failed read of a unit's container does not start the unit on the host"
 else fail "with the read of its container failing, a container unit ran on the host: rc $RC [$OUT] [$ERR]"; fi
+
+# A unit whose env sets a name the runner keeps for itself. The map is
+# refused; a failed read of that env must not let the name through.
+new_fixture readreserved '.coverage[0].env = {"ENV": "/dev/null"}'
+run_ci "$WORK"
+if [ "$RC" -eq 2 ] && ! ran one && has_line "$ERR" 'the env of unit one sets ENV'; then
+    pass "the fixture's unit sets a reserved name and the map is refused"
+else fail "the reserved-name fixture is not refused as built: rc $RC [$OUT] [$ERR]"; fi
+# The second read of an object named .env in a run is this unit's (the first
+# is local_ci.env).
+rm -rf "$RECORDS"
+FAULTY_JQ_EXACT='.env' FAULTY_JQ_AFTER=1 faulty_run "$WORK" "$PATH"
+if [ "$RC" -ne 0 ] && ! ran one; then
+    pass "a failed read of a unit's env does not let a reserved name it sets through"
+else fail "with the read of its env failing, a unit that sets a reserved name ran: rc $RC [$OUT] [$ERR]"; fi
+rm -rf "$RECORDS"
+# shellcheck disable=SC2016 # a fragment of a jq program, not a shell variable
+FAULTY_JQ_HOLDS='$unit_envs[$n]' faulty_run "$WORK" "$PATH"
+if [ "$RC" -ne 0 ] && ! ran one; then
+    pass "and neither does a failed read of the units that declare an env"
+else fail "with the read of the units' env failing, a unit that sets a reserved name ran: rc $RC [$OUT] [$ERR]"; fi
 
 # A failing neutral unit, on a platform a linux-bound unit is not covered on.
 new_fixture readclass
