@@ -13,7 +13,8 @@ goals: |
   blocks a release and closes when the suite passes, a floor run starts
   within 12 hours of a merge, and a release can't be cut from a red or unread
   commit unless a person accepts an incomplete reading.
-upstream: docs/briefs/BRIEF-macos-floor-reliability.md
+absorbed:
+  - docs/briefs/BRIEF-macos-floor-reliability.md
 ---
 
 # PRD: macos-floor-reliability
@@ -21,6 +22,34 @@ upstream: docs/briefs/BRIEF-macos-floor-reliability.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-macos-floor-reliability](docs/briefs/BRIEF-macos-floor-reliability.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The maintainer chose a staged approach to macOS CI on 2026-12-01. Its first
+stage keeps today's macOS legs on pull requests and pushes and leans on the
+floor run and the release-commit run to catch a macOS break, so both have to
+be dependable before the later stages are decided on a week of floor data.
+Today neither is: a red floor report has never meant a platform break, a
+run that skipped most suites reads as current, and the release-commit run
+depends on the releaser having read a paragraph.
+
+The outcome is a floor whose state on main a maintainer can take as fact
+without opening Actions. An open suite issue names a suite that failed the
+last time it ran on main and the commits that could have broken it. A day
+of lost runners produces no report of a break. A release can't be cut from
+a red commit, or from an unread one unless a person accepts that.
+
+Four situations exercise it: a suite breaks on main and gets one issue that
+closes by itself on the next pass; GitHub drops jobs on a busy afternoon and
+the maintainer hears nothing until main has gone unread for long enough to
+matter; a person or an agent session cuts a release and the procedure
+itself runs and waits on the floor; and a contributor about to build on
+main reads "no open floor issue and a recent complete run" as the answer.
+The boundary keeps the suite list, the per-suite setup steps and the macOS
+legs on pull requests as they are, stays on free hosted runners, and
+doesn't try to make GitHub's schedule punctual.
 
 ## Problem Statement
 
