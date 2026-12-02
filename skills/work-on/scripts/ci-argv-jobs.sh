@@ -176,8 +176,8 @@ EOF
     # shellcheck disable=SC2086
     (IFS=$'\n'; ccov_workflows_load "$out/root" "$out/wfs.jsonl" $files) || exit 2
     ccov_model "$out/root" "$out/map.json" "$out/wfs.jsonl" > "$out/model.json" || exit 2
-    jq -e '.jobs | type == "array"' "$out/model.json" >/dev/null 2>&1 \
-        || { echo "ci-argv-jobs: the coverage reader gave no jobs: $(jq -r '.error // "unreadable"' "$out/model.json" 2>/dev/null)" >&2; exit 2; }
+    jq -e '.jobs | type == "array"' "$out/model.json" >/dev/null \
+        || { echo "ci-argv-jobs: the coverage reader gave no jobs: $(jq -r '.error // "unreadable"' "$out/model.json")" >&2; exit 2; }
 )
 
 ciaj_jobs() (

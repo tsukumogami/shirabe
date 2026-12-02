@@ -2023,7 +2023,7 @@ plan_place() {
     pre=$(jq -c --argjson map "$MAP_JSON" '[.[] | select(.carried == null)
             | {inv: ., cmd: ($map.commands[.id] // {}), cov: ($map.coverage // [])}]' <<<"$INVOCATIONS") \
         || { PLACE_WHY="the started commands could not be read"; return 1; }
-    pre=$(jq -c "$PLACE_PRE_JQ [.[] | place_pre]" <<<"$pre" 2>/dev/null) \
+    pre=$(jq -c "$PLACE_PRE_JQ [.[] | place_pre]" <<<"$pre") \
         || { PLACE_WHY="the map's units or local_only could not be read"; return 1; }
     bad=$(jq -r '[.[] | .error // empty] | join("; ")' <<<"$pre")
     if [ -n "$bad" ]; then
@@ -2271,7 +2271,7 @@ if [ "$MODE" = --resolved ]; then
         # A hosted plan that placed a command local_only ran it here, in
         # verification: the run verified locally as well, so its body reads
         # as a local run's.
-        if [ "$(printf '%s' "$CTX_VALUE" | jq '[.placements // [] | .[]? | select(.place == "local_only")] | length' 2>/dev/null)" = 0 ]; then
+        if [ "$(printf '%s' "$CTX_VALUE" | jq '[.placements // [] | .[]? | select(.place == "local_only")] | length')" = 0 ]; then
             echo hosted-ci
         else
             echo local
