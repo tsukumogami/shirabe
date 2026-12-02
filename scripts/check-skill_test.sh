@@ -2287,9 +2287,9 @@ else
 fi
 run_rt --suite skills/coordinate/scripts/missing_test.sh
 if [ "$RC" = 1 ] && out_has "::error title=missing_test.sh::"; then
-    pass "  ... while a suite whose output says command not found still fails there"
+    pass "  ... while a suite whose output holds the shell's missing-command phrase still fails there"
 else
-    fail "run-tests.sh --suite, command not found outside CI (rc=$RC): $OUT"
+    fail "run-tests.sh --suite, the shell's missing-command phrase outside CI (rc=$RC): $OUT"
 fi
 mkdir -p "$WORK/rt-whole/skills/coordinate/scripts" "$WORK/rt-whole/scripts"
 cp "$RT_DIR/run-tests.sh" "$RT_DIR/skips_test.sh" "$WORK/rt-whole/skills/coordinate/scripts/"
@@ -2320,9 +2320,9 @@ else
 fi
 run_rt --suite skills/coordinate/scripts/missing_test.sh
 if [ "$RC" = 1 ] && out_has "::error title=missing_test.sh::"; then
-    pass "run-tests.sh --suite: a suite whose output says command not found fails"
+    pass "run-tests.sh --suite: a suite whose output holds the shell's missing-command phrase fails"
 else
-    fail "run-tests.sh --suite, command not found (rc=$RC): $OUT"
+    fail "run-tests.sh --suite, the shell's missing-command phrase (rc=$RC): $OUT"
 fi
 run_rt --suite skills/coordinate/scripts/fails_test.sh
 if [ "$RC" = 1 ] && out_has "run-tests: failed: fails_test.sh"; then
