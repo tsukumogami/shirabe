@@ -88,10 +88,15 @@ case "$RC:$OUT" in
     *) fail "$name" "exit $RC: $OUT" ;;
 esac
 
+# The stand-in floor is spelled through a variable in the expected line:
+# scripts/koto-minimum-consistency_test.sh reads this file too, and takes the
+# wrapper's skip line with a version written into it as a statement of
+# shirabe's koto minimum.
+STAND_IN_FLOOR=0.1.2
 name="a local run of a --floor-only command on a newer koto skips it and exits 0"
-run newer "" 0.1.2 --floor-only touch "$T/ran"
+run newer "" "$STAND_IN_FLOOR" --floor-only touch "$T/ran"
 case "$RC:$OUT" in
-    0:"SKIP: this needs koto 0.1.2 exactly and the koto on PATH is 0.9.0; nothing ran")
+    0:"SKIP: this needs koto $STAND_IN_FLOOR exactly and the koto on PATH is 0.9.0; nothing ran")
         if [ -e "$T/ran" ]; then fail "$name" "the command ran"; else pass "$name"; fi ;;
     *) fail "$name" "exit $RC: $OUT" ;;
 esac
