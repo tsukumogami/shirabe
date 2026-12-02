@@ -49,6 +49,7 @@ case "$WORK" in
     /?*) ;;
     *) echo "mktemp gave no usable directory" >&2; exit 2 ;;
 esac
+# shellcheck disable=SC2329  # invoked by the EXIT trap below
 cleanup() {
     if [ -n "$WORK" ] && [ -d "$WORK" ]; then
         rm -rf "$WORK"
@@ -433,6 +434,7 @@ expect_no() {
     fi
 }
 
+# shellcheck disable=SC2329  # invoked through expect_ok
 log_has() {
     grep -F -q -- "$1" "$LOGF"
 }

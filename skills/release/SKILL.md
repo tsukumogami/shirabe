@@ -742,7 +742,7 @@ When `--dry-run` is passed:
 | 1 | `version` prints `refused=bad_version` | The version given isn't `X.Y.Z` or `X.Y.Z-<pre>`. Nothing ran and no session is open; run `/release` again with a version that is |
 | 1 | `open` prints `refused=branch_mismatch` | A `release-<topic>` is live from an interrupted run on another branch. Run `skill-session.sh close release-<topic> abandoned`, then `/release` again |
 | 1 | `work/prs` is empty but the range has commits | Read `work/unattributed` (`release-state.sh read <topic> unattributed`): if every commit is listed there, the repository is not writing `(#N)` suffixes (the merge strategy changed) and the derivation's assumption no longer holds |
-| 1 | `work/range` holds `HEAD` on a repo that has tags | `git describe` found no `v*` tag from this commit -- check you are on the release branch and that tags are fetched (`git fetch --tags`) |
+| 1 | `work/range` holds `HEAD` (with `--commit`, the sha alone) on a repo that has tags | No `v*` tag, nor any tag's parent, is on the release commit's history -- check you are on the release branch and that tags are fetched (`git fetch --tags`) |
 | 2, 3 | `read` exits 1 saying Phase 1 did not run | The key is absent: Phase 1's `membership` step did not complete in this session. Run Phase 1 again |
 | 2 | `UNRESOLVED #N` from the security check | The `(#N)` names something that is not a pull request here (a revert, a hand-written subject, a cherry-pick). Check it by hand before releasing |
 | 2 | Dirty tree | `git stash` or commit |

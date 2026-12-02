@@ -54,7 +54,7 @@ jobs:
           echo "$dir" >> "$GITHUB_PATH"
 
       - name: Shellcheck the harness
-        run: shellcheck scripts/release-workflow-inputs_test.sh
+        run: shellcheck scripts/release-workflow-inputs_test.sh scripts/release-named-commit_test.sh
 
       - name: Run release workflows with hostile inputs
         run: bash scripts/release-workflow-inputs_test.sh
