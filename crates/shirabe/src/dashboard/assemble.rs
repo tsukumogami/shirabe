@@ -6,6 +6,11 @@
 //! the key that holds it for a link or a produced pull request; the
 //! coordinator's `record/holdings` row, dated by its manifest entry, for a
 //! verified head. Nothing is stamped with the read's own time.
+//!
+//! Assembly withholds nothing. Beside the section it hands back what the
+//! visibility classification reads: the repositories `pr_url` and `home_pr`
+//! name, and the dispatcher's name with what its holdings name. Redaction
+//! decides from those what a public document shows.
 
 use std::collections::BTreeMap;
 
@@ -17,6 +22,7 @@ use super::schema::{
     AbsentReason, DocumentKind, ProducedKey, Relation, Source, UnreadableReason, Visibility,
 };
 use super::time::Timestamp;
+use super::visibility::{mention_of_link, mentions_of_holdings, RepoMention};
 use crate::koto_store::{
     CtxRead, LinkKind, LogRead, ManifestRead, NamesRead, SessionLog, SessionName, StoreReader,
 };
@@ -34,13 +40,50 @@ pub struct MachineCheck<'a> {
     pub mirror: bool,
 }
 
+/// A section as assembled, with what the visibility classification reads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Assembled {
+    /// The section, every value as read. Its `visibility` is `unknown`
+    /// until the classification sets it.
+    pub section: SessionSection,
+    /// What the session's `pr_url` and `home_pr` name: one mention per key
+    /// that holds a value, unparseable for a value that can't be read.
+    pub mentions: Vec<RepoMention>,
+    /// The dispatcher, when the section names one.
+    pub dispatcher: Option<DispatcherRead>,
+}
+
+/// What the read found of the session's dispatcher.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DispatcherRead {
+    /// Its koto session name.
+    pub name: SessionName,
+    /// Every repository its `record/holdings` names: each holding's `repo`
+    /// and the `owner/repo` of its pull request link. Empty when it has no
+    /// holdings; `None` when the read failed.
+    pub mentions: Option<Vec<RepoMention>>,
+    /// Each holding's `unit`, `branch` and pull request link, as written.
+    /// The free-text check matches them when the dispatcher is withheld.
+    pub row_values: Vec<String>,
+}
+
+impl Assembled {
+    fn bare(section: SessionSection) -> Assembled {
+        Assembled {
+            section,
+            mentions: Vec::new(),
+            dispatcher: None,
+        }
+    }
+}
+
 /// Assemble the section for session `name`, or `unknown_name` when it isn't
 /// one of this host's sessions.
 pub fn assemble_section<R: StoreReader + ?Sized>(
     reader: &R,
     name: &SessionName,
     host: &MachineCheck<'_>,
-) -> Result<SessionSection, DashboardError> {
+) -> Result<Assembled, DashboardError> {
     let unknown = || DashboardError::unknown_name(name.as_str());
     let log = match reader.session_log(name) {
         LogRead::Read(log) => log,
@@ -48,13 +91,19 @@ pub fn assemble_section<R: StoreReader + ?Sized>(
             if host.mirror || !reader.session_exists(name) {
                 return Err(unknown());
             }
-            return Ok(unreadable_section(name, UnreadableReason::LogMissing));
+            return Ok(Assembled::bare(unreadable_section(
+                name,
+                UnreadableReason::LogMissing,
+            )));
         }
         LogRead::Malformed => {
             if host.mirror {
                 return Err(unknown());
             }
-            return Ok(unreadable_section(name, UnreadableReason::LogMalformed));
+            return Ok(Assembled::bare(unreadable_section(
+                name,
+                UnreadableReason::LogMalformed,
+            )));
         }
     };
     match producing_machine(&log.events) {
@@ -63,16 +112,26 @@ pub fn assemble_section<R: StoreReader + ?Sized>(
         _ => {}
     }
     let Some(dated) = DatedLog::new(&log) else {
-        return Ok(unreadable_section(name, UnreadableReason::LogMalformed));
+        return Ok(Assembled::bare(unreadable_section(
+            name,
+            UnreadableReason::LogMalformed,
+        )));
     };
 
     let (dispatcher, dispatcher_name) = dispatcher_fact(reader, name, &dated);
     let assistant_session_id = assistant_fact(reader, name, &dated);
     let documents = documents_fact(&dated);
-    let holdings = dispatcher_name.as_ref().map(|d| read_holdings(reader, d));
-    let pull_requests = pull_requests_fact(reader, name, &dated, holdings.as_ref());
+    let holdings = dispatcher_name.map(|d| read_holdings(reader, d));
+    let mut mentions = Vec::new();
+    let pull_requests = pull_requests_fact(
+        reader,
+        name,
+        &dated,
+        holdings.as_ref().map(|h| &h.holdings),
+        &mut mentions,
+    );
 
-    Ok(SessionSection {
+    let section = SessionSection {
         name: name.as_str().to_string(),
         visibility: Visibility::Unknown,
         template: template_fact(&dated),
@@ -82,6 +141,11 @@ pub fn assemble_section<R: StoreReader + ?Sized>(
         assistant_session_id,
         documents,
         pull_requests,
+    };
+    Ok(Assembled {
+        section,
+        mentions,
+        dispatcher: holdings.map(|h| h.read),
     })
 }
 
@@ -415,17 +479,68 @@ pub fn parse_holdings(bytes: &[u8]) -> Option<Vec<HoldingRow>> {
     )
 }
 
+/// Each holding's `unit`, `branch` and pull request link that holds text.
+pub fn holding_values(bytes: &[u8]) -> Vec<String> {
+    let Ok(serde_json::Value::Array(rows)) = serde_json::from_slice::<serde_json::Value>(bytes)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for row in rows.iter().filter_map(|r| r.as_object()) {
+        for field in ["unit", "branch"] {
+            if let Some(v) = row.get(field).and_then(|v| v.as_str()) {
+                if !v.trim().is_empty() {
+                    out.push(v.to_string());
+                }
+            }
+        }
+        if let Some(link) = row
+            .get("pull_request")
+            .and_then(|p| p.as_str())
+            .and_then(|p| holding_link(p.trim()))
+        {
+            out.push(link);
+        }
+    }
+    out
+}
+
+/// The dispatcher's holdings as the section reads them, and as the
+/// classification does.
+struct HoldingsRead {
+    holdings: Holdings,
+    read: DispatcherRead,
+}
+
 /// Read the dispatcher's `record/holdings` and its manifest entry. Done
 /// whenever the session has a dispatcher, with or without pull requests;
 /// the dispatcher's log is never opened.
-fn read_holdings<R: StoreReader + ?Sized>(reader: &R, dispatcher: &SessionName) -> Holdings {
-    let rows = match reader.context(dispatcher, HOLDINGS_KEY) {
-        CtxRead::Value(bytes) => parse_holdings(&bytes),
+fn read_holdings<R: StoreReader + ?Sized>(reader: &R, dispatcher: SessionName) -> HoldingsRead {
+    let (holdings, mentions, row_values) = holdings_of(reader, &dispatcher);
+    HoldingsRead {
+        holdings,
+        read: DispatcherRead {
+            name: dispatcher,
+            mentions,
+            row_values,
+        },
+    }
+}
+
+/// What the holdings give the section, what they name, and their rows'
+/// values. A failed read names nothing the classification can trust.
+fn holdings_of<R: StoreReader + ?Sized>(
+    reader: &R,
+    dispatcher: &SessionName,
+) -> (Holdings, Option<Vec<RepoMention>>, Vec<String>) {
+    let failed = || (Holdings::Unreadable, None, Vec::new());
+    let bytes = match reader.context(dispatcher, HOLDINGS_KEY) {
+        CtxRead::Value(bytes) => Some(bytes),
         CtxRead::Absent => {
             // Still read the manifest entry, so the ledger covers the same
             // inputs whether or not the key exists yet.
             let _ = reader.manifest_entry(dispatcher, HOLDINGS_KEY);
-            return Holdings::Absent;
+            return (Holdings::Absent, Some(Vec::new()), Vec::new());
         }
         CtxRead::Unreadable => None,
     };
@@ -433,16 +548,23 @@ fn read_holdings<R: StoreReader + ?Sized>(reader: &R, dispatcher: &SessionName) 
         ManifestRead::Entry(v) => match v.get("created_at").and_then(|c| c.as_str()) {
             Some(c) => match Timestamp::parse(c) {
                 Some(t) => Some(t),
-                None => return Holdings::Unreadable,
+                None => return failed(),
             },
-            None => return Holdings::Unreadable,
+            None => return failed(),
         },
         ManifestRead::NoEntry | ManifestRead::NoManifest => None,
-        ManifestRead::Unreadable => return Holdings::Unreadable,
+        ManifestRead::Unreadable => return failed(),
     };
-    match rows {
-        Some(rows) => Holdings::Rows(rows, time),
-        None => Holdings::Unreadable,
+    let Some(bytes) = bytes else {
+        return failed();
+    };
+    match (parse_holdings(&bytes), mentions_of_holdings(&bytes)) {
+        (Some(rows), Some(mentions)) => (
+            Holdings::Rows(rows, time),
+            Some(mentions),
+            holding_values(&bytes),
+        ),
+        _ => failed(),
     }
 }
 
@@ -468,9 +590,11 @@ fn verified_head_fact(holdings: Option<&Holdings>, link: &str) -> Fact<String> {
 pub enum LinkValue {
     /// Empty or only whitespace: the key names nothing.
     Empty,
-    /// A link.
+    /// A link, as written apart from surrounding whitespace. It may hold
+    /// control characters or an in-cell newline: the document carries it
+    /// whole, JSON-encoded, and the human print strips what it shows.
     Link(String),
-    /// Not a link: not UTF-8, more than one line, or not `http(s)://`.
+    /// Not a link: not UTF-8, longer than 2,048 bytes, or not `http(s)://`.
     Invalid,
 }
 
@@ -483,13 +607,25 @@ pub fn link_value(bytes: &[u8]) -> LinkValue {
     if text.is_empty() {
         return LinkValue::Empty;
     }
-    let ok = (text.starts_with("https://") || text.starts_with("http://"))
-        && text.len() <= 2048
-        && !text.chars().any(|c| c.is_whitespace() || c.is_control());
+    let ok = (text.starts_with("https://") || text.starts_with("http://")) && text.len() <= 2048;
     if ok {
         LinkValue::Link(text.to_string())
     } else {
         LinkValue::Invalid
+    }
+}
+
+/// What a produced key's value names, for the classification: its
+/// repository, unparseable for a value that can't be read or isn't text,
+/// nothing for an empty one.
+fn mention_of_value(read: &CtxRead) -> Option<RepoMention> {
+    match read {
+        CtxRead::Absent => None,
+        CtxRead::Unreadable => Some(RepoMention::Unparseable),
+        CtxRead::Value(bytes) => match std::str::from_utf8(bytes) {
+            Ok(text) => mention_of_link(text),
+            Err(_) => Some(RepoMention::Unparseable),
+        },
     }
 }
 
@@ -498,6 +634,7 @@ fn pull_requests_fact<R: StoreReader + ?Sized>(
     name: &SessionName,
     log: &DatedLog<'_>,
     holdings: Option<&Holdings>,
+    mentions: &mut Vec<RepoMention>,
 ) -> Fact<Vec<PrEntry>> {
     let src = Source::ContextKey;
     let failed = |key: ProducedKey, reason: UnreadableReason| PrEntry {
@@ -510,7 +647,9 @@ fn pull_requests_fact<R: StoreReader + ?Sized>(
     let mut by_link: BTreeMap<String, (ProducedKey, Timestamp)> = BTreeMap::new();
     let mut unreadable = Vec::new();
     for key in [ProducedKey::HomePr, ProducedKey::PrUrl] {
-        let link = match reader.context(name, key.as_str()) {
+        let read = reader.context(name, key.as_str());
+        mentions.extend(mention_of_value(&read));
+        let link = match read {
             CtxRead::Absent => continue,
             CtxRead::Unreadable => {
                 unreadable.push(failed(key, UnreadableReason::KeyFailsSchema));
@@ -612,7 +751,16 @@ mod tests {
         );
         assert_eq!(link_value(b"  \n"), LinkValue::Empty);
         assert_eq!(link_value(b"/home/u/x"), LinkValue::Invalid);
-        assert_eq!(link_value(b"https://a b"), LinkValue::Invalid);
+        assert_eq!(
+            link_value(b"https://a b"),
+            LinkValue::Link("https://a b".into())
+        );
+        assert_eq!(
+            link_value(b"https://a/\x1b[31mb\n"),
+            LinkValue::Link("https://a/\x1b[31mb".into())
+        );
+        let long = format!("https://{}", "a".repeat(2041));
+        assert_eq!(link_value(long.as_bytes()), LinkValue::Invalid);
         assert_eq!(link_value(&[0xff, 0xfe]), LinkValue::Invalid);
     }
 

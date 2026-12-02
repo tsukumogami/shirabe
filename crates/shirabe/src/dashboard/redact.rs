@@ -2,9 +2,16 @@
 //! document.
 //!
 //! Every renderer takes `&Published`, so nothing reaches stdout without
-//! passing through [`redact`] exactly once. Step 1 has one mode, `full`,
-//! which publishes the document as assembled; the `public` mode and the
-//! visibility lists it reads arrive with Step 2.
+//! passing through [`redact`] exactly once. `full` publishes the document as
+//! assembled. `public` decides everything a public document withholds, here
+//! and nowhere else: assembly, the classification and the renderers never
+//! withhold a value. A session that isn't classified public becomes the
+//! `unknown_name` error a name the store doesn't hold gives. A public
+//! session's dispatcher reads `withheld` unless its holdings name only public
+//! repositories, its `verified_head`s then read `withheld` too, and a
+//! free-text cell that names something not public reads `withheld`. A
+//! withheld fact keeps the time and source of the public row that refers to
+//! it, and is never null.
 //!
 //! `Published`'s field is private to this module, so building one anywhere
 //! else doesn't compile:
@@ -41,25 +48,42 @@
 //!
 //! ```
 //! use shirabe::dashboard::model::Document;
-//! use shirabe::dashboard::redact::{redact, RedactionMode};
+//! use shirabe::dashboard::redact::{redact, RedactInputs, RedactionMode};
 //!
 //! fn print(doc: Document) -> Vec<u8> {
-//!     let published = redact(doc, RedactionMode::Full);
+//!     let published = redact(doc, RedactionMode::Public, &RedactInputs::default());
 //!     shirabe::dashboard::render_json::to_bytes(&published).unwrap()
 //! }
 //! ```
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use serde::{Serialize, Serializer};
 
-use super::model::Document;
+use super::error::PUBLIC_UNKNOWN_NAME_MESSAGE;
+use super::model::{
+    Document, ErrorDoc, ErrorKind, Fact, SchemaRevision, SchemaVersion, SessionDoc,
+};
+use super::schema::{
+    AbsentReason, EnvelopeVisibility, ErrorCode, IncompleteReason, Kind, Source, UnreadableReason,
+    Visibility,
+};
+use super::text::fold;
+use super::time::Timestamp;
+use super::visibility::{
+    mention_of_link, mention_of_repo_field, RepoClass, RepoMention, VisibilityLists,
+};
+
+/// The value a withheld fact holds.
+pub const WITHHELD: &str = "withheld";
 
 /// How [`redact`] treats a document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RedactionMode {
     /// The operator's own view: every row as read.
     Full,
+    /// `--public`: only public rows, with what they'd leak withheld.
+    Public,
 }
 
 impl RedactionMode {
@@ -67,7 +91,43 @@ impl RedactionMode {
     pub fn as_str(self) -> &'static str {
         match self {
             RedactionMode::Full => "full",
+            RedactionMode::Public => "public",
         }
+    }
+}
+
+/// What [`redact`] reads besides the document: the lists, the dispatcher's
+/// classification and every session the read touched. The document itself
+/// still holds every value as read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RedactInputs {
+    /// The visibility lists the run loaded.
+    pub lists: VisibilityLists,
+    /// The session's dispatcher, when it has one.
+    pub dispatcher: Option<DispatcherClass>,
+    /// Every koto session name the read touched, from the ledger.
+    pub touched: Vec<String>,
+}
+
+/// The dispatcher as the classification saw it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DispatcherClass {
+    /// Its koto session name.
+    pub name: String,
+    /// Its class across every holding: `public` only when every repository
+    /// they name is public. A failed read is `unknown`.
+    pub class: Visibility,
+    /// Its holdings' units, branches and pull request links.
+    pub row_values: Vec<String>,
+}
+
+/// Whether a document in `mode` shows a dispatcher of class `class`. The
+/// run's ledger partition asks the same question, so a withheld
+/// dispatcher's holdings leave the public token and recheck.
+pub fn dispatcher_shown(mode: RedactionMode, class: Visibility) -> bool {
+    match mode {
+        RedactionMode::Full => true,
+        RedactionMode::Public => class == Visibility::Public,
     }
 }
 
@@ -79,8 +139,8 @@ pub struct Published {
 }
 
 impl Published {
-    /// The redacted document.
-    pub fn document(&self) -> &Document {
+    /// The redacted document, for the renderers.
+    pub(crate) fn document(&self) -> &Document {
         &self.doc
     }
 }
@@ -95,18 +155,539 @@ thread_local! {
     /// Calls to [`redact`] on this thread. A run is single-threaded, so a
     /// test reads its own run's count without seeing a parallel test's.
     static REDACT_CALLS: Cell<usize> = const { Cell::new(0) };
+    /// What [`redact`] received and returned, while a test captures it.
+    static CAPTURE: RefCell<Option<Capture>> = const { RefCell::new(None) };
 }
 
 /// Redact `doc` for `mode`, once, and publish it.
-pub fn redact(doc: Document, mode: RedactionMode) -> Published {
+pub fn redact(doc: Document, mode: RedactionMode, inputs: &RedactInputs) -> Published {
     REDACT_CALLS.with(|c| c.set(c.get() + 1));
-    match mode {
-        RedactionMode::Full => Published { doc },
-    }
+    CAPTURE.with(|c| {
+        if let Some(cap) = c.borrow_mut().as_mut() {
+            cap.received.push((doc.clone(), mode));
+        }
+    });
+    let doc = match mode {
+        RedactionMode::Full => doc,
+        RedactionMode::Public => public(doc, inputs),
+    };
+    let published = Published { doc };
+    CAPTURE.with(|c| {
+        if let Some(cap) = c.borrow_mut().as_mut() {
+            cap.returned.push(published.clone());
+        }
+    });
+    published
 }
 
 /// How many times [`redact`] ran on this thread. For tests.
 #[doc(hidden)]
 pub fn redact_calls() -> usize {
     REDACT_CALLS.with(Cell::get)
+}
+
+/// What [`redact`] received and returned on this thread since
+/// [`start_capture`]. For tests.
+#[doc(hidden)]
+#[derive(Debug, Clone, Default)]
+pub struct Capture {
+    pub received: Vec<(Document, RedactionMode)>,
+    pub returned: Vec<Published>,
+}
+
+/// Start capturing what [`redact`] receives and returns on this thread.
+#[doc(hidden)]
+pub fn start_capture() {
+    CAPTURE.with(|c| *c.borrow_mut() = Some(Capture::default()));
+}
+
+/// Stop capturing and return what was captured.
+#[doc(hidden)]
+pub fn take_capture() -> Capture {
+    CAPTURE.with(|c| c.borrow_mut().take().unwrap_or_default())
+}
+
+// ---------------------------------------------------------------------------
+// The public mode
+// ---------------------------------------------------------------------------
+
+fn public(doc: Document, inputs: &RedactInputs) -> Document {
+    match doc {
+        Document::Error(e) => Document::Error(public_error(e)),
+        Document::Session(s) if s.session.visibility != Visibility::Public => {
+            Document::Error(public_error(ErrorDoc {
+                schema_version: SchemaVersion,
+                schema_revision: SchemaRevision,
+                kind: ErrorKind,
+                read_at: s.read_at,
+                visibility: EnvelopeVisibility::Full,
+                code: ErrorCode::UnknownName,
+                message: String::new(),
+            }))
+        }
+        Document::Session(s) => Document::Session(Box::new(public_session(*s, inputs))),
+    }
+}
+
+/// An error document as a public run prints it: `public`, and an
+/// `unknown_name` that names nothing.
+fn public_error(mut e: ErrorDoc) -> ErrorDoc {
+    e.visibility = EnvelopeVisibility::Public;
+    if e.code == ErrorCode::UnknownName {
+        e.message = PUBLIC_UNKNOWN_NAME_MESSAGE.to_string();
+    }
+    e
+}
+
+/// `fact` withheld: the value `withheld` with the fact's own time and
+/// source. A null fact has nothing to withhold and stays as it is.
+fn withhold(fact: &Fact<String>) -> Fact<String> {
+    match (fact.get(), fact.recorded_at()) {
+        (Some(_), Some(t)) => Fact::value(WITHHELD.to_string(), *t, fact.source()),
+        _ => fact.clone(),
+    }
+}
+
+/// A list fact rebuilt around `entries`. A composed list takes the newest
+/// of its entries' times again; any other keeps its own time and source.
+fn relist<T: Clone>(
+    list: &Fact<Vec<T>>,
+    entries: Vec<T>,
+    newest: Option<Timestamp>,
+) -> Fact<Vec<T>> {
+    match (list.recorded_at(), newest) {
+        (Some(_), Some(t)) if list.source() == Source::Composed => {
+            Fact::value(entries, t, Source::Composed)
+        }
+        (Some(t), _) => Fact::value(entries, *t, list.source()),
+        (None, _) => list.clone(),
+    }
+}
+
+fn public_session(mut doc: SessionDoc, inputs: &RedactInputs) -> SessionDoc {
+    doc.visibility = EnvelopeVisibility::Public;
+    let withheld_dispatcher = inputs
+        .dispatcher
+        .as_ref()
+        .filter(|d| !dispatcher_shown(RedactionMode::Public, d.class));
+    let check = FreeText::new(inputs, &doc.session.name, withheld_dispatcher);
+    let s = &mut doc.session;
+
+    if withheld_dispatcher.is_some() {
+        s.dispatcher = withhold(&s.dispatcher);
+    }
+
+    // A withheld dispatcher's holdings are a withheld row's file, so every
+    // verified head, read only from them, is withheld with its entry's link
+    // time and source.
+    if let (Some(_), Some(entries)) = (withheld_dispatcher, s.pull_requests.get()) {
+        let mut entries = entries.clone();
+        for e in &mut entries {
+            if let (Some(_), Some(t)) = (e.link.get(), e.link.recorded_at()) {
+                e.verified_head = Fact::value(WITHHELD.to_string(), *t, e.link.source());
+            }
+        }
+        let newest = entries
+            .iter()
+            .flat_map(|e| [e.link.recorded_at(), e.verified_head.recorded_at()])
+            .flatten()
+            .max()
+            .copied();
+        s.pull_requests = relist(&s.pull_requests, entries, newest);
+    }
+
+    s.template = check.cell(&s.template);
+    s.state = check.cell(&s.state);
+    s.assistant_session_id = check.cell(&s.assistant_session_id);
+    if let Some(entries) = s.documents.get() {
+        let mut entries = entries.clone();
+        for e in &mut entries {
+            e.path = check.cell(&e.path);
+            e.status = check.cell(&e.status);
+        }
+        // A withheld cell keeps its time, so the list's time stands.
+        s.documents = relist(&s.documents, entries, None);
+    }
+
+    // A withheld fact isn't unreadable, so `unreadable` follows what the
+    // public section still holds.
+    doc.incomplete_reasons
+        .retain(|r| *r != IncompleteReason::Unreadable);
+    if doc.session.has_unreadable() {
+        doc.incomplete_reasons.push(IncompleteReason::Unreadable);
+    }
+    doc.complete = doc.incomplete_reasons.is_empty();
+    doc
+}
+
+/// The free-text check, a best effort: a cell that names, after stripping
+/// control sequences, zero-width and bidirectional characters, folding
+/// fullwidth forms and folding ASCII case, a session the read touched that
+/// isn't a public row's own, a withheld row's unit, branch or pull request,
+/// a repository not on the public list (`owner/repo`, `owner/repo#n` or a
+/// `github.com` link), the bare name of a repository on the private list, or
+/// a link on any other host reads `withheld`.
+struct FreeText<'a> {
+    lists: &'a VisibilityLists,
+    /// Folded names and withheld values, matched as whole words.
+    words: Vec<String>,
+}
+
+/// The shortest withheld row value the check matches, so a one- or
+/// two-letter unit doesn't withhold every cell that holds its letters.
+const MIN_VALUE_LEN: usize = 3;
+
+impl<'a> FreeText<'a> {
+    fn new(
+        inputs: &'a RedactInputs,
+        own: &str,
+        withheld_dispatcher: Option<&DispatcherClass>,
+    ) -> FreeText<'a> {
+        let shown_dispatcher = inputs
+            .dispatcher
+            .as_ref()
+            .filter(|_| withheld_dispatcher.is_none())
+            .map(|d| d.name.as_str());
+        let mut words: Vec<String> = inputs
+            .touched
+            .iter()
+            .filter(|n| n.as_str() != own && Some(n.as_str()) != shown_dispatcher)
+            .map(|n| fold(n))
+            .collect();
+        if let Some(d) = withheld_dispatcher {
+            words.push(fold(&d.name));
+            words.extend(
+                d.row_values
+                    .iter()
+                    .map(|v| fold(v).trim().to_string())
+                    .filter(|v| v.chars().count() >= MIN_VALUE_LEN),
+            );
+        }
+        words.extend(inputs.lists.private_repos().map(|r| r.name().to_string()));
+        words.retain(|w| !w.is_empty());
+        words.sort();
+        words.dedup();
+        FreeText {
+            lists: &inputs.lists,
+            words,
+        }
+    }
+
+    /// Whether `text` names something a public document withholds.
+    fn names_withheld(&self, text: &str) -> bool {
+        let folded = fold(text);
+        self.words.iter().any(|w| contains_word(&folded, w))
+            || names_non_public_repo(&folded, self.lists)
+    }
+
+    /// `fact` as a public document shows it.
+    fn cell(&self, fact: &Fact<String>) -> Fact<String> {
+        match fact.get() {
+            Some(v) if self.names_withheld(v) => withhold(fact),
+            _ => fact.clone(),
+        }
+    }
+}
+
+/// Whether `c` continues a word: a name or a repository name.
+fn is_word_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '~')
+}
+
+/// Whether `needle` occurs in `hay` with no word character right before or
+/// right after it.
+fn contains_word(hay: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let mut from = 0;
+    while let Some(i) = hay[from..].find(needle) {
+        let start = from + i;
+        let end = start + needle.len();
+        let before = hay[..start].chars().next_back();
+        let after = hay[end..].chars().next();
+        if !before.is_some_and(is_word_char) && !after.is_some_and(is_word_char) {
+            return true;
+        }
+        from = start + hay[start..].chars().next().map_or(1, char::len_utf8);
+    }
+    false
+}
+
+/// Whether a link ends at `c`.
+fn ends_link(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | '`')
+}
+
+/// Whether folded `text` names a repository that isn't public, or links to
+/// a host other than `github.com`.
+fn names_non_public_repo(text: &str, lists: &VisibilityLists) -> bool {
+    let not_public = |m: Option<RepoMention>| match m {
+        Some(RepoMention::Repo(r)) => lists.repo_class(&r) != RepoClass::Public,
+        _ => false,
+    };
+    // Links first, blanked out of the text the token scan reads.
+    let mut rest = text.to_string();
+    for scheme in ["https://", "http://"] {
+        while let Some(start) = rest.find(scheme) {
+            let end = rest[start..]
+                .find(ends_link)
+                .map_or(rest.len(), |i| start + i);
+            let link = &rest[start..end];
+            let host = link[scheme.len()..]
+                .split(['/', '?', '#'])
+                .next()
+                .unwrap_or("");
+            if host != "github.com" || not_public(mention_of_link(link)) {
+                return true;
+            }
+            rest.replace_range(start..end, &" ".repeat(end - start));
+        }
+    }
+    rest.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | '#')))
+        .map(|t| t.trim_end_matches('.'))
+        .filter(|t| t.contains('/'))
+        .any(|t| not_public(mention_of_repo_field(t)))
+}
+
+// ---------------------------------------------------------------------------
+// Reading a Published value's facts, for tests
+// ---------------------------------------------------------------------------
+
+/// A fact's value, as a test compares it.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FactValue {
+    Text(String),
+    Time(Timestamp),
+    Bool(bool),
+    /// A list fact: how many entries it holds.
+    Entries(usize),
+}
+
+/// One fact of a published document.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactView {
+    /// The fact's path in the section: `dispatcher`,
+    /// `pull_requests[0].verified_head`, and so on.
+    pub path: String,
+    pub value: Option<FactValue>,
+    pub recorded_at: Option<Timestamp>,
+    pub source: Source,
+    pub absent: Option<AbsentReason>,
+    pub unreadable: Option<UnreadableReason>,
+}
+
+impl FactView {
+    /// The value, when it is text.
+    pub fn text(&self) -> Option<&str> {
+        match &self.value {
+            Some(FactValue::Text(t)) => Some(t),
+            _ => None,
+        }
+    }
+}
+
+/// A published document, as a test reads it.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inspect {
+    pub kind: Kind,
+    /// The envelope's visibility.
+    pub visibility: EnvelopeVisibility,
+    pub read_at: Timestamp,
+    /// A session document's token, completeness and section.
+    pub change_token: Option<String>,
+    pub complete: Option<bool>,
+    pub incomplete_reasons: Vec<IncompleteReason>,
+    pub name: Option<String>,
+    pub section_visibility: Option<Visibility>,
+    /// An error document's code and message.
+    pub error: Option<(ErrorCode, String)>,
+    /// Every fact of the section, in document order.
+    pub facts: Vec<FactView>,
+}
+
+fn view<T>(path: String, f: &Fact<T>, value: impl Fn(&T) -> FactValue) -> FactView {
+    FactView {
+        path,
+        value: f.get().map(value),
+        recorded_at: f.recorded_at().copied(),
+        source: f.source(),
+        absent: f.absent_reason(),
+        unreadable: f.unreadable_reason(),
+    }
+}
+
+fn text(s: &String) -> FactValue {
+    FactValue::Text(s.clone())
+}
+
+impl Published {
+    /// The document's envelope, error and facts, read through the facts'
+    /// own accessors rather than by serializing the document.
+    #[doc(hidden)]
+    pub fn inspect(&self) -> Inspect {
+        match &self.doc {
+            Document::Error(e) => Inspect {
+                kind: Kind::Error,
+                visibility: e.visibility,
+                read_at: e.read_at,
+                change_token: None,
+                complete: None,
+                incomplete_reasons: Vec::new(),
+                name: None,
+                section_visibility: None,
+                error: Some((e.code, e.message.clone())),
+                facts: Vec::new(),
+            },
+            Document::Session(d) => {
+                let s = &d.session;
+                let mut facts = vec![
+                    view("template".into(), &s.template, text),
+                    view("state".into(), &s.state, text),
+                    view("last_write".into(), &s.last_write, |t| FactValue::Time(*t)),
+                    view("dispatcher".into(), &s.dispatcher, text),
+                    view("assistant_session_id".into(), &s.assistant_session_id, text),
+                    view("documents".into(), &s.documents, |v| {
+                        FactValue::Entries(v.len())
+                    }),
+                ];
+                for (i, e) in s.documents.get().into_iter().flatten().enumerate() {
+                    facts.push(view(format!("documents[{i}].path"), &e.path, text));
+                    facts.push(view(format!("documents[{i}].kind"), &e.kind, |k| {
+                        FactValue::Text(k.as_str().to_string())
+                    }));
+                    facts.push(view(format!("documents[{i}].status"), &e.status, text));
+                }
+                facts.push(view("pull_requests".into(), &s.pull_requests, |v| {
+                    FactValue::Entries(v.len())
+                }));
+                for (i, e) in s.pull_requests.get().into_iter().flatten().enumerate() {
+                    facts.push(view(format!("pull_requests[{i}].link"), &e.link, text));
+                    facts.push(view(
+                        format!("pull_requests[{i}].verified_head"),
+                        &e.verified_head,
+                        text,
+                    ));
+                    facts.push(view(format!("pull_requests[{i}].merged"), &e.merged, |b| {
+                        FactValue::Bool(*b)
+                    }));
+                }
+                Inspect {
+                    kind: Kind::Session,
+                    visibility: d.visibility,
+                    read_at: d.read_at,
+                    change_token: Some(d.change_token.clone()),
+                    complete: Some(d.complete),
+                    incomplete_reasons: d.incomplete_reasons.clone(),
+                    name: Some(s.name.clone()),
+                    section_visibility: Some(s.visibility),
+                    error: None,
+                    facts,
+                }
+            }
+        }
+    }
+
+    /// The fact at `path`, when the document holds one.
+    #[doc(hidden)]
+    pub fn fact(&self, path: &str) -> Option<FactView> {
+        self.inspect().facts.into_iter().find(|f| f.path == path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lists() -> VisibilityLists {
+        VisibilityLists::from_texts(
+            "example/tools\nexample/both\n",
+            "example/internal\nexample/both\n",
+        )
+    }
+
+    fn inputs(withheld: bool) -> RedactInputs {
+        RedactInputs {
+            lists: lists(),
+            dispatcher: Some(DispatcherClass {
+                name: "coordinate-x-20261101T000000Z".into(),
+                class: if withheld {
+                    Visibility::Private
+                } else {
+                    Visibility::Public
+                },
+                row_values: vec!["secret-unit".into(), "u".into()],
+            }),
+            touched: vec![
+                "execute-demo".into(),
+                "coordinate-x-20261101T000000Z".into(),
+            ],
+        }
+    }
+
+    fn withheld_text(inputs: &RedactInputs, text: &str) -> bool {
+        let d = inputs
+            .dispatcher
+            .as_ref()
+            .filter(|d| !dispatcher_shown(RedactionMode::Public, d.class));
+        FreeText::new(inputs, "execute-demo", d).names_withheld(text)
+    }
+
+    #[test]
+    fn free_text_naming_anything_not_public_is_withheld() {
+        let i = inputs(true);
+        for text in [
+            "see coordinate-x-20261101T000000Z",
+            "see COORDINATE-X-20261101t000000z",
+            "see coord\u{200b}inate-x-20261101T000000Z",
+            "see \u{ff43}oordinate-x-20261101T000000Z",
+            "example/internal",
+            "fix in Example/Internal.",
+            "\u{ff45}\u{ff58}\u{ff41}\u{ff4d}\u{ff50}\u{ff4c}\u{ff45}\u{ff0f}internal",
+            "see example/other#3",
+            "the internal repo",
+            "https://gitlab.com/example/tools/pull/1",
+            "https://user@github.com/example/tools",
+            "https://github.com/example/internal/pull/3",
+            "secret-unit was done",
+            "example/both",
+        ] {
+            assert!(withheld_text(&i, text), "{text:?}");
+        }
+        for text in [
+            "example/tools",
+            "see example/tools.",
+            "https://github.com/example/tools/pull/12",
+            "docs/plans/PLAN-x.md",
+            "execute",
+            "implementation",
+            "execute-demo",
+            "internally",
+            "u",
+        ] {
+            assert!(!withheld_text(&i, text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_shown_dispatchers_name_and_rows_are_not_withheld() {
+        let i = inputs(false);
+        assert!(!withheld_text(&i, "see coordinate-x-20261101T000000Z"));
+        assert!(!withheld_text(&i, "secret-unit"));
+        assert!(withheld_text(&i, "example/internal"));
+    }
+
+    #[test]
+    fn words_match_only_whole() {
+        assert!(contains_word("a internal b", "internal"));
+        assert!(contains_word("internal", "internal"));
+        assert!(contains_word("x/internal.md", "internal"));
+        assert!(!contains_word("internals", "internal"));
+        assert!(!contains_word("my-internal", "internal"));
+        assert!(contains_word("é internal", "internal"));
+        assert!(!contains_word("", "x"));
+    }
 }

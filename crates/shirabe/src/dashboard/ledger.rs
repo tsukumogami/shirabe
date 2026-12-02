@@ -144,6 +144,29 @@ impl Ledger {
         &self.entries
     }
 
+    /// The ledger with only the entries `keep` accepts: the partition a
+    /// public document's token and recheck cover.
+    pub fn retain(&self, keep: impl Fn(&Entry) -> bool) -> Ledger {
+        Ledger {
+            entries: self.entries.iter().filter(|e| keep(e)).cloned().collect(),
+        }
+    }
+
+    /// The koto session names the ledger's paths start with, sorted and
+    /// without repeats: every session the read touched.
+    pub fn sessions(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .entries
+            .iter()
+            .filter_map(|e| e.path.split('/').next())
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
     /// Every path the ledger names, sorted and without repeats.
     pub fn paths(&self) -> Vec<String> {
         let mut paths: Vec<String> = self.entries.iter().map(|e| e.path.clone()).collect();

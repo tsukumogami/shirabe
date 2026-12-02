@@ -506,6 +506,31 @@ pub fn load(env: &ConfigEnv) -> Loaded {
     load_in(env.config_dir().as_deref(), operator_uid())
 }
 
+/// Where a run loads its lists from: a directory, and the uid the files
+/// must be owned by. Tests point it at their own directory, and pass
+/// another uid to stand for a file the operator doesn't own.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListSource {
+    pub dir: Option<PathBuf>,
+    pub operator: u32,
+}
+
+impl ListSource {
+    /// The directory `env` names, for this process's effective uid.
+    pub fn from_env(env: &ConfigEnv) -> ListSource {
+        ListSource {
+            dir: env.config_dir(),
+            operator: operator_uid(),
+        }
+    }
+
+    /// Load both lists, once.
+    pub fn load(&self) -> Loaded {
+        load_in(self.dir.as_deref(), self.operator)
+    }
+}
+
 /// Load both lists from `dir`, requiring files owned by `operator`. Tests
 /// pass another uid to stand for a file the operator doesn't own.
 #[doc(hidden)]
