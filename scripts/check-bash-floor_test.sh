@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+. "$(dirname "$0")/lib/koto-test-guard.sh" || exit 1
 
 # Tests for check-bash-floor.sh.
 #
@@ -284,7 +285,7 @@ cleanup_stub() {
     [ -n "$STUB_ROOT" ] && rm -rf "$STUB_ROOT"
     return 0
 }
-trap cleanup_stub EXIT
+ktg_on_exit cleanup_stub
 
 STUB_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/check-bash-floor-test.XXXXXX")
 STUB_ROOT=$(cd "$STUB_ROOT" && pwd)
