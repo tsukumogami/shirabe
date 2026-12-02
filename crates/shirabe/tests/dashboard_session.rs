@@ -371,6 +371,29 @@ fn entries_sort_by_link_in_byte_order() {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn the_fact_rule_holds_for_the_public_documents() {
+    let store = Store::new(Variant::Local);
+    public_fixture(&store);
+    for name in [WORKER, PUB, WITHHELD, "execute-by-bad", "execute-home"] {
+        let run = store.run(&["dashboard", "--session", name, "--json", "--public"]);
+        assert_eq!(run.code, 0, "{name}: {}", run.stderr);
+        let doc = run.doc();
+        assert_eq!(doc["visibility"], "public");
+        walk_facts(&doc, |at, f| assert_fact(f, &format!("{name}.{at}")));
+    }
+    let run = store.run(&[
+        "dashboard",
+        "--session",
+        "execute-private",
+        "--json",
+        "--public",
+    ]);
+    let doc = run.doc();
+    assert_eq!(doc["kind"], "error");
+    assert!(doc.get("session").is_none());
+}
+
+#[test]
 fn every_fact_has_the_eight_keys_and_its_own_time_and_source() {
     let store = Store::new(Variant::Local);
     for name in [
@@ -684,11 +707,16 @@ fn the_token_is_the_ledgers_hash_with_no_revision_or_time_in_it() {
         mirror: false,
     };
     assemble_section(&reader, &name, &host).unwrap();
-    // The token's inputs are the kind, the arguments and the ledger: no
+    // The token's inputs are the kind, the arguments (the full mode's
+    // among them the lists' normalized text) and the ledger: no
     // schema_revision, no read_at, no stat data.
-    let from_ledger = reader
-        .ledger()
-        .change_token("session", &[("session", WORKER), ("mode", "full")]);
+    let lists = store.lists().load().lists.normalized_text();
+    let lists =
+        shirabe::dashboard::ledger::hex(&shirabe::dashboard::ledger::digest(lists.as_bytes()));
+    let from_ledger = reader.ledger().change_token(
+        "session",
+        &[("session", WORKER), ("mode", "full"), ("lists", &lists)],
+    );
     let (printed, _) = token(&store, WORKER);
     assert_eq!(from_ledger, printed);
 }
@@ -1407,8 +1435,17 @@ fn a_symlinked_or_marked_malformed_log_leaks_nothing() {
             }
             let run = store.run(&args);
             assert_eq!(run.code, 0, "{name}");
-            let doc: Value = serde_json::from_slice(&run.stdout).unwrap();
-            assert_all_unreadable(&doc, "log malformed");
+            if json {
+                let doc: Value = serde_json::from_slice(&run.stdout).unwrap();
+                assert_all_unreadable(&doc, "log malformed");
+            } else {
+                // The human print shows each fact's reason words instead.
+                let text = run.text();
+                for label in ["template", "state", "last write", "dispatcher"] {
+                    let line = format!("\n{label}: unreadable: log malformed\n");
+                    assert!(text.contains(&line), "{name}: {label}: {text}");
+                }
+            }
             assert_no_leak(&run.text(), &store, &extra);
             assert_no_leak(&run.stderr, &store, &extra);
         }
@@ -1450,9 +1487,10 @@ fn each_run_redacts_once_and_prints_that_published_value() {
     let before = shirabe::dashboard::redact::redact_calls();
     let o = shirabe::dashboard::run_in(
         &store.env(),
+        &store.lists(),
         &shirabe::dashboard::Request {
-            session: None,
             json: true,
+            ..Default::default()
         },
         &mut || {},
     );
@@ -1462,19 +1500,17 @@ fn each_run_redacts_once_and_prints_that_published_value() {
         "usage"
     );
     assert_eq!(o.exit, 2);
-    let bytes = shirabe::dashboard::render_json::to_bytes(o.published.as_ref().unwrap()).unwrap();
-    assert_eq!(o.stdout, bytes);
+    assert_eq!(o.stdout, serialized(o.published.as_ref().unwrap()));
     // store_unreadable.
     let mut env = store.env();
     env.sessions_base = Some(store.base.join("missing").display().to_string());
     let before = shirabe::dashboard::redact::redact_calls();
-    let o = shirabe::dashboard::run_in(&env, &request(WORKER), &mut || {});
+    let o = shirabe::dashboard::run_in(&env, &store.lists(), &request(WORKER), &mut || {});
     assert_eq!(
         shirabe::dashboard::redact::redact_calls() - before,
         1,
         "store_unreadable"
     );
     assert_eq!(o.exit, 3);
-    let bytes = shirabe::dashboard::render_json::to_bytes(o.published.as_ref().unwrap()).unwrap();
-    assert_eq!(o.stdout, bytes);
+    assert_eq!(o.stdout, serialized(o.published.as_ref().unwrap()));
 }

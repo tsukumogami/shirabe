@@ -1,0 +1,21 @@
+session execute-demo
+session visibility: unknown
+document visibility: full
+read at: 2026-11-05T12:00:00Z
+host: 5eed0001
+store: local
+complete: yes
+template: execute (4d)
+state: implementation (4d)
+last write: 2026-11-01T09:40:00Z (4d)
+dispatcher: coordinate-roadmap-demo-20261101T000000Z (4d)
+assistant session id: 7c9e6679-7425-40de-944b-e07fc1f90ae7 (4d)
+documents (4d):
+  docs/plans/PLAN-x.md (4d)
+    kind: plan (4d)
+    status: not recorded
+    relation: worked_from, from PLAN_DOC
+pull requests (4d):
+  https://github.com/example/tools/pull/12 verified at head abc1234 (4d; head 4d)
+    merged: waits on later work
+    from: pr_url

@@ -1,0 +1,803 @@
+//! `shirabe dashboard --session <name> --public`, Step 2 of the dashboard
+//! plan: the classification from the two visibility lists, the public
+//! document (withheld values, the dispatcher rule, the free-text check),
+//! the byte-identical `unknown_name`, the list defects end to end, the
+//! public token and recheck, and the one `redact` call every run makes.
+//!
+//! Operator-facing criteria run through the binary, whose `HOME` holds the
+//! lists under `.config/shirabe`. The redact hooks, the stand-in's
+//! between-reads change and the production hook run through the library.
+//! Every case works on its own copy of the fixture store with the sessions
+//! of `public_fixture` added; see `dashboard_support`.
+
+mod dashboard_support;
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
+use serde_json::Value;
+
+use dashboard_support::*;
+use shirabe::dashboard::model::Document;
+use shirabe::dashboard::redact::{start_capture, take_capture, Capture, RedactionMode};
+use shirabe::dashboard::render_human::{render, HumanOptions};
+use shirabe::dashboard::schema::{IncompleteReason, Visibility};
+use shirabe::dashboard::time::Timestamp;
+use shirabe::dashboard::visibility::{operator_uid, ListSource};
+use shirabe::dashboard::{run_in, Request};
+
+fn fixture() -> Store {
+    let s = Store::new(Variant::Local);
+    public_fixture(&s);
+    s
+}
+
+/// `--session <name> --json --public` through the binary.
+fn public_json(store: &Store, name: &str) -> Run {
+    store.run(&["dashboard", "--session", name, "--json", "--public"])
+}
+
+/// `--session <name> --public` through the binary: the human print.
+fn public_human(store: &Store, name: &str) -> Run {
+    store.run(&["dashboard", "--session", name, "--public"])
+}
+
+fn public_req(name: &str) -> Request {
+    request_with(name, true, false, true)
+}
+
+fn full_req(name: &str) -> Request {
+    request_with(name, true, false, false)
+}
+
+/// A library run's document and published value.
+fn lib(store: &Store, req: &Request) -> Lib {
+    store.production_with(req, &mut || {})
+}
+
+fn token(doc: &Value) -> String {
+    doc["change_token"].as_str().unwrap().to_string()
+}
+
+// ---------------------------------------------------------------------------
+// The classification
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_full_document_classifies_each_session_from_the_lists() {
+    let store = fixture();
+    for (name, class) in CLASSES {
+        let run = store.session(name);
+        assert_eq!(run.code, 0, "{name}: {}", run.stderr);
+        let doc = run.doc();
+        assert_eq!(doc["session"]["visibility"], class, "{name}");
+        assert_eq!(doc["visibility"], "full", "{name}");
+    }
+    // With both files missing, or both empty, nothing is public or private.
+    for empty in [false, true] {
+        let store = fixture();
+        fs::remove_dir_all(store.config_dir()).unwrap();
+        if empty {
+            store.write_lists("", "");
+        }
+        for (name, _) in CLASSES {
+            let doc = store.session(name).doc();
+            assert_eq!(doc["session"]["visibility"], "unknown", "{name} {empty}");
+        }
+    }
+}
+
+#[test]
+fn under_public_only_a_public_session_prints_and_the_rest_read_as_a_missing_name() {
+    let store = fixture();
+    let run = public_json(&store, PUB);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let doc = run.doc();
+    assert_eq!(doc["visibility"], "public");
+    assert_eq!(doc["session"]["visibility"], "public");
+    assert_eq!(doc["session"]["name"], PUB);
+
+    let missing = public_json(&store, MISSING);
+    assert_eq!(missing.code, 4);
+    let want = mask_key(&missing.text(), "read_at");
+    assert_eq!(missing.doc()["visibility"], "public");
+    assert!(!missing.text().contains(MISSING));
+    let missing_human = public_human(&store, MISSING);
+    assert_eq!(missing_human.code, 4);
+    assert!(!missing_human.stderr.contains(MISSING));
+
+    let hidden = [
+        "execute-private",
+        "execute-both",
+        "execute-other",
+        "execute-plan-only",
+        "execute-unparseable",
+        "execute-gitlab",
+    ];
+    for name in hidden {
+        let run = public_json(&store, name);
+        assert_eq!(run.code, 4, "{name}");
+        assert_eq!(mask_key(&run.text(), "read_at"), want, "{name}");
+        assert!(!run.text().contains(name), "{name}");
+        assert!(!run.stderr.contains(name), "{name}");
+        let human = public_human(&store, name);
+        assert_eq!(human.code, 4, "{name}");
+        assert!(human.stdout.is_empty(), "{name}");
+        assert_eq!(human.stderr, missing_human.stderr, "{name}");
+        assert!(!human.stderr.contains(name), "{name}");
+    }
+
+    // With both lists empty, the public session reads as missing too.
+    store.write_lists("", "");
+    let run = public_json(&store, PUB);
+    assert_eq!(run.code, 4);
+    assert_eq!(mask_key(&run.text(), "read_at"), want);
+}
+
+#[test]
+fn a_full_run_of_a_session_that_isnt_public_still_names_it() {
+    let store = fixture();
+    let run = store.session("execute-private");
+    assert_eq!(run.code, 0);
+    assert_eq!(run.doc()["session"]["name"], "execute-private");
+}
+
+// ---------------------------------------------------------------------------
+// The list files, defective, end to end
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Defect {
+    Symlink,
+    Directory,
+    NotOwned,
+    GroupWritable,
+    WorldWritable,
+    Unreadable,
+    TooLarge,
+    NotUtf8,
+    Malformed(&'static str),
+}
+
+const DEFECTS: &[Defect] = &[
+    Defect::Symlink,
+    Defect::Directory,
+    Defect::NotOwned,
+    Defect::GroupWritable,
+    Defect::WorldWritable,
+    Defect::Unreadable,
+    Defect::TooLarge,
+    Defect::NotUtf8,
+    Defect::Malformed("example/tools/x"),
+    Defect::Malformed("https://github.com/example/tools"),
+    Defect::Malformed("example/*"),
+    Defect::Malformed("example/.."),
+];
+
+impl Defect {
+    /// Whether the file's lines are still read.
+    fn lines_read(self) -> bool {
+        matches!(
+            self,
+            Defect::NotOwned | Defect::GroupWritable | Defect::WorldWritable | Defect::Malformed(_)
+        )
+    }
+
+    /// Write `file` holding `clean`, made defective this way, and return
+    /// where the run loads the lists from. A file the operator doesn't own
+    /// is simulated by expecting another uid, as the list tests do.
+    fn plant(self, store: &Store, file: &str, clean: &str) -> ListSource {
+        let dir = store.config_dir();
+        let path = dir.join(file);
+        let _ = fs::remove_file(&path);
+        let write = |bytes: &[u8], mode: u32| {
+            fs::write(&path, bytes).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let mut source = store.lists();
+        match self {
+            Defect::Symlink => {
+                let real = dir.join(format!("{file}.real"));
+                fs::write(&real, clean).unwrap();
+                fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+                std::os::unix::fs::symlink(&real, &path).unwrap();
+            }
+            Defect::Directory => fs::create_dir(&path).unwrap(),
+            Defect::NotOwned => {
+                // Another expected uid makes every file not owned, so the
+                // other list is left out to keep the case to this file.
+                write(clean.as_bytes(), 0o600);
+                let _ = fs::remove_file(dir.join(other(file)));
+                source.operator = operator_uid().wrapping_add(1);
+            }
+            Defect::GroupWritable => write(clean.as_bytes(), 0o620),
+            Defect::WorldWritable => write(clean.as_bytes(), 0o602),
+            Defect::Unreadable => write(clean.as_bytes(), 0o200),
+            Defect::TooLarge => {
+                let mut bytes = clean.as_bytes().to_vec();
+                while bytes.len() <= 1024 * 1024 {
+                    bytes.extend_from_slice(b"# padding padding padding padding\n");
+                }
+                write(&bytes, 0o600);
+            }
+            Defect::NotUtf8 => {
+                let mut bytes = clean.as_bytes().to_vec();
+                bytes.extend_from_slice(b"# caf\xe9\n");
+                write(&bytes, 0o600);
+            }
+            Defect::Malformed(line) => write(format!("{clean}{line}\n").as_bytes(), 0o600),
+        }
+        source
+    }
+}
+
+fn other(file: &str) -> &'static str {
+    if file == "public-repos" {
+        "private-repos"
+    } else {
+        "public-repos"
+    }
+}
+
+/// Whether this process can read a file whose mode forbids it (root can).
+fn modes_bind() -> bool {
+    let p = std::env::temp_dir().join(format!("shirabe-modes-{}", std::process::id()));
+    fs::write(&p, "x").unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o200)).unwrap();
+    let readable = fs::read(&p).is_ok();
+    let _ = fs::remove_file(&p);
+    !readable
+}
+
+/// Every key path of a JSON value, array positions left out.
+fn key_paths(v: &Value, at: &str, out: &mut BTreeSet<String>) {
+    match v {
+        Value::Object(o) => {
+            for (k, x) in o {
+                let p = format!("{at}.{k}");
+                out.insert(p.clone());
+                key_paths(x, &p, out);
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|x| key_paths(x, &format!("{at}[]"), out)),
+        _ => {}
+    }
+}
+
+fn keys_of(v: &Value) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    key_paths(v, "", &mut out);
+    out
+}
+
+fn run_with(store: &Store, lists: &ListSource, req: &Request) -> shirabe::dashboard::Outcome {
+    run_in(&store.env(), lists, req, &mut || {})
+}
+
+#[test]
+fn each_list_defect_fails_closed_with_one_stderr_line() {
+    let can_unread = modes_bind();
+    for file in ["public-repos", "private-repos"] {
+        for &defect in DEFECTS {
+            if matches!(defect, Defect::Unreadable) && !can_unread {
+                continue;
+            }
+            let label = format!("{file} {defect:?}");
+            let store = fixture();
+            let clean = if file == "public-repos" {
+                STANDARD_PUBLIC
+            } else {
+                STANDARD_PRIVATE
+            };
+            let lists = defect.plant(&store, file, clean);
+
+            // Full mode: one diagnostic, and the document's keys and the
+            // exit equal the run with the file missing.
+            let full = run_with(&store, &lists, &full_req(PUB));
+            assert_eq!(full.stderr.len(), 1, "{label}: {:?}", full.stderr);
+            let line = &full.stderr[0];
+            assert!(line.contains(file), "{label}: {line}");
+            if let Defect::Malformed(bad) = defect {
+                assert!(line.contains("line 3"), "{label}: {line}");
+                assert!(!line.contains(bad), "{label}: {line}");
+            }
+            assert!(!line.contains(&store.base.display().to_string()), "{label}");
+            assert!(!line.contains("example/"), "{label}: {line}");
+
+            let missing = Store::new(Variant::Local);
+            public_fixture(&missing);
+            fs::remove_file(missing.config_dir().join(file)).unwrap();
+            if matches!(defect, Defect::NotOwned) {
+                fs::remove_file(missing.config_dir().join(other(file))).unwrap();
+            }
+            let baseline = run_with(&missing, &missing.lists(), &full_req(PUB));
+            assert_eq!(full.exit, baseline.exit, "{label}");
+            let doc: Value = serde_json::from_slice(&full.stdout).unwrap();
+            let base: Value = serde_json::from_slice(&baseline.stdout).unwrap();
+            assert_eq!(keys_of(&doc), keys_of(&base), "{label}");
+
+            // Under --public no session is public: a defective public list
+            // counts as empty, a defective private one blocks every row.
+            let public = run_with(&store, &lists, &public_req(PUB));
+            assert_eq!(public.exit, 4, "{label}");
+            assert_eq!(public.stderr.len(), 2, "{label}: {:?}", public.stderr);
+
+            if file == "private-repos" && defect.lines_read() {
+                let private = run_with(&store, &lists, &full_req("execute-private"));
+                let doc: Value = serde_json::from_slice(&private.stdout).unwrap();
+                assert_eq!(doc["session"]["visibility"], "private", "{label}");
+            }
+        }
+    }
+}
+
+#[test]
+fn comments_blank_lines_whitespace_and_a_relative_xdg_config_home_read_clean() {
+    let store = fixture();
+    store.write_lists(
+        "# public\n\n  example/tools  \n\texample/both\n",
+        "# private\n\n  example/internal\t\nexample/both\n",
+    );
+    let run = store
+        .command()
+        .env("XDG_CONFIG_HOME", "relative/config")
+        .args(["dashboard", "--session", PUB, "--json", "--public"])
+        .output()
+        .unwrap();
+    assert_eq!(run.status.code(), Some(0), "{:?}", run.stderr);
+    assert!(
+        run.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The dispatcher and the withheld values
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_dispatcher_shows_only_when_its_holdings_name_only_public_repositories() {
+    let store = fixture();
+    // The read opens the dispatcher's holdings, never its log.
+    let (_, calls) = store.stand_in_with(&public_req(WITHHELD), Timestamp::now(), |_| {});
+    let holdings = format!("read {COORD_PRIV}/ctx/record/holdings");
+    assert!(calls.contains(&holdings), "{calls:?}");
+    assert!(!calls
+        .iter()
+        .any(|c| c.contains(COORD_PRIV) && c.contains(".state.jsonl")));
+
+    let shown = lib(&store, &public_req(PUB));
+    assert_eq!(shown.exit, 0);
+    let d = shown.published().fact("dispatcher").unwrap();
+    assert_eq!(d.text(), Some(COORD_PUB));
+
+    for name in [
+        WITHHELD,
+        "execute-by-both",
+        "execute-by-empty",
+        "execute-by-bad",
+    ] {
+        let full = lib(&store, &full_req(name));
+        let public = lib(&store, &public_req(name));
+        assert_eq!(public.exit, 0, "{name}: {:?}", public.stderr);
+        let full_d = full.published().fact("dispatcher").unwrap();
+        let d = public.published().fact("dispatcher").unwrap();
+        assert_eq!(d.text(), Some("withheld"), "{name}");
+        assert_eq!(d.recorded_at, full_d.recorded_at, "{name}");
+        assert_eq!(d.recorded_at, Timestamp::parse(LINK_AT), "{name}");
+        assert_eq!(d.source, full_d.source, "{name}");
+        let link = public.published().fact("pull_requests[0].link").unwrap();
+        let head = public
+            .published()
+            .fact("pull_requests[0].verified_head")
+            .unwrap();
+        assert_eq!(head.text(), Some("withheld"), "{name}");
+        assert_eq!(head.recorded_at, link.recorded_at, "{name}");
+        assert_eq!(head.source, link.source, "{name}");
+        let view = public.published().inspect();
+        assert_eq!(view.complete, Some(true), "{name}");
+        assert!(view.incomplete_reasons.is_empty(), "{name}");
+        assert!(!public.text().contains(COORD_PRIV), "{name}");
+    }
+    // The holdings that can't be read are unreadable in full mode only.
+    let full = lib(&store, &full_req("execute-by-bad"));
+    assert_eq!(
+        full.published().inspect().incomplete_reasons,
+        [IncompleteReason::Unreadable]
+    );
+}
+
+#[test]
+fn a_withheld_dispatchers_verified_head_reads_withheld_and_appears_nowhere() {
+    let store = fixture();
+    let full = store.session(WITHHELD);
+    let head = &full.doc()["session"]["pull_requests"]["value"][0]["verified_head"];
+    assert_eq!(head["value"], SECRET_HEAD);
+
+    let json = public_json(&store, WITHHELD);
+    assert_eq!(json.code, 0);
+    let doc = json.doc();
+    let entry = &doc["session"]["pull_requests"]["value"][0];
+    assert_eq!(entry["verified_head"]["value"], "withheld");
+    assert_eq!(entry["verified_head"]["recorded_at"], PR_AT);
+    assert_eq!(entry["verified_head"]["source"], entry["link"]["source"]);
+    assert_eq!(doc["session"]["dispatcher"]["value"], "withheld");
+
+    let human = public_human(&store, WITHHELD);
+    assert_eq!(human.code, 0);
+    let text = human.text();
+    for out in [json.text(), text.clone()] {
+        assert!(!out.contains(SECRET_HEAD), "{out}");
+        assert!(!out.contains(&SECRET_HEAD[..4]), "{out}");
+        assert!(!out.contains(COORD_PRIV), "{out}");
+    }
+    // `withheld` exactly where the document holds it.
+    let mut held = Vec::new();
+    strings(&doc, &mut held);
+    let in_doc = held.iter().filter(|s| *s == "withheld").count();
+    assert_eq!(in_doc, 2);
+    assert_eq!(text.matches("withheld").count(), in_doc, "{text}");
+    assert!(text.contains("\ndispatcher: withheld ("), "{text}");
+    assert!(
+        text.contains(&format!("{} verified at head withheld (", tools_pr(21))),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_public_document_doesnt_move_with_a_withheld_rows_holdings() {
+    let store = fixture();
+    let base = without_read_at(&public_json(&store, WITHHELD).doc());
+    let variants: Vec<(&str, Box<dyn Fn(&Store)>)> = vec![
+        (
+            "an empty head",
+            Box::new(|s: &Store| s.rewrite_holdings(COORD_PRIV, &private_rows(""), HOLDINGS_AT)),
+        ),
+        (
+            "unreadable",
+            Box::new(|s: &Store| s.add_coordinator_raw(COORD_PRIV, b"{broken", HOLDINGS_AT)),
+        ),
+        (
+            "a new head",
+            Box::new(|s: &Store| {
+                s.rewrite_holdings(COORD_PRIV, &private_rows("1234567"), "2026-11-01T09:45:00Z")
+            }),
+        ),
+    ];
+    for (label, change) in variants {
+        let store = fixture();
+        change(&store);
+        let doc = public_json(&store, WITHHELD).doc();
+        assert_eq!(without_read_at(&doc), base, "{label}");
+    }
+}
+
+#[test]
+fn a_new_head_in_a_withheld_row_moves_neither_the_public_token_nor_the_recheck() {
+    let store = fixture();
+    let public_before = token(&lib(&store, &public_req(WITHHELD)).doc());
+    let full_before = token(&lib(&store, &full_req(WITHHELD)).doc());
+    assert_ne!(public_before, full_before);
+
+    let write = |s: &Store| {
+        s.rewrite_holdings(COORD_PRIV, &private_rows("7654321"), "2026-11-01T09:46:00Z")
+    };
+
+    // --public: the write lands between the read and the recheck.
+    let s = fixture();
+    let public = s.production_with(&public_req(WITHHELD), &mut || write(&s));
+    let doc = public.doc();
+    assert_eq!(doc["complete"], true);
+    assert_eq!(token(&doc), public_before);
+    assert_eq!(token(&lib(&s, &public_req(WITHHELD)).doc()), public_before);
+
+    // full: the same write is a change during the read and a new token.
+    let s = fixture();
+    let full = s.production_with(&full_req(WITHHELD), &mut || write(&s));
+    let doc = full.doc();
+    assert_eq!(doc["complete"], false);
+    assert_eq!(
+        doc["incomplete_reasons"],
+        serde_json::json!(["changed during read"])
+    );
+    assert_ne!(token(&lib(&s, &full_req(WITHHELD)).doc()), full_before);
+}
+
+#[test]
+fn with_the_dispatcher_public_a_new_head_moves_the_public_token() {
+    let store = fixture();
+    let before = token(&lib(&store, &public_req(PUB)).doc());
+    let full = token(&lib(&store, &full_req(PUB)).doc());
+    assert_ne!(before, full, "the full and public tokens differ");
+    store.add_coordinator(
+        COORD_PUB,
+        &[holding(
+            "pub",
+            PUB,
+            "example/tools",
+            "fed0002",
+            Some(&tools_pr(20)),
+        )],
+        "2026-11-01T09:50:00Z",
+    );
+    let after = lib(&store, &public_req(PUB));
+    assert_ne!(token(&after.doc()), before);
+    assert_eq!(
+        after
+            .published()
+            .fact("pull_requests[0].verified_head")
+            .unwrap()
+            .text(),
+        Some("fed0002")
+    );
+}
+
+#[test]
+fn the_dispatchers_log_moves_no_token_and_no_recheck() {
+    let store = fixture();
+    let tokens = |s: &Store| {
+        (
+            token(&lib(s, &full_req(PUB)).doc()),
+            token(&lib(s, &public_req(PUB)).doc()),
+        )
+    };
+    let before = tokens(&store);
+    append_transition(&store, COORD_PUB, "2026-11-01T10:00:00Z");
+    assert_eq!(tokens(&store), before);
+
+    // The stand-in appends to the dispatcher's log between two of the
+    // read's own reads: no change during the read in either mode.
+    for req in [full_req(PUB), public_req(PUB)] {
+        let log = format!("{PUB}/koto-{PUB}.state.jsonl");
+        let (run, calls) = store.stand_in_with(&req, Timestamp::now(), |access| {
+            access.change_after_read(&log, |root| {
+                let path = root.join(COORD_PUB).join(format!("koto-{COORD_PUB}.state.jsonl"));
+                let line = event(
+                    9,
+                    "2026-11-01T10:01:00Z",
+                    "transitioned",
+                    serde_json::json!({"from": "dispatch", "to": "review", "condition_type": "auto"}),
+                );
+                append(&path, &format!("{line}\n"));
+            });
+        });
+        assert!(
+            calls.iter().any(|c| c.starts_with("change after")),
+            "{calls:?}"
+        );
+        let doc = run.doc();
+        assert_eq!(doc["complete"], true, "{req:?}");
+        assert_eq!(doc["incomplete_reasons"], serde_json::json!([]), "{req:?}");
+    }
+}
+
+#[test]
+fn the_public_token_moves_with_the_dispatchers_class_and_not_with_unrelated_list_edits() {
+    let store = fixture();
+    let public = |s: &Store| token(&lib(s, &public_req(WITHHELD)).doc());
+    let full = |s: &Store| token(&lib(s, &full_req(PUB)).doc());
+    let (public_before, full_before) = (public(&store), full(&store));
+
+    for (label, public_text, private_text, public_moves, full_moves) in [
+        (
+            "an unrelated public repository",
+            "example/tools\nexample/both\nexample/zzz\n",
+            STANDARD_PRIVATE,
+            false,
+            true,
+        ),
+        (
+            "an unrelated private repository",
+            STANDARD_PUBLIC,
+            "example/internal\nexample/both\nexample/zzz\n",
+            false,
+            true,
+        ),
+        (
+            "a comment and a blank line",
+            "# public\n\nexample/tools\nexample/both\n",
+            "example/internal\n# private\nexample/both\n\n",
+            false,
+            false,
+        ),
+        (
+            "the dispatcher's repository moved to the public list",
+            "example/tools\nexample/both\nexample/internal\n",
+            "example/both\n",
+            true,
+            true,
+        ),
+    ] {
+        store.write_lists(public_text, private_text);
+        assert_eq!(public(&store) != public_before, public_moves, "{label}");
+        assert_eq!(full(&store) != full_before, full_moves, "{label}");
+    }
+    // Moved, the dispatcher shows.
+    let shown = lib(&store, &public_req(WITHHELD));
+    assert_eq!(
+        shown.published().fact("dispatcher").unwrap().text(),
+        Some(COORD_PRIV)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The free-text check
+// ---------------------------------------------------------------------------
+
+fn fullwidth(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '!'..='~' => char::from_u32(c as u32 + 0xFEE0).unwrap(),
+            c => c,
+        })
+        .collect()
+}
+
+#[test]
+fn free_text_naming_anything_not_public_reads_withheld_in_both_outputs() {
+    let zero_width = COORD_PRIV.replacen("private", "pri\u{200b}vate", 1);
+    let cases: Vec<(String, bool)> = vec![
+        (format!("fix {COORD_PRIV}"), true),
+        (format!("fix {zero_width}"), true),
+        (format!("fix {}", fullwidth(COORD_PRIV)), true),
+        (format!("fix {}", COORD_PRIV.to_ascii_uppercase()), true),
+        ("see example/internal".into(), true),
+        ("see example/other#3".into(), true),
+        ("the internal tool".into(), true),
+        ("see https://gitlab.com/example/tools".into(), true),
+        ("see example/tools".into(), false),
+    ];
+    let store = fixture();
+    for (i, (template, withheld)) in cases.iter().enumerate() {
+        let name = format!("execute-text-{i}");
+        store.add_session(
+            &Spec::worker(&name)
+                .template(template)
+                .plan_doc(if *withheld {
+                    "docs/internal/PLAN.md"
+                } else {
+                    "docs/plans/PLAN-ok.md"
+                })
+                .dispatched_by(COORD_PRIV, LINK_AT)
+                .key("pr_url", tools_pr(40 + i as u32), PR_AT),
+        );
+        let full = lib(&store, &full_req(&name));
+        let public = lib(&store, &public_req(&name));
+        assert_eq!(public.exit, 0, "{template}");
+        for path in ["template", "documents[0].path"] {
+            let f = public.published().fact(path).unwrap();
+            let before = full.published().fact(path).unwrap();
+            let want = if *withheld {
+                "withheld"
+            } else {
+                before.text().unwrap()
+            };
+            assert_eq!(f.text(), Some(want), "{template}: {path}");
+            assert_eq!(f.recorded_at, before.recorded_at, "{template}: {path}");
+            assert_eq!(f.source, before.source, "{template}: {path}");
+        }
+        let human = store.production_with(&request_with(&name, false, false, true), &mut || {});
+        let text = human.text();
+        if *withheld {
+            assert!(text.contains("\ntemplate: withheld ("), "{text}");
+            assert!(text.contains("\n  withheld ("), "{text}");
+            assert!(!text.contains("internal"), "{text}");
+        } else {
+            assert!(
+                text.contains(&format!("\ntemplate: {template} (")),
+                "{text}"
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// One redact per run, and what it receives and returns
+// ---------------------------------------------------------------------------
+
+fn captured(store: &Store, req: &Request) -> (Lib, Capture) {
+    start_capture();
+    let run = store.production_with(req, &mut || {});
+    (run, take_capture())
+}
+
+/// A pre-redact document with the fields the classification and the run
+/// set taken out.
+fn comparable(doc: &Document) -> Value {
+    let mut v = serde_json::to_value(doc).unwrap();
+    let o = v.as_object_mut().unwrap();
+    for k in [
+        "read_at",
+        "change_token",
+        "complete",
+        "incomplete_reasons",
+        "visibility",
+    ] {
+        o.remove(k);
+    }
+    o["session"].as_object_mut().unwrap().remove("visibility");
+    v
+}
+
+#[test]
+fn every_run_redacts_once_and_prints_the_value_redact_returned() {
+    let store = fixture();
+    let cases = [
+        ("human", request_with(PUB, false, false, false)),
+        ("--sources", request_with(PUB, false, true, false)),
+        ("--public", request_with(WITHHELD, false, false, true)),
+        ("--public --json", request_with(WITHHELD, true, false, true)),
+        (
+            "--public missing",
+            request_with(MISSING, false, false, true),
+        ),
+        (
+            "--public private",
+            request_with("execute-private", true, false, true),
+        ),
+    ];
+    for (label, req) in cases {
+        let run = store.production_with(&req, &mut || {});
+        assert_eq!(run.redacts, 1, "{label}");
+        let published = run.published();
+        if req.json {
+            assert_eq!(Some(&run.stdout), run.published_bytes.as_ref(), "{label}");
+        } else if run.exit == 0 {
+            let opts = HumanOptions {
+                sources: req.sources,
+            };
+            assert_eq!(run.text(), render(published, opts), "{label}");
+        }
+    }
+    // The human print and the --json document of one run come from the
+    // same published value.
+    let human = store.production_with(&request_with(WITHHELD, false, false, true), &mut || {});
+    let json = store.production_with(&public_req(WITHHELD), &mut || {});
+    let from_human: Value =
+        serde_json::from_slice(human.published_bytes.as_ref().unwrap()).unwrap();
+    assert_eq!(without_read_at(&from_human), without_read_at(&json.doc()));
+}
+
+#[test]
+fn redact_receives_everything_and_returns_the_withheld_values() {
+    let store = fixture();
+    let name = "execute-text-hook";
+    store.add_session(
+        &Spec::worker(name)
+            .template(&format!("fix {COORD_PRIV}"))
+            .dispatched_by(COORD_PRIV, LINK_AT)
+            .key("pr_url", tools_pr(21), PR_AT),
+    );
+    let (_, full) = captured(&store, &full_req(name));
+    for req in [public_req(name), request_with(name, false, false, true)] {
+        let (run, cap) = captured(&store, &req);
+        assert_eq!(cap.received.len(), 1);
+        let (doc, mode) = &cap.received[0];
+        assert_eq!(*mode, RedactionMode::Public);
+        // Assembly and the classification withheld nothing.
+        assert_eq!(comparable(doc), comparable(&full.received[0].0));
+        let mut held = Vec::new();
+        strings(&serde_json::to_value(doc).unwrap(), &mut held);
+        assert!(!held.iter().any(|s| s == "withheld"), "{held:?}");
+        assert!(held.iter().any(|s| s == COORD_PRIV));
+        assert!(held.iter().any(|s| s == SECRET_HEAD));
+        assert!(held.iter().any(|s| *s == format!("fix {COORD_PRIV}")));
+
+        let returned = &cap.returned[0];
+        for path in ["dispatcher", "pull_requests[0].verified_head", "template"] {
+            let f = returned.fact(path).unwrap();
+            assert_eq!(f.text(), Some("withheld"), "{path}");
+        }
+        assert_eq!(
+            returned.inspect().section_visibility,
+            Some(Visibility::Public)
+        );
+        if req.json {
+            assert_eq!(run.stdout, serialized(returned));
+        } else {
+            assert_eq!(run.text(), render(returned, HumanOptions::default()));
+        }
+    }
+}
