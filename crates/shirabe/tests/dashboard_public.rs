@@ -956,8 +956,8 @@ fn free_text_with_a_github_link_it_cant_read_reads_withheld_in_both_outputs() {
 /// Free text holding a control or escape character, and whether the cell
 /// stays shown under `--public`. The human print strips a sequence, but
 /// `--json` prints the value as written, payload included, so any control
-/// character withholds the cell, whatever its payload names; a tab is the
-/// one control character that stays shown.
+/// character withholds the cell, whatever its payload names, a tab
+/// included. A plain ASCII cell stays shown.
 fn controls_in_text() -> Vec<(String, bool)> {
     let osc8 = |repo: &str, end: &str| {
         format!("see \u{1b}]8;;https://github.com/example/{repo}{end}x\u{1b}]8;;{end} now")
@@ -975,15 +975,16 @@ fn controls_in_text() -> Vec<(String, bool)> {
         ("a\u{1b}b".to_string(), false),
         ("a\nb".to_string(), false),
         (osc8("tools", "\u{7}"), false),
-        ("a\tb".to_string(), true),
+        ("a\tb".to_string(), false),
+        ("a b".to_string(), true),
     ]
 }
 
 /// A public session's free text that holds a control or escape character
 /// reads withheld under `--public`, in the document and in the human
 /// print, and neither output names what an escape sequence's payload
-/// names. A plain tab stays shown: the document holds the value as written
-/// and the human print shows it stripped.
+/// names. A tab reads withheld too, since a public cell shows only
+/// printable ASCII; a plain ASCII cell stays shown.
 #[test]
 fn free_text_holding_a_control_character_reads_withheld_in_both_outputs() {
     let store = fixture();
@@ -1159,38 +1160,73 @@ fn split_by(name: &str, c: char) -> String {
     format!("{head}{c}{tail}")
 }
 
+/// One free-text case: the cell's text, the name it spells as written, the
+/// plain name that spelling renders as, and whether the cell stays shown
+/// under `--public`.
+struct Spelled {
+    text: String,
+    as_written: String,
+    plain: &'static str,
+    stays_shown: bool,
+}
+
 /// Free text naming the unlisted `example/hidden` or the private bare name
-/// `internal` with an invisible character inside the name, and whether the
-/// cell stays shown under `--public`. The match reads the name split, while
-/// the name renders whole. A plain public cell stays shown.
-fn invisible_characters_in_text() -> Vec<(String, &'static str, bool)> {
+/// `internal` with an invisible character inside the name, or with a
+/// Cyrillic letter standing in for a Latin one, and whether the cell stays
+/// shown under `--public`. The match reads the name split or misspelled,
+/// while the name renders whole. Plain ASCII public cells stay shown.
+fn invisible_characters_in_text() -> Vec<Spelled> {
+    let withheld = |text: String, as_written: String, plain| Spelled {
+        text,
+        as_written,
+        plain,
+        stays_shown: false,
+    };
     let mut cases = Vec::new();
     for c in INVISIBLE {
-        cases.push((
-            format!("example/{}", split_by("hidden", c)),
-            "hidden",
-            false,
-        ));
-        cases.push((
-            format!("see {}", split_by("internal", c)),
-            "internal",
-            false,
-        ));
+        let hidden = split_by("hidden", c);
+        cases.push(withheld(format!("example/{hidden}"), hidden, "hidden"));
+        let internal = split_by("internal", c);
+        cases.push(withheld(format!("see {internal}"), internal, "internal"));
     }
-    cases.push(("see example/tools".to_string(), "hidden", true));
+    // Cyrillic U+0435 for `e` and U+0430 for `a`.
+    for (text, as_written, plain) in [
+        ("example/hidd\u{435}n", "hidd\u{435}n", "hidden"),
+        ("see int\u{435}rnal", "int\u{435}rnal", "internal"),
+        ("see intern\u{430}l", "intern\u{430}l", "internal"),
+    ] {
+        cases.push(withheld(text.to_string(), as_written.to_string(), plain));
+    }
+    for text in [
+        "see example/tools",
+        "work-on step 2 of 5: see example/tools#12",
+    ] {
+        cases.push(Spelled {
+            text: text.to_string(),
+            as_written: "hidden".to_string(),
+            plain: "internal",
+            stays_shown: true,
+        });
+    }
     cases
 }
 
 /// A public session's free text that names something not public with an
-/// invisible character inside the name reads withheld under `--public`, in
-/// the document and in the human print, and neither output holds the name,
-/// plain or split. Every case is checked in both outputs before the test
-/// fails.
+/// invisible character inside the name, or a homoglyph in place of one of
+/// its letters, reads withheld under `--public`, in the document and in the
+/// human print, and neither output holds the name, plain or as written.
+/// Every case is checked in both outputs before the test fails.
 #[test]
 fn free_text_holding_an_invisible_character_reads_withheld_in_both_outputs() {
     let store = fixture();
     let mut failures = Vec::new();
-    for (i, (text, name, stays_shown)) in invisible_characters_in_text().into_iter().enumerate() {
+    for (i, case) in invisible_characters_in_text().into_iter().enumerate() {
+        let Spelled {
+            text,
+            as_written,
+            plain,
+            stays_shown,
+        } = case;
         let session = format!("execute-invisible-{i}");
         store.add_session(&Spec::worker(&session).template(&text).plan_doc(&text).key(
             "pr_url",
@@ -1229,13 +1265,12 @@ fn free_text_holding_an_invisible_character_reads_withheld_in_both_outputs() {
             )
         };
         let want = if stays_shown { "shown" } else { "withheld" };
-        let split: Vec<String> = INVISIBLE.iter().map(|c| split_by(name, *c)).collect();
         for (output, printed, ok) in [
             ("--public --json", json.text(), json_ok),
             ("--public", human_text.clone(), human_ok),
         ] {
-            for spelled in std::iter::once(name.to_string()).chain(split.iter().cloned()) {
-                if printed.contains(&spelled) {
+            for spelled in [plain, as_written.as_str()] {
+                if printed.contains(spelled) {
                     failures.push(format!("{text:?}: {output} shows {spelled:?}"));
                 }
             }

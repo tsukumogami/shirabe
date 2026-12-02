@@ -962,10 +962,11 @@ mod tests {
             "a\u{80}b",
             "a\u{9d}b",
             "a\u{9f}b",
+            "a\tb",
         ] {
             assert!(withheld_text(&i, text), "{text:?}");
         }
-        for text in ["a\tb", "execute", "see example/tools", "a\u{a0}b"] {
+        for text in ["a b", "execute", "see example/tools"] {
             assert!(!withheld_text(&i, text), "{text:?}");
         }
     }
@@ -995,7 +996,31 @@ mod tests {
         ] {
             assert!(withheld_text(&i, &text), "{text:?}");
         }
-        for text in ["a\tb", "a\u{a0}b", "see example/tools", "caf\u{e9}"] {
+        assert!(!withheld_text(&i, "see example/tools"));
+    }
+
+    #[test]
+    fn free_text_holding_anything_but_printable_ascii_is_withheld() {
+        // A public cell shows only printable ASCII. Anything else could
+        // render as a name the match never reads: an invisible character
+        // splits it, a homoglyph misspells it, and a plain accent or
+        // non-breaking space reads withheld by the same rule.
+        let i = inputs(false);
+        for text in [
+            "see int\u{435}rnal",
+            "see intern\u{430}l",
+            "example/oth\u{435}r",
+            "a\u{a0}b",
+            "caf\u{e9}",
+            "\u{ac00}\u{ac01}",
+            "\u{ff45}",
+        ] {
+            assert!(withheld_text(&i, text), "{text:?}");
+        }
+        for text in [
+            " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+            "[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",
+        ] {
             assert!(!withheld_text(&i, text), "{text:?}");
         }
     }
@@ -1020,9 +1045,7 @@ mod tests {
                 assert!(withheld_text(&i, &text), "{text:?}");
             }
         }
-        for text in ["see example/tools", "\u{ac00}\u{ac01}", "caf\u{e9}"] {
-            assert!(!withheld_text(&i, text), "{text:?}");
-        }
+        assert!(!withheld_text(&i, "see example/tools"));
     }
 
     #[test]
