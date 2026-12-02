@@ -85,16 +85,32 @@ after merge and is listed under Implementation Sequence.
 
 ### Step 3: the release stops on a failed floor suite and asks a person about an incomplete run
 
-The release procedure's declared checks run the floor on the release commit, as the design's Decision 2 table and its R4 done-means line specify: exit 0 on a green verdict, 1 on a failed suite with or without a confirmation, 5 with a `confirm:` line on a run still incomplete after its one retry, and 0 when run again with that confirmation.
+**Goal**: The release procedure's declared checks run the macOS floor on the commit the release is cut from. `scripts/release-floor-check.sh` joins `## Release checks` in `.claude/shirabe-extensions/release.md`: it fetches `origin/main`, takes its head's full sha, finds the newest dispatched run titled `macOS floor on <full sha>` or starts one, waits for it, and reads it through `scripts/macos-floor-verdict.sh`, the script the floor's report and the watchdog already read. A failed suite stops the release whatever is set; a run still incomplete after one re-run of its failed jobs stops it until a person confirms that commit.
+
+**Acceptance Criteria**:
+
+- [ ] Run against a stub `gh` and an `origin/main` whose head is a known full sha, with a completed `workflow_dispatch` run of `macos-floor.yml` titled `macOS floor on <full sha>` whose suites all passed, `scripts/release-floor-check.sh` exits 0 and the stub records no dispatch and no `rerun-failed-jobs` call; with no such run it records exactly one dispatch of `macos-floor.yml` with `ref=<full sha>`, waits for the run it started, and exits 0 once that run is green. With two runs for the commit it reads the newest, and it never dispatches for a commit that has a run.
+- [ ] Only a `workflow_dispatch` run titled `macOS floor on <full sha>` counts: with a green run titled `macOS floor on main`, a green run titled for another sha, or a green scheduled run as the only ones on record, the check still dispatches.
+- [ ] When the run's `failed=` names a suite, the check exits 1 and names each failed suite: with suites not run listed beside it or not, on the first attempt or a later one, and with `RELEASE_CONFIRMED_FLOOR` unset, set to the first 12 characters of the sha, or set to anything else. The stub records no `rerun-failed-jobs` call in any of those cases. The script tests `failed=` before it reads `verdict=`.
+- [ ] When the run is on `attempt=1` with an empty `failed=` and a non-empty `not_run=`, the stub records exactly one `POST` to `actions/runs/<id>/rerun-failed-jobs`, the check waits and reads the run again, and exits 0 when the second read is green.
+- [ ] When suites are still not run after that re-run, or the run is already on `attempt=2` or later with suites not run and none failed, the check asks for no further re-run, exits 5, lists the suites not run, and its last line of output is exactly `confirm: RELEASE_CONFIRMED_FLOOR=<first 12 characters of the sha>`. Run again with `RELEASE_CONFIRMED_FLOOR` set to that value it exits 0; set to another commit's value it exits 5 again.
+- [ ] A run in which the suites could not be listed, so no suite ran (`verdict=none` with empty `failed=` and empty `not_run=`), exits 1 with no re-run and no `confirm:` line. A refused `gh` read, a refused dispatch, a refused `rerun-failed-jobs` call, a failed `git fetch`, and the verdict script's exit 2 each exit 1, never 0 and never 5.
+- [ ] With `RELEASE_DRY_RUN=1` the check prints the commit and the run it found with its verdict, or that it found none, exits 0, and the stub records no `POST` of any kind: no dispatch and no re-run.
+- [ ] `.claude/shirabe-extensions/release.md` lists `scripts/release-floor-check.sh` under `## Release checks`, and its `## The macOS floor run` section describes the check, its exits and the `RELEASE_CONFIRMED_FLOOR` confirmation in place of the manual dispatch-and-watch commands. `scripts/release-floor-check_test.sh` runs the real `scripts/macos-floor-verdict.sh` behind its stub `gh`, has one entry in `scripts/bash-floor/release.list`, and passes on bash 3.2. In `check-release-scripts.yml` both `paths` lists gain the check, its test and `scripts/macos-floor-verdict.sh` and stay equal to each other, the Linux leg gains one step that runs the test, and no job, trigger, permission or concurrency block changes. `bash scripts/check-ci-layout.sh` draws no finding for any file this step adds or edits, with no exception added to it, and `bash scripts/check-former-filters.sh` exits 0.
+
+**Check**: Run `bash scripts/release-floor-check_test.sh` and see it exit 0 with every case printed as `PASS`. Look for these by name: a green run on record for the commit exits 0 and starts nothing; no run starts exactly one; a failed suite exits 1 with and without `RELEASE_CONFIRMED_FLOOR`; lost jobs on the first attempt get one `rerun-failed-jobs` call; a run still incomplete exits 5 with the `confirm:` line last, then 0 with the variable set; `RELEASE_DRY_RUN=1` prints the commit and records no `POST`. Then run `bash scripts/check-ci-layout.sh` and see that none of its findings names a file of this step, and run `bash scripts/check-former-filters.sh` and see exit 0.
+
+**Dependencies**: Step 1
+
+**Files**: `scripts/release-floor-check.sh`, `scripts/release-floor-check_test.sh`, `.claude/shirabe-extensions/release.md`, `scripts/bash-floor/release.list`, `.github/workflows/check-release-scripts.yml`
 
 ## Implementation Sequence
 
 The steps run in order, in one pull request. Steps 2 and 3 both depend only
-on step 1 and edit different files, so step 3 could be built beside step 2.
-A step plan details its first two steps only, so step 3 is an outline here
-and its criteria are written when its turn comes. They aren't open: the
-design's Decision 2 fixes the commit, the run's title, the exit codes, the
-`confirm:` line and the dry run, and its files are in the table below.
+on step 1 and edit different files. Step 3 was an outline until steps 1 and 2
+landed; its criteria follow the design's Decision 2, which fixes the commit,
+the run's title, the exit codes, the `confirm:` line and the dry run. Its
+files are in the table below.
 
 ### Files this plan edits
 
@@ -115,7 +131,7 @@ floor checks. The last column marks where the two meet.
 | `scripts/release-floor-check.sh` and its test | 3 | new | no |
 | `.claude/shirabe-extensions/release.md` | 3 | the check joins `## Release checks`; the floor section is rewritten | no |
 | `scripts/bash-floor/release.list` | 3 | one entry | no |
-| `.github/workflows/check-release-scripts.yml` | 3 | path filter | no |
+| `.github/workflows/check-release-scripts.yml` | 3 | path filter and one test step on the Linux leg | no |
 
 This plan edits neither `scripts/check-macos-floor-setup.sh` nor
 `scripts/check-macos-floor-legs.sh`, and no setup step. Whichever of the two
