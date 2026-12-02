@@ -22,9 +22,12 @@
 #     `units`, are placed as units on the job that runs them;
 #   - `local_only: true` keeps a command here beside a hosted one: exit 1,
 #     --start runs only it, --resolved reads local;
-#   - a command only a macOS job runs, and one whose workflow's paths filter
-#     leaves the change out, are local_only; with nothing else, the run
-#     resolves local;
+#   - a command only a macOS job and an `if: always()` job run, and one whose
+#     workflow's paths filter leaves the change out, are local_only; with
+#     nothing else, the run resolves local;
+#   - a command whose only job is a macOS one a pull request skips (its
+#     `if:` names push) is local_only, and hosted once main gains an ubuntu
+#     job with `if: github.event_name == 'pull_request'` running it;
 #   - a malformed `local_only` or `units` resolves local, naming the row;
 #   - --twins keeps an inferred twin while the default branch's workflow still
 #     runs the argv and loses it once that step is gone;
@@ -115,7 +118,7 @@ mkrepo() {
     mkdir -p "$dir/scripts" "$dir/src" "$dir/.claude/shirabe-extensions" "$dir/.github/workflows"
     cd "$dir" || exit 2
     git init -q -b main .
-    for spec in check-a check-b lo mac filtered; do
+    for spec in check-a check-b lo mac twin filtered; do
         printf '#!/bin/sh\necho "%s $*" >> "$REC"\n' "$spec" > "scripts/$spec.sh"
         chmod +x "scripts/$spec.sh"
     done
@@ -214,7 +217,17 @@ jobs:
   macos:
     runs-on: macos-latest
     steps:
-      - run: scripts/mac.sh'
+      - run: scripts/mac.sh
+  always:
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: scripts/mac.sh
+  macos-push:
+    if: github.event_name == '"'"'push'"'"'
+    runs-on: macos-latest
+    steps:
+      - run: scripts/twin.sh'
 FILTERED_YML='name: Filtered
 on:
   pull_request:
@@ -233,11 +246,13 @@ PL_MAP=$(jq -cn '{schema: "shirabe-verification-map/v1",
         "named-b": {run: ["scripts/check-b.sh", "--all"], units: ["check-b"]},
         lo: {run: ["scripts/lo.sh"], local_only: true},
         mac: {run: ["scripts/mac.sh"]},
+        twin: {run: ["scripts/twin.sh"]},
         filtered: {run: ["scripts/filtered.sh"]}},
     entries: [{paths: ["a/**"], commands: ["unit-a"]},
               {paths: ["b/**"], commands: ["named-b"]},
               {paths: ["lo/**"], commands: ["lo"]},
               {paths: ["mac/**"], commands: ["mac"]},
+              {paths: ["twin/**"], commands: ["twin"]},
               {paths: ["f/**"], commands: ["filtered"]}]}')
 
 echo "--- coverage units"
@@ -288,6 +303,26 @@ case "$OUT" in
     *) fail "mac and filtered: printed [$OUT]" ;;
 esac
 eq "mac and filtered: both local_only" '["local_only","local_only"]' "$(recq '[.placements[].place] | tojson')"
+
+echo "--- a macOS twin a pull request skips, then a Linux one it runs"
+# The only job running scripts/twin.sh is a macOS job whose if: keeps it off
+# pull requests: no twin, so it stays here. Once main gains an ubuntu job
+# running the same argv on every pull request, that job is its twin.
+git checkout -q -B mac-if main
+change twin/x.txt
+plan mac-if
+eq "macOS job skipped on a pull request: --plan exits 1 (local)" 1 "$RC"
+eq "macOS job skipped on a pull request: twin is local_only" '[{"check":"twin","place":"local_only","job":null}]' "$(placed)"
+has "macOS job skipped on a pull request: the reason names it" "no hosted twin, declared or inferred, for: twin" "$OUT"
+git checkout -q -B linux-twin main
+printf "  linux:\n    if: github.event_name == 'pull_request'\n    runs-on: ubuntu-latest\n    steps:\n      - run: scripts/twin.sh\n" >> .github/workflows/ci.yml
+git commit -q -am "an ubuntu job runs twin.sh"
+git push -q origin linux-twin:main && git fetch -q origin
+git checkout -q -B linux-twin2 origin/main
+change twin/x.txt
+plan linux-twin
+eq "an ubuntu job whose if: is the pull_request event: --plan exits 0" 0 "$RC"
+eq "an ubuntu job a pull request runs: twin is hosted on it" '[{"check":"twin","place":"hosted","job":".github/workflows/ci.yml/linux"}]' "$(placed)"
 
 echo "--- malformed placement fields"
 git checkout -q -B bad main

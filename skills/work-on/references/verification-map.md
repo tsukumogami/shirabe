@@ -824,8 +824,9 @@ A command's one run happens in one place. The first rule that holds decides it:
 An inferred twin is found through the coverage reader (`scripts/ci-coverage-lib.sh`) by
 `skills/work-on/scripts/ci-argv-jobs.sh`, which says in its header which jobs count. In
 short: the workflow is started by `pull_request` (or `pull_request_target`) with filters
-that admit the change on every push; the job has no `if`, calls no reusable workflow, sets
-no working directory and runs on Linux for a pull request; and the step has no `if` other
+that admit the change on every push; the job has no `if` other than
+`github.event_name == 'pull_request'`, calls no reusable workflow, sets no working directory
+and runs on Linux for a pull request; and the step has no `if` other
 than `runner.os == 'Linux'`, sets no working directory, and runs the argv word for word. A
 job only a macOS runner runs for a pull request is no twin. The lookup only ever finds fewer
 jobs than run, so a doubt costs a local run, never a skipped check. Without mikefarah yq v4

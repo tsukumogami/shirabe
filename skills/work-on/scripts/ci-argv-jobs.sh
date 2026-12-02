@@ -20,7 +20,10 @@
 #     `paths` admits at least one changed path and `paths-ignore` leaves at
 #     least one out. Patterns are GitHub's: `**` crosses `/`, `*` does not,
 #     a leading `!` excludes, the last match deciding;
-#   - the job has no `if`, calls no reusable workflow, sets no working
+#   - the job has no `if`, or one that is exactly
+#     `github.event_name == 'pull_request'` (any other `if`, even one a pull
+#     request passes, such as `always()`, is read as no twin: a later reading
+#     can admit more), calls no reusable workflow, sets no working
 #     directory, and runs on Linux for a pull request: the reader's platforms
 #     include linux, and when its `runs-on` or matrix is an expression that
 #     names `pull_request`, the pull-request side of it (the text after
@@ -99,6 +102,9 @@ def pr_linux($j; $doc):
       ($text | split("pull_request")[1:] | join("pull_request") | split("||")[0]) | test("ubuntu|linux"; "i")
     else ($j.platforms | index(["linux"])) != null end;
 def step_linux: . == null or test("^\\s*(\\$\\{\\{\\s*)?runner\\.os\\s*==\\s*\u0027Linux\u0027\\s*(\\}\\}\\s*)?$");
+# A job a pull request runs, by its if: none, or exactly
+# `github.event_name == 'pull_request'` (either order, ${{ }} or not).
+def job_pr_if: . == null or (type == "string" and test("^\\s*(\\$\\{\\{\\s*)?(github\\.event_name\\s*==\\s*\u0027pull_request\u0027|\u0027pull_request\u0027\\s*==\\s*github\\.event_name)\\s*(\\}\\}\\s*)?$"));
 def step_argv:
   if .kind == "command" then .argv
   elif ((.why // "") | startswith("its first word, "))
@@ -110,7 +116,7 @@ def step_argv:
 | [$model[0].jobs[]
    | . as $j
    | $docs[$j.workflow] as $doc
-   | select($j.pr_started == true and $j.uses == null and $j.if == null and ($j.workdir | not))
+   | select($j.pr_started == true and $j.uses == null and ($j.if | job_pr_if) and ($j.workdir | not))
    | select($doc | reaches($changed; $base))
    | select(pr_linux($j; $doc))
    | {workflow: $j.workflow, job: $j.job,
