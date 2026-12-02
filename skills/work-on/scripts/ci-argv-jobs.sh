@@ -23,7 +23,9 @@
 #   - the job has no `if`, or one that is exactly
 #     `github.event_name == 'pull_request'` (any other `if`, even one a pull
 #     request passes, such as `always()`, is read as no twin: a later reading
-#     can admit more), calls no reusable workflow, sets no working
+#     can admit more), has no `continue-on-error` other than `false` (a
+#     job whose failure doesn't fail the check covers nothing), calls no
+#     reusable workflow, sets no working
 #     directory, and a pull request runs it on Linux or macOS: the reader's
 #     platforms name one, and when its `runs-on` or matrix is an expression
 #     that names `pull_request`, the pull-request side of it (the text after
@@ -34,7 +36,8 @@
 #     runs it;
 #   - one of its `run:` steps has no `if`, or an `if` that is exactly
 #     `runner.os == 'Linux'` or `runner.os == 'macOS'` naming an OS the job
-#     runs on for a pull request, sets no working directory, and is exactly the argv: the reader's argv
+#     runs on for a pull request, has no `continue-on-error` other than
+#     `false`, sets no working directory, and is exactly the argv: the reader's argv
 #     for a single command, or, for a step the reader keeps as text because
 #     its first word is not a script under the root it read (always the case
 #     here: the root holds the workflows alone), the text split on blanks
@@ -99,7 +102,7 @@ def reaches($changed; $base):
     and (($f | has("paths-ignore") | not) or any($changed[]; . as $c | $f["paths-ignore"] | list | admits($c) | not));
 # The operating systems a pull request runs the job on, linux and/or macos:
 # an expression naming pull_request is read for its pull-request side;
-# anything else by the reader's platforms.
+# anything else by the platforms the reader gives.
 def oses: [if test("ubuntu|linux"; "i") then "linux" else empty end,
            if test("macos"; "i") then "macos" else empty end];
 def pr_oses($j; $doc):
@@ -107,15 +110,18 @@ def pr_oses($j; $doc):
   | if ($text | test("pull_request")) then
       $text | split("pull_request")[1:] | join("pull_request") | split("||")[0] | oses
     else ($j.platforms // []) | map(select(. == "linux" or . == "macos")) end;
-# A step a pull request runs on one of the job's operating systems: no if,
+# A step a pull request runs on one of the operating systems of the job: no if,
 # or a plain runner.os comparison naming one of them.
 def step_on($os):
   if . == null then true
   else (capture("^\\s*(\\$\\{\\{\\s*)?runner\\.os\\s*==\\s*\u0027(?<os>Linux|macOS)\u0027\\s*(\\}\\}\\s*)?$")? // null) as $m
     | $m != null and ($os | index([$m.os | ascii_downcase])) != null end;
 # A job a pull request runs, by its if: none, or exactly
-# `github.event_name == 'pull_request'` (either order, ${{ }} or not).
+# the comparison of github.event_name with the pull_request string (either
+# order, inside an expression or not).
 def job_pr_if: . == null or (type == "string" and test("^\\s*(\\$\\{\\{\\s*)?(github\\.event_name\\s*==\\s*\u0027pull_request\u0027|\u0027pull_request\u0027\\s*==\\s*github\\.event_name)\\s*(\\}\\}\\s*)?$"));
+# A failure that fails the check: no continue-on-error, or one that is false.
+def fails_check: . == null or . == false;
 def step_argv:
   if .kind == "command" then .argv
   elif ((.why // "") | startswith("its first word, "))
@@ -129,10 +135,12 @@ def step_argv:
    | $docs[$j.workflow] as $doc
    | select($j.pr_started == true and $j.uses == null and ($j.if | job_pr_if) and ($j.workdir | not))
    | select($doc | reaches($changed; $base))
+   | select($doc.jobs[$j.job]["continue-on-error"] | fails_check)
    | pr_oses($j; $doc) as $os
    | select($os | length > 0)
    | {workflow: $j.workflow, job: $j.job,
-      argvs: [$j.steps[] | select((.if | step_on($os)) and (.workdir | not)) | step_argv | select(. != null)]}] as $jobs
+      argvs: [$j.steps[] | select((.if | step_on($os)) and (.workdir | not)
+                             and ($doc.jobs[$j.job].steps[.n - 1]["continue-on-error"] | fails_check)) | step_argv | select(. != null)]}] as $jobs
 | [$targets[]
    | . as $t
    | [$t.argvs[] | norm] as $want

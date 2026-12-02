@@ -832,7 +832,9 @@ working directory, and runs the argv word for word. A macOS job counts as a Linu
 hosted CI is what the merge rests on, so a job covers a command, or a unit, on whichever OS
 the pull request runs it. A job a pull request skips does not, whatever it
 runs on the default branch: a job whose `if` is anything else, `always()` included, is no
-twin, so its command runs here as well as there. The lookup only ever finds fewer
+twin, so its command runs here as well as there. Nor does a job or step marked
+`continue-on-error` (anything but `false`): its failure fails no check. A command with no
+inferred twin at the head runs here rather than holding the run. The lookup only ever finds fewer
 jobs than run, so a doubt costs a local run, never a skipped check. Without mikefarah yq v4
 on the host, or with a workflow the reader can't read, no twin is inferred.
 

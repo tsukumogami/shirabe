@@ -25,7 +25,8 @@
 #   - a command a macOS job runs on every pull request is hosted on it, and
 #     one whose workflow's paths filter leaves the change out is local_only;
 #   - a command whose only jobs are a macOS one a pull request skips (its
-#     `if:` names push) and an `if: always()` one is local_only, and the run
+#     `if:` names push), an `if: always()` one, and ones whose job or step is
+#     `continue-on-error: true` is local_only, and the run
 #     resolves local; it is hosted once main gains an ubuntu job with
 #     `if: github.event_name == 'pull_request'` running it;
 #   - a malformed `local_only` or `units` resolves local, naming the row;
@@ -227,7 +228,17 @@ jobs:
     if: github.event_name == '"'"'push'"'"'
     runs-on: macos-latest
     steps:
-      - run: scripts/twin.sh'
+      - run: scripts/twin.sh
+  soft-job:
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - run: scripts/twin.sh
+  soft-step:
+    runs-on: ubuntu-latest
+    steps:
+      - run: scripts/twin.sh
+        continue-on-error: true'
 FILTERED_YML='name: Filtered
 on:
   pull_request:
@@ -306,9 +317,10 @@ eq "mac and filtered: mac is hosted on the macOS job, filtered local_only" \
     "$(recq '[.placements[] | {check, place, job}] | sort_by(.check) | tojson')"
 
 echo "--- jobs a pull request skips or may skip, then a Linux one it runs"
-# Two jobs run scripts/twin.sh: a macOS job whose if: keeps it off pull
-# requests, and an ubuntu job under if: always(), an if the lookup does not
-# read. Neither is a twin, so twin stays here. Once main gains an ubuntu job
+# Four jobs run scripts/twin.sh: a macOS job whose if: keeps it off pull
+# requests, an ubuntu job under if: always(), an if the lookup does not
+# read, and two whose job or step is continue-on-error, so a failure there
+# fails no check. None is a twin, so twin stays here. Once main gains an ubuntu job
 # whose if: is the pull_request event, that job is its twin.
 git checkout -q -B mac-if main
 change twin/x.txt
