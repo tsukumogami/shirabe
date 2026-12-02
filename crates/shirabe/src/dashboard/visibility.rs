@@ -746,6 +746,98 @@ mod tests {
     }
 
     #[test]
+    fn a_link_names_a_repository_only_when_the_whole_value_is_one_pull_request_link() {
+        let r = |s: &str| mention_of_link(s);
+        let tools = Some(RepoMention::Repo(repo("example/tools")));
+        for good in [
+            "https://github.com/example/tools/pull/12",
+            "https://github.com/example/tools/pull/12/",
+            "HTTPS://GITHUB.COM/example/tools/pull/12",
+            "http://github.com/example/tools/pull/12",
+            "\thttps://github.com/example/tools/pull/12\n",
+            "example/tools#12",
+            " Example/Tools#12 ",
+        ] {
+            assert_eq!(r(good), tools, "{good:?}");
+        }
+        for bad in [
+            "https://github.com/example/tools/pull/12\nhttps://github.com/example/internal/pull/2",
+            "https://github.com/example/tools/pull/12\rhttps://github.com/example/internal/pull/2",
+            "https://github.com/example/tools/pull/12 and example/internal#2",
+            "https://github.com/example/tools/pull/12\tsee example/internal",
+            "https://github.com/example/tools/pull/12/../../../../example/internal/pull/2",
+            "https://github.com/example/tools/../internal/pull/2",
+            "https://github.com/example/./tools/pull/2",
+            "https://github.com/example/tools/pull/12?from=example/internal",
+            "https://github.com/example/tools/pull/12?",
+            "https://github.com/example/tools/pull/12#example/internal",
+            "https://github.com/example/tools/pull/12#",
+            "https://github.com/example/tools/pull/12//",
+            "https://github.com/example/tools/pull/12/files",
+            "https://github.com/example/tools/PULL/12",
+            "https://github.com/example/tools/pull/",
+            "https://github.com/example/tools/pull/x",
+            "https://github.com/example/tools/pull/1\u{0}",
+            "https://github.com/example/tools/pull/1\u{1b}[0m",
+            "https://github.com/example/tools/pull/1\u{200b}",
+            "https://github.com//example/tools/pull/1",
+            "https://github.com/example/tools/issues/1",
+            "https://github.com/example/tools",
+            "https://github.com/example/tools/",
+            "example/tools#12 example/internal#2",
+            "example/tools#12\nexample/internal#2",
+            "example/tools#12#2",
+            "example/tools/x#12",
+        ] {
+            assert_eq!(r(bad), Some(RepoMention::Unparseable), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_repo_field_names_a_repository_only_when_the_whole_value_is_one_reference() {
+        let f = |s: &str| mention_of_repo_field(s);
+        let tools = Some(RepoMention::Repo(repo("example/tools")));
+        for good in [
+            "example/tools",
+            "example/tools#3",
+            "https://github.com/example/tools",
+            "https://github.com/example/tools/",
+            "https://github.com/example/tools/pull/3",
+        ] {
+            assert_eq!(f(good), tools, "{good:?}");
+        }
+        for bad in [
+            "example/tools\nexample/internal",
+            "example/tools example/internal",
+            "https://github.com/example/tools\nhttps://github.com/example/internal",
+            "https://github.com/example/tools/../internal",
+            "https://github.com/example/tools?x=example/internal",
+            "https://github.com/example/tools#example/internal",
+            "https://github.com/example/tools/tree/main",
+        ] {
+            assert_eq!(f(bad), Some(RepoMention::Unparseable), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_holding_whose_link_says_more_than_one_pull_request_is_unparseable() {
+        let got = mentions_of_holdings(
+            br##"[{"repo":"example/tools","pull_request":"[#1](https://github.com/example/tools/pull/1?x=example/internal)"},
+                 {"repo":"example/tools","pull_request":"[#1](https://github.com/example/tools/pull/1\nhttps://github.com/example/internal/pull/2)"}]"##,
+        )
+        .unwrap();
+        assert_eq!(
+            got,
+            [
+                RepoMention::Repo(repo("example/tools")),
+                RepoMention::Unparseable,
+                RepoMention::Repo(repo("example/tools")),
+                RepoMention::Unparseable,
+            ]
+        );
+    }
+
+    #[test]
     fn a_repo_field_accepts_the_bare_form() {
         let tools = Some(RepoMention::Repo(repo("example/tools")));
         assert_eq!(mention_of_repo_field("example/tools"), tools);

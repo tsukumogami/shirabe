@@ -693,6 +693,153 @@ fn free_text_naming_anything_not_public_reads_withheld_in_both_outputs() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// A link names a repository only when the whole value is one pull request link
+// ---------------------------------------------------------------------------
+
+/// Values that open with a public pull request link and then name the
+/// private `example/internal`: on a second line, in trailing text, through a
+/// `/../` path, in a query and in a fragment. Each must classify as a link
+/// that doesn't parse, never as its first repository.
+fn smuggling_links(n: u32) -> [(&'static str, String); 5] {
+    let public = tools_pr(n);
+    [
+        (
+            "a second line",
+            format!("{public}\nhttps://github.com/example/internal/pull/2"),
+        ),
+        ("trailing text", format!("{public} and example/internal#2")),
+        (
+            "a /../ path",
+            format!("{public}/../../../../example/internal/pull/2"),
+        ),
+        ("a query", format!("{public}?from=example/internal")),
+        ("a fragment", format!("{public}#example/internal")),
+    ]
+}
+
+/// A link that doesn't parse leaves its session `unknown`, so `--public`
+/// withholds the whole row: the run reads exactly as a name the store
+/// doesn't hold, in the document and in the human print, and neither output
+/// names the private repository, the session or the link. Every shape is
+/// checked in both outputs before the test fails, so a failure lists each
+/// one that leaks.
+#[test]
+fn a_link_with_more_after_its_pull_request_withholds_its_session_in_both_outputs() {
+    let store = fixture();
+    let missing = public_json(&store, MISSING);
+    assert_eq!(missing.code, 4);
+    let missing_doc = mask_key(&missing.text(), "read_at");
+    let missing_human = public_human(&store, MISSING);
+    assert_eq!(missing_human.code, 4);
+
+    let mut failures = Vec::new();
+    for (i, (shape, link)) in smuggling_links(60).into_iter().enumerate() {
+        let name = format!("execute-link-{i}");
+        store.add_session(
+            &Spec::worker(&name)
+                .key("home_pr", tools_pr(50 + i as u32), "2026-11-01T09:10:00Z")
+                .key("pr_url", link.clone(), PR_AT),
+        );
+
+        let json = public_json(&store, &name);
+        let human = public_human(&store, &name);
+        let outputs = [
+            (
+                "--public --json",
+                json.text(),
+                json.code,
+                json.code == 4 && mask_key(&json.text(), "read_at") == missing_doc,
+            ),
+            (
+                "--public",
+                format!("{}{}", human.text(), human.stderr),
+                human.code,
+                human.code == 4 && human.stdout.is_empty() && human.stderr == missing_human.stderr,
+            ),
+        ];
+        for (output, text, code, withheld) in outputs {
+            if text.contains("internal") {
+                failures.push(format!("{shape}: {output} names the private repository"));
+            }
+            if text.contains(&name) || text.contains(&tools_pr(60)) {
+                failures.push(format!("{shape}: {output} names the session or its link"));
+            }
+            if !withheld {
+                failures.push(format!("{shape}: {output} isn't withheld (exit {code})"));
+            }
+        }
+
+        // The full document still carries the value whole, and names the
+        // session `unknown`: a value that doesn't parse names a repository
+        // on neither list.
+        let full = store.session(&name);
+        assert_eq!(full.code, 0, "{shape}: {}", full.stderr);
+        let doc = full.doc();
+        if doc["session"]["visibility"] != "unknown" {
+            failures.push(format!(
+                "{shape}: the full document classifies it {}",
+                doc["session"]["visibility"]
+            ));
+        }
+        let mut held = Vec::new();
+        strings(&doc, &mut held);
+        assert!(held.contains(&link), "{shape}");
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// A dispatcher whose holding links to a pull request and then names the
+/// private repository isn't public: under `--public` it reads `withheld` in
+/// both outputs, and neither names it.
+#[test]
+fn a_holding_link_with_more_after_its_pull_request_withholds_the_dispatcher() {
+    let store = fixture();
+    let mut failures = Vec::new();
+    for (i, (shape, link)) in smuggling_links(70).into_iter().enumerate() {
+        let coord = format!("coordinate-link{i}-demo-20261101T000000Z");
+        let name = format!("execute-held-{i}");
+        let mut row = holding("held", &name, "example/tools", "c0ffee1", None);
+        row["pull_request"] = Value::String(format!("[#70]({link})"));
+        store.add_coordinator(&coord, &[row], HOLDINGS_AT);
+        store.add_session(&Spec::worker(&name).dispatched_by(&coord, LINK_AT).key(
+            "pr_url",
+            tools_pr(80 + i as u32),
+            PR_AT,
+        ));
+
+        let json = public_json(&store, &name);
+        let human = public_human(&store, &name);
+        assert_eq!(json.code, 0, "{shape}: {}", json.stderr);
+        assert_eq!(human.code, 0, "{shape}: {}", human.stderr);
+        let human_text = human.text();
+        let outputs = [
+            (
+                "--public --json",
+                json.text(),
+                json.doc()["session"]["dispatcher"]["value"] == "withheld",
+            ),
+            (
+                "--public",
+                human_text.clone(),
+                human_text.contains("\ndispatcher: withheld ("),
+            ),
+        ];
+        for (output, text, withheld) in outputs {
+            if text.contains("internal") {
+                failures.push(format!("{shape}: {output} names the private repository"));
+            }
+            if text.contains(&coord) {
+                failures.push(format!("{shape}: {output} names the dispatcher"));
+            }
+            if !withheld {
+                failures.push(format!("{shape}: {output} doesn't withhold the dispatcher"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
 /// The section's strings that aren't free text, by JSON pointer with each
 /// array position written `[]`, and why each is exempt. Every other string
 /// a public section holds must read `withheld` when the cell names

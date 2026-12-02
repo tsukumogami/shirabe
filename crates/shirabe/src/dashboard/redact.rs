@@ -804,6 +804,29 @@ mod tests {
     }
 
     #[test]
+    fn free_text_reads_a_github_link_by_its_repository_whatever_follows() {
+        // Free text isn't published as a link, so the scan reads any
+        // github.com link's repository rather than only a whole pull
+        // request link: a link to an issue, a tree or the bare repository
+        // of something not public still withholds the cell.
+        let i = inputs(false);
+        for text in [
+            "see https://github.com/example/other/issues/1",
+            "see https://github.com/example/other",
+            "see https://github.com/example/other/tree/main for it",
+            "https://github.com/example/both/pull/1/files",
+        ] {
+            assert!(withheld_text(&i, text), "{text:?}");
+        }
+        for text in [
+            "see https://github.com/example/tools/issues/1",
+            "https://github.com/example/tools",
+        ] {
+            assert!(!withheld_text(&i, text), "{text:?}");
+        }
+    }
+
+    #[test]
     fn a_shown_dispatchers_name_and_rows_are_not_withheld() {
         let i = inputs(false);
         assert!(!withheld_text(&i, "see coordinate-x-20261101T000000Z"));
