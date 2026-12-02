@@ -425,12 +425,16 @@ name of a repository on the private list, a link to a host other than
 `github.com`, or a `github.com` link whose repository can't be read
 plainly. A link in free text reads as its `owner/repo` only when the rest
 of its path is plain segments of letters, digits and `._~%-`, with no `.`
-or `..` segment and no `/` in its query or fragment; trailing punctuation
-such as a closing comma or full stop is allowed. The match runs after removing control sequences, zero-width
-and bidirectional characters, folding fullwidth forms and folding ASCII
-case, and looks for whole words. It's a best effort, not a guarantee: free
-text is whatever an agent wrote, and a name can be spelled in ways no
-matcher catches. Keep anything that must not leak out of free-text cells.
+or `..` segment and no `/` or `\` in its query or fragment; trailing
+punctuation such as a closing comma or full stop is allowed. A free-text
+cell holding a control or escape character other than a tab (a newline,
+ESC, DEL or a C1 control) reads `withheld` under `--public`, whatever it
+names, because `--json` prints the value as written, escape payloads
+included. Otherwise the match runs after removing zero-width and
+bidirectional characters, folding fullwidth forms and folding ASCII case,
+and looks for whole words. It's a best effort, not a guarantee: free text
+is whatever an agent wrote, and a name can be spelled in ways no matcher
+catches. Keep anything that must not leak out of free-text cells.
 
 A withheld fact isn't unreadable. A holdings read that failed behind a
 withheld dispatcher adds nothing to `incomplete_reasons`, and the public
