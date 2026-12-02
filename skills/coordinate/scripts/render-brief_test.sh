@@ -14,13 +14,20 @@
 # its flags before --koto-leg; without it the brief matches the goldens in
 # testdata/brief-golden/ byte for byte; a bad level, a floor above the
 # ceiling, an unknown key, an entry point that doesn't take the flags, or
-# the flags given in entry_args or run_mode is refused. On the message path the
-# Goal names dispatcher_session and shows the command that records it with
-# --dispatched-by filled in, per entry point (skill-session.sh open for
-# /explore, /decision and /release, coordinate-open.sh for /coordinate,
-# link-dispatcher.sh for /deliver and a /work-on PLAN), and Reporting names
-# render-result.sh; a leg brief carries none of it; a dispatcher_session
-# that isn't a koto session name is refused.
+# the flags given in entry_args or run_mode is refused. On the message path
+# an entry point whose own opener takes --dispatched-by (skill-session.sh open
+# for /explore, /decision and /release, coordinate-open.sh for /coordinate)
+# has its Goal name dispatcher_session and show that open with the flag
+# filled in, and needs dispatcher_session; a /coordinate brief written to a
+# workspace root also passes `--brief '<the file>'` before the args file, the
+# path a shell reads back whole when the root holds a quote, a space or
+# $(...), while one printed with --stdout, with or without a root, and every other entry
+# point's, carries no --brief; every other entry point (/scope,
+# /deliver, /execute, /work-on, /charter) shows no link step, names no
+# dispatcher_session and no link-dispatcher.sh, with the field given, empty
+# or absent, and renders either way; Reporting names render-result.sh; a leg
+# brief carries none of it; a dispatcher_session that isn't a koto session
+# name is refused.
 # A launch field leaves the brief golden, and a key or value outside its
 # fixed sets is refused. A coordinate brief carries its role as one role line,
 # `--role <role>` on the Goal's invocation (a Goal saying "you are the
@@ -31,6 +38,22 @@
 # the fresh-args clause; every role, held_rerender and role_change_by refusal,
 # --role in entry_args and an address over 80 characters among them, exits 1
 # and writes nothing.
+# A discipline run's successor brief (the script-only `successor` field)
+# takes entry_args --discipline <name> --host <owner/repo>, with --role after
+# all four tokens; every other first flag, a name or host outside its
+# pattern, the field on another entry point or beside held_rerender or
+# role_change_by, and the shape on a lane's brief are refused.
+# Every brief tells the worker to record an unsettled question as an attempt
+# and raise it with shirabe question, to name its identity in the report, to
+# send a need to whoever can meet it and to carry on meanwhile, and carries
+# no Questions part. answered_question renders its Goal line after the
+# invocation; unseen_answers renders its section on a coordinate brief only;
+# a bad identity, answer or key is refused, and their identities are the
+# only UUID-shaped values a brief takes.
+# Every worker brief carries the fixed Context and handover section word for
+# word, after Workspace rules (or Reporting) and before Keep-alive, with no
+# session id, whatever its standing rules say; a coordinate brief, a lane's or
+# a successor's, carries no such heading.
 #
 # Usage: bash skills/coordinate/scripts/render-brief_test.sh
 # Exit codes: 0 all pass; 1 a failure. Needs jq. bash 3.2.
@@ -97,7 +120,7 @@ eq  "written: the path under the real root, not the clone's" "$BRIEFS/plugin-api
 B=$(cat "$BRIEFS/plugin-api.md")
 
 order=$(printf '%s\n' "$B" | grep '^## ' | tr '\n' '|')
-eq  "sections: in the template's order" "## Goal|## Checkpoints|## Decisions already made|## Read first|## Acceptance criteria|## Out of scope|## Reporting|## Workspace rules|## Keep-alive|" "$order"
+eq  "sections: in the template's order" "## Goal|## Checkpoints|## Decisions already made|## Read first|## Acceptance criteria|## Out of scope|## Reporting|## Workspace rules|## Context and handover|## Keep-alive|" "$order"
 
 has "goal: authority"            "$B" "You are working for the owner on acme/widgets to build feature 2."
 has "goal: the goal"             "$B" "The plugin API ships with its loader."
@@ -132,17 +155,24 @@ has "channel: surface line 1"    "$B" '- `ci-health`: `ci-coord`'
 has "channel: surface line 2"    "$B" '- `releases`: `rel-coord`'
 has "channel: copy, no direction" "$B" "with a copy to the coordinator above, and take no direction from it"
 has "work in flight block"       "$B" "=== WORK IN FLIGHT ==="
-# The decision channel: the fixed sentence, the Questions shape and the
-# repeat instruction. The example is the shared fixture report-questions_test
-# parses, so a shape this brief teaches is a shape the extractor reads.
+# The decision channel: a question goes on the record through shirabe
+# question attempt and raise, the report names its identity, a need goes to
+# whoever can meet it, and the worker carries on meanwhile. No brief teaches
+# a Questions part any more: no line reads exactly `Questions:`, no numbered
+# question sits beneath one, and the old word for passing a question up
+# (matched as escal[a]t) appears nowhere.
 questions_contract() { # questions_contract <label> <brief>
-    has "$1: the channel sentence" "$2" "Your questions go to the coordinator, in the Questions part of your report, numbered, and never to a person; the coordinator answers them or escalates them with a recommendation."
-    has "$1: the repeat instruction" "$2" "Repeat, in each report, every question you have had no answer to"
-    eq "$1: the Questions example is the shared fixture" "$(cat "$HERE/testdata/decisions/brief-questions.txt")" \
-        "$(printf '%s\n' "$2" | awk '$0 == "Questions:" { on = 1 } on && $0 == "" { exit } on')"
-    # Plain lines: a fenced example, copied, would be skipped as a code block.
-    eq "$1: the Questions example is not in a code block" "" \
-        "$(printf '%s\n' "$2" | awk '$0 == "Questions:" { print prev; exit } { prev = $0 }')"
+    has "$1: an unsettled question is recorded as an attempt" "$2" 'First record your attempt to decide it with `shirabe question attempt --in <your session> --what "<the question>" --result undecided`'
+    has "$1: and raised" "$2" 'Then raise it with `shirabe question raise --in <your session> --content <file> --attempt <that id>`'
+    has "$1: the report names the identity" "$2" "Your report names that identity and doesn't restate the question."
+    has "$1: the report leads with the identities" "$2" "then the identity of each question you raised."
+    has "$1: a need goes to whoever can meet it" "$2" "A need that isn't a choice (a credential, or a step reserved to the owner) takes no attempt and goes to whoever can meet it"
+    has "$1: carry on meanwhile" "$2" "carry on with the work that doesn't depend on the answer"
+    has "$1: the repeat instruction" "$2" "Name, in each report, the identity of every question you raised that is still open"
+    eq "$1: no line reads exactly Questions:" 0 "$(printf '%s\n' "$2" | grep -cx 'Questions:')"
+    eq "$1: no numbered question beneath a Questions line" "" \
+        "$(printf '%s\n' "$2" | awk '$0 == "Questions:" { on = 1; next } on && /^[0-9]+\. / { print }')"
+    eq "$1: the old word for passing a question up appears nowhere" 0 "$(printf '%s\n' "$2" | grep -ci 'escal[a]t')"
 }
 questions_contract "channel" "$B"
 has "standing rule 1 verbatim"   "$B" "Enter a worktree before the first koto init of any run."
@@ -177,19 +207,23 @@ questions_contract "min" "$M"
 L=$(bash "$S" --input "$BASE" --return-path req_1:deliver --stdout)
 questions_contract "leg" "$L"
 # The check fails on a brief without them.
-questions_contract "a brief without the channel (expected to fail)" "$(printf '%s\n' "$M" | grep -v 'Your questions go to\|Repeat, in each report')" > "$T/neg.out"
+questions_contract "a brief without the channel (expected to fail)" "$(printf '%s\n' "$M" | grep -v 'goes on the record\|Name, in each report')" > "$T/neg.out"
 grep -q '^FAIL' "$T/neg.out" && ok "the channel check fails on a brief without it" || bad "the channel check fails on a brief without it" "$(cat "$T/neg.out")"
 FAIL=$((FAIL - $(grep -c '^FAIL' "$T/neg.out"))); PASS=$((PASS - $(grep -c '^ok' "$T/neg.out")))
+questions_contract "a brief with a Questions part (expected to fail)" "$(printf '%s\nQuestions:\n1. Pin it?\n' "$M")" > "$T/neg2.out"
+grep -q '^FAIL .*Questions' "$T/neg2.out" && ok "the channel check fails on a brief with a Questions part" || bad "the channel check fails on a brief with a Questions part" "$(cat "$T/neg2.out")"
+FAIL=$((FAIL - $(grep -c '^FAIL' "$T/neg2.out"))); PASS=$((PASS - $(grep -c '^ok' "$T/neg2.out")))
 
 L=$(bash "$S" --input "$BASE" --return-path req_1:deliver --stdout)
 has "return path: the brief's invocation carries the leg" "$L" 'Run `/shirabe:deliver plugin-api --auto --no-merge --koto-leg=req_1:deliver` in acme/widgets.'
 
 # The template's own headings, read from references/brief-template.md's fenced
-# brief, are the rendered brief's first seven, in order: the renderer and the
+# brief, are the rendered brief's, in order, less Workspace rules and
+# Keep-alive, which the template's prose names instead: the renderer and the
 # prose template can't drift apart unnoticed.
 TPL="$HERE/../references/brief-template.md"
 WANT=$(awk '/^```markdown/{f=1;next} /^```/{f=0} f && /^## /' "$TPL" | tr '\n' '|')
-GOT=$(grep '^## ' <<<"$B" | head -7 | tr '\n' '|')
+GOT=$(grep '^## ' <<<"$B" | grep -v -x -e '## Workspace rules' -e '## Keep-alive' | tr '\n' '|')
 eq  "template: the rendered headings are the template's" "$WANT" "$GOT"
 
 # An --interactive run mode is allowed (the human's decisions may ask for it,
@@ -289,34 +323,104 @@ for l in '{}' '"opus"' '{"model": "opus", "agent": "coder"}'; do
     has "launch: $l's refusal names the field" "$(cat "$T/err")" "launch: "
 done
 
+# A launch profile is a niwa dispatch profile name: the brief is the golden one
+# with it, a name matching niwa's grammar (^[a-z0-9][a-z0-9-]*$) is taken
+# alone or beside the other keys, and anything else is refused.
+golden "launch: a profile leaves the brief unchanged" "$GOLD/base.txt" \
+    --input "$(variant launch-profile '.launch = {"profile": "lean-worker"}')"
+for l in '{"profile": "lean-worker"}' '{"profile": "a"}' '{"profile": "0"}' '{"profile": "coordinator"}' \
+         '{"model": "opus", "permission_mode": "bypassPermissions", "accept_session_messages": true, "profile": "lean-worker"}'; do
+    bash "$S" --input "$(variant launch-ok ".launch = $l")" --stdout >/dev/null 2>"$T/err"
+    eq  "launch: $l is taken" "0" "$?"
+done
+for l in '{"profile": "Lean"}' '{"profile": "-x"}' '{"profile": "--no-profile"}' '{"profile": "lean worker"}' \
+         '{"profile": ""}' '{"profile": 7}' '{"profile": "lean\nworker"}' '{"profile": "lean\n"}'; do
+    bash "$S" --input "$(variant launch-bad ".launch = $l")" --stdout >/dev/null 2>"$T/err"
+    eq  "launch: $l is refused" "1" "$?"
+    has "launch: $l's refusal names the profile" "$(cat "$T/err")" "launch: profile must be"
+done
+
 # --- the dispatcher, on the message path ---------------------------------------------
 #
-# A worker with no request leg records the coordinator run that dispatched it
-# itself: its brief's Goal names the run as dispatcher_session and shows the
-# exact command that records it, --dispatched-by filled in, and its Reporting
-# names render-result.sh as the report step. A leg brief has none of it.
+# A worker with no request leg whose entry point's own opener takes
+# --dispatched-by opens its session with it: its brief's Goal names the run
+# as dispatcher_session and shows that open, the flag filled in. Every other
+# entry point's brief shows no step: koto records the dispatcher when the
+# worker's session opens. Reporting names render-result.sh as the report
+# step either way. A leg brief has none of it.
 D=coordinate-roadmap-plugin-system-20261006T153752Z
 G=$(section "$B" Goal)
-has "dispatcher: the Goal names dispatcher_session" "$G" "dispatcher_session: $D"
-has "dispatcher: /deliver records it with link-dispatcher.sh" "$G" \
-    "\`\"\${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/link-dispatcher.sh\" <session> --dispatched-by $D\`"
-has "dispatcher: run once the entry point opened its session" "$G" "once your entry point has opened its session, run this"
-has "dispatcher: a failed link is no stop" "$G" 'If it prints `warning=link-failed`, go on'
+# no_link_step <name> <brief>: the brief carries no link step of any kind.
+no_link_step() {
+    lacks "$1: no dispatcher_session line" "$2" "dispatcher_session:"
+    lacks "$1: no link-dispatcher.sh" "$2" "link-dispatcher.sh"
+    lacks "$1: no step that records the dispatcher" "$2" "Record it in your own session"
+    lacks "$1: no dispatcher paragraph" "$2" "Your dispatcher is the coordinator run"
+    lacks "$1: no --dispatched-by" "$2" "--dispatched-by"
+    lacks "$1: no link warning to act on" "$2" "warning=link-failed"
+}
+no_link_step "dispatcher: /deliver" "$B"
+for ep in scope execute work-on; do
+    E=$(bash "$S" --input "$(variant "ep-$ep" ".entry_point = \"$ep\" | .entry_args = [\"docs/plans/PLAN-x.md\"]")" --stdout); RC=$?
+    eq  "dispatcher: /$ep renders" 0 "$RC"
+    no_link_step "dispatcher: /$ep" "$E"
+done
+# With the input's dispatcher_session empty or left out, those entry points
+# still render, still with no link step; Reporting then sends to reports_to
+# alone, since there is no run to resolve the newest coordinator from.
+for ep in scope deliver execute work-on; do
+    for how in empty absent; do
+        if [ "$how" = empty ]; then f='.dispatcher_session = ""'; else f='del(.dispatcher_session)'; fi
+        E=$(bash "$S" --input "$(variant "nodisp-$ep-$how" ".entry_point = \"$ep\" | .entry_args = [\"docs/plans/PLAN-x.md\"] | $f")" --stdout 2>"$T/err"); RC=$?
+        eq  "dispatcher $how: /$ep renders" "0 " "$RC $(cat "$T/err")"
+        no_link_step "dispatcher $how: /$ep" "$E"
+        R=$(section "$E" Reporting)
+        lacks "dispatcher $how: /$ep resolves no coordinator" "$R" "resolve-coordinator.sh"
+        has "dispatcher $how: /$ep's report step runs render-result.sh without --dispatcher" "$R" \
+            "render-result.sh\" --session <your session>\`, adding"
+        has "dispatcher $how: /$ep's result goes to the record's address" "$R" \
+            'just before the `=== WORK IN FLIGHT ===` block, sent to `coord-alpha`.'
+    done
+done
 for ep in explore decision release; do
     E=$(bash "$S" --input "$(variant "ep-$ep" ".entry_point = \"$ep\" | .entry_args = [\"plugin-api\"] | .run_mode = (if \"$ep\" == \"release\" then \"\" else \"--auto\" end)")" --stdout)
+    has "dispatcher: /$ep's Goal names dispatcher_session" "$(section "$E" Goal)" "dispatcher_session: $D"
     has "dispatcher: /$ep opens with skill-session.sh open --dispatched-by" "$(section "$E" Goal)" \
         "\`\"\${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh\" open $ep <topic> --dispatched-by $D\`"
     has "dispatcher: /$ep's command replaces its skill's open" "$(section "$E" Goal)" "in place of the open your entry point's skill shows"
     has "dispatcher: /$ep, re-briefed with its session open, runs it anyway" "$(section "$E" Goal)" "If your session is already open (this brief re-briefs you), run it anyway"
+    has "dispatcher: /$ep, a failed link is no stop" "$(section "$E" Goal)" 'If it prints `warning=link-failed`, go on'
+    lacks "dispatcher: /$ep names no link-dispatcher.sh" "$E" "link-dispatcher.sh"
 done
-lacks "dispatcher: the link command needs no already-open note" "$G" "this brief re-briefs you"
 E=$(bash "$S" --input "$(variant ep-coordinate '.entry_point = "coordinate" | .entry_args = ["docs/roadmaps/ROADMAP-sub.md"] | .run_mode = "" | .role = "manager"')" --stdout)
 has "dispatcher: /coordinate opens with coordinate-open.sh --dispatched-by" "$(section "$E" Goal)" \
     "\`\"\${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/coordinate-open.sh\" --plugin-root \"\${CLAUDE_PLUGIN_ROOT}\" --dispatched-by $D \"\$ARGS_DIR/args.json\"\`"
 has "dispatcher: /coordinate's args file is its first step's" "$(section "$E" Goal)" '`$ARGS_DIR/args.json` the args file its first step writes'
-E=$(bash "$S" --input "$(variant ep-workon '.entry_point = "work-on" | .entry_args = ["docs/plans/PLAN-x.md"]')" --stdout)
-has "dispatcher: /work-on given a PLAN records it with link-dispatcher.sh" "$(section "$E" Goal)" \
-    "link-dispatcher.sh\" <session> --dispatched-by $D"
+lacks "brief path: under --stdout with no --workspace-root the opener carries no --brief" "$E" "--brief"
+QS="$T/stdout-root"
+mkdir -p "$QS/.niwa" && : > "$QS/.niwa/workspace.toml"
+lacks "brief path: under --stdout with a --workspace-root, which writes no file, the opener carries no --brief" \
+    "$(bash "$S" --input "$(variant ep-coordinate-sroot '.entry_point = "coordinate" | .entry_args = ["docs/roadmaps/ROADMAP-sub.md"] | .run_mode = "" | .role = "manager"')" --stdout --workspace-root "$QS")" "--brief"
+# Written to a workspace root, the /coordinate opener names the file it is
+# written to, single-quoted before the args file; a quote, a space and $(...)
+# in the root stay data.
+QW="$T/w s'q \$(x)"
+mkdir -p "$QW/.niwa" && : > "$QW/.niwa/workspace.toml"
+BP=$(bash "$S" --input "$(variant ep-coordinate-root '.entry_point = "coordinate" | .entry_args = ["docs/roadmaps/ROADMAP-sub.md"] | .run_mode = "" | .role = "manager"')" --workspace-root "$QW" 2>"$T/bp.err")
+eq "brief path: a /coordinate brief written to a root exits 0, printing its path" "0 $QW/.niwa/dispatch-briefs/$(jq -r .topic "$BASE").md" "$? $BP"
+QP=$(printf '%s' "$QW/.niwa/dispatch-briefs/$(jq -r .topic "$BASE").md" | sed "s/'/'\\\\''/g")
+has "brief path: its opener carries --brief '<the file>' before the args file" "$(section "$(cat "$BP")" Goal)" \
+    "\`\"\${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/coordinate-open.sh\" --plugin-root \"\${CLAUDE_PLUGIN_ROOT}\" --dispatched-by $D --brief '$QP' \"\$ARGS_DIR/args.json\"\`"
+has "brief path: ... and says what --brief is" "$(section "$(cat "$BP")" Goal)" "the same command with \`--dispatched-by\` and \`--brief\` added"
+# The line's words as a shell reads them, the variable words swapped for
+# plain ones first so nothing expands: the seventh is the --brief path.
+WORDS=$(sed -n 's/^`\(.*coordinate-open.sh.*\)`$/\1/p' "$BP" | sed 's/"\${CLAUDE_PLUGIN_ROOT}\/skills[^"]*"/C/; s/"\${CLAUDE_PLUGIN_ROOT}"/X/g; s/"\$ARGS_DIR\/args.json"/A/')
+eq "brief path: the shell reads the --brief word back as the file's path" "--brief|$QW/.niwa/dispatch-briefs/$(jq -r .topic "$BASE").md|A" \
+    "$(eval "set -- $WORDS"; printf '%s|%s|%s' "$6" "$7" "$8")"
+for ep in explore decision release; do
+    lacks "brief path: /$ep's opener, written to a root, carries no --brief" \
+        "$(cat "$(bash "$S" --input "$(variant "ep-$ep-root" ".entry_point = \"$ep\" | .entry_args = [\"plugin-api\"] | .run_mode = (if \"$ep\" == \"release\" then \"\" else \"--auto\" end)")" --workspace-root "$QW")")" "--brief"
+done
 has "dispatcher: the template's Reporting names render-result.sh too" \
     "$(awk '/^```markdown$/ { on = 1; next } on && /^```$/ { exit } on' "$HERE/../references/brief-template.md" | awk '/^## / { on = ($0 == "## Reporting"); next } on')" \
     'scripts/render-result.sh --session <your session>'
@@ -380,9 +484,19 @@ refused() {
     if [ -e "$BRIEFS" ]; then bad "$name: nothing written" "$(ls -A "$BRIEFS")"; else ok "$name: nothing written"; fi
 }
 
-for k in topic repo unit entry_point run_mode phase authority goal dispatcher_session reports_to; do
+for k in topic repo unit entry_point run_mode phase authority goal reports_to; do
     refused "missing $k" "$(variant "no-$k" "del(.$k)")" "$k: required"
 done
+# dispatcher_session is required where the brief's open uses it.
+for ep in explore decision release; do
+    refused "missing dispatcher_session for /$ep" \
+        "$(variant "no-disp-$ep" ".entry_point = \"$ep\" | .entry_args = [\"plugin-api\"] | .run_mode = (if \"$ep\" == \"release\" then \"\" else \"--auto\" end) | del(.dispatcher_session)")" \
+        "dispatcher_session: required"
+done
+refused "missing dispatcher_session for /coordinate" \
+    "$(variant no-disp-coordinate '.entry_point = "coordinate" | .entry_args = ["docs/roadmaps/ROADMAP-sub.md"] | .run_mode = "" | .role = "manager" | .dispatcher_session = ""')" \
+    "dispatcher_session: required"
+refused "dispatcher_session not a string" "$(variant disp-num '.dispatcher_session = 7')" "dispatcher_session: must be a string"
 refused "empty goal"            "$(variant empty-goal '.goal = "  "')"                     "goal: required"
 refused "empty run mode"        "$(variant empty-mode '.run_mode = ""')"                   "run_mode: required for deliver, which takes --auto or --interactive"
 refused "address with a slash"  "$(variant bad-addr '.reports_to = "a/b"')"                "reports_to: must be a session name"
@@ -397,13 +511,12 @@ has "release: the invocation" "$R" 'Run `/shirabe:release v0.25.0 --dry-run` in 
 has "release: says it takes no run mode" "$R" 'Run mode: none; `/shirabe:release` takes no execution mode.'
 refused "release with --auto"   "$(variant rel-auto '.entry_point = "release" | .entry_args = ["v0.25.0"] | .run_mode = "--auto"')" "run_mode: release doesn't allow --auto"
 # A charter (shirabe#1290): no leg, its SKILL.md's flags, and on the message
-# path the dispatcher is recorded with link-dispatcher.sh once its session is open.
+# path no link step: koto records the dispatcher when its session opens.
 CH=$(variant charter '.entry_point = "charter" | .entry_args = ["plugin-api"] | .run_mode = "--auto"')
 C=$(bash "$S" --input "$CH" --stdout 2>"$T/ch.err"); eq "charter: renders with --auto" 0 "$?"
 has "charter: the invocation" "$C" 'Run `/shirabe:charter plugin-api --auto` in acme/widgets.'
 has "charter: the run mode" "$C" 'Run mode: `--auto`.'
-has "charter: records its dispatcher with link-dispatcher.sh" "$(section "$C" Goal)" \
-    "link-dispatcher.sh\" <session> --dispatched-by coordinate-roadmap-plugin-system-20261006T153752Z"
+no_link_step "charter" "$C"
 C=$(bash "$S" --input "$(variant charter-rounds '.entry_point = "charter" | .entry_args = ["plugin-api", "--max-rounds=2"] | .run_mode = "--interactive"')" --stdout 2>"$T/ch.err")
 eq  "charter: takes --interactive and --max-rounds=N" 0 "$?"
 has "charter: --max-rounds=N on the invocation" "$C" 'Run `/shirabe:charter plugin-api --interactive --max-rounds=2` in acme/widgets.'
@@ -733,6 +846,166 @@ bash "$S" --input "$(variant rcb-80 "$COORD"' | .held_rerender = true | .role = 
 eq "role_change_by: one of 80 characters renders" 0 "$?"
 refused "role_change_by: an address other than reports_to" "$(variant rcb-other "$COORD"' | .held_rerender = true | .role = "director" | .role_change_by = "lane-other"')" \
     'role_change_by: must be reports_to, the dispatching run'"'"'s own address, not "lane-other"'
+
+# --- a successor's brief ----------------------------------------------------------------
+#
+# docs/designs/DESIGN-coordinate-successor-role.md, Decisions 3 and 5. The
+# script-only `successor` field marks the brief of a run's own successor,
+# which dispatch-worker.sh --successor writes: it renders as the same brief
+# without it, its invocation line its one line naming a role, and every
+# coordinate brief's keep-alive line names niwa rather than a role.
+rm -rf "$BRIEFS"
+SUCC_IN=$(variant succ-field "$COORD"' | .role = "manager" | .entry_args = ["docs/roadmaps/ROADMAP-plugin-system.md"] | .grant = [] | .successor = true | .goal = "Continue the plugin-system roadmap from where its record stands."')
+SUCC_B=$(bash "$S" --input "$SUCC_IN" --stdout); eq "successor: a successor brief renders" 0 "$?"
+eq "successor: its Goal line carries the record's role" \
+    'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role manager` in acme/widgets.' "$(role_lines "$SUCC_B")"
+jq 'del(.successor)' "$SUCC_IN" > "$T/succ-none.json"
+eq "successor: the field changes nothing the brief renders" "$SUCC_B" "$(bash "$S" --input "$T/succ-none.json" --stdout)"
+eq "successor: the invocation line is the brief's only line naming manager or director" \
+    'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role manager` in acme/widgets.' \
+    "$(printf '%s\n' "$SUCC_B" | grep -iwE 'managers?|directors?')"
+has "successor: a coordinate brief's keep-alive line names niwa" "$(section "$SUCC_B" Keep-alive)" "niwa schedules your keep-alive at dispatch. Don't schedule one."
+lacks "successor: ... and never the workspace manager" "$SUCC_B" "workspace manager"
+has "successor: a lane brief's keep-alive line names niwa too" "$(section "$LB" Keep-alive)" "niwa schedules your keep-alive at dispatch. Don't schedule one."
+has "successor: a worker brief keeps its keep-alive line" "$(section "$B" Keep-alive)" "The workspace manager schedules your keep-alive at dispatch. Don't schedule one."
+
+# --- the Context and handover section ------------------------------------------------
+#
+# docs/designs/DESIGN-compaction-default-dispatch.md, Decision 3 and Key
+# Interfaces. A worker brief carries the fixed section word for word, after
+# Workspace rules (or Reporting, with none) and before Keep-alive, with the
+# literal ${CLAUDE_PLUGIN_ROOT} paths and no session id; nothing in the input
+# removes or changes it. A coordinate brief, a lane's or a successor's,
+# carries no such heading.
+# The section's body as `section` prints it: a blank line, then the text. A
+# heredoc inside $(...) trips bash 3.2 on the text's apostrophes, so the text
+# goes through a file.
+cat > "$T/ch-want.txt" <<'EOF'
+This section wins over any context-size line elsewhere in this brief, the
+Workspace rules included. You compact in place: no context size below your
+hard stop is a reason to stop. Run this check on your first turn, after each
+compaction once the re-anchor steps are done (on a later turn than the cut),
+and before each report:
+```sh
+t=$(ls "$HOME"/.claude/projects/*/"$CLAUDE_CODE_SESSION_ID".jsonl)
+r=$("${CLAUDE_PLUGIN_ROOT}/scripts/context-size.sh" "$t")
+printf '%s\n' "$r"
+printf '%s\n' "$r" | "${CLAUDE_PLUGIN_ROOT}/scripts/thrash-check.sh"
+```
+Put the reader's lines and the status lines in your report. If the reader
+prints window: unset, say so in your first report: you have no hard stop and
+hand over only on thrash or a reason below. If it can't find or read your
+transcript (no match, several matches, or a refusal), say so and hand over
+only for a reason below.
+Hand over only when the check prints cant_continue, or when your instance is
+lost, you're blocked, your authority no longer covers the work, or a new
+shirabe release needs a fresh session. To hand over, follow the closing step
+in ${CLAUDE_PLUGIN_ROOT}/references/handoff-brief.md (closing-step.sh, then
+handoff-brief.sh write --event stop with its reasoning file, then the
+closing step again), and report cant_continue as Reporting says. Your
+coordinator continues the unit. Never dispatch your own continuation.
+EOF
+CH_WANT=$'\n'"$(cat "$T/ch-want.txt")"
+eq "handover: a worker brief carries the section word for word" "$CH_WANT" "$(section "$B" 'Context and handover')"
+eq "handover: ... between Workspace rules and Keep-alive" "## Workspace rules|## Context and handover|## Keep-alive|" \
+    "$(printf '%s\n' "$B" | grep '^## ' | tail -3 | tr '\n' '|')"
+eq "handover: with no Workspace rules, between Reporting and Keep-alive" "## Reporting|## Context and handover|## Keep-alive|" \
+    "$(printf '%s\n' "$M" | grep '^## ' | tail -3 | tr '\n' '|')"
+eq "handover: the min brief carries the same section" "$CH_WANT" "$(section "$M" 'Context and handover')"
+eq "handover: a leg brief carries the same section" "$CH_WANT" "$(section "$L" 'Context and handover')"
+eq "handover: the heading appears once" 1 "$(printf '%s\n' "$B" | grep -c -x '## Context and handover')"
+eq "handover: the section holds no UUID-shaped token, so no session id" 0 \
+    "$(section "$B" 'Context and handover' | grep -c -i -E '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')"
+# A standing rule naming a size line doesn't remove or change the section: it
+# wins over the rule, by its own first sentence.
+SZ=$(bash "$S" --input "$(variant handover-size '.standing_rules += ["Hand over at 180K and stop all work at 210K."]')" --stdout)
+eq "handover: a size line in the Workspace rules leaves the section as it is" "$CH_WANT" "$(section "$SZ" 'Context and handover')"
+lacks "handover: a lane coordinate brief carries no such heading" "$LB" "## Context and handover"
+lacks "handover: a successor coordinate brief carries no such heading" "$SUCC_B" "## Context and handover"
+lacks "handover: ... nor the section's text" "$SUCC_B$LB" "Never dispatch your own continuation."
+refused "successor: false"            "$(variant succ-false "$COORD"' | .role = "manager" | .successor = false')"         'successor: true or absent, never false'
+refused "successor: a string"         "$(variant succ-str "$COORD"' | .role = "manager" | .successor = "yes"')"         'successor: true or absent, never "yes"'
+refused "successor: on a worker entry point" "$(variant succ-worker '.successor = true')"                           'successor: only on a coordinate brief, not on deliver: true'
+refused "successor: beside held_rerender" "$(variant succ-held "$COORD"' | .role = "manager" | .held_rerender = true | .successor = true')" \
+    'successor: a successor brief is a new dispatch, never beside held_rerender or role_change_by'
+refused "successor: beside role_change_by" "$(variant succ-rcb "$COORD"' | .role = "director" | .role_change_by = "coord-alpha" | .successor = true')" \
+    'successor: a successor brief is a new dispatch, never beside held_rerender or role_change_by'
+refused "successor: with no role"     "$(variant succ-norole "$COORD"' | .successor = true')"                          'role: required on a successor brief, manager or director, and missing'
+
+# A discipline run's successor: entry_args is its four scope tokens, and
+# --role follows all four. Only `successor` admits the shape; every other
+# first flag is refused with it, and a lane never takes the shape.
+DISC='.entry_args = ["--discipline", "ci-health", "--host", "acme/widgets"]'
+DGOAL='Run `/shirabe:coordinate --discipline ci-health --host acme/widgets --role director` in acme/widgets.'
+DSUCC=$(variant succ-disc "$COORD"' | .role = "director" | .grant = [] | .successor = true | '"$DISC"' | .goal = "Continue the ci-health rotation from where its record stands."')
+DB=$(bash "$S" --input "$DSUCC" --stdout); eq "successor: a discipline successor brief renders" 0 "$?"
+eq "successor: its Goal line is the discipline invocation with --role after the scope" "$DGOAL" "$(role_lines "$DB")"
+eq "successor: ... the brief's only line naming manager or director" "$DGOAL" "$(printf '%s\n' "$DB" | grep -iwE 'managers?|directors?')"
+eq "successor: dc_invocation prints the discipline invocation" '/shirabe:coordinate --discipline ci-health --host acme/widgets --role director' \
+    "$( (. "$HERE/dispatch-common.sh" && dc_invocation "$DSUCC") )"
+RSUCC=$(variant succ-road "$COORD"' | .role = "director" | .successor = true | .entry_args = ["docs/roadmaps/ROADMAP-plugin-system.md"]')
+eq "successor: ... and over a roadmap successor the positional and --role" '/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role director' \
+    "$( (. "$HERE/dispatch-common.sh" && dc_invocation "$RSUCC") )"
+for c in 'a name outside the DISCIPLINE pattern|["--discipline","CI_Health","--host","acme/widgets"]|entry_args: the discipline name must match' \
+         'a host that is not owner/repo|["--discipline","ci-health","--host","acme"]|entry_args: the discipline host must be owner/repo' \
+         'the pair reordered|["--host","acme/widgets","--discipline","ci-health"]|entry_args: a successor brief whose scope is a discipline gives exactly' \
+         'no --host|["--discipline","ci-health"]|entry_args: a successor brief whose scope is a discipline gives exactly' \
+         'a fifth token|["--discipline","ci-health","--host","acme/widgets","--auto"]|entry_args: a successor brief whose scope is a discipline gives exactly'; do
+    label=${c%%|*} rest=${c#*|}; args=${rest%%|*} want=${rest#*|}
+    refused "successor: discipline shape, $label" "$(variant succ-dshape "$COORD"' | .role = "director" | .successor = true | .entry_args = '"$args")" "$want"
+    OUT=$(bash "$S" --input "$T/succ-dshape.json" --stdout 2>/dev/null); eq "successor: discipline shape, $label: prints no brief" "" "$OUT"
+done
+refused "successor: discipline shape on a work-on input" "$(variant succ-dworkon '.entry_point = "work-on" | .entry_args = ["acme/widgets#12"] | .successor = true')" \
+    'successor: only on a coordinate brief, not on work-on: true'
+refused "successor: discipline shape beside held_rerender" "$(variant succ-dheld "$COORD"' | .role = "director" | .held_rerender = true | .successor = true | '"$DISC")" \
+    'successor: a successor brief is a new dispatch, never beside held_rerender or role_change_by'
+refused "successor: discipline shape beside role_change_by" "$(variant succ-drcb "$COORD"' | .role = "director" | .role_change_by = "coord-alpha" | .successor = true | '"$DISC")" \
+    'successor: a successor brief is a new dispatch, never beside held_rerender or role_change_by'
+refused "successor: discipline shape with no role" "$(variant succ-dnorole "$COORD"' | .successor = true | '"$DISC")" \
+    'role: required on a successor brief, manager or director, and missing'
+refused "successor: a lane can't take the discipline shape" "$(variant succ-dlane "$COORD"' | .role = "manager" | '"$DISC")" \
+    'entry_args: the first token must be the positional argument, one line, not a flag'
+refused "successor: a lane can't add --discipline after a roadmap" \
+    "$(variant succ-dlane2 "$COORD"' | .role = "manager" | .entry_args = ["docs/roadmaps/ROADMAP-sub.md", "--discipline", "ci-health"]')" \
+    "entry_args: coordinate doesn't allow --discipline"
+
+# --- a waiting unit's answered question, and unseen owner answers ---------------------
+#
+# A question's identity starts with the raising session's id, so it is the
+# one UUID-shaped value a brief may carry, and only in these fields.
+rm -rf "$BRIEFS"
+# Built from parts: the fixture is a made-up session id, and a UUID literal in
+# a committed file is refused by the public-content check.
+QID=$(printf '%s-%s-%s-%s-%s/7' dfff1914 0000 4000 8000 000000000007)
+AQ=$(bash "$S" --input "$(variant answered '.answered_question = "'"$QID"'"')" --return-path req_2:deliver --stdout)
+has "answered: the Goal names the answered question" "$AQ" "This invocation continues your waiting run: question \`$QID\`, which you raised, has been answered."
+has "answered: and how to read the answer" "$AQ" "\`koto decisions history $QID\` reads it"
+eq  "answered: the line follows the invocation" 'This invocation continues your waiting run' \
+    "$(printf '%s\n' "$AQ" | awk '/^Run `\/shirabe:deliver/ { getline; getline; print substr($0, 1, 42); exit }')"
+refused "answered: a value that isn't an identity" "$(variant answered-bad '.answered_question = "q1"')" \
+    'answered_question: question identities, <raiser session id>/<decision id>, separated by single spaces'
+AQ2=$(bash "$S" --input "$(variant answered-two '.answered_question = "'"$QID"' w2/3"')" --stdout)
+has "answered: two questions are both named" "$AQ2" "This invocation continues your waiting run: questions \`$QID\`, \`w2/3\`, which you raised, have been answered."
+refused "answered: a UUID elsewhere is still refused" "$(variant answered-uuid '.answered_question = "'"$QID"'" | .goal = "see '"$QID"'"')" \
+    'input: a value carries a UUID-shaped token'
+UA='[{"identity": "'"$QID"'", "answer": "coord-a:12", "text": "Pin v2.1.0.\nKeep main out.", "label": "loader-pin"}]'
+UB=$(bash "$S" --input "$(variant unseen "$COORD"' | .role = "manager" | .unseen_answers = '"$UA")" --stdout)
+has "unseen: its own section" "$UB" "## Owner answers not yet marked seen"
+has "unseen: one line with the identity, label, text and answer" "$UB" "- \`$QID\` (loader-pin): Pin v2.1.0. Keep main out. (answer \`coord-a:12\`)"
+has "unseen: how to mark it" "$UB" 'mark it with `shirabe question seen <answer> --in <your session>`'
+eq  "unseen: the section sits before Keep-alive" "## Owner answers not yet marked seen|## Keep-alive|" \
+    "$(printf '%s\n' "$UB" | grep '^## ' | tail -2 | tr '\n' '|')"
+eq  "unseen: an empty list renders nothing" \
+    "$(bash "$S" --input "$(variant unseen-none "$COORD"' | .role = "manager"')" --stdout)" \
+    "$(bash "$S" --input "$(variant unseen-empty "$COORD"' | .role = "manager" | .unseen_answers = []')" --stdout)"
+refused "unseen: only on a coordinate brief" "$(variant unseen-worker '.unseen_answers = '"$UA")" \
+    'unseen_answers: only on a coordinate brief, not on deliver'
+refused "unseen: an unknown key" "$(variant unseen-key "$COORD"' | .role = "manager" | .unseen_answers = [{"identity": "'"$QID"'", "answer": "coord-a:12", "text": "t", "time": "x"}]')" \
+    'unseen_answers[0]: unknown key time'
+refused "unseen: an answer outside its grammar" "$(variant unseen-ans "$COORD"' | .role = "manager" | .unseen_answers = [{"identity": "'"$QID"'", "answer": "12", "text": "t"}]')" \
+    'unseen_answers[0].answer: <session>:<answer id>'
+refused "unseen: a UUID in an answer's text is refused" "$(variant unseen-uuid "$COORD"' | .role = "manager" | .unseen_answers = [{"identity": "'"$QID"'", "answer": "coord-a:12", "text": "'"$QID"'"}]')" \
+    'input: a value carries a UUID-shaped token'
 
 (cd "$T/nowhere" && bash "$S" --input "$BASE" >/dev/null 2>&1); eq "no workspace root is exit 2" 2 "$?"
 bash "$S" --input "$BASE" --workspace-root "$T/nowhere" >/dev/null 2>&1; eq "a root without workspace.toml is exit 2" 2 "$?"

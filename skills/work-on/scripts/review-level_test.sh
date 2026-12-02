@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# review-level_test.sh -- the review level: choose, raise, lower, the facts
-# floor, the level check, the decider slice and the ledger reader
+# review-level_test.sh -- the review level: set from the facts, raise, lower,
+# the facts floor, the level check, the decider slice and the ledger reader
 # Part of the work-on skill
 #
 # review-level.sh is the one way a /work-on run's review level changes. This
@@ -14,13 +14,15 @@
 #
 #   engine cases -- real koto sessions of a scratch template named work-on
 #     that declares REVIEW_LEVEL the way the design does (rebind, optional,
-#     pattern ^(light|standard|full)?$), with a choice state that runs `init`
-#     and holds until the level is set, and a check state that runs `facts`
-#     as its action and `check` as its gate. They assert the rebind lands on
-#     the live session, that the variable and the ledger agree after every
-#     `set`, that the floor holds a light run until it is raised, that a hand
-#     rebind holds the check, that the unset route records `unset`, and what
-#     `report` prints for them. Skipped with a note when koto is absent.
+#     pattern ^(light|standard|full)?$), with a state that runs `init` and
+#     moves on, as fix_determination does, and a check state that runs
+#     `facts` and `set-from-facts` as its action and routes on `level
+#     --exit` with `check --ledger` holding every route. They assert the run
+#     reaches its panel in the tick that enters the check with no level
+#     submitted, that the rebind lands on the live session, that a raise is
+#     kept, that the bound's floor and a facts floor past the ceiling are
+#     honoured, that a hand rebind can't steer the route, and what `report`
+#     prints for them. Skipped with a note when koto is absent.
 #
 # Every run isolates HOME and builds its own git fixtures under a temp
 # directory.
@@ -186,7 +188,8 @@ var() { cat "$(store .var)" 2>/dev/null; }
 events() { ledger | jq -r '.event' | tr '\n' ' ' | sed 's/ $//'; }
 last_level() {
     ledger | jq -r 'select(.event == "choose" or .event == "raise" or .event == "lower"
-                           or .event == "floor_raise" or .event == "veto") | .to' | tail -n 1
+                           or .event == "floor_raise" or .event == "veto"
+                           or .event == "from_facts") | .to' | tail -n 1
 }
 
 # agree <label>: the variable and the ledger's last level are the same.
@@ -266,6 +269,12 @@ badrules "an unknown level" "$(printf 'rule\theavy\tlines>1')" level
 badrules "an unknown fact" "$(printf 'rule\tfull\tauthors>3')" fact
 badrules "a rule naming an undefined class" "$(printf 'rule\tfull\tclass:nosuch')" class
 badrules "a non-numeric threshold" "$(printf 'rule\tfull\tlines>many')" threshold
+badrules "a cap that lists manifest" "$(printf 'cap\tlight\tlines<=10\tfiles<=2\tclasses=docs,manifest')" cap-manifest
+badrules "a cap to standard" "$(printf 'cap\tstandard\tlines<=10\tfiles<=2\tclasses=docs')" cap-level
+badrules "a cap with no classes" "$(printf 'cap\tlight\tlines<=10\tfiles<=2')" cap-noclasses
+badrules "a cap with an unknown term" "$(printf 'cap\tlight\tlines<=10\tfiles<=2\tclasses=docs\tauthors<=1')" cap-term
+badrules "a cap naming an undefined class" "$(printf 'cap\tlight\tlines<=10\tfiles<=2\tclasses=docs,nosuch')" cap-class
+badrules "a cap with a bad bound" "$(printf 'cap\tlight\tlines<=ten\tfiles<=2\tclasses=docs')" cap-bound
 
 # ==============================================================================
 echo "--- script: init"
@@ -292,6 +301,28 @@ expect_rc "a second init" 0
     || fail "a second init wrote $(( $(wc -l < "$(store .addlog)") - ADDS )) keys"
 [ "$(ledger)" = "$LEDGER_BEFORE" ] && pass "a second init leaves the ledger as it was" || fail "a second init changed the ledger"
 
+# analysis's action can run before context.md exists (a test walk that writes
+# it later, say): init then stores no criteria copy, and the next init, the
+# no-op at fix_determination, stores it once context.md is there.
+fixture init-late-criteria
+rm -f "$(store context.md)"
+run init "$SESSION" "" ""
+expect_rc "init with no context.md" 0
+[ ! -f "$(store review_level_criteria.txt)" ] && pass "init with no context.md stores no criteria copy" \
+    || fail "a criteria copy of [$(cat "$(store review_level_criteria.txt)")] was stored"
+[ "$(events)" = bound ] && pass "it still records the bound" || fail "events are [$(events)]"
+printf '# Issue\n\n## Acceptance Criteria\n\n- [ ] late criteria\n' > "$(store context.md)"
+LB=$(ledger)
+run init "$SESSION" "" ""
+expect_rc "a second init once context.md exists" 0
+grep -q "late criteria" "$(store review_level_criteria.txt)" 2>/dev/null \
+    && pass "the second init stores the criteria copy" || fail "no criteria copy after the second init"
+[ "$(ledger)" = "$LB" ] && pass "the second init adds no bound line" || fail "the second init changed the ledger"
+printf '# Issue\n\n## Acceptance Criteria\n\n- [ ] changed later\n' > "$(store context.md)"
+run init "$SESSION" "" ""
+grep -q "late criteria" "$(store review_level_criteria.txt)" \
+    && pass "a third init leaves the stored copy alone" || fail "a third init overwrote the criteria copy"
+
 fixture init-empty
 run init "$SESSION" "" ""
 GOT=$(ledger | jq -c '{floor, ceiling}')
@@ -306,6 +337,7 @@ fixture set-early
 run set "$SESSION" light --reason x
 expect_rc "set before init" 1
 expect_out "set before init names the rule" "refused: no bound recorded yet"
+expect_out "the refusal says where a level can be set" "set the level from analysis on"
 [ -z "$(var)" ] && pass "set before init rebinds nothing" || fail "set before init rebound to [$(var)]"
 
 fixture choose
@@ -396,9 +428,16 @@ expect_rc "a first choice below the bound" 1
 expect_out "it names the level and the bound" "refused: light is below the bound's floor standard"
 fixture out-of-bound-high
 run init "$SESSION" "" standard
-run set "$SESSION" full --reason x
-expect_rc "a first choice above the bound" 1
-expect_out "it names the level and the ceiling" "refused: full is above the bound's ceiling standard"
+run set "$SESSION" full
+expect_rc "a first choice above the bound with no reason" 1
+expect_out "it names the level and the ceiling" "refused: full is above the bound's ceiling standard; a level past it needs --reason"
+[ "$(events)" = bound ] && [ -z "$(var)" ] && pass "the refused choice changes nothing" || fail "events are [$(events)], variable [$(var)]"
+# Before the level check a choose is the agent's raise: past the ceiling it
+# goes through with a reason and is recorded as a breach.
+run set "$SESSION" full --reason "riskier than the paths show"
+expect_rc "a first choice above the bound with a reason" 0
+[ "$(events)" = "bound choose breach" ] && pass "it records choose and breach" || fail "events are [$(events)]"
+agree "after a choice past the ceiling"
 fixture inverted
 run init "$SESSION" full light
 for l in light standard full; do
@@ -511,20 +550,24 @@ facts_case template 'mkdir -p skills/a/koto-templates && printf "x\n" > skills/a
     '{"lines":1,"files":1,"classes":["template","docs"],"tests_changed":false,"criteria_changed":false,"floor":"full"}'
 facts_case executable 'printf "y\n" >> scripts/old.sh' \
     '{"lines":1,"files":1,"classes":["executable"],"tests_changed":false,"criteria_changed":false,"floor":"standard"}'
+# class:test floors at standard, and the light cap lowers it: one small test
+# file and nothing else.
 facts_case test 'mkdir -p lib && printf "x\n" > lib/a_test.go' \
-    '{"lines":1,"files":1,"classes":["test"],"tests_changed":true,"criteria_changed":false,"floor":"standard"}'
+    '{"lines":1,"files":1,"classes":["test"],"tests_changed":true,"criteria_changed":false,"floor":"light"}'
 facts_case criteria-plan 'mkdir -p docs/plans && printf "x\n" > docs/plans/PLAN-x.md' \
     '{"lines":1,"files":1,"classes":["docs"],"tests_changed":false,"criteria_changed":true,"floor":"standard"}'
 # Both sides of a rename are classified: scripts/old.sh moved under docs/ is
 # still an executable change. A rename is one file plus its changed lines.
 facts_case rename 'git mv scripts/old.sh docs/old.txt' \
     '{"lines":0,"files":1,"classes":["executable","docs"],"tests_changed":false,"criteria_changed":false,"floor":"standard"}'
+# A rename's line count says nothing about its size, so it is unclassified
+# and floors at standard, even between two documentation paths.
 facts_case rename-edit 'git mv docs/readme.md docs/guide.md && printf "x\n" >> docs/guide.md' \
-    '{"lines":1,"files":1,"classes":["docs"],"tests_changed":false,"criteria_changed":false,"floor":"light"}'
+    '{"lines":1,"files":1,"classes":["docs"],"tests_changed":false,"criteria_changed":false,"floor":"standard"}'
 facts_case deletion 'git rm -q docs/other.md' \
     '{"lines":10,"files":1,"classes":["docs"],"tests_changed":false,"criteria_changed":false,"floor":"light"}'
 
-echo "--- script: an edited test floors at full, an added one at standard"
+echo "--- script: an edited test is a fact; only a fix's rewritten red test floors at full"
 
 # edited_case <name> <change> <expected tests_edited> <expected floor>: one
 # fixture whose base already holds tests/a_test.sh (ten lines), then <change>.
@@ -543,17 +586,21 @@ edited_case() {
     [ "$got" = "$3 $4" ] && pass "$1: tests_edited $3, floor $4" \
         || fail "$1: got [$got], expected [$3 $4] ($(fact '{classes, rule, rules_fired}'))"
 }
-edited_case loses-a-line "sed -i.bak '3d' tests/a_test.sh && rm -f tests/a_test.sh.bak" true full
-edited_case changes-a-line "sed -i.bak 's/^5\$/five/' tests/a_test.sh && rm -f tests/a_test.sh.bak" true full
-edited_case deleted 'git rm -q tests/a_test.sh' true full
+# tests_edited is recorded, but `rule full red_test_edited` replaced `rule
+# full tests_edited`: with scripts/old.sh in every case the floor is
+# class:executable's standard.
+edited_case loses-a-line "sed -i.bak '3d' tests/a_test.sh && rm -f tests/a_test.sh.bak" true standard
+edited_case changes-a-line "sed -i.bak 's/^5\$/five/' tests/a_test.sh && rm -f tests/a_test.sh.bak" true standard
+edited_case deleted 'git rm -q tests/a_test.sh' true standard
 edited_case gains-lines 'printf "11\n12\n" >> tests/a_test.sh' false standard
 edited_case new-test-file 'seq 1 5 > tests/b_test.sh' false standard
 edited_case no-test 'true' false standard
 [ "$(fact .rule)" = '"class:executable"' ] && pass "no test change: the executable rule sets the floor" \
     || fail "no test change: rule is $(fact .rule)"
-edited_case loses-a-line "sed -i.bak '3d' tests/a_test.sh && rm -f tests/a_test.sh.bak" true full
-[ "$(fact .rule)" = '"tests_edited"' ] && pass "an edited test: the rule is tests_edited" \
-    || fail "an edited test: rule is $(fact .rule)"
+edited_case loses-a-line "sed -i.bak '3d' tests/a_test.sh && rm -f tests/a_test.sh.bak" true standard
+[ "$(fact '"\(.rule) \(.red_test_edited)"' | tr -d '"')" = "class:executable false" ] \
+    && pass "an ordinary edited test: no full rule fires, red_test_edited is false" \
+    || fail "an ordinary edited test: $(fact '{rule, red_test_edited, rules_fired}')"
 
 # A fix's reproducing test, changed after its red, is edited even when it only
 # gained lines: the same classifier the hold uses reads the red's record.
@@ -567,25 +614,48 @@ jq -n --arg b "$RBLOB" '{red: {tests: [{path: "tests/r_test.sh", blob: $b}], har
 run facts "$SESSION" light
 [ "$(fact .tests_edited)" = false ] && pass "a reproducing test unchanged since the red is not edited" \
     || fail "tests_edited is $(fact .tests_edited) before any change after the red"
+[ "$(fact .red_test_edited)" = false ] && pass "  ... nor red_test_edited" \
+    || fail "red_test_edited is $(fact .red_test_edited) before any change after the red"
 commit after-red 'printf "4\n" >> tests/r_test.sh'
 run facts "$SESSION" light
 [ "$(fact '"\(.tests_edited) \(.floor)"' | tr -d '"')" = "true full" ] \
     && pass "a reproducing test that gained a line after the red is edited, floor full" \
     || fail "after the red: $(fact '{tests_edited, floor}')"
+[ "$(fact '"\(.red_test_edited) \(.rule)"' | tr -d '"')" = "true red_test_edited" ] \
+    && pass "  ... through red_test_edited, the rule that names it" \
+    || fail "after the red: $(fact '{red_test_edited, rule, rules_fired}')"
 
-# A rules copy stored before the tests_edited rule existed keeps its own floor:
-# the fact is recorded, but no rule in that copy fires on it.
+# The same two gathers, at two heads, both stay in the history; the facts key
+# holds only the second.
+HIST="$(store review_facts.jsonl)"
+[ -f "$HIST" ] && [ "$(wc -l < "$HIST" | tr -d ' ')" = 2 ] \
+    && pass "two gathers leave two lines in review_facts.jsonl" \
+    || fail "review_facts.jsonl has $( [ -f "$HIST" ] && wc -l < "$HIST" | tr -d ' ' || echo no) lines after two gathers"
+[ "$(sed -n 2p "$HIST" | jq -c .)" = "$(jq -c . "$(store review_facts.json)")" ] \
+    && pass "the history's last line is the latest facts" \
+    || fail "the last history line differs from review_facts.json"
+[ "$(sed -n 1p "$HIST" | jq -r .head)" != "$(sed -n 2p "$HIST" | jq -r .head)" ] \
+    && [ "$(sed -n 1p "$HIST" | jq -r '"\(.tests_edited) \(.floor)"')" = "false light" ] \
+    && pass "the first gather keeps its own head and facts" \
+    || fail "first history line: $(sed -n 1p "$HIST")"
+[ "$(sed -n 1p "$HIST" | jq -r '[has("lines"), has("files"), has("classes"), has("tests_changed"), has("tests_edited"), has("criteria_changed"), has("unclassified"), has("floor"), has("rules_fired"), has("head")] | all')" = true ] \
+    && pass "each history line carries lines, files, classes, the test and criteria flags, floor, rules fired and head" \
+    || fail "a history line lacks a field: $(sed -n 1p "$HIST")"
+
+# A rules copy stored before red_test_edited replaced it keeps its own floor:
+# a run that started under `rule full tests_edited` (and no cap) still floors
+# an edited test at full, because facts reads the stored copy.
 fixture te-old-rules
 commit base-test 'mkdir -p tests && seq 1 10 > tests/a_test.sh'
 (cd "$FX/repo" && git rev-parse HEAD) > "$(store impl_base)"
 run init "$SESSION" "" ""
-grep -v '^rule	full	tests_edited$' "$(store review_level_rules.tsv)" > "$WORKDIR/old-rules.tsv"
+{ grep -v '^cap	\|^rule	full	red_test_edited$' "$(store review_level_rules.tsv)"; printf 'rule\tfull\ttests_edited\n'; } > "$WORKDIR/old-rules.tsv"
 cp "$WORKDIR/old-rules.tsv" "$(store review_level_rules.tsv)"
 commit edit "sed -i.bak '3d' tests/a_test.sh && rm -f tests/a_test.sh.bak"
 run facts "$SESSION" light
-[ "$(fact '"\(.tests_edited) \(.floor)"' | tr -d '"')" = "true standard" ] \
-    && pass "an older stored rules copy records tests_edited but floors by its own rules" \
-    || fail "with an older rules copy: $(fact '{tests_edited, floor}')"
+[ "$(fact '"\(.tests_edited) \(.floor) \(.rule)"' | tr -d '"')" = "true full tests_edited" ] \
+    && pass "an older stored rules copy with rule full tests_edited still floors an edited test at full" \
+    || fail "with an older rules copy: $(fact '{tests_edited, floor, rule}')"
 
 fixture facts-criteria-text
 run init "$SESSION" "" ""
@@ -646,12 +716,19 @@ floor_case requirements-dev 'printf "x\n" > requirements-dev.txt' standard false
 floor_case package-json 'mkdir -p web && printf "{}\n" > web/package.json' standard false
 floor_case go-sum 'printf "x\n" > go.sum' standard false
 floor_case cargo-lock 'printf "x\n" > Cargo.lock' standard false
-# tests
-floor_case test-dir 'mkdir -p test && printf "x\n" > test/a.js' standard false
-floor_case spec-dir 'mkdir -p spec && printf "x\n" > spec/a_spec.rb' standard false
-floor_case spec-file 'mkdir -p src && printf "x\n" > src/a.spec.ts' standard false
-floor_case test-prefix 'printf "x\n" > test_a.py' standard false
-floor_case test-suffix 'mkdir -p src && printf "x\n" > src/a_test.rs' standard false
+# tests: class:test floors at standard and the light cap lowers one small
+# test file to light, so each of these shows the path is in the test class
+# (an unclassified path would stay standard, a docs one would not need the cap)
+floor_case test-dir 'mkdir -p test && printf "x\n" > test/a.js' light false
+floor_case spec-dir 'mkdir -p spec && printf "x\n" > spec/a_spec.rb' light false
+floor_case spec-file 'mkdir -p src && printf "x\n" > src/a.spec.ts' light false
+floor_case test-prefix 'printf "x\n" > test_a.py' light false
+floor_case test-suffix 'mkdir -p src && printf "x\n" > src/a_test.rs' light false
+for f in test-dir spec-dir spec-file test-prefix test-suffix; do
+    SESSION="fl-$f"
+    [ "$(fact '.rules_fired | index("standard:class:test") != null')" = true ] \
+        && pass "floor $f: class:test fired before the cap lowered it" || fail "floor $f: $(fact '.rules_fired')"
+done
 # secrets join security
 floor_case env 'printf "x\n" > .env' full false
 floor_case env-local 'mkdir -p app && printf "x\n" > app/.env.local' full false
@@ -767,6 +844,39 @@ expect_rc "facts on a shared branch" 0
 [ "$(fact '.classes | index("template")')" = null ] \
     && pass "the sibling's template path is not classified" || fail "classes are $(fact .classes)"
 
+# A fix round on the shared branch: its impl_base diff is the fix alone, so
+# the run it fixes sets the lowest floor it may have (fix_round.json names
+# that run, as fix-round.sh writes it).
+# fix_round_of <name> <parent floor>: the shared-branch step above as a fix
+# round of a run whose last facts floored at <parent floor>.
+fix_round_of() {
+    sibling_then_step "$1"
+    mkdir -p "$SHIM_STORE/$1-run"
+    printf '{"floor":"%s"}\n' "$2" > "$SHIM_STORE/$1-run/review_facts.json"
+    printf '{"from":"%s","round":1,"base":"x"}\n' "$1-run" > "$(store fix_round.json)"
+}
+fix_round_of round-full full
+run facts "$SESSION" standard --shared-branch feat/plan
+expect_rc "facts in a fix round" 0
+[ "$(fact '[.floor, .rule, .base_source] | join(" ")')" = '"full fix_round_parent impl_base"' ] \
+    && pass "a fix round's floor is the run's when the run's is higher, naming fix_round_parent" \
+    || fail "facts are $(fact '{floor, rule, base_source, rules_fired}')"
+fix_round_of round-light light
+run facts "$SESSION" standard --shared-branch feat/plan
+[ "$(fact '[.floor, (.rule == "fix_round_parent"), (.rules_fired | index("light:fix_round_parent") != null)] | map(tostring) | join(" ")')" = '"standard false true"' ] \
+    && pass "a run floored lower than the fix leaves the fix's own floor, and is listed among the rules fired" \
+    || fail "facts are $(fact '{floor, rule, rules_fired}')"
+fix_round_of round-nofacts full
+rm -f "$SHIM_STORE/round-nofacts-run/review_facts.json"
+run facts "$SESSION" standard --shared-branch feat/plan
+[ "$RC" -eq 0 ] && [ "$(fact '.floor')" = '"standard"' ] \
+    && pass "a fixed run with no facts recorded adds nothing to the floor" \
+    || fail "rc $RC, facts are $(fact '{floor, rule}')"
+fix_round_of round-bad full
+printf '{"from":"-x"}\n' > "$(store fix_round.json)"
+run facts "$SESSION" standard --shared-branch feat/plan
+expect_rc "a fix_round.json naming no run" 66
+
 # The same commits off a shared branch: the merge-base diff is larger and
 # carries the template, so the floor is full, as before.
 sibling_then_step shared-off
@@ -843,6 +953,19 @@ expect_rc "facts on a shared branch after a merge of main" 0
 [ "$(fact '.base')" != "\"$BASE\"" ] && (cd "$FX/repo" && git merge-base --is-ancestor "$MAIN_TIP" "$(jq -r .base "$(store review_facts.json)")") \
     && pass "the measured base contains the merged-in main" || fail "base is $(fact .base)"
 
+# An origin/main that shares no history with HEAD: the default branch falls
+# back to local main, as scripts/lib/default-merge.sh decides, so the merge of
+# main is folded here too (#1715).
+merged_main merged-orphan-origin feat/plan
+(cd "$FX/repo" && git update-ref refs/remotes/origin/main \
+    "$(git commit-tree -m orphan "$(git hash-object -t tree -w /dev/null)")") >/dev/null 2>&1 \
+    || fail "setup: orphan origin/main"
+run facts "$SESSION" standard --shared-branch feat/plan
+expect_rc "facts with an origin/main that shares no history" 0
+[ "$(fact '.bases.merged_default')" = "\"$MAIN_TIP\"" ] && [ "$(fact '.lines')" = "20" ] \
+    && pass "an origin/main with no shared history falls back to local main and folds its merge" \
+    || fail "an origin/main with no shared history folds nothing while the other two fold: facts are $(fact '{lines, files, bases}')"
+
 # Off a shared branch the same merge: neither candidate counts main's lines.
 merged_main merged-off work
 run facts "$SESSION" standard
@@ -895,15 +1018,23 @@ threshold_case() {
     [ "$got" = "$3" ] && pass "threshold $1: floor $got" || fail "threshold $1: floor [$got], expected $3 ($(fact '{lines, files}'))"
 }
 threshold_case lines-40 'seq 1 40 > docs/new.md' light
-threshold_case lines-41 'seq 1 41 > docs/new.md' standard
+# Documentation past 40 lines floors at standard, and the cap lowers it to
+# light up to 200 lines.
+threshold_case lines-41 'seq 1 41 > docs/new.md' light
+threshold_case lines-200 'seq 1 200 > docs/new.md' light
+threshold_case lines-201 'seq 1 201 > docs/new.md' standard
 threshold_case lines-400 'seq 1 400 > docs/new.md' standard
 threshold_case lines-401 'seq 1 401 > docs/new.md' full
 threshold_case files-12 'for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo x > docs/f$i.md; done' light
 threshold_case files-13 'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do echo x > docs/f$i.md; done' full
 threshold_case standard-and-full 'mkdir -p .github/workflows a/koto-templates && echo x > .github/workflows/w.yml && echo x > a/koto-templates/t.md' full
 
+# A copy with no cap row, so the one threshold edited below is all that moves
+# the floor.
 fixture th-edited-copy
 run init "$SESSION" "" ""
+grep -v '^cap	' "$(store review_level_rules.tsv)" > "$WORKDIR/nocap.tsv"
+cp "$WORKDIR/nocap.tsv" "$(store review_level_rules.tsv)"
 commit twenty 'seq 1 20 > docs/new.md'
 run facts "$SESSION" light
 BEFORE=$(fact 'del(.floor, .rule, .rules_fired)')
@@ -917,6 +1048,201 @@ FLOOR_AFTER=$(jq -r .floor "$(store review_facts.json)")
     && pass "editing one threshold in the rules copy changes the floor (light -> standard)" \
     || fail "floor went $FLOOR_BEFORE -> $FLOOR_AFTER"
 [ "$BEFORE" = "$AFTER" ] && pass "and no other fact changes" || fail "facts changed: $BEFORE -> $AFTER"
+
+echo "--- script: the light cap"
+
+# cap_case <name> <change> <expected floor> <expected cap applied>: a fixture
+# whose base holds tests/a_test.sh, then <change>. The cap lowers a standard
+# floor to light only for a small change to documentation and tests.
+cap_case() {
+    fixture "cap-$1"
+    commit base-test 'mkdir -p tests && seq 1 10 > tests/a_test.sh'
+    (cd "$FX/repo" && git rev-parse HEAD) > "$(store impl_base)"
+    run init "$SESSION" "" ""
+    commit "$1" "$2"
+    run facts "$SESSION" light
+    if [ "$RC" -ne 0 ]; then fail "cap $1: exit $RC ($ERR)"; return; fi
+    local got
+    got=$(fact '"\(.floor) \(.cap.applied)"' | tr -d '"')
+    [ "$got" = "$3 $4" ] && pass "cap $1: floor $3, cap applied $4" \
+        || fail "cap $1: got [$got], expected [$3 $4] ($(fact '{lines, files, classes, unclassified, unsized, rule, rules_fired}'))"
+}
+cap_case docs-and-test 'seq 1 20 > docs/new.md && seq 11 20 >> tests/a_test.sh' light true
+[ "$(fact '"\(.rule)|\(.rules_fired | join(","))"' | tr -d '"')" = "cap:lines<=200 files<=5 classes=docs,test|standard:class:test,light:cap:lines<=200 files<=5 classes=docs,test" ] \
+    && pass "  ... the rule names the cap, and class:test fired before it" || fail "  ... $(fact '{rule, rules_fired}')"
+[ "$(fact '.cap | "\(.level) \(.lines) \(.files) \(.classes | join(","))"' | tr -d '"')" = "light 200 5 docs,test" ] \
+    && pass "  ... the facts record the cap row" || fail "  ... cap is $(fact .cap)"
+# An ordinary edited test, with no red: tests_edited, and the cap still applies.
+cap_case edited-test "sed -i.bak '3d' tests/a_test.sh && rm -f tests/a_test.sh.bak" light true
+[ "$(fact .tests_edited)" = true ] && pass "  ... tests_edited is still recorded" || fail "  ... tests_edited is $(fact .tests_edited)"
+# 200 lines in 5 files is inside the cap; one more line or one more file isn't.
+cap_case at-the-bounds 'seq 1 160 > tests/b_test.sh && for i in 1 2 3 4; do seq 1 10 > tests/c${i}_test.sh; done' light true
+[ "$(fact '"\(.lines) \(.files)"' | tr -d '"')" = "200 5" ] && pass "  ... 200 lines in 5 files" \
+    || fail "  ... the at-the-bounds fixture measures $(fact '"\(.lines) \(.files)"')"
+cap_case lines-200 'seq 1 190 > tests/b_test.sh && seq 1 10 > docs/n.md' light true
+[ "$(fact '"\(.lines) \(.files)"' | tr -d '"')" = "200 2" ] && pass "  ... 200 lines" || fail "  ... measures $(fact '"\(.lines) \(.files)"')"
+cap_case lines-201 'seq 1 191 > tests/b_test.sh && seq 1 10 > docs/n.md' standard false
+cap_case files-5 'for i in 1 2 3 4 5; do printf "x\n" > tests/f${i}_test.sh; done' light true
+cap_case files-6 'for i in 1 2 3 4 5 6; do printf "x\n" > tests/f${i}_test.sh; done' standard false
+# It never lowers full, and a class it doesn't list keeps standard.
+cap_case with-ci 'seq 11 12 >> tests/a_test.sh && mkdir -p .github/workflows && printf "on: push\n" > .github/workflows/ci.yml' full false
+cap_case with-manifest 'seq 11 12 >> tests/a_test.sh && printf "{}\n" > package.json' standard false
+cap_case with-executable 'seq 11 12 >> tests/a_test.sh && printf "y\n" >> scripts/old.sh' standard false
+cap_case with-instruction 'seq 11 12 >> tests/a_test.sh && mkdir -p skills/x && printf "x\n" > skills/x/SKILL.md' standard false
+# Changed criteria or an unclassified path keeps standard.
+cap_case with-criteria 'seq 11 12 >> tests/a_test.sh && mkdir -p docs/plans && printf "x\n" > docs/plans/PLAN-x.md' standard false
+cap_case with-unclassified 'seq 11 12 >> tests/a_test.sh && printf "x\n" > tool.sh' standard false
+# A change with no meaningful line count is unclassified: each of these is a
+# documentation path that the cap would otherwise lower to light.
+cap_case binary 'printf "\000\001\002\003" > docs/img.bin' standard false
+cap_case rename 'git mv docs/other.md docs/moved.md' standard false
+cap_case mode-change 'chmod +x docs/other.md' standard false
+cap_case submodule 'git init -q docs/sub && git -C docs/sub commit -q --allow-empty -m sub && git update-index --add --cacheinfo "160000,$(git -C docs/sub rev-parse HEAD),docs/sub"' standard false
+for c in binary rename mode-change submodule; do
+    SESSION="cap-$c"
+    [ "$(fact '"\(.unclassified) \(.unsized) \(.classes | join(","))"' | tr -d '"')" = "true 1 docs" ] \
+        && pass "cap $c: unclassified, one unsized change, its path in docs" \
+        || fail "cap $c: $(fact '{unclassified, unsized, classes}')"
+done
+SESSION=cap-docs-and-test
+[ "$(fact '"\(.unclassified) \(.unsized)"' | tr -d '"')" = "false 0" ] \
+    && pass "a plain edit is sized: unclassified false, unsized 0" || fail "$(fact '{unclassified, unsized}')"
+# A rules copy with no cap row: nothing lowers, and the facts record no cap.
+fixture cap-none
+run init "$SESSION" "" ""
+grep -v '^cap	' "$(store review_level_rules.tsv)" > "$WORKDIR/nocap2.tsv"
+cp "$WORKDIR/nocap2.tsv" "$(store review_level_rules.tsv)"
+commit t 'mkdir -p tests && printf "x\n" > tests/a_test.sh'
+run facts "$SESSION" light
+[ "$(fact '"\(.floor) \(.cap)"' | tr -d '"')" = "standard null" ] \
+    && pass "a stored copy without a cap row floors a test change at standard" || fail "$(fact '{floor, cap}')"
+
+echo "--- script: the compatibility file is a manifest"
+
+# A template's compatibility file left the template class for manifest; the
+# scripts its digest covers are engine paths, so a change to them still floors
+# at full on its own.
+compat_case() {
+    fixture "compat-$1"
+    run init "$SESSION" "" ""
+    commit "$1" "$2"
+    run facts "$SESSION" light
+    if [ "$RC" -ne 0 ]; then fail "compat $1: exit $RC ($ERR)"; return; fi
+    local got
+    got=$(fact '"\(.floor) \(.rule) \(.classes | join(","))"' | tr -d '"')
+    [ "$got" = "$3" ] && pass "compat $1: $got" || fail "compat $1: got [$got], expected [$3]"
+}
+COMPAT=skills/coordinate/koto-templates/coordinate.compat.json
+compat_case alone "mkdir -p skills/coordinate/koto-templates && printf '{\"compat\": 2}\n' > $COMPAT" \
+    "standard class:manifest manifest"
+compat_case with-gate-libraries "mkdir -p skills/coordinate/koto-templates skills/coordinate/scripts \
+    && printf '{\"compat\": 2}\n' > $COMPAT \
+    && seq 1 15 > skills/coordinate/scripts/state-holding.sh \
+    && seq 1 14 > skills/coordinate/scripts/state-write-core.sh \
+    && seq 1 14 > skills/coordinate/scripts/state-common.sh" \
+    "full class:engine engine,executable,manifest"
+SESSION=compat-with-gate-libraries
+[ "$(fact '"\(.lines) \(.files)"' | tr -d '"')" = "44 4" ] && pass "  ... 44 lines in four files" \
+    || fail "  ... measures $(fact '"\(.lines) \(.files)"')"
+GOT=$("$SCRIPT" classify skills/work-on/koto-templates/work-on.md skills/x/koto-templates/x.decider.jsonl "$COMPAT" | cut -f2 | paste -sd'|' -)
+[ "$GOT" = "template,docs|template|manifest" ] && pass "the template and its decider fixtures stay template, the compatibility file is manifest" \
+    || fail "classes are [$GOT]"
+
+echo "--- script: a branch that edits the rules is judged by the stored copy"
+
+# The branch widens the cap and takes the rules file out of the security
+# class in its own copy; facts reads the copy init stored, so the edit floors
+# at full and the stored copy is untouched.
+fixture rules-widen
+run init "$SESSION" "" ""
+cp "$(store review_level_rules.tsv)" "$WORKDIR/stored-before.tsv"
+mkdir -p "$FX/repo/skills/work-on/references"
+sed -e 's/^cap	light	lines<=200	files<=5	classes=docs,test$/cap	light	lines<=2000	files<=50	classes=docs,test,executable,instruction,security/' \
+    -e '/^class	security	skills\/work-on\/references\/review-level-rules.tsv$/d' \
+    "$RULES" > "$FX/repo/skills/work-on/references/review-level-rules.tsv"
+grep -q 'lines<=2000' "$FX/repo/skills/work-on/references/review-level-rules.tsv" || fail "setup: the widened cap row was not written"
+commit widen 'true'
+run facts "$SESSION" light
+[ "$(fact '"\(.floor) \(.rule) \(.cap.lines)"' | tr -d '"')" = "full class:security 200" ] \
+    && pass "a branch widening the cap floors at full by the stored copy, whose cap is still 200 lines" \
+    || fail "rules-widen: $(fact '{floor, rule, cap}')"
+cmp -s "$WORKDIR/stored-before.tsv" "$(store review_level_rules.tsv)" && pass "  ... the stored copy is unchanged" \
+    || fail "  ... the stored copy changed"
+
+echo "--- script: raise"
+
+fixture raise
+run init "$SESSION" "" ""
+commit docs 'printf "x\n" >> docs/readme.md'
+run facts "$SESSION" "" --no-check-line
+run set-from-facts "$SESSION"
+[ "$(last_level)" = light ] && pass "raise: the facts set light" || fail "raise: level is [$(last_level)]"
+run raise "$SESSION" standard
+expect_rc "raise with no --reason" 64
+run raise "$SESSION" standard --reason "  "
+expect_rc "raise with a blank --reason" 64
+run raise "$SESSION" standard --reason escalate
+expect_rc "raise standard --reason escalate" 0
+[ "$(ledger | tail -n 1 | jq -c '{event, from, to, reason, source}')" = '{"event":"raise","from":"light","to":"standard","reason":"escalate","source":"raise"}' ] \
+    && pass "raise records a raise line with its reason and source raise" || fail "last line: $(ledger | tail -n 1)"
+agree "raise"
+run raise "$SESSION" light --reason again
+expect_rc "raise to a lower level" 0
+expect_out "  ... changes nothing" "unchanged: the level is standard"
+[ "$(last_level)" = standard ] && pass "  ... and the level stays standard" || fail "  ... level is [$(last_level)]"
+run facts "$SESSION" "" --no-check-line
+run set-from-facts "$SESSION"
+expect_rc "set-from-facts after a raise" 0
+[ "$(last_level) $(fact .floor | tr -d '"')" = "standard light" ] && pass "set-from-facts keeps the raise over a light facts floor" \
+    || fail "after set-from-facts: level [$(last_level)], floor $(fact .floor)"
+run set "$SESSION" light --reason "it looked small"
+expect_rc "set lower below a kept raise" 1
+expect_out "  ... refused, naming the raise" "below the level review-level.sh raise recorded, standard"
+# A hand-edited ledger whose last level line is a lower (a template from
+# before raise, say) still settles at the raise.
+printf '{"ts":"2026-01-01T00:00:00Z","event":"lower","from":"standard","to":"light","reason":"x"}\n' >> "$(store review_level.jsonl)"
+run set-from-facts "$SESSION"
+[ "$(ledger | jq -r 'select(.event == "from_facts") | "\(.to)|\(.source)"' | tail -n 1)" = "standard|raise" ] \
+    && pass "set-from-facts takes the kept raise over a lower ledger level, naming source raise" \
+    || fail "ledger: $(ledger | tail -n 3)"
+
+echo "--- script: audit"
+
+AUD="$WORKDIR/audit"
+mkdir -p "$AUD"
+RL_AUDIT_ONE() { "$SCRIPT" audit "$1" >/dev/null 2>&1; echo $?; }
+i=1
+: > "$AUD/first"
+while [ "$i" -le 1000 ]; do
+    printf 'issue_%s %s\n' "$i" "$(RL_AUDIT_ONE "issue_$i")" >> "$AUD/first"
+    i=$((i + 1))
+done
+N=$(awk '$2 == 0' "$AUD/first" | wc -l | tr -d ' ')
+OTHER=$(awk '$2 != 0 && $2 != 1' "$AUD/first" | wc -l | tr -d ' ')
+[ "$OTHER" = 0 ] && pass "audit answers 0 or 1 for every name" || fail "audit gave another exit for $OTHER names"
+[ "$N" -ge 80 ] && [ "$N" -le 120 ] && pass "audit selects $N of 1,000 generated names (8% to 12%)" \
+    || fail "audit selects $N of 1,000 names"
+# Stable: a second pass over a sample of the same names answers the same,
+# and every answer matches sha256(name) mod 10 computed independently.
+: > "$AUD/second"
+awk 'NR % 7 == 1 || $2 == 0 { print $1 }' "$AUD/first" | while IFS= read -r n; do
+    printf '%s %s\n' "$n" "$(RL_AUDIT_ONE "$n")"
+done > "$AUD/second"
+GOT=$(LC_ALL=C join <(LC_ALL=C sort "$AUD/first") <(LC_ALL=C sort "$AUD/second") | awk '$2 != $3' | wc -l | tr -d ' ')
+[ -s "$AUD/second" ] && [ "$GOT" = 0 ] && pass "a second evaluation gives every sampled name the same answer" \
+    || fail "$GOT names changed between evaluations"
+if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import hashlib
+for i in range(1, 1001):
+    n = "issue_%d" % i
+    print(n, 0 if int(hashlib.sha256(n.encode()).hexdigest(), 16) % 10 == 0 else 1)' > "$AUD/expected"
+    cmp -s "$AUD/first" "$AUD/expected" && pass "every answer is sha256(name) mod 10 == 0" \
+        || fail "audit differs from sha256 mod 10: $(diff "$AUD/first" "$AUD/expected" | head -n 4)"
+fi
+"$SCRIPT" audit 'bad name' >/dev/null 2>&1; RC=$?
+[ "$RC" = 64 ] && pass "audit refuses a name outside the session pattern" || fail "audit on a bad name exited $RC"
+"$SCRIPT" audit >/dev/null 2>&1; RC=$?
+[ "$RC" = 64 ] && pass "audit with no session is a usage error" || fail "audit with no session exited $RC"
 
 echo "--- script: facts ledger lines"
 
@@ -1024,18 +1350,19 @@ done
     && pass "slice states the order of the levels" || fail "slice is [$OUT]"
 [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "level: light" ] && pass "slice ends with the level line" || fail "slice is [$OUT]"
 GOT=$(printf '%s\n' "$OUT" | sed -n 1p | jq -c 'keys')
-[ "$GOT" = '["classes","criteria_changed","files","floor","lines","tests_changed","tests_edited","unclassified"]' ] \
+[ "$GOT" = '["classes","criteria_changed","files","floor","lines","red_test_edited","tests_changed","tests_edited","unclassified"]' ] \
     && pass "slice's first line is the fixed projection" || fail "slice keys are $GOT"
 # The definitions the question judges against, from the shipped rules that
 # init stored: what the facts call for at full, standard and light, then the
 # floor.
-WANT_DEFS='the facts call for full when classes has ci, security, template or engine; or lines > 400; or files > 12; or tests_edited
+WANT_DEFS='the facts call for full when classes has ci, security, template or engine; or lines > 400; or files > 12; or red_test_edited
 the facts call for standard when classes has instruction, executable, test or manifest; or unclassified; or criteria_changed; or lines > 40
+the facts call for light instead of standard when nothing calls for full, criteria_changed and unclassified are false, lines <= 200, files <= 5 and every class is docs or test
 the facts call for light otherwise
 floor: the most thorough level the facts call for'
-[ "$(printf '%s\n' "$OUT" | sed -n 3,6p)" = "$WANT_DEFS" ] && pass "slice carries the level definitions" \
-    || fail "slice definitions are [$(printf '%s\n' "$OUT" | sed -n 3,6p)]"
-[ "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" = 7 ] && pass "slice prints seven lines" || fail "slice printed [$OUT]"
+[ "$(printf '%s\n' "$OUT" | sed -n 3,7p)" = "$WANT_DEFS" ] && pass "slice carries the level definitions, the cap among them" \
+    || fail "slice definitions are [$(printf '%s\n' "$OUT" | sed -n 3,7p)]"
+[ "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" = 8 ] && pass "slice prints eight lines" || fail "slice printed [$OUT]"
 # The definitions name no glob or path, and don't say what "too light" means:
 # the criterion's pass and fail texts carry that.
 for leak in '*' '/' koto-templates 'too light'; do
@@ -1053,7 +1380,7 @@ sed -e 's/^rule	full	lines>400$/rule	full	lines>300/' -e 's/^rule	standard	class
     "$RULES" > "$(store review_level_rules.tsv)"
 run slice "$SESSION" light
 expect_rc "slice with an edited stored copy" 0
-[ "$(printf '%s\n' "$OUT" | sed -n 3p)" = "the facts call for full when classes has ci, security, template, engine or manifest; or lines > 300; or files > 12; or tests_edited" ] \
+[ "$(printf '%s\n' "$OUT" | sed -n 3p)" = "the facts call for full when classes has ci, security, template, engine or manifest; or lines > 300; or files > 12; or red_test_edited" ] \
     && pass "slice renders the stored copy's rules" || fail "slice line 3 is [$(printf '%s\n' "$OUT" | sed -n 3p)]"
 printf 'rule\tfull\tbogus\n' > "$(store review_level_rules.tsv)"
 run slice "$SESSION" light
@@ -1088,7 +1415,7 @@ OUT=$("$SCRIPT" project "$WORKDIR/facts-copy.json" light 2>&1); RC=$?
 
 printf '%s' '{"lines":12,"files":3,"classes":["docs","executable"],"tests_changed":true,"criteria_changed":false,"unclassified":false,"floor":"standard"}' > "$WORKDIR/known.json"
 OUT=$("$SCRIPT" project "$WORKDIR/known.json" full 2>&1)
-KNOWN_HEAD='{"lines":12,"files":3,"classes":["docs","executable"],"tests_changed":true,"tests_edited":false,"criteria_changed":false,"unclassified":false,"floor":"standard"}
+KNOWN_HEAD='{"lines":12,"files":3,"classes":["docs","executable"],"tests_changed":true,"tests_edited":false,"red_test_edited":false,"criteria_changed":false,"unclassified":false,"floor":"standard"}
 levels: light < standard < full'
 WANT="$KNOWN_HEAD
 $WANT_DEFS
@@ -1262,6 +1589,204 @@ run level;                 expect_rc "level with no session" 64
 rm -f "$(store review_level.jsonl)"
 
 # ==============================================================================
+echo "--- script: set-from-facts"
+
+# The level check's action: the level is the highest of the facts floor, the
+# ledger's level (every raise) and the bound's floor.
+fixture sff-floor
+run init "$SESSION" "" ""
+setfacts standard
+run set-from-facts "$SESSION"
+expect_rc "set-from-facts with only a facts floor" 0
+expect_out "it says what it recorded" "recorded: from_facts - -> standard (facts floor, rule lines>40)"
+[ "$(events)" = "bound from_facts check" ] && pass "it writes from_facts, then a check line" || fail "events are [$(events)]"
+GOT=$(ledger | jq -c 'select(.event == "from_facts") | [.from, .to, .source, .rule]')
+[ "$GOT" = '[null,"standard","facts","lines>40"]' ] && pass "the from_facts line names the level, its source and the rule" \
+    || fail "from_facts line is $GOT"
+GOT=$(ledger | tail -n 1 | jq -c '[.level, .floor]')
+[ "$GOT" = '["standard","standard"]' ] && pass "the check line is at the level set" || fail "check line is $GOT"
+[ "$(var)" = standard ] && pass "it rebinds REVIEW_LEVEL to the facts floor" || fail "variable is [$(var)]"
+agree "after set-from-facts"
+LB=$(ledger)
+ADDS=$(wc -l < "$(store .addlog)")
+run set-from-facts "$SESSION"
+expect_rc "set-from-facts again at the same facts" 0
+expect_out "it says the level is unchanged" "unchanged: standard (facts floor standard)"
+[ "$(ledger)" = "$LB" ] && pass "an unchanged level writes no ledger line" || fail "it appended [$(ledger | tail -n 1)]"
+[ "$(wc -l < "$(store .addlog)")" -eq "$ADDS" ] && pass "an unchanged level writes no key" || fail "it wrote a key"
+[ "$(tail -n 1 "$(store .initlog)")" = standard ] && pass "an unchanged level still rebinds the variable" \
+    || fail "last rebind was [$(tail -n 1 "$(store .initlog)")]"
+# A later lap whose facts are lighter keeps the level: it never drops on its own.
+setfacts light
+run set-from-facts "$SESSION"
+expect_rc "set-from-facts over a lighter facts floor" 0
+[ "$(events)" = "bound from_facts check check" ] && pass "a lighter floor adds a check line and no level line" \
+    || fail "events are [$(events)]"
+[ "$(last_level)" = standard ] && [ "$(var)" = standard ] && pass "the level stays at standard" \
+    || fail "level is [$(last_level)], variable [$(var)]"
+
+fixture sff-raise
+run init "$SESSION" "" ""
+run set "$SESSION" full --reason "riskier than the paths show"
+setfacts standard
+run set-from-facts "$SESSION"
+expect_rc "set-from-facts after a raise above the floor" 0
+expect_out "it keeps the raise" "unchanged: full (facts floor standard)"
+[ "$(events)" = "bound choose check" ] && pass "a kept raise writes no level line" || fail "events are [$(events)]"
+[ "$(var)" = full ] && [ "$(last_level)" = full ] && pass "the level stays at the raise" \
+    || fail "level is [$(last_level)], variable [$(var)]"
+# A raise made after the check is kept by the next one as well.
+run set "$SESSION" standard --reason "the fix shrank"
+setfacts light
+run set-from-facts "$SESSION"
+[ "$(last_level)" = standard ] && pass "a lower made by set is the level the next check keeps" \
+    || fail "level is [$(last_level)]"
+
+fixture sff-bound
+run init "$SESSION" full ""
+setfacts light
+run set-from-facts "$SESSION"
+expect_rc "set-from-facts under a bound floor above the facts" 0
+GOT=$(ledger | jq -c 'select(.event == "from_facts") | [.to, .source, .rule]')
+[ "$GOT" = '["full","bound",null]' ] && pass "the bound's floor sets the level, and the line says so" \
+    || fail "from_facts line is $GOT"
+[ "$(var)" = full ] && pass "it rebinds REVIEW_LEVEL to the bound's floor" || fail "variable is [$(var)]"
+
+fixture sff-breach
+run init "$SESSION" "" light
+setfacts full
+run set-from-facts "$SESSION"
+expect_rc "set-from-facts with a facts floor above the ceiling" 0
+expect_out "it reports the breach" "recorded: breach of ceiling light"
+[ "$(events)" = "bound from_facts breach check" ] && pass "the facts floor wins and a breach line follows" \
+    || fail "events are [$(events)]"
+GOT=$(ledger | jq -c 'select(.event == "breach") | [.to, .ceiling, .source]')
+[ "$GOT" = '["full","light","facts"]' ] && pass "the breach line names the level and the ceiling" || fail "breach line is $GOT"
+commit docs 'printf "x\n" >> docs/readme.md'
+setfacts full
+run set-from-facts "$SESSION"
+run check "$SESSION" --ledger
+expect_rc "the check passes the breached level" 0
+
+fixture sff-at-ceiling
+run init "$SESSION" "" standard
+setfacts standard
+run set-from-facts "$SESSION"
+expect_rc "set-from-facts with the facts floor at the ceiling" 0
+[ "$(events)" = "bound from_facts check" ] && pass "no breach at the ceiling" || fail "events are [$(events)]"
+fixture sff-below-ceiling
+run init "$SESSION" "" full
+setfacts light
+run set-from-facts "$SESSION"
+[ "$(events)" = "bound from_facts check" ] && [ "$(var)" = light ] && pass "no breach below the ceiling" \
+    || fail "events are [$(events)], variable [$(var)]"
+
+fixture sff-refused
+run set-from-facts "$SESSION"
+expect_rc "set-from-facts with no bound" 1
+expect_out "it names the missing bound" "refused: no bound recorded yet"
+run init "$SESSION" "" ""
+run set-from-facts "$SESSION"
+expect_rc "set-from-facts with no facts" 1
+expect_out "it names the missing facts" "refused: no facts recorded yet"
+[ "$(events)" = bound ] && [ -z "$(var)" ] && pass "a refused set-from-facts changes nothing" || fail "events are [$(events)]"
+fixture sff-inverted
+run init "$SESSION" full light
+setfacts standard
+run set-from-facts "$SESSION"
+expect_rc "set-from-facts under a floor-above-ceiling bound" 1
+expect_out "it names both bound values" "refused: the bound's floor full is above its ceiling light"
+run set-from-facts
+expect_rc "set-from-facts with no session" 64
+
+fixture sff-rebind-fails
+run init "$SESSION" "" ""
+setfacts standard
+LB=$(ledger)
+OUT=$(cd "$FX/repo" && PATH="$SHIM_BIN:$PATH" SHIM_FAIL_INIT=1 "$SCRIPT" set-from-facts "$SESSION" 2>"$WORKDIR/stderr"); RC=$?; ERR=$(cat "$WORKDIR/stderr")
+expect_rc "set-from-facts with a failed rebind" 66
+[ "$(ledger)" = "$LB" ] && pass "a failed rebind writes no ledger line" || fail "a failed rebind changed the ledger"
+fixture sff-ledger-fails
+run init "$SESSION" "" ""
+setfacts standard
+LB=$(ledger)
+OUT=$(cd "$FX/repo" && PATH="$SHIM_BIN:$PATH" SHIM_FAIL_ADD=review_level.jsonl "$SCRIPT" set-from-facts "$SESSION" 2>"$WORKDIR/stderr"); RC=$?; ERR=$(cat "$WORKDIR/stderr")
+expect_rc "set-from-facts with a failed ledger write" 66
+[ "$(ledger)" = "$LB" ] && pass "the ledger is unchanged" || fail "the ledger changed"
+[ "$(tail -n 2 "$(store .initlog)" | tr '\n' ' ')" = "standard  " ] \
+    && pass "the variable was rebound to standard, then back to unset" \
+    || fail "rebinds were [$(tr '\n' ' ' < "$(store .initlog)")]"
+
+echo "--- script: facts --no-check-line"
+
+fixture no-check-line
+run init "$SESSION" "" ""
+commit exe 'printf "y\n" >> scripts/old.sh'
+run facts "$SESSION" --no-check-line
+expect_rc "facts --no-check-line" 0
+[ "$(events)" = bound ] && pass "facts --no-check-line writes no check or unset line" || fail "events are [$(events)]"
+[ "$(fact .floor)" = '"standard"' ] && pass "it still records the facts" || fail "facts floor is $(fact .floor)"
+run facts "$SESSION" --shared-branch "" --no-check-line
+expect_rc "facts with --shared-branch and --no-check-line" 0
+run set-from-facts "$SESSION"
+[ "$(events)" = "bound from_facts check" ] && pass "set-from-facts writes the one check line" || fail "events are [$(events)]"
+
+echo "--- script: check, slice and level against the ledger"
+
+fixture ledger-reads
+run init "$SESSION" "" ""
+run level "$SESSION" --exit
+expect_rc "level --exit with no level recorded" 4
+[ -z "$OUT" ] && pass "level --exit with no level prints nothing" || fail "it printed [$OUT]"
+commit exe 'printf "y\n" >> scripts/old.sh'
+run facts "$SESSION" --no-check-line
+run check "$SESSION" --ledger
+expect_rc "check --ledger with no level recorded" 1
+expect_out "the hold says no level is recorded" "hold: no level recorded yet"
+run set-from-facts "$SESSION"
+# The variable is out of step on purpose: --ledger doesn't read it.
+printf 'light' > "$(store .var)"
+run check "$SESSION" --ledger
+expect_rc "check --ledger at the level set-from-facts recorded" 0
+expect_out "it names the level" "pass: level standard, facts floor standard"
+run level "$SESSION" --exit
+expect_rc "level --exit at standard" 12
+[ "$OUT" = standard ] && pass "level --exit still prints the level" || fail "it printed [$OUT]"
+run slice "$SESSION" --ledger
+[ "$(printf '%s\n' "$OUT" | tail -n 1)" = "level: standard" ] && pass "slice --ledger names the ledger's level" \
+    || fail "slice ends [$(printf '%s\n' "$OUT" | tail -n 1)]"
+run set "$SESSION" full
+run level "$SESSION" --exit
+expect_rc "level --exit at full" 13
+run set "$SESSION" light --reason x
+expect_rc "a lower below the facts floor stays refused" 1
+fixture ledger-reads-light
+run init "$SESSION" "" ""
+commit docs 'printf "x\n" >> docs/readme.md'
+run facts "$SESSION" --no-check-line
+run set-from-facts "$SESSION"
+run level "$SESSION" --exit
+expect_rc "level --exit at light" 11
+run level "$SESSION" --bogus
+expect_rc "level with an unknown flag" 64
+OUT=$(cd "$FX/repo" && SHIM_FAIL_GET=review_level.jsonl PATH="$SHIM_BIN:$PATH" "$SCRIPT" level "$SESSION" --exit 2>/dev/null)
+RC=$?
+expect_rc "level --exit with an unreadable ledger" 66
+
+echo "--- script: agree"
+
+fixture agree-cases
+run init "$SESSION" "" ""
+run set "$SESSION" standard
+run agree "$SESSION" standard
+expect_rc "agree with the ledger's level" 0
+run agree "$SESSION" ""
+expect_rc "agree with an empty variable over a recorded level" 0
+run agree "$SESSION" full
+expect_rc "agree with a variable that differs" 1
+expect_out "the hold names both" "REVIEW_LEVEL is full but the ledger's last level is standard"
+
+# ==============================================================================
 echo "--- script: a session koto refuses to read"
 
 # koto refuses every read of a session bound to another workspace, printing
@@ -1326,7 +1851,7 @@ for f in "$SHIM_STORE"/*/review_level.jsonl; do
         printf '%s\n' "$l" | jq -e '
             type == "object"
             and (.ts | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
-            and (.event | IN("bound","choose","raise","lower","floor_raise","veto","breach","check","unset"))
+            and (.event | IN("bound","from_facts","choose","raise","lower","floor_raise","veto","breach","check","unset"))
         ' >/dev/null 2>&1 || { BAD=$((BAD + 1)); echo "  bad line in $f: $l"; }
     done < "$f"
 done
@@ -1344,9 +1869,13 @@ if ! command -v koto >/dev/null 2>&1; then
     exit $?
 fi
 
-# A scratch template named work-on, standing in for the real one until the
-# level states land in it. REVIEW_LEVEL is declared the way the design says.
-# koto runs each command through sh -c, so the script path is quoted in it.
+# A scratch template named work-on, standing in for the real one's level
+# states. REVIEW_LEVEL is declared the way the design says. bound_record runs
+# `init` and moves on, as fix_determination's action does; work is where the
+# agent commits and may raise the level, as implementation is; the check
+# routes on `level --exit` in the tick that enters it, with `check --ledger`
+# on every route. koto runs each command through sh -c, so the script path is
+# quoted in it.
 RL="$SCRIPT"
 TPL="$WORKDIR/scratch-work-on.md"
 cat > "$TPL" <<EOF
@@ -1377,36 +1906,38 @@ states:
     accepts:
       entry:
         type: enum
-        values: [choose, skip]
+        values: [go]
     transitions:
-      - target: review_level_choice
+      - target: bound_record
         when:
-          entry: choose
-      - target: review_level_check
-        when:
-          entry: skip
-  review_level_choice:
+          entry: go
+  bound_record:
     default_action:
       command: '"$RL" init "{{SESSION_NAME}}" "{{REVIEW_FLOOR}}" "{{REVIEW_CEILING}}"'
+    transitions:
+      - target: work
+  work:
     accepts:
-      level_status:
+      work_status:
         type: enum
-        values: [blocked]
+        values: [complete]
     transitions:
       - target: review_level_check
         when:
-          vars.REVIEW_LEVEL: {is_set: true}
-      - target: blocked
-        when:
-          vars.REVIEW_LEVEL: {is_set: false}
-          level_status: blocked
+          work_status: complete
   review_level_check:
     default_action:
-      command: '"$RL" facts "{{SESSION_NAME}}" "{{REVIEW_LEVEL}}" --shared-branch "{{SHARED_BRANCH}}"'
+      command: '"$RL" facts "{{SESSION_NAME}}" --shared-branch "{{SHARED_BRANCH}}" --no-check-line && REVIEW_LEVEL_TEMPLATE="$TPL" "$RL" set-from-facts "{{SESSION_NAME}}"'
     gates:
+      level_route:
+        type: command
+        command: '"$RL" level "{{SESSION_NAME}}" --exit'
+        override_default:
+          exit_code: 13
+          error: ""
       level_floor:
         type: command
-        command: '"$RL" check "{{SESSION_NAME}}" "{{REVIEW_LEVEL}}"'
+        command: '"$RL" check "{{SESSION_NAME}}" --ledger'
     accepts:
       level_status:
         type: enum
@@ -1415,19 +1946,15 @@ states:
       - target: light_panel
         when:
           gates.level_floor.exit_code: 0
-          vars.REVIEW_LEVEL: light
+          gates.level_route.exit_code: 11
       - target: standard_panels
         when:
           gates.level_floor.exit_code: 0
-          vars.REVIEW_LEVEL: standard
+          gates.level_route.exit_code: 12
       - target: full_panels
         when:
           gates.level_floor.exit_code: 0
-          vars.REVIEW_LEVEL: full
-      - target: unset_panels
-        when:
-          gates.level_floor.exit_code: 3
-          vars.REVIEW_LEVEL: {is_set: false}
+          gates.level_route.exit_code: 13
       - target: blocked
         when:
           gates.level_floor.exit_code: 1
@@ -1438,8 +1965,6 @@ states:
     terminal: true
   full_panels:
     terminal: true
-  unset_panels:
-    terminal: true
   blocked:
     terminal: true
     failure: true
@@ -1449,9 +1974,13 @@ states:
 
 Start.
 
-## review_level_choice
+## bound_record
 
-Choose a level.
+Record the bound.
+
+## work
+
+Work.
 
 ## review_level_check
 
@@ -1468,10 +1997,6 @@ Standard.
 ## full_panels
 
 Full.
-
-## unset_panels
-
-Unset.
 
 ## blocked
 
@@ -1502,7 +2027,8 @@ kvar() {
 kledger() { koto context get "$1" review_level.jsonl 2>/dev/null; }
 klevel() {
     kledger "$1" | jq -r 'select(.event == "choose" or .event == "raise" or .event == "lower"
-                                 or .event == "floor_raise" or .event == "veto") | .to' | tail -n 1
+                                 or .event == "floor_raise" or .event == "veto"
+                                 or .event == "from_facts") | .to' | tail -n 1
 }
 kevents() { kledger "$1" | jq -r .event | tr '\n' ' ' | sed 's/ $//'; }
 kagree() {
@@ -1516,6 +2042,17 @@ kset() {
     RC=$?
     ERR=$(cat "$WORKDIR/stderr")
 }
+# kstart <session> [<koto init var>...]: a session at `work`, with the bound
+# recorded and impl_base at the repository's HEAD. An action runs in a cleared
+# environment, so the check's action names the scratch template for
+# set-from-facts's rebind in its own command line.
+kstart() {
+    local s="$1"
+    shift
+    koto init "$s" --template "$TPL" "$@" >/dev/null 2>&1 || fail "$s: koto init failed"
+    tick "$s" '{"entry":"go"}'
+    git rev-parse HEAD | koto context add "$s" impl_base >/dev/null 2>&1
+}
 
 # engine_repo <name>: a fresh repository with impl_base at its first commit.
 engine_repo() {
@@ -1528,106 +2065,89 @@ engine_repo() {
     git add -A && git commit -q -m init
 }
 
-echo "--- engine: choose, rebind, and the light route"
+echo "--- engine: the level comes from the facts, with nothing submitted"
 
 S=rl-light
 engine_repo "$S"
 koto init "$S" --template "$TPL" >/dev/null 2>&1 || fail "$S: koto init failed"
 kset "$S" light --reason x
-expect_rc "set before the choice state's init ran" 1
+expect_rc "set before the bound is recorded" 1
 expect_out "it says no bound is recorded" "refused: no bound recorded yet"
-tick "$S" '{"entry":"choose"}'
-[ "$STATE" = review_level_choice ] && pass "with no level the run holds at the choice" || fail "the run is at [$STATE]"
-[ "$(kevents "$S")" = bound ] && pass "the choice state's action recorded the bound" || fail "events are [$(kevents "$S")]"
+tick "$S" '{"entry":"go"}'
+[ "$STATE" = work ] && pass "the bound state moves on without stopping" || fail "the run is at [$STATE]"
+[ "$(kevents "$S")" = bound ] && pass "the bound state's action recorded the bound" || fail "events are [$(kevents "$S")]"
 git rev-parse HEAD | koto context add "$S" impl_base >/dev/null 2>&1
 printf 'x\n' >> docs/readme.md && git commit -q -am "docs: one line"
-kset "$S" light --reason "one-line docs fix"
-expect_rc "set light on a live session" 0
+tick "$S" '{"work_status":"complete"}'
+[ "$STATE" = light_panel ] && pass "a one-line docs change reaches the light panel in the tick that enters the check" \
+    || fail "the run is at [$STATE] ($NEXT_OUT)"
+[ "$(kevents "$S")" = "bound from_facts check" ] && pass "the ledger holds from_facts and one check" \
+    || fail "events are [$(kevents "$S")]"
 [ "$(kvar "$S")" = light ] && pass "koto reports REVIEW_LEVEL rebound to light" || fail "koto's REVIEW_LEVEL is [$(kvar "$S")]"
-kagree "$S" "after choose"
-# A hand rebind past the ledger holds the check, naming both levels.
-koto init "$S" --template "$TPL" --attach-live --var REVIEW_LEVEL=full >/dev/null 2>&1
-tick "$S"
-[ "$STATE" = review_level_check ] && pass "a hand rebind holds the level check" || fail "the run is at [$STATE]"
-case "$NEXT_OUT" in
-    *"REVIEW_LEVEL is full but the ledger's last level is light"*) pass "the hold names both levels" ;;
-    *) fail "the hold doesn't name both levels: $NEXT_OUT" ;;
-esac
-kset "$S" light
-expect_rc "set back to the ledger's level" 0
-kagree "$S" "after clearing the hand rebind"
-tick "$S"
-[ "$STATE" = light_panel ] && pass "a light run under every threshold takes the light route" || fail "the run is at [$STATE]"
+kagree "$S" "after set-from-facts"
 
-echo "--- engine: the floor holds a light run until it is raised"
+echo "--- engine: a facts floor above the ceiling"
 
 S=rl-floor
 engine_repo "$S"
-koto init "$S" --template "$TPL" --var REVIEW_CEILING=light >/dev/null 2>&1 || fail "$S: koto init failed"
-tick "$S" '{"entry":"choose"}'
-git rev-parse HEAD | koto context add "$S" impl_base >/dev/null 2>&1
+kstart "$S" --var REVIEW_CEILING=light
 printf 'echo hi\n' >> scripts/run.sh && git commit -q -am "fix: script"
-kset "$S" light
-kagree "$S" "after choose under a light ceiling"
-tick "$S"
-[ "$STATE" = review_level_check ] && pass "a light run with a standard floor holds at the check" || fail "the run is at [$STATE]"
-case "$NEXT_OUT" in
-    *"below the facts floor standard (rule class:executable)"*) pass "the hold names the rule and the floor" ;;
-    *) fail "the hold doesn't name the rule: $NEXT_OUT" ;;
-esac
-tick "$S"
-[ "$(kevents "$S")" = "bound choose check" ] && pass "holding ticks at one head add no check lines" || fail "events are [$(kevents "$S")]"
-kset "$S" standard
-expect_rc "the raise to the floor above a light ceiling, no reason" 0
-kagree "$S" "after the floor raise"
-tick "$S"
-[ "$STATE" = standard_panels ] && pass "after the raise the next tick takes the standard route" || fail "the run is at [$STATE]"
-[ "$(kevents "$S")" = "bound choose check floor_raise breach check" ] \
-    && pass "the ledger holds floor_raise, breach, then a check at standard" || fail "events are [$(kevents "$S")]"
-[ "$(kledger "$S" | tail -n 1 | jq -c '[.level, .floor]')" = '["standard","standard"]' ] \
-    && pass "the last check is at standard" || fail "last line: $(kledger "$S" | tail -n 1)"
-kset "$S" light --reason "too much"
-expect_rc "lowering below the facts floor on a live session" 1
-kagree "$S" "after a refused lower"
+tick "$S" '{"work_status":"complete"}'
+[ "$STATE" = standard_panels ] && pass "a script change under a light ceiling takes the standard route" \
+    || fail "the run is at [$STATE] ($NEXT_OUT)"
+[ "$(kevents "$S")" = "bound from_facts breach check" ] && pass "the ledger records the breach" \
+    || fail "events are [$(kevents "$S")]"
+kagree "$S" "after a breach"
 
-echo "--- engine: full, and the unset route"
+echo "--- engine: a raise is kept, and the bound's floor holds"
 
 S=rl-full
 engine_repo "$S"
-koto init "$S" --template "$TPL" >/dev/null 2>&1
-tick "$S" '{"entry":"choose"}'
-git rev-parse HEAD | koto context add "$S" impl_base >/dev/null 2>&1
+kstart "$S"
+kset "$S" full --reason "touches the release path"
+expect_rc "a raise at work, before the check" 0
 printf 'x\n' >> docs/readme.md && git commit -q -am "docs: x"
-kset "$S" full
-tick "$S"
-[ "$STATE" = full_panels ] && pass "full takes the full route" || fail "the run is at [$STATE]"
+tick "$S" '{"work_status":"complete"}'
+[ "$STATE" = full_panels ] && pass "the raise takes the full route over a light facts floor" || fail "the run is at [$STATE]"
+[ "$(kevents "$S")" = "bound choose check" ] && pass "a kept raise adds no from_facts line" || fail "events are [$(kevents "$S")]"
 
-S=rl-unset
+S=rl-bound
 engine_repo "$S"
-koto init "$S" --template "$TPL" >/dev/null 2>&1
-git rev-parse HEAD | koto context add "$S" impl_base >/dev/null 2>&1
+kstart "$S" --var REVIEW_FLOOR=standard
 printf 'x\n' >> docs/readme.md && git commit -q -am "docs: x"
-tick "$S" '{"entry":"skip"}'
-[ "$STATE" = unset_panels ] && pass "an unset level takes the unset route" || fail "the run is at [$STATE]"
-[ "$(kevents "$S")" = unset ] && pass "the ledger records unset" || fail "events are [$(kevents "$S")]"
+tick "$S" '{"work_status":"complete"}'
+[ "$STATE" = standard_panels ] && pass "the bound's floor lifts a light change to standard" || fail "the run is at [$STATE]"
+[ "$(kledger "$S" | jq -r 'select(.event == "from_facts") | .source')" = bound ] \
+    && pass "the from_facts line names the bound" || fail "ledger: $(kevents "$S")"
+
+echo "--- engine: a hand rebind can't steer the check"
+
+S=rl-hand
+engine_repo "$S"
+kstart "$S"
+koto init "$S" --template "$TPL" --attach-live --var REVIEW_LEVEL=full >/dev/null 2>&1
+printf 'x\n' >> docs/readme.md && git commit -q -am "docs: x"
+tick "$S" '{"work_status":"complete"}'
+[ "$STATE" = light_panel ] && pass "the check routes on the ledger, not on a hand-rebound variable" \
+    || fail "the run is at [$STATE] ($NEXT_OUT)"
+kagree "$S" "after the check rebound the variable"
 
 echo "--- engine: a step on a shared branch"
 
 # The action passes SHARED_BRANCH through. An earlier step's template commit
-# sits behind impl_base, so a light run whose own commit is one docs line
-# takes the light route; the cases above, with SHARED_BRANCH unset, are the
-# empty value reaching the script as "".
+# sits behind impl_base, so a run whose own commit is one docs line takes the
+# light route; the cases above, with SHARED_BRANCH unset, are the empty value
+# reaching the script as "".
 S=rl-shared
 engine_repo "$S"
 git checkout -q -b feat/plan
 koto init "$S" --template "$TPL" --var SHARED_BRANCH=feat/plan >/dev/null 2>&1 || fail "$S: koto init failed"
-tick "$S" '{"entry":"choose"}'
+tick "$S" '{"entry":"go"}'
 mkdir -p skills/x/koto-templates && seq 1 500 > skills/x/koto-templates/x.md
 git add -A && git commit -q -m "feat: an earlier step"
 git rev-parse HEAD | koto context add "$S" impl_base >/dev/null 2>&1
 printf 'x\n' >> docs/readme.md && git commit -q -am "docs: this step"
-kset "$S" light
-tick "$S"
+tick "$S" '{"work_status":"complete"}'
 [ "$STATE" = light_panel ] && pass "a shared-branch step floors on its own commit through the real action" \
     || fail "the run is at [$STATE] ($NEXT_OUT)"
 GOT=$(koto context get "$S" review_facts.json 2>/dev/null | jq -c '[.base_source, .shared_branch, .floor]')
@@ -1637,27 +2157,27 @@ GOT=$(koto context get "$S" review_facts.json 2>/dev/null | jq -c '[.base_source
 echo "--- engine: report"
 
 cd "$WORKDIR/eng-rl-light" || exit 1
-OUT=$("$RL" report rl-light rl-floor rl-unset 2>"$WORKDIR/stderr"); RC=$?
+OUT=$("$RL" report rl-light rl-floor rl-full 2>"$WORKDIR/stderr"); RC=$?
 expect_rc "report on real sessions" 0
-[ "$(printf '%s\n' "$OUT" | sed -n 2p | cut -f1-5)" = "$(printf 'rl-light\tlight\tlight\t-\t-')" ] \
-    && pass "the light run reports chosen and final light" || fail "row is [$(printf '%s\n' "$OUT" | sed -n 2p)]"
-[ "$(printf '%s\n' "$OUT" | sed -n 3p | cut -f1-10)" = "$(printf 'rl-floor\tlight\tstandard\t-\tlight\t0\t0\t1\t0\t1')" ] \
-    && pass "the floor run reports final standard, the ceiling, one floor raise and one breach" \
+[ "$(printf '%s\n' "$OUT" | sed -n 2p | cut -f1-5)" = "$(printf 'rl-light\t-\tlight\t-\t-')" ] \
+    && pass "the light run reports no choice and final light" || fail "row is [$(printf '%s\n' "$OUT" | sed -n 2p)]"
+[ "$(printf '%s\n' "$OUT" | sed -n 3p | cut -f1-10)" = "$(printf 'rl-floor\t-\tstandard\t-\tlight\t0\t0\t0\t0\t1')" ] \
+    && pass "the floor run reports final standard, the ceiling and one breach" \
     || fail "row is [$(printf '%s\n' "$OUT" | sed -n 3p)]"
-[ "$(printf '%s\n' "$OUT" | sed -n 4p | cut -f1-3)" = "$(printf 'rl-unset\t-\t-')" ] \
-    && pass "the unset run has a ledger but no choice and no final level" || fail "row is [$(printf '%s\n' "$OUT" | sed -n 4p)]"
+[ "$(printf '%s\n' "$OUT" | sed -n 4p | cut -f1-3)" = "$(printf 'rl-full\tfull\tfull')" ] \
+    && pass "the raised run reports its choice and final full" || fail "row is [$(printf '%s\n' "$OUT" | sed -n 4p)]"
 OUT=$("$RL" report 2>/dev/null)
 N=$(printf '%s\n' "$OUT" | grep -c '^rl-')
-[ "$N" = 5 ] && pass "report with no session lists every work-on session koto reports" || fail "report listed $N sessions: $OUT"
+[ "$N" = 6 ] && pass "report with no session lists every work-on session koto reports" || fail "report listed $N sessions: $OUT"
 
 echo "--- engine: every ledger line is well-formed"
 
 BAD=0
-for s in rl-light rl-floor rl-full rl-unset rl-shared; do
+for s in rl-light rl-floor rl-full rl-bound rl-hand rl-shared; do
     while IFS= read -r l; do
         printf '%s\n' "$l" | jq -e '
             (.ts | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
-            and (.event | IN("bound","choose","raise","lower","floor_raise","veto","breach","check","unset"))
+            and (.event | IN("bound","from_facts","choose","raise","lower","floor_raise","veto","breach","check","unset"))
         ' >/dev/null 2>&1 || BAD=$((BAD + 1))
     done <<EOF
 $(kledger "$s")

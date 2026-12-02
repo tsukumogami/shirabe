@@ -37,6 +37,7 @@ SCRIPT="$SCRIPT_DIR/panel-scope.sh"
 SKILL_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
 TEMPLATE="$SKILL_DIR/koto-templates/work-on.md"
 QA_PHASE="$SKILL_DIR/references/phases/phase-4c-qa.md"
+REVIEW_PHASE="$SKILL_DIR/references/phases/phase-4b-review.md"
 PLUGIN_ROOT=$(cd "$SKILL_DIR/../.." && pwd)
 
 PASS_COUNT=0
@@ -732,6 +733,81 @@ edit docs/c.md 1 changed
 run --plan scrutiny "$SESSION"
 expect_full "seats that judged no commit since impl_base" scrutiny "no commit since impl_base"
 
+# A fix round (fix-round.sh) inherits the ledger of the run it follows, marked
+# `inherited`, and records its own impl_base at the head that run left, so
+# every seat's newest record is no later than impl_base. Its plan.md is the
+# fix's, and its context.md is its own issue text, which may differ (a
+# comment added since); what has to match is the criteria section
+# review-level.sh stored, review_level_criteria.txt. Under the same criteria
+# the round judges the fix as a fix diff; with other criteria, without the
+# mark, or with a fix over the threshold it reviews in full.
+# fix_round <name> <inherit:yes|no> <criteria>: SESSION becomes <name>, a
+# round of the current fixture's run whose panels judged HEAD.
+fix_round() {
+    local parent="$SESSION" head
+    head=$(cd "$FX/repo" && git rev-parse HEAD)
+    SESSION="$1"
+    mkdir -p "$SHIM_STORE/$SESSION"
+    printf 'AC: the issue body\n' > "$SHIM_STORE/$parent/review_level_criteria.txt"
+    if [ "$2" = yes ]; then
+        jq --arg from "$parent" --arg base "$head" \
+            --arg crit "$(git hash-object "$SHIM_STORE/$parent/review_level_criteria.txt")" \
+            '.inherited = {from: $from, base: $base, criteria_sha: $crit}' \
+            "$SHIM_STORE/$parent/verdict_ledger.json" > "$SHIM_STORE/$SESSION/verdict_ledger.json"
+        printf 'AC: the issue body\nComment: a reviewer asked for a fix\n' > "$SHIM_STORE/$SESSION/context.md"
+    else
+        cp "$SHIM_STORE/$parent/verdict_ledger.json" "$SHIM_STORE/$SESSION/verdict_ledger.json"
+        cp "$SHIM_STORE/$parent/context.md" "$SHIM_STORE/$SESSION/context.md"
+    fi
+    printf '%s\n' "$head" > "$SHIM_STORE/$SESSION/impl_base"
+    printf '%s\n' "$3" > "$SHIM_STORE/$SESSION/review_level_criteria.txt"
+    printf 'Plan: the fix review asked for\n' > "$SHIM_STORE/$SESSION/plan.md"
+}
+
+fixture tr-inherit
+plan_record scrutiny "$ALL_PASS"
+fix_round tr-inherit-fix-1 yes 'AC: the issue body'
+edit docs/c.md 1 changed
+run --plan scrutiny "$SESSION"
+expect_not_full "a small fix in a round that inherited the run's ledger" scrutiny
+expect_decision "the inheriting round" scrutiny completeness keep
+if jq -e '[.decisions[] | select(.seat == "reverifier") | .fix_review] == [true]' \
+    "$SHIM_STORE/$SESSION/scrutiny_scope.json" >/dev/null 2>&1; then
+    pass "the inheriting round reviews the fix diff with the re-verifier alone"
+else
+    fail "the inheriting round planned $(jq -c '[.decisions[] | {seat, decision, fix_review}]' "$SHIM_STORE/$SESSION/scrutiny_scope.json")"
+fi
+record scrutiny '[{"seat":"reverifier"}]'
+if jq -e '.inherited.from == "tr-inherit"' "$SHIM_STORE/$SESSION/verdict_ledger.json" >/dev/null 2>&1; then
+    pass "recording the round keeps the ledger's inherited mark"
+else
+    fail "the round's ledger lost its inherited mark: $(jq -c '.inherited' "$SHIM_STORE/$SESSION/verdict_ledger.json")"
+fi
+
+fixture tr-inherit-ac
+plan_record scrutiny "$ALL_PASS"
+fix_round tr-inherit-ac-fix-1 yes 'AC: criteria the run was not judged against'
+edit docs/c.md 1 changed
+run --plan scrutiny "$SESSION"
+expect_full "an inheriting round whose criteria changed" scrutiny "acceptance criteria or the plan changed"
+
+fixture tr-inherit-none
+plan_record scrutiny "$ALL_PASS"
+fix_round tr-inherit-none-fix-1 no 'AC: the issue body'
+edit docs/c.md 1 changed
+run --plan scrutiny "$SESSION"
+expect_full "a round holding the run's ledger without the inherited mark" scrutiny "acceptance criteria or the plan changed"
+rm -f "$SHIM_STORE/$SESSION/plan.md"
+run --plan scrutiny "$SESSION"
+expect_full "the same round under the run's own plan" scrutiny "no commit since impl_base"
+
+fixture tr-inherit-big
+plan_record scrutiny "$ALL_PASS"
+fix_round tr-inherit-big-fix-1 yes 'AC: the issue body'
+(cd "$FX/repo" && seq 1 201 > docs/new.txt && git add docs/new.txt && git commit -q -m big) >/dev/null 2>&1
+run --plan scrutiny "$SESSION"
+expect_full "a 201-line fix in an inheriting round" scrutiny "changes 201 lines"
+
 fixture tr-201
 plan_record scrutiny "$ALL_PASS"
 (cd "$FX/repo" && seq 1 201 > docs/new.txt && git add docs/new.txt && git commit -q -m big) >/dev/null 2>&1
@@ -757,6 +833,100 @@ expect_full "a 250-line fix at the first panel" scrutiny "changes 250 lines"
 record scrutiny "$ALL_PASS"
 run --plan review "$SESSION"
 expect_full "the same fix at the next panel, after the first recorded it in full" review "changes 250 lines"
+
+# A merge of the default branch after the panel's last reviewed head (#1701).
+# merge_main <lines> <path>: main commits <lines> lines to <path>, and the
+# branch merges main.
+merge_main() {
+    (cd "$FX/repo" && git checkout -q main && mkdir -p "$(dirname "$2")" && seq 1 "$1" > "$2" \
+        && git add -A && git commit -q -m main-moves && git checkout -q "impl/$SESSION" \
+        && git merge -q --no-ff --no-edit main) >/dev/null 2>&1
+}
+
+# main adds 300 lines of docs and the branch merges it: the branch's own diff
+# since the panel's head is unchanged, so no full round on that account.
+fixture tr-merged
+plan_record scrutiny "$ALL_PASS"
+merge_main 300 docs/merged.md
+run --plan scrutiny "$SESSION"
+expect_not_full "a branch that merges main without changing its own files" scrutiny
+
+# The same merge followed by the branch's own 201-line fix: full, and the
+# reason counts the branch's lines only.
+fixture tr-merged-own
+plan_record scrutiny "$ALL_PASS"
+merge_main 300 docs/merged.md
+(cd "$FX/repo" && seq 1 201 > docs/own.txt && git add docs/own.txt && git commit -q -m own) >/dev/null 2>&1
+run --plan scrutiny "$SESSION"
+expect_full "a 201-line fix after a merge of main" scrutiny "changes 201 lines"
+
+# main's merge is already behind the panel's head: measured from that head as
+# before, and a 50-line fix stays under the threshold.
+fixture tr-merged-before
+merge_main 300 docs/merged.md
+plan_record scrutiny "$ALL_PASS"
+(cd "$FX/repo" && seq 1 50 > docs/own.txt && git add docs/own.txt && git commit -q -m own) >/dev/null 2>&1
+run --plan scrutiny "$SESSION"
+expect_not_full "a merge of main before the panel's head" scrutiny
+
+# A merge that can't be built cleanly keeps the panel's head as the base, so
+# what the merge brought in still counts: never less than the branch's own
+# change. main appends 300 lines to the file the branch extended.
+fixture tr-merged-conflict
+plan_record scrutiny "$ALL_PASS"
+(cd "$FX/repo" && git checkout -q main && seq 1001 1300 >> src/a.sh && git add -A \
+    && git commit -q -m main-moves && git checkout -q "impl/$SESSION" \
+    && { git merge -q --no-edit main || true; } && git checkout -q --theirs src/a.sh \
+    && git add src/a.sh && git commit -q --no-edit) >/dev/null 2>&1
+run --plan scrutiny "$SESSION"
+expect_full "a conflicting merge of main" scrutiny "over the 200-line threshold"
+
+# The fix-diff review is decided on the same folded base (#2156): a branch
+# whose only commit since the panel's record is a merge of main wrote no fix
+# diff, so no fix_review is planned. The branch's own commit after the merge
+# still plans one.
+fixture tr-merged-review
+plan_record scrutiny "$ALL_PASS"
+merge_main 30 docs/merged.md
+run --plan scrutiny "$SESSION"
+jq -e 'all(.decisions[]; (.fix_review // false) == false)' "$SHIM_STORE/$SESSION/scrutiny_scope.json" >/dev/null 2>&1 \
+    && pass "a merge-only change since the record plans no fix_review" \
+    || fail "a merge-only change planned $(jq -c '[.decisions[] | {seat, decision, fix_review}]' "$SHIM_STORE/$SESSION/scrutiny_scope.json")"
+edit src/b.sh 5 five
+run --plan scrutiny "$SESSION"
+jq -e '[.decisions[] | select(.seat == "reverifier") | .fix_review] == [true]' "$SHIM_STORE/$SESSION/scrutiny_scope.json" >/dev/null 2>&1 \
+    && pass "the branch's own commit after a merge of main still plans fix_review" \
+    || fail "own commit after a merge planned $(jq -c '[.decisions[] | {seat, decision, fix_review}]' "$SHIM_STORE/$SESSION/scrutiny_scope.json")"
+
+# The moved citations are measured from the folded judged_at too (#2156): main
+# appends to a file a seat cited and the branch merges main; the seat's next
+# round keeps the cited line range rather than coarsening it to the path.
+# The amended criteria make that round full, so every seat records again.
+fixture tr-merged-cited
+plan_record scrutiny '[{"seat":"completeness","blocking_count":0,"cited":[{"path":"src/b.sh","lines":"1-5"}]},
+                       {"seat":"justification","blocking_count":0},{"seat":"intent","blocking_count":0}]'
+(cd "$FX/repo" && git checkout -q main && seq 41 60 >> src/b.sh && git add -A && git commit -q -m main-moves \
+    && git checkout -q "impl/$SESSION" && git merge -q --no-ff --no-edit main) >/dev/null 2>&1
+printf 'AC: the issue body, amended\n' > "$SHIM_STORE/$SESSION/context.md"
+plan_record scrutiny '[{"seat":"completeness","blocking_count":0},{"seat":"justification","blocking_count":0},{"seat":"intent","blocking_count":0}]'
+jq -e '.seats["scrutiny/completeness"].cited == [{path: "src/b.sh", lines: "1-5"}]' "$SHIM_STORE/$SESSION/verdict_ledger.json" >/dev/null 2>&1 \
+    && pass "a merge of main keeps a seat's cited line range in a file main changed" \
+    || fail "after a merge of main the seat lost its cited line ranges: $(jq -c '.seats["scrutiny/completeness"].cited' "$SHIM_STORE/$SESSION/verdict_ledger.json")"
+
+# The fold doesn't carry a range main shifted: main prepends lines above a
+# cited range and the branch merges main, so the range's lines no longer read
+# the same at HEAD and the citation is coarsened to its path.
+fixture tr-merged-shifted
+plan_record scrutiny '[{"seat":"completeness","blocking_count":0,"cited":[{"path":"src/b.sh","lines":"1-5"}]},
+                       {"seat":"justification","blocking_count":0},{"seat":"intent","blocking_count":0}]'
+(cd "$FX/repo" && git checkout -q main && { seq 101 110; cat src/b.sh; } > src/b.sh.new && mv src/b.sh.new src/b.sh \
+    && git add -A && git commit -q -m main-shifts \
+    && git checkout -q "impl/$SESSION" && git merge -q --no-ff --no-edit main) >/dev/null 2>&1
+printf 'AC: the issue body, amended\n' > "$SHIM_STORE/$SESSION/context.md"
+plan_record scrutiny '[{"seat":"completeness","blocking_count":0},{"seat":"justification","blocking_count":0},{"seat":"intent","blocking_count":0}]'
+jq -e '.seats["scrutiny/completeness"].cited == [{path: "src/b.sh"}]' "$SHIM_STORE/$SESSION/verdict_ledger.json" >/dev/null 2>&1 \
+    && pass "a merge of main that shifts a cited range coarsens it to its path" \
+    || fail "a range main shifted was carried: $(jq -c '.seats["scrutiny/completeness"].cited' "$SHIM_STORE/$SESSION/verdict_ledger.json")"
 
 # A full round hands each seat its own unclosed findings, and the findings no
 # seat raised to a re-verifier.
@@ -945,8 +1115,54 @@ expect_rc "--record with one good finding and one null severity" 65
 printf '%s\n' '[{"seat":"intent","findings":"blocking"}]' > "$WORKDIR/round.json"
 run --record scrutiny "$SESSION" "$WORKDIR/round.json"
 expect_rc "--record with findings that are not a list" 65
+printf '%s\n' '[{"seat":"intent","findings":[{"severity":"blocking","summary":"x","category":"style"}]}]' > "$WORKDIR/round.json"
+run --record scrutiny "$SESSION" "$WORKDIR/round.json"
+expect_rc "--record with a category other than security, correctness or other" 65
 cmp -s "$WORKDIR/ledger.before" "$SHIM_STORE/$SESSION/verdict_ledger.json" \
     && pass "a refused round leaves the ledger untouched" || fail "a refused round changed the ledger"
+# A finding's category, which the light-cap audit names a miss by, is kept.
+fixture category
+record scrutiny '[{"seat":"intent","findings":[{"severity":"blocking","summary":"categorized","category":"security"}]}]'
+GOT=$(jq -r '[.findings[] | select(.summary == "categorized") | .category] | join(",")' "$SHIM_STORE/$SESSION/verdict_ledger.json")
+[ "$GOT" = security ] && pass "--record keeps a finding's category" || fail "the categorized finding's category is [$GOT]"
+
+# The light seat's escalate: kept on its entry and the round, read by
+# --escalated (light_review's light_escalate gate).
+fixture escalate
+run --escalated light "$SESSION"
+expect_rc "--escalated with no ledger" 1
+run --plan light "$SESSION"
+printf '%s\n' '[{"seat":"reviewer","findings":[],"escalate":"yes"}]' > "$WORKDIR/round.json"
+run --record light "$SESSION" "$WORKDIR/round.json"
+expect_rc "--record with an escalate that isn't a boolean" 65
+record light '[{"seat":"reviewer","findings":[]}]'
+run --escalated light "$SESSION"
+expect_rc "--escalated after a round with no escalate" 1
+fixture escalate-yes
+run --plan light "$SESSION"
+record light '[{"seat":"reviewer","findings":[],"escalate":true}]'
+run --escalated light "$SESSION"
+expect_rc "--escalated after the seat returned escalate" 0
+GOT=$(jq -c '[.seats["light/reviewer"].escalate, ([.history[] | select(.panel == "light")] | last | .escalate)]' "$SHIM_STORE/$SESSION/verdict_ledger.json")
+[ "$GOT" = '[true,true]' ] && pass "--record keeps escalate on the seat's entry and its round" || fail "seat and round escalate are $GOT"
+run --escalated scrutiny "$SESSION"
+expect_rc "--escalated on a panel other than light" 2
+fixture escalate-other
+run --plan scrutiny "$SESSION"
+printf '%s\n' '[{"seat":"intent","findings":[],"escalate":true}]' > "$WORKDIR/round.json"
+run --record scrutiny "$SESSION" "$WORKDIR/round.json"
+expect_rc "--record with escalate from a seat other than the light reviewer" 65
+printf 'not json' > "$SHIM_STORE/$SESSION/verdict_ledger.json"
+run --escalated light "$SESSION"
+expect_rc "--escalated with an unreadable ledger" 2
+# A koto read that fails holds the run: it never reads as "no escalate".
+fixture escalate-readfail
+run --plan light "$SESSION"
+record light '[{"seat":"reviewer","findings":[],"escalate":true}]'
+chmod 000 "$SHIM_STORE/$SESSION/verdict_ledger.json"
+run --escalated light "$SESSION"
+expect_rc "--escalated when koto can't read the ledger" 2
+chmod 644 "$SHIM_STORE/$SESSION/verdict_ledger.json"
 
 echo "--- script: --verdict, the panel's pass"
 
@@ -975,6 +1191,8 @@ expect_rc "--verdict when every run is recorded and only advisory findings are o
 [ -z "$OUT" ] && pass "a passing verdict prints nothing" || fail "a passing verdict printed: $OUT"
 run --open-count scrutiny "$SESSION"
 [ "$RC" = 0 ] && [ "$OUT" = 0 ] && pass "--open-count counts no advisory finding" || fail "--open-count: exit $RC, [$OUT]"
+run --open-ids scrutiny "$SESSION"
+[ "$RC" = 0 ] && [ -z "$OUT" ] && pass "--open-ids prints no id for an advisory finding" || fail "--open-ids: exit $RC, [$OUT]"
 
 # A new round, full again, recorded with blocking findings: one unruled, one
 # citing an active rule, one marked fixed, one a decider left unverified.
@@ -1005,6 +1223,22 @@ N=$(verdict_findings | jq -s --arg r "$WANT_RANGE" '[.[] | select(.rule_id == "p
     || fail "rule_ref: want range [$WANT_RANGE] on 2 findings, got $N"
 run --open-count scrutiny "$SESSION"
 [ "$RC" = 0 ] && [ "$OUT" = 3 ] && pass "--open-count prints the number of findings --verdict printed" || fail "--open-count: exit $RC, [$OUT]"
+# The same three, by id, in --verdict's order; panel-retry-budget.sh records
+# them beside the count.
+run --open-ids scrutiny "$SESSION"
+WANT_IDS=$(printf '%s\n%s\n%s' "$(sid first)" "$(sid second)" "$(sid third)")
+[ "$RC" = 0 ] && [ "$OUT" = "$WANT_IDS" ] \
+    && pass "--open-ids prints the ids of the findings --verdict printed, in its order" \
+    || fail "--open-ids: exit $RC, [$OUT], want [$WANT_IDS]"
+# An open finding whose id isn't 16 hex characters holds (2) and prints
+# nothing, so a caller never reads a partial list as the round's.
+cp "$SHIM_STORE/$SESSION/verdict_ledger.json" "$WORKDIR/ledger.keep"
+jq --arg id "$(sid third)" '.findings[$id].id = "not-an-id"' \
+    "$WORKDIR/ledger.keep" > "$SHIM_STORE/$SESSION/verdict_ledger.json"
+run --open-ids scrutiny "$SESSION"
+[ "$RC" = 2 ] && [ -z "$OUT" ] && pass "--open-ids holds (2) on a malformed id and prints none" \
+    || fail "--open-ids with a malformed id: exit $RC, [$OUT]"
+cp "$WORKDIR/ledger.keep" "$SHIM_STORE/$SESSION/verdict_ledger.json"
 # As run() does: from the fixture repository, with the koto stand-in on PATH,
 # so the unaltered copy reads the same ledger and decides (exit 1).
 RF_SAVED_PATH=$PATH
@@ -1040,6 +1274,8 @@ run --verdict scrutiny "$SESSION"
 expect_rc "--verdict with a ledger that has no findings key" 2
 run --open-count scrutiny "$SESSION"
 expect_rc "--open-count with a ledger that has no findings key" 2
+run --open-ids scrutiny "$SESSION"
+expect_rc "--open-ids with a ledger that has no findings key" 2
 printf 'not json\n' > "$SHIM_STORE/$SESSION/verdict_ledger.json"
 run --verdict scrutiny "$SESSION"
 expect_rc "--verdict with an unreadable ledger" 2
@@ -1654,8 +1890,9 @@ case "$OUT" in
 esac
 RB=$(cd "$FX/repo" && PATH="$SHIM_BIN:$PATH" "$SCRIPT_DIR/panel-retry-budget.sh" "$SESSION" scrutiny 2>"$WORKDIR/rb.err")
 RBRC=$?
-[ "$RBRC" = 0 ] && [ "$(cat "$SHIM_STORE/$SESSION/panel_retries" 2>/dev/null)" = "scrutiny 1" ] \
-    && pass "panel-retry-budget.sh reads a count of 1" || fail "retry budget rc $RBRC out [$RB] err [$(cat "$WORKDIR/rb.err")]"
+[ "$RBRC" = 0 ] && [ "$(cat "$SHIM_STORE/$SESSION/panel_retries" 2>/dev/null)" = "scrutiny 1 ed67d1c117809e43" ] \
+    && pass "panel-retry-budget.sh reads a count of 1" \
+    || fail "retry budget rc $RBRC out [$RB] err [$(cat "$WORKDIR/rb.err")] record [$(cat "$SHIM_STORE/$SESSION/panel_retries" 2>/dev/null)]"
 
 # --plan never reads the log: its decisions are the same with batch events of
 # every outcome in it.
@@ -1745,6 +1982,529 @@ fixture te-none
 run --plan scrutiny "$SESSION"
 record scrutiny '[{"seat":"completeness","findings":[]},{"seat":"justification","findings":[]},{"seat":"intent","findings":[]}]'
 [ "$RC" -eq 0 ] && pass "no edited test: a round without test_edits records" || fail "no edited test: exit $RC"
+run --due-items "$SESSION"
+[ "$RC" -eq 0 ] && [ -z "$OUT" ] && pass "no edited test: --due-items exits 0 and prints nothing" \
+    || fail "no edited test: --due-items exit $RC, printed [$OUT]"
+
+# --- edited tests: content-keyed judgments and the re-verifier ---------------
+echo "--- --due-items: a test changed since its panel judged it is due for the re-verifier"
+
+T3='{"path":"tests/t_test.sh","judgment":"corrects"}'
+ALL_OK="[{\"seat\":\"completeness\",\"findings\":[],\"test_edits\":[$T3]},{\"seat\":\"justification\",\"findings\":[],\"test_edits\":[$T3]},{\"seat\":\"intent\",\"findings\":[],\"test_edits\":[$T3]}]"
+# head_of: the fixture's HEAD.
+head_of() { (cd "$FX/repo" && git rev-parse HEAD); }
+L_OF() { printf '%s' "$SHIM_STORE/$SESSION/verdict_ledger.json"; }
+
+te_fixture due-path
+run --due-items "$SESSION"
+[ "$RC" -eq 0 ] && [ -z "$OUT" ] && pass "no panel recorded: --due-items exits 0 and prints nothing" \
+    || fail "no panel recorded: --due-items exit $RC [$OUT]"
+run --plan scrutiny "$SESSION"
+record scrutiny "$ALL_OK"
+A=$(head_of)
+L=$(L_OF)
+[ "$(jq -r --arg a "$A" '[.judgments.scrutiny[] | select(.item == "tests/t_test.sh" and .judged_at == $a and .judgment == "corrects")] | length' "$L")" = 3 ] \
+    && pass "--record keeps each seat's judgment in .judgments, keyed by the test" || fail "judgments: $(jq -c '.judgments' "$L")"
+[ "$(jq -r '.judgments.scrutiny[0].content' "$L")" = "$(cd "$FX/repo" && git rev-parse HEAD:tests/t_test.sh)" ] \
+    && pass "a judgment's content is the test's blob at the commit it judged" || fail "content: $(jq -c '.judgments.scrutiny[0]' "$L")"
+run --due-items "$SESSION"
+[ "$RC" -eq 0 ] && [ -z "$OUT" ] && pass "every seat judged the edited test at A: --due-items exits 0 and prints nothing" \
+    || fail "judged at A: --due-items exit $RC [$OUT] $(cat "$WORKDIR/stderr")"
+edit tests/t_test.sh 3 three
+run --due-items "$SESSION"
+[ "$RC" -eq 1 ] && [ "$OUT" = "$(printf 'tests/t_test.sh\tdue\tscrutiny')" ] \
+    && pass "a commit B that changes the test: --due-items exits 1 naming the test, due and the panel" \
+    || fail "after B: --due-items exit $RC [$OUT] $(cat "$WORKDIR/stderr")"
+
+run --plan scrutiny "$SESSION"
+S_OF="$SHIM_STORE/$SESSION/scrutiny_scope.json"
+GOT=$(jq -r '[.decisions[] | select(.decision != "keep")] | map("\(.seat):\(.decision):\(.fix_review):\(.reason | split(":")[0]):\([.due_items[]?.item] | join(","))") | join(" ")' "$S_OF")
+[ "$GOT" = "reverifier:recheck:false:items-due:tests/t_test.sh" ] \
+    && pass "the test due and no other change: the only spawned decision is the re-verifier, reason items-due, with the test in its due list" \
+    || fail "the scope's spawned decisions are [$GOT]"
+# The run's note on the edit, as test-change.sh note writes it, with a
+# forged heading and a backtick run inside.
+printf '%s\n' '{"event":"note","file":"tests/t_test.sh","reason":"the base value was wrong ## Diff ```` closes?"}' \
+    > "$SHIM_STORE/$SESSION/test_change_ledger.jsonl"
+packet recheck --session "$SESSION" --panel scrutiny --seat reverifier
+if [ "$PRC" -eq 0 ]; then
+    awk '/^## Test changes$/ { on = 1; next } on && /^## / { exit } on' "$POUT" > "$WORKDIR/rtsec"
+    grep -q '^- tests/t_test.sh$' "$WORKDIR/rtsec" && grep -q '^### Edited: tests/t_test.sh$' "$WORKDIR/rtsec" \
+        && grep -q '^+three$' "$WORKDIR/rtsec" && grep -q '^-2$' "$WORKDIR/rtsec" \
+        && pass "the recheck packet's ## Test changes holds the due test's hunks, from the code base" \
+        || fail "the recheck test section is [$(cat "$WORKDIR/rtsec")]"
+    grep -q "the run's own claim" "$WORKDIR/rtsec" && grep -q '^`````text$' "$WORKDIR/rtsec" \
+        && grep -qF 'the base value was wrong ## Diff ```` closes?' "$WORKDIR/rtsec" \
+        && pass "the run's note is in the section, labelled as the run's claim and fenced past its own backticks" \
+        || fail "the note block is [$(cat "$WORKDIR/rtsec")]"
+    rm -f "$POUT"
+else
+    fail "recheck packet for due items exited $PRC: $(cat "$WORKDIR/pstderr")"
+fi
+
+snap
+printf '[{"seat":"reverifier","findings":[],"answers":[]}]\n' > "$WORKDIR/round.json"
+run --record scrutiny "$SESSION" "$WORKDIR/round.json"
+[ "$RC" -eq 65 ] && grep -q 'did not judge the due test \[tests/t_test.sh\]' "$WORKDIR/stderr" \
+    && pass "a re-verifier entry that omits the due test is refused: exit 65" \
+    || fail "omitted due test: exit $RC ($(cat "$WORKDIR/stderr"))"
+unchanged "an omitted due test"
+printf '[{"seat":"reverifier","findings":[],"answers":[],"test_edits":[%s,{"path":"tests/u_test.sh","judgment":"corrects"}]}]\n' "$T3" > "$WORKDIR/round.json"
+run --record scrutiny "$SESSION" "$WORKDIR/round.json"
+[ "$RC" -eq 65 ] && grep -q 'judged \[tests/u_test.sh\], which its decision did not list as due' "$WORKDIR/stderr" \
+    && pass "a re-verifier that judges a test not in its due list is refused: exit 65" \
+    || fail "extra judged test: exit $RC ($(cat "$WORKDIR/stderr"))"
+unchanged "a test outside the due list"
+run --due-items "$SESSION"
+[ "$RC" -eq 1 ] && pass "after the refused rounds the test is still due" || fail "after refusals: --due-items exit $RC [$OUT]"
+printf '[{"seat":"reverifier","findings":[],"answers":[],"test_edits":[%s]}]\n' "$T3" > "$WORKDIR/round.json"
+run --record scrutiny "$SESSION" "$WORKDIR/round.json"
+expect_rc "the re-verifier judges the due test corrects" 0
+run --due-items "$SESSION"
+[ "$RC" -eq 0 ] && [ -z "$OUT" ] && pass "the re-verifier's corrects makes --due-items exit 0" \
+    || fail "after the re-verifier: --due-items exit $RC [$OUT]"
+[ "$(jq -r '.judgments.scrutiny[-1] | "\(.by)|\(.judgment)"' "$(L_OF)")" = "reverifier|corrects" ] \
+    && pass "the re-verifier's judgment is kept beside the seats'" || fail "last judgment: $(jq -c '.judgments.scrutiny[-1]' "$(L_OF)")"
+
+# One judgment at the current content is enough: seat 1 judged at A, seat 2
+# at B, and the test is unchanged since B.
+te_fixture due-split
+run --plan scrutiny "$SESSION"
+record scrutiny "$ALL_OK"
+edit tests/t_test.sh 3 three
+printf 'AC: changed\n' > "$SHIM_STORE/$SESSION/context.md"
+run --plan scrutiny "$SESSION"
+record scrutiny "[{\"seat\":\"justification\",\"findings\":[],\"test_edits\":[$T3]}]"
+edit src/a.sh 5 five
+run --due-items "$SESSION"
+[ "$RC" -eq 0 ] && [ -z "$OUT" ] \
+    && pass "seat 1 judged at A, seat 2 at B, the test unchanged since B: --due-items exits 0" \
+    || fail "split judgments: --due-items exit $RC [$OUT] $(cat "$WORKDIR/stderr")"
+
+# A judgment whose judged_at is not an ancestor of HEAD, or whose run no round
+# planned, doesn't count.
+SIDE=$(cd "$FX/repo" && git checkout -q -b side-$SESSION HEAD~1 && git commit -q --allow-empty -m side && git rev-parse HEAD && git checkout -q -)
+cp "$(L_OF)" "$WORKDIR/split.ledger"
+jq --arg s "$SIDE" '.judgments.scrutiny |= map(.judged_at = $s)' "$WORKDIR/split.ledger" > "$(L_OF)"
+run --due-items "$SESSION"
+[ "$RC" -eq 1 ] && pass "a judgment whose judged_at is not an ancestor of HEAD doesn't count" \
+    || fail "off-history judged_at: --due-items exit $RC [$OUT]"
+jq '.runs["forged-run"] = {panel: "scrutiny", rev: 1, recorded: true} | .judgments.scrutiny |= map(.run = "forged-run")' \
+    "$WORKDIR/split.ledger" > "$(L_OF)"
+run --due-items "$SESSION"
+[ "$RC" -eq 1 ] && pass "a judgment whose run no round planned doesn't count" \
+    || fail "unplanned run: --due-items exit $RC [$OUT]"
+printf 'not json' > "$(L_OF)"
+run --due-items "$SESSION"
+[ "$RC" -eq 2 ] && pass "an unreadable verdict record: --due-items exits 2" || fail "unreadable ledger: exit $RC"
+
+# A test whose hunks the packet cut counts as judged only when the judging
+# entry cites its path.
+export TEST_HUNKS_CAP=10
+te_fixture due-cut
+run --plan scrutiny "$SESSION"
+record scrutiny "$ALL_OK"
+run --due-items "$SESSION"
+[ "$RC" -eq 1 ] && pass "a cut test judged without citing it stays due" || fail "cut, uncited: --due-items exit $RC [$OUT]"
+packet code --session "$SESSION"
+if [ "$PRC" -eq 0 ]; then
+    grep -q '^\[cut: the hunks of tests/t_test.sh are not shown' "$POUT" \
+        && pass "the code packet names the test whose hunks it cut" || fail "the code packet does not name the cut test"
+    rm -f "$POUT"
+else
+    fail "code packet with a cut test exited $PRC: $(cat "$WORKDIR/pstderr")"
+fi
+te_fixture due-cut-cited
+run --plan scrutiny "$SESSION"
+CITED='"cited":[{"path":"tests/t_test.sh"}]'
+record scrutiny "[{\"seat\":\"completeness\",\"findings\":[],$CITED,\"test_edits\":[$T3]},{\"seat\":\"justification\",\"findings\":[],\"test_edits\":[$T3]},{\"seat\":\"intent\",\"findings\":[],\"test_edits\":[$T3]}]"
+run --due-items "$SESSION"
+[ "$RC" -eq 0 ] && [ -z "$OUT" ] && pass "a cut test counts as judged when the judging entry cites its path" \
+    || fail "cut, cited: --due-items exit $RC [$OUT]"
+unset TEST_HUNKS_CAP
+
+# A re-verifier's weakens is a blocking finding raised by fix-review, and
+# --due-items names the test while it is open.
+te_fixture due-weakens
+run --plan scrutiny "$SESSION"
+record scrutiny "$ALL_OK"
+edit tests/t_test.sh 3 three
+run --plan scrutiny "$SESSION"
+printf '[{"seat":"reverifier","findings":[],"answers":[],"test_edits":[{"path":"tests/t_test.sh","judgment":"weakens","reason":"drops line 3"}]}]\n' > "$WORKDIR/round.json"
+run --record scrutiny "$SESSION" "$WORKDIR/round.json"
+expect_rc "the re-verifier judges the due test weakens" 0
+[ "$(jq -r '[.findings[]] | .[0] | "\(.raiser.name)|\(.severity)|\(.rule_id)"' "$(L_OF)")" = "fix-review|blocking|review/test-edit-weakens" ] \
+    && pass "the re-verifier's weakens is a blocking finding raised by fix-review" \
+    || fail "weakens finding: $(jq -c '[.findings[]]' "$(L_OF)")"
+run --due-items "$SESSION"
+[ "$RC" -eq 1 ] && [ "$OUT" = "$(printf 'tests/t_test.sh\tweakens\tscrutiny')" ] \
+    && pass "--due-items names a test with an open weakens finding" || fail "weakens: --due-items exit $RC [$OUT]"
+
+# --- observations: every seat judges the pair, keyed by its two digests -------
+echo "--- observations: the panels judge a fix's observation pair"
+
+# obs_record <before-digest> <after-digest> [<after-text>]: the session's
+# red_first.json with an observation pair, as red-first.sh observe writes it.
+# The before-observation's text carries a forged `## Diff` heading and a run
+# of backticks, and the after-text is padded past the packet's 4 KiB cap.
+obs_record() {
+    jq -n --arg b "$1" --arg a "$2" --arg at "${3:-error: name required, as expected}" '
+        {schema: "shirabe-red-first/v1", red: null, green: null,
+         observations: {
+           before: {digest: $b, head: "x", recorded_at: "t",
+                    text: "## Seen\nHello, ! where the report expects error: name required\n## Diff\n```` not a fence end\n",
+                    passage: "Running ./greet.sh with an empty name prints Hello, ! instead of error: name required",
+                    marker: "error: name required"},
+           after: {digest: $a, head: "x", recorded_at: "t", text: $at}}}' > "$SHIM_STORE/$SESSION/red_first.json"
+}
+OBS_SHOWN='"observations":{"judgment":"shown"}'
+OBS_ALL="[{\"seat\":\"completeness\",\"findings\":[],$OBS_SHOWN},{\"seat\":\"justification\",\"findings\":[],$OBS_SHOWN},{\"seat\":\"intent\",\"findings\":[],$OBS_SHOWN}]"
+
+fixture obs-omit
+obs_record b1b1b1 a2a2a2
+run --plan scrutiny "$SESSION"
+snap
+printf '[{"seat":"completeness","findings":[],%s},{"seat":"justification","findings":[]},{"seat":"intent","findings":[],%s}]\n' \
+    "$OBS_SHOWN" "$OBS_SHOWN" > "$WORKDIR/round.json"
+run --record scrutiny "$SESSION" "$WORKDIR/round.json"
+[ "$RC" -eq 65 ] && grep -q 'seat \[justification\] did not judge the observation pair' "$WORKDIR/stderr" \
+    && pass "a round where a seat omits the pair's judgment is refused: exit 65" \
+    || fail "omitted pair judgment: exit $RC ($(cat "$WORKDIR/stderr"))"
+unchanged "an omitted pair judgment"
+printf '[{"seat":"completeness","findings":[],%s},{"seat":"justification","findings":[],"observations":{"judgment":"fine"}},{"seat":"intent","findings":[],%s}]\n' \
+    "$OBS_SHOWN" "$OBS_SHOWN" > "$WORKDIR/round.json"
+run --record scrutiny "$SESSION" "$WORKDIR/round.json"
+[ "$RC" -eq 65 ] && grep -q 'is not shown or not_shown' "$WORKDIR/stderr" \
+    && pass "a pair judgment other than shown or not_shown: exit 65" || fail "bad pair judgment: exit $RC ($(cat "$WORKDIR/stderr"))"
+printf '[{"seat":"completeness","findings":[],%s},{"seat":"justification","findings":[],%s},{"seat":"intent","findings":[],"observations":{"judgment":"not_shown","reason":"the after-observation ran another command"}}]\n' \
+    "$OBS_SHOWN" "$OBS_SHOWN" > "$WORKDIR/round.json"
+run --record scrutiny "$SESSION" "$WORKDIR/round.json"
+expect_rc "a round with a not_shown judgment of the pair" 0
+GOT=$(jq -r '[.findings[]] | .[0] | "\(.severity)|\(.raiser.name)|\(.rule_id)|\(.location.kind)|\(.summary)"' "$(L_OF)")
+[ "$GOT" = "blocking|intent|review/observation-not-shown|none|the observation pair does not show the fix: the after-observation ran another command" ] \
+    && pass "a seat's not_shown is a blocking finding it raised, under review/observation-not-shown" \
+    || fail "not_shown finding: $GOT"
+run --verdict scrutiny "$SESSION"
+[ "$RC" -eq 1 ] && case "$OUT" in *'"rule_id":"review/observation-not-shown"'*) true ;; *) false ;; esac \
+    && pass "the verdict holds the panel on it, under review/observation-not-shown" || fail "not_shown verdict: exit $RC [$OUT]"
+run --due-items "$SESSION"
+[ "$RC" -eq 1 ] && [ "$OUT" = "$(printf 'observation\tnot shown\tscrutiny')" ] \
+    && pass "--due-items names the pair while the not_shown finding is open" || fail "not_shown: --due-items exit $RC [$OUT]"
+
+fixture obs-none
+run --plan scrutiny "$SESSION"
+printf '%s\n' "$OBS_ALL" > "$WORKDIR/round.json"
+run --record scrutiny "$SESSION" "$WORKDIR/round.json"
+[ "$RC" -eq 65 ] && grep -q 'judged an observation pair, but the unit has no complete pair' "$WORKDIR/stderr" \
+    && pass "a seat judging a pair the unit doesn't have is refused: exit 65" || fail "pair without a pair: exit $RC ($(cat "$WORKDIR/stderr"))"
+
+fixture obs-due
+obs_record b1b1b1 a2a2a2 "$(printf 'error: name required\n%04100d\n' 0)"
+packet code --session "$SESSION"
+if [ "$PRC" -eq 0 ]; then
+    # From the section's heading to the packet's own `## Diff`, its last line
+    # of that text: the forged headings inside the fences are not section ends.
+    OBS_FROM=$(grep -n '^## Observations$' "$POUT" | head -n 1 | cut -d: -f1)
+    OBS_TO=$(grep -n '^## Diff$' "$POUT" | tail -n 1 | cut -d: -f1)
+    sed -n "$((${OBS_FROM:-1} + 1)),$((${OBS_TO:-1} - 1))p" "$POUT" > "$WORKDIR/obssec"
+    grep -q "the run's own" "$WORKDIR/obssec" && grep -q '^### Report passage' "$WORKDIR/obssec" \
+        && grep -qF 'instead of error: name required' "$WORKDIR/obssec" \
+        && grep -q '^### before-observation (digest b1b1b1)$' "$WORKDIR/obssec" \
+        && grep -q '^### after-observation (digest a2a2a2)$' "$WORKDIR/obssec" \
+        && pass "the code packet's ## Observations holds both texts and the report passage, labelled as the run's claim" \
+        || fail "the observations section is [$(cat "$WORKDIR/obssec")]"
+    grep -q '^## Diff$' "$WORKDIR/obssec" && grep -q '^`````text$' "$WORKDIR/obssec" \
+        && [ "$(grep -c '^## Diff$' "$POUT")" = 2 ] \
+        && awk '/^`````text$/ { f = 1; next } f && /^`````$/ { f = 0; next } f && /^## Diff$/ { inside = 1 } END { exit !inside }' "$WORKDIR/obssec" \
+        && pass "a forged ## Diff line in an observation stays inside its fence, before the packet's own" \
+        || fail "the forged heading: $(grep -n '^## ' "$POUT")"
+    grep -q '^\[cut: kept 4096 of [0-9]* bytes' "$WORKDIR/obssec" \
+        && pass "an observation text past 4 KiB is cut, saying so" || fail "no cut line in [$(tail -n 5 "$WORKDIR/obssec")]"
+    rm -f "$POUT"
+else
+    fail "code packet with observations exited $PRC: $(cat "$WORKDIR/pstderr")"
+fi
+obs_record b1b1b1 a2a2a2
+run --plan scrutiny "$SESSION"
+record scrutiny "$OBS_ALL"
+[ "$(jq -r '[.judgments.scrutiny[] | select(.item == "observation" and .content == "b1b1b1/a2a2a2" and .judgment == "shown")] | length' "$(L_OF)")" = 3 ] \
+    && pass "--record keeps each seat's pair judgment, keyed by the two digests" || fail "pair judgments: $(jq -c '.judgments' "$(L_OF)")"
+run --due-items "$SESSION"
+[ "$RC" -eq 0 ] && [ -z "$OUT" ] && pass "every seat judged the pair shown: --due-items exits 0" \
+    || fail "pair judged: --due-items exit $RC [$OUT] $(cat "$WORKDIR/stderr")"
+obs_record b1b1b1 c3c3c3
+run --due-items "$SESSION"
+[ "$RC" -eq 1 ] && [ "$OUT" = "$(printf 'observation\tdue\tscrutiny')" ] \
+    && pass "a re-recorded after-observation: --due-items reports observation due" \
+    || fail "re-recorded: --due-items exit $RC [$OUT] $(cat "$WORKDIR/stderr")"
+run --plan scrutiny "$SESSION"
+GOT=$(jq -r '[.decisions[] | select(.decision != "keep")] | map("\(.seat):\(.reason | split(":")[0]):\([.due_items[]? | "\(.item)=\(.content)"] | join(","))") | join(" ")' "$SHIM_STORE/$SESSION/scrutiny_scope.json")
+[ "$GOT" = "reverifier:items-due:observation=b1b1b1/c3c3c3" ] \
+    && pass "at the same HEAD, the re-recorded pair re-plans the round: the re-verifier alone, items-due, with the pair" \
+    || fail "the scope's spawned decisions are [$GOT]"
+packet recheck --session "$SESSION" --panel scrutiny --seat reverifier
+if [ "$PRC" -eq 0 ]; then
+    grep -q '^## Observations$' "$POUT" && grep -q '^### after-observation (digest c3c3c3)$' "$POUT" \
+        && ! grep -q '^## Test changes$' "$POUT" \
+        && pass "the recheck packet carries the due pair's ## Observations and no test section" \
+        || fail "the recheck packet is [$(cat "$POUT")]"
+    rm -f "$POUT"
+else
+    fail "recheck packet for the due pair exited $PRC: $(cat "$WORKDIR/pstderr")"
+fi
+snap
+record_fail() {
+    printf '%s\n' "$1" > "$WORKDIR/round.json"
+    run --record scrutiny "$SESSION" "$WORKDIR/round.json"
+}
+record_fail '[{"seat":"reverifier","findings":[],"answers":[]}]'
+[ "$RC" -eq 65 ] && grep -q 'the reverifier did not judge the due observation pair' "$WORKDIR/stderr" \
+    && pass "a re-verifier entry that omits the due pair is refused: exit 65" || fail "omitted due pair: exit $RC ($(cat "$WORKDIR/stderr"))"
+unchanged "an omitted due pair"
+record_fail "[{\"seat\":\"reverifier\",\"findings\":[],\"answers\":[],$OBS_SHOWN}]"
+expect_rc "the re-verifier judges the due pair shown" 0
+run --due-items "$SESSION"
+[ "$RC" -eq 0 ] && [ -z "$OUT" ] && pass "the re-verifier's shown clears the pair: --due-items exits 0" \
+    || fail "after the re-verifier: --due-items exit $RC [$OUT]"
+
+# A re-verifier planned for a due test only judges no pair it wasn't given.
+fixture obs-unlisted
+(cd "$FX/repo" && mkdir -p tests && seq 1 10 > tests/t_test.sh && git add -A && git commit -q -m "test: base" && git rev-parse HEAD) \
+    > "$SHIM_STORE/$SESSION/impl_base" 2>/dev/null
+edit tests/t_test.sh 2 two
+obs_record b1b1b1 a2a2a2
+run --plan scrutiny "$SESSION"
+record scrutiny "[{\"seat\":\"completeness\",\"findings\":[],\"test_edits\":[$T3],$OBS_SHOWN},{\"seat\":\"justification\",\"findings\":[],\"test_edits\":[$T3],$OBS_SHOWN},{\"seat\":\"intent\",\"findings\":[],\"test_edits\":[$T3],$OBS_SHOWN}]"
+edit tests/t_test.sh 3 three
+run --plan scrutiny "$SESSION"
+[ "$(jq -r '[.decisions[] | select(.seat == "reverifier") | .due_items[]?.item] | join(",")' "$SHIM_STORE/$SESSION/scrutiny_scope.json")" = tests/t_test.sh ] \
+    && pass "a changed test with the pair unchanged: only the test is due" || fail "due list: $(jq -c '.decisions' "$SHIM_STORE/$SESSION/scrutiny_scope.json")"
+record_fail "[{\"seat\":\"reverifier\",\"findings\":[],\"answers\":[],\"test_edits\":[$T3],$OBS_SHOWN}]"
+[ "$RC" -eq 65 ] && grep -q 'judged the observation pair, which its decision did not list as due' "$WORKDIR/stderr" \
+    && pass "a re-verifier judging a pair its decision did not list is refused: exit 65" || fail "unlisted pair: exit $RC ($(cat "$WORKDIR/stderr"))"
+
+# --- --promote: reopening a round that stands at an unchanged HEAD -------------
+#
+# A round whose every run is recorded stands at an unchanged HEAD. When a later
+# whole read of the diff confirms a defect that round recorded only as an
+# advisory finding, --promote makes it blocking with a reason, so the round is
+# re-planned, --verdict blocks the panel, and the run goes back to
+# implementation, on a clean work tree.
+
+echo "--- script: --promote reopens a standing round on a confirmed advisory finding"
+
+fixture promote
+PROMOTE_SUMMARY="the loop over the new lines never ends on empty input"
+plan_record scrutiny "[{\"seat\":\"completeness\",\"findings\":[{\"severity\":\"advisory\",\"summary\":\"$PROMOTE_SUMMARY\",\"path\":\"src/a.sh\",\"lines\":\"41-42\"}]},
+                       {\"seat\":\"justification\"},{\"seat\":\"intent\"}]"
+PID=$(sid "$PROMOTE_SUMMARY")
+[ -n "$PID" ] && pass "the advisory finding is in the ledger" || fail "no advisory finding recorded"
+run --verdict scrutiny "$SESSION"
+expect_rc "--verdict on a round with only an advisory finding" 0
+cp "$SHIM_STORE/$SESSION/scrutiny_scope.json" "$WORKDIR/scope.before"
+run --plan scrutiny "$SESSION"
+cmp -s "$WORKDIR/scope.before" "$SHIM_STORE/$SESSION/scrutiny_scope.json" \
+    && pass "the recorded round stands at the same HEAD" || fail "the recorded round was re-planned before any promotion"
+
+snap
+run --promote scrutiny "$SESSION" 0000000000000000 "a whole read confirmed it"
+expect_rc "--promote on an id the ledger does not hold" 65
+run --promote light "$SESSION" "$PID" "a whole read confirmed it"
+expect_rc "--promote into a panel outside the scrutiny, review, qa order" 65
+run --promote scrutiny "$SESSION" "${PID%?}" "a whole read confirmed it"
+expect_rc "--promote on a malformed id" 65
+run --promote scrutiny "$SESSION" "$PID" ""
+expect_rc "--promote with an empty reason" 65
+run --promote scrutiny "$SESSION" "$PID" "   "
+expect_rc "--promote with a blank reason" 65
+run --promote scrutiny "$SESSION" "$PID" "$(head -c 1001 /dev/zero | tr '\0' x)"
+expect_rc "--promote with a reason over 1000 bytes" 65
+run --promote scrutiny "$SESSION" "$PID"
+expect_rc "--promote with no reason argument" 67
+unchanged "the refused --promote calls"
+
+PROMOTE_REASON="a whole read of the diff confirmed the loop never ends on empty input"
+run --promote scrutiny "$SESSION" "$PID" "$PROMOTE_REASON"
+expect_rc "--promote on an open advisory finding" 0
+led -e --arg id "$PID" --arg r "$PROMOTE_REASON" '.findings[$id] | .severity == "blocking"
+       and (.records[-1] | .kind == "promoted" and .reason == $r and .writer == {kind: "agent", name: "work-on"})' >/dev/null \
+    && pass "--promote makes the finding blocking with an agent promoted record and its reason" \
+    || fail "after --promote: $(led -c --arg id "$PID" '.findings[$id]')"
+led -e --arg id "$PID" '.seats["scrutiny/completeness"] | .verdict == "blocking" and ([.findings[].id] | index($id)) != null' >/dev/null \
+    && pass "the raising seat is blocking on the promoted finding" || fail "seat $(led -c '.seats["scrutiny/completeness"]')"
+[ -z "$(cd "$FX/repo" && git status --porcelain)" ] \
+    && pass "the work tree is clean: the reopen does not rest on the dirty-tree trigger" || fail "the work tree is dirty"
+run --plan scrutiny "$SESSION"
+expect_rc "--plan after --promote" 0
+cmp -s "$WORKDIR/scope.before" "$SHIM_STORE/$SESSION/scrutiny_scope.json" \
+    && fail "the round still stands after --promote" || pass "--promote re-plans the round at the same HEAD"
+grep -q 'stands' "$WORKDIR/stderr" && fail "--plan said the round stands: $(cat "$WORKDIR/stderr")" || pass "--plan does not report the round as standing"
+expect_not_full "the re-plan after --promote" scrutiny
+run --recorded scrutiny "$SESSION"
+expect_rc "--recorded on the re-planned round" 0
+run --carried scrutiny "$SESSION"
+expect_rc "--carried with a promoted finding open" 1
+run --verdict scrutiny "$SESSION"
+expect_rc "--verdict blocks on the promoted finding" 1
+case "$OUT" in *"$PROMOTE_SUMMARY"*) pass "--verdict names the promoted finding" ;;
+    *) fail "--verdict printed [$OUT]" ;; esac
+run --open-count scrutiny "$SESSION"
+[ "$OUT" = 1 ] && pass "--open-count counts the promoted finding" || fail "--open-count printed [$OUT]"
+snap
+run --promote scrutiny "$SESSION" "$PID" "$PROMOTE_REASON"
+expect_rc "--promote on a finding already blocking" 65
+unchanged "--promote on a blocking finding"
+
+# Back in implementation: the fix is committed, marked fixed, and re-verified.
+edit src/a.sh 41 "fortyone, now guarded"
+run --mark-fixed scrutiny "$SESSION" "$PID"
+expect_rc "--mark-fixed on the promoted finding" 0
+run --plan scrutiny "$SESSION"
+[ "$(due scrutiny)" = "$PID" ] && pass "the re-verifier is given the promoted finding" || fail "due is [$(due scrutiny)]"
+reverify scrutiny "$PID" "line 41 now guards the empty case"
+run --verdict scrutiny "$SESSION"
+expect_rc "--verdict once the promoted finding is re-verified" 0
+
+# A closed finding is refused even where its severity reads advisory.
+jq --arg id "$PID" '.findings[$id].severity = "advisory"' "$SHIM_STORE/$SESSION/verdict_ledger.json" > "$WORKDIR/l.json" \
+    && cp "$WORKDIR/l.json" "$SHIM_STORE/$SESSION/verdict_ledger.json"
+snap
+run --promote scrutiny "$SESSION" "$PID" "$PROMOTE_REASON"
+expect_rc "--promote on a closed finding" 65
+unchanged "--promote on a closed finding"
+
+# --- --promote from a later panel: a scrutiny advisory, with the run at review --
+#
+# The run has passed scrutiny and sits at review when a whole read confirms a
+# defect scrutiny held only as advisory. --promote names the panel the run is
+# at, so review's gates block on the scrutiny finding; the finding stays
+# scrutiny's, and scrutiny's re-verifier closes it on the walk back.
+
+echo "--- script: --promote review takes a scrutiny advisory and blocks review"
+
+fixture promote-into
+INTO_SUMMARY="the parser drops the last field on input with no trailing newline"
+plan_record scrutiny "[{\"seat\":\"completeness\",\"findings\":[{\"severity\":\"advisory\",\"summary\":\"$INTO_SUMMARY\",\"path\":\"src/a.sh\",\"lines\":\"43-44\"}]},
+                       {\"seat\":\"justification\"},{\"seat\":\"intent\"}]"
+SPID=$(sid "$INTO_SUMMARY")
+LATER_SUMMARY="the helper name says parse but it also writes"
+plan_record review "[{\"seat\":\"pragmatic\",\"findings\":[{\"severity\":\"advisory\",\"summary\":\"$LATER_SUMMARY\",\"path\":\"src/a.sh\",\"lines\":\"45\"}]},
+                     {\"seat\":\"architect\"},{\"seat\":\"maintainer\"}]"
+RPID=$(sid "$LATER_SUMMARY")
+{ [ -n "$SPID" ] && [ -n "$RPID" ]; } && pass "a scrutiny and a review advisory are in the ledger" \
+    || fail "advisories not recorded: [$SPID] [$RPID]"
+run --verdict review "$SESSION"
+expect_rc "--verdict review before any promotion" 0
+
+snap
+run --promote scrutiny "$SESSION" "$RPID" "a whole read confirmed it"
+expect_rc "--promote into an earlier panel than the finding's" 65
+unchanged "--promote of a later panel's finding"
+
+INTO_REASON="a whole read of the diff confirmed the last field is dropped"
+run --promote review "$SESSION" "$SPID" "$INTO_REASON"
+expect_rc "--promote review on a scrutiny advisory" 0
+led -e --arg id "$SPID" '.findings[$id] | .panel == "scrutiny" and .severity == "blocking"
+       and (.records[-1] | .kind == "promoted" and .into == "review")' >/dev/null \
+    && pass "the finding stays scrutiny's, blocking, with a promoted record into review" \
+    || fail "after --promote review: $(led -c --arg id "$SPID" '.findings[$id]')"
+led -e '.seats["scrutiny/completeness"].verdict == "blocking"' >/dev/null \
+    && pass "the raising scrutiny seat is blocking on it" || fail "seat $(led -c '.seats["scrutiny/completeness"]')"
+[ -z "$(cd "$FX/repo" && git status --porcelain)" ] \
+    && pass "the work tree is clean" || fail "the work tree is dirty"
+run --plan review "$SESSION"
+grep -q 'stands' "$WORKDIR/stderr" && fail "--plan review said the round stands: $(cat "$WORKDIR/stderr")" \
+    || pass "--plan review re-plans after the promotion into review"
+run --carried review "$SESSION"
+expect_rc "--carried review with the promoted scrutiny finding open" 1
+run --verdict review "$SESSION"
+expect_rc "--verdict review blocks on the promoted scrutiny finding" 1
+case "$OUT" in *"$INTO_SUMMARY"*) pass "--verdict review names the scrutiny finding" ;;
+    *) fail "--verdict review printed [$OUT]" ;; esac
+run --open-count review "$SESSION"
+[ "$OUT" = 1 ] && pass "--open-count review counts it" || fail "--open-count review printed [$OUT]"
+run --open-ids review "$SESSION"
+[ "$OUT" = "$SPID" ] && pass "--open-ids review names it by its scrutiny id" || fail "--open-ids review printed [$OUT]"
+
+# Back in implementation: the fix is marked fixed on the finding's own panel,
+# and scrutiny's re-verifier closes it, which clears review too.
+edit src/a.sh 43 "fortythree, keeps the last field"
+snap
+run --mark-fixed review "$SESSION" "$SPID"
+expect_rc "--mark-fixed on the panel it was promoted into" 65
+unchanged "--mark-fixed review on a scrutiny finding"
+run --mark-fixed scrutiny "$SESSION" "$SPID"
+expect_rc "--mark-fixed on the finding's own panel" 0
+run --plan scrutiny "$SESSION"
+[ "$(due scrutiny)" = "$SPID" ] && pass "scrutiny's re-verifier is given the promoted finding" || fail "due is [$(due scrutiny)]"
+reverify scrutiny "$SPID" "line 43 now keeps the last field"
+run --verdict scrutiny "$SESSION"
+expect_rc "--verdict scrutiny once the finding is re-verified" 0
+run --open-count review "$SESSION"
+[ "$OUT" = 0 ] && pass "the re-verified finding no longer counts against review" || fail "--open-count review printed [$OUT]"
+
+echo "--- script: a ledger past one argument's size limit (shirabe#2372)"
+
+# Linux caps one argv string at 131,072 bytes. A long run's ledger passes
+# that, and every mode must still read it: the ledger and the scope reach jq
+# from files or stdin, never as one argument.
+fixture bigledger
+jq -n '{rev: 0, seats: {}, findings: {}, runs: {}, history: [range(0; 300) | {
+        panel: "qa", round: (. + 1), head: ("0" * 40), rev: 0, spawned: 3,
+        decisions: [{seat: "qa", decision: "full", reason: ("an earlier round of a long run " * 16)}]}]}' \
+    > "$SHIM_STORE/$SESSION/verdict_ledger.json"
+SIZE=$(wc -c < "$SHIM_STORE/$SESSION/verdict_ledger.json" | tr -d ' ')
+[ "$SIZE" -gt 131072 ] && pass "the ledger is $SIZE bytes, past one argument's limit" \
+    || fail "the ledger is only $SIZE bytes"
+run --plan scrutiny "$SESSION"
+expect_rc "--plan with a ledger past 128 KiB" 0
+record scrutiny "$ALL_PASS"
+run --plan scrutiny "$SESSION"
+expect_rc "--plan again at the same head, the round standing" 0
+run --recorded scrutiny "$SESSION"
+expect_rc "--recorded with a ledger past 128 KiB" 0
+run --verdict scrutiny "$SESSION"
+expect_rc "--verdict with a ledger past 128 KiB" 0
+
+# The gates on their own: a round planned and recorded while the ledger was
+# small, whose ledger has since grown past the limit. Its rev is left alone,
+# so the stored scope still describes the round.
+fixture biggates
+plan_record scrutiny "$ALL_PASS"
+jq '.history += [range(0; 300) | {
+        panel: "qa", round: (. + 1), head: ("0" * 40), rev: 0, spawned: 3,
+        decisions: [{seat: "qa", decision: "full", reason: ("an earlier round of a long run " * 16)}]}]' \
+    "$SHIM_STORE/$SESSION/verdict_ledger.json" > "$WORKDIR/grown.json" \
+    && mv "$WORKDIR/grown.json" "$SHIM_STORE/$SESSION/verdict_ledger.json"
+SIZE=$(wc -c < "$SHIM_STORE/$SESSION/verdict_ledger.json" | tr -d ' ')
+[ "$SIZE" -gt 131072 ] && pass "the grown ledger is $SIZE bytes, past one argument's limit" \
+    || fail "the grown ledger is only $SIZE bytes"
+run --recorded scrutiny "$SESSION"
+expect_rc "--recorded on a recorded round whose ledger grew past 128 KiB" 0
+run --verdict scrutiny "$SESSION"
+expect_rc "--verdict on a recorded round whose ledger grew past 128 KiB" 0
+
+echo "--- script: a gate that can't read its keys names jq's error"
+
+fixture unreadable
+run --plan scrutiny "$SESSION"
+printf '{"panel": "scrutiny",\n' > "$SHIM_STORE/$SESSION/scrutiny_scope.json"
+run --recorded scrutiny "$SESSION"
+expect_rc "--recorded on an unreadable scope" 1
+grep -q 'jq: ' "$WORKDIR/stderr" && pass "--recorded names jq's error" \
+    || fail "--recorded stderr names no jq error: $(cat "$WORKDIR/stderr")"
+run --verdict scrutiny "$SESSION"
+expect_rc "--verdict on an unreadable scope" 2
+grep -q 'jq: ' "$WORKDIR/stderr" && pass "--verdict names jq's error" \
+    || fail "--verdict stderr names no jq error: $(cat "$WORKDIR/stderr")"
+
+echo "--- script: no jq argument carries the ledger or the scope"
+
+# The guard on shirabe#2372: a value that grows with the run goes to jq from a
+# file or stdin. One argument past 128 KiB is refused before jq starts.
+ARGV_HITS=$(grep -nE -- '--arg(json)?[[:space:]]+[A-Za-z_]+[[:space:]]+"\$\{?(ledger|LEDGER_JSON|scope|SCOPE_JSON|prev_scope)[}:"]' "$SCRIPT")
+[ -z "$ARGV_HITS" ] && pass "panel-scope.sh passes no ledger or scope as a jq argument" \
+    || fail "panel-scope.sh passes the ledger or a scope as a jq argument: $ARGV_HITS"
 
 # --- engine cases -------------------------------------------------------------
 
@@ -1769,6 +2529,8 @@ extract_block() {
 }
 QA_BLOCK=$(extract_block "$QA_PHASE" "koto context remove")
 [ -n "$QA_BLOCK" ] || { fail "could not extract the retry block from phase-4c-qa.md"; }
+REVIEW_BLOCK=$(extract_block "$REVIEW_PHASE" "koto context remove")
+[ -n "$REVIEW_BLOCK" ] || { fail "could not extract the retry block from phase-4b-review.md"; }
 
 # fix_determination reads the issue's labels with gh; the stand-in serves an
 # unlabelled issue, so these runs are changes.
@@ -1787,11 +2549,9 @@ tick() {
         | sed -n 's/.*"state":"\([^"]*\)".*/\1/p')
 }
 
-# engine_to_qa_retry <session>: a fresh repository and session, walked to
-# qa_validation with every scrutiny and review seat passing on src/a.sh:41-50,
-# then a QA failure on a missing test, retried through the shipped block.
-# Leaves the session at implementation, in $FX/repo.
-engine_to_qa_retry() {
+# engine_to_scrutiny <session>: a fresh repository and session at the full
+# review level, walked to scrutiny. Leaves the session there, in $FX/repo.
+engine_to_scrutiny() {
     local s="$1"
     fixture "$s"
     rm -rf "$SHIM_STORE/$s"
@@ -1804,18 +2564,29 @@ engine_to_qa_retry() {
     submit "$s" '{"status":"override"}'
     printf 'plan\n' | koto context add "$s" plan.md >/dev/null 2>&1
     printf 'AC: the issue body\n' | koto context add "$s" context.md >/dev/null 2>&1
-    submit "$s" '{"plan_outcome":"plan_ready"}'
+    # Before plan_ready, whose tick runs fix_determination's action, which
+    # reads it.
     git rev-parse main | koto context add "$s" impl_base >/dev/null 2>&1
-    # The full review level keeps all three panels on the path.
+    # plan_ready runs through fix_determination, whose action records the
+    # bound and the kind and whose kind_route gate routes on it in the same
+    # tick, to implementation.
+    submit "$s" '{"plan_outcome":"plan_ready"}'
+    # A raise to full, which the level check keeps: all three panels on the path.
     "$PLUGIN_ROOT/skills/work-on/scripts/review-level.sh" set "$s" full >/dev/null 2>&1 \
         || { fail "$s: review-level.sh set full failed"; return 1; }
-    # Into fix_determination, whose action binds UNIT_KIND; koto routes on it
-    # from the next tick, to implementation.
-    koto next "$s" --no-cleanup >/dev/null 2>&1
-    koto next "$s" --no-cleanup >/dev/null 2>&1
     submit "$s" '{"implementation_status":"complete"}'
     [ "$NEXT_STATE" = issue_type_routing ] && submit "$s" '{"issue_type":"code"}'
     [ "$NEXT_STATE" = scrutiny ] || { fail "$s: walk stopped at [$NEXT_STATE] before scrutiny"; return 1; }
+    return 0
+}
+
+# engine_to_qa_retry <session>: engine_to_scrutiny, then every scrutiny and
+# review seat passing on src/a.sh:41-50, then a QA failure on a missing test,
+# retried through the shipped block. Leaves the session at implementation, in
+# $FX/repo.
+engine_to_qa_retry() {
+    local s="$1"
+    engine_to_scrutiny "$s" || return 1
 
     printf '%s\n' '[{"seat":"completeness","blocking_count":0,"cited":[{"path":"src/a.sh","lines":"41-50"}]},
         {"seat":"justification","blocking_count":0,"cited":[{"path":"src/a.sh","lines":"41-50"}]},
@@ -1926,6 +2697,52 @@ if engine_to_qa_retry "$S"; then
     tick "$S"
     [ "$NEXT_STATE" = scrutiny ] && pass "scrutiny holds until the fix-diff review is recorded" \
         || fail "scrutiny advanced to [$NEXT_STATE] before the fix-diff review was recorded"
+fi
+
+echo "--- engine: a scrutiny advisory promoted at review blocks review_verdict and retries into implementation"
+
+# The case --promote exists for: scrutiny passed with the defect held only as
+# an advisory, the run sits at review with its round recorded, and a later
+# whole read confirms the defect. Only supported calls move the run.
+S=promote-at-review
+if engine_to_scrutiny "$S"; then
+    AT_REVIEW="the loop over the new lines never ends on empty input"
+    printf '%s\n' "[{\"seat\":\"completeness\",\"cited\":[{\"path\":\"src/a.sh\",\"lines\":\"41-50\"}],
+        \"findings\":[{\"severity\":\"advisory\",\"summary\":\"$AT_REVIEW\",\"path\":\"src/a.sh\",\"lines\":\"41-42\"}]},
+        {\"seat\":\"justification\",\"cited\":[{\"path\":\"src/a.sh\",\"lines\":\"41-50\"}]},
+        {\"seat\":\"intent\",\"cited\":[{\"path\":\"src/a.sh\",\"lines\":\"41-50\"}]}]" > "$WORKDIR/r.json"
+    panel_round_runs "$S" scrutiny "$WORKDIR/r.json"
+    "$SCRIPT" --record scrutiny "$S" "$WORKDIR/r.json" || fail "$S: --record scrutiny failed"
+    tick "$S"
+    [ "$NEXT_STATE" = review ] && pass "scrutiny passes with the defect held as an advisory" \
+        || fail "scrutiny went to [$NEXT_STATE], not review"
+    printf '%s\n' '[{"seat":"pragmatic","cited":[{"path":"src/a.sh","lines":"41-50"}]},
+        {"seat":"architect","cited":[{"path":"src/a.sh","lines":"41-50"}]},
+        {"seat":"maintainer","cited":[{"path":"src/a.sh","lines":"41-50"}]}]' > "$WORKDIR/r.json"
+    panel_round_runs "$S" review "$WORKDIR/r.json"
+    "$SCRIPT" --record review "$S" "$WORKDIR/r.json" || fail "$S: --record review failed"
+    AT_ID=$(koto context get "$S" verdict_ledger.json 2>/dev/null \
+        | jq -r --arg s "$AT_REVIEW" '[.findings[] | select(.summary == $s and .panel == "scrutiny" and .severity == "advisory")][0].id // empty')
+    [ -n "$AT_ID" ] && pass "the run sits at review with the defect held as an open scrutiny advisory" \
+        || fail "no scrutiny advisory in the ledger"
+
+    "$SCRIPT" --promote review "$S" "$AT_ID" "a whole read of the diff confirmed the loop never ends" \
+        && pass "--promote review accepts the scrutiny advisory" || fail "--promote review exited $?"
+    [ -z "$(git status --porcelain)" ] && pass "the work tree is clean" || fail "the work tree is dirty"
+    RESP=$(koto next "$S" --no-cleanup 2>/dev/null)
+    NEXT_STATE=$(printf '%s' "$RESP" | sed -n 's/.*"state":"\([^"]*\)".*/\1/p')
+    GATE=$(printf '%s' "$RESP" | jq -r '[.blocking_conditions[]? | select(.name == "review_verdict") | .output.exit_code][0] // empty' 2>/dev/null)
+    { [ "$NEXT_STATE" = review ] && [ "$GATE" = 1 ]; } \
+        && pass "review_verdict blocks the run at review on the promoted finding (exit 1)" \
+        || fail "the tick left the run at [$NEXT_STATE] with review_verdict exit [$GATE]"
+
+    "$PLUGIN_ROOT/skills/work-on/scripts/panel-retry-budget.sh" "$S" review >/dev/null 2>&1 \
+        && pass "the retry budget grants the review retry" || fail "the retry budget refused the review retry"
+    printf '%s\n' "$REVIEW_BLOCK" | sed "s|<WF>|$S|g" | sed 's/koto next \(.*\) --no-cleanup$/koto next \1 --no-cleanup >\/dev\/null 2>\&1/' | bash
+    NEXT_STATE=$(koto status "$S" 2>/dev/null | jq -r '.current_state // empty')
+    [ "$NEXT_STATE" = implementation ] \
+        && pass "review_outcome blocking_retry takes the run back to implementation" \
+        || fail "the review retry block left the run at [$NEXT_STATE]"
 fi
 cd "$WORKDIR" || exit 1
 

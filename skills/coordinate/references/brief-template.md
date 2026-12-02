@@ -41,23 +41,29 @@ script's header lists every field and its rule; this is the shape:
   "out_of_scope": ["Feature 3, which a sibling worker holds."],
   "surfaces": [{"surface": "ci-health", "coordinator": "<its session name>"}],
   "standing_rules": ["<the workspace's own rules for workers, copied verbatim>"],
-  "review_level": {"ceiling": "standard"}
+  "review_level": {"ceiling": "standard"},
+  "continues": "<the stranded topic this dispatch continues, only when it continues one>"
 }
 ```
 
-The first twelve fields are required; the rest add lines to their
-sections. `entry_args` is the positional argument and any flags the entry
+The first twelve fields are required, with one exception:
+`dispatcher_session` is required only for an entry point whose open takes it
+(`/coordinate`, `/explore`, `/decision`, `/release`), and render-brief.sh
+renders the others without it. The rest add lines to their sections. `entry_args` is the positional argument and any flags the entry
 point allows (`references/entry-points.tsv`), and `run_mode` holds the
 execution flags, empty only for an entry point that takes none
 (`/shirabe:release`). `dispatcher_session` is your koto run, which a request
-leg names as its requester and a message-path worker records as its
-dispatcher; it is never the address the worker reports to. That address,
+leg names as its requester, a message-path worker of `/coordinate`,
+`/explore`, `/decision` or `/release` opens with as its dispatcher, and the
+worker's Reporting resolves the newest coordinator from; it is never the
+address the worker reports to. That address,
 `reports_to`, comes from the record's Run `coordinator` row. `dispatch-worker.sh`
 writes both into the input (`dispatcher_session` as the run rendering the
 brief), so leave them out. `phase` is
 `scoping` (the unit is its scoping alone, from pick's `scope`),
 `scoping-ahead` or `executing`. No checkpoint
-may wait on an approval, and no value may carry a session id.
+may wait on an approval, and no value may carry a session id; a question's
+identity, in the two fields below, is the one exception.
 `standing_rules` is where the workspace's own rules for workers go, such as
 where to start a koto session; they come from the workspace, and the brief
 carries them verbatim under a Workspace rules heading.
@@ -73,11 +79,43 @@ The brief gets one line in Acceptance criteria and the invocation gets
 level names always go through its check. Leave the field out and the brief
 is the same as before it existed.
 
+`continues` is the topic of the stranded holding this dispatch continues
+(`state-holding.sh --strand`), given only when the unit goes out again after
+its worker was stranded. `dispatch-worker.sh` reads it: the brief's
+Decisions name that holding's branch and last pushed head, and its row alone
+is retired once the new worker is dispatched. A unit can hold more than one
+topic, so a dispatch without `continues` names and retires no stranded row,
+even one on the same unit. A `continues` that isn't a valid topic, is the
+dispatch's own topic, or names no stranded holding of the unit is refused
+with nothing written.
+
+`answered_question` is never given by hand. `dispatch-worker.sh --rebrief`
+writes it, from koto, when the unit's leg holds the worker's waiting result
+(its promoted payload names the question it raised, or several separated by
+spaces) and koto reads one of them closed: the unit's entry point then runs
+again under a new leg, with the closed identities in this field, and the
+Goal says the invocation continues the waiting run and that
+`koto decisions history <identity>` reads the answer. While every question
+named is still open the re-brief is refused (exit 9) and nothing is
+written; the unit waits on them. An input's own value is deleted.
+
+`unseen_answers`, on a coordinate brief only, lists the owner answers in
+effect at or below the run that no decision in it cites yet, as
+`state-handover.sh` prints them under `unseen`: each `{identity, answer,
+text, label}`, the label optional. A successor's brief carries them so the
+run that takes over reads them; they render as an "Owner answers not yet
+marked seen" section before Keep-alive, which tells the successor to mark
+each with `shirabe question seen <answer> --in <its session>` once it has
+acted on it. Empty or absent, the brief has no such section.
+
 `grant` is what the worker is dispatched holding: the named authorities for
 the landing steps the brief hands it to take itself (`merge-pr`,
-`close-issue`, `cut-release`), left out or empty when it hands it none, or
-`own` for a successor coordinator (entry point `coordinate`), which takes your
-own grant as `niwa authority check` reported it. `dispatch-worker.sh` passes
+`close-issue`, `cut-release`), left out or empty when it hands it none.
+`own`, which takes your own grant as `niwa authority check` reported it, is
+what the `--successor` mode (`dispatch-worker.sh --session <run>
+--successor`, its input in `successor_input.json`) sets for the successor it
+dispatches; a `coordinate` brief naming your own scope is refused there,
+naming that mode. `dispatch-worker.sh` passes
 it to `niwa dispatch` as `--grant`, with your instance as `--parent-from`, when
 the installed niwa takes those flags, and replaces it with what the launch
 asked for, so the brief's Goal carries one `Named authority:` line that names
@@ -97,16 +135,34 @@ refusal is reported, never retried wider.
 `coordinate`), `manager` or `director`. It is written by
 `dispatch-worker.sh`, never by hand, and is absent from every worker brief:
 the script overwrites whatever the input gave, so leave it out. A successor's
-brief, whose positional names your own run's roadmap, gets the role your
+brief, whose scope is your own run's, gets the role your
 record's Run `role` row holds (with no row the dispatch is refused, naming
 the command that sets it); a lane's brief gets `manager`, on every new
-dispatch. The brief carries it as `--role <role>` on the Goal's invocation
-line,
-`` Run `/shirabe:coordinate <roadmap-path> --role <role>` in <owner/repo>. ``,
+dispatch. A successor's input names no role anywhere else: its invocation
+line is the brief's one line naming one, and `manager` or `director` in a
+field you write is refused, naming the field. The brief carries it as `--role <role>` on the Goal's invocation
+line, after the whole scope,
+`` Run `/shirabe:coordinate <roadmap-path> --role <role>` in <owner/repo>. ``
+for a roadmap and
+`` Run `/shirabe:coordinate --discipline <name> --host <owner/repo> --role <role>` in <owner/repo>. ``
+for a discipline's successor, the one brief whose scope starts with a flag
+(the script-only `successor` field admits it),
 and the dispatch prompt carries the same invocation, so a dispatched
 coordinator's role comes from the `--role` on its brief's invocation line:
-it passes that role at its start and infers none. `held_rerender` and
-`role_change_by` are the script's too, and an input's are dropped.
+it passes that role at its start and infers none. `held_rerender`,
+`role_change_by` and `successor` are the script's too, and an input's are
+dropped.
+
+A successor's brief is also the one its intake reads rules from. Written by
+hand, it carries a `## Standing rules` heading and files its rules as the
+hand-written successor brief paragraph in `state-keys.md` (The stored set:
+Run, Standing and Work) says. Rendered through `render-brief.sh`, it
+never gets that heading, so its fields decide what the intake takes: put the
+holdings and
+where the work stands in `goal`, under `###` subsections and with no `#` or
+`##` line of its own, the takeover steps in `checkpoints`, and the rules in
+`decisions` or `standing_rules`. A `##` line inside a free-text field starts
+a section of its own, and the sentences after it are read as rules.
 
 `role_change` is the one role field you give, and only in the input of a
 `dispatch-worker.sh --rebrief` of a manager you dispatched, whose report you
@@ -140,23 +196,44 @@ and review round lines), and tells the started coordinator to fill its
 bare name.
 
 `launch` is how niwa starts the worker, and changes nothing in the brief.
-Give it one or more of `model`, `permission_mode` and
-`accept_session_messages`:
+Give it one or more of `model`, `permission_mode`,
+`accept_session_messages` and `profile`:
 
 ```json
-"launch": {"model": "opus", "permission_mode": "bypassPermissions", "accept_session_messages": true}
+"launch": {"model": "opus", "permission_mode": "bypassPermissions", "accept_session_messages": true, "profile": "lean-worker"}
 ```
 
 `model` is one of niwa's capability categories (`balanced`, `fast`,
 `powerful`) or a versionless model name (`fable`, `opus`, `sonnet`,
 `haiku`); `permission_mode` is one of `default`, `acceptEdits`, `plan`,
 `auto`, `dontAsk` and `bypassPermissions`; `accept_session_messages` is
-`true` or `false`. `render-brief.sh` refuses any other key or value, so
-nothing you didn't pick from those sets reaches the launch. Use it to start
-a worker in the permission mode you run in, so it doesn't stall on a prompt
-nobody answers, and with `accept_session_messages: true`, so your messages
-reach it without an approval in its session. Leave it out and the worker
-gets niwa's and the machine's defaults, as before the field existed.
+`true` or `false`; `profile` is a niwa dispatch profile name, one of the
+workspace's `[session.dispatch_profiles]`, in niwa's grammar
+`^[a-z0-9][a-z0-9-]*$` with no length cap.
+`render-brief.sh` refuses any other key or value, so nothing you didn't pick
+reaches the launch. Use it to start a worker in the permission mode you run
+in, so it doesn't stall on a prompt nobody answers, and with
+`accept_session_messages: true`, so your messages reach it without an
+approval in its session. A name the workspace doesn't define fails the
+launch before anything starts (exit 4, with niwa's message on stderr): fix
+the name rather than retrying. Leave `launch` out and the worker gets niwa's
+and the machine's defaults, as before the field existed.
+
+A session's compaction window comes from its dispatch profile, never from
+its brief (docs/designs/DESIGN-compaction-default-dispatch.md). A worker
+asks for no profile, so niwa applies the workspace's
+`[session] default_dispatch_profile`, `worker`, which carries
+`auto_compact_window = 280000`. A coordinator, a lane or a successor, asks
+for `coordinator`, whose profile carries the same window beside its trim.
+So the workspace declares both profiles with the window and names `worker`
+as its default; a workspace that declares no default launches a worker with
+no window, and one without a `coordinator` profile launches a coordinator
+under the default instead. A coordinate input leaves `launch.profile` unset,
+since naming a profile there replaces `coordinator` and drops the trim. Give
+`profile` for a worker only when it needs a profile other than the default.
+A brief states no context size: every worker brief carries the fixed
+Context and handover section, which says when the worker hands over, and a
+size line elsewhere in the brief doesn't override it.
 
 The rendered brief also names both reporting channels (status and blockers
 to your session, the only source of direction; tooling problems to the
@@ -167,18 +244,38 @@ settings-file line and the keep-alive note.
 ## The Dispatcher on the Message Path
 
 A worker on a request leg is joined to your run by the leg. A worker on the
-message path has no leg, so it records your run as its dispatcher itself, from
-its own session, and its brief tells it how. The Goal names your run as
+message path has no leg. When its entry point's own opener takes
+`--dispatched-by`, it opens its session with your run as its dispatcher, and
+its brief tells it how: the Goal names your run as
 `dispatcher_session: <your run>` and shows the exact command, with
 `--dispatched-by <your run>` already filled in:
 
 | Entry point | The command |
 |-------------|-------------|
-| `/coordinate` | `coordinate-open.sh --plugin-root ... --dispatched-by <your run> "$ARGS_DIR/args.json"`, in place of the open its skill shows |
+| `/coordinate` | `coordinate-open.sh --plugin-root ... --dispatched-by <your run> --brief '<path>' "$ARGS_DIR/args.json"`, in place of the open its skill shows |
 | `/explore`, `/decision`, `/release` | `skill-session.sh open <skill> <topic> --dispatched-by <your run>`, in place of the open its skill shows |
-| `/scope`, `/deliver`, `/execute`, `/work-on` | `link-dispatcher.sh <session> --dispatched-by <your run>`, once the entry point has opened its session |
 
-The command links the worker's session to your run and, when the link fails,
+`--brief <path>` names the file the brief is written to,
+`<workspace root>/.niwa/dispatch-briefs/<topic>.md`, single-quoted.
+`coordinate-open.sh` checks it (an absolute path to a readable regular file
+of at most 256 KiB, a symlink resolved, its name `<topic>.md`) and records it
+in the worker run's record/host as `briefs:<topic>`, the resolved path, and
+`briefs-digest:<topic>`, `sha256:<hex>` of its contents, once the run holds
+a record. A brief printed with `--stdout` and no `--workspace-root` has no
+file, so its opener line carries no `--brief`; neither does one whose path
+holds a control character or a backtick. A run dispatched by a coordinator
+whose record/host names no brief gets a `brief-unrecorded` report line from
+`state-handover.sh --check`, which the reconcile runs, with the command that
+records it; the line holds nothing.
+
+Every other entry point (`/scope`, `/deliver`, `/execute`, `/work-on` and the
+planning skills) gets no such step: koto records the dispatcher when the
+worker's session opens, from the name the koto-skills start hook exports, so
+its brief names no `dispatcher_session` and the worker records nothing.
+`link-dispatcher.sh`, the step those briefs once carried, stays callable for
+briefs already in flight.
+
+The open command links the worker's session to your run and, when the link fails,
 runs it once more. A second failure prints `warning=link-failed
 dispatched_by=<your run>` and records it in the worker's own context key
 `session/link-warning`; the worker's session stays open and it goes on. You
@@ -195,7 +292,8 @@ skill's text asks the worker to pass either on: the script does.
 A worker moved to the message path later (a re-brief, an execution sent to an
 entry point with no leg, a leg found unwatchable after an import) is
 re-briefed through `dispatch-worker.sh`, so its new brief carries the command
-too, and its `dispatcher_session` names the run that rendered it.
+when its entry point takes one, and its `dispatcher_session` names the run
+that rendered it.
 
 ## The Worker's Authority
 
@@ -213,7 +311,13 @@ rendered text. `render-brief.sh` writes its own wording for each section,
 opens the Goal with the authority and the exact invocation, and adds a
 Workspace rules section (when `standing_rules` has any) and a Keep-alive
 section; `render-brief_test.sh` keeps the section headings here and the
-rendered ones the same.
+rendered ones, less those two, the same. On a worker brief (any entry point
+but `coordinate`) it also writes the Context and handover section, between
+Workspace rules and Keep-alive, word for word as
+`docs/designs/DESIGN-compaction-default-dispatch.md` fixes it; no input field
+removes or changes it. A coordinate brief has no such section: a coordinator
+hands over by its own rule, in the Roles list of the coordinate skill and the
+`wait` state.
 
 ```markdown
 # Brief: <unit of work>
@@ -223,9 +327,14 @@ rendered ones the same.
 <One or two sentences: what exists or works when this is done, and the
 entry point to run, for example `/shirabe:deliver <topic> --auto`.>
 
-<On the message path only: `dispatcher_session: <your run>`, and the command
-that records it in the worker's session with `--dispatched-by <your run>`
-filled in (see The Dispatcher on the Message Path).>
+<On the message path, for `/coordinate`, `/explore`, `/decision` and
+`/release` only: `dispatcher_session: <your run>`, and the entry point's open
+with `--dispatched-by <your run>` filled in (see The Dispatcher on the Message
+Path).>
+
+<For a waiting unit whose question was answered: one line saying this
+invocation continues the waiting run, naming the question's identity and
+how to read the answer.>
 
 Run mode: `--auto` unless the human's decisions say otherwise. A
 background worker can't answer the confirmation `--interactive` waits for.
@@ -325,10 +434,32 @@ to the coordinator above.
 
 Each report leads with the verdict, then the paths or pull requests it
 concerns, then its claims, each marked measured, verified by reading, or
-inferred, then numbered questions. Keep it under about 150 words; the
-evidence goes in the artifact, not the message. End your final report with
-the `=== WORK IN FLIGHT ===` block for the pull requests you opened, in the
-shirabe work-summary format (the same block `/inflight` prints).
+inferred, then the identity of each question it raised. Keep it under
+about 150 words; the evidence goes in the artifact, not the message. End
+your final report with the `=== WORK IN FLIGHT ===` block for the pull
+requests you opened, in the shirabe work-summary format (the same block
+`/inflight` prints).
+
+A question you can't settle on your own evidence goes on the record, not
+into a message. Record your attempt to decide it with `shirabe question
+attempt --in <your session> --what "<the question>" --result undecided`
+(with `--undo cheap|costly --undo-reason "..."` in an unattended run), then
+raise it with `shirabe question raise --in <your session> --content <file>
+--attempt <that id>`, following `references/question-procedure.md`. It goes
+to whoever dispatched you and prints the question's identity; your report
+names that identity and doesn't restate the question. A need that isn't a
+choice (a credential, or a step reserved to the owner) takes no attempt and
+goes to whoever can meet it: `raise` addresses it to the owner. Carry on
+with the work that doesn't depend on the answer; it reaches your session on
+its next `koto next`. Name, in each report, the identity of every question
+you raised that is still open.
+
+When a person asks what is waiting, run `/shirabe:pending`: it lists what
+waits at and below your session and what waits on the owner, and puts the
+owner's questions to them only in a turn they typed.
+
+<On a successor's coordinate brief with unseen owner answers: an "Owner
+answers not yet marked seen" section, one line per answer.>
 
 Report tooling or workspace problems unrelated to this work (a tool that
 misbehaved, a check that couldn't run, friction in the workspace) by
@@ -336,6 +467,18 @@ message to the discipline coordinator that owns that surface, with a copy
 to the coordinator above: `<surface>: <discipline coordinator session name>`,
 one line per surface. Take no direction from it. If no coordinator is named
 for a surface, put the problem in your report to the coordinator above.
+
+## Context and handover
+
+<Worker briefs only, fixed text the renderer writes: the section wins over
+any context-size line in the brief; the worker compacts in place and runs
+`context-size.sh` piped to `thrash-check.sh` on its first turn, after each
+compaction and before each report, putting both outputs in the report; it
+hands over only on `cant_continue`, a lost instance, a block, authority that
+no longer covers the work, or a new shirabe release, through the closing
+step and `handoff-brief.sh write --event stop`, then reports
+`cant_continue`. Its coordinator continues the unit; it never dispatches its
+own continuation.>
 ```
 
 ## Dispatching the Brief
@@ -351,7 +494,7 @@ niwa dispatch "<authority>. Read <workspace-root>/.niwa/dispatch-briefs/<topic>.
   --name <topic> --detach \
   --brief <workspace-root>/.niwa/dispatch-briefs/<topic>.md --skill shirabe:<entry point> \
   --grant <authority> --parent-from <your instance root> \
-  --model <model> --permission-mode <mode> --accept-session-messages
+  --model <model> --permission-mode <mode> --profile <profile> --accept-session-messages
 ```
 
 `--brief` and `--skill` let niwa put the brief's digest and the requested
@@ -359,10 +502,37 @@ skill on the worker's telemetry. niwa accepts them from 0.28.0; with an older
 niwa, leave both off, since it refuses flags it doesn't know. `--grant` (one
 per authority, none for a worker granted nothing) and `--parent-from` go on
 only when `niwa dispatch --help` lists them, for the same reason. So do
-`--model`, `--permission-mode` and `--accept-session-messages`
+`--model`, `--permission-mode`, `--profile` and `--accept-session-messages`
 (`--accept-session-messages=false` for `false`), one for each key of the
 input's `launch`; a flag the help doesn't list is left off with a line on
 stderr naming it, and the worker gets niwa's default for it.
+
+A coordinator's dispatch (entry point `coordinate`: a lane, or a successor)
+differs in two ways. It asks for niwa's coordinator dispatch profile,
+`--profile coordinator`, which starts the session without the tools, the
+skill listing and the connectors a coordinator never uses; the input's
+`launch.profile` names another `[session.dispatch_profiles]` entry instead,
+for this dispatch or any worker's. And its prompt starts with the
+invocation, so a session that can't call the Skill tool still loads its
+skill from the leading slash command:
+
+```bash
+niwa dispatch "/shirabe:coordinate <scope> --role <role>
+
+<authority> Work in <owner/repo>. Stop at: <last checkpoint> Read <workspace-root>/.niwa/dispatch-briefs/<topic>.md for your complete task brief, then do it." \
+  --name <topic> --detach --profile coordinator ...
+```
+
+The invocation keeps its first line to itself: the started coordinator takes
+its tokens from that line, and the lines after it are the dispatcher's
+words. `--profile` goes on only when the help lists it; with an older niwa
+it's left off with a line on stderr, and the prompt still starts with the
+invocation. niwa refuses a profile the workspace doesn't declare before it
+provisions anything, so when it refuses the `coordinator` default that way
+the dispatch runs once more without a profile. A profile the input named is
+never dropped: its refusal is the dispatch's failure. A worker's dispatch
+asks for no profile unless its input names one, and niwa then applies the
+workspace's `default_dispatch_profile`; its prompt is the one above.
 
 Record the holding under the dispatch topic you passed, with
 `state-holding.sh`, before any other action. `scripts/dispatch-worker.sh`

@@ -25,11 +25,22 @@
 #     refused the same way, with or without --koto-leg and in any occurrence,
 #     and the message names the characters and the rule; a reason using every
 #     allowed punctuation mark passes through unchanged
+#     a partial delivery (#1736): --delivery= and --delivery-reason= become
+#     DELIVERY/DELIVERY_REASON pairs, with or without --koto-leg; a reason
+#     alone or with --delivery=closes is passed on, its characters still
+#     checked, in a message naming --delivery-reason; --delivery=partial with
+#     no reason or an empty one, on a free-form run, or with a PLAN path among
+#     the tokens is refused: exit 64, error=usage, no koto call
 #     a review-level read that fails (koto's refusal JSON on the read's
 #     output, as for a session bound to another workspace, or the read
 #     exiting non-zero) stops the open: exit 66, failed=level_unreadable, no
 #     koto init; without --koto-leg the level is never read and the plain
 #     open goes ahead
+#     the unit kind: under --koto-leg a fix_kind.jsonl ledger recording fix
+#     adds UNIT_KIND=fix, no ledger adds nothing, and without --koto-leg the
+#     kind is never read; a kind read that fails or prints a kind other than
+#     fix or change stops the open: exit 66, failed=kind_unreadable, no koto
+#     init
 #     koto-open.sh is handed --event-field unit.mode=issue_backed when an
 #     ISSUE_NUMBER --var is given and unit.mode=free_form otherwise, with and
 #     without --koto-leg (a copy of the script beside a stand-in koto-open.sh)
@@ -38,7 +49,8 @@
 #     an issue-backed run opened under --koto-leg is bound to the leg, driven
 #       to done_blocked, and the leg reads back the promoted result: status
 #       failure, final state done_blocked
-#     a free-form run driven to validation_exit: status success, final state
+#     a free-form run driven through decide_first, with a decided attempt and
+#       stop, to validation_exit: status success, final state
 #       validation_exit
 #     a session opened without the flag (the plain open SKILL.md uses) is
 #       new; a second plain open of the live session is refused and leaves it
@@ -60,6 +72,12 @@
 #       level keeps REVIEW_LEVEL at that level (an attach resets every rebind
 #       variable it isn't passed), where a bare attach empties it; a resume
 #       naming a different floor is koto's var_mismatch
+#     a plain open with --delivery=partial and a reason records both
+#       variables; a DELIVERY outside its values, or a reason that does not
+#       start with a letter or digit, is koto's invalid_var
+#     a session made a fix with fix-kind.sh declare keeps UNIT_KIND=fix
+#       through a resume by this script, where a bare attach empties it while
+#       the ledger still records fix, and fix-kind.sh agree passes after it
 #     the reason check's class, read out of scripts/lib/verification-deferral.sh
 #       (which work-on-open.sh and execute-open.sh source), agrees with
 #       koto's value allowlist: a value of every character it allows is
@@ -95,6 +113,10 @@ WORK=$(cd -P "$WORK" && pwd -P) || exit 1
 ktg_on_exit 'case "$WORK" in */work-on-open-test.*) rm -rf "$WORK" ;; esac'
 export HOME="$WORK/home"
 mkdir -p "$HOME"
+# task_validation's exit goes to decide_first, which lets the run stop only
+# with an attempt recorded for the arrival; decided_stop records one.
+. "$SCRIPT_DIR/fixtures/decide-first/testlib.sh"
+df_setup "$WORK" || echo "the free-form exit case will fail: no shirabe with question precedent"
 export GIT_CEILING_DIRECTORIES="$WORK"
 
 FIXREPO="$WORK/repo"
@@ -200,6 +222,89 @@ reason_refusal "a reason given with --verification=local" "CI only; see #1019" '
 reason_refusal "an earlier occurrence, though the last one fits" "host is too small for the suites" '","' \
     --verification=hosted-ci --verification-reason=x,y --koto-leg=r1:work-on
 
+# A partial delivery (#1736): refused before any koto call when it has no
+# reason, a reason with a character outside koto's allowlist, or no single
+# issue-backed run to leave open, and the message says which.
+# delivery_refusal <label> <message substring> <json tokens> [opener args]...
+# Without opener args the run is issue-backed: issue_7 with ISSUE_NUMBER=7.
+delivery_refusal() {
+    local label="$1" want="$2" t="$3"
+    shift 3
+    [ "$#" -gt 0 ] || set -- --workflow issue_7 --var ISSUE_NUMBER=7 --var ARTIFACT_PREFIX=issue_7
+    : > "$WORK/stub.log"
+    tokens "$t"
+    OUT=$(cd "$FIXREPO" && KOTO_STUB_LOG="$WORK/stub.log" PATH="$STUB_BIN:$PATH" \
+        bash "$OPEN" "$@" "$TOKENS" 2>"$WORK/stderr")
+    RC=$?
+    ERR=$(cat "$WORK/stderr")
+    if [ "$RC" -eq 64 ] && [ "$OUT" = "error=usage" ] && [ ! -s "$WORK/stub.log" ] && [ ! -e "$(dirname "$TOKENS")" ]; then
+        pass "delivery refusal: $label (exit 64, no koto call, tokens file and its directory removed)"
+    else
+        fail "delivery refusal: $label: exit $RC, out [$OUT], koto calls [$(cat "$WORK/stub.log")]"
+    fi
+    case "$ERR" in
+        *"$want"*) pass "delivery refusal: $label: the message says [$want]" ;;
+        *) fail "delivery refusal: $label: want [$want] in the message, got [$ERR]" ;;
+    esac
+}
+NO_REASON="--delivery=partial needs --delivery-reason=<why>"
+delivery_refusal "--delivery=partial with no reason" "$NO_REASON" '["7","--delivery=partial"]'
+delivery_refusal "--delivery=partial with no reason, under --koto-leg" "$NO_REASON" \
+    '["7","--delivery=partial","--koto-leg=r1:work-on"]'
+delivery_refusal "--delivery=partial with an empty reason" "$NO_REASON" \
+    '["7","--delivery=partial","--delivery-reason="]'
+delivery_refusal "--delivery=partial with an empty reason, under --koto-leg" "$NO_REASON" \
+    '["7","--delivery=partial","--delivery-reason=","--koto-leg=r1:work-on"]'
+delivery_refusal "--delivery=partial whose last reason is empty" "$NO_REASON" \
+    '["7","--delivery=partial","--delivery-reason=step 1 of 2","--delivery-reason="]'
+delivery_refusal "--delivery=partial with a bare --delivery-reason" "$NO_REASON" \
+    '["7","--delivery=partial","--delivery-reason"]'
+
+BAD_CHARS="--delivery-reason has characters koto does not accept in a variable value: \",\". A reason may use only letters, digits, spaces and . _ / : @ + -"
+delivery_refusal "a --delivery-reason with a comma" "$BAD_CHARS" \
+    '["7","--delivery=partial","--delivery-reason=step 1, validator side"]'
+delivery_refusal "a --delivery-reason with a comma, under --koto-leg" "$BAD_CHARS" \
+    '["7","--delivery=partial","--delivery-reason=step 1, validator side","--koto-leg=r1:work-on"]'
+delivery_refusal "a --delivery-reason with a comma, given alone" "$BAD_CHARS" \
+    '["7","--delivery-reason=step 1, validator side"]'
+delivery_refusal "a --delivery-reason with a comma, with --delivery=closes" "$BAD_CHARS" \
+    '["7","--delivery=closes","--delivery-reason=step 1, validator side"]'
+delivery_refusal "a --delivery-reason with a comma on a free-form run" "$BAD_CHARS" \
+    '["tidy notes","--delivery-reason=step 1, validator side"]' --workflow task_tidy --var ARTIFACT_PREFIX=task_tidy
+delivery_refusal "the delivery reason's message gives a reworded example" \
+    "Reword it, for example: --delivery-reason=step 1 of 2: validator side" \
+    '["7","--delivery=partial","--delivery-reason=it'"'"'s step 1"]'
+# Both reasons bad: each flag gets its own line.
+tokens '["7","--verification=hosted-ci","--verification-reason=CI only, sorry","--delivery=partial","--delivery-reason=step 1; more later"]'
+(cd "$FIXREPO" && KOTO_STUB_LOG="$WORK/stub.log" PATH="$STUB_BIN:$PATH" \
+    bash "$OPEN" --workflow issue_7 --var ISSUE_NUMBER=7 --var ARTIFACT_PREFIX=issue_7 "$TOKENS" >/dev/null 2>"$WORK/stderr")
+case "$(cat "$WORK/stderr")" in
+    *"--verification-reason has characters koto does not accept in a variable value: \",\""*"--delivery-reason has characters koto does not accept in a variable value: \";\""*)
+        pass "both reasons with bad characters: one line for each flag, verification first" ;;
+    *) fail "both reasons with bad characters: message [$(cat "$WORK/stderr")]" ;;
+esac
+
+NOT_ISSUE="--delivery=partial needs an issue-backed run (an ISSUE_NUMBER --var)"
+delivery_refusal "--delivery=partial on a free-form run" "$NOT_ISSUE" \
+    '["tidy notes","--delivery=partial","--delivery-reason=step 1 of 2"]' --workflow task_tidy --var ARTIFACT_PREFIX=task_tidy
+delivery_refusal "--delivery=partial on a free-form run, under --koto-leg" "$NOT_ISSUE" \
+    '["tidy notes","--delivery=partial","--delivery-reason=step 1 of 2","--koto-leg=r1:work-on"]' \
+    --workflow task_tidy --var ARTIFACT_PREFIX=task_tidy
+delivery_refusal "--delivery=partial with an empty ISSUE_NUMBER" "$NOT_ISSUE" \
+    '["7","--delivery=partial","--delivery-reason=step 1 of 2"]' \
+    --workflow issue_7 --var ISSUE_NUMBER= --var ARTIFACT_PREFIX=issue_7
+
+ON_PLAN="--delivery=partial does not apply to a PLAN"
+delivery_refusal "--delivery=partial with a PLAN path among the tokens" "$ON_PLAN (docs/plans/PLAN-x.md)" \
+    '["docs/plans/PLAN-x.md","--delivery=partial","--delivery-reason=step 1 of 2"]'
+delivery_refusal "--delivery=partial with a .md file with plan/v1 frontmatter" "$ON_PLAN (roadmap-plan.md)" \
+    '["roadmap-plan.md","--delivery=partial","--delivery-reason=step 1 of 2"]'
+delivery_refusal "--delivery=partial with a .md file with plan/v2 frontmatter" "$ON_PLAN (step-plan.md)" \
+    '["step-plan.md","--delivery=partial","--delivery-reason=step 1 of 2"]'
+# Under --koto-leg a PLAN path is the leg's own refusal, which comes first.
+delivery_refusal "--delivery=partial with a PLAN path, under --koto-leg" "--koto-leg does not apply to a PLAN" \
+    '["docs/plans/PLAN-x.md","--delivery=partial","--delivery-reason=step 1 of 2","--koto-leg=r1:work-on"]'
+
 : > "$WORK/stub.log"
 OUT=$(cd "$FIXREPO" && KOTO_STUB_LOG="$WORK/stub.log" PATH="$STUB_BIN:$PATH" \
     bash "$OPEN" --workflow issue_7 "$WORK/missing.json" 2>/dev/null)
@@ -250,6 +355,26 @@ pairs_of '["7","--verification=local","--koto-leg=r1:work-on"]'
 eq "--verification=local needs no reason" \
     '[["VERIFICATION","local"]]' \
     "$(jq -c 'map(select(.[0] | startswith("VERIFICATION")))' "$WORK/vars.json" 2>/dev/null)"
+pairs_of '["7","--ci-wait=all","--koto-leg=r1:work-on"]'
+eq "--ci-wait=all: the CI_WAIT pair, the opt-out from the relevant set" \
+    '[["CI_WAIT","all"]]' \
+    "$(jq -c 'map(select(.[0] == "CI_WAIT"))' "$WORK/vars.json" 2>/dev/null)"
+pairs_of '["7","--delivery=partial","--delivery-reason=step 1 of 2: validator side","--koto-leg=r1:work-on"]'
+eq "--delivery=partial with a reason: the delivery pairs, the reason one value" \
+    '[["DELIVERY","partial"],["DELIVERY_REASON","step 1 of 2: validator side"]]' \
+    "$(jq -c 'map(select(.[0] | startswith("DELIVERY")))' "$WORK/vars.json" 2>/dev/null)"
+pairs_of '["7","--delivery-reason=step 1 of 2: validator side","--koto-leg=r1:work-on"]'
+eq "--delivery-reason alone: passed on, for koto to keep and the run to ignore" \
+    '[["DELIVERY_REASON","step 1 of 2: validator side"]]' \
+    "$(jq -c 'map(select(.[0] | startswith("DELIVERY")))' "$WORK/vars.json" 2>/dev/null)"
+pairs_of '["7","--delivery=closes","--delivery-reason=step 1 of 2: validator side","--koto-leg=r1:work-on"]'
+eq "--delivery=closes with a reason: both pairs, no refusal" \
+    '[["DELIVERY","closes"],["DELIVERY_REASON","step 1 of 2: validator side"]]' \
+    "$(jq -c 'map(select(.[0] | startswith("DELIVERY")))' "$WORK/vars.json" 2>/dev/null)"
+pairs_of '["7","--delivery","--koto-leg=r1:work-on"]'
+eq "a bare --delivery is its literal token, left to koto" \
+    '[["DELIVERY","--delivery"]]' \
+    "$(jq -c 'map(select(.[0] | startswith("DELIVERY")))' "$WORK/vars.json" 2>/dev/null)"
 
 # The plain open (no --koto-leg) hands koto the same pairs.
 pairs_of '["7"]'
@@ -267,6 +392,18 @@ pairs_of '["7","--verification=hosted-ci","--verification-reason=host is too sma
 eq "no --koto-leg: the deferral pairs, the reason one value" \
     '[["VERIFICATION","hosted-ci"],["VERIFICATION_DEFERRAL_REASON","host is too small for the suites"]]' \
     "$(jq -c 'map(select(.[0] | startswith("VERIFICATION")))' "$WORK/vars.json" 2>/dev/null)"
+pairs_of '["7","--delivery=partial","--delivery-reason=step 1 of 2: validator side"]'
+eq "no --koto-leg: the delivery pairs, the reason one value" \
+    '[["DELIVERY","partial"],["DELIVERY_REASON","step 1 of 2: validator side"]]' \
+    "$(jq -c 'map(select(.[0] | startswith("DELIVERY")))' "$WORK/vars.json" 2>/dev/null)"
+pairs_of '["7","--delivery-reason=step 1 of 2: validator side"]'
+eq "no --koto-leg: --delivery-reason alone is passed on" \
+    '[["DELIVERY_REASON","step 1 of 2: validator side"]]' \
+    "$(jq -c 'map(select(.[0] | startswith("DELIVERY")))' "$WORK/vars.json" 2>/dev/null)"
+pairs_of '["docs/plans/PLAN-x.md","--delivery=closes"]'
+eq "no --koto-leg: a PLAN path with --delivery=closes is not refused" \
+    '[["DELIVERY","closes"]]' \
+    "$(jq -c 'map(select(.[0] | startswith("DELIVERY")))' "$WORK/vars.json" 2>/dev/null)"
 
 # --- the plain open: no --koto-leg ---------------------------------------------
 #
@@ -356,12 +493,14 @@ eq "the plain open: a malformed --dispatched-by is still refused" "64|error=usag
 #
 # A copy of the script runs in a tree beside a stand-in scripts/koto-open.sh
 # that logs the session and every argument after the args file, one per line,
-# and opens. A stand-in review-level.sh reads no level.
+# and opens. A stand-in review-level.sh reads no level, and a stand-in
+# fix-kind.sh no kind.
 MODE_TREE="$WORK/mode-tree"
 mkdir -p "$MODE_TREE/skills/work-on/scripts" "$MODE_TREE/skills/work-on/koto-templates" "$MODE_TREE/scripts/lib"
 cp "$OPEN" "$MODE_TREE/skills/work-on/scripts/work-on-open.sh"
 cp "$REPO_ROOT/scripts/lib/verification-deferral.sh" "$REPO_ROOT/scripts/lib/dispatch-link.sh" "$MODE_TREE/scripts/lib/"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$MODE_TREE/skills/work-on/scripts/review-level.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$MODE_TREE/skills/work-on/scripts/fix-kind.sh"
 cat > "$MODE_TREE/scripts/koto-open.sh" <<'STUB'
 #!/usr/bin/env bash
 session="$1" args="$3"
@@ -420,9 +559,17 @@ case "${1:-} ${2:-}" in
                 printf '{"error":{"code":"session_bound_elsewhere","message":"session %s is bound to another workspace"}}\n' "${3:-}"
                 exit 1 ;;
             unreadable) exit 0 ;;
+            kind-*) [ "${4:-}" = fix_kind.jsonl ] && exit 0 ;;
         esac
         exit 1 ;;
-    "context get") exit 1 ;;
+    "context get")
+        case "${LEVEL_FAIL:-}:${4:-}" in
+            kind-fix:fix_kind.jsonl)
+                printf '{"ts":"t","event":"determine","kind":"fix","source":"label:bug"}\n'; exit 0 ;;
+            kind-odd:fix_kind.jsonl)
+                printf '{"ts":"t","event":"determine","kind":"odd","source":"label:bug"}\n'; exit 0 ;;
+        esac
+        exit 1 ;;
 esac
 prev=""
 for a in "$@"; do
@@ -466,6 +613,40 @@ session=issue_7" ] && [ -z "$(grep -v '^init ' "$WORK/stub.log")" ] && [ -n "$IN
     else
         fail "a failing level read ($mode) without --koto-leg: exit $RC, out [$OUT], koto calls [$(cat "$WORK/stub.log")]"
     fi
+done
+
+# --- the unit kind on an attach (#1912) -----------------------------------------
+#
+# The same stub, with a fix_kind.jsonl ledger and no review-level ledger:
+#   kind-fix         the ledger records fix
+#   kind-odd         the ledger's kind is neither fix nor change
+#   kind-unreadable  the ledger exists but `context get` fails
+level_fail_open kind-fix '["7","--koto-leg=r1:work-on"]'
+eq "a fix ledger under --koto-leg: exit 0" 0 "$RC"
+eq "a fix ledger under --koto-leg: UNIT_KIND=fix is passed" fix \
+    "$(jq -r '(map(select(.[0] == "UNIT_KIND") | .[1]) | first) // "<none>"' "$WORK/vars.json" 2>/dev/null)"
+eq "a fix ledger under --koto-leg: no REVIEW_LEVEL with no level ledger" "<none>" \
+    "$(jq -r '(map(select(.[0] == "REVIEW_LEVEL") | .[1]) | first) // "<none>"' "$WORK/vars.json" 2>/dev/null)"
+level_fail_open kind-fix '["7"]'
+eq "a fix ledger without --koto-leg: exit 0" 0 "$RC"
+eq "a fix ledger without --koto-leg: the kind is never read" "" "$(grep -v '^init ' "$WORK/stub.log")"
+eq "a fix ledger without --koto-leg: no UNIT_KIND" "<none>" \
+    "$(jq -r '(map(select(.[0] == "UNIT_KIND") | .[1]) | first) // "<none>"' "$WORK/vars.json" 2>/dev/null)"
+level_fail_open unset '["7","--koto-leg=r1:work-on"]'
+eq "no fix-kind ledger under --koto-leg: no UNIT_KIND" "<none>" \
+    "$(jq -r '(map(select(.[0] == "UNIT_KIND") | .[1]) | first) // "<none>"' "$WORK/vars.json" 2>/dev/null)"
+for mode in kind-odd kind-unreadable; do
+    level_fail_open "$mode" '["7","--koto-leg=r1:work-on"]'
+    if [ "$RC" -eq 66 ] && [ "$OUT" = "failed=kind_unreadable" ] && [ -z "$INITS" ] \
+        && [ ! -e "$WORK/vars.json" ] && [ ! -e "$(dirname "$TOKENS")" ]; then
+        pass "a failed kind read ($mode) under --koto-leg: exit 66, failed=kind_unreadable, no koto init, tokens directory removed"
+    else
+        fail "a failed kind read ($mode) under --koto-leg: exit $RC, out [$OUT], init calls [$INITS], pairs [$(cat "$WORK/vars.json" 2>/dev/null)]"
+    fi
+    case "$ERR" in
+        *"issue_7's unit kind"*"no koto init"*) pass "a failed kind read ($mode): the message names the session and says koto init was not run" ;;
+        *) fail "a failed kind read ($mode): stderr [$ERR]" ;;
+    esac
 done
 
 # --- --dispatched-by: the link after the open ----------------------------------
@@ -623,10 +804,19 @@ eq "the leg's status is failure" '"failure"' "$(leg "$REQ" .result.status)"
 
 # A free-form run, driven to validation_exit.
 REQ=$(new_request '{}')
-run_open task_ff "[\"tidy notes.md\",\"--koto-leg\",\"$REQ:work-on\"]" --var ARTIFACT_PREFIX=task_ff
+# decide_first's default action runs decide-first-gate.sh from PLUGIN_ROOT,
+# so this run is opened with the real plugin root, not /koto-probe; a checkout
+# whose path koto would refuse as a variable is reached through a symlink.
+FF_ROOT=$REPO_ROOT
+case "$FF_ROOT" in
+    *[!a-zA-Z0-9._/:@+\ -]*) ln -s "$FF_ROOT" "$WORK/plugin"; FF_ROOT="$WORK/plugin" ;;
+esac
+CLAUDE_PLUGIN_ROOT=$FF_ROOT run_open task_ff "[\"tidy notes.md\",\"--koto-leg\",\"$REQ:work-on\"]" --var ARTIFACT_PREFIX=task_ff
 eq "free-form under --koto-leg: exit 0" 0 "$RC"
 tick task_ff --with-data '{"mode":"free_form","task_description":"do a thing"}'
 tick task_ff --with-data '{"verdict":"exit","rationale":"not needed"}'
+eq "exit goes to decide_first" decide_first "$(state_of task_ff)"
+(cd "$FIXREPO" && decided_stop task_ff) || fail "task_ff: the stop at decide_first was not taken"
 eq "the run ends at validation_exit" validation_exit "$(state_of task_ff)"
 eq "the leg records the terminal state" '"validation_exit"' "$(leg "$REQ" .result_final_state)"
 eq "the leg's status is success" '"success"' "$(leg "$REQ" .result.status)"
@@ -738,7 +928,7 @@ eq "koto's refusal code" "refused=invalid_var" "$OUT"
 eq "the refusal is recorded on the leg" '"refused"' "$(leg "$REQ" .result_source)"
 eq "no session is left behind" none "$(state_of task_badfloor)"
 
-# The cases below tick into review_level_choice, whose action runs
+# The cases below tick into fix_determination, whose action runs
 # review-level.sh, so PLUGIN_ROOT must reach this checkout. koto admits a
 # value only inside its allowlist, so a checkout path outside it is reached
 # through a symlink.
@@ -746,6 +936,12 @@ REAL_ROOT="$REPO_ROOT"
 case "$REAL_ROOT" in
     *[!a-zA-Z0-9._/:@\ -]*) ln -s "$REPO_ROOT" "$WORK/plugin"; REAL_ROOT="$WORK/plugin" ;;
 esac
+# fix_determination's action reads the issue's labels with gh; the stand-in
+# serves an unlabelled issue, so these runs are changes and go on to
+# implementation. It goes on PATH before the sessions below are created, since
+# koto keeps the PATH a session was created with.
+. "$REPO_ROOT/scripts/lib/gh-issue-testlib.sh"
+gh_issue_stand_in "$WORK/gh-bin"
 RL="$REAL_ROOT/skills/work-on/scripts/review-level.sh"
 ledger_events() { k context get "$1" review_level.jsonl 2>/dev/null | jq -r .event | tr '\n' ' ' | sed 's/ $//'; }
 # session_var <session> <VAR> -- the effective value from the session's log:
@@ -757,15 +953,20 @@ session_var() {
         reduce (.[] | select(.type == "workflow_initialized" or .type == "variables_rebound")) as $e
             ({}; . + ($e.payload.variables // {})) | .[$v] // "<unset>"'
 }
-# to_choice <session> -- from entry to review_level_choice, as an issue-backed
-# run that skips its setup states.
-to_choice() {
+# to_analysis <session> -- from entry to analysis, as an issue-backed run that
+# skips its setup states, with its plan stored but not yet submitted.
+to_analysis() {
     tick "$1" --with-data '{"mode":"issue_backed","issue_number":"42"}'
     tick "$1" --with-data '{"status":"override"}'
     tick "$1" --with-data '{"status":"override"}'
     tick "$1" --with-data '{"staleness_signal":"override"}'
     printf '# Issue\n\n## Acceptance Criteria\n\n- [ ] it works\n' | k context add "$1" context.md >/dev/null 2>&1
     printf 'plan\n' | k context add "$1" plan.md >/dev/null 2>&1
+}
+# to_implementation <session> -- to_analysis, then plan_ready, whose tick runs
+# through fix_determination (which records the bound) to implementation.
+to_implementation() {
+    to_analysis "$1"
     tick "$1" --with-data '{"plan_outcome":"plan_ready"}'
 }
 
@@ -776,28 +977,28 @@ CLAUDE_PLUGIN_ROOT="$REAL_ROOT" run_open issue_42 "[\"42\",\"--review-floor=stan
     --var ISSUE_NUMBER=42 --var ARTIFACT_PREFIX=issue_42
 eq "--review-floor=standard under --koto-leg: exit 0" 0 "$RC"
 eq "the session's REVIEW_FLOOR" standard "$(session_var issue_42 REVIEW_FLOOR)"
-to_choice issue_42
-eq "plan_ready with no level waits at review_level_choice" review_level_choice "$(state_of issue_42)"
-eq "the ledger holds the bound line and no choice yet" bound "$(ledger_events issue_42)"
+to_implementation issue_42
+eq "plan_ready with no level goes on to implementation" implementation "$(state_of issue_42)"
+eq "the ledger holds the bound line and no level yet" bound "$(ledger_events issue_42)"
 eq "the bound line records floor standard" standard \
     "$(k context get issue_42 review_level.jsonl 2>/dev/null | jq -r 'select(.event == "bound") | .floor')"
 (cd "$FIXREPO" && "$RL" set issue_42 light --reason small >/dev/null 2>&1)
-eq "a light choice under the standard floor is refused" 1 "$?"
+eq "a light level under the standard floor is refused" 1 "$?"
 (cd "$FIXREPO" && "$RL" set issue_42 standard >/dev/null 2>&1)
-eq "a standard choice is recorded" 0 "$?"
+eq "a standard level is recorded" 0 "$?"
 eq "the ledger reads bound, then choose" "bound choose" "$(ledger_events issue_42)"
 
-# A resume through this script keeps the chosen level. The session is opened
-# the plain way (this script with no --koto-leg, the bound in the tokens), its
-# level chosen, and a bare attach shows what the script guards against: the
-# attach resets REVIEW_LEVEL, which isn't passed.
+# A resume through this script keeps the level the run set. The session is
+# opened the plain way (this script with no --koto-leg, the bound in the
+# tokens), its level raised, and a bare attach shows what the script guards
+# against: the attach resets REVIEW_LEVEL, which isn't passed.
 CLAUDE_PLUGIN_ROOT="$REAL_ROOT" run_open issue_43 '["43","--review-floor=standard"]' \
     --var ISSUE_NUMBER=43 --var ARTIFACT_PREFIX=issue_43
 eq "the plain open with --review-floor=standard: exit 0" 0 "$RC"
 eq "the plain open records REVIEW_FLOOR=standard" standard "$(session_var issue_43 REVIEW_FLOOR)"
-to_choice issue_43
+to_implementation issue_43
 (cd "$FIXREPO" && "$RL" set issue_43 full >/dev/null 2>&1)
-eq "the level is chosen" full "$(session_var issue_43 REVIEW_LEVEL)"
+eq "the level is raised" full "$(session_var issue_43 REVIEW_LEVEL)"
 eq "review-level.sh level reads it from the ledger" full "$(cd "$FIXREPO" && "$RL" level issue_43 2>/dev/null)"
 k init issue_43 --template "$TEMPLATE" --attach-live --var PLUGIN_ROOT="$REAL_ROOT" >/dev/null 2>&1
 eq "control: a bare attach empties REVIEW_LEVEL" "" "$(session_var issue_43 REVIEW_LEVEL)"
@@ -810,7 +1011,7 @@ case "$OUT" in *opened=attached*) pass "the live session is attached" ;; *) fail
 eq "the resume keeps REVIEW_LEVEL at the ledger's level" full "$(session_var issue_43 REVIEW_LEVEL)"
 eq "and the bound it was opened with" standard "$(session_var issue_43 REVIEW_FLOOR)"
 eq "the resumed session is bound to the leg" '"issue_43"' "$(leg "$REQ" .bound_child)"
-eq "and still waits where it was" review_level_choice "$(state_of issue_43)"
+eq "and still waits where it was" implementation "$(state_of issue_43)"
 
 # The bound doesn't move inside a run: REVIEW_FLOOR isn't rebind in
 # work-on.md, so a resume naming a different floor is refused.
@@ -821,6 +1022,48 @@ eq "a resume with a different floor: exit 2" 2 "$RC"
 eq "koto's refusal code" "refused=var_mismatch" "$OUT"
 eq "the session keeps its floor" standard "$(session_var issue_43 REVIEW_FLOOR)"
 eq "and its level" full "$(session_var issue_43 REVIEW_LEVEL)"
+
+# --- the partial delivery (#1736) -------------------------------------------------
+
+# The shipped template takes both variables at init, and koto refuses a
+# DELIVERY outside its two values.
+run_open issue_47 '["47","--delivery=partial","--delivery-reason=step 1 of 2: validator side"]' \
+    --var ISSUE_NUMBER=47 --var ARTIFACT_PREFIX=issue_47
+eq "--delivery=partial with a reason: exit 0" 0 "$RC"
+eq "the session's DELIVERY" partial "$(session_var issue_47 DELIVERY)"
+eq "the session's DELIVERY_REASON" "step 1 of 2: validator side" "$(session_var issue_47 DELIVERY_REASON)"
+run_open issue_45 '["45","--delivery=whole","--delivery-reason=step 1 of 2"]' \
+    --var ISSUE_NUMBER=45 --var ARTIFACT_PREFIX=issue_45
+eq "--delivery=whole: exit 2" 2 "$RC"
+eq "--delivery=whole: koto's refusal code" "refused=invalid_var" "$OUT"
+eq "--delivery=whole: no session is left behind" none "$(state_of issue_45)"
+run_open issue_46 '["46","--delivery=partial","--delivery-reason=-x"]' \
+    --var ISSUE_NUMBER=46 --var ARTIFACT_PREFIX=issue_46
+eq "a reason that does not start with a letter or digit: koto's refusal code" "2|refused=invalid_var" "$RC|$OUT"
+
+# A resume through this script keeps the unit kind too (#1912). A session is
+# opened the plain way and made a fix with fix-kind.sh declare, which rebinds
+# UNIT_KIND and records it in the fix_kind.jsonl ledger; a bare attach shows
+# the reset the script guards against, and the resume puts the ledger's kind
+# back on the variable.
+FK="$REAL_ROOT/skills/work-on/scripts/fix-kind.sh"
+CLAUDE_PLUGIN_ROOT="$REAL_ROOT" run_open issue_44 '["44"]' --var ISSUE_NUMBER=44 --var ARTIFACT_PREFIX=issue_44
+eq "the plain open of issue_44: exit 0" 0 "$RC"
+to_analysis issue_44
+(cd "$FIXREPO" && "$FK" declare issue_44 --reason "the report says the behaviour is wrong" >/dev/null 2>&1)
+eq "fix-kind.sh declare makes the unit a fix" 0 "$?"
+eq "UNIT_KIND is fix" fix "$(session_var issue_44 UNIT_KIND)"
+k init issue_44 --template "$TEMPLATE" --attach-live --var PLUGIN_ROOT="$REAL_ROOT" >/dev/null 2>&1
+eq "control: a bare attach empties UNIT_KIND" "" "$(session_var issue_44 UNIT_KIND)"
+eq "while the ledger still records fix" fix "$(cd "$FIXREPO" && "$FK" kind issue_44 2>/dev/null)"
+REQ=$(new_request '{"ISSUE_NUMBER":"44"}')
+CLAUDE_PLUGIN_ROOT="$REAL_ROOT" run_open issue_44 "[\"44\",\"--koto-leg=$REQ:work-on\"]" \
+    --var ISSUE_NUMBER=44 --var ARTIFACT_PREFIX=issue_44
+eq "a resume of a fix through work-on-open.sh: exit 0" 0 "$RC"
+case "$OUT" in *opened=attached*) pass "the live fix session is attached" ;; *) fail "resume output: [$OUT] [$ERR]" ;; esac
+eq "the resume keeps UNIT_KIND at the ledger's kind" fix "$(session_var issue_44 UNIT_KIND)"
+eq "fix-kind.sh agree passes on the resumed session" 0 \
+    "$(cd "$FIXREPO" && "$FK" agree issue_44 "$(session_var issue_44 UNIT_KIND)" >/dev/null 2>&1; echo $?)"
 
 # --- the reason check against koto's value allowlist (#1040) --------------------
 

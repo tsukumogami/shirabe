@@ -40,12 +40,12 @@ Run the project's validation commands (from CLAUDE.md or language skill):
 
 If tests fail:
 - **Simple fix**: fix and re-run
-- **Test bug**: a test edit holds the unit until someone other than you accepts
+- **Test bug**: a test edit holds the unit until the review panels have judged
   it. Change the code, not the test, unless the test itself is wrong; when it
-  is, edit it, record why (below), and expect the run to stop at
-  `pass_counting` until an acceptance seat, or a person where the repository
-  requires one, accepts the edit. Every review seat also judges it, and the
-  change floors at the `full` review level
+  is, edit it, record why (below), and expect `pass_counting` to hold the run
+  until every panel has judged the edit at its content now. Every review seat
+  judges it `corrects` or `weakens`, and the change floors at the `full`
+  review level
 - **Design issue**: update plan, possibly return to analysis
 - **Unclear**: launch testing agent
 
@@ -62,14 +62,18 @@ If tests fail:
 
 An edited test holds the run at `pass_counting`: a test file whose diff removes a
 line, a deleted test, or a test renamed with a change counts as edited, and the
-pass isn't counted until an acceptance seat other than you accepts the edit
-(`../red-first.md`, "Held test changes"). A test that only gains lines doesn't
-hold. When you edit one, record why as you make the edit, so the seat's brief
-carries your reason:
+pass isn't counted until the review panels have judged the edit at its content
+now (`../red-first.md`, "Held test changes"). A test that only gains lines
+doesn't hold. When you edit one, record why as you make the edit, so every
+panel packet that shows the test, the re-verifier's included, carries your
+reason:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/test-change.sh" note <WF> --file <test path> --reason "<why the test was wrong>"
 ```
+
+Keep the reason to 300 bytes or fewer. A longer one is refused with exit 64,
+naming the limit and its length, and nothing is recorded.
 
 ### Commit
 
@@ -84,6 +88,18 @@ When this pass fixes blocking findings a panel raised (a retry), commit the fix 
 ```
 
 `<panel>` is the ledger's panel name, `scrutiny`, `review`, `qa` or `light`, not the state name. The ids are in the findings the panel's `--verdict` gate printed and in `verdict_ledger.json`. A finding whose recorded location the fix touched is due anyway; marking is what makes the others due: one fixed somewhere other than where it was recorded, or one with no location. A mark is a `fixed` record by the agent: it asks for re-verification and never closes anything, and only the re-verifier's `reverified` answer does. Mark after committing, before the tick that enters the panel; a mark written after the round is planned re-plans it. `--mark-fixed` refuses (65) an id the panel doesn't hold, an advisory finding, and one already closed.
+
+### Promote a Confirmed Advisory Finding
+
+A panel round can pass with a defect recorded only as an advisory finding, for example when its seats read a review packet that was cut and a later whole read of the diff shows the defect is real. That round stands at an unchanged HEAD, and nothing about the tree or the criteria re-plans it. Promote the finding instead, by its id, with the reason it is blocking:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/panel-scope.sh" --promote <panel> <WF> <id> "<what the later read confirmed>"
+```
+
+Name as `<panel>` the panel the run is at now, the one whose gate has to block, not the panel that raised the finding. The finding may be that panel's own or an earlier one's in the order the panels run (`scrutiny`, then `review`, then `qa`): a run at `review` whose defect is held as a scrutiny advisory runs `--promote review <WF> <id> ...`. Promoting it as `--promote scrutiny` from `review` would block nothing, since the run doesn't pass through scrutiny again until it goes back to implementation.
+
+The finding becomes blocking with a `promoted` record carrying the reason and the panel it was promoted into. That panel's round at this HEAD no longer stands, and its `--verdict` gate blocks on the finding, so the run comes back here to fix it. Retry it from that panel as its state's directive says. The finding stays the raising panel's: commit the fix and mark it fixed as above on that panel (`--mark-fixed scrutiny <WF> <id>` in the example), and that panel's re-verifier closes it as the run walks back through, which clears the later panel too. A promotion closes nothing and passes no seat. `--promote` refuses (65) an id the ledger doesn't hold, a finding of a later panel or of `light` when promoted into another panel, a finding already blocking or closed, and an empty reason or one over 1000 bytes. Don't leave the work tree dirty to force a fresh round: that trigger is for an uncommitted fix, not a way to reopen one.
 
 ## Coverage Tracking
 
@@ -113,7 +129,7 @@ Do this:
 If an AC is literally under-specified or contradicts reality (e.g., an
 AC references `rule.config.pattern` but the rest of the system uses
 `rule.tools`), implement what makes sense for the system and record a
-decision via `koto decisions record` — don't ship a contorted
+decision with `record-choice.sh` (SKILL.md's Decision Capture) — don't ship a contorted
 implementation to transcribe the AC verbatim.
 
 ## Acceptance Criteria Validation Scripts
@@ -146,6 +162,11 @@ and design intent drift.
 - `implementation_status: partial_tests_failing_escalate` — cannot fix
 - `implementation_status: scope_expanded_retry` — scope grew beyond the plan mid-implementation; route back to `analysis` to rewrite the plan rather than proceeding with stale decisions
 - `implementation_status: blocked` — external blocker
+
+`partial_tests_failing_escalate` and `blocked` don't end the run on the spot:
+both go to `decide_first`, where the run records an attempt to settle what
+stopped it and either resumes here, stops at `done_blocked`, or raises a
+question and ends at `done_waiting` (SKILL.md, **Deciding Before Stopping**).
 
 Use `scope_expanded_retry` when the user or the code reveals new scope during
 implementation — e.g., the user asks to configure behaviour that was previously
@@ -182,4 +203,4 @@ The gate is `context-exists`: it asks whether `plan.md` is present, not whether 
 
 `analysis` clears the same keys on its own `scope_changed_retry` self-loop; see `phase-3-analysis.md`. Two edges, one gate, and each needs its own clearing step.
 
-If the clearing step fails and you stop the run, submit `implementation_status: blocked` with the reason in `rationale`; it reaches `done_blocked` like the escalate outcome the block names.
+If the clearing step fails and you stop the run, submit `implementation_status: blocked` with the reason in `rationale`; it goes through `decide_first` like the escalate outcome the block names, and a decided stop there reaches `done_blocked`.

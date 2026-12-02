@@ -5,6 +5,13 @@ on:
   push:
     branches: [main]
 
+# A newer push to the same pull request supersedes this run, so it is
+# cancelled. The group is this workflow plus the pull request; any other
+# event groups on its own run and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
@@ -57,6 +64,66 @@ jobs:
       # from: hooks/, crates/, the registry and the conformance reference.
       - name: Pre-action hook suite
         run: PATH="$PWD/target/release:$PATH" bash hooks/pre-action-deny_test.sh
+
+      # The question guard, hooks/question-guard.sh, run through the command
+      # hooks/hooks.json declares against the fixtures copied from the
+      # harness's own hook inputs and session records.
+      - name: Question guard suite
+        run: PATH="$PWD/target/release:$PATH" bash hooks/question-guard_test.sh
+
+      # The compaction note writer, scripts/handoff-brief.sh note, against a
+      # stub koto, and the two `shirabe compaction` hooks reading back what it
+      # wrote, against the binary just built; then the brief a run hands
+      # forward, handoff-brief.sh write and read, against a file-backed koto
+      # stand-in and a gh stand-in.
+      - name: Compaction note and hooks suite
+        run: PATH="$PWD/target/release:$PATH" bash scripts/handoff-brief_test.sh
+
+      # The closing step a run takes before its brief, scripts/closing-step.sh,
+      # against a throwaway clone pushed to a local bare remote.
+      - name: Closing step suite
+        run: bash scripts/closing-step_test.sh
+
+      # The context reader, scripts/context-size.sh, against synthetic
+      # transcripts, and the thrash check, scripts/thrash-check.sh, against
+      # the reports it prints.
+      - name: Context reader and thrash check suites
+        run: |
+          bash scripts/context-size_test.sh
+          bash scripts/thrash-check_test.sh
+
+      - name: Install tsuku
+        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+
+      - name: Install project tools
+        env:
+          TSUKU_TELEMETRY: "0"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: tsuku install -y
+
+      - name: Assert koto meets the floor
+        run: bash scripts/assert-koto-floor.sh
+
+      # The secret shapes built into `shirabe question raise` equal the
+      # public-content check's own copy.
+      - name: Secret shapes consistency
+        run: bash scripts/secret-shapes-consistency_test.sh
+
+      # `shirabe question` against the real koto: the recipient, the attempt
+      # basis, the twenty-question limit and the checks koto makes of a
+      # recorded question prompt before it records the owner's answer.
+      - name: Question commands suite
+        run: PATH="$PWD/target/release:$PATH" bash scripts/question-commands_test.sh
+
+      # The commands /pending runs, against the real koto: the listing in
+      # five sessions, settle and pass-up, no prompt input in a turn no
+      # person typed, four then two, the anchor of a session no workflow
+      # drives, provisional review and a need. Then the check that the
+      # skill points at the question procedure and restates none of it.
+      - name: Pending skill suites
+        run: |
+          SHIRABE_BIN="$PWD/target/release/shirabe" bash skills/pending/scripts/pending_test.sh
+          bash skills/pending/scripts/thin-skill_test.sh
 
       - name: Cargo test (workspace)
         run: cargo test --workspace

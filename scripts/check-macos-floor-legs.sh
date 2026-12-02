@@ -35,9 +35,12 @@
 #   - a workflow with such a job carries, at the workflow level, the
 #     concurrency block every macOS suite workflow has had since shirabe#941
 #     (group `${{ github.workflow }}-${{ github.event.pull_request.number ||
-#     github.sha }}`, cancel-in-progress `${{ github.event_name ==
+#     github.run_id }}`, cancel-in-progress `${{ github.event_name ==
 #     'pull_request' }}`), so a newer push to a pull request cancels the run
-#     it supersedes instead of queueing behind it;
+#     it supersedes instead of queueing behind it. The fallback is the run
+#     ID, not the commit: a push run and a scheduled or dispatched run on one
+#     commit must not share a group. scripts/check-ci-layout.sh requires the
+#     same block of every pull-request workflow;
 #   - when that workflow runs on pull_request, each such job takes its runner
 #     from a matrix whose `os` is one of two expressions below, and every
 #     workflow's copy must match one of them exactly:
@@ -197,7 +200,7 @@ def logical_lines(script):
 # doesn't hold a place in the macOS queue. A workflow added without it would
 # queue every superseded run behind the new one again.
 CONCURRENCY = {
-    "group": "${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}",
+    "group": "${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}",
     "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
 }
 

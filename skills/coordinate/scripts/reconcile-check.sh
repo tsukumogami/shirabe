@@ -16,7 +16,7 @@
 # the gh login (github-refs.sh), and, inside a
 # worker's instance, with reads that neither take the index lock nor run
 # anything the clone's config names (rd_git); `niwa` only with `list`; `koto`
-# only with `request get`.
+# only with `request get` and `decisions history`.
 #
 # Usage:
 #   reconcile-check.sh pr       --repo R --number N
@@ -31,6 +31,7 @@
 #   reconcile-check.sh teardown  --topic T
 #   reconcile-check.sh leg       --return-path "leg <request>:<leg>"
 #   reconcile-check.sh inventory --path <instance directory>
+#   reconcile-check.sh question  --identity <session>/<12 digits>
 #
 # Exit codes: 0 a fact printed; 64 usage error.
 #
@@ -87,7 +88,7 @@ usage() {
 SUB=$1
 shift
 REPO="" NUMBER="" SHA="" BASE="" BRANCH="" KIND="" VHEAD="" ROWFILE="" RUNSTART="" CHAINSTART=""
-TOPIC="" RETURN_PATH="" IPATH=""
+TOPIC="" RETURN_PATH="" IPATH="" IDENTITY=""
 while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage
     case "$1" in
@@ -104,6 +105,7 @@ while [ $# -gt 0 ]; do
         --topic) TOPIC=$2 ;;
         --return-path) RETURN_PATH=$2 ;;
         --path) IPATH=$2 ;;
+        --identity) IDENTITY=$2 ;;
         *) usage ;;
     esac
     shift 2
@@ -203,6 +205,13 @@ inv_item() {
     if [ "$INV_N" -gt "$INV_ITEM_CAP" ]; then TRUNC=true; return 0; fi
     jq -nc --arg c "$1" --arg k "$2" --arg p "$3" '{clone: $c, kind: $k, path: $p}' >> "$ITEMS"
 }
+
+# inv_files_kept -- whether the inventory's items file and its clone-search
+# answer are both still there. Nothing in the read removes either before it
+# exits, so a missing one was removed from outside the read, and what it held
+# is lost (shirabe#1970). An appended item recreates the items file, but not
+# the search's answer, so the pair is checked together.
+inv_files_kept() { [ -f "$ITEMS" ] && [ -f "$ITEMS.found" ]; }
 
 # inv_queue DIR -- add a clone's directory to the walk, once, if it is inside
 # the instance. Returns 1 for a directory outside it.
@@ -799,13 +808,20 @@ host)
     SLUG=$(rd_slug "$TOPIC")
     [ -n "$SLUG" ] || refuse host "the dispatch topic has no usable slug"
     read_or_fail host "$DEADLINE" niwa list --json
-    printf '%s' "$OUT" | jq -ce --arg s "$SLUG" --arg t "$(rd_now)" '
+    # stopped: every Claude job of the topic's worker on this host has
+    # finished (dispatch-common.sh dc_topic_stopped, under DC_CLAUDE_HOME); no
+    # job seen here is not stopped. The report reads a merged holding as
+    # waiting for its teardown only when its worker has finished (shirabe#2080).
+    STOPPED=false
+    declare -F dc_topic_stopped > /dev/null || . "$HERE/dispatch-common.sh" || refuse host "dispatch-common.sh could not be loaded"
+    dc_topic_stopped "${DC_CLAUDE_HOME:-$HOME/.claude}" "$TOPIC" && STOPPED=true
+    printf '%s' "$OUT" | jq -ce --arg s "$SLUG" --arg t "$(rd_now)" --argjson st "$STOPPED" '
         select(type == "array")
         | [.[] | select(((.name // "") | test("\\+" + $s + "-[0-9a-f]{8}$"))
                         or ((.session_name // "") | test("^" + $s + "-[0-9a-f]{8}$")))] as $m
-        | if ($m | length) == 1 then {kind: "host", status: "ok", state: "found", reads: 1, path: $m[0].path, read_at: $t}
-          elif ($m | length) > 1 then {kind: "host", status: "ok", state: "ambiguous", reads: 1, read_at: $t}
-          else {kind: "host", status: "ok", state: "missed", reads: 1, read_at: $t} end' 2>/dev/null \
+        | if ($m | length) == 1 then {kind: "host", status: "ok", state: "found", reads: 1, path: $m[0].path, stopped: $st, read_at: $t}
+          elif ($m | length) > 1 then {kind: "host", status: "ok", state: "ambiguous", reads: 1, stopped: $st, read_at: $t}
+          else {kind: "host", status: "ok", state: "missed", reads: 1, stopped: $st, read_at: $t} end' 2>/dev/null \
         || refuse host "unreadable workspace listing"
     ;;
 
@@ -874,6 +890,28 @@ leg)
         || refuse leg "the request has no readable leg by that name"
     ;;
 
+question)
+    # koto's view of an owner question the record shows waiting, or answered
+    # here (shirabe#2306): one `koto decisions history` read under the
+    # deadline. Closed only when the read succeeds and says so; a read that
+    # fails or times out, whatever koto's exit, is not verified, so the row
+    # stays as the record has it.
+    [[ $IDENTITY =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}$ ]] || refuse question "invalid question identity in the record row"
+    OUT=$(rd_deadline "$DEADLINE" koto decisions history "$IDENTITY" </dev/null 2>/dev/null)
+    rc=$?
+    [ "$rc" -eq 124 ] && refuse question "timed out after ${DEADLINE}s"
+    [ "$rc" -ne 0 ] && refuse question "koto could not read the question"
+    printf '%s' "$OUT" | jq -ce --arg t "$(rd_now)" '
+        select((.open | type) == "boolean")
+        | {kind: "question", status: "ok", open,
+           outcome: (if .open then ""
+                     elif (.answer.outcome // "") == "withdrawn" then "withdrawn"
+                     elif (.answer.outcome // "") == "settled" then "settled"
+                     else "answered" end),
+           read_at: $t}' 2>/dev/null \
+        || refuse question "koto's answer could not be read"
+    ;;
+
 inventory)
     [ -n "$IPATH" ] || usage
     case "$IPATH" in /*) ;; *) refuse inventory "instance path is not absolute" ;; esac
@@ -903,6 +941,9 @@ inventory)
         124) TRUNC=true; inv_item . unchecked "the search for clones timed out; clones it hadn't reached were not read" ;;
         *) TRUNC=true; inv_item . unchecked "the search for clones failed partway" ;;
     esac
+    # Read with the search's answer gone, the inventory would list nothing and
+    # still say it was taken.
+    inv_files_kept || refuse inventory "its working files were removed during the read"
     while IFS= read -r gitpath; do
         [ -n "$gitpath" ] && inv_queue "$(dirname "$gitpath")"
     done < <(sort "$ITEMS.found")
@@ -1002,8 +1043,13 @@ inventory)
         fi
         j=$((j + 1))
     done
-    jq -sc --argjson tr "$TRUNC" --arg t "$(rd_now)" \
-        '{kind: "inventory", status: "ok", taken: true, items: ., truncated: $tr, read_at: $t}' "$ITEMS"
+    # jq prints its object even when it can't open the items file, with an
+    # empty list, so its output counts only when it exits 0.
+    inv_files_kept || refuse inventory "its working files were removed during the read"
+    FACT=$(jq -sc --argjson tr "$TRUNC" --arg t "$(rd_now)" \
+        '{kind: "inventory", status: "ok", taken: true, items: ., truncated: $tr, read_at: $t}' "$ITEMS" 2>/dev/null) \
+        || refuse inventory "its working files could not be read"
+    printf '%s\n' "$FACT"
     ;;
 
 *) usage ;;

@@ -100,10 +100,21 @@ When the packet's `fix review:` line says `yes`, also review the fix
 diff from its `review from:` commit against every panel's criteria in
 the packet. You stand in for every panel this retry re-enters, so judge
 the fix as each of them would, and return each defect the fix introduced
-as a new finding with `severity: blocking` and its location.
+as a new finding with `severity: blocking`, its location and a `category`:
+`security` when it weakens a trust boundary, `correctness` when the change
+does the wrong thing, `other` for anything else that must be fixed.
+
+When the packet has a `## Test changes` section, it lists the edited
+tests that changed since this panel last judged them. Judge each one,
+and no other test: `corrects` if the edit fixes a test that checked the
+wrong thing, `weakens` if it checks less than before or something easier
+to pass, with a one-line reason. The run's note on an edit is its own
+claim; judge the hunks. A test the section names as cut counts as judged
+only if you read the file and list its path in `cited`.
 
 Return your answers as {"id", "record", "reason"} entries in an
-`answers` list, and any new defects in `findings`.
+`answers` list, any new defects in `findings`, and one {"path",
+"judgment", "reason"} entry per due test in `test_edits`.
 ```
 
 The QA panel's re-verifier also runs each due failing scenario again, since
@@ -127,7 +138,8 @@ repository and design documents turn after turn, and each turn re-reads
 everything before it. [`scripts/review-packet.sh`](../scripts/review-packet.sh)
 assembles a bounded input instead. A `code` packet carries the acceptance
 criteria, the design context phase 0 recorded, the changed paths and the diff
-from `impl_base`. A `recheck` packet is for a panel's re-verifier, the one
+from `impl_base`, without anything a later merge of the default branch brought
+in. A `recheck` packet is for a panel's re-verifier, the one
 run a retry round plans: it carries the due findings by id and the diff since
 they were last judged, plus every panel's criteria when the run also reviews
 the fix diff, and nothing the seats already read. A `doc` packet carries the document under review, its format

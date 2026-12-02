@@ -20,7 +20,7 @@
 #
 # Output, one key=value per line, in this order:
 #
-#   outcome=<merged|ready-awaiting-merge|paused-for-review|paused-awaiting-merges|error>
+#   outcome=<merged|ready-awaiting-merge|paused-for-review|paused-awaiting-merges|waiting|error>
 #                                          always; an unreadable or unknown
 #                                          outcome prints error
 #   step=<execute:...>                     on error only
@@ -46,6 +46,11 @@
 #   recovered=<url>                        a coordinated run whose setup, in
 #                                          this invocation, rebuilt its lost
 #                                          record from that coordination PR
+#   question=<identity>                    on waiting, one line per question
+#                                          the run waits on (done_waiting's
+#                                          `question`, identities separated by
+#                                          a space); an identity outside
+#                                          <session>/<id> is dropped
 #   resume=<command>                       on a pause
 #   note=the PR may still be queued and may merge later
 #                                          on reason merge-not-observed
@@ -61,7 +66,8 @@ set -uo pipefail
 
 PROG=print-exit
 
-RE_OUTCOME='^(merged|ready-awaiting-merge|paused-for-review|paused-awaiting-merges|error)$'
+RE_OUTCOME='^(merged|ready-awaiting-merge|paused-for-review|paused-awaiting-merges|waiting|error)$'
+RE_QUESTION='^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$'
 RE_STEP='^execute:[a-z][a-z0-9_-]*$'
 RE_REPO_LIST='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)*$'
 RE_URL='^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$'
@@ -72,7 +78,7 @@ RE_URL='^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*
 # unmerged, which carries that PR's URL.
 RE_REASON='^(merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|merge-method-unresolved|merge-state:[A-Z_]+(:review=(REVIEW_REQUIRED|CHANGES_REQUESTED))?|merge-call-failed|merge-not-observed|merge-refused|merge-refused:(body-stale|body-full|squash-message)|predecessor-unmerged|gate-unverified|store-mismatch|coordination-pr-missing|coordination-pr-ambiguous|coordination-pr-mismatch|coordination-pr-closed|session-absent|recovery-unproven|recovery-plan-gone|coordination-index-missing|coordination-body-full|adopt-run-refused|worktree-isolated|follow-up-(node|repo|base|author|closed)|follow-up-closed:https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*)$'
 RE_ROLE='^(human|predecessor)$'
-RE_RESUME='^/execute [A-Za-z0-9._/-]+\.md( --[a-z][a-z-]*)*$'
+RE_RESUME='^/execute [A-Za-z0-9._/+-]+\.md( --[a-z][a-z-]*)*$'
 
 refused() {
     printf 'outcome=error\n'
@@ -119,6 +125,7 @@ RESUME=$(field resume)
 WAITING=$(field waiting)
 BODY=$(field body)
 RECOVERED=$(field recovered)
+QUESTIONS=$(field question)
 
 [ "$OUTCOME" = "refused" ] && refused
 
@@ -134,6 +141,7 @@ fi
 [[ $PR =~ $RE_URL ]] || PR=""
 [[ $REPOS =~ $RE_REPO_LIST ]] || REPOS=""
 [[ $RESUME =~ $RE_RESUME ]] || RESUME=""
+case "/${RESUME#/execute } " in */../*) RESUME="" ;; esac
 [[ $RECOVERED =~ $RE_URL ]] || RECOVERED=""
 
 printf 'outcome=%s\n' "$OUTCOME"
@@ -160,6 +168,11 @@ esac
 
 if [ "$OUTCOME" = "merged" ]; then
     [ -n "$PR" ] && printf 'pr=%s\n' "$PR"
+elif [ "$OUTCOME" = "waiting" ]; then
+    # A waiting run's draft pull request stays a draft: no pr= line, which
+    # would read as one ready for a person. The question= lines below say
+    # what it waits on.
+    :
 else
     # One entry per unmerged PR, `<url>:<role>` comma-joined. A URL carries a
     # colon, so each entry splits on its last one.
@@ -203,6 +216,11 @@ esac
 case "$OUTCOME" in
     paused-for-review|paused-awaiting-merges)
         [ -n "$RESUME" ] && printf 'resume=%s\n' "$RESUME"
+        ;;
+    waiting)
+        for q in $QUESTIONS; do
+            [[ $q =~ $RE_QUESTION ]] && printf 'question=%s\n' "$q"
+        done
         ;;
 esac
 

@@ -6,34 +6,39 @@
 # review-level_test.sh pins review-level.sh on its own, against a stand-in and
 # a scratch template. This suite drives the template that ships: real koto
 # sessions of skills/work-on/koto-templates/work-on.md, walked from entry
-# through analysis, the level choice, the fix determination (a gh stand-in
-# serves unlabelled issues, so every run is a change), implementation and the
-# level check to
-# the panels the level names. Each case is one of the routing promises the
-# level makes:
+# through analysis, the fix determination (which records the bound; a gh
+# stand-in serves unlabelled issues, so every run is a change),
+# implementation and the level check to the panels the level names. Each case
+# is one of the routing promises the level makes:
 #
 #   the declarations    the three variables, their pattern, the rebind flag,
 #                       the level check's gates and the one veto criterion no
-#                       route reads; the pattern is enforced at init
-#   the choice          plan_ready with no level waits at review_level_choice
-#                       and never reaches implementation; after `set` it does
+#                       route reads, and no review_level_choice state; the
+#                       pattern is enforced at init
+#   no level submitted  plan_ready goes straight to implementation with the
+#                       bound recorded, and the run reaches its first panel at
+#                       the level the facts set, with nothing submitted and
+#                       no stop at the level check
+#   a raise at analysis `set full --reason` at analysis is accepted (analysis's
+#                       action recorded the bound), survives to the level
+#                       check over a light floor, and the run takes QA
 #   light               light_review, then verification; never scrutiny,
 #                       review or qa_validation
 #   standard            scrutiny, review, verification; never qa_validation,
 #                       also for a change of only .md files under skills/
 #   full                scrutiny, review, qa_validation, verification
-#   docs and task       record a level and reach verification as before
-#   the floor           a light run below a standard floor holds before any
-#                       panel, naming the rule; a raise lets it into scrutiny,
-#                       and the ledger has floor_raise, then a standard check
+#   docs and task       skip the level check and reach verification as before
+#   the floor           a light choice below a standard floor is lifted by the
+#                       check, naming the rule, and the run enters scrutiny
 #   a retry             a blocking light round returns to implementation with
-#                       its seat in the verdict ledger; a fix past 40 changed
-#                       lines then holds the light run until it is raised
-#   a hand rebind       holds the check, naming both levels; made later, in
-#                       review or light_review, it holds that state's passed
-#                       routes until `set` puts the ledger's level back
-#   unset               a session with no level at the check takes all three
-#                       panels and its ledger has an `unset` line
+#                       its seat in the verdict ledger; a fix past the light
+#                       cap's 200 changed lines then takes the next lap to
+#                       scrutiny
+#   a hand rebind       made before the check, it can't steer the route: the
+#                       check routes on the ledger and rebinds the variable;
+#                       made later, in review or light_review, it holds that
+#                       state's passed routes until `set` puts the ledger's
+#                       level back
 #   the fallback        an opted-in user whose decider can't answer: in
 #                       shadow the check waits on level_fits_facts, its finding
 #                       and the directive give `koto decider answer`, and the
@@ -41,9 +46,27 @@
 #                       fail holds it, a plain raise is asked about afresh, an
 #                       unclear lets it on, and the ledger has no veto line;
 #                       the log never holds a decider verdict for an answer
+#   a person override   the four panel verdict directives name the run's
+#                       `koto overrides record --by person:<handle>
+#                       --surface ...` (with --link for relay) and keep an
+#                       unattended run from recording one; on a fixture
+#                       session such an override reads back with person:ada
+#                       and its link, and review-level.sh report counts it
 #   clearing sites      every retry clearing loop that removes the panels'
 #                       results removes light_results.json too, and none
 #                       names review_level.jsonl
+#   escalate            the light seat's escalate, submitted before the raise,
+#                       holds light_review, and so does a passing round whose
+#                       seat escalated, ticked with nothing submitted; after `review-level.sh raise ...
+#                       --reason escalate` it returns to review_level_check,
+#                       which keeps the raise, and the next panel is
+#                       scrutiny: the run is standard and skips QA
+#   an audited run      a session the audit selects goes from its passed
+#                       light panel to scrutiny, review and qa_validation,
+#                       then verification, and the QA round's record leaves a
+#                       no-miss decision; blocking scrutiny findings leave
+#                       one miss, named by the most severe category their
+#                       seats gave them
 #
 # The light retry runs the clearing block shipped in phase-4d-light.md, so an
 # edit that breaks it fails here.
@@ -174,7 +197,7 @@ GOT=$(jq -r '[.variables.REVIEW_LEVEL.rebind, .variables.REVIEW_FLOOR.rebind, .v
 [ "$GOT" = "true,false,false" ] && pass "only REVIEW_LEVEL is rebindable" || fail "rebind flags are [$GOT]"
 # plan_ready passes through the live offload canary's states and then the
 # rule-distance probe's, none of which take evidence, on its way to
-# review_level_choice.
+# fix_determination.
 GOT=$(jq -r '.states.analysis.transitions[] | select(.when.plan_outcome == "plan_ready") | .target' "$COMPILED" 2>/dev/null)
 [ "$GOT" = offload_canary ] && pass "plan_ready targets offload_canary" || fail "plan_ready targets [$GOT]"
 GOT=$(jq -r '[.states.offload_canary.transitions[].target, .states.offload_arm_withheld.transitions[].target,
@@ -186,23 +209,67 @@ GOT=$(jq -r '[.states.offload_canary.transitions[].target, .states.offload_arm_w
 GOT=$(jq -r '[.states.probe_draw.transitions[].target, .states.probe_arm_near.transitions[].target,
               .states.probe_arm_far.transitions[].target, .states.probe_arm_far_redeliver.transitions[].target]
              | map(select(startswith("probe_arm_") | not)) | unique | join(",")' "$COMPILED" 2>/dev/null)
-[ "$GOT" = review_level_choice ] && pass "every route out of the probe's states reaches review_level_choice" \
+[ "$GOT" = fix_determination ] && pass "every route out of the probe's states reaches fix_determination" \
     || fail "the probe's states route to [$GOT]"
+GOT=$(jq -r '[(.states | has("review_level_choice")), any(.states[].transitions[]?; .target == "review_level_choice")] | map(tostring) | join(",")' "$COMPILED" 2>/dev/null)
+[ "$GOT" = "false,false" ] && pass "there is no review_level_choice state and no edge into one" \
+    || fail "review_level_choice: [state, edge] is [$GOT]"
 GOT=$(jq -r '.states.issue_type_routing.transitions[] | select(.when.issue_type == "code") | .target' "$COMPILED" 2>/dev/null)
 [ "$GOT" = review_level_check ] && pass "the code route targets review_level_check" || fail "the code route targets [$GOT]"
-GOT=$(jq -r '.states.review_level_check.gates | [.level_floor.type, .level_fits_facts.type] | join(",")' "$COMPILED" 2>/dev/null)
-[ "$GOT" = "command,decider-check" ] && pass "review_level_check has the level_floor command gate and the decider check" \
+GOT=$(jq -r '.states.review_level_check.gates | [.level_route.type, .level_floor.type, .level_fits_facts.type] | join(",")' "$COMPILED" 2>/dev/null)
+[ "$GOT" = "command,command,decider-check" ] && pass "review_level_check has the level_route and level_floor command gates and the decider check" \
     || fail "review_level_check's gates are [$GOT]"
+GOT=$(jq -r '.states.review_level_check.gates | [.level_route.command, .level_floor.command] | join("|")' "$COMPILED" 2>/dev/null)
+case "$GOT" in
+    *"level "*"--exit|"*"check "*"--ledger") pass "level_route reads the ledger's level and level_floor judges it" ;;
+    *) fail "level_route|level_floor commands are [$GOT]" ;;
+esac
+GOT=$(jq -r '[.states.review_level_check.transitions[] | select(.target != "done_blocked")
+              | "\(.target):\(.when["gates.level_route.exit_code"]):\(.when["gates.level_floor.exit_code"])"] | join(",")' "$COMPILED" 2>/dev/null)
+[ "$GOT" = "light_review:11:0,scrutiny:12:0,scrutiny:13:0" ] \
+    && pass "the level check routes 11 to light_review and 12 and 13 to scrutiny, each behind level_floor" \
+    || fail "the level check's routes are [$GOT]"
+GOT=$(jq -r '[.states.review_level_check.transitions[].when // {} | keys[] | select(startswith("vars."))] | length' "$COMPILED" 2>/dev/null)
+[ "$GOT" = 0 ] && pass "no route out of the level check reads a variable" || fail "$GOT when clauses there read a variable"
 GOT=$(jq -r '.states.review_level_check.gates.level_fits_facts.decider_check
              | "\(.max_bytes)|\([.criteria[] | "\(.rule_id):\(.mode)"] | join(","))"' "$COMPILED" 2>/dev/null)
 [ "$GOT" = "2048|level_fits_facts:veto" ] && pass "the decider check has one criterion, in veto, under a 2048-byte budget" \
     || fail "the decider check is [$GOT]"
 GOT=$(jq -r '[.states[].transitions[]?.when // {} | keys[] | select(startswith("gates.level_fits_facts"))] | length' "$COMPILED" 2>/dev/null)
 [ "$GOT" = 0 ] && pass "no route reads the decider check" || fail "$GOT when clauses read level_fits_facts"
+GOT=$(jq -r '.states.light_review.gates | [.light_level.type, .light_level.command, .audited.type, .audited.command] | join("|")' "$COMPILED" 2>/dev/null)
+case "$GOT" in
+    "command|"*'review-level.sh" level '*"--exit|command|"*'review-level.sh" audit '*) pass "light_review reads the ledger's level and the audit as command gates" ;;
+    *) fail "light_review's light_level and audited gates are [$GOT]" ;;
+esac
+GOT=$(jq -r '[.states.light_review.transitions[] | select(.when.light_outcome == "escalate")
+              | "\(.target):\(.when["gates.light_level.exit_code"])"] | join(",")' "$COMPILED" 2>/dev/null)
+[ "$GOT" = "review_level_check:12,review_level_check:13" ] \
+    && pass "escalate goes back to the level check, only with the ledger at standard or full" || fail "escalate routes are [$GOT]"
+GOT=$(jq -r '[.states.light_review.transitions[] | select(.when.light_outcome == null)
+              | "\(.target):\(.when["gates.audited.exit_code"]):\(.when["gates.light_level.exit_code"])"] | unique | join(",")' "$COMPILED" 2>/dev/null)
+[ "$GOT" = "scrutiny:0:11,verification:1:11,verification_deferred:1:11,verification_plan:1:11" ] \
+    && pass "a passed light panel goes to verification (local, hosted-ci or auto), or to scrutiny when audited, only at light" || fail "light_review's passed routes are [$GOT]"
+GOT=$(jq -r '[.states.light_review.transitions[] | select(.when.light_outcome == null) | .when["gates.light_escalate.exit_code"]] | unique | map(tostring) | join(",")' "$COMPILED" 2>/dev/null)
+[ "$GOT" = 1 ] && pass "every passed light route needs light_escalate at 1 (the seat didn't escalate)" \
+    || fail "light_review's passed routes read light_escalate as [$GOT]"
+GOT=$(jq -r '.states.light_review.gates.light_escalate | "\(.type)|\(.command)"' "$COMPILED" 2>/dev/null)
+case "$GOT" in 'command|'*'panel-scope.sh" --escalated light '*) pass "light_escalate runs panel-scope.sh --escalated light" ;;
+    *) fail "light_escalate is [$GOT]" ;; esac
+GOT=$(jq -r '[.states.review.transitions[] | select(.when["vars.REVIEW_LEVEL"] == "light") | .target] | unique | join(",")' "$COMPILED" 2>/dev/null)
+[ "$GOT" = qa_validation ] && pass "review sends a light run (an audited one) to qa_validation" || fail "review's light routes go to [$GOT]"
 GOT=$(jq -r '.states.review_level_check.default_action.command // ""' "$COMPILED" 2>/dev/null)
-case "$GOT" in *"review-level.sh facts"*) pass "the level check's action gathers the facts" ;; *) fail "the level check's action is [$GOT]" ;; esac
-GOT=$(jq -r '.states.review_level_choice.default_action.command // ""' "$COMPILED" 2>/dev/null)
-case "$GOT" in *"review-level.sh init"*) pass "the level choice's action records the bound" ;; *) fail "the level choice's action is [$GOT]" ;; esac
+case "$GOT" in *"review-level.sh\" facts"*"--no-check-line && "*"review-level.sh\" set-from-facts"*)
+    pass "the level check's action gathers the facts, then sets the level from them" ;;
+    *) fail "the level check's action is [$GOT]" ;; esac
+GOT=$(jq -r '.states.analysis.default_action.command // ""' "$COMPILED" 2>/dev/null)
+case "$GOT" in *"record-changed-paths.sh --base "*"&& "*"review-level.sh\" init "*'"{{REVIEW_FLOOR}}" "{{REVIEW_CEILING}}"')
+    pass "analysis's action records impl_base, then the review-level bound" ;;
+    *) fail "analysis's action is [$GOT]" ;; esac
+GOT=$(jq -r '.states.fix_determination.default_action.command // ""' "$COMPILED" 2>/dev/null)
+case "$GOT" in *"review-level.sh\" init "*"&& "*"test-change.sh\" init "*)
+    pass "fix_determination's action runs init again, as a safety net, before the test-change header" ;;
+    *) fail "fix_determination's action is [$GOT]" ;; esac
 
 # --- the repository the gates and actions read ---------------------------------
 
@@ -233,15 +300,6 @@ tick() {
     fi
     NEXT_STATE=$(koto status "$1" 2>/dev/null | jq -r '.current_state // empty')
 }
-# tick_past_choice <session>: the tick after the level is set enters
-# fix_determination, whose action binds UNIT_KIND; koto routes on it from the
-# next tick, to implementation.
-tick_past_choice() {
-    tick "$1"
-    [ "$NEXT_STATE" = fix_determination ] && tick "$1"
-    return 0
-}
-
 visits() {
     # $1 session, $2 state: transitions into the state in koto's own log
     jq -s --arg st "$2" '[.[] | select(.type == "transitioned" and .payload.to == $st)] | length' \
@@ -283,37 +341,52 @@ expect_visits() {
     [ "$n" = "$3" ] && pass "$1: $3 transition(s) into $2" || fail "$1: $n transition(s) into $2, expected $3"
 }
 
-# new_case <session> <change>: a branch off main carrying one commit made by
-# <change>, and a session walked to review_level_choice with impl_base at main.
+# new_case <session> <change> [<type hint>]: a branch off main carrying one
+# commit made by <change>, and a session walked through fix_determination to
+# implementation with impl_base at main. The hint is ISSUE_TYPE (code when
+# omitted): a run that
+# answers docs or task starts with that hint, since a code hint over a diff
+# with anything but documentation in it takes the code route on entry.
 new_case() {
-    local s=$1
+    local s=$1 hint=${3:-code}
     git checkout -q main
     git checkout -q -b "case-$s"
     eval "$2"
     git add -A
     git commit -q -m "work for $s"
     koto init "$s" --template "$TEMPLATE" --var ARTIFACT_PREFIX=issue_42 --var ISSUE_NUMBER=42 \
-        --var PLUGIN_ROOT="$PLUGIN_ROOT" >/dev/null 2>&1 || { fail "$s: koto init failed"; return 1; }
+        --var PLUGIN_ROOT="$PLUGIN_ROOT" --var ISSUE_TYPE="$hint" >/dev/null 2>&1 || { fail "$s: koto init failed"; return 1; }
     tick "$s" '{"mode":"issue_backed","issue_number":"42"}'
     tick "$s" '{"status":"override"}'
     # staleness_check routes on its own gate: no GitHub remote, so exit 3.
     tick "$s" '{"status":"override"}'
     printf '# Issue\n\n## Acceptance Criteria\n\n- [ ] it works\n' | koto context add "$s" context.md >/dev/null 2>&1
     printf 'plan\n' | koto context add "$s" plan.md >/dev/null 2>&1
-    tick "$s" '{"plan_outcome":"plan_ready"}'
+    # Before plan_ready: fix_determination runs in that tick and reads it.
     printf '%s\n' "$MAIN" | koto context add "$s" impl_base >/dev/null 2>&1
+    [ "$NEXT_STATE" = analysis ] || { fail "$s: walked to [$NEXT_STATE], not analysis"; return 1; }
+    # AT_ANALYSIS, when set, is a command run while the run sits at analysis.
+    if [ -n "${AT_ANALYSIS:-}" ]; then
+        eval "$AT_ANALYSIS" || { fail "$s: [$AT_ANALYSIS] failed at analysis"; return 1; }
+    fi
+    tick "$s" '{"plan_outcome":"plan_ready"}'
+    [ "$NEXT_STATE" = implementation ] || { fail "$s: plan_ready stopped at [$NEXT_STATE], not implementation"; return 1; }
     return 0
 }
 
-# choose_and_implement <session> <level> <type>: chooses the level, finishes
-# implementation and answers the type question.
+# choose_and_implement <session> <level> <type>: raises the level at
+# implementation (`-` leaves it to the facts), finishes implementation and
+# answers the type question. A code run whose diff the code_route gate
+# decides is not asked, and goes on as a code answer would.
 choose_and_implement() {
-    setlevel "$1" "$2"
-    tick_past_choice "$1"
-    [ "$NEXT_STATE" = implementation ] || { fail "$1: after set, at [$NEXT_STATE], not implementation"; return 1; }
+    [ "$2" = - ] || setlevel "$1" "$2"
     tick "$1" '{"implementation_status":"complete"}'
-    [ "$NEXT_STATE" = issue_type_routing ] || { fail "$1: after implementation, at [$NEXT_STATE]"; return 1; }
-    tick "$1" "{\"issue_type\":\"$3\"}"
+    if [ "$NEXT_STATE" = issue_type_routing ]; then
+        tick "$1" "{\"issue_type\":\"$3\"}"
+    elif [ "$3" != code ] || [ "$(visits "$1" review_level_check)" = 0 ]; then
+        fail "$1: after implementation, at [$NEXT_STATE]"
+        return 1
+    fi
     return 0
 }
 
@@ -357,28 +430,59 @@ OUT=$(koto init bad-floor --template "$TEMPLATE" --var ARTIFACT_PREFIX=issue_42 
 case "$OUT" in *invalid_var*|*pattern*) pass "REVIEW_FLOOR=medium is refused at init" ;; *) fail "init with REVIEW_FLOOR=medium said [$OUT]" ;; esac
 
 # ==============================================================================
-echo "--- engine: no level, no implementation"
+echo "--- engine: no level submitted"
 
-S=choice
+S=no-level
 if new_case "$S" "$SMALL"; then
-    expect_state "plan_ready with no level" review_level_choice
-    tick "$S"
-    expect_state "a tick with no level" review_level_choice
-    expect_visits "$S" implementation 0
-    [ "$(events "$S")" = bound ] && pass "the choice state recorded the bound and nothing else" \
+    expect_state "plan_ready" implementation
+    [ "$(events "$S")" = bound ] && pass "fix_determination recorded the bound and no level" \
         || fail "ledger events are [$(events "$S")]"
-    setlevel "$S" light --reason x
-    tick_past_choice "$S"
-    expect_state "the tick after set light --reason x" implementation
-    [ "$(ledger "$S" | jq -r 'select(.event == "choose") | "\(.to)|\(.reason)"')" = "light|x" ] \
-        && pass "the ledger records the choice and its reason" || fail "ledger is [$(ledger "$S")]"
+    tick "$S" '{"implementation_status":"complete"}'
+    [ "$NEXT_STATE" = issue_type_routing ] && tick "$S" '{"issue_type":"code"}'
+    expect_state "a code run that never submitted a level, in the tick that answers its type" light_review
+    expect_visits "$S" review_level_check 1
+    [ "$(events "$S")" = "bound from_facts check" ] && pass "the check set the level from the facts" \
+        || fail "ledger events are [$(events "$S")]"
+    [ "$(ledger "$S" | jq -r 'select(.event == "from_facts") | "\(.to)|\(.source)"')" = "light|facts" ] \
+        && pass "the from_facts line names light, from the facts" || fail "ledger is [$(ledger "$S")]"
+fi
+
+# A raise made at analysis, before anything is implemented, survives to the
+# level check, which keeps it over a lighter facts floor: the run takes the
+# full panel set.
+S=raise-at-analysis
+if AT_ANALYSIS='"$RL" set "$s" full --reason "the plan touches the release path" >"$WORKDIR/set.out" 2>&1' \
+    new_case "$S" "$SMALL"; then
+    [ "$(ledger "$S" | jq -r 'select(.event == "choose") | "\(.to)|\(.reason)"')" = "full|the plan touches the release path" ] \
+        && pass "set at analysis is accepted and recorded with its reason" || fail "ledger is [$(ledger "$S")]: $(cat "$WORKDIR/set.out")"
+    expect_state "plan_ready after a raise at analysis" implementation
+    tick "$S" '{"implementation_status":"complete"}'
+    [ "$NEXT_STATE" = issue_type_routing ] && tick "$S" '{"issue_type":"code"}'
+    expect_state "a docs-sized change raised to full at analysis" scrutiny
+    [ "$(events "$S")" = "bound choose check" ] && pass "the check kept the raise: no from_facts line" \
+        || fail "ledger events are [$(events "$S")]"
+    [ "$(ledger "$S" | tail -n 1 | jq -r '"\(.level)|\(.floor)"')" = "full|light" ] \
+        && pass "the check line is at full over a light facts floor" || fail "last line: $(ledger "$S" | tail -n 1)"
+    pass_scrutiny "$S"
+    pass_review "$S"
+    expect_state "its passed review at full" qa_validation
+fi
+
+S=no-level-standard
+if new_case "$S" 'mkdir -p scripts && seq 1 5 > scripts/tool.sh'; then
+    tick "$S" '{"implementation_status":"complete"}'
+    expect_state "a script change with no level submitted, decided by code_route" scrutiny
+    expect_visits "$S" review_level_check 1
+    expect_visits "$S" issue_type_routing 1
+    GOT=$(ledger "$S" | jq -r 'select(.event == "from_facts") | "\(.to)|\(.rule)"')
+    [ "$GOT" = "standard|class:executable" ] && pass "the check set standard, naming the rule" || fail "from_facts is [$GOT]"
 fi
 
 # ==============================================================================
 echo "--- engine: light"
 
 S=light
-if new_case "$S" "$SMALL" && choose_and_implement "$S" light code; then
+if new_case "$S" "$SMALL" && choose_and_implement "$S" - code; then
     expect_state "a light code run under every threshold" light_review
     GOT=$(koto context get "$S" light_scope.json 2>/dev/null | jq -r '[.decisions[] | "\(.seat):\(.decision)"] | join(",")')
     [ "$GOT" = "reviewer:full" ] && pass "the light panel plans its one seat" || fail "light_scope.json decisions are [$GOT]"
@@ -386,7 +490,7 @@ if new_case "$S" "$SMALL" && choose_and_implement "$S" light code; then
     expect_state "a passed light round" verification
     for st in scrutiny review qa_validation; do expect_visits "$S" "$st" 0; done
     expect_visits "$S" light_review 1
-    [ "$(events "$S")" = "bound choose check" ] && pass "the ledger reads bound, choose, check" \
+    [ "$(events "$S")" = "bound from_facts check" ] && pass "the ledger reads bound, from_facts, check" \
         || fail "ledger events are [$(events "$S")]"
 fi
 
@@ -405,7 +509,7 @@ if new_case "$S" "$SMALL" && choose_and_implement "$S" standard code; then
 fi
 
 S=standard-md
-if new_case "$S" 'printf "more\n" >> skills/demo/SKILL.md' && choose_and_implement "$S" standard code; then
+if new_case "$S" 'printf "more\n" >> skills/demo/SKILL.md' && choose_and_implement "$S" - code; then
     expect_state "a standard run changing only .md under skills/" scrutiny
     pass_scrutiny "$S"
     pass_review "$S"
@@ -432,17 +536,17 @@ fi
 echo "--- engine: docs and task"
 
 S=docs
-if new_case "$S" "$SMALL" && choose_and_implement "$S" light docs; then
+if new_case "$S" "$SMALL" docs && choose_and_implement "$S" - docs; then
     expect_state "a docs run" verification
     expect_visits "$S" review_level_check 0
-    [ "$(ledger "$S" | jq -r 'select(.event == "choose") | .to')" = light ] && pass "the docs run recorded its level" \
+    [ "$(events "$S")" = bound ] && pass "the docs run recorded the bound and no level" \
         || fail "docs ledger is [$(ledger "$S")]"
 fi
 S=task
-if new_case "$S" "$SMALL" && choose_and_implement "$S" standard task; then
+if new_case "$S" "$SMALL" task && choose_and_implement "$S" standard task; then
     expect_state "a task run" verification
     expect_visits "$S" review_level_check 0
-    [ "$(ledger "$S" | jq -r 'select(.event == "choose") | .to')" = standard ] && pass "the task run recorded its level" \
+    [ "$(ledger "$S" | jq -r 'select(.event == "choose") | .to')" = standard ] && pass "the task run kept the level it set" \
         || fail "task ledger is [$(ledger "$S")]"
 fi
 
@@ -551,27 +655,17 @@ echo "--- engine: a light run below a standard floor"
 
 S=floor
 if new_case "$S" 'mkdir -p scripts && seq 1 5 > scripts/tool.sh' && choose_and_implement "$S" light code; then
-    expect_state "a light run that touched an executable path" review_level_check
-    for st in light_review scrutiny review qa_validation; do expect_visits "$S" "$st" 0; done
-    case "$NEXT_RESPONSE" in
-        *"hold: level light is below the facts floor standard (rule class:executable)"*)
-            pass "the hold names the floor and the rule" ;;
-        *) fail "the held response doesn't name the rule: $(printf '%s' "$NEXT_RESPONSE" | cut -c1-400)" ;;
-    esac
-    tick "$S"
-    expect_state "a second tick without a raise" review_level_check
-    setlevel "$S" standard
-    tick "$S"
-    expect_state "the tick after the raise" scrutiny
-    GOT=$(ledger "$S" | jq -r 'select(.event == "floor_raise" or .event == "check") | "\(.event):\(.to // .level)"' | tr '\n' ' ' | sed 's/ $//')
-    case "$GOT" in
-        *"floor_raise:standard check:standard") pass "the ledger holds floor_raise, then a check at standard" ;;
-        *) fail "level events are [$GOT]" ;;
-    esac
+    expect_state "a light choice that touched an executable path" scrutiny
+    expect_visits "$S" light_review 0
+    GOT=$(ledger "$S" | jq -r 'select(.event == "from_facts") | "\(.from)|\(.to)|\(.rule)"')
+    [ "$GOT" = "light|standard|class:executable" ] && pass "the check lifted light to the standard floor, naming the rule" \
+        || fail "from_facts is [$GOT]"
+    [ "$(events "$S")" = "bound choose from_facts check" ] && pass "the ledger reads bound, choose, from_facts, check" \
+        || fail "ledger events are [$(events "$S")]"
 fi
 
 # ==============================================================================
-echo "--- engine: a light retry, then a fix past 40 lines"
+echo "--- engine: a light retry, then a fix past the light cap"
 
 LIGHT_BLOCK=$(awk '
     /^```bash$/  { inblk = 1; buf = ""; next }
@@ -581,7 +675,7 @@ LIGHT_BLOCK=$(awk '
 [ -n "$LIGHT_BLOCK" ] || fail "could not extract the retry block from phase-4d-light.md"
 
 S=retry
-if new_case "$S" "$SMALL" && choose_and_implement "$S" light code; then
+if new_case "$S" "$SMALL" && choose_and_implement "$S" - code; then
     expect_state "the first light round" light_review
     record_round "$S" light '[{"seat":"reviewer","findings":[{"severity":"blocking","summary":"missing case","path":"docs/notes.md"}]}]'
     seed "$S" light_results.json
@@ -598,61 +692,47 @@ if new_case "$S" "$SMALL" && choose_and_implement "$S" light code; then
     [ "$GOT" = blocking ] && pass "the light seat's blocking verdict is in the verdict ledger" || fail "light/reviewer is [$GOT]"
     koto context exists "$S" review_level.jsonl 2>/dev/null && pass "the retry left the level ledger alone" \
         || fail "the retry removed review_level.jsonl"
-    seq 1 50 >> docs/notes.md
+    # Past the light cap's 200 lines: 40 would still be capped to light.
+    seq 1 200 >> docs/notes.md
     git commit -q -am "fix: a bigger change"
     tick "$S" '{"implementation_status":"complete"}'
     tick "$S" '{"issue_type":"code"}'
-    expect_state "the light run whose fix passed 40 lines" review_level_check
-    case "$NEXT_RESPONSE" in
-        *"below the facts floor standard (rule lines>40)"*) pass "the hold names the lines rule" ;;
-        *) fail "the held response doesn't name lines>40: $(printf '%s' "$NEXT_RESPONSE" | cut -c1-400)" ;;
-    esac
+    expect_state "the light run whose fix passed the cap's 200 lines" scrutiny
     expect_visits "$S" light_review 1
-    setlevel "$S" standard
-    tick "$S"
-    expect_state "the raised run" scrutiny
+    GOT=$(ledger "$S" | jq -r 'select(.event == "from_facts") | "\(.to)|\(.rule)"' | tail -n 1)
+    [ "$GOT" = "standard|lines>40" ] && pass "the second lap's check raised the level on the lines rule" \
+        || fail "the last from_facts is [$GOT]"
 fi
 
 # ==============================================================================
 echo "--- engine: a hand rebind"
 
+# A hand rebind made before the check can't steer it: the check routes on the
+# ledger, in the tick that enters it, and its action rebinds the variable.
 S=rebind
 if new_case "$S" "$SMALL"; then
     setlevel "$S" standard
-    tick_past_choice "$S"
     tick "$S" '{"implementation_status":"complete"}'
     koto init "$S" --template "$TEMPLATE" --attach-live --var PLUGIN_ROOT="$PLUGIN_ROOT" \
-        --var REVIEW_LEVEL=full >/dev/null 2>&1 || fail "$S: the hand rebind was refused"
+        --var REVIEW_LEVEL=light >/dev/null 2>&1 || fail "$S: the hand rebind was refused"
     tick "$S" '{"issue_type":"code"}'
-    expect_state "a hand rebind to full over a ledger at standard" review_level_check
-    case "$NEXT_RESPONSE" in
-        *"REVIEW_LEVEL is full but the ledger's last level is standard"*) pass "the hold names both levels" ;;
-        *) fail "the held response doesn't name both levels: $(printf '%s' "$NEXT_RESPONSE" | cut -c1-400)" ;;
-    esac
-    expect_visits "$S" scrutiny 0
-    setlevel "$S" standard
-    tick "$S"
-    expect_state "after set puts the level back" scrutiny
+    expect_state "a hand rebind to light over a ledger at standard" scrutiny
+    expect_visits "$S" light_review 0
+    GOT=$(jq -rs '[.[] | select(.type == "variables_rebound") | .payload.variables.REVIEW_LEVEL // empty] | last // ""' \
+        "$HOME/.koto/sessions/$S/koto-$S.state.jsonl" 2>/dev/null)
+    [ "$GOT" = standard ] && pass "the check rebound REVIEW_LEVEL to the ledger's level" || fail "REVIEW_LEVEL was last rebound to [$GOT]"
 fi
 
-# An attach that doesn't pass REVIEW_LEVEL (a resume, say) resets it to empty.
-# With a level in the ledger that is not the unset route: the check holds.
+# An attach that doesn't pass REVIEW_LEVEL (a resume, say) resets it to empty;
+# the check routes on the ledger all the same.
 S=reset
 if new_case "$S" "$SMALL"; then
     setlevel "$S" standard
-    tick_past_choice "$S"
     tick "$S" '{"implementation_status":"complete"}'
     koto init "$S" --template "$TEMPLATE" --attach-live --var PLUGIN_ROOT="$PLUGIN_ROOT" >/dev/null 2>&1 \
         || fail "$S: the attach was refused"
     tick "$S" '{"issue_type":"code"}'
-    expect_state "an emptied level over a ledger at standard" review_level_check
-    case "$NEXT_RESPONSE" in
-        *"REVIEW_LEVEL is empty but the ledger's last level is standard"*) pass "the hold names the ledger's level" ;;
-        *) fail "the held response doesn't name the ledger's level: $(printf '%s' "$NEXT_RESPONSE" | cut -c1-400)" ;;
-    esac
-    setlevel "$S" standard
-    tick "$S"
-    expect_state "after set rebinds it" scrutiny
+    expect_state "an emptied level over a ledger at standard" scrutiny
 fi
 
 # ==============================================================================
@@ -691,8 +771,10 @@ if new_case "$S" "$SMALL" && choose_and_implement "$S" full code; then
     expect_visits "$S" verification 0
 fi
 
-S=rebind-light
-if new_case "$S" "$SMALL" && choose_and_implement "$S" light code; then
+# Not an audited name (review-level.sh audit exits 1 for it): a passed light
+# panel here goes to verification.
+S=rebind-light-2
+if new_case "$S" "$SMALL" && choose_and_implement "$S" - code; then
     expect_state "a light code run" light_review
     hand_rebind "$S" standard
     pass_light "$S"
@@ -708,33 +790,196 @@ if new_case "$S" "$SMALL" && choose_and_implement "$S" light code; then
 fi
 
 # ==============================================================================
-echo "--- engine: the level unset at the check"
+echo "--- engine: the light seat escalates"
 
-S=unset
-if new_case "$S" "$SMALL"; then
-    setlevel "$S" light
-    tick_past_choice "$S"
-    tick "$S" '{"implementation_status":"complete"}'
-    # The state a session from an earlier template is in: no level, and no
-    # level ledger. An attach that omits an optional rebind variable resets
-    # it, which is how the variable is emptied here.
-    koto init "$S" --template "$TEMPLATE" --attach-live --var PLUGIN_ROOT="$PLUGIN_ROOT" >/dev/null 2>&1 \
-        || fail "$S: clearing the level was refused"
-    koto context remove "$S" review_level.jsonl >/dev/null 2>&1
-    tick "$S" '{"issue_type":"code"}'
-    expect_state "a code run with no level" scrutiny
+# The seat returned escalate. A submission before the raise holds; the raise
+# lets the escalate route back to the level check, which keeps it.
+S=escalate-1
+bash "$RL" audit "$S" && fail "$S is an audited name; pick another"
+if new_case "$S" "$SMALL" && choose_and_implement "$S" - code; then
+    expect_state "a light code run" light_review
+    tick "$S" '{"light_outcome":"escalate"}'
+    expect_state "escalate before the raise is recorded" light_review
+    expect_visits "$S" review_level_check 1
+    "$RL" raise "$S" standard --reason escalate >"$WORKDIR/raise.out" 2>&1 \
+        || fail "$S: review-level.sh raise failed: $(cat "$WORKDIR/raise.out")"
+    [ "$(ledger "$S" | jq -c 'select(.event == "raise") | {to, reason, source}')" = '{"to":"standard","reason":"escalate","source":"raise"}' ] \
+        && pass "the raise is in the ledger with reason escalate" || fail "ledger is [$(ledger "$S")]"
+    record_round "$S" light '[{"seat":"reviewer","findings":[],"escalate":true}]'
+    tick "$S"
+    expect_state "escalate once the raise is recorded, in one tick" scrutiny
+    expect_visits "$S" review_level_check 2
+    [ "$(ledger "$S" | tail -n 1 | jq -r '"\(.event)|\(.level)|\(.floor)"')" = "check|standard|light" ] \
+        && pass "the level check kept the raise over a light facts floor" || fail "last line: $(ledger "$S" | tail -n 1)"
     pass_scrutiny "$S"
     pass_review "$S"
-    expect_state "its passed review" qa_validation
+    expect_state "the escalated run's passed review, at standard" verification
+    expect_visits "$S" qa_validation 0
+fi
+
+# The seat escalated in a passing round, and nobody raised: the recorded flag
+# closes the passed routes, so the run holds at light_review instead of
+# reaching verification. The raise then lets escalate take it back.
+S=escalate-2
+bash "$RL" audit "$S" && fail "$S is an audited name; pick another"
+if new_case "$S" "$SMALL" && choose_and_implement "$S" - code; then
+    expect_state "a light code run" light_review
+    record_round "$S" light '[{"seat":"reviewer","findings":[],"escalate":true}]'
+    [ "$(koto context get "$S" verdict_ledger.json 2>/dev/null | jq -r '.seats["light/reviewer"].escalate')" = true ] \
+        && pass "--record kept the seat's escalate" || fail "the light seat's entry: $(koto context get "$S" verdict_ledger.json 2>/dev/null | jq -c '.seats["light/reviewer"]')"
+    tick "$S"
+    expect_state "a passing round that escalated, with no raise, ticked with nothing submitted" light_review
+    tick "$S"
+    expect_state "  ... and again" light_review
+    expect_visits "$S" verification 0
+    tick "$S" '{"light_outcome":"escalate"}'
+    expect_state "escalate submitted before the raise" light_review
+    "$RL" raise "$S" standard --reason escalate >"$WORKDIR/raise.out" 2>&1 \
+        || fail "$S: review-level.sh raise failed: $(cat "$WORKDIR/raise.out")"
+    tick "$S" '{"light_outcome":"escalate"}'
+    expect_state "escalate after the raise" scrutiny
+    expect_visits "$S" review_level_check 2
+    expect_visits "$S" verification 0
+fi
+
+# ==============================================================================
+echo "--- engine: an audited light run"
+
+# audited_name <prefix>: the first <prefix>-<n> the audit selects.
+audited_name() {
+    local n=0
+    while [ "$n" -lt 400 ]; do
+        "$RL" audit "$1-$n" >/dev/null 2>&1 && { printf '%s-%s\n' "$1" "$n"; return 0; }
+        n=$((n + 1))
+    done
+    return 1
+}
+light_decisions() {
+    koto decisions list "$1" --format v1 2>/dev/null \
+        | jq -c '[.decisions[]?.decision | select(.kind == "verdict") | {outcome, what: .subject.what}]'
+}
+
+S=$(audited_name audited) || fail "no audited name found"
+if [ -n "$S" ] && new_case "$S" "$SMALL" && choose_and_implement "$S" - code; then
+    expect_state "an audited light run" light_review
+    pass_light "$S"
+    expect_state "its passed light panel" scrutiny
+    expect_visits "$S" verification 0
+    [ "$(light_decisions "$S")" = '[]' ] && pass "no audit decision before the full panels' verdicts" \
+        || fail "decisions are [$(light_decisions "$S")]"
+    pass_scrutiny "$S"
+    expect_state "its passed scrutiny" review
+    pass_review "$S"
+    expect_state "its passed review, at light" qa_validation
+    [ "$(light_decisions "$S")" = '[]' ] && pass "no decision while QA hasn't run" || fail "decisions are [$(light_decisions "$S")]"
     pass_qa "$S"
-    expect_state "its passed QA round" verification
-    expect_visits "$S" light_review 0
-    ledger "$S" | jq -e 'select(.event == "unset")' >/dev/null 2>&1 && pass "the ledger has an unset line" \
-        || fail "no unset line: $(events "$S")"
+    expect_state "its passed QA" verification
+    [ "$(light_decisions "$S")" = '[{"outcome":"pass","what":"light-audit/no-miss"}]' ] \
+        && pass "the QA round's record left one no-miss decision" || fail "decisions are [$(light_decisions "$S")]"
+    expect_visits "$S" light_review 1
+    [ "$(ledger "$S" | jq -r 'select(.event == "from_facts") | .to')" = light ] \
+        && pass "the audited run stays at light in the ledger" || fail "ledger is [$(ledger "$S")]"
+fi
+
+S=$(audited_name audited-miss) || fail "no audited name found"
+if [ -n "$S" ] && new_case "$S" "$SMALL" && choose_and_implement "$S" - code; then
+    pass_light "$S"
+    expect_state "an audited light run's passed light panel" scrutiny
+    # Two blocking findings recorded through panel-scope.sh --record, each with
+    # the category its seat gave, and an advisory one with none: the miss
+    # names the more severe category.
+    record_round "$S" scrutiny '[{"seat":"completeness","findings":[{"severity":"blocking","summary":"a criterion has no implementation","category":"correctness"}]},{"seat":"justification","findings":[{"severity":"advisory","summary":"a reason could be clearer"}]},{"seat":"intent","findings":[{"severity":"blocking","summary":"the token is written to the log","category":"security"}]}]'
+    GOT=$(koto context get "$S" verdict_ledger.json 2>/dev/null | jq -c '[.findings[] | select(.panel == "scrutiny") | "\(.severity):\(.category // "-")"] | sort')
+    [ "$GOT" = '["advisory:-","blocking:correctness","blocking:security"]' ] \
+        && pass "--record kept each blocking finding's category, and none on the advisory one" || fail "the ledger's scrutiny findings are $GOT"
+    [ "$(light_decisions "$S")" = '[{"outcome":"fail","what":"light-audit/miss/security"}]' ] \
+        && pass "the recorded blocking findings at the head the light seat passed left one miss, named by the security category" \
+        || fail "decisions are [$(light_decisions "$S")]"
 fi
 
 git checkout -q main
 cd "$WORKDIR" || exit 1
+
+# ==============================================================================
+echo "--- engine: a person override"
+
+# The four panel verdict directives give the run the command that records a
+# person's override, naming the person and the surface, and keep an unattended
+# run from recording one.
+for pg in scrutiny:scrutiny_verdict review:review_verdict qa_validation:qa_verdict light_review:light_verdict; do
+    st=${pg%%:*} g=${pg#*:}
+    D=$(jq -r --arg s "$st" '.states[$s].directive // ""' "$COMPILED" 2>/dev/null)
+    case "$D" in
+        *"koto overrides record {{SESSION_NAME}} --gate $g --rationale \"<the person's words>\" --by person:<handle> --surface <terminal|forge|relay>"*) \
+            pass "$st's directive names the person override of $g" ;;
+        *) fail "$st's directive does not name the person override of $g" ;;
+    esac
+    case "$D" in *'`--link <url>`'*'`relay`'*) pass "$st's directive adds --link for relay" ;;
+        *) fail "$st's directive does not add --link for relay" ;; esac
+    case "$D" in *"after the person says so"*) pass "$st's directive runs it after the person says so" ;;
+        *) fail "$st's directive does not wait for the person" ;; esac
+    case "$D" in *"unattended run"*"records no person override"*) pass "$st's directive records none unattended" ;;
+        *) fail "$st's directive does not keep an unattended run from recording one" ;; esac
+done
+
+# A fixture session with an overridable level_floor gate: an override recorded
+# with a person decider reads back with the person and the link, and
+# review-level.sh report still counts it. koto's `overrides list` items carry
+# no decider, so the person and the link are read from the decision koto
+# recorded with the override.
+mkdir -p "$WORKDIR/override-fixture"
+cat > "$WORKDIR/override-fixture/t.md" <<'EOF'
+---
+name: override-fixture
+version: "1.0"
+initial_state: hold
+states:
+  hold:
+    gates:
+      level_floor:
+        type: command
+        command: 'exit 1'
+        override_default:
+          exit_code: 0
+          error: ""
+    transitions:
+      - target: done
+        when:
+          gates.level_floor.exit_code: 0
+  done:
+    terminal: true
+---
+## hold
+
+Hold on level_floor.
+
+## done
+
+Done.
+EOF
+S=person-override
+if koto init "$S" --template "$WORKDIR/override-fixture/t.md" >/dev/null 2>&1; then
+    if koto overrides record "$S" --gate level_floor --rationale "ada: let it through" \
+        --by person:ada --surface relay --link https://example.com/x >/dev/null 2>&1; then
+        pass "an override with --by person:ada --surface relay --link is recorded"
+    else
+        fail "koto refused the person override"
+    fi
+    GOT=$(koto overrides list "$S" 2>/dev/null | jq -r '[.overrides.items[] | "\(.gate)|\(.rationale)"] | join(",")')
+    [ "$GOT" = "level_floor|ada: let it through" ] && pass "koto overrides list lists it" \
+        || fail "koto overrides list has [$GOT]"
+    GOT=$(koto decisions list "$S" --format v1 --decider person 2>/dev/null \
+        | jq -r '[.. | objects | select(.kind? == "gate-pass") | .decider | "\(.kind):\(.handle.value)|\(.surface)|\(.link)"] | unique | join(",")')
+    [ "$GOT" = "person:ada|relay|https://example.com/x" ] && pass "the recorded decision names person:ada, relay and the link" \
+        || fail "the recorded decision has [$GOT]"
+    # The column is found by its header name, `overrides`, not by position.
+    GOT=$(bash "$RL" report "$S" 2>/dev/null \
+        | awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) if ($i == "overrides") c = i } NR == 2 && c { print $c }')
+    [ "$GOT" = 1 ] && pass "review-level.sh report counts the person override" \
+        || fail "review-level.sh report counts [$GOT] overrides"
+else
+    fail "the override fixture session did not open"
+fi
 
 echo
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"

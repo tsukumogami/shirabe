@@ -12,7 +12,7 @@ description: >-
   this skill per issue. Do NOT use it for a feature whose requirements are not
   written down anywhere — starting to code is how that feature gets decided
   by accident, and `/scope` is what settles it first.
-argument-hint: '<issue_number | #issue | issue-url | M<milestone> | milestone-url | "Milestone Name" | docs/plans/PLAN-*.md | "task description"> [--review-floor=<level>] [--review-ceiling=<level>] [--verification=hosted-ci --verification-reason=<why>] [--koto-leg=<request-id>:work-on]'
+argument-hint: '<issue_number | #issue | issue-url | M<milestone> | milestone-url | "Milestone Name" | docs/plans/PLAN-*.md | "task description"> [--review-floor=<level>] [--review-ceiling=<level>] [--verification=auto|local|hosted-ci [--verification-reason=<why>]] [--delivery=partial --delivery-reason=<why>] [--ci-wait=all] [--koto-leg=<request-id>:work-on]'
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh *), Bash(true)
 ---
 
@@ -69,6 +69,14 @@ and the `verification_verdict` gate, `scripts/check-verification.sh --verdict`, 
 `poll:` gate that waits on the result and routes on it. A pending result is a wait,
 not a failure: tick again when the response says to.
 
+The action runs on koto's host pool `suite` (koto 0.40.0 and later), so a host can
+cap how many suites run on it at once. A host sets the cap in its own koto
+`config.toml` as `[pools.suite]`; without that block nothing is limited. On a host
+that has it, a run whose suite must wait answers a `__pool__` condition with status
+`queued` and stays in `verification`, and a later tick starts the suite. While the
+suite runs, a tick answers an `__action__` condition with status `running`. Both are
+waits, never failures; the state's directive says how to wait on each.
+
 The gate reads the project's **verification map**, committed as
 `.claude/shirabe-extensions/verification-map.json` and read at the merge-base with the
 default branch, so a branch that edits the map is still verified by the map it started
@@ -97,30 +105,92 @@ Outcomes:
   `pass_counting` (see **Fixes Start Red**), then finalization.
 - **Failed** — a command ran and did not pass. The workflow returns to implementation to
   fix the failure; a failing verification never advances toward a clean finalization.
+  When the failure is a flake rather than the change, the agent submits
+  `implementation_status: verification_rerun` with its reason instead, and the next
+  entry into `verification` archives the failed attempt and runs a fresh suite at the
+  same head. Each attempt's logs sit in their own folder, `<head>/attempts/<n>/`, and
+  each archived attempt adds one line to the `verification_attempts` context key.
+  A failed check beside a timed-out one is a failure too, and is eligible the same
+  way. Two re-runs are allowed per head and merge-base, counted together with the
+  timed-out hold's `rerun`; a third request is refused, and verification's message
+  names the ways out: a real fix (a new head) or `implementation_status: blocked`.
+  The PR body's Verification section then carries one re-run line per archived
+  attempt, ``Re-run attempt <n> at `<head>`: `<id>` failed; reason `<reason>`; attempt <n+1> passed.``,
+  and `pr_creation`'s `verification_rerun_recorded` gate
+  (`check-pr-output.sh --rerun-record`) refuses a body without it (see **Pull
+  Request Text**).
 - **Cannot-verify** — no map entry matched and no usable default exists, or a selected
   command could not run. This **fails closed**: it must never read as "verified" and
   never silently advances. It halts as a blocking condition that surfaces to the human.
 
 The verdict's exit status carries the outcome: 0 passed, 1 failed, 3 no map (or a map
 that does not parse, or selects nothing) and 4 a command that needs a person, timed
-out, grew past its process bound, could not start, or a dirty tree — both of the last
-two cannot-verify, ending at `done_blocked`. Each violation names its rule
+out with the hosted-of-record route closed, grew past its process bound, could not
+start, or a dirty tree — both of the last two cannot-verify, ending at `done_blocked`.
+Exit 6 is a head with no result and no run in flight, as after the head moved while
+an older head's finished run sat unread: the state re-enters itself and that tick
+starts the run for the current head, so the gate never waits on a head nothing is
+verifying. Exit 7 is the same with a launcher that keeps failing: the third try in a
+row launched no supervisor, so the state holds instead of trying again, and
+`verification_status: blocked` ends the run at `done_blocked`.
+Exit 5 is the timed-out hold: a check timed out, none failed, and the route is open, so
+the run may run the suite again at the same head (`rerun`, with a reason), settle the
+timed-out checks on the hosted jobs their map rows declare (`hosted_of_record`, with a
+public reason), return to fix them, or stop. A `rerun` archives the timed-out attempt
+into `verification_attempts` and starts a fresh suite, under the same cap of two
+archived attempts per head and merge-base as the failed route's re-run; over the cap
+the hold comes back and offers only the other three. The route
+records itself in `verification_hosted`, opens the pull request as a draft, and is
+settled by `hosted_record`'s read before the pull request is marked ready
+(`references/verification-map.md`). Each violation names its rule
 (`verification/...`) in a koto finding, and the result is recorded in context as
 `verification_results.json`.
 
 ### Deferring Verification to Hosted CI
 
-Some hosts must not run a repository's suites: a host in a measurement window, or
-one too small for the map's commands. A run started there can defer verification to
-the pull request's hosted CI instead, and the deferral is explicit and recorded,
-never a silent skip:
+A run verifies once. The pull request's hosted CI runs the repository's suites
+anyway, so when it runs every command the map selects, a local run of the same
+commands is a second run of the same checks. `VERIFICATION` says where the
+definition-of-done gate runs, set at init with `--verification=<value>` (see
+**Initialize**) and never rebindable:
+
+- **`auto`, the default.** On each way into verification the run passes through
+  `verification_plan`, whose `verification_route_plan` gate
+  (`run-verification.sh --plan`) decides in the same tick. Hosted CI is the build
+  of record when every command the run would start has a `hosted` twin in the
+  merge-base's map (`references/verification-map.md`) and no changed path, either
+  side of a rename, is in the ci, security, template or engine class of
+  `references/review-level-rules.tsv` (`review-level.sh classify`), and none is
+  under the top-level `scripts/`, which the hosted skill gate runs from the
+  branch. In a fix round
+  a check the carry marks `carried` starts nothing, so it needs no twin, and its
+  carried result stays as recorded. Then the run goes to `verification_deferred`
+  with its own reason, `hosted twins cover every selected command`, and everything
+  below applies to it. Otherwise it goes to `verification` and runs the map here,
+  and so does a step on `/execute`'s shared branch, a run whose resolution
+  can't be decided, and a fix round with nothing left to start. The decision and its
+  reason are in context as `verification_plan`. At `ci_monitor`, before the green
+  edge, `hosted_twins` (`run-verification.sh --twins`) fetches the default branch
+  and re-reads the twins from its current map: a twin that is gone sends the run
+  back to local verification and keeps it local from then on
+  (`verification_twin_gone`). A failing twin is a failing check, fixed at
+  `ci_monitor` like any other.
+- **`local`, the opt-out.** `--verification=local` always runs the gate described
+  above, here, and never asks where.
+- **`hosted-ci`, an explicit deferral.** Some hosts must not run a repository's
+  suites: a host in a measurement window, or one too small for the map's
+  commands. A run started there defers verification to the pull request's hosted
+  CI whatever the map says.
+
+A deferral to hosted CI, chosen or resolved, is explicit and recorded, never a
+silent skip:
 
 - **Chosen at init, with a reason.** `VERIFICATION=hosted-ci` names the choice and
   `VERIFICATION_DEFERRAL_REASON` states why, from
   `--verification=hosted-ci --verification-reason=<why>` in the invocation (see
   **Initialize**). Neither is rebindable, so
-  the choice is fixed before any state runs. The default, `VERIFICATION=local`, is
-  the gate described above, unchanged.
+  the choice is fixed before any state runs. An `auto` run that resolves to hosted
+  CI carries the fixed reason above instead and needs no flag for it.
 - **The reason's characters.** koto accepts a variable value only within its
   allowlist, `^[a-zA-Z0-9._/:@+ \-]*$`: letters, digits, spaces and `. _ / : @ + -`.
   Apostrophes and commas are not among them, so `host can't run suites, CI only` is
@@ -130,8 +200,9 @@ never a silent skip:
   (`error=usage`, exit 64), naming the characters; one that doesn't start with a
   letter or digit gets koto's `invalid_var`. Either way, reword the reason and
   start again.
-- **The map never launches.** Every edge that would enter `verification` goes to
-  `verification_deferred` instead. koto runs a state's entry action before anything
+- **The map never launches.** For `hosted-ci`, every edge that would enter
+  `verification` goes to `verification_deferred` instead; for `auto`, every such
+  edge goes to `verification_plan`, which sends a hosted resolution there. koto runs a state's entry action before anything
   else in it, so the deferral is decided on the way in: `run-verification.sh` never
   runs and no supervisor starts. The reason is recorded in context as
   `verification_deferral`. A deferral with no reason ends at `done_blocked`; it
@@ -145,9 +216,38 @@ never a silent skip:
   Request Text** below) gets the deferral in the body too: there
   `pr_creation`'s `verification_deferral_recorded` gate holds `pr_status: created`
   until the body says local verification did not run, has the line
-  `Reason: <reason>`, and says hosted CI is the build of record
+  `Reason: <reason>` (for `auto`, `Reason: hosted twins cover every selected
+  command`), and says hosted CI is the build of record
   (`references/phases/phase-6-pr.md` has the section). `ci_monitor` then requires
   that CI green, as it does for every run.
+
+### Waiting Only on Relevant Checks
+
+`ci_monitor` waits on every check of the pull request unless the verification map
+at the merge-base carries `always_required` (`references/verification-map.md`,
+**Waiting only on relevant checks**). With it, `ci_passing` waits only on the
+checks the change can reach: the `hosted` twins of the commands the change selects,
+and the `always_required` list, read from the merge-base's map and again from the
+current default branch's on every read, keeping the union
+(`run-verification.sh --relevant`, recorded as `relevant_checks.txt`). Checks match
+on workflow and job together, never on a bare name. Every one must pass: a skipped
+twin isn't passed, since a twin that `needs:` its slices is skipped when one fails,
+and one not reported yet is pending. A workflow file the change edits adds every
+check of that workflow to the set: each has to finish without failing, and so
+does the workflow's newest run at the head, which covers jobs not reported yet
+(any of its runs still open holds the set). A
+workflow that has no run at the head ten minutes after the head's newest run
+(path-filtered away) is said on stderr and not waited on.
+
+A failing check outside that set doesn't hold the green edge. The gate posts one pull
+request comment carrying only the check's name and link, mentions and markup
+neutralised, once per check per head, and lists it in `ci_outside_failures.txt`:
+name every check there in the final report. Merging is unchanged: `/execute`'s merge
+readiness still needs every check green.
+
+`CI_WAIT=all`, the opt-out, waits on every check whatever the map says: pass
+`--ci-wait=all` in the invocation (see **Initialize**). koto refuses any other value
+(`invalid_var`), and the variable isn't rebindable.
 
 ### Fixes Start Red
 
@@ -156,13 +256,15 @@ fix starts from a check that fails for the reported reason, recorded before the
 correcting change, and ends with that check passing. `references/red-first.md` has
 the rules; this is the route.
 
-- **`fix_determination`**, after the review level is chosen and before
-  implementation. Its action, `scripts/fix-kind.sh resolve`, records the unit as a
+- **`fix_determination`**, after `analysis` and before implementation. Its
+  action, `scripts/fix-kind.sh resolve`, records the unit as a
   fix when its issue carries a label the repository's `## Fix Labels:` lists (`bug`
   by default) or its plan step has a `**Fixes**:` line (`FIX_REPORT`), and as a
-  change otherwise. The run adds a fix itself with `fix-kind.sh declare --reason`
-  when the report describes existing behaviour as wrong. A fix is never withdrawn.
-  A change goes straight to implementation and owes nothing more.
+  change otherwise, and its `kind_route` gate routes on that in the same tick, so
+  the run doesn't stop there. The run adds a fix itself at `analysis`, before it
+  submits its plan, with `fix-kind.sh declare --reason` when the report describes
+  existing behaviour as wrong. A fix is never withdrawn. A change goes straight to
+  implementation and owes nothing more.
 - **`reproduce`**, for a fix. The run commits its reproducing test and records the
   red with `scripts/red-first.sh red`: the check run on the base code with the
   unit's committed tests applied, failing, with a marker found in a verbatim
@@ -173,25 +275,27 @@ the rules; this is the route.
   with `red-first.sh green` and exiting 0, before `fix_green` lets it finalize.
   `tests_counted` (`scripts/test-change.sh status`) holds a unit whose committed
   diff edits a test (removes a line, deletes it, renames it with a change) or
-  that rests on observations, until someone other than the run accepts it. In a
-  repository that isn't person-required the run mints an acceptance seat with
-  `test-change.sh seat`, commissions it with the brief the script prints, and the
-  seat accepts or declines under its minted identity; nothing waits for a person.
-  A decline returns the run to implementation, and the third decline of the same
-  tests ends it at `done_blocked`. A unit that only adds tests is counted at once.
-  A repository whose `CLAUDE.md` declares `## Test Change Acceptance: person` takes
-  no seat: the run stops at `pass_counting`, `status` prints the exact
-  `test-change.sh accept` command a person runs in a terminal, and the run is
-  resumed once they have. A higher authority can overrule an acceptance with
-  `test-change.sh overrule`, before or after the run finished.
+  that rests on observations, until the review panels have judged each such item
+  at its content now. It reads the panels' record through
+  `panel-scope.sh --due-items`: an item is due for a panel that has no judgment
+  of it at its current content (before any panel has recorded, every item is
+  due), and a `weakens` or `not_shown` judgment is an open blocking finding. A
+  held run submits `counting_status: declined` and goes back through
+  implementation to the panels, whose re-verifier judges what is due; nothing
+  waits for a person. When `panel-retry-budget.sh --remaining` reports no retry
+  left, or the run already went back once and still no panel has recorded,
+  `status` exits 3 and the run ends at `done_blocked`. A run that finds a
+  gap in its own tests while held submits `counting_status: test_gap`, naming
+  the gap: it returns to implementation for a test-only fix, which the first
+  panel's re-verifier judges before verification runs again. A unit that only
+  adds tests is counted at once.
 - **`pr_precheck`** re-runs `status` as `tests_still_counted`, so a commit made
   after counting that edits a test is held again (`precheck_status: recount`
   goes back to `pass_counting`).
 - **`ci_pass_counting`**, after CI passes on the open pull request. The same two
-  gates run again, since a commit that fixed CI may have edited a test; a decline
-  returns the run to `ci_monitor`. Who accepted, under what authority, reads back
-  from the session with `test-change.sh record`; nothing is written to the pull
-  request.
+  gates run again, since a commit that fixed CI may have edited a test;
+  `declined` returns the run to `ci_monitor`. The record reads back from the
+  session with `test-change.sh record`; nothing is written to the pull request.
 
 ### Finalization and No Silent Deferral
 
@@ -202,9 +306,44 @@ decision:
 - **Approved** — the deferral is recorded as the human's decision via
   `koto decisions record`, so the audit trail shows what was deferred and on whose
   authority, and the PR body says in plain terms what the change leaves undone. The
-  workflow then proceeds to PR creation.
+  workflow then proceeds to PR creation. The pull request doesn't close the issue:
+  its body writes `Part of #<N>` instead of `Fixes #<N>`, so the issue stays open
+  with the deferred criterion on it, and `pr_creation`'s `closing_keyword` gate
+  refuses any reference that would close it, in the body, the title or a commit.
+  If the run goes back through `finalization` before opening the pull request
+  (`pr_precheck`'s recount, say) and then reports `ready_for_pr`, the pull request
+  closes the issue again.
 - **Rejected** — the issue is not done. The workflow routes to `done_blocked`, a
   non-clean terminal, rather than shipping with the criterion silently unmet.
+
+Either decision rests on the answer to a question the run raised for this
+deferral, from someone with authority over the run. The `answer_cited` gate,
+which can't be overridden, holds `approved` and `rejected` until a deciding
+attempt for the deferral cites such an answer, or a settle whose basis holds a
+verified person's answer; whether that answer speaks to this deferral is the
+settling session's judgment, and the gate checks only what the settle rests
+on. An answer the run gave itself, one given in a session it continues, and an
+answer to a question some other session raised approve nothing.
+`scripts/decide-first-gate.sh`'s header says whose answers count. The run first
+submits `approval_decision: needs_answer`, which takes it to `decide_first` (see
+**Deciding Before Stopping**) with the deferral as the question, and it comes back
+to `deferral_approval` once the answer is cited. Each new `deferral_requested`
+clears the arrival, so an answer cited for an earlier deferral approves nothing:
+a run that comes back through `finalization` and defers again asks again.
+
+Both ways out to the pull request, `ready_for_pr` at `finalization` and
+`approved` at `deferral_approval`, require the two pre-PR judgment calls with
+them: `cleanup_done` (`removed` or `none_found`) and `design_diagram` (`updated`
+or `not_applicable`). A submission that leaves either out holds the state.
+
+A planned split is the other way a pull request leaves its issue open: the run is
+started with `--delivery=partial --delivery-reason=<why>` (see **Initialize**), and
+the reason names the step this pull request delivers. That doesn't loosen
+finalization. `ready_for_pr` still means every criterion the declared step owns is
+met, and one of those the run can't meet still goes to `deferral_requested` and a
+person. The finalization directive quotes the reason as the invoker's stated scope,
+not as an instruction. The body writes `Part of #<N>` and says what this pull
+request delivers and what stays open on the issue.
 
 ### Pull Request Text
 
@@ -220,16 +359,33 @@ uses. Under `omit`, `pr_creation`'s `pr_body_conformant` gate holds on the recor
 can see (`pr-body/workflow-content`). `references/phases/phase-6-pr.md` says what goes
 where under each setting.
 
-A coordinator that dispatched this run reads its review round from this run's session,
+A run that re-ran verification at the same head says so under either setting. Its
+Verification section has one re-run line for each attempt in `verification_attempts`:
+
+```text
+Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed.
+```
+
+The head is 7 or more of its hex characters; each failed or timed-out command id and
+the reason sit in code spans; the line ends with what the next attempt showed
+(`passed`, `failed` or `timed out`), and holds no path and no log excerpt.
+`pr_creation`'s `verification_rerun_recorded` gate runs
+`check-pr-output.sh --rerun-record --session <session>` and refuses a body that
+leaves a line out, puts an id or the reason outside a code span, or holds an absolute
+path; with an empty ledger it asks for nothing. On a plan's shared branch the child
+opens no PR, and the shared PR is checked at the owning session's `pr_finalization`
+by its `rerun_recorded` gate.
+
+A coordinator running this run as its worker reads its review round from this run's session,
 not from the body. When the brief asks for the round, record it once the seats at the
 head you report ready have passed:
 `${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/review-round.sh record --session <WF> <round.json>`,
 the round a JSON object with `reviewed_head` and one `seats` entry per seat (`seat`,
 `model`, `run`, `verdict`). It refuses a round the land step would call malformed.
 
-## Plan Input (Dispatcher)
+## Plan Input (Router)
 
-When `$ARGUMENTS` is a path to a PLAN.md file, `/work-on` acts as a thin dispatcher
+When `$ARGUMENTS` is a path to a PLAN.md file, `/work-on` acts as a thin router
 on the PLAN's `execution_mode`. `/work-on` no longer orchestrates a whole plan:
 plan-level execution (single-pr and coordinated) is owned by `/execute`, which
 delegates each single issue back to `/work-on`'s Plan-Backed Child Mode below.
@@ -268,16 +424,18 @@ Caller's Leg**) and is never part of an issue reference, a PLAN path, or a task
 description. Set aside the review-level bound the same way, `--review-floor=<level>`
 and `--review-ceiling=<level>` (see **Review Level**), and the verification deferral,
 `--verification=<value>` and `--verification-reason=<why>` (see **Deferring
-Verification to Hosted CI**). Set aside only for
+Verification to Hosted CI**), and the partial delivery, `--delivery=<value>` and
+`--delivery-reason=<why>` (see **Initialize**), and the CI wait, `--ci-wait=<value>`
+(see **Waiting Only on Relevant Checks**). Set aside only for
 detection: the tokens file `work-on-open.sh` reads is the original `$ARGUMENTS`,
-`--koto-leg`, the bound and the deferral included.
+`--koto-leg`, the bound, the deferral, the delivery and the CI wait included.
 
 - If `$ARGUMENTS` begins with `-- plan-backed` — **plan-backed child mode** (highest priority; the plan-level coordinator /execute is spawning this as a per-issue child workflow)
-- If the argument is a path matching `docs/plans/PLAN-*.md`, or any `.md` file whose frontmatter contains `schema: plan/v1` or `schema: plan/v2` — **plan dispatcher mode** (see Plan Input above). `plan/v1` plans carry issue outlines; `plan/v2` plans carry steps (see `skills/plan/references/plan-format.md`)
+- If the argument is a path matching `docs/plans/PLAN-*.md`, or any `.md` file whose frontmatter contains `schema: plan/v1` or `schema: plan/v2` — **plan router mode** (see Plan Input above). `plan/v1` plans carry issue outlines; `plan/v2` plans carry steps (see `skills/plan/references/plan-format.md`)
 - If the argument is an issue reference (`#N` or a GitHub issue URL) — **issue-backed mode**
 - If the argument is a free-form task description — **free-form mode**
 
-Plan-backed child mode is checked first. Plan dispatcher mode is checked before issue-backed mode.
+Plan-backed child mode is checked first. Plan router mode is checked before issue-backed mode.
 
 ### Plan-Backed Child Mode
 
@@ -322,7 +480,7 @@ in `## What Was Implemented`; the format behind the rule is the report rule in
 
 Skip staleness checks in plan-backed mode.
 
-When the orchestrator provides a `SHARED_BRANCH` variable, do not create a new branch. koto skips `setup_plan_backed` (its `skip_if` records `status: override`), so the response arrives with `advanced: true`: submit nothing for that state, call `koto next` again, and commit directly to `SHARED_BRANCH`. All child workflows in the batch share this branch and the same draft PR.
+When the orchestrator provides a `SHARED_BRANCH` variable, do not create a new branch. koto skips `setup_plan_backed` on the variable alone and moves the child on to `analysis`, so the response arrives with `advanced: true` at `analysis`: submit nothing for `setup_plan_backed`, and commit directly to `SHARED_BRANCH`. All child workflows in the batch share this branch and the same draft PR.
 
 **PR creation for plan-backed children**: when `SHARED_BRANCH` is set, the orchestrator owns the PR. At the `pr_creation` state, submit `pr_status: shared` — skip PR creation and route directly to `done`. The orchestrator's `pr_finalization` state updates the shared PR after all children complete. A child that deferred verification records its reason as `verification_deferral`, as a standalone run does, but its `shared` edge skips `verification_deferral_recorded`: `pr_finalization` reads each child's reason and holds until the shared PR's body records it.
 
@@ -331,8 +489,8 @@ step agent drives this child to its terminal from the hand-off in
 `skills/execute/references/step-agent-handoff.md`, not the session that owns the
 plan. The step agent may spawn its step's review seats, the panels the run's level
 calls for; the seats spawn nothing themselves. A step agent never edits a step's
-entry in the PLAN: the owning session details each step. The level is this child's
-own choice inside the run's bound, and `review_level_check` floors it on the
+entry in the PLAN: the owning session details each step. The level is set from this
+child's own facts inside the run's bound at `review_level_check`, measured on the
 child's own commits: on a shared branch `impl_base` is the only base, so earlier
 steps' commits don't raise it (see `references/review-levels.md`).
 
@@ -351,7 +509,8 @@ You are assigned to work on the resolved issue. The issue number determined abov
 Every issue-backed and free-form run opens its session through `work-on-open.sh`,
 with or without `--koto-leg`; don't run `koto init` for it yourself. First write
 the tokens: split the original `$ARGUMENTS` into tokens as typed, the review-level
-bound, the verification deferral and any `--koto-leg` included, and write them as a
+bound, the verification deferral, the partial delivery and any `--koto-leg`
+included, and write them as a
 JSON array of strings, with the Write tool or `jq`, to `tokens.json` in a private
 directory outside the work tree:
 
@@ -376,8 +535,8 @@ ${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/work-on-open.sh --workflow <WF> \
   "$ARGS_DIR/tokens.json"
 ```
 
-The script adds `PLUGIN_ROOT` itself, reads the bound and the deferral from the
-tokens (below), and makes one `koto init` of `work-on.md` through the shared
+The script adds `PLUGIN_ROOT` itself, reads the bound, the deferral and the delivery
+from the tokens (below), and makes one `koto init` of `work-on.md` through the shared
 `scripts/koto-open.sh`. Without `--koto-leg` that is a plain init: a new session, or
 koto's refusal when the name is already in use, which the **Resume** guard keeps
 from happening. It removes the tokens file on every path. `session=<WF>` means the
@@ -395,19 +554,46 @@ against `^(light|standard|full)?$` and refuses anything else at init
 (`invalid_var`), and a flag given twice is its `duplicate_var`; report the refusal
 and stop.
 
-**The verification deferral.** `--verification=hosted-ci` and
+**The verification setting.** `--verification=<auto|local|hosted-ci>` and
 `--verification-reason=<why>` stay in the tokens too: the script hands koto
 `VERIFICATION` and `VERIFICATION_DEFERRAL_REASON`, the reason exactly as typed (see
-**Deferring Verification to Hosted CI**). Don't pass them as `--var`. A deferral
+**Deferring Verification to Hosted CI**). Don't pass them as `--var`. With no
+`--verification` the run is `auto`; `--verification=local` opts out of it. A deferral
 without a reason is not a deferral, since the run would end at `done_blocked` before
 opening its pull request, so the script refuses `--verification=hosted-ci` without a
 non-empty reason. The reason may use only letters, digits, spaces and
 `. _ / : @ + -`, starting with a letter or digit: no apostrophes, no commas. The
 script refuses a reason with any other character before koto runs, naming the
 characters. Both refusals are `error=usage`; say which, and stop rather than open
-without the deferral. koto refuses a `VERIFICATION` other than `local` or
+without the deferral. koto refuses a `VERIFICATION` other than `auto`, `local` or
 `hosted-ci`, and a reason outside its pattern (`invalid_var`); report the refusal
 and stop.
+
+**The CI wait.** `--ci-wait=all` stays in the tokens too: the script hands koto
+`CI_WAIT=all`, and `ci_monitor` then waits on every check rather than on the
+relevant set (see **Waiting Only on Relevant Checks**). Don't pass it as `--var`.
+koto refuses any other value (`invalid_var`); report the refusal and stop.
+
+**The partial delivery.** A planned split, where this run's pull request delivers
+one step of the issue and leaves the issue open, is declared with
+`--delivery=partial` and `--delivery-reason=<why>`, the reason saying what this pull
+request delivers and what stays open on the issue. Both stay in the tokens: the
+script hands koto `DELIVERY` and `DELIVERY_REASON`, the reason exactly as typed.
+Don't pass them as `--var`. The script refuses, each as `error=usage` before any
+koto call, `--delivery=partial` without a non-empty reason, a reason with a
+character outside the same allowlist as the verification reason, and
+`--delivery=partial` on a run that isn't one issue-backed run: a free-form run, which
+has no issue to leave open, or one with a PLAN path among its tokens, where one
+declaration would cover every issue the plan runs. Say which, and stop. koto refuses
+a `DELIVERY` other than `closes` or `partial`, and a reason outside its pattern
+(`invalid_var`). `--delivery=closes` is the default and changes nothing; a reason
+given without `--delivery=partial` is ignored, though its characters are still
+checked. A split sent through /coordinate carries its reason as one token, since
+/coordinate refuses a flag holding whitespace:
+`--delivery-reason=step-1-of-2:validator-side`. Neither variable is rebindable, so
+a run can't declare a split after it starts. At `pr_creation` the `closing_keyword`
+gate then asks for `Part of #<N>` instead of `Fixes #<N>` (see **Finalization and
+No Silent Deferral**).
 
 **An issue in another repository.** When the issue reference names a repository other
 than the one you're working in (an `owner/repo#N` or a URL, as **Input Resolution**
@@ -422,7 +608,9 @@ script looks the value up or falls back to this repository without it.
 any closing reference to this repository's issue `<N>`, which would close on merge: a
 bare `#<N>`, `GH-<N>`, this repository's `owner/repo#<N>` or its issue URL, the
 markdown link `[#<N>](<its issue URL>)`, and any of them under a name this repository
-had before a rename.
+had before a rename. A run that leaves the issue open writes
+`Part of <owner/repo>#<N>` instead, and the gate refuses any closing reference to the
+issue in either repository.
 koto refuses a value that isn't `owner/repo` (`invalid_var`); report the refusal and
 stop. For example:
 
@@ -469,8 +657,8 @@ below applies: the run opens as **Initialize** says, with no leg.
    the tokens and the same `--var`s. With the leg in the tokens the script's one
    `koto init` carries `--attach-live --koto-leg`: no session means a new one
    bound to the leg, and a live one (a resume) is attached and bound. On a live
-   session it also passes back the `REVIEW_LEVEL` its ledger last recorded (an
-   attach resets every rebind variable it isn't passed). `session=<WF>` means the
+   session it also passes back the `REVIEW_LEVEL` and `UNIT_KIND` its ledgers
+   last recorded (an attach resets every rebind variable it isn't passed). `session=<WF>` means the
    run is bound. Go on with the entry evidence, or, on a resume, with `koto next`.
    `error=usage` (exit 64) is a malformed or repeated `--koto-leg`, or one of the
    refusals **Initialize** names: no koto call was made, so nothing is on the leg;
@@ -482,10 +670,12 @@ below applies: the run opens as **Initialize** says, with no leg.
    stop. `failed=level_unreadable` (exit 66) is a live session whose recorded
    level couldn't be read, a session bound to another workspace among them: the
    open stopped before `koto init`, so the leg is still open and a later open can
-   bind it; report it and stop, and don't open the run another way. koto
+   bind it; report it and stop, and don't open the run another way.
+   `failed=kind_unreadable` (exit 66) is the same for the unit kind its
+   fix-kind ledger records. koto
    records a refusal only on a leg that is still open and unbound (`result_source: refused`, payload `outcome: refused`
    and a kebab-case `reason` such as `input-mismatch` or `var-mismatch:ISSUE_NUMBER`).
-   On a leg already bound to this session, a re-dispatch that koto refuses (from
+   On a leg already bound to this session, a second open that koto refuses (from
    another worktree, say, which is `origin_mismatch`) records nothing, and the leg
    stays bound and open.
 
@@ -507,11 +697,12 @@ A run that opened no pull request (an already-complete issue, or a child on
 `/execute`'s shared branch) resolves `pr` to `""`, and koto lists it under
 `missing`. The payload carries no head: a coordinator reads that from GitHub when
 it verifies. `done_blocked` and `validation_exit` declare no map, so their payload
-is koto's own. work-on.md declares no `outcome`, so a coordinator still routes on
+is koto's own. `done_waiting` is a failure whose payload is `question`, the
+identity of the question the run waits on, and carries no `pr`. work-on.md declares no `outcome`, so a coordinator still routes on
 status and final state, and reads the pull request from `pr`.
 
 Some exits never reach the leg, which stays open and unbound: an `error=usage` or a
-`failed=level_unreadable` from `work-on-open.sh`, a failed `--mode koto-leg` preflight, and the flag given with a
+`failed=level_unreadable` or `failed=kind_unreadable` from `work-on-open.sh`, a failed `--mode koto-leg` preflight, and the flag given with a
 plan-backed or PLAN-path input. So does a worker that stops before its terminal. A
 request-leg gate waits on an open leg indefinitely, so the coordinator needs its
 own fallback for a worker that ended without a result: a check on the worker's
@@ -578,7 +769,18 @@ leg, since one leg answers one session.
   the Actions jobs at the head and the commit's statuses, and lists each
   required check neither answers, or that only another app's check run could,
   in the bucket `unreadable`, which no gate counts as green. It never touches
-  the token. `scripts/pr-checks_test.sh` is its harness.
+  the token. `--relevant <file>` keeps only the checks whose workflow and job
+  match a line of the relevant set, listing one not reported yet as pending;
+  `--outside <file>` keeps the others. gh never sees either flag, and both
+  work on the fallback too. `scripts/pr-checks_test.sh` is its harness.
+- `scripts/ci-relevant.sh --session <s> [--ci-wait <all|>] [<pr>]` — run by
+  koto, never by the agent, as `ci_passing`'s first read (see **Waiting Only on
+  Relevant Checks**). It reads the relevant set with `run-verification.sh
+  --relevant`, exits 0 when every relevant check passed, 1 when one hasn't, and
+  3 when the filter is off, which sends the gate to its read of every check. On
+  green it comments once per head on each failing check outside the set and
+  records it in `ci_outside_failures.txt`. `scripts/ci-relevant_test.sh` is its
+  harness.
 - `scripts/pr-url.sh` — sourced, never run: `pr_url_parse` splits a pull
   request URL into its host, owner and repository, or refuses it. Both CI
   fallbacks above take the repository from the pull request's URL through it
@@ -587,29 +789,36 @@ leg, since one leg answers one session.
   exception is `ci-none-declared.sh --owned`, whose declaration read comes
   before the lookup and stays on gh's default host, the one owned-pr.sh
   searches. `scripts/pr-url_test.sh` is its harness.
-- `scripts/record-changed-paths.sh --base|--write <session-name>` — run by koto
-  itself, never by the agent: `analysis` runs `--base` on entry to record
-  `impl_base` once, and `changed_paths_record` runs `--write` to put
+- `scripts/record-changed-paths.sh --base <session-name> [--shared-branch <b>]|--write <session-name>`
+  — run by koto itself, never by the agent: `analysis` runs `--base` on entry
+  to record `impl_base` once (the merge-base with the default branch off a
+  shared branch, HEAD on one or in a fix round), and `changed_paths_record` runs `--write` to put
   `changed_paths.txt` in context before `issue_type_routing` asks for the type.
   Exit codes: 0 written, 64 no base resolves, 66 a context write failed, 67 a
   missing argument. The script's header has the base rules and the caps.
-- `scripts/panel-scope.sh --plan|--carried|--recorded|--verdict|--open-count|--record|--mark-fixed <panel> <session>`
+- `scripts/panel-scope.sh --plan|--carried|--recorded|--verdict|--open-count|--open-ids|--record|--mark-fixed|--promote <panel> <session>`
   — the findings ledger and what a panel round runs. koto runs `--plan` on
   entering `scrutiny`, `review`, `qa_validation` and `light_review`, and
   `--carried`, `--recorded` and `--verdict` as each one's gates; the agent runs
-  `--record` after each round and `--mark-fixed` after committing a fix. A full
+  `--record` after each round, `--mark-fixed` after committing a fix, and
+  `--promote` when a later read confirms an advisory finding is a defect,
+  naming the panel the run is at (the finding may be an earlier panel's). A full
   round spawns every seat; any other round keeps every seat and runs at most one
   re-verifier, which answers the findings the fix made due by id and reviews the
   fix diff once per retry. A panel passes only when every blocking finding is
   closed, and one with nothing to run and nothing open is carried through by
-  koto. `--open-count` gives `panel-retry-budget.sh` its count. The phase files
+  koto. `--open-count` and `--open-ids` give `panel-retry-budget.sh` the count
+  and the ids of those findings. The phase files
   under `references/phases/phase-4*` say how to act on the scope;
   `scripts/panel-scope_test.sh` is its harness.
-- `scripts/review-level.sh init|set|facts|check|slice|report|level` — the run's
-  review level (`references/review-levels.md`). koto runs `init` on entering
-  `review_level_choice`, and `facts`, `check` and `slice` at
-  `review_level_check`; the agent runs `set <session> <level>` to choose,
-  raise or lower the level, which rebinds `REVIEW_LEVEL` and appends to the
+- `scripts/review-level.sh init|set|set-from-facts|facts|check|slice|report|level` — the run's
+  review level (`references/review-levels.md`). koto runs `init` in
+  `analysis`'s action (and again, as a no-op safety net, in
+  `fix_determination`'s), and `facts`, `set-from-facts`, `level --exit`,
+  `check` and `slice` at `review_level_check`, where `set-from-facts` sets the
+  level from the facts within the bound; the agent runs `set <session> <level>`
+  to raise (or, with a reason, lower) it from `analysis` on. Each of the two
+  rebinds `REVIEW_LEVEL` and appends to the
   `review_level.jsonl` ledger together, and a maintainer runs `report` to read
   the ledgers of retained sessions. `work-on-open.sh` runs `level` to read the
   ledger's last level before it attaches a live session. The script's header has every subcommand's
@@ -617,74 +826,107 @@ leg, since one leg answers one session.
   are its harnesses.
 - `scripts/fix-kind.sh resolve|declare|withdraw|agree|kind` — whether the unit is a
   fix (`references/red-first.md`). koto runs `resolve` as `fix_determination`'s
-  action and `agree` as its `kind_unchanged` gate; the agent runs `declare
-  <session> --reason <why>` to make the unit a fix. It rebinds `UNIT_KIND` and
+  action, `kind --exit --current "$UNIT_KIND"` as its `kind_route` gate (0 a
+  change, 3 a fix, 4 no kind recorded, 1 a disagreeing variable) and `agree` as
+  its `kind_unchanged` gate; the agent runs `declare <session> --reason <why>`
+  at `analysis` to make the unit a fix. It rebinds `UNIT_KIND` and
   appends to the `fix_kind.jsonl` ledger together, and refuses (exit 1) to make a
   fix a change. Its rebind passes `REVIEW_LEVEL` and `PLUGIN_ROOT` through, since
   an attach resets every rebind variable it leaves out. Exit codes are in its
   header; `scripts/fix-kind_test.sh` is its harness.
+- `scripts/record-choice.sh <session> <decision.json> [--what <question>] [--provisional --undo-reason <text>]`
+  — run by the agent at `analysis` and `implementation` for a choice it
+  settles there (**Decision Capture**). It writes the state-choice decision
+  first, then, when the choice had alternatives, a `shirabe question attempt`
+  at `<state>.choice:<visit>`. It exits 0 once the decision is recorded,
+  printing `attempt=not-recorded reason=<why>` when the attempt wasn't; exit
+  codes are in its header, and `scripts/record-choice_test.sh` is its harness.
 - `scripts/red-first.sh red|observe|green|check-red|check-green` — a fix's red,
   observations and green, in context as `red_first.json`. The agent runs `red`
   at `reproduce` and `green` at `pass_counting`; koto runs `check-red` and
   `check-green` as the `red_recorded` and `fix_green` gates, which report
   `red-first/no-red` and `red-first/no-green`. `scripts/red-first_test.sh` and
   `scripts/red-first-routes_test.sh` are its harnesses.
-- `scripts/test-change.sh init|classify|note|seat|accept|decline|overrule|status|covered|record`
+- `scripts/issue-type-route.sh <session> <hint>` — `issue_type_routing`'s
+  `code_route` gate, run by koto: 0 when the hint (`ISSUE_TYPE`) is `code` and
+  `changed_paths.txt` names a path `review-level.sh classify` doesn't class as
+  plain documentation, so the state takes the code route on entry with nothing
+  asked; 1 otherwise, and the agent answers `issue_type`. Bad arguments also
+  exit 1, with a `route: ask` line, since the gate's edges name only 0 and 1.
+  `scripts/issue-type-route_test.sh` is its harness.
+- `scripts/test-change.sh init|classify|note|status|covered|record`
   — the held test change (`references/red-first.md`), the only writer of the
-  `test_change_ledger.jsonl` context key. koto runs `init --entry` in
+  `test_change_ledger.jsonl` context key. A passing `status` also records
+  the head it counted at as `counted_head`, which `/execute`'s
+  `ci-fix-tests.sh` reads. koto runs `init --entry` in
   `fix_determination`'s action and `status` as `pass_counting`'s and
   `ci_pass_counting`'s `tests_counted` gate and `pr_precheck`'s
   `tests_still_counted` (finding `test-change/held`); the agent runs `note` while
-  implementing and `seat` at a hold, and the seat runs `accept` or `decline`. A
-  person runs `accept` at a terminal, a coordinator or person `overrule`, and
-  anyone `record` to read the ledger back. Every decision is
-  asked of `scripts/lib/acceptance-rule.sh`, the interim rule, which a later
-  shared decision rule replaces in that one file. Exit codes are in its header;
-  `scripts/test-change_test.sh`, `scripts/test-change-routes_test.sh` and
-  `scripts/lib/acceptance-rule_test.sh` are its harnesses.
-- `scripts/work-on-open.sh --workflow <WF> [--var NAME=VALUE]... [--dispatched-by <dispatcher>] <tokens-file>`
+  implementing, and anyone runs `record` to read the ledger back. `status` and
+  `covered` answer from the panels' record (`panel-scope.sh --due-items`) and
+  `panel-retry-budget.sh --remaining`, never from a ledger line but the header.
+  Exit codes are in its header; `scripts/test-change_test.sh` and
+  `scripts/test-change-routes_test.sh` are its harnesses.
+- `scripts/work-on-open.sh --workflow <WF> [--var NAME=VALUE]... <tokens-file>`
   — the one entry for every issue-backed and free-form run (see **Initialize**
-  and **Answering a Caller's Leg**): maps `--review-floor=`/`--review-ceiling=`
-  and the verification deferral from the tokens, adds `PLUGIN_ROOT`, then makes
+  and **Answering a Caller's Leg**): maps `--review-floor=`/`--review-ceiling=`,
+  the verification deferral and the partial delivery from the tokens, adds
+  `PLUGIN_ROOT`, then makes
   one `koto init` through the shared `scripts/koto-open.sh`, a plain one
   without `--koto-leg` in the tokens. Under the flag it checks it, passes a
   live session's recorded `REVIEW_LEVEL` back, and makes the init
-  `--attach-live --koto-leg`. With `--dispatched-by` it then records the
-  dispatcher with `koto session link` (the script's header has the retry and
-  the `warning=link-failed` record). Exit codes: 0 opened or attached, 2 refused (recorded on
+  `--attach-live --koto-leg`. Its header lists the flags this section
+  leaves out. Exit codes: 0 opened or attached, 2 refused (recorded on
   the leg only when the leg was still open and unbound), 64 its own usage refusal
-  with no koto call, 66 a live session's level read under `--koto-leg` that
-  failed, with no `koto init`, 127 no koto or jq, and koto's own code otherwise.
-- `scripts/fix-round.sh start --from <session>` — starts a fix round for a
-  run at `done` as `<session>-fix-<n>`, a new work-on session with the run's
-  variables and parent, and records it in both sessions (see **A Fix Round
-  After Done**). Exit codes: 0 started, 1 refused (`not-done`, `round-open`,
-  `cap`, `wrong-branch`), 2 a koto call or a read of the run's log failed, 64
-  usage.
+  with no koto call, 66 a live session's level or kind read under `--koto-leg`
+  that failed, with no `koto init`, 127 no koto or jq, and koto's own code otherwise.
+- `scripts/fix-round.sh start --from <session> [--fresh] [--fix-report <text>]`
+  — starts a fix round for a run at `done` as `<session>-fix-<n>`, a new
+  work-on session with the run's variables (`FIX_REPORT` replaced by
+  `--fix-report`'s text when given) and parent, records it in both sessions, and copies in
+  the verdict ledger it inherits; `--fresh` inherits nothing and marks the
+  round `fresh`, so its verification carries nothing either (see **A Fix
+  Round After Done**). Exit codes: 0 started, 1 refused (`not-done`,
+  `round-open`, `cap`, `wrong-branch`), 2 a koto call or a read of the run's
+  log failed, 64 usage.
   `scripts/fix-round_test.sh` is its harness.
 - `scripts/panel-retry-budget.sh <session-name> <panel>` — decides
   whether a review panel that found blocking issues may send the work back
-  again, reading the count of unclosed blocking findings from the ledger
-  (`panel-scope.sh --open-count`), and records each retry it grants in
-  `panel_retries`. The panel
+  again, reading the count and ids of unclosed blocking findings from the
+  ledger (`panel-scope.sh --open-count` and `--open-ids`), and records each
+  retry it grants in `panel_retries`. The panel
   directives run it before the retry loop. Exit codes: 0 granted, 1 refused,
   64 the record could not be read or is malformed, 66 the grant could not be
   recorded, 67 bad arguments; every exit but 0 means escalate.
-- `scripts/check-closing-keyword.sh --issue <N> --repo <owner/repo>` — run by
-  koto, never by the agent, as `pr_creation`'s `closing_keyword` gate when the
-  run has `ISSUE_REPO`: 0 when the body closes the issue with
-  `<keyword> <owner/repo>#<N>`, 1 when it doesn't, also closes issue `<N>` of the
-  pull request's own repository (`#<N>`, `GH-<N>`, `owner/repo#<N>` or its URL,
-  the markdown link `[#<N>](<its URL>)`, or under an old name of the repository) for an issue
-  elsewhere, or the pull request can't be read, 2 usage, 3 a lookup of another
-  repository the body closes the issue in failed or ran out of time, which
-  holds the state like 2. With
-  `ISSUE_REPO` empty the gate's own expression runs and this script doesn't.
-  `scripts/closing-keyword-gate_test.sh` is its harness.
+  `--remaining <session-name>` is its read-only mode for `test-change.sh
+  status`: it prints how many retries the ceiling still allows and writes
+  nothing.
+- `scripts/check-closing-keyword.sh` — run by koto, never by the agent, as
+  `pr_creation`'s `closing_keyword` gate, in three modes. `--approved-pass <log>`
+  is the log probe, run on every issue-backed run that didn't declare
+  `DELIVERY=partial`: 0 when this pass reached `pr_precheck` through the approved
+  transition out of `deferral_approval` with no return to `finalization` or
+  `deferral_approval` since (in a log from the template that still had
+  `pre_pr_evidence`, the arrival there counts), 1 when it didn't or there's no log, anything else (an
+  unreadable log, no jq) holding the state; it makes no `gh` call, and its exits
+  only pick the mode. `--issue <N> --non-closing [--repo <owner/repo>]` is
+  non-closing mode, for a declared split or a probe exit 0: 0 when the body refers
+  to the issue with `Part of`, `Ref` or `Refs` and nothing in the body, the title
+  or a commit message closes it, 1 when something closes it, the reference is
+  missing, or the pull request can't be read. `--issue <N> --repo <owner/repo>`
+  is closing mode for a run with `ISSUE_REPO`: 0 when the body closes the issue
+  with `<keyword> <owner/repo>#<N>`, 1 when it doesn't, also closes issue `<N>` of
+  the pull request's own repository (`#<N>`, `GH-<N>`, `owner/repo#<N>` or its URL,
+  the markdown link `[#<N>](<its URL>)`, or under an old name of the repository),
+  or the pull request can't be read. In both gate modes 2 is usage and 3 a lookup
+  of another repository failed or ran out of time, both holding the state. A
+  same-repository closing run, `ISSUE_REPO` empty, is decided by the gate's own
+  expression, which reads only the body, and starts this script only as the log
+  probe. `scripts/closing-keyword-gate_test.sh` is its harness.
 - `scripts/check-branch-output.sh`, `scripts/check-pr-output.sh`,
   `scripts/run-verification.sh` and `scripts/check-verification.sh` — the
   output gates, run by koto, never by the agent: `commit_convention` at
-  `finalization`, `deferral_approval` and `pre_pr_evidence`,
+  `finalization` and `deferral_approval`,
   `branch_docs_visibility` at `pr_precheck`, `pr_body_conformant` at
   `pr_creation`, and the launcher and `verification_verdict` at `verification`.
   Exit 0 passes, 1 is a violation with a `::koto-finding::` line naming its rule,
@@ -739,45 +981,117 @@ see **A Fix Round After Done**.
 
 ### Review Level
 
-Every run chooses a review level after `analysis` and before implementing,
-at `review_level_choice`, with `scripts/review-level.sh set`:
+Nobody chooses a review level up front. A code change passes
+`review_level_check` before its first panel, on every lap, and that state sets
+the level from the facts of the change (its size, the path classes it touched,
+whether tests or acceptance criteria changed), within the coordinator's bound,
+and routes on it in the same tick, without stopping:
 
-- `light` — one panel, `light_review`, of one reviewer seat.
+- `light` — one panel, `light_review`, of one reviewer seat. A small change
+  to documentation and tests (at most 200 lines and 5 files, nothing in another
+  class) reaches it through the light cap. The seat can return `escalate`:
+  raise with `scripts/review-level.sh raise <session> standard --reason
+  escalate`, then submit `light_outcome: escalate`, and the run goes back to
+  the level check and on to scrutiny. About one run in ten is audited
+  (`review-level.sh audit`): its passed light panel goes on to `scrutiny`,
+  `review` and `qa_validation`, and a blocking finding they raise is recorded
+  as a miss.
 - `standard` — `scrutiny` then `review`, no QA.
 - `full` — `scrutiny`, `review` and `qa_validation`.
 
-A code change passes `review_level_check` before its first panel, on every
-lap: the facts of the change (its size, the path classes it touched, whether
-tests or acceptance criteria changed) set a floor, and koto holds the run
-until the level is at or above it. Facts can raise the level, never lower it;
-a lower needs a recorded reason and never goes below the floor. A session from
-an earlier template has no level and takes the full path. `docs` and `task`
-runs record a level too, and their routes skip the panels as before.
-`references/review-levels.md` has the rules, the bound and the ledger.
+The level is the facts floor, or the bound's floor when that is higher, or
+higher still when you raised it. To raise it, because the change is riskier
+than its paths show, run `scripts/review-level.sh set <session> <level>
+--reason "<why>"` from `analysis` on, once koto has recorded the bound it
+checks against as the run entered `analysis`. The check keeps a raise, and the
+level never drops on its
+own when a later lap's facts are lighter; a lower needs a recorded reason and
+never goes below the floor. A facts floor above the bound's ceiling wins, and
+the ledger records the breach. A session from an earlier template has no level
+and takes the full path. `docs` and `task` runs skip the level check and the
+panels. `references/review-levels.md` has the rules, the bound and the ledger.
 
 A caller can bound the choice with `--review-floor=<level>` and
 `--review-ceiling=<level>`, which become `REVIEW_FLOOR` and `REVIEW_CEILING` at
 init (see **Initialize**); `/execute` and `/deliver` take the same two flags and
-pass them to every `/work-on` run they start. `review_level_choice` records the
-bound in the ledger's `bound` line before the first `choose`, and the bound doesn't
-move inside a run.
+pass them to every `/work-on` run they start. `analysis`'s action records the bound
+in the ledger's `bound` line before any level, and the bound doesn't move inside a
+run.
 
 | Flag | Variable | Values |
 |------|----------|--------|
-| `--review-floor=<level>` | `REVIEW_FLOOR` | `light`, `standard` or `full`; the lowest level the run may choose |
-| `--review-ceiling=<level>` | `REVIEW_CEILING` | `light`, `standard` or `full`; a raise past it needs a recorded reason, except a raise to the facts floor |
+| `--review-floor=<level>` | `REVIEW_FLOOR` | `light`, `standard` or `full`; the lowest level the run takes, whatever the facts say. `standard` opts a run out of the light cap |
+| `--review-ceiling=<level>` | `REVIEW_CEILING` | `light`, `standard` or `full`; a raise past it needs a recorded reason, and a facts floor past it is taken and logged as a breach |
 
 ### Review Panel
 
 Read `references/review-panel-orchestration.md` for details (panel states: `scrutiny`, `review`, `qa_validation`, `light_review` — require parallel spawns, not standard directive execution).
 
 An edited test is reviewed apart from an added one. A change that edits a test (removes
-or changes a line, deletes it, renames it with a change) floors at `full`
-(`tests_edited`); one that only adds tests floors at `standard`. The code packet lists
+or changes a line, deletes it, renames it with a change) records `tests_edited`, and a
+fix whose own reproducing test changed after its red floors at `full`
+(`red_test_edited`); any other test change floors at `standard`, or `light` under the
+light cap. The code packet lists
 added and edited tests in its own `## Test changes` section, with the edited hunks;
 every seat that runs judges each edited test as `corrects` or `weakens` in its
 `test_edits`, `panel-scope.sh --record` refuses a round that skips one, and a `weakens`
 is a blocking finding raised by that seat. None of it reaches the pull request.
+
+### Deciding Before Stopping
+
+Ten exits used to end a run straight away when it couldn't settle something:
+`plan_outcome` `scope_changed_escalate` and `blocked_missing_context` at
+analysis, `implementation_status` `blocked` and `partial_tests_failing_escalate`,
+`introspection_outcome: issue_superseded`, the `exit` verdicts of
+`task_validation`, `post_research_validation` (with its `needs_design`) and
+`plan_validation`, and now `approval_decision: needs_answer` at
+`deferral_approval`. Each goes to `decide_first` instead. Its action names the
+arrival, `<origin>:<n>`, counting every arrival in the run, and its directive
+has the run follow `references/question-procedure.md`: read an earlier answer
+with `shirabe question precedent`, record its attempt with `shirabe question
+attempt --state <arrival>`, and raise one question with `shirabe question raise`
+when the attempt is undecided. The `attempt_recorded` gate, which can't be
+overridden, lets the run leave only with an attempt for this arrival:
+
+- `decide_outcome: decided` with `decided_next: resume` goes back to the state
+  it came from; `decided_next: stop` takes the exit it was about to take
+  (`done_blocked` or `validation_exit`, with the same `failure_reason`). Both
+  need a decided or provisional attempt, and no question raised for the arrival
+  still open: a run that raised one waits for its answer and cites it, or
+  withdraws it. An arrival from `deferral_approval` has no stop. The
+  `decide_laps` gate refuses `resume` from the fourth arrival from the same
+  state on, so a run that keeps coming back stops or asks instead.
+- `decide_outcome: raised` needs an undecided attempt and an open question
+  raised for the arrival. It passes `waiting_record`, whose action records the
+  question's identity in `decide_question`, and ends the run at `done_waiting`:
+  a failure terminal, retained, whose result is the question's identity. When
+  the question was answered or withdrawn in the meantime, `waiting_record` goes
+  back to `decide_first` instead, with the arrival unchanged, where the answer
+  is cited or a new attempt recorded.
+
+Arrivals are counted from koto's own record of the transitions into
+`decide_first`, never from a context key the run can rewrite: writing
+`decide_origin` or `decide_arrival` by hand changes neither the arrival's name
+nor the lap count.
+
+In a turn a person started, the run presents the question once it is raised
+(`shirabe question render`, the question prompt, `shirabe question answer`
+with `--in` naming the session the prompt was opened from, never the run's
+own, since koto records an answer where it was given), records a deciding
+attempt citing the answer, and submits `decided`. An `answer` that exits 10
+(`not_recorded`) recorded nothing, so there is no answer to cite yet: tell
+the person it is owed, run its `retry_command` from the same session once
+koto answers, and submit `raised` if no retry has exited 0 by the end of the
+turn. In any
+other turn, and in every unattended run, it opens no prompt and submits
+`raised`. `scripts/decide-first-gate.sh` is the gate; its header says what each
+exit code means.
+
+A run that reaches none of these exits behaves as before. Entry's
+`continues_waiting` gate reads whether `decide_question` is in context; on a
+fresh run it reports the key as not set, and that finding is what lets the run
+start, so don't add the key. A run that continues a waiting one goes from entry
+to `resume_waiting` instead.
 
 ### Resume
 
@@ -794,6 +1108,55 @@ is a blocking finding raised by that seat. None of it reaches the pull request.
    use is refused and says the same.) Either open goes through
    `work-on-open.sh`; a renamed run still passes `ARTIFACT_PREFIX=issue_<N>`, so
    a leg that pins it still admits the session.
+   The one exception is `done_waiting`: the run is waiting on its question, and
+   is continued, not started fresh. The continuation needs koto's succession
+   flags on `koto init`; check them first, and report anything this prints as a
+   missing prerequisite and stop:
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh work-on --mode continue-waiting 2>&1 || true
+   ```
+   Then open it with the same flags plus `--continue-waiting`:
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/work-on-open.sh --workflow <WF> \
+     --var ARTIFACT_PREFIX=<the run's prefix> <the run's other --var flags> \
+     --continue-waiting "$ARGS_DIR/tokens.json"
+   ```
+   It follows the sessions that already continue `<WF>` to the newest one.
+   While the question is open it exits 3, printing `waiting=<identity>` and
+   `session=<newest>`. In a turn a person started, when the question is
+   addressed to that person, present it first (`shirabe question render`, the
+   question prompt, `shirabe question answer`, as **Deciding Before Stopping**
+   says) and open again once it is answered. Otherwise report that the run is
+   still waiting on that question, and stop. Once the question is answered it opens a successor, `<WF>-r2` (then
+   `-r3`), that continues the waiting session and prints `opened=continued`,
+   `continues=` and `session=`. Tick that session. It moves from entry to
+   `resume_waiting`, whose `decide_resume` gate holds it until a deciding
+   attempt in it cites the answer: record
+   `shirabe question attempt --in <successor> --result decided --chosen <...>
+   --basis <answer>`, tick again, and the run goes back to the state the
+   question came from, its arrivals counting on. A session that is not at
+   `done_waiting` is refused with `refused=not_waiting`, and one already
+   continued with `refused=superseded`, naming the session to resume. A run opened
+   under `--koto-leg` is continued under the new request's leg: put that
+   `--koto-leg` in the tokens as for any leg-bound open. koto's succession
+   can't take a leg, so the opener checks the answer's authority
+   (`decide-first-gate.sh --answer`; one without it is refused with
+   `refused=answer_without_authority`), rewinds the waiting session to
+   `waiting_record`, prints `continued=waiting` and `question=`, and attaches
+   it under the new leg (`opened=attached`, `session=<WF>`). Tick it: it goes
+   back to `decide_first`, which holds until a deciding attempt cites the
+   answer. koto refuses the attach while the request the run answered is
+   still open, since a session answers one live leg; the session that made
+   that request closes or abandons it first, and on a refused attach the opener puts the
+   session back at `done_waiting` and prints `restored=done_waiting`. When the answer is no longer needed, withdraw the question with
+   `shirabe question withdraw <identity> --in <session> --reason <why>`. A
+   withdrawal takes the question off its addressee's open list for good, and
+   the waiting run is then refused with `refused=withdrawn`, printing
+   `question=` and `session=`: there is nothing to continue from, so start the
+   work fresh (`koto session cleanup <session>`, naming the `session=` the
+   opener printed, which may be a successor rather than `<WF>`, then open as
+   **Initialize** says). `koto session cleanup` refuses a session whose
+   question is still open.
 3. `is_terminal: false` is a genuine resume: `koto next <WF> --no-cleanup`, with
    no open. Under `--koto-leg`, open through `work-on-open.sh` first, which
    attaches the live session and binds it to the leg, then tick.
@@ -811,23 +1174,69 @@ terminal, and `koto rewind` doesn't reopen a round. From `done` it steps back to
 instead, from the branch the run worked on:
 
 ```bash
-${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/fix-round.sh start --from <WF>
+${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/fix-round.sh start --from <WF> [--fresh] [--fix-report <text>]
 ```
+
+`--fix-report <text>` gives the round its own report, the CI failure or review
+finding that caused it, as the round's `FIX_REPORT` in place of the run's: the
+round is then a fix and the text is the `fix_report.txt` its red cites. The text
+must fit koto's variable allowlist (letters, digits, spaces and `. _ / : @ + -`,
+starting with a letter or digit); anything else is a usage error and starts
+nothing. Without it the round keeps the run's `FIX_REPORT`.
 
 It starts `<WF>-fix-<n>` from this plugin's `work-on.md` with the run's variables
 (not its review level or unit kind, which the round sets again) and the run's
-parent, so a child's round is a child too and never cascades. It records the round
+parent, so a child's round is a child too and never cascades. A plan-backed child's
+round takes `PLAN_DOC` from the parent's current `plan_abs` when the two differ, so
+a round started after the coordination checkout moved reads the PLAN where the run
+reads it now; a run whose checkout never moved keeps its own. It records the round
 in both sessions: `fix_round.json` in the round and a line in the run's
 `fix_rounds.jsonl`. Drive the round from `entry` with the run's entry evidence,
 and commit the fix in the round's `implementation`, not before: its `analysis`
 records HEAD as `impl_base`, so its panels and changed paths cover the fix
 commits only and its verification runs at the fix head, while a fix committed
 earlier falls before the base and out of the round's review. A
-round started from a round counts against the original run. The script refuses
+round started from a round counts against the original run.
+
+The round inherits the verdicts already given: the verdict ledger of the run it
+follows (the last round, else the run) is copied in, marked `inherited`, when
+every commit that ledger recorded is still an ancestor of the round's base. Its
+panels then judge the fix as a fix diff from where their seats last judged, so a
+small fix gets the re-verifier and the fix-diff review instead of every seat,
+and a fix over the panels' line threshold, or a round whose acceptance criteria
+(the criteria section of `context.md`, as `review-level.sh` stores it) differ
+from the ones the seats judged, still gets every seat. A
+rebase or reset since the run, or `--fresh`, inherits nothing and the round
+reviews in full. The script prints `inherited=<session>` or `inherited=none`.
+The round's review floor is never below the run's: `review-level.sh facts`
+takes the run's last floor as a rule of its own, `fix_round_parent`, since on a
+shared branch the round's diff is the fix alone. The script refuses
 (`refused=<reason>`, exit 1, nothing started) a run not at `done` (`not-done`; a
 run at `done_blocked` walks back with `koto rewind`), a second round while one is
 open (`round-open`), a fourth round (`cap`), which is a person's call, and a start
 from a branch other than the run's `SHARED_BRANCH` (`wrong-branch`).
+
+The round's verification carries what the run it follows already passed. That
+run is the previous round, else the original, and the launcher reads its result
+at the round's base head, or, when there is none, its newest passing result at
+an ancestor of the base (a done run often commits after its verification). A
+check it passed that the round's own diff (from that result's head to the fix
+head) doesn't select isn't run again: its record says `outcome: carried`, with
+`carried_from` naming that session and head, and the verdict counts it as
+passed. A check the round's diff selects runs, and a per-skill `check-skill.sh
+--changed` among them picks its suites from the round's diff, not the
+merge-base's. A check the run failed, timed out or never ran runs as before.
+The result still lists every check a full run would.
+
+A round that touches shared code reruns the full selection: when its diff
+changes any path outside one skill's directory (not under `skills/<name>/`) or
+a path no verification-map entry matches, nothing is carried, since another
+skill's suites may run that code. Nothing is carried either when the run has no
+result at or before the base. To verify a round in full anyway, start it with
+`--fresh`, which writes `fresh: true` into `fix_round.json`; a
+`run-verification.sh --start` run by hand with `SHIRABE_VERIFY_FULL=1` does the
+same once the stored result is moved aside. `references/verification-map.md`
+has the rule.
 
 The round is a unit like any other: a fix-labelled issue makes it a fix that owes
 a red at `reproduce`, where a review change or a CI repair with no check failing
@@ -843,12 +1252,45 @@ in the round; koto accepts the record on a session already at `done`.
 
 During analysis and implementation, record non-obvious decisions. Write
 `{"choice": "...", "rationale": "...", "alternatives_considered": ["..."]}` to
-`decision.json` in the run's scratch directory, then:
+`decision.json` in the run's scratch directory, then record it with
+`record-choice.sh`, never a bare `koto decisions record`:
 
 ```bash
-koto decisions record <WF> --with-data @<scratch>/decision.json
+${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/record-choice.sh <WF> <scratch>/decision.json \
+  --what "<the question the choice answers>" \
+  [--provisional --undo-reason "<what undoing it would take>"]
 rm <scratch>/decision.json
 ```
+
+The script writes the decision to koto's state-choice log first, as
+`koto decisions record <WF> --with-data` always did. When
+`alternatives_considered` names an alternative, it then records the choice as
+an attempt to decide (`shirabe question attempt`) at the state
+`<state>.choice:<visit>`, so the choice is on the decision ladder too:
+
+- **The evidence settled it:** leave `--provisional` off, and the attempt is
+  `decided`.
+- **It didn't, and undoing the choice touches only this run's unpublished
+  work:** in a session that reads as unattended, pass `--provisional` with
+  the undo reason. The attempt is `provisional`, and
+  `shirabe question provisional --in <WF>` lists it for a person to confirm or
+  overturn. A session reads as unattended when `KOTO_RUN_MODE=unattended` or
+  `CLAUDE_CODE_SESSION_ATTENDED=0`; `--auto` sets neither, and `attempt`
+  refuses `provisional` anywhere else, so an attended run records `decided`
+  attempts only.
+- **It didn't, and undoing it would be costly:** don't decide it here. Take
+  the state's covered exit (`blocked_missing_context` or
+  `scope_changed_escalate` at analysis, `blocked` at implementation), which
+  puts it to `decide_first` (see **Deciding Before Stopping**).
+
+The script exits 0 once the decision is recorded. An attempt it couldn't
+record (refused, timed out, or shirabe missing) is printed as
+`attempt=not-recorded reason=<why>`, with the command to run again; carry on
+with the run, and run that command once if the reason is a timeout. The
+unit's kind (`fix-kind.sh declare`) and a raised review level
+(`review-level.sh set`) are not choices this records: each goes one way only,
+and `docs/guides/question-commands.md` says which `/work-on` choices reach the
+ladder and why.
 
 ## Output
 
@@ -865,8 +1307,8 @@ mode, follow `references/decision-protocol.md` at decision points W1 (handling a
 `needs-triage` issue) and W2 (clarifying an ambiguity during introspection). Safety
 gates W3 (CI failure guidance) and W4 (accepting a red check) remain blocking in both
 modes: blocking means the run ends at `done_blocked` through `failing_unresolvable`,
-and an unattended run never asks the user instead. Use
-`koto decisions record <WF>` to capture any decisions made.
+and an unattended run never asks the user instead. Capture any decision made
+with `record-choice.sh`, as **Decision Capture** says.
 
 First, resolve the input using the Input Resolution section above. Once you have an
 issue number, read the issue with `gh issue view <issue-number>` (adding

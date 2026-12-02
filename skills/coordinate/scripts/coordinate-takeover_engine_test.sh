@@ -5,11 +5,15 @@
 #
 # Proves, on a run A opened by one Claude session (CLAUDE_CODE_SESSION_ID set
 # by the suite, a synthetic value per session) and holding one dispatched and
-# one parked holding (a verified, ready pull request waiting on a merge),
+# one parked holding (a ready pull request whose checks passed, waiting on a merge),
 # record entries, two open legs (one taken), taken_legs and leg_children:
 #   1. the opener run by another Claude session from another directory prints
 #      outcome=continued, predecessor=A, session=B and, A's last koto event
 #      being seconds old and no Claude job for A seen, predecessor_stopped=yes;
+#      its stderr carries the takeover's guidance block once, its line telling
+#      the agent to start `koto request watch --session B --timeout-secs 7200`
+#      before the first tick with B's name filled in, every guide line before
+#      the last `coordinate-open:` line, and its stdout only key=value lines;
 #   2. no session is cancelled, `koto session hierarchy B` shows B continuing
 #      A, and every key A held under legs/, taken_legs, leg_children and
 #      record/ (but record/meta and record/run, which the takeover rewrites)
@@ -37,7 +41,8 @@
 #      message, and opens, cancels and writes nothing; with the stand-in
 #      refusing the fence as koto's cloud backend does (cloud_unsupported),
 #      the start prints outcome=refused reason=cloud_unsupported, exit 2, and
-#      writes nothing; and a run with no driver and no coordinator row is
+#      writes nothing, its stderr carrying the refused takeover's guidance
+#      block before the refusal's own line; and a run with no driver and no coordinator row is
 #      still resumed;
 #   9. with a run's record holding a Standing row of a kind this plugin
 #      doesn't know (as a newer plugin's row looks to it), the start prints
@@ -111,6 +116,20 @@ opener() { # opener <name> <workdir>: coordinate-open.sh as the agent runs it, a
     OUT=$(cd "$2" && bash "$PS/coordinate-open.sh" --plugin-root "$PR" "$T/args.json" 2>"$T/open.err"); ORC=$?
 }
 line() { printf '%s\n' "$OUT" | sed -n "s/^$1=//p"; }
+# guided <label> <text>: the opener's last run printed its guidance block (the
+# `coordinate-open guide: ` lines of $T/open.err) with <text> on exactly one
+# line, every guide line before the last `coordinate-open: ` line when there
+# is one, and nothing on stdout ($OUT) but key=value lines.
+guided() {
+    local n g m odd
+    n=$(grep '^coordinate-open guide: ' "$T/open.err" | grep -cF -- "$2")
+    g=$(grep -n '^coordinate-open guide: ' "$T/open.err" | tail -1 | cut -d: -f1)
+    m=$(grep -n '^coordinate-open: ' "$T/open.err" | tail -1 | cut -d: -f1)
+    if [ "$n" = 1 ] && [ -n "$g" ] && { [ -z "$m" ] || [ "$g" -lt "$m" ]; }; then ok "$1"
+    else bad "$1" "$(cat "$T/open.err")"; fi
+    odd=$(printf '%s\n' "$OUT" | grep -v '^$' | grep -vE '^[a-z][a-z_-]*=')
+    eq "$1, stdout holding only key=value lines" "" "$odd"
+}
 keyset() { # keyset <session> <workdir>: every carried key and its value's digest
     local p k
     for p in record/ legs/ taken_legs leg_children; do
@@ -191,6 +210,10 @@ B=$(line session)
 case "$B" in coordinate-roadmap-takeover-2*Z) [ "$B" != "$A" ] && ok "1: session= names a new run" || bad "1: session= names a new run" "$B" ;; *) bad "1: session= names a new run" "$OUT $(cat "$T/open.err")" ;; esac
 eq "1: A's last event is seconds old and no job for A is seen: predecessor_stopped=yes" yes "$(line predecessor_stopped)"
 eq "1: the role A records, named by the start, is printed" manager "$(line role)"
+# The one pre-tick step no template state repeats: the watch on the new run,
+# named from session= and started before the first tick.
+guided "1: stderr carries the takeover's block once, its watch line naming B" \
+    "start one background \`koto request watch --session $B --timeout-secs 7200\`"
 
 # ---- 2. nothing cancelled, the relation, the carried keys -------------------------
 ALOG="$(koto session dir "$A")/koto-$A.state.jsonl"
@@ -384,6 +407,8 @@ if to_reconciled unread "$(two_holdings unread)"; then
     rm -f "$T/rs-armed"
     RS_FENCE=1 PATH="$T/rshim:$PATH" opener unread "$T/work2"
     eq "8 fence: a cloud_unsupported fence refuses with koto's code" "2 refused cloud_unsupported" "$ORC $(line outcome) $(line reason)"
+    guided "8 fence:   ... stderr carrying the refused takeover's block before the refusal's line" \
+        "A refused takeover wrote nothing, and the old run still drives."
     eq "8 fence:   ... opening no run" "$BEFORE_S" "$(sessions)"
     eq "8 fence:   ... and writing nothing to the run" "$BEFORE_L" "$(wc -l < "$A3LOG")"
     # A run whose record/meta names no driver and whose record has no
@@ -574,7 +599,8 @@ cinput() { # cinput <topic> <unit> <roadmap name> [jq]: a coordinate brief input
         dispatcher_session: "coord-x"}' | jq -c "${4:-.}"
 }
 # A successor: its predecessor P, recorded director, renders its brief with
-# dispatch-worker.sh, and the successor opens from it.
+# dispatch-worker.sh --successor from successor_input.json, the one route to
+# a successor, and the successor opens from it.
 export CLAUDE_CODE_SESSION_ID=$A_ID
 WD=$T/work
 three_features tk-p
@@ -582,11 +608,15 @@ RAW_RECORD=1 seed_record tk-p "$(record_json roadmap tk-p | jq -c --argjson r "[
 if OPEN_ROLE=director open_run tk-p && [ "$(at)" = reconcile ] && [ "$(at --with-data '{"reconciled":"reported"}')" = pick ] \
     && [ "$(at --with-data '{"choice":"dispatch","unit":"succ-p"}')" = dispatch ]; then
     P=$S
-    dispatch_as_agent "$(cinput succ-p "Feature 3" tk-p '.grant = "own"')"
+    cinput succ-p "Feature 3" tk-p > "$T/succ.json"
+    (cd "$WD" && koto context add "$S" successor_input.json --from-file "$T/succ.json" >/dev/null)
+    : > "$T/work/.niwa/workspace.toml"
+    (cd "$WD" && NIWA="$T/niwa-bin/niwa" bash "$PS/dispatch-worker.sh" --session "$S" --successor >"$T/dw.out" 2>"$T/dw.err"); DW_RC=$?
+    rm -f "$T/work/.niwa/workspace.toml"
     eq "11: a predecessor recorded director renders its successor's brief" 0 "$DW_RC"
     SBF="$T/work/.niwa/dispatch-briefs/succ-p.md"
     eq "11:   ... whose invocation line carries --role director" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-tk-p.md --role director` in acme/widgets.' "$(grep -F -- '--role' "$SBF")"
-    eq "11:   ... and whose opener line names the predecessor" "\"\${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/coordinate-open.sh\" --plugin-root \"\${CLAUDE_PLUGIN_ROOT}\" --dispatched-by $P \"\$ARGS_DIR/args.json\"" "$(brief_opener "$SBF")"
+    eq "11:   ... and whose opener line names the predecessor" "\"\${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/coordinate-open.sh\" --plugin-root \"\${CLAUDE_PLUGIN_ROOT}\" --dispatched-by $P --brief '$SBF' \"\$ARGS_DIR/args.json\"" "$(brief_opener "$SBF")"
     bopen "$SBF" "$T/work2" "$B_ID"
     eq "11: the successor's opener, run as its brief renders it, takes the predecessor over as director" "0 continued $P director" "$ORC $(line outcome) $(line predecessor) $(line role)"
     SUCC=$(line session)
@@ -737,6 +767,60 @@ if to_reconciled unfinished "$(two_holdings unfinished)"; then
     eq "12:   ... with one takeover entry" 1 "$( (cd "$T/work2" && bash "$PS/state-entry.sh" --session "$SUCC" --list 2>/dev/null) | jq '[.[] | select(.kind == "takeover")] | length')"
 else
     bad "12: the fifth run opens and reconciles" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
+fi
+
+# ---- 13. the successor re-briefs a worker the predecessor dispatched -----------
+# A successor starts at start, so it never passes dispatch for a worker A
+# dispatched. When that worker reports and needs another brief, rebrief reads
+# the brief input A wrote at dispatch, and leg_pick's select reads the
+# wait_target and leg_consumed A's wait_leg left: the fence carries all three.
+export CLAUDE_CODE_SESSION_ID=$A_ID
+WD=$T/work
+if to_reconciled rebrief "$(two_holdings rebrief | jq -c '.holdings[0].entry_point = "deliver"')"; then
+    RA=$S
+    put "$RA" brief_input.json "$(brief feat-1 "Feature 1" deliver feat-1 executing)"
+    put "$RA" wait_target '{"path":"leg","request":"req-r1","leg":"work-on","topic":"feat-1"}'
+    put "$RA" leg_consumed yes
+    RA_KEYS=$(for k in brief_input.json wait_target leg_consumed; do
+        printf '%s %s\n' "$k" "$( (cd "$WD" && koto context get "$RA" "$k") | $SHA256 | cut -d' ' -f1)"; done)
+    export CLAUDE_CODE_SESSION_ID=$B_ID
+    opener rebrief "$T/work2"
+    RB=$(line session)
+    eq "13: B takes the run over" "0 continued $RA" "$ORC $(line outcome) $(line predecessor)"
+    RB_KEYS=$(for k in brief_input.json wait_target leg_consumed; do
+        printf '%s %s\n' "$k" "$( (cd "$T/work2" && koto context get "$RB" "$k" 2>/dev/null) | $SHA256 | cut -d' ' -f1)"; done)
+    eq "13: B holds A's brief_input.json, wait_target and leg_consumed" "$RA_KEYS" "$RB_KEYS"
+    S=$RB WD=$T/work2
+    eq "13: B reaches its first reconcile" reconcile "$(at)"
+    write_as_agent state-stored-set.sh --told feat-1 --by coord-b && write_as_agent state-stored-set.sh --told feat-2 --by coord-b
+    eq "13: B records both workers told" 0 $?
+    eq "13: B is at pick after its reconcile" pick "$(at --with-data '{"reconciled":"reported"}')"
+    eq "13: B holds and waits" wait "$(at --with-data '{"choice":"hold"}')"
+    eq "13: feat-1's report reaches classify_report" classify_report \
+        "$(at --with-data '{"event":"report","unit":"feat-1","report":"CI fails on the new test; needs another brief"}')"
+    eq "13: needs_fix reaches rebrief" rebrief "$(at --with-data '{"classification":"needs_fix"}')"
+    # The directive: update the brief input with what was learned, then run
+    # dispatch-worker.sh --rebrief.
+    if UPD=$( (cd "$WD" && koto context get "$S" brief_input.json 2>"$T/bi.err") | jq -c '.checkpoints += ["The new test passes."]') && [ -n "$UPD" ]; then
+        ok "13: B reads the brief input it needs at rebrief (brief_input.json)"
+        printf '%s' "$UPD" > "$T/brief.json"
+        (cd "$WD" && koto context add "$S" brief_input.json --from-file "$T/brief.json" >/dev/null)
+    else
+        bad "13: B reads the brief input it needs at rebrief (brief_input.json)" "$(cat "$T/bi.err")"
+    fi
+    : > "$WD/.niwa/workspace.toml"
+    (cd "$WD" && bash "$PS/dispatch-worker.sh" --session "$S" --rebrief >"$T/dw.out" 2>"$T/dw.err"); DW_RC=$?
+    rm -f "$WD/.niwa/workspace.toml"
+    eq "13: dispatch-worker.sh --rebrief from B exits 0" "0 brief=$WD/.niwa/dispatch-briefs/feat-1.md" "$DW_RC $(cat "$T/dw.out")"
+    grep -qF 'The new test passes.' "$WD/.niwa/dispatch-briefs/feat-1.md" 2>/dev/null \
+        && ok "13:   ... its brief carrying the updated brief input" || bad "13:   ... its brief carrying the updated brief input" "$(cat "$T/dw.err")"
+    case "$(at --with-data '{"sent":"sent"}')" in
+        rebrief|'') bad "13: sent leaves rebrief" "$(cat "$T/tick.err")" ;;
+        *) ok "13: sent leaves rebrief" ;;
+    esac
+    export CLAUDE_CODE_SESSION_ID=$A_ID
+else
+    bad "13: the sixth run opens and reconciles" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
 fi
 
 echo; echo "coordinate-takeover engine: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

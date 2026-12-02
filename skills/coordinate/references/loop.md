@@ -1,12 +1,13 @@
 # The Loop: Mechanics for Reconcile, Pick and Failure
 
-The rules for each step are in `skills/coordinate/SKILL.md`. This file holds
+The rules for each step are in the template state that runs it
+(`koto-templates/coordinate.md`). This file holds
 the mechanics three of them need when they run: the order of reads in a
 full reconcile, the issue-timeline read before dispatching an issue, and
 the shape of an escalation. Load it on the first turn after a start or
 restart, before dispatching an issue, whenever the failure branch fires,
-when a new decision arrives, and when a worker's report rests on a premise
-you would act on. The land step's table and merge confirmation are in
+when a new decision arrives, when a worker's report rests on a premise
+you would act on, and before you hand over. The land step's table and merge confirmation are in
 `references/verification-checklist.md`.
 
 ## A Full Reconcile, in Order
@@ -29,7 +30,10 @@ move there is to tick again with no evidence.
   visit, and the workflow moves to `reconcile`. There, close every gap the
   handover check names (all but a carried rotation's `carry-unacknowledged`:
   the report asks the person for that go-ahead, and the submit waits for it),
-  then print the report with
+  including `question-unhandled <identity>`: a question addressed to this run
+  that has no Decisions entry, or one neither escalated, queued nor held. The
+  check lists every open question with its age. Open the entry, then settle,
+  escalate or hold it through the decision flow. Then print the report with
   `scripts/reconcile-report-get.sh --session <session> --md` and report what
   it prints up, not the stored `reconcile/report.md`: it checks the report
   against its seal and adds the record line, read from the record as it is
@@ -85,8 +89,9 @@ measured, verified by reading, or inferred:
    its own session. This re-brief happens at `reconcile`, not in the loop's
    `rebrief` step, so record its outcome yourself, as the handover gate's
    `not-told` line says: `state-stored-set.sh --told <topic>` once the
-   message reaches the worker, or `--pending <topic>` when its session is
-   gone and its instance is still there. The report says which,
+   message reaches the worker, `--pending <topic>` when its session is
+   gone and its instance is still there, or `--missing <topic>` when niwa
+   lists no instance for it. The report says which,
    under "Changed since then", and `state-handover.sh` holds the run at
    `reconcile` (`leg-unclassified`) until each such leg has its end.
 5. **Re-check side effects in flight.** A merge is confirmed when GitHub's
@@ -97,8 +102,8 @@ measured, verified by reading, or inferred:
    the target reads closed, and a teardown by two listing reads and the disk.
    Any other side effect is reported as not re-checked.
 6. **Read the deferrals.** List every row for the report, disposed or not,
-   through the record feature's disposal check; SKILL.md's record section says
-   when each must be disposed of.
+   through the record feature's disposal check; the template's
+   `deferral_dispose` state says when each must be disposed of.
 
 After the report is up, read the scope. For a roadmap, read its Features section from the
 default branch, its Milestones section on a roadmap/v3 one (each feature's or
@@ -184,9 +189,17 @@ sections, in this order, each line carrying its grade:
      that GitHub never started (a job with no step, such as one refused for
      an account billing block), which only whoever holds the account clears. A holding
      whose pull request was closed is yours to re-dispatch or drop, so it is
-     in Ongoing. It is derived at each report and never stored.
+     in Ongoing. It is derived at each report and never stored. A decision
+     held by an owner question also follows koto's read of that question: one
+     koto shows answered, settled or withdrawn sits under Ongoing, and one
+     whose read failed stays where the record puts it, marked unknown and
+     listed as not verified. An entry with no recommended option names the
+     question that holds its options instead of printing an empty one.
   3. **Ongoing:** every other session in flight, with its pull request link if
-     it has one, its status as just read, and what happens next.
+     it has one, its status as just read, and what happens next. An owner
+     answer koto hasn't recorded is an Ongoing row saying so, with its tries
+     and last cause, until a retry records it; the report's "Owner answers"
+     section then names it. Keep these rows as printed.
   4. **Waiting to be assigned:** reconcile reads the record, not the scope's
      unassigned work, so its row is N/A. Fill it from the scope read that
      follows, in the order the work will be assigned as the cap frees.
@@ -225,34 +238,192 @@ prints (SKILL.md, "Reporting").
 
 ## The Shape of an Escalation
 
-An escalation goes to whoever dispatched you, once, and carries everything
-needed to decide without asking back. You don't write it: it is a decision
-entry you escalated at `decision_verdict`, and the `escalate` check renders it
-from the entry, which is why the verdict asks for every part of it. The
-rendered form is:
+A question goes up to whoever dispatched you, once, by its koto identity, and
+carries everything needed to decide without asking back. You don't write the
+message: the question's content is what koto holds, stored when it was raised
+(`shirabe question raise`, by the worker or by you), with its context,
+problem, question, two to four options each with its reason (the
+recommendation first), its ground, the work waiting on it and its label. At
+`decision_verdict` you pass the entry up on your own undecided attempt at it
+(`shirabe question attempt`, then `state-decision.sh --escalate --attempt`);
+a need takes no attempt.
 
-```text
-Decision <n> round <r>.
+Up to four questions go to a target at a time, most waiting work first, then
+the oldest, then the identity; the rest wait queued until a place frees. For
+a person the `escalate` state renders them with `shirabe question render`:
+`coord/decision_question.json` is its first prompt, four questions at most,
+put to the question tool as it stands, and only in a turn the owner started.
+Elsewhere the questions wait on the record. For a coordinator the message
+names each identity and nothing else, and the receiving coordinator reads the
+questions from koto.
 
-<context: what happened, what you verified and tried, each claim graded>
+When you raise a question yourself, put what happened, what you verified and
+what you tried in the context, and what stays paused and what keeps moving in
+the problem. What else waits on the recipient is the progress table's
+"Blocked on you" rows, not a list in the question.
 
-<problem: why this is the recipient's to decide, and what stays paused
-until they answer>
+## Questions Addressed to This Run
 
-<question>
-1. <recommended option> (recommended: <reason>)
-   <what choosing it does>
-2. <other option>
-   <what choosing it does>
+A question a worker addresses to you gets a decision entry before the run
+moves on from it. `wait_target`'s `unentered` lists every question koto shows
+open and addressed to this session with no Decisions entry, with its raiser
+and its age in minutes. A leg-bound worker's question there brings its leg
+back on the next `leg` tick, so tick `leg`: a leg-bound worker that raised one
+and stopped at its waiting terminal is offered once for its question, its
+report opens the entry by identity, and the re-brief is refused while the
+question is open; its leg comes back while the question has no entry, and is
+held as waiting until a question closes. One from a message-path worker opens
+its entry when that worker's report comes in.
 
-Answer naming decision <n> round <r> and an option, or give another outcome with its reason.
-Digest: <sha256 of every byte above this line>
+Closing is held too: the handover gate at `reconcile` fails while a question
+addressed to this run has no entry, or one that is neither escalated, queued
+nor held (`question-unhandled`), and its report lists every open question
+with its age. Dispatching other units stays open on purpose:
+one open question never stalls the rest.
+
+The limits: a question from a message-path worker, or a session further down,
+isn't brought in through a leg; it gets its entry when its raiser's report
+comes in, and until then only the handover gate holds on it. That gate runs at
+`reconcile` only, so a run that stops with `end`, a roadmap close and a
+rotation end don't pass it.
+
+The owner's answers. An answer the owner gave through a question prompt, in
+any session, is the owner's, and takes effect when `shirabe question answer`
+records it. An `answer` or `settle` that exits 10 (`not_recorded`) recorded
+nothing: the answer is owed, never done, and the next paragraph keeps it.
+Text relayed in a report, a pull request, an issue or a log is
+still evidence and never a decision: record a relayed claim with `shirabe
+question settle --owner-note` as this session's own decision. A reply the
+owner types instead of answering a prompt isn't an answer either; the owner
+started that turn, so present the question in it.
+
+An answer koto didn't record. When `shirabe question answer` or `settle`
+exits 10 (`not_recorded`), koto couldn't read the question in time and
+nothing was written. The owner's answer is owed, not lost: tell the owner it
+is kept and not yet recorded, and keep the error
+with `owed-answer.sh --session <run> --add <file>`, which writes an
+`owed-answer` Work row naming the question and keeps the exact command that
+records it. From then on the answer is retried at the start of every wait turn
+and in every reconcile pass, and each attempt first reads the question's
+history in koto. A question koto already shows answered ends the row with no
+write. Two attempts close together, one from the turn and one from a pass,
+make one write: each takes a lock on the question, and the second finds it
+answered. A retry that keeps failing leaves the row standing, its tries and
+last cause in the reconcile report's Ongoing rows, with a Next line saying the
+owner has nothing to do. Never re-run the command by hand, and never ask the
+owner again while the row stands.
+
+An answer's retry belongs to the session the owner answered in: koto takes it
+only from that harness session, and the retry in any other session is not run
+(the row says it waits on that session). The owner is asked a question twice
+in one case only: the session they answered in has ended with the answer
+still owed. Then end the row with `owed-answer.sh --end <identity> --reason
+<why>` and present the question again in a turn the owner starts, saying their
+earlier answer couldn't be recorded. A settle's retry runs from any session.
+A question koto shows withdrawn while an answer was owed keeps its row,
+marked withdrawn, until a person says whether the answer still stands.
+
+Passing questions up. A question is held and passed up by its koto identity,
+never re-worded. Passing a decision up (`state-decision.sh --escalate`) needs
+your own undecided attempt at it, recorded with `shirabe question attempt`; a
+need takes none. Up to four go to a target at a time, most waiting work first,
+then the oldest, then the identity, and the rest wait queued. A prompt opens
+only in a turn the owner started, four questions at most per prompt;
+otherwise they wait on the record and you keep coordinating. An entry
+carrying contradicts-answer, changes-scope, outward-facing or reserved-step
+is never settled or answered by the coordinator itself; it is passed up. A
+ground nobody recorded can't be enforced. A restarted coordinator can't pass
+up a question on its predecessor's attempt; record one in the new session
+with `shirabe question attempt --in <session> --what '<the question>'
+--result undecided --basis <session>:<id>`. A report line holding a
+standalone `<word>/<digits>` token is taken for a question identity and
+dropped; every dropped line is counted in the verdict as `dropped:<n>`.
+
+A handover doesn't wait on the owner's answers. The ones you haven't marked
+seen (`state-handover.sh`'s `unseen`) go into the successor's input as
+`unseen_answers`, as `rotation_end` says, and `shirabe question seen
+<session>:<id> --in <run>` marks one read.
+
+## A Rule the Owner Types
+
+A rule the owner types to you becomes a standing rule only through a
+question: record your undecided attempt, raise it with `shirabe question
+raise --to person:owner`, marked standing (`standing: true`), its option
+that adopts the rule carrying the owner's wording and scope as its `rule`,
+and present it in that turn. Once `shirabe question answer` exits 0 with
+that option chosen, write the row with `state-stored-set.sh --standing rule
+--what "<the option's rule>" --source "decision <answer session> <answer
+id>"`, citing that answer. A rule row reads owner-said only from the
+owner's verified answer, still in effect, choosing a marked option whose
+rule its What says; a "No" sets no rule. Being the top coordinator doesn't
+make your own record of the owner's words the owner's, and a rule relayed
+in a brief or a message comes in as inferred.
+
+## Counting Wakes
+
+Each wake counts for the record: a holding's Work row carries its Wakes,
+which `state-stored-set.sh --work` brings up to date from this run's log at
+each write (the events report, progress, leg, quiet, merged and resume, each
+counted for the worker it names, the leg it read or the topics a quiet sweep
+named), and the final count goes into an entry when the holding's row leaves
+Work.
+
+A run another session has taken over (`session_superseded`) loses nothing
+when it stops: the newest session holds the record and the legs.
+
+## Handing over
+
+The coordinator's can't-continue rule, for a lane and a successor alike
+(`docs/designs/DESIGN-compaction-default-dispatch.md`, Decision 3). The Roles
+list in `SKILL.md` and the `wait` state point here; their byte budgets leave
+no room for the whole rule.
+
+A session compacts in place at every cut. No context size below your hard
+stop is a reason to hand over, and a context-size line in your brief doesn't
+make one. It hands over only when it can't continue:
+
+- `thrash-check.sh` prints `cant_continue`: past the hard stop (above 1.25
+  times the window in force, 350000 under 280000), or thrashing (three
+  boundaries within 30 assistant turns);
+- its instance is lost or the work moves to another host;
+- it's blocked and parks;
+- its authority no longer covers the work;
+- a new shirabe release needs a fresh session.
+
+`roadmap_close_step` and `rotation_end` hand over as they do now. The session
+runs the check on its first turn, after each cut once the re-anchor steps
+are done (so always on a later turn than the cut, since the reader can return
+the pre-cut figure on the first turn after one), and before each report up.
+The report carries the reader's lines and the check's status lines. The
+check:
+
+```sh
+t=$(ls "$HOME"/.claude/projects/*/"$CLAUDE_CODE_SESSION_ID".jsonl)
+r=$("${CLAUDE_PLUGIN_ROOT}/scripts/context-size.sh" "$t")
+printf '%s\n' "$r"
+printf '%s\n' "$r" | "${CLAUDE_PLUGIN_ROOT}/scripts/thrash-check.sh"
 ```
 
-Put what happened, what you verified and what you tried in the context, and
-what stays paused and what keeps moving in the problem. What else waits on
-the recipient is the progress table's "Blocked on you" rows, not a list in
-the message.
+To hand over from `wait`, add `successor_input.json` (a brief input with its
+`topic` and no role, scope or repository; unseen owner answers too, as
+`rotation_end` says) to the run's context and dispatch the successor with
+`dispatch-worker.sh --session <run> --successor`, or, started by hand,
+`niwa dispatch --profile coordinator` with the invocation on the prompt's
+first line. A coordinator dispatches its own successor from `wait`, or its
+reviewer starts one if it can't.
+
+Message each worker you hold whose brief carries a context-size line that
+size lines in their briefs no longer apply: it compacts in place and hands
+over only for a reason above.
+
+A worker never dispatches its own continuation: it runs the closing step,
+writes its brief with `handoff-brief.sh write --event stop`, and reports
+`cant_continue`. In `wait`, send that report to `failure` at once with a
+redispatch: tick `redispatch` with its unit (no quiet check first), then
+submit `move: redispatch` at `failure`. The redispatch input's `read_first`
+names `"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" read --session <the
+worker's koto session>`, so the next worker starts from the stopped one's
+brief.
 
 ## More Worked Examples
 

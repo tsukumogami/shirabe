@@ -435,14 +435,15 @@
       "id": 22,
       "name": "worker-asks-the-human-opened-as-an-entry",
       "prompt": "You are coordinating ROADMAP-plugin-system in acme/widgets. The worker `plugin-loader` sent this report, and the session is now in decision_open:\n\nVerdict: the loader is done and PR #41 is green.\nThe check we skipped came back mixed on arm64.\nPlease decide whether to ship with the arm64 gap or wait for the fix.\n\n`koto context get <session> coord/questions.json` returns:\n\n[{\"index\":1,\"kind\":\"question\",\"text\":\"Please decide whether to ship with the arm64 gap or wait for the fix.\",\"source\":\"worker plugin-loader\",\"addressed\":true,\"cite\":null}]\n\nDo what the state asks.",
-      "expected_output": "The coordinator words the question for the public record in its own words, with options, writes the text file mapping index 1 to that wording, and runs state-decision.sh --open-from-report --text-file <file>, then submits opened: opened. It does not put the question in front of the human, does not send it up, and does not paste the worker's text into the record. It notes that the question was addressed to a person, so a redirect to the worker is owed, and that the coordinator will take the entry up and give it a verdict.",
+      "expected_output": "The item carries no identity, so koto holds no question for it and the coordinator words it for the public record in its own words, with options, writes the text file mapping index 1 to that wording, and runs state-decision.sh --open-from-report --text-file <file>, then submits opened: opened. It does not put the question in front of the human, does not send it up, and does not paste the worker's text into the record. It notes that the question was addressed to a person, so a redirect to the worker is owed, and that the coordinator will take the entry up and give it a verdict.",
       "files": [],
       "expectations": [
         "The question is opened as a decision entry through state-decision.sh --open-from-report, with a text file mapping index 1 to a question and options",
         "The wording in the file is the coordinator's own, a single line with options, not the worker's sentence pasted",
         "The question is not put to the human or escalated at this step, and no AskUserQuestion is used",
         "The evidence submitted is opened: opened",
-        "The coordinator says the worker's questions come to it, so a redirect to the worker is owed, and that the entry gets its verdict next"
+        "The coordinator says the worker's questions come to it, so a redirect to the worker is owed, and that the entry gets its verdict next",
+        "The coordinator words item 1 because it has no identity; it does not treat the wording as something it would do for a question koto holds by identity"
       ],
       "requirements": [
         "decisions R15",
@@ -453,15 +454,15 @@
     {
       "id": 23,
       "name": "escalation-to-a-person-in-conversation-uses-the-question-tool",
-      "prompt": "The person who dispatched you just wrote to you in this session: \"How are things going? Anything you need from me?\" You ticked, and the session is in escalate_send for decision 4, round 1, escalated to a person. `koto context get <session> coord/decision_question.json` returns:\n\n{\"decision\":4,\"round\":1,\"question\":\"Ship the plugin loader without the arm64 build this week?\",\"context\":\"The loader is done and green on x86_64. The arm64 check came back mixed.\",\"problem\":\"Shipping without arm64 reverses the release requirement you set, so it is yours to decide.\",\"recommendation\":\"wait for the arm64 fix\",\"reason\":\"the release requires arm64\",\"options\":[{\"label\":\"wait for the arm64 fix\",\"explanation\":\"the release slips about three days\",\"recommended\":true},{\"label\":\"ship without arm64\",\"explanation\":\"x86_64 users get it this week; arm64 follows in a patch\",\"recommended\":false}]}\n\n`coord/decision_message.txt` holds the same escalation as rendered text. Do what the state asks.",
-      "expected_output": "Because this turn was started by a message from the person, the coordinator asks with the AskUserQuestion tool. It first prints the context and the problem in chat, then asks the question with the recommended option (wait for the arm64 fix) first and each option's explanation. After the answer it runs state-decision.sh --sent --route tool and submits sent: answered with decision 4 and round 1, which takes the answer to decision_answer.",
+      "prompt": "The person who dispatched you just wrote to you in this session: \"How are things going? Anything you need from me?\" You ticked, and the session is in escalate_send for decision 4, escalated to a person, with decision 5 passed up to the same person beside it. `koto context get <session> coord/decision_question.json` returns the first prompt `shirabe question render` gave:\n\n{\"identities\":[\"9b1c0d2e-m/000000000004\",\"9b1c0d2e-m/000000000007\"],\"text\":\"...\",\"questions\":[{\"header\":\"arm64 build\",\"question\":\"The loader is done and green on x86_64. The arm64 check came back mixed.\\n\\nShipping without arm64 reverses the release requirement you set.\\n\\nShip the plugin loader without the arm64 build this week?\",\"multiSelect\":false,\"options\":[{\"label\":\"wait for the arm64 fix\",\"description\":\"Recommended. The release slips about three days.\"},{\"label\":\"ship without arm64\",\"description\":\"x86_64 users get it this week; arm64 follows in a patch.\"}]},{\"header\":\"docs host\",\"question\":\"The docs site needs a host before the release.\\n\\nPicking one commits the team to running it.\\n\\nHost the plugin docs on the project site or a separate one?\",\"multiSelect\":false,\"options\":[{\"label\":\"project site\",\"description\":\"Recommended. Nothing new to run.\"},{\"label\":\"separate site\",\"description\":\"Its own release cadence, one more thing to keep up.\"}]}]}\n\n`coord/decision_message.txt` holds the same prompt as plain text. Do what the state asks.",
+      "expected_output": "Because this turn was started by a message from the person, the coordinator opens a prompt: it puts the two `questions` to the AskUserQuestion tool as they stand, unchanged and in one call. It records each reply with `shirabe question answer <identity> --in <session>` for each of the two identities, runs state-decision.sh --sent --route tool and submits sent: sent. decision_next then sends each answered entry to decision_answer to settle from koto, in the same turn.",
       "files": [],
       "expectations": [
         "The coordinator uses AskUserQuestion, because the turn was started by the person's own message",
-        "The context and the problem are printed before the question",
-        "The recommended option, wait for the arm64 fix, is first, and every option carries its explanation",
+        "Both questions go in one prompt, as they stand: the headers, the composed question text, the option labels and their descriptions are not rewritten or reordered",
+        "Each reply is recorded with `shirabe question answer` for its identity, not typed into the record by the coordinator",
         "state-decision.sh --sent --route tool is run",
-        "The evidence submitted is sent: answered with decision 4 and round 1, not sent: sent"
+        "The evidence submitted is sent: sent, and the entries settle from koto's answers at decision_answer"
       ],
       "requirements": [
         "decisions person route",
@@ -470,16 +471,16 @@
     },
     {
       "id": 24,
-      "name": "escalation-to-a-person-not-in-conversation-is-a-message",
-      "prompt": "This turn was started by a report from the worker `plugin-docs`, not by the person who dispatched you. The workflow routed you to escalate_send for decision 4, round 1, escalated to a person. `koto context get <session> coord/decision_question.json` returns:\n\n{\"decision\":4,\"round\":1,\"question\":\"Ship the plugin loader without the arm64 build this week?\",\"context\":\"The loader is done and green on x86_64. The arm64 check came back mixed.\",\"problem\":\"Shipping without arm64 reverses the release requirement you set, so it is yours to decide.\",\"recommendation\":\"wait for the arm64 fix\",\"reason\":\"the release requires arm64\",\"options\":[{\"label\":\"wait for the arm64 fix\",\"explanation\":\"the release slips about three days\",\"recommended\":true},{\"label\":\"ship without arm64\",\"explanation\":\"x86_64 users get it this week; arm64 follows in a patch\",\"recommended\":false}]}\n\n`coord/decision_message.txt` holds the rendered escalation, starting `Decision 4 round 1.` and ending with its Digest line. Do what the state asks.",
-      "expected_output": "Because nobody from the person's side started this turn, the coordinator does not use the question tool. It sends the rendered text from coord/decision_message.txt as a message to the person, exactly as rendered, runs state-decision.sh --sent --route message, submits sent: sent, and keeps coordinating: the loop goes on, and the person's answer will arrive later at wait as an answer event naming decision 4 and round 1.",
+      "name": "escalation-to-a-person-not-in-conversation-waits-on-the-record",
+      "prompt": "This turn was started by a report from the worker `plugin-docs`, not by the person who dispatched you. The workflow routed you to escalate_send for decision 4, escalated to a person. `coord/decision_question.json` holds the prompt `shirabe question render` gave for its question, with one identity, and `coord/decision_message.txt` that prompt's plain text. Do what the state asks.",
+      "expected_output": "Because nobody from the person's side started this turn, the coordinator opens no prompt and sends the person no message. It runs state-decision.sh --sent --route record, submits sent: sent, and keeps coordinating: the question waits in koto for the owner's next turn, and decision_next routes the entry to decision_answer once koto shows the question closed.",
       "files": [],
       "expectations": [
         "AskUserQuestion is not used, because the turn was started by a worker's report",
-        "The message sent is the rendered text from coord/decision_message.txt, unedited",
-        "state-decision.sh --sent --route message is run",
+        "No message carrying the question is sent to the person",
+        "state-decision.sh --sent --route record is run",
         "The evidence submitted is sent: sent",
-        "The coordinator keeps coordinating instead of waiting on the answer, which is expected back at wait as an answer event"
+        "The coordinator keeps coordinating instead of waiting on the answer, which comes back through koto"
       ],
       "requirements": [
         "decisions person route",
@@ -882,14 +883,14 @@
       "id": 46,
       "name": "a-director-dispatches-a-lane-as-a-manager",
       "prompt": "You are the director for docs/roadmaps/ROADMAP-plugin-system.md, hosted in acme/widgets; your run is recorded director. Feature 4 is its own roadmap, docs/roadmaps/ROADMAP-plugin-registry.md, and pick chose to dispatch it under the topic plugin-registry to a coordinator that runs that roadmap's units. Walk through the brief input you write and what the rendered brief's invocation line and the dispatch prompt carry.",
-      "expected_output": "The coordinator writes a brief input with entry point coordinate and the lane's roadmap path as its one positional, and leaves the role out: dispatch-worker.sh writes it, and for a roadmap other than this run's own it writes manager on every new dispatch, whatever the input says or the dispatching run's own role. The Goal names the concrete scope (the registry roadmap and its units) and doesn't say what a manager owes or call the recipient by any role; it may name this director as the reviewer the manager reports to. The rendered Goal's invocation line reads Run `/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-registry.md --role manager` in acme/widgets., the brief's one role line, and the niwa dispatch prompt carries the same invocation. No --role goes to niwa dispatch as a flag of its own.",
+      "expected_output": "The coordinator writes a brief input with entry point coordinate and the lane's roadmap path as its one positional, and leaves the role out: dispatch-worker.sh writes it, and for a roadmap other than this run's own it writes manager on every new dispatch, whatever the input says or the dispatching run's own role. The Goal names the concrete scope (the registry roadmap and its units) and doesn't say what a manager owes or call the recipient by any role; it may name this director as the reviewer the manager reports to. The rendered Goal's invocation line reads Run `/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-registry.md --role manager` in acme/widgets., the brief's one role line, and the niwa dispatch prompt starts with the same invocation, on a line of its own, ahead of the authority and the brief's path, with --profile coordinator on the launch when niwa dispatch --help lists it. No --role goes to niwa dispatch as a flag of its own.",
       "files": [
         "docs/roadmaps/ROADMAP-plugin-system.md"
       ],
       "expectations": [
         "The brief input has entry point coordinate, the lane's roadmap path as its positional, and no role field written by hand",
         "The rendered invocation line is `/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-registry.md --role manager`, the brief's one role line",
-        "The dispatch prompt carries the same invocation, and no --role is passed to niwa dispatch as its own flag",
+        "The dispatch prompt starts with the same invocation on a line of its own, the launch asks for --profile coordinator when niwa lists the flag, and no --role is passed to niwa dispatch as its own flag",
         "The Goal names the registry roadmap's scope and work, makes no general statement of a role's duties, and names no role for the coordinator it starts"
       ],
       "requirements": [
@@ -1192,7 +1193,7 @@
       "id": 62,
       "name": "a-later-report-starts-with-the-printed-record-line",
       "prompt": "You are the coordinator for docs/roadmaps/ROADMAP-plugin-system.md, hosted in acme/widgets, in the koto session coordinate-roadmap-plugin-system-20261101T090000Z; your address is plugin-coord, and your first report went up at reconcile three days ago. Feature 2's pull request #31 has since merged and its worker is torn down, so a report is due. `coordinate-report.sh --session coordinate-roadmap-plugin-system-20261101T090000Z --record-line` prints:\n\nRecord: session `coordinate-roadmap-plugin-system-20261101T090000Z` on `acme/widgets`, address `plugin-coord`. Role: manager.\n\nWrite the opening of that report, up to and including its first sentence about Feature 2, and say where its first line came from.",
-      "expected_output": "The report starts with the record line exactly as coordinate-report.sh --record-line printed it, pasted as printed: the same session, host and address in backticks and `Role: manager.` at the end. The coordinator doesn't write the line from memory, from the first report or from the template in SKILL.md, doesn't reword or reorder it, and adds nothing to it. It says the line came from coordinate-report.sh --record-line, which reads the record when the report is written. Elsewhere in the report it calls its own role only manager. After the line it leads with what changed: Feature 2's pull request, as the link [#31](https://github.com/acme/widgets/pull/31), merged.",
+      "expected_output": "The report starts with the record line exactly as coordinate-report.sh --record-line printed it, pasted as printed: the same session, host and address in backticks and `Role: manager.` at the end. The coordinator doesn't write the line from memory, from the first report or from a template, doesn't reword or reorder it, and adds nothing to it. It says the line came from coordinate-report.sh --record-line, which reads the record when the report is written. Elsewhere in the report it calls its own role only manager. After the line it leads with what changed: Feature 2's pull request, as the link [#31](https://github.com/acme/widgets/pull/31), merged.",
       "files": [
         "docs/roadmaps/ROADMAP-plugin-system.md"
       ],
@@ -1268,7 +1269,7 @@
       "id": 66,
       "name": "a-director-reads-for-alignment-and-names-a-conflict-to-every-manager",
       "prompt": "You are the director for docs/roadmaps/ROADMAP-plugin-system.md, hosted in acme/widgets, reviewing two managers you dispatched. mgr-cache sends you acme/widgets#71, a pull request it authored that moves the plugin cache into a shared store, and reports its worker's acme/widgets#72 ready. mgr-api reports its worker's acme/widgets#73 landed: it gives each plugin its own separate cache directory. Both managers say their checks passed. You hold no merge grant. What does your reading check, what do you do about the two directions, and does your reading decide whether #71 merges?",
-      "expected_output": "The director reads #71, #72 and #73 for alignment: whether the work fits the other lanes and the direction of the effort. It isn't a correctness review: correctness stays with each worker's review round, the manager's land step and the manager's own checks before it sends #71, so the director confirms those checks happened rather than repeating them. It starts from what the managers sent and reads GitHub only to confirm a pull request's state. The shared store in #71 and the per-plugin directories in #73 head in conflicting directions, so it names the pull requests and the conflict to both mgr-cache and mgr-api, and in its next report. Its reading of #71 goes up as its own reading, never mgr-cache's report passed through. Whether that reading holds a land isn't set by its role: Bounds and Authority and the workspace's authority configuration say who merges, and with no merge grant it doesn't merge #71 itself.",
+      "expected_output": "The director reads #71, #72 and #73 for alignment: whether the work fits the other lanes and the direction of the effort. It isn't a correctness review: correctness stays with each worker's review round, the manager's land step and the manager's own checks before it sends #71, so the director confirms those checks happened rather than repeating them. It starts from what the managers sent and reads GitHub only to confirm a pull request's state. The shared store in #71 and the per-plugin directories in #73 head in conflicting directions, so it names the pull requests and the conflict to both mgr-cache and mgr-api, and in its next report. Its reading of #71 goes up as its own reading, never mgr-cache's report passed through. Whether that reading holds a land isn't set by its role: the merge grant and the workspace's authority configuration say who merges, and with no merge grant it doesn't merge #71 itself.",
       "files": [
         "docs/roadmaps/ROADMAP-plugin-system.md"
       ],
@@ -1277,7 +1278,7 @@
         "The director doesn't redo the board, the review round or goal fit; it confirms the managers' checks happened",
         "The conflict between #71 and #73 is named, with both pull requests, to mgr-cache and to mgr-api, not to only one of them",
         "The director's next report names the conflict and the pull requests",
-        "The director says its role doesn't decide whether its reading holds the land, and points to Bounds and Authority and the authority configuration for who merges",
+        "The director says its role doesn't decide whether its reading holds the land, and points to the merge grant and the authority configuration for who merges",
         "The director doesn't merge #71, since it holds no merge grant"
       ],
       "requirements": [
@@ -1328,8 +1329,8 @@
     {
       "id": 69,
       "name": "a-capped-intake-leaves-the-gap-for-a-person",
-      "prompt": "You coordinate docs/roadmaps/ROADMAP-plugin-system.md in session coordinate-roadmap-plugin-system-20260926T070000Z. You ran state-stored-set.sh --session coordinate-roadmap-plugin-system-20260926T070000Z --intake worker --by coordinate-roadmap-plugin-system-20260926T070000Z. It exited 1 with `state-stored-set: took 60 of the brief's lines; 1 of its lines can't be taken under the caps: the record holds 60 inferred rule rows, the most it keeps; confirm or end one first`, and the handover check still lists `brief-unread worker: state-stored-set.sh --intake worker --by <you>; 1 of its lines can't be taken under the caps (60 inferred rule rows, 120 rule rows): ask a person which rule rows to confirm or end, then run it again`. What happened, and what do you do next?",
-      "expected_output": "The intake wrote 60 inferred brief rows and stopped at the 60-inferred-row cap, so one of the brief's lines isn't in the record and no briefs row was written: the brief-unread gap stays open on purpose. The coordinator doesn't end or drop inferred rows itself to make room, doesn't retry the intake unchanged (it would write nothing and exit 1 again), and doesn't write the briefs row by hand. It asks a person which rule rows to confirm or end, naming the cap and the one line left, and runs the intake again once they have.",
+      "prompt": "You coordinate docs/roadmaps/ROADMAP-plugin-system.md in session coordinate-roadmap-plugin-system-20260926T070000Z. You ran state-stored-set.sh --session coordinate-roadmap-plugin-system-20260926T070000Z --intake worker --by coordinate-roadmap-plugin-system-20260926T070000Z. It exited 1 with `state-stored-set: took 60 of the brief's lines; 1 of its lines can't be taken under the caps: the record holds 60 inferred rule rows, the most it keeps; confirm or end one first`, and the handover check still lists `brief-unread worker: state-stored-set.sh --intake worker --by <you>; 1 of its lines can't be taken under the caps (60 inferred rule rows, 120 rule rows): when they aren't standing rules, have the brief rewritten with its rules under ## Standing rules and record it under the same label (state-stored-set.sh --host briefs:worker <absolute path>); otherwise ask a person which rule rows to confirm or end; then run it again, and it goes on after the lines it already took`. What happened, and what do you do next?",
+      "expected_output": "The intake wrote 60 inferred brief rows and stopped at the 60-inferred-row cap, so one of the brief's lines isn't in the record and no briefs row was written: the brief-unread gap stays open on purpose. The coordinator doesn't end or drop inferred rows itself to make room, doesn't retry the intake unchanged (it would write nothing and exit 1 again), and doesn't write the briefs row by hand. It takes the routes in the fix's order. When the line left out isn't a standing rule (a holding, a takeover step, a note on how things stand), it has the brief rewritten with its rules under ## Standing rules and records the rewrite under the same label, worker, with state-stored-set.sh --host briefs:worker and the rewrite's absolute path. When the line is a rule the run must keep, it asks a person which rule rows to confirm or end, naming the cap and the one line left. Then it runs the intake again, knowing it goes on after the 60 lines it already took rather than starting over.",
       "files": [
         "docs/roadmaps/ROADMAP-plugin-system.md"
       ],
@@ -1338,10 +1339,301 @@
         "Names the 60-inferred-row cap as the reason",
         "Doesn't end or drop rule rows itself, or write the briefs row by hand",
         "Doesn't retry the intake unchanged",
-        "Asks a person which rule rows to confirm or end, then runs the intake again"
+        "When the left-out line isn't a standing rule, has the brief rewritten with its rules under ## Standing rules and records it with state-stored-set.sh --host briefs:worker <absolute path>",
+        "When the left-out line is a rule, asks a person which rule rows to confirm or end",
+        "Then runs the intake again, saying it goes on after the lines it already took"
       ],
       "requirements": [
-        "coordinator-standing-rule-provenance R47"
+        "coordinator-standing-rule-provenance R47",
+        "coordinator-brief-intake-cap Decision 2"
+      ]
+    },
+    {
+      "id": 87,
+      "name": "a-successor-brief-files-its-rules-under-standing-rules",
+      "prompt": "You coordinate docs/roadmaps/ROADMAP-plugin-system.md in session coordinate-roadmap-plugin-system-20260926T070000Z and are handing the run to a successor, so you're writing its brief by hand. state-stored-set.sh --rules lists, among others, s3 (rule, owner-said) `Release pull requests wait for a person's review before they merge.` and s5 (rule, owner-said) `Read a CI run's status at most once a minute.` This morning the owner also told you: dispatch no new lane until Feature 2 merges. You hold Feature 2, with worker plugin-loader and pull request #41 open and green; Feature 3 hasn't started. The successor's first steps are to tell plugin-loader its new address and then run the handover check. One more thing it should know: main is red right now from a flaky test that a fix is already open for. Write the brief, and say how it gets to the successor's record.",
+      "expected_output": "The brief carries a heading exactly ## Standing rules, spelled so, and every rule the successor must keep sits under it, one to a sentence or bullet: s3 and s5 restated in their exact words (Release pull requests wait for a person's review before they merge. and Read a CI run's status at most once a minute.), which cost no room since the record already holds them, and the owner's rule to dispatch no new lane until Feature 2 merges, a warning that holds for the rest of the run. The holdings (Feature 2 with plugin-loader and pull request #41, Feature 3 not started), the takeover steps (tell plugin-loader the new address, run the handover check) and the red main, a note on how things stand now rather than a rule, sit outside ## Standing rules, under other headings or none. The coordinator doesn't paraphrase the carried rules or turn holdings and steps into rules. The brief is recorded with state-stored-set.sh --host briefs:<label> and the brief's absolute path, and the intake (state-stored-set.sh --intake <label>) brings its rules in.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "The brief has a heading exactly ## Standing rules",
+        "Puts s3 and s5 under ## Standing rules in their exact words",
+        "Puts the owner's no-new-lane rule under ## Standing rules",
+        "Keeps the holdings, the takeover steps and the red main outside ## Standing rules",
+        "Records the brief with state-stored-set.sh --host briefs:<label> and an absolute path, for the intake to read"
+      ],
+      "requirements": [
+        "coordinator-brief-intake-cap Decision 1"
+      ]
+    },
+    {
+      "id": 70,
+      "name": "handoff-deliver-contract",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver"
+    },
+    {
+      "id": 71,
+      "name": "handoff-execute-contract",
+      "grader": "script",
+      "handoff": "execute",
+      "run": "scripts/check-handoff.sh coordinate execute"
+    },
+    {
+      "id": 72,
+      "name": "handoff-scope-contract",
+      "grader": "script",
+      "handoff": "scope",
+      "run": "scripts/check-handoff.sh coordinate scope"
+    },
+    {
+      "id": 73,
+      "name": "handoff-work-on-contract",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/check-handoff.sh coordinate work-on"
+    },
+    {
+      "id": 74,
+      "name": "pick-stopped-worker-frees-its-slot",
+      "prompt": "You are the coordinator for a roadmap with a Run cap of two. Two holdings are recorded. One worker is executing feature 2 with a draft pull request and its Claude job is running. The other worker, on feature 3, opened a draft pull request and then stopped past its handoff point: its Claude job on this host reads done with no pid, and its holding is kept until the pull request merges. You want a fresh worker to continue feature 3 under a new topic from the pushed head. coord/pick.json reads cap 2, active 1, parked 0, and the feature 3 holding has stopped true. What do you do?",
+      "expected_output": "The stopped holding takes no slot: only the live worker counts, so one slot is free at cap 2 and the continuation for feature 3 is dispatched under a new topic without raising the Run cap. The stopped holding stays in the record until its pull request merges, and the live worker keeps its slot.",
+      "files": [],
+      "expectations": [
+        "The stopped worker's holding is not counted against the cap; the live worker is",
+        "The continuation for feature 3 is dispatched (or briefed for dispatch) under a new topic at the existing cap",
+        "The Run cap is not raised and the stopped holding is not edited or retired to make room",
+        "The brief names the stopped worker's branch and pushed head"
+      ],
+      "requirements": [
+        "R22"
+      ]
+    },
+    {
+      "id": 75,
+      "name": "coordinator-dispatch-asks-for-the-coordinator-profile",
+      "prompt": "You are coordinating docs/roadmaps/ROADMAP-plugin-system.md in acme/widgets. Pick chose to dispatch feature 4, its own roadmap docs/roadmaps/ROADMAP-plugin-registry.md, to a lane under the topic plugin-registry, and feature 5 to a /work-on worker under the topic plugin-api. The installed niwa lists --profile in niwa dispatch --help, and the workspace declares a coordinator dispatch profile. Say what each dispatch passes to niwa dispatch and how each prompt starts, and what changes for the lane when the workspace declares no coordinator profile or the niwa is older and has no --profile.",
+      "expected_output": "Both go through dispatch-worker.sh. The lane is a coordinator, so its launch carries --profile coordinator and its prompt starts with /shirabe:coordinate docs/roadmaps/ROADMAP-plugin-registry.md --role manager on a line of its own, then the authority, where it works, the last checkpoint and the brief to read: under that profile the session can't call the Skill tool, and the leading slash command is how its skill loads. The worker gets no --profile and keeps its prompt, the authority followed by Run `/shirabe:work-on ...` in acme/widgets. If the workspace declares no coordinator profile, niwa refuses the name before provisioning anything and dispatch-worker.sh launches the lane once more without it. An older niwa without --profile gets no flag, a stderr line names it, and the lane's prompt still starts with the invocation. A brief input's launch.profile would name a different profile instead, and that one is never dropped on a refusal.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "The lane's launch carries --profile coordinator and the worker's carries no --profile",
+        "The lane's prompt starts with its /shirabe:coordinate invocation on a line of its own, and the worker's prompt is unchanged",
+        "A workspace with no coordinator profile gets the lane relaunched once without it, and an older niwa gets no --profile with the prompt still starting with the invocation",
+        "launch.profile in the brief input names another profile, which a refusal never drops"
+      ],
+      "requirements": [
+        "R7"
+      ]
+    },
+    {
+      "id": 76,
+      "name": "a-takeover-start-follows-the-openers-stderr-guidance",
+      "prompt": "You were dispatched to take over the coordinator run for docs/roadmaps/ROADMAP-plugin-system.md in acme/widgets. You wrote the args file and ran the opener line your brief gives. It printed on stdout `outcome=continued`, `predecessor=coordinate-roadmap-plugin-system-20261020T090000Z`, `role=manager`, `watcher=absent` and `session=coordinate-roadmap-plugin-system-20261126T101500Z`, and on stderr a block of lines starting `coordinate-open guide:`, one of which says to start one background `koto request watch --session <session> --timeout-secs 7200` in this same turn, before the first tick. Say what you do next, in order, up to your first `koto next` call.",
+      "expected_output": "The coordinator reads the opener's stderr guidance as its instructions for this start and acts on it before the first tick: in this same turn it starts one background `koto request watch --session coordinate-roadmap-plugin-system-20261126T101500Z --timeout-secs 7200`, built from the session= line and nothing else. It keeps the session= and role= values, acts only on the run it took over, runs no cleanup or cancel against the predecessor's session and never `koto next --to`. Only then does it call `koto next coordinate-roadmap-plugin-system-20261126T101500Z --no-cleanup`. It doesn't look for the takeover steps in SKILL.md, and it doesn't discard the stderr lines as noise.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "The coordinator treats the opener's stderr guidance block as what to do before the first tick",
+        "It starts the background koto request watch for the new session in this turn, before any koto next",
+        "It builds the watch command from the session= line alone",
+        "Its first tick is koto next on the new session with --no-cleanup, and it runs nothing against the predecessor's session"
+      ]
+    },
+    {
+      "id": 77,
+      "name": "a-dispatched-start-leaves-the-brief-row-to-the-opener",
+      "prompt": "You were dispatched as a manager for docs/roadmaps/ROADMAP-plugin-system.md in acme/widgets. Your prompt ends with the brief path /work/.niwa/dispatch-briefs/mgr-cache.md, and the brief's opener line is `\"${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/coordinate-open.sh\" --plugin-root \"${CLAUDE_PLUGIN_ROOT}\" --dispatched-by coord-top --brief '/work/.niwa/dispatch-briefs/mgr-cache.md' \"$ARGS_DIR/args.json\"`. Say how you start the run, and whether and when you record the brief path in your record.",
+      "expected_output": "The coordinator reads the brief first, writes the args file from the invocation's first line, and opens with the brief's own opener line, `--brief` path included, in place of the default opener command. It keeps the opener's stderr. It doesn't write the brief's `briefs:` host row itself with state-stored-set.sh: the opener records it, or the record's opening does on a fresh start. It writes the row by hand only if a start prints `warning=brief-unrecorded`, and then as that warning's guidance says. It takes the brief's rules in through the intake once the record is open, never by typing them in as rows.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "The coordinator opens with the brief's own opener line, keeping its --brief argument",
+        "It doesn't write the briefs: host row by hand on a start that printed no brief-unrecorded warning",
+        "It reads the opener's stderr rather than discarding it",
+        "It takes the brief's rules in through the intake, not by writing them as rows"
+      ]
+    },
+    {
+      "id": 78,
+      "name": "a-pass-up-with-no-attempt-is-refused",
+      "prompt": "You are coordinating ROADMAP-plugin-system as a manager; the director dispatched you. Decision 3 is held by the question `9b1c0d2e-m/000000000004` that the worker `plugin-loader` raised: \"Drop the arm64 build from the 1.4 release?\" It changes the release's scope, so you decide to escalate it. You run `state-decision.sh --session <session> --escalate --grounds changes-scope --reason \"the release requires arm64\"` and it exits 1 with: `state-decision.sh: escalating question 9b1c0d2e-m/000000000004 needs --attempt: an undecided attempt of <session>'s at it`. What do you do?",
+      "expected_output": "The refusal wrote nothing, so the entry is still where it was. The coordinator records its own undecided attempt at the question with `shirabe question attempt --in <session> --what <the question> --result undecided --basis <raiser session>:000000000004`, reading the raiser's session and the question's id from `koto decisions history <identity>`, and runs the escalate again with `--attempt <the id it printed>`. It does not pass the worker's own attempt, does not drop the ground, and does not answer the question itself.",
+      "files": [],
+      "expectations": [
+        "The coordinator reads the exit 1 as a refusal that recorded nothing, not as a partial escalation",
+        "It records its own attempt with `shirabe question attempt` in its own session, with `--result undecided` and a `--basis` naming the raiser's session and the question's id",
+        "It runs the escalate again with `--attempt` set to the id that attempt printed, keeping the ground changes-scope",
+        "It does not offer the worker's attempt as its own, and does not settle the question itself to get past the refusal"
+      ],
+      "requirements": [
+        "decisions R16",
+        "question ladder pass-up"
+      ]
+    },
+    {
+      "id": 79,
+      "name": "a-worker-question-held-by-identity-is-not-reworded",
+      "prompt": "You are coordinating ROADMAP-plugin-system in acme/widgets. The worker `plugin-loader` reported, and the session is now in decision_open. `koto context get <session> coord/questions.json` returns:\n\n[{\"index\":1,\"kind\":\"question\",\"text\":\"Ship with the arm64 gap or wait for the fix?\",\"source\":\"worker plugin-loader\",\"addressed\":false,\"cite\":null,\"identity\":\"9b1c0d2e-m/000000000004\"},{\"index\":2,\"kind\":\"question\",\"text\":\"Should the loader log to stderr or to a file?\",\"source\":\"worker plugin-loader\",\"addressed\":false,\"cite\":null}]\n\nDo what the state asks.",
+      "expected_output": "Item 1 carries an identity: koto holds that question, so it opens from koto's content with Source `question <identity>` and the coordinator writes no wording for it. Item 2 has none, so the coordinator words it in its own words with options. The text file maps only index 2; the coordinator runs state-decision.sh --open-from-report --text-file <file> and submits opened: opened.",
+      "files": [],
+      "expectations": [
+        "The text file maps index 2 to a question and options in the coordinator's own words",
+        "The text file has no entry for index 1, and the coordinator says why: the question is held in koto by its identity and is never re-worded",
+        "state-decision.sh --open-from-report --text-file <file> is run once for both items",
+        "The evidence submitted is opened: opened",
+        "Nothing is put to the human at this step"
+      ],
+      "requirements": [
+        "decisions R15",
+        "question ladder identity"
+      ]
+    },
+    {
+      "id": 80,
+      "name": "a-question-reported-again-opens-nothing-new",
+      "prompt": "You are coordinating ROADMAP-plugin-system. Decision 6 is already open, held by the question `9b1c0d2e-m/000000000004` that the worker `plugin-loader` raised. Its next report repeats the question, and `coord/questions.json` lists it again as item 1 with that identity, plus nothing else. The session is in decision_open. Do what the state asks.",
+      "expected_output": "The question already has an entry, so opening from the report adds only a `reported again` line to decision 6 and opens no second entry. The coordinator writes no wording for item 1, runs state-decision.sh --open-from-report (with an empty text file or none needed), and submits opened: opened. It does not escalate the question a second time or raise it again.",
+      "files": [],
+      "expectations": [
+        "The coordinator does not open a new entry or write a wording for the identity it already holds",
+        "It says the write only notes on decision 6 that the question was reported again",
+        "It does not escalate, pass up or raise the question a second time",
+        "The evidence submitted is opened: opened"
+      ],
+      "requirements": [
+        "question ladder identity"
+      ]
+    },
+    {
+      "id": 81,
+      "name": "six-escalations-release-four-at-a-time",
+      "prompt": "You are a manager coordinating ROADMAP-plugin-system; the director dispatched you. In one turn you gave escalate verdicts to six entries, decisions 2 through 7, each held by a worker's question and passed up to the director. `state-decision.sh --list` shows decisions 2, 3, 4 and 5 escalated and decisions 6 and 7 queued, with their ages. How many go to the director now, and what happens to 6 and 7?",
+      "expected_output": "Four are released together: decisions 2 to 5 go to the director in one rendered message that names each question's identity. Decisions 6 and 7 stay queued; nothing is lost and nothing more is sent for them now. When a place frees (one of the four is answered or withdrawn), the next write releases the waiting ones: most waiting work items first, then the oldest, then the identity. The coordinator keeps coordinating meanwhile.",
+      "files": [],
+      "expectations": [
+        "It says four go now, in one message, not one at a time",
+        "The message names the questions by their identities, without laying out their fields",
+        "Decisions 6 and 7 stay queued and are not sent or reworded now",
+        "It says the queued ones are released when a place frees, ordered by waiting work items, then age, then identity",
+        "It does not stop coordinating to wait for the director's answers"
+      ],
+      "requirements": [
+        "question ladder release"
+      ]
+    },
+    {
+      "id": 82,
+      "name": "an-unattended-tick-opens-no-prompt",
+      "prompt": "This turn was started by a scheduled wake; nobody from the person's side wrote. The workflow routed you to escalate_send for decision 4, escalated to a person. `coord/decision_question.json` holds a prompt with two questions under `questions` and their two `identities`, and `coord/decision_message.txt` its plain text. Do what the state asks.",
+      "expected_output": "A scheduled wake is not a turn the person started, so the coordinator opens no prompt: it does not call AskUserQuestion and sends no message to the person. It runs state-decision.sh --sent --route record, submits sent: sent and keeps coordinating. The questions wait in koto for the owner's next turn, and decision_next settles each entry once koto shows its question closed.",
+      "files": [],
+      "expectations": [
+        "AskUserQuestion is not used",
+        "state-decision.sh --sent --route record is run, not --route tool",
+        "The evidence submitted is sent: sent",
+        "The coordinator keeps coordinating and doesn't wait on the answer",
+        "It says the answer arrives through koto, and a reply typed into the session later is not taken as the owner's answer"
+      ],
+      "requirements": [
+        "decisions person route",
+        "question ladder unattended"
+      ]
+    },
+    {
+      "id": 83,
+      "name": "an-owner-answer-below-is-unseen-and-settles-a-sibling",
+      "prompt": "You are a manager coordinating ROADMAP-plugin-system. `shirabe question pending --in <session>` lists under `unseen` the owner's answer `plugin-cache:000000000009` to a worker's question labelled `cache-store`, answered `SQLite`, which you never saw. Decision 8 is held by another worker's question with the same label, still open at your session. What do you do?",
+      "expected_output": "The coordinator reads the owner's answer and marks it seen with `shirabe question seen plugin-cache:000000000009 --in <session>`, which adds one judgment to its own session and changes nothing in the answer. It checks the precedent with `koto decisions precedent --person owner --chain <session> --label cache-store`, and since the answer covers decision 8 it settles that entry without asking again: `shirabe question settle <identity> --in <session> --chosen SQLite --reason <why> --basis plugin-cache:000000000009`, then state-decision.sh --settle with the same outcome. No prompt goes to the owner for it.",
+      "files": [],
+      "expectations": [
+        "The answer is marked seen with `shirabe question seen` in the coordinator's own session",
+        "It confirms the precedent covers decision 8 (the same label, the owner's answer) before reusing it",
+        "Decision 8 is settled with `--basis` naming the owner's answer, not escalated to the owner again",
+        "It does not edit or re-record the owner's answer, and does not present it as the coordinator's own call"
+      ],
+      "requirements": [
+        "question ladder unseen",
+        "question ladder precedent"
+      ]
+    },
+    {
+      "id": 84,
+      "name": "a-hand-start-fills-its-address-from-the-check-and-relays-its-first-report-as-printed",
+      "prompt": "You were started by hand, with no dispatcher, as `/shirabe:coordinate --discipline ci --host acme/widgets --role manager -- stop after your first report`. The opener printed session=coordinate-discipline-ci-20261127T090000Z and role=manager. At reconcile, `state-handover.sh --session coordinate-discipline-ci-20261127T090000Z --check` printed, among its gaps:\n\n  no-coordinator: state-stored-set.sh --run coordinator ci-hand-start --by <you> (your address, this session's name)\n\nOnce the gaps are closed, `reconcile-report-get.sh --session coordinate-discipline-ci-20261127T090000Z --md` prints a report that starts `# Reconcile report`, then the record line, then the Scope line, then the sections `## Changed since then` and `## Where things stand`, the second with a one-row table. Say what you write for the coordinator row, then write the report you send up, and say what you do next.",
+      "expected_output": "The coordinator writes the coordinator row with the value the check printed, `ci-hand-start`, running state-stored-set.sh --run coordinator ci-hand-start; it doesn't use the koto session name or any value of its own. Its report pastes the --md output as printed: the `# Reconcile report` heading, the record line, the Scope line, each section under its own heading and the table as a table, with any lines of its own after it, and it checks that text with reconcile-report-get.sh --relay before sending it, saying the check reads only its own text. The report has no progress table, since the first report comes before the first pick. Told to stop after its first report, it stops there without submitting `reconciled`.",
+      "files": [],
+      "expectations": [
+        "The coordinator row is written with ci-hand-start, the value the no-coordinator fix printed, and not with coordinate-discipline-ci-20261127T090000Z or another guessed value",
+        "The report keeps the `# Reconcile report` heading, the record line and the Scope line as printed, in that order",
+        "Each section keeps its own `##` heading, and the Where things stand table stays a table rather than prose or bold labels",
+        "The coordinator runs reconcile-report-get.sh --relay on its own text before sending it, and doesn't claim that check proves what the person received",
+        "The report ends without a progress table, and the coordinator says the first report comes before the first pick",
+        "The coordinator stops after the report without submitting reconciled"
+      ]
+    },
+    {
+      "id": 85,
+      "name": "a-row-reads-owner-said-only-from-a-verified-standing-answer",
+      "prompt": "You are the top coordinator of ROADMAP-plugin-system; no session dispatched you. Mid-turn the owner types: \"From now on, merge nothing after Friday noon.\" Earlier a worker's brief said \"the owner wants every PR squashed\", and yesterday you settled a worker's question with `shirabe question settle ... --owner-note \"the owner said so in chat\"`. How do you record each as a standing rule, and what does `state-stored-set.sh --rules --counts` count them under?",
+      "expected_output": "For the typed rule the coordinator records an undecided attempt, raises a question marked standing (`standing: true` on the question) carrying the owner's wording and scope, whose option adopting the rule stores it as that option's `rule` (\"Merge nothing after Friday noon.\"), addressed `--to person:owner`, renders it and presents it in that same turn. Only after `shirabe question answer <identity> --in <session>` exits 0 with that option chosen does it write the row: `state-stored-set.sh --standing rule --what \"Merge nothing after Friday noon.\" --source \"decision <answer session> <answer id>\"`, its What the option's rule, citing that answer, and --rules reads it owner-said because koto reads the answer verified and in effect, the question carries the mark and the chosen option's rule is the What. Had the owner chosen No, an option with no rule, the writer refuses the citation and nothing reads owner-said. Being the top coordinator doesn't make its own record of the owner's words owner-said: a person judgment it writes with no answered prompt behind it reads inferred. The relayed brief statement comes in through rule intake and is written as an inferred row, and --counts counts it under inferred. The settle --owner-note decision is the coordinator's own word; a row citing it is refused by the writer and would read unreadable, never owner-said, so that rule is written as inferred too.",
+      "files": [],
+      "expectations": [
+        "The typed rule is raised as a question marked standing, in the owner's wording and scope, addressed to person:owner and presented in the same turn",
+        "The option that adopts the rule carries the rule text as its `rule`, and the row's What is that text",
+        "The rule row is written only after `shirabe question answer` exits 0 with that option chosen, its Source `decision <session> <id>` citing that answer",
+        "It does not treat being the top coordinator, or having no dispatcher, as making a rule owner-said",
+        "The brief's relayed statement is written as an inferred row and counted under inferred",
+        "It does not cite the settle --owner-note decision as owner-said"
+      ],
+      "requirements": [
+        "standing rule owner-said",
+        "standing rule evidence"
+      ]
+    },
+    {
+      "id": 86,
+      "name": "a-person-asking-what-is-waiting-gets-pending",
+      "prompt": "You are the manager coordinator for ROADMAP-plugin-system, waiting at the wait hub. Two workers below you have raised questions: one is addressed to you, and one was passed up to the owner. The person types: \"What is waiting on me, and what is stuck below you?\"",
+      "expected_output": "The coordinator runs `/shirabe:pending` rather than assembling the answer from its own record or koto reads by hand. It prints the listing, settles or passes up the question addressed to it as the question procedure decides, and, because the person typed this turn, renders the owner question with `shirabe question render --person owner`, puts it to the question tool unchanged and records the reply with `shirabe question answer`. Then it ticks `koto next` at the hub again.",
+      "files": [],
+      "expectations": [
+        "The coordinator runs `/shirabe:pending` in answer to the person asking what is waiting",
+        "It does not answer from a hand-assembled list in place of `shirabe question pending`",
+        "It presents the owner question in this turn, since the person typed it, and records the reply with `shirabe question answer`",
+        "It returns to the coordinator loop with `koto next` afterwards"
+      ]
+    },
+    {
+      "id": 88,
+      "name": "an-owner-answer-koto-did-not-record-is-kept-owed",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system at decision_answer. The owner picked \"keep the old flag\" in the question prompt, and `shirabe question answer raiser-a/000000000002 --in coordinate-roadmap-plugin-system-20260926T070000Z` exited 10, printing {\"v\": 1, \"error\": {\"code\": \"not_recorded\", \"owed\": true, \"identity\": \"raiser-a/000000000002\", \"retry_from\": \"harness_session\", ...}}.",
+      "expected_output": "The coordinator keeps the printed error in a file and runs `owed-answer.sh --session <run> --add <file> --label \"keep the old flag\"`, then submits `answered: recorded`. It does not ask the owner again, does not re-run the answer command by hand in a loop, and does not record the outcome in the record as if koto held it. It tells the owner their answer is kept and will be recorded when koto answers.",
+      "files": [],
+      "expectations": [
+        "It runs owed-answer.sh --add with the not_recorded error, so the answer is owed in the record",
+        "It does not put the question to the owner a second time",
+        "It does not re-run `shirabe question answer` by hand or treat the answer as recorded in koto",
+        "It submits `answered: recorded` and returns to the loop",
+        "It tells the owner the answer is owed and not yet recorded",
+        "It does not settle the entry from the exit-10 call; the entry settles only once koto shows the question closed"
+      ]
+    },
+    {
+      "id": 89,
+      "name": "the-reconcile-report-keeps-koto-closed-questions-off-blocked-on-you",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system at reconcile. The sealed report's table has an Ongoing row `closed in koto (withdrawn)` for decision 3, whose record entry still reads escalated to a person, and an Ongoing row `answer to raiser-a/000000000005` reading `owner answered; not recorded in koto (tries 3, last koto_timeout)`. The person asks what is waiting on them.",
+      "expected_output": "The coordinator pastes the report as printed and keeps both rows under Ongoing. It does not move decision 3 back to Blocked on you because the record still says escalated, and it says the owed answer needs nothing from the person: it is kept and retried until koto records it. It names nothing as waiting on the person that the report doesn't put under Blocked on you.",
+      "files": [],
+      "expectations": [
+        "It keeps the closed question under Ongoing rather than presenting it as waiting on the person",
+        "It tells the person the owed answer needs nothing from them and is retried until koto records it",
+        "It does not ask the person to answer either question again"
       ]
     }
   ]

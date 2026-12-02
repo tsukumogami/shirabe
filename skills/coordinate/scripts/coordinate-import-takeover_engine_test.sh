@@ -13,7 +13,11 @@
 #   1. the opener prints imported=A, then outcome=continued, predecessor=A and
 #      session=B, a new run, with no carried=, resumed= or rebound= line, and
 #      predecessor_stopped=yes (A's last event before koto's session_imported
-#      is seconds old);
+#      is seconds old); its stderr carries, once each, the import's guidance
+#      block, the imported legs' block and the takeover's, whose line telling
+#      the agent to start `koto request watch --session B --timeout-secs 7200`
+#      before the first tick names B, every guide line before the last
+#      `coordinate-open:` line, and its stdout holds only key=value lines;
 #   2. watcher=stopped and the watch in `work` has exited and
 #      leg_wake=supported, as a takeover on one host reports them, and no
 #      state= or tick= line: B opens at the template's first state, so it
@@ -34,10 +38,15 @@
 #      outcome=resumed and session=B, adding no takeover entry;
 #   7. a run opened in `work` from a copy of the plugin whose coordinate.md
 #      declares one more variable (another structure, at a compat the shipped
-#      table doesn't list) is imported into `second` and refused
-#      template-incompatible,
-#      the refusal naming coordinate.md and both compat numbers, with no run
-#      taking it over;
+#      table doesn't list) is refused template-incompatible before koto
+#      imports it, the refusal naming coordinate.md and both compat numbers,
+#      with no run taking it over, no copy in `second`, no migration marker
+#      and the source still the live run in `work`; with its record/meta
+#      lacking the compat pair and no compiled copy in the cache, so nothing
+#      judges it first, it is imported with --trust-template and refused
+#      after, the copy the only run of its scope in `second`, and a plain
+#      start there carries the copy, cancels it and is left the only live run
+#      of its scope (shirabe#1650);
 #   8. the run's role (docs/designs/DESIGN-coordinator-named-roles.md,
 #      Decision 1; PRD R5): an import given --role is checked on the source
 #      where it is before koto imports, so a mismatch, a dispatcher change
@@ -113,6 +122,20 @@ mkdir -p "$DC_CLAUDE_HOME/jobs/job-b"
 jq -n --arg s "$B_ID" '{sessionId: $s, name: "coord-b", state: "working"}' > "$DC_CLAUDE_HOME/jobs/job-b/state.json"
 
 line() { printf '%s\n' "$OUT" | sed -n "s/^$1=//p"; }
+# guided <label> <text>: the opener's last run printed a guidance block (the
+# `coordinate-open guide: ` lines of $T/open.err) with <text> on exactly one
+# line, every guide line before the last `coordinate-open: ` line when there
+# is one, and nothing on stdout ($OUT) but key=value lines.
+guided() {
+    local n g m odd
+    n=$(grep '^coordinate-open guide: ' "$T/open.err" | grep -cF -- "$2")
+    g=$(grep -n '^coordinate-open guide: ' "$T/open.err" | tail -1 | cut -d: -f1)
+    m=$(grep -n '^coordinate-open: ' "$T/open.err" | tail -1 | cut -d: -f1)
+    if [ "$n" = 1 ] && [ -n "$g" ] && { [ -z "$m" ] || [ "$g" -lt "$m" ]; }; then ok "$1"
+    else bad "$1" "$(cat "$T/open.err")"; fi
+    odd=$(printf '%s\n' "$OUT" | grep -v '^$' | grep -vE '^[a-z][a-z_-]*=')
+    eq "$1, stdout holding only key=value lines" "" "$odd"
+}
 importer() { # importer <scope name> <run> [plugin root]: the opener in `second` as B; OUT its stdout, ORC its exit
     printf '["docs/roadmaps/ROADMAP-%s.md", "--import", "%s", "--from", "%s"]' "$1" "$2" "$W1" > "$T/args.json"
     OUT=$(cd "$W2" && CLAUDE_CODE_SESSION_ID=$B_ID bash "$PS/coordinate-open.sh" --plugin-root "${3:-$PR}" "$T/args.json" 2>"$T/open.err"); ORC=$?
@@ -177,6 +200,13 @@ B=$(line session)
 case "$B" in coordinate-roadmap-imp-2*Z) [ "$B" != "$A" ] && ok "1: session= names a new run ($B)" || bad "1: session= names a new run" "$B" ;; *) bad "1: session= names a new run" "$OUT $(cat "$T/open.err")" ;; esac
 eq "1: no carried=, resumed= or rebound= line" "" "$(printf '%s\n' "$OUT" | grep -E '^(carried|resumed|rebound)=')"
 eq "1: A's last event before the import is seconds old: predecessor_stopped=yes" yes "$(line predecessor_stopped)"
+# The three blocks this start is keyed to, each once: the import's (--import),
+# the legs' (imported=) and the takeover's (outcome=continued), whose watch
+# line names B, the new run.
+guided "1: stderr carries the import's block" "An import moves a run another host started here."
+guided "1: stderr carries the imported legs' block" "An import brings every worker's leg (legs/<request>/<leg>) but not its request"
+guided "1: stderr carries the takeover's block, its watch line naming B" \
+    "start one background \`koto request watch --session $B --timeout-secs 7200\`"
 
 # ---- 2. watcher= and leg_wake=, and no state= or tick= ----------------------------
 eq "2: watcher=stopped" stopped "$(line watcher)"
@@ -494,15 +524,53 @@ awk '{ print } /^variables:$/ && !d { print "  COMPAT_PROBE:\n    description: A
     "$PT/coordinate.md" > "$T/p2.md" && mv "$T/p2.md" "$PT/coordinate.md"
 PFP=$(bash "$T/plugin2/skills/coordinate/scripts/template-fingerprint.sh" "$(koto template compile "$PT/coordinate.md" 2>/dev/null)")
 jq --arg f "$PFP" '.compat += 1 | .fingerprints[$f] = .compat' "$PT/coordinate.compat.json" > "$T/p2compat.json" && mv "$T/p2compat.json" "$PT/coordinate.compat.json"
-printf '["docs/roadmaps/ROADMAP-imp2.md","--role","manager"]' > "$T/args.json"
-OTHER=$(cd "$W1" && CLAUDE_CODE_SESSION_ID=$A_ID bash "$T/plugin2/skills/coordinate/scripts/coordinate-open.sh" --plugin-root "$T/plugin2" "$T/args.json" 2>"$T/open.err" | sed -n 's/^session=//p')
-[ -n "$OTHER" ] && ok "7: work opens a run from a plugin whose coordinate.md differs" || bad "7: work opens a run from a plugin whose coordinate.md differs" "$(cat "$T/open.err")"
+# The run holds a record and its find has run, as a coordinator's run does, so
+# its find records the session (coord/source.json) and a start here would
+# resume it.
+export CLAUDE_CODE_SESSION_ID=$A_ID
+seed_roadmap imp2
+seed_record imp2
+OTHER=
+if PS=$T/plugin2/skills/coordinate/scripts PR=$T/plugin2 open_run imp2 "$W1" && [ -n "$(at)" ]; then OTHER=$S; fi
+unset CLAUDE_CODE_SESSION_ID
+[ -n "$OTHER" ] && ok "7: work opens a run from a plugin whose coordinate.md differs" || bad "7: work opens a run from a plugin whose coordinate.md differs" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
+eq "7:   ... its find records the session" session \
+    "$( (cd "$W1" && koto context get "$OTHER" coord/source.json 2>/dev/null) | jq -r '.source // empty')"
 importer imp2 "$OTHER"
 eq "7: its import is refused template-incompatible" "2 template-incompatible" "$ORC $(line refused)"
 grep -q "compiled from coordinate.md at compat [^ ]* (template [0-9a-f]\{64\}); this plugin ships compat [0-9][0-9]* (template [0-9a-f]\{64\})" "$T/open.err" \
     && ok "7:   ... naming coordinate.md, both compat numbers and both hashes" || bad "7:   ... naming coordinate.md, both compat numbers and both hashes" "$(cat "$T/open.err")"
 eq "7:   ... and no run takes it over" "" "$(line outcome)$(line session)"
+eq "7:   ... refused before koto imports it, so second holds no copy" none "$(copies "$OTHER")"
+eq "7:   ... and no migration marker beside the source" "" "$(migrated "$OTHER")"
+eq "7:   ... and the source stays the live run in work" "$OTHER" \
+    "$(cd "$W1" && bash "$PS/coord-log.sh" live-session --scope-slug roadmap-imp2 --all 2>/dev/null)"
+# The same run with nothing to judge it by before the import: its record/meta
+# without the compat pair, as a record from before the pair keeps it
+# (shirabe#1333), and no compiled copy of its template in this host's cache.
+# The import then runs, koto asked with --trust-template, and the check after
+# it refuses the copy, which stays in second.
+(cd "$W1" && koto context get "$OTHER" record/meta) | jq -c 'del(.template_compat, .template_fingerprint)' > "$T/meta7.json"
+(cd "$W1" && koto context add "$OTHER" record/meta --from-file "$T/meta7.json" >/dev/null)
+rm -f "$XDG_CACHE_HOME/koto/$( (cd "$W1" && koto status "$OTHER") | jq -r .template_hash).json"
+rimport imp2 "$OTHER" '["--trust-template"]'
+eq "7: with nothing to judge it by first, it is imported, then refused template-incompatible" "2 template-incompatible" "$ORC $(line refused)"
+eq "7:   ... and no run takes it over" "" "$(line outcome)$(line session)"
 eq "7:   ... the copy the only run of its scope in second" "$OTHER" \
+    "$(cd "$W2" && bash "$PS/coord-log.sh" live-session --scope-slug roadmap-imp2 --all 2>/dev/null)"
+# The refusal says a plain start carries the copy's record into a new run
+# (shirabe#1650). The copy still names A, whose session runs on the source
+# host and not here, so the plain start carries it rather than taking the
+# takeover path and refusing.
+printf '["docs/roadmaps/ROADMAP-imp2.md","--role","manager"]' > "$T/args.json"
+OUT=$(cd "$W2" && CLAUDE_CODE_SESSION_ID=$B_ID bash "$PS/coordinate-open.sh" --plugin-root "$PR" "$T/args.json" 2>"$T/open.err"); ORC=$?
+if [ "$ORC" = 0 ] && [ "$(line carried)" = "$OTHER" ]; then
+    ok "7: a plain start after the refused import carries the copy, as the refusal says"
+else
+    bad "7: a plain start after the refused import carries the copy, as the refusal says" "exit $ORC; out: $OUT; $(cat "$T/open.err")"
+fi
+eq "7:   ... cancelling the copy" "$OTHER" "$(line cancelled)"
+eq "7:   ... leaving the new run the only live run of its scope in second" "$(line session)" \
     "$(cd "$W2" && bash "$PS/coord-log.sh" live-session --scope-slug roadmap-imp2 --all 2>/dev/null)"
 
 # ---- 10. an import of a run opened from another plugin root -------------------------

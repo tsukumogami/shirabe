@@ -16,11 +16,52 @@
 # whose leg is taken or unwatchable or whose request this host doesn't hold,
 # and refused for a leg-bound one watched here or an unknown topic, and
 # malformed inputs.
+# For a waiting run (a recorded leg payload, testdata/waiting-leg/, whose
+# `question` names a question koto's history reads open): select holds the
+# unit as waiting on it, picks an open leg over it or none, takes and marks
+# nothing, and names it under wait_target's `waiting`; the leg mode run on it
+# (the gate took it between ticks) doesn't mark it taken; a history koto
+# can't read holds it too. Once the history reads closed it is offered with
+# disposition `answered` and the question, and the leg mode marks it taken.
+# A value that isn't an identity is taken as any resolved result; of two
+# questions, only the closed one is named answered. Before it waits, the unit
+# is offered once with disposition `question` (the leg mode puts it in
+# question_legs, never taken_legs). The hold: select offers it again while
+# the record's --open-questions read (a stand-in) shows its question with no
+# entry, lists such questions under `unentered` with their age, and fails on
+# a read that fails. A raiser name with `.` and `_` is an identity.
 #
-# Usage: bash skills/coordinate/scripts/wait-target_test.sh
-# Exit codes: 0 all pass; 1 a failure. Needs jq. bash 3.2.
+# Each section names the hand-offs it walks: `deliver`, `execute`, `scope` or
+# `work-on`. wait-target.sh and report-source.sh never read an entry point: a
+# leg is a request and a leg name read off the holding, and every leg-bound
+# worker's result comes back through the same select, leg and source check
+# (coordinate.md's wait_leg reads the templated {{WAIT_LEG}}). So the sections
+# on that return path walk all four on purpose, whichever leg names their
+# fixtures use. The usage refusals and the koto-call count, which walk no
+# hand-off, run only with HANDOFF_ROUTE unset. HANDOFF_ROUTE=<route> runs only
+# the sections on the hand-off to that entry point; with it unset every
+# section runs. scripts/check-handoff.sh sets it for its routes check.
+#
+# Usage: [HANDOFF_ROUTE=deliver|execute|scope|work-on] bash skills/coordinate/scripts/wait-target_test.sh
+# Exit codes: 0 all pass; 1 a failure, or a HANDOFF_ROUTE this suite has no
+# sections for. Needs jq. bash 3.2.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+
+ROUTE=${HANDOFF_ROUTE:-}
+case "$ROUTE" in
+    ''|deliver|execute|scope|work-on) ;;
+    *) echo "FAIL HANDOFF_ROUTE=$ROUTE: this suite's routes are deliver, execute, scope and work-on"; exit 1 ;;
+esac
+# section <routes> <title>: print the section's header and succeed when it
+# runs under HANDOFF_ROUTE, or fail so the caller skips it. An empty <routes>
+# runs only with HANDOFF_ROUTE unset.
+section() {
+    if [ -n "$ROUTE" ]; then
+        case " $1 " in *" $ROUTE "*) ;; *) return 1 ;; esac
+    fi
+    echo "== $2 =="
+}
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 S="$HERE/wait-target.sh"
@@ -60,6 +101,11 @@ case "$1 $2" in
     "request get")
         [ -f "$ST/req/$3.gone" ] && exit 2
         [ -f "$ST/req/$3.json" ] || exit 1; cat "$ST/req/$3.json" ;;
+    "decisions history")
+        echo "history $3" >>"$ST/calls.log"
+        [ -f "$ST/q/$3.fail" ] && { echo "koto: the store is locked" >&2; exit 1; }
+        [ -f "$ST/q/$3.json" ] || { echo '{"code":"decision_not_found"}' >&2; exit 2; }
+        cat "$ST/q/$3.json" ;;
     *) exit 64 ;;
 esac
 EOF
@@ -86,9 +132,21 @@ cat >"$T/state-stored-set.sh" <<'EOF'
 #!/usr/bin/env bash
 if [ -f "$ST/state.json" ]; then cat "$ST/state.json"; else echo '{"run":[],"standing":[],"work":[]}'; fi
 EOF
-chmod +x "$BIN/koto" "$T/state-holding.sh" "$T/state-stored-set.sh"
+# The record's decision script: --open-questions prints $ST/oq.json (no
+# question open when there is none) and exits with $ST/oq.rc, as
+# state-decision.sh does (0 all handled, 1 one unhandled, 2 a failed read).
+cat >"$T/state-decision.sh" <<'EOF'
+#!/usr/bin/env bash
+case " $* " in *" --open-questions "*) ;; *) exit 64 ;; esac
+echo "open-questions" >>"$ST/calls.log"
+rc=0; [ -f "$ST/oq.rc" ] && rc=$(cat "$ST/oq.rc")
+[ "$rc" = 2 ] && { echo "koto: the store is locked" >&2; exit 2; }
+if [ -f "$ST/oq.json" ]; then cat "$ST/oq.json"; else echo '{"questions":[],"unhandled":[]}'; fi
+exit "$rc"
+EOF
+chmod +x "$BIN/koto" "$T/state-holding.sh" "$T/state-stored-set.sh" "$T/state-decision.sh"
 export PATH="$BIN:$PATH"
-export DC_RECORD_HOLDING="$T/state-holding.sh" DC_RECORD_STATE="$T/state-stored-set.sh"
+export DC_RECORD_HOLDING="$T/state-holding.sh" DC_RECORD_STATE="$T/state-stored-set.sh" DC_RECORD_DECISION="$T/state-decision.sh"
 
 reset() {
     rm -rf "$ST"
@@ -111,6 +169,7 @@ ROWS='[
 
 # --- select --------------------------------------------------------------------------------
 
+if section "deliver execute scope work-on" "select"; then
 reset "$ROWS"
 req req_a scope open; req req_g execute resolved; req req_d scope resolved
 eq  "select: a resolved leg over an older open one" req_g "$(sel)"
@@ -163,8 +222,7 @@ eq  "taken: reading an open leg doesn't mark it" "req_g:execute" "$(cat "$ST/ctx
 # it resolved and marks it, so it's never read twice.
 req req_a scope resolved
 bash "$S" leg --session coord >/dev/null
-eq  "taken: a leg that resolved after select is marked on the tick that takes it" "req_a:scope
-req_g:execute" "$(cat "$ST/ctx/taken_legs")"
+eq  "taken: a leg that resolved after select is marked on the tick that takes it" "$(printf 'req_a:scope\nreq_g:execute')" "$(cat "$ST/ctx/taken_legs")"
 eq  "taken: and isn't picked again" none "$(sel)"
 
 reset "$ROWS"
@@ -199,14 +257,136 @@ eq  "select: the passed-over leg isn't taken" "" "$(cat "$ST/ctx/taken_legs" 2>/
 pause_state all
 eq  "select: under a pause on all no leg is picked" none "$(sel)"
 eq  "select: and both topics are named passed over" '["alpha","gamma"]' "$(target '.passed_over | tojson')"
+# The passed-over topics reach jq through a file, not an argument: Linux caps
+# one argument at 131072 bytes, and nothing caps how many holdings a pause holds.
+reset "$(jq -nc '[range(2000) | {worker: ("w\(.)-" + ("x" * 70)), unit: "Feature \(. + 2)", dispatch_status: "dispatched", return_path: "leg req_a:scope"}]')"
+req req_a scope open
+pause_state all
+eq  "select: under a pause on all, 2000 holdings over 131072 bytes pick none" none "$(sel 2>"$ST/err")"
+N_PASSED=$(target '.passed_over | length' 2>/dev/null)
+[ "$N_PASSED" = 2000 ] && ok "select: and all 2000 are named passed over" \
+    || bad "select: and all 2000 are named passed over" "got [$N_PASSED]; $(head -3 "$ST/err")"
+reset "$PROWS"
+req req_a scope open; req req_g execute resolved
 rm -f "$ST/state.json"
 eq  "select: after the resume the resolved leg is offered first" req_g "$(sel)"
+fi
 
+if section "deliver execute scope work-on" "a waiting run"; then
+WL="$HERE/testdata/waiting-leg"
+Q1=5b0e7a52-w/4
+# qstate <identity> open|closed|fail: what koto decisions history answers.
+qstate() {
+    mkdir -p "$(dirname "$ST/q/$1")"
+    rm -f "$ST/q/$1.json" "$ST/q/$1.fail"
+    case "$2" in
+        open) cp "$WL/history-open.json" "$ST/q/$1.json" ;;
+        closed) cp "$WL/history-closed.json" "$ST/q/$1.json" ;;
+        fail) : >"$ST/q/$1.fail" ;;
+    esac
+}
+WROWS='[
+ {"worker":"gamma","dispatch_status":"dispatched","return_path":"leg req_w:work-on"},
+ {"worker":"alpha","dispatch_status":"dispatched","return_path":"leg req_a:scope"}
+]'
+WONLY='[{"worker":"gamma","dispatch_status":"dispatched","return_path":"leg req_w:work-on"}]'
+# asked: the unit already went through for its question (question_legs).
+asked() { printf 'req_w:work-on\n' >"$ST/ctx/question_legs"; }
+# oq <identity> <decision|null>: koto lists <identity> open here, the record
+# holding it under entry <decision>, or under none.
+oq() {
+    jq -nc --arg q "$1" --argjson d "$2" '{questions: [{identity: $q, raiser: "work-on-w1", raised: "2026-11-28T08:00:00Z",
+        age_minutes: 12, decision: $d, state: (if $d == null then null else "open" end), handled: false}], unhandled: [$q]}' >"$ST/oq.json"
+    echo 1 >"$ST/oq.rc"
+}
+reset "$WROWS"
+cp "$WL/request.json" "$ST/req/req_w.json"; req req_a scope open; qstate "$Q1" open
+eq  "question: a result waiting on an open question is offered once, over an open leg" req_w "$(sel)"
+eq  "  ... with disposition question and the question" "question $Q1 0" "$(target '"\(.disposition) \(.question) \(.waiting | length)"')"
+eq  "  ... nothing taken by select" "" "$(cat "$ST/ctx/taken_legs" 2>/dev/null)"
+eq  "question: the leg mode on it prints its leg" work-on "$(bash "$S" leg --session coord)"
+eq  "  ... joins question_legs, never taken_legs" "req_w:work-on|" "$(cat "$ST/ctx/question_legs")|$(cat "$ST/ctx/taken_legs" 2>/dev/null)"
+echo yes >"$ST/ctx/leg_consumed"
+sel >/dev/null
+eq  "question: the gate's consumed mark adds it no second time" "req_w:work-on" "$(cat "$ST/ctx/question_legs")"
+: >"$ST/calls.log"
+eq  "waiting: an open leg is picked over a result waiting on an open question" req_a "$(sel)"
+eq  "  ... the waiting unit named under waiting, with its question" \
+    "[{\"topic\":\"gamma\",\"request\":\"req_w\",\"leg\":\"work-on\",\"question\":\"$Q1\"}]" "$(target '.waiting | tojson')"
+eq  "  ... koto read the question's history" "history $Q1" "$(grep '^history' "$ST/calls.log")"
+reset "$WONLY"
+cp "$WL/request.json" "$ST/req/req_w.json"; qstate "$Q1" open; asked
+eq  "waiting: alone, nothing is picked" none "$(sel)"
+eq  "  ... wait_target path none, the unit still named waiting" "none gamma" "$(target '"\(.path) \(.waiting[0].topic)"')"
+eq  "  ... nothing taken" "" "$(cat "$ST/ctx/taken_legs" 2>/dev/null)"
+eq  "  ... and no key written" "" "$(grep 'add legs/' "$ST/calls.log")"
+# The gate took the waiting result between two ticks: the leg mode runs on it.
+printf '{"path":"leg","topic":"gamma","request":"req_w","leg":"work-on"}\n' >"$ST/ctx/wait_target"
+eq  "waiting: the leg mode on a waiting result still prints its leg" work-on "$(bash "$S" leg --session coord)"
+eq  "  ... and doesn't mark it taken while the question is open" "" "$(cat "$ST/ctx/taken_legs" 2>/dev/null)"
+eq  "  ... so the next pick still holds it" none "$(sel)"
+qstate "$Q1" fail
+eq  "waiting: a history koto can't read holds the unit, never read as an answer" none "$(sel 2>"$ST/err")"
+grep -q "cannot read the history of question $Q1" "$ST/err" && ok "  ... and says so" || bad "  ... and says so" "$(cat "$ST/err")"
+qstate "$Q1" missing
+eq  "waiting: a history koto doesn't find holds it too" none "$(sel 2>/dev/null)"
+qstate "$Q1" closed
+eq  "answered: once the question is closed the unit is offered again" req_w "$(sel)"
+eq  "  ... with disposition answered and the question" "answered $Q1 0" "$(target '"\(.disposition) \(.question) \(.waiting | length)"')"
+bash "$S" leg --session coord >/dev/null
+eq  "  ... the leg mode marks it taken" "req_w:work-on" "$(cat "$ST/ctx/taken_legs")"
+eq  "  ... and it isn't offered again" none "$(sel)"
+reset "$WONLY"
+jq -c '.legs["work-on"].result.payload.question = "q1"' "$WL/request.json" >"$ST/req/req_w.json"
+eq  "waiting: a question that isn't an identity is taken as any resolved result" "req_w resolved" "$(sel 2>"$ST/err") $(target .disposition)"
+grep -q "not an identity" "$ST/err" && ok "  ... and says so" || bad "  ... and says so" "$(cat "$ST/err")"
+reset "$WONLY"
+jq -c --arg q "$Q1 w2/5" '.legs["work-on"].result.payload.question = $q' "$WL/request.json" >"$ST/req/req_w.json"
+qstate "$Q1" open; qstate w2/5 open; asked
+eq  "waiting: two questions, both open, hold the unit" none "$(sel)"
+eq  "  ... both named" "$Q1 w2/5" "$(target '.waiting[0].question')"
+qstate w2/5 closed
+eq  "answered: one of two closed offers the unit" req_w "$(sel)"
+eq  "  ... naming only the closed one" "answered w2/5" "$(target '"\(.disposition) \(.question)"')"
+reset "$ROWS"
+req req_g execute resolved
+sel >/dev/null
+eq  "a result with no question carries no question field" false "$(target 'has("question")')"
+
+# The hold: a question addressed here with no entry brings its leg back.
+reset "$WONLY"
+cp "$WL/request.json" "$ST/req/req_w.json"; qstate "$Q1" open; asked; oq "$Q1" null
+eq  "hold: a unit whose question has no entry is offered again" "req_w question" "$(sel) $(target .disposition)"
+eq  "  ... wait_target lists the question unentered, with its age" "$Q1 12" "$(target '.unentered[0] | "\(.identity) \(.age_minutes)"')"
+eq  "  ... read once per select" 1 "$(grep -c '^open-questions' "$ST/calls.log")"
+oq "$Q1" 4
+eq  "hold: once its entry exists the unit waits again" "none 0" "$(sel) $(target '.unentered | length')"
+oq w9/2 null
+eq  "hold: a question on no leg is listed unentered and holds no leg" "none w9/2" "$(sel) $(target '.unentered[0].identity')"
+echo 2 >"$ST/oq.rc"
+sel >/dev/null 2>"$ST/err"
+eq  "hold: a listing that can't be read fails select" 2 "$?"
+grep -q "could not be read against the record" "$ST/err" && ok "  ... and says so" || bad "  ... and says so" "$(cat "$ST/err")"
+rm -f "$ST/oq.rc" "$ST/oq.json"
+reset "$ROWS"
+req req_g execute resolved
+eq  "hold: with no question open, unentered is empty" "req_g []" "$(sel) $(target '.unentered | tojson')"
+# The one identity shape: a raiser's session id may hold `.` and `_`.
+reset "$WONLY"
+jq -c '.legs["work-on"].result.payload.question = "work-on_w1.a/12"' "$WL/request.json" >"$ST/req/req_w.json"
+qstate work-on_w1.a/12 open; asked
+eq  "identity: a raiser name with . and _ is an identity" none "$(sel 2>"$ST/err")"
+eq  "  ... not refused as one" "" "$(grep 'not an identity' "$ST/err")"
+fi
+
+if section "" "usage"; then
 bash "$S" select --session coord --watch-secs 5 >/dev/null 2>&1; eq "usage: an unknown flag is 64" 64 "$?"
 bash "$S" nope --session coord >/dev/null 2>&1; eq "usage: an unknown mode is 64" 64 "$?"
+fi
 
 # --- leg ---------------------------------------------------------------------------------------------
 
+if section "deliver execute scope work-on" "leg"; then
 reset "$ROWS"
 req req_g execute resolved
 sel >/dev/null
@@ -216,9 +396,11 @@ printf '{"path":"none"}\n' >"$ST/ctx/wait_target"
 bash "$S" leg --session coord >/dev/null 2>&1; eq "leg: no leg is exit 1" 1 "$?"
 printf '{"path":"leg","topic":"gamma","request":"req_g","leg":"bad leg"}\n' >"$ST/ctx/wait_target"
 bash "$S" leg --session coord >/dev/null 2>&1; eq "leg: a malformed leg is exit 2" 2 "$?"
+fi
 
 # --- the leg keys (PRD R13) ------------------------------------------------------------------------------
 
+if section "deliver execute scope work-on" "the leg keys"; then
 key() { cat "$ST/ctx/legs/$1/$2" 2>/dev/null; }
 mkkey() { mkdir -p "$ST/ctx/legs/$1"; jq -nc --arg r "$1" --arg l "$2" --arg t "$3" '{request: $r, leg: $l, topic: $t, state: "open", templates: ["scope.md"], inputs: {TOPIC: "x"}}' >"$ST/ctx/legs/$1/$2"; }
 reset "$ROWS"
@@ -259,9 +441,11 @@ eq  "spent: a leg with no key gets one naming its worker" "gamma spent" "$(key r
 mkdir -p "$ST/ctx/legs/req_g"; jq -c '.state = "taken"' "$ST/ctx/legs/req_g/execute" >"$ST/x" && mv "$ST/x" "$ST/ctx/legs/req_g/execute"
 bash "$S" leg --session coord >/dev/null
 eq  "  ... and a key already marked keeps its state" taken "$(key req_g execute | jq -r .state)"
+fi
 
 # --- report-source.sh ----------------------------------------------------------------------------------
 
+if section "deliver execute scope work-on" "report-source.sh"; then
 src() { printf '%s' "$1" >"$ST/ctx/report_topic"; printf '%s' "$2" >"$ST/ctx/report_source"; bash "$R" --session coord >/dev/null 2>&1; echo $?; }
 reset "$ROWS"
 # req_g's execute leg, resolved with a result gamma's own session promoted, and
@@ -320,6 +504,33 @@ eq  "source: a message for a worker whose request this host doesn't hold is admi
 rm -f "$ST/req/req_g.gone" "$ST/req/req_g.json"
 eq  "source: a message for a leg-bound worker whose request can't be read is 2" 2 "$(src gamma message)"
 rm -rf "$ST/ctx/legs"
+# shirabe#2094: a unit's run moved to a continuation, dispatched under another
+# topic with a leg of its own, stays bound to the predecessor's leg and
+# promotes there. The continuation's own leg never resolves, so a promoted
+# result on an earlier leg of the same unit lets its message stand. The unit
+# is compared, never the topic; a different unit's leg, or a spent key, never.
+UNIT='acme/widgets#41: fix the widget'
+jq -c --arg u "$UNIT" '. + [{"worker":"kappa-cont","dispatch_status":"dispatched","return_path":"leg req_c:work-on","unit":$u}]' \
+    "$ST/rows.json" >"$ST/rows.x" && mv "$ST/rows.x" "$ST/rows.json"
+ukey() { mkdir -p "$ST/ctx/legs/$1"; jq -nc --arg r "$1" --arg l "$2" --arg t "$3" --arg s "$4" --arg u "$5" \
+    '{request: $r, leg: $l, topic: $t, state: $s} + (if $u == "" then {} else {unit: $u} end)' >"$ST/ctx/legs/$1/$2"; }
+promoted() { printf '{"request_id":"%s","legs":{"%s":{"name":"%s","disposition":"resolved","result_source":"promoted","result_final_state":"%s","result":{"status":"%s"}}}}\n' \
+    "$1" "$2" "$2" "$3" "$4" >"$ST/req/$1.json"; }
+ukey req_c work-on kappa-cont open "$UNIT"
+req req_c work-on open
+eq  "source: a continuation's message with no earlier leg of its unit is refused" 1 "$(src kappa-cont message)"
+ukey req_k work-on kappa replaced "$UNIT"
+promoted req_k work-on done success
+eq  "source: a message whose unit's run promoted to the predecessor's leg, under another topic, is admitted" 0 "$(src kappa-cont message)"
+promoted req_k work-on done_blocked failure
+eq  "source: so is one whose run promoted a failure to the predecessor's leg" 0 "$(src kappa-cont message)"
+ukey req_k work-on kappa spent "$UNIT"
+eq  "source: a promoted result on a spent key of the same unit is refused" 1 "$(src kappa-cont message)"
+rm -rf "$ST/ctx/legs/req_k"
+ukey req_o work-on omega replaced 'acme/widgets#99: another widget'
+promoted req_o work-on done success
+eq  "source: a promoted result on a leg of a different unit is refused" 1 "$(src kappa-cont message)"
+rm -rf "$ST/ctx/legs" "$ST/req/req_c.json" "$ST/req/req_k.json" "$ST/req/req_o.json"
 eq  "source: a message for an unknown topic is refused" 1 "$(src nobody message)"
 eq  "source: an unknown source is 2" 2 "$(src beta email)"
 eq  "source: a malformed topic is 2" 2 "$(src ../x message)"
@@ -328,10 +539,11 @@ eq  "source: a refused record read is 2" 2 "$(src beta message)"
 unset RECORD_MODE
 rm -f "$ST/ctx/report_source"
 bash "$R" --session coord >/dev/null 2>&1; eq "source: no report_source is 2" 2 "$?"
+fi
 
 # --- select: the koto calls don't grow with the entries (shirabe#1315) ---------------------------------
 
-echo "== select: the koto calls don't grow with the entries (shirabe#1315) =="
+if section "" "select: the koto calls don't grow with the entries (shirabe#1315)"; then
 # select's holdings and Standing pauses come from one read of their sections,
 # each got directly, and never from a listing of record/, which names every
 # entry: the same select on a record with 3 entries and with 300 makes the
@@ -344,7 +556,7 @@ echo "== select: the koto calls don't grow with the entries (shirabe#1315) =="
 # gamma's resolved one under a pause on Feature 3, with <entries> entries.
 koto_calls() (
     . "$HERE/testdata/test-lib.sh"
-    export DC_RECORD_HOLDING="$HERE/state-holding.sh" DC_RECORD_STATE="$HERE/state-stored-set.sh"
+    export DC_RECORD_HOLDING="$HERE/state-holding.sh" DC_RECORD_STATE="$HERE/state-stored-set.sh" DC_RECORD_DECISION="$HERE/state-decision.sh"
     C=coordinate-roadmap-plugin-system-20260926T080000Z
     found_session "$C" "$(roadmap_vars plugin-system)"
     seed_session "$C" "$(record_json roadmap plugin-system | jq -c \
@@ -371,7 +583,8 @@ set -- $FEW
 eq  "select: the same request and koto calls with 3 entries and with 300 (${2:-?} calls)" "$FEW" "$MANY"
 eq  "  ... the paused holding's resolved leg passed over for alpha's open one" req_a "${1:-}"
 eq  "  ... reading no entry and never listing record/" "0 0" "${3:-} ${4:-}"
-eq  "  ... one read of the sections the two listers print, each got once" holdings,run,standing,work "${5:-}"
+eq  "  ... one read of the sections the three readers print, each got once" decisions,holdings,run,standing,work "${5:-}"
+fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

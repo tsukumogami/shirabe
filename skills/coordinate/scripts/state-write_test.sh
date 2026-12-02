@@ -350,13 +350,18 @@ eq "  ... and read back through the seam" "merge on green|merge" \
     "$(reader_state | jq -r '"\(.reversals[0].reversed)|\(.side_effects[0].action)"')"
 reader_state > "$T/cur.json"
 jq -c '.holds = [{hold: "after-release", on: "acme/widgets#12", until: "lifted", set_by: "the human", set: "2026-09-29T20:30Z", lifted: ""}]' "$T/cur.json" > "$T/hold.json"
-# A write part way through, left by a crash: the reader re-reads, then refuses.
-# The mark is read into a file before it is written back: in one pipeline the
-# write could truncate the key before the read had it.
+# A write part way through, its writer holding the record's write lock: the
+# reader re-reads, then refuses. The mark is read into a file before it is
+# written back: in one pipeline the write could truncate the key before the
+# read had it.
 koto context get "$SR" record/meta > "$T/meta.json"
 jq -c '.pending = true' "$T/meta.json" | koto context add "$SR" record/meta
-RS_RETRY_PAUSE=0 bash "$WR" "${RM[@]}" --state-file "$T/hold.json" >/dev/null 2>"$T/err"; rc=$?
-eq "a record left marked pending is record-changed to a writer" 12 "$rc"
+LOCK="$(koto session dir "$SR")/record-write.lock"
+mkdir -p "${LOCK%/*}" && printf '%s %s\n' "$$" "$(date +%s)" > "$LOCK"
+RS_RETRY_PAUSE=0 CORE_LOCK_WAIT=0 bash "$WR" "${RM[@]}" --state-file "$T/hold.json" >/dev/null 2>"$T/err"; rc=$?
+eq "a record marked pending by a writer holding the lock is record-changed to a writer" 12 "$rc"
+eq "  ... and the lock is still the other writer's" "$$" "$(cut -d' ' -f1 "$LOCK")"
+rm -f "$LOCK"
 jq -c '.pending = false' "$T/meta.json" | koto context add "$SR" record/meta
 # The legacy store session row an existing session holds stays through a write.
 seed_session "$SR" "$(printf '%s' "$OLDJ" | jq -c '.run = [{key: "store", value: "session", set_by: "the invocation (--store session)", set: "2026-09-26T08:00Z"}]')"
@@ -424,6 +429,23 @@ RS_SESSION=$SP bash "$WR" "${RM[@]}" --pushed-head nobody "$HEAD1" >/dev/null 2>
 eq "  ... and a topic no holding has" 65 $?
 RS_SESSION=$SP bash "$WR" "${RM[@]}" --pushed-head feature-2 "$HEAD1" --close >/dev/null 2>"$T/err"
 eq "  ... --close is usage" 64 $?
+
+echo "== a long record's Holds section =="
+# The Holds owner check reads both sections from files: Linux caps one argument
+# at 131072 bytes, and a long-lived record's Holds section can grow past that.
+reader_state > "$T/cur.json"
+jq -c '.holds += [range(600) | {hold: "h\(.)", on: "acme/widgets#12", until: "lifted", set_by: ("the human " + ("x" * 300)),
+                                set: "2026-09-29T20:30Z", lifted: ""}]' "$T/cur.json" > "$T/many-holds.json"
+[ "$(jq -c .holds "$T/many-holds.json" | wc -c)" -gt 131072 ] && ok "the Holds section is over 131072 bytes" \
+    || bad "the Holds section is over 131072 bytes" "$(jq -c .holds "$T/many-holds.json" | wc -c)"
+bash "$T/hold-writer.sh" "${RM[@]}" --state-file "$T/many-holds.json" >/dev/null 2>"$T/err"; rc=$?
+eq "the hold writer adds 600 holds" 0 "$rc"
+reader_state > "$T/cur.json"
+jq -c '(.holds[] | select(.hold == "h7") | .lifted) = "2026-09-29T21:00Z by the human"' "$T/cur.json" > "$T/lift.json"
+bash "$T/hold-writer.sh" "${RM[@]}" --state-file "$T/lift.json" >/dev/null 2>"$T/err"; rc=$?
+eq "  ... then stamps one Lifted cell against that live section" 0 "$rc"
+eq "  ... and the record holds every hold, h7 lifted" "600 2026-09-29T21:00Z by the human" \
+    "$(reader_state | jq -r '"\([.holds[] | select(.hold | startswith("h"))] | length) \(.holds[] | select(.hold == "h7") | .lifted)"')"
 eq "no write in this suite reached GitHub" "" "$(gh_writes)"
 
 done_tests state-write

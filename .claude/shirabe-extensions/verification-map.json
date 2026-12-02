@@ -4,10 +4,40 @@
     "cargo-test": {"run": ["cargo", "test", "--workspace"], "timeout_secs": 1200},
     "plan-to-tasks": {"run": ["skills/plan/scripts/plan-to-tasks_test.sh"]},
     "run-cascade": {"run": ["skills/work-on/scripts/run-cascade_test.sh"]},
-    "check-skill": {"run": ["scripts/check-skill.sh", "--changed"], "each": "skills/*", "timeout_secs": 3600}
+    "check-skill": {"run": ["scripts/check-skill.sh", "--changed"], "each": "skills/*", "timeout_secs": 3600,
+                    "hosted": [{"workflow": ".github/workflows/check-skill-gate.yml",
+                                "job": "skill-gate (ubuntu-latest)",
+                                "runs": "check-skill {skill}"}]}
   },
   "entries": [
     {"paths": ["skills/**"], "commands": ["check-skill"]}
   ],
-  "default": ["cargo-test", "plan-to-tasks", "run-cascade"]
+  "default": ["cargo-test", "plan-to-tasks", "run-cascade"],
+  "always_required": [
+    {"workflow": ".github/workflows/check-public-content.yml", "job": "shipped-paths"},
+    {"workflow": ".github/workflows/check-status-words.yml", "job": "check-status-words"},
+    {"workflow": ".github/workflows/check-rustfmt.yml", "job": "check-rustfmt"}
+  ],
+  "coverage": [
+    {"id": "check-sentinel",
+     "run": ["scripts/check-sentinel.sh"],
+     "class": "neutral",
+     "reason": "Reads the version strings of the two plugin manifests with jq and matches each against the sentinel pattern. The result depends on those two files' contents and the pinned jq, and it starts no compiled or platform-specific code.",
+     "tools": ["jq"],
+     "paths": [".claude-plugin/**"]},
+    {"id": "check-no-duplicate-rule-list",
+     "run": ["scripts/check-no-duplicate-rule-list.sh"],
+     "class": "neutral",
+     "reason": "A Python program reads the writing-style rule file and the tracked text files under skills/ and crates/ and looks for a copied run of its terms. It compares text held in the tree with the pinned interpreter and calls nothing that differs by operating system.",
+     "tools": ["python3"],
+     "paths": ["skills/**", "crates/**", "scripts/check-no-duplicate-rule-list.sh"]}
+  ],
+  "tools": {
+    "jq": {"version": "1.7", "probe": ["jq", "--version"]},
+    "python3": {"version": "3.12.3", "probe": ["python3", "--version"]}
+  },
+  "local_ci": {
+    "repository": "tsukumogami/shirabe",
+    "min_free_gb": 5
+  }
 }

@@ -43,6 +43,13 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same pull request supersedes this run, so it is
+# cancelled. The group is this workflow plus the pull request; any other
+# event groups on its own run and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Nothing a normal run of a shipped skill loads may change: every path the
   # offload baseline's load manifest lists, and every koto template.
@@ -147,6 +154,8 @@ jobs:
             0.22.0) KOTO_SHA256=35a570ef5f19e9a4d4562a3b24680135717248ab96d431dde3ce9b6d710ad5f9 ;;
             0.31.0) KOTO_SHA256=b30ae47c330ea5128769fd7acc5981a146ab7fdf46d235c8c6394111b9a09f83 ;;
             0.33.0) KOTO_SHA256=a9402bbb19953e2b6df95b5a6f893a1eb61862f8953baeda9b9fc84418268405 ;;
+            0.37.0) KOTO_SHA256=35fbb66349d45e84c4854bf2b6bdeec8add9d3730a5107c86db8a160f2a07205 ;;
+            0.42.0) KOTO_SHA256=e4974d96fa3b66ac5e553f9a289aac852e557ad24e38e4ddc9e8ad19c02388be ;;
             *) echo "no recorded sha256 for koto $KOTO_VERSION, the repository floor; add one here" >&2; exit 1 ;;
           esac
           mkdir -p "$RUNNER_TEMP/koto-bin"
@@ -190,7 +199,10 @@ jobs:
         working-directory: scripts/ablation
 
   # Without --withhold, the eval runner takes exactly the path it took before
-  # this feature.
+  # this feature. run-evals_test.sh runs /deliver's hand-off case, which
+  # compiles koto templates and fails rather than skips without koto, so the
+  # job installs koto and checks it against the floor first, as
+  # check-run-evals.yml does for the same suite.
   run-evals-unchanged:
     runs-on: ubuntu-latest
     steps:
@@ -199,6 +211,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
+
+      - name: Install tsuku
+        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+
+      - name: Install koto
+        env:
+          TSUKU_TELEMETRY: "0"
+          # tsuku install calls the GitHub API; the token keeps shared runners
+          # from hitting the unauthenticated rate limit.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: tsuku install -y
+
+      - name: Assert koto meets the floor
+        run: |
+          command -v koto
+          bash scripts/assert-koto-floor.sh
 
       - name: Run run-evals tests
         run: bash scripts/run-evals_test.sh

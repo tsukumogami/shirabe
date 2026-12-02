@@ -29,7 +29,10 @@
 # them); the crash set's rows written in a fresh session with no store row, and
 # --host; --pending (its refusals, its row and entry, the gate passing a pending
 # worker while holding on an untold one, --told turning it told, a new address
-# clearing told and pending, a holding's first Work row never leaving both),
+# clearing told and pending, a holding's first Work row never leaving both);
+# --missing (its refusals, its row and entry, the gate passing a missing
+# worker, --pending refusing one, --told turning it told, a new address
+# clearing it, a holding's first Work row dropping it),
 # with each gate result printed; the Run `role` row (--run role): written once,
 # the same value again exiting 0 with the record byte-identical, a different
 # value refused (65) naming both and the row unchanged, a --by over 80
@@ -80,6 +83,12 @@ chmod +x "$T/fake-niwa/niwa"
 printf '%s\n' '{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}' > "$T/niwa.answer"
 PATH="$T/fake-niwa:$PATH"
 export PATH
+# A seeded job's listing row (dispatch-common.sh dc_job_row) comes from a
+# stub `claude agents --json --all` that lists nothing, never the host's real
+# CLI.
+printf '#!/usr/bin/env bash\necho "[]"\n' > "$T/claude-cli"
+chmod +x "$T/claude-cli"
+export DC_CLAUDE_CLI="$T/claude-cli"
 unset CLAUDE_CODE_SESSION_ID NIWA_BIN
 
 SR=coordinate-roadmap-plugin-system-20260926T070000Z
@@ -199,6 +208,13 @@ entries | jq -e 'any(.[]; .kind == "pause" and (.text | test("^s2 \\(pause on al
 entries | jq -e '.[0].text | test("^Run arguments set to --roadmap .* by the human\\.$")' >/dev/null && ok "  ... each naming who" || bad "  ... each naming who" "$(entries | jq -r '.[0].text')"
 eq "  ... the holding's row left Work with its count" "Feature 2 (worker-f2) left Work after 0 wakes." "$(entries | jq -r '.[-1].text')"
 eq "  ... and a holding's row carries a Wakes count, a local agent's 0" "0" "$(live | jq -r '[(.work // [])[] | .wakes] | unique | join(",") | if . == "" then "0" else . end')"
+
+# The parked bound has a Run row like the cap's (shirabe#2106).
+bash "$RS" "${W[@]}" --run parked-bound 5 --by "the human" >/dev/null 2>"$T/err"; eq "a parked bound is set" 0 $?
+bash "$RS" "${W[@]}" --run parked-bound 4 --by "the human" >/dev/null 2>"$T/err"; eq "a parked bound is changed" 0 $?
+eq "  ... one parked-bound row, the new one" "4 1" "$(live | jq -r '[.run[] | select(.key == "parked-bound")] | "\(.[0].value) \(length)"')"
+bash "$RS" "${W[@]}" --run parked-bound 0 --by x >/dev/null 2>"$T/err"; eq "a parked bound that isn't a number from 1 to 99 is refused" 65 $?
+bash "$RS" "${W[@]}" --run parked-bound 4 --inferred "" --by x >/dev/null 2>"$T/err"; eq "--inferred with --run parked-bound still takes a sentence" 64 $?
 
 echo "== a unit parked on a decision, and a follow-up =="
 # Entry 4 is open, entry 5 settled; Feature 3 is held by worker-f3.
@@ -355,6 +371,33 @@ bash "$RS" "${W[@]}" --standing assignment --on "#12" --until lifted --what x --
 bash "$RS" "${W[@]}" --standing assignment --on "Feature 2" --what x --owner y >/dev/null 2>"$T/err"; eq "a roadmap feature isn't assigned work: refused by state-schema.jq" 65 $?
 bash "$RS" "${W[@]}" --standing assignment --on "acme/secret#4" --what x --owner y >/dev/null 2>"$T/err"; eq "an assignment naming a private repository is refused" 65 $?
 
+echo "== Work: two live holdings on one unit (shirabe#1588) =="
+SHARED=$(record_json roadmap plugin-system | jq -c --argjson a "$(holding worker-f2)" \
+    --argjson b "$(holding worker-f2b '{"unit": "Feature 2", "pull_request": ""}')" '.holdings = [$a, $b]')
+seed "$SHARED"
+bash "$RS" "${W[@]}" --work "Feature 2" --kind holding --who worker-f2 --next "build: waiting on the panel" >/dev/null 2>"$T/err"
+eq "the first holding's next step is recorded" 0 $?
+bash "$RS" "${W[@]}" --work "Feature 2" --kind holding --who worker-f2b --next "design: amend the design" >/dev/null 2>"$T/err"
+eq "the second holding's next step is recorded" 0 $?
+eq "Work rows for two live holdings on one unit don't overwrite each other" \
+    "worker-f2=build: waiting on the panel|worker-f2b=design: amend the design" \
+    "$(live | jq -r '[.work[] | select(.item == "Feature 2" and .kind == "holding") | "\(.who)=\(.next)"] | sort | join("|")')"
+bash "$RS" "${W[@]}" --work "Feature 2" --kind holding --who worker-f2 --next "build: fix round" >/dev/null 2>"$T/err"
+eq "  ... a holding's later write replaces only its own row" \
+    "worker-f2=build: fix round|worker-f2b=design: amend the design" \
+    "$(live | jq -r '[.work[] | select(.item == "Feature 2" and .kind == "holding") | "\(.who)=\(.next)"] | sort | join("|")')"
+H=$(bash "$RH" "${RM[@]}" 2>"$T/err")
+eq "  ... and the handover read gives each holding its own next step" "worker-f2=build: fix round|worker-f2b=design: amend the design" \
+    "$(printf '%s' "$H" | jq -r '[.workers[] | select(.unit == "Feature 2") | "\(.worker)=\(.next)"] | sort | join("|")')"
+printf '%s' "$H" | jq -e '[.gaps[].gap] | all(startswith("no-next-step") | not)' >/dev/null \
+    && ok "  ... with no next-step gap" || bad "  ... with no next-step gap" "$(printf '%s' "$H" | jq -c '.gaps')"
+bash "$RS" "${W[@]}" --done "Feature 2" --kind holding --who worker-f2b >/dev/null 2>"$T/err"
+eq "--done --kind holding --who is taken" 0 $?
+eq "  ... and removes only that holding's row" "worker-f2=build: fix round" \
+    "$(live | jq -r '[.work[] | select(.item == "Feature 2" and .kind == "holding") | "\(.who)=\(.next)"] | join("|")')"
+bash "$RS" "${W[@]}" --done "Feature 2" --kind holding --who worker-f2b >/dev/null 2>"$T/err"
+eq "  ... a second time is refused, no row" 65 $?
+
 echo "== the handover read =="
 seed "$TWO"
 H=$(bash "$RH" "${RM[@]}" 2>"$T/err"); eq "the read prints" 0 $?
@@ -380,10 +423,14 @@ eq "a holding's first Work row does, since its dispatch brief named the address"
     "$(bash "$RH" "${RM[@]}" | jq -r '[.gaps[].gap] | join(" ")')"
 bash "$RS" "${W[@]}" --told worker-f2 --by lane-v2 >/dev/null 2>&1
 bash "$RH" "${RM[@]}" --check >/dev/null 2>"$T/err"; eq "no gaps once each is told and has a next step" 0 $?
-# A merged holding (a Verified head, its Pull request cleared) is exempt.
+# A merged holding (a Verified head, its Pull request cleared) whose worker
+# has finished (its Claude job here stopped, shirabe#2080) is exempt.
+JD="$T/claude-f3/jobs" H3=0000ccc3
+mkdir -p "$JD/c3c3c3c3"
+jq -nc --arg n "worker_f3-$H3" '{name: $n, state: "done"}' > "$JD/c3c3c3c3/state.json"
 seed "$(printf '%s' "$TWO" | jq -c --arg s "$SHA_HEAD" '.holdings[1].verified_head = $s')"
 eq "a merged holding needs no next step" "no-arguments no-cap no-coordinator no-reports-to no-role no-next-step Feature 2" \
-    "$(bash "$RH" "${RM[@]}" | jq -r '[.gaps[].gap] | join(" ")')"
+    "$(DC_CLAUDE_HOME="$T/claude-f3" bash "$RH" "${RM[@]}" | jq -r '[.gaps[].gap] | join(" ")')"
 # PRD R15: a live holding whose leg names a request this host's store doesn't
 # hold (the run was imported here) holds the gate until its leg has an end.
 seed "$(printf '%s' "$TWO" | jq -c '.holdings[0].return_path = "leg req_1:deliver" | .holdings[1].return_path = "leg req_2:deliver"')"
@@ -511,6 +558,32 @@ bash "$RS" "${W[@]}" --done "Feature 3" >/dev/null 2>&1
 bash "$RS" "${W[@]}" --work "Feature 3" --kind holding --who worker-f3 --next "dispatched again" >/dev/null 2>"$T/err"
 eq "a holding's first Work row for a pending worker records it told, not both" "worker-f3|" "$(run_rows told)|$(run_rows pending)"
 gate; eq "  ... and the gate holds only on the untold one" "1 not-told worker-f2" "$G"
+
+echo "== missing: a worker niwa lists no instance for =="
+bash "$RS" "${W[@]}" --missing worker-f2 >/dev/null 2>"$T/err"; eq "--missing without --by is usage" 64 $?
+bash "$RS" "${W[@]}" --missing worker-f2 --by lane-v4 >/dev/null 2>"$T/err"; eq "--missing records a worker" 0 $?
+eq "  ... as a missing row" "worker-f2 lane-v4" \
+    "$(live | jq -r '.run[] | select(.key == "missing") | "\(.value) \(.set_by)"')"
+eq "  ... told as a missing entry" "missing|niwa on this host listed no instance for worker-f2, so it can't be told the coordinator's address, lane-v4: recorded missing by lane-v4." \
+    "$(entries | jq -r 'last | "\(.kind)|\(.text)"')"
+gate; eq "  ... the gate passes the missing worker" "0 " "$G"
+eq "  ... and the handover read names it missing" '["worker-f2"]|worker-f2:true worker-f3:false' \
+    "$(bash "$RH" "${RM[@]}" | jq -r '"\(.missing | tojson)|" + ([.workers[] | "\(.worker):\(.missing // false)"] | join(" "))')"
+bash "$RS" "${W[@]}" --missing worker-f2 --by lane-v4 >/dev/null 2>"$T/err"; eq "  ... not twice" 65 $?
+grep -q 'already recorded missing' "$T/err" && ok "  ... saying so" || bad "  ... saying so" "$(cat "$T/err")"
+bash "$RS" "${W[@]}" --pending worker-f2 --by lane-v4 >/dev/null 2>"$T/err"; eq "--pending refuses a worker already missing" 65 $?
+bash "$RS" "${W[@]}" --missing worker-f3 --by lane-v4 >/dev/null 2>"$T/err"; eq "--missing refuses a worker already told" 65 $?
+bash "$RS" "${W[@]}" --pending worker-f4 --by lane-v4 >/dev/null 2>&1
+bash "$RS" "${W[@]}" --missing worker-f4 --by lane-v4 >/dev/null 2>"$T/err"; eq "--missing refuses a worker already pending" 65 $?
+bash "$RS" "${W[@]}" --told worker-f2 --by lane-v4 >/dev/null 2>"$T/err"; eq "--told for a missing worker" 0 $?
+eq "  ... turns its missing row into a told one" "worker-f3 worker-f2|" "$(run_rows told)|$(run_rows missing)"
+bash "$RS" "${W[@]}" --missing worker-f5 --by lane-v4 >/dev/null 2>&1
+bash "$RS" "${W[@]}" --run coordinator lane-v5 --by lane-v5 >/dev/null 2>"$T/err"; eq "clear: a new address is set over a missing row" 0 $?
+eq "  ... clearing every told, pending and missing row" "||" "$(run_rows told)|$(run_rows pending)|$(run_rows missing)"
+bash "$RS" "${W[@]}" --missing worker-f3 --by lane-v5 >/dev/null 2>&1
+bash "$RS" "${W[@]}" --done "Feature 3" >/dev/null 2>&1
+bash "$RS" "${W[@]}" --work "Feature 3" --kind holding --who worker-f3 --next "dispatched again" >/dev/null 2>"$T/err"
+eq "a holding's first Work row for a missing worker records it told, not both" "worker-f3|" "$(run_rows told)|$(run_rows missing)"
 eq "no write in this suite reached GitHub" "" "$(gh_writes)"
 
 echo "== a write's koto calls don't grow with the entries (shirabe#1283) =="
@@ -807,6 +880,142 @@ eq "  ... its row blank in On, Until, Owner and Relayed by, and its entry kind r
 rule_case "R25. an unknown kind is still usage, 64" 64 "--standing takes pause, go-ahead, approval, answer, assignment or rule" --standing rumour --what x --owner y
 rule_case "  ... and an event row with no --owner" 64 "Usage" --standing approval --what x
 
+echo "== a decision Source: the owner's verified standing answer, read through the koto stand-in =="
+# testdata/standing-rules/cited/ holds koto's answers for the owner's answers,
+# each reading verified: director-a 000000000004 Yes to a question carrying
+# the standing mark, whose Yes sets the rule "Merge nothing after Friday
+# noon."; manager-a 000000000005 to one carrying none; to the same marked
+# question, director-a 000000000006 No (an option setting no rule),
+# 000000000007 Yes reversed by a verified reversal, 000000000008 Yes koto
+# refused after the fence, 000000000009 Yes koto no longer counts,
+# 000000000010 Yes a later answer replaced, 000000000012 Yes an asserted
+# reversal names, and manager-a 000000000014 Yes given in a manager;
+# director-a 000000000011 Yes to a standing question stored before options
+# carried a rule; and director-a 000000000013, a session's settle.
+mkdir -p "$KOTO_STORE/decisions" && cp -R "$SD/cited/." "$KOTO_STORE/decisions/"
+RULE_YES="Merge nothing after Friday noon."
+rule_case "a decision citing the owner's verified answer to an unmarked question is refused, 65, as inferred" 65 \
+    "refused: standing.s4: the Source cites a decision that reads inferred, not owner-said" \
+    --standing rule --what "Use SQLite for the build cache." --source "decision manager-a 000000000005"
+rule_case "  ... and one citing a decision koto doesn't hold, as unreadable" 65 \
+    "refused: standing.s4: the Source cites a decision that reads unreadable, not owner-said" \
+    --standing rule --what "Use SQLite for the build cache." --source "decision manager-a 000000000009"
+rule_case "  ... naming koto's own why for it" 65 "(koto can't read the decision: koto exited 2 (decisions show))" \
+    --standing rule --what "Use SQLite for the build cache." --source "decision manager-a 000000000009"
+# Only the chosen option's rule is the owner's word, and only while koto
+# reads the answer in effect and governing.
+rule_case "the owner's No to the marked question is refused, 65: the option sets no rule" 65 \
+    "reads inferred, not owner-said; only the owner's verified answer to a question marked standing, choosing an option whose rule the What says, is cited, so write the row as inferred (the option the owner chose sets no rule)" \
+    --standing rule --what "$RULE_YES" --source "decision director-a 000000000006"
+rule_case "  ... and so is the owner's Yes to a standing question whose option stores no rule" 65 "(the option the owner chose sets no rule)" \
+    --standing rule --what "From now on, the lane that lands a change writes its release note." --source "decision director-a 000000000011"
+rule_case "the owner's Yes cited with the question's own text as its What is refused, 65" 65 "(the row's What isn't the rule the chosen option sets)" \
+    --standing rule --what "From now on, merge nothing after Friday noon." --source "decision director-a 000000000004"
+rule_case "the owner's Yes koto refused after the fence is refused, 65" 65 "(koto reads the answer refused, never in effect)" \
+    --standing rule --what "$RULE_YES" --source "decision director-a 000000000008"
+rule_case "  ... one koto no longer counts" 65 "(the answer no longer governs its question" \
+    --standing rule --what "$RULE_YES" --source "decision director-a 000000000009"
+rule_case "  ... one a later answer replaced" 65 "(the answer no longer governs its question" \
+    --standing rule --what "$RULE_YES" --source "decision director-a 000000000010"
+rule_case "  ... one a verified reversal reversed, as no longer in effect" 65 \
+    "the Source cites the owner's answer koto reads reversed, no longer in effect" \
+    --standing rule --what "$RULE_YES" --source "decision director-a 000000000007"
+rule_case "  ... and one an asserted reversal names" 65 "the Source cites the owner's answer koto reads reversed, no longer in effect" \
+    --standing rule --what "$RULE_YES" --source "decision director-a 000000000012"
+rule_case "a session's settle noting the owner is refused, 65, as a session's decision" 65 \
+    "reads unreadable, not owner-said; only the owner's verified answer to a question marked standing, choosing an option whose rule the What says, is cited, so write the row as inferred (a session's decision, not a person's" \
+    --standing rule --what "Use SQLite for the build cache." --source "decision director-a 000000000013"
+bash "$RS" "${W[@]}" --standing rule --what "$RULE_YES" --source "decision director-a 000000000004" >/dev/null 2>"$T/err"
+eq "a decision citing the owner's verified Yes to a question marked standing, its What the option's rule, is written" "0 s4 decision director-a 000000000004" \
+    "$? $(live | jq -r '.standing[-1] | "\(.standing) \(.source)"')"
+: > "$KOTO_STORE/calls"
+bash "$RS" "${RM[@]}" --rules --id s4 > "$T/cited.out" 2>"$T/err"
+eq "  ... and --rules reads it owner-said, in force, nothing to confirm, pointing at the decision" \
+    "0 owner-said in-force false director-a 000000000004" "$? $(jq -r '"\(.class) \(.status) \(.confirm) \(.pointer.decision)"' "$T/cited.out")"
+eq "  ... through read calls alone: decisions show, then decisions content read of the answer's question" \
+    "decisions show director-a 000000000004|decisions content read sid-worker-a/000000000002" \
+    "$(grep '^decisions' "$KOTO_STORE/calls" | tr '\n' '|' | sed 's/|$//')"
+bash "$RS" "${RM[@]}" --rules --counts > "$T/counts.out" 2>"$T/err"
+eq "  ... and --rules --counts counts it under owner-said, the two inferred rows and the Run rules row under inferred" \
+    "0 relayed 0|owner-said 1|dispatcher-said 0|inferred 3|skill-says 0|charter 1|unreadable 0" \
+    "$? $(tr '\n' '|' < "$T/counts.out" | sed 's/|$//')"
+bash "$RS" "${W[@]}" --standing rule --what "merge nothing after friday noon" --source "decision manager-a 000000000014" >/dev/null 2>"$T/err"
+eq "the owner's Yes given in a manager is written too, its What the rule under the normalized match" "0 s5 decision manager-a 000000000014" \
+    "$? $(live | jq -r '.standing[-1] | "\(.standing) \(.source)"')"
+
+echo "== decision rows read one way everywhere: --rules, --counts, the caps and the handover =="
+# Rows citing what the writer refuses, put in the record as a record written
+# before these checks could hold them: s6 the owner's No (inferred), s7 the
+# reversed Yes (owner-said, superseded), s8 the Yes an asserted reversal
+# names, s9 a session's settle (unreadable), s10 a decision koto doesn't hold
+# (unreadable), beside s4 and s5, the owner's Yes in director and in manager.
+jq -c --arg w "$RULE_YES" '. + [
+    ("director-a 000000000006", "director-a 000000000007", "director-a 000000000012", "director-a 000000000013", "manager-a 000000000099")
+    | {standing: "", kind: "rule", on: "", until: "", what: $w, owner: "", relayed_by: "", set: "2026-11-21T10:00Z", source: "decision \(.)"}]
+    | to_entries | map(.value + {standing: (if .value.standing == "" then "s\(.key + 1)" else .value.standing end)})' "$SK" > "$T/cited-rows.json"
+put_standing "$T/cited-rows.json"
+: > "$KOTO_STORE/calls"
+bash "$RS" "${RM[@]}" --rules --id s4 --id s5 --id s6 --id s7 --id s8 --id s9 --id s10 > "$T/cited-all.out" 2>"$T/err"
+eq "--rules reads each cited decision once, across two sessions" \
+    "0 decisions show director-a 000000000004|decisions show director-a 000000000006|decisions show director-a 000000000007|decisions show director-a 000000000012|decisions show director-a 000000000013|decisions show manager-a 000000000014|decisions show manager-a 000000000099" \
+    "$? $(grep '^decisions show' "$KOTO_STORE/calls" | LC_ALL=C sort | tr '\n' '|' | sed 's/|$//')"
+eq "  ... each row's class, status and confirm" \
+    "s4 owner-said in-force false|s5 owner-said in-force false|s6 inferred unconfirmed true|s7 owner-said superseded false|s8 owner-said in-force false|s9 unreadable unreadable false|s10 unreadable unreadable false" \
+    "$(jq -r '"\(.standing) \(.class) \(.status) \(.confirm)"' "$T/cited-all.out" | tr '\n' '|' | sed 's/|$//')"
+eq "  ... the superseded and the asserted rows their reversal, the others none" \
+    "s4 null|s5 null|s6 null|s7 verified Friday merges are fine again.|s8 asserted A relayed note says Friday merges are fine.|s9 null|s10 null" \
+    "$(jq -r '"\(.standing) \(if .reversal == null then "null" else "\(.reversal.standing) \(.reversal.reason)" end)"' "$T/cited-all.out" | tr '\n' '|' | sed 's/|$//')"
+eq "  ... and why tells the session's decision from the one koto can't read" \
+    "s6 the option the owner chose sets no rule|s9 a session's decision, not a person's: no session's decision is the owner's word|s10 koto can't read the decision: koto exited 2 (decisions show)" \
+    "$(jq -r 'select(.why != null) | "\(.standing) \(.why)"' "$T/cited-all.out" | tr '\n' '|' | sed 's/|$//')"
+printf '%s\n' '{"schema":"niwa.authority.check/v1","state":"bound","grant":[{"authority":"merge-pr","sources":["dispatch"]}],"level":"supervised"}' > "$T/niwa.answer"
+(cd "$T/inst/repo" && CLAUDE_CODE_SESSION_ID=$GSID bash "$RS" "${RM[@]}" --rules --id s4 --id s5 --id s6 --id s7 --id s8 --id s9 --id s10) > "$T/cited-bound.out" 2>"$T/err"
+eq "under a bound answer, the owner's Yes in director and in manager stand under the grant; the inferred, superseded, asserted and unreadable rows don't" \
+    "0 s4:true s5:true s6:false s7:false s8:false s9:false s10:false" \
+    "$? $(jq -r '"\(.standing):\(.under_session_grant)"' "$T/cited-bound.out" | tr '\n' ' ' | sed 's/ $//')"
+printf '%s\n' '{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}' > "$T/niwa.answer"
+rm -f "$T/niwa.calls"
+bash "$RS" "${RM[@]}" --rules --counts > "$T/cited-counts.out" 2>"$T/err"
+eq "--rules --counts counts each decision row in the class --rules gives it" \
+    "0 relayed 0|owner-said 4|dispatcher-said 0|inferred 4|skill-says 0|charter 1|unreadable 2" \
+    "$? $(tr '\n' '|' < "$T/cited-counts.out" | sed 's/|$//')"
+: > "$KOTO_STORE/calls"
+H=$(bash "$RH" "${RM[@]}" 2>"$T/err")
+eq "the handover reads the cited decisions as --rules does, once each" 7 "$(grep -c '^decisions show' "$KOTO_STORE/calls")"
+eq "  ... and lists the inferred rows awaiting confirmation, the superseded row and the asserted one, each with its reversal" \
+    "awaiting-confirmation:s1,s3,s6 superseded:s7=verified asserted-reversal:s8=asserted authorized-by:" \
+    "$(printf '%s' "$H" | jq -r '[.rule_lists[] | "\(.list):\([.rows[] | .standing + (if .reversal then "=\(.reversal.standing)" else "" end)] | join(","))"] | join(" ")')"
+# The inferred cap counts a decision row its facts read inferred: 57 bare
+# inferred rows beside s1 and s3 make 59, and the No row (s6) makes the 60th
+# only when its decision is read, which every write now does.
+jq -c '. + [range(57) | {standing: "s\(. + 11)", kind: "rule", on: "", until: "", what: "Keep lane \(.) apart.", owner: "", relayed_by: "",
+    set: "2026-11-21T11:00Z", source: "inferred"}]' "$T/cited-rows.json" > "$T/cited-cap.json"
+put_standing "$T/cited-cap.json"
+bash "$RS" "${RM[@]}" --rules --counts > "$T/cap-counts.out" 2>"$T/err"
+eq "with 57 more inferred rows the Standing section reads 60 inferred, the No row among them, 61 with the Run rules row" "inferred 61" "$(grep '^inferred ' "$T/cap-counts.out")"
+rule_case "  ... and a new inferred row is refused at the inferred cap, 65" 65 \
+    "the record holds 60 inferred rule rows, the most it keeps; confirm or end one first" \
+    --standing rule --what "Keep one more lane apart." --source inferred
+rm -rf "$KOTO_STORE/decisions"
+
+echo "== a brief line saying the owner ruled comes in as inferred =="
+# A line in a brief that reports an owner's ruling is the brief's text, not
+# the owner's answer: the intake takes it as an `inferred brief` row, which
+# --rules reads inferred, to confirm, and never under the grant.
+seed "$TWO"
+mkdir -p "$T/ruled"
+printf '## Decisions already made\n\n- The owner ruled: merge nothing after Friday noon.\n' > "$T/ruled/brief.md"
+RSUM=$(shasum -a 256 < "$T/ruled/brief.md" | cut -d' ' -f1)
+bash "$RS" "${W[@]}" --host briefs:ruled "$T/ruled/brief.md" --host briefs-digest:ruled "sha256:$RSUM" >/dev/null 2>"$T/err" \
+    && bash "$RS" "${W[@]}" --intake ruled --by coord >/dev/null 2>"$T/err"
+eq "the intake takes the line" "0 s1 inferred brief ruled sha256:$RSUM" "$? $(live | jq -r '.standing[-1] | "\(.standing) \(.source)"')"
+printf '%s\n' '{"schema":"niwa.authority.check/v1","state":"bound","grant":[{"authority":"merge-pr","sources":["dispatch"]}],"level":"supervised"}' > "$T/niwa.answer"
+(cd "$T/inst/repo" && CLAUDE_CODE_SESSION_ID=$GSID bash "$RS" "${RM[@]}" --rules --id s1) > "$T/ruled.out" 2>"$T/err"
+eq "  ... and --rules reads it inferred, to confirm, never under a bound answer's grant" "0 inferred unconfirmed true false []" \
+    "$? $(jq -r '"\(.class) \(.status) \(.confirm) \(.under_session_grant) \(.session_allows | tojson)"' "$T/ruled.out")"
+printf '%s\n' '{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}' > "$T/niwa.answer"
+rm -f "$T/niwa.calls"
+
 echo "== --inferred: a worked-out reports-to or cap and its rule row =="
 # The design's Decision 5: --inferred goes only with --run reports-to and
 # --run cap, once and not empty, a usage error (64) made before anything is
@@ -878,6 +1087,33 @@ rule_case "  ... a record/host with no briefs:<label> is refused, 65" 65 \
 rule_case "  ... and so is one naming a relative path" 65 "record/host names no brief briefs:rel" --intake rel --by x
 rule_case "  ... a key naming a missing file exits 2, naming the label alone" 2 "cannot read the brief gone" --intake gone --by x
 grep -qF "$T/intake" "$T/err" && bad "  ... its stderr never names the path" "$(cat "$T/err")" || ok "  ... its stderr never names the path"
+
+echo "== briefs-digest:<label>: the digest the opener records beside a brief =="
+# coordinate-open.sh --brief writes briefs:<label> and briefs-digest:<label>
+# in one --host write; the intake refuses a brief whose contents no longer
+# match the recorded digest, and one over 262144 bytes.
+BHK="$KOTO_STORE/context/$SR/record/host"
+seed "$TWO"
+BSUM=$(shasum -a 256 < "$T/intake/brief.md" | cut -d' ' -f1)
+bash "$RS" "${W[@]}" --host briefs:worker "$T/intake/brief.md" --host briefs-digest:worker "sha256:$BSUM" >/dev/null 2>"$T/err"
+eq "a brief's path and its digest are written in one --host write" "0 $T/intake/brief.md sha256:$BSUM" \
+    "$? $(jq -r '.["briefs:worker"]' "$BHK") $(jq -r '.["briefs-digest:worker"]' "$BHK")"
+rule_case "  ... a digest that isn't sha256:<64 hex> is refused, 65" 65 "briefs-digest:worker takes sha256:<64 hex>" \
+    --host briefs-digest:worker "sha256:$DA64"0
+rule_case "  ... and so is a digest key with a label -x" 65 "refused" --host briefs-digest:-x "sha256:$DA64"
+bash "$RS" "${W[@]}" --intake worker --by coord >/dev/null 2>"$T/err"
+eq "  ... the intake takes the brief whose digest matches" 0 "$?"
+printf '%s' "$(jq -c --arg p "$T/intake/brief.md" '.["briefs:moved"] = $p | .["briefs-digest:moved"] = "sha256:'"$DA64"'"' "$BHK")" \
+    | koto context add "$SR" record/host
+rule_case "  ... and refuses one whose contents changed after it was recorded, 65" 65 \
+    "the brief briefs:moved changed after it was recorded" --intake moved --by coord
+grep -qF "$T/intake" "$T/err" && bad "  ... its stderr never names the path" "$(cat "$T/err")" || ok "  ... its stderr never names the path"
+head -c 262145 /dev/zero | tr '\0' a > "$T/intake/big.md"
+printf '%s' "$(jq -c --arg p "$T/intake/big.md" '.["briefs:big"] = $p' "$BHK")" | koto context add "$SR" record/host
+rule_case "  ... a brief over 262144 bytes is refused, 65" 65 "the brief briefs:big is larger than 262144 bytes" --intake big --by coord
+bash "$RS" "${W[@]}" --host briefs:worker "$T/intake/brief.md" >/dev/null 2>"$T/err"
+eq "  ... a --host briefs:<label> write without its digest drops that label's digest alone" "0 null sha256:$DA64" \
+    "$? $(jq -r '.["briefs-digest:worker"] // "null"' "$BHK") $(jq -r '.["briefs-digest:moved"] // "null"' "$BHK")"
 
 echo "== --rule-files: the start's rules rows, and the lists it refuses =="
 DA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -1025,5 +1261,82 @@ eq "  ... keeping the long deferral whole" 61000 "$(live | jq -r '.deferrals[0].
 bash "$RS" "${RM[@]}" --list > "$T/list" 2>"$T/err"
 eq "  ... and --list reads it back" "0 director" "$? $(jq -r '.run[] | select(.key == "role") | .value' "$T/list")"
 eq "no role write reached GitHub" "" "$(gh_writes)"
+
+echo "== --successor: the pending successor's Run row =="
+# The row a successor dispatch writes (dispatch-worker.sh --successor): its
+# value grammar, the moves each status takes from the row as read, the entry
+# naming the brief and the role, the clear, and --run successor refused.
+DAY=$(date -u +%Y-%m-%d)
+PRED=coordinate-roadmap-plugin-system-20260925T070000Z
+succ_of() { live | jq -c '[(.run // [])[] | select(.key == "successor") | {value, set_by}]'; }
+seed "$(printf '%s' "$TWO" | jq -c '.run = [{key: "role", value: "manager", set_by: "the human", set: "2026-09-26T08:00Z"}]')"
+SNAP=$(session_snapshot "$SR")
+bash "$RS" "${W[@]}" --run successor "dispatching plugin-system-successor-1 $DAY" --by "$PRED" >/dev/null 2>"$T/err"
+eq "--run successor is a usage error" 64 $?
+bash "$RS" "${W[@]}" --successor pending plugin-system-successor-1 --by "$PRED" >/dev/null 2>"$T/err"
+eq "--successor with a status it doesn't take is a usage error" 64 $?
+bash "$RS" "${W[@]}" --successor dispatching plugin-system-successor-1 >/dev/null 2>"$T/err"
+eq "--successor without --by is a usage error" 64 $?
+bash "$RS" "${W[@]}" --successor dispatching Plugin_Successor --by "$PRED" >/dev/null 2>"$T/err"
+eq "--successor with a topic outside the grammar is refused" 65 $?
+bash "$RS" "${W[@]}" --successor dispatching plugin-system-successor-1 --by "the human" >/dev/null 2>"$T/err"
+eq "--successor set by something that isn't a run is refused" 65 $?
+bash "$RS" "${W[@]}" --successor dispatched plugin-system-successor-1 --by "$PRED" >/dev/null 2>"$T/err"
+eq "dispatched with no row is refused" 65 $?
+grep -q 'the successor row reads nothing' "$T/err" && ok "  ... naming the row as it stands" || bad "  ... naming the row as it stands" "$(cat "$T/err")"
+eq "  ... and none of them writes anything" "$SNAP" "$(session_snapshot "$SR")"
+bash "$RS" "${W[@]}" --successor dispatching plugin-system-successor-1 --by "$PRED" >/dev/null 2>"$T/err"
+eq "dispatching with no row is written" 0 $?
+eq "  ... one row, its value and Set by" "[{\"value\":\"dispatching plugin-system-successor-1 $DAY\",\"set_by\":\"$PRED\"}]" "$(succ_of)"
+eq "  ... told as an entry naming the topic, the brief and the role" \
+    "Run successor dispatching plugin-system-successor-1 $DAY set by $PRED: the brief .niwa/dispatch-briefs/plugin-system-successor-1.md, role manager." \
+    "$(entries | jq -r '.[-1].text')"
+bash "$RS" "${RM[@]}" --list > "$T/list" 2>"$T/err"
+eq "  ... and --list reads it back" "0 dispatching plugin-system-successor-1 $DAY" "$? $(jq -r '.run[] | select(.key == "successor") | .value' "$T/list")"
+SNAP=$(session_snapshot "$SR")
+bash "$RS" "${W[@]}" --successor dispatching plugin-system-successor-2 --by "$PRED" >/dev/null 2>"$T/err"
+eq "a second dispatching while one is pending is refused" 65 $?
+bash "$RS" "${W[@]}" --successor dispatched plugin-system-successor-2 --by "$PRED" >/dev/null 2>"$T/err"
+eq "dispatched under another topic is refused" 65 $?
+bash "$RS" "${W[@]}" --successor stranded plugin-system-successor-1 --by "$PRED" >/dev/null 2>"$T/err"
+eq "stranded from dispatching is refused" 65 $?
+eq "  ... and none of them writes anything" "$SNAP" "$(session_snapshot "$SR")"
+bash "$RS" "${W[@]}" --successor dispatched plugin-system-successor-1 --by "$PRED" >/dev/null 2>"$T/err"
+eq "dispatched from dispatching of the same topic is written" "0 [{\"value\":\"dispatched plugin-system-successor-1 $DAY\",\"set_by\":\"$PRED\"}]" "$? $(succ_of)"
+eq "  ... its entry naming the brief and the role" \
+    "Run successor dispatched plugin-system-successor-1 $DAY set by $PRED: the brief .niwa/dispatch-briefs/plugin-system-successor-1.md, role manager." \
+    "$(entries | jq -r '.[-1].text')"
+bash "$RS" "${W[@]}" --successor stranded plugin-system-successor-1 --by "$PRED" >/dev/null 2>"$T/err"
+eq "stranded from dispatched is written" "0 [{\"value\":\"stranded plugin-system-successor-1 $DAY\",\"set_by\":\"$PRED\"}]" "$? $(succ_of)"
+eq "  ... its entry naming the row" "Run successor stranded plugin-system-successor-1 $DAY set by $PRED." "$(entries | jq -r '.[-1].text')"
+bash "$RS" "${W[@]}" --successor dispatching plugin-system-successor-1 --by "$PRED" >/dev/null 2>"$T/err"
+eq "a new attempt under the stranded row's topic is refused" 65 $?
+bash "$RS" "${W[@]}" --successor dispatching plugin-system-successor-2 --by "$PRED" >/dev/null 2>"$T/err"
+eq "a new attempt under a new topic replaces the stranded row" "0 [{\"value\":\"dispatching plugin-system-successor-2 $DAY\",\"set_by\":\"$PRED\"}]" "$? $(succ_of)"
+bash "$RS" "${W[@]}" --successor dispatch-failed plugin-system-successor-2 --by "$PRED" >/dev/null 2>"$T/err"
+eq "dispatch-failed from dispatching is written" "0 [{\"value\":\"dispatch-failed plugin-system-successor-2 $DAY\",\"set_by\":\"$PRED\"}]" "$? $(succ_of)"
+bash "$RS" "${W[@]}" --successor dispatching plugin-system-successor-3 --by "$PRED" >/dev/null 2>"$T/err"
+eq "a dispatch-failed row takes a new attempt under a new topic" 0 $?
+bash "$RS" "${W[@]}" --successor clear --by "the successor" >/dev/null 2>"$T/err"
+eq "clear removes the row" "0 []" "$? $(succ_of)"
+eq "  ... told as an entry" "Run successor dispatching plugin-system-successor-3 $DAY cleared by the successor." "$(entries | jq -r '.[-1].text')"
+SNAP=$(session_snapshot "$SR")
+OUT=$(bash "$RS" "${W[@]}" --successor clear --by "the successor" 2>"$T/err")
+eq "clear with no row exits 0, printing nothing" "0 " "$? $OUT"
+eq "  ... and writes nothing" "$SNAP" "$(session_snapshot "$SR")"
+# Rows no writer here makes, put in the session's key as a newer or broken
+# plugin's would be.
+seed "$TWO"
+jq -nc --arg d "$DAY" '[{key: "successor", value: "dispatched x-successor \($d)", set_by: "a", set: "2026-09-26T08:00Z"},
+    {key: "successor", value: "dispatched y-successor \($d)", set_by: "a", set: "2026-09-26T08:00Z"}]' | koto context add "$SR" record/run
+bash "$RS" "${RM[@]}" --list >/dev/null 2>"$T/err"
+eq "a record with two successor rows is refused" 65 $?
+grep -q 'the successor row is used twice' "$T/err" && ok "  ... naming the row" || bad "  ... naming the row" "$(cat "$T/err")"
+seed "$TWO"
+printf '%s' '[{"key":"successor","value":"pending x-successor 2026-09-26","set_by":"a","set":"2026-09-26T08:00Z"}]' | koto context add "$SR" record/run
+bash "$RS" "${RM[@]}" --list >/dev/null 2>"$T/err"
+eq "a successor row outside its grammar is refused" 65 $?
+grep -q 'a successor row is' "$T/err" && ok "  ... naming the grammar" || bad "  ... naming the grammar" "$(cat "$T/err")"
+eq "no successor write reached GitHub" "" "$(gh_writes)"
 
 done_tests state-stored-set_test

@@ -1,47 +1,152 @@
 #!/usr/bin/env bash
-# run-suites.sh -- run shell suites in turn and fail when any of them failed.
+# run-suites.sh -- run shell suites and fail when any of them failed.
 #
-# The plain steps of .github/workflows/check-koto-entry-floor.yml call this
-# with their suite lists, so the rule below lives in one place. Every suite
-# runs, whatever the ones before it did, so one run reports every failing
-# suite. A suite fails when it exits non-zero, or when its output says
-# "command not found": a missing command prints that to stderr and the suite
-# carries on, so a case built on it can pass having checked nothing
-# (shirabe#1330). skills/coordinate/scripts/run-tests.sh holds /coordinate's
-# suites to the same rule.
+# Two forms. Both run every suite whatever the ones before it did, so one run
+# reports every failing suite, and both run through scripts/lib/suite-run.sh,
+# which holds the rules: a suite fails when it exits non-zero, or when its
+# output says "command not found" (shirabe#1330); each suite's output is
+# printed whole in its own `::group::`; each failed suite gets one
+# `::error title=<suite>::` line; and the run ends with a table of suite,
+# result and seconds, appended to GITHUB_STEP_SUMMARY's file or printed.
+# skills/coordinate/scripts/run-tests.sh holds /coordinate's suites to the
+# same rules through the same library.
 #
-# Usage: bash scripts/run-suites.sh <suite>...
-# Exit codes: 0 every suite passed; 1 a suite failed; 2 usage.
+# run-suites.sh <suite>...
+#   Runs each named suite with `bash`, from the caller's directory. The plain
+#   steps of .github/workflows/check-koto-entry-floor.yml call this with
+#   their suite lists. With SUITE_SLICE=i/n set (a CI matrix job), only slice
+#   i of the named suites runs, chosen by scripts/lib/suite-slice.sh and
+#   balanced by the cost table SUITE_SLICE_COSTS names, if any; the n slices
+#   together run every suite once, and the closing count line names the
+#   slice. Unset or empty, every suite runs.
+#
+# run-suites.sh --list <file>
+#   Runs the entries of a suite list, `name | events | paths | flags |
+#   command` per line, each command with `bash -o pipefail -c` from the
+#   repository root.
+#   The library's header has the format and the runner environment:
+#   SUITE_EVENT leaves out entries for other events, SUITE_READY other than 1
+#   skips `ready-only` entries, SUITE_BASE skips entries no changed path
+#   reaches, and SUITE_SLICE takes a slice of the entries. A malformed line
+#   or a repeated name is refused before anything runs.
+#
+# run-suites.sh --list <file> --report-not-run
+#   Runs nothing. For a job whose setup step failed before the runner step:
+#   writes the table with every suite the run would have had as `not run`,
+#   prints `::error title=setup::`, and exits 1.
+#
+# Both forms take SUITE_JOBS, the number of suites run at once (default 1,
+# which keeps list order). In a list, an entry flagged `alone` runs after the
+# others with nothing else running.
+#
+# Exit codes: 0 every suite passed or was skipped; 1 a suite failed (or
+# --report-not-run); 2 usage, a list the runner refuses, or a SUITE_SLICE,
+# cost table, SUITE_EVENT or SUITE_JOBS it refuses.
 set -uo pipefail
 
-if [ "$#" -eq 0 ]; then
+usage() {
     echo "usage: run-suites.sh <suite>..." >&2
+    echo "       run-suites.sh --list <file> [--report-not-run]" >&2
     exit 2
+}
+
+[ "$#" -gt 0 ] || usage
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=scripts/lib/suite-run.sh
+. "$HERE/lib/suite-run.sh"
+SUITE_RUN_LABEL=run-suites
+# A stopped run (a job that hit its time limit, a cancelled one) still writes
+# its table, so the job's summary says which suites ended and which did not
+# run. Nothing is written when the signal comes before a suite is queued.
+stopped() {
+    suite_run_stop
+    [ "$SR_COUNT" -eq 0 ] || suite_run_summary
+}
+trap 'stopped; exit 143' TERM
+trap 'stopped; exit 130' INT
+
+if [ "$1" = "--list" ]; then
+    [ "$#" -ge 2 ] || usage
+    LIST=$2
+    shift 2
+    NOT_RUN=0
+    for arg in "$@"; do
+        case "$arg" in
+            --report-not-run) NOT_RUN=1 ;;
+            *) usage ;;
+        esac
+    done
+    suite_run_load_list "$LIST" || exit 2
+    # The list's path from the repository root, as a diff names it: a change
+    # to the list itself has to run every entry.
+    ROOT=$(cd "$HERE/.." && pwd -P)
+    LIST_DIR=$(cd "$(dirname "$LIST")" && pwd -P) || exit 2
+    LIST_REL=""
+    case "$LIST_DIR/" in
+        "$ROOT"/*) LIST_REL="${LIST_DIR#"$ROOT"}/$(basename "$LIST")"; LIST_REL=${LIST_REL#/} ;;
+    esac
+    cd "$ROOT" || exit 2
+    if [ "$NOT_RUN" = 1 ]; then
+        # Neither the base nor the draft state is read here: a suite that
+        # would have been skipped did not run either, and `not run` is the
+        # honest result for both. The event and the slice still pick the
+        # entries, since those are the suites this job would have had.
+        SUITE_BASE=""
+        SUITE_READY=1
+        suite_run_select "$ROOT" "$LIST_REL" >/dev/null || exit 2
+        suite_run_mark_not_run
+        suite_run_summary
+        echo "::error title=setup::a setup step failed, so none of the $SR_TOTAL suites of $LIST ran"
+        exit 1
+    fi
+    suite_run_select "$ROOT" "$LIST_REL" || exit 2
+    rc=0
+    suite_run_execute || rc=$?
+    [ "$rc" -le 1 ] || exit 2
+    suite_run_summary
+    echo "run-suites: $SR_RAN of $SR_TOTAL suites ran, $SR_SKIPPED skipped${SUITE_SLICE:+ (slice $SUITE_SLICE)}"
+    if [ -n "$SR_FAILED" ]; then
+        echo "run-suites: failed: $SR_FAILED"
+        exit 1
+    fi
+    exit 0
 fi
 
-T=$(mktemp -d "${TMPDIR:-/tmp}/run-suites.XXXXXX") || { echo "run-suites: no temporary directory" >&2; exit 1; }
-trap 'rm -rf "$T"' EXIT
+TOTAL=$#
+# This job's slice of the named suites, one per line; the whole list when no
+# slice is set.
+SELECTED=$(printf '%s\n' "$@" | bash "$HERE/lib/suite-slice.sh" run-suites.sh) || exit $?
 
-failed=
-for t in "$@"; do
-    echo "== $t"
-    bash "$t" >"$T/out" 2>&1
-    st=$?
-    cat "$T/out"
-    bad=0
-    if [ $st -ne 0 ]; then
-        echo "run-suites: $t exited $st"
-        bad=1
-    fi
-    if grep -q 'command not found' "$T/out"; then
-        echo "run-suites: $t ran a command that isn't on PATH:"
-        grep 'command not found' "$T/out" | sed 's/^/    /'
-        bad=1
-    fi
-    [ $bad -eq 0 ] || failed="$failed $t"
+# One suite path per line; split on newlines only, with globbing off for the
+# split so a path is taken as written.
+OLD_IFS=$IFS
+IFS='
+'
+set -f
+for t in $SELECTED; do
+    suite_run_add "$t" - "$t"
 done
-echo "run-suites: $# suites"
-if [ -n "$failed" ]; then
-    echo "run-suites: failed:$failed"
+IFS=$OLD_IFS
+set +f
+
+# The slice is this runner's: a suite that is itself a runner sees none, so
+# nothing is sliced twice.
+run_suite() {
+    suite_run_direct env -u SUITE_SLICE -u SUITE_SLICE_COSTS bash "$2"
+}
+SUITE_RUN_EXEC=run_suite
+
+rc=0
+suite_run_execute || rc=$?
+[ "$rc" -le 1 ] || exit 2
+suite_run_summary
+if [ -n "${SUITE_SLICE:-}" ]; then
+    echo "run-suites: $SR_RAN of $TOTAL suites (slice $SUITE_SLICE)"
+else
+    echo "run-suites: $SR_RAN suites"
+fi
+if [ -n "$SR_FAILED" ]; then
+    echo "run-suites: failed: $SR_FAILED"
     exit 1
 fi

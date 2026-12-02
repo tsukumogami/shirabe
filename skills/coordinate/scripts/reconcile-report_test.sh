@@ -9,6 +9,8 @@
 # name reaches the report; an imported run's facts (record.import) reach the
 # header and one sentence naming the source session, workspace and template
 # hash (PRD R14 names them in every report up), and a malformed one is dropped.
+# The facts' chain ({start, back_to}) reaches the report unrendered, only
+# when well formed, and facts without one give a report without the key.
 # The record line (docs/designs/DESIGN-coordinator-named-roles.md, Decision 3):
 # the line mode prints it from {session, host, address, role}, with the
 # address clause only for an address that differs from the session, matching
@@ -20,6 +22,7 @@
 # Usage: bash skills/coordinate/scripts/reconcile-report_test.sh
 # Exit codes: 0 all pass; 1 a failure.
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 S="$HERE/reconcile-report.sh"
@@ -157,10 +160,34 @@ check_next "merged -> drop"              "$(holding a "[$(pr MERGED "$VH")]")" "
 # A confirmed merge clears the Pull request cell and keeps the row and its
 # Verified head until teardown (the shirabe#490 comment): a restart reads it
 # as merged and waiting for teardown, not as a pull request that appeared.
-MAT=$(holding mt "[$(jq -nc '{kind: "appeared", status: "ok", prs: [{number: 12, url: "https://github.com/acme/widgets/pull/12", state: "MERGED"}], read_at: "t"}'),$(host found)]" '{"pull_request": ""}')
+# Its worker has finished: every Claude job of it on this host has stopped
+# (the host fact's stopped) or, for a leg-bound holding, its leg is resolved.
+APM=$(jq -nc '{kind: "appeared", status: "ok", prs: [{number: 12, url: "https://github.com/acme/widgets/pull/12", state: "MERGED"}], read_at: "t"}')
+MAT=$(holding mt "[$APM,$(host found | jq -c '.stopped = true')]" '{"pull_request": ""}')
 check_next "a merged row awaiting teardown -> tear down" "$MAT" "merged; tear down its worker, which removes the row"
 facts "[$MAT]" | report | jq -e '.holdings[0].state == "merged" and (.changes == []) and ([.table[] | select(.session == "mt")] == [])' >/dev/null \
   && ok "a merged row awaiting teardown is no change and has no table row" || bad "a merged row awaiting teardown is no change and has no table row" "$(facts "[$MAT]" | report | jq -c '{h: .holdings[0], changes, table}')"
+# shirabe#2080: the same pair on a holding whose worker is live (it goes on to
+# its unit's next pull request) is not waiting for teardown. It is listed in
+# Where things stand, waited on, and its merged pull request is no news.
+MLV=$(holding ml "[$APM,$(host found | jq -c '.stopped = false')]" '{"pull_request": ""}')
+check_next "a merged row whose worker is live -> wait on it" "$MLV" "wait on worker"
+facts "[$MLV]" | report | jq -e '.holdings[0].state == "merged; worker still live" and (.changes == [])
+    and ([.table[] | select(.session == "ml") | .kind] == ["Ongoing"])' >/dev/null \
+  && ok "a merged row whose worker is live is listed as Ongoing and is no change" || bad "a merged row whose worker is live is listed as Ongoing and is no change" "$(facts "[$MLV]" | report | jq -c '{h: .holdings[0], changes, table}')"
+MLW=$(facts "[$MLV]" | render | sed -n '/^## Where things stand$/,/^$/p')
+case "$(grep 'unit ml' <<<"$MLW")" in
+    *'wait on worker'*) ok "  ... and the rendered Where things stand table has its row" ;;
+    *) bad "  ... and the rendered Where things stand table has its row" "$(facts "[$MLV]" | render)" ;;
+esac
+MNS=$(holding mn "[$APM,$(host found)]" '{"pull_request": ""}')
+check_next "a merged row whose worker isn't known to have stopped -> wait on it" "$MNS" "wait on worker"
+LEGR=$(jq -nc '{kind: "leg", status: "ok", disposition: "resolved", source: "promoted", result: "success at done", read_at: "t"}')
+MLG=$(holding mg "[$APM,$(host found),$LEGR]" '{"pull_request": "", "return_path": "leg req-1:deliver"}')
+check_next "a merged leg-bound row whose leg is resolved -> tear down" "$MLG" "merged; tear down its worker, which removes the row"
+LEGO=$(jq -nc '{kind: "leg", status: "ok", disposition: "bound", source: null, result: "", read_at: "t"}')
+MLO=$(holding mo "[$APM,$(host found | jq -c '.stopped = true'),$LEGO]" '{"pull_request": "", "return_path": "leg req-1:deliver"}')
+check_next "a merged leg-bound row whose leg is still open -> wait on it" "$MLO" "wait on worker"
 OPN=$(holding op "[$(jq -nc '{kind: "appeared", status: "ok", prs: [{number: 12, url: "https://github.com/acme/widgets/pull/12", state: "OPEN"}], read_at: "t"}'),$(host found)]" '{"pull_request": "", "verified_head": ""}')
 facts "[$OPN]" | report | jq -e '.changes | any(.what == "pull request appeared")' >/dev/null \
   && ok "an open pull request on a row with none is still reported as appeared" || bad "an open pull request on a row with none is still reported as appeared" "$(facts "[$OPN]" | report | jq -c '.changes')"
@@ -339,7 +366,7 @@ out=$(facts "[$HELD]" | report)
 printf '%s' "$out" | jq -e '.holdings[0].phase == "held" and .holdings[0].next_code == "held" and ([.waiting[].topic] == ["th"]) and ([.not_verified[] | select(.what | test("phase"))] | length) == 0' >/dev/null \
   && ok "a held holding is verified and waits on the human, not on its worker" || bad "a held holding is verified and waits on the human" "$out"
 r=$(facts "[$HELD]" | render)
-grep -q "| Ready to merge | unit th | \`th\` | \\[#1\\](https://github.com/acme/widgets/pull/1) | held; .*| verified; merge stopped by a hold in the record (the land check names it)" <<<"$r" \
+grep -q "| Ready to merge | unit th | \`th\` | \\[#1\\](https://github.com/acme/widgets/pull/1) | held; .*| checks passed; merge stopped by a hold in the record (the land check names it)" <<<"$r" \
   && ok "the held line says a hold in the record stops the merge" || bad "the held line says the merge is withheld" "$(facts "[$HELD]" | render | grep th)"
 HELDM=$(holding tm "[$(pr MERGED "$VH")]" '{"phase":"held"}')
 facts "[$HELDM]" | report | jq -e '.holdings[0].next_code == "teardown" and (.waiting | length) == 0' >/dev/null \
@@ -384,6 +411,81 @@ grep -q '^| Ongoing | .* | `tc` | .* | with me: re-dispatch or drop |' <<<"$dt" 
   && ok "a closed pull request's holding is Ongoing, with me: re-dispatch or drop" || bad "a closed pull request's holding is Ongoing" "$dt"
 [ "$(printf '%s\n' "$dt" | grep -c '^| Blocked on you |')" = 1 ] \
   && ok "Blocked on you holds only the escalation to a person" || bad "Blocked on you holds only the escalation to a person" "$dt"
+
+echo "== koto's view of the owner's questions =="
+# An entry held by a question carries no Recommendation (its options are
+# koto's), and koto's reads of its question, the owed answers and the
+# standing answer rows reach the table (shirabe#2306).
+QID=raiser-a/000000000002
+qf() { jq -nc --argjson open "$1" --arg o "${2:-}" '{kind: "question", status: "ok", open: $open, outcome: $o, read_at: "2026-09-27T09:59:30Z"}'; }
+QNV='{"kind":"question","status":"not_verified","reason":"timed out after 8s","read_at":"2026-09-27T09:59:30Z"}'
+qdec() { jq -nc --arg id "$QID" --arg r "${2-}" --arg rs "${3-because}" --argjson k "$1" \
+    '[{decision: "6", question: "Keep the old flag?", recommendation: $r, reason: $rs, target: "a person", identity: $id, koto: $k}]'; }
+qtable() { facts '[]' | jq -c --argjson d "$1" '.decisions = $d' | render | sed -n '/^## Where things stand$/,/^$/p'; }
+
+t=$(qtable "$(qdec "$(qf true)" "" "")")
+grep -qF "| Blocked on you | Keep the old flag? | N/A | N/A | decide | options and recommendation in question \`$QID\` |" <<<"$t" \
+  && ok "a held entry with no recommendation names its question, with no empty option" \
+  || bad "a held entry with no recommendation names its question, with no empty option" "$t"
+grep -q 'recommended: ,' <<<"$t" && bad "no recommendation cell renders an empty option" "$t" || ok "no recommendation cell renders an empty option"
+t=$(qtable "$(qdec "$(qf true)" "  " "")")
+grep -qF "| decide | options and recommendation in question \`$QID\` |" <<<"$t" \
+  && ok "  ... and so does one whose recommendation is only spaces" \
+  || bad "  ... and so does one whose recommendation is only spaces" "$t"
+t=$(qtable "$(qdec "$(qf true)" "" "the owner asked for it")")
+grep -qF "options and recommendation in question \`$QID\`, because the owner asked for it |" <<<"$t" \
+  && ok "  ... and adds its reason when it has one" || bad "  ... and adds its reason when it has one" "$t"
+t=$(qtable "$(qdec "$(qf true)" "keep" "it is cheap")")
+grep -qF '| decide | recommended: keep, because it is cheap |' <<<"$t" \
+  && ok "  ... and an entry with a recommendation keeps it" || bad "  ... and an entry with a recommendation keeps it" "$t"
+
+for o in withdrawn answered settled; do
+    t=$(qtable "$(qdec "$(qf false "$o")")")
+    if ! grep -q '^| Blocked on you |' <<<"$t" \
+        && grep -qF "| Ongoing | Keep the old flag? | N/A | N/A | closed in koto ($o) | the record settles it at its next decision step |" <<<"$t"; then
+        ok "a blocked row whose question koto shows $o leaves Blocked on you"
+    else
+        bad "a blocked row whose question koto shows $o leaves Blocked on you" "$t"
+    fi
+done
+
+t=$(facts '[]' | jq -c --argjson d "$(qdec "$QNV" keep r)" '.decisions = $d' | render)
+grep -qF "| Blocked on you | Keep the old flag? | N/A | N/A | decide; koto not read (timed out after 8s) | recommended: keep, because r |" <<<"$t" \
+  && grep -qF -e "- question \`$QID\`: koto not read: timed out after 8s" <<<"$t" \
+  && ok "a timed-out koto read leaves the row as it was, marked unknown and not verified" \
+  || bad "a timed-out koto read leaves the row as it was, marked unknown and not verified" "$t"
+
+SA=$(jq -nc --arg id "$QID" --argjson k "$(qf true)" '[{identity: $id, what: ("owner chose keep for " + $id), owed: false, koto: $k}]')
+t=$(facts '[]' | jq -c --argjson a "$SA" '.answers = $a' | render)
+grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | answered here, still open in koto; nothing retries it |" <<<"$t" \
+  && ok "a standing answer row whose cited question is still open in koto is reported" \
+  || bad "a standing answer row whose cited question is still open in koto is reported" "$t"
+SA2=$(printf '%s' "$SA" | jq -c '.[0].owed = true')
+t=$(facts '[]' | jq -c --argjson a "$SA2" '.answers = $a' | render)
+grep -q 'nothing retries it' <<<"$t" && bad "  ... but not when an owed-answer row retries it" "$t" || ok "  ... but not when an owed-answer row retries it"
+SA3=$(printf '%s' "$SA" | jq -c --argjson k "$(qf false answered)" '.[0].koto = $k')
+t=$(facts '[]' | jq -c --argjson a "$SA3" '.answers = $a' | render)
+grep -q "answer to \`$QID\`" <<<"$t" && bad "  ... nor when koto holds the answer" "$t" || ok "  ... nor when koto holds the answer"
+SA4=$(printf '%s' "$SA" | jq -c --argjson k "$QNV" '.[0].koto = $k')
+t=$(facts '[]' | jq -c --argjson a "$SA4" '.answers = $a' | render)
+grep -qF -e "- answer to \`$QID\`: koto not read: timed out after 8s" <<<"$t" \
+  && ok "  ... and an unread one is not verified, never read as answered" || bad "  ... and an unread one is not verified" "$t"
+
+OW() { jq -nc --arg id "$QID" --argjson f "$1" '[{identity: $id, row: {item: $id, kind: "owed-answer", who: "coord-x",
+        next: "nothing to do: your answer (keep) is kept and will be recorded when koto answers; tries 3, last koto_timeout", updated: "2026-09-27T09:00"}, fact: $f}]'; }
+t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"owed","tries":4,"cause":"koto_timeout","read_at":"t"}')" '.owed_answers = $o' | render)
+grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recorded in koto (tries 4, last koto_timeout) | nothing to do: your answer (keep) is kept and will be recorded when koto answers; tries 3, last koto_timeout |" <<<"$t" \
+  && ok "an owed answer whose retry keeps failing stays owed and is shown" \
+  || bad "an owed answer whose retry keeps failing stays owed and is shown" "$t"
+t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"recorded","read_at":"t"}')" '.owed_answers = $o' | render)
+grep -q "^| Ongoing | answer to" <<<"$t" && bad "an owed answer recorded by this pass leaves the table" "$t" \
+  || { grep -qF -e "- answer to \`$QID\`: recorded in koto by this pass" <<<"$t" \
+        && ok "an owed answer recorded by this pass leaves the table and is told" \
+        || bad "an owed answer recorded by this pass leaves the table and is told" "$t"; }
+t=$(facts '[]' | jq -c --argjson o "$(OW "$QNV")" '.owed_answers = $o' | render)
+grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recorded in koto; koto not read (timed out after 8s) |" <<<"$t" \
+  && ok "an owed answer whose retry wasn't read stays owed, marked unknown" \
+  || bad "an owed answer whose retry wasn't read stays owed, marked unknown" "$t"
 
 echo "== what the human reads =="
 # A pull request is a link, a worker is inline code, and no commit hash
@@ -524,6 +626,85 @@ Scope: injected"; do
 done
 printf '%s' "$REP" | "$BASH" "$S" md --record-line >/dev/null 2>&1; rl_eq "  ... and a --record-line with no value" 64 $?
 printf '%s' "$REP" | "$BASH" "$S" json --record-line "$LINE3" >/dev/null 2>&1; rl_eq "json takes no --record-line (64)" 64 $?
+
+echo "== the chain facts (shirabe#1548) =="
+# chain_report <chain-json>: the report's chain key, or `absent`.
+chain_report() { facts '[]' | jq -c --argjson c "$1" '.chain = $c' | report | jq -c 'if has("chain") then .chain else "absent" end'; }
+got=$(chain_report '{"start":"2026-09-20T08:00:00Z","back_to":"2026-09-21T07:30"}')
+[ "$got" = '{"start":"2026-09-20T08:00:00Z","back_to":"2026-09-21T07:30"}' ] \
+  && ok "the facts' chain reaches the report as given" || bad "the facts' chain reaches the report as given" "$got"
+got=$(chain_report '{"start":"2026-09-26T08:00:00Z","back_to":null,"extra":1}')
+[ "$got" = '{"start":"2026-09-26T08:00:00Z","back_to":null}' ] \
+  && ok "  ... a null back_to too, and nothing beyond start and back_to" || bad "  ... a null back_to too, and nothing beyond start and back_to" "$got"
+got=$(facts '[]' | report | jq -c 'if has("chain") then .chain else "absent" end')
+[ "$got" = '"absent"' ] && ok "facts with no chain give a report with no chain key" || bad "facts with no chain give a report with no chain key" "$got"
+for c in '{"start":null,"back_to":null}' '{"start":"2026-09-26T08:00:00Z","back_to":5}' '"2026-09-26T08:00:00Z"'; do
+    got=$(chain_report "$c")
+    [ "$got" = '"absent"' ] && ok "a malformed chain is dropped: $c" || bad "a malformed chain is dropped: $c" "$got"
+done
+got=$(facts '[]' | jq -c '.chain = {start: "2026-09-26T08:00:00Z", back_to: null}' | render)
+grep -q '2026-09-26T08:00:00Z' <<< "$got" \
+  && bad "the chain is not rendered" || ok "the chain is not rendered"
+
+echo "== the Run successor row =="
+# succ_facts <read row> <fact-json|null> [pending-json]
+succ_facts() {
+    facts '[]' | jq -c --arg r "$1" --argjson f "$2" --argjson p "${3:-null}" '.successor = {row: $r, fact: $f, pending: $p}'
+}
+SFACT() { jq -nc --arg st "$1" --arg b "$2" --arg n "$3" --argjson s "$4" --arg ss "${5:-}" --arg l "${6:-}" --arg r "${7:-}" \
+    '{kind: "successor", status: $st, before: $b, now: $n, settled: $s, session: $ss, listing: $l, reason: $r, read_at: "2026-09-27T09:59:30Z"}'; }
+SPEND() { jq -nc --arg r "$1" --arg ss "${2:-}" --arg m "$3" '{row: $r, status: ($r | split(" ")[0]), topic: ($r | split(" ")[1]), session: $ss, sentence: $m}'; }
+BASE=$(facts '[]' | report)
+eq_s() { [ "$2" = "$3" ] && ok "$1" || bad "$1" "want: $2
+got:  $3"; }
+eq_s "facts with no successor give the report they gave before" "$BASE" "$(facts '[]' | jq -c 'del(.successor)' | report)"
+eq_s "  ... and no successor key" null "$(facts '[]' | report | jq -c '.successor')"
+
+# pmsg <run> <row> <listing> [<session>]: the sentence dispatch-worker.sh's
+# exit 12 prints, from dispatch-common.sh itself.
+pmsg() { bash -c '. "$1" && shift && dc_successor_pending_msg "$@"' _ "$HERE/dispatch-common.sh" "$@"; }
+MSG=$(pmsg coord "dispatched succ-one 2026-09-26" listed succ-one-1a2b)
+DMSG=$(pmsg coord "dispatching succ-one 2026-09-26" unlisted)
+UMSG=$(pmsg coord "dispatched succ-one 2026-09-26" unread)
+eq_s "the listed sentence names the listed session" 1 "$(printf '%s' "$MSG" | grep -cF 'session `succ-one-1a2b` listed')"
+eq_s "the unconfirmed sentence names the --successor command and the topic" 1 \
+    "$(printf '%s' "$DMSG" | grep -cF 'run `dispatch-worker.sh --session coord --successor` again with successor_input.json naming `succ-one`')"
+eq_s "the unread sentence says the listing couldn't be read, never dispatch-failed or stranded" "1 0" \
+    "$(printf '%s' "$UMSG" | grep -c "the listing couldn't be read, so whether its session is live isn't known") $(printf '%s' "$UMSG" | grep -c 'dispatch-failed or stranded')"
+got=$(succ_facts "dispatching succ-one 2026-09-26" "$(SFACT ok "dispatching succ-one 2026-09-26" "dispatched succ-one 2026-09-26" true succ-one-1a2b listed)" \
+    "$(SPEND "dispatched succ-one 2026-09-26" succ-one-1a2b "$MSG")" | report)
+eq_s "a settled row is a change, recorded then live" \
+    '{"topic":"succ-one","what":"successor row","recorded":"dispatching succ-one 2026-09-26","live":"dispatched succ-one 2026-09-26","grade":"measured"}' \
+    "$(printf '%s' "$got" | jq -c '.changes[] | select(.what == "successor row") | del(.written)')"
+eq_s "a row still pending gets the successor key" \
+    "{\"row\":\"dispatched succ-one 2026-09-26\",\"status\":\"dispatched\",\"topic\":\"succ-one\",\"session\":\"succ-one-1a2b\",\"line\":\"Successor pending: $MSG\"}" \
+    "$(printf '%s' "$got" | jq -c '.successor')"
+md=$(printf '%s' "$got" | render)
+eq_s "the text prints the line right after the Scope line" "Successor pending: $MSG" \
+    "$(printf '%s\n' "$md" | grep -A1 '^Scope: ' | sed -n 2p)"
+eq_s "  ... and the change under Changed since then" 1 \
+    "$(printf '%s\n' "$md" | grep -c 'the Run successor row settled: record said `dispatching succ-one 2026-09-26`, now `dispatched succ-one 2026-09-26`')"
+
+got=$(succ_facts "dispatching succ-one 2026-09-26" "$(SFACT ok "dispatching succ-one 2026-09-26" "dispatching succ-one 2026-09-26" false "" unlisted)" \
+    "$(SPEND "dispatching succ-one 2026-09-26" "" "$DMSG")" | report)
+eq_s "an unconfirmed dispatching row names the command to run again" "Successor pending: $DMSG" "$(printf '%s' "$got" | jq -r '.successor.line')"
+eq_s "  ... and a row left as it was is no change" 0 "$(printf '%s' "$got" | jq '[.changes[] | select(.what == "successor row")] | length')"
+
+got=$(succ_facts "dispatched succ-one 2026-09-26" "$(SFACT ok "dispatched succ-one 2026-09-26" "stranded succ-one 2026-11-25" true "" unlisted)" | report)
+eq_s "a row settled stranded is a change and no pending line" "1 null" \
+    "$(printf '%s' "$got" | jq -c '"\([.changes[] | select(.what == "successor row")] | length) \(.successor)"' -r)"
+eq_s "  ... and the text has no Successor pending line" 0 "$(printf '%s' "$got" | render | grep -c '^Successor pending:')"
+
+got=$(succ_facts "dispatched succ-one 2026-09-26" "$(SFACT not_verified "dispatched succ-one 2026-09-26" "dispatched succ-one 2026-09-26" false "" unread "the listing couldn't be read (niwa list); nothing written")" \
+    "$(SPEND "dispatched succ-one 2026-09-26" "" "$UMSG")" | report)
+eq_s "a settle that failed is not verified, with its reason" \
+    '{"what":"the Run successor row'"'"'s settle","reason":"the listing couldn'"'"'t be read (niwa list); nothing written","raw":null}' \
+    "$(printf '%s' "$got" | jq -c '.not_verified[] | select(.what | startswith("the Run successor"))')"
+eq_s "  ... and the row still gets its pending line" "Successor pending: $UMSG" "$(printf '%s' "$got" | jq -r '.successor.line')"
+eq_s "  ... and it does not block the pass" "$(facts '[]' | report | jq -c '.waiting')" "$(printf '%s' "$got" | jq -c '.waiting')"
+got=$(succ_facts "dispatched succ-one 2026-09-26" null "$(SPEND "dispatched succ-one 2026-09-26" "" "$UMSG")" | report)
+eq_s "a settle that never ran is no change and no not-verified entry" "0 0" \
+    "$(printf '%s' "$got" | jq -r '"\([.changes[] | select(.what == "successor row")] | length) \([.not_verified[] | select(.what | startswith("the Run successor"))] | length)"')"
 
 echo "== purity =="
 EMPTYBIN=$(mktemp -d) || exit 1

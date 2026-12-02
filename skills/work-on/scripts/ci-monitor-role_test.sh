@@ -143,6 +143,9 @@ stub_gates() {
             if (gate == "fix_green" || gate == "tests_counted") { print "        command: \"exit 0\""; next }
             # The leak gate of the probe passes, as it does for a run in no arm.
             if (gate == "probe_value_absent") { print "        command: \"exit 0\""; next }
+            # The hosted-twin re-check passes, as it does for any run that
+            # did not resolve to hosted CI under VERIFICATION=auto.
+            if (gate == "hosted_twins") { print "        command: \"exit 0\""; next }
         }
         { print }
     '
@@ -171,6 +174,12 @@ $(stub_gates "$block" "${3:-0}" "${4:-0}" "${5:-0}")
 $(stub_gates "$CI_PASS_COUNTING" "${3:-0}" "${4:-0}" "${5:-0}")
   cascade_entry:
     terminal: true
+  hosted_record:
+    terminal: true
+  implementation:
+    terminal: true
+  verification:
+    terminal: true
   done:
     terminal: true
   done_blocked:
@@ -186,6 +195,15 @@ Stand-in for pr_creation.
 
 ## ci_monitor
 Green CI routes on the gates; submit ci_outcome only while CI fails.
+
+## hosted_record
+Stub terminal for the hosted-of-record read, which a run with no record never reaches.
+
+## implementation
+Stub terminal for ci_pass_counting's test_gap edges, which no case here takes.
+
+## verification
+Stub terminal for the hosted-twin re-check's way back, which a run with its twins never takes.
 
 ## ci_pass_counting
 Counts the pass, then routes on is_root.

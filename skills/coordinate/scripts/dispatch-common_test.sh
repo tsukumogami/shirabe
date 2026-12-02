@@ -103,6 +103,11 @@ no  "flag: --koto-leg never listed" dc_flag_allowed scope --koto-leg=r:scope
 no  "flag: --upstream never listed" dc_flag_allowed scope --upstream
 no  "flag: coordinate allows none"  dc_flag_allowed coordinate --auto
 no  "flag: with whitespace"         dc_flag_allowed deliver '--auto x'
+yes "flag: work-on takes a partial delivery" dc_flag_allowed work-on --delivery=partial
+yes "flag: work-on takes a one-token reason" dc_flag_allowed work-on --delivery-reason=step-1-of-2:validator-side
+no  "flag: work-on takes no other delivery"  dc_flag_allowed work-on --delivery=closes
+no  "flag: a reason needs a value"           dc_flag_allowed work-on --delivery-reason=
+no  "flag: a reason holding whitespace"      dc_flag_allowed work-on '--delivery-reason=step 1 of 2'
 
 # The target visibility an entry point requires, from a stand-in table: a
 # row without the field reads as any, and a value outside the three is an
@@ -370,6 +375,18 @@ dc_unit_matches "#6001" "$T/pick-big.json"; eq "unit matches: a unit pick didn't
 printf 'not json\n' > "$T/pick-bad.json"
 dc_unit_matches "#1" "$T/pick-bad.json"; eq "unit matches: a file that isn't pick_facts' JSON is 2" 2 $?
 
+# --- a roadmap/v4 milestone owed its verdict ----------------------------------------
+# pick-facts.sh's facts on a roadmap/v4 roadmap where Milestone 2 depends on
+# Milestone 1, whose verdict is owed: Milestone 2 is free and its brief's unit
+# matches, while Milestone 1 has no form, so no brief for it renders.
+jq -n '{scope: "roadmap", host: "acme/widgets", units: [
+    {unit: "Milestone 1", number: 1, title: "Loader", done: true, takes_work: false, blocked: false, verdict_owed: true, landed: null},
+    {unit: "Milestone 2", number: 2, title: "Registry", done: false, takes_work: true, blocked: false, verdict_owed: false, landed: null}]}' > "$T/pick-v4.json"
+dc_unit_matches "Milestone 2: Registry" "$T/pick-v4.json"; eq "unit matches: v4, the dependent of an owed milestone" 0 $?
+dc_unit_matches "Milestone 2" "$T/pick-v4.json"; eq "unit matches: v4, ... by its tag too" 0 $?
+dc_unit_matches "Milestone 1" "$T/pick-v4.json"; eq "unit matches: v4, never the milestone owed its verdict" 1 $?
+dc_unit_matches "Milestone 1: Loader" "$T/pick-v4.json"; eq "unit matches: v4, ... nor its titled form" 1 $?
+
 # --- a finished job (shirabe#1182) -------------------------------------------------
 # Finished means the job's own state file reads done, stopped or failed and
 # the listing shows no live pid. The listing's state is never read: Claude
@@ -417,6 +434,203 @@ jstate 'not json'
 eq  "job: state file that isn't JSON" "the state file of job $JF is not readable JSON" "$(dc_job_finished "$CH" "$JF" '{}')"
 rm -f "$CH/jobs/$JF/state.json"
 eq  "job: no state file" "job $JF has no state file at $CH/jobs/$JF/state.json" "$(dc_job_finished "$CH" "$JF" '{}')"
+
+# --- dc_leg_field: the one accessor for a leg key's child, rebriefed and opened ---
+LK='{"request":"req-1","leg":"work-on","topic":"w","state":"open","child":"issue_7"}'
+eq  "leg field: reads child" issue_7 "$(dc_leg_field "$LK" child)"
+eq  "leg field: a field not set reads empty, exit 0" ":0" "$(dc_leg_field "$LK" rebriefed):$?"
+eq  "leg field: sets rebriefed and keeps the rest" '2026-09-26T10:00:00Z issue_7 open' \
+    "$(dc_leg_field "$LK" rebriefed 2026-09-26T10:00:00Z | jq -r '"\(.rebriefed) \(.child) \(.state)"')"
+eq  "leg field: a set value reads back" 2026-09-26T09:00:00Z "$(dc_leg_field "$(dc_leg_field "$LK" opened 2026-09-26T09:00:00Z)" opened)"
+OUT=$(dc_leg_field "$LK" bound_child 2>&1); RC=$?
+eq  "leg field: a field it doesn't know is refused: exit 2" 2 "$RC"
+eq  "  ... and stderr names it" "dispatch-common: dc_leg_field: bound_child is not a leg key field (child, rebriefed, opened)" "$OUT"
+dc_leg_field "$LK" child x >/dev/null 2>&1 && dc_leg_field "$LK" rebriefd x >/dev/null 2>&1
+eq  "leg field: a misspelled field is refused on write too" 2 "$?"
+dc_leg_field '["not","an","object"]' child >/dev/null 2>&1
+eq  "leg field: a key that isn't an object: exit 2" 2 "$?"
+dc_leg_field '{"child":7}' child >/dev/null 2>&1
+eq  "leg field: a field that isn't a string: exit 2" 2 "$?"
+# Every other coordinate script reaches those fields through dc_leg_field, so
+# a rename here can't leave a writer or a reader on the old name.
+DIRECT=$(cd "$HERE" && for f in *.sh *.jq; do
+    # No case here: bash 3.2 misreads a case pattern's `)` inside $( ).
+    if [[ $f == *_test.sh ]] || [ "$f" = dispatch-common.sh ]; then continue; fi
+    grep -nE '\.(child|rebriefed|opened)\b|[{,] *(child|rebriefed|opened) *[,}]' "$f" | grep -vE '^[0-9]+: *#' | sed "s#^#$f:#"
+done)
+eq  "leg field: no other script reads or writes child, rebriefed or opened directly" "" "$DIRECT"
+
+# --- a live, idle worker whose turn ended (shirabe#1594) ------------------------
+# A worker that ends its turn to wait for its coordinator gets a state file
+# reading done while its process lives on and `claude agents` lists it idle
+# with a pid. The probe reads the job's own listing row, so that live pid makes
+# it live; with no live pid listed the state file decides, as before.
+LH="$T/live-home"
+LJ=5c4608e3
+LN=$(printf 'feat_9-%s' 0c9c9c9c)
+mkdir -p "$LH/jobs/$LJ"
+jq -n --arg n "$LN" '{name: $n, state: "done", pid: null}' >"$LH/jobs/$LJ/state.json"
+LCLI="$T/claude-stub"
+LROWS="$T/claude-agents.json"
+printf '#!/usr/bin/env bash\n[ "$*" = "agents --json --all" ] || exit 1\n[ -f "%s.fail" ] && exit 1\ncat "%s"\n' \
+    "$LROWS" "$LROWS" >"$LCLI"
+chmod +x "$LCLI"
+live() { DC_CLAUDE_HOME="$LH" DC_CLAUDE_CLI="$LCLI" dc_session_live "" "" "$LN"; }
+jq -n --arg j "$LJ" --argjson p "$LIVE" '[{id: $j, status: "idle", state: "done", pid: $p}]' >"$LROWS"
+eq  "live: a done job listed idle with a live pid is live" \
+    "0 $LN is a running Claude job: job $LJ is still running (pid $LIVE)" "$(out=$(live); echo "$? $out")"
+jq -n --arg j "$LJ" --argjson p "$LIVE" '[{id: "0000ffff", status: "idle", pid: 1}, {id: $j, status: "busy", state: "working", pid: $p}]' >"$LROWS"
+eq  "live: ... found among other rows, busy" \
+    "0 $LN is a running Claude job: job $LJ is still running (pid $LIVE)" "$(out=$(live); echo "$? $out")"
+jq -n --arg j "$LJ" --argjson p "$DEAD" '[{id: $j, status: "idle", state: "done", pid: $p}]' >"$LROWS"
+eq  "live: a done job listed with a dead pid has finished" \
+    "1 $LN's Claude job $LJ has finished" "$(out=$(live); echo "$? $out")"
+jq -n --arg j "$LJ" '[{id: $j, state: "done"}]' >"$LROWS"
+eq  "live: a done job listed with no pid has finished" \
+    "1 $LN's Claude job $LJ has finished" "$(out=$(live); echo "$? $out")"
+jq -n '[{id: "0000ffff", status: "idle", pid: 1}]' >"$LROWS"
+eq  "live: a done job the listing doesn't show has finished" \
+    "1 $LN's Claude job $LJ has finished" "$(out=$(live); echo "$? $out")"
+printf 'not json' >"$LROWS"
+eq  "live: a listing that isn't JSON can't tell a done job finished" \
+    "2 $LN's Claude job $LJ reads finished by its state file, but the claude agents listing can't be read to check its pid" \
+    "$(out=$(live); echo "$? $out")"
+jq -n --arg j "$LJ" --argjson p "$LIVE" '[{id: $j, status: "idle", pid: $p}]' >"$LROWS"
+touch "$LROWS.fail"
+eq  "live: a listing that can't be read can't tell a done job finished" \
+    "2 $LN's Claude job $LJ reads finished by its state file, but the claude agents listing can't be read to check its pid" \
+    "$(out=$(live); echo "$? $out")"
+rm -f "$LROWS.fail"
+jq -n --arg n "$LN" '{name: $n, state: "working"}' >"$LH/jobs/$LJ/state.json"
+printf 'not json' >"$LROWS"
+eq  "live: a working job is live whatever the listing says" \
+    "0 $LN is a running Claude job: the state file of job $LJ reads working" "$(out=$(live); echo "$? $out")"
+
+
+# --- the successor row settled against niwa's listing --------------------------------
+#
+# dc_successor_settle reads the Run successor row through DC_RECORD_STATE
+# and the listing through NIWA. The stored set's stand-in keeps the row in a
+# file, so each --successor write moves it and is logged; STW_RC fails a
+# write. The niwa stand-in lists $SS/sessions.json, or fails with
+# $SS/list-fail.
+SS="$T/settle"
+mkdir -p "$SS/root"
+cat >"$SS/state.sh" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = --list ]; then
+    jq -nc --arg s "$(cat "$SS/row" 2>/dev/null)" '{run: (if $s == "" then [] else [{key: "successor", value: $s, set_by: "coord", set: "2026-09-26T08:00Z"}] end)}'
+    exit 0
+fi
+printf '%s\n' "$*" >>"$SS/writes.log"
+[ "${STW_RC:-0}" = 0 ] || { echo "state-stored-set: refused: the row as it stands" >&2; exit "$STW_RC"; }
+printf '%s %s 2026-11-25\n' "$4" "$5" >"$SS/row"
+EOF
+cat >"$SS/niwa" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = list ] || exit 64
+[ ! -f "$SS/list-fail" ] || exit 1
+cat "$SS/sessions.json"
+EOF
+chmod +x "$SS/state.sh" "$SS/niwa"
+export SS
+SET_S=succ_one-""1a2b3c4d
+# settle <row> <listed: yes|no|fail>: prints "<rc>|<stdout>|<row after>|<writes>"
+settle() {
+    rm -f "$SS/row" "$SS/writes.log" "$SS/list-fail"
+    [ -z "$1" ] || printf '%s\n' "$1" >"$SS/row"
+    case "$2" in
+        yes) printf '[{"name":"x","path":"/p","session_name":"%s"}]\n' "$SET_S" >"$SS/sessions.json" ;;
+        no) printf '[]\n' >"$SS/sessions.json" ;;
+        fail) : >"$SS/list-fail" ;;
+    esac
+    local out rc
+    out=$(DC_RECORD_STATE="$SS/state.sh" NIWA="$SS/niwa" dc_successor_settle coord "$SS/root" 2>"$SS/err"); rc=$?
+    printf '%s|%s|%s|%s' "$rc" "$out" "$(cat "$SS/row" 2>/dev/null)" "$(cat "$SS/writes.log" 2>/dev/null)"
+}
+TAB=$(printf '\t')
+eq  "settle: no row is left alone" "0|$TAB||" "$(settle "" yes)"
+eq  "settle: a dispatch-failed row is left alone" \
+    "0|dispatch-failed succ-one 2026-09-26$TAB|dispatch-failed succ-one 2026-09-26|" "$(settle "dispatch-failed succ-one 2026-09-26" no)"
+eq  "settle: a stranded row is left alone" \
+    "0|stranded succ-one 2026-09-26$TAB|stranded succ-one 2026-09-26|" "$(settle "stranded succ-one 2026-09-26" yes)"
+eq  "settle: a listed dispatching row is written dispatched" \
+    "0|dispatched succ-one 2026-11-25$TAB$SET_S|dispatched succ-one 2026-11-25|--session coord --successor dispatched succ-one --by coord" \
+    "$(settle "dispatching succ-one 2026-09-26" yes)"
+eq  "settle: an unlisted dispatching row is left alone" \
+    "0|dispatching succ-one 2026-09-26$TAB|dispatching succ-one 2026-09-26|" "$(settle "dispatching succ-one 2026-09-26" no)"
+eq  "settle: an unlisted dispatched row is written stranded" \
+    "0|stranded succ-one 2026-11-25$TAB|stranded succ-one 2026-11-25|--session coord --successor stranded succ-one --by coord" \
+    "$(settle "dispatched succ-one 2026-09-26" no)"
+eq  "settle: a listed dispatched row is left alone" \
+    "0|dispatched succ-one 2026-09-26$TAB$SET_S|dispatched succ-one 2026-09-26|" "$(settle "dispatched succ-one 2026-09-26" yes)"
+eq  "settle: a listing that can't be read writes nothing and returns 3" \
+    "3|dispatched succ-one 2026-09-26$TAB|dispatched succ-one 2026-09-26|" "$(settle "dispatched succ-one 2026-09-26" fail)"
+eq  "settle: ... for a dispatching row too" \
+    "3|dispatching succ-one 2026-09-26$TAB|dispatching succ-one 2026-09-26|" "$(settle "dispatching succ-one 2026-09-26" fail)"
+eq  "settle: ... and no row reads no listing" "0|$TAB||" "$(settle "" fail)"
+export STW_RC=65
+eq  "settle: a write the record refuses returns the writer's code" \
+    "65|dispatched succ-one 2026-09-26$TAB|dispatched succ-one 2026-09-26|--session coord --successor stranded succ-one --by coord" \
+    "$(settle "dispatched succ-one 2026-09-26" no)"
+eq  "settle: ... its reason on stderr" "state-stored-set: refused: the row as it stands" "$(cat "$SS/err")"
+export STW_RC=10
+eq  "settle: ... a refused confirm too, the row printed as read" \
+    "10|dispatching succ-one 2026-09-26$TAB$SET_S|dispatching succ-one 2026-09-26|--session coord --successor dispatched succ-one --by coord" \
+    "$(settle "dispatching succ-one 2026-09-26" yes)"
+unset STW_RC
+eq  "settle: a row that can't be read returns 2" "2" "$(DC_RECORD_STATE=/bin/false dc_successor_settle coord "$SS/root" >/dev/null 2>&1; echo $?)"
+
+# --- a stopped topic reads the listing row too (shirabe#2080) --------------------
+# dc_topic_stopped applies dc_session_live's listing-row pid check: a worker
+# whose state file reads done while the listing shows its live pid is not
+# stopped, so its holding stays in the live set.
+SH="$T/stop-home"
+SJ=$(printf '%s%s' 6d57 19f4)
+SN=$(printf 'stopq-%s%s' 1e2d 3c4b)
+mkdir -p "$SH/jobs/$SJ"
+jq -n --arg n "$SN" '{name: $n, state: "done"}' >"$SH/jobs/$SJ/state.json"
+stopped() { DC_CLAUDE_CLI="$LCLI" dc_topic_stopped "$SH" stopq; }
+jq -n --arg j "$SJ" --argjson p "$LIVE" '[{id: $j, status: "idle", state: "done", pid: $p}]' >"$LROWS"
+stopped; eq "stopped: a done job listed idle with a live pid is not stopped" 1 $?
+jq -n --arg j "$SJ" --argjson p "$DEAD" '[{id: $j, status: "idle", state: "done", pid: $p}]' >"$LROWS"
+stopped; eq "stopped: a done job listed with no live pid is stopped" 0 $?
+
+# --- an unreadable listing is a failed read, not an empty row (shirabe#2134) ----
+# A listing call that exits non-zero, runs past its 10-second deadline or
+# prints something other than a JSON array can't show the job's pid, so a job
+# whose state file reads done can't be called finished: dc_session_live can't
+# tell (2) and dc_topic_stopped doesn't call the topic stopped.
+UCLI="$T/claude-stub-unreadable"
+UMODE="$T/claude-stub-mode"
+printf '#!/usr/bin/env bash\ncase "$(cat "%s")" in\n  fail) exit 1 ;;\n  slow) exec sleep 30 ;;\n  object) printf "{\\"id\\": \\"x\\"}\\n" ;;\n  *) cat "%s" ;;\nesac\n' \
+    "$UMODE" "$LROWS" >"$UCLI"
+chmod +x "$UCLI"
+jq -n --arg n "$LN" '{name: $n, state: "done", pid: null}' >"$LH/jobs/$LJ/state.json"
+ulive() { DC_CLAUDE_HOME="$LH" DC_CLAUDE_CLI="$UCLI" dc_session_live "" "" "$LN"; }
+ustopped() { DC_CLAUDE_CLI="$UCLI" dc_topic_stopped "$SH" stopq; }
+for mode in fail slow object; do
+    case "$mode" in
+        fail) what="exits non-zero" ;;
+        slow) what="runs past its deadline" ;;
+        *) what="prints a JSON value that isn't an array" ;;
+    esac
+    printf '%s\n' "$mode" >"$UMODE"
+    eq  "unreadable: a done job whose listing $what can't be told live or finished" \
+        "2 $LN's Claude job $LJ reads finished by its state file, but the claude agents listing can't be read to check its pid" \
+        "$(out=$(ulive); echo "$? $out")"
+    ustopped; eq "unreadable: a done job whose listing $what is not stopped" 1 $?
+done
+printf 'rows\n' >"$UMODE"
+jq -n --arg j "$LJ" --argjson p "$LIVE" '[{id: $j, status: "idle", pid: $p}]' >"$LROWS"
+eq  "unreadable: the same job listed with a live pid is live" \
+    "0 $LN is a running Claude job: job $LJ is still running (pid $LIVE)" "$(out=$(ulive); echo "$? $out")"
+jq -n --arg j "$SJ" --argjson p "$LIVE" '[{id: $j, status: "idle", pid: $p}]' >"$LROWS"
+ustopped; eq "unreadable: the same topic listed with a live pid is not stopped" 1 $?
+jq -n --arg n "$LN" '{name: $n, state: "working"}' >"$LH/jobs/$LJ/state.json"
+printf 'fail\n' >"$UMODE"
+eq  "unreadable: a working job is live with the listing unreadable" \
+    "0 $LN is a running Claude job: the state file of job $LJ reads working" "$(out=$(ulive); echo "$? $out")"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

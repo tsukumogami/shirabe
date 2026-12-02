@@ -1,7 +1,7 @@
 # The State: Keys and Procedures
 
-What the record holds, and where it lives for each scope, are in
-`skills/coordinate/SKILL.md`. This file holds every key of the record's
+What the record holds, and where it lives for each scope, are below and in
+the template's `record_find` state. This file holds every key of the record's
 state, its JSON shape and its one writer, and the steps that open, update and
 close it. Load it when you open or update the record.
 
@@ -88,6 +88,7 @@ yourself with `koto context get <session> <key>`; never write one by hand.
 | `record/entries/<n>`, `record/posted/<n>` | the account, one entry each, and the URL of an outward entry's comment | `state-entry.sh` |
 | `record/archive/<n>` | `{n}`, the marker beside a `decisions` entry, so the archived rows are read without listing every entry | `state-entry.sh`; the legacy importer |
 | `legs/<request>/<leg>` | a worker leg (see Where State Lives) | `dispatch-worker.sh`, `wait-target.sh`, `reconcile-legs.sh` |
+| `coord/start_brief.json` | `{label, path, digest}`: the brief a fresh start was given with `--brief`, as the opener checked it, kept for the seed because a fresh run holds no record yet; not a record key, so a carry doesn't copy it | `coordinate-open.sh`, on a fresh start; read by `state-open.sh` after each seed it makes, which passes the stored label, path and digest unchanged to `state-stored-set.sh --host`, and that writes `record/host`'s `briefs:<label>` and `briefs-digest:<label>` |
 
 Any section key may also be written by the core's carry: `state-open.sh`
 seeding a new run or carrying a predecessor's state, `coordinate-open.sh`
@@ -125,16 +126,28 @@ core refuses one. Phase says whether a worker is scoping a unit whose
 scoping is the whole unit (`scoping`), scoping one whose
 execution waits on another feature landing (`scoping-ahead`), executing it, or
 holding a verified pull request whose merge a hold in the record stops (`held`).
-A row leaves Side effects once confirmed. Reversals only grow.
+A row leaves Side effects once confirmed. A merge row goes in the write that
+clears its holding's Pull request cell after the merge is confirmed at the
+row's head (`state-holding.sh`), and the record step checks it is gone.
+Reversals only grow.
 A Holdings row outlives its pull request's merge: a confirmed merge empties
 its `pull_request` and keeps its `verified_head`, and the row goes when the
 worker is torn down. A message-path worker whose unit you dispatch again
 after it went quiet is `stranded` (`state-holding.sh --strand`); its row
-goes once the unit's new worker is dispatched (`--retire`, which
-dispatch-worker.sh runs). A merged row also goes with `--retire`, at
+goes once the dispatch whose brief input names its topic in `continues` is
+dispatched (`--retire`, which dispatch-worker.sh runs). A dispatch with no
+`continues` takes no stranded row, so another topic's stranded row on the
+same unit stays until a dispatch names it. A merged row also goes with `--retire`, at
 destroy, once its teardown pass is done: one the pass tore down itself, or
 one torn down outside the pass (a removed pass), including one closed with no
-handoff comment, where the pass's entry stands in for the link. A `dispatch-failed` row, a launch that never
+handoff comment, where the pass's entry stands in for the link. A
+leg-bound row whose worker was removed outside the run before anything
+merged goes the same way (its verdict says `pr none`); `--retire` then
+abandons the leg's request and its entry says so. A row whose unit ended
+with no pull request (no branch, or a branch with nothing beyond its base,
+and a handoff comment on its issue) goes once its teardown pass is done,
+merged or not; a leg-bound one's request is abandoned with the handoff link
+as the rationale. A `dispatch-failed` row, a launch that never
 started, goes through `--retire` too once no worker exists for its topic
 (niwa lists no session and no unfinished Claude job carries it); its removal
 is told as an `entry` entry.
@@ -298,7 +311,7 @@ nothing else, sits in three more keys, `record/run`, `record/standing` and
 `record/work`, each once it has a row:
 
 ```json
-{"run": [{"key": "<arguments, cap, coordinator, told, pending, rules, briefs, friction, reports-to or role>",
+{"run": [{"key": "<arguments, cap, parked-bound, coordinator, told, pending, missing, rules, briefs, friction, reports-to, role or successor>",
           "value": "<the value>", "set_by": "<who set it>", "set": "<YYYY-MM-DDTHH:MMZ>"}],
  "standing": [{"standing": "<s<n>>", "kind": "<pause, go-ahead, approval, answer, assignment or rule>",
                "on": "<a pause's or go-ahead's scope, an assignment's unit, or empty>",
@@ -308,21 +321,25 @@ nothing else, sits in three more keys, `record/run`, `record/standing` and
                "set": "<YYYY-MM-DDTHH:MMZ>",
                "source": "<where its words come from; a rule row's always, left out when blank>"}],
  "work": [{"item": "<a holding's unit, a parked or follow-up unit, a milestone's tag, or what the work is>",
-           "kind": "<holding, local-agent, decision, follow-up, verdict-owed or rework>",
+           "kind": "<holding, local-agent, decision, follow-up, verdict-owed, rework or owed-answer>",
            "who": "<its worker, who does it, decision <n>, owner/repo#n, none, verdict <id> or failure <id>>",
            "next": "<what happens next>", "wakes": "<the holding's wakes so far; 0 otherwise>",
            "updated": "<YYYY-MM-DDTHH:MMZ>"}]}
 ```
 
 **Run** holds the run's arguments, the cap in force (the readers of the cap
-take it over the `--cap` the session was opened with), this coordinator's
+take it over the `--cap` the session was opened with), the parked bound in
+force when one was set (a `parked-bound` row, taken over `--parked-bound` the
+same way), this coordinator's
 address (its messaging address: the session name a worker can message, which
 may hold `_`, or a dispatch topic; never a session id, a path or an instance
 name), one `told` row per party
 that has been sent that address, and one `pending` row per worker that can't
 be sent it yet: its session is gone, but its instance is still there to be
-started again. A worker is never both told and pending (the record is refused
-if it is). A new address clears the `told` and `pending` rows. It also
+started again. A `missing` row is a worker niwa on this host listed no
+instance for, so it can't be sent the address at all. A worker is never both
+told and pending, nor missing and told or pending (the record is refused if
+it is). A new address clears the `told`, `pending` and `missing` rows. It also
 holds the crash set: `rules` and `briefs` rows (`<label> sha256:<64 hex>`, the
 digest of a file this coordinator ran with, one row per label, a second write
 replacing the first), a `friction` label, and `reports-to` (`<name>` or `<name>
@@ -341,7 +358,11 @@ entry names each label added, changed or removed. A failed write prints
 label is yours, through `--run rules`. A `briefs` row is the brief intake's:
 you record the brief's path with `--host briefs:<label> <path>`, and
 `--intake <label>` writes the row once it has taken the brief's lines (Rule
-rows, below). A session opened before the
+rows, below). Beside it, a `briefs-read` row (`<label> sha256:<64 hex>
+<c>/<n>`, one per label, with 0 < c < n) says how far a capped intake of that
+digest got: n is the brief's candidate count and c the first candidate it
+couldn't take. Only `--intake` writes and removes it; `--run briefs-read` is
+refused, exit 64. A session opened before the
 GitHub record was removed may also hold a `store session` row; it is kept as it
 is, and nothing writes a new `store` row (`state-stored-set.sh --run store` is
 refused, exit 65: `store` is no Run key it writes). Run also holds the run's
@@ -365,6 +386,35 @@ write. Its reader is `state-read.sh --session S --run`, which prints
 when the read fails. The handover read prints it as `role`, or null. Every
 worker's brief names that address as where to report, read from here by
 `scripts/dispatch-worker.sh`, which refuses a dispatch while it is missing.
+Run's last key is `successor`, one row at most: the successor this run
+dispatched with `dispatch-worker.sh --session <run> --successor` and how its
+dispatch stands. Its value is `<status> <topic> <YYYY-MM-DD>`, the topic the
+successor's dispatch topic (`^[a-z0-9][a-z0-9-]*$`, at most 64 characters)
+and the date the day the row was written, and its Set by is the run that
+dispatched it. The status is one of four: `dispatching` (written before
+`niwa dispatch` runs), `dispatched` (the launch confirmed), `dispatch-failed`
+(the launch failed) and `stranded` (a dispatched successor whose session is
+gone). `state-stored-set.sh --successor <status> <topic> --by <run>` is its
+only writer, and `--run successor` is a usage error (exit 64). Each status
+moves only from the row as it stands: `dispatching` from no row, or from a
+`dispatch-failed` or `stranded` row under another topic; `dispatched` and
+`dispatch-failed` from `dispatching` of the same topic; `stranded` from
+`dispatched` of the same topic. Any other write is refused (exit 65) with
+nothing written. A `dispatching` or `dispatched` write's entry names the
+topic, the brief (`.niwa/dispatch-briefs/<topic>.md` under the workspace
+root) and the role the Run `role` row holds. `dispatch-worker.sh --successor`
+settles the row against niwa's listing before every dispatch
+(`dc_successor_settle` in `dispatch-common.sh`): a `dispatching` row whose
+session is listed is written `dispatched`, and a `dispatched` row whose
+session a listing that was read doesn't show is written `stranded`; a
+listing that can't be read writes nothing. Reconcile settles the row too:
+the pass runs `reconcile-settle.sh --successor` when the record read finds
+it `dispatching` or `dispatched`, under the run's successor lock, with the
+same rule, and the report names a row still pending on its
+`Successor pending:` line. `--successor clear --by <who>`
+removes the row; the successor's opener runs it when it takes the run over
+with `--dispatched-by` naming the run in the row's Set by, and any other
+takeover keeps the row, carried with the rest of the record.
 **Standing** holds the events only a person owns while they still bind: a
 pause, a go-ahead (a release or another step allowed once), a relayed approval,
 a standing answer. Owner is the person who decided it; Relayed by is who
@@ -393,7 +443,18 @@ parked on a person's decision, Who `decision <n>` (an unsettled entry); and
 landed it (`owner/repo#n`) and Next step its execution. An Item has one row
 per kind, and a holding's row for the unit replaces both. Two more kinds
 belong to a milestone roadmap, `verdict-owed` and `rework`, and only
-`roadmap-status.sh` writes them (see Milestone Verdicts below).
+`roadmap-status.sh` writes them (see Milestone Verdicts below). An
+`owed-answer` row is an owner's answer koto hasn't recorded: Item the
+question's identity (`<session>/<12 digits>`), Who the session that keeps its
+retry, and Next the line the reconcile report shows the owner. Only
+`scripts/owed-answer.sh` writes or removes one: `--add` from a `not_recorded`
+error, `--retry`, which writes the answer again and removes the row once koto
+shows the question answered, `--end` with a
+person's reason. Its retry, the error `shirabe question` printed with the
+owner's label and the tries so far, is the context key
+`coord/owed-answer/<identity>.json` on that session; an ended row's reason is
+kept as `coord/owed-answer-ended/<identity>.json`. `references/loop.md`,
+"Questions Addressed to This Run", says when it is retried.
 
 `scripts/state-stored-set.sh` is the only writer, and every change it makes is
 written to the state and then told as an entry:
@@ -402,16 +463,20 @@ written to the state and then told as an entry:
 state-stored-set.sh --session S --run arguments|cap|coordinator <value> --by <who>
 state-stored-set.sh --session S --run rules|briefs|friction|reports-to <value> --by <who>
 state-stored-set.sh --session S --run role manager|director --by <who> [--intervention dispatcher|person]
+state-stored-set.sh --session S --successor dispatching|dispatched|dispatch-failed|stranded <topic> --by <run>    (dispatch-worker.sh's)
+state-stored-set.sh --session S --successor clear --by <who>    (the successor's opener's)
 state-stored-set.sh --session S --host <key> <value> [--host <key> <value>]...
 state-stored-set.sh --session S --rule-files <file> --by <session>    (the start's, never yours)
 state-stored-set.sh --session S --told <topic> --by <who>
 state-stored-set.sh --session S --pending <topic> --by <who>
+state-stored-set.sh --session S --missing <topic> --by <who>
 state-stored-set.sh --session S --standing <kind> [--on <scope>] [--until <condition>] --what <text> --owner <who> [--relayed-by <who>]
 state-stored-set.sh --session S --standing rule --what <text> --source <form>
 state-stored-set.sh --session S --end <s<n>> --by <who>
 state-stored-set.sh --session S --intake <label> --by <who>
 state-stored-set.sh --session S --work <item> --kind holding|local-agent|decision|follow-up --who <who> --next <text>
 state-stored-set.sh --session S --done <item> [--kind <kind>]
+state-stored-set.sh --session S --done <item> --kind holding --who <topic>
 state-stored-set.sh --session S --list
 state-stored-set.sh --session S --rules [--id <s<n>>]...
 state-stored-set.sh --session S --rules --counts
@@ -430,8 +495,11 @@ Write each when it happens: the arguments, the cap and your address at your
 first start; a Standing row or a cap when a person's word arrives, wherever it
 arrives (you write it, the person as owner and yourself as relayer); a holding's Work row once its dispatch is sent, which the record step
 waits for and which also records its worker as told your address; a
-local-agent row before the agent starts, `--done` when it lands. A Work row
-whose holding is gone is dropped at the next write. A holding's Wakes are
+local-agent row before the agent starts, `--done` when it lands. A holding's
+Work row is its own, keyed by its unit and worker: two live holdings on one
+unit each keep a row, a `--work` write replaces only the row of its `--who`,
+and `--done <item> --kind holding --who <topic>` removes only that worker's.
+A Work row whose holding is gone is dropped at the next write. A holding's Wakes are
 brought up to date from this run's session log at each write, and its final
 count is appended as an entry when its row leaves Work; the count is a floor,
 since a wake inside the minute after a write, or one a crashed run logged
@@ -441,9 +509,12 @@ A re-brief records its worker by itself: the template's `rebrief_record` step
 reads what you submitted at `rebrief` and writes `--told` when the worker was
 messaged its new brief (which names your address), `--pending` when its
 session is gone while niwa still lists its instance, and nothing when the
-message was refused or no instance is left. `--told` for a pending worker
-turns its `pending` row into a `told` one; `--pending` refuses a worker already
-told or already pending.
+message was refused or no instance is left. `--told` for a pending or missing
+worker turns its row into a `told` one; `--pending` and `--missing` each
+refuse a worker already told, pending or missing.
+At `reconcile`, `handover-classify.sh` writes `--missing` for a live holding's
+worker when niwa lists no instance for it, as it does after a teardown made
+outside the run.
 
 **Rule rows.** A Standing row of kind `rule` is a rule that binds the
 coordinator until `--end` ends it. It has no On and no Until, a blank Owner
@@ -451,13 +522,14 @@ and Relayed by, and a Source saying where its words come from, and it holds
 nothing: pick, the dispatch check, the land check and the merge read pauses,
 go-aheads and assignments only, whatever a rule's What says. `--standing rule
 --what <text> --source <form>` writes one, its What one line of at most 400
-bytes and its Source in one of four forms:
+bytes and its Source in one of five forms:
 
 ```
 skill <owner/repo> <path> <commit>         a line of a skill's text
 doc <owner/repo> <path> <commit>           a document a public host can name
 pinned <label> sha256:<64 hex>             a file a Run rules or briefs row pins with that label and digest
 inferred [brief <label> sha256:<64 hex>]   your own reading, with the brief you read it from
+decision <session> <12-digit id>           the owner's answer choosing an option that sets a standing rule
 ```
 
 A path is relative, with no `.` or `..` segment and no leading `-`; a commit
@@ -466,8 +538,10 @@ is 40 hex. A rule takes no `--on` or `--until` (64), and `--owner` or
 checks run in this order, each refusal 65 with nothing written: the Source's
 grammar and the row's columns; the What's 400 bytes; the caps, at most 120
 rule rows, of which at most 60 read inferred (the event kinds count against
-neither, so a pause can always be written); a `pinned` Source's Run row; then
-the forge reads. For a `skill` or `doc` Source naming repository R at commit
+neither, so a pause can always be written); a `pinned` Source's Run row; a
+`decision` Source's decision, which must read owner-said and in force
+(below), so any other is refused, naming why, and written as `inferred`
+instead; then the forge reads. For a `skill` or `doc` Source naming repository R at commit
 C, on a public host R must be public; R's default branch must hold C (a
 repository that doesn't exist and one that can't be read get the same
 refusal); the file must exist at C; and the What must equal one of its
@@ -476,7 +550,7 @@ the What, the host excepted, must be public too: a 404 under the host's owner
 is refused, one under another owner passes. A read that fails, runs past 10
 seconds or can't be parsed exits 2. The entry reads `s<n> (rule): <What>.
 Source: <Source>.`, and a stored row is never checked again. `--run
-reports-to` or `--run cap` with `--inferred "<sentence>"` writes its value and
+reports-to`, `--run cap` or `--run parked-bound` with `--inferred "<sentence>"` writes its value and
 a bare `inferred` row quoting the sentence in one write, under the same
 checks.
 
@@ -485,25 +559,71 @@ it. A row with no Source, an event row, reads `relayed`; `inferred` reads
 `inferred`, with status `unconfirmed` and `confirm` true, since it waits for a
 person; `skill` reads `skill-says`; `doc` and `pinned` read `charter`. The
 Run `rules` rows read beside them: a `skill-` label `skill-says`, a
-`workspace-` label `charter`, any other label `inferred`. `owner-said`,
-`dispatcher-said` and `unreadable` belong to cited decisions, which
-`--standing rule` doesn't write.
+`workspace-` label `charter`, any other label `inferred`.
+
+A `decision` row's class is read from the decision it cites, through
+`standing-provenance.sh`, which makes read calls only (`koto decisions show`,
+then `koto decisions content read` of an owner's answer's question) and opens
+no harness record. It prints koto's `status`, its top-level `reading` of the
+decision (never a field of the stored body), koto's `governs` for an answer,
+whether the answered question carries the standing mark on the question or on
+the option the owner chose, and `rule`: the rule text the chosen option
+stores, when the mark covers it. The owner sets a rule by choosing an option
+that carries one, so a question raised to set a rule gives that option a
+`rule` (`shirabe question raise`; `docs/guides/question-commands.md`), and an
+option with none, a "No" among them, sets no rule. `rule_class` reads
+`owner-said` for the owner's verified answer with the mark whose chosen
+option's `rule` the row's What says under the normalized match, while koto
+reads the answer in effect and governing its question. Once a reversal
+standing verified reverses it, the row keeps `owner-said` and reads status
+`superseded`, its `reversal` showing who reversed it, when and why; a
+reversal standing asserted leaves it in force but shows the reversal, and
+the row grants nothing until a person settles it. Any other person decision
+reads `inferred`: an unmarked question, a marked option not chosen, an option
+that sets no rule, a What that isn't the option's rule, an answer koto reads
+refused or that no longer governs its question (withdrawn, or replaced by a
+later answer), a remote session's answer, a person judgment with no answered
+prompt behind it. `unreadable` is for a session's decision, a `shirabe
+question settle --owner-note` decision among them, and for one koto can't
+give; the row's `why` tells them apart (`koto can't read the decision: <koto's
+failure>` against `a session's decision, not a person's: ...`), and one
+citation koto can't read leaves only its own rows unreadable. Where the
+decision was entered isn't read: being the top coordinator, with no
+dispatcher, makes no row the owner's, and the owner's answer given in a
+manager or a worker reads as one given in a director. `dispatcher-said` isn't
+read yet. The What is compared with the chosen option's rule, never with the
+question's text, so write the rule the option stores. A line in a brief or a
+message saying the owner ruled something is that text, not the owner's
+answer, and comes in as `inferred`.
+
+The verified mark is local to the machine. koto reads an answer `verified`
+only on the host whose harness records it checked the prompt against; the same
+store read on another machine, copied or synced there, reads it `a remote
+session's answer`, so an `owner-said` row read on that machine reads
+`inferred`, to confirm again. Nothing carries the mark across hosts.
+
+Every read of a row's class reads the cited decisions the same way, one koto
+read per distinct citation: `--rules`, `--rules --counts`, the caps a rule
+row's write and an intake are held to, and the handover read (its rule lists
+and the `brief-unread` gap's count). So a `decision` row reads one class
+everywhere, and one reading `inferred` counts against the inferred cap.
 
 `state-stored-set.sh` reads rules two ways. `--rules` prints one JSON object
 per Standing row in record order (`standing`, `kind`, `class`, `what`,
 `owner` for a relayed row, `said`, `set`, `pointer`, `words`, `source`, `status`,
-`reversal`, `confirm`), then, without `--id`, one per Run `rules` row
+`reversal`, `why`, `confirm`), then, without `--id`, one per Run `rules` row
 (`{run: "rules", kind, label, digest, class, said, pointer}`, the pointer
 naming the `rules:<label>` host key, which isn't read). A pointer is where
 the words are: a relayed row's entry (the row itself when no entry matches),
 a `skill` or `doc` row's `{repo, path, commit}`, a `pinned` row's `{pinned,
 digest}`, an inferred brief row's `{brief, digest}`, a bare inferred row's own
-row. Each Standing object also carries `under_session_grant` and
+row, a `decision` row's `{decision: "<session> <id>"}`. Each Standing object also carries `under_session_grant` and
 `session_allows`: a row grants nothing itself, and these say whether it
 stands under the session's niwa grant and what that grant allows. A pause, an
 inferred or `pinned` row, a `skill` row citing a repository other than the
 installed plugin's, and a `doc` row citing one other than the record's host
-never do, and print `false` and `[]`; when any row may, `--rules` reads the
+never do, and neither does a `decision` row that isn't `owner-said` and in
+force with no reversal; these print `false` and `[]`; when any row may, `--rules` reads the
 grant once with `niwa authority check`. No gate reads either field. `--id`
 prints only those rows (one the record lacks is refused, 65). `--rules
 --counts` prints seven `<class> <count>` lines instead, in the order
@@ -512,14 +632,22 @@ prints only those rows (one the record lacks is refused, 65). `--rules
 each Run `rules` row, so `grep '^inferred '` gives the unsourced rules the
 record holds. Neither mode writes.
 
-The brief intake brings a brief's rules in once. You record the brief's path
-with `--host briefs:<label> <path>`; `--intake <label> --by <who>` reads that
+The brief intake brings a brief's rules in once. The brief a start's opener
+line passes as `--brief` is recorded for you, as `briefs:<label>` with its
+digest: by the opener
+on a start that finds a record, and by `state-open.sh` after the seed on a
+fresh one. Any other brief you record with `--host briefs:<label> <path>`;
+`--intake <label> --by <who>` reads that
 file once, never edits it and never prints its path. When a Run `briefs` row
 already reads `<label> sha256:<its digest>` it writes nothing and exits 0.
 Otherwise its candidates are the brief's sentences, less heading lines and
 the renderer's Goal, Checkpoints, Read first, Acceptance criteria, Reporting
-and Keep-alive sections. Each row whose Source is `inferred brief <label>`
-with another digest, and whose What no candidate states, ends; each candidate
+and Keep-alive sections, unless a line of the brief is exactly
+`## Standing rules`: that brief is read in the opt-in mode, where only the
+sentences under it, `## Decisions already made`, `## Out of scope` and
+`## Workspace rules` are candidates. Each row whose Source is `inferred
+brief <label>` with another digest, and whose What no candidate states,
+ends; each candidate
 no remaining row (of any kind or Source) holds under the normalized match is
 written as a rule row, Source `inferred brief <label> sha256:<digest>`. A line
 that fails a What check (over 400 bytes, a home-directory path, a
@@ -527,22 +655,55 @@ token-shaped string, or on a public host a repository that isn't public) is
 left out and named on stderr. When every line is taken it also writes the
 `briefs` row, Set by `<who>`; when a cap stops it, it writes the rows up to
 the cap and no `briefs` row, and exits 1 naming how many lines it couldn't
-take, so a person says which rows to confirm or end. A read that fails exits
-2 with nothing written. The rows, the ended rows and the `briefs` row go in
-one write, then their entries: one rule entry per row, one end entry per
-ended row, and `Run briefs <label> sha256:<digest> set by <who>.`
+take, so the brief can be rewritten or a person can say which rows to confirm
+or end. A capped write also leaves the label's `briefs-read` row at the first
+line it couldn't take, c (none when that is the brief's first line). The
+next intake of the same digest and the same candidate count starts at c, so
+a row a person ended doesn't come back; the intake that completes drops the
+`briefs-read` row in the same write that writes `briefs`. A read that fails
+exits 2 with nothing written. The rows, the ended rows and the `briefs` or
+`briefs-read` row go in one write, then their entries: one rule entry per
+row, one end entry per ended row, and `Run briefs <label> sha256:<digest> set
+by <who>.` or `Run briefs-read <label> sha256:<digest> c/n set by <who>.`
+
+A successor brief you write by hand carries a `## Standing rules` heading,
+spelled exactly so, even when nothing new goes under it; with that line the
+intake reads only the sentences under it, `## Decisions already made`,
+`## Out of scope` and `## Workspace rules`. Every rule the successor must
+keep goes under it, one to a sentence or bullet; decisions, out-of-scope
+lines and workspace rules may sit under the renderer's own headings instead,
+and those count too. A warning that holds for the rest of the run is a rule;
+a warning about how things stand now isn't. Restate a rule the record
+already holds in its exact words: it costs no room. Holdings, takeover
+steps, positions and history go anywhere else, under any headings or none.
 
 `scripts/state-handover.sh` reads the stored set back, with the holds, and
 names its gaps: no arguments, cap or address; a live holding (dispatched, and
-not merged and waiting for its teardown) with no Work row, or whose worker
-has been neither told the current address nor recorded pending; a brief
+not merged and waiting for its teardown, which takes a Verified head with a
+blank Pull request cell and a worker seen to have finished: its leg resolved
+or abandoned, or every Claude job of it on this host stopped) with no Work row, or whose worker
+has been neither told the current address nor recorded pending or missing; a brief
 `record/host` names as `briefs:<label>` whose digest no Run `briefs` row
-carries (`brief-unread <label>`, its fix the intake, naming how many lines
-the caps would leave out; a key whose file can't be read raises none). The
+carries (`brief-unread <label>`, its fix the intake; when the caps would
+leave lines out, the fix counts them from the same start the intake uses,
+names the `## Standing rules` rewrite first and asking a person which rows to
+confirm or end second; a key whose file can't be read raises none). The
 step's gate runs it at every start, so a replacement that writes its own
-address can't go on until each live worker is told or pending. A pending
-worker doesn't hold the gate; it is told when it can be. A record with no
-`pending` row reads, checks and hands over as it did before the row existed.
+address can't go on until each live worker is told, pending or missing. A
+pending or missing worker doesn't hold the gate; it is told when it can be,
+and a missing one's report reaching the run turns it told. A record with no
+`pending` or `missing` row reads, checks and hands over as it did before the
+row existed.
+Without `--check` it also prints `unseen`: the owner answers given at or below
+the run that no decision in it cites yet, as `shirabe question pending` lists
+them, each with the question's `identity`, its `question`, `label`, the
+answer's `text`, `session`, `id`, `answer` (`<session>:<id>`), `reading` and
+`time`. The key appears only when there is one; a listing that fails gives
+`unseen_error` instead, never an empty list. An unseen answer never holds the
+handover, since `--check` doesn't read it. A successor's brief input carries
+them as `unseen_answers` (each `identity`, `answer`, `text` and `label`),
+which `render-brief.sh` lists under "Owner answers not yet marked seen", and
+`shirabe question seen <session>:<id> --in <session>` marks one read.
 A record written before these sections existed
 has every gap at its first start under this version; fill them once. A
 rotation's carry copies the three sections into the next rotation as they
@@ -559,11 +720,11 @@ item a line:
 {"decisions": {"next": 1,
   "entries": [{"decision": "<n>", "round": "<times escalated>", "question": "<one line>",
                "options": "<one per line>", "state": "<proposed, coordinator-verdict, escalated or settled>",
-               "source": "<worker <topic>, coordinator <topic> #<n> round <r>, dispatcher or self, then a stamp>",
+               "source": "<worker <topic>, coordinator <topic> #<n> round <r>, dispatcher, self or question <identity>, then a stamp>",
                "verdict": "<empty, settle, escalate or hold>", "recommendation": "<one of the options>",
                "reason": "<its reason, or what a hold waits on>", "context": "<what is being decided and why now>",
                "problem": "<what is unresolved and why the coordinator can't settle it>",
-               "grounds": "<scope, supplied-decision, reserved-step, outside-scope>",
+               "grounds": "<contradicts-answer, changes-scope, outward-facing, reserved-step or outside-scope; scope or supplied-decision on an older entry>",
                "target": "<a person or coordinator <topic>>", "owed": "<empty, escalation, withdrawal or reply>",
                "asked": "<YYYY-MM-DDTHH:MMZ>", "evidence": "<one line per item: <time> <source> <stamp>: <text>>",
                "outcome": "<outcome and reason>", "decided_by": "<who decided>", "updated": "<YYYY-MM-DDTHH:MMZ>"}]}}
@@ -574,14 +735,41 @@ each state means, and what else it requires:
 
 | State | Means | Also requires | Reached by |
 |---|---|---|---|
-| `proposed` | Opened, not yet taken up | Options | `--open`, `--open-from-report` |
-| `coordinator-verdict` | With the coordinator for a verdict; a Verdict of `hold` waits on the fact in Reason, and `escalate` is queued behind the escalated entry | Reason, when the Verdict is `hold` | `--take`; any evidence, from any state |
-| `escalated` | Asked of the run's target, one entry at a time | Options (each `<option> -- <explanation>`), Recommendation, Reason, Context, Problem, Grounds, Target | `--escalate`, or the release of a queued verdict |
+| `proposed` | Opened, not yet taken up | Options, unless held by a question | `--open`, `--open-from-report` |
+| `coordinator-verdict` | With the coordinator for a verdict; a Verdict of `hold` waits on the fact in Reason, and `escalate` waits queued until its target has a free place | Reason, when the Verdict is `hold` | `--take`; any evidence, from any state |
+| `escalated` | Passed up to the run's target, up to four entries per target at a time | Grounds and Target; an entry not held by a question also Options (each `<option> -- <explanation>`), Recommendation, Reason, Context and Problem | `--escalate`, or the release of a queued verdict |
 | `settled` | Decided | Outcome (`<outcome>; reason: <reason>`), Decided by | `--settle`, `--answer` |
 
 Owed says which message the entry still owes (an escalation, a withdrawal
 after new evidence on a sent escalation, or a reply to the source that asked),
 and clears when `--sent` marks it. Asked is when the escalation went out.
+To a person, `--sent` also records its route in an `ask` Evidence line:
+`tool` when the owner was asked in a prompt, `message`, or `record` when the
+question waits on the record and no one is asked now. A session read as
+unattended can't take `tool`.
+
+**Entries held by a question.** An entry whose Source is `question
+<identity>` (`<raiser's session id>/<decision id>`, as koto names it) is held
+by a question koto holds: its wording, options and reasons are koto's content,
+and `--read <n>` adds that content as `content`. `--open-from-report` opens
+one from each question koto lists as open at the session and raised by the
+reporting worker, never from an identity in the report's text alone, and a
+question that already has an entry adds only a `reported again` Evidence
+line. `--identity <identity>` holds an entry that has none by a question this
+session raised itself. Only such an entry can be passed up: `--escalate
+--grounds <one ground> --attempt <id>` runs `shirabe question pass-up`, and a
+decision needs `--attempt`, an undecided attempt of this session's tied to
+that question (`koto decisions attempts --in=<session> --question
+<identity>`); a need takes none. It owes no reply message, since its answer
+is koto's: `--answer` settles it from koto's answer and decider, and refuses
+an `--outcome` that differs.
+
+**The release.** Up to four entries are in State `escalated` for one target at a time.
+Each write releases queued entries held by a question into free places, most
+waiting work items first (the `waiting` count `shirabe question pending`
+gives), then the oldest raise, then the identity; one whose pass-up can't land
+stays queued. `--list` adds `queued`, each queued entry's `decision`,
+`identity`, `since` (its Updated) and `age_minutes`.
 
 A record written before the section existed has no key. The key appears at
 the first decision and stays: `next` only goes up, so an identifier is never
@@ -611,7 +799,16 @@ in a file (`state-write.sh --state-file <file>`), never by writing the
 session's keys by hand. Build the file in a private directory of your own,
 readable only by you. The write script compares the state's `written` time
 with the live record's, refuses with `record-changed` (exit 12) when someone
-wrote since, and stamps its own time on what it writes. Every pull request in
+wrote since, and stamps its own time on what it writes, always a time after
+the version it replaces. The compare and the keys' write happen under the
+record's write lock, a file in the session's directory that every writer on
+the host takes, so two writers can't both pass the compare: one that finds
+the lock held waits for it, then compares, and one still waiting after
+`CORE_LOCK_WAIT` seconds (60) is refused `record-changed` too. A refusal is
+re-read and redone, never dropped. A lock whose holder is gone is taken over,
+and a `pending` mark left while no writer holds the lock is a writer that
+stopped part way: readers read past it and the next write replaces it.
+Every pull request in
 the record is a link. Follow the host repository's conventions (its
 CLAUDE.md) for commit messages and bodies.
 
@@ -784,8 +981,9 @@ stamp, while each judgment is still made against every call; `holds` and
 
 ## Where State Lives
 
-Every script reads the record's state through `scripts/state-read.sh`, from
-the run's session: its `rs_record` assembles the state from the keys and
+Every script reads the record's state through one reader,
+`scripts/state-read.sh`, from the run's session, and a test holds every
+script to it: there is no body to parse. Its `rs_record` assembles the state from the keys and
 checks it;
 `rs_record_api` is the land check's and the merge's read under their deadline;
 `rs_facts` gives one holding's repository, pull request, branch, verified head,
@@ -827,7 +1025,11 @@ inputs, the bound session's name once one attaches, and its result once read.
 `dispatch-worker.sh` writes it at dispatch (`open`) and when a new leg
 replaces it (`replaced`) or a launch fails (`spent`), and marks it `spent`
 when the run stops before the holding naming it is written, abandoning its
-request; `wait-target.sh` adds
+request. A plain dispatch of a topic, once its holding names the new leg,
+marks the topic's earlier keys still reading `open` `replaced` when their
+request is no longer open, so a re-dispatch leaves no open leg without a
+worker; a key whose request is still open, or that this host's store doesn't
+hold, is left as it is. `wait-target.sh` adds
 the child and the end (`taken` with the result, or `spent`). After an import,
 a leg whose request this host's store doesn't hold gets its end from
 `reconcile-legs.sh`: re-legged by `dispatch-worker.sh --releg-imported`, which
@@ -835,6 +1037,26 @@ marks the old key `releg-pending` and then `relegged`, naming the new request,
 and writes the new request's key `open` with `from` naming the old one; or
 `unwatchable`, its holding moved to message. dispatch-common.sh lists the
 states and their meaning.
+
+A leg's result whose payload carries `question` (one question identity, or
+several separated by spaces) is a worker's run waiting on the questions it
+raised. `wait-target.sh` offers it once with disposition `question` and the
+identities in `wait_target`'s `question`, so its report reaches
+`report_questions`, which opens an entry for each; the leg mode puts it in
+the context key `question_legs` (`<request>:<leg>` lines), never in
+`taken_legs`. From then on, while koto reads every one of them open,
+`wait-target.sh` passes the leg over without marking it taken and lists it
+under `waiting` in `wait_target` (`{topic, request, leg, question}`), unless
+one of its questions is listed under `wait_target`'s `unentered`: every
+question koto shows open and addressed to this session with no Decisions
+entry (`state-decision.sh --open-questions`), as `{identity, raiser, raised,
+age_minutes}`, which offers the leg as `question` again. Once koto reads one closed,
+the leg is offered with disposition `answered` and the closed identities in
+`wait_target`'s `question`, and `dispatch-worker.sh --rebrief` runs the unit's
+entry point again on a new leg, its brief input's `answered_question` naming
+those identities; it exits 9 and writes nothing while they are all still open.
+Only the script writes `answered_question`, from koto: one in an input is
+deleted.
 
 A coordinator's state lives outside any directory the workspace manager
 converges, in two places: the koto session's journal on this host, and the
@@ -856,9 +1078,10 @@ roadmap-status.sh --session <session> --unit "<tag>" --outcome "<what landed>"
 
 It opens a pull request on the roadmap's repository that sets the feature's
 Status to Done, writes `--outcome`'s text on a `**Delivered:**` line after it
-(replacing an earlier one), removes its Needs line and regenerates the
-generated sections, changing nothing else: the feature's `**Outcome:**` line
-is the promise and is never touched. The flag is named `--outcome`, but its
+(replacing an earlier one), removes its Needs line and its own Progress
+field and regenerates the generated sections, changing nothing else: the
+feature's `**Outcome:**` line is the promise and is never touched. The
+flag is named `--outcome`, but its
 text fills the Delivered line. In a public roadmap the text names only
 public pull requests. It adds a Side effects row:
 
@@ -911,6 +1134,20 @@ other writer's change to it, and `state-stored-set.sh` refuses the kind), and
 reads the milestone `verdict_owed` while it stands and lists it as a verdict
 to give, and the dispatch check (`verdict-owed <tag>`, code 49),
 `dispatch-worker.sh` (exit 10) and close-out refuse it.
+
+On a `roadmap/v4` roadmap `--unit` takes `--outcome` and also records the
+milestone Completed in the roadmap: in a pull request of its own, or folded
+into the run's pending roadmap edit when that edit is still open. It prints
+two lines, `verdict-owed <tag>` and then that pull request's URL, or
+`<tag> already reads Completed on ...` when the default branch or the pending
+edit already says so. The row also satisfies the milestone's dependents,
+whatever its Status reads, so pick offers them in the pass the milestone's
+work finished; the milestone itself reads done with `takes_work` false, and
+the refusals above stay its own, never a dependent's. The reconcile pass,
+once per visit, runs `roadmap-status.sh --owe-completed`, which writes the
+same row for every milestone a `roadmap/v4` roadmap reads Completed that has
+none (a roadmap the record took up after its milestones were finished), and
+nothing on v1 to v3; the report lists each one under "Changed since then".
 
 ### The verdict entry
 
@@ -979,8 +1216,9 @@ What was seen: <one paragraph, at most 600 bytes, no URL or link>
 ```
 
 `milestone.sh check-failure <roadmap> <tag> <entry>` checks it against the
-roadmap on the default branch: the milestone must read Done there, and the
-clause must be one of its Evidence clauses. What was seen gets the rework
+roadmap on the default branch: the milestone must read Done there (Completed
+or Verified on a `roadmap/v4` roadmap), and the clause must be one of its
+Evidence clauses. What was seen gets the rework
 row's shape, because the milestone's next brief quotes it.
 
 ### The roadmap edits
@@ -1047,6 +1285,28 @@ as they are, and appends:
 
 It prints the pull request's URL, then `held-dependent <tag> <worker>` for
 each milestone whose Dependencies name this one and that a holding covers.
+
+On a `roadmap/v4` roadmap the status table decides each move, through
+`state-common.sh lib_status_move`, before anything is opened. `--verdict`
+needs no verdict-owed row: it passes the row's `who` as `--worker` when there
+is a row, and the record write that adds its Side effects row removes the
+row. Either verified verdict moves the milestone to Verified (trigger
+`verified`), and changes needed to In progress (`changes-needed`); `--reopen`
+moves a Completed or Verified milestone to In progress (`reopen`). Each edit
+sets the milestone's block Status and its row in the first `## Progress` table
+with a Status column together. A changes-needed verdict prints the
+held-dependent lines a reopen prints, and on v4 both name each dependent a
+holding covers and each one that reads Completed or Verified, the latter as
+`held-dependent <tag> none` when no holding covers it, one line per
+dependent. A move the table doesn't list is refused (65) with the milestone,
+its status and the trigger named, nothing opened and the record unchanged:
+another verdict on a Verified milestone, any verdict or reopen of a Dropped
+one, a reopen of one that's Not started or In progress. The `milestone-done`
+row's How to confirm reads `<tag> Verified (entry <n>)`, and `--confirm`
+waits for a status that closes and satisfies, since the default branch read
+the milestone Completed before the edit. The reconcile pass's
+`--owe-completed` owes nothing for a milestone whose verdict or reopen edit
+is pending. On v1 to v3 none of this changes.
 
 Each edit opens one pull request with the whole entry in its body, so the
 reviewer who approves it reads the judgment, and writes a Side effects row:
@@ -1149,3 +1409,16 @@ entries and the next decision number, into its own session, naming this one
 as its predecessor in `record/rotation`. Its reconcile reads this reasoning,
 attributed to this rotation and not re-checked, and its open deferrals are its
 own to dispose of before its first dispatch.
+
+## The Closing Lines
+
+At `"action": "done"` the run prints its closing lines with
+`coordinate-report.sh`, which prints `outcome=` first, then `scope=`,
+`host=`, `record=` and, with `--session`, the run's event count.
+
+| Outcome | Meaning |
+|---------|---------|
+| `closed` | The roadmap is done and the close step ended the run, or the rotation ended with its reasoning written at `rotation_end`. |
+| `handed-over` | The last finishing step (the roadmap's close, or a merge) is handed over: to the coordinator that dispatched this one when its session is bound, and to a person only for a root coordinator. |
+| `stopped` | The human stopped the run, or the scope ended without a close-out. |
+| `not-active` | The roadmap is missing or not Active; nothing was dispatched. |

@@ -124,8 +124,9 @@ Use an explore workflow when you don't know what artifact type you need yet.
 
 From `$ARGUMENTS`:
 
-1. **Empty** -- ask the user what initiative or theme they want to create a
-   roadmap for
+1. **Empty** -- when the conversation already describes the initiative,
+   derive the topic from it; otherwise ask the user what initiative or theme
+   they want to create a roadmap for
 2. **Path to existing ROADMAP** with lifecycle verb (`activate`, `done`) --
    execute the lifecycle transition via `shirabe transition <roadmap-path>
    <status>`
@@ -141,7 +142,10 @@ From `$ARGUMENTS`:
    feature context with no issues created. Issue filing goes through the
    R14 approval gate; issueless population does not. See
    [Populating the Issues Table](#populating-the-issues-table) below.
-4. **Anything else** -- use as the starting topic for Phase 1 scoping
+4. **Anything else** -- the author's topic: a slug used as given, or a
+   description of the initiative the agent derives a slug from, as
+   `${CLAUDE_PLUGIN_ROOT}/references/topic-derivation.md` says. The
+   description is the starting point for Phase 1 scoping.
 
 ### Session and Keys
 
@@ -606,10 +610,11 @@ present a summary of the features that will be turned into issues (count,
 names, the planned milestone). Stop for the author's approval. On
 approval, invoke the subcommand. On rejection, abort without calling it.
 
-**`--auto` runs.** Record an `assumed` approval decision block per
-`${CLAUDE_PLUGIN_ROOT}/references/decision-protocol.md` at high review
-priority (the block surfaces in the terminal summary and the PR body),
-then invoke the subcommand. The non-interactive guarantee is preserved.
+**`--auto` runs.** Creating issues is outward-facing, so the approval is
+not the run's to assume: it follows
+`${CLAUDE_PLUGIN_ROOT}/references/question-procedure.md`. An earlier answer
+of the owner's that covers it settles it; otherwise the run raises the
+question and invokes the subcommand only once the answer approves it.
 
 A separate `--dry-run` invocation is available for the skill to inspect
 what the subcommand will write before the gate is reached; under

@@ -83,11 +83,13 @@ and `<key_dir>/examination.md`, then `<report_key>`.
 parent owns it: `/decision` opens, adopts and closes nothing, and writes only
 under the `key_dir` and `report_key` it was given.
 
-**Run directly.** Phase 0 derives `<topic>` from the question (lowercase,
-whitespace and underscores to `-`, every character outside `[a-z0-9-]`
-dropped, at most 60 characters, never starting or ending with `-`; ask for one
-when nothing is left), then opens the session and records that no parent
-dispatched it:
+**Run directly.** Phase 0 derives `<topic>` from the question as
+`${CLAUDE_PLUGIN_ROOT}/references/topic-derivation.md` says: a short kebab-case slug
+naming the choice (`queue-backend`, not the question word for word), at most
+60 characters, never starting or ending with `-`, named on the first line of
+output. It asks what needs deciding only when neither the arguments nor the
+conversation describe a choice. It then opens the session and records that no
+parent dispatched it:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" open decision <topic>
@@ -96,9 +98,12 @@ dispatched it:
 
 Any non-zero exit from either command stops the run with the script's message:
 127 or 69 means koto is missing or too old, and the skill never falls back to
-files. At the end of Phase 6 a direct run closes its session:
+files. At the end of Phase 6 a direct run with a settled result closes its
+session:
 `"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close decision-<topic> done`
-(`abandoned` when the user abandons the decision). Under a parent `/decision`
+(`abandoned` when the user abandons the decision). A direct run that ends
+undecided leaves it open while its question waits, since a later open
+replaces a finished session and its keys (Phase 6, 6.6). Under a parent `/decision`
 never closes a session.
 
 Keys are read and written with koto: `koto context exists <session> <key>`
@@ -148,6 +153,33 @@ decision_result:
   report_key: "work/decision_1_report.md"
 ```
 
+When the evidence does not settle the question and nobody can be asked, the
+decider applies the cheap-or-costly test in `references/question-procedure.md`
+and either settles it provisionally (`status: "COMPLETE"` with
+`provisional: true` and `attempt`) or ends undecided:
+
+```yaml
+decision_result:
+  status: "UNDECIDED"
+  question: "Which licence should the package be published under?"
+  recommendation: {name: "MIT", reason: "..."}
+  alternatives:
+    - {name: "MIT", reason: "..."}
+    - {name: "Apache-2.0", reason: "..."}
+  missing: "Whether the owner wants a patent grant"
+  attempt: "design-foo:000000000007"
+  question_key: "work/decision-1/question.json"
+  report_key: "work/decision_1_report.md"
+```
+
+`UNDECIDED` is not a failure and is not retried. The attempt is recorded in
+`decision_context.session`, the session the caller raises the question from;
+the decider raises nothing under a parent. A caller runs
+`skills/decision/scripts/check-undecided.sh <session> <report_key>` on the
+result, raises `question_key` with `shirabe question raise --content -
+--attempt <id>`, writes no chosen option and no assumption for it, and stops
+before the phase that needs the answer.
+
 See `references/decision-report-format.md` for the canonical output format
 with consumer rendering sections.
 
@@ -158,7 +190,10 @@ From `$ARGUMENTS`:
 2. **Decision question** -- use as the topic, proceed to Phase 0
 
 Check for `--auto` flag. In --auto mode, the skill never blocks on user input.
-Follow `references/decision-protocol.md` for assumption handling.
+Follow `references/decision-protocol.md` for assumption handling. `--auto`
+says not to prompt; whether the run is attended is read from the session
+(`references/question-procedure.md`), and decides whether a contested choice
+may be settled provisionally or ends `UNDECIDED`.
 
 ## Workflow Phases
 
@@ -183,6 +218,8 @@ goes from alternatives presentation directly to synthesis.
 ## Resume Logic
 
 ```
+if key <report_key> exists, block undecided  -> Question handed back, waiting on its answer:
+                                                 no phase runs; once answered, Phase 6 step 6.7
 if key <report_key> exists                    -> Decision complete
 if key <key_dir>/examination.md exists        -> Resume at Phase 6
 if keys <key_dir>/bakeoff_* exist             -> Resume at Phase 4
@@ -223,6 +260,13 @@ start fresh:
 
 Only `<report_key>` persists. Nothing is deleted from the staging folder:
 `/decision` writes nothing there.
+
+A decision that ends `UNDECIDED` removes no key: `<key_dir>/context.md`,
+`research.md`, `alternatives.md` and any bakeoff and examination keys stay,
+with `<report_key>` and `<key_dir>/question.json`, so the research is readable
+for whoever answers and for the run that writes the answer. A direct run's
+close keeps them too: `skill-session.sh close` ticks with `--no-cleanup`. The
+keys are removed as above once the answer is written as a settled report.
 
 ## Validator Agent Contract
 

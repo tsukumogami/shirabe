@@ -44,6 +44,10 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+# verification's launcher is a koto background action: one tick starts it and
+# a later one reads it. The cases here ask where a tick leads, so koto next
+# settles a running action before it answers (the guard's header).
+ktg_settle_background
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -96,6 +100,11 @@ export HOME="$WORKDIR/home"
 # The verification runner keeps its results under the state directory.
 export XDG_STATE_HOME="$WORKDIR/state"
 mkdir -p "$HOME"
+# deferral_approval's answer_cited gate holds approved and rejected until an
+# answer is cited; cite_deferral provides one, and df_setup puts the shirabe it
+# needs on PATH. Without that shirabe the deferral cases fail, saying so.
+. "$SCRIPT_DIR/fixtures/decide-first/testlib.sh"
+df_setup "$WORKDIR" || echo "the deferral cases will fail: no shirabe with question precedent"
 
 case "$PLUGIN_ROOT" in
     *[!a-zA-Z0-9._/:@\ -]*)
@@ -236,17 +245,17 @@ to_analysis() {
 to_implementation() {
     to_analysis "$1"
     seed "$1" plan.md
-    submit "$1" '{"plan_outcome":"plan_ready"}'
     # analysis recorded HEAD, which already carries the fixture's work commit;
-    # the run's base is the commit before it.
+    # the run's base is the commit before it. Set before plan_ready, whose tick
+    # runs fix_determination's action, which reads it.
     git rev-parse HEAD~1 | koto context add "$1" impl_base >/dev/null 2>&1
-    # The review level, chosen before implementation: full keeps all three
-    # panels on the code route this harness walks.
+    # plan_ready runs through fix_determination, whose action records the
+    # bound and the kind and whose kind_route gate routes on it in the same
+    # tick, to implementation.
+    submit "$1" '{"plan_outcome":"plan_ready"}'
+    # A raise to full, which the level check keeps: all three panels on the
+    # code route this harness walks.
     "$PLUGIN_ROOT/skills/work-on/scripts/review-level.sh" set "$1" full >/dev/null 2>&1
-    # Into fix_determination, whose action binds UNIT_KIND; koto routes on it
-    # from the next tick, to implementation.
-    koto next "$1" >/dev/null 2>&1
-    koto next "$1" >/dev/null 2>&1
 }
 
 # A finished implementation crosses changed_paths_record on its own and stops at
@@ -424,11 +433,12 @@ fi
 to_analysis plan-adv
 seed plan-adv plan.md
 submit plan-adv '{"plan_outcome":"plan_ready"}'
-# With no review level chosen yet, plan_ready stops at the level choice.
-if [ "$NEXT_STATE" = "review_level_choice" ]; then
-    pass "analysis: plan.md present + plan_ready -> advances to review_level_choice"
+# No level is chosen up front: plan_ready runs through fix_determination to
+# implementation.
+if [ "$NEXT_STATE" = "implementation" ]; then
+    pass "analysis: plan.md present + plan_ready -> advances to implementation"
 else
-    fail "analysis: plan.md present + plan_ready -> expected review_level_choice, got [$NEXT_STATE]"
+    fail "analysis: plan.md present + plan_ready -> expected implementation, got [$NEXT_STATE]"
 fi
 
 # --- Case 5/6 — the two summary gates -----------------------------------------
@@ -443,7 +453,7 @@ echo "--- Case 5/6: the two summary_exists gates"
 to_finalization sum-hold
 seed_finishing sum-hold
 koto context remove sum-hold summary.md >/dev/null 2>&1
-submit sum-hold '{"finalization_status":"ready_for_pr"}'
+submit sum-hold '{"finalization_status":"ready_for_pr","cleanup_done":"none_found","design_diagram":"not_applicable"}'
 if [ "$NEXT_STATE" = "finalization" ]; then
     pass "finalization: summary.md cleared + ready_for_pr -> state holds"
 else
@@ -461,8 +471,9 @@ to_finalization defer-hold
 seed_finishing defer-hold
 submit defer-hold '{"finalization_status":"deferral_requested"}'
 if [ "$NEXT_STATE" = "deferral_approval" ]; then
+    cite_deferral defer-hold || fail "defer-hold: no answer could be cited for the deferral"
     koto context remove defer-hold summary.md >/dev/null 2>&1
-    submit defer-hold '{"approval_decision":"approved"}'
+    submit defer-hold '{"approval_decision":"approved","cleanup_done":"none_found","design_diagram":"not_applicable"}'
     if [ "$NEXT_STATE" = "deferral_approval" ]; then
         pass "deferral_approval: summary.md cleared + approved -> state holds"
     else
@@ -471,25 +482,26 @@ if [ "$NEXT_STATE" = "deferral_approval" ]; then
     # The mirror, so the case above cannot pass by way of a malformed submission
     # that the state would have refused whatever the key's status.
     seed_finishing defer-hold
-    submit defer-hold '{"approval_decision":"approved"}'
-    # The approved path now stops at pre_pr_evidence rather than chaining on to
-    # pr_creation. That is the pre-PR obligation state doing its job: it declares
-    # required evidence and conditional edges, so a tick cannot pass through it
-    # unattended. Before it existed this tick chained deferral_approval ->
-    # pr_precheck -> pr_creation in one invocation, which is precisely how a
-    # finishing obligation gets skipped without anyone seeing it. What this case
-    # pins is unchanged: with summary.md present the state ADVANCES, and with it
-    # cleared the state HOLDS.
-    if [ "$NEXT_STATE" = "pre_pr_evidence" ]; then
-        pass "deferral_approval: summary.md present + approved -> advances to pre_pr_evidence"
+    submit defer-hold '{"approval_decision":"approved","cleanup_done":"none_found","design_diagram":"not_applicable"}'
+    # The approved edge goes straight to pr_precheck, which reads the branch on
+    # entry and advances on its own when its gates pass, so the response's state
+    # may already be past it; the state log records the arrival. The pre-PR
+    # records are checked on the approved edge itself, so nothing is skipped by
+    # chaining on. What this case pins is unchanged: with summary.md present the
+    # state ADVANCES, and with it cleared the state HOLDS.
+    ARRIVED=$(jq -s '[.[] | select(.type == "transitioned" and .payload.from == "deferral_approval" and .payload.to == "pr_precheck")] | length' \
+        "$HOME/.koto/sessions/defer-hold/koto-defer-hold.state.jsonl" 2>/dev/null)
+    if [ "$NEXT_STATE" != "deferral_approval" ] && [ "$ARRIVED" = 1 ]; then
+        pass "deferral_approval: summary.md present + approved -> advances to pr_precheck"
     else
-        fail "deferral_approval: summary.md present + approved -> expected pre_pr_evidence, got [$NEXT_STATE]"
+        fail "deferral_approval: summary.md present + approved -> expected pr_precheck, got [$NEXT_STATE] (arrivals: [$ARRIVED])"
     fi
     # And the rejected exit stays reachable with the key absent -- deferral_approval's
     # own route to a terminal state, the analogue of the escalate exits elsewhere.
     to_finalization defer-reject
     seed defer-reject summary.md
     submit defer-reject '{"finalization_status":"deferral_requested"}'
+    cite_deferral defer-reject || fail "defer-reject: no answer could be cited for the deferral"
     koto context remove defer-reject summary.md >/dev/null 2>&1
     submit defer-reject '{"approval_decision":"rejected","deferral_detail":"x"}'
     if [ "$NEXT_STATE" = "done_blocked" ]; then
@@ -503,7 +515,7 @@ fi
 
 to_finalization sum-adv
 seed_finishing sum-adv
-submit sum-adv '{"finalization_status":"ready_for_pr"}'
+submit sum-adv '{"finalization_status":"ready_for_pr","cleanup_done":"none_found","design_diagram":"not_applicable"}'
 if [ "$NEXT_STATE" != "finalization" ] && [ -n "$NEXT_STATE" ]; then
     pass "finalization: summary.md present + ready_for_pr -> advances to $NEXT_STATE"
 else
@@ -576,7 +588,7 @@ check_no_direct_finalization_to_panel() {
     seed graph-check summary.md
     submit graph-check '{"finalization_status":"deferral_requested"}'
     if [ "$NEXT_STATE" = "deferral_approval" ]; then
-        submit graph-check '{"approval_decision":"approved"}'
+        submit graph-check '{"approval_decision":"approved","cleanup_done":"none_found","design_diagram":"not_applicable"}'
         case "$NEXT_STATE" in
             scrutiny|review|qa_validation)
                 fail "deferral_approval reaches a panel directly -- summary.md in the panel blocks is now load-bearing and the DESIGN says it is not"
@@ -1010,7 +1022,7 @@ else
     if [ -n "$BCTX" ] && [ -d "$BCTX" ]; then
         LOCKED_DIR="$BCTX"
         chmod a-rx "$BCTX"
-        koto next buffered --with-data '{"finalization_status":"ready_for_pr"}' >/dev/null 2>&1
+        koto next buffered --with-data '{"finalization_status":"ready_for_pr","cleanup_done":"none_found","design_diagram":"not_applicable"}' >/dev/null 2>&1
         chmod u+rwx "$BCTX" 2>/dev/null
         settled=$(koto next buffered 2>/dev/null | grep -o '"state":"[^"]*"' | tail -1 | cut -d'"' -f4)
         if [ -n "$settled" ] && [ "$settled" != "finalization" ]; then
@@ -1024,31 +1036,34 @@ else
 fi
 
 # The other three escalate exits, on a store that is writable -- the transitions
-# carry no gate reference, and this is the check that keeps that true.
+# carry no gate reference, and this is the check that keeps that true. Each now
+# goes to decide_first, where the run records an attempt before it stops
+# (decide-first-routes_test.sh drives the stop); reaching it with plan.md
+# absent is what this case pins.
 echo "--- Case 14b: the remaining escalate exits stay reachable"
 
 to_analysis esc-analysis
 submit esc-analysis '{"plan_outcome":"scope_changed_escalate"}'
-if [ "$NEXT_STATE" = "done_blocked" ]; then
-    pass "analysis: scope_changed_escalate reaches done_blocked with plan.md absent"
+if [ "$NEXT_STATE" = "decide_first" ]; then
+    pass "analysis: scope_changed_escalate reaches decide_first with plan.md absent"
 else
-    fail "analysis: scope_changed_escalate expected done_blocked, got [$NEXT_STATE]"
+    fail "analysis: scope_changed_escalate expected decide_first, got [$NEXT_STATE]"
 fi
 
 to_analysis esc-missing
 submit esc-missing '{"plan_outcome":"blocked_missing_context"}'
-if [ "$NEXT_STATE" = "done_blocked" ]; then
-    pass "analysis: blocked_missing_context reaches done_blocked with plan.md absent"
+if [ "$NEXT_STATE" = "decide_first" ]; then
+    pass "analysis: blocked_missing_context reaches decide_first with plan.md absent"
 else
-    fail "analysis: blocked_missing_context expected done_blocked, got [$NEXT_STATE]"
+    fail "analysis: blocked_missing_context expected decide_first, got [$NEXT_STATE]"
 fi
 
 to_implementation esc-impl
 submit esc-impl '{"implementation_status":"partial_tests_failing_escalate","rationale":"x"}'
-if [ "$NEXT_STATE" = "done_blocked" ]; then
-    pass "implementation: partial_tests_failing_escalate reaches done_blocked"
+if [ "$NEXT_STATE" = "decide_first" ]; then
+    pass "implementation: partial_tests_failing_escalate reaches decide_first"
 else
-    fail "implementation: partial_tests_failing_escalate expected done_blocked, got [$NEXT_STATE]"
+    fail "implementation: partial_tests_failing_escalate expected decide_first, got [$NEXT_STATE]"
 fi
 
 to_finalization esc-defer

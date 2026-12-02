@@ -19,17 +19,23 @@
 #              timeout; credential variables don't reach the command
 #   observe    a before-observation missing sections is refused naming them;
 #              a complete one is recorded; an after needs a before
-#   green      a failing green is recorded and exits 1; a passing one exits 0
+#   green      a failing green is recorded and exits 1; a passing one exits 0;
+#              one killed at its bound exits 1 saying it timed out and naming
+#              --timeout, not that the fix's check doesn't pass; the record
+#              keeps timeout_secs and duration_secs as the red's does
 #   argv       a red and a green whose command has dash-leading words (-c,
 #              --flag=value, a lone --) record it as given
 #   check-red  passes for a non-fix, a red or a before-observation; holds a
 #              fix with neither, printing finding red-first/no-red
+#   has-red    check-red's decision with nothing printed: 1 where it holds,
+#              0 for a red and for a change
 #   check-green  passes for a non-fix and for a green at HEAD; holds with no
-#              green, a failed green, and a green at an older head; holds an
-#              observation pair with a `refused:` line saying observations
-#              wait for acceptance, and passes it once a minted seat's
-#              acceptance covers both digests; every hold prints
-#              red-first/no-green
+#              green, a failed green, a timed-out green (naming --timeout,
+#              apart from a failed one), and a green at an older head; holds an
+#              observation pair with a `refused:` line saying the pair is
+#              not counted; a legacy seat's acceptance of both digests
+#              leaves it held, and a panel's `shown` judgment of the pair at
+#              its digests now passes it; every hold prints red-first/no-green
 #   refused    a context read koto refuses leaves check-red and check-green
 #              undecided and fails observe and green with 66, the record
 #              untouched, never reading as an absent key
@@ -141,6 +147,9 @@ run check-red "$S"
 eq "check-red with no red: exit 1" 1 "$RC"
 has "check-red with no red: a hold line" "hold: the unit is a fix and has neither a red nor a before-observation" "$OUT"
 has "check-red with no red: finding red-first/no-red" '"rule_id":"red-first/no-red"' "$OUT"
+run has-red "$S"
+eq "has-red with no red: exit 1" 1 "$RC"
+eq "has-red with no red: prints nothing" "" "$OUT"
 
 # --- red: refusals before the command runs ----------------------------------------
 cat > tests/empty_name_test.sh <<'EOF'
@@ -208,6 +217,7 @@ eq "the passage, marker and report source" "$MARKER|issue" "$(printf '%s' "$REC"
 has "the passage is recorded" "instead of" "$(printf '%s' "$REC" | jq -r .red.passage)"
 eq "the tail is at most 4096 bytes" true "$(printf '%s' "$REC" | jq '.red.output_tail | length <= 4096')"
 eq "the temporary worktree is gone" 1 "$(git worktree list | grep -c .)"
+hasnt "a red that runs the test directly: no warning" "warning:" "$OUT"
 
 run red "$S" --marker "$MARKER" --passage-file "$W/passage" -- sh -c 'env; echo "error: name required"; exit 1'
 hasnt "GH_TOKEN doesn't reach the command" "sekrit" "$(record "$S" | jq -r .red.output_tail)"
@@ -226,6 +236,8 @@ eq "a new red drops the green" null "$(record "$S" | jq -c .green)"
 
 run check-red "$S"
 eq "check-red with a red: exit 0" 0 "$RC"
+run has-red "$S"
+eq "has-red with a red: exit 0, nothing printed" "0|" "$RC|$OUT"
 
 # --- symlinks ----------------------------------------------------------------------
 git checkout -q -b links
@@ -270,7 +282,10 @@ has "check-green holds with finding red-first/no-green" '"rule_id":"red-first/no
 run green g1
 eq "a green before the fix: exit 1" 1 "$RC"
 has "a green before the fix: failed" "failed: the check exited 1 at HEAD" "$OUT"
+has "a green that ran and failed: says the fix's check doesn't pass" "the fix's check doesn't pass" "$OUT"
+hasnt "a green that ran and failed: not reported as a timeout" "timed out" "$OUT"
 eq "a failing green is recorded" 1 "$(record g1 | jq -r .green.exit)"
+eq "a failing green: not recorded as timed out" false "$(record g1 | jq -r .green.timed_out)"
 run check-green g1
 has "check-green after a failed green: holds naming the exit" "exited 1" "$OUT"
 git checkout -q main -- greet.sh
@@ -280,11 +295,46 @@ has "check-green with a green at an older head: holds" "not HEAD" "$OUT"
 run green g1
 eq "a green after the fix: exit 0" 0 "$RC"
 eq "the green's head is HEAD" "$(git rev-parse HEAD)" "$(record g1 | jq -r .green.head)"
+eq "a passing green: the record keeps its bound, the default" 600 "$(record g1 | jq -r .green.timeout_secs)"
+eq "a passing green: the record keeps duration_secs" number "$(record g1 | jq -r '.green.duration_secs | type')"
 run check-green g1
 eq "check-green with a green at HEAD: exit 0" 0 "$RC"
 git commit -q --allow-empty -m later
 run check-green g1
 eq "a commit after the green: check-green holds again" 1 "$RC"
+git checkout -q main
+
+# A green killed at its bound never finished, so it shows neither a pass nor a
+# failure. The green and check-green say it timed out and name --timeout,
+# apart from a check that ran and failed, and the record keeps the bound and
+# how long the run took, as the red's does (#2226). The fix here passes its
+# test but takes 8 seconds, against a 1-second bound.
+new_session gt1
+git checkout -q -b green-timeout "$BASE"
+git checkout -q main -- tests/empty_name_test.sh
+git commit -q -m "test: reproduce"
+run red gt1 --marker "$MARKER" --passage-file "$W/passage" -- sh tests/run.sh
+eq "a red on the timeout branch" 0 "$RC"
+cat > greet.sh <<'EOF'
+#!/bin/sh
+sleep 8
+[ -n "$1" ] || { echo "error: name required"; exit 1; }
+echo "Hello, $1!"
+EOF
+git commit -q -am "fix: refuse an empty name, slowly"
+run green gt1 --timeout 1
+eq "a green killed at its bound: exit 1" 1 "$RC"
+has "a green killed at its bound: says the run timed out" "timed out" "$OUT"
+has "a green killed at its bound: names --timeout" "--timeout" "$OUT"
+hasnt "a green killed at its bound: doesn't say the fix's check doesn't pass" "doesn't pass" "$OUT"
+eq "a green killed at its bound: recorded as timed out, with its bound" "true|1" "$(record gt1 | jq -r '"\(.green.timed_out)|\(.green.timeout_secs)"')"
+eq "a green killed at its bound: the record keeps duration_secs" number "$(record gt1 | jq -r '.green.duration_secs | type')"
+run check-green gt1
+eq "check-green after a timed-out green: exit 1" 1 "$RC"
+has "check-green after a timed-out green: says it timed out" "timed out" "$OUT"
+has "check-green after a timed-out green: names --timeout" "--timeout" "$OUT"
+hasnt "check-green after a timed-out green: doesn't say the fix's check doesn't pass" "doesn't pass" "$OUT"
+has "check-green after a timed-out green: finding red-first/no-green" '"rule_id":"red-first/no-green"' "$OUT"
 git checkout -q main
 
 # A command whose words start with a dash: jq reads none of them as its own
@@ -306,11 +356,44 @@ eq "a green with dash-leading words: exit 0" 0 "$RC"
 eq "a green with dash-leading words: the argv is stored as given" "$DASH_ARGV" "$(record d1 | jq -c .green.command)"
 git checkout -q main
 
+# A red whose exit comes from an output filter can't flip: once the test
+# passes, grep finds nothing and exits 1, so every green fails and fix_green
+# holds on a passing test (#2017). The red still records, with a warning. A
+# red whose exit tracks the test records with none, and goes green after the
+# fix.
+new_session p1
+git checkout -q -b pipe-test "$BASE"
+git checkout -q main -- tests/empty_name_test.sh
+git commit -q -m "test: reproduce"
+run red p1 --marker "$MARKER" --passage-file "$W/passage" -- bash -o pipefail -c 'sh tests/run.sh 2>&1 | grep -A1 "name required"'
+eq "a red piped through grep: still recorded" 0 "$RC"
+has "a red piped through grep under pipefail: warns the command can't flip" "warning: the command pipes its output through grep" "$OUT"
+has "the grep warning: says the command has to exit 0 once the test passes" "has to exit 0 once the test passes" "$OUT"
+run red p1 --marker "$MARKER" --passage-file "$W/passage" -- bash -o pipefail -c 'sh tests/run.sh 2>&1|egrep "name required"'
+eq "a red piped through egrep with no space: still recorded" 0 "$RC"
+has "a red piped through egrep with no space: warns the command can't flip" "warning: the command pipes its output through egrep" "$OUT"
+run red p1 --marker "$MARKER" --passage-file "$W/passage" -- sh -c 'sh tests/run.sh || grep -q nothing /dev/null'
+eq "a red with || before grep: recorded" 0 "$RC"
+hasnt "a red with || before grep: no warning, || is not a pipe" "warning:" "$OUT"
+run red p1 --marker "$MARKER" --passage-file "$W/passage" -- bash -o pipefail -c 'sh tests/run.sh 2>&1 | tail -n 20'
+eq "a red piped through tail: recorded" 0 "$RC"
+hasnt "a red piped through tail: no warning" "warning:" "$OUT"
+git checkout -q main -- greet.sh
+git commit -q -m "fix: refuse an empty name"
+run green p1
+eq "a red piped through tail flips: its green passes after the fix" 0 "$RC"
+git checkout -q main
+
+DOC="$HERE/../references/red-first.md"
+eq "red-first.md: the red's command has to exit 0 once the test passes" 1 "$(tr '\n' ' ' < "$DOC" | grep -c "has to exit 0 once the test passes")"
+
 new_session c1 change
 run check-green c1
 eq "check-green for a change: exit 0" 0 "$RC"
 run check-red c1
 eq "check-red for a change: exit 0" 0 "$RC"
+run has-red c1
+eq "has-red for a change: exit 0" 0 "$RC"
 
 # --- observations ------------------------------------------------------------------
 new_session o1
@@ -351,17 +434,30 @@ run observe o1 --phase after --file "$W/obs-after.md"
 eq "an after-observation: exit 0" 0 "$RC"
 run check-green o1
 eq "an observation pair: check-green exit 1" 1 "$RC"
-has "an observation pair: a refused line saying observations wait for acceptance" "refused: observations wait for acceptance" "$OUT"
+has "an observation pair: a refused line saying the pair is not counted" "refused: the observation pair is not counted at its current digests" "$OUT"
 has "an observation pair: finding red-first/no-green" '"rule_id":"red-first/no-green"' "$OUT"
-# A minted seat's acceptance of both digests, as test-change.sh writes it.
+# A seat's acceptance of both digests, as an older test-change.sh wrote it:
+# nothing counts it now.
 jq -nc --arg wt "$R" --arg base "$BASE" '{event: "header", author: "agent:o1", impl_base: $base, worktree: $wt, person_required: false}' > "$STORE/o1/test_change_ledger.jsonl"
 jq -nc '{event: "seat", identity: "agent:o1/accept-1"}' >> "$STORE/o1/test_change_ledger.jsonl"
 jq -c '{event: "accept", identity: "agent:o1/accept-1", kind: "agent", authority: "reviewer",
         files: [{path: "observation:before", digest: .observations.before.digest},
                 {path: "observation:after", digest: .observations.after.digest}]}' "$STORE/o1/red_first.json" >> "$STORE/o1/test_change_ledger.jsonl"
 run check-green o1
-eq "an accepted observation pair: check-green exit 0" 0 "$RC"
-has "an accepted observation pair: passes" "pass: the observation pair has a live acceptance" "$OUT"
+eq "a legacy acceptance of the pair: check-green still exit 1" 1 "$RC"
+has "a legacy acceptance of the pair: the pair is due" "observation due: no panel has judged it" "$OUT"
+# A scrutiny round whose seat judged the pair shown, as panel-scope.sh --record
+# leaves it.
+jq -n --arg c "$(jq -r '"\(.observations.before.digest)/\(.observations.after.digest)"' "$STORE/o1/red_first.json")" \
+    --arg h "$(cd "$R" && git rev-parse HEAD)" '
+    {seats: {"scrutiny/seat": {verdict: "pass", run: "run-0-scrutiny"}},
+     history: [{panel: "scrutiny", decisions: [{seat: "seat", run: "run-0-scrutiny", decision: "full"}]}],
+     runs: {"run-0-scrutiny": {recorded: true, panel: "scrutiny"}},
+     judgments: {scrutiny: [{item: "observation", content: $c, judgment: "shown", by: "seat", run: "run-0-scrutiny", judged_at: $h}]}}' \
+    > "$STORE/o1/verdict_ledger.json"
+run check-green o1
+eq "a pair the panels judged shown: check-green exit 0" 0 "$RC"
+has "a pair the panels judged shown: passes" "pass: the observation pair is counted at its current digests" "$OUT"
 
 # --- a refused read ----------------------------------------------------------------
 # koto refuses a read of a session bound to another workspace, printing the

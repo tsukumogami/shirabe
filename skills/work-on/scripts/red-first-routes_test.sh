@@ -11,32 +11,41 @@
 # `error: name required`. gh is a stand-in that serves the fixture's issues.
 #
 #   the declarations  UNIT_KIND (rebindable, change or fix) and FIX_REPORT;
-#                     review_level_choice goes to fix_determination, which
-#                     goes to implementation for a change and reproduce for a
-#                     fix; reproduce leaves only on red_recorded; verification's
+#                     the probe's states go to fix_determination, which
+#                     routes on its kind_route gate: exit 0 (a change) to
+#                     implementation, exit 3 (a fix) to reproduce; reproduce
+#                     leaves only on red_recorded; verification's
 #                     exit 0 and verification_deferred go to pass_counting,
 #                     which reaches finalization only on fix_green and
 #                     tests_counted
-#   a fix             issue 1: recorded as a fix from label:bug; held at
-#                     reproduce with no red, never reaching implementation;
+#   a fix             issue 1: recorded as a fix from label:bug, and out of
+#                     fix_determination to reproduce in the tick that entered
+#                     it; held at reproduce with no red, never reaching
+#                     implementation;
 #                     after `red-first.sh red` the red's base is impl_base and
 #                     its output tail holds the marker; after implementing and
 #                     passing local verification it is held at pass_counting
 #                     until `red-first.sh green` records exit 0 at HEAD, then
 #                     reaches finalization
-#   a change          issue 2, labelled `enhancement`: from fix_determination
-#                     straight to implementation, never reproduce, no red or
+#   a change          issue 2, labelled `enhancement`: through
+#                     fix_determination to implementation in the tick that
+#                     entered it, never reproduce, no red or
 #                     green record, and through pass_counting (by a deferral
 #                     to hosted CI) to finalization with nothing to record
 #   no withdrawal     fix-kind.sh withdraw on the fix exits 1 naming label:bug
-#   a hand rebind     UNIT_KIND rebound to change at fix_determination holds
-#                     the run there; `fix-kind.sh declare` puts it back
+#   a hand rebind     UNIT_KIND rebound to change at analysis, before the run
+#                     enters fix_determination, holds it there, kind_unchanged naming
+#                     both; `fix-kind.sh declare` puts it back
 #   a step's report   issue 3 has no label and FIX_REPORT set: a fix from the
 #                     step, whose red is refused for a passage from the issue
 #                     body and recorded for one from the Fixes line
 #   observations      a fix recorded by a before- and after-observation stays
-#                     held at pass_counting, the gate saying observations wait
-#                     for acceptance
+#                     held at pass_counting, the gate saying the pair is not
+#                     counted (no panel judged it)
+#
+# The runs that answer issue_type with task start with ISSUE_TYPE=task, the
+# hint that answer goes with: a code hint over a diff that touches greet.sh
+# takes the code route on entry (code_route), with nothing asked.
 #
 # Usage: red-first-routes_test.sh
 #
@@ -46,6 +55,10 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+# verification's launcher is a koto background action: one tick starts it and
+# a later one reads it. The cases here ask where a tick leads, so koto next
+# settles a running action before it answers (the guard's header).
+ktg_settle_background
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -82,7 +95,6 @@ case "$PLUGIN_ROOT" in
 esac
 FK="$PLUGIN_ROOT/skills/work-on/scripts/fix-kind.sh"
 RF="$PLUGIN_ROOT/skills/work-on/scripts/red-first.sh"
-RL="$PLUGIN_ROOT/skills/work-on/scripts/review-level.sh"
 
 # gh: `issue view <n> ... --json ...` prints <issues>/<n>.json. The directory
 # is written into the stand-in, since koto passes a gate or action command only
@@ -115,10 +127,13 @@ q() { jq -r "$1" "$COMPILED" 2>/dev/null; }
 [ "$(q '"\(.variables.UNIT_KIND.rebind)|\(.variables.UNIT_KIND.pattern)"')" = 'true|^(change|fix)?$' ] \
     && pass "UNIT_KIND is rebindable, change or fix" || fail "UNIT_KIND is [$(q '.variables.UNIT_KIND')]"
 [ "$(q '.variables.FIX_REPORT.rebind // false')" = false ] && pass "FIX_REPORT is not rebindable" || fail "FIX_REPORT is rebindable"
-[ "$(q '[.states.review_level_choice.transitions[] | select(.when["vars.REVIEW_LEVEL"].is_set == true) | .target] | join(",")')" = fix_determination ] \
-    && pass "a chosen level goes to fix_determination" || fail "a chosen level goes to [$(q '[.states.review_level_choice.transitions[].target] | join(",")')]"
-[ "$(q '[.states.fix_determination.transitions[] | select(.when["gates.kind_unchanged.exit_code"] == 0) | "\(.when["vars.UNIT_KIND"])>\(.target)"] | join(",")')" = "change>implementation,fix>reproduce" ] \
-    && pass "fix_determination: a change to implementation, a fix to reproduce" || fail "fix_determination routes [$(q '.states.fix_determination.transitions')]"
+[ "$(q '[.states.probe_draw.transitions[], .states.probe_arm_near.transitions[], .states.probe_arm_far.transitions[], .states.probe_arm_far_redeliver.transitions[] | .target | select(startswith("probe_arm_") | not)] | unique | join(",")')" = fix_determination ] \
+    && pass "the probe's states go to fix_determination" || fail "the probe's states go to [$(q '[.states.probe_draw.transitions[].target] | join(",")')]"
+[ "$(q '[.states.fix_determination.transitions[] | select(.target != "done_blocked") | "\(.when | to_entries | map("\(.key)=\(.value)") | join("+"))>\(.target)"] | join(",")')" = "gates.kind_route.exit_code=0>implementation,gates.kind_route.exit_code=3>reproduce" ] \
+    && pass "fix_determination: kind_route 0 (a change) to implementation, 3 (a fix) to reproduce" || fail "fix_determination routes [$(q '.states.fix_determination.transitions')]"
+case "$(q '.states.fix_determination.gates.kind_route.command')" in *'fix-kind.sh" kind '*'--exit --current "{{UNIT_KIND}}"'*) pass "kind_route runs fix-kind.sh kind --exit --current UNIT_KIND" ;; *) fail "kind_route is [$(q '.states.fix_determination.gates.kind_route')]" ;; esac
+[ "$(q '[.states.fix_determination.transitions[] | select(.target == "done_blocked") | .when["gates.kind_route.exit_code"]] | sort | map(tostring) | join(",")')" = "1,2,4,66" ] \
+    && pass "fix_determination stops only when kind_route held (1, 2, 4, 66)" || fail "fix_determination's done_blocked edges are [$(q '[.states.fix_determination.transitions[] | select(.target == "done_blocked") | .when]')]"
 case "$(q '.states.fix_determination.default_action.command')" in *"fix-kind.sh\" resolve"*) pass "fix_determination's action is fix-kind.sh resolve" ;; *) fail "fix_determination's action is [$(q '.states.fix_determination.default_action.command')]" ;; esac
 [ "$(q '[.states.reproduce.transitions[] | select(.target == "implementation") | .when | keys | join("+")] | join(",")')" = "gates.red_recorded.exit_code" ] \
     && pass "reproduce reaches implementation only on red_recorded" || fail "reproduce's edges to implementation are [$(q '.states.reproduce.transitions')]"
@@ -178,15 +193,20 @@ visits() {
     jq -s --arg st "$2" '[.[] | select(.type == "transitioned" and .payload.to == $st)] | length' \
         "$HOME/.koto/sessions/$1/koto-$1.state.jsonl" 2>/dev/null
 }
+# left <session> <from> <to>: transitions from <from> to <to>.
+left() {
+    jq -s --arg f "$2" --arg t "$3" '[.[] | select(.type == "transitioned" and .payload.from == $f and .payload.to == $t)] | length' \
+        "$HOME/.koto/sessions/$1/koto-$1.state.jsonl" 2>/dev/null
+}
 expect_state() { [ "$STATE" = "$2" ] && pass "$1: at $2" || fail "$1: at [$STATE], expected $2"; }
 # gate_stdout <gate>: what the gate printed in the last response.
 gate_stdout() {
     printf '%s' "$RESP" | jq -r --arg g "$1" '.blocking_conditions[]? | select(.name == $g) | .failure.captured.stdout // ""'
 }
 
-# walk_to_choice <session> <issue> [<more init vars>...]: a branch off main
-# and a session walked to review_level_choice.
-walk_to_choice() {
+# walk_to_analysis <session> <issue> [<more init vars>...]: a branch off main
+# and a session walked to analysis, its plan stored but not yet submitted.
+walk_to_analysis() {
     local s=$1 n=$2
     shift 2
     git checkout -q main
@@ -199,9 +219,15 @@ walk_to_choice() {
     tick "$s" '{"status":"override"}'
     printf '# Issue %s\n\n## Acceptance Criteria\n\n- [ ] it works\n' "$n" | koto context add "$s" context.md >/dev/null 2>&1
     printf 'plan\n' | koto context add "$s" plan.md >/dev/null 2>&1
-    tick "$s" '{"plan_outcome":"plan_ready"}'
-    [ "$STATE" = review_level_choice ] || { fail "$s: walked to [$STATE], not review_level_choice"; return 1; }
-    "$RL" set "$s" light >/dev/null 2>"$WORKDIR/set.err" || { fail "$s: review-level.sh set failed: $(cat "$WORKDIR/set.err")"; return 1; }
+    [ "$STATE" = analysis ] || { fail "$s: walked to [$STATE], not analysis"; return 1; }
+    return 0
+}
+# walk <session> <issue> [<more init vars>...]: walk_to_analysis, then
+# plan_ready, whose tick runs through fix_determination: the run is at
+# reproduce or implementation after it, with no level submitted.
+walk() {
+    walk_to_analysis "$@" || return 1
+    tick "$1" '{"plan_outcome":"plan_ready"}'
     return 0
 }
 
@@ -218,16 +244,16 @@ settle_verification() {
 echo "--- a fix: label:bug, held at reproduce, red on the base, held at pass_counting until green"
 
 S=rf_fix
-if walk_to_choice "$S" 1; then
-    tick "$S"
-    expect_state "after the level is set" fix_determination
+if walk "$S" 1 --var ISSUE_TYPE=task; then
+    expect_state "the plan_ready tick routes the fix" reproduce
+    [ "$(visits "$S" fix_determination)|$(left "$S" fix_determination reproduce)" = "1|1" ] \
+        && pass "fix_determination was entered and left in that tick" \
+        || fail "fix_determination visits [$(visits "$S" fix_determination)], left to reproduce [$(left "$S" fix_determination reproduce)]"
     [ "$(koto context get "$S" fix_kind.jsonl 2>/dev/null | jq -r '"\(.kind)|\(.source)"')" = "fix|label:bug" ] \
         && pass "the unit is recorded as a fix with source label:bug" \
         || fail "fix_kind.jsonl is [$(koto context get "$S" fix_kind.jsonl 2>/dev/null)]"
     [ "$(koto context get "$S" fix_report.txt 2>/dev/null)" = "$REPORT" ] && pass "the issue body is stored as the report" \
         || fail "fix_report.txt is [$(koto context get "$S" fix_report.txt 2>/dev/null)]"
-    tick "$S"
-    expect_state "the next tick routes on UNIT_KIND" reproduce
     tick "$S"
     expect_state "with no red recorded, the run is held" reproduce
     case "$(gate_stdout red_recorded)" in *red-first/no-red*) pass "red_recorded holds with finding red-first/no-red" ;; *) fail "red_recorded printed [$(gate_stdout red_recorded)]" ;; esac
@@ -285,13 +311,13 @@ fi
 echo "--- a change: no fix label, straight to implementation, nothing owed"
 
 S=rf_change
-if walk_to_choice "$S" 2 --var VERIFICATION=hosted-ci --var "VERIFICATION_DEFERRAL_REASON=the fixture has no CI"; then
-    tick "$S"
-    expect_state "after the level is set" fix_determination
+if walk "$S" 2 --var VERIFICATION=hosted-ci --var "VERIFICATION_DEFERRAL_REASON=the fixture has no CI" --var ISSUE_TYPE=task; then
+    expect_state "the plan_ready tick routes the change" implementation
     [ "$(koto context get "$S" fix_kind.jsonl 2>/dev/null | jq -r .kind)" = change ] && pass "the unit is recorded as a change" \
         || fail "fix_kind.jsonl is [$(koto context get "$S" fix_kind.jsonl 2>/dev/null)]"
-    tick "$S"
-    expect_state "a change" implementation
+    [ "$(visits "$S" fix_determination)|$(left "$S" fix_determination implementation)" = "1|1" ] \
+        && pass "fix_determination was entered and left in that tick" \
+        || fail "fix_determination visits [$(visits "$S" fix_determination)], left to implementation [$(left "$S" fix_determination implementation)]"
     [ "$(visits "$S" reproduce)" = 0 ] && pass "a change never enters reproduce" || fail "a change entered reproduce"
     printf 'shout\n' > SHOUT.md
     git add SHOUT.md
@@ -304,16 +330,17 @@ if walk_to_choice "$S" 2 --var VERIFICATION=hosted-ci --var "VERIFICATION_DEFERR
 fi
 
 # ==============================================================================
-echo "--- a hand rebind at fix_determination holds the run"
+echo "--- a hand rebind before fix_determination holds the run there"
 
+# The rebind is made while the run is still at analysis, so the plan_ready
+# tick that enters fix_determination starts with UNIT_KIND=change: the action
+# records the label's fix and leaves a non-empty variable alone, and
+# kind_route, given the variable, exits 1 rather than routing.
 S=rf_rebind
-if walk_to_choice "$S" 1; then
-    tick "$S"
-    expect_state "after the level is set" fix_determination
+if walk_to_analysis "$S" 1; then
     koto init "$S" --template "$TEMPLATE" --attach-live --var UNIT_KIND=change --var PLUGIN_ROOT="$PLUGIN_ROOT" \
-        --var REVIEW_LEVEL=light >/dev/null 2>"$WORKDIR/attach.err" || fail "the hand rebind failed: $(cat "$WORKDIR/attach.err")"
-    tick "$S"
-    tick "$S"
+        >/dev/null 2>"$WORKDIR/attach.err" || fail "the hand rebind failed: $(cat "$WORKDIR/attach.err")"
+    tick "$S" '{"plan_outcome":"plan_ready"}'
     expect_state "after a hand rebind to change" fix_determination
     case "$(gate_stdout kind_unchanged)" in *"UNIT_KIND is change but the ledger records a fix (source label:bug)"*) pass "kind_unchanged names both" ;; *) fail "kind_unchanged printed [$(gate_stdout kind_unchanged)]" ;; esac
     [ "$(visits "$S" implementation)" = 0 ] && pass "the rebind doesn't reach implementation" || fail "implementation was entered"
@@ -326,9 +353,7 @@ fi
 echo "--- a plan step's Fixes line is the report"
 
 S=rf_step
-if walk_to_choice "$S" 3 --var "FIX_REPORT=$FIXES"; then
-    tick "$S"
-    tick "$S"
+if walk "$S" 3 --var "FIX_REPORT=$FIXES"; then
     expect_state "a FIX_REPORT unit" reproduce
     [ "$(koto context get "$S" fix_kind.jsonl 2>/dev/null | jq -r '"\(.kind)|\(.source)"')" = "fix|step" ] \
         && pass "recorded as a fix with source step" || fail "fix_kind.jsonl is [$(koto context get "$S" fix_kind.jsonl 2>/dev/null)]"
@@ -349,12 +374,10 @@ EOF
 fi
 
 # ==============================================================================
-echo "--- observations wait for acceptance at pass_counting"
+echo "--- an observation pair no panel judged is held at pass_counting"
 
 S=rf_obs
-if walk_to_choice "$S" 1 --var VERIFICATION=hosted-ci --var "VERIFICATION_DEFERRAL_REASON=the fixture has no CI"; then
-    tick "$S"
-    tick "$S"
+if walk "$S" 1 --var VERIFICATION=hosted-ci --var "VERIFICATION_DEFERRAL_REASON=the fixture has no CI" --var ISSUE_TYPE=task; then
     expect_state "a fix" reproduce
     cat > "$WORKDIR/before.md" <<EOF
 ## Produced
@@ -388,7 +411,7 @@ EOF
     "$RF" observe "$S" --phase after --file "$WORKDIR/after.md" >/dev/null 2>&1 && pass "an after-observation is recorded" || fail "observe after failed"
     tick "$S"
     expect_state "an observation pair stays held" pass_counting
-    case "$(gate_stdout fix_green)" in *"refused: observations wait for acceptance"*) pass "fix_green says observations wait for acceptance" ;; *) fail "fix_green printed [$(gate_stdout fix_green)]" ;; esac
+    case "$(gate_stdout fix_green)" in *"refused: the observation pair is not counted"*) pass "fix_green says the observation pair is not counted" ;; *) fail "fix_green printed [$(gate_stdout fix_green)]" ;; esac
 fi
 
 echo

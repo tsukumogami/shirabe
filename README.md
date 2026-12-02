@@ -54,6 +54,7 @@ in one sitting, plus the child skills you can also reach for directly.
 | `/decision` | Settle one contested choice on the record -- three or more live options, evidence pointing both ways, or a call that is expensive to undo (also callable from inside `/design`) |
 | `/release` | Recommend a version from what landed, check for blockers, generate release notes, draft a GitHub release, dispatch the release workflow, and monitor it |
 | `/inflight` | Report this session's in-flight PRs across repos: number, state, CI and review status |
+| `/pending` | List what waits at and below this session and on the owner, settle or pass up what is addressed to it, put the owner's questions to them in a turn they typed, and raise review questions for provisional decisions |
 
 `/writing-style` runs automatically whenever shirabe drafts prose, so you don't
 need to invoke it directly.
@@ -244,9 +245,14 @@ either, and where such a change is announced.
   and the plugin's pre-action hook runs it on every guarded command, so
   install it before you use them (see [Local install](#local-install))
 - [koto](https://github.com/tsukumogami/koto): `/scope`, `/execute`,
-  `/deliver`, `/work-on`, and `/coordinate` require koto 0.33.0 or later.
+  `/deliver`, `/work-on`, and `/coordinate` require koto 0.42.0 or later.
   `.tsuku.toml` tracks the newest koto 0.x rather than pinning a release, so
-  `tsuku install` never downgrades a newer koto you already have. 0.33.0
+  `tsuku install` never downgrades a newer koto you already have. 0.42.0
+  records a question with a typed recipient, stores its content and verifies a
+  person's answer against the prompt that asked it, which `shirabe question`
+  calls. 0.37.0 records a gate override with the person who decided it
+  (`koto overrides record --by`), which `/work-on`'s panel directives use.
+  0.33.0
   records a pull request review panel in the run journal (`koto review record
   code-round`), which `review-round.sh` writes. 0.31.0
   records which rule a directive carries (`directive_rules`) and lets a
@@ -371,6 +377,115 @@ can wire into its own settings. When a host does wire it, the plugin's hook
 leaves the PR-body rules to that entry point, so each broken rule is reported
 once.
 
+## The question guard
+
+A second PreToolUse hook, `hooks/question-guard.sh`, covers the question tool
+(`AskUserQuestion`) and nothing else. A question prompt that opens where
+nobody is there to answer it waits for an answer nobody gives, so the guard
+denies it there. A prompt opened in a turn a person typed is left alone,
+including one a skill the person invoked opens later in that turn, after any
+number of tool calls: a skill's confirmation or approval prompt behaves as it
+always has. So is a prompt opened in a turn no person typed shortly after a
+person typed in the same session. The exception is a background session's
+first turn, which the record can't tell from a dispatched brief, so a person
+who starts a background session with their own typed prompt is denied a
+prompt in that first turn (later turns are allowed); it is described below.
+
+The guard reads where the turn came from, and when a person last typed, in
+the session record the harness names in the hook's input, and only from its
+structured fields, never from message text. A turn no person typed is one
+started by a background task's completion notice, a scheduled wake-up, a
+message from another session or a notice the harness itself sends, or one a
+Stop hook continued after the person's prompt. The guard allows such a turn
+when the session's most recent entry labelled as typed carries a `timestamp`
+no more than 30 minutes before the hook's own clock (and no more than a
+minute after it). In an unattended session only a typed turn after the
+session's first counts, so a dispatched brief never does. It denies:
+
+- such a turn with no typed entry that counts, one older than 30 minutes, or
+  one whose time can't be read;
+- a call made by a subagent, however recently the person typed: a subagent
+  can't reach the person.
+
+The window is the constant `PATIENCE_MS` in
+`crates/shirabe/src/question_guard.rs`;
+`docs/decisions/DECISION-question-guard-patience-2026-11-30.md` records why
+it is 30 minutes. To find when a person last typed, the guard reads the
+whole record once, parsing only the lines that name the turn or carry a
+typed label.
+
+A turn a person typed after the session's first is allowed in any session,
+including a background or dispatched one a person has attached to. That
+matters because Claude Code reports a background session as unattended for
+its whole life, even while someone is typing into it. A session's first turn
+is different: a dispatched brief carries the same label as a prompt a person
+typed, and the record can't tell the two apart. That first turn, the prompt
+that opened a copy of another session, a print-mode (`-p`) turn, and any turn
+whose origin can't be read fall back to the session's run mode: denied when
+the session is unattended, allowed otherwise. A turn's origin can't be read
+when the record is missing, isn't a `.jsonl` file under the harness's session
+records once symbolic links are resolved (the guard never opens such a path),
+holds no entry for the turn, labels it in a way the guard doesn't know, or
+has a line naming the turn longer than 4 MiB when the turn's other entries
+haven't already shown it to be not typed, or typed and after the first
+turn. The run mode is
+`CLAUDE_CODE_SESSION_ATTENDED`, which Claude Code sets for every hook (`0`
+unattended, `1` attended); with any other value, or none, the session isn't
+known to be unattended.
+
+There are five cases the guard gets wrong on purpose, because the record
+can't tell them apart from the case next to them:
+
+- A dispatched brief in a session marked attended is allowed, as a person's
+  first prompt would be.
+- A person who starts a background session by hand with their own typed
+  prompt (`claude --bg "<prompt>"`) is denied a question prompt in that first
+  turn, as a dispatched brief would be. Every later turn they type into the
+  session is allowed.
+- A prompt given on the command line to an existing background session
+  (`claude --bg --resume <id> "<prompt>"`) carries the same fields as a turn
+  a person typed after attaching, so it is allowed, even though nobody may be
+  watching, and it starts the 30-minute window.
+- A person who typed and then left is still taken to be there for 30
+  minutes: a notice in that time opens a prompt that waits for their return.
+- A person who waits longer than 30 minutes on background work they asked
+  for is denied the prompt it then opens; the session says in text what is
+  waiting, and the prompt opens on the next turn they type.
+
+`docs/spikes/SPIKE-question-guard-turn-origin.md` records what the harness
+reported for each start of a turn.
+
+The deciding is done by the `shirabe` binary (`shirabe hook question-guard`),
+found the way the pre-action hook finds it. Without the binary, or with one
+that fails, hangs past four seconds, or prints anything but a deny, the guard
+gives no decision and the prompt opens: without the binary it can read
+neither the turn's origin nor the run mode, and a prompt is refused only where
+the session is known to be unattended or the turn known not to be a person's.
+Unlike the pre-action hook, it has no fallback deny.
+
+The guard is on wherever the plugin is installed. `SHIRABE_PRE_ACTION_HOOK`
+set to exactly `off`, the same switch as above, turns it off along with the
+pre-action hook. The guard writes nothing and keeps no log: a denial shows in
+the session as the denied question call, with this reason, and searching a
+session's record for the reason's first sentence finds every denial. The
+reason, in full:
+
+> A question prompt was denied because nobody may be there to answer it: no person is known to have typed in this session in the last 30 minutes, or a subagent made the call. Do not open a question prompt again in this turn. Say in plain text what is waiting on the person and let them type; a question prompt opens in the next turn they type. Record the question with shirabe question raise after recording your attempt to decide it, then continue with work that does not depend on the answer. The person resolves what is waiting by typing /shirabe:pending in any session. The person running this host can turn this guard off by setting SHIRABE_PRE_ACTION_HOOK to off in the env block of their Claude Code settings.
+
+`hooks/question-guard_test.sh` runs the guard against fixtures copied from the
+harness's own hook inputs and session records. Each fixture's
+`transcript_path` is the marker `PATH-1`, which the suite points at the
+fixture's `.record.jsonl` placed under a scratch `$HOME/.claude`. To try one
+by hand, do the same:
+
+```sh
+d=$(mktemp -d) && mkdir -p "$d/.claude/projects/p" &&
+cp hooks/testdata/question-guard/background-notification.record.jsonl "$d/.claude/projects/p/r.jsonl" &&
+sed "s|PATH-1|$d/.claude/projects/p/r.jsonl|" hooks/testdata/question-guard/background-notification.json |
+  HOME="$d" CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_PLUGIN_ROOT="$PWD" \
+  sh -c 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/question-guard.sh"'
+```
+
 ## CLI and doc validation
 
 shirabe ships a `shirabe` binary and a reusable GitHub Actions workflow so
@@ -386,6 +501,48 @@ single-PR plan's issue outlines out as JSON so the task extractor and the
 validator share one parse of them, `slug-prefix-detect` checks a candidate slug
 against your workspace's naming convention, and `install-hooks` wires up a
 local pre-commit validation hook.
+
+`shirabe question` handles a question a session can't settle, on top of koto's
+decision record. `question raise` validates the question's content, records it
+in koto and stores the content once; `question pending` lists what's open for
+the owner and at and below a session, plus answers nobody has cited yet;
+`question render` turns stored questions into question-prompt input that comes
+out byte-identical across runs and sessions and after the raising session has
+ended; and
+`question answer` records the owner's answer by handing koto the pointer to
+the prompt the owner answered. It never takes the answer as text.
+`question attempt` records what came of an attempt to decide, `decided`,
+`undecided` or `provisional`. It takes `provisional` only from a session that
+declares itself unattended and calls the choice cheap to undo; it checks that
+those declarations are consistent, not that they are true. An undecided attempt is what `raise --attempt` rests a question
+on. A session holding a question has three more: `question pass-up` hands it
+to the session's own dispatcher or the owner, keeping its identity, and only
+on that session's own undecided attempt at it; `question settle` answers it as
+the session, and records a relayed "the owner said" as the session's own
+decision with `--owner-note`, never as the owner's; and `question seen` marks
+an owner's answer given below the session as read. `question precedent` lists the owner's answers in effect in a session's
+chain, optionally for one label, each in the form `--basis` takes, so a
+session settles a matter the owner already answered without raising it
+again; it writes nothing. `question withdraw` closes a question the raiser,
+or a session continuing it, no longer needs answered, and takes a reason.
+`question provisional` lists the provisional decisions at and below a session
+with their review, and with `--review` raises the question that asks the owner
+to confirm or overturn one. `render --need` gives a need addressed to the owner
+its prompt, `Provided` or `Declined`. `--in` can be left off: a command then
+runs in the one workflow session the harness session drives, or in the harness
+session's anchor, and says which. `/pending` runs these commands as one pass. The
+arguments, output fields, exit codes and stored format are in
+[docs/guides/question-commands.md](docs/guides/question-commands.md), and
+what a session does with a question is in
+[references/question-procedure.md](references/question-procedure.md).
+
+`shirabe dashboard --session <name> --json` reads one koto session of this
+host straight from koto's files, writing nothing, and prints it as one JSON
+document: each fact with the time it was recorded and its source, a
+`change_token` that moves when the read's inputs move, and a flag for a read
+that raced a write. The fields, closed lists, exit codes and the rules a
+reader follows across revisions are in
+[docs/guides/dashboard-document.md](docs/guides/dashboard-document.md).
 
 ### Reusable workflow
 

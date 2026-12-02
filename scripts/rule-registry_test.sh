@@ -797,11 +797,11 @@ ladder "$LOGS/elsewhere.jsonl" g t/multi
 
 # The same gate in two states: the state is read from the latest transition.
 mklog "$LOGS/moved.jsonl" finalization "$(fail_ev finalization g t/multi 2)"
-printf '%s\n' '{"seq":9,"timestamp":"t","type":"transitioned","payload":{"from":"finalization","to":"pre_pr_evidence"}}' >> "$LOGS/moved.jsonl"
+printf '%s\n' '{"seq":9,"timestamp":"t","type":"transitioned","payload":{"from":"finalization","to":"pr_precheck"}}' >> "$LOGS/moved.jsonl"
 ladder "$LOGS/moved.jsonl" g t/multi
 [ "$(released t/multi)" = 0 ] && pass "ladder: a count recorded in another state doesn't follow the gate" \
     || fail "ladder moved" "err=[$(cat "$T/lerr")]"
-printf '%s\n' '{"seq":10,"timestamp":"t","type":"rewound","payload":{"from":"pre_pr_evidence","to":"finalization"}}' >> "$LOGS/moved.jsonl"
+printf '%s\n' '{"seq":10,"timestamp":"t","type":"rewound","payload":{"from":"pr_precheck","to":"finalization"}}' >> "$LOGS/moved.jsonl"
 ladder "$LOGS/moved.jsonl" g t/multi
 [ "$(released t/multi)" = 1 ] && [ "$(notices)" = 1 ] \
     && pass "ladder: a rewind back makes the earlier state's count current" || fail "ladder rewound" "err=[$(cat "$T/lerr")]"
@@ -1003,8 +1003,9 @@ rsn=$(jq '[.rules[] | select(.id | test("^rs-"))] | length' "$REG")
 # the /scope document gate's structural rules, to 130 rules and 54 gates;
 # probe/ack-value and probe/value-absent, the /work-on probe's gates, to 132
 # rules and 56 gates; rs-073 and rs-074, the document criteria's new rubric
-# ids, to 134 rules and 75 rs- ids.
-[ "$n" = 134 ] && [ "$gates" = 56 ] && [ "$rsn" = 75 ] && pass "the registry has 134 rules: 56 gates and 75 rs- ids" \
+# ids, to 134 rules and 75 rs- ids; review/observation-not-shown (prose), the
+# panels' judgment of a fix's observation pair, to 135 rules.
+[ "$n" = 135 ] && [ "$gates" = 56 ] && [ "$rsn" = 75 ] && pass "the registry has 135 rules: 56 gates and 75 rs- ids" \
     || fail "registry shape" "n=$n gates=$gates rs=$rsn"
 
 missing=$(jq -r --slurpfile reg "$REG" '.criteria[].rule_id | select(. as $id | ($reg[0].rules | map(.id) | index($id)) == null)' \

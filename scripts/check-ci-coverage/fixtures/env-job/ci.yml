@@ -1,0 +1,12 @@
+name: CI
+on:
+  pull_request:
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    env:
+      STRICT: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint
+        run: scripts/lint.sh --all

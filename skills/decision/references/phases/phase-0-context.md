@@ -14,7 +14,8 @@ Session and Keys defines), skip to Phase 1. A direct run opens its session in
 
 **Standalone invocation** (`/decision <question>`):
 - Parse `$ARGUMENTS` as the decision question
-- If empty and interactive: ask what needs to be decided
+- If empty and interactive: take the question from the conversation when it
+  already describes the choice; otherwise ask what needs to be decided
 - If empty and --auto: infer from branch name, recent issues, or error
 - Derive `<topic>` from the question and open the session, as SKILL.md's
   Session and Keys says (`skill-session.sh open decision <topic>`, then
@@ -61,7 +62,16 @@ Write key `<key_dir>/context.md` in `<session>` (`koto context add <session>
 
 ## Background
 <relevant context>
+
+## Attempt Session
+<the session the attempt is recorded in and a handed-back question is
+raised from: the caller's `<session>` under a parent skill, the one a
+starting skill's brief names (`explore-<topic>` under `/explore`), or
+`decision-<topic>` in a direct run nobody called>
 ```
+
+The Attempt Session section is what Phase 6 step 6.7 reads when a later run
+answers a question this decision handed back.
 
 ## Quality Checklist
 

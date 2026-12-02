@@ -1365,6 +1365,276 @@ scenario_deletion_open_issue_skip() {
     cd "$SCRIPT_DIR"
 }
 
+# ── Scenario 12b: handle_roadmap_deletion — a gh failure is not an open issue ─
+# The issue check's query itself fails (rate limit, no auth, offline). The
+# record must say the state could not be read, carry gh's reason, and not claim
+# the issue is open. The run still removes the PLAN, so the detail must not ask
+# for a re-run either; it names the manual delete instead.
+scenario_deletion_gh_failure_distinct() {
+    local scenario="Scenario 12b: deletion — a gh failure is recorded apart from an open issue"
+    echo "Running $scenario..."
+
+    local tmpdir
+    tmpdir=$(mktemp -d)
+    local repo="$tmpdir/repo"
+    setup_test_repo "$repo"
+    set_github_origin "test-owner/test-repo"
+    setup_gh_stub "$repo"
+
+    # Replace the stub: every `gh issue view` fails the way a rate-limited
+    # runner does, with the reason on stderr and a non-zero exit.
+    cat > "$GH_STUB_DIR/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "issue" ]] && [[ "${2:-}" == "view" ]]; then
+    echo "HTTP 403: API rate limit exceeded for user" >&2
+    exit 1
+fi
+exit 0
+EOF
+    chmod +x "$GH_STUB_DIR/gh"
+
+    write_roadmap_done_single "$repo/docs/roadmaps/ROADMAP-cascade-ghfail.md" \
+        "PLAN-cascade-ghfail.md" \
+        "https://github.com/test-owner/test-repo/issues/43"
+    write_design "$repo/docs/designs/DESIGN-cascade-ghfail.md" \
+        "docs/roadmaps/ROADMAP-cascade-ghfail.md"
+    write_plan "$repo/docs/plans/PLAN-cascade-ghfail.md" \
+        "docs/designs/DESIGN-cascade-ghfail.md"
+
+    commit_all
+
+    local output
+    output=$(run_cascade "docs/plans/PLAN-cascade-ghfail.md")
+
+    local ok=true
+    local step='[.steps[] | select(.action == "delete_roadmap")]'
+
+    assert_json "$scenario" "$output" "$step | length == 1 and .[0].status == \"skipped\"" \
+        "one delete_roadmap step, skipped" || ok=false
+
+    assert_json "$scenario" "$output" "$step | .[0].detail | test(\"could not read the state of issue https://github.com/test-owner/test-repo/issues/43\")" \
+        "detail says the issue's state could not be read" || ok=false
+
+    assert_json "$scenario" "$output" "$step | .[0].detail | test(\"rate limit exceeded\")" \
+        "detail carries gh's own reason" || ok=false
+
+    assert_json "$scenario" "$output" "$step | .[0].detail | test(\"which is still open\") | not" \
+        "a gh failure is not recorded as an issue which is still open" || ok=false
+
+    assert_json "$scenario" "$output" "$step | .[0].detail | test(\"not the recovery\")" \
+        "detail says a re-run is not the recovery" || ok=false
+
+    assert_json "$scenario" "$output" "$step | .[0].detail | test(\"git rm (-f )?docs/roadmaps/ROADMAP-cascade-ghfail.md\")" \
+        "detail names the manual delete" || ok=false
+
+    if [[ -f "$repo/docs/roadmaps/ROADMAP-cascade-ghfail.md" ]]; then
+        [[ "$VERBOSE" == "true" ]] && echo "  ✓ ROADMAP file preserved"
+    else
+        fail "$scenario: ROADMAP file was deleted though its issue could not be read"
+        ok=false
+    fi
+
+    [[ "$ok" == "true" ]] && pass "$scenario" || true
+
+    rm -rf "$tmpdir"
+    cd "$SCRIPT_DIR"
+}
+
+# ── Scenario 12c: handle_roadmap_deletion — the open-issue remedy is usable ───
+# The same run that skips the ROADMAP deletion removes the PLAN, and a re-run
+# refuses without it. The skip's recorded remedy must be one the operator can
+# perform from that state: not a re-run, but the manual delete once the issue
+# closes.
+scenario_deletion_open_issue_recovery_wording() {
+    local scenario="Scenario 12c: deletion — the open-issue skip names a recovery that works"
+    echo "Running $scenario..."
+
+    local tmpdir
+    tmpdir=$(mktemp -d)
+    local repo="$tmpdir/repo"
+    setup_test_repo "$repo"
+    set_github_origin "test-owner/test-repo"
+    setup_gh_stub "$repo"
+    printf 'OPEN\n' > "$GH_STUB_DIR/issue-states.txt"
+
+    write_roadmap_done_single "$repo/docs/roadmaps/ROADMAP-cascade-reword.md" \
+        "PLAN-cascade-reword.md" \
+        "https://github.com/test-owner/test-repo/issues/42"
+    write_design "$repo/docs/designs/DESIGN-cascade-reword.md" \
+        "docs/roadmaps/ROADMAP-cascade-reword.md"
+    write_plan "$repo/docs/plans/PLAN-cascade-reword.md" \
+        "docs/designs/DESIGN-cascade-reword.md"
+
+    commit_all
+
+    local output
+    output=$(run_cascade "docs/plans/PLAN-cascade-reword.md")
+
+    local ok=true
+    local step='[.steps[] | select(.action == "delete_roadmap")]'
+
+    assert_json "$scenario" "$output" "$step | length == 1 and .[0].status == \"skipped\"" \
+        "one delete_roadmap step, skipped" || ok=false
+
+    assert_json "$scenario" "$output" "$step | .[0].detail | test(\"issues/42 which is still open\")" \
+        "detail names the open issue" || ok=false
+
+    assert_json "$scenario" "$output" "$step | .[0].detail | test(\"run the cascade again after it closes\") | not" \
+        "open-issue skip must not tell the operator to run the cascade again after it closes" || ok=false
+
+    assert_json "$scenario" "$output" "$step | .[0].detail | test(\"not the recovery\")" \
+        "detail says a re-run is not the recovery" || ok=false
+
+    assert_json "$scenario" "$output" "$step | .[0].detail | test(\"git rm (-f )?docs/roadmaps/ROADMAP-cascade-reword.md\")" \
+        "detail names the manual delete" || ok=false
+
+    # The detail's claim that a re-run cannot start holds: the PLAN is gone.
+    if [[ ! -f "$repo/docs/plans/PLAN-cascade-reword.md" ]]; then
+        [[ "$VERBOSE" == "true" ]] && echo "  ✓ PLAN removed, so a re-run cannot start"
+    else
+        fail "$scenario: PLAN file still present; the detail's reason no longer holds"
+        ok=false
+    fi
+
+    [[ "$ok" == "true" ]] && pass "$scenario" || true
+
+    rm -rf "$tmpdir"
+    cd "$SCRIPT_DIR"
+}
+
+# ── Scenario 12d: handle_roadmap_deletion — an unreadable issue can't hide an open one
+# The ROADMAP names two issues: the first can't be read, the second is open. A
+# scan that stops at the first issue it can't confirm closed records "could not
+# read; if closed, delete by hand", and an operator who checks only that issue
+# deletes a ROADMAP whose other issue is still open. The open issue must win the
+# record, the unreadable one must still be named, and the remedy must cover a
+# run that already pushed.
+scenario_deletion_unreadable_then_open() {
+    local scenario="Scenario 12d: deletion — an unreadable issue does not mask a later open one"
+    echo "Running $scenario..."
+
+    local tmpdir
+    tmpdir=$(mktemp -d)
+    local repo="$tmpdir/repo"
+    setup_test_repo "$repo"
+    set_github_origin "test-owner/test-repo"
+    setup_gh_stub "$repo"
+
+    # Issue 44's query fails; issue 45 answers OPEN.
+    cat > "$GH_STUB_DIR/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "issue" ]] && [[ "${2:-}" == "view" ]]; then
+    if [[ "${3:-}" == "44" ]]; then
+        echo "HTTP 502: Bad Gateway" >&2
+        exit 1
+    fi
+    echo "OPEN"
+    exit 0
+fi
+exit 0
+EOF
+    chmod +x "$GH_STUB_DIR/gh"
+
+    write_roadmap_done_single "$repo/docs/roadmaps/ROADMAP-cascade-mask.md" \
+        "PLAN-cascade-mask.md" \
+        "https://github.com/test-owner/test-repo/issues/44 https://github.com/test-owner/test-repo/issues/45"
+    write_design "$repo/docs/designs/DESIGN-cascade-mask.md" \
+        "docs/roadmaps/ROADMAP-cascade-mask.md"
+    write_plan "$repo/docs/plans/PLAN-cascade-mask.md" \
+        "docs/designs/DESIGN-cascade-mask.md"
+
+    commit_all
+
+    local output
+    output=$(run_cascade "docs/plans/PLAN-cascade-mask.md")
+
+    local ok=true
+    local step='[.steps[] | select(.action == "delete_roadmap")]'
+
+    assert_json "$scenario" "$output" "$step | length == 1 and .[0].status == \"skipped\"" \
+        "one delete_roadmap step, skipped" || ok=false
+
+    assert_json "$scenario" "$output" "$step | .[0].detail | test(\"issues/45 which is still open\")" \
+        "the later open issue wins the record" || ok=false
+
+    assert_json "$scenario" "$output" "$step | .[0].detail | test(\"issues/44\")" \
+        "the unreadable issue is still named" || ok=false
+
+    assert_json "$scenario" "$output" "$step | .[0].detail | test(\"push\")" \
+        "the remedy covers a run that already pushed" || ok=false
+
+    if [[ -f "$repo/docs/roadmaps/ROADMAP-cascade-mask.md" ]]; then
+        [[ "$VERBOSE" == "true" ]] && echo "  ✓ ROADMAP file preserved"
+    else
+        fail "$scenario: ROADMAP file was deleted though one of its issues is open"
+        ok=false
+    fi
+
+    [[ "$ok" == "true" ]] && pass "$scenario" || true
+
+    rm -rf "$tmpdir"
+    cd "$SCRIPT_DIR"
+}
+
+# ── Scenario 12e: handle_roadmap_deletion — the named delete works as written ─
+# A run without --push stages its edits and commits nothing, so the ROADMAP it
+# leaves behind carries a staged change. A plain `git rm <path>` refuses such a
+# file ("has changes staged in the index"). The command the skip's detail names
+# is run here verbatim, in the state the run left, and must succeed.
+scenario_deletion_remedy_runs_verbatim() {
+    local scenario="Scenario 12e: deletion — the named delete runs as written after a run that did not push"
+    echo "Running $scenario..."
+
+    local tmpdir
+    tmpdir=$(mktemp -d)
+    local repo="$tmpdir/repo"
+    setup_test_repo "$repo"
+    set_github_origin "test-owner/test-repo"
+    setup_gh_stub "$repo"
+    printf 'OPEN\n' > "$GH_STUB_DIR/issue-states.txt"
+
+    local roadmap="docs/roadmaps/ROADMAP-cascade-rmf.md"
+    write_roadmap_done_single "$repo/$roadmap" \
+        "PLAN-cascade-rmf.md" \
+        "https://github.com/test-owner/test-repo/issues/46"
+    write_design "$repo/docs/designs/DESIGN-cascade-rmf.md" "$roadmap"
+    write_plan "$repo/docs/plans/PLAN-cascade-rmf.md" \
+        "docs/designs/DESIGN-cascade-rmf.md"
+
+    commit_all
+
+    local output
+    output=$(run_cascade "docs/plans/PLAN-cascade-rmf.md")
+
+    local ok=true
+    local step='[.steps[] | select(.action == "delete_roadmap")]'
+
+    assert_json "$scenario" "$output" "$step | .[0].detail | test(\"git rm -f $roadmap\")" \
+        "detail names git rm -f for the ROADMAP" || ok=false
+
+    # Take the command exactly as the detail spells it and run it.
+    local named
+    named=$(jq -r "$step | .[0].detail | capture(\"(?<c>git rm [^,]*[.]md)\").c // empty" <<<"$output")
+    if [[ -z "$named" ]]; then
+        fail "$scenario: detail names no git rm command"
+        ok=false
+    else
+        local -a argv
+        read -r -a argv <<<"$named"
+        if "${argv[@]}" > /dev/null 2>&1; then
+            [[ "$VERBOSE" == "true" ]] && echo "  ✓ '$named' ran in the state the run left"
+        else
+            fail "$scenario: the named command '$named' fails in the state the run left"
+            ok=false
+        fi
+    fi
+
+    [[ "$ok" == "true" ]] && pass "$scenario" || true
+
+    rm -rf "$tmpdir"
+    cd "$SCRIPT_DIR"
+}
+
 # ── Scenario 13: handle_roadmap_deletion — direct re-invocation idempotent ────
 # Calling handle_roadmap_deletion directly on a path that no longer exists
 # returns 0 with no side effects and emits no JSON step. Probes the
@@ -1505,6 +1775,78 @@ EOF
     assert_json "$scenario" "$output" \
         '[.steps[] | select(.detail != null and (.detail | test("PRD-cascade-test-unreadable.md")))] | length >= 1' \
         "the surfaced note names the document that could not be indexed" || ok=false
+
+    [[ "$ok" == "true" ]] && pass "$scenario" || true
+
+    rm -rf "$tmpdir"
+    cd "$SCRIPT_DIR"
+}
+
+# ── A node the retirement guard blocked is a failed step, not an ok one ──────
+scenario_blocked_node_recorded_failed() {
+    local scenario="#355: a blocked finalize-chain node is recorded as failed"
+    echo "Running $scenario..."
+
+    local tmpdir
+    tmpdir=$(mktemp -d)
+    local repo="$tmpdir/repo"
+    setup_test_repo "$repo"
+
+    # Two PLANs name one DESIGN. Cascading the first leaves the sibling still
+    # naming the DESIGN, so finalize-chain's retirement guard blocks the node:
+    # it comes back as transition_design with blocked true, blocked_by naming
+    # the sibling PLAN, and no new_path. Nothing was applied to it, so the
+    # step must not say ok.
+    write_roadmap "$repo/docs/roadmaps/ROADMAP-cascade-test.md"
+    write_design "$repo/docs/designs/DESIGN-cascade-test-short.md" \
+        "docs/roadmaps/ROADMAP-cascade-test.md"
+    write_plan "$repo/docs/plans/PLAN-cascade-test-short.md" \
+        "docs/designs/DESIGN-cascade-test-short.md"
+    write_plan "$repo/docs/plans/PLAN-cascade-test-sibling.md" \
+        "docs/designs/DESIGN-cascade-test-short.md"
+
+    commit_all
+
+    local output
+    output=$(run_cascade "docs/plans/PLAN-cascade-test-short.md")
+
+    local ok=true
+
+    assert_json "$scenario" "$output" \
+        '[.steps[] | select(.action == "transition_design")] | length == 1' \
+        "one transition_design step" || ok=false
+    assert_json "$scenario" "$output" \
+        '[.steps[] | select(.action == "transition_design" and .status == "ok")] | length == 0' \
+        "a blocked node does not produce a step with status ok" || ok=false
+    assert_json "$scenario" "$output" \
+        '[.steps[] | select(.action == "transition_design")][0].status == "failed"' \
+        "the blocked node's step is failed" || ok=false
+
+    # The detail names the blocker from blocked_by: the sibling PLAN and the
+    # status it was read at. The engine's note says "still named as upstream
+    # by", so "blocked by" pins the detail to the blocked_by list.
+    assert_json "$scenario" "$output" \
+        '[.steps[] | select(.action == "transition_design")][0].detail | test("blocked by docs/plans/PLAN-cascade-test-sibling\\.md \\(status: [A-Za-z]+\\)")' \
+        "the failed step's detail names the blocking document and its status" || ok=false
+
+    # The block is the only failure, and a failed step makes the run partial
+    # (DESIGN-completion-cascade.md): the chain did not finalize, so the
+    # verdict must not read completed.
+    assert_json "$scenario" "$output" \
+        '[.steps[] | select(.status == "failed")] | length == 1' \
+        "the blocked node is the only failed step" || ok=false
+    assert_json "$scenario" "$output" '.cascade_status == "partial"' \
+        "cascade_status is partial, consistent with a failed step" || ok=false
+
+    # Filesystem: the blocked DESIGN really did not move or change status.
+    if [[ -d "$repo/docs/designs/current" ]]; then
+        fail "$scenario: docs/designs/current/ exists but the DESIGN was blocked"
+        ok=false
+    fi
+    if ! grep -q "^status: Planned" "$repo/docs/designs/DESIGN-cascade-test-short.md" 2>/dev/null; then
+        fail "$scenario: blocked DESIGN is not still at status Planned"
+        ok=false
+    fi
 
     [[ "$ok" == "true" ]] && pass "$scenario" || true
 
@@ -1935,8 +2277,8 @@ scenario_push_blocked_design() {
     # Two single-pr PLANs naming one DESIGN. Cascading the first leaves the
     # second still pointing at the DESIGN, so finalize-chain's retirement guard
     # blocks the node: it comes back action transition_design with blocked true
-    # and no new_path, the script records the step as "ok" because it reads
-    # neither field, and the DESIGN stays at Planned in docs/designs/.
+    # and no new_path, the script records the step as "failed" (see the #355
+    # scenario), and the DESIGN stays at Planned in docs/designs/.
     #
     # This is the case the guard exists for, and the case a post-verify seeded
     # on the deleted PLAN could never catch: the un-moved DESIGN survives, so an
@@ -4152,6 +4494,18 @@ cd "$ORIG_DIR"
 scenario_deletion_open_issue_skip
 cd "$ORIG_DIR"
 
+scenario_deletion_gh_failure_distinct
+cd "$ORIG_DIR"
+
+scenario_deletion_open_issue_recovery_wording
+cd "$ORIG_DIR"
+
+scenario_deletion_unreadable_then_open
+cd "$ORIG_DIR"
+
+scenario_deletion_remedy_runs_verbatim
+cd "$ORIG_DIR"
+
 scenario_deletion_idempotent_reinvoke
 cd "$ORIG_DIR"
 
@@ -4159,6 +4513,9 @@ scenario_check_issue_closed_sibling_repo
 cd "$ORIG_DIR"
 
 scenario_fail_open_note_surfaced
+
+scenario_blocked_node_recorded_failed
+cd "$ORIG_DIR"
 
 scenario_plan_roadmap_no_design
 cd "$ORIG_DIR"

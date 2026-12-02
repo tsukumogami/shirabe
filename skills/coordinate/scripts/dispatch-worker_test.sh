@@ -31,8 +31,9 @@
 # path that moves a worker to the message path (a re-brief, a leg-bound one
 # included; a re-brief after a leg was found unwatchable, from the importing
 # run; an execution sent to an entry point with no leg) renders a brief whose
-# dispatcher_session is the run that rendered it, with the link command
-# --dispatched-by filled in; an execution sent on a leg carries none.
+# dispatcher_session is the run that rendered it, which its Reporting resolves
+# the coordinator from, and which shows no link step; an execution sent on a
+# leg carries none.
 # A confirmed launch sends one `dispatched` event whose arguments a stand-in
 # for scripts/emit-event.sh records (from niwa's output on a launch, from the
 # listing row on a resumed run, without a leg on the message path); a re-run,
@@ -45,21 +46,66 @@
 # help lists each (a stderr line names each one dropped), with the launch
 # unchanged when it's absent, and a value outside its fixed set refused before
 # anything is written or launched.
-# The role on a coordinator's brief: a successor, its positional this run's
-# own roadmap, gets the record's role row (director, or manager whatever its
-# Goal and input say; none exits 1 naming the command that sets it); a lane
-# gets manager whatever the run records; a worker gets none; the grant and
-# niwa's own arguments are the same whatever the role, with no --role among
-# them; a role_change --rebrief of a held lane renders --role <new> and the
-# change flags naming this run's address, and a plain one renders no --role;
-# role_change is refused on a new dispatch, a successor, --releg, a worker
-# holding and a bad value, and an address over 80 characters at render; and
+# The launch's profile reaches niwa dispatch as --profile <name>, on a dispatch
+# and on a successor, only when niwa's help lists --profile itself (not
+# --no-profile, nor --profile named in another flag's text); a name outside
+# niwa's profile-name grammar is refused before anything is written or
+# launched.
+# The role on a coordinator's brief: the worker path reads no Run role row.
+# A coordinate brief naming this run's own scope, as coord-log.sh run-facts
+# reports it and never the session name (the roadmap, with a director row
+# and with none; the discipline's name and host in either order, with or
+# without successor in the input), is refused, exit 1 naming --successor,
+# with no holding, leg, record write, brief, lock file or launch, even for a
+# paused or verdict-owed unit; a brief differing in name or host isn't its
+# own; facts that can't be read exit 2 for a coordinate brief and are never
+# asked for a worker's; a lane gets manager whatever the run records; a
+# worker gets none, its brief and prompt the same with role fields in its
+# input or run-facts failing; a plain --rebrief and a --releg read neither
+# the role row nor run-facts; niwa's own arguments are the same whatever the
+# role, with no --role among them; a role_change --rebrief of a held lane
+# renders --role <new> and the change flags naming this run's address, and a
+# plain one renders no --role; role_change is refused on a new dispatch, a
+# successor, --releg, a worker holding, a bad value and a seeded holding of
+# the run's own roadmap, and an address over 80 characters at render; and
 # /deliver and /work-on re-briefs render as before.
+# A --rebrief of a waiting unit (a recorded leg payload whose `question`
+# names a question, testdata/waiting-leg/): while koto's history reads it
+# open, exit 9 with nothing written; once closed, the unit runs again on a
+# new leg whose brief names the answered question; a history koto can't
+# read exits 2 with nothing written; an input's own answered_question never
+# reaches a brief; a raiser name with `.` and `_` is an identity.
 #
-# Usage: bash skills/coordinate/scripts/dispatch-worker_test.sh
-# Exit codes: 0 all pass; 1 a failure. Needs jq. bash 3.2.
+# Each section names the hand-offs it walks: `deliver`, `execute`, `scope` or
+# `work-on`, the entry points its cases dispatch to or assert on. A section
+# that walks none of them (a lock file, a missing record script, the holding
+# gate, an entry point with no leg, a coordinator's own role) runs only with
+# HANDOFF_ROUTE unset. HANDOFF_ROUTE=<route> runs only the sections on the
+# hand-off to that entry point; with it unset every section runs.
+# scripts/check-handoff.sh sets it for its routes check. The stand-ins, the
+# workspace and the helpers a later section uses are set up outside every
+# section, so any one route's sections run on their own.
+#
+# Usage: [HANDOFF_ROUTE=deliver|execute|scope|work-on] bash skills/coordinate/scripts/dispatch-worker_test.sh
+# Exit codes: 0 all pass; 1 a failure, or a HANDOFF_ROUTE this suite has no
+# sections for. Needs jq. bash 3.2.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+
+ROUTE=${HANDOFF_ROUTE:-}
+case "$ROUTE" in
+    ''|deliver|execute|scope|work-on) ;;
+    *) echo "FAIL HANDOFF_ROUTE=$ROUTE: this suite's routes are deliver, execute, scope and work-on"; exit 1 ;;
+esac
+# section <routes> <title>: print the section's header and succeed when it
+# runs under HANDOFF_ROUTE, or fail so the caller skips it. An empty <routes>
+# runs only with HANDOFF_ROUTE unset.
+section() {
+    if [ -n "$ROUTE" ]; then
+        case " $1 " in *" $ROUTE "*) ;; *) return 1 ;; esac
+    fi
+    echo "== $2 =="
+}
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 
@@ -78,6 +124,19 @@ cp "$HERE"/*.sh "$HERE"/*.jq "$DW/skills/coordinate/scripts/" || exit 1
 cp -R "$HERE/../references" "$HERE/../koto-templates" "$DW/skills/coordinate/" || exit 1
 S="$DW/skills/coordinate/scripts/dispatch-worker.sh"
 G="$DW/skills/coordinate/scripts/holding-recorded.sh"
+# The copied skill's decision-next.sh is a stand-in: it logs its arguments to
+# $ST/decision-next.log and prints DN_LINE (`none` unless a case sets one),
+# exiting DN_RC (0 unless a case sets one, with DN_ERR on stderr).
+cat >"$DW/skills/coordinate/scripts/decision-next.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$ST/decision-next.log"
+if [ "${DN_RC:-0}" != 0 ]; then
+    printf '%s\n' "${DN_ERR:-decision-next: a read failed}" >&2
+    exit "$DN_RC"
+fi
+printf '%s\n' "${DN_LINE:-none}"
+EOF
+chmod +x "$DW/skills/coordinate/scripts/decision-next.sh"
 
 PASS=0
 FAIL=0
@@ -105,6 +164,9 @@ case "$1 $2" in
     "context get")
         [ -f "$ST/ctx/$4" ] || exit 1
         cat "$ST/ctx/$4"
+        ;;
+    "context exists")
+        [ -f "$ST/ctx/$4" ] || exit 1
         ;;
     "context add")
         case "$4" in legs/*) [ "${KOTO_LEG_PUT_FAIL:-}" = 1 ] && exit 1 ;; esac
@@ -153,6 +215,12 @@ case "$1 $2" in
     "request list")
         if [ -f "$ST/open_requests.json" ]; then cat "$ST/open_requests.json"; else printf '{"requests":[]}\n'; fi
         ;;
+    "decisions history")
+        echo "koto decisions history $3" >>"$ST/calls.log"
+        [ -f "$ST/history.rc" ] && { echo "koto: the store is locked" >&2; exit "$(cat "$ST/history.rc")"; }
+        [ -f "$ST/history/$3.json" ] || { echo '{"code":"decision_not_found"}' >&2; exit 2; }
+        cat "$ST/history/$3.json"
+        ;;
     *) exit 64 ;;
 esac
 EOF
@@ -178,6 +246,11 @@ case "$1" in
                 launch) printf 'Flags:\n      --accept-session-messages   accept messages\n      --brief string\n      --detach\n      --model string\n      --name string\n      --permission-mode string\n      --skill string\n' ;;
                 # `prose` names the three flags only inside other flags' text.
                 prose) printf 'Flags:\n      --brief string     not --model or --permission-mode\n      --detach\n      --model-category string   the --accept-session-messages-ish flag\n      --name string\n      --skill string\n' ;;
+                # `profile` adds --no-profile and --profile to `grant`;
+                # `noprofile` adds only --no-profile to `lineage`, and its
+                # text names --profile.
+                profile) printf 'Flags:\n      --brief string\n      --detach\n      --grant strings\n      --name string\n      --no-profile   launch with no profile\n      --parent-from string\n      --profile string   a [session.dispatch_profiles] name\n      --skill string\n' ;;
+                noprofile) printf 'Flags:\n      --brief string\n      --detach\n      --name string\n      --no-profile   it cannot be combined with --profile\n      --skill string\n' ;;
                 old) printf 'Flags:\n      --detach\n      --name string\n' ;;
                 fail) exit 1 ;;
             esac
@@ -185,10 +258,27 @@ case "$1" in
         fi
         shift
         printf 'niwa dispatch' >>"$ST/calls.log"
-        for a in "$@"; do printf ' [%s]' "$a" >>"$ST/calls.log"; done
+        # One line per call: a newline inside an argument (a coordinator's
+        # prompt) is logged as \n.
+        for a in "$@"; do printf ' [%s]' "${a//$'\n'/\\n}" >>"$ST/calls.log"; done
         echo >>"$ST/calls.log"
         printf '%s\n' "$1" >"$ST/prompt"
-        case "${NIWA_MODE:-ok}" in
+        mode=${NIWA_MODE:-ok}
+        # `refuse-profile` is niwa refusing --profile <NIWA_REFUSE_PROFILE>
+        # (default coordinator) as undeclared, before it provisions anything;
+        # any other launch goes as `ok`.
+        if [ "$mode" = refuse-profile ]; then
+            mode=ok
+            prev=
+            for a in "$@"; do
+                if [ "$prev" = --profile ] && [ "$a" = "${NIWA_REFUSE_PROFILE:-coordinator}" ]; then
+                    echo "niwa: error: unknown dispatch profile \"$a\": [session.dispatch_profiles] has no such entry (declared: worker)" >&2
+                    exit 1
+                fi
+                prev=$a
+            done
+        fi
+        case "$mode" in
             ok)
                 jq -c '. + [{"name":"x","path":"/p","session_name":"'"$NIWA_NAME"'"}]' "$ST/sessions.json" >"$ST/s.tmp" && mv "$ST/s.tmp" "$ST/sessions.json"
                 printf 'Dispatched session 0\n  instance: /p\n  session name: %s\n' "$NIWA_NAME"
@@ -323,13 +413,37 @@ reset() {
     rm -rf "$W/.niwa/dispatch-briefs"
     export NIWA_MODE=ok NIWA_NAME=plugin_api-1a2b3c4d
     unset NIWA_LIST_FAIL KOTO_CREATE_FAIL RECORD_READ_MODE RECORD_WRITE_MODE DISPATCH_DEADLINE_SECS NIWA_HELP RECORD_ADDRESS RECORD_ROLE RECORD_STATE_MODE RECORD_WORK RECORD_DONE_MODE KOTO_LEG_PUT_FAIL KOTO_ATTACH_FAIL KOTO_ABANDON_FAIL
+    unset CL_SCOPE CL_NAME CL_REPO CL_FACTS_RC
 }
-run() { (cd "$W/inst" && bash "$S" --session coord "$@"); }
+# The coord-log.sh `run` and `rrun` reach (DC_COORD_LOG): run-facts answers
+# from CL_SCOPE, CL_NAME and CL_REPO (roadmap, plugin-system and acme/widgets
+# unless a case sets one), or exits CL_FACTS_RC when a case sets it non-zero;
+# every other subcommand goes to the copied skill's own coord-log.sh. Each
+# call is logged to calls.log as `coord-log <args>`, so a case can read
+# whether run-facts was asked.
+CL_RUN="$T/coord-log-run.sh"
+export COORD_LOG_COPY="$DW/skills/coordinate/scripts/coord-log.sh"
+cat >"$CL_RUN" <<'EOF'
+#!/usr/bin/env bash
+printf 'coord-log %s\n' "$*" >>"$ST/calls.log"
+if [ "${1-}" = run-facts ]; then
+    if [ "${CL_FACTS_RC:-0}" != 0 ]; then
+        echo "coord-log: the stand-in's run-facts fails" >&2
+        exit "$CL_FACTS_RC"
+    fi
+    printf '{"scope":"%s","name":"%s","repo":"%s"}\n' "${CL_SCOPE:-roadmap}" "${CL_NAME:-plugin-system}" "${CL_REPO:-acme/widgets}"
+    exit 0
+fi
+exec bash "$COORD_LOG_COPY" "$@"
+EOF
+chmod +x "$CL_RUN"
+run() { (cd "$W/inst" && DC_COORD_LOG="$CL_RUN" bash "$S" --session coord "$@"); }
 row() { jq -r ".$1" "$ST/rows/plugin-api.json"; }
 calls() { cat "$ST/calls.log"; }
 
 # --- a fresh dispatch: /deliver, which answers a leg ---------------------------------------
 
+if section "deliver" "a fresh /deliver dispatch"; then
 reset "$INPUT_DELIVER"
 OUT=$(run 2>/dev/null); RC=$?
 eq  "fresh: exit 0" 0 "$RC"
@@ -366,8 +480,11 @@ has "prompt: stop checkpoint" "$P" "stop at: The PR is ready with CI green."
 has "prompt: brief path" "$P" "$W/.niwa/dispatch-briefs/plugin-api.md"
 [ -f "$W/.niwa/dispatch-briefs/plugin-api.md" ] && ok "brief: written" || bad "brief: written" ""
 lacks "fresh: no rework row, no removal" "$(calls)" "state-stored-set --session"
+fi
 
 # --- a milestone a changes-needed verdict sent back -----------------------------------------
+
+if section "deliver" "a milestone a changes-needed verdict sent back"; then
 # Its rework row is quoted into the brief and removed once the dispatch is
 # confirmed; a failed removal is reported and the dispatch still succeeds.
 REWORK_ROWS='[{"item":"Feature 2","kind":"rework","who":"verdict 1001","next":"Evidence clauses not held: 2. Changes needed: name the skipped plugin","wakes":"0","updated":"2026-09-26T07:00Z"},{"item":"Feature 1","kind":"rework","who":"verdict 1002","next":"Changes needed: other","wakes":"0","updated":"2026-09-26T07:00Z"}]'
@@ -392,20 +509,25 @@ export RECORD_WORK="$REWORK_ROWS"
 NIWA_MODE=fail; export NIWA_MODE
 run >/dev/null 2>&1
 lacks "rework: a failed launch removes nothing" "$(calls)" "state-stored-set --session"
-# The fresh dispatch again, which the re-run below starts from.
-reset "$INPUT_DELIVER"
-run >/dev/null 2>&1
+fi
 
 # --- a re-run on a dispatched topic ---------------------------------------------------------
+
+if section "deliver" "a re-run on a dispatched topic"; then
+# The fresh dispatch the re-run starts from.
+reset "$INPUT_DELIVER"
+run >/dev/null 2>&1
 
 : >"$ST/calls.log"
 OUT=$(run 2>/dev/null); RC=$?
 eq  "re-run: exit 0" 0 "$RC"
 eq  "re-run: already-dispatched" already-dispatched "$OUT"
 eq  "re-run: no launch, no write" "" "$(grep -E '^niwa dispatch|record write' "$ST/calls.log")"
+fi
 
 # --- the leg path ------------------------------------------------------------------------------
 
+if section "scope" "the leg path"; then
 reset "$INPUT_SCOPE"
 OUT=$(run 2>/dev/null); RC=$?
 eq  "leg: exit 0" 0 "$RC"
@@ -417,9 +539,11 @@ has "leg: prompt carries --koto-leg" "$(cat "$ST/prompt")" "--koto-leg=req_1:sco
 has "leg: the brief shows the same invocation" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" '`/shirabe:scope plugin-api --auto --intent=continue --koto-leg=req_1:scope`'
 CREATE=$(grep -n 'koto request create' "$ST/calls.log" | cut -d: -f1)
 if [ "$CREATE" -lt "$(grep -n 'record write' "$ST/calls.log" | head -1 | cut -d: -f1)" ]; then ok "leg: opened before the write-ahead"; else bad "leg: opened before the write-ahead" "$LOG"; fi
+fi
 
 # --- the worker's lineage flags ------------------------------------------------------------
 
+if section "scope" "the worker's lineage flags"; then
 # A niwa that takes them gets the brief and the entry point's skill.
 reset "$INPUT_SCOPE"
 run >/dev/null 2>&1
@@ -443,12 +567,13 @@ for help in old fail; do
         *) bad "lineage ($help help): the launch ends as before" "$LAUNCHED" ;;
     esac
 done
+fi
 
 # --- the worker's grant ------------------------------------------------------------------
 
 BRIEF_FILE="$W/.niwa/dispatch-briefs/plugin-api.md"
 named() { grep '^Named authority:' "$BRIEF_FILE"; }
-
+if section "deliver" "the worker's grant"; then
 # A worker the brief hands a merge: --grant merge-pr and nothing wider, the
 # coordinator's own instance as --parent-from, and a brief that names exactly
 # merge-pr.
@@ -489,7 +614,9 @@ for help in lineage old; do
     has "old niwa ($help): the brief says it holds none" "$(named)" "Named authority: you hold no named authority."
     has "old niwa ($help): says why" "$(cat "$T/err")" "takes no --grant"
 done
+fi
 
+if section "" "the worker's grant: a successor coordinator"; then
 # A successor (entry point coordinate, grant `own`) gets this coordinator's
 # own grant as niwa authority check reported it to posture-read.sh.
 INPUT_SUCCESSOR=$(jq -c '.entry_point = "coordinate" | .entry_args = ["plugin-api"] | .run_mode = "" | .grant = "own"' <<<"$INPUT_DELIVER")
@@ -517,7 +644,9 @@ run >/dev/null 2>"$T/err"; RC=$?
 eq  "successor, no posture: exit 0" 0 "$RC"
 lacks "successor, no posture: no --grant" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--grant]"
 has "successor, no posture: says why" "$(cat "$T/err")" "coord/posture.json can't be read"
+fi
 
+if section "deliver" "the worker's grant: refused and wider grants"; then
 # `own` is for a successor only, and a grant names known authorities once
 # each: anything else is refused with nothing written or launched.
 for bad_grant in '"own"' '["merge"]' '["merge-pr","merge-pr"]' '"merge-pr"'; do
@@ -544,8 +673,11 @@ reset "$(jq -c '.grant = ["merge-pr"]' <<<"$INPUT_DELIVER")"
 export NIWA_HELP=grant NIWA_MODE=fail
 run >/dev/null 2>&1; RC=$?
 eq  "grant, other failure: exit 4" 4 "$RC"
+fi
 
 # --- the worker's launch flags ------------------------------------------------------------
+
+if section "deliver" "the worker's launch flags"; then
 #
 # The input's launch field reaches niwa dispatch as exactly the flags it names,
 # each value one argument, and only the flags niwa's help lists.
@@ -608,26 +740,98 @@ for l in '{"model": "opus --permission-mode bypassPermissions"}' '{"model": "--d
     eq  "launch refused $l: nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create' "$ST/calls.log")"
     has "launch refused $l: says why" "$(cat "$T/err")" "launch: "
 done
+fi
 
+if section "deliver" "the worker's launch profile"; then
+#
+# The launch's profile reaches niwa dispatch as --profile <name>, one flag and
+# its name as its own argument, when niwa's help lists --profile.
+reset "$(jq -c '.launch = {"profile": "lean-worker"}' <<<"$INPUT_DELIVER")"
+export NIWA_HELP=profile
+OUT=$(run 2>"$T/err"); RC=$?
+eq  "launch profile: exit 0" "0 session=$NIWA_NAME" "$RC $OUT"
+LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
+has "launch profile: dispatch-worker.sh passes it as --profile <name>" "$LAUNCHED" "[--profile] [lean-worker]"
+eq  "launch profile: one --profile" 1 "$(grep -o -e '\[--profile\]' <<<"$LAUNCHED" | wc -l | tr -d ' ')"
+lacks "launch profile: no --no-profile" "$LAUNCHED" "[--no-profile]"
+eq  "launch profile: nothing dropped" "" "$(grep 'takes no' "$T/err")"
+
+# With the other keys, each is judged on its own help line.
+reset "$(jq -c '.launch = {"model": "opus", "permission_mode": "bypassPermissions", "profile": "lean-worker"}' <<<"$INPUT_DELIVER")"
+export NIWA_HELP=profile
+run >/dev/null 2>"$T/err"; RC=$?
+eq  "launch profile with other keys: exit 0" 0 "$RC"
+LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
+has "launch profile with other keys: --profile <name> goes on" "$LAUNCHED" "[--profile] [lean-worker]"
+lacks "launch profile with other keys: no --model" "$LAUNCHED" "[--model]"
+lacks "launch profile with other keys: no --permission-mode" "$LAUNCHED" "[--permission-mode]"
+has "launch profile with other keys: says --model is dropped" "$(cat "$T/err")" "takes no --model"
+has "launch profile with other keys: says --permission-mode is dropped" "$(cat "$T/err")" "takes no --permission-mode"
+
+# A niwa whose help doesn't list --profile itself gets none, and a stderr line
+# says so; --no-profile, and --profile named in its text, don't count.
+for help in lineage old noprofile; do
+    reset "$(jq -c '.launch = {"profile": "lean-worker"}' <<<"$INPUT_DELIVER")"
+    export NIWA_HELP=$help
+    run >/dev/null 2>"$T/err"; RC=$?
+    eq  "launch profile, niwa without --profile ($help): exit 0" 0 "$RC"
+    LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
+    lacks "launch profile, niwa without --profile ($help): no --profile" "$LAUNCHED" "[--profile]"
+    has "launch profile, niwa without --profile ($help): says --profile <name> is dropped" "$(cat "$T/err")" "takes no --profile"
+done
+
+# No profile given: the launch is what it is on this help with no profile,
+# even on a niwa that takes --profile.
+reset "$INPUT_DELIVER"
+export NIWA_HELP=profile
+run >/dev/null 2>"$T/err"
+LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
+case "$LAUNCHED" in
+    *" [--name] [plugin-api] [--detach] [--brief] [$BRIEF_FILE] [--skill] [shirabe:deliver] [--parent-from] [$W/inst]") ok "launch profile absent: the launch ends as before" ;;
+    *) bad "launch profile absent: the launch ends as before" "$LAUNCHED" ;;
+esac
+lacks "launch profile absent: no --profile" "$LAUNCHED" "[--profile]"
+
+# A name outside niwa's profile-name grammar, or a value that isn't a string:
+# refused before anything is written or launched. The lane cases under "a
+# coordinator's profile and prompt" cover -x, the empty name, a number and a
+# trailing newline; these are the ones they don't.
+for l in '{"profile": "Lean"}' '{"profile": "--no-profile"}' '{"profile": "lean worker"}' '{"profile": "lean\nworker"}'; do
+    reset "$(jq -c --argjson l "$l" '.launch = $l' <<<"$INPUT_DELIVER")"
+    export NIWA_HELP=profile
+    run >/dev/null 2>"$T/err"; RC=$?
+    eq  "launch profile refused $l: exit 1" 1 "$RC"
+    eq  "launch profile refused $l: nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create' "$ST/calls.log")"
+    has "launch profile refused $l: says why" "$(cat "$T/err")" "launch: profile must be"
+done
+fi
+
+if section "scope" "the leg path: a leftover request under the topic"; then
 reset "$INPUT_SCOPE"
 printf '{"requests":[{"request_id":"req_left","coordinator_of_record":"coordinate-plugin-api","request_state":"open"},{"request_id":"req_other","coordinator_of_record":"coordinate-other","request_state":"open"}]}\n' >"$ST/open_requests.json"
 run >/dev/null 2>&1
 LOG=$(calls)
 has "leg: a leftover request under the topic is abandoned first" "$LOG" "koto request abandon-request req_left"
 lacks "leg: another topic's request is left alone" "$LOG" "abandon-request req_other"
+fi
 
+if section "execute" "the leg path: /execute's templates and plan slug"; then
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "execute" | .entry_args = ["docs/plans/PLAN-plugin-api.md"]')"
 run >/dev/null 2>&1
 has "leg: execute admits both templates and pins the plan slug" "$(calls)" '"template":["execute.md","execute-coordinated.md"],"inputs":{"PLAN_SLUG":"plugin-api"}'
+fi
 
+if section "scope" "the leg path: a failed create"; then
 reset "$INPUT_SCOPE"
 export KOTO_CREATE_FAIL=1
 run >/dev/null 2>&1; RC=$?
 eq  "leg: a failed create is exit 2" 2 "$RC"
 eq  "leg: a failed create writes and launches nothing" "" "$(grep -E '^niwa dispatch|record write' "$ST/calls.log")"
+fi
 
 # --- the message path ----------------------------------------------------------------------------
 
+if section "work-on" "the message path: /work-on"; then
 # /work-on answers its leg for an issue, pinning nothing.
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "work-on" | .entry_args = ["123"]')"
 run >/dev/null 2>&1
@@ -640,14 +844,18 @@ run >/dev/null 2>&1
 lacks "work-on: a PLAN path opens no request" "$(calls)" "koto request create"
 eq  "work-on: a PLAN path reports by message" message "$(row return_path)"
 lacks "work-on: a PLAN path's invocation carries no leg" "$(cat "$ST/prompt")" "--koto-leg"
+fi
 
+if section "" "the message path: entry points with no leg"; then
 # An entry point with no leg reports by message.
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "explore" | .entry_args = ["plugin-api"]')"
 run >/dev/null 2>&1
 lacks "explore: no request opened" "$(calls)" "koto request create"
 eq  "explore: return path" message "$(row return_path)"
 
-# So does a charter (shirabe#1290), and its brief records the dispatcher itself.
+# So does a charter (shirabe#1290), and its brief names the run that rendered
+# it as the one Reporting resolves, with no link step: koto records the
+# dispatcher when the worker's session opens.
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "charter" | .entry_args = ["plugin-api"] | .run_mode = "--auto"')"
 OUT=$(run 2>/dev/null); RC=$?
 eq  "charter: dispatched" "0 session=$NIWA_NAME" "$RC $OUT"
@@ -656,12 +864,14 @@ eq  "charter: return path" message "$(row return_path)"
 eq  "charter: one launch" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
 lacks "charter: the invocation carries no leg" "$(cat "$ST/prompt")" "--koto-leg"
 has "charter: the prompt runs charter" "$(cat "$ST/prompt")" "/shirabe:charter plugin-api --auto"
-eq  "charter: the brief names the run that rendered it as its dispatcher" "dispatcher_session: coord" \
-    "$(grep '^dispatcher_session:' "$W/.niwa/dispatch-briefs/plugin-api.md")"
-has "charter: the brief records it with link-dispatcher.sh" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "link-dispatcher.sh\" <session> --dispatched-by coord\`"
+has "charter: the brief resolves the run that rendered it" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" 'resolve-coordinator.sh" coord`'
+lacks "charter: the brief shows no link step" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "link-dispatcher.sh"
+lacks "charter: the brief has no dispatcher_session line" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "dispatcher_session:"
+fi
 
 # --- a resumed dispatching row -------------------------------------------------------------------
 
+if section "deliver" "a resumed dispatching row, launched"; then
 reset "$INPUT_DELIVER"
 printf '%s' '{"dispatch_status":"dispatching","return_path":"message","worker":"plugin-api","repo":"acme/widgets","mode":"--auto --no-merge"}' >"$ST/rows/plugin-api.json"
 printf '[{"name":"x","path":"/p","session_name":"plugin_api-1a2b3c4d"}]\n' >"$ST/sessions.json"
@@ -670,7 +880,9 @@ eq  "resume, launched: exit 0" 0 "$RC"
 eq  "resume, launched: confirmed from the listing" "session=plugin_api-1a2b3c4d" "$OUT"
 eq  "resume, launched: no launch" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
 eq  "resume, launched: row dispatched" dispatched "$(row dispatch_status)"
+fi
 
+if section "scope" "a resumed dispatching row, not launched"; then
 reset "$INPUT_SCOPE"
 printf '%s' '{"dispatch_status":"dispatching","return_path":"leg req_9:scope","worker":"plugin-api","repo":"acme/widgets","mode":"--auto --intent=continue"}' >"$ST/rows/plugin-api.json"
 OUT=$(run 2>/dev/null); RC=$?
@@ -678,16 +890,20 @@ eq  "resume, not launched: exit 0" 0 "$RC"
 eq  "resume, not launched: one launch" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
 lacks "resume, not launched: reuses the recorded request" "$(calls)" "koto request create"
 has "resume, not launched: prompt uses the recorded leg" "$(cat "$ST/prompt")" "--koto-leg=req_9:scope"
+fi
 
 # --- failures --------------------------------------------------------------------------------------
 
+if section "scope" "failures: a failed launch"; then
 reset "$INPUT_SCOPE"
 export NIWA_MODE=fail
 run >/dev/null 2>&1; RC=$?
 eq  "failed launch: exit 4" 4 "$RC"
 eq  "failed launch: row dispatch-failed" dispatch-failed "$(row dispatch_status)"
 has "failed launch: request abandoned" "$(calls)" "koto request abandon-request req_1"
+fi
 
+if section "deliver" "failures: a session that appeared, an unreadable listing, the deadline"; then
 reset "$INPUT_DELIVER"
 export NIWA_MODE=fail-but-launched
 OUT=$(run 2>/dev/null); RC=$?
@@ -709,6 +925,7 @@ run >/dev/null 2>&1; RC=$?
 ELAPSED=$(( $(date +%s) - START ))
 eq  "deadline: a hung launch fails as exit 4" 4 "$RC"
 if [ "$ELAPSED" -lt 15 ]; then ok "deadline: returns promptly"; else bad "deadline: returns promptly" "${ELAPSED}s"; fi
+fi
 
 # --- the unit must be one pick can find ----------------------------------------------------------------
 # A holding whose Unit cell pick can't read leaves its unit dispatchable twice,
@@ -720,6 +937,7 @@ nothing_written() { # nothing_written <label>
     eq  "$1: no launch" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
     [ -e "$W/.niwa/dispatch-briefs/plugin-api.md" ] && bad "$1: no brief" || ok "$1: no brief"
 }
+if section "deliver" "the unit must be one pick can find"; then
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.unit = "Feature 2 of ROADMAP-plugin-system"')"
 ERR=$(run 2>&1 >/dev/null); RC=$?
 eq  "unit: the old template's example form is refused" 1 "$RC"
@@ -737,6 +955,9 @@ reset "$INPUT_DELIVER"
 rm -f "$ST/ctx/coord/pick.json"
 run >/dev/null 2>&1; eq "unit: no coord/pick.json to check against exits 2" 2 "$?"
 nothing_written "unit, no pick facts"
+fi
+
+if section "deliver" "a unit pick marked paused"; then
 # A unit pick marked paused: refused before anything is written.
 reset "$INPUT_DELIVER"
 printf '%s' "$PICK_ROADMAP" | jq -c '(.units[] | select(.unit == "Feature 2")).paused = "s4"' >"$ST/ctx/coord/pick.json"
@@ -770,6 +991,9 @@ run >/dev/null 2>&1; eq "pause: another unit's pause doesn't hold this one" 0 "$
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.unit = "Feature 1"')"
 printf '%s' "$PICK_ROADMAP" | jq -c '.paused_all = "s5" | .units[0].paused = null | .units[1].paused = "s5"' >"$ST/ctx/coord/pick.json"
 run >/dev/null 2>&1; eq "pause: under a pause on all, the unit a go-ahead let through (paused null) is dispatched" 0 "$?"
+fi
+
+if section "deliver" "a milestone whose verdict is owed"; then
 # A milestone whose verdict is owed is never dispatched, held or not.
 reset "$INPUT_DELIVER"
 printf '%s' "$PICK_ROADMAP" | jq -c '(.units[] | select(.unit == "Feature 2")).verdict_owed = true' >"$ST/ctx/coord/pick.json"
@@ -780,6 +1004,24 @@ nothing_written "verdict owed, unit"
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.unit = "Feature 1"')"
 printf '%s' "$PICK_ROADMAP" | jq -c '(.units[] | select(.unit == "Feature 2")).verdict_owed = true' >"$ST/ctx/coord/pick.json"
 run >/dev/null 2>&1; eq "verdict owed: another unit's owed verdict doesn't hold this one" 0 "$?"
+# On roadmap/v4 pick-facts.sh frees Milestone 2, which depends on Milestone 1,
+# while Milestone 1's verdict is owed (it reads done, takes_work false); the
+# refusal stays Milestone 1's own.
+PICK_V4='{"scope":"roadmap","name":"plugin-system","host":"acme/widgets","units":[
+  {"unit":"Milestone 1","number":1,"title":"Loader","status":"In progress","done":true,"takes_work":false,"blocked":false,"blocked_by":[],"verdict_owed":true},
+  {"unit":"Milestone 2","number":2,"title":"Registry","status":"Not started","done":false,"takes_work":true,"blocked":false,"blocked_by":[],"blocker_landed":true,"verdict_owed":false}]}'
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.unit = "Milestone 2: Registry"')"
+printf '%s' "$PICK_V4" >"$ST/ctx/coord/pick.json"
+run >/dev/null 2>&1; eq "verdict owed: on v4, a dispatch of Milestone 2 over Milestone 1's owed verdict goes through" 0 "$?"
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.unit = "Milestone 1"')"
+printf '%s' "$PICK_V4" >"$ST/ctx/coord/pick.json"
+ERR=$(run 2>&1 >/dev/null); RC=$?
+eq  "verdict owed: on v4, a dispatch of Milestone 1 itself exits 10" 10 "$RC"
+has "verdict owed: ... naming the owed verdict" "$ERR" "a verdict is owed on this milestone"
+nothing_written "verdict owed, v4 unit"
+fi
+
+if section "deliver" "the brief's reporting address"; then
 # The brief's reporting address is the record's Run coordinator, never the
 # koto session name the input carries (shirabe#610).
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.reports_to = "someone-else"')"
@@ -795,12 +1037,15 @@ nothing_written "address, none"
 reset "$INPUT_DELIVER"; export RECORD_STATE_MODE=fail
 run >/dev/null 2>&1; eq "address: a Run section that can't be read exits 2" 2 "$?"
 nothing_written "address, unreadable"
+fi
+
 # A unit a person assigned at roadmap scope (shirabe#607): pick lists it with
 # `assigned`, and its id is a form the brief check takes.
 PICK_ASSIGNED='{"scope":"roadmap","name":"plugin-system","host":"acme/widgets","units":[
   {"unit":"Feature 1","number":1,"title":"the manifest"},
   {"unit":"acme/widgets#591","number":591,"title":"pick the review level up front","assigned":"s3"},
   {"unit":"release acme/widgets v0.25.0","number":null,"title":"","assigned":"s4"}]}'
+if section "work-on" "a unit a person assigned"; then
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.unit = "acme/widgets#591" | .entry_point = "work-on" | .entry_args = ["591"]')"
 printf '%s' "$PICK_ASSIGNED" >"$ST/ctx/coord/pick.json"
 run >/dev/null 2>&1; eq "assigned: an issue a person assigned is dispatched at roadmap scope" 0 "$?"
@@ -808,6 +1053,9 @@ eq  "assigned: and becomes the Unit cell" "acme/widgets#591" "$(row unit)"
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.unit = "acme/widgets#591: pick the review level up front" | .entry_point = "work-on" | .entry_args = ["591"]')"
 printf '%s' "$PICK_ASSIGNED" >"$ST/ctx/coord/pick.json"
 run >/dev/null 2>&1; eq "assigned: its id with a title, a form pick doesn't read for it, is refused" 1 "$?"
+fi
+
+if section "" "an assigned release"; then
 # A release (shirabe#627): no leg, no run mode, the version positional.
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.unit = "release acme/widgets v0.25.0" | .entry_point = "release" | .entry_args = ["v0.25.0"] | .run_mode = ""')"
 printf '%s' "$PICK_ASSIGNED" >"$ST/ctx/coord/pick.json"
@@ -816,6 +1064,9 @@ eq  "release: on the message path, with no leg" "message 0" "$(row return_path) 
 eq  "release: its holding names /release and no mode" "release|" "$(row entry_point)|$(row mode)"
 eq  "release: the worker is launched" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
 has "release: the prompt runs /shirabe:release with the version" "$(cat "$ST/prompt")" 'Run `/shirabe:release v0.25.0` in acme/widgets'
+fi
+
+if section "deliver" "a unit parked on a decision"; then
 # A unit parked on a decision: refused like a pause, nothing written.
 reset "$INPUT_DELIVER"
 printf '%s' "$PICK_ROADMAP" | jq -c '(.units[] | select(.unit == "Feature 2")).awaiting = "4"' >"$ST/ctx/coord/pick.json"
@@ -826,8 +1077,11 @@ nothing_written "park"
 reset "$INPUT_DELIVER"
 printf '%s' "$PICK_ROADMAP" | jq -c '(.units[] | select(.unit == "Feature 2")).answered = {decision: "4", outcome: "go"}' >"$ST/ctx/coord/pick.json"
 run >/dev/null 2>&1; eq "park: once answered it is dispatched" 0 "$?"
+fi
+
 # A unit whose scoping alone landed: its scoping isn't dispatched again.
 FUP='(.units[] | select(.unit == "Feature 2")).follow_up = {after: "acme/widgets#41", next: "/shirabe:execute docs/plans/PLAN-plugin-api.md"}'
+if section "deliver scope" "a unit whose scoping landed: its scoping refused"; then
 for ep in deliver scope; do
     if [ "$ep" = deliver ]; then reset "$INPUT_DELIVER"; else reset "$INPUT_SCOPE"; fi
     printf '%s' "$PICK_ROADMAP" | jq -c "$FUP" >"$ST/ctx/coord/pick.json"
@@ -836,14 +1090,20 @@ for ep in deliver scope; do
     has "follow-up: naming its scoping and its execution" "$ERR" "scoping landed as acme/widgets#41; brief its execution (/shirabe:execute docs/plans/PLAN-plugin-api.md)"
     nothing_written "follow-up, $ep"
 done
+fi
+
+if section "execute" "a unit whose scoping landed: its execution dispatched"; then
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "execute" | .entry_args = ["docs/plans/PLAN-plugin-api.md"] | .targets = ["acme/widgets"]')"
 printf '%s' "$PICK_ROADMAP" | jq -c "$FUP" >"$ST/ctx/coord/pick.json"
 run >/dev/null 2>&1; eq "follow-up: its execution is dispatched" 0 "$?"
 lacks "follow-up: an execution dispatch removes no follow-up row itself" "$(calls)" "--kind follow-up"
+fi
+
 # A follow-up row that itself names /scope (an explore landed and recommended
 # it): a /shirabe:scope brief is dispatched, by the row's leading word, and the
 # row is removed once the dispatch is confirmed; deliver is still refused.
 fup_rows() { jq -nc --arg n "$1" '[{item: "Feature 2", kind: "follow-up", who: "acme/widgets#40", next: $n, wakes: "0", updated: "2026-09-26T07:00Z"}]'; }
+if section "scope deliver" "a follow-up row naming /scope: scope dispatched, deliver refused"; then
 for nx in "/shirabe:scope plugin-api --intent=continue" "/scope plugin-api"; do
     FUPS="(.units[] | select(.unit == \"Feature 2\")).follow_up = {after: \"acme/widgets#40\", next: \"$nx\"}"
     reset "$INPUT_SCOPE"
@@ -864,6 +1124,9 @@ for nx in "/shirabe:scope plugin-api --intent=continue" "/scope plugin-api"; do
     has "follow-up: next [$nx], naming the row's next step" "$ERR" "brief its execution ($nx), not /shirabe:deliver"
     nothing_written "follow-up /scope, deliver"
 done
+fi
+
+if section "scope" "a follow-up row naming /scope: the row and its removal"; then
 # /scope anywhere but the leading word isn't the row naming it.
 FUPS='(.units[] | select(.unit == "Feature 2")).follow_up = {after: "acme/widgets#40", next: "/shirabe:execute docs/plans/PLAN-plugin-api.md, not /shirabe:scope"}'
 reset "$INPUT_SCOPE"
@@ -907,6 +1170,9 @@ RECORD_WORK=$(jq -nc '[{item: "acme/widgets#12", kind: "follow-up", who: "acme/w
 run >/dev/null 2>&1
 eq  "follow-up: a resumed /scope dispatch settles its row" dispatched "$(row dispatch_status)"
 has "follow-up: and removes the host-qualified row" "$(calls)" "state-stored-set --session coord --done acme/widgets#12 --kind follow-up"
+fi
+
+if section "deliver" "discipline scope's issue units"; then
 # Discipline scope: an issue as #n, or as host#n with the host pick recorded.
 PICK_DISCIPLINE='{"scope":"discipline","name":"ci-health","host":"acme/widgets","units":[{"unit":"#12","number":12,"title":"flaky upload"}]}'
 for u in "#12" "acme/widgets#12"; do
@@ -920,6 +1186,9 @@ printf '%s' "$PICK_DISCIPLINE" >"$ST/ctx/coord/pick.json"
 ERR=$(run 2>&1 >/dev/null); RC=$?
 eq  "unit: an issue pick didn't list is refused" 1 "$RC"
 has "unit: naming the issue's forms" "$ERR" '"#12", "acme/widgets#12"'
+fi
+
+if section "scope" "a resumed dispatch's recorded unit"; then
 # A resumed dispatch: its holding already records the unit, so neither the
 # unit nor coord/pick.json is checked again, and the run settles the row.
 reset "$(printf '%s' "$INPUT_SCOPE" | jq -c '.unit = "Feature 2 of ROADMAP-plugin-system"')"
@@ -927,9 +1196,11 @@ rm -f "$ST/ctx/coord/pick.json"
 printf '%s' '{"dispatch_status":"dispatching","return_path":"leg req_9:scope","worker":"plugin-api","repo":"acme/widgets","mode":"--auto --intent=continue","unit":"Feature 2 of ROADMAP-plugin-system"}' >"$ST/rows/plugin-api.json"
 run >/dev/null 2>&1; eq "unit: a resumed dispatch isn't refused on its recorded unit" 0 "$?"
 eq  "unit: and its row is settled" dispatched "$(row dispatch_status)"
+fi
 
 # --- topic checks ------------------------------------------------------------------------------------
 
+if section "deliver" "topic checks"; then
 reset "$INPUT_DELIVER"
 printf '[{"name":"x","path":"/p","session_name":"plugin_api-deadbeef"}]\n' >"$ST/sessions.json"
 run >/dev/null 2>&1; RC=$?
@@ -946,7 +1217,9 @@ reset "$INPUT_DELIVER" other-topic
 run >/dev/null 2>&1; RC=$?
 eq  "mismatched topic: exit 2" 2 "$RC"
 eq  "mismatched topic: nothing done" "" "$(calls)"
+fi
 
+if section "" "topic checks: the dispatch lock"; then
 reset "$INPUT_DELIVER"
 mkdir -p "$W/.niwa/dispatch-briefs/.plugin-api.lock"
 sleep 30 &
@@ -960,7 +1233,9 @@ wait "$HOLDER" >/dev/null 2>&1
 run >/dev/null 2>&1; RC=$?
 eq  "stale lock (owner gone): taken over" 0 "$RC"
 [ -e "$W/.niwa/dispatch-briefs/.plugin-api.lock" ] && bad "lock: released after the run" "" || ok "lock: released after the run"
+fi
 
+if section "deliver" "topic checks: the record's write and a refused brief"; then
 reset "$INPUT_DELIVER"
 export RECORD_WRITE_MODE=refuse
 run >/dev/null 2>&1; RC=$?
@@ -995,9 +1270,11 @@ reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.checkpoints = ["Wait for approva
 run >/dev/null 2>&1; RC=$?
 eq  "refused brief: exit 1" 1 "$RC"
 eq  "refused brief: nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|koto request' "$ST/calls.log")"
+fi
 
 # --- --rebrief -------------------------------------------------------------------------------------------
 
+if section "deliver" "--rebrief"; then
 reset "$INPUT_DELIVER"
 run >/dev/null 2>&1
 jq -c '.dispatched = "2000-01-01"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
@@ -1009,12 +1286,13 @@ OUT=$(run --rebrief 2>/dev/null); RC=$?
 eq  "rebrief: exit 0, with no coord/pick.json to read" 0 "$RC"
 has "rebrief: prints the brief" "$OUT" "brief=$W/.niwa/dispatch-briefs/plugin-api.md"
 # The worker is on the message path, so the brief names the run that
-# rendered it as its dispatcher, not the input's value, with the command
-# that records it.
+# rendered it, not the input's value, as the one its Reporting resolves and
+# its report step names, and shows no link step.
 B=$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")
-eq  "rebrief: dispatcher_session is the run that rendered it" 1 "$(grep -cx 'dispatcher_session: coord' <<<"$B")"
+has "rebrief: Reporting resolves the run that rendered it" "$B" 'resolve-coordinator.sh" coord`'
+has "rebrief: the report step names it" "$B" 'render-result.sh" --session <your session> --dispatcher coord`'
 lacks "rebrief: not the input's dispatcher_session" "$B" "coord-alpha"
-has "rebrief: the link command, --dispatched-by filled in" "$B" 'link-dispatcher.sh" <session> --dispatched-by coord`'
+lacks "rebrief: no link step" "$B" "link-dispatcher.sh"
 has "rebrief: render-result.sh is the report step" "$B" "render-result.sh"
 eq  "rebrief: no launch" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
 B=$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")
@@ -1028,7 +1306,9 @@ jq -c '.run_mode = "--interactive"' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$
 run --rebrief >/dev/null 2>&1; RC=$?
 eq  "rebrief: flags differing in the input: exit 0" 0 "$RC"
 has "rebrief: the flags come from the holding, not the input" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" '`/shirabe:deliver plugin-api --auto --no-merge`'
+fi
 
+if section "scope" "--rebrief of a leg-bound worker"; then
 reset "$INPUT_SCOPE"
 run >/dev/null 2>&1
 printf 'plugin-api' >"$ST/ctx/report_topic"
@@ -1038,9 +1318,88 @@ eq  "rebrief, leg-bound: exit 0" 0 "$RC"
 eq  "rebrief, leg-bound: the holding moves to the message path" message "$(row return_path)"
 has "rebrief, leg-bound: the spent request is abandoned" "$(calls)" "koto request abandon-request req_1"
 lacks "rebrief, leg-bound: the brief no longer names the leg" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "--koto-leg"
-has "rebrief, leg-bound: moved to the message path, it carries the link command" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" \
-    'link-dispatcher.sh" <session> --dispatched-by coord`'
+has "rebrief, leg-bound: moved to the message path, it gets the report step" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" \
+    'render-result.sh" --session <your session> --dispatcher coord`'
+lacks "rebrief, leg-bound: and no link step" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "link-dispatcher.sh"
+fi
 
+if section "scope" "--rebrief of a leg-bound worker, then the land step's round"; then
+# The worker recorded its round in the session bound to its leg; a re-brief
+# moves the holding to the message path, and the land step's evidence read
+# (board-lib.sh bl_review_evidence, run here over this suite's stand-ins)
+# still finds that round in the session, with no result block in a report.
+# A message-path worker no re-brief moved off a leg has no stamped key, so
+# its report stays its only source.
+LANDLIB="$T/landlib"
+rm -rf "$LANDLIB"; mkdir -p "$LANDLIB"
+for f in "$DW/skills/coordinate/scripts/"*; do ln -s "$f" "$LANDLIB/"; done
+rm -f "$LANDLIB/state-holding.sh"; cp "$T/state-holding.sh" "$LANDLIB/state-holding.sh"
+land_round() { (HERE=$LANDLIB PROG=land-round KOTO_BIN=koto; . "$LANDLIB/board-lib.sh"; bl_review_evidence coord acme/widgets 12); }
+ROUND=$(jq -nc --arg h aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '{reviewed_head: $h, seats: [
+    {seat: "architect", model: "sonnet", run: "agent-r1", verdict: "pass"},
+    {seat: "maintainer", model: "sonnet", run: "agent-r2", verdict: "pass"},
+    {seat: "pragmatic", model: "sonnet", run: "agent-r3", verdict: "pass"}]}')
+for how in key request; do
+    reset "$INPUT_SCOPE"
+    run >/dev/null 2>&1
+    jq -c '.pull_request = "[#12](https://github.com/acme/widgets/pull/12)"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+    # The child's name reached the leg key (wait-target.sh records it), or
+    # only the request still names it.
+    if [ "$how" = key ]; then
+        jq -c '.child = "scope-plugin-api"' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k" "$ST/ctx/legs/req_1/scope"
+    else
+        jq -nc '{request_id: "req_1", request_state: "open", legs: {scope: {name: "scope", disposition: "open", bound_child: "scope-plugin-api"}}}' >"$ST/request_get.json"
+    fi
+    printf '%s\n' "$ROUND" >"$ST/ctx/review_round.json"
+    printf 'plugin-api' >"$ST/ctx/report_topic"
+    run --rebrief >/dev/null 2>&1; RC=$?
+    eq  "rebrief then land ($how): exit 0" 0 "$RC"
+    eq  "rebrief then land ($how): the holding is on the message path" message "$(row return_path)"
+    eq  "rebrief then land ($how): the leg key keeps the bound session" scope-plugin-api "$(jq -r '.child // ""' "$ST/ctx/legs/req_1/scope")"
+    EV=$(land_round 2>"$T/land.err")
+    eq  "rebrief then land ($how): the round is read from the worker's session" "session scope-plugin-api" \
+        "$(jq -r '"\(.source) \(.session)"' <<<"$EV" 2>/dev/null)"
+    eq  "rebrief then land ($how): and it is a well-formed round" "ok " "$(jq -r '"\(.status) \(.reason // "")"' <<<"$EV")"
+done
+# A message-path worker no re-brief moved off a leg: no stamped key, so the
+# session's round isn't its evidence; its report stays the source.
+reset "$INPUT_SCOPE"
+run >/dev/null 2>&1
+jq -c '.pull_request = "[#12](https://github.com/acme/widgets/pull/12)" | .return_path = "message"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+jq -c '.child = "scope-plugin-api"' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k" "$ST/ctx/legs/req_1/scope"
+printf '%s\n' "$ROUND" >"$ST/ctx/review_round.json"
+EV=$(land_round 2>"$T/land.err")
+lacks "never re-briefed: the bound session is not read" "$EV" '"source":"session"'
+# Another worker's stamped key is never this worker's evidence.
+jq -c '.topic = "someone-else" | .rebriefed = "2026-01-01T00:00:00Z"' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k" "$ST/ctx/legs/req_1/scope"
+EV=$(land_round 2>"$T/land.err")
+lacks "another worker's stamped key: not read" "$EV" '"source":"session"'
+# A stamp the store refuses: the re-brief still goes through, stderr names
+# the fallback, and the land step reads the round the worker's report
+# carried, since the leg key holds no stamp.
+reset "$INPUT_SCOPE"
+run >/dev/null 2>&1
+jq -c '.pull_request = "[#12](https://github.com/acme/widgets/pull/12)"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+jq -c '.child = "scope-plugin-api"' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k" "$ST/ctx/legs/req_1/scope"
+printf '%s\n' "$ROUND" >"$ST/ctx/review_round.json"
+printf 'plugin-api' >"$ST/ctx/report_topic"
+KOTO_LEG_PUT_FAIL=1 run --rebrief >/dev/null 2>"$T/rebrief.err"; RC=$?
+eq  "refused stamp: the re-brief still exits 0" 0 "$RC"
+eq  "refused stamp: the holding is on the message path" message "$(row return_path)"
+has "refused stamp: stderr names the fallback to the report" "$(cat "$T/rebrief.err")" \
+    "could not stamp the leg key for req_1:scope: the land step reads plugin-api's round from its report only"
+eq  "refused stamp: the leg key carries no stamp" "" "$(jq -r '.rebriefed // ""' "$ST/ctx/legs/req_1/scope")"
+mkdir -p "$ST/session"
+{ printf '{"schema_version":1,"workflow":"coord","created_at":"2026-09-26T10:00:00.000Z"}\n'
+  jq -nc --arg r "$(printf 'Ready.\n\n=== RESULT ===\nsession=scope-plugin-api\npr=https://github.com/acme/widgets/pull/12\nreview_round=%s\n=== END RESULT ===\n' "$ROUND")" \
+    '{seq: 1, timestamp: "2026-09-26T10:02:00.000Z", type: "evidence_submitted", payload: {state: "wait", fields: {event: "report", unit: "plugin-api", report: $r}}}'
+} >"$ST/session/koto-coord.state.jsonl"
+EV=$(land_round 2>"$T/land.err")
+eq  "refused stamp: the land step reads the report's result block" "report scope-plugin-api ok" \
+    "$(jq -r '"\(.source) \(.session) \(.status)"' <<<"$EV" 2>/dev/null)"
+fi
+
+if section "deliver" "--rebrief from the importing run"; then
 # A leg reconcile found unwatchable after an import (reconcile-legs.sh): the
 # holding reports by message from then on, and the importing run re-briefs
 # the worker, whose brief names that run as its dispatcher.
@@ -1051,10 +1410,14 @@ printf 'plugin-api' >"$ST/ctx/report_topic"
 (cd "$W/inst" && bash "$S" --session coordinate-roadmap-plugin-system-20261024T090000Z --rebrief) >/dev/null 2>&1
 eq  "unwatchable: the importing run re-briefs the worker" 0 "$?"
 B=$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")
-has "unwatchable: dispatcher_session is the importing run" "$B" "dispatcher_session: coordinate-roadmap-plugin-system-20261024T090000Z"
-has "unwatchable: the link command names it" "$B" '--dispatched-by coordinate-roadmap-plugin-system-20261024T090000Z`'
+has "unwatchable: Reporting resolves the importing run" "$B" 'resolve-coordinator.sh" coordinate-roadmap-plugin-system-20261024T090000Z`'
+has "unwatchable: the report step names it" "$B" '--dispatcher coordinate-roadmap-plugin-system-20261024T090000Z`'
+lacks "unwatchable: no link step" "$B" "link-dispatcher.sh"
+fi
 
 # --- a review-level bound ---------------------------------------------------------------------------------
+
+if section "deliver" "a review-level bound"; then
 #
 # The brief and the dispatch prompt name the same command, the bound's flags
 # before --koto-leg; the holding's mode stays without them, so a re-brief,
@@ -1080,6 +1443,7 @@ reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.review_level = {"floor": "full",
 run >/dev/null 2>&1; RC=$?
 eq  "review level: a floor above the ceiling is refused, exit 1" 1 "$RC"
 eq  "review level: refused, nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|koto request' "$ST/calls.log")"
+fi
 
 # --- --releg: a leg spent before the worker reported -------------------------------------------------------
 
@@ -1090,6 +1454,7 @@ spent() { # spent <disposition> <result_source>: koto's view of req_1
         legs: {scope: {name: "scope", disposition: $d, result: (if $s == "" then null else {status: "failure"} end),
                result_source: (if $s == "" then null else $s end)}}}' >"$ST/request_get.json"
 }
+if section "scope" "--releg: a leg spent before the worker reported"; then
 reset "$INPUT_SCOPE"
 run >/dev/null 2>&1
 printf 'plugin-api' >"$ST/ctx/report_topic"
@@ -1147,6 +1512,71 @@ jq -c '.entry_point = "explore"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/
 spent resolved explicit; : >"$ST/calls.log"
 run --releg >/dev/null 2>&1; eq "releg: an entry point that takes no leg has none to replace: exit 9" 9 "$?"
 eq  "releg: and nothing written" "" "$(grep -E 'record write|koto request create' "$ST/calls.log")"
+fi
+
+# --- --rebrief of a waiting unit ----------------------------------------------------------------------------
+
+# A scope worker on leg req_1:scope stopped at its waiting terminal: its
+# promoted result is the recorded waiting payload, its question Q1.
+if section "scope" "--rebrief of a waiting unit"; then
+WL="$HERE/testdata/waiting-leg"
+Q1=5b0e7a52-w/4
+waiting_leg() { # waiting_leg open|closed: req_1's view and Q1's history
+    jq -c '.request_id = "req_1" | .legs = {scope: (.legs["work-on"] | .name = "scope")}' "$WL/request.json" >"$ST/request_get.json"
+    mkdir -p "$ST/history/${Q1%/*}"
+    cp "$WL/history-$1.json" "$ST/history/$Q1.json"
+    printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
+}
+reset "$INPUT_SCOPE"
+run >/dev/null 2>&1
+printf 'plugin-api' >"$ST/ctx/report_topic"
+waiting_leg open
+cp "$W/.niwa/dispatch-briefs/plugin-api.md" "$T/brief-before.md"
+: >"$ST/calls.log"
+ERR=$(run --rebrief 2>&1 >/dev/null); RC=$?
+eq  "waiting: a question still open: exit 9" 9 "$RC"
+has "  ... saying the unit waits on it" "$ERR" "waits on question $Q1"
+has "  ... koto's history was read" "$(calls)" "koto decisions history $Q1"
+eq  "  ... nothing written, opened or abandoned" "" "$(grep -E 'record write|koto request create|abandon' "$ST/calls.log")"
+eq  "  ... the holding keeps its leg" "leg req_1:scope" "$(row return_path)"
+cmp -s "$T/brief-before.md" "$W/.niwa/dispatch-briefs/plugin-api.md" && ok "  ... and the brief is untouched" \
+    || bad "  ... and the brief is untouched" "the brief changed"
+waiting_leg closed
+: >"$ST/calls.log"
+OUT=$(run --rebrief 2>"$ST/err"); RC=$?
+eq  "answered: once closed, the unit runs again: exit 0" 0 "$RC"
+has "  ... on a new leg" "$OUT" "leg=req_2:scope"
+eq  "  ... the holding is on it" "leg req_2:scope" "$(row return_path)"
+eq  "  ... and stays dispatched" dispatched "$(row dispatch_status)"
+eq  "  ... no launch: the worker is kept" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+B=$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")
+has "  ... the brief names the new leg" "$B" "--koto-leg=req_2:scope"
+has "  ... and the answered question" "$B" "This invocation continues your waiting run: question \`$Q1\`, which you raised, has been answered."
+reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
+waiting_leg open
+echo 1 >"$ST/history.rc"; : >"$ST/calls.log"
+ERR=$(run --rebrief 2>&1 >/dev/null); RC=$?
+eq  "waiting: a history koto can't read: exit 2" 2 "$RC"
+has "  ... saying so" "$ERR" "cannot read the history of question $Q1"
+eq  "  ... nothing written, opened or abandoned" "" "$(grep -E 'record write|koto request create|abandon' "$ST/calls.log")"
+rm -f "$ST/history.rc"
+reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
+jq -c --arg q "$Q1" '.answered_question = $q' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+run --rebrief >/dev/null 2>&1; RC=$?
+eq  "an input's own answered_question: a plain re-brief, exit 0" 0 "$RC"
+lacks "  ... and the brief names no answered question" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "continues your waiting run"
+# The one identity shape: a raiser's session id may hold `.` and `_`, and such
+# a question holds the unit like any other.
+reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
+waiting_leg open
+Q2=scope-plugin_api.v2/12
+jq -c --arg q "$Q2" '.legs.scope.result.payload.question = $q' "$ST/request_get.json" >"$ST/r" && mv "$ST/r" "$ST/request_get.json"
+mkdir -p "$ST/history/${Q2%/*}"
+cp "$WL/history-open.json" "$ST/history/$Q2.json"
+ERR=$(run --rebrief 2>&1 >/dev/null); RC=$?
+eq  "identity: a raiser name with . and _ is read as a question: exit 9" 9 "$RC"
+has "  ... waiting on it" "$ERR" "waits on question $Q2"
+fi
 
 # --- send_execution: a scoping-ahead holding sent its execution ------------------------------------------
 
@@ -1158,6 +1588,7 @@ log_pick() { # log_pick <choice> <unit>: the session log's latest entry into pic
     } >"$ST/session/koto-coord.state.jsonl"
 }
 INPUT_EXEC=$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "execute" | .entry_args = ["docs/plans/PLAN-plugin-api.md"] | .phase = "executing"')
+if section "scope execute" "send_execution: a scoping holding sent its execution"; then
 reset "$(printf '%s' "$INPUT_SCOPE" | jq -c '.phase = "scoping-ahead"')"
 run >/dev/null 2>&1
 eq  "send_execution: the scoping holding starts scoping ahead" scoping-ahead "$(row phase)"
@@ -1177,16 +1608,24 @@ has "send_execution: the leg pins the plan slug" "$(calls)" '"inputs":{"PLAN_SLU
 eq  "send_execution: nothing launched" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
 has "send_execution: the brief is the execution's" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "/shirabe:execute docs/plans/PLAN-plugin-api.md"
 lacks "send_execution: on a leg, the brief carries no link command" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "--dispatched-by"
+fi
+
+if section "work-on" "send_execution to the message path"; then
 # An execution whose entry point takes no leg here (/work-on given a PLAN)
-# goes to the message path, and its brief carries the link command.
+# goes to the message path, and its brief names the run for Reporting, with
+# no link step.
 reset "$(printf '%s' "$INPUT_SCOPE" | jq -c '.phase = "scoping-ahead"')"; run >/dev/null 2>&1
 printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "work-on" | .entry_args = ["docs/plans/PLAN-plugin-api.md"] | .phase = "executing"' >"$ST/ctx/brief_input.json"
 log_pick send_execution plugin-api; : >"$ST/calls.log"
 run >/dev/null 2>"$ST/err"; eq "send_execution to the message path: exit 0" 0 "$?"
 eq  "send_execution to the message path: the holding reports by message" message "$(row return_path)"
 B=$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")
-eq  "send_execution to the message path: dispatcher_session is the run" 1 "$(grep -cx 'dispatcher_session: coord' <<<"$B")"
-has "send_execution to the message path: the link command, --dispatched-by filled in" "$B" 'link-dispatcher.sh" <session> --dispatched-by coord`'
+has "send_execution to the message path: Reporting resolves the run" "$B" 'resolve-coordinator.sh" coord`'
+has "send_execution to the message path: the report step names it" "$B" 'render-result.sh" --session <your session> --dispatcher coord`'
+lacks "send_execution to the message path: no link step" "$B" "link-dispatcher.sh"
+fi
+
+if section "scope execute" "send_execution refused"; then
 reset "$(printf '%s' "$INPUT_SCOPE" | jq -c '.phase = "scoping-ahead"')"; run >/dev/null 2>&1
 printf '%s' "$INPUT_EXEC" >"$ST/ctx/brief_input.json"; log_pick dispatch plugin-api; : >"$ST/calls.log"
 eq  "a pick that isn't send_execution: already-dispatched, nothing changed" already-dispatched "$(run 2>/dev/null)"
@@ -1205,9 +1644,11 @@ rm -f "$ST/request_get.rc" "$ST/request_get.json"
 printf '%s' "$INPUT_SCOPE" | jq -c '.phase = "scoping-ahead"' >"$ST/ctx/brief_input.json"; : >"$ST/calls.log"
 run >/dev/null 2>&1; eq "send_execution with the scoping brief again: refused, exit 1" 1 "$?"
 eq  "and nothing written" "" "$(grep -E 'record write|koto request create' "$ST/calls.log")"
+fi
 
 # --- a lock left with no pid ---------------------------------------------------------------------------
 
+if section "" "a lock left with no pid"; then
 reset "$INPUT_DELIVER"
 mkdir -p "$W/.niwa/dispatch-briefs/.plugin-api.lock"
 ERR=$(run 2>&1 >/dev/null); RC=$?
@@ -1216,23 +1657,84 @@ has "pid-less lock, fresh: says no pid" "$ERR" "pid not yet written"
 touch -t 200001010000 "$W/.niwa/dispatch-briefs/.plugin-api.lock"
 run >/dev/null 2>&1; RC=$?
 eq  "pid-less lock, over a minute old: taken over" 0 "$RC"
+fi
+
+# --- the lock file ------------------------------------------------------------------------------
+
+if section "" "the lock file"; then
+reset "$INPUT_DELIVER"
+mkdir -p "$W/.niwa/dispatch-briefs"
+sleep 30 &
+HOLDER=$!
+printf '%s\n' "$HOLDER" >"$W/.niwa/dispatch-briefs/.plugin-api.lock"
+run >/dev/null 2>&1; RC=$?
+eq  "lock file held by a live run: exit 7" 7 "$RC"
+kill "$HOLDER" >/dev/null 2>&1
+wait "$HOLDER" >/dev/null 2>&1
+run >/dev/null 2>&1; RC=$?
+eq  "lock file, its owner gone: taken over" 0 "$RC"
+[ -e "$W/.niwa/dispatch-briefs/.plugin-api.lock" ] && bad "lock file: released after the run" "" || ok "lock file: released after the run"
+fi
+
+# --- racing takers ------------------------------------------------------------------------------
+#
+# Five runs take one topic's lock at once, under a mkdir that reports success
+# for a directory that already exists, the way uutils mkdir (Ubuntu 26.04) did
+# when it lost the race to create one. The run that gets the lock is held at
+# its first record read, so the others all try while it is inside.
+
+if section "" "racing takers"; then
+reset "$INPUT_DELIVER"
+RACE="$T/race"
+rm -rf "$RACE"
+mkdir -p "$RACE/bin"
+printf '#!/bin/sh\nexec %s -p "$@"\n' "$(command -v mkdir)" >"$RACE/bin/mkdir"
+cat >"$RACE/holding.sh" <<EOF
+#!/usr/bin/env bash
+if [ "\${1-}" = --read ]; then
+    : >"$RACE/in.\$\$"
+    n=0
+    until [ -e "$RACE/release" ] || [ "\$n" -ge 150 ]; do sleep 0.1; n=\$((n + 1)); done
+fi
+exec "$T/state-holding.sh" "\$@"
+EOF
+chmod +x "$RACE/bin/mkdir" "$RACE/holding.sh"
+PIDS=""
+for i in 1 2 3 4 5; do
+    (cd "$W/inst" && PATH="$RACE/bin:$PATH" DC_RECORD_HOLDING="$RACE/holding.sh" bash "$S" --session coord >/dev/null 2>&1
+     echo "$?" >"$RACE/rc.$i") &
+    PIDS="$PIDS $!"
+done
+n=0
+until [ "$(ls "$RACE" | grep -c '^rc\.')" -ge 4 ] || [ "$n" -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
+eq  "five runs racing for one topic's lock: exactly one wins" 1 "$(ls "$RACE" | grep -c '^in\.')"
+: >"$RACE/release"
+# shellcheck disable=SC2086
+wait $PIDS
+eq  "  ... and the other four exit 7" 4 "$(cat "$RACE"/rc.* | grep -c '^7$')"
+fi
 
 # --- the record's script missing -------------------------------------------------------------------------
 
+if section "" "the record's script missing"; then
 reset "$INPUT_DELIVER"
 ERR=$(cd "$W/inst" && DC_RECORD_HOLDING="$T/absent.sh" bash "$S" --session coord 2>&1 >/dev/null); RC=$?
 eq  "no record script: exit 2" 2 "$RC"
 has "no record script: says so" "$ERR" "state-holding.sh is not installed"
 eq  "no record script: nothing launched" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+fi
 
 # --- the leg keys (PRD R13) ---------------------------------------------------------------------------------
 
 lkey() { cat "$ST/ctx/legs/$1/$2" 2>/dev/null; }
+if section "deliver" "the leg keys"; then
 reset "$INPUT_DELIVER"
 run >/dev/null 2>&1
 eq  "legkey: a dispatch on a leg writes its key, open, with the worker, the declaration and the unit" \
     '{"request":"req_1","leg":"deliver","topic":"plugin-api","state":"open","templates":["deliver.md"],"inputs":{"TOPIC":"plugin-api"},"unit":"Feature 2: the plugin API"}' \
-    "$(lkey req_1 deliver)"
+    "$(lkey req_1 deliver | jq -c 'del(.opened)')"
+eq  "legkey: and the UTC time the leg was opened" true \
+    "$(lkey req_1 deliver | jq '.opened | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")')"
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.unit = "Feature (2): the plugin API"')"
 printf '%s' "$PICK_ROADMAP" | jq -c '.units[1].unit = "Feature (2)"' >"$ST/ctx/coord/pick.json"
 run >/dev/null 2>&1
@@ -1249,6 +1751,9 @@ reset "$INPUT_DELIVER"
 NIWA_MODE=fail; export NIWA_MODE
 run >/dev/null 2>&1
 eq  "legkey: a failed launch's leg reads spent" spent "$(lkey req_1 deliver | jq -r .state)"
+fi
+
+if section "scope" "the leg keys: --releg"; then
 reset "$INPUT_SCOPE"
 run >/dev/null 2>&1
 printf 'plugin-api' >"$ST/ctx/report_topic"
@@ -1258,6 +1763,7 @@ printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-p
 run --releg >/dev/null 2>&1
 eq  "legkey: --releg marks the spent leg's key replaced" replaced "$(lkey req_1 scope | jq -r .state)"
 eq  "  ... and writes the new leg's key open" "open plugin-api" "$(lkey req_2 scope | jq -r '"\(.state) \(.topic)"')"
+fi
 
 # --- a leg no holding names (shirabe#1756) ------------------------------------------------------------------
 #
@@ -1265,6 +1771,7 @@ eq  "  ... and writes the new leg's key open" "open plugin-api" "$(lkey req_2 sc
 # names it releases the leg: the request is abandoned, the key marked spent,
 # and stderr says what was left. The exit code is the one the stop had.
 
+if section "deliver" "a leg no holding names: a failed holding write"; then
 reset "$INPUT_DELIVER"
 export RECORD_WRITE_MODE=full
 run >/dev/null 2>"$T/unclaimed.err"; RC=$?
@@ -1306,14 +1813,18 @@ run >/dev/null 2>"$T/unclaimed.err"; RC=$?
 eq  "unclaimed: a leg key that can't be written: exit 2" 2 "$RC"
 has "  ... the request just created is abandoned" "$(calls)" "koto request abandon-request req_1"
 has "  ... and stderr says no key was written" "$(cat "$T/unclaimed.err")" "req_1:deliver has no leg key: none was written"
+fi
 
+if section "" "a leg no holding names: the message path"; then
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "explore" | .entry_args = ["plugin-api"]')"
 export RECORD_WRITE_MODE=full
 run >/dev/null 2>"$T/unclaimed.err"; RC=$?
 eq  "unclaimed: a message-path dispatch whose write fails: exit 2" 2 "$RC"
 lacks "  ... opens and abandons no request" "$(calls)" "koto request"
 lacks "  ... and releases nothing" "$(cat "$T/unclaimed.err")" "released"
+fi
 
+if section "deliver" "a leg no holding names: a written row and a failed launch"; then
 reset "$INPUT_DELIVER"
 run >/dev/null 2>&1
 lacks "unclaimed: a dispatch whose row is written releases nothing" "$(calls)" "abandon-request"
@@ -1322,9 +1833,11 @@ reset "$INPUT_DELIVER"
 export NIWA_MODE=fail
 run >/dev/null 2>&1
 eq  "unclaimed: a failed launch abandons its request once" 1 "$(grep -c 'abandon-request req_1' "$ST/calls.log")"
+fi
 
 # A --releg whose row write fails: the new request is released, and the
 # holding and the old key stay as they were.
+if section "scope" "a leg no holding names: --releg"; then
 reset "$INPUT_SCOPE"
 run >/dev/null 2>&1
 printf 'plugin-api' >"$ST/ctx/report_topic"
@@ -1339,16 +1852,119 @@ has "  ... abandons the new request" "$(calls)" "koto request abandon-request re
 eq  "  ... marks its key spent" spent "$(lkey req_2 scope | jq -r .state)"
 eq  "  ... leaves the old key unreplaced" open "$(lkey req_1 scope | jq -r .state)"
 eq  "  ... and the holding on the old leg" "leg req_1:scope" "$(row return_path)"
+fi
+
+# --- a re-dispatch's earlier legs (shirabe#1759) -------------------------------------------------------------
+#
+# A plain dispatch of a topic ends the topic's earlier leg keys still reading
+# open once its row names the new leg, as --releg does: each one whose request
+# is no longer open is marked replaced. That covers the request this dispatch
+# abandons and a key an earlier re-dispatch left open. Another topic's keys,
+# keys in any other state, a request still open and one this host doesn't hold
+# are left as they are, and nothing here stops the dispatch.
+
+# seed_leg <request> <leg> <topic> <state>: a leg key an earlier dispatch wrote.
+seed_leg() {
+    mkdir -p "$ST/ctx/legs/$1"
+    jq -nc --arg r "$1" --arg l "$2" --arg t "$3" --arg s "$4" \
+        '{request: $r, leg: $l, topic: $t, state: $s, templates: ["deliver.md"], inputs: {}}' >"$ST/ctx/legs/$1/$2"
+}
+# req_view <request> <request_state> <leg> <disposition>: koto's view of it.
+req_view() {
+    mkdir -p "$ST/requests"
+    jq -nc --arg r "$1" --arg s "$2" --arg l "$3" --arg d "$4" \
+        '{request_id: $r, request_state: $s, legs: {($l): {name: $l, disposition: $d, bound_child: null}}}' >"$ST/requests/$1.json"
+}
+# left_state <request> <leg>: the key's state, a key still open as the report has it.
+left_state() { lkey "$1" "$2" | jq -r 'if .state == "open" then "still reads open" else .state end'; }
+
+if section "deliver" "a re-dispatch's earlier legs: the request it abandons"; then
+reset "$INPUT_DELIVER"
+seed_leg req_7 deliver plugin-api open
+req_view req_7 closed deliver open
+printf '{"requests":[{"request_id":"req_7","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
+run >/dev/null 2>"$T/left.err"; RC=$?
+eq  "redispatch: dispatches" "0 dispatched" "$RC $(row dispatch_status)"
+has "  ... abandons the earlier request" "$(calls)" "koto request abandon-request req_7"
+eq  "  ... the holding is on the new leg" "leg req_1:deliver" "$(row return_path)"
+eq  "  ... whose key is open" open "$(lkey req_1 deliver | jq -r .state)"
+eq  "  ... and the earlier leg's key is replaced" replaced "$(left_state req_7 deliver)"
+has "  ... stderr names the key it marked" "$(cat "$T/left.err")" \
+    "the leg key for req_7:deliver, left open by an earlier dispatch of plugin-api, is marked replaced"
+fi
+
+if section "deliver" "a re-dispatch's earlier legs: a key left open before"; then
+reset "$INPUT_DELIVER"
+seed_leg req_7 deliver plugin-api open
+req_view req_7 closed deliver open
+run >/dev/null 2>"$T/left.err"; RC=$?
+eq  "redispatch: a key left open by an earlier re-dispatch: dispatches" "0 dispatched" "$RC $(row dispatch_status)"
+lacks "  ... its request is already closed: nothing to abandon" "$(calls)" "abandon-request req_7"
+eq  "  ... and its key is replaced" replaced "$(left_state req_7 deliver)"
+has "  ... stderr names it" "$(cat "$T/left.err")" "the leg key for req_7:deliver, left open by an earlier dispatch of plugin-api, is marked replaced"
+fi
+
+if section "deliver" "a re-dispatch's earlier legs: what it leaves"; then
+reset "$INPUT_DELIVER"
+seed_leg req_8 deliver other-topic open
+req_view req_8 closed deliver open
+seed_leg req_9 deliver plugin-api open
+req_view req_9 open deliver open
+seed_leg req_10 deliver plugin-api open
+seed_leg req_11 deliver plugin-api spent
+req_view req_11 closed deliver resolved
+seed_leg req_12 deliver plugin-api taken
+req_view req_12 closed deliver resolved
+run >/dev/null 2>"$T/left.err"; RC=$?
+ERR=$(cat "$T/left.err")
+eq  "redispatch: keys it leaves: dispatches" "0 dispatched" "$RC $(row dispatch_status)"
+eq  "  ... another topic's open key stays open" open "$(lkey req_8 deliver | jq -r .state)"
+eq  "  ... a key whose request is still open stays open" open "$(lkey req_9 deliver | jq -r .state)"
+has "  ... and stderr says so" "$ERR" "the leg key for req_9:deliver reads open and its request is still open: left as it is"
+eq  "  ... a key whose request this host doesn't hold stays open" open "$(lkey req_10 deliver | jq -r .state)"
+has "  ... and is left to reconcile-legs.sh" "$ERR" "this host's store doesn't hold request req_10: left for reconcile-legs.sh"
+eq  "  ... a spent key stays spent" spent "$(lkey req_11 deliver | jq -r .state)"
+eq  "  ... a taken key stays taken" taken "$(lkey req_12 deliver | jq -r .state)"
+eq  "  ... the new leg's key is open" open "$(lkey req_1 deliver | jq -r .state)"
+lacks "  ... and nothing else is marked" "$ERR" "is marked replaced"
+
+reset "$INPUT_DELIVER"
+seed_leg req_7 deliver plugin-api open
+printf '1' >"$ST/request_get.rc"
+run >/dev/null 2>"$T/left.err"; RC=$?
+eq  "redispatch: a request read that fails still dispatches" "0 dispatched" "$RC $(row dispatch_status)"
+eq  "  ... and leaves the key open" open "$(lkey req_7 deliver | jq -r .state)"
+has "  ... saying so" "$(cat "$T/left.err")" "could not read request req_7: the leg key for req_7:deliver may still read open"
+
+reset "$INPUT_DELIVER"
+seed_leg req_7 deliver plugin-api open
+req_view req_7 closed deliver open
+chmod 444 "$ST/ctx/legs/req_7/deliver"
+run >/dev/null 2>"$T/left.err"; RC=$?
+chmod 644 "$ST/ctx/legs/req_7/deliver"
+eq  "redispatch: a mark that fails still dispatches" "0 dispatched" "$RC $(row dispatch_status)"
+has "  ... saying the key still reads open" "$(cat "$T/left.err")" "could not mark the leg key for req_7:deliver replaced: it still reads open"
+fi
+
+if section "" "a re-dispatch's earlier legs: the message path"; then
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "explore" | .entry_args = ["plugin-api"]')"
+seed_leg req_7 deliver plugin-api open
+req_view req_7 closed deliver open
+run >/dev/null 2>&1; RC=$?
+eq  "redispatch: a message-path re-dispatch: dispatches" "0 message" "$RC $(row return_path)"
+eq  "  ... and replaces the topic's earlier key" replaced "$(left_state req_7 deliver)"
+fi
 
 # --- a stranded holding (PRD R15; shirabe#732) ---------------------------------------------------------------
 
+if section "deliver" "a stranded holding"; then
 PUSHED=cccccccccccccccccccccccccccccccccccccccc
 stranded_row() {
     jq -nc --arg h "$PUSHED" '{unit: "Feature 2: the plugin API", entry_point: "deliver", mode: "--auto --no-merge", phase: "executing",
         dispatch_status: "stranded", return_path: "message", worker: "plugin-api", repo: "acme/widgets", branch: "feat/plugin-api",
         verified_head: "", dispatched: "2026-10-01", pull_request: "", pushed_head: $h}' >"$ST/rows/plugin-api.json"
 }
-reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.topic = "relaunch"')" relaunch
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.topic = "relaunch" | .continues = "plugin-api"')" relaunch
 stranded_row
 export NIWA_NAME=relaunch-1a2b3c4d
 OUT=$(run 2>"$T/st.err"); RC=$?
@@ -1369,8 +1985,51 @@ run >/dev/null 2>&1
 has "stranded: another unit's stranded row isn't named" "$(cat "$W/.niwa/dispatch-briefs/relaunch.md")" "None beyond what the documents you read record."
 [ -f "$ST/rows/plugin-api.json" ] && ok "  ... or retired" || bad "  ... or retired" ""
 
+# Two topics stranded on one unit (shirabe#1588): the dispatch names the one it
+# continues, and only that one is rendered and retired.
+second_stranded_row() {
+    jq -c '.worker = "plugin-docs" | .branch = "docs/plugin-api" | .pushed_head = "dddddddddddddddddddddddddddddddddddddddd"' \
+        "$ST/rows/plugin-api.json" >"$ST/rows/plugin-docs.json"
+}
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.topic = "relaunch" | .continues = "plugin-api"')" relaunch
+stranded_row
+second_stranded_row
+export NIWA_NAME=relaunch-1a2b3c4d
+run >/dev/null 2>"$T/st2.err"
+eq  "stranded two topics: the dispatch that continues one goes out" 0 "$?"
+BR=$(cat "$W/.niwa/dispatch-briefs/relaunch.md")
+has "stranded two topics: the brief names the topic it continues" "$BR" "This unit was held by worker plugin-api, which was stranded"
+lacks "stranded two topics: the brief names no other topic's stranded row on the same unit" "$BR" "worker plugin-docs"
+[ -f "$ST/rows/plugin-api.json" ] && bad "stranded two topics: the continued row is retired" "" || ok "stranded two topics: the continued row is retired"
+[ -f "$ST/rows/plugin-docs.json" ] && ok "stranded two topics: a dispatch retires only the stranded row of the topic it continues, never another topic's row on the same unit" ||
+    bad "stranded two topics: a dispatch retires only the stranded row of the topic it continues, never another topic's row on the same unit" "$(calls)"
+
+# A dispatch of another topic on the unit that continues nothing takes no
+# stranded row.
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.topic = "followup"')" followup
+stranded_row
+export NIWA_NAME=followup-1a2b3c4d
+run >/dev/null 2>"$T/st3.err"
+eq  "stranded, continuing nothing: the other topic goes out" 0 "$?"
+lacks "stranded, continuing nothing: the brief names no stranded predecessor" "$(cat "$W/.niwa/dispatch-briefs/followup.md")" "which was stranded"
+[ -f "$ST/rows/plugin-api.json" ] && ok "stranded, continuing nothing: a dispatch never retires another topic's row on the same unit" ||
+    bad "stranded, continuing nothing: a dispatch never retires another topic's row on the same unit" "$(calls)"
+
+# continues naming no stranded holding of the unit is refused before anything is written.
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.topic = "relaunch" | .continues = "no-such-topic"')" relaunch
+stranded_row
+export NIWA_NAME=relaunch-1a2b3c4d
+run >/dev/null 2>"$T/st4.err"
+eq  "stranded: continues naming no stranded holding of the unit is exit 1" 1 "$?"
+has "  ... naming it" "$(cat "$T/st4.err")" "no-such-topic"
+eq  "  ... and launches nothing" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+[ -f "$ST/rows/relaunch.json" ] && bad "  ... and writes no row" "$(cat "$ST/rows/relaunch.json")" || ok "  ... and writes no row"
+[ -f "$ST/rows/plugin-api.json" ] && ok "  ... and retires nothing" || bad "  ... and retires nothing" ""
+fi
+
 # --- --releg-imported: a worker that moved here with the session (PRD R15) ------------------------------------
 
+if section "deliver" "--releg-imported"; then
 # The holding plugin-api reports on leg req_9:deliver, which this host's store
 # never held (the stand-in answers 2 for it); the child deliver-plugin-api,
 # bound to it on the old host, came here with the import and is bound to
@@ -1512,6 +2171,7 @@ imp_setup
 jq -c '.unit = "Feature 2: the plugin API"' "$ST/ctx/legs/req_9/deliver" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_9/deliver"
 run --releg-imported plugin-api >/dev/null 2>&1
 eq  "imported: an old key's unit is carried to the new key" '"Feature 2: the plugin API"' "$(lkey req_1 deliver | jq -c .unit)"
+fi
 
 # --- the dispatched event ----------------------------------------------------------------------------------
 # A confirmed launch sends one `dispatched` event through the stand-in helper,
@@ -1523,7 +2183,7 @@ CS=coordinate-roadmap-plugin-system-20261030T090000Z
 PA_S=plugin_api-""1a2b3c4d
 crun() { (cd "$W/inst" && bash "$S" --session "$CS" "$@"); }
 emits() { cat "$ST/emit.calls" 2>/dev/null; }
-
+if section "deliver scope" "the dispatched event"; then
 reset "$INPUT_DELIVER"
 BEFORE=$(date -u +%s)
 OUT=$(crun 2>/dev/null); RC=$?
@@ -1601,49 +2261,125 @@ OUT=$(crun 2>"$T/emit-missing.err"); RC=$?
 mv "$T/emit-event.aside" "$DW/scripts/emit-event.sh"
 eq  "a missing helper: the same exit, output and stderr" "$WANT" "$RC|$OUT|$(cat "$T/emit-missing.err")"
 eq  "  ... the row still dispatched" dispatched "$(row dispatch_status)"
+fi
 
 # --- the role on a coordinator's brief ---------------------------------------------------------------------
 #
-# docs/designs/DESIGN-coordinator-named-roles.md, Decision 2; PRD R5 and R7.
-# dispatch-worker.sh writes the input's role itself: the record's Run role
-# row for a successor (a positional naming this run's own roadmap, compared
-# through coord-log.sh slug with the scope slug this run's session name
-# carries), manager for a lane on a new dispatch, nothing for a worker or a
-# --rebrief of a held lane unless its input has role_change. The run here is
-# a real coordinator session name, so its scope slug is roadmap-plugin-system.
+# docs/designs/DESIGN-coordinator-named-roles.md, Decision 2; PRD R5 and R7;
+# docs/designs/DESIGN-coordinate-successor-role.md. dispatch-worker.sh writes
+# the input's role itself and reads no Run role row on the worker path:
+# manager for a lane on a new dispatch, nothing for a worker or a --rebrief
+# of a held lane unless its input has role_change. A coordinate brief naming
+# this run's own scope, as coord-log.sh run-facts reports it (the stand-in
+# above), would start this run's successor, and is refused naming
+# --successor, the one route to a successor. The run here has a real
+# coordinator session name, whose scope slug is roadmap-plugin-system; the
+# test reads the facts, never that name.
 RS=coordinate-roadmap-plugin-system-20261101T090000Z
-rrun() { (cd "$W/inst" && bash "$S" --session "$RS" "$@"); }
+rrun() { (cd "$W/inst" && DC_COORD_LOG="$CL_RUN" bash "$S" --session "$RS" "$@"); }
 CBRIEF="$W/.niwa/dispatch-briefs/plugin-api.md"
 role_line() { grep -F -- '--role' "$CBRIEF"; }
-INPUT_SUCC=$(jq -c '.entry_point = "coordinate" | .entry_args = ["docs/roadmaps/ROADMAP-plugin-system.md"] | .run_mode = "" | .grant = "own"' <<<"$INPUT_DELIVER")
+INPUT_OWN=$(jq -c '.entry_point = "coordinate" | .entry_args = ["docs/roadmaps/ROADMAP-plugin-system.md"] | .run_mode = ""' <<<"$INPUT_DELIVER")
 INPUT_LANE=$(jq -c '.entry_point = "coordinate" | .entry_args = ["docs/roadmaps/ROADMAP-sub.md"] | .run_mode = ""' <<<"$INPUT_DELIVER")
 POSTURE='{"grant_check":{"lookup":"answered","state":"bound","binding":"mapping","level":"autonomous","grant":["merge-pr","close-issue"],"parent":{"instance":"ws+root-coord"}}}'
+FIRST_TOKEN="entry_args: the first token must be the positional argument, one line, not a flag"
+# own_untouched <label>: the dispatch just run wrote, rendered and launched
+# nothing for the topic: no holding row, no request, no legs/ key, no record
+# write, no --successor write, no brief or lock file, no niwa dispatch.
+own_untouched() {
+    if [ -n "$(ls -A "$ST/rows" 2>/dev/null)" ]; then bad "$1: no holding row" "$(ls "$ST/rows")"; else ok "$1: no holding row"; fi
+    eq  "$1: no request, record write, --successor write or launch" "" "$(grep -E '^niwa dispatch|record write|request create|state-stored-set|--successor' "$ST/calls.log")"
+    if [ -e "$ST/ctx/legs" ]; then bad "$1: no legs/ key" "$(cd "$ST/ctx" && find legs -type f)"; else ok "$1: no legs/ key"; fi
+    if [ -e "$CBRIEF" ] || [ -e "$W/.niwa/dispatch-briefs/.plugin-api.lock" ]; then
+        bad "$1: no brief or lock file for the topic" "$(ls -A "$W/.niwa/dispatch-briefs")"
+    else
+        ok "$1: no brief or lock file for the topic"
+    fi
+}
+# own_refused <label> <exit> <run> <scope words>: refused as this run's own
+# scope, naming the --successor mode, with nothing written.
+own_refused() {
+    eq  "$1: exit 1" 1 "$2"
+    has "$1: names the --successor mode" "$(cat "$T/err")" "dispatch-worker.sh --session $3 --successor"
+    has "$1: ... and successor_input.json" "$(cat "$T/err")" "and its input in successor_input.json"
+    has "$1: ... naming the run's own scope" "$(cat "$T/err")" "this coordinate brief names this run's own $4, so it would start this run's successor"
+    lacks "$1: ... and no role row command" "$(cat "$T/err")" "--run role"
+    own_untouched "$1"
+}
+if section "" "the role on a coordinator's brief"; then
+# The run's own roadmap, its record holding director, and holding no role row:
+# refused either way, before anything is written, read or locked.
+for rec in director ""; do
+    reset "$INPUT_OWN"; export RECORD_ROLE=$rec NIWA_HELP=grant; printf '%s' "$POSTURE" >"$ST/ctx/coord/posture.json"
+    run >/dev/null 2>"$T/err"
+    own_refused "own scope, role row [${rec:-none}]" "$?" coord "roadmap docs/roadmaps/ROADMAP-plugin-system.md"
+    has "own scope, role row [${rec:-none}]: run-facts was read" "$(calls)" "coord-log run-facts --session coord"
+done
+# Whatever the input's role, successor and grant fields say.
+reset "$(jq -c '.role = "director" | .successor = true | .grant = "own" | .goal = "You are the director now."' <<<"$INPUT_OWN")"
+export RECORD_ROLE=manager NIWA_HELP=grant; printf '%s' "$POSTURE" >"$ST/ctx/coord/posture.json"
+run >/dev/null 2>"$T/err"
+own_refused "own scope, the input naming a role, successor and own" "$?" coord "roadmap docs/roadmaps/ROADMAP-plugin-system.md"
+# Before pick's unit checks: a unit pick marked paused or verdict owed exits
+# 1, not 10.
+for mark in '.paused = "s4"' '.verdict_owed = true'; do
+    reset "$INPUT_OWN"; export RECORD_ROLE=director
+    printf '%s' "$PICK_ROADMAP" | jq -c "(.units[] | select(.unit == \"Feature 2\")) |= ($mark)" >"$ST/ctx/coord/pick.json"
+    run >/dev/null 2>"$T/err"
+    own_refused "own scope, the unit marked [$mark]" "$?" coord "roadmap docs/roadmaps/ROADMAP-plugin-system.md"
+done
 
-# A successor, the fixture run recorded director: --role director.
-reset "$INPUT_SUCC"; export RECORD_ROLE=director NIWA_HELP=grant; printf '%s' "$POSTURE" >"$ST/ctx/coord/posture.json"
-rrun >/dev/null 2>"$T/err"; eq "role: a successor dispatch exits 0" 0 "$?"
-eq  "role: the successor's brief carries the record's role" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role director` in acme/widgets.' "$(role_line)"
-has "role: ... and the dispatch prompt the same invocation" "$(cat "$ST/prompt")" '`/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role director`'
-eq  "role: ... and the holding's mode none of it" "" "$(row mode)"
-SUCC_DIRECTOR=$(grep '^niwa dispatch' "$ST/calls.log" | sed 's/^niwa dispatch \[[^]]*\]//')
-# The same successor with the run recorded manager, its input naming director
-# in its Goal and its role field: the record's role, never the input's.
-reset "$(jq -c '.role = "director" | .goal = "You are the director now."' <<<"$INPUT_SUCC")"; export RECORD_ROLE=manager NIWA_HELP=grant
-printf '%s' "$POSTURE" >"$ST/ctx/coord/posture.json"
-rrun >/dev/null 2>&1; eq "role: a successor recorded manager exits 0" 0 "$?"
-eq  "role: ... renders --role manager whatever its Goal and role field say" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role manager` in acme/widgets.' "$(role_line)"
-SUCC_MANAGER=$(grep '^niwa dispatch' "$ST/calls.log" | sed 's/^niwa dispatch \[[^]]*\]//')
-# The role reaches niwa only in the prompt: niwa dispatch's own --role grants
-# authorities, and this script passes none, so the grant is the same either
-# way.
-eq  "role: the successor's niwa arguments, prompt aside, are byte-identical for manager and director" "$SUCC_DIRECTOR" "$SUCC_MANAGER"
-has "role: ... the grant among them" "$SUCC_MANAGER" "[--grant] [merge-pr]"
-lacks "role: ... and no --role" "$SUCC_MANAGER" "[--role]"
-# No row: refused, naming the command that sets it, with nothing written.
-reset "$INPUT_SUCC"; export NIWA_HELP=grant
-rrun >/dev/null 2>"$T/err"; eq "role: a successor whose run records no role exits 1" 1 "$?"
-has "role: ... naming the command that sets it" "$(cat "$T/err")" "state-stored-set.sh --session $RS --run role <manager|director>"
-eq  "role: ... nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create' "$ST/calls.log")"
+# The facts, not the session name. A run named for plugin-system whose facts
+# name sub: the plugin-system brief is a lane, the sub brief its own.
+reset "$INPUT_OWN"; export RECORD_ROLE=director CL_NAME=sub
+rrun >/dev/null 2>"$T/err"; eq "facts over name: a brief naming the session name's roadmap is a lane, exit 0" 0 "$?"
+eq  "facts over name: ... rendering --role manager" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role manager` in acme/widgets.' "$(role_line)"
+eq  "facts over name: ... and writing its holding" dispatched "$(row dispatch_status)"
+reset "$INPUT_LANE"; export RECORD_ROLE=director CL_NAME=sub
+rrun >/dev/null 2>"$T/err"
+own_refused "facts over name: a brief naming the facts' roadmap" "$?" "$RS" "roadmap docs/roadmaps/ROADMAP-sub.md"
+# A run named coord carries no scope slug; its facts name plugin-system.
+reset "$INPUT_OWN"; export RECORD_ROLE=manager
+run >/dev/null 2>"$T/err"
+own_refused "facts over name: a run named coord" "$?" coord "roadmap docs/roadmaps/ROADMAP-plugin-system.md"
+
+# A discipline run's own scope: the tokens in either order, with or without
+# successor in the input.
+for args in '["--discipline", "ci-health", "--host", "acme/widgets"]' '["--host", "acme/widgets", "--discipline", "ci-health"]'; do
+    for succ in false true; do
+        reset "$(jq -c --argjson a "$args" --argjson s "$succ" '.entry_point = "coordinate" | .entry_args = $a | .run_mode = "" | if $s then .successor = true else . end' <<<"$INPUT_DELIVER")"
+        export RECORD_ROLE=director CL_SCOPE=discipline CL_NAME=ci-health CL_REPO=acme/widgets
+        run >/dev/null 2>"$T/err"
+        own_refused "own discipline $args, successor $succ" "$?" coord "discipline ci-health on acme/widgets"
+        lacks "own discipline $args, successor $succ: no first-token refusal" "$(cat "$T/err")" "$FIRST_TOKEN"
+    done
+done
+# Not its own: another name or another host keeps the first-token refusal; a
+# lane on a discipline run is a manager.
+for args in '["--discipline", "release", "--host", "acme/widgets"]' '["--discipline", "ci-health", "--host", "acme/other"]'; do
+    reset "$(jq -c --argjson a "$args" '.entry_point = "coordinate" | .entry_args = $a | .run_mode = ""' <<<"$INPUT_DELIVER")"
+    export RECORD_ROLE=director CL_SCOPE=discipline CL_NAME=ci-health CL_REPO=acme/widgets
+    run >/dev/null 2>"$T/err"; eq "not own, discipline $args: exit 1" 1 "$?"
+    has "not own, discipline $args: the first-token refusal" "$(cat "$T/err")" "$FIRST_TOKEN"
+    lacks "not own, discipline $args: no --successor" "$(cat "$T/err")" "--successor"
+done
+reset "$INPUT_LANE"; export RECORD_ROLE=director CL_SCOPE=discipline CL_NAME=ci-health CL_REPO=acme/widgets
+run >/dev/null 2>"$T/err"; eq "not own: a lane on a discipline run exits 0" 0 "$?"
+eq  "not own: ... rendering --role manager" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-sub.md --role manager` in acme/widgets.' "$(role_line)"
+# The discipline tokens on a roadmap run: the first-token refusal.
+reset "$(jq -c '.entry_point = "coordinate" | .entry_args = ["--discipline", "ci-health", "--host", "acme/widgets"] | .run_mode = ""' <<<"$INPUT_DELIVER")"
+export RECORD_ROLE=director
+run >/dev/null 2>"$T/err"; eq "not own: discipline tokens on a roadmap run exit 1" 1 "$?"
+has "not own: ... with the first-token refusal" "$(cat "$T/err")" "$FIRST_TOKEN"
+lacks "not own: ... and no --successor" "$(cat "$T/err")" "--successor"
+
+# Facts that can't be read: a lane isn't launched, exit 2, nothing written.
+for frc in 1 2; do
+    reset "$INPUT_LANE"; export RECORD_ROLE=manager CL_FACTS_RC=$frc
+    run >/dev/null 2>"$T/err"; eq "facts unreadable ($frc): a lane exits 2" 2 "$?"
+    has "facts unreadable ($frc): names coord-log.sh run-facts and its exit" "$(cat "$T/err")" "coord-log.sh run-facts exit $frc"
+    own_untouched "facts unreadable ($frc)"
+done
 
 # A lane: manager, whatever the run records and whatever the input says.
 for rec in manager director; do
@@ -1654,14 +2390,107 @@ for rec in manager director; do
     lacks "role: ... with no fresh-args clause (held_rerender is never the input's)" "$(cat "$CBRIEF")" 'into a fresh `$ARGS_DIR/args.json` first'
     eval "LANE_$rec=\$(grep '^niwa dispatch' \"\$ST/calls.log\")"
 done
+
+# --- a coordinator's profile and prompt ---------------------------------------------------
+#
+# A coordinator (entry point coordinate) asks for niwa's coordinator dispatch
+# profile when the help lists --profile, and its prompt starts with its
+# invocation on a line of its own whatever niwa takes. Any other worker asks
+# for no profile and keeps the prompt it had.
+reset "$INPUT_LANE"; export RECORD_ROLE=manager NIWA_HELP=profile
+rrun >/dev/null 2>"$T/err"; eq "profile: a lane exits 0" 0 "$?"
+LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
+has "profile: a lane asks for --profile coordinator" "$LAUNCHED" "[--profile] [coordinator]"
+eq  "profile: ... once" 1 "$(grep -o -e '\[--profile\]' <<<"$LAUNCHED" | wc -l | tr -d ' ')"
+eq  "profile: ... in one launch" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+eq  "profile: its prompt's first line is its invocation" '/shirabe:coordinate docs/roadmaps/ROADMAP-sub.md --role manager' "$(head -1 "$ST/prompt")"
+eq  "profile: ... then a blank line" "" "$(sed -n 2p "$ST/prompt")"
+case "$(sed -n 3p "$ST/prompt")" in
+    "You are working for the owner on acme/widgets. Work in acme/widgets. Stop at: "*" Read $CBRIEF for your complete task brief, then do it.") ok "profile: ... then the authority, the repo, the stop and the brief" ;;
+    *) bad "profile: ... then the authority, the repo, the stop and the brief" "$(cat "$ST/prompt")" ;;
+esac
+lacks "profile: ... and no sentence asking it to run the skill" "$(cat "$ST/prompt")" 'Run `/shirabe:coordinate'
+eq  "profile: nothing said about a dropped flag" "" "$(grep 'takes no --profile' "$T/err")"
+
+# A niwa without --profile: no flag and a stderr line, the prompt the same.
+for help in grant lineage old; do
+    reset "$INPUT_LANE"; export RECORD_ROLE=manager NIWA_HELP=$help
+    rrun >/dev/null 2>"$T/err"; eq "profile, niwa without it ($help): exit 0" 0 "$?"
+    lacks "profile, niwa without it ($help): no --profile" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--profile]"
+    has "profile, niwa without it ($help): says so" "$(cat "$T/err")" "takes no --profile, so the worker is launched without the coordinator profile"
+    eq  "profile, niwa without it ($help): the prompt still starts with the invocation" '/shirabe:coordinate docs/roadmaps/ROADMAP-sub.md --role manager' "$(head -1 "$ST/prompt")"
+done
+
+# A worker: no profile, nothing said, and the prompt it always had.
+for help in profile grant; do
+    reset "$INPUT_DELIVER"; export NIWA_HELP=$help
+    run >/dev/null 2>"$T/err"; eq "profile, a worker ($help): exit 0" 0 "$?"
+    lacks "profile, a worker ($help): no --profile" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--profile]"
+    eq  "profile, a worker ($help): nothing said" "" "$(grep -- '--profile' "$T/err")"
+    case "$(cat "$ST/prompt")" in
+        "You are working for the owner on acme/widgets. Run \`/shirabe:deliver "*"\` in acme/widgets, and stop at: "*" for your complete task brief, then do it.") ok "profile, a worker ($help): the prompt as before" ;;
+        *) bad "profile, a worker ($help): the prompt as before" "$(cat "$ST/prompt")" ;;
+    esac
+    eq  "profile, a worker ($help): one line" 1 "$(wc -l <"$ST/prompt" | tr -d ' ')"
+done
+
+# launch.profile names the profile, for a coordinator or any worker.
+reset "$(jq -c '.launch = {"profile": "coordinator-window"}' <<<"$INPUT_LANE")"; export RECORD_ROLE=manager NIWA_HELP=profile
+rrun >/dev/null 2>"$T/err"; eq "profile named: a lane exits 0" 0 "$?"
+LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
+has "profile named: the lane asks for the named one" "$LAUNCHED" "[--profile] [coordinator-window]"
+lacks "profile named: ... not the default" "$LAUNCHED" "[--profile] [coordinator]"
+# niwa's profile grammar has no length cap, so a name over 64 characters is taken.
+printf -v LONG '%070d' 0; LONG=coordinator-${LONG//0/a}
+reset "$(jq -c --arg p "$LONG" '.launch = {"profile": $p}' <<<"$INPUT_LANE")"; export RECORD_ROLE=manager NIWA_HELP=profile
+rrun >/dev/null 2>"$T/err"; eq "profile over 64 characters: a lane exits 0" 0 "$?"
+has "profile over 64 characters: the lane asks for it" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--profile] [$LONG]"
+reset "$(jq -c '.launch = {"profile": "worker"}' <<<"$INPUT_DELIVER")"; export NIWA_HELP=profile
+run >/dev/null 2>&1; eq "profile named: a worker exits 0" 0 "$?"
+has "profile named: the worker asks for it" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--profile] [worker]"
+reset "$(jq -c '.launch = {"profile": "worker"}' <<<"$INPUT_DELIVER")"; export NIWA_HELP=grant
+run >/dev/null 2>"$T/err"; eq "profile named, niwa without it: exit 0" 0 "$?"
+lacks "profile named, niwa without it: no --profile" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--profile]"
+has "profile named, niwa without it: says so" "$(cat "$T/err")" "takes no --profile, so the worker is launched without the worker profile"
+
+# niwa refusing the default as undeclared: once more without it, one session.
+reset "$INPUT_LANE"; export RECORD_ROLE=manager NIWA_HELP=profile NIWA_MODE=refuse-profile
+OUT=$(rrun 2>"$T/err"); RC=$?
+eq  "profile undeclared: exit 0" "0 session=$NIWA_NAME" "$RC $OUT"
+eq  "profile undeclared: two launches" 2 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+has "profile undeclared: the first asks for it" "$(grep '^niwa dispatch' "$ST/calls.log" | head -1)" "[--profile] [coordinator]"
+lacks "profile undeclared: the second doesn't" "$(grep '^niwa dispatch' "$ST/calls.log" | tail -1)" "[--profile]"
+eq  "profile undeclared: ... and is otherwise the same launch" "$(grep '^niwa dispatch' "$ST/calls.log" | head -1 | sed 's/ \[--profile\] \[coordinator\]//')" "$(grep '^niwa dispatch' "$ST/calls.log" | tail -1)"
+has "profile undeclared: niwa's refusal passed on" "$(cat "$T/err")" 'unknown dispatch profile "coordinator"'
+has "profile undeclared: ... and the relaunch said" "$(cat "$T/err")" "niwa refused the coordinator profile, so plugin-api is launched without it"
+eq  "profile undeclared: the row dispatched" dispatched "$(row dispatch_status)"
+# A profile the input named is never dropped: its refusal is the failure.
+reset "$(jq -c '.launch = {"profile": "coordinator"}' <<<"$INPUT_LANE")"; export RECORD_ROLE=manager NIWA_HELP=profile NIWA_MODE=refuse-profile
+rrun >/dev/null 2>"$T/err"; eq "profile named and refused: exit 4" 4 "$?"
+eq  "profile named and refused: one launch" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+eq  "profile named and refused: the row dispatch-failed" dispatch-failed "$(row dispatch_status)"
+unset NIWA_MODE
+
+# A malformed launch.profile: refused before anything is written or launched.
+for l in '{"profile": "Coordinator"}' '{"profile": "-x"}' '{"profile": "a b"}' '{"profile": 7}' '{"profile": ""}' '{"profile": "lean\n"}'; do
+    reset "$(jq -c --argjson l "$l" '.launch = $l' <<<"$INPUT_LANE")"; export RECORD_ROLE=manager NIWA_HELP=profile
+    rrun >/dev/null 2>"$T/err"; eq "profile refused $l: exit 1" 1 "$?"
+    eq  "profile refused $l: nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create' "$ST/calls.log")"
+    has "profile refused $l: says why" "$(cat "$T/err")" "launch: profile must be a dispatch profile name"
+done
 eq  "role: a lane's whole niwa dispatch, prompt and grant, is byte-identical for a run recorded manager or director" "$LANE_manager" "$LANE_director"
+fi
+
+if section "deliver" "the role: a worker's brief has none"; then
 # A worker: no role line, whatever the input gave.
 reset "$INPUT_DELIVER"; run >/dev/null 2>&1; cp "$CBRIEF" "$T/plain.md"; cp "$ST/prompt" "$T/plain.prompt"
 reset "$(jq -c '.role = "manager" | .held_rerender = true | .role_change_by = "lane-coord"' <<<"$INPUT_DELIVER")"; export RECORD_ROLE=director
 run >/dev/null 2>&1; eq "role: a worker dispatch with role fields in its input exits 0" 0 "$?"
 cmp -s "$CBRIEF" "$T/plain.md" && ok "role: ... its brief is byte-identical to one without them" || bad "role: ... its brief is byte-identical to one without them" "$(diff "$T/plain.md" "$CBRIEF")"
 cmp -s "$ST/prompt" "$T/plain.prompt" && ok "role: ... and so is its prompt" || bad "role: ... and so is its prompt"
+fi
 
+if section "" "role_change on a held lane"; then
 # role_change on a --rebrief of a held coordinate lane: --role <new> with this
 # run's own address (its Run coordinator row, the brief's reports_to) as
 # --role-change-by, whatever the input names.
@@ -1711,7 +2540,18 @@ rrun --rebrief >/dev/null 2>"$T/err"; eq "role_change: ... its role_change re-br
 has "role_change: ... naming the limit" "$(cat "$T/err")" "role_change_by: one address of 1 to 80 characters"
 cmp -s "$CBRIEF" "$T/before.md" && cmp -s "$ST/rows/plugin-api.json" "$T/before-row.json" && ok "role_change: ... nothing written" || bad "role_change: ... nothing written"
 eq  "role_change: ... no record write" "" "$(grep 'record write' "$ST/calls.log")"
+fi
 
+# seed_own_holding: a held coordinate lane on the run's own roadmap, written
+# straight into the record as a holding from before the --successor mode
+# would leave it (the worker path no longer dispatches one), with the topic
+# in report_topic for a --rebrief.
+seed_own_holding() {
+    jq -nc --arg d "$(date -u +%Y-%m-%d)" '{dispatch_status: "dispatched", return_path: "message", worker: "plugin-api",
+        repo: "acme/widgets", entry_point: "coordinate", mode: "", phase: "executing",
+        unit: "Feature 2: the plugin API", branch: "", verified_head: "", pull_request: "", dispatched: $d}' >"$ST/rows/plugin-api.json"
+    printf 'plugin-api' >"$ST/ctx/report_topic"
+}
 # role_change anywhere else: exit 1, the field named, nothing written or launched.
 rc_refused() { # rc_refused <label> <want in stderr> <args...>
     local label=$1 want=$2
@@ -1722,20 +2562,25 @@ rc_refused() { # rc_refused <label> <want in stderr> <args...>
     has "role_change refused, $label: names the field" "$(cat "$T/err")" "$want"
     eq "role_change refused, $label: nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create|abandon' "$ST/calls.log")"
 }
+if section "" "role_change refused"; then
 reset "$(jq -c '.role_change = "director"' <<<"$INPUT_LANE")"
 rc_refused "a new dispatch of a lane" "role_change: \"director\" on a new dispatch"
-reset "$INPUT_SUCC"; export RECORD_ROLE=director; rrun >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
-jq -c '.role_change = "manager"' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+reset "$(jq -c '.role_change = "manager"' <<<"$INPUT_OWN")"; export RECORD_ROLE=director; seed_own_holding
 rc_refused "a successor's re-brief" "role_change: \"manager\" on a brief whose positional names this run's own roadmap" --rebrief
 reset "$INPUT_LANE"; rrun >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
 jq -c '.role_change = "director"' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
 rc_refused "with --releg" "role_change: \"director\" goes only on a --rebrief" --releg
 jq -c '.role_change = "lead"' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
 rc_refused "a value other than manager or director" 'role_change: manager or director, not "lead"' --rebrief
+fi
+
+if section "deliver" "role_change refused on a worker holding"; then
 reset "$INPUT_DELIVER"; rrun >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
 jq -c '.role_change = "director" | .entry_point = "coordinate"' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
 rc_refused "a worker holding" "role_change: only a held coordinate lane takes it, and plugin-api is held on /shirabe:deliver" --rebrief
+fi
 
+if section "deliver work-on" "the role: /deliver and /work-on re-briefs render as before"; then
 # A /deliver re-brief and a /work-on re-brief render as they did before the
 # role fields: byte-identical to the brief the re-brief's input renders with
 # no role field, the input the holding's row builds, and with role fields in
@@ -1753,10 +2598,125 @@ for ep in deliver work-on; do
     run --rebrief >/dev/null 2>&1; eq "role: a /$ep re-brief with role fields in its input exits 0" 0 "$?"
     cmp -s "$CBRIEF" "$T/today.md" && ok "role: ... and renders byte-identical too" || bad "role: ... and renders byte-identical too" "$(diff "$T/today.md" "$CBRIEF")"
 done
+fi
+if section "deliver work-on" "the role: a worker brief reads neither the role row nor the run's facts"; then
+# A /deliver and a /work-on dispatch render the same brief and prompt with
+# role fields in their input on a run recorded director, and with run-facts
+# failing, and neither asks run-facts.
+for ep in deliver work-on; do
+    case $ep in deliver) IN=$INPUT_DELIVER ;; work-on) IN=$(jq -c '.entry_point = "work-on" | .entry_args = ["#12"]' <<<"$INPUT_DELIVER") ;; esac
+    reset "$IN"; run >/dev/null 2>&1; eq "worker /$ep: dispatched" 0 "$?"
+    cp "$CBRIEF" "$T/w-plain.md"; cp "$ST/prompt" "$T/w-plain.prompt"
+    reset "$(jq -c '.role = "manager" | .held_rerender = true | .role_change_by = "lane-coord"' <<<"$IN")"; export RECORD_ROLE=director
+    run >/dev/null 2>&1; eq "worker /$ep: role fields in its input, a run recorded director: exit 0" 0 "$?"
+    cmp -s "$CBRIEF" "$T/w-plain.md" && ok "worker /$ep: ... its brief byte-identical" || bad "worker /$ep: ... its brief byte-identical" "$(diff "$T/w-plain.md" "$CBRIEF")"
+    cmp -s "$ST/prompt" "$T/w-plain.prompt" && ok "worker /$ep: ... and its prompt" || bad "worker /$ep: ... and its prompt" "$(diff "$T/w-plain.prompt" "$ST/prompt")"
+    lacks "worker /$ep: ... no run-facts call" "$(calls)" "coord-log run-facts"
+    for frc in 1 2; do
+        reset "$IN"; export CL_FACTS_RC=$frc
+        OUT=$(run 2>"$T/err"); eq "worker /$ep, run-facts exit $frc: exit 0" "0 session=$NIWA_NAME" "$? $OUT"
+        cmp -s "$CBRIEF" "$T/w-plain.md" && ok "worker /$ep, run-facts exit $frc: ... its brief byte-identical" || bad "worker /$ep, run-facts exit $frc: ... its brief byte-identical" "$(diff "$T/w-plain.md" "$CBRIEF")"
+        cmp -s "$ST/prompt" "$T/w-plain.prompt" && ok "worker /$ep, run-facts exit $frc: ... and its prompt" || bad "worker /$ep, run-facts exit $frc: ... and its prompt" "$(diff "$T/w-plain.prompt" "$ST/prompt")"
+        lacks "worker /$ep, run-facts exit $frc: ... no run-facts call" "$(calls)" "coord-log run-facts"
+    done
+done
+fi
+
+if section "deliver" "--rebrief and --releg read neither the role row nor the run's facts"; then
+# Each case starts from one saved state ($ST copied after the dispatch), so
+# the three readings (a record holding director, no role row, run-facts
+# exiting 2) re-brief or re-leg the same holding.
+snap_save() { rm -rf "$T/snap"; cp -R "$ST" "$T/snap"; }
+snap_load() { rm -rf "$ST"; cp -R "$T/snap" "$ST"; : >"$ST/calls.log"; }
+# A plain --rebrief of a held coordinate lane.
+reset "$INPUT_LANE"; run >/dev/null 2>&1; eq "rebrief: the lane is dispatched" 0 "$?"
+printf 'plugin-api' >"$ST/ctx/report_topic"
+snap_save
+n=0
+for reading in director none facts; do
+    snap_load
+    case $reading in
+        director) export RECORD_ROLE=director; unset CL_FACTS_RC ;;
+        none) unset RECORD_ROLE CL_FACTS_RC ;;
+        facts) unset RECORD_ROLE; export CL_FACTS_RC=2 ;;
+    esac
+    OUT=$(run --rebrief 2>"$T/err"); eq "rebrief [$reading]: exit 0" 0 "$?"
+    has "rebrief [$reading]: ... writes the brief" "$OUT" "brief=$CBRIEF"
+    has "rebrief [$reading]: ... the positional alone, no --role" "$(cat "$CBRIEF")" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-sub.md` in acme/widgets.'
+    lacks "rebrief [$reading]: ... no --role anywhere" "$(cat "$CBRIEF")" "--role"
+    has "rebrief [$reading]: ... the fresh-args clause" "$(cat "$CBRIEF")" 'into a fresh `$ARGS_DIR/args.json` first'
+    lacks "rebrief [$reading]: ... no run-facts call" "$(calls)" "coord-log run-facts"
+    n=$((n + 1)); cp "$CBRIEF" "$T/rb-$n.md"
+done
+cmp -s "$T/rb-1.md" "$T/rb-2.md" && cmp -s "$T/rb-1.md" "$T/rb-3.md" && ok "rebrief: the three briefs are byte-identical" ||
+    bad "rebrief: the three briefs are byte-identical" "$(diff "$T/rb-1.md" "$T/rb-2.md"; diff "$T/rb-1.md" "$T/rb-3.md")"
+unset RECORD_ROLE CL_FACTS_RC
+
+# A --releg of a /shirabe:deliver holding whose leg was spent.
+reset "$INPUT_DELIVER"; run >/dev/null 2>&1; eq "releg: the worker is dispatched" 0 "$?"
+printf 'plugin-api' >"$ST/ctx/report_topic"
+rm -f "$ST/ctx/coord/pick.json"
+jq -nc '{request_id: "req_1", request_state: "closed", legs: {deliver: {name: "deliver", disposition: "resolved",
+    result: {status: "failure"}, result_source: "explicit"}}}' >"$ST/request_get.json"
+printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
+snap_save
+n=0
+for reading in director none facts; do
+    snap_load
+    case $reading in
+        director) export RECORD_ROLE=director; unset CL_FACTS_RC ;;
+        none) unset RECORD_ROLE CL_FACTS_RC ;;
+        facts) unset RECORD_ROLE; export CL_FACTS_RC=2 ;;
+    esac
+    OUT=$(run --releg 2>"$T/err"); eq "releg [$reading]: exit 0" 0 "$?"
+    has "releg [$reading]: ... a new leg" "$OUT" "leg=req_2:deliver"
+    lacks "releg [$reading]: ... no --role" "$(cat "$CBRIEF")" "--role"
+    lacks "releg [$reading]: ... no run-facts call" "$(calls)" "coord-log run-facts"
+    n=$((n + 1)); cp "$CBRIEF" "$T/rl-$n.md"; printf '%s\n' "$OUT" >"$T/rl-$n.out"
+done
+cmp -s "$T/rl-1.md" "$T/rl-2.md" && cmp -s "$T/rl-1.md" "$T/rl-3.md" && ok "releg: the three briefs are byte-identical" ||
+    bad "releg: the three briefs are byte-identical" "$(diff "$T/rl-1.md" "$T/rl-2.md"; diff "$T/rl-1.md" "$T/rl-3.md")"
+cmp -s "$T/rl-1.out" "$T/rl-2.out" && cmp -s "$T/rl-1.out" "$T/rl-3.out" && ok "releg: ... and so are the leg and output" ||
+    bad "releg: ... and so are the leg and output" "$(cat "$T/rl-1.out" "$T/rl-2.out" "$T/rl-3.out")"
+unset RECORD_ROLE CL_FACTS_RC
+fi
+
+if section "" "role_change on a seeded holding of the run's own roadmap"; then
+# A held coordinate holding whose positional is the run's own roadmap, as a
+# holding from before the --successor mode could leave it, on a run named
+# coord whose facts name that roadmap: a role_change --rebrief is refused,
+# naming the run's own roadmap, with nothing written.
+reset "$(jq -c '.role_change = "director"' <<<"$INPUT_OWN")"; export RECORD_ROLE=manager
+seed_own_holding; cp "$ST/rows/plugin-api.json" "$T/seeded-row.json"
+OUT=$(run --rebrief 2>"$T/err"); RC=$?
+eq  "seeded own holding: a role_change --rebrief on a run named coord exits 1" 1 "$RC"
+has "seeded own holding: ... naming the run's own roadmap" "$(cat "$T/err")" "role_change: \"director\" on a brief whose positional names this run's own roadmap"
+has "seeded own holding: ... having read run-facts" "$(calls)" "coord-log run-facts --session coord"
+cmp -s "$ST/rows/plugin-api.json" "$T/seeded-row.json" && ok "seeded own holding: ... the holding unchanged" || bad "seeded own holding: ... the holding unchanged" "$(cat "$ST/rows/plugin-api.json")"
+eq  "seeded own holding: ... nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create|abandon|state-stored-set' "$ST/calls.log")"
+if [ -e "$CBRIEF" ]; then bad "seeded own holding: ... no brief" "$CBRIEF"; else ok "seeded own holding: ... no brief"; fi
+# The same re-brief with run-facts failing: exit 2, nothing written.
+reset "$(jq -c '.role_change = "director"' <<<"$INPUT_OWN")"; export RECORD_ROLE=manager CL_FACTS_RC=2
+seed_own_holding
+run --rebrief >/dev/null 2>"$T/err"; eq "seeded own holding, run-facts exit 2: a role_change --rebrief exits 2" 2 "$?"
+has "seeded own holding, run-facts exit 2: ... naming run-facts and its exit" "$(cat "$T/err")" "coord-log.sh run-facts exit 2"
+cmp -s "$ST/rows/plugin-api.json" "$T/seeded-row.json" && ok "seeded own holding, run-facts exit 2: ... the holding unchanged" || bad "seeded own holding, run-facts exit 2: ... the holding unchanged" "$(cat "$ST/rows/plugin-api.json")"
+if [ -e "$CBRIEF" ]; then bad "seeded own holding, run-facts exit 2: ... no brief" "$CBRIEF"; else ok "seeded own holding, run-facts exit 2: ... no brief"; fi
+# A held lane, another roadmap: the role_change re-brief goes through.
+reset "$(jq -c '.role_change = "director" | .entry_args = ["docs/roadmaps/ROADMAP-sub.md"]' <<<"$INPUT_OWN")"; export RECORD_ROLE=manager
+seed_own_holding
+run --rebrief >/dev/null 2>"$T/err"; eq "seeded lane: a role_change --rebrief of another roadmap exits 0" 0 "$?"
+eq  "seeded lane: ... rendering --role director and the change flags" \
+    'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-sub.md --role director --role-change-by lane-coord --role-change-source dispatcher` in acme/widgets.' "$(role_line)"
+unset CL_FACTS_RC
+fi
+
+
 unset RECORD_ROLE RECORD_ADDRESS NIWA_HELP
 
 # --- holding-recorded.sh ----------------------------------------------------------------------------------
 
+if section "" "holding-recorded.sh"; then
 gate() { bash "$G" --session coord >/dev/null 2>&1; echo $?; }
 reset "$INPUT_DELIVER"
 eq  "gate: no holding is 1" 1 "$(gate)"
@@ -1780,6 +2740,510 @@ eq  "gate: a failed read is 2" 2 "$(gate)"
 unset RECORD_READ_MODE
 rm -f "$ST/ctx/dispatch_topic"
 eq  "gate: no dispatch_topic is 2" 2 "$(gate)"
+fi
+
+# --- --successor: the run's own successor ------------------------------------------------------------------
+#
+# docs/designs/DESIGN-coordinate-successor-role.md, Decisions 1, 2 and 4.
+# The mode reads successor_input.json and the run's facts, never pick: its
+# scope from coord-log.sh run-facts and vars (a stand-in here, through
+# DC_COORD_LOG), its role from the record's Run role row, and it writes the
+# Run successor row around the launch. Its own stand-in for the stored set's
+# script holds the Run successor row in $ST/succ_row (seeded from SUCC_ROW),
+# which its --list prints and each --successor write moves as the real
+# writer's transitions allow (65 otherwise), and it logs every write.
+# SUCC_WRITE_RC fails the writes, or with SUCC_WRITE_ON only the writes of
+# that status. The coord-log stand-in answers fence with CL_FENCE_BY.
+if section "" "--successor: the run's own successor"; then
+cat >"$T/coord-log-succ.sh" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+    run-facts) [ "${CL_FACTS_RC:-0}" = 0 ] || exit "$CL_FACTS_RC"
+               printf '{"scope":"%s","name":"%s","repo":"%s"}\n' "${CL_SCOPE:-roadmap}" "${CL_NAME-plugin-system}" "${CL_REPO-acme/widgets}" ;;
+    vars) printf '{"SCOPE":"%s","ROADMAP":"%s","HOST_REPO":"acme/widgets"}\n' "${CL_SCOPE:-roadmap}" "${CL_ROADMAP-docs/roadmaps/ROADMAP-plugin-system.md}" ;;
+    fence) printf 'coord-log %s\n' "$*" >>"$ST/calls.log"
+           [ -n "${CL_FENCE_BY:-}" ] || exit 1
+           printf '{"by":"%s","by_session_id":"","claude_session":""}\n' "$CL_FENCE_BY" ;;
+    *) exit 64 ;;
+esac
+EOF
+cat >"$T/state-stored-set-succ.sh" <<'EOF'
+#!/usr/bin/env bash
+cur=${SUCC_ROW:-}
+[ ! -f "$ST/succ_row" ] || cur=$(cat "$ST/succ_row")
+if [ "${1-}" != --list ]; then
+    printf 'state-stored-set %s\n' "$*" >>"$ST/calls.log"
+    # --session S --successor <status> <topic> --by RUN
+    st=$4 tp=$5 os=${cur%% *} ot=${cur#* }; ot=${ot%% *}
+    if [ -n "${SUCC_WRITE_RC:-}" ] && [ "$SUCC_WRITE_RC" != 0 ] && { [ -z "${SUCC_WRITE_ON:-}" ] || [ "$SUCC_WRITE_ON" = "$st" ]; }; then
+        exit "$SUCC_WRITE_RC"
+    fi
+    case "$st" in
+        dispatching) [ -z "$cur" ] || { case "$os" in dispatch-failed|stranded) [ "$ot" != "$tp" ] ;; *) false ;; esac; } ;;
+        dispatched|dispatch-failed) [ "$os:$ot" = "dispatching:$tp" ] ;;
+        stranded) [ "$os:$ot" = "dispatched:$tp" ] ;;
+        *) false ;;
+    esac || { echo "state-stored-set: refused: the successor row reads ${cur:-nothing}" >&2; exit 65; }
+    printf '%s %s %s\n' "$st" "$tp" "$(date -u +%Y-%m-%d)" >"$ST/succ_row"
+    exit 0
+fi
+jq -nc --arg r "${RECORD_ROLE:-}" --arg s "$cur" '{run: ([{key: "coordinator", value: "lane-coord", set_by: "lane-coord", set: "2026-09-26T08:00Z"}]
+    + (if $r == "" then [] else [{key: "role", value: $r, set_by: "the human", set: "2026-09-26T08:00Z"}] end)
+    + (if $s == "" then [] else [{key: "successor", value: $s, set_by: "coord", set: "2026-09-26T08:00Z"}] end)), standing: [], work: []}'
+EOF
+chmod +x "$T/coord-log-succ.sh" "$T/state-stored-set-succ.sh"
+SUCC_INPUT='{"topic": "plugin-system-successor-1", "authority": "You are working for the owner on acme/widgets.",
+  "goal": "Continue this roadmap from where its record stands.",
+  "checkpoints": ["The run is taken over and its first reconcile is reported."], "acceptance": ["The first report names this run."]}'
+SBRIEF="$W/.niwa/dispatch-briefs/plugin-system-successor-1.md"
+SUCC_GOAL='Run `/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role manager` in acme/widgets.'
+# Split like PA_S, so the public-content check reads no session name here.
+SUCC_S=plugin_system_successor_1-""1a2b3c4d
+# sreset [successor input]: the stand-ins reset, the successor input in
+# context, and every worker input (brief_input.json, dispatch_topic,
+# coord/pick.json) removed, so the mode can't lean on them.
+sreset() {
+    reset "$INPUT_DELIVER"
+    rm -f "$ST/ctx/brief_input.json" "$ST/ctx/dispatch_topic" "$ST/ctx/coord/pick.json"
+    printf '%s' "${1:-$SUCC_INPUT}" >"$ST/ctx/successor_input.json"
+    export NIWA_NAME=$SUCC_S RECORD_ROLE=manager
+    unset CL_FACTS_RC CL_SCOPE CL_ROADMAP CL_NAME CL_REPO CL_FENCE_BY SUCC_ROW SUCC_WRITE_RC SUCC_WRITE_ON DN_LINE DN_RC DN_ERR
+}
+srun() { (cd "$W/inst" && DC_COORD_LOG="$T/coord-log-succ.sh" DC_RECORD_STATE="$T/state-stored-set-succ.sh" bash "$S" --session coord --successor "$@"); }
+nothing_written() { # nothing_written <label>: no row write, launch, leg or brief
+    eq "$1: nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create|--successor' "$ST/calls.log")"
+    if [ -e "$SBRIEF" ]; then bad "$1: no brief" "$SBRIEF"; else ok "$1: no brief"; fi
+}
+
+sreset
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "successor: exit 0" 0 "$RC"
+eq  "successor: prints the session name" "session=$SUCC_S" "$OUT"
+SW1=$(grep -n 'state-stored-set --session coord --successor dispatching plugin-system-successor-1 --by coord$' "$ST/calls.log" | head -1 | cut -d: -f1)
+LAUNCH=$(grep -n '^niwa dispatch' "$ST/calls.log" | head -1 | cut -d: -f1)
+SW2=$(grep -n 'state-stored-set --session coord --successor dispatched plugin-system-successor-1 --by coord$' "$ST/calls.log" | head -1 | cut -d: -f1)
+if [ -n "$SW1" ] && [ -n "$LAUNCH" ] && [ "$SW1" -lt "$LAUNCH" ]; then ok "successor: the row is written dispatching before the launch"; else bad "successor: the row is written dispatching before the launch" "$(calls)"; fi
+if [ -n "$SW2" ] && [ -n "$LAUNCH" ] && [ "$SW2" -gt "$LAUNCH" ]; then ok "successor: ... and dispatched after"; else bad "successor: ... and dispatched after" "$(calls)"; fi
+eq  "successor: one launch" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+eq  "successor: no holding, leg or request" "" "$(grep -E 'record write|request create' "$ST/calls.log")"
+has "successor: --skill shirabe:coordinate" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--skill] [shirabe:coordinate]"
+has "successor: --name the topic" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--name] [plugin-system-successor-1]"
+eq  "successor: the brief's Goal line, built from the run's facts and role row" "$SUCC_GOAL" "$(grep '^Run `/shirabe:coordinate ' "$SBRIEF")"
+eq  "successor: the prompt starts with the same invocation" '/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role manager' "$(head -1 "$ST/prompt")"
+has "successor: ... then names the repo it works in" "$(cat "$ST/prompt")" 'Work in acme/widgets. Stop at: '
+has "successor: ... and the brief's path" "$(cat "$ST/prompt")" "Read $SBRIEF for your complete task brief"
+eq  "successor: the invocation line is the brief's only line naming a role" "$SUCC_GOAL" "$(grep -iwE 'managers?|directors?' "$SBRIEF")"
+has "successor: the brief reports to the record's address" "$(cat "$SBRIEF")" 'addressed to `lane-coord`'
+has "successor: ... and names this run as its dispatcher" "$(cat "$SBRIEF")" "--dispatched-by coord"
+
+# The successor input's launch profile reaches niwa as --profile <name> when
+# the help lists it, and is dropped with a stderr line when it doesn't.
+sreset "$(jq -c '.launch = {"profile": "lean-worker"}' <<<"$SUCC_INPUT")"; export NIWA_HELP=profile
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "successor: a launch profile exits 0" "0 session=$SUCC_S" "$RC $OUT"
+has "successor: the successor path passes it as --profile <name>" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--profile] [lean-worker]"
+sreset "$(jq -c '.launch = {"profile": "lean-worker"}' <<<"$SUCC_INPUT")"; export NIWA_HELP=lineage
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "successor: a launch profile on a niwa without --profile exits 0" "0 session=$SUCC_S" "$RC $OUT"
+lacks "successor: ... launching no --profile" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--profile]"
+has "successor: ... and says --profile <name> is dropped" "$(cat "$T/err")" "takes no --profile"
+
+# A director's run renders --role director, whatever the input says.
+sreset "$(jq -c '.role = "manager" | .successor = false' <<<"$SUCC_INPUT")"; export RECORD_ROLE=director
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "successor: a director's run exits 0" 0 "$RC"
+eq  "successor: ... rendering the record's role" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role director` in acme/widgets.' "$(grep '^Run `/shirabe:coordinate ' "$SBRIEF")"
+
+# Pick is never read: a pick.json holding every unit (a pause on all, an
+# owed verdict) changes nothing.
+sreset
+printf '%s' "$PICK_ROADMAP" | jq -c '.paused_all = "s1" | .units |= map(.verdict_owed = true)' >"$ST/ctx/coord/pick.json"
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "successor: a pick that holds every unit doesn't stop it" "0 session=$SUCC_S" "$RC $OUT"
+
+# The input may give entry_args and repo only as the run's own.
+sreset "$(jq -c '.entry_args = ["docs/roadmaps/ROADMAP-plugin-system.md"] | .repo = "acme/widgets"' <<<"$SUCC_INPUT")"
+OUT=$(srun 2>"$T/err"); eq "successor: entry_args and repo equal to the run's are taken" 0 "$?"
+sreset "$(jq -c '.entry_args = ["docs/roadmaps/ROADMAP-other.md"]' <<<"$SUCC_INPUT")"
+srun >/dev/null 2>"$T/err"; eq "successor: another roadmap in entry_args exits 1" 1 "$?"
+has "successor: ... naming both" "$(cat "$T/err")" 'ROADMAP-other.md'
+has "successor: ... and the run's" "$(cat "$T/err")" '["docs/roadmaps/ROADMAP-plugin-system.md"]'
+nothing_written "successor: another roadmap"
+sreset "$(jq -c '.repo = "acme/other"' <<<"$SUCC_INPUT")"
+srun >/dev/null 2>"$T/err"; eq "successor: another repo exits 1" 1 "$?"
+has "successor: ... naming both" "$(cat "$T/err")" 'the input gives "acme/other", and this run'"'"'s host is acme/widgets'
+nothing_written "successor: another repo"
+
+# Refusals before anything is written: no role row, a role_change, another
+# entry point, facts that can't be read, a discipline run, a roadmap that
+# fails its pattern.
+sreset; export RECORD_ROLE=
+srun >/dev/null 2>"$T/err"; eq "successor: no role row exits 1" 1 "$?"
+has "successor: ... naming the command that sets it" "$(cat "$T/err")" "state-stored-set.sh --session coord --run role"
+nothing_written "successor: no role row"
+sreset "$(jq -c '.role_change = "director"' <<<"$SUCC_INPUT")"
+srun >/dev/null 2>"$T/err"; eq "successor: a role_change exits 1" 1 "$?"
+has "successor: ... naming the field" "$(cat "$T/err")" "role_change:"
+nothing_written "successor: a role_change"
+sreset "$(jq -c '.entry_point = "deliver"' <<<"$SUCC_INPUT")"
+srun >/dev/null 2>"$T/err"; eq "successor: another entry point exits 1" 1 "$?"
+nothing_written "successor: another entry point"
+for rc in 1 2; do
+    sreset; export CL_FACTS_RC=$rc
+    srun >/dev/null 2>"$T/err"; eq "successor: run-facts exiting $rc exits 1" 1 "$?"
+    has "successor: ... saying the facts can't be read" "$(cat "$T/err")" "this run's facts can't be read"
+    nothing_written "successor: run-facts exiting $rc"
+done
+
+# A discipline run: the scope is --discipline <name> --host <owner/repo>,
+# from run-facts, with --role after the four tokens.
+DGOAL='Run `/shirabe:coordinate --discipline ci-health --host acme/widgets --role director` in acme/widgets.'
+dreset() { sreset "${1:-}"; export CL_SCOPE=discipline CL_NAME=ci-health CL_ROADMAP="" RECORD_ROLE=director; }
+dreset
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "successor: a discipline run exits 0" "0 session=$SUCC_S" "$RC $OUT"
+eq  "successor: ... its Goal line the discipline invocation" "$DGOAL" "$(grep '^Run `/shirabe:coordinate ' "$SBRIEF")"
+eq  "successor: ... and the prompt starts with the same" '/shirabe:coordinate --discipline ci-health --host acme/widgets --role director' "$(head -1 "$ST/prompt")"
+has "successor: ... the row written dispatched" "$(calls)" "--successor dispatched plugin-system-successor-1 --by coord"
+eq  "successor: ... the invocation line the brief's only line naming a role" "$DGOAL" "$(grep -iwE 'managers?|directors?' "$SBRIEF")"
+dreset "$(jq -c '.entry_args = ["--discipline", "ci-health", "--host", "acme/widgets"] | .repo = "acme/widgets"' <<<"$SUCC_INPUT")"
+OUT=$(srun 2>"$T/err"); eq "successor: a discipline input giving exactly the derived scope and repo is taken" "0 session=$SUCC_S" "$? $OUT"
+for c in 'entry_args:["--discipline", "release", "--host", "acme/widgets"]:release' \
+         'entry_args:["--discipline", "ci-health", "--host", "acme/other"]:acme/other' \
+         'repo:"acme/other":acme/other'; do
+    field=${c%%:*} rest=${c#*:}; val=${rest%:*} want=${rest##*:}
+    dreset "$(jq -c --arg f "$field" --argjson v "$val" '.[$f] = $v' <<<"$SUCC_INPUT")"
+    srun >/dev/null 2>"$T/err"; eq "successor: a discipline input whose $field names $want exits 1" 1 "$?"
+    has "successor: ... naming the input's value" "$(cat "$T/err")" "$want"
+    if [ "$field" = repo ]; then has "successor: ... and the run's" "$(cat "$T/err")" "this run's host is acme/widgets"
+    else has "successor: ... and the run's" "$(cat "$T/err")" '["--discipline","ci-health","--host","acme/widgets"]'; fi
+    nothing_written "successor: a discipline input whose $field names $want"
+done
+# Facts the stand-in reports wrong: a name starting with -, then a host that
+# isn't owner/repo.
+dreset; export CL_NAME=-x
+srun >/dev/null 2>"$T/err"; eq "successor: a discipline named -x exits 1" 1 "$?"
+has "successor: ... naming the token" "$(cat "$T/err")" "[-x]"
+nothing_written "successor: a discipline named -x"
+dreset; export CL_NAME=CI_Health
+srun >/dev/null 2>"$T/err"; eq "successor: a discipline name outside its pattern exits 1" 1 "$?"
+has "successor: ... naming the token" "$(cat "$T/err")" "[CI_Health]"
+nothing_written "successor: a discipline name outside its pattern"
+for h in acme -x/widgets; do
+    dreset; export CL_REPO=$h
+    srun >/dev/null 2>"$T/err"; eq "successor: a discipline host of [$h] exits 1" 1 "$?"
+    has "successor: ... naming the token" "$(cat "$T/err")" "[$h]"
+    nothing_written "successor: a discipline host of [$h]"
+done
+for rc in 1 2; do
+    dreset; export CL_FACTS_RC=$rc
+    srun >/dev/null 2>"$T/err"; eq "successor: a discipline run's run-facts exiting $rc exits 1" 1 "$?"
+    nothing_written "successor: a discipline run's run-facts exiting $rc"
+done
+dreset; export RECORD_ROLE=
+srun >/dev/null 2>"$T/err"; eq "successor: a discipline run with no role row exits 1" 1 "$?"
+has "successor: ... naming the command that sets it" "$(cat "$T/err")" "state-stored-set.sh --session coord --run role"
+nothing_written "successor: a discipline run with no role row"
+for bad_rm in -x docs/roadmaps/plugin-system.md; do
+    sreset; export CL_ROADMAP=$bad_rm
+    srun >/dev/null 2>"$T/err"; eq "successor: a ROADMAP of [$bad_rm] exits 1" 1 "$?"
+    nothing_written "successor: a ROADMAP of [$bad_rm]"
+done
+sreset "$(jq -c 'del(.goal)' <<<"$SUCC_INPUT")"
+srun >/dev/null 2>"$T/err"; eq "successor: an input the renderer refuses exits 1" 1 "$?"
+has "successor: ... with the renderer's reason" "$(cat "$T/err")" "goal: required"
+nothing_written "successor: an input the renderer refuses"
+
+# The row as it stands: a failed or stranded row of this topic exits 3; one
+# of another topic lets a new attempt through.
+for st in dispatch-failed stranded; do
+    sreset; export SUCC_ROW="$st plugin-system-successor-1 2026-09-26"
+    srun >/dev/null 2>"$T/err"; eq "successor: a $st row of this topic exits 3" 3 "$?"
+    nothing_written "successor: a $st row of this topic"
+    sreset; export SUCC_ROW="$st plugin-system-successor-0 2026-09-26"
+    OUT=$(srun 2>"$T/err"); eq "successor: a $st row of another topic takes a new attempt" "0 session=$SUCC_S" "$? $OUT"
+done
+# A live session on the topic exits 5; the writer refusing the row exits 2.
+sreset; printf '[{"name":"x","path":"/p","session_name":"%s"}]\n' "$SUCC_S" >"$ST/sessions.json"
+srun >/dev/null 2>"$T/err"; eq "successor: a live session on the topic exits 5" 5 "$?"
+nothing_written "successor: a live session on the topic"
+sreset; export SUCC_WRITE_RC=65
+srun >/dev/null 2>"$T/err"; eq "successor: a refused row write exits 2" 2 "$?"
+eq  "successor: ... launching nothing" "" "$(grep '^niwa dispatch' "$ST/calls.log")"
+sreset; export SUCC_WRITE_RC=10
+srun >/dev/null 2>"$T/err"; eq "successor: a record that refuses the write exits 8" 8 "$?"
+# A failed launch: the row reads dispatch-failed.
+sreset; export NIWA_MODE=fail
+srun >/dev/null 2>"$T/err"; eq "successor: a failed launch exits 4" 4 "$?"
+has "successor: ... the row rewritten dispatch-failed" "$(calls)" "--successor dispatch-failed plugin-system-successor-1 --by coord"
+lacks "successor: ... and never dispatched" "$(calls)" "--successor dispatched "
+# The run's lock, held by a live process, exits 7.
+sreset
+mkdir -p "$W/.niwa/dispatch-briefs"; printf '%s\n' "$$" >"$W/.niwa/dispatch-briefs/.successor.coord.lock"
+srun >/dev/null 2>"$T/err"; eq "successor: another run holding the run's lock exits 7" 7 "$?"
+rm -f "$W/.niwa/dispatch-briefs/.successor.coord.lock"
+# --- one pending successor at a time: the settle, exit 12, the same-topic re-run
+#
+# The row is settled against niwa's listing first (dc_successor_settle): a
+# listed dispatching row becomes dispatched, an unlisted dispatched one
+# stranded. Then a dispatching or dispatched row under another topic exits
+# 12, and a re-run with the row's own topic confirms or re-launches it.
+SDAY=$(date -u +%Y-%m-%d)
+S2_INPUT=$(jq -c '.topic = "plugin-system-successor-2"' <<<"$SUCC_INPUT")
+S2_S=plugin_system_successor_2-""5e6f7a8b
+S2_BRIEF="$W/.niwa/dispatch-briefs/plugin-system-successor-2.md"
+succ_row() { cat "$ST/succ_row" 2>/dev/null || printf '%s\n' "${SUCC_ROW:-}"; }
+list_s1() { printf '[{"name":"x","path":"/p","session_name":"%s"}]\n' "$SUCC_S" >"$ST/sessions.json"; }
+# s2reset <row>: a dispatch naming plugin-system-successor-2 over that row.
+s2reset() { sreset "$S2_INPUT"; export SUCC_ROW="$1" NIWA_NAME=$S2_S; }
+s2_nothing() { # s2_nothing <label>: no write, launch or brief for topic 2
+    eq "$1: nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create|--successor' "$ST/calls.log")"
+    if [ -e "$S2_BRIEF" ]; then bad "$1: no brief" "$S2_BRIEF"; else ok "$1: no brief"; fi
+}
+
+# A dispatched row whose session is listed: another topic exits 12.
+s2reset "dispatched plugin-system-successor-1 2026-09-26"; list_s1
+srun >/dev/null 2>"$T/err"; eq "pending: a listed dispatched row refuses another topic with exit 12" 12 "$?"
+has "pending: ... naming its status" "$(cat "$T/err")" "dispatched plugin-system-successor-1"
+eq  "pending: ... in dc_successor_pending_msg's listed sentence" \
+    "dispatch-worker: a successor is pending: the Run successor row reads \`dispatched plugin-system-successor-1 2026-09-26\`, session \`$SUCC_S\` listed; a new successor can be dispatched once the row reads dispatch-failed or stranded" \
+    "$(grep 'a successor is pending' "$T/err")"
+eq  "pending: ... the row as before" "dispatched plugin-system-successor-1 2026-09-26" "$(succ_row)"
+s2_nothing "pending: a listed dispatched row"
+# A dispatching row nothing lists: exit 12, saying to run again with its topic.
+s2reset "dispatching plugin-system-successor-1 2026-09-26"
+srun >/dev/null 2>"$T/err"; eq "pending: an unlisted dispatching row refuses another topic with exit 12" 12 "$?"
+has "pending: ... naming its status and topic" "$(cat "$T/err")" "dispatching plugin-system-successor-1"
+eq  "pending: ... naming the --successor command and the topic to run again" \
+    "dispatch-worker: a successor is pending: the Run successor row reads \`dispatching plugin-system-successor-1 2026-09-26\`, its launch unconfirmed; to finish it, run \`dispatch-worker.sh --session coord --successor\` again with successor_input.json naming \`plugin-system-successor-1\`" \
+    "$(grep 'a successor is pending' "$T/err")"
+eq  "pending: ... the row as before" "dispatching plugin-system-successor-1 2026-09-26" "$(succ_row)"
+s2_nothing "pending: an unlisted dispatching row"
+
+# The same topic again over a listed dispatched row: confirmed, nothing
+# written or launched.
+sreset; export SUCC_ROW="dispatched plugin-system-successor-1 2026-09-26"; list_s1
+OUT=$(srun 2>"$T/err"); eq "same topic: a listed dispatched row is confirmed" "0 session=$SUCC_S" "$? $OUT"
+eq  "same topic: ... no launch" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+eq  "same topic: ... no successor write" "" "$(grep -e '--successor' "$ST/calls.log")"
+eq  "same topic: ... the row as before" "dispatched plugin-system-successor-1 2026-09-26" "$(succ_row)"
+# A listed dispatching row: the launch ran and its confirm didn't. The
+# settle writes dispatched, with no launch.
+sreset; export SUCC_ROW="dispatching plugin-system-successor-1 2026-09-26"; list_s1
+OUT=$(srun 2>"$T/err"); eq "same topic: a listed dispatching row is settled and confirmed" "0 session=$SUCC_S" "$? $OUT"
+eq  "same topic: ... the row dispatched" "dispatched plugin-system-successor-1 $SDAY" "$(succ_row)"
+eq  "same topic: ... no launch" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+# An unlisted dispatching row: launched again under the same row, once,
+# with no second dispatching write.
+sreset; export SUCC_ROW="dispatching plugin-system-successor-1 2026-09-26"
+OUT=$(srun 2>"$T/err"); eq "same topic: an unlisted dispatching row is launched again" "0 session=$SUCC_S" "$? $OUT"
+eq  "same topic: ... once" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+eq  "same topic: ... no second dispatching write" "" "$(grep -e '--successor dispatching' "$ST/calls.log")"
+eq  "same topic: ... the row dispatched" "dispatched plugin-system-successor-1 $SDAY" "$(succ_row)"
+sreset; export SUCC_ROW="dispatching plugin-system-successor-1 2026-09-26" NIWA_MODE=fail
+srun >/dev/null 2>"$T/err"; eq "same topic: a re-launch that fails exits 4" 4 "$?"
+eq  "same topic: ... the row dispatch-failed" "dispatch-failed plugin-system-successor-1 $SDAY" "$(succ_row)"
+sreset; export SUCC_ROW="dispatching plugin-system-successor-1 2026-09-26" NIWA_LIST_FAIL=1
+srun >/dev/null 2>"$T/err"; eq "same topic: a re-run that can't read the listing exits 6" 6 "$?"
+eq  "same topic: ... the row still dispatching" "dispatching plugin-system-successor-1 2026-09-26" "$(succ_row)"
+eq  "same topic: ... no launch" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+
+# A dispatched row missing from a listing that was read is stranded first.
+s2reset "dispatched plugin-system-successor-1 2026-09-26"
+OUT=$(srun 2>"$T/err"); eq "stranded: an unlisted dispatched row lets another topic through" "0 session=$S2_S" "$? $OUT"
+has "stranded: ... the row stranded first" "$(calls)" "--successor stranded plugin-system-successor-1 --by coord"
+eq  "stranded: ... then dispatched under the new topic" "dispatched plugin-system-successor-2 $SDAY" "$(succ_row)"
+sreset; export SUCC_ROW="dispatched plugin-system-successor-1 2026-09-26"
+srun >/dev/null 2>"$T/err"; eq "stranded: ... and the same topic exits 3" 3 "$?"
+eq  "stranded: ... with the row stranded" "stranded plugin-system-successor-1 $SDAY" "$(succ_row)"
+eq  "stranded: ... no launch" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+
+# A listing that can't be read writes nothing.
+s2reset "dispatched plugin-system-successor-1 2026-09-26"; export NIWA_LIST_FAIL=1
+srun >/dev/null 2>"$T/err"; eq "unread listing: another topic still exits 12" 12 "$?"
+eq  "unread listing: ... saying the listing couldn't be read, not that a successor is live" \
+    "dispatch-worker: a successor is pending: the Run successor row reads \`dispatched plugin-system-successor-1 2026-09-26\`, but the listing couldn't be read, so whether its session is live isn't known; dispatch again once the listing reads, and the row settles first" \
+    "$(grep 'a successor is pending' "$T/err")"
+eq  "unread listing: ... never naming dispatch-failed or stranded" 0 "$(grep -c 'dispatch-failed or stranded' "$T/err")"
+eq  "unread listing: ... the row as before" "dispatched plugin-system-successor-1 2026-09-26" "$(succ_row)"
+s2_nothing "unread listing: another topic"
+sreset "$S2_INPUT"; export SUCC_ROW="dispatching plugin-system-successor-1 2026-09-26" NIWA_NAME=$S2_S NIWA_LIST_FAIL=1
+srun >/dev/null 2>"$T/err"; eq "unread listing: a dispatching row exits 12 with the same unread sentence" \
+    "12 dispatch-worker: a successor is pending: the Run successor row reads \`dispatching plugin-system-successor-1 2026-09-26\`, but the listing couldn't be read, so whether its session is live isn't known; dispatch again once the listing reads, and the row settles first" \
+    "$? $(grep 'a successor is pending' "$T/err")"
+s2_nothing "unread listing: a dispatching row"
+sreset; export SUCC_ROW="dispatched plugin-system-successor-1 2026-09-26" NIWA_LIST_FAIL=1
+srun >/dev/null 2>"$T/err"; eq "unread listing: the same topic exits 6" 6 "$?"
+eq  "unread listing: ... the row as before, never stranded" "dispatched plugin-system-successor-1 2026-09-26" "$(succ_row)"
+eq  "unread listing: ... no write" "" "$(grep -e '--successor' "$ST/calls.log")"
+
+# The confirm write refused because a successor took the run over.
+sreset; export SUCC_WRITE_RC=10 SUCC_WRITE_ON=dispatched CL_FENCE_BY=coord-next
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "fenced: a confirm refused by a takeover exits 0" 0 "$RC"
+eq  "fenced: ... printing the session and the run that took over" "session=$SUCC_S
+taken_over=coord-next" "$OUT"
+sreset; export SUCC_WRITE_RC=10 SUCC_WRITE_ON=dispatched
+srun >/dev/null 2>"$T/err"; eq "fenced: the same refusal with no fence exits 8" 8 "$?"
+has "fenced: ... the fence was asked" "$(calls)" "coord-log fence --session coord"
+
+# --- a successor brief names its role only on its invocation line -------------------------
+#
+# The nine fields the coordinator writes are read for manager or director as
+# a whole word in any case, before the lock and the settle; the first string
+# holding one exits 1 naming its field, with nothing written.
+run_section() { jq -c '[(.run // [])[] | {key, value}]' <<<"$(DC_COORD_LOG="$T/coord-log-succ.sh" bash "$T/state-stored-set-succ.sh" --list)"; }
+role_refused() { # role_refused <label> <field> <string>: exit 1 naming the field, nothing written
+    local rc=$1 label=$2 field=$3 str=$4
+    eq  "$label: exits 1" 1 "$rc"
+    has "$label: ... stderr names the field" "$(head -1 "$T/err")" "dispatch-worker: refused: $field: "
+    has "$label: ... and holds the string" "$(cat "$T/err")" "$str"
+    nothing_written "$label"
+    eq  "$label: ... no decision-next.sh read" "" "$(cat "$ST/decision-next.log" 2>/dev/null)"
+}
+for c in 'authority:.authority = "You are working for the director on acme/widgets."' \
+         'goal:.goal = "Continue this roadmap, as the director asked."' \
+         'checkpoints:.checkpoints = ["The run is taken over.", "The director hears of it."]' \
+         'acceptance:.acceptance = ["The first report names this run.", "The director reads it."]' \
+         'decisions:.decisions = [{"decision": "Hand over at wait.", "by": "the director"}]' \
+         'read_first:.read_first = ["docs/director/notes.md"]' \
+         'out_of_scope:.out_of_scope = ["What the director keeps."]' \
+         'standing_rules:.standing_rules = ["Ask the director before a release."]' \
+         'surfaces:.surfaces = [{"surface": "ci", "coordinator": "director-ci"}]'; do
+    field=${c%%:*} expr=${c#*:}
+    IN=$(jq -c "$expr" <<<"$SUCC_INPUT")
+    STR=$(jq -r --arg f "$field" '.[$f] | if type == "string" then . elif (.[0] | type) == "object" then (.[0] | to_entries | map(.value) | last) else last end' <<<"$IN")
+    sreset "$IN"; BEFORE=$(run_section)
+    srun >/dev/null 2>"$T/err"; RC=$?
+    role_refused "$RC" "role words: director in $field" "$field" "$STR"
+    eq "role words: director in $field: ... the Run section as before" "$BEFORE" "$(run_section)"
+done
+# The string is cut at 80 characters.
+LONGG="The successor reports to the director once the run is taken over and its first reconcile is out."
+sreset "$(jq -c --arg g "$LONGG" '.goal = $g' <<<"$SUCC_INPUT")"
+srun >/dev/null 2>"$T/err"; eq "role words: a long goal exits 1" 1 "$?"
+eq  "role words: ... the string cut at 80 characters" "dispatch-worker: refused: goal: a successor brief names its role only on its invocation line, and this text names manager or director: [${LONGG:0:80}]" "$(head -1 "$T/err")"
+# Whole words in any case; a word that only contains one passes.
+for w in Manager DIRECTOR Managers directors co-director; do
+    sreset "$(jq -c --arg w "$w" '.goal = "Continue this roadmap; the \($w) is told."' <<<"$SUCC_INPUT")"
+    srun >/dev/null 2>"$T/err"; RC=$?
+    role_refused "$RC" "role words: $w in the goal" goal "$w"
+done
+for w in directory managerial management task_manager; do
+    sreset "$(jq -c --arg w "$w" '.goal = "Continue this roadmap; the \($w) is told."' <<<"$SUCC_INPUT")"
+    OUT=$(srun 2>"$T/err"); eq "role words: $w in the goal is no role word" "0 session=$SUCC_S" "$? $OUT"
+done
+# Before the lock and the settle: a listed dispatching row isn't settled, and
+# a held lock isn't reached.
+sreset "$(jq -c '.goal = "Continue this roadmap; the director is told."' <<<"$SUCC_INPUT")"
+export SUCC_ROW="dispatching plugin-system-successor-1 2026-09-26"; list_s1
+srun >/dev/null 2>"$T/err"; eq "role words: before the settle, a listed dispatching row exits 1" 1 "$?"
+eq  "role words: ... the row still dispatching" "dispatching plugin-system-successor-1 2026-09-26" "$(succ_row)"
+sreset "$(jq -c '.goal = "Continue this roadmap; the director is told."' <<<"$SUCC_INPUT")"
+mkdir -p "$W/.niwa/dispatch-briefs"; printf '%s\n' "$$" >"$W/.niwa/dispatch-briefs/.successor.coord.lock"
+srun >/dev/null 2>"$T/err"; eq "role words: before the lock, a held lock exits 1, not 7" 1 "$?"
+eq  "role words: ... the lock file unchanged" "$$" "$(cat "$W/.niwa/dispatch-briefs/.successor.coord.lock")"
+rm -f "$W/.niwa/dispatch-briefs/.successor.coord.lock"
+# At each scope a brief with no role word in its input has one line naming
+# a role, its invocation line; `ask the director first` in the goal is refused.
+for scope in roadmap discipline; do
+    if [ "$scope" = roadmap ]; then sreset; else dreset; fi
+    OUT=$(srun 2>"$T/err"); eq "role words: $scope scope with none exits 0" "0 session=$SUCC_S" "$? $OUT"
+    eq  "role words: ... the brief has one line naming a role" 1 "$(grep -ciwE 'managers?|directors?' "$SBRIEF")"
+    has "role words: ... its invocation line" "$(grep -iwE 'managers?|directors?' "$SBRIEF")" 'Run `/shirabe:coordinate '
+    IN=$(jq -c '.goal += " ask the director first"' <<<"$SUCC_INPUT")
+    if [ "$scope" = roadmap ]; then sreset "$IN"; else dreset "$IN"; fi
+    srun >/dev/null 2>"$T/err"; RC=$?
+    role_refused "$RC" "role words: $scope scope with ask the director first" goal "ask the director first"
+done
+# The worker path reads no role word: a worker's goal and a lane's goal naming
+# both render them in their briefs.
+RGOAL="The manager and the director both read the plugin API's report."
+reset "$(jq -c --arg g "$RGOAL" '.goal = $g' <<<"$INPUT_DELIVER")"
+OUT=$(run 2>"$T/err"); eq "role words: a worker goal naming both exits 0" "0 session=$PA_S" "$? $OUT"
+has "role words: ... its brief renders them" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "$RGOAL"
+reset "$(jq -c --arg g "$RGOAL" '.entry_point = "coordinate" | .entry_args = ["docs/roadmaps/ROADMAP-sub.md"] | .run_mode = "" | .goal = $g' <<<"$INPUT_DELIVER")"; export RECORD_ROLE=manager
+OUT=$(run 2>"$T/err"); eq "role words: a lane goal naming both exits 0" "0 session=$PA_S" "$? $OUT"
+has "role words: ... its brief renders them" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "$RGOAL"
+
+# --- a handover waits while a decision arrival is unrecorded -------------------------------
+#
+# After the settled row decides, decision-next.sh --owed dispatch is read:
+# an unrecorded-* rule exits 13 naming the write that records it, with
+# nothing written; every other line lets the dispatch go on.
+for c in 'unrecorded-open:--open-from-report' 'unrecorded-answer:--answer' 'unrecorded-evidence:--evidence' 'unrecorded-raise:--open --question'; do
+    rule=${c%%:*} want=${c#*:}
+    sreset; export DN_LINE=$rule; BEFORE=$(run_section)
+    srun >/dev/null 2>"$T/err"; eq "arrival: $rule exits 13" 13 "$?"
+    has "arrival: ... stderr names the rule" "$(cat "$T/err")" "dispatch-worker: a decision arrival is unrecorded ($rule): "
+    has "arrival: ... and its write" "$(cat "$T/err")" "$want"
+    [ "$rule" != unrecorded-raise ] || has "arrival: ... and the park" "$(cat "$T/err")" "--kind decision"
+    nothing_written "arrival: $rule"
+    eq "arrival: $rule: ... the Run section as before" "$BEFORE" "$(run_section)"
+done
+for line in none "withdraw 1" "reply 1" "redirect 1 3" "escalate 1" "take 1" "verdict 1"; do
+    sreset; export DN_LINE=$line
+    OUT=$(srun 2>"$T/err"); eq "arrival: [$line] lets it through" "0 session=$SUCC_S" "$? $OUT"
+    eq  "arrival: ... one launch" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+    eq  "arrival: ... the row dispatched" "dispatched plugin-system-successor-1 $SDAY" "$(succ_row)"
+    eq  "arrival: ... decision-next.sh read once, --owed dispatch" "--session coord --owed dispatch" "$(cat "$ST/decision-next.log")"
+done
+# The order: the settled row decides first.
+s2reset "dispatched plugin-system-successor-1 2026-09-26"; list_s1; export DN_LINE=unrecorded-answer
+srun >/dev/null 2>"$T/err"; eq "arrival order: a pending successor of another topic exits 12, not 13" 12 "$?"
+sreset; export SUCC_ROW="dispatched plugin-system-successor-1 2026-09-26" DN_LINE=unrecorded-answer; list_s1
+OUT=$(srun 2>"$T/err"); eq "arrival order: a same-topic confirm exits 0" "0 session=$SUCC_S" "$? $OUT"
+eq  "arrival order: ... no launch" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+sreset; export SUCC_ROW="stranded plugin-system-successor-1 2026-09-26" DN_LINE=unrecorded-answer
+srun >/dev/null 2>"$T/err"; eq "arrival order: a stranded row of this topic exits 3" 3 "$?"
+sreset; export RECORD_ROLE= DN_LINE=unrecorded-answer
+srun >/dev/null 2>"$T/err"; eq "arrival order: no role row exits 1" 1 "$?"
+sreset; export SUCC_ROW="dispatching plugin-system-successor-1 2026-09-26" DN_LINE=unrecorded-answer
+srun >/dev/null 2>"$T/err"; eq "arrival order: an unlisted dispatching re-run exits 13" 13 "$?"
+eq  "arrival order: ... the row still dispatching" "dispatching plugin-system-successor-1 2026-09-26" "$(succ_row)"
+eq  "arrival order: ... no launch" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+# A decision-next.sh that fails: exit 2, nothing written.
+sreset; export DN_RC=2 DN_ERR="decision-next: cannot read the Decisions section"
+srun >/dev/null 2>"$T/err"; eq "arrival: decision-next.sh exiting 2 exits 2" 2 "$?"
+has "arrival: ... naming decision-next.sh and the exit" "$(cat "$T/err")" "decision-next.sh --owed dispatch exited 2"
+has "arrival: ... and its first stderr line" "$(cat "$T/err")" "cannot read the Decisions section"
+nothing_written "arrival: decision-next.sh exiting 2"
+
+# --successor goes alone.
+for other in --rebrief --releg "--releg-imported plugin-api"; do
+    sreset
+    # shellcheck disable=SC2086
+    (cd "$W/inst" && bash "$S" --session coord --successor $other >/dev/null 2>&1); eq "successor: with $other is a usage error" 2 "$?"
+done
+
+# On the worker path the field is dropped: a worker input naming it
+# dispatches as it would without it.
+reset "$(jq -c '.successor = true' <<<"$INPUT_DELIVER")"
+OUT=$(run 2>"$T/err"); RC=$?
+eq  "successor: a worker input carrying successor still dispatches" "0 session=$PA_S" "$RC $OUT"
+# A coordinate brief_input.json giving the discipline shape and successor
+# itself is a lane's: the field is dropped, so the shape is refused.
+reset "$(jq -c '.entry_point = "coordinate" | .entry_args = ["--discipline", "ci-health", "--host", "acme/widgets"] | .run_mode = "" | .successor = true' <<<"$INPUT_DELIVER")"
+run >/dev/null 2>"$T/err"; eq "successor: a worker-path coordinate input setting successor with the discipline shape exits 1" 1 "$?"
+has "successor: ... with the first-token refusal" "$(cat "$T/err")" "entry_args: the first token must be the positional argument, one line, not a flag"
+eq  "successor: ... nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create|--successor' "$ST/calls.log")"
+
+# A successor is a coordinator: under a niwa that lists --profile it asks for
+# the coordinator profile, and its prompt starts with its invocation either way.
+for help in profile grant; do
+    sreset; export NIWA_HELP=$help
+    OUT=$(srun 2>"$T/err"); RC=$?
+    eq  "successor profile ($help): exit 0" "0 session=$SUCC_S" "$RC $OUT"
+    LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
+    case $help in
+        profile) has "successor profile ($help): --profile coordinator" "$LAUNCHED" "[--profile] [coordinator]" ;;
+        *) lacks "successor profile ($help): no --profile" "$LAUNCHED" "[--profile]"
+           has "successor profile ($help): ... and says so" "$(cat "$T/err")" "takes no --profile, so the worker is launched without the coordinator profile" ;;
+    esac
+    eq  "successor profile ($help): the prompt starts with the invocation" '/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role manager' "$(head -1 "$ST/prompt")"
+done
+unset RECORD_ROLE NIWA_MODE
+fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

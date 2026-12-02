@@ -1044,7 +1044,7 @@ run_preflight "$ROOT" "modeonly" "$OSPATH_LINUX" "/nonexistent"
 assert_eq "a mode-scoped record emits nothing at load, not even a deferral marker" \
     "0" "$RUN_BYTES"
 
-# The twenty-two shipped declarations, against this checkout, on this host. The
+# The twenty-three shipped declarations, against this checkout, on this host. The
 # reporter is in the load path for all of them, and R12's rule is that a
 # provisioned host hears nothing.
 REAL_TOTAL=0
@@ -1067,8 +1067,8 @@ for SKILL_DIR in "$REPO"/skills/*/; do
         REAL_NOISY="$REAL_NOISY $SKILL($BYTES)"
     fi
 done
-assert_eq "every shipped declaration was exercised" "22" "$REAL_TOTAL"
-assert_eq "the twenty-two shipped declarations emit zero bytes on this host" "" "$REAL_NOISY"
+assert_eq "every shipped declaration was exercised" "23" "$REAL_TOTAL"
+assert_eq "the twenty-three shipped declarations emit zero bytes on this host" "" "$REAL_NOISY"
 
 # --- a slow tsuku, through the real wiring ----------------------------------
 # niwa absent and koto below shirabe's floor, with a tsuku that takes longer

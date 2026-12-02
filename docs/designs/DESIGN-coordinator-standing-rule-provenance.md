@@ -14,8 +14,10 @@ decision: |
   Standing gains a `rule` kind and one optional Source column that cites a
   koto decision, a skill line, a document, a pinned file, or names the rule
   inferred. No column stores a class: one schema function works it out at
-  read, and owner-said means a cited person decision entered at a root
-  coordinator, which a manager reaches only by citing its director's. A cited
+  read, and owner-said means a cited person decision that koto reads
+  verified, answering a question that carries the standing mark on the
+  question or on the option the owner chose, wherever it was given
+  (amended 2026-11-28; it replaces a test of entry at a root coordinator). A cited
   rule's status is koto's, so an owner's reversal reads superseded wherever
   the rule was copied. Rows written before the change are read in place as
   relayed, keeping their owner, time and recording entry, and brief rules come
@@ -255,11 +257,27 @@ Key assumptions:
 
 #### Chosen: Owner-said is read from the cited decision, and only a root coordinator enters the owner's word
 
+Amended 2026-11-28 by DESIGN-decision-escalation-ladder.md: owner-said is
+read from evidence, not from where the decision was entered. The root test
+below (a person decision entered in a session whose frozen chain names no
+coordinator record and that has no `reports-to` row) is replaced by an
+evidence test: the cited decision is the owner's answer, koto reads it
+`verified`, and the question it answers carries the standing mark, on the
+question or on the option the owner chose. `standing-provenance.sh` prints
+koto's `reading` and the mark, through read calls only, and `rule_class`
+decides from those two fields. Any other person decision, a person judgment
+recorded at the top coordinator among them, reads inferred; a cited session
+decision keeps the class it read before. A second amendment the same day
+adds the chosen option's rule and koto's in-effect reading to that test (see
+the Amendments). The bullets below record the replaced test.
+
 The row stores no class and the writer takes no class flag. The same
 `rule_class` function that readers use to label a row is what the writer
 uses to refuse one. A cited row reads:
 
-- **owner-said** when the cited decision's decider is a person and the
+- **owner-said** (replaced 2026-11-28, see above: now a person:owner
+  answer reading `verified` with the standing mark) when the cited
+  decision's decider is a person and the
   decision was entered in a root coordinator's session. A session is a root
   only when neither the chain koto froze into the decision when it was
   recorded names a session holding a coordinator record, nor the session
@@ -297,8 +315,11 @@ uses to refuse one. A cited row reads:
   writes it itself.
 - **inferred**, flagged for confirmation, for any other citation: the
   writer's own session, or a person entered in a bound run (one that wasn't
-  a root, by the test above, when it was entered). A citation that fails the test is a
-  checked claim that failed, so it is flagged rather than passed over.
+  a root, by the test above, when it was entered). (Replaced 2026-11-28, see the Amendments: a person
+  decision reads inferred when it fails the evidence test, wherever it was
+  entered; "a person entered in a bound run" is no longer read.) A citation
+  that fails the test is a checked claim that failed, so it is flagged rather
+  than passed over.
 - **unreadable** when koto can't read the decision. It never counts as the
   owner's word and is never folded into inferred.
 
@@ -308,7 +329,9 @@ their class without the successor reaching higher than its predecessor. The
 tests run in a fixed order. Unreadable comes first. A person decider then
 goes straight to the root test (owner-said, or inferred for a bound run),
 wherever it was entered, so a director citing the person decision it
-recorded itself reads owner-said. A session decider is tested against the
+recorded itself reads owner-said. (Replaced 2026-11-28, see the Amendments: a person decider goes to
+the evidence test instead, and a person decision a director records itself,
+with no answered prompt behind it, reads inferred.) A session decider is tested against the
 writer's own run first (inferred), then dispatcher-said, so a session
 decision of the writer's own predecessor never reads as its dispatcher's. A reversed
 decision keeps its class; what changes is its status, superseded.
@@ -354,10 +377,13 @@ session: it reaches owner-said only by citing the decision its director
 already recorded. Reversal then stays with a person under koto's rule, and a
 director can't lift one lane's copy of the owner's ruling on its own.
 
-"Only at the root" is one named test in `rule_class`. It is expected
+"Only at the root" was to be one named test in `rule_class`. It is expected
 behaviour, hardcoded where the owner's framing puts expectations, and it
 grants nobody anything; if the authority model later names another place the
-owner may speak, that test is the one thing it replaces.
+owner may speak, that test is the one thing it replaces. On 2026-11-28
+DESIGN-decision-escalation-ladder.md replaced it with the evidence test: the
+owner's verified answer to a question marked standing, wherever it was
+given.
 
 The accepted trade-off: a root coordinator can still record `--by
 person:<owner> --surface terminal` about its own prose. Neither shirabe nor
@@ -383,7 +409,9 @@ reads every person decision below them in one listing.
   dispatcher-said.** Rejected because it weakens the owner's word one hop
   down and lets a director reverse one lane's copy alone, while citing the
   owner's decision leaves reversal with a person. Kept from it: a bound run
-  never enters a person decision of its own.
+  never enters a person decision of its own. (Replaced 2026-11-28, see the Amendments: where a person
+  decision was entered is no longer read; the owner's verified answer given
+  in a bound run reads owner-said like one given at a root.)
 
 ### Decision 3: How rows written before the change are read, and how an old lineage keeps its rules
 
@@ -885,9 +913,13 @@ bytes, so the first intake of any of them on an empty record
 stays well under 60. "The brief no longer states" a row's words, both where
 a new digest ends an earlier digest's rows and in `--end`, is tested against
 the same filtered set, so a sentence the intake can't take can't hold a row
-in place. A hand-written brief with none of those headings is taken whole
-less its headings, and an intake that would pass the cap there stops at it
-as designed, leaving the gap open for a person to decide.
+in place. A hand-written brief with none of those headings, and no
+`## Standing rules` heading, is taken whole less its headings, and an intake
+that would pass the cap there stops at it as designed, leaving the gap open
+for a person to decide. A re-run of that capped digest goes on after the
+lines it already took, so a row ended in between doesn't come back. Both the
+`## Standing rules` reading and the re-run are set in
+`docs/designs/current/DESIGN-coordinator-brief-intake-cap.md`.
 
 - R47 (step 7's intake suite). The first intake of `min.txt`, `leg.txt`
   and `base.txt`, each on an empty record, writes exactly 7, 11 and 11
@@ -926,25 +958,38 @@ Scope is part of the rule's words. When a rule applies and what it
   the quoted words, a second copy that can disagree with the source, which
   is why Owner stays blank (Decision 1). No reader could honor a free-text
   scope mechanically either: deciding that a rule doesn't apply here is a
-  reading. Carried by the compiled-brief work, where rules stop riding in
-  prose and a rule's condition can be a structured field its source sets.
+  reading. Left out on purpose and carried by the compiled-brief work,
+  #2055, where rules stop riding in prose and a rule's condition (when it
+  applies, what it defers to) is a structured field its source sets, with
+  a reader that honors it.
 
-Review already happens per class, at every succession. An inferred
-  row is listed by the handover read and the start report at every start
-  until it's confirmed or ended, a trigger of one succession, stricter than
-  any count. A cited row's standing is read from koto each time it's read,
-  so a reversal takes effect without review. A `skill`, `doc` or `pinned`
-  row is pinned to words at a commit, and comparing those with the file's
-  current contents is already the compiled-brief work's (Security
-  Considerations); accretion is bounded by the caps and step 17's
-  threshold.
+Review already happens per class, at every succession, so no row needs
+  a trigger column of its own:
+
+  - An `inferred` row is listed by the handover read and the start report
+    at every start until it's confirmed or ended: a trigger of one
+    succession, stricter than any larger count.
+  - A cited row's standing is read from koto each time it's read, so a
+    reversal takes effect at the next read and the row needs no review to
+    learn of it.
+  - A `skill` or `doc` row is pinned to words at a commit, and a `pinned`
+    row to a file's sha256 digest. Comparing those with the cited file's
+    current contents, and marking a row whose source has moved as due for
+    review at the succession that sees it, is left out of this design on
+    purpose and carried by #2055 (Security Considerations says the same of
+    the digest).
+
+  Meanwhile, accretion of unconfirmed rows is bounded by the caps; step 17
+  checks the rise.
 
 - **Add both fields, counted in successions, with readers that honor
-  them.** Rejected because the readers of steps 1 to 5 have shipped
-  against the current row shape, and Decision 3 widens the row only in a
-  reader release before anything writes it, so the fields would need a new
-  reader release ahead of step 6 and would reorder the plan. The scope
-  field would also be the unsourced copy described above.
+  them.** Rejected because the readers of steps 1 to 5 and the rule write
+  of step 6 have shipped against the current row shape, and Decision 3
+  widens the row only in a reader release before anything writes it. The
+  fields would need a new reader release, then a change to the shipped
+  writer and the record schema, ahead of any step that reads them, and
+  would reorder the plan. The scope field would also be the unsourced copy
+  described above.
 
 ## Decision Outcome
 
@@ -1085,9 +1130,9 @@ writes `record/decisions` or `record/reversals`.
   | Source | Class |
   |---|---|
   | none (an event row) | relayed |
-  | `decision`, person decider entered at a root coordinator | owner-said |
+  | `decision`, the owner's answer koto reads `verified`, in effect and governing its question (or reversed, reading superseded), to a question marked standing on the question or on the option chosen, the chosen option's rule being the row's What | owner-said |
   | `decision`, a session decider the writer's frozen koto chain reaches through a `leg` link, or a later member of that session's run | dispatcher-said |
-  | any other `decision` (the writer's own run, a person entered in a bound run) | inferred |
+  | any other person `decision` (the writer's own run; any person decision the evidence test doesn't pass. Replaced 2026-11-28: this row once read "a person entered in a bound run") | inferred |
   | `decision`, not readable | unreadable |
   | `skill` | skill-says |
   | `doc`, `pinned` | charter |
@@ -1152,7 +1197,8 @@ writes `record/decisions` or `record/reversals`.
   writer (a manager citing a person decision entered in its own session; a
   session decision that isn't its own run's and that it doesn't reach
   through a leg, since the chain test applies only to session deciders and
-  a person decision is judged by the root test alone; its own run's session
+  a person decision is judged by the root test alone (Replaced 2026-11-28, see the Amendments: by the
+  evidence test alone); its own run's session
   decision,
   whose place is the Decisions section or an `inferred` row), or whose
   recorded words don't match What; and, once koto's decision commands are
@@ -2347,7 +2393,7 @@ reads as a 404 passes, since a 404 can't tell an absent repository from a
 hidden one and refusing every such token would refuse ordinary prose like
 `and/or`. A refusal reads the same for a repository that
 doesn't exist as for one the writer can't read. A pinned or brief digest records what was read; comparing it
-with the file's current contents is the compiled-brief work's, so this
+with the file's current contents is the compiled-brief work's (#2055), so this
 design doesn't present it as an integrity check, and that is why a pinned
 rule can only restrict. A `skill` or `doc` rule can grant only from a
 commit its repository's default branch contains, so it points at merged
@@ -2427,3 +2473,67 @@ entries kept in the session.
   the reader release on refuse cleanly before the fence.
 - The intake runs once per brief digest, and confirming an inferred rule is
   one citation; the restatement work decides how hard inferred rules block.
+
+## Amendment — 2026-11-28
+
+DESIGN-decision-escalation-ladder.md replaces the root test with an evidence
+test. The root test made a cited person decision owner-said when it was
+entered in a root coordinator's session: one whose frozen koto chain names no
+session holding a coordinator record and whose Run section has no
+`reports-to` row. The evidence test makes a cited decision owner-said only
+when it's the owner's answer (decider `person:owner`), koto reads it
+`verified`, and the question it answers carries the standing mark, on the
+question or on the option the owner chose. `standing-provenance.sh` prints
+koto's `reading` and whether the mark is there, through `koto decisions
+show` and `koto decisions content read` alone, opening no harness record;
+`rule_class` decides from those two fields. Any other person decision reads
+inferred: an answer to an unmarked question, one choosing an unmarked
+option, a remote session's answer, and a person judgment the top coordinator
+records with no answered prompt behind it. A cited session decision keeps
+the class it read before, unreadable, so a `shirabe question settle
+--owner-note` decision is never owner-said. Being the top coordinator, with
+no dispatcher, makes no decision the owner's. The writer now accepts a
+`decision` Source only when it reads owner-said; it doesn't compare the
+row's What with the question's text. (Replaced the same day, below: the What
+is compared with the chosen option's rule.)
+
+`rule_class` never applied the root test: before this change every
+`decision` row read unreadable, so no rule ever read owner-said. Its inputs
+had shipped, though: `standing-provenance.sh` printed `bound` and
+`bound_by`, read from the decision's frozen chain and the entering session's
+Run section, and nothing consumed them. This change removes those two fields
+and their reads; no class a reader saw changes except that a `decision` row
+can now read owner-said or inferred.
+
+## Amendment — 2026-11-28, the chosen option and the answer in effect
+
+The evidence test above read the standing mark and koto's `reading` alone.
+Two gaps followed. A mark on the question made any option the owner chose
+owner-said, a "No" among them, and the row's What could say anything. And an
+answer koto no longer held in effect, reversed, refused after a fence,
+withdrawn or replaced by a later answer, still read owner-said and in force.
+
+The test now reads what the owner chose. A question raised to set a rule
+gives the option adopting it a `rule`, at most 400 bytes of plain text,
+allowed only on an option the standing mark covers; an option with no rule
+sets none. `standing-provenance.sh` prints that chosen option's `rule`, koto's
+`status`, its `governs` for an answer, and koto's top-level `reading` only.
+`rule_class` reads owner-said when the answer is verified and marked, the
+chosen option's rule is the row's What under the normalized match, and koto
+reads the answer in effect and governing; an option with no rule, a What that
+isn't the rule, an answer koto reads refused, or one that no longer governs
+reads inferred. A reversed answer keeps its class, as Decision 1 says, and
+reads status superseded with the winning reversal and its reason when the
+reversal stands verified; one an asserted reversal names stays in force with
+the reversal shown, and grants nothing. The writer refuses any citation not
+owner-said and in effect, naming why. `--rules` prints a `why` that tells a
+decision koto can't read from a session's decision, and one citation koto
+can't read leaves only its own rows unreadable.
+
+Every read of a row's class reads the cited decisions the same way: `--rules`,
+`--counts`, the caps a write and an intake are held to, and the handover read,
+which now fills its superseded and asserted-reversal lists. The verified mark
+is local to the machine: the same answer read from a store on another host
+reads a remote session's answer, so the row reads inferred there.
+
+Amended 2026-11-29: the writer accepts a citation that reads owner-said or dispatcher-said, in effect, and refuses every other; the sentence above was written while every session decision read unreadable, and Components' writer entry, the dispatcher-said class and a manager successor's carry acknowledgement all need a dispatcher-said citation to be writable. The same day, Decision 2's refusal of an uncited event row naming a person in Owner was narrowed to go-ahead, approval, answer and assignment rows, since a pause only holds and the readers that enforce it never look at Owner, and widened so an Owner naming the writer's own session, or any member of its run, counts as no session.

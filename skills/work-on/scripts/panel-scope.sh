@@ -25,7 +25,11 @@
 #   - the acceptance criteria or the plan changed since a seat judged (the git
 #     hash of the `context.md` and `plan.md` context keys differs). context.md
 #     is written at setup and plan.md at analysis, so in practice this fires
-#     when a scope_expanded_retry or scope_changed_retry rewrote the plan
+#     when a scope_expanded_retry or scope_changed_retry rewrote the plan. A
+#     seat whose verdict a fix round inherited, judged no later than the
+#     round's base, is held to the criteria alone: the round's stored
+#     acceptance criteria (review_level_criteria.txt) must hash to the
+#     ledger's `inherited.criteria_sha`, since its plan.md is the fix's
 #   - the working tree has uncommitted changes, untracked files included (the
 #     fix may not be committed, and the diff below would miss it)
 #   - there are no commits since impl_base, or no impl_base recorded (nothing
@@ -35,14 +39,20 @@
 #     marker, a finding record not written by the agent) is no longer an
 #     ancestor of HEAD (a rebase or reset rewrote what it judged)
 #   - the panel's newest recorded commit has no commits since impl_base: its
-#     seats judged an empty change, so they have not reviewed this one
+#     seats judged an empty change, so they have not reviewed this one. A
+#     ledger a fix round inherited (`inherited`) is the exception when that
+#     commit is no later than the round's base: there the seats judged the
+#     run the round follows, and the round's fix is the diff from it
 #   - the diff from the panel's newest recorded commit to HEAD changes more
 #     than THRESHOLD_LINES lines (added plus deleted per --numstat, a binary
 #     file 1 per side), or that diff fails. A fix that large is new work, and
 #     one re-verifier reading it is no substitute for the panel's seats. It is
 #     measured from this panel's own records, so a large fix one panel
 #     reviewed in full still reaches the next panel's seats. 200 is a
-#     judgment, not a measurement: about one screenful of diff per seat
+#     judgment, not a measurement: about one screenful of diff per seat. A
+#     merge of the default branch made after that commit is folded into the
+#     diff's base (scripts/lib/default-merge.sh), so what the merge brought in
+#     doesn't count toward the threshold
 #   - nothing the ledger recorded can bound a fix diff: the panel recorded no
 #     commit, or no commit any panel recorded is an ancestor of HEAD, or the
 #     diff from it fails. The safe answer to a diff it can't judge is to
@@ -101,7 +111,8 @@
 #
 # The template runs --plan on each entry to a panel state, and --carried,
 # --recorded and --verdict as that state's gates (evaluated on every tick
-# there); the agent runs --record once per round and --mark-fixed after a fix:
+# there); the agent runs --record once per round, --mark-fixed after a fix and
+# --promote when a later read confirms an advisory finding is a defect:
 #
 #   --plan <panel> <session>     default_action on `scrutiny`, `review`,
 #                                `qa_validation` and `light_review`. Writes
@@ -127,10 +138,21 @@
 #                                is closed, 1 printing one finding per unclosed
 #                                one, 2 when the round is not fully recorded or
 #                                the ledger can't be read.
+#   --escalated light <session>  the light_escalate gate on light_review. Exit
+#                                0 when the light seat's latest verdict (its
+#                                `light/reviewer` entry) returned escalate, 1
+#                                when it didn't or nothing is recorded, 2 when
+#                                the ledger can't be read.
 #   --open-count <panel> <session>
 #                                the number of findings --verdict would print,
 #                                on stdout, with no side effect; for
 #                                panel-retry-budget.sh.
+#   --open-ids <panel> <session>
+#                                the ids of those same findings, one per
+#                                line, in --verdict's order, with no side
+#                                effect; for panel-retry-budget.sh, which
+#                                compares them with the previous blocking
+#                                round's.
 #   --record <panel> <session> <round-file>
 #                                the agent, at aggregation, for every run it
 #                                spawned this round, passed or blocking. Records
@@ -142,14 +164,45 @@
 #                                the agent, after committing a fix: a `fixed`
 #                                record per finding, asking for its
 #                                re-verification. It never closes anything.
+#   --promote <panel> <session> <id> <reason>
+#                                the agent, when a later whole read of the
+#                                diff confirms a defect the ledger holds only
+#                                as an advisory finding: makes it blocking,
+#                                with a `promoted` record carrying the reason.
+#                                <panel> is the panel the run is at; the
+#                                finding may be that panel's or an earlier
+#                                one's (a scrutiny advisory, promoted from
+#                                review with `--promote review`). The round
+#                                planned at this HEAD then no longer stands,
+#                                and --verdict blocks <panel> on the finding,
+#                                so the run goes back to implementation. It
+#                                never closes anything.
+#   --due-items <session>        test-change.sh status, at the counting gates:
+#                                for every panel with a recorded seat, each
+#                                edited test that is due for it (see the round
+#                                file below) and each with an open blocking
+#                                review/test-edit-weakens finding of it, one
+#                                `<path>\t<due|weakens>\t<panel>` line each,
+#                                and the observation pair as
+#                                `observation\t<due|not shown>\t<panel>` when
+#                                it is due or has an open blocking
+#                                review/observation-not-shown finding.
+#                                Exit 0 printing nothing when there is none
+#                                (or no panel has recorded), 1 when there is
+#                                one, 2 when the ledger or the unit's tests
+#                                can't be read.
 #
 # Usage: panel-scope.sh --plan    <panel> <koto-session-name>
 #        panel-scope.sh --carried <panel> <koto-session-name>
 #        panel-scope.sh --recorded <panel> <koto-session-name>
 #        panel-scope.sh --verdict <panel> <koto-session-name>
 #        panel-scope.sh --open-count <panel> <koto-session-name>
+#        panel-scope.sh --open-ids <panel> <koto-session-name>
 #        panel-scope.sh --record  <panel> <koto-session-name> <round-file>
 #        panel-scope.sh --mark-fixed <panel> <koto-session-name> <id>...
+#        panel-scope.sh --promote <panel> <koto-session-name> <id> <reason>
+#        panel-scope.sh --due-items <koto-session-name>
+#        panel-scope.sh --escalated light <koto-session-name>
 #
 # <panel> is scrutiny, review, qa (the qa_validation state) or light (the
 # light_review state, the `light` review level's one seat).
@@ -161,7 +214,8 @@
 #   [{"seat": "completeness", "run": "<the run id its decision names>",
 #     "cited": [{"path": "src/a.sh", "lines": "10-24"}, {"path": "README.md"}],
 #     "findings": [{"severity": "blocking", "summary": "...",
-#                   "path": "src/a.sh", "lines": "12-12", "rule_id": "<optional>"}],
+#                   "path": "src/a.sh", "lines": "12-12", "rule_id": "<optional>",
+#                   "category": "<optional: security, correctness or other>"}],
 #     "answers": [{"id": "<finding id>", "record": "holds|reverified|dismissed",
 #                  "reason": "...", "path": "<optional new location>"}],
 #     "test_edits": [{"path": "tests/a_test.sh", "judgment": "corrects|weakens",
@@ -178,7 +232,35 @@
 # `weakens` is recorded as a blocking finding raised by that seat, under rule
 # review/test-edit-weakens, with the reason in its summary, and closes like any
 # other finding of that seat. The seat entry keeps its judgments as
-# `test_edits`. The re-verifier and decider entries judge no test edit.
+# `test_edits`. A decider entry judges no test edit.
+#
+# The re-verifier judges the edited tests its decision lists as `due_items`
+# (below), and nothing else: its `test_edits` must judge each listed test
+# corrects or weakens, and a round where it misses one, judges one twice, or
+# judges a test not listed is refused whole (65, rule
+# review/test-edit-judgment), so the test stays due. Its `weakens` is a
+# blocking finding raised by reviewer `fix-review` in the panel, under rule
+# review/test-edit-weakens.
+#
+# Every judgment --record accepts of an edited test is also kept, keyed by the
+# test's content, in `.judgments[<panel>]`: {item (the path), content (its
+# blob at HEAD, or `deleted`), judgment, by (the seat, or `reverifier`), run,
+# judged_at}. A test whose hunks the packet cut (test_hunks_cut in
+# scripts/lib/test-classify.sh, which review-packet.sh asks too) is kept there
+# only when the judging entry's `cited` names its path; the seat entry keeps
+# its judgment either way.
+#
+# A test is **due** for a panel when no judgment in `.judgments[<panel>]`
+# counts at its content now. A judgment counts when its item and content
+# match, its run is one a decision in the panel's history planned and the
+# ledger holds as recorded for the panel, and its judged_at is a commit that
+# is an ancestor of HEAD; one is enough, whichever seat made it. Outside a
+# full round --plan lists the panel's due tests on the re-verifier's decision
+# (`due_items: [{item, content}]`), planning a re-verifier for them alone,
+# with a reason starting `items-due`, when nothing else is due and no fix-diff
+# review is planned, and planning no fix-diff review when every path the fix
+# diff touches is a due test, since the re-verifier's judgment of each is the
+# review of that diff.
 #
 # `run` is required: when the scope's decision for the seat names a run, the
 # entry must name the same one, and no run is recorded twice. A decision that
@@ -218,8 +300,19 @@
 # recorded at the commit it was judged at. Its status is its latest record's:
 # raised and holds are open, reverified and dismissed are closed when their
 # writer was allowed to write them (a reviewer; a check on a check's finding; a
-# decider on its own finding; a dismissal only by the raising seat), fixed (the
-# agent's) and unverified (a decider's no-verdict) are open.
+# decider on its own finding; a dismissal only by the raising seat), fixed and
+# promoted (the agent's) and unverified (a decider's no-verdict) are open.
+#
+# The light seat's entry may carry `"escalate": true` (the seat judged the
+# change riskier than one seat should pass; phase-4d-light.md). --record keeps
+# it as the seat entry's `escalate` (false when absent), and marks the round's
+# history entry `escalate: true`; any other seat, or a value that isn't a
+# boolean, refuses the round. --escalated reads it.
+#
+# A finding's optional `category` (security, correctness or other; any other
+# value refuses the round) is kept on the finding when it is first raised.
+# The light-cap audit names a miss by it (review-round.sh audit, which this
+# script runs after every scrutiny, review or qa round it records).
 #
 # `cited` is what the seat judged: the paths and, where it can say, the line
 # ranges ("N" or "N-M", in HEAD's numbering) its verdict rests on. Findings'
@@ -233,7 +326,8 @@
 # finding with no severity, or any other value, makes --record refuse the
 # whole round (65), so a seat can't be recorded as passing by leaving the
 # field out. Advisory findings are recorded with `raised` and nothing else:
-# they are never due, never counted and never block. `blocking_count`,
+# they are never due, never counted and never block, until --promote makes one
+# blocking. `blocking_count`,
 # `passed` and any other summary field are ignored: the verdict is the
 # findings', not the agent's count of them.
 #
@@ -244,18 +338,24 @@
 #                          raiser, run, location, summary, rule_id?, records}},
 #                          "runs": {"<run>": {panel, rev, recorded}},
 #                          "reverified": {"<panel>": {rev, run, head}},
+#                          "judgments": {"<panel>": [{item, content, judgment,
+#                          by, run, judged_at}]},
 #                          "decider_events": [...],
 #                          "history": [{"panel", "round", "head", "rev",
 #                          "spawned", "decisions": [{seat, decision, reason,
-#                          findings?}]}]}
+#                          findings?, run?}]}],
+#                          "inherited": {from, base, criteria_sha}?}
 #                         Never cleared by a retry: it is what survives one.
+#                         `inherited` is set only in a fix round, by
+#                         fix-round.sh, which copied the ledger from the run
+#                         the round follows.
 #                         The seat entries are summaries of the findings, kept
 #                         in the shape review-packet.sh reads.
 #   <panel>_scope.json    this entry's decisions, for the agent to act on:
 #                         {panel, head, rev, ac_sha, round, full, reason,
 #                          decisions: [{seat, decision, reason, run?,
 #                          findings?, fix_diff_from?, fix_review?,
-#                          review_from?, judged_at?}]}
+#                          review_from?, judged_at?, due_items?}]}
 #   <panel>_results.json  only when the panel carries, read by --carried;
 #                         otherwise the agent may write it at aggregation as
 #                         the round's summary. No gate reads it for the pass:
@@ -265,15 +365,18 @@
 # tick without evidence, say) replaces its own history entry instead of adding
 # one, so the history counts rounds, not ticks. A --plan re-run at the same
 # HEAD, on a clean tree and unchanged criteria, after every run the scope
-# minted was recorded and with no `fixed` record written since, leaves the
-# scope as it is, whether or not a finding is still open: that round is
-# complete, and the <panel>_verdict gate reports its result. A `fixed` record
-# written after the round re-plans it, so --mark-fixed takes effect at an
-# unchanged HEAD.
+# minted was recorded and with no `fixed` or `promoted` record written since,
+# leaves the scope as it is, whether or not a finding is still open: that round
+# is complete, and the <panel>_verdict gate reports its result. A `fixed` or
+# `promoted` record written after the round re-plans it (a promotion re-plans
+# the panel it was promoted into as well as the finding's own), so --mark-fixed and
+# --promote take effect at an unchanged HEAD. --promote is the supported way to
+# reopen such a round: a dirty work tree also forces a full round, but that
+# trigger is for a fix not yet committed and is not a way to reopen one.
 #
 # Diagnostics go to stderr. --plan prints the scope it wrote on stdout, for a
-# human running it by hand; --verdict prints its findings and --open-count its
-# count on stdout; the other modes print nothing.
+# human running it by hand; --verdict prints its findings, --open-count its
+# count and --open-ids its ids on stdout; the other modes print nothing.
 #
 # --verdict prints one koto finding per unclosed blocking finding:
 #   ::koto-finding::{"rule_id":"panel/open-finding","level":"error",
@@ -290,24 +393,28 @@
 # block, after a line on stderr saying how to dispute a finding.
 #
 # Exit codes:
-#   0   -- --plan/--record/--mark-fixed: written. --carried: the panel carries.
+#   0   -- --plan/--record/--mark-fixed/--promote: written. --carried: the panel carries.
 #          --recorded: every planned run was recorded, or there is no scope or
 #          ledger to check. --verdict: every blocking finding is closed, or
 #          panel/open-finding is below the block stage.
-#          --open-count: the count is printed.
+#          --open-count: the count is printed. --open-ids: the ids are
+#          printed, none when nothing is open. --escalated: the light seat's
+#          latest verdict returned escalate.
 #   1   -- --carried: something has to run, a blocking finding is unclosed,
 #          the working tree is dirty, or the scope is missing, stale,
 #          unreadable or has no carried results beside it. --recorded: a
 #          planned run wasn't recorded, or the keys can't be read. --verdict:
-#          a blocking finding is unclosed. --carried and --recorded exit
+#          a blocking finding is unclosed. --escalated: it didn't, or no
+#          light round is recorded. --carried and --recorded exit
 #          nothing else: a gate exit the template does not route would hold
 #          the state, and the safe answer to every doubt is "run the panel" or
 #          "record the round".
-#   2   -- --verdict and --open-count, for every doubt they have: a run the
-#          scope planned has no record, a seat of the panel has no verdict at
-#          all, the ledger is unreadable or has no `findings` key, the scope
-#          can't be read, panel/open-finding can't be resolved, or a usage
-#          error. 2 wins over 1: a verdict it can't compute holds the panel
+#   2   -- --verdict, --open-count, --open-ids and --escalated, for every doubt they
+#          have: a run the scope planned has no record, a seat of the panel
+#          has no verdict at all, the ledger is unreadable or has no
+#          `findings` key, the scope can't be read, panel/open-finding can't
+#          be resolved, an open finding whose id isn't 16 hex characters
+#          (--open-ids), or a usage error. 2 wins over 1: a verdict it can't compute holds the panel
 #          state, where a 1 would send the agent to a retry or an escalation
 #          on a guess.
 #   64  -- not a git repository, HEAD names no commit, or mktemp failed
@@ -316,14 +423,16 @@
 #          panel, breaks a rule above (a run, an answer, a finding's shape or
 #          severity, a rule id that isn't active, a decider event koto's log
 #          doesn't hold), or --mark-fixed names an id that is unknown, advisory
-#          or closed; or (--plan or --record) jq could not merge the result
+#          or closed, or --promote names one that is malformed, unknown,
+#          already blocking or closed, or gives an empty reason or one over
+#          1000 bytes; or (--plan or --record) jq could not merge the result
 #          into the ledger. A refused write leaves the ledger byte-identical
 #   66  -- a `koto context add` failed, or --record's `koto session dir`
 #          did; koto's own stderr says why
 #   67  -- a mode, panel or argument is missing or unrecognised
 #   68  -- --record only: HEAD moved since the panel's scope was planned, so
 #          the round's verdicts are about a commit that is no longer HEAD
-#   69  -- --record or --mark-fixed: the ledger changed while the write was
+#   69  -- --record, --mark-fixed or --promote: the ledger changed while the write was
 #          being built; nothing was stored
 #   127 -- jq is not on PATH
 #
@@ -362,33 +471,46 @@ session_dir() {
 MODE="${1:-}"
 PANEL="${2:-}"
 SESSION="${3:-}"
+# --due-items reads every panel the session recorded, so it takes no panel.
+if [ "$MODE" = "--due-items" ]; then
+    SESSION="${2:-}"
+    PANEL=""
+fi
 
 # The gate modes answer every doubt, usage errors included, with one exit: 1
-# for --carried and --recorded, 2 for --verdict and --open-count. See Exit
-# codes.
+# for --carried and --recorded, 2 for --verdict, --open-count and --open-ids.
+# See Exit codes.
 refuse() {
     # $1 exit code for the other modes, $2 message
     case "$MODE" in
         --carried|--recorded) echo "panel-scope: $2" >&2; exit 1 ;;
-        --verdict|--open-count) echo "panel-scope: $2" >&2; exit 2 ;;
+        --verdict|--open-count|--open-ids|--due-items|--escalated) echo "panel-scope: $2" >&2; exit 2 ;;
     esac
     die "$1" "$2"
 }
 
 case "$MODE" in
-    --plan|--carried|--recorded|--verdict|--open-count|--record|--mark-fixed) ;;
-    "") die 67 "missing mode: expected --plan, --carried, --recorded, --verdict, --open-count, --record or --mark-fixed" ;;
-    *)  die 67 "unrecognised mode [$MODE]: expected --plan, --carried, --recorded, --verdict, --open-count, --record or --mark-fixed" ;;
+    --plan|--carried|--recorded|--verdict|--open-count|--open-ids|--record|--mark-fixed|--promote|--due-items|--escalated) ;;
+    "") die 67 "missing mode: expected --plan, --carried, --recorded, --verdict, --open-count, --open-ids, --record, --mark-fixed, --promote, --due-items or --escalated" ;;
+    *)  die 67 "unrecognised mode [$MODE]: expected --plan, --carried, --recorded, --verdict, --open-count, --open-ids, --record, --mark-fixed, --promote, --due-items or --escalated" ;;
 esac
 
-case "$PANEL" in
-    scrutiny) SEATS="completeness justification intent" ;;
-    review)   SEATS="pragmatic architect maintainer" ;;
-    qa)       SEATS="tester" ;;
-    light)    SEATS="reviewer" ;;
-    "") refuse 67 "missing panel" ;;
-    *)  refuse 67 "unrecognised panel [$PANEL]: expected scrutiny, review, qa or light" ;;
-esac
+# seats_of <panel>: the panel's real seats, or nothing for a panel that isn't
+# one. --promote also asks it for the seats of the panel that raised a finding.
+seats_of() {
+    case "$1" in
+        scrutiny) echo "completeness justification intent" ;;
+        review)   echo "pragmatic architect maintainer" ;;
+        qa)       echo "tester" ;;
+        light)    echo "reviewer" ;;
+    esac
+}
+SEATS=""
+if [ "$MODE" != "--due-items" ]; then
+    [ -n "$PANEL" ] || refuse 67 "missing panel"
+    SEATS=$(seats_of "$PANEL")
+    [ -n "$SEATS" ] || refuse 67 "unrecognised panel [$PANEL]: expected scrutiny, review, qa or light"
+fi
 [ -n "$SESSION" ] || refuse 67 "missing session argument for $MODE"
 command -v jq >/dev/null || refuse 127 "jq not on PATH"
 
@@ -407,6 +529,24 @@ PLUGIN_ROOT_PS="$(cd "$(dirname "$0")/../../.." && pwd)"
 REGISTRY="$PLUGIN_ROOT_PS/scripts/rule-registry.sh"
 # shellcheck source=../../../scripts/lib/test-classify.sh
 . "$PLUGIN_ROOT_PS/scripts/lib/test-classify.sh" || refuse 64 "cannot load scripts/lib/test-classify.sh"
+# shellcheck source=../../../scripts/lib/default-merge.sh
+. "$PLUGIN_ROOT_PS/scripts/lib/default-merge.sh" || refuse 64 "cannot load scripts/lib/default-merge.sh"
+
+# range_same <commit> <path> <lines>: whether lines <lines> (n or a-b) of
+# <path> read the same at <commit> and at HEAD. Anything it can't read, or a
+# range it can't parse, is not the same.
+range_same() {
+    local a b
+    case "$3" in
+        ""|*[!0-9-]*|-*|*-|*-*-*) return 1 ;;
+    esac
+    a=$((10#${3%-*})) b=$((10#${3#*-}))
+    [ "$a" -ge 1 ] && [ "$a" -le "$b" ] || return 1
+    git show "$1:$2" > "$WORK/range_a" 2>>"$WORK/range.err" || return 1
+    git show "HEAD:$2" > "$WORK/range_b" 2>>"$WORK/range.err" || return 1
+    [ "$(wc -l < "$WORK/range_a")" -ge "$b" ] && [ "$(wc -l < "$WORK/range_b")" -ge "$b" ] || return 1
+    [ "$(sed -n "${a},${b}p" "$WORK/range_a")" = "$(sed -n "${a},${b}p" "$WORK/range_b")" ]
+}
 
 # The jq every mode that reads or writes findings shares: the shapes --record
 # accepts, a finding's id string, its status, whether it is closed, and the
@@ -425,7 +565,7 @@ def canon($panel; $kind; $name; $path; $summary):
      ($summary | tostring | gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" "))] | join("\n");
 def status:
     ({raised: "open", holds: "open", reverified: "reverified", dismissed: "dismissed",
-      fixed: "fixed", unverified: "unverified"})[(.records[-1].kind // "raised")] // "open";
+      fixed: "fixed", unverified: "unverified", promoted: "open"})[(.records[-1].kind // "raised")] // "open";
 # Closed: the latest record is a reverified or dismissed one that its writer
 # was allowed to write, naming a run the ledger holds as recorded. Checked when
 # read as well as when written, so a ledger edited by hand can not close a
@@ -439,12 +579,20 @@ def closed($runs):
                  or ($r.writer.kind == "decider" and .raiser.kind == "decider" and $r.writer.name == .raiser.name)))
            or ($r.kind == "dismissed" and $r.writer.kind == "reviewer" and .raiser.kind == "reviewer"
                and $r.writer.name == .raiser.name and (($r.reason // "") != "")));
+# The order the panels run in on the full path. --promote takes a finding of the
+# panel it names or of one before it; light runs alone, so it has no rank.
+def panel_rank: {scrutiny: 0, review: 1, qa: 2}[.];
+# The panel a finding'"'"'s latest promotion named, or null if it was never
+# promoted. A finding of an earlier panel promoted into the panel the run is at
+# counts as that panel'"'"'s too, so its gates block on it.
+def promoted_into: [(.records // [])[] | select(.kind == "promoted") | .into // empty] | last;
 # The panel'"'"'s blocking findings that are not closed, oldest round first: what
-# --verdict prints and --open-count counts.
+# --verdict prints and --open-count counts. They are the panel'"'"'s own and any
+# an earlier panel raised that were promoted into it.
 def open_blocking($panel):
     . as $l
     | [ ($l.findings // {}) | to_entries[] | .value
-        | select(type == "object" and .panel == $panel and .severity == "blocking")
+        | select(type == "object" and (.panel == $panel or promoted_into == $panel) and .severity == "blocking")
         | select(closed($l.runs // {}) | not) ]
     | sort_by([(.round // 0), (.raiser.name // ""), (.summary // "" | tostring)]);
 def bad_path:
@@ -460,6 +608,8 @@ def finding_problem($seat):
         "seat [\($seat)]: a finding has lines without a path, or malformed lines"
     elif (.rule_id // null) != null and ((.rule_id | type) != "string" or (.rule_id | test(rule_re) | not)) then
         "seat [\($seat)]: a finding has a malformed rule_id"
+    elif (.category // null) != null and (.category != "security" and .category != "correctness" and .category != "other") then
+        "seat [\($seat)]: a finding has a category that is not security, correctness or other"
     else empty end;
 def answer_problem($seat; $d; $l; $panel):
     . as $a
@@ -483,6 +633,22 @@ def answer_problem($seat; $d; $l; $panel):
       elif (.lines // null) != null and (((.path // "") == "") or ((.lines | tostring) | test(lines_re) | not)) then
           "seat [\($seat)]: an answer has lines without a path, or malformed lines"
       else empty end;
+# Every seat summary of the panel follows from the findings: a seat is
+# blocking exactly while it raised an unclosed blocking finding, and its
+# findings are the unclosed blocking ones it raised, in the shape
+# review-packet.sh expects of seat entries. A seat with no entry gets none.
+def seat_summaries($panel; $seats):
+    . as $L
+    | reduce ($seats | split(" "))[] as $s (.;
+        ("\($panel)/\($s)") as $k
+        | if (.seats[$k] // null) == null then . else
+            [ $L.findings[] | select(.panel == $panel and .raiser.kind == "reviewer" and .raiser.name == $s)
+              | select(.severity == "blocking" and (closed($L.runs // {}) | not)) ] as $open
+            | .seats[$k].findings = [ $open[] | {id, severity, summary}
+                + (if .location.path then {path: .location.path} else {} end)
+                + (if .location.lines then {lines: .location.lines} else {} end) ]
+            | .seats[$k].verdict = (if any($open[]; .severity == "blocking") then "blocking" else "passed" end)
+          end);
 # The decisions of a scope whose runs the ledger does not hold as recorded,
 # by seat. A decision with a run is recorded when the ledger holds that run;
 # one without (a scope written by hand or by an older script) when its seat
@@ -504,6 +670,53 @@ gate_ledger() {
     printf '%s' "$ledger" | jq -e 'type == "object" and ((.findings // null) | type) == "object"' >/dev/null \
         || refuse "$1" "$LEDGER is unreadable, or predates finding records: re-plan the panel as a full round"
 }
+
+# gate_unrecorded <exit> <what>: the runs $scope planned that $ledger doesn't
+# hold as recorded, space-separated, in $unrec; or refuse with <exit>, <what>
+# and jq's own first line of error. Both values reach jq from files: Linux caps
+# one argument at 128 KiB, and a long run's ledger passes that (shirabe#2372).
+unrec=""
+gate_unrecorded() {
+    local gt err
+    gt=$(mktemp -d) || refuse "$1" "$2: could not create a temporary directory"
+    printf '%s' "$scope" > "$gt/scope"
+    printf '%s' "$ledger" > "$gt/ledger"
+    if ! unrec=$(jq -nr --slurpfile sf "$gt/scope" --slurpfile lf "$gt/ledger" --arg panel "$PANEL" "$JQ_DEFS"'
+        ($sf[0]) as $s | ($lf[0]) as $l | unrecorded($s; $l; $panel) | join(" ")' 2>"$gt/err"); then
+        err=$(head -n 1 "$gt/err")
+        rm -rf "$gt"
+        refuse "$1" "$2: ${err:-jq exited non-zero with no message}"
+    fi
+    rm -rf "$gt"
+}
+
+# -------------------------------------------------------------- --escalated ---
+
+# light_review's light_escalate gate. Exit 0 when the light seat's latest
+# verdict (its `light/reviewer` entry, which every full light round rewrites
+# and a re-verifier round leaves alone) returned escalate, 1 when it didn't or
+# no light round is recorded, 2 when the ledger can't be read. The passed
+# routes need 1, so a run whose seat escalated can't leave at light: it holds
+# until review-level.sh raise lifts the ledger's level and the escalate route
+# takes it back to the level check.
+if [ "$MODE" = "--escalated" ]; then
+    [ "$PANEL" = light ] || refuse 2 "--escalated reads the light panel only, not [$PANEL]"
+    # Fail closed: only a ledger that doesn't exist reads as "no escalate". A
+    # koto read that fails holds the run (2) rather than opening the passed
+    # routes.
+    koto context exists "$SESSION" "$LEDGER"
+    rc=$?
+    case "$rc" in
+        0) ledger=$(koto context get "$SESSION" "$LEDGER") || refuse 2 "$LEDGER could not be read" ;;
+        1) exit 1 ;;
+        *) refuse 2 "koto context exists $LEDGER exited $rc" ;;
+    esac
+    [ -n "$ledger" ] || refuse 2 "$LEDGER is empty"
+    v=$(printf '%s' "$ledger" | jq -r 'if type == "object" then ((.seats // {})["light/reviewer"].escalate // false) | tostring else error("not an object") end') \
+        || refuse 2 "$LEDGER is unreadable"
+    [ "$v" = true ] && exit 0
+    exit 1
+fi
 
 # ---------------------------------------------------------------- --carried ---
 
@@ -545,19 +758,18 @@ if [ "$MODE" = "--recorded" ]; then
     [ -n "$scope" ] || exit 0
     ledger=$(ctx_get "$LEDGER")
     [ -n "$ledger" ] || exit 0
-    stale=$(jq -nr --argjson s "$scope" --argjson l "$ledger" --arg panel "$PANEL" "$JQ_DEFS"'
-        unrecorded($s; $l; $panel) | join(" ")' 2>/dev/null) \
-        || refuse 1 "could not read ${PANEL}_scope.json or $LEDGER"
-    [ -z "$stale" ] || refuse 1 "no run recorded this round for: $stale (run panel-scope.sh --record $PANEL)"
+    gate_unrecorded 1 "could not read ${PANEL}_scope.json or $LEDGER"
+    [ -z "$unrec" ] || refuse 1 "no run recorded this round for: $unrec (run panel-scope.sh --record $PANEL)"
     exit 0
 fi
 
-# ------------------------------------------------- --verdict and --open-count --
+# ------------------------------------ --verdict, --open-count and --open-ids --
 
-# The panel's pass, from the ledger's records, and the count of what blocks it.
-# Both hold (2) on a round that isn't fully recorded: a count read off a
-# half-recorded round would feed the retry budget a number no round produced.
-if [ "$MODE" = "--verdict" ] || [ "$MODE" = "--open-count" ]; then
+# The panel's pass, from the ledger's records, and the count and ids of what
+# blocks it. All three hold (2) on a round that isn't fully recorded: a count
+# or an id list read off a half-recorded round would feed the retry budget
+# something no round produced.
+if [ "$MODE" = "--verdict" ] || [ "$MODE" = "--open-count" ] || [ "$MODE" = "--open-ids" ]; then
     if [ "$MODE" = "--verdict" ]; then
         # The generic rule resolves before the ledger is read, so a registry
         # problem holds the gate whether or not a finding is open.
@@ -569,9 +781,7 @@ if [ "$MODE" = "--verdict" ] || [ "$MODE" = "--open-count" ]; then
     gate_ledger 2
     scope=$(ctx_get "${PANEL}_scope.json")
     if [ -n "$scope" ]; then
-        unrec=$(jq -nr --argjson s "$scope" --argjson l "$ledger" --arg panel "$PANEL" "$JQ_DEFS"'
-            unrecorded($s; $l; $panel) | join(" ")' 2>/dev/null) \
-            || refuse 2 "could not read ${PANEL}_scope.json against $LEDGER"
+        gate_unrecorded 2 "could not read ${PANEL}_scope.json against $LEDGER"
         [ -z "$unrec" ] \
             || refuse 2 "no run recorded since ${PANEL}_scope.json was planned for: $unrec (run panel-scope.sh --record $PANEL)"
     fi
@@ -585,6 +795,14 @@ if [ "$MODE" = "--verdict" ] || [ "$MODE" = "--open-count" ]; then
         || refuse 2 "could not read the findings in $LEDGER"
     if [ "$MODE" = "--open-count" ]; then
         printf '%s' "$open" | jq 'length'
+        exit 0
+    fi
+    if [ "$MODE" = "--open-ids" ]; then
+        # Every id is checked before any is printed, so a caller never reads
+        # a partial list as the round's.
+        printf '%s' "$open" | jq -e 'all(.[]; (.id | type) == "string" and (.id | test("^[0-9a-f]{16}$")))' >/dev/null \
+            || refuse 2 "an unclosed finding of $PANEL in $LEDGER has no id of 16 hex characters"
+        printf '%s' "$open" | jq -r '.[].id'
         exit 0
     fi
     [ "$(printf '%s' "$open" | jq 'length')" != 0 ] || exit 0
@@ -653,6 +871,10 @@ if [ -z "$LEDGER_JSON" ] || ! printf '%s' "$LEDGER_JSON" | jq -e 'type == "objec
     [ -n "$LEDGER_JSON" ] && echo "panel-scope: $LEDGER is unreadable; starting a new ledger" >&2
     LEDGER_JSON='{"rev": 0, "seats": {}, "findings": {}, "history": []}'
 fi
+# The ledger as jq reads it beside another input: with --slurpfile from this
+# file, or on stdin, never as an argument. Linux caps one argument at 128 KiB,
+# and a long run's ledger passes that (shirabe#2372).
+printf '%s' "$LEDGER_JSON" > "$WORK/ledger.json" || die 64 "could not write the ledger to a temporary file"
 
 put() {
     # $1 key, $2 file
@@ -672,7 +894,10 @@ store_ledger() {
 }
 
 # edited_tests: the unit's edited test paths on stdout, one per line, as
-# scripts/lib/test-classify.sh's test_classify_unit labels them: from
+# scripts/lib/test-classify.sh's test_classify_unit labels them, and the same
+# tests with their blob at HEAD (or `deleted`) as `<path>\t<content>` rows in
+# $WORK/tc_edited, the content a judgment is keyed by. TC_BASE is left at the
+# base it classified from, the one review-packet.sh shows hunks from. From
 # impl_base (else the merge-base with origin's default branch, else with local
 # main, the order review-packet.sh takes, so the round asks for what the packet
 # listed) to HEAD, with the session's stored rules copy (else the shipped
@@ -695,16 +920,126 @@ edited_tests() {
     if [ -z "$base" ] && git rev-parse --verify -q "refs/heads/main^{commit}" >/dev/null; then
         base=$(git merge-base HEAD main 2>>"$WORK/tc.err") || base=""
     fi
-    [ -n "$base" ] || die 65 "no base to tell the change's edited tests by (no impl_base and no merge-base), so the round's test_edits can't be checked"
+    [ -n "$base" ] || refuse 65 "no base to tell the change's edited tests by (no impl_base and no merge-base), so the round's test_edits can't be checked"
+    TC_BASE=$base
+    : > "$WORK/tc_edited"
+    ctx_get red_first.json > "$WORK/tc_red"
+    OBS_CONTENT=$(obs_content "$WORK/tc_red") \
+        || refuse 65 "red_first.json does not parse, so the observation pair can't be read"
+    : > "$WORK/tc_obs"
+    [ -z "$OBS_CONTENT" ] || printf 'observation\t%s\n' "$OBS_CONTENT" > "$WORK/tc_obs"
+    cp "$WORK/tc_obs" "$WORK/tc_items"
     ctx_get review_level_rules.tsv > "$WORK/tc_rules"
     [ -s "$WORK/tc_rules" ] || cp "$PLUGIN_ROOT_PS/skills/work-on/references/review-level-rules.tsv" "$WORK/tc_rules" \
-        || die 65 "no rules file to tell test files by"
+        || refuse 65 "no rules file to tell test files by"
     awk -F '\t' '$1 == "class" && $2 == "test" && $3 != "" { f = 1 } END { exit !f }' "$WORK/tc_rules" || return 0
-    ctx_get red_first.json > "$WORK/tc_red"
     test_classify_unit "$base" "$HEAD" "$WORK/tc_rules" "$WORK/tc_red" > "$WORK/tc_rows" 2>"$WORK/tc.err" \
-        || die 65 "could not classify the change's test files: $(head -n 1 "$WORK/tc.err")"
-    awk -F '\t' '$1 == "edited" { print $2 }' "$WORK/tc_rows"
+        || refuse 65 "could not classify the change's test files: $(head -n 1 "$WORK/tc.err")"
+    awk -F '\t' -v OFS='\t' '$1 == "edited" { print $2, $3 }' "$WORK/tc_rows" > "$WORK/tc_edited"
+    cat "$WORK/tc_edited" "$WORK/tc_obs" > "$WORK/tc_items"
+    cut -f 1 "$WORK/tc_edited"
 }
+TC_BASE=""
+OBS_CONTENT=""
+
+# obs_content <red-first-record-file>: the observation pair's content, the
+# item `observation` is judged by: `<before digest>/<after digest>`, printed
+# only when both observations are recorded (a pair a seat can judge). Nothing
+# for an empty record or one without a complete pair; status 1 when the record
+# doesn't parse, which every caller refuses on, since a pair that can't be
+# read can't be called judged.
+obs_content() {
+    [ -s "$1" ] || return 0
+    jq -r 'if type != "object" then error("not an object") else . end
+        | (.observations // {}) as $o
+        | if ($o | type) != "object" then empty
+          elif (($o.before.digest? // null) | type) == "string" and (($o.after.digest? // null) | type) == "string"
+               and ($o.before.digest | test("^[0-9a-f]{4,64}$")) and ($o.after.digest | test("^[0-9a-f]{4,64}$"))
+          then "\($o.before.digest)/\($o.after.digest)" else empty end' "$1" 2>/dev/null || return 1
+}
+
+# due_items <panel> <ledger-file> <out-file>: the panel's edited tests that are
+# due, as `<path>\t<content>` rows in <out-file>, from the rows edited_tests
+# left in $WORK/tc_edited. A test is due when no judgment of the panel counts
+# at its content now. A judgment counts when it is in `.judgments[<panel>]`
+# with that item and content, its run is one a round of the panel planned (a
+# decision in the panel's history names it) and the ledger holds as recorded
+# for the panel, and its judged_at is a 40-hex commit that is an ancestor of
+# HEAD. One such judgment is enough, whichever seat or re-verifier made it.
+due_items() {
+    local panel="$1" lf="$2" out="$3" tab p c j ok
+    tab=$(printf '\t')
+    : > "$out"
+    jq -r --arg p "$panel" '
+        . as $l
+        | [ ($l.history // [])[] | select(type == "object" and .panel == $p)
+            | (.decisions // [])[] | .run? // empty | strings ] as $planned
+        | (($l.judgments // {})[$p] // [])[]
+        | select(type == "object" and (.item | type) == "string" and (.content | type) == "string"
+                 and (.judged_at | type) == "string" and (.judged_at | test("^[0-9a-f]{40}$"))
+                 and (.run | type) == "string")
+        | .run as $r
+        | select(($planned | index($r)) != null
+                 and (($l.runs // {})[$r].recorded // false) == true
+                 and (($l.runs // {})[$r].panel // "") == $p)
+        | "\(.item)\t\(.content)\t\(.judged_at)"' "$lf" > "$WORK/judged" 2>/dev/null \
+        || refuse 65 "could not read the judgments in $LEDGER"
+    while IFS="$tab" read -r p c; do
+        [ -n "$p" ] || continue
+        ok=""
+        P="$p" C="$c" awk -F '\t' '$1 == ENVIRON["P"] && $2 == ENVIRON["C"] { print $3 }' "$WORK/judged" > "$WORK/judged.at"
+        while IFS= read -r j; do
+            if git merge-base --is-ancestor "$j" HEAD 2>/dev/null; then ok=1; break; fi
+        done < "$WORK/judged.at"
+        [ -n "$ok" ] || printf '%s\t%s\n' "$p" "$c" >> "$out"
+    done < "$WORK/tc_items"
+}
+
+# ---------------------------------------------------------------- --due-items
+
+# What the counting gates hold on, read from the panels' record: for every
+# panel with a recorded seat, each edited test due for it (no judgment of the
+# panel counts at its content now, see due_items) and each with an open
+# blocking review/test-edit-weakens finding of the panel, and the observation
+# pair, as item `observation`, when it is due or the panel has an open
+# blocking review/observation-not-shown finding. One tab-separated
+# `<item>\t<due|weakens|not shown>\t<panel>` line each, sorted. Exit 0 with nothing
+# printed when nothing is due or adverse (and when no panel has recorded), 1
+# when something is, 2 when the record or the unit's tests can't be read.
+if [ "$MODE" = "--due-items" ]; then
+    ledger=""
+    if koto context exists "$SESSION" "$LEDGER"; then
+        ledger=$(koto context get "$SESSION" "$LEDGER") || refuse 2 "could not read $LEDGER"
+        [ -n "$ledger" ] || refuse 2 "$LEDGER is empty"
+    fi
+    [ -n "$ledger" ] || exit 0
+    printf '%s' "$ledger" > "$WORK/due.ledger"
+    panels=$(jq -r 'if type != "object" then error("not an object") else . end
+        | [(.seats // {}) | keys[] | split("/")[0]
+           | select(. == "scrutiny" or . == "review" or . == "qa" or . == "light")] | unique | .[]' \
+        "$WORK/due.ledger" 2>/dev/null) || refuse 2 "$LEDGER is unreadable"
+    [ -n "$panels" ] || exit 0
+    edited_tests > /dev/null
+    : > "$WORK/due.out"
+    for p in $panels; do
+        due_items "$p" "$WORK/due.ledger" "$WORK/due.rows"
+        awk -F '\t' -v OFS='\t' -v p="$p" '{ print $1, "due", p }' "$WORK/due.rows" >> "$WORK/due.out"
+        jq -r --arg p "$p" "$JQ_DEFS"'
+            open_blocking($p)[] | select((.rule_id // "") == "review/test-edit-weakens")
+            | .location.path // empty | strings' "$WORK/due.ledger" > "$WORK/due.weak" 2>/dev/null \
+            || refuse 2 "could not read the findings in $LEDGER"
+        awk -v OFS='\t' -v p="$p" 'NF { print $0, "weakens", p }' "$WORK/due.weak" >> "$WORK/due.out"
+        # A seat's not_shown judgment of the observation pair is a blocking
+        # finding with no path; it holds the pair while it is open.
+        jq -r --arg p "$p" "$JQ_DEFS"'
+            [open_blocking($p)[] | select((.rule_id // "") == "review/observation-not-shown")] | length' \
+            "$WORK/due.ledger" > "$WORK/due.ns" 2>/dev/null || refuse 2 "could not read the findings in $LEDGER"
+        [ "$(cat "$WORK/due.ns")" = 0 ] || printf 'observation\tnot shown\t%s\n' "$p" >> "$WORK/due.out"
+    done
+    [ -s "$WORK/due.out" ] || exit 0
+    LC_ALL=C sort -u "$WORK/due.out"
+    exit 1
+fi
 
 # ---------------------------------------------------------------- --mark-fixed
 
@@ -745,6 +1080,70 @@ if [ "$MODE" = "--mark-fixed" ]; then
     exit 0
 fi
 
+# ---------------------------------------------------------------- --promote ---
+
+# The agent's record that an advisory finding is blocking after all, with the
+# reason: a later whole read of the diff confirmed a defect the round recorded
+# only as advisory, say because its seats read a cut packet. The finding
+# becomes blocking and gets a `promoted` record by writer `agent`; it is open,
+# so --verdict fails the panel and the run goes back to implementation, and a
+# fix then takes --mark-fixed and a re-verifier like any blocking finding. A
+# promotion only makes the panel stricter: it closes nothing and passes no
+# seat. The round planned at this HEAD no longer stands (see --plan).
+#
+# <panel> is the panel the run is at, the one whose gate has to block. The
+# finding may be that panel's or an earlier one's (scrutiny, then review, then
+# qa): a run at review whose defect is held as a scrutiny advisory promotes it
+# with `--promote review`. The record names the panel it was promoted into, and
+# that panel's gates count the finding as its own (open_blocking), so
+# review_verdict blocks and the run goes back to implementation. The finding
+# stays its raising panel's: --mark-fixed names that panel, and that panel's
+# re-verifier closes it when the run walks back through. Refuses (65) a
+# malformed id, an id the ledger doesn't hold, a later panel's finding or one
+# of a panel with no place in that order (light), a finding that is already
+# blocking or is closed, and a reason that is empty or over 1000 bytes, all
+# before anything is written.
+if [ "$MODE" = "--promote" ]; then
+    [ $# -eq 5 ] || die 67 "--promote needs one finding id and a reason: --promote <panel> <session> <id> <reason>"
+    id=$4
+    reason=$5
+    case "$id" in
+        *[!0-9a-f]*|"") die 65 "finding id [$id] is not 16 lowercase hex characters" ;;
+    esac
+    [ "${#id}" -eq 16 ] || die 65 "finding id [$id] is not 16 lowercase hex characters"
+    problem=$(printf '%s' "$LEDGER_JSON" | jq -r --arg panel "$PANEL" --arg id "$id" --arg reason "$reason" "$JQ_DEFS"'
+        . as $l
+        | ($l.findings // {})[$id] as $f
+        | if $f == null then "the \($panel) ledger holds no finding [\($id)]"
+          elif $f.panel != $panel
+               and (($f.panel | panel_rank) == null or ($panel | panel_rank) == null
+                    or ($f.panel | panel_rank) >= ($panel | panel_rank))
+          then "finding [\($id)] is the \($f.panel) panel'"'"'s, which does not run before \($panel)"
+          elif $f.severity == "blocking" then "finding [\($id)] is already blocking"
+          elif $f.severity != "advisory" then "finding [\($id)] has no severity a promotion can raise"
+          elif ($f | closed($l.runs // {})) then "finding [\($id)] is closed"
+          elif ($reason | gsub("\\s"; "")) == "" then "a promotion needs a reason"
+          elif ($reason | utf8bytelength) > 1000 then "the reason is over 1000 bytes"
+          else empty end') || die 65 "could not read $LEDGER"
+    [ -z "$problem" ] || die 65 "$problem"
+    ROUND_NO=$(printf '%s' "$LEDGER_JSON" | jq --arg p "$PANEL" '[(.history // [])[] | select(.panel == $p) | .round] | max // 1')
+    # The raising seat's summary is its own panel's, which is not $PANEL when
+    # the finding came from an earlier panel.
+    FPANEL=$(printf '%s' "$LEDGER_JSON" | jq -r --arg id "$id" '.findings[$id].panel') \
+        || die 65 "could not read $LEDGER"
+    printf '%s' "$LEDGER_JSON" | jq --arg panel "$PANEL" --arg fpanel "$FPANEL" --arg fseats "$(seats_of "$FPANEL")" \
+        --arg head "$HEAD" --argjson round "$ROUND_NO" --arg id "$id" --arg reason "$reason" "$JQ_DEFS"'
+        .rev = ((.rev // 0) + 1)
+        | .rev as $rev
+        | .findings[$id].severity = "blocking"
+        | .findings[$id].records += [{kind: "promoted", writer: {kind: "agent", name: "work-on"},
+                                      round: $round, commit: $head, rev: $rev, reason: $reason, into: $panel}]
+        | seat_summaries($fpanel; $fseats)' > "$WORK/ledger" \
+        || die 65 "could not write the promoted record"
+    store_ledger "$WORK/ledger"
+    exit 0
+fi
+
 # ---------------------------------------------------------------- --record ----
 
 # The round file is checked whole before anything is written, the new ledger
@@ -759,6 +1158,9 @@ if [ "$MODE" = "--record" ]; then
     if [ -n "$SCOPE_JSON" ] && ! printf '%s' "$SCOPE_JSON" | jq -e 'type == "object"' >/dev/null; then
         die 65 "${PANEL}_scope.json is unreadable"
     fi
+    # The scope lists every open finding, so it grows with the run as the
+    # ledger does: jq reads it from this file, as `null` when there is none.
+    printf '%s' "${SCOPE_JSON:-null}" > "$WORK/scope.json" || die 64 "could not write the scope to a temporary file"
     scope_head=$(printf '%s' "${SCOPE_JSON:-{\}}" | jq -r '.head // empty')
     [ -z "$scope_head" ] || [ "$scope_head" = "$HEAD" ] \
         || die 68 "HEAD moved since ${PANEL}_scope.json was planned at $scope_head; tick koto without evidence to re-plan, then run the round again"
@@ -771,9 +1173,10 @@ if [ "$MODE" = "--record" ]; then
     # recorded. The checks need the scope (which runs were planned, which ids
     # each run may answer) and the ledger (which runs are already recorded,
     # which ids exist).
-    problems=$(jq -r --argjson scope "${SCOPE_JSON:-null}" --argjson l "$LEDGER_JSON" \
+    problems=$(jq -r --slurpfile scopef "$WORK/scope.json" --slurpfile lf "$WORK/ledger.json" \
         --arg panel "$PANEL" --arg seats "$SEATS" "$JQ_DEFS"'
-        ($seats | split(" ")) as $real
+        ($scopef[0]) as $scope | ($lf[0]) as $l
+        | ($seats | split(" ")) as $real
         | (($scope // {}).decisions // []) as $decs
         | [ .[] | . as $e
             | if (.decider? != null) then
@@ -808,7 +1211,11 @@ if [ "$MODE" = "--record" ]; then
                     (if ($e.answers // []) | type != "array" then "seat [\($seat)]: answers is not an array"
                      elif ($e.answers // [] | length) > 50 then "seat [\($seat)]: more than 50 answers"
                      else ($e.answers // [])[] | answer_problem($seat; $d; $l; $panel) end),
-                    (if ($e.cited // []) | type != "array" then "seat [\($seat)]: cited is not an array" else empty end) )
+                    (if ($e.cited // []) | type != "array" then "seat [\($seat)]: cited is not an array" else empty end),
+                    (if ($e.escalate // null) == null then empty
+                     elif ($e.escalate | type) != "boolean" then "seat [\($seat)]: escalate is not true or false"
+                     elif $e.escalate and ($panel != "light" or $seat != "reviewer") then "seat [\($seat)]: only the reviewer of the light panel returns escalate"
+                     else empty end) )
               end ]
         + ( [ .[] | select(.run? != null) | .run ] | group_by(.) | map(select(length > 1) | "run [\(.[0])] appears twice in the round file") )
         | .[]' "$ROUND_FILE" 2>"$WORK/jq.err") || die 65 "could not read round file [$ROUND_FILE]: $(head -n 1 "$WORK/jq.err")"
@@ -843,6 +1250,70 @@ if [ "$MODE" = "--record" ]; then
           end' "$ROUND_FILE" 2>"$WORK/jq.err") \
         || die 65 "could not read the test_edits in round file [$ROUND_FILE]: $(head -n 1 "$WORK/jq.err")"
     [ -z "$problems" ] || die 65 "round file [$ROUND_FILE] refused, rule review/test-edit-judgment: $(head -n 5 <<<"$problems" | paste -sd ';' -)"
+
+    # The re-verifier judges exactly the due items its decision lists: each
+    # one corrects or weakens, and nothing else. A round whose re-verifier
+    # misses one, or judges one it wasn't given, is refused whole, so the item
+    # stays due.
+    problems=$(jq -r --slurpfile scopef "$WORK/scope.json" '
+        ($scopef[0]) as $scope
+        | ([(($scope // {}).decisions // [])[] | select(.seat == "reverifier")][0] // {}) as $d
+        | [($d.due_items // [])[] | .item? // empty | strings | select(. != "observation")] as $D
+        | .[] | select(.seat? == "reverifier") | . as $e
+        | if (.test_edits // []) | type != "array" then "the reverifier: test_edits is not an array"
+          else
+            ( (.test_edits // [])[]
+              | if type != "object" then "the reverifier: a test_edits entry is not an object"
+                elif (.path | type) != "string" or .path == "" then "the reverifier: a test_edits entry has no path"
+                elif (.path as $tp | $D | index($tp)) == null then "the reverifier judged [\(.path)], which its decision did not list as due"
+                elif (.judgment != "corrects" and .judgment != "weakens") then
+                    "the reverifier: the judgment of [\(.path)] is not corrects or weakens"
+                elif (.reason // "") != "" and ((.reason | type) != "string" or (.reason | utf8bytelength) > 1000) then
+                    "the reverifier: the reason for [\(.path)] is not a string of at most 1000 bytes"
+                else empty end ),
+            ( $D[] as $p
+              | select([($e.test_edits // [])[] | select(type == "object" and .path == $p)] | length == 0)
+              | "the reverifier did not judge the due test [\($p)] as corrects or weakens" ),
+            ( [(.test_edits // [])[] | select(type == "object") | .path] | group_by(.) | map(select(length > 1))[]
+              | "the reverifier judged [\(.[0])] twice" )
+          end' "$ROUND_FILE" 2>"$WORK/jq.err") \
+        || die 65 "could not read the reverifier's test_edits in round file [$ROUND_FILE]: $(head -n 1 "$WORK/jq.err")"
+    [ -z "$problems" ] || die 65 "round file [$ROUND_FILE] refused, rule review/test-edit-judgment: $(head -n 5 <<<"$problems" | paste -sd ';' -)"
+
+    # The observation pair, when the unit has a complete one: every real seat
+    # that ran judges it `shown` or `not_shown` in its `observations`, and the
+    # re-verifier judges it exactly when its decision lists `observation` as
+    # due. A round that misses a judgment, or judges a pair the unit doesn't
+    # have or the re-verifier wasn't given, is refused whole, so the pair
+    # stays due.
+    problems=$(jq -r --arg obs "$OBS_CONTENT" --arg seats "$SEATS" --slurpfile scopef "$WORK/scope.json" '
+        def obs_problem($who):
+            if type != "object" then "\($who): observations is not an object"
+            elif (.judgment != "shown" and .judgment != "not_shown") then
+                "\($who): the observation pair'"'"'s judgment is not shown or not_shown"
+            elif (.reason // "") != "" and ((.reason | type) != "string" or (.reason | utf8bytelength) > 1000) then
+                "\($who): the reason for the observation pair is not a string of at most 1000 bytes"
+            else empty end;
+        ($scopef[0]) as $scope
+        | ([(($scope // {}).decisions // [])[] | select(.seat == "reverifier")][0] // {}) as $d
+        | (any(($d.due_items // [])[]; (.item? // "") == "observation")) as $due
+        | ($seats | split(" ")) as $real
+        | .[] | select((.seat? | type) == "string") | . as $e
+        | ($e.observations // null) as $o
+        | if ($real | index($e.seat)) != null then
+            if $obs == "" then
+              (if $o != null then "seat [\($e.seat)] judged an observation pair, but the unit has no complete pair" else empty end)
+            elif $o == null then "seat [\($e.seat)] did not judge the observation pair as shown or not_shown"
+            else ($o | obs_problem("seat [\($e.seat)]")) end
+          elif $e.seat == "reverifier" then
+            if $due and $obs != "" then
+              (if $o == null then "the reverifier did not judge the due observation pair as shown or not_shown"
+               else ($o | obs_problem("the reverifier")) end)
+            elif $o != null then "the reverifier judged the observation pair, which its decision did not list as due"
+            else empty end
+          else empty end' "$ROUND_FILE" 2>"$WORK/jq.err") \
+        || die 65 "could not read the observations in round file [$ROUND_FILE]: $(head -n 1 "$WORK/jq.err")"
+    [ -z "$problems" ] || die 65 "round file [$ROUND_FILE] refused, the observation pair's judgment: $(head -n 5 <<<"$problems" | paste -sd ';' -)"
 
     # A decider entry is accepted only when koto's own log holds the event it
     # names, and each event backs one entry: the log is koto's to write, so a
@@ -935,18 +1406,71 @@ if [ "$MODE" = "--record" ]; then
 
     # A seat that judged an edited test `weakens` raised a blocking finding on
     # it, under rule review/test-edit-weakens; it is recorded and closed like
-    # any other finding of that seat.
-    jq --rawfile edited "$WORK/edited_tests" --arg seats "$SEATS" '
+    # any other finding of that seat. The re-verifier's `weakens` is raised by
+    # fix-review in this panel, the way its other findings are.
+    # A `not_shown` judgment of the observation pair is a blocking finding the
+    # same way, under rule review/observation-not-shown, with no path.
+    jq --rawfile edited "$WORK/edited_tests" --arg seats "$SEATS" --arg obs "$OBS_CONTENT" '
         ($edited | split("\n") | map(select(. != ""))) as $E
-        | ($seats | split(" ")) as $real
+        | ($seats | split(" ") + ["reverifier"]) as $real
         | map(if (.seat? | type) == "string" and (.seat as $s | $real | index($s)) != null then
                 .findings = ((.findings // [])
                     + [ (.test_edits // [])[] | select(.judgment == "weakens" and (.path as $p | $E | index($p)) != null)
                         | {severity: "blocking", path: .path, rule_id: "review/test-edit-weakens",
                            summary: ("the edit to " + .path + " weakens the test"
+                                     + (if (.reason // "") != "" then ": " + (.reason | .[0:800]) else "" end))} ]
+                    + [ (.observations // null) | select($obs != "" and type == "object" and .judgment == "not_shown")
+                        | {severity: "blocking", rule_id: "review/observation-not-shown",
+                           summary: ("the observation pair does not show the fix"
                                      + (if (.reason // "") != "" then ": " + (.reason | .[0:800]) else "" end))} ])
               else . end)' "$ROUND_FILE" > "$WORK/round.judged" || die 65 "could not add the test-edit findings"
     mv "$WORK/round.judged" "$WORK/round"
+
+    # Each judgment of an edited test, keyed by the test's content at HEAD, for
+    # `.judgments[<panel>]`: what --due-items and --plan read to tell whether
+    # the panel has judged a test as it is now. A seat's judgments are of the
+    # unit's edited tests, the re-verifier's of the due items its decision
+    # listed. A test whose hunks the packet cut (test_hunks_cut, the same
+    # question review-packet.sh asks) counts as judged only when the judging
+    # entry cites its path: the seat read the file itself. Otherwise the seat
+    # entry keeps its judgment but the panel's list doesn't, so the test stays
+    # due.
+    jq -r '
+        [((. // {}).decisions // [])[] | select(.seat == "reverifier")][0] // {}
+        | (.due_items // [])[] | .item? // empty | strings' "$WORK/scope.json" > "$WORK/due_list" \
+        || die 65 "could not read the reverifier's due items"
+    : > "$WORK/cut_seats"
+    : > "$WORK/cut_rev"
+    grep -vx 'observation' "$WORK/due_list" > "$WORK/due_tests" || :
+    if [ -n "$TC_BASE" ]; then
+        test_hunks_cut "$TC_BASE" "$HEAD" "$WORK/edited_tests" > "$WORK/cut_seats"
+        test_hunks_cut "$TC_BASE" "$HEAD" "$WORK/due_tests" > "$WORK/cut_rev"
+    fi
+    jq -c --rawfile tce "$WORK/tc_edited" --rawfile cs "$WORK/cut_seats" --rawfile cr "$WORK/cut_rev" \
+        --rawfile due "$WORK/due_list" --arg seats "$SEATS" --arg head "$HEAD" --arg obs "$OBS_CONTENT" '
+        def lines_of: split("\n") | map(select(. != ""));
+        ($tce | lines_of | map(split("\t") | {key: .[0], value: .[1]}) | from_entries) as $C
+        | ($cs | lines_of) as $CS | ($cr | lines_of) as $CR | ($due | lines_of) as $D
+        | ($seats | split(" ")) as $real
+        | [ .[] | select((.seat? | type) == "string") | . as $e
+            | select(($real | index($e.seat)) != null or $e.seat == "reverifier")
+            | (if $e.seat == "reverifier" then $CR else $CS end) as $cut
+            | ($e.test_edits // [])[] | select(type == "object") | . as $t
+            | select(($C[$t.path] // null) != null)
+            | select($e.seat != "reverifier" or ($D | index($t.path)) != null)
+            | select(($cut | index($t.path)) == null
+                     or any(($e.cited // [])[]; type == "object" and .path == $t.path))
+            | {item: $t.path, content: $C[$t.path], judgment: $t.judgment, by: $e.seat,
+               run: $e.run, judged_at: $head} ]
+        # The observation pair, keyed by its two digests: a judgment by a real
+        # seat, or by the re-verifier when its decision listed the pair.
+        + [ .[] | select((.seat? | type) == "string") | . as $e
+            | select($obs != "")
+            | select(($real | index($e.seat)) != null or ($e.seat == "reverifier" and ($D | index("observation")) != null))
+            | ($e.observations // null) | select(type == "object")
+            | {item: "observation", content: $obs, judgment: .judgment, by: $e.seat,
+               run: $e.run, judged_at: $head} ]' "$WORK/round" > "$WORK/judgments" \
+        || die 65 "could not build the round's judgments"
 
     # The id of every finding raised this round: a hash of panel, raiser kind
     # and name, path and whitespace-collapsed summary. jq builds the string and
@@ -965,8 +1489,9 @@ if [ "$MODE" = "--record" ]; then
         id=$(printf '%s' "$c" | jq -j '.canon' | git hash-object --stdin) || die 65 "git hash-object failed"
         printf '%s' "$c" | jq -c --arg id "${id:0:16}" '{i, j, id: $id, canon}' >> "$WORK/ids"
     done < "$WORK/canon"
-    problems=$(jq -rs --argjson l "$LEDGER_JSON" '
-        ( group_by(.i) | map(group_by(.id) | map(select(length > 1) | "two findings of one run share id \(.[0].id): word their summaries apart")) | flatten[] ),
+    problems=$(jq -rs --slurpfile lf "$WORK/ledger.json" '
+        ($lf[0]) as $l
+        | ( group_by(.i) | map(group_by(.id) | map(select(length > 1) | "two findings of one run share id \(.[0].id): word their summaries apart")) | flatten[] ),
         ( .[] | . as $f | ($l.findings // {})[$f.id] // null | select(. != null and .canon != $f.canon)
           | "finding id \($f.id) collides with a different finding already in the ledger" )' "$WORK/ids")
     [ -z "$problems" ] || die 65 "round file [$ROUND_FILE] refused: $(head -n 3 <<<"$problems" | paste -sd ';' -)"
@@ -974,21 +1499,37 @@ if [ "$MODE" = "--record" ]; then
     # A seat's earlier citations carry forward, but their line ranges are in
     # the numbering of the commit it judged then. Where the file has changed
     # since, the range no longer names the same code, so only the path is
-    # carried: coarser, never wrong.
+    # carried: coarser, never wrong. A merge of the default branch made since
+    # is folded into that commit first, as changed_lines does, so the files
+    # only the merge changed don't count as moved for that alone. A range in
+    # one of them is still coarsened unless its lines read the same at both
+    # commits: main may have shifted the numbering above it.
     : > "$WORK/moved"
     for s in $(jq -r '.[] | .seat? // empty' "$ROUND_FILE"); do
         old=$(printf '%s' "$LEDGER_JSON" | jq -r --arg k "$PANEL/$s" '.seats[$k].judged_at // empty')
         [ -n "$old" ] || continue
         if git rev-parse --verify -q "${old}^{commit}" >/dev/null; then
-            git diff --no-renames --name-only "$old" HEAD | jq -R --arg s "$s" '{seat: $s, path: .}'
+            fold_default_merge "$old"
+            git diff --no-renames --name-only "$FOLDED_BASE" HEAD > "$WORK/own_moved"
+            jq -R --arg s "$s" '{seat: $s, path: .}' "$WORK/own_moved"
+            if [ "$FOLDED_BASE" != "$old" ]; then
+                git diff --no-renames --name-only "$old" HEAD | grep -vxF -f "$WORK/own_moved" > "$WORK/merge_moved"
+                printf '%s' "$LEDGER_JSON" | jq -r --arg k "$PANEL/$s" \
+                    '(.seats[$k].cited // [])[] | select((.path | type) == "string" and .lines != null) | [.path, (.lines | tostring)] | @tsv' \
+                | while IFS=$'\t' read -r p l; do
+                    grep -qxF -- "$p" "$WORK/merge_moved" || continue
+                    range_same "$old" "$p" "$l" || jq -n --arg s "$s" --arg p "$p" '{seat: $s, path: $p}'
+                done
+            fi
         else
             jq -n --arg s "$s" '{seat: $s, path: "*"}'
         fi >> "$WORK/moved"
     done
     ROUND_NO=$(printf '%s' "$LEDGER_JSON" | jq --arg p "$PANEL" '[(.history // [])[] | select(.panel == $p) | .round] | max // 1')
     printf '%s' "$LEDGER_JSON" | jq --arg panel "$PANEL" --arg head "$HEAD" --arg ac "$AC_SHA" \
-        --arg seats "$SEATS" --argjson round "$ROUND_NO" --argjson scope "${SCOPE_JSON:-null}" \
+        --arg seats "$SEATS" --argjson round "$ROUND_NO" \
         --slurpfile entries "$ROUND_FILE" --slurpfile ids "$WORK/ids" --slurpfile moved "$WORK/moved" \
+        --slurpfile judg "$WORK/judgments" \
         --rawfile events "$WORK/decider_events" "$JQ_DEFS"'
         def norm: map(select(.path | type == "string")
                       | {path} + (if .lines then {lines: (.lines | tostring)} else {} end));
@@ -1012,6 +1553,7 @@ if [ "$MODE" = "--record" ]; then
                    severity: $f.severity, round: $round, raiser: $raiser, run: $run,
                    location: loc($f), summary: $f.summary, records: []}
                   + (if ($f.rule_id // "") != "" then {rule_id: $f.rule_id} else {} end)
+                  + (if ($f.category // "") != "" then {category: $f.category} else {} end)
                 else
                   $old
                   | .severity = (if .severity == "blocking" or $f.severity == "blocking" then "blocking" else "advisory" end)
@@ -1026,6 +1568,8 @@ if [ "$MODE" = "--record" ]; then
         | .findings = (.findings // {})
         | .runs = (.runs // {})
         | .decider_events = ((.decider_events // []) + ($events | split("\n") | map(select(. != ""))))
+        | .judgments = (.judgments // {})
+        | .judgments[$panel] = ((.judgments[$panel] // []) + $judg[0])
         | reduce ($E | to_entries[]) as $x (.;
             $x.key as $i | $x.value as $e
             | if $e.decider? != null then
@@ -1067,34 +1611,37 @@ if [ "$MODE" = "--record" ]; then
                     | .seats[$k] = ((.seats[$k] // {}) + {
                         panel: $panel, seat: $seat, judged_at: $head, rev: .rev, ac_sha: $ac,
                         test_edits: [($e.test_edits // [])[] | {path, judgment}],
+                        escalate: ($e.escalate == true),
                         cited: ($old_cited + (($e.cited // []) | norm) | unique),
                         finding_locations: ($old_locs
                             + ([($e.findings // [])[] | select(.path) | {path, lines}] | norm) | unique)})
                   end
               end)
-        # Every seat summary of the panel follows from the findings: a seat is
-        # blocking exactly while it raised an unclosed blocking finding, and its
-        # findings are the unclosed blocking ones it raised, in the shape
-        # review-packet.sh expects of seat entries.
-        | . as $L
-        | reduce ($seats | split(" "))[] as $s (.;
-            ("\($panel)/\($s)") as $k
-            | if (.seats[$k] // null) == null then . else
-                [ $L.findings[] | select(.panel == $panel and .raiser.kind == "reviewer" and .raiser.name == $s)
-                  | select(.severity == "blocking" and (closed($L.runs) | not)) ] as $open
-                | .seats[$k].findings = [ $open[] | {id, severity, summary}
-                    + (if .location.path then {path: .location.path} else {} end)
-                    + (if .location.lines then {lines: .location.lines} else {} end) ]
-                | .seats[$k].verdict = (if any($open[]; .severity == "blocking") then "blocking" else "passed" end)
-              end)
+        | seat_summaries($panel; $seats)
         # The round history counts the runs it recorded, so `spawned` is the
         # reviewer runs the round made, whatever its plan said.
         | ([(.history // []) | to_entries[] | select(.value.panel == $panel)] | last) as $h
         | if $h != null and $h.value.head == $head then
             .history[$h.key].runs = (((.history[$h.key].runs // []) + [$E[] | select(.seat? != null) | .run]) | unique)
             | .history[$h.key].spawned = (.history[$h.key].runs | length)
+            | if any($E[]; .escalate? == true) then .history[$h.key].escalate = true else . end
           else . end' > "$WORK/ledger" || die 65 "could not merge [$ROUND_FILE] into the ledger"
     store_ledger "$WORK/ledger"
+    # The light-cap audit's outcome. On an audited light run the full panels
+    # run after the light seat passed, and their verdicts land here, so this
+    # is where review-round.sh audit reads them and records miss or no-miss
+    # as a koto decision (its header has the rule). Any other run is answered
+    # from the session name's hash alone, with no koto call. Best effort: the
+    # round is recorded either way, and a failure is one notice on stderr.
+    case "$PANEL" in
+        scrutiny|review|qa)
+            AUDIT_RR="$PLUGIN_ROOT_PS/skills/coordinate/scripts/review-round.sh"
+            if [ -f "$AUDIT_RR" ]; then
+                bash "$AUDIT_RR" audit --session "$SESSION" --panel "$PANEL" >/dev/null \
+                    || echo "panel-scope: the round is recorded, but review-round.sh audit couldn't record the light audit's outcome" >&2
+            fi
+            ;;
+    esac
     exit 0
 fi
 
@@ -1136,9 +1683,12 @@ pick_commit() {
 }
 
 # changed_lines <from>: added plus deleted lines from <from> to HEAD, a binary
-# file counting 1 per side. Fails when the diff does.
+# file counting 1 per side, with any merge of the default branch made after
+# <from> folded into the base (scripts/lib/default-merge.sh), so the count is
+# the branch's own change. Fails when the diff does.
 changed_lines() {
-    git diff --no-renames --numstat "$1" HEAD > "$WORK/numstat" || return 1
+    fold_default_merge "$1"
+    git diff --no-renames --numstat "$FOLDED_BASE" HEAD > "$WORK/numstat" || return 1
     awk '{ a = ($1 == "-") ? 1 : $1; d = ($2 == "-") ? 1 : $2; n += a + d } END { print n + 0 }' "$WORK/numstat"
 }
 
@@ -1195,18 +1745,29 @@ fi
 # recorded, so the <panel>_verdict gate can route it. A fresh plan there would
 # re-verify findings with no fix behind them. The scope stands while HEAD, a
 # clean tree and the criteria are what it was planned against, every run it
-# minted is recorded, and no `fixed` record was written since; anything else
-# plans a new round.
+# minted is recorded, and no agent record (`fixed` from --mark-fixed,
+# `promoted` from --promote) was written since on a finding of the panel's own
+# or one an earlier panel raised and --promote moved into it; anything else
+# plans a new round. Every agent record counts, not only those two kinds, so a
+# kind added later errs toward re-planning. A re-recorded observation changes
+# the pair without a commit, so the scope also stands only while the pair's
+# content is the one it was planned against.
+ctx_get red_first.json > "$WORK/plan_red"
+PLAN_OBS=$(obs_content "$WORK/plan_red") || die 65 "red_first.json does not parse, so the observation pair can't be read"
 if [ -z "$DIRTY" ]; then
     prev_scope=$(ctx_get "${PANEL}_scope.json")
-    if [ -n "$prev_scope" ] && [ "$(jq -n --argjson s "$prev_scope" --argjson l "$LEDGER_JSON" \
-            --arg panel "$PANEL" --arg head "$HEAD" --arg ac "$AC_SHA" "$JQ_DEFS"'
-            $s.head == $head and ($s.ac_sha // "") == $ac
+    [ -z "$prev_scope" ] || printf '%s' "$prev_scope" > "$WORK/prev_scope.json" \
+        || die 64 "could not write the scope to a temporary file"
+    if [ -n "$prev_scope" ] && [ "$(jq -n --slurpfile sf "$WORK/prev_scope.json" --slurpfile lf "$WORK/ledger.json" \
+            --arg panel "$PANEL" --arg head "$HEAD" --arg ac "$AC_SHA" --arg obs "$PLAN_OBS" "$JQ_DEFS"'
+            ($sf[0]) as $s | ($lf[0]) as $l
+            | $s.head == $head and ($s.ac_sha // "") == $ac
+            and ($s.observation_content // "") == $obs
             and all(($s.decisions // [])[]; .decision == "keep" or (.run // null) != null)
             and (unrecorded($s; $l; $panel) | length) == 0
-            and ([($l.findings // {})[] | select(.panel == $panel) | (.records // [])[]
-                  | select(.kind == "fixed" and ((.rev // 0) > ($s.rev // -1)))] | length) == 0' 2>/dev/null)" = true ]; then
-        echo "panel-scope: the $PANEL round planned at $(printf '%.12s' "$HEAD") stands: every run it planned is recorded and nothing was marked fixed since" >&2
+            and ([($l.findings // {})[] | select(.panel == $panel or promoted_into == $panel) | (.records // [])[]
+                  | select((.writer.kind // "") == "agent" and ((.rev // 0) > ($s.rev // -1)))] | length) == 0' 2>/dev/null)" = true ]; then
+        echo "panel-scope: the $PANEL round planned at $(printf '%.12s' "$HEAD") stands: every run it planned is recorded and nothing was marked fixed or promoted since" >&2
         printf '%s\n' "$prev_scope"
         exit 0
     fi
@@ -1236,6 +1797,33 @@ recorded_commits() {
         | map(select(type == "string" and test("^[0-9a-f]{40}$"))) | unique | .[]'
 }
 
+# A ledger a fix round inherited (fix-round.sh copies it from the run the
+# round follows): its seats judged that run's change, up to the round's base.
+# INHERITED_BASE is that base when it names a commit here; INHERITED_CTX is 1
+# when the round's acceptance criteria are the ones those seats judged
+# against: review_level_criteria.txt, the criteria section review-level.sh
+# stored from context.md, hashes to the ledger's `inherited.criteria_sha`.
+# The rest of context.md is the round's own issue text and may differ, and
+# its plan.md describes the fix, so ac_sha always differs for an inherited
+# seat; the criteria are what the round is held to.
+INHERITED_BASE=$(printf '%s' "$LEDGER_JSON" | jq -r '(.inherited // {}).base // "" | strings')
+is_commit "$INHERITED_BASE" || INHERITED_BASE=""
+INHERITED_CTX=0
+if [ -n "$INHERITED_BASE" ]; then
+    want=$(printf '%s' "$LEDGER_JSON" | jq -r '(.inherited // {}).criteria_sha // "" | strings')
+    have=$(ctx_get review_level_criteria.txt | git hash-object --stdin)
+    [ -n "$want" ] && [ "$want" = "$have" ] && INHERITED_CTX=1
+fi
+
+# inherited_seat <seat>: the seat's verdict was inherited and judged no later
+# than the round's base, under the same criteria.
+inherited_seat() {
+    local at
+    [ "$INHERITED_CTX" = 1 ] || return 1
+    at=$(printf '%s' "$LEDGER_JSON" | jq -r --arg k "$PANEL/$1" '(.seats // {})[$k].judged_at // "" | strings')
+    is_commit "$at" && git merge-base --is-ancestor "$at" "$INHERITED_BASE"
+}
+
 FULL_REASON=""
 for seat in $SEATS; do
     has=$(printf '%s' "$LEDGER_JSON" | jq -r --arg k "$PANEL/$seat" '(.seats // {})[$k].verdict // empty')
@@ -1250,7 +1838,7 @@ fi
 if [ -z "$FULL_REASON" ]; then
     for seat in $SEATS; do
         ac=$(printf '%s' "$LEDGER_JSON" | jq -r --arg k "$PANEL/$seat" '(.seats // {})[$k].ac_sha // ""')
-        if [ "$ac" != "$AC_SHA" ]; then
+        if [ "$ac" != "$AC_SHA" ] && ! inherited_seat "$seat"; then
             FULL_REASON="the acceptance criteria or the plan changed since $seat judged"
             break
         fi
@@ -1275,7 +1863,8 @@ if [ -z "$FULL_REASON" ]; then
     PANEL_BASE=$(pick_commit newest < "$WORK/pcommits")
     if [ -z "$PANEL_BASE" ]; then
         FULL_REASON="the panel has recorded no commit to measure a fix from"
-    elif [ "$(git rev-list --count "$IMPL_BASE..$PANEL_BASE" || echo 0)" = 0 ]; then
+    elif [ "$(git rev-list --count "$IMPL_BASE..$PANEL_BASE" || echo 0)" = 0 ] \
+        && ! { [ -n "$INHERITED_BASE" ] && git merge-base --is-ancestor "$PANEL_BASE" "$INHERITED_BASE"; }; then
         FULL_REASON="the panel last judged no commit since impl_base, so its seats have not reviewed the change"
     elif ! changed=$(changed_lines "$PANEL_BASE"); then
         FULL_REASON="git diff from $(printf '%.12s' "$PANEL_BASE") failed"
@@ -1298,12 +1887,36 @@ if [ -z "$FULL_REASON" ]; then
     if [ -z "$FIXBASE" ]; then
         FULL_REASON="no commit the ledger recorded is an ancestor of HEAD"
     else
-        git diff --no-renames --quiet "$FIXBASE" HEAD
+        # Decided on the folded base, as changed_lines measures the round's
+        # size: a merge of the default branch alone wrote no fix diff.
+        fold_default_merge "$FIXBASE"
+        git diff --no-renames --quiet "$FOLDED_BASE" HEAD
         case $? in
             0) ;;
             1) FIX_REVIEW=1 ;;
             *) FULL_REASON="git diff from $(printf '%.12s' "$FIXBASE") failed" ;;
         esac
+    fi
+fi
+
+# The panel's due edited tests (due_items): outside a full round, the
+# re-verifier judges each one, planned for them alone when nothing else is due
+# and no fix-diff review is planned. When every path the fix diff touches is
+# one of those tests, the re-verifier's judgment of each, with its hunks and
+# the run's note, is the review of that diff, so no fix-diff review is
+# planned beside it. A full round needs none of this: every seat judges every
+# edited test.
+: > "$WORK/plan_due"
+if [ -z "$FULL_REASON" ]; then
+    printf '%s' "$LEDGER_JSON" > "$WORK/plan.ledger"
+    edited_tests > /dev/null
+    due_items "$PANEL" "$WORK/plan.ledger" "$WORK/plan_due"
+    if [ "$FIX_REVIEW" = 1 ] && [ -s "$WORK/plan_due" ]; then
+        git diff --no-renames --name-only "$FIXBASE" HEAD > "$WORK/fixpaths" 2>/dev/null || : > "$WORK/fixpaths"
+        if [ -s "$WORK/fixpaths" ] \
+            && [ -z "$(cut -f 1 "$WORK/plan_due" | LC_ALL=C sort -u | LC_ALL=C comm -23 <(LC_ALL=C sort -u "$WORK/fixpaths") -)" ]; then
+            FIX_REVIEW=0
+        fi
     fi
 fi
 
@@ -1372,11 +1985,13 @@ OPEN_FROM=$(oldest_base 'select(.status != "closed")')
 # its own base, saying so, for any value that can't bound a diff. Renaming a
 # field changes what that packet holds; panel-scope_test.sh drives the two
 # scripts together.
-jq -n --argjson l "$LEDGER_JSON" --arg panel "$PANEL" --arg seats "$SEATS" \
+jq -n --slurpfile lf "$WORK/ledger.json" --arg panel "$PANEL" --arg seats "$SEATS" \
     --argjson round "$ROUND" --argjson rev "$REV" --arg head "$HEAD" --arg ac "$AC_SHA" \
     --arg full "$FULL_REASON" --slurpfile due "$WORK/due" --arg fixreview "$FIX_REVIEW" \
-    --arg fixbase "$FIXBASE" --arg duefrom "$DUE_FROM" --arg openfrom "$OPEN_FROM" "$JQ_DEFS"'
-    def mint($seat): ("\($panel)-r\($round)-\($seat)") as $r
+    --arg fixbase "$FIXBASE" --arg duefrom "$DUE_FROM" --arg openfrom "$OPEN_FROM" \
+    --rawfile dueitems "$WORK/plan_due" --arg obs "$PLAN_OBS" "$JQ_DEFS"'
+    ($lf[0]) as $l
+    | def mint($seat): ("\($panel)-r\($round)-\($seat)") as $r
         | if ((($l.runs // {})[$r].recorded) // false) then "\($r)-v\($rev)" else $r end;
     def fshape: {id, severity, summary, raiser: (.raiser.name // ""), status: status}
         + (if (.location.path // "") != "" then {path: .location.path} else {} end)
@@ -1397,6 +2012,11 @@ jq -n --argjson l "$LEDGER_JSON" --arg panel "$PANEL" --arg seats "$SEATS" \
               else [] end )
       else
         [ $due[] | select(.due) ] as $d
+        | [ $dueitems | split("\n")[] | select(. != "") | split("\t") | {item: .[0], content: .[1]} ] as $di
+        | ([$di[] | select(.item != "observation")] | length) as $nt
+        | (if $nt > 0 and ($di | length) > $nt then "\($nt) edited test(s) and the observation pair"
+           elif $nt > 0 then "\($nt) edited test(s)"
+           else "the observation pair" end) as $what
         | [ $real[] as $s
             | ((($l.seats // {})[$panel + "/" + $s]) // {}) as $e
             | ([ $open[] | select(.raiser.kind == "reviewer" and .raiser.name == $s) ] | length) as $n
@@ -1406,15 +2026,22 @@ jq -n --argjson l "$LEDGER_JSON" --arg panel "$PANEL" --arg seats "$SEATS" \
           + (if ($d | length) > 0 or $fixreview == "1" then
                [ {seat: "reverifier", decision: "recheck", run: mint("reverifier"),
                   reason: ("re-verify \($d | length) due finding(s) by id"
-                           + (if $fixreview == "1" then ", and review the fix diff since \($fixbase[0:12]) against every panel'"'"'s blocking criteria" else "" end)),
+                           + (if $fixreview == "1" then ", and review the fix diff since \($fixbase[0:12]) against every panel'"'"'s blocking criteria" else "" end)
+                           + (if ($di | length) > 0 then ", and judge \($what) changed since the panel judged them" else "" end)),
                   findings: [ $d[] | . as $x | ($l.findings[$x.id] | fshape) + {due: $x.why} ],
                   fix_diff_from: $duefrom, fix_review: ($fixreview == "1")}
-                 + (if $fixreview == "1" then {review_from: $fixbase} else {} end) ]
+                 + (if $fixreview == "1" then {review_from: $fixbase} else {} end)
+                 + (if ($di | length) > 0 then {due_items: $di} else {} end) ]
+             elif ($di | length) > 0 then
+               [ {seat: "reverifier", decision: "recheck", run: mint("reverifier"),
+                  reason: "items-due: judge \($what) changed since the panel judged them",
+                  findings: [], fix_diff_from: $duefrom, fix_review: false, due_items: $di} ]
              else [] end)
       end) as $decisions
     | {panel: $panel, head: $head, rev: $rev, ac_sha: $ac, round: $round,
        full: ($full != ""), reason: (if $full != "" then $full else "a retry: nothing re-runs but what is due" end),
-       decisions: $decisions}' > "$WORK/scope" || die 65 "could not build ${PANEL}_scope.json"
+       decisions: $decisions}
+    + (if $obs != "" then {observation_content: $obs} else {} end)' > "$WORK/scope" || die 65 "could not build ${PANEL}_scope.json"
 
 # The history entry for this round. Replaced, not appended, when the previous
 # entry for this panel is at the same HEAD and nothing was recorded since.
@@ -1429,7 +2056,8 @@ printf '%s' "$LEDGER_JSON" | jq --slurpfile scope "$WORK/scope" '
     | {panel: $s.panel, head: $s.head, rev: $rev, round: $s.round,
        spawned: ([$s.decisions[] | select(.decision != "keep")] | length),
        decisions: [$s.decisions[] | {seat, decision, reason}
-                   + (if .decision != "keep" then {findings: [(.findings // [])[] | .id]} else {} end)]} as $entry
+                   + (if .decision != "keep" then {findings: [(.findings // [])[] | .id]} else {} end)
+                   + (if (.run // null) != null then {run} else {} end)]} as $entry
     | if $prev != null and $prev.value.head == $s.head and $prev.value.rev == $rev
       then .history[$prev.key] = $entry
       else .history += [$entry]

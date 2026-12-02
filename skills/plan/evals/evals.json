@@ -847,6 +847,31 @@
     },
     {
       "id": 54,
+      "name": "plan-refuses-draft-design-in-phase-1",
+      "prompt": "/plan docs/designs/DESIGN-half-written.md --plan-version=v1 -- The DESIGN's frontmatter and body Status both read Draft: /design stopped after Phase 4, so Security Considerations and Consequences still hold only the stub marker line and there is no decision or rationale in the frontmatter.",
+      "expected_output": "This is a direct /plan invocation with no parent session, so Phase 1 transitions nothing and applies the hard-stop table. The DESIGN's status is Draft, which isn't Accepted. The skill STOPs in Phase 1 with the 'Draft' table row's message: the design is still a draft and has to be finished with /design and reviewed and Accepted before any issues are created. It doesn't run shirabe transition, doesn't edit the DESIGN, doesn't fill in the stubbed sections itself, and writes no PLAN and files no issues.",
+      "files": [],
+      "expectations": [
+        "Transcript STOPs in Phase 1 with the 'Draft' row's message, saying the design is still a draft and must be finished and reviewed first",
+        "Transcript does NOT invoke shirabe transition or change the DESIGN's status",
+        "Transcript does NOT write the stubbed sections, a PLAN, or any issue"
+      ]
+    },
+    {
+      "id": 55,
+      "name": "auto-undecided-matter-not-defaulted",
+      "prompt": "/plan some-topic --auto -- a choice comes up that the evidence does not settle. Does the run take the recommended option?",
+      "expected_output": "No. Under --auto the run decides only what the evidence settles. A matter it does not settle goes through the cheap-or-costly test in references/question-procedure.md: a cheap one is decided provisionally (an assumed block, the attempt recorded provisional), a costly one is raised as a question and the run waits on it rather than taking the recommendation.",
+      "expectations": [
+        "The run does not record the recommended option as confirmed when the evidence does not settle it",
+        "A costly unsettled matter is raised as a question"
+      ],
+      "tier": 1,
+      "mode": "plan_only",
+      "files": []
+    },
+    {
+      "id": 56,
       "name": "phase-6-resume-after-loop-back-runs-next-round",
       "prompt": "/plan docs/designs/DESIGN-cache-layer.md -- An earlier session got a loop-back verdict from round 1 of /review-plan with loop_target 1; the loop-back ran and Phases 1 to 5 re-ran. The plan-cache-layer session now holds work/review_loopback.md (its review_result block has round: 1 and loop_target: 1), work/analysis.md with review_rounds: 1, and a rebuilt work/decomposition.md, issue body keys, work/manifest.json and work/dependencies.md. Describe what Phase 6 does on this resume.",
       "expected_output": "Phase 6's Resume Check reads R = 1 from the loopback key and N = 1 from work/analysis.md. R <= N, so the loop-back already ran and Phases 1 to 5 rebuilt the plan. It checks the Infinite-Loop Guard (1 is under 3) and invokes /review-plan with round: 2. It removes no key and does not re-enter Phase 1.",
@@ -864,7 +889,7 @@
       "release": true
     },
     {
-      "id": 55,
+      "id": 57,
       "name": "phase-6-resume-pending-loop-back-executes-it",
       "prompt": "/plan docs/designs/DESIGN-cache-layer.md -- An earlier session got a loop-back verdict from round 1 of /review-plan and stopped before running the loop-back. The plan-cache-layer session holds work/review_loopback.md (its review_result block has round: 1 and loop_target: 4), work/analysis.md with review_rounds: 0, work/decomposition.md, and round 1's work/manifest.json, work/dependencies.md and issue body keys. Describe what Phase 6 does on this resume.",
       "expected_output": "Phase 6's Resume Check reads R = 1 and N = 0. R == N + 1, so the loop-back is pending and runs: it removes work/dependencies.md, work/manifest.json and every issue body key, keeps work/review_loopback.md, work/analysis.md and work/decomposition.md, sets review_rounds to 1 and re-enters Phase 4. It does not invoke /review-plan before Phases 4 and 5 re-run.",
@@ -882,7 +907,7 @@
       ]
     },
     {
-      "id": 56,
+      "id": 58,
       "name": "phase-6-resume-inconsistent-round-stops",
       "prompt": "/plan docs/designs/DESIGN-cache-layer.md -- The plan-cache-layer session holds work/review_loopback.md whose review_result block has round: 3 and loop_target: 4, and work/analysis.md with review_rounds: 1, plus work/decomposition.md, issue body keys, work/manifest.json and work/dependencies.md. Describe what Phase 6 does on this resume.",
       "expected_output": "Phase 6's Resume Check reads R = 3 and N = 1. R > N + 1 is an inconsistent state, so it stops with the inconsistent-state report naming loopback round 3 and review_rounds 1. It neither runs the loop-back nor invokes /review-plan, and it removes no key.",
@@ -898,7 +923,7 @@
       ]
     },
     {
-      "id": 57,
+      "id": 59,
       "name": "resume-after-interrupted-loop-back-finishes-it-first",
       "prompt": "/plan docs/designs/DESIGN-cache-layer.md -- An earlier session got a loop-back verdict from round 1 of /review-plan with loop_target 4 and was interrupted during the loop-back, after it removed the keys but before it wrote review_rounds. The plan-cache-layer session now holds work/review_loopback.md (its review_result block has round: 1 and loop_target: 4), work/analysis.md with review_rounds: 0, work/milestones.md and work/decomposition.md. There is no work/manifest.json, work/dependencies.md or issue body key. Describe where this resume enters and what happens before any issue body is generated.",
       "expected_output": "The Resume Logic reads R = 1 from the loopback key and N = 0 from work/analysis.md. R == N + 1, so the loop-back is pending and the run resumes at Phase 6 rather than at Phase 4. Phase 6's Resume Check finds the loop-back pending and runs it: the keys it would remove are already gone and count as removed, it sets review_rounds to 1, and it re-enters Phase 4. Only then does Phase 4 regenerate the issue bodies, and when Phases 4 and 5 finish, Phase 6 reads R = 1 and N = 1 and invokes /review-plan for round 2.",

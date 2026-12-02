@@ -7,8 +7,10 @@
 #
 # Usage:
 #   state-stored-set.sh --session S --run KEY VALUE --by WHO
-#   state-stored-set.sh --session S --run reports-to|cap VALUE --inferred SENTENCE --by WHO
+#   state-stored-set.sh --session S --run reports-to|cap|parked-bound VALUE --inferred SENTENCE --by WHO
 #   state-stored-set.sh --session S --run role manager|director --by WHO [--intervention dispatcher|person]
+#   state-stored-set.sh --session S --successor dispatching|dispatched|dispatch-failed|stranded TOPIC --by RUN
+#   state-stored-set.sh --session S --successor clear --by WHO
 #   state-stored-set.sh --session S --host KEY VALUE [--host KEY VALUE]...
 #   state-stored-set.sh --session S --rule-files FILE --by WHO
 #   state-stored-set.sh --session S --rotation FILE
@@ -16,12 +18,14 @@
 #   state-stored-set.sh --session S --reasoning-check
 #   state-stored-set.sh --session S --told WHO --by WHO
 #   state-stored-set.sh --session S --pending WHO --by WHO
+#   state-stored-set.sh --session S --missing WHO --by WHO
 #   state-stored-set.sh --session S --standing KIND [--on SCOPE] [--until COND] --what TEXT --owner WHO [--relayed-by WHO]
 #   state-stored-set.sh --session S --standing rule --what TEXT --source FORM
 #   state-stored-set.sh --session S --end ID --by WHO
 #   state-stored-set.sh --session S --intake LABEL --by WHO
 #   state-stored-set.sh --session S --work ITEM --kind holding|local-agent|decision|follow-up --who W --next TEXT
 #   state-stored-set.sh --session S --done ITEM [--kind K]
+#   state-stored-set.sh --session S --done ITEM --kind holding --who W
 #   state-stored-set.sh --session S --list
 #   state-stored-set.sh --session S --rules [--id s<n>]...
 #   state-stored-set.sh --session S --rules --counts
@@ -33,21 +37,27 @@
 # tests only, with RS_SESSION naming the session that holds the record.
 #
 # --run sets one Run key: arguments (the run's arguments as given), cap (a
-# number), coordinator (the address messages to this coordinator reach: a
+# number), parked-bound (a number: how many parked workers may wait before pick
+# dispatches nothing new, over the PARKED_BOUND variable), coordinator (the address messages to this coordinator reach: a
 # session name a worker can message, `_` allowed, or a dispatch topic; never
 # an id or a path). `store` is no Run key here (65): the record's store is
 # always the coordinator's session, and the legacy `store session` row a session
 # opened before that holds is kept as written. A new
-# coordinator clears every `told` and `pending` row, since nobody has been
-# told the new address yet. --told records that WHO (a worker's dispatch
-# topic, or another party's session name) was sent the current address; it
-# needs a coordinator row, and turns a `pending` row for WHO into the `told`
-# one. --pending records that WHO, a worker, can't be sent the current address
-# yet (its session is gone while its instance still exists), so the handover
-# gate (state-handover.sh --check) doesn't hold on it; it needs a coordinator
-# row and refuses a worker already told or already pending. The template's
-# rebrief_record step writes both from a re-brief's evidence
-# (rebrief-record.sh).
+# coordinator clears every `told`, `pending` and `missing` row, since nobody
+# has been told the new address yet. --told records that WHO (a worker's
+# dispatch topic, or another party's session name) was sent the current
+# address; it needs a coordinator row, and turns a `pending` or `missing` row
+# for WHO into the `told` one. --pending records that WHO, a worker, can't be
+# sent the current address yet (its session is gone while its instance still
+# exists), so the handover gate (state-handover.sh --check) doesn't hold on
+# it; it needs a coordinator row and refuses a worker already told, pending
+# or missing. --missing records that niwa on this host listed no instance for
+# WHO, a worker, so it can't be sent the address at all and the gate doesn't
+# hold on it either; it needs a coordinator row and refuses a worker already
+# told or already missing, and a pending one too. The template's
+# rebrief_record step writes told and pending from a re-brief's evidence
+# (rebrief-record.sh), and handover-classify.sh writes all three at
+# reconcile.
 #
 # The record also keeps the crash set
 # (docs/designs/DESIGN-coordinator-session-record.md, Decision 9; PRD R17),
@@ -57,8 +67,9 @@
 # kept); --run friction, a label; and --run reports-to, `<name>` or `<name>
 # at <address>`, who this coordinator reports up to (a person, or the
 # coordinator that dispatched it) and, for a coordinator, its messaging
-# address.
-# --inferred SENTENCE marks a `reports-to` or `cap` value the coordinator
+# address. --run doesn't take `briefs-read`: only --intake writes or removes
+# that row (64).
+# --inferred SENTENCE marks a `reports-to`, `cap` or `parked-bound` value the coordinator
 # worked out rather than read from its brief, its dispatch link or a
 # person's message (docs/designs/DESIGN-coordinator-standing-rule-provenance.md,
 # Decision 5): the same write also adds a Standing `rule` row whose What is
@@ -69,16 +80,21 @@
 # bytes, the 120-rule and 60-inferred caps, the forge reads), so a refusal
 # of either writes neither (65, or 2 for a read that fails). Two entries
 # follow it: the `run` entry, then the `rule` entry `s<n> (rule): SENTENCE.
-# Source: inferred.` --inferred goes only with --run reports-to or --run cap,
+# Source: inferred.` --inferred goes only with --run reports-to, --run cap or
+# --run parked-bound,
 # once, and not empty (64, before anything is read).
 # Where those files live
 # goes in record/host, through
 # --host, never in the record's tables: KEY is rules:<label>, briefs:<label>
 # or friction with an absolute path, or one of the import's facts,
 # source_workspace (an absolute path), source_session (a coordinator session
-# name) or template_hash (64 hex). --host merges into record/host and changes
-# nothing else: it writes no table and posts no entry, since host facts never
-# leave the host. A value with a control
+# name) or template_hash (64 hex). briefs-digest:<label> is `sha256:<64 hex>`,
+# the digest of briefs:<label>'s file when it was recorded (coordinate-open.sh
+# --brief writes the two together); a --host write of briefs:<label> without
+# its briefs-digest:<label> drops any digest that label had, since the file it
+# was taken from is no longer the one named. --host merges into record/host
+# and changes nothing else: it writes no table and posts no entry, since host
+# facts never leave the host. A value with a control
 # character or a token-shaped string is refused (65); a workspace path may be
 # a home-directory path, which a row's field never is. It prints the record/host
 # object.
@@ -100,6 +116,26 @@
 # run yet), the path --rule-files takes below; without it --run role needs a
 # found record, as every other --run key does. The only other writer of the
 # row is state-open.sh's seed. Readers read it through state-read.sh --run.
+#
+# --successor writes the run's one Run `successor` row, the successor this
+# run dispatched and how its dispatch stands, `<status> <topic>
+# <YYYY-MM-DD>` with the day written, its Set by RUN (the run that
+# dispatched it, which dispatch-worker.sh --successor names). `--run
+# successor` is a usage error (64): this mode is the row's only writer. TOPIC
+# is a dispatch topic (^[a-z0-9][a-z0-9-]*$, at most 64 characters) and RUN
+# a koto session name, else 65. Each status moves only from the row as
+# read: `dispatching` from no row, or from a `dispatch-failed` or `stranded`
+# row under another topic (a new attempt takes a new topic); `dispatched` and
+# `dispatch-failed` from a `dispatching` row of the same topic; `stranded`
+# from a `dispatched` row of the same topic. Any other move is refused (65),
+# naming the row as it stands, and nothing is written. `--successor clear`
+# removes the row, whatever it reads, and with no row writes and prints
+# nothing and exits 0: a successor's opener runs it on the record it took
+# over, when its --dispatched-by names the run in the row's Set by
+# (coordinate-open.sh). Each write is told as a `run` entry naming the row,
+# and a `dispatching` or `dispatched` one also names the successor's brief
+# (.niwa/dispatch-briefs/<topic>.md under the workspace root) and the role
+# the record's Run `role` row holds, which the brief renders.
 #
 # --rule-files FILE writes the `rules` rows of the files the session loaded
 # as rules, from rule-files.sh's list in FILE: one {label, path, digest}
@@ -173,8 +209,21 @@
 # sha256:<64 hex>]` (the coordinator's own reading). --source goes only with
 # --standing rule, and a rule takes no --on or --until (64); --owner or
 # --relayed-by on one is refused (65), since its Source says who said it. A
-# `decision <session> <id>` Source is refused (65): that form isn't written
-# before koto's decision commands, so the row is written as inferred. The
+# `decision <session> <id>` Source, the fifth form, is written only when the
+# cited decision reads owner-said and in force: standing-provenance.sh reads
+# it (koto's `decisions show`, then `decisions content read` for an owner's
+# answer) and state-schema.jq's rule_class decides from what it prints, so
+# only the owner's answer that koto reads verified, in effect and governing
+# its question, to a question marked standing on the question or on the
+# option chosen, whose chosen option sets a rule (its `rule`) that the What
+# says under the normalized match, is cited. Any other citation (a person
+# judgment, a remote session's answer, a session's decision, an unmarked
+# question, an option that sets no rule, a What that isn't the option's rule,
+# an answer koto reads refused or that no longer governs, one that can't be
+# read) is refused (65), naming why, and the row is written as inferred; an
+# answer koto reads reversed is refused too, since the owner took it back.
+# The What is the rule the chosen option stores, never the question's text:
+# the owner chose that option, so its rule is the one the owner set. The
 # checks run in this order, each refusal 65 with nothing written: the usage
 # (64); the Source's grammar and the row's columns; the What's 400 bytes; the
 # caps, at most 120 rule rows, of which at most 60 read inferred (the inferred
@@ -213,11 +262,21 @@
 # never edits it, and never prints its path: no briefs:LABEL key, or one that
 # isn't an absolute path, is refused (65); a file that isn't a readable
 # regular file exits 2, naming the label. Its digest is the sha256 of its
-# bytes, D below. A Run `briefs` row `LABEL D` means the brief was taken: it
+# bytes, D below. When record/host keeps briefs-digest:LABEL and D isn't it,
+# the file changed after it was recorded, and the intake is refused (65)
+# before any line of it is read as a candidate; so is a brief over 262144 bytes, the read
+# cap the opener's --brief keeps too. A Run `briefs` row `LABEL D` means the brief was taken: it
 # prints nothing, writes nothing and exits 0. Otherwise its lines are
-# state-schema.jq's brief_candidates (file_sentences less the heading lines
+# state-schema.jq's brief_candidates, each once, read in one of two modes
+# (docs/designs/DESIGN-coordinator-brief-intake-cap.md, Decision 1). A brief
+# with a line exactly `## Standing rules` opts in: only the sentences under
+# that heading and under Decisions already made, Out of scope and Workspace
+# rules are its lines, and stderr says how many of its sentences sit outside
+# those sections (`<n> of the brief's sentences sit outside its rule
+# sections ...`, no path), so an empty heading or a misfiled rule shows as a
+# count. Any other brief's lines are file_sentences less the heading lines
 # and the renderer's Goal, Checkpoints, Read first, Acceptance criteria,
-# Reporting and Keep-alive sections, each once), and brief_intake_plan says
+# Reporting and Keep-alive sections, as before. brief_intake_plan says
 # what it does with them: each Standing row whose Source is `inferred brief
 # LABEL <another digest>` and whose What matches none of the lines under
 # norm_match ends, and each line no row left (of any kind or Source) holds
@@ -234,22 +293,49 @@
 # fails exits 2 with nothing written. The caps count the rows left once the
 # ended rows go: it writes as many lines as the 60-inferred and 120-rule
 # caps leave room for, in order. When every line is taken it also replaces
-# LABEL's Run `briefs` row with `LABEL D`, Set by WHO, which clears the gap;
-# when a cap stops it, the rows up to the cap are written, no `briefs` row
-# is, and it exits 1, `took <k> of the brief's lines; <n> of its lines can't
-# be taken under the caps: <the cap>` on stderr, so the gap stays open for a
-# person to say which rows to confirm or end. The rows, the ended rows and
-# the `briefs` row go in one state write. Its entries follow, in order: one
-# rule entry per row written, `s<n> (rule): <What>. Source: inferred brief
-# LABEL D.`; one end entry per row ended, as --end tells it; and, with the
-# `briefs` row, the run entry `Run briefs LABEL D set by WHO.`
+# LABEL's Run `briefs` row with `LABEL D`, Set by WHO, which clears the gap,
+# and removes LABEL's `briefs-read` row; when a cap stops it, the rows up to
+# the cap are written, no `briefs` row is, and it exits 1, `took <k> of the
+# brief's lines; <n> of its lines can't be taken under the caps: <the cap>`
+# on stderr, so the gap stays open for a person to say which rows to confirm
+# or end. A capped intake that writes rows or ends also records how far it
+# got (docs/designs/DESIGN-coordinator-brief-intake-cap.md, Decision 2): it
+# replaces LABEL's Run `briefs-read` row with `LABEL D c/n`, Set by WHO, n
+# the count of the brief's lines and c the index of the first kept line it
+# couldn't take, or, when c is 0, removes the row and writes none. The next
+# intake of D finds that row (state-schema.jq's briefs_read_start: same D,
+# same n) and writes only lines from c on, while the ends still test every
+# line; a row for another digest or another n is ignored and it reads from
+# the first line. A capped intake that writes and ends nothing exits 1 with
+# the record, `briefs-read` row included, unchanged. The rows, the ended
+# rows and the `briefs` or `briefs-read` row go in one state write. Its
+# entries follow, in order: one rule entry per row written, `s<n> (rule):
+# <What>. Source: inferred brief LABEL D.`; one end entry per row ended, as
+# --end tells it; and, with the `briefs` row, the run entry `Run briefs
+# LABEL D set by WHO.`, or, with a `briefs-read` row, `Run briefs-read LABEL
+# D c/n set by WHO.` The `briefs-read` row's removal has no entry.
 # --rules prints one JSON object per Standing row, in record order, with its
 # class worked out from its Source (state-schema.jq's rule_view: standing,
 # kind, class, what, owner, said, set, pointer, words, source, status,
-# reversal, confirm); a relayed row's pointer names the entry its --standing
-# wrote, read from the record's entries, or the row itself when no entry
-# matches. A `decision` Source reads class and status `unreadable` until what
-# koto recorded about the decision is read.
+# reversal, why, confirm); a relayed row's pointer names the entry its
+# --standing wrote, read from the record's entries, or the row itself when no
+# entry matches. A `decision` Source's decision is read once per distinct
+# citation with standing-provenance.sh --record, read calls only, and
+# rule_class decides from what it prints: owner-said for the owner's verified
+# answer to a question marked standing whose chosen option sets the rule the
+# What says, in force while koto reads it in effect and governing, and
+# superseded, with its reversal, once a verified reversal reversed it;
+# inferred for any other person decision; unreadable, class and status, for a
+# session's decision or one that can't be read. `why` says why such a row
+# isn't owner-said, so a koto failure (`koto can't read the decision: ...`)
+# reads apart from a session's decision. One citation that can't be read
+# leaves only its own rows unreadable. Its pointer is {decision: "<session>
+# <id>"}.
+# Every read of the caps and of a row's class (--rules, --counts, a rule
+# row's write and an intake) reads the record's cited decisions the same way
+# first, so a row citing a decision reads one class everywhere: an inferred
+# one counts against the inferred cap, and none reads unreadable in one place
+# and inferred in another.
 # Each object also carries under_session_grant and session_allows
 # (state-schema.jq's rule_grants). A row grants nothing: the grant is the
 # session's, and these two fields say whether the row stands under it and
@@ -293,7 +379,8 @@
 # the unsourced rules the record holds. It counts each Run `rules` row too, in
 # the class --rules gives its object, so the lines add up to the Standing rows
 # plus the Run `rules` rows. It reads the record's Standing and Run sections
-# and no entry. --counts takes no --id (64).
+# and no entry, and each cited decision as --rules does. --counts takes no
+# --id (64).
 #
 # --work writes the next step for ITEM: with --kind holding, ITEM is a
 # holding's Unit and W its Worker, and the holding's first row also records W
@@ -308,8 +395,13 @@
 # kind. Such a row keeps the unit's later work in the record until a holding
 # takes it: a holding's --work for ITEM removes ITEM's decision and follow-up
 # rows, unless that holding is at Phase scoping (the one whose merge wrote the
-# follow-up). An ITEM has at most one row per kind. --done removes ITEM's rows, or
-# only its --kind K row. Every write also drops a holding row whose holding
+# follow-up). An ITEM has at most one row per kind, except holding rows,
+# which are one per ITEM and worker: a unit can hold two live topics at once,
+# and each holding's --work writes and replaces only its own row
+# (shirabe#1588). --done removes ITEM's rows, or only its --kind K rows; with
+# --kind holding, --who W removes only W's holding row of ITEM (--who goes
+# with --done only beside --kind holding, 64 otherwise), and refuses when W
+# has none. Every write also drops a holding row whose holding
 # is gone, so a teardown leaves no orphan. A verdict-owed row (a milestone
 # whose verdict is owed, docs/designs/DESIGN-milestone-verdicts.md) is listed
 # and kept by every write here, but only roadmap-status.sh writes or removes
@@ -318,7 +410,10 @@
 # written only by
 # roadmap-status.sh --confirm, so --work refuses its kind too; --done
 # --kind rework removes it, which dispatch-worker.sh does once a worker is
-# dispatched for the milestone.
+# dispatched for the milestone. An owed-answer row (an owner's answer koto
+# hasn't recorded, shirabe#2306) is written and removed only by
+# owed-answer.sh, which sets OWED_ANSWER_WRITER: --work refuses its kind
+# otherwise, --done --kind owed-answer is refused, and a bare --done keeps it.
 #
 # A holding's row carries its Wakes: at each --work write, this run's wakes
 # for the holding (coord-log.sh wakes: its worker's topic, and its leg's
@@ -337,8 +432,8 @@
 #
 # Each change is written to the state first, through the record's write core
 # (state-write-core.sh), with the minute and who, and then told as an entry
-# with state-entry.sh, kind run, told, pending, the standing kind, end or
-# work. The section keys are the state; the entry is its account.
+# with state-entry.sh, kind run, told, pending, missing, the standing kind,
+# end or work. The section keys are the state; the entry is its account.
 #
 # Exit codes: 0 written (prints the record's URL, then the entry's) or
 # printed; 1 an --intake the caps stopped (its rows written, no `briefs`
@@ -362,6 +457,8 @@ set -uo pipefail
 PROG=state-stored-set
 HERE=$(cd "$(dirname "$0")" && pwd)
 SESSION= SCOPE= NAME= REPO= MODE=
+# --successor's status and topic.
+SSTATUS= STOPIC=
 KEY= VALUE= BY= WHO= KIND= WHAT= OWNER= RELAYED= ID= ITEM= NEXT= ON= UNTIL= RFILE=
 # --intake's brief label.
 ILABEL=
@@ -390,12 +487,15 @@ while [ $# -gt 0 ]; do
         --host) [ $# -ge 3 ] || usage; [ "$MODE" = host ] || setmode host
                 case "$2$3" in *$'\t'*|*$'\n'*) echo "$PROG: refused: a --host key or value holds a tab or a newline" >&2; exit 65 ;; esac
                 HOSTKV="$HOSTKV$2"$'\t'"$3"$'\n'; shift 3 ;;
+        --successor) [ $# -ge 2 ] || usage; setmode successor; SSTATUS=$2
+                     if [ "$2" = clear ]; then shift 2; else [ $# -ge 3 ] || usage; STOPIC=$3; shift 3; fi ;;
         --rotation) [ $# -ge 2 ] || usage; setmode rotation; RFILE=$2; shift 2 ;;
         --rule-files) [ $# -ge 2 ] || usage; setmode rule-files; RFILE=$2; shift 2 ;;
         --reasoning-file) [ $# -ge 2 ] || usage; setmode reasoning; RFILE=$2; shift 2 ;;
         --reasoning-check) setmode reasoning-check; shift ;;
         --told) [ $# -ge 2 ] || usage; setmode told; WHO=$2; shift 2 ;;
         --pending) [ $# -ge 2 ] || usage; setmode pending; WHO=$2; shift 2 ;;
+        --missing) [ $# -ge 2 ] || usage; setmode missing; WHO=$2; shift 2 ;;
         --standing) [ $# -ge 2 ] || usage; setmode standing; KIND=$2; shift 2 ;;
         --end) [ $# -ge 2 ] || usage; setmode end; ID=$2; shift 2 ;;
         --intake) [ $# -ge 2 ] || usage; setmode intake; ILABEL=$2; shift 2 ;;
@@ -424,20 +524,24 @@ done
 case "$MODE" in
     run) [ "$KEY" != store ] || { echo "$PROG: refused: run.key: store is not a Run key this script sets; the record's store is always the coordinator's session" >&2; exit 65; }
          [ -n "$BY" ] && [ -z "$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage
-         case "$KEY" in arguments|cap|coordinator|rules|briefs|friction|reports-to|role) ;;
-             *) echo "$PROG: --run takes arguments, cap, coordinator, rules, briefs, friction, reports-to or role" >&2; exit 64 ;; esac ;;
+         case "$KEY" in arguments|cap|parked-bound|coordinator|rules|briefs|friction|reports-to|role) ;;
+             *) echo "$PROG: --run takes arguments, cap, parked-bound, coordinator, rules, briefs, friction, reports-to or role" >&2; exit 64 ;; esac ;;
     host) [ -z "$BY$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage ;;
+    successor) [ -n "$BY" ] && [ -z "$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage
+               case "$SSTATUS" in dispatching|dispatched|dispatch-failed|stranded|clear) ;;
+                   *) echo "$PROG: --successor takes dispatching, dispatched, dispatch-failed, stranded or clear" >&2; exit 64 ;; esac ;;
     rule-files) [ -n "$BY" ] && [ -r "$RFILE" ] && [ -z "$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage ;;
     rotation|reasoning) [ -r "$RFILE" ] && [ -z "$BY$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage ;;
     reasoning-check) [ -z "$BY$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage ;;
-    told|pending) [ -n "$BY" ] && [ -z "$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage ;;
+    told|pending|missing) [ -n "$BY" ] && [ -z "$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage ;;
     standing) [ -n "$WHAT" ] && { [ -n "$OWNER" ] || [ "$KIND" = rule ]; } && [ -z "$BY$WHO$NEXT" ] || usage ;;
     end) [ -n "$BY" ] && [ -z "$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage ;;
     intake) [ -n "$BY" ] && [ -z "$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage
             [[ $ILABEL =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] \
                 || { echo "$PROG: --intake takes a brief's label: letters, digits, \`.\`, \`_\` and \`-\`, starting with a letter or a digit" >&2; exit 64; } ;;
     work) [ -n "$KIND" ] && [ -n "$WHO" ] && [ -n "$NEXT" ] && [ -z "$BY$WHAT$OWNER$RELAYED$ON$UNTIL" ] || usage ;;
-    done) [ -z "$BY$WHO$WHAT$OWNER$RELAYED$NEXT$ON$UNTIL" ] || usage ;;
+    done) [ -z "$BY$WHAT$OWNER$RELAYED$NEXT$ON$UNTIL" ] || usage
+          [ -z "$WHO" ] || [ "$KIND" = holding ] || usage ;;
     list) [ -z "$BY$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage ;;
     rules) [ -z "$BY$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage
            while IFS= read -r RID; do
@@ -460,11 +564,11 @@ fi
 if [ "$HAS_SOURCE" = 1 ] && { [ "$MODE" != standing ] || [ "$KIND" != rule ]; }; then
     echo "$PROG: --source goes only with --standing rule" >&2; exit 64
 fi
-# --inferred goes only with --run reports-to or --run cap, a value the
-# coordinator worked out, and carries the reading's sentence.
+# --inferred goes only with --run reports-to, --run cap or --run parked-bound,
+# a value the coordinator worked out, and carries the reading's sentence.
 if [ "$HAS_INFERRED" = 1 ]; then
-    { [ "$MODE" = run ] && { [ "$KEY" = reports-to ] || [ "$KEY" = cap ]; }; } \
-        || { echo "$PROG: --inferred goes only with --run reports-to or --run cap" >&2; exit 64; }
+    { [ "$MODE" = run ] && { [ "$KEY" = reports-to ] || [ "$KEY" = cap ] || [ "$KEY" = parked-bound ]; }; } \
+        || { echo "$PROG: --inferred goes only with --run reports-to or --run cap, or with --run parked-bound" >&2; exit 64; }
     [ -n "$INFERRED" ] || { echo "$PROG: --inferred takes the reading's sentence" >&2; exit 64; }
 fi
 if [ "$MODE" = standing ] && [ "$KIND" = rule ]; then
@@ -482,6 +586,16 @@ if [ "$MODE" = run ] && [ "$KEY" = role ]; then
     case "$BY" in *[[:cntrl:]]*) echo "$PROG: refused: --by for --run role is one line, with no line break or control character" >&2; exit 65 ;; esac
     [ "$(jq -rn --arg b "$BY" '$b | length')" -le 80 ] || { echo "$PROG: refused: --by for --run role is at most 80 characters" >&2; exit 65; }
 fi
+# The successor row's topic and who set it, checked before anything is read.
+if [ "$MODE" = successor ]; then
+    case "$BY" in *[[:cntrl:]]*) echo "$PROG: refused: --by for --successor is one line, with no line break or control character" >&2; exit 65 ;; esac
+    if [ "$SSTATUS" != clear ]; then
+        { [ "${#STOPIC}" -le 64 ] && [[ $STOPIC =~ ^[a-z0-9][a-z0-9-]*$ ]]; } \
+            || { echo "$PROG: refused: --successor takes a dispatch topic, ^[a-z0-9][a-z0-9-]*\$ (at most 64 characters)" >&2; exit 65; }
+        { [ "${#BY}" -le 200 ] && [[ $BY =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; } \
+            || { echo "$PROG: refused: --by for --successor names the run that dispatched it, a koto session name" >&2; exit 65; }
+    fi
+fi
 [ "$COUNTS" = 0 ] || { [ "$MODE" = rules ] && [ -z "$RIDS" ]; } || usage
 . "$HERE/state-common.sh"
 lib_facts
@@ -498,9 +612,12 @@ host_check() {
         source_workspace|friction|rules:*|briefs:*)
             case "$HK" in rules:*|briefs:*) [[ ${HK#*:} =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { echo "$PROG: refused: $HW: the label is letters, digits, \`.\`, \`_\` and \`-\`" >&2; exit 65; } ;; esac
             case "$HV" in /*) ;; *) echo "$PROG: refused: $HW takes an absolute path" >&2; exit 65 ;; esac ;;
+        briefs-digest:*)
+            [[ ${HK#*:} =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { echo "$PROG: refused: $HW: the label is letters, digits, \`.\`, \`_\` and \`-\`" >&2; exit 65; }
+            [[ $HV =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "$PROG: refused: $HW takes sha256:<64 hex>" >&2; exit 65; } ;;
         source_session) [[ $HV =~ ^coordinate-[a-z0-9-]+-[0-9]{8}T[0-9]{6}Z$ ]] || { echo "$PROG: refused: --host source_session takes a coordinator session name, coordinate-<slug>-<stamp>" >&2; exit 65; } ;;
         template_hash) [[ $HV =~ ^[0-9a-f]{64}$ ]] || { echo "$PROG: refused: --host template_hash takes 64 hex" >&2; exit 65; } ;;
-        *) echo "$PROG: --host takes source_workspace, source_session, template_hash, rules:<label>, briefs:<label> or friction" >&2; exit 64 ;;
+        *) echo "$PROG: --host takes source_workspace, source_session, template_hash, rules:<label>, briefs:<label>, briefs-digest:<label> or friction" >&2; exit 64 ;;
     esac
     if LC_ALL=C grep -q '[[:cntrl:]]' <<<"$HV"; then echo "$PROG: refused: $HW: a control character" >&2; exit 65; fi
     if grep -Eq "$TOKEN_RE" <<< "$HV"; then echo "$PROG: refused: $HW: a token-shaped string" >&2; exit 65; fi
@@ -516,8 +633,12 @@ EOF
     WD=$(mktemp -d "${TMPDIR:-/tmp}/state-stored-set.XXXXXX") || lib_die2 "cannot make a temporary directory"
     trap 'rm -rf "$WD"' EXIT
     rs_host "${RS_SESSION:-$SESSION}" "$WD/host" || lib_die2 "cannot read record/host: $(lib_scrub < "$WD/host.err")"
+    # A brief named without its digest drops the digest its label had.
     printf '%s' "$HOSTKV" | jq -R -s --slurpfile cur "$WD/host" \
-        '$cur[0] + (split("\n") | map(select(. != "") | split("\t") | {(.[0]): (.[1:] | join("\t"))}) | add // {})' \
+        '(split("\n") | map(select(. != "") | split("\t") | {(.[0]): (.[1:] | join("\t"))}) | add // {}) as $new
+        | ([$new | keys[] | select(startswith("briefs:")) | ltrimstr("briefs:")
+            | select(("briefs-digest:" + .) as $d | $new | has($d) | not) | "briefs-digest:" + .]) as $stale
+        | ($cur[0] | with_entries(select(.key as $k | $stale | index($k) | not))) + $new' \
         > "$WD/host.next" || lib_die2 "jq failed"
     lib_write_guard
     . "$HERE/state-write-core.sh"
@@ -681,8 +802,22 @@ rules_grant_read() {
     dc_with_deadline "${NIWA_LOOKUP_SECONDS:-3}" dc_tree "$niwa" authority check -C "$root" --session "$sid" --json \
         < /dev/null > "$1" 2> /dev/null
 }
+# rules_cited RECORD: the facts of each decision RECORD's Standing rows cite,
+# into $WD/cited.json as an object keyed "<session> <id>" (state-schema.jq's
+# rule_cite), from standing-provenance.sh --record: one read per distinct
+# citation, read calls only and none when no row cites a decision. The helper
+# answers every failure to read a decision as that decision's unreadable
+# object, so a read that fails leaves its own rows unreadable and no other.
+rules_cited() {
+    bash "$HERE/standing-provenance.sh" --record "$1" > "$WD/cited.json" < /dev/null \
+        || lib_die2 "cannot read the decisions the record's rows cite"
+}
+if [ "$MODE" = rules ]; then
+    rules_cited "$WD/parsed.json"
+fi
 if [ "$MODE" = rules ] && [ "$COUNTS" = 1 ]; then
-    jq -r -L "$HERE" 'include "state-schema"; record_rule_counts' "$WD/parsed.json" || lib_die2 "jq failed"
+    jq -r -L "$HERE" --slurpfile c "$WD/cited.json" 'include "state-schema";
+        .standing = [(.standing // [])[] | rule_cite($c[0])] | record_rule_counts' "$WD/parsed.json" || lib_die2 "jq failed"
     exit 0
 fi
 if [ "$MODE" = rules ]; then
@@ -700,9 +835,10 @@ if [ "$MODE" = rules ]; then
             bash "$HERE/state-entry.sh" --session "$SESSION" --list > "$WD/entries.json" 2> "$WD/list.err"
         fi || lib_die2 "cannot read the record's entries: $(lib_scrub < "$WD/list.err")"
     fi
-    jq -c -L "$HERE" --arg s "${RS_SESSION:-$SESSION}" --slurpfile e "$WD/entries.json" --slurpfile ids "$WD/ids.json" 'include "state-schema";
+    jq -c -L "$HERE" --arg s "${RS_SESSION:-$SESSION}" --slurpfile e "$WD/entries.json" --slurpfile ids "$WD/ids.json" \
+        --slurpfile c "$WD/cited.json" 'include "state-schema";
         (.standing // [])[] | select(($ids[0] | length) == 0 or (.standing as $i | $ids[0] | index($i)) != null)
-        | rule_view($s; $e[0])' "$WD/parsed.json" > "$WD/views.json" || lib_die2 "jq failed"
+        | rule_cite($c[0]) | rule_view($s; $e[0])' "$WD/parsed.json" > "$WD/views.json" || lib_die2 "jq failed"
     # The anchor's two repositories: the one the installed plugin's manifest
     # names as its source, and the record's host.
     PLUGIN_REPO=$(jq -r '.repository // "" | if type == "string" then . else "" end' \
@@ -810,16 +946,32 @@ rule_checks() {
     fi
     n=$(jq -rn --arg w "$WHAT" '$w | utf8bytelength') || lib_die2 "jq failed"
     [ "$n" -le 400 ] || refuse "standing.$SID: a rule row's What is at most 400 bytes; this one is $n"
-    why=$(jq -r -L "$HERE" --arg s "$SOURCE" 'include "state-schema";
-        (.standing // []) | rule_cap_problem({kind: "rule", source: $s}) // empty' "$P") || lib_die2 "jq failed"
+    rules_cited "$P"
+    why=$(jq -r -L "$HERE" --arg s "$SOURCE" --slurpfile c "$WD/cited.json" 'include "state-schema";
+        (.standing // []) | map(rule_cite($c[0])) | rule_cap_problem({kind: "rule", source: $s}) // empty' "$P") || lib_die2 "jq failed"
     [ -z "$why" ] || refuse "standing: $why"
     read -r -a form <<< "$SOURCE"
     if [ "${form[0]}" = pinned ]; then
         jq -e --arg v "${form[1]} ${form[2]}" 'any((.run // [])[]; (.key == "rules" or .key == "briefs") and .value == $v)' "$P" > /dev/null \
             || refuse "standing.$SID: the Source pins ${form[1]} ${form[2]}, which no Run rules or briefs row holds"
     fi
-    [ "${form[0]}" != decision ] \
-        || refuse "standing.$SID: the Source's decision form isn't written before koto's decision commands; write the row as inferred"
+    # A decision is cited only when it reads owner-said and in force: the
+    # owner's verified answer, in effect, to a question marked standing,
+    # choosing an option whose rule the What says. Any other citation is
+    # refused, naming why.
+    if [ "${form[0]}" = decision ]; then
+        bash "$HERE/standing-provenance.sh" "${form[1]}" "${form[2]}" > "$WD/cite.json" < /dev/null \
+            || lib_die2 "cannot read the decision ${form[1]} ${form[2]}"
+        jq -r -L "$HERE" --arg s "$SOURCE" --arg w "$WHAT" 'include "state-schema";
+            {source: $s, what: $w, cited: .} | rule_class as $k
+            | [$k, (.cited.status // ""), (rule_why // "")] | join("\t")' "$WD/cite.json" > "$WD/cite.tsv" \
+            || lib_die2 "jq failed"
+        IFS=$'\t' read -r cited_class cited_status cited_why < "$WD/cite.tsv" || lib_die2 "cannot read the cited decision's class"
+        [ "$cited_class" = owner-said ] \
+            || refuse "standing.$SID: the Source cites a decision that reads $cited_class, not owner-said; only the owner's verified answer to a question marked standing, choosing an option whose rule the What says, is cited, so write the row as inferred ($(printf '%s' "$cited_why" | lib_scrub))"
+        [ "$cited_status" = in-effect ] \
+            || refuse "standing.$SID: the Source cites the owner's answer koto reads $cited_status, no longer in effect: a rule the owner took back isn't written"
+    fi
 
     # shellcheck source=dispatch-common.sh
     . "$HERE/dispatch-common.sh" || lib_die2 "cannot load dispatch-common.sh"
@@ -877,8 +1029,9 @@ rule_checks() {
     done < "$WD/tokens"
 }
 # intake_checks: the brief's lines the intake would write ($WD/plan.json's
-# writes) checked one by one, as a rule row's What is, into $WD/kept.json;
-# each line that fails is left out and named on stderr, `left out: <reason>:
+# writes) checked one by one, as a rule row's What is, into $WD/kept.json,
+# each kept line as {index, text}, its index the plan's; each line that fails
+# is left out and named on stderr, `left out: <reason>:
 # <the line, cut to 200 characters, a token or a home directory's name
 # blanked>`, and the rest are written. A line fails at over 400 bytes, with a
 # home-directory path or a token-shaped string (text_problem, on any host),
@@ -892,7 +1045,7 @@ rule_checks() {
 intake_checks() {
     local r
     jq -c -L "$HERE" 'include "state-schema";
-        [.writes[] | {text: ., bytes: utf8bytelength, problem: text_problem([]),
+        [.writes[] | .index as $i | .text | {index: $i, text: ., bytes: utf8bytelength, problem: text_problem([]),
                       links: text_named_repos, tokens: what_repo_tokens}]' "$WD/plan.json" > "$WD/lines.json" || lib_die2 "jq failed"
     echo '{}' > "$WD/vis.json"
     if [ "$RULE_HOST_PRIVATE" = false ]; then
@@ -921,7 +1074,7 @@ intake_checks() {
         | gsub("(?<p>gh[pousr]_|github_pat_|sk-|xox[abprs]-)[A-Za-z0-9_-]+"; "\(.p)[redacted]")
         | gsub("(?<p>/home/|/Users/)[^/[:space:]]+"; "\(.p)[redacted]")
         | gsub("[\u0000-\u001f\u007f]"; ""))"' "$WD/judged.json" | sed "s/^/$PROG: /" >&2
-    jq -c '[.[] | select(.why == null) | .text]' "$WD/judged.json" > "$WD/kept.json" || lib_die2 "jq failed"
+    jq -c '[.[] | select(.why == null) | {index, text}]' "$WD/judged.json" > "$WD/kept.json" || lib_die2 "jq failed"
 }
 # next_standing_id: SID, the id a new Standing row in the record read ($P)
 # gets, and STANDING_USED, its number, which the write core keeps in
@@ -1023,6 +1176,14 @@ run)
         jq --arg v "$VALUE" --arg b "$BY" --arg t "$NOW" \
             '.run = ([(.run // [])[] | select(.key != "role")] + [{key: "role", value: $v, set_by: $b, set: $t}])' "$P" > "$WD/next.json" || lib_die2 "jq failed"
     elif [ "$KEY" = coordinator ]; then
+        # The row is this session's own address. The driver check compares it
+        # with the caller's name (lib_caller) on every later write, so a row
+        # naming anything else would lock the run's own session out: refuse it
+        # here, before anything is written (shirabe#2227).
+        lib_caller
+        if [ -n "$LIB_CALLER_NAME" ] && [ "$VALUE" != "$LIB_CALLER_NAME" ]; then
+            refuse "--run coordinator: this session's address is $LIB_CALLER_NAME, its Claude session name, not $VALUE; a coordinator row naming another session would refuse every later write from this one, so nothing was written; run it again with $LIB_CALLER_NAME"
+        fi
         PROG_JQ=$LIB_COORD_ROW_JQ
         ETEXT="The coordinator's address is now $VALUE, set by $BY. Nobody has been told it yet."
     elif [ "$KEY" = rules ] || [ "$KEY" = briefs ]; then
@@ -1063,8 +1224,8 @@ told)
     jq -e 'any((.run // [])[]; .key == "coordinator")' "$P" > /dev/null || refuse "the record names no coordinator address to have told anyone; set it with --run coordinator first"
     jq -e --arg w "$WHO" 'any((.run // [])[]; .key == "told" and .value == $w)' "$P" > /dev/null && refuse "$WHO has already been told the current address"
     ADDR=$(jq -r '[(.run // [])[] | select(.key == "coordinator") | .value][0]' "$P")
-    # A pending worker that is told now is pending no longer.
-    jq --arg w "$WHO" --arg b "$BY" --arg t "$NOW" '.run = ([(.run // [])[] | select((.key == "pending" and .value == $w) | not)]
+    # A pending or missing worker that is told now is neither any longer.
+    jq --arg w "$WHO" --arg b "$BY" --arg t "$NOW" '.run = ([(.run // [])[] | select(((.key == "pending" or .key == "missing") and .value == $w) | not)]
         + [{key: "told", value: $w, set_by: $b, set: $t}])' "$P" > "$WD/next.json" || lib_die2 "jq failed"
     EKIND=told ETEXT="$WHO was told the coordinator's address, $ADDR, by $BY."
     ;;
@@ -1072,9 +1233,19 @@ pending)
     jq -e 'any((.run // [])[]; .key == "coordinator")' "$P" > /dev/null || refuse "the record names no coordinator address for anyone to be pending on; set it with --run coordinator first"
     jq -e --arg w "$WHO" 'any((.run // [])[]; .key == "told" and .value == $w)' "$P" > /dev/null && refuse "$WHO has already been told the current address"
     jq -e --arg w "$WHO" 'any((.run // [])[]; .key == "pending" and .value == $w)' "$P" > /dev/null && refuse "$WHO is already pending on the current address"
+    jq -e --arg w "$WHO" 'any((.run // [])[]; .key == "missing" and .value == $w)' "$P" > /dev/null && refuse "$WHO is already recorded missing"
     ADDR=$(jq -r '[(.run // [])[] | select(.key == "coordinator") | .value][0]' "$P")
     jq --arg w "$WHO" --arg b "$BY" --arg t "$NOW" '.run = ((.run // []) + [{key: "pending", value: $w, set_by: $b, set: $t}])' "$P" > "$WD/next.json" || lib_die2 "jq failed"
     EKIND=pending ETEXT="$WHO can't be told the coordinator's address, $ADDR, yet: it is pending, recorded by $BY."
+    ;;
+missing)
+    jq -e 'any((.run // [])[]; .key == "coordinator")' "$P" > /dev/null || refuse "the record names no coordinator address for anyone to be missing from; set it with --run coordinator first"
+    jq -e --arg w "$WHO" 'any((.run // [])[]; .key == "told" and .value == $w)' "$P" > /dev/null && refuse "$WHO has already been told the current address"
+    jq -e --arg w "$WHO" 'any((.run // [])[]; .key == "missing" and .value == $w)' "$P" > /dev/null && refuse "$WHO is already recorded missing"
+    jq -e --arg w "$WHO" 'any((.run // [])[]; .key == "pending" and .value == $w)' "$P" > /dev/null && refuse "$WHO is already pending on the current address"
+    ADDR=$(jq -r '[(.run // [])[] | select(.key == "coordinator") | .value][0]' "$P")
+    jq --arg w "$WHO" --arg b "$BY" --arg t "$NOW" '.run = ((.run // []) + [{key: "missing", value: $w, set_by: $b, set: $t}])' "$P" > "$WD/next.json" || lib_die2 "jq failed"
+    EKIND=missing ETEXT="niwa on this host listed no instance for $WHO, so it can't be told the coordinator's address, $ADDR: recorded missing by $BY."
     ;;
 standing)
     case "$KIND" in pause|go-ahead|approval|answer|assignment|rule) ;; *) echo "$PROG: --standing takes pause, go-ahead, approval, answer, assignment or rule" >&2; exit 64 ;; esac
@@ -1111,6 +1282,40 @@ standing)
         ETEXT="$SID ($KIND${ON:+ on $ON}${UNTIL:+, until $UNTIL}): $WHAT. Owner: $OWNER.${RELAYED:+ Relayed by $RELAYED.}"
     fi
     ;;
+successor)
+    OLDV=$(jq -r '[(.run // [])[] | select(.key == "successor") | .value][0] // ""' "$P") || lib_die2 "jq failed"
+    OLDS=${OLDV%% *} OLDT=${OLDV#* }
+    OLDT=${OLDT%% *}
+    if [ "$SSTATUS" = clear ]; then
+        [ -n "$OLDV" ] || exit 0
+        jq '.run = [(.run // [])[] | select(.key != "successor")]' "$P" > "$WD/next.json" || lib_die2 "jq failed"
+        ETEXT="Run successor $OLDV cleared by $BY."
+    else
+        STANDS="the successor row reads ${OLDV:-nothing}"
+        case "$SSTATUS" in
+            dispatching)
+                if [ -n "$OLDV" ]; then
+                    case "$OLDS" in dispatch-failed|stranded) ;;
+                        *) refuse "$STANDS, a successor still pending; another is dispatched only once it is dispatch-failed or stranded" ;; esac
+                    [ "$OLDT" != "$STOPIC" ] || refuse "$STANDS; a new attempt takes a new topic, not $STOPIC"
+                fi ;;
+            dispatched|dispatch-failed)
+                [ "$OLDS" = dispatching ] && [ "$OLDT" = "$STOPIC" ] || refuse "$STANDS; $SSTATUS follows only a dispatching row of $STOPIC" ;;
+            stranded)
+                [ "$OLDS" = dispatched ] && [ "$OLDT" = "$STOPIC" ] || refuse "$STANDS; stranded follows only a dispatched row of $STOPIC" ;;
+        esac
+        VALUE="$SSTATUS $STOPIC ${NOW%%T*}"
+        jq --arg v "$VALUE" --arg b "$BY" --arg t "$NOW" \
+            '.run = ([(.run // [])[] | select(.key != "successor")] + [{key: "successor", value: $v, set_by: $b, set: $t}])' "$P" > "$WD/next.json" || lib_die2 "jq failed"
+        ETEXT="Run successor $VALUE set by $BY."
+        case "$SSTATUS" in
+            dispatching|dispatched)
+                SROLE=$(jq -r '[(.run // [])[] | select(.key == "role") | .value][0] // "none"' "$P") || lib_die2 "jq failed"
+                ETEXT="Run successor $VALUE set by $BY: the brief .niwa/dispatch-briefs/$STOPIC.md, role $SROLE." ;;
+        esac
+    fi
+    EKIND=run
+    ;;
 end)
     ROW=$(jq -c --arg s "$ID" '[(.standing // [])[] | select(.standing == $s)][0] // empty' "$P")
     [ -n "$ROW" ] || refuse "no Standing row $ID"
@@ -1132,14 +1337,34 @@ intake)
     IDIG=$(lib_sha256 "$WD/brief")
     [[ $IDIG =~ ^[0-9a-f]{64}$ ]] || lib_die2 "cannot read the brief $ILABEL"
     IDIG=sha256:$IDIG
+    # The digest recorded with the path, when one was: a file swapped after
+    # it was recorded is refused, and so is one past the read cap.
+    IREC=$(jq -r --arg k "briefs-digest:$ILABEL" '.[$k] // "" | if type == "string" then . else "" end' "$WD/host") || lib_die2 "jq failed"
+    [ -z "$IREC" ] || [ "$IREC" = "$IDIG" ] \
+        || refuse "the brief briefs:$ILABEL changed after it was recorded (its digest isn't the one record/host keeps); record it again with --host briefs:$ILABEL <absolute path>"
+    # 262144 is coordinate-open.sh's BRIEF_CAP, the read cap its --brief
+    # check keeps: change the two together.
+    [ "$(wc -c < "$WD/brief" | tr -d ' ')" -le 262144 ] \
+        || refuse "the brief briefs:$ILABEL is larger than 262144 bytes, the most the intake reads"
     ISRC="inferred brief $ILABEL $IDIG"
     # A digest a Run briefs row already carries was taken: nothing to do.
     if jq -e --arg v "$ILABEL $IDIG" 'any((.run // [])[]; .key == "briefs" and .value == $v)' "$P" > /dev/null; then
         exit 0
     fi
-    jq -R -s -c -L "$HERE" 'include "state-schema"; brief_candidates' "$WD/brief" > "$WD/cands.json" || lib_die2 "cannot read the brief $ILABEL"
-    jq -c -L "$HERE" --arg l "$ILABEL" --arg d "$IDIG" --slurpfile c "$WD/cands.json" 'include "state-schema";
-        (.standing // []) | brief_intake_plan($l; $d; $c[0])' "$P" > "$WD/plan.json" || lib_die2 "jq failed"
+    jq -R -s -c -L "$HERE" 'include "state-schema"; {cands: brief_candidates, outside: brief_outside_rules}' "$WD/brief" > "$WD/read.json" \
+        || lib_die2 "cannot read the brief $ILABEL"
+    jq -c .cands "$WD/read.json" > "$WD/cands.json" || lib_die2 "jq failed"
+    # An opt-in brief: how many of its sentences weren't read as rules.
+    IOUT=$(jq -r '.outside // empty' "$WD/read.json") || lib_die2 "jq failed"
+    [ -z "$IOUT" ] || echo "$PROG: $IOUT of the brief's sentences sit outside its rule sections (## Standing rules, ## Decisions already made, ## Out of scope, ## Workspace rules) and weren't read as rules" >&2
+    # Where this intake starts: from c when LABEL's briefs-read row names this
+    # digest and this many lines, else from the first line.
+    ISTART=$(jq -r -L "$HERE" --arg l "$ILABEL" --arg d "$IDIG" --slurpfile c "$WD/cands.json" 'include "state-schema";
+        (.run // []) | briefs_read_start($l; $d; $c[0] | length)' "$P") || lib_die2 "jq failed"
+    rules_cited "$P"
+    jq -c -L "$HERE" --arg l "$ILABEL" --arg d "$IDIG" --slurpfile c "$WD/cands.json" --argjson s "$ISTART" \
+        --slurpfile ct "$WD/cited.json" 'include "state-schema";
+        (.standing // []) | map(rule_cite($ct[0])) | brief_intake_plan($l; $d; $c[0]; $s)' "$P" > "$WD/plan.json" || lib_die2 "jq failed"
     # The host's visibility, read once and handed to the write core; a
     # private host reads no repository a line names.
     # shellcheck source=dispatch-common.sh
@@ -1156,25 +1381,37 @@ intake)
     NENDS=$(jq '.ends | length' "$WD/plan.json")
     WRITE_BRIEF=false
     [ "$UNTAKEN" -gt 0 ] || WRITE_BRIEF=true
+    # A capped intake's marker: c is the index of the first kept line it
+    # couldn't take, n the count of the brief's lines; none when c is 0.
+    IREAD=
+    if [ "$UNTAKEN" -gt 0 ]; then
+        IREAD=$(jq -r --argjson k "$TAKEN" --slurpfile c "$WD/cands.json" '.[$k].index as $i
+            | if $i > 0 then "\($i)/\($c[0] | length)" else "" end' "$WD/kept.json") || lib_die2 "jq failed"
+        [ -z "$IREAD" ] || IREAD="$ILABEL $IDIG $IREAD"
+    fi
     START_N=0
     if [ "$TAKEN" -gt 0 ]; then
         next_standing_id
         START_N=${SID#s}
         STANDING_USED=$((START_N + TAKEN - 1))
     fi
+    # The briefs row on completion, the briefs-read row on a cap with c above
+    # 0, and neither briefs-read row of LABEL left otherwise.
     jq --slurpfile tk "$WD/taken.json" --slurpfile pl "$WD/plan.json" --argjson n "$START_N" --arg src "$ISRC" --arg t "$NOW" \
-        --arg b "$BY" --arg l "$ILABEL" --arg bv "$ILABEL $IDIG" --argjson brief "$WRITE_BRIEF" '
+        --arg b "$BY" --arg l "$ILABEL" --arg bv "$ILABEL $IDIG" --argjson brief "$WRITE_BRIEF" --arg rv "$IREAD" '
         ($pl[0].ends) as $e
         | .standing = ([(.standing // [])[] | select(.standing as $s | any($e[]; . == $s) | not)]
-            + [$tk[0] | to_entries[] | {standing: "s\($n + .key)", kind: "rule", on: "", until: "", what: .value,
+            + [$tk[0] | to_entries[] | {standing: "s\($n + .key)", kind: "rule", on: "", until: "", what: .value.text,
                                          owner: "", relayed_by: "", set: $t, source: $src}])
-        | if $brief then
-            .run = ([(.run // [])[] | select((.key == "briefs" and (.value | split(" ")[0]) == $l) | not)]
-                    + [{key: "briefs", value: $bv, set_by: $b, set: $t}])
+        | def drop($k): [(.run // [])[] | select((.key == $k and (.value | split(" ")[0]) == $l) | not)];
+          if any((.run // [])[]; .key == "briefs-read" and (.value | split(" ")[0]) == $l) then .run = drop("briefs-read") else . end
+        | if $brief then .run = (drop("briefs") + [{key: "briefs", value: $bv, set_by: $b, set: $t}])
+          elif $rv != "" then .run = ((.run // []) + [{key: "briefs-read", value: $rv, set_by: $b, set: $t}])
           else . end' "$P" > "$WD/next.json" || lib_die2 "jq failed"
     if [ "$UNTAKEN" -gt 0 ]; then
-        WHY=$(jq -r -L "$HERE" --arg s "$ISRC" 'include "state-schema";
-            (.standing // []) | rule_cap_problem({kind: "rule", source: $s}) // "the caps leave no room"' "$WD/next.json") || lib_die2 "jq failed"
+        WHY=$(jq -r -L "$HERE" --arg s "$ISRC" --slurpfile ct "$WD/cited.json" 'include "state-schema";
+            (.standing // []) | map(rule_cite($ct[0])) | rule_cap_problem({kind: "rule", source: $s}) // "the caps leave no room"' \
+            "$WD/next.json") || lib_die2 "jq failed"
         INTAKE_CAPPED="took $TAKEN of the brief's lines; $UNTAKEN of its lines can't be taken under the caps: $WHY"
         if [ "$TAKEN" = 0 ] && [ "$NENDS" = 0 ]; then
             echo "$PROG: $INTAKE_CAPPED" >&2
@@ -1190,13 +1427,15 @@ intake)
         refuse "$(sed -n 's/.*refused: //p' "$WD/rule.err" | head -1 | lib_scrub)"
     fi
     # The entries: a rule entry per new row, an end entry per ended row, then
-    # the briefs row's run entry.
+    # the briefs row's run entry, or the briefs-read row's.
     jq -r --slurpfile tk "$WD/taken.json" --slurpfile pl "$WD/plan.json" --argjson n "$START_N" --arg src "$ISRC" \
-        --arg b "$BY" --arg bv "$ILABEL $IDIG" --argjson brief "$WRITE_BRIEF" '
+        --arg b "$BY" --arg bv "$ILABEL $IDIG" --argjson brief "$WRITE_BRIEF" --arg rv "$IREAD" '
         (.standing // []) as $rows
-        | ($tk[0] | to_entries[] | "rule\ts\($n + .key) (rule): \(.value). Source: \($src)."),
+        | ($tk[0] | to_entries[] | "rule\ts\($n + .key) (rule): \(.value.text). Source: \($src)."),
           ($pl[0].ends[] as $e | $rows[] | select(.standing == $e) | "end\t\(.standing) (\(.kind): \(.what)) ended by \($b)."),
-          (if $brief then "run\tRun briefs \($bv) set by \($b)." else empty end)' "$P" > "$WD/entries.list" || lib_die2 "jq failed"
+          (if $brief then "run\tRun briefs \($bv) set by \($b)."
+           elif $rv != "" then "run\tRun briefs-read \($rv) set by \($b)."
+           else empty end)' "$P" > "$WD/entries.list" || lib_die2 "jq failed"
     EKIND=$(head -1 "$WD/entries.list" | cut -f1)
     ETEXT=$(head -1 "$WD/entries.list" | cut -f2-)
     EXTRAS=$(tail -n +2 "$WD/entries.list")
@@ -1207,6 +1446,9 @@ work)
         holding|local-agent|decision|follow-up) ;;
         verdict-owed) echo "$PROG: a verdict-owed row is written only by roadmap-status.sh --unit, on a milestone roadmap" >&2; exit 64 ;;
         rework) echo "$PROG: a rework row is written only by roadmap-status.sh --confirm, from a confirmed changes-needed verdict or reopen" >&2; exit 64 ;;
+        owed-answer)
+            [ "${OWED_ANSWER_WRITER:-}" = 1 ] || { echo "$PROG: an owed-answer row is written only by owed-answer.sh --add, from a not_recorded answer or settle" >&2; exit 64; }
+            [[ $ITEM =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}$ ]] || refuse "an owed-answer row's Item is a question identity (<session>/<12 digits>)" ;;
         *) echo "$PROG: --kind takes holding, local-agent, decision or follow-up" >&2; exit 64 ;;
     esac
     if [ "$KIND" = holding ]; then
@@ -1232,12 +1474,14 @@ work)
     # A holding's first Work row is written at its dispatch, whose brief named
     # this coordinator's address, so it records the worker as told; a later
     # update records nothing of the kind, since after an address change the
-    # worker has been told nothing until --told says so.
+    # worker has been told nothing until --told says so. Both this and the
+    # Wakes count read the holding's own row, ITEM and W: another holding's
+    # row on the same unit is not this one's.
     FIRST=true
-    jq -e --arg i "$ITEM" 'any((.work // [])[]; .item == $i and .kind == "holding")' "$P" > /dev/null && FIRST=false
+    jq -e --arg i "$ITEM" --arg w "$WHO" 'any((.work // [])[]; .item == $i and .kind == "holding" and .who == $w)' "$P" > /dev/null && FIRST=false
     WAKES=0
     if [ "$KIND" = holding ]; then
-        PREV=$(jq -c --arg i "$ITEM" '[(.work // [])[] | select(.item == $i and .kind == "holding")][0] // {}' "$P")
+        PREV=$(jq -c --arg i "$ITEM" --arg w "$WHO" '[(.work // [])[] | select(.item == $i and .kind == "holding" and .who == $w)][0] // {}' "$P")
         RP=$(jq -r --arg u "$ITEM" --arg w "$WHO" '[.holdings[] | select(.unit == $u and .worker == $w) | .return_path][0] // ""' "$P")
         PREV_UPD=$(printf '%s' "$PREV" | jq -r '.updated // ""') || lib_die2 "jq failed"
         ADD=$(wakes_since "$WHO" "$RP" "$PREV_UPD")
@@ -1249,16 +1493,17 @@ work)
     TAKES=false
     [ "$KIND" = holding ] && ! jq -e --arg u "$ITEM" --arg w "$WHO" 'any(.holdings[]; .unit == $u and .worker == $w and .phase == "scoping")' "$P" > /dev/null && TAKES=true
     jq --arg i "$ITEM" --arg k "$KIND" --arg w "$WHO" --arg n "$NEXT" --arg t "$NOW" --arg c "$WAKES" --arg h "$REPO" --argjson first "$FIRST" --argjson takes "$TAKES" '
-        # The row ITEM has under this kind is replaced, and the ones a
-        # holding takes over: its unit by tag, a Unit cell `<tag>: <title>`
-        # read as its tag, an issue as `#<n>` or `<host>#<n>`.
+        # The row ITEM has under this kind is replaced (for a holding, the
+        # row of ITEM and this worker only), and the ones a holding takes
+        # over: its unit by tag, a Unit cell `<tag>: <title>` read as its
+        # tag, an issue as `#<n>` or `<host>#<n>`.
         ($i | split(": ")[0]) as $tag
         | def same_unit: . == $tag or ($h + .) == $tag or . == ($h + $tag);
-        .work = ([(.work // [])[] | select((.item == $i and .kind == $k)
+        .work = ([(.work // [])[] | select((.item == $i and .kind == $k and ($k != "holding" or .who == $w))
                     or ($takes and (.kind == "decision" or .kind == "follow-up") and (.item | same_unit)) | not)]
                  + [{item: $i, kind: $k, who: $w, next: $n, wakes: $c, updated: $t}])
         | if $k == "holding" and $first and any((.run // [])[]; .key == "coordinator") and (any((.run // [])[]; .key == "told" and .value == $w) | not)
-          then .run = ([.run[] | select((.key == "pending" and .value == $w) | not)]
+          then .run = ([.run[] | select(((.key == "pending" or .key == "missing") and .value == $w) | not)]
                        + [{key: "told", value: $w, set_by: ([.run[] | select(.key == "coordinator") | .value][0]), set: $t}])
           else . end' "$P" > "$WD/next.json" || lib_die2 "jq failed"
     EKIND=work ETEXT="Next step for $ITEM ($KIND, $WHO): $NEXT."
@@ -1268,10 +1513,19 @@ done)
     # A verdict-owed row leaves only when its verdict's roadmap edit is
     # confirmed (roadmap-status.sh --confirm), never by hand.
     [ "$KIND" != verdict-owed ] || refuse "a verdict-owed row leaves Work only through roadmap-status.sh --confirm, once its verdict's roadmap edit is on the default branch"
-    jq -e --arg i "$ITEM" --arg k "$KIND" 'any((.work // [])[]; .item == $i and .kind != "verdict-owed" and ($k == "" or .kind == $k))' "$P" > /dev/null \
-        || refuse "no Work row for $ITEM${KIND:+ of kind $KIND}"
-    jq --arg i "$ITEM" --arg k "$KIND" '.work = [(.work // [])[] | select(.item != $i or .kind == "verdict-owed" or ($k != "" and .kind != $k))]' "$P" > "$WD/next.json" || lib_die2 "jq failed"
-    EKIND=work ETEXT="$ITEM${KIND:+ ($KIND)} is done and leaves Work."
+    # An owed-answer row leaves only once koto holds the answer, or by a
+    # person's end with a reason, both through owed-answer.sh; a bare --done
+    # ITEM leaves it in place.
+    KEEP=verdict-owed
+    if [ "${OWED_ANSWER_WRITER:-}" != 1 ]; then
+        [ "$KIND" != owed-answer ] || refuse "an owed-answer row leaves Work only through owed-answer.sh, by its retry once the answer is recorded or by its end with a reason"
+        KEEP="verdict-owed owed-answer"
+    fi
+    # --who (only beside --kind holding) narrows it to that worker's row.
+    jq -e --arg i "$ITEM" --arg k "$KIND" --arg w "$WHO" --arg keep "$KEEP" '($keep | split(" ")) as $kp | any((.work // [])[]; .item == $i and (.kind as $x | $kp | index($x) | not) and ($k == "" or .kind == $k) and ($w == "" or .who == $w))' "$P" > /dev/null \
+        || refuse "no Work row for $ITEM${KIND:+ of kind $KIND}${WHO:+ and worker $WHO}"
+    jq --arg i "$ITEM" --arg k "$KIND" --arg w "$WHO" --arg keep "$KEEP" '($keep | split(" ")) as $kp | .work = [(.work // [])[] | select(.item != $i or (.kind as $x | $kp | index($x)) or ($k != "" and .kind != $k) or ($w != "" and .who != $w))]' "$P" > "$WD/next.json" || lib_die2 "jq failed"
+    EKIND=work ETEXT="$ITEM${KIND:+ ($KIND${WHO:+, $WHO})} is done and leaves Work."
     ;;
 esac
 
@@ -1281,8 +1535,10 @@ P_NEXT="$WD/next.json"
 jq -c '([.holdings[] | "\(.unit)\u0000\(.worker)"]) as $h
     | [(.work // [])[] | select(.kind == "holding" and (("\(.item)\u0000\(.who)" as $k | $h | index($k)) | not))]' "$P_NEXT" > "$WD/leaving.json" || lib_die2 "jq failed"
 if [ "$MODE" = done ]; then
-    jq -c --arg i "$ITEM" --arg k "$KIND" '[(.work // [])[] | select(.item == $i and .kind == "holding" and ($k == "" or $k == "holding"))]' "$P" > "$WD/done.json" || lib_die2 "jq failed"
-    jq -sc 'add | unique_by(.item)' "$WD/leaving.json" "$WD/done.json" > "$WD/leaving2.json" && mv "$WD/leaving2.json" "$WD/leaving.json"
+    jq -c --arg i "$ITEM" --arg k "$KIND" --arg w "$WHO" '[(.work // [])[] | select(.item == $i and .kind == "holding" and ($k == "" or $k == "holding") and ($w == "" or .who == $w))]' "$P" > "$WD/done.json" || lib_die2 "jq failed"
+    # One entry per holding row, keyed by item and worker: two holdings on
+    # one unit each get their line.
+    jq -sc 'add | unique_by([.item, .who])' "$WD/leaving.json" "$WD/done.json" > "$WD/leaving2.json" && mv "$WD/leaving2.json" "$WD/leaving.json"
 fi
 : > "$WD/leaving.txt"
 n=$(jq length "$WD/leaving.json")
@@ -1350,6 +1606,9 @@ if [ "$HAS_INTERVENTION" = 1 ]; then
     [ "$OVERRIDE" = 1 ] || EARGS+=(--before-find)
 fi
 core_write
+# The record is written now, so a driver refusal of the entries below must not
+# say nothing was (lib_driver_check reads this tail).
+export LIB_DRIVER_TAIL="this entry wasn't written, but the record write before it was"
 # An intake the caps stopped: its rows are written, its briefs row isn't, and
 # the brief-unread gap stays open; it exits 1 once its entries are told (14
 # when one isn't).

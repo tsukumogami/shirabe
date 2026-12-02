@@ -70,6 +70,10 @@
 #   VERIFICATION           `--verification=<local|hosted-ci>`, the same way.
 #   VERIFICATION_DEFERRAL_REASON
 #                          `--verification-reason=<text>`, the same way.
+#   STEP_DRAFTS            `--step-drafts=<on|off>`, the same way, on a single-pr
+#                          PLAN only; a coordinated PLAN gets no pair.
+#   MAX_CONCURRENT_STEPS   `--max-concurrent-steps=<1 to 6>`, the same way, on a
+#                          single-pr PLAN only; a coordinated PLAN gets no pair.
 #   STORE                  `--store <v>` or `--store=<v>`
 #   COORDINATION_PR        `--coordination-pr <url>`
 #   FOLLOW_UP              `--follow-up <node>=<url>` -> `<node> <url>`: the
@@ -114,8 +118,9 @@
 #
 # A coordinated PLAN, before `koto init`:
 #
-#   the lock      `<carry root>/<session>.lock`, a directory holding the
-#                 holder's pid, taken with mkdir (retried every 0.2 s, 25
+#   the lock      `<carry root>/<session>.lock`, a file holding the
+#                 holder's pid, created with bash's noclobber rather than
+#                 mkdir (retried every 0.2 s, 25
 #                 times; a lock whose pid is gone is removed), released on
 #                 exit. Still held: `error=session-busy`, exit 64. The carry
 #                 root is $SHIRABE_STATE_DIR/execute-carry, else
@@ -143,11 +148,25 @@
 # starts with no merge attempts and reports a recovery only when its own setup
 # made one. On `opened=attached` the run's plan_abs is checked against this
 # checkout with `record-coord-setup.sh --reroot-plan`, which re-roots it only
-# when the recorded PLAN is gone and this checkout is on the recorded
-# coord_branch with home_repo as its origin (one stderr line names both paths);
-# its stdout is dropped and it changes no line or exit code here. A
+# when this checkout is on the recorded coord_branch with home_repo as its
+# origin and the recorded PLAN is either gone or, with the old checkout kept,
+# the same file at the same commit in a checkout the session was rebound away
+# from (its execution_dir is this checkout); one stderr line names both paths.
+# Its stdout is dropped and it changes no line or exit code here. A
 # single-pr open seeds the prior run_id and mints one when the session still
 # has none.
+#
+# A single-pr PLAN takes the same lock. Its session holds one `run/` key at
+# most, `run/cleanup/single` (the build-output pin build-output-pin.sh writes
+# from drift-facts.sh), and a finished session holding it has that one key
+# written to `<carry root>/<session>/record.json` before koto replaces it.
+# After the open it is carried (`run-record.sh carry`) into a session that
+# doesn't hold the key yet, and the snapshot is removed; a session that
+# already holds it carries nothing and the snapshot is removed too. The pin
+# never changes a run, so none of this refuses an open or prints a stdout
+# line: a read, a snapshot or a carry that fails is one stderr line, a failed
+# carry keeps the snapshot for the next open, and the run's end then prints
+# `base unreadable` for the worktree.
 #
 # The run identity. A session this script opens always has a `run_id`
 # (`run-id.sh mint`) on a single-pr PLAN, the identity every owned-PR lookup of
@@ -172,6 +191,11 @@
 # exit trap that also runs on INT and TERM and, replacing the coordinated
 # lock's own exit trap, releases that lock too. Nothing else of the finished
 # session is carried beyond the keys named here.
+#
+# A session at done_waiting (a run whose steps wait on open questions) is
+# continued in place rather than replaced; the block after the status read
+# says how. Its lines are `waiting=<identity>` and `session=<name>` (exit 3),
+# `continued=waiting` before koto-open.sh's own, or `failed=waiting` (exit 70).
 #
 # Output: koto-open.sh's lines (opened=..., refused=..., failed=...), then
 # `carried=<n>` after a carry and `session=execute-<slug>` when a session was
@@ -383,12 +407,16 @@ case "$MODE" in
         ;;
 esac
 
-# The coordinated run's lock, before the session is read: one opener at a time
-# reads, replaces, and carries a session's record. (The mode fallback above
-# only reads.)
+# The run's lock, before the session is read: one opener at a time reads,
+# replaces, and carries a session's record (a coordinated run's run/ keys, or
+# a single-pr run's run/cleanup/single). (The mode fallback above
+# only reads.) The lock is a file holding the opener's pid, created with
+# bash's noclobber (one open with O_EXCL), not a directory made with mkdir:
+# the uutils mkdir on Ubuntu 26.04 can report success to two racing callers.
+# A lock directory an earlier version left, its pid in `pid`, is read the same.
 LOCK=""
 release_lock() { [ -n "$LOCK" ] && rm -rf -- "$LOCK"; return 0; }
-if [ "$COORDINATED" -eq 1 ] && [ "$NAMED" -eq 1 ]; then
+if [ "$NAMED" -eq 1 ]; then
     mkdir -p "$CR" && chmod 700 "$CR" || {
         printf 'failed=carry\n'
         echo "$PROG: could not make the carry directory for $SESSION" >&2
@@ -396,13 +424,13 @@ if [ "$COORDINATED" -eq 1 ] && [ "$NAMED" -eq 1 ]; then
     }
     tries=0
     while :; do
-        if mkdir "$CR/$SESSION.lock" 2>/dev/null; then
-            printf '%s\n' "$$" > "$CR/$SESSION.lock/pid"
+        if (set -C && printf '%s\n' "$$" > "$CR/$SESSION.lock") 2>/dev/null; then
             LOCK="$CR/$SESSION.lock"
             trap release_lock EXIT
             break
         fi
-        holder=$(cat -- "$CR/$SESSION.lock/pid" 2>/dev/null) || holder=""
+        holder=$(cat -- "$CR/$SESSION.lock" 2>/dev/null) ||
+            holder=$(cat -- "$CR/$SESSION.lock/pid" 2>/dev/null) || holder=""
         # A holder that is gone left its lock behind: take it over. A lock
         # with no pid yet is a holder that just took it, unless it stays so
         # for the whole wait.
@@ -460,6 +488,55 @@ if [ -n "$STATUS" ] && printf '%s' "$STATUS" | jq -e '.removed != true and .is_t
     FINISHED=1
 fi
 
+# A run waiting on its questions. A session at done_waiting is not replaced:
+# its children are named after it, and the steps that landed and the parked
+# keys are the run. While a question its result names is open, the open
+# prints `waiting=<identity>` per open question and `session=<name>`, and
+# exits 3 with no koto init. Once every one is closed (answered or withdrawn),
+# `koto rewind` takes the session back to waiting_record, the state the tick
+# chained through, which sends it to spawn_and_await; the open then attaches
+# to it as to any live session and prints `continued=waiting` first. A read
+# or a rewind that fails is `failed=waiting`, exit 70, nothing changed.
+if [ "$FINISHED" -eq 1 ] && printf '%s' "$STATUS" | jq -e '.current_state == "done_waiting"' >/dev/null; then
+    WAITING_QS=$(printf '%s' "$STATUS" | jq -r '.result.payload.question // empty')
+    [ -n "$WAITING_QS" ] || {
+        printf 'failed=waiting\n'
+        echo "$PROG: $SESSION is at done_waiting with no question in its result" >&2
+        exit 70
+    }
+    STILL_OPEN=""
+    for q in $WAITING_QS; do
+        h=$(koto decisions history -- "$q") || {
+            printf 'failed=waiting\n'
+            echo "$PROG: could not read the question $q" >&2
+            exit 70
+        }
+        o=$(printf '%s' "$h" | jq -r '.open')
+        case "$o" in
+            true) STILL_OPEN="$STILL_OPEN $q" ;;
+            false) ;;
+            *)
+                printf 'failed=waiting\n'
+                echo "$PROG: the question $q reads neither open nor closed" >&2
+                exit 70
+                ;;
+        esac
+    done
+    if [ -n "$STILL_OPEN" ]; then
+        for q in $STILL_OPEN; do printf 'waiting=%s\n' "$q"; done
+        printf 'session=%s\n' "$SESSION"
+        echo "$PROG: $SESSION is waiting on$STILL_OPEN, still open" >&2
+        exit 3
+    fi
+    koto rewind "$SESSION" --rationale "every question the run waited on is closed" >/dev/null || {
+        printf 'failed=waiting\n'
+        echo "$PROG: koto could not rewind $SESSION from done_waiting" >&2
+        exit 70
+    }
+    printf 'continued=waiting\n'
+    FINISHED=0
+fi
+
 if [ "$COORDINATED" -eq 1 ] && [ "$NAMED" -eq 1 ]; then
     # The setup-only flags on a live session past coord_setup: setup has run,
     # so the flag would be accepted and then never applied.
@@ -508,6 +585,36 @@ if [ "$COORDINATED" -eq 1 ] && [ "$NAMED" -eq 1 ]; then
             }
         fi
     fi
+fi
+
+# A single-pr run's one run/ key, run/cleanup/single: the base its end cleans
+# the checkout's declared build output against, pinned once (build-output-pin.sh
+# from drift-facts.sh). A finished session holding it has it kept in the
+# snapshot directory before koto replaces the session, and it is carried into
+# the replacement after the open, so the first pin stands across a resumed
+# pause or a re-invocation. The cleanup never changes a run, so nothing here
+# refuses an open: a read or a write that fails is one stderr line, and the
+# end then prints `base unreadable` for the worktree.
+if [ "$COORDINATED" -eq 0 ] && [ "$NAMED" -eq 1 ] && [ "$FINISHED" -eq 1 ]; then
+    rr__present "$SESSION" run/cleanup/single 2>/dev/null
+    case $? in
+        0)
+            # mktemp is checked straight after its own assignment, so an
+            # empty SNAP_TMP never reaches the writes below.
+            SNAP_TMP=$(mktemp -d "$CR/.$SESSION.XXXXXX") || SNAP_TMP=""
+            if [ -n "$SNAP_TMP" ] \
+                && PIN_V=$(rr__object "$SESSION" run/cleanup/single 2>/dev/null) \
+                && jq -cn --argjson v "$PIN_V" '{"run/cleanup/single": $v}' > "$SNAP_TMP/record.json" \
+                && rm -rf -- "$CR/$SESSION" && mv "$SNAP_TMP" "$CR/$SESSION"; then
+                :
+            else
+                [ -n "$SNAP_TMP" ] && rm -rf -- "$SNAP_TMP"
+                echo "$PROG: could not keep $SESSION's run/cleanup/single; the new run starts without its build-output pin" >&2
+            fi
+            ;;
+        1) ;;
+        *) echo "$PROG: could not check run/cleanup/single in $SESSION; the new run starts without its build-output pin" >&2 ;;
+    esac
 fi
 
 # The run identity a finished session carried (its `run_id`), read before koto
@@ -627,6 +734,12 @@ printf '%s' "$TOKENS" | jq -c \
     | bound("--review-ceiling"; "REVIEW_CEILING") as $ceilings
     | bound("--verification"; "VERIFICATION") as $verifications
     | bound("--verification-reason"; "VERIFICATION_DEFERRAL_REASON") as $reasons
+    # STEP_DRAFTS exists only in the single-pr template (execute.md); a
+    # coordinated PLAN takes no pair, so the flag is ignored there.
+    | (if $coordinated == 1 then [] else bound("--step-drafts"; "STEP_DRAFTS") end) as $drafts
+    # MAX_CONCURRENT_STEPS is declared by execute.md alone too: the coordinated
+    # loop dispatches one work item at a time, so the flag is ignored there.
+    | (if $coordinated == 1 then [] else bound("--max-concurrent-steps"; "MAX_CONCURRENT_STEPS") end) as $concurrent
     | [ .[] | select(. == "--merge" or startswith("--merge=")) ] as $merges
     | [ .[] | select(. == "--auto" or . == "--interactive") ] as $modes
     | (if $plan == "" then [] else [["PLAN_DOC", $plan], ["PLAN_SLUG", $slug]] end)
@@ -635,7 +748,7 @@ printf '%s' "$TOKENS" | jq -c \
          else [ $merges[] | ["MERGE", (if . == "--merge" then "true" else ltrimstr("--merge=") end)] ] end)
       + (if ($modes | length) == 0 then [["PAUSE_BEFORE_FINALIZE", pause_of($header)]]
          else [ $modes[] | ["PAUSE_BEFORE_FINALIZE", pause_of(ltrimstr("--"))] ] end)
-      + $floors + $ceilings + $verifications + $reasons
+      + $floors + $ceilings + $verifications + $reasons + $drafts + $concurrent
       + coord("--store"; "STORE") + coord("--coordination-pr"; "COORDINATION_PR")
       + (coord("--follow-up"; "FOLLOW_UP") | map(.[1] |= sub("="; " ")))
       + coord("--remove"; "FOLLOW_UP_REMOVE")
@@ -705,8 +818,10 @@ case "$OUT" in
             koto context remove "$SESSION" recovered >/dev/null \
                 || echo "$PROG: could not clear recovered in $SESSION" >&2
             # A live run attached from a checkout it moved to: plan_abs is
-            # re-rooted to the PLAN here when the recorded one is gone and
-            # this is the same coordination branch of the same repository.
+            # re-rooted to the PLAN here when this is the same coordination
+            # branch of the same repository and the recorded PLAN is gone, or
+            # is kept in the old checkout as the same file at the same commit
+            # while the session is bound here.
             # record-coord-setup.sh decides and writes, keeping the key's one
             # writer; its stdout is dropped so this script's lines don't
             # change, and its one stderr line names the move.
@@ -729,6 +844,25 @@ case "$OUT" in
             fi
             bash "$SELF_DIR/run-id.sh" mint "$SESSION" </dev/null >/dev/null \
                 || echo "$PROG: could not record a run identity in $SESSION; its PR lookups will fail until it has one" >&2
+            # The build-output pin a finished run held: carried into a session
+            # that doesn't hold it yet, so the first pin stands. Only a
+            # snapshot holding exactly run/cleanup/single is a single-pr one.
+            if [ -f "$CR/$SESSION/record.json" ] \
+                && jq -e 'keys == ["run/cleanup/single"]' "$CR/$SESSION/record.json" >/dev/null; then
+                rr__present "$SESSION" run/cleanup/single 2>/dev/null
+                case $? in
+                    0) rm -rf -- "$CR/$SESSION" ;;
+                    1)
+                        if bash "$SELF_DIR/run-record.sh" carry --session "$SESSION" \
+                            --json "$CR/$SESSION/record.json" </dev/null >/dev/null 2>&1; then
+                            rm -rf -- "$CR/$SESSION"
+                        else
+                            echo "$PROG: could not carry run/cleanup/single into $SESSION; the snapshot is kept at $CR/$SESSION for the next open" >&2
+                        fi
+                        ;;
+                    *) echo "$PROG: could not check run/cleanup/single in $SESSION; the snapshot is kept at $CR/$SESSION for the next open" >&2 ;;
+                esac
+            fi
         fi
         printf 'session=%s\n' "$SESSION"
         ;;

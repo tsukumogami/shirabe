@@ -30,7 +30,10 @@
 # naming `koto session rebind <run> --to <this directory>` and the order, and
 # one cut short by another failure is failed=carry, each with the source live
 # and uncancelled and the new run cancelled holding no record; a start whose
-# candidate can't be read is refused with no session= and nothing opened; a
+# candidate can't be read is refused with no session= and nothing opened; both
+# of those bound-elsewhere refusals print the directory handover's guidance
+# block on stderr once, before the refusal's own line, and only key=value
+# lines on stdout; a
 # carry whose source is written while it runs is failed=carry, the source
 # live and the new run cancelled with the record/meta it got withdrawn; a
 # carry that lands cancels the source after it, the new run holding the
@@ -154,6 +157,15 @@ eq "the cap given before -- is set" 4 "$(var "$S1" CAP)"
 eq "the rotation length defaults to seven days" 7 "$(var "$S1" ROTATION_DAYS)"
 eq "--reports-to sets the run's escalation target" ws-lead "$(var "$S1" REPORTS_TO)"
 eq "a roadmap not in the working tree is read as a feature roadmap" feature "$(var "$S1" ROADMAP_FORM)"
+# The opener consumes its args file, so the same command run again finds none
+# and says so, naming the way to start again (shirabe#2227).
+eq "the opener removes the args file it read" no "$([ -e "$T/args.json" ] && echo yes || echo no)"
+BEFORE=$(sessions)
+bash "$OPEN" --plugin-root "$T/plugin" "$T/args.json" >/dev/null 2>"$T/err"; eq "the same command run again is usage" 64 $?
+grep -q "consumes its args file" "$T/err" && grep -q -- "--alloc-dir" "$T/err" \
+    && pass "  ... saying the file was consumed and to allocate a new directory" \
+    || fail "  ... saying the file was consumed and to allocate a new directory" "$(cat "$T/err")"
+eq "  ... and opens nothing" "$BEFORE" "$(sessions)"
 
 BEFORE=$(sessions)
 open_ '["--discipline","ci-health"]' >/dev/null; eq "a discipline without --host asks" 10 $?
@@ -371,6 +383,20 @@ open_be() { # open_be <arm> <kind> <source>: a start from the plugin copy behind
 live_bound() { bash "$T/plugin/skills/coordinate/scripts/coord-log.sh" live-session --scope-slug roadmap-bound --all 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; }
 cancelled() { jq -s '[.[] | select(.type == "workflow_cancelled")] | length' "$(koto session dir "$1")/koto-$1.state.jsonl"; }
 opened_by() { jq -nr --arg b "$1" --arg a "$(sessions)" '($a | split(" ")) - ($b | split(" ")) | map(select(. != "")) | join(" ")'; }
+# handover_guided <label>: the last start printed the directory handover's
+# guidance block (the `coordinate-open guide: ` lines of $T/err) once, its
+# first row on exactly one line, every guide line before the refusal's own
+# last `coordinate-open: ` line, and nothing on stdout ($T/out) but key=value
+# lines.
+handover_guided() {
+    local n g m
+    n=$(grep '^coordinate-open guide: ' "$T/err" | grep -cF -- "A handover to a successor in another directory goes in this order:")
+    g=$(grep -n '^coordinate-open guide: ' "$T/err" | tail -1 | cut -d: -f1)
+    m=$(grep -n '^coordinate-open: ' "$T/err" | tail -1 | cut -d: -f1)
+    if [ "$n" = 1 ] && [ -n "$g" ] && [ -n "$m" ] && [ "$g" -lt "$m" ]; then pass "$1"
+    else fail "$1" "$(cat "$T/err")"; fi
+    eq "$1, stdout holding only key=value lines" "" "$(grep -v '^$' "$T/out" | grep -vE '^[a-z][a-z_-]*=')"
+}
 sleep 1
 OUT=$(open_ "$RMB"); BS=$(printf '%s\n' "$OUT" | sed -n 's/^session=//p')
 session_seed "$BS" "$(jq -nc '{scope: {kind: "roadmap", name: "bound"}, holdings: [], deferrals: [], side_effects: [], reversals: []}')"
@@ -387,6 +413,7 @@ grep -qF "koto session rebind $BS --to $(pwd -P)" "$T/err" && pass "  ... naming
     || fail "  ... naming koto session rebind <run> --to <this directory>" "$(cat "$T/err")"
 grep -q 'stop the coordinator session.*rebind.*only then reap' "$T/err" && pass "  ... and the order: stop, rebind or carry, only then reap" \
     || fail "  ... and the order: stop, rebind or carry, only then reap" "$(cat "$T/err")"
+handover_guided "  ... its stderr carrying the handover's guidance block before the refusal's line"
 eq "  ... the source still live and uncancelled" "$BS 0" "$(live_bound) $(cancelled "$BS")"
 eq "  ... the new run cancelled" 1 "$( [ -n "$NB" ] && cancelled "$NB")"
 koto context exists "$NB" record/meta; eq "  ... holding no record" 1 $?
@@ -407,6 +434,7 @@ eq "a start whose candidate holds a record it can't read (session_bound_elsewher
 grep -q '^session=' "$T/out" && fail "  ... printing no session=" "$(cat "$T/out")" || pass "  ... printing no session="
 eq "  ... opening nothing" "$BEFORE" "$(sessions)"
 grep -qF "koto session rebind $BS --to $(pwd -P)" "$T/err" && pass "  ... naming the rebind" || fail "  ... naming the rebind" "$(cat "$T/err")"
+handover_guided "  ... its stderr carrying the handover's guidance block before the refusal's line"
 
 sleep 1
 BEFORE=$(sessions)
@@ -938,6 +966,22 @@ import_b "[\"$RM\",\"--import\",\"$CHILD\",\"--from\",\"$WS_A\"]"
 eq "a child source is refused with koto's code" "2 refused=import_source_is_child" "$? $(head -1 "$T/out")"
 eq "  ... no session on B" "" "$(host_on b koto session list 2>/dev/null | jq -r --arg s "$CHILD" '.[] | select(.id == $s) | .id')"
 
+# A run whose record/meta names a template structure the compat table doesn't
+# list is refused before koto imports anything: no `session import`, no copy
+# on B, and the source on A still takes writes. The refusal says a plain start
+# carries the record instead, and never asks for --trust-template.
+OLDER=coordinate-roadmap-plugin-system-20260109T000000Z
+sed 's/One state, then done./An older template./' "$T/hosts/a/work/plain.md" > "$T/hosts/a/work/older.md"
+host_on a koto init "$OLDER" --template older.md > /dev/null 2>"$T/err"; eq "a run from an older template opens on host A" 0 $?
+printf '{"template_compat":1,"template_fingerprint":"%064d"}' 0 | host_on a koto context add "$OLDER" record/meta > /dev/null 2>"$T/err"
+import_b "[\"$RM\",\"--import\",\"$OLDER\",\"--from\",\"$WS_A\"]"
+eq "a run on a template this plugin can't drive is refused template-incompatible before koto imports it" "2 refused=template-incompatible" "$? $(head -1 "$T/out")"
+eq "  ... with no session import" 0 "$(imported)"
+eq "  ... leaving no session on B" "" "$(host_on b koto session list 2>/dev/null | jq -r --arg s "$OLDER" '.[] | select(.id == $s) | .id')"
+grep -q 'carries its record' "$T/err" && pass "  ... and the refusal says the record can be carried" || fail "  ... and the refusal says the record can be carried" "$(cat "$T/err")"
+grep -q -- '--trust-template' "$T/err" && fail "  ... and never asks for --trust-template" "$(cat "$T/err")" || pass "  ... and never asks for --trust-template"
+printf '{"a":3}' | host_on a koto context add "$OLDER" legs/r1/deliver > "$T/out" 2>"$T/err"; eq "  ... and the source on A still takes a write" 0 $?
+
 # A run compiled from a template host B doesn't have: koto refuses it without
 # --trust-template; with it the run is imported, then refused as another
 # template than the shipped one, and stays on B.
@@ -947,6 +991,7 @@ host_on a koto init "$OTHER" --template other.md > /dev/null 2>"$T/err"; eq "a r
 import_b "[\"$RM\",\"--import\",\"$OTHER\",\"--from\",\"$WS_A\"]"
 eq "without --trust-template koto refuses the unknown template" "2 refused=import_template_unavailable" "$? $(head -1 "$T/out")"
 grep -q -- '--trust-template' "$T/err" && pass "  ... and the refusal names --trust-template" || fail "  ... and the refusal names --trust-template" "$(cat "$T/err")"
+grep -q 'the compat check still lies ahead' "$T/err" && pass "  ... and says the compat check still lies ahead" || fail "  ... and says the compat check still lies ahead" "$(cat "$T/err")"
 eq "  ... leaving no session on B" "" "$(host_on b koto session list 2>/dev/null | jq -r --arg s "$OTHER" '.[] | select(.id == $s) | .id')"
 import_b "[\"$RM\",\"--import\",\"$OTHER\",\"--from\",\"$WS_A\",\"--trust-template\"]"
 eq "with --trust-template it is imported, then refused as a template this plugin can't drive" "2 refused=template-incompatible" "$? $(cat "$T/out")"

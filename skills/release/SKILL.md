@@ -205,13 +205,32 @@ accepted.
 All must pass before proceeding:
 
 1. **Clean working tree**: `git status --porcelain` is empty
-2. **CI green on HEAD**: Check CI status using this fallback chain:
-   - First try commit status: `gh api repos/{owner}/{repo}/commits/{sha}/status`
-   - If state is `pending` with 0 check runs (common for squash-merge commits where
-     CI ran on the PR branch, not the merge result), fall back to checking the latest
-     workflow runs on the branch: `gh run list --branch main --limit 3 --json conclusion`
-   - If the latest completed run has `conclusion: success`, treat as green
-   - Only fail if there's an actual failure, not just missing status data
+2. **CI green on HEAD**: read every push run at the exact commit you release
+   from, job by job, and the commit's statuses:
+
+   ```bash
+   "${CLAUDE_PLUGIN_ROOT}/skills/release/scripts/head-ci.sh" "$(git rev-parse HEAD)"
+   ```
+
+   A run has no conclusion while any of its jobs waits for a runner, so a run's
+   status, or the latest completed run on the branch, can read green over a
+   failed job. The script reads each run's jobs at their latest attempt instead.
+   - Exit 1: something failed. Each `failed:` line names a job that failed or
+     timed out, a run that failed with no job to name, or a commit status in
+     failure or error. Stop and don't release from this commit, even while other
+     legs are still queued.
+   - Exit 3: nothing has failed, but the `pending:` lines name jobs still queued
+     or running. Not a failure, since a queued leg may wait hours for a shared
+     runner: go on, and name the pending jobs in the Phase 2 summary.
+   - Exit 0: every job finished and none failed, or the commit has no push run
+     at all (`no push run at this commit`, common for a squash-merge commit whose
+     CI ran on its pull request). Not a failure either. A commit that isn't
+     pushed has no push run too, so release only from a pushed HEAD.
+   - Exit 2: the read itself failed. Stop and run it again; never read it as
+     green.
+
+   `cancelled:` lines are listed and not counted. Only an actual failure stops
+   the release, never a queued, running or missing job.
 3. **No existing tag**: `git tag -l v<version>` returns empty
 4. **No existing draft**: `gh release view v<version>` returns 404
 5. **No release blockers**: Query `gh issue list --label blocks-release --state open`.
@@ -302,19 +321,36 @@ All must pass before proceeding:
       printing `local check: run on the grant of dispatch <id>` before it.
 
    c. **Run it from the repository root** (`git rev-parse --show-toplevel`),
-      exactly as written, with these variables set for the command:
+      exactly as written, with these variables set for the command. Before
+      the first check, list every confirmation variable the environment
+      already holds:
+
+      ```bash
+      env | cut -d= -f1 | grep -x 'RELEASE_CONFIRMED_[A-Za-z0-9_]*'
+      ```
+
+      It prints names only, never values, so an environment-print guard lets
+      it run. Each `NAME` it prints goes on every check's command line as
+      `NAME=`, beside `RELEASE_CONFIRMED_DROPS=`, so no confirmation set in
+      advance reaches a check.
 
       | Variable | Value |
       |----------|-------|
       | `RELEASE_VERSION` | the version Phase 1 recommends, or the one given, as bare `X.Y.Z` (strip a leading `v`). Phase 3 may still change it; the `## Release assets` step in Phase 4 gets the confirmed one |
       | `RELEASE_LAST_TAG` | the last release tag: `RANGE` above without its `..HEAD`, empty when `RANGE` is `HEAD` (a first release) |
       | `RELEASE_DRY_RUN` | `1` under `--dry-run`, `0` otherwise |
-      | `RELEASE_CONFIRMED_DROPS` | the empty string, so a value inherited from the environment can't pre-confirm anything |
+      | `RELEASE_CONFIRMED_DROPS` and every `RELEASE_CONFIRMED_*` name the listing printed | the empty string, each, so a value inherited from the environment can't pre-confirm anything |
 
       For example, with the check `scripts/example-check.sh --flag`:
 
       ```bash
       RELEASE_VERSION=0.3.0 RELEASE_LAST_TAG=v0.2.0 RELEASE_DRY_RUN=0 RELEASE_CONFIRMED_DROPS= scripts/example-check.sh --flag
+      ```
+
+      And when the listing printed `RELEASE_CONFIRMED_SKIPS`:
+
+      ```bash
+      RELEASE_VERSION=0.3.0 RELEASE_LAST_TAG=v0.2.0 RELEASE_DRY_RUN=0 RELEASE_CONFIRMED_DROPS= RELEASE_CONFIRMED_SKIPS= scripts/example-check.sh --flag
       ```
 
       A check can run for a long time. Give it the longest timeout the

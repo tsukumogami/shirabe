@@ -53,7 +53,8 @@
 #
 # Usage:
 #   work-on-open.sh --workflow <name> [--var NAME=VALUE]...
-#                   [--dispatched-by <dispatcher>] <tokens-file>
+#                   [--dispatched-by <dispatcher>] [--continue-waiting]
+#                   <tokens-file>
 #
 #   --workflow     the session name, <WF> in SKILL.md: issue_<N> or task_<slug>.
 #   --dispatched-by
@@ -83,8 +84,9 @@
 #   <tokens-file>  a JSON array of strings, the invocation's tokens in order,
 #                  written with the Write tool or jq into a directory from
 #                  `koto-open.sh --alloc-dir`. Read from it: the --koto-leg
-#                  tokens (`--koto-leg=<v>` or `--koto-leg <v>`) and the
-#                  review-level bound, below. This script removes it, and
+#                  tokens (`--koto-leg=<v>` or `--koto-leg <v>`), and the
+#                  review-level bound, the verification deferral and the
+#                  partial delivery, below. This script removes it, and
 #                  koto-open.sh removes the pairs file and the directory.
 #
 # The review-level bound, mapped from the tokens to pairs, one per occurrence,
@@ -103,8 +105,12 @@
 #
 # The verification deferral (#1012) is mapped the same way:
 #
-#   --verification=<local|hosted-ci>   VERIFICATION=<value>
-#   --verification-reason=<text>       VERIFICATION_DEFERRAL_REASON=<text>
+#   --verification=<auto|local|hosted-ci>   VERIFICATION=<value>
+#   --verification-reason=<text>            VERIFICATION_DEFERRAL_REASON=<text>
+#
+# Without --verification no pair is written and the run gets the template's
+# default, auto (hosted CI when every started command has a hosted twin and no
+# path is in a risky class, local otherwise); --verification=local opts out.
 #
 # koto refuses a value outside VERIFICATION's values, and a reason that does
 # not start with a letter or digit (a bare flag among them), as invalid_var.
@@ -133,6 +139,43 @@
 # Like the bound, both variables are not rebind: an attach that passes none
 # keeps what the session started with.
 #
+# A partial delivery (#1736), a pull request that delivers part of its issue
+# and leaves the issue open, is declared the same way:
+#
+#   --delivery=<closes|partial>   DELIVERY=<value>
+#   --delivery-reason=<text>      DELIVERY_REASON=<text>
+#
+# The reason says what this pull request delivers and what stays open on the
+# issue. koto refuses a value outside DELIVERY's values, and a reason that does
+# not start with a letter or digit, as invalid_var. This script refuses three
+# shapes itself, each with error=usage and exit 64 before any koto call:
+#
+#   - --delivery=partial with no non-empty --delivery-reason. Only the last
+#     occurrence of each flag is looked at, as for the deferral; a repeat
+#     still reaches koto, which refuses it;
+#   - a --delivery-reason with a character outside koto's allowlist, by the
+#     same check and in the same words as --verification-reason, and on the
+#     same terms: before the --koto-leg checks, whatever --delivery says;
+#   - --delivery=partial on a run that isn't one issue-backed run: one with no
+#     non-empty ISSUE_NUMBER --var (a free-form run), or one with a PLAN path
+#     among its tokens (a multi-pr PLAN run, where one declaration would cover
+#     every issue). The PLAN test is the one --koto-leg uses, over every token
+#     but --koto-leg's own value, with or without the leg.
+#
+# --delivery=closes changes nothing, and a --delivery-reason given alone or
+# with --delivery=closes is passed on and ignored, its characters still
+# checked. The character check is vd_reason_chars_refusal in
+# scripts/lib/verification-deferral.sh; the other two live here, since only
+# /work-on maps the delivery flags. Both variables are not rebind.
+#
+# What ci_monitor waits on is mapped the same way:
+#
+#   --ci-wait=<all>   CI_WAIT=<value>
+#
+# `all` waits on every check, the opt-out from the relevant set. koto refuses
+# any other value as invalid_var (the variable's pattern ^(all)?$). Without
+# the flag no pair is written. Not rebind either.
+#
 # PLUGIN_ROOT is added by this script: $CLAUDE_PLUGIN_ROOT, else the plugin
 # root this script ships in. The template is this skill's work-on.md.
 #
@@ -150,6 +193,13 @@
 # says why on stderr and exits 66, so nothing reaches the leg and a later open
 # can still bind it.
 #
+# UNIT_KIND is carried the same way, for the same reason: under --koto-leg it
+# is added when the session's fix_kind.jsonl ledger records a kind
+# (`fix-kind.sh kind`, `fix` or `change`), and nothing is added with no
+# session or no ledger. A kind read that fails, or prints anything but one
+# kind, stops the open before koto init with `failed=kind_unreadable` and exit
+# 66, as a failed level read does.
+#
 # The other values handed to koto can't carry a failed read. The tokens file
 # is read once, and a failed read is a usage refusal. PLUGIN_ROOT is the
 # environment's CLAUDE_PLUGIN_ROOT or this script's own plugin directory,
@@ -157,15 +207,85 @@
 # from the tokens are the caller's input, not reads: koto checks them, and its
 # invalid_var on the leg is their intended answer.
 #
+# A run waiting on its question. With --continue-waiting, <name> is a session
+# at done_waiting, the run that raised a question at decide_first and ended
+# waiting on it, and the open continues that run instead of opening a new one.
+# SKILL.md's Resume passes the flag once it has read the session there;
+# without it the open is exactly as it was, and makes no read first. Each
+# continuation is a new session, so the script first finds the newest,
+# following the `successors` `koto session hierarchy --json` reports, at
+# most 32 of them. Then, at the newest session:
+#
+#   - in any state but done_waiting, the script prints
+#     `refused=superseded session=<newest>` and exits 2: that session is the
+#     run now, and SKILL.md's Resume ticks it rather than opening another;
+#   - at done_waiting with its question still open (`koto decisions history`
+#     reports it open), it prints `waiting=<identity>` and `session=<newest>`
+#     and exits 3, with no koto init: the run waits on that question;
+#   - at done_waiting with the question answered or withdrawn, it runs
+#
+#       koto init <successor> --template <work-on.md> --vars-file <pairs>
+#                 --continues <newest> --supersede --carry ""
+#                 --expect-state done_waiting
+#
+#     which fences the waiting session, carries every one of its context keys
+#     (the plan, decide_question and the arrival count among them) and refuses
+#     with stale_state when the session has left done_waiting since it was
+#     read. <successor> is <name>-r2 for <name>, and -r<n+1> for a name ending
+#     -r<n>. The script prints `opened=continued`, `continues=<newest>` and
+#     `session=<successor>`, then links the dispatcher as for any open. The
+#     successor's first state holds until it cites the answer (work-on.md's
+#     entry). koto's variables are not carried by a succession, so the pairs
+#     are this invocation's, as for any open. A refusal prints
+#     `refused=<koto's code>` and exits koto's code.
+#     Under --dispatched-by, the dispatcher must be the one koto's recorded
+#     origin names for the waiting session: a successor is never linked to a
+#     different dispatcher (or to one when the waiting run had none). Otherwise
+#     the script prints `refused=dispatcher_differs`, `dispatcher=<the waiting
+#     session's, or none>` and `session=<newest>`, and exits 2 with no koto
+#     init. decide-first-gate.sh counts an answer from a dispatcher only
+#     across a lineage that names one dispatcher, so the refusal keeps a
+#     continuation from changing whose answer counts.
+#
+# --continue-waiting with --koto-leg continues a run that answered an earlier
+# leg and ended at done_waiting. koto's succession can't be combined with
+# --koto-leg or --attach-live, so the waiting session itself is continued:
+# the walk, the open-question report (exit 3), the withdrawn refusal and the
+# dispatcher check are the ones above. Then:
+#
+#   - decide-first-gate.sh --answer <newest> <identity> must print the
+#     answer: an answer with no authority over the run (its own, or a
+#     session's that is not its dispatcher linked before the raise) prints
+#     `refused=answer_without_authority`, `question=` and `session=` and
+#     exits 2, with nothing changed;
+#   - `koto rewind <newest>` moves it from done_waiting back to
+#     waiting_record, the state it waited from. koto rewinds one step; a
+#     second rewind would return to done_waiting;
+#   - the script prints `continued=waiting` and `question=<identity>`, then
+#     attaches the session under the new leg through koto-open.sh
+#     (`--attach-live --koto-leg`), whose lines follow, then `session=`.
+#     waiting_record's action runs again on the next tick and keeps the
+#     closed question in decide_question, so decide_first requires the
+#     deciding attempt to cite its answer;
+#   - koto refuses the attach while the request the run answered is still
+#     open (a session answers one live leg: child_bound_to_different_leg),
+#     and records that refusal on the new leg. The dispatcher closes or
+#     abandons the earlier request first (/deliver abandons it when it opens
+#     the new one). On a refused attach the script rewinds the session again,
+#     back to done_waiting, and prints `restored=done_waiting` (or
+#     `failed=restore` when koto leaves it elsewhere), exiting koto-open.sh's
+#     code, 2 at least.
+#
 # Output: koto-open.sh's lines (opened=..., rebound=..., leg=..., refused=...,
 # failed=...), then `session=<name>` when a session was opened or attached,
 # then, under --dispatched-by, `warning=link-failed dispatched_by=<dispatcher>`
-# when the link could not be recorded; or `failed=level_unreadable` alone.
-# koto's refusal wording goes to stderr.
+# when the link could not be recorded; or `failed=level_unreadable` or
+# `failed=kind_unreadable` alone. koto's refusal wording goes to stderr.
 #
 # Exit codes: koto-open.sh's (0 opened, 2 refused, 127 no koto or jq, koto's
-# own code otherwise), 64 for this script's own usage refusals, or 66 for a
-# failed review-level read under --koto-leg, with no koto init.
+# own code otherwise), 64 for this script's own usage refusals, 66 for a
+# failed review-level or unit-kind read under --koto-leg, with no koto init,
+# and 3 for a run waiting on an open question, with no koto init.
 #
 # A bare `--koto-leg` followed by another flag takes that flag as its value, so
 # the value fails the leg pattern and exits 64. deliver-open.sh records an empty
@@ -220,6 +340,7 @@ VARS=()
 POS=0
 DISPATCHER=""
 HAVE_DISPATCHER=0
+CONTINUE=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --workflow)
@@ -233,6 +354,7 @@ while [ "$#" -gt 0 ]; do
             [ "$#" -ge 2 ] || own_refusal "--dispatched-by needs the dispatcher's session name"
             HAVE_DISPATCHER=$((HAVE_DISPATCHER + 1))
             DISPATCHER="$2"; shift ;;
+        --continue-waiting) CONTINUE=1 ;;
         -*) own_refusal "unknown option: $1" ;;
         *)
             POS=$((POS + 1))
@@ -263,8 +385,8 @@ TOKENS=$(cat -- "$TOKENS_FILE") || own_refusal "could not read the tokens file"
 DIR=$(dirname -- "$TOKENS_FILE")
 rm -f -- "$TOKENS_FILE"
 
-# A deferral reason koto would refuse, refused here first in words a caller can
-# act on. The check is shared with /execute's opener.
+# A deferral or delivery reason koto would refuse, refused here first in words
+# a caller can act on. The check is shared with /execute's opener.
 REFUSAL=$(vd_reason_chars_refusal "$TOKENS")
 [ -z "$REFUSAL" ] || own_refusal "$REFUSAL"
 
@@ -285,37 +407,76 @@ case "$(printf '%s' "$LEGS" | jq 'length')" in
     *) own_refusal "--koto-leg given more than once" ;;
 esac
 
-# The inputs --koto-leg doesn't apply to. Every token but --koto-leg's own
-# value is looked at. Without the leg there is nothing to refuse: a multi-pr
-# PLAN run opens each issue's session here with the PLAN path in its tokens.
-if [ -n "$LEG" ]; then
-    REST=$(printf '%s' "$TOKENS" | jq -c '. as $t | [range(0; length) as $i
-        | select(($t[$i] | startswith("--koto-leg")) | not)
-        | select($i == 0 or $t[$i - 1] != "--koto-leg")
-        | $t[$i]]')
-    if printf '%s' "$REST" | jq -e '.[0] == "--" and .[1] == "plan-backed"' >/dev/null; then
-        own_refusal "--koto-leg does not apply to a plan-backed child: /execute receives its result"
-    fi
+# Every token but --koto-leg's own value: what the input-shape checks below
+# look at, with or without the leg.
+REST=$(printf '%s' "$TOKENS" | jq -c '. as $t | [range(0; length) as $i
+    | select(($t[$i] | startswith("--koto-leg")) | not)
+    | select($i == 0 or $t[$i - 1] != "--koto-leg")
+    | $t[$i]]')
+
+# plan_among <json tokens> -- print the first token that names a PLAN, or
+# nothing: a token whose file name is PLAN-*.md, or a .md file whose
+# frontmatter says `schema: plan/v1` or `schema: plan/v2`. A token starting
+# with `-` is a flag, never a path.
+plan_among() {
+    local t
     while IFS= read -r t; do
         [ -n "$t" ] || continue
-        plan=0
-        case "$(basename -- "$t")" in PLAN-*.md) plan=1 ;; esac
-        if [ "$plan" -eq 0 ] && [ -f "$t" ] \
+        case "$(basename -- "$t")" in PLAN-*.md) printf '%s\n' "$t"; return 0 ;; esac
+        if [ -f "$t" ] \
             && awk 'NR == 1 { if ($0 !~ /^---[[:space:]]*$/) exit 1; next }
                     /^---[[:space:]]*$/ { exit 1 }
                     /^schema:[[:space:]]*plan\/v[12][[:space:]]*$/ { found = 1; exit 0 }
                     END { exit found ? 0 : 1 }' "$t"; then
-            plan=1
+            printf '%s\n' "$t"; return 0
         fi
-        [ "$plan" -eq 0 ] || own_refusal "--koto-leg does not apply to a PLAN ($t): one leg answers one issue's run"
     done <<TOKENS_EOF
-$(printf '%s' "$REST" | jq -r '.[] | select(endswith(".md") and (startswith("-") | not))')
+$(printf '%s' "$1" | jq -r '.[] | select(endswith(".md") and (startswith("-") | not))')
 TOKENS_EOF
+    return 0
+}
+
+# The inputs --koto-leg doesn't apply to. Without the leg this refuses
+# nothing: a multi-pr PLAN run opens each issue's session here with the PLAN
+# path in its tokens.
+if [ -n "$LEG" ]; then
+    if printf '%s' "$REST" | jq -e '.[0] == "--" and .[1] == "plan-backed"' >/dev/null; then
+        own_refusal "--koto-leg does not apply to a plan-backed child: /execute receives its result"
+    fi
+    PLAN=$(plan_among "$REST")
+    [ -z "$PLAN" ] || own_refusal "--koto-leg does not apply to a PLAN ($PLAN): one leg answers one issue's run"
 fi
 
 # A deferral to hosted CI needs its reason (shared with /execute's opener).
 REFUSAL=$(vd_missing_reason_refusal "$TOKENS")
 [ -z "$REFUSAL" ] || own_refusal "$REFUSAL"
+
+# The run's entry mode, for koto-open.sh's session_opened event, and whether an
+# issue number was given at all, for the partial delivery check below.
+MODE=free_form
+HAVE_ISSUE=0
+for v in ${VARS[@]+"${VARS[@]}"}; do
+    case "$v" in
+        ISSUE_NUMBER=?*) MODE=issue_backed; HAVE_ISSUE=1 ;;
+        ISSUE_NUMBER=*) MODE=issue_backed ;;
+    esac
+done
+
+# A partial delivery needs its reason and one issue-backed run. Only the last
+# occurrence of each flag is looked at; a repeat still reaches koto.
+DELIVERY=$(printf '%s' "$TOKENS" | jq -r '[.[] | select(startswith("--delivery="))
+    | ltrimstr("--delivery=")] | last // ""')
+if [ "$DELIVERY" = partial ]; then
+    DELIVERY_REASON=$(printf '%s' "$TOKENS" | jq -r '[.[] | select(startswith("--delivery-reason="))
+        | ltrimstr("--delivery-reason=")] | last // ""')
+    [ -n "$DELIVERY_REASON" ] \
+        || own_refusal "--delivery=partial needs --delivery-reason=<why>: a partial delivery has to say what this pull request delivers and what stays open on the issue"
+    [ "$HAVE_ISSUE" -eq 1 ] \
+        || own_refusal "--delivery=partial needs an issue-backed run (an ISSUE_NUMBER --var): a free-form run has no issue to leave open"
+    PLAN=$(plan_among "$REST")
+    [ -z "$PLAN" ] \
+        || own_refusal "--delivery=partial does not apply to a PLAN ($PLAN): one declaration would cover every issue the plan runs"
+fi
 
 ROOT="${CLAUDE_PLUGIN_ROOT:-$PLUGIN_DIR}"
 
@@ -343,8 +504,31 @@ if [ -n "$LEG" ]; then
     rm -f -- "$DIR/level.err"
 fi
 
+# Under --koto-leg, the kind the live session's fix-kind ledger last recorded,
+# or nothing, read and checked the way the level is above. Without it the
+# attach would reset UNIT_KIND to empty while the ledger still records the
+# kind.
+KIND=""
+if [ -n "$LEG" ]; then
+    KIND_RC=0
+    KIND=$(bash "$SELF_DIR/fix-kind.sh" kind "$WORKFLOW" 2>"$DIR/kind.err") || KIND_RC=$?
+    case "$KIND_RC:$KIND" in
+        0:|0:fix|0:change) ;;
+        *)
+            KIND_ERR=$( { printf '%s ' "$KIND"; cat -- "$DIR/kind.err"; } 2>/dev/null | tr '\n' ' ')
+            KIND_ERR=${KIND_ERR:0:300}
+            rm -f -- "$DIR/kind.err"
+            remove_tokens
+            printf 'failed=kind_unreadable\n'
+            echo "$PROG: could not read $WORKFLOW's unit kind (exit $KIND_RC), so the open stops with no koto init and the leg stays open: $KIND_ERR" >&2
+            exit 66
+            ;;
+    esac
+    rm -f -- "$DIR/kind.err"
+fi
+
 PAIRS_FILE="$DIR/work-on-vars.json"
-jq -nc --arg root "$ROOT" --arg level "$LEVEL" --argjson tokens "$TOKENS" '
+jq -nc --arg root "$ROOT" --arg level "$LEVEL" --arg kind "$KIND" --argjson tokens "$TOKENS" '
     def bound($t; $flag; $var):
         if $t == $flag then [[$var, $t]]
         elif ($t | startswith($flag + "=")) then [[$var, ($t | ltrimstr($flag + "="))]]
@@ -354,15 +538,161 @@ jq -nc --arg root "$ROOT" --arg level "$LEVEL" --argjson tokens "$TOKENS" '
     + [ $tokens[] | bound(.; "--review-ceiling"; "REVIEW_CEILING")[] ]
     + [ $tokens[] | bound(.; "--verification"; "VERIFICATION")[] ]
     + [ $tokens[] | bound(.; "--verification-reason"; "VERIFICATION_DEFERRAL_REASON")[] ]
+    + [ $tokens[] | bound(.; "--delivery"; "DELIVERY")[] ]
+    + [ $tokens[] | bound(.; "--delivery-reason"; "DELIVERY_REASON")[] ]
+    + [ $tokens[] | bound(.; "--ci-wait"; "CI_WAIT")[] ]
     + [["PLUGIN_ROOT", $root]]
-    + (if $level == "" then [] else [["REVIEW_LEVEL", $level]] end)' --args ${VARS[@]+"${VARS[@]}"} > "$PAIRS_FILE" \
+    + (if $level == "" then [] else [["REVIEW_LEVEL", $level]] end)
+    + (if $kind == "" then [] else [["UNIT_KIND", $kind]] end)' --args ${VARS[@]+"${VARS[@]}"} > "$PAIRS_FILE" \
     || { rm -f -- "$PAIRS_FILE"; own_refusal "could not write the variables file"; }
 
-# The run's entry mode, for koto-open.sh's session_opened event.
-MODE=free_form
-for v in ${VARS[@]+"${VARS[@]}"}; do
-    case "$v" in ISSUE_NUMBER=*) MODE=issue_backed ;; esac
-done
+KOTO="${KOTO_BIN:-koto}"
+
+# finish_continue <rc> -- remove the pairs file and the tokens directory and
+# exit <rc>: koto-open.sh does this on its own path, which a continuation
+# doesn't take.
+finish_continue() {
+    rm -f -- "$PAIRS_FILE"
+    remove_tokens
+    exit "$1"
+}
+
+# A run waiting on its question is continued (see the header).
+if [ "$CONTINUE" -eq 1 ]; then
+    command -v "$KOTO" >/dev/null || { printf 'failed=koto_missing\n'; echo "$PROG: koto is not on PATH" >&2; finish_continue 127; }
+    HEAD="$WORKFLOW"
+    HOPS=0
+    while :; do
+        NEXT=$("$KOTO" session hierarchy --json "$HEAD" | jq -r '(.successors // []) | last // empty') \
+            || { printf 'failed=chain_unreadable\n'; echo "$PROG: could not read the sessions continuing $HEAD" >&2; finish_continue 2; }
+        [ -n "$NEXT" ] || break
+        HOPS=$((HOPS + 1))
+        [ "$HOPS" -le 32 ] \
+            || { printf 'failed=chain_unreadable\n'; echo "$PROG: more than 32 sessions continue $WORKFLOW" >&2; finish_continue 2; }
+        HEAD="$NEXT"
+    done
+    STATUS=$("$KOTO" status "$HEAD") \
+        || { printf 'failed=status_unreadable\n'; echo "$PROG: could not read $HEAD's status" >&2; finish_continue 2; }
+    HEAD_STATE=$(printf '%s' "$STATUS" | jq -r '.current_state // empty')
+    if [ "$HEAD_STATE" != done_waiting ]; then
+        if [ "$HEAD" = "$WORKFLOW" ]; then
+            printf 'refused=not_waiting\n'
+            echo "$PROG: $WORKFLOW is at ${HEAD_STATE:-no readable state}, not done_waiting: there is no waiting run to continue" >&2
+        else
+            printf 'refused=superseded\nsession=%s\n' "$HEAD"
+            echo "$PROG: $WORKFLOW is continued by $HEAD, at ${HEAD_STATE:-no readable state}: resume $HEAD" >&2
+        fi
+        finish_continue 2
+    fi
+    QID=$(printf '%s' "$STATUS" | jq -r '.result.payload.question // empty')
+    [ -n "$QID" ] \
+        || { printf 'failed=no_question\n'; echo "$PROG: $HEAD is at done_waiting with no question in its result" >&2; finish_continue 2; }
+    OPEN=$("$KOTO" decisions history -- "$QID" | jq -r '.open') \
+        || { printf 'failed=question_unreadable\n'; echo "$PROG: could not read the question $QID" >&2; finish_continue 2; }
+    if [ "$OPEN" = true ]; then
+        printf 'waiting=%s\nsession=%s\n' "$QID" "$HEAD"
+        echo "$PROG: $HEAD is waiting on the question $QID, which is still open" >&2
+        finish_continue 3
+    fi
+    [ "$OPEN" = false ] \
+        || { printf 'failed=question_unreadable\n'; echo "$PROG: the question $QID reads neither open nor closed" >&2; finish_continue 2; }
+    # A question closed without an answer (withdrawn) leaves the successor
+    # nothing to cite, so no successor is opened: the waiting run stays where
+    # it is, and the work starts fresh.
+    OUTCOME=$("$KOTO" decisions history -- "$QID" | jq -r '.answer.outcome // empty') \
+        || { printf 'failed=question_unreadable\n'; echo "$PROG: could not read the question $QID" >&2; finish_continue 2; }
+    case "$OUTCOME" in
+        answered|settled) ;;
+        *)
+            printf 'refused=withdrawn\nquestion=%s\nsession=%s\n' "$QID" "$HEAD"
+            echo "$PROG: the question $QID that $HEAD waits on was closed without an answer (${OUTCOME:-no answer}): there is nothing to continue from; start the work fresh" >&2
+            finish_continue 2
+            ;;
+    esac
+    if [ "$HAVE_DISPATCHER" -eq 1 ]; then
+        ORIGIN_OUT=$("$KOTO" session origin "$HEAD") \
+            || { printf 'failed=origin_unreadable\n'; echo "$PROG: could not read $HEAD's dispatcher" >&2; finish_continue 2; }
+        WAS=$(printf '%s' "$ORIGIN_OUT" | jq -r 'select(.origin.state == "dispatched") | .origin.dispatcher // empty') \
+            || { printf 'failed=origin_unreadable\n'; echo "$PROG: could not read $HEAD's dispatcher" >&2; finish_continue 2; }
+        if [ "$WAS" != "$DISPATCHER" ]; then
+            printf 'refused=dispatcher_differs\ndispatcher=%s\nsession=%s\n' "${WAS:-none}" "$HEAD"
+            echo "$PROG: $HEAD was dispatched by ${WAS:-no session}, not $DISPATCHER: a continuation keeps the waiting run's dispatcher" >&2
+            finish_continue 2
+        fi
+    fi
+    if [ -n "$LEG" ]; then
+        # A leg-bound run (see the header): the waiting session itself is
+        # rewound and attached under the new leg.
+        ARC=0
+        ANSWER=$(bash "$SELF_DIR/decide-first-gate.sh" --answer "$HEAD" "$QID") || ARC=$?
+        [ "$ARC" -eq 0 ] \
+            || { printf 'failed=question_unreadable\n'; echo "$PROG: could not read whose answer closed $QID (decide-first-gate.sh exit $ARC)" >&2; finish_continue 2; }
+        if [ -z "$ANSWER" ]; then
+            printf 'refused=answer_without_authority\nquestion=%s\nsession=%s\n' "$QID" "$HEAD"
+            echo "$PROG: the answer that closed $QID carries no authority over $HEAD (its own, or from a session that is not its dispatcher linked before the raise): raise the question again" >&2
+            finish_continue 2
+        fi
+        RW=$("$KOTO" rewind "$HEAD" --rationale "continued under the leg $LEG on the answer $ANSWER to $QID")
+        RW_RC=$?
+        RW_STATE=$(printf '%s' "$RW" | jq -r '.state // empty')
+        if [ "$RW_RC" -ne 0 ] || [ "$RW_STATE" != waiting_record ]; then
+            printf 'failed=rewind\nsession=%s\n' "$HEAD"
+            echo "$PROG: koto rewind $HEAD (exit $RW_RC) left it at ${RW_STATE:-no readable state}, not waiting_record: $RW" >&2
+            finish_continue 2
+        fi
+        printf 'continued=waiting\nquestion=%s\n' "$QID"
+        OUT=$(bash "$KOTO_OPEN" "$HEAD" "$TEMPLATE" "$PAIRS_FILE" --attach-live --koto-leg "$LEG" \
+            --event-field "unit.mode=$MODE")
+        RC=$?
+        [ -n "$OUT" ] && printf '%s\n' "$OUT"
+        case "$OUT" in
+            opened=attached*)
+                printf 'session=%s\n' "$HEAD"
+                if [ "$HAVE_DISPATCHER" -eq 1 ] && [ "$RC" -eq 0 ]; then
+                    dl_link "$KOTO" "$HEAD" "$DISPATCHER" || true
+                fi
+                ;;
+            *)
+                # The attach was refused (most often because the request the
+                # run answered is still open: a session answers one live leg).
+                # A second rewind puts the session back at done_waiting, so the
+                # waiting run reads as it did before this call.
+                RB=$("$KOTO" rewind "$HEAD" --rationale "restored: the attach under $LEG was refused")
+                RB_STATE=$(printf '%s' "$RB" | jq -r '.state // empty')
+                if [ "$RB_STATE" = done_waiting ]; then
+                    printf 'restored=done_waiting\nsession=%s\n' "$HEAD"
+                else
+                    printf 'failed=restore\nsession=%s\n' "$HEAD"
+                    echo "$PROG: the attach under $LEG was refused and koto rewind left $HEAD at ${RB_STATE:-no readable state}, not done_waiting: $RB" >&2
+                fi
+                [ "$RC" -ne 0 ] || RC=2
+                ;;
+        esac
+        rm -f -- "$PAIRS_FILE"
+        remove_tokens
+        exit "$RC"
+    fi
+    N=""
+    case "$HEAD" in *-r[0-9]*) N=${HEAD##*-r} ;; esac
+    case "$N" in
+        ''|*[!0-9]*) SUCC="$HEAD-r2" ;;
+        *) SUCC="${HEAD%-r*}-r$((N + 1))" ;;
+    esac
+    INIT=$("$KOTO" init "$SUCC" --template "$TEMPLATE" --vars-file "$PAIRS_FILE" \
+        --continues "$HEAD" --supersede --carry "" --expect-state done_waiting)
+    INIT_RC=$?
+    if [ "$INIT_RC" -ne 0 ]; then
+        CODE=$(printf '%s' "$INIT" | jq -r '.code // empty')
+        printf 'refused=%s\n' "${CODE:-succession_failed}"
+        echo "$PROG: koto refused to continue $HEAD as $SUCC: $INIT" >&2
+        finish_continue "$INIT_RC"
+    fi
+    printf 'opened=continued\ncontinues=%s\nsession=%s\n' "$HEAD" "$SUCC"
+    if [ "$HAVE_DISPATCHER" -eq 1 ]; then
+        dl_link "$KOTO" "$SUCC" "$DISPATCHER" || true
+    fi
+    finish_continue 0
+fi
 
 set -- "$WORKFLOW" "$TEMPLATE" "$PAIRS_FILE"
 [ -z "$LEG" ] || set -- "$@" --attach-live --koto-leg "$LEG"

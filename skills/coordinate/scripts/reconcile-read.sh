@@ -23,7 +23,12 @@
 #    decisions: [{decision, question, recommendation, reason, target}] (the
 #    escalated entries), unparseable: [{raw, reason}] (only a written time
 #    that isn't YYYY-MM-DDTHH:MM:SSZ: the record is JSON, read whole or not
-#    at all), reasoning: null | "present" | "not_recorded" | "absent"}
+#    at all), reasoning: null | "present" | "not_recorded" | "absent",
+#    successor: null | "<status> <topic> <date>"}
+# successor is the value of the Run section's `successor` row (the run's
+# pending or settled successor dispatch, which dispatch-worker.sh
+# --successor writes), or null when the record holds none. The Run section
+# is read with the other four, in the same read.
 # Rows keep the record's own keys, each with source "record". At discipline
 # scope the predecessor's reasoning is read from the predecessor's session
 # (this rotation's record/rotation names it): its record/reasoning, written
@@ -43,6 +48,15 @@
 #
 # Reads: coord-log.sh run-facts; the record, its host facts and the
 # predecessor's reasoning through state-read.sh. Nothing on GitHub.
+#
+# Before each part it reads, it prints `reconcile-read: reading <part>` to
+# stderr: the run's facts, the record's sections, the record's host facts,
+# and the rotation and the predecessor's reasoning. reconcile-pass.sh keeps
+# that stderr, so when its own deadline cuts the read its refusal names the
+# part the time ran out in.
+#
+# RECONCILE_READ_DEADLINE (default 8, at most 60) is the deadline for each
+# read; reconcile-pass.sh sets it to its own budget for the whole read.
 #
 # Requires: bash 3.2+, jq, koto.
 set -uo pipefail
@@ -78,6 +92,8 @@ refuse() {  # refuse CODE STATUS REASON
     jq -nc --arg s "$2" --arg r "$3" '{status: $s, reason: $r}'
     exit "$1"
 }
+# stage PART -- say which part of the read comes next (stderr only).
+stage() { echo "reconcile-read: reading $1" >&2; }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/reconcile-read.XXXXXX") || refuse 5 failed "no temporary directory could be made"
 trap 'rm -rf "$T"' EXIT
@@ -93,6 +109,7 @@ if [ -n "$SCOPE$NAME$REPO" ]; then
     RS=${RS_SESSION:-}
 else
     [ -n "$SESSION" ] || usage
+    stage "the run's facts"
     FACTS=$(rd_deadline "$DEADLINE" "$RD_COORD_LOG" run-facts --session "$SESSION" 2>/dev/null)
     case $? in
         0) ;;
@@ -113,13 +130,17 @@ rd_valid_repo "$REPO" || refuse 5 failed "the run's host is unreadable"
 # The record through the seam (state-read.sh), under this reader's own
 # deadline: rs_record, so a pass that began the step's one read
 # (rs_once_begin) shares it with the settle and the legs classification. Only
-# the four sections the view is built from are read (shirabe#1315);
-# reconcile-pass.sh names the same four for the pass's one read.
-RD_FIELDS="holdings deferrals side_effects decisions"
+# the sections the view is built from are read (shirabe#1315): the four the
+# rows come from, the Run section, for its `successor` row, and the Standing
+# and Work sections, for the answers the owner gave and the ones koto still
+# owes (shirabe#2306); reconcile-pass.sh names the same seven for the pass's
+# one read.
+RD_FIELDS="holdings deferrals side_effects decisions run standing work"
 session_view() {
     RS_SESSION=$RS rs_record "$T/rec" "$RD_FIELDS" || return $?
     cat "$T/rec"
 }
+stage "the record's sections"
 rd_deadline "$DEADLINE" session_view > "$T/view.json" 2>/dev/null
 case $? in
     0) ;;
@@ -134,6 +155,7 @@ jq -c '. + {unparseable: []}' "$T/view.json" > "$T/record.json" 2>/dev/null \
 # facts. A run that was never imported has none.
 IMPORT=null
 if [ -n "$SESSION" ]; then
+    stage "the record's host facts"
     rs_host "$SESSION" "$T/host" || refuse 5 failed "the record's host facts could not be read"
     IMPORT=$(jq -c 'if (.source_session // "") == "" then null
         else {source_workspace: (.source_workspace // ""), source_session, template_hash: (.template_hash // "")} end' "$T/host") \
@@ -149,6 +171,7 @@ REASONING=null
 [ -n "$REASONING_OUT" ] && [ -f "$REASONING_OUT" ] && rm -f "$REASONING_OUT"
 if [ "$SCOPE" = discipline ]; then
     REASONING='"absent"'
+    stage "the rotation and the predecessor's reasoning"
     rs_rotation "$RS" "$T/rotation"
     case $? in
         0) PRED=$(jq -r '.predecessor // ""' "$T/rotation") ;;
@@ -175,6 +198,10 @@ fi
 # The record's rows, each labelled with its source.
 jq -c --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson import "$IMPORT" '
     def labelled($rows; $src): [$rows[] | {row: ., source: $src}];
+    # A question identity, <session>/<12 digits>, as standing-provenance.sh
+    # reads it; standing alone when scanned out of a sentence.
+    "(?<![A-Za-z0-9._/-])[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}(?![0-9])" as $qid_re
+    |
     # Every string that leaves this script is free of control characters
     # other than the newline and tab a text field may hold.
     def clean: if type == "string" then gsub("[\u0000-\u0008\u000b-\u001f\u007f]"; "")
@@ -195,7 +222,20 @@ jq -c --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson import "$IMP
        # this run.
        decisions: ([(.decisions.entries // [])[]]
                    | unique_by(.decision) | map(select(.state == "escalated")
-                   | {decision, question, recommendation: (.recommendation // ""), reason: (.reason // ""), target: (.target // "")})),
+                   | {decision, question, recommendation: (.recommendation // ""), reason: (.reason // ""), target: (.target // ""),
+                      # The question an entry held by one names, which the
+                      # pass reads in koto (shirabe#2306).
+                      identity: ([(.source // "") | capture("^question (?<id>" + $qid_re + ")( |$)") | .id][0])})),
+       # The answers koto still owes (owed-answer Work rows), and the owner'"'"'s
+       # standing answers that cite a question, each read in koto by the pass.
+       owed_answers: [(.work // [])[] | select(.kind == "owed-answer" and ((.item // "") | test("^" + $qid_re + "$")))
+                      | {identity: .item, row: {item, kind, who, next, updated}}] | unique_by(.identity),
+       answers: ([(.work // [])[] | select(.kind == "owed-answer") | .item] as $owed
+                 | [(.standing // [])[] | select(.kind == "answer")
+                    | . as $s | [(.what // "") | scan($qid_re)] | unique | .[]
+                    | {identity: ., what: ($s.what // ""), owed: (. as $i | $owed | index($i) != null)}]
+                 | unique_by(.identity)),
        unparseable: .unparseable,
-       reasoning: $reasoning}' "$T/record.json" \
+       reasoning: $reasoning,
+       successor: ([(.run // [])[] | select(.key == "successor") | .value | strings][0] // null)}' "$T/record.json" \
     || refuse 5 failed "the record could not be assembled"

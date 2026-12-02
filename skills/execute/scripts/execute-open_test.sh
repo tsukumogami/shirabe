@@ -34,6 +34,11 @@
 #     goes ahead
 #     the lock: one a live opener holds is error=session-busy; one whose
 #     holder is gone is taken over and released at exit
+#     a session at done_waiting: while a question its result names is open,
+#     waiting=<identity> per open one and session=, exit 3, no rewind and no
+#     init; once every one is closed, `koto rewind` and continued=waiting,
+#     with no replaced_result, no moved_to=, no init and no call to the
+#     question tool; a rewind koto refuses is failed=waiting, exit 70
 #     a deleted PLAN: execute-coordinated.md when the session's run/setup
 #     says coordinated, when only the opener's snapshot does, and when only
 #     git history does (the PLAN's version before the commit that deleted
@@ -52,6 +57,13 @@
 #     isn't one JSON object, print one warning naming the session and
 #     review-round.sh and write nothing; in every case stdout and the exit
 #     match the same open without a round, and no temporary file is left
+#     the build-output pin: a single-pr replacement (resuming
+#     paused_for_review, or re-invoking after ready_awaiting_merge) holds the
+#     first session's run/cleanup/single, written once by the carry, with the
+#     snapshot removed and stdout unchanged; a re-open over a session that
+#     already holds the key carries nothing and removes the snapshot; a
+#     failing carry keeps the snapshot with one stderr line; a coordinated
+#     replacement holds the same run/cleanup/* keys with the same values
 #
 #   engine-backed (the real koto; skipped, loudly, when koto is absent):
 #     a fresh run: MERGE=false, PAUSE_BEFORE_FINALIZE=true (interactive)
@@ -246,6 +258,24 @@ pairs_eq "a repeat is two pairs and a bare flag its literal token, both left to 
     '[["REVIEW_FLOOR","--review-floor"],["REVIEW_CEILING","light"],["REVIEW_CEILING","full"]]' \
     'map(select(.[0] | startswith("REVIEW_")))'
 
+# --step-drafts=off turns the step agent's drafts off; with no flag there is no
+# pair (the no-flag case above pins the list), and the template reads empty as on.
+pairs_of '["docs/plans/PLAN-t.md","--step-drafts=off"]'
+pairs_eq "--step-drafts=off: one STEP_DRAFTS pair" \
+    '[["STEP_DRAFTS","off"]]' 'map(select(.[0] == "STEP_DRAFTS"))'
+
+# --max-concurrent-steps=N is the limit on steps started together; with no
+# flag there is no pair (the no-flag case above pins the list), and the
+# template reads empty as 2. koto's pattern judges the value, so a value
+# outside 1 to 6 and a bare flag are passed as given.
+pairs_of '["docs/plans/PLAN-t.md","--max-concurrent-steps=1"]'
+pairs_eq "--max-concurrent-steps=1: one MAX_CONCURRENT_STEPS pair" \
+    '[["MAX_CONCURRENT_STEPS","1"]]' 'map(select(.[0] == "MAX_CONCURRENT_STEPS"))'
+pairs_of '["docs/plans/PLAN-t.md","--max-concurrent-steps=9","--max-concurrent-steps"]'
+pairs_eq "--max-concurrent-steps: a value out of range and a bare flag are left to koto" \
+    '[["MAX_CONCURRENT_STEPS","9"],["MAX_CONCURRENT_STEPS","--max-concurrent-steps"]]' \
+    'map(select(.[0] == "MAX_CONCURRENT_STEPS"))'
+
 # The verification deferral (#1017): one pair per flag given, none without
 # them (the no-flag case above already pins the list), and /work-on's own two
 # refusals before any koto call.
@@ -305,6 +335,10 @@ pairs_of '["docs/plans/PLAN-cpairs.md","--store","session","--coordination-pr=ht
 pairs_eq "a coordinated PLAN with every flag, in both spellings: each value once, --follow-up's first = a space" \
     '[["STORE","session"],["COORDINATION_PR","https://github.com/o/r/pull/10"],["FOLLOW_UP","pr-a https://github.com/o/r/pull/11"],["FOLLOW_UP_REMOVE","true"],["ADOPT_RUN","0123456789abcdef0123456789abcdef"]]' \
     "$coord_pairs"
+pairs_of '["docs/plans/PLAN-cpairs.md","--max-concurrent-steps=3","--step-drafts=off"]'
+pairs_eq "a coordinated PLAN takes no MAX_CONCURRENT_STEPS or STEP_DRAFTS pair" \
+    '[]' 'map(select(.[0] == "MAX_CONCURRENT_STEPS" or .[0] == "STEP_DRAFTS"))'
+pairs_of '["docs/plans/PLAN-cpairs.md","--store","session","--coordination-pr=https://github.com/o/r/pull/10","--follow-up","pr-a=https://github.com/o/r/pull/11","--remove","--adopt-run","0123456789abcdef0123456789abcdef"]'
 pairs_eq "a flag's separate value is never read as the PLAN" '"docs/plans/PLAN-cpairs.md"' 'map(select(.[0] == "PLAN_DOC"))[0][1]'
 pairs_of '["docs/plans/PLAN-cpairs.md","--store","github","--store=session"]'
 pairs_eq "a repeated --store is two pairs, left to koto's duplicate_var" '[["STORE","github"],["STORE","session"]]' \
@@ -409,6 +443,62 @@ if grep -q '^init' "$WORK/stub.log" && [ ! -e "$SHIRABE_STATE_DIR/execute-carry/
     pass "a lock whose holder is gone is taken over, and released when the opener exits"
 else
     fail "stale lock: out [$OUT], lock [$(ls "$SHIRABE_STATE_DIR/execute-carry" 2>&1)]"
+fi
+# The lock as this version writes it, a file holding the pid: a live holder
+# makes the opener busy.
+sleep 60 &
+HOLDER=$!
+printf '%s\n' "$HOLDER" > "$SHIRABE_STATE_DIR/execute-carry/execute-cpairs.lock"
+: > "$WORK/stub.log"
+tokens '["docs/plans/PLAN-cpairs.md"]'
+OUT=$(cd "$FIXREPO" && KOTO_STUB_LOG="$WORK/stub.log" KOTO_STUB_VARS="$WORK/vars.json" \
+    PATH="$PAIRS_BIN:$PATH" bash "$OPEN" "$TOKENS" 2>/dev/null)
+RC=$?
+kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null
+rm -f "$SHIRABE_STATE_DIR/execute-carry/execute-cpairs.lock"
+if [ "$RC" -eq 64 ] && [ "$OUT" = "error=session-busy" ] && ! grep -q '^init' "$WORK/stub.log"; then
+    pass "a lock file a live opener holds: error=session-busy, exit 64, no koto init"
+else
+    fail "session-busy, lock file: exit $RC, out [$OUT]"
+fi
+# Five openers race for one session's lock, under a mkdir that reports success
+# for a directory that already exists, the way uutils mkdir (Ubuntu 26.04) did
+# when it lost the race to create one. The opener that gets the lock is held at
+# its koto status read until the others have given up.
+RACE="$WORK/race"
+rm -rf "$RACE"
+mkdir -p "$RACE/bin"
+printf '#!/bin/sh\nexec %s -p "$@"\n' "$(command -v mkdir)" > "$RACE/bin/mkdir"
+cat > "$RACE/bin/koto" <<EOF
+#!/usr/bin/env bash
+if [ "\${1-}" = status ]; then
+    : > "$RACE/in.\$\$"
+    n=0
+    until [ -e "$RACE/release" ] || [ "\$n" -ge 150 ]; do sleep 0.1; n=\$((n + 1)); done
+fi
+exec "$PAIRS_BIN/koto" "\$@"
+EOF
+chmod +x "$RACE/bin/mkdir" "$RACE/bin/koto"
+: > "$WORK/stub.log"
+PIDS=""
+for i in 1 2 3 4 5; do
+    tokens '["docs/plans/PLAN-cpairs.md"]'
+    (cd "$FIXREPO" && KOTO_STUB_LOG="$WORK/stub.log" KOTO_STUB_VARS="$WORK/vars.json" \
+        PATH="$RACE/bin:$PAIRS_BIN:$PATH" bash "$OPEN" "$TOKENS" > "$RACE/out.$i" 2>/dev/null
+     echo "$?" > "$RACE/rc.$i") &
+    PIDS="$PIDS $!"
+done
+n=0
+until [ "$(ls "$RACE" | grep -c '^rc\.')" -ge 4 ] || [ "$n" -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
+INSIDE=$(ls "$RACE" | grep -c '^in\.')
+: > "$RACE/release"
+# shellcheck disable=SC2086
+wait $PIDS
+BUSY=$(cat "$RACE"/out.* | grep -c '^error=session-busy$')
+if [ "$INSIDE" -eq 1 ] && [ "$BUSY" -eq 4 ] && [ ! -e "$SHIRABE_STATE_DIR/execute-carry/execute-cpairs.lock" ]; then
+    pass "five openers racing for one session's lock: exactly one wins, four are busy, and the lock is released"
+else
+    fail "five openers racing for one session's lock: exactly one wins: $INSIDE inside, $BUSY busy, lock [$(ls "$SHIRABE_STATE_DIR/execute-carry" 2>&1)]"
 fi
 rm -f "$FIXREPO/docs/plans/PLAN-cpairs.md"
 
@@ -550,6 +640,44 @@ if [ "$RC" -eq 0 ] && [ "$(cat "$RR_STORE/execute-mv/plan_abs")" = "$RR_GONE" ];
 else
     fail "replaced: exit $RC, out [$OUT], plan_abs [$(cat "$RR_STORE/execute-mv/plan_abs")]; $ERR"
 fi
+
+# The old checkout kept: the run's sessions were rebound to a new clone of the
+# same coordination branch while the first checkout stayed on disk, so the
+# recorded PLAN still exists. A second stub answers `session list` with the
+# session's execution_dir from KOTO_STUB_EXEC_DIR and hands every other call to
+# the stub above.
+RRL_BIN="$WORK/reroot-list-bin"
+mkdir -p "$RRL_BIN"
+cat > "$RRL_BIN/koto" <<STUB
+#!/usr/bin/env bash
+if [ "\${1-} \${2-}" = "session list" ]; then
+    jq -cn --arg d "\${KOTO_STUB_EXEC_DIR-}" '[{id: "execute-mv", parent_workflow: null}
+        + (if \$d == "" then {} else {execution_dir: \$d} end)]'
+    exit 0
+fi
+exec "$REROOT_BIN/koto" "\$@"
+STUB
+chmod +x "$RRL_BIN/koto"
+rr_checkout "$WORK/rr-old" coord/mv https://github.com/acme/plans.git
+git clone -q "$WORK/rr-old" "$WORK/rr-new"
+git -C "$WORK/rr-new" remote set-url origin https://github.com/acme/plans.git
+RR_OLD="$(cd "$WORK/rr-old/docs/plans" && pwd -P)/PLAN-mv.md"
+RR_KEPT_NEW="$(cd "$WORK/rr-new/docs/plans" && pwd -P)/PLAN-mv.md"
+RR_ABS="$RR_OLD"
+rr_open "$WORK/rr-new" PATH="$RRL_BIN:$PATH" KOTO_STUB_EXEC_DIR="$(cd "$WORK/rr-old" && pwd -P)"
+if [ "$RC" -eq 0 ] && [ "$OUT" = "$RR_WANT" ] && [ "$(cat "$RR_STORE/execute-mv/plan_abs")" = "$RR_OLD" ]; then
+    pass "an attach from a new checkout the session isn't bound to leaves a kept checkout's plan_abs unchanged"
+else
+    fail "kept, not rebound: exit $RC, out [$OUT], plan_abs [$(cat "$RR_STORE/execute-mv/plan_abs")]; $ERR"
+fi
+rr_open "$WORK/rr-new" PATH="$RRL_BIN:$PATH" KOTO_STUB_EXEC_DIR="$(cd "$WORK/rr-new" && pwd -P)"
+if [ "$RC" -eq 0 ] && [ "$OUT" = "$RR_WANT" ] && [ "$(cat "$RR_STORE/execute-mv/plan_abs")" = "$RR_KEPT_NEW" ]; then
+    pass "a coordinated attach from the checkout the session was rebound to re-roots plan_abs though the old checkout is kept, stdout and exit unchanged"
+else
+    fail "kept, rebound: --reroot-plan refuses while the old PLAN exists: exit $RC, out [$OUT], plan_abs [$(cat "$RR_STORE/execute-mv/plan_abs")]; $ERR"
+fi
+grep -qF "re-rooted to [$RR_KEPT_NEW]" "$WORK/stderr" \
+    && pass "the kept-checkout re-root names the new path on stderr" || fail "kept attach stderr: [$ERR]"
 
 # --- engine-free: the review round on a replace -------------------------------
 # A re-invocation that replaces a finished run carries the round review-round.sh
@@ -722,6 +850,155 @@ for rs_arm in "rs single-pr execute.md" "rc coordinated execute-coordinated.md";
 done
 rm -f "$FIXREPO/docs/plans/PLAN-rc.md"
 
+# --- engine-free: the build-output pin across a replacement --------------------
+# run/cleanup/<id> is the base a run's end cleans a worktree's declared build
+# output against, pinned once. A replacement session must hold the first
+# session's value, written by the carry and by nothing else. A stub koto keeps
+# context as files under KOTO_STUB_STORE (`context list` answers the run/
+# keys a session holds) and logs every call beside it. KOTO_STUB_OUTCOME is
+# koto init's outcome (replaced empties the session, attached leaves it),
+# KOTO_STUB_STATE the finished session's state, and KOTO_STUB_FAIL=add makes
+# the add of a run/cleanup/ key fail.
+PIN_BIN="$WORK/pin-bin"
+mkdir -p "$PIN_BIN"
+cat > "$PIN_BIN/koto" <<'STUB'
+#!/usr/bin/env bash
+d="${KOTO_STUB_STORE:?}"
+printf '%s\n' "$*" >> "$d.argv"
+outcome="${KOTO_STUB_OUTCOME:-replaced}"
+case "${1-} ${2-}" in
+    "status "*)
+        terminal=true
+        [ "$outcome" = attached ] && terminal=false
+        printf '{"name":"%s","current_state":"%s","is_terminal":%s}\n' "$2" "${KOTO_STUB_STATE:-ready_awaiting_merge}" "$terminal"
+        exit 0
+        ;;
+    "init "*)
+        case "$outcome" in
+            replaced) rm -rf "${d:?}/$2"; mkdir -p "$d/$2"
+                printf '{"outcome":"replaced","replaced_state":"%s","replaced_result":null}\n' "${KOTO_STUB_STATE:-ready_awaiting_merge}" ;;
+            attached) printf '{"outcome":"attached","rebound":{}}\n' ;;
+        esac
+        exit 0
+        ;;
+    "context list")
+        if [ -d "$d/$3/run" ]; then
+            (cd "$d/$3" && find run -type f | LC_ALL=C sort) | jq -R . | jq -cs .
+        else
+            printf '[]\n'
+        fi
+        exit 0
+        ;;
+    "context exists") [ -f "$d/$3/$4" ]; exit ;;
+    "context get") [ -f "$d/$3/$4" ] || exit 1; cat "$d/$3/$4"; exit 0 ;;
+    "context add")
+        case "$4" in run/cleanup/*) [ "${KOTO_STUB_FAIL-}" = add ] && exit 1 ;; esac
+        mkdir -p "$(dirname "$d/$3/$4")"
+        cat > "$d/$3/$4"
+        exit 0
+        ;;
+    "context remove") rm -f "$d/$3/$4"; exit 0 ;;
+esac
+exit 1
+STUB
+chmod +x "$PIN_BIN/koto"
+PIN_STORE="$WORK/pin-store"
+PIN_CR="$SHIRABE_STATE_DIR/execute-carry"
+PIN_V='{"path":"/work/tree","pin":"1111111111111111111111111111111111111111"}'
+PIN_OTHER='{"path":"/work/tree","pin":"2222222222222222222222222222222222222222"}'
+printf -- '---\nschema: plan/v1\nexecution_mode: single-pr\n---\n\n# PLAN: pins\n' > "$FIXREPO/docs/plans/PLAN-pins.md"
+printf -- '---\nschema: plan/v1\nexecution_mode: coordinated\n---\n\n# PLAN: pinc\n' > "$FIXREPO/docs/plans/PLAN-pinc.md"
+# pin_open <slug> <pin value, or ""> [env...]: execute-open.sh on PLAN-<slug>.md
+# over an execute-<slug> holding run/cleanup/single at that value (none for "").
+# The carry directory is left as the caller set it up.
+pin_open() {
+    local slug="$1" v="$2"
+    shift 2
+    rm -rf "$PIN_STORE" "$PIN_STORE.argv"
+    mkdir -p "$PIN_STORE/execute-$slug"
+    if [ -n "$v" ]; then
+        mkdir -p "$PIN_STORE/execute-$slug/run/cleanup"
+        printf '%s' "$v" > "$PIN_STORE/execute-$slug/run/cleanup/single"
+    fi
+    tokens "[\"docs/plans/PLAN-$slug.md\"]"
+    OUT=$(cd "$FIXREPO" && env KOTO_STUB_STORE="$PIN_STORE" PATH="$PIN_BIN:$PATH" "$@" \
+        bash "$OPEN" "$TOKENS" 2>"$WORK/stderr")
+    RC=$?
+    ERR=$(cat "$WORK/stderr")
+}
+pin_held() { jq -cS . "$PIN_STORE/execute-$1/run/cleanup/single" 2>/dev/null; }
+pin_adds() { grep -c "^context add execute-$1 run/cleanup/" "$PIN_STORE.argv"; }
+
+for state in paused_for_review ready_awaiting_merge; do
+    rm -rf "$PIN_CR/execute-pins"
+    pin_open pins "" KOTO_STUB_STATE=$state
+    BASE_OUT=$OUT BASE_RC=$RC
+    pin_open pins "$PIN_V" KOTO_STUB_STATE=$state
+    if [ "$RC" -eq 0 ] && [ "$(pin_held pins)" = "$(jq -cS . <<<"$PIN_V")" ] && [ "$(pin_adds pins)" = 1 ] \
+        && [ ! -e "$PIN_CR/execute-pins" ] && [ -z "$ERR" ]; then
+        pass "single-pr, replacing a run at $state: the new session holds the first run/cleanup/single, written once by the carry, snapshot removed"
+    else
+        fail "single-pr $state: held [$(pin_held pins)], adds [$(pin_adds pins)], snapshot [$(ls "$PIN_CR" 2>&1)], exit $RC; $ERR"
+    fi
+    if [ "$OUT" = "$BASE_OUT" ] && [ "$RC" -eq "$BASE_RC" ]; then
+        pass "single-pr $state: stdout and exit match the same open with no pin"
+    else
+        fail "single-pr $state: out [$OUT] (want [$BASE_OUT]), exit $RC"
+    fi
+done
+
+# A re-open over a session that already holds the key: nothing carried, and
+# the snapshot an earlier open left is removed.
+mkdir -p "$PIN_CR/execute-pins"
+jq -cn --argjson v "$PIN_OTHER" '{"run/cleanup/single": $v}' > "$PIN_CR/execute-pins/record.json"
+pin_open pins "$PIN_V" KOTO_STUB_OUTCOME=attached
+if [ "$RC" -eq 0 ] && [ "$(pin_held pins)" = "$(jq -cS . <<<"$PIN_V")" ] && [ "$(pin_adds pins)" = 0 ] \
+    && [ ! -e "$PIN_CR/execute-pins" ]; then
+    pass "single-pr, a session already holding run/cleanup/single: nothing carried, its value kept, the snapshot removed"
+else
+    fail "single-pr held: held [$(pin_held pins)], adds [$(pin_adds pins)], snapshot [$(ls "$PIN_CR" 2>&1)]; $ERR"
+fi
+
+# A carry that fails: the open goes on unchanged, one stderr line, and the
+# snapshot stays for the next open.
+rm -rf "$PIN_CR/execute-pins"
+pin_open pins "" KOTO_STUB_STATE=ready_awaiting_merge
+BASE_OUT=$OUT BASE_RC=$RC
+pin_open pins "$PIN_V" KOTO_STUB_STATE=ready_awaiting_merge KOTO_STUB_FAIL=add
+if [ "$OUT" = "$BASE_OUT" ] && [ "$RC" -eq "$BASE_RC" ] && [ -f "$PIN_CR/execute-pins/record.json" ] \
+    && [ "$(printf '%s\n' "$ERR" | grep -c 'run/cleanup/single')" = 1 ]; then
+    pass "single-pr, a carry that fails: same stdout and exit, one stderr line, the snapshot kept"
+else
+    fail "single-pr failed carry: out [$OUT], exit $RC, snapshot [$(ls "$PIN_CR/execute-pins" 2>&1)]; $ERR"
+fi
+rm -rf "$PIN_CR/execute-pins"
+
+# A coordinated replacement carries every run/cleanup/* key with the rest of
+# the record.
+rm -rf "$PIN_CR/execute-pinc"
+rm -rf "$PIN_STORE" "$PIN_STORE.argv"
+mkdir -p "$PIN_STORE/execute-pinc/run/cleanup" "$PIN_STORE/execute-pinc/run/node"
+printf '%s' '{"coordination_pr":10,"mode":"coordinated","nodes":[{"kind":"pr","name":"a","repo":"acme/r","waits_on":[]},{"kind":"pr","name":"b","repo":"acme/r","waits_on":[]}],"repos":["acme/r"],"store":"github"}' \
+    > "$PIN_STORE/execute-pinc/run/setup"
+printf '%s' '{"head":"1111111111111111111111111111111111111111","pr":11,"repo":"acme/r"}' > "$PIN_STORE/execute-pinc/run/node/a"
+printf '%s' '{"path":"/work/a","pin":"1111111111111111111111111111111111111111"}' > "$PIN_STORE/execute-pinc/run/cleanup/a"
+printf '%s' '{"path":"/work/b","pin":"2222222222222222222222222222222222222222"}' > "$PIN_STORE/execute-pinc/run/cleanup/b"
+cp -R "$PIN_STORE/execute-pinc" "$WORK/pinc-before"
+tokens '["docs/plans/PLAN-pinc.md"]'
+OUT=$(cd "$FIXREPO" && env KOTO_STUB_STORE="$PIN_STORE" PATH="$PIN_BIN:$PATH" bash "$OPEN" "$TOKENS" 2>"$WORK/stderr")
+RC=$?
+same=1
+for key in run/cleanup/a run/cleanup/b; do
+    [ "$(jq -cS . "$PIN_STORE/execute-pinc/$key" 2>/dev/null)" = "$(jq -cS . "$WORK/pinc-before/$key")" ] || same=0
+done
+if [ "$RC" -eq 0 ] && grep -qx 'carried=4' <<<"$OUT" && [ "$same" -eq 1 ] && [ ! -e "$PIN_CR/execute-pinc" ]; then
+    pass "a coordinated replacement holds the same run/cleanup/* keys with the same values"
+else
+    fail "coordinated pin carry: exit $RC, out [$OUT], same [$same]; $(cat "$WORK/stderr")"
+fi
+rm -rf "$WORK/pinc-before" "$PIN_CR/execute-pinc"
+rm -f "$FIXREPO/docs/plans/PLAN-pins.md" "$FIXREPO/docs/plans/PLAN-pinc.md"
+
 # --- engine-backed ------------------------------------------------------------
 
 if ! command -v koto >/dev/null 2>&1; then
@@ -753,7 +1030,14 @@ WALK_ROOT="$WORK/walk-plugin"
 mkdir -p "$WALK_ROOT/skills/work-on/scripts" "$WALK_ROOT/skills/execute/scripts"
 printf '#!/usr/bin/env bash\necho https://github.com/o/r/pull/1\n' > "$WALK_ROOT/skills/work-on/scripts/check-pr-output.sh"
 printf '#!/usr/bin/env bash\necho 00112233445566778899aabbccddeeff\n' > "$WALK_ROOT/skills/execute/scripts/run-id.sh"
-chmod +x "$WALK_ROOT/skills/work-on/scripts/check-pr-output.sh" "$WALK_ROOT/skills/execute/scripts/run-id.sh"
+# spawn_and_await's parked_state and parked_stop gates are overridable: false,
+# so koto refuses the walk's directed hop out of it unless parked_state reads
+# 0 (no step parked) as an edge needs; parked_stop's park.sh cited exits 1
+# (no decision cites an answer).
+printf '#!/usr/bin/env bash\nexit 0\n' > "$WALK_ROOT/skills/execute/scripts/parked-state.sh"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$WALK_ROOT/skills/execute/scripts/park.sh"
+chmod +x "$WALK_ROOT/skills/work-on/scripts/check-pr-output.sh" "$WALK_ROOT/skills/execute/scripts/run-id.sh" \
+    "$WALK_ROOT/skills/execute/scripts/parked-state.sh" "$WALK_ROOT/skills/execute/scripts/park.sh"
 
 # session_var <session> <VAR> — the variable's effective value from the log.
 session_var() {
@@ -872,6 +1156,24 @@ else
 fi
 refusal "--review-floor=medium" '["docs/plans/PLAN-medium.md","--review-floor=medium"]' invalid_var execute-medium
 refusal "a repeated --review-ceiling" '["docs/plans/PLAN-twice.md","--review-ceiling=light","--review-ceiling=full"]' duplicate_var execute-twice
+
+# The step limit: set on the session when given, rebound to empty (the
+# default, 2) by a resume without it, and refused by koto outside 1 to 6.
+run_open '["docs/plans/PLAN-limited.md","--max-concurrent-steps=1"]'
+if [ "$RC" -eq 0 ] && [ "$(session_var execute-limited MAX_CONCURRENT_STEPS)" = 1 ]; then
+    pass "--max-concurrent-steps=1: set on the session"
+else
+    fail "limited: exit $RC, MAX_CONCURRENT_STEPS [$(session_var execute-limited MAX_CONCURRENT_STEPS)]; $ERR"
+fi
+run_open '["docs/plans/PLAN-limited.md"]'
+if [ "$RC" -eq 0 ] && line 'opened=attached' && [ "$(session_var execute-limited MAX_CONCURRENT_STEPS)" = "" ]; then
+    pass "resumed without --max-concurrent-steps: rebound to empty, the default"
+else
+    fail "limited resume: out [$OUT], MAX_CONCURRENT_STEPS [$(session_var execute-limited MAX_CONCURRENT_STEPS)]"
+fi
+refusal "--max-concurrent-steps=7" '["docs/plans/PLAN-seven.md","--max-concurrent-steps=7"]' invalid_var execute-seven
+refusal "--max-concurrent-steps=0" '["docs/plans/PLAN-zero.md","--max-concurrent-steps=0"]' invalid_var execute-zero
+refusal "a bare --max-concurrent-steps" '["docs/plans/PLAN-bare.md","--max-concurrent-steps"]' invalid_var execute-bare
 
 # A live session from another template: refused at attach, untouched.
 cat > "$WORK/other.md" <<'OTHER'
@@ -1231,6 +1533,79 @@ if [ "$RC" -eq 0 ] && [ "$(built_from execute-cbound)" = execute-coordinated.md 
     pass "a coordinated PLAN with --review-floor=light: execute-coordinated.md, REVIEW_FLOOR=light"
 else
     fail "coordinated bound: exit $RC, template [$(built_from execute-cbound)], floor [$(session_var execute-cbound REVIEW_FLOOR)]; $ERR"
+fi
+
+# --- a run waiting on its questions ---------------------------------------------
+#
+# A stub koto answers `koto status` with a session at done_waiting until a
+# `koto rewind` is logged, and with the session at spawn_and_await after it;
+# `koto decisions history` answers each question open or closed as
+# KOTO_STUB_OPEN lists it. A shirabe stand-in logs any call.
+
+WAIT_BIN="$WORK/wait-bin"
+mkdir -p "$WAIT_BIN"
+cat > "$WAIT_BIN/koto" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${KOTO_STUB_LOG:?}"
+case "${1-} ${2-}" in
+"status "*)
+    if grep -q '^rewind ' "$KOTO_STUB_LOG"; then
+        printf '%s\n' '{"name":"execute-wait","current_state":"spawn_and_await","is_terminal":false}'
+    else
+        printf '%s\n' '{"name":"execute-wait","current_state":"done_waiting","is_terminal":true,"result":{"status":"failure","payload":{"outcome":"waiting","question":"q1-aaaa/000000000001 q2-bbbb/000000000002"}}}'
+    fi
+    exit 0 ;;
+"decisions history")
+    q="${4-}"
+    case " ${KOTO_STUB_OPEN-} " in *" $q "*) echo '{"open":true}' ;; *) echo '{"open":false}' ;; esac
+    exit 0 ;;
+"rewind "*) exit "${KOTO_STUB_REWIND_RC:-0}" ;;
+"init "*)
+    # The rewound session is live, so koto attaches to it.
+    printf '%s\n' '{"name":"execute-wait","outcome":"attached","rebound":{}}'
+    exit 0 ;;
+esac
+exit 1
+STUB
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "${SHIRABE_STUB_LOG:?}"\nexit 70\n' > "$WAIT_BIN/shirabe"
+chmod +x "$WAIT_BIN/koto" "$WAIT_BIN/shirabe"
+printf -- '---\nschema: plan/v1\nstatus: Active\nexecution_mode: single-pr\n---\n\n# PLAN: wait\n' \
+    > "$FIXREPO/docs/plans/PLAN-wait.md"
+wait_open() { # wait_open <open questions> [rewind exit]
+    : > "$WORK/wait.log"
+    : > "$WORK/shirabe.log"
+    tokens '["docs/plans/PLAN-wait.md"]'
+    OUT=$(cd "$FIXREPO" && KOTO_STUB_LOG="$WORK/wait.log" SHIRABE_STUB_LOG="$WORK/shirabe.log" KOTO_STUB_OPEN="$1" \
+        KOTO_STUB_REWIND_RC="${2:-0}" PATH="$WAIT_BIN:$PATH" bash "$OPEN" "$TOKENS" 2>"$WORK/stderr")
+    RC=$?
+}
+
+wait_open "q2-bbbb/000000000002"
+if [ "$RC" -eq 3 ] && [ "$OUT" = "waiting=q2-bbbb/000000000002
+session=execute-wait" ] && ! grep -q '^rewind \|^init ' "$WORK/wait.log"; then
+    pass "done_waiting with a question still open: waiting= per open question, session=, exit 3, no rewind and no init"
+else
+    fail "done_waiting, one open: exit $RC, out [$OUT], koto [$(tr '\n' ';' < "$WORK/wait.log")]"
+fi
+
+wait_open ""
+if [ "${OUT%%$'\n'*}" = "continued=waiting" ] \
+    && grep -q '^rewind execute-wait --rationale ' "$WORK/wait.log" \
+    && grep -qx 'opened=attached' <<< "$OUT" \
+    && ! grep -q 'replaced_result\|moved_to=' <<< "$OUT" \
+    && [ "$(grep -c '^init execute-wait .*--attach-live' "$WORK/wait.log")" = 1 ] \
+    && [ "$(grep -n '^rewind ' "$WORK/wait.log" | cut -d: -f1)" -lt "$(grep -n '^init ' "$WORK/wait.log" | cut -d: -f1)" ] \
+    && [ ! -s "$WORK/shirabe.log" ]; then
+    pass "done_waiting with every question closed: rewound in place, then attached to the live session (continued=waiting, opened=attached), no replacement, no question tool call"
+else
+    fail "done_waiting, all closed: exit $RC, out [$OUT], koto [$(tr '\n' ';' < "$WORK/wait.log")], shirabe [$(cat "$WORK/shirabe.log")]"
+fi
+
+wait_open "" 1
+if [ "$RC" -eq 70 ] && [ "$OUT" = "failed=waiting" ]; then
+    pass "a rewind koto refuses: failed=waiting, exit 70"
+else
+    fail "refused rewind: exit $RC, out [$OUT]"
 fi
 
 echo

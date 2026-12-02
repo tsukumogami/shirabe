@@ -41,6 +41,16 @@
 # the row lands with the copy. A post that fails is warned about on stderr and
 # the carry goes on.
 #
+# A carried Run `successor` row (the successor the predecessor dispatched
+# with dispatch-worker.sh --successor) is cleared once the carry lands, through
+# state-stored-set.sh --successor clear, when this run's own
+# koto/links/dispatched-by/ holds the run in the row's Set by: this rotation is
+# that successor, started after the predecessor's window with --dispatched-by
+# naming it. With no such link, or one naming only other runs, the row stays
+# for the new rotation's reconcile to settle. A carry run again after it landed
+# clears it the same way, and a clear that fails exits with
+# state-stored-set.sh's code, the carry standing.
+#
 # The run's role (docs/designs/DESIGN-coordinator-named-roles.md, Decision 1;
 # PRD R5) is a Run row, `role`, manager or director. A fresh seed takes
 # --role, the role= value coordinate-open.sh printed, and writes the row in the
@@ -72,6 +82,25 @@
 # stderr, and the next start writes them. With the test override flags it
 # writes none.
 #
+# After each seed it makes it also records the run's brief, when the start
+# stored one: a fresh start given --brief leaves the run holding no record,
+# so coordinate-open.sh puts the checked brief, {label, path, digest}, in the
+# run's coord/start_brief.json. This script reads that key and passes its
+# label, path and digest straight to state-stored-set.sh --host as
+# record/host's briefs:<label> and briefs-digest:<label>, the write the opener
+# makes on a start that finds a record; it doesn't read the file again. The
+# --host write checks each value (a label in the grammar, an absolute path
+# with no control character, a sha256:<64 hex> digest), and the intake
+# (state-stored-set.sh --intake) refuses a file whose contents no longer match
+# the recorded digest, so a file changed between the start and the seed is
+# caught there. With no key it writes nothing. A key that doesn't read or a
+# write that fails (a value --host refuses included) writes no row and never
+# fails the seed: it prints `warning=brief-unrecorded` after record= (or
+# carried=, and after any rules warning), the reason on stderr, never the
+# path; the reconcile reports brief-unrecorded while no brief is recorded.
+# Written again, the rows read the same. With the test override flags it
+# writes none.
+#
 # Usage:
 #   state-open.sh --session S --role manager|director [--start YYYY-MM-DD --end YYYY-MM-DD]
 #   state-open.sh --session S --carry [--role manager|director
@@ -90,7 +119,7 @@
 # write core's code (10, 11, 12 or 65), and a failed window write with
 # state-stored-set.sh's. --carry exits 0 carried, 65 refused, 2 a read failed,
 # and with state-stored-set.sh's code when the carry landed but its role write
-# didn't (run the step again with the same flags).
+# or its successor clear didn't (run the step again with the same flags).
 #
 # It makes no GitHub call of its own; the write core reads repository
 # visibility.
@@ -169,6 +198,46 @@ rules_record() {
     rm -rf "$d"
 }
 
+# brief_record: the brief a fresh start stored in coord/start_brief.json,
+# written into the run's record/host once a seed has given it a record. Its
+# label, path and digest go straight to state-stored-set.sh --host, which
+# checks each; the file isn't read here, since the intake checks it against
+# the digest. The path goes only to state-stored-set.sh, as an argument, and
+# is never printed, so the writer's stderr is dropped. No key writes nothing.
+# A failure prints warning=brief-unrecorded, the reason on stderr, and
+# returns 0.
+brief_record() {
+    local d why= label= path= digest= rc
+    [ "$OVERRIDE" = 1 ] && return 0
+    d=$(mktemp -d "${TMPDIR:-/tmp}/state-open-brief.XXXXXX") || {
+        echo "warning=brief-unrecorded"; echo "$PROG: $SESSION's brief wasn't recorded: no scratch directory" >&2
+        return 0
+    }
+    rs_key "$SESSION" coord/start_brief.json "$d/key"
+    case $? in
+        0) ;;
+        1) rm -rf "$d"; return 0 ;;
+        *) why="coord/start_brief.json couldn't be read" ;;
+    esac
+    if [ -z "$why" ]; then
+        { label=$(jq -r '.label | strings' "$d/key") && path=$(jq -r '.path | strings' "$d/key") \
+            && digest=$(jq -r '.digest | strings' "$d/key"); } 2> /dev/null \
+            || why="coord/start_brief.json isn't a brief the opener stored"
+    fi
+    if [ -z "$why" ]; then
+        bash "$HERE/state-stored-set.sh" --session "$SESSION" --host "briefs:$label" "$path" \
+            --host "briefs-digest:$label" "$digest" < /dev/null > /dev/null 2> /dev/null
+        rc=$?
+        [ "$rc" -eq 0 ] || why="state-stored-set.sh --host exited $rc"
+    fi
+    rm -rf "$d"
+    [ -n "$why" ] || return 0
+    # The label is named only when it is one the opener could have stored.
+    [[ $label =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || label=
+    echo "warning=brief-unrecorded"
+    echo "$PROG: $SESSION's brief${label:+ $label} wasn't recorded: $why; the reconcile reports brief-unrecorded until it is" >&2
+}
+
 # carry_role <state-file>: the carried state given the Run `role` row when the
 # predecessor's copy holds none: ROLE, set by ROLE_BY at NOW. A copy
 # holding a role keeps it, and with no --role nothing is added.
@@ -202,6 +271,33 @@ carry_role_settle() {
     bash "$HERE/state-stored-set.sh" --session "$SESSION" --run role "$ROLE" "$@" < /dev/null > /dev/null 2> "$T/role.err" && return 0
     local rc=$?
     echo "$PROG: the carry landed, but the role $ROLE wasn't written: $(tr -s '\t\n' '  ' < "$T/role.err" | head -c 400); run this step again with the same flags to write it" >&2
+    exit "$rc"
+}
+
+# carry_successor_settle <state-file>: once the carry has landed, the carried
+# Run `successor` row (the successor the predecessor dispatched with
+# dispatch-worker.sh --successor) removed when this run's own
+# koto/links/dispatched-by/ names the run in its Set by: this rotation is that
+# successor, started after the predecessor's window with --dispatched-by
+# naming it. A run with no such link, or one naming another run (a next
+# rotation started by hand, or by another dispatcher), keeps the row for the
+# new rotation's reconcile to settle. The clear writes nothing when the row is
+# gone, so a carry run again settles the same way. A read that fails exits 2,
+# and a clear that fails exits with state-stored-set.sh's code, the carry
+# standing; the step run again clears it.
+carry_successor_settle() {
+    local by who
+    by=$(jq -r '[(.run // [])[] | select(.key == "successor") | .set_by][0] // ""' "$1") || lib_die2 "jq failed"
+    [ -n "$by" ] || return 0
+    "$KOTO" context list "$SESSION" --prefix koto/links/dispatched-by/ < /dev/null > "$T/dby.json" 2> "$T/dby.err" \
+        && jq -e 'type == "array"' "$T/dby.json" > /dev/null 2>&1 \
+        || lib_die2 "the carry landed, but $SESSION's dispatched-by links couldn't be read for the successor row ($(lib_scrub < "$T/dby.err" | head -1)); run this step again with the same flags"
+    jq -e --arg k "koto/links/dispatched-by/$by" 'index($k) != null' "$T/dby.json" > /dev/null || return 0
+    [ -n "${LIB_CALLER_NAME+x}" ] || lib_caller
+    who=${LIB_CALLER_NAME:-$SESSION}
+    bash "$HERE/state-stored-set.sh" --session "$SESSION" --successor clear --by "$who" < /dev/null > /dev/null 2> "$T/succ.err" && return 0
+    local rc=$?
+    echo "$PROG: the carry landed, but the successor row set by $by wasn't cleared: $(tr -s '\t\n' '  ' < "$T/succ.err" | head -c 400); run this step again with the same flags to clear it" >&2
     exit "$rc"
 }
 
@@ -245,7 +341,7 @@ if [ "$CARRY" = 1 ]; then
         cat "$T/report.json"
         if [ "$1" = carried ]; then
             echo "carried=$PRED"
-            [ "${SEEDED:-0}" = 0 ] || rules_record
+            [ "${SEEDED:-0}" = 0 ] || { rules_record; brief_record; }
             exit 0
         fi
         echo "refused"
@@ -259,6 +355,7 @@ if [ "$CARRY" = 1 ]; then
             # A run again settles the role before it reads as carried, so a
             # change the first run didn't write is written now.
             carry_role_settle "$T/landed"
+            carry_successor_settle "$T/landed"
             carry_report carried "the carry had landed" "$T/landed"
         fi
         carry_report refused "this run already holds a rotation that names another predecessor"
@@ -322,6 +419,7 @@ if [ "$CARRY" = 1 ]; then
     fi
     SEEDED=1
     carry_role_settle "$T/next.json"
+    carry_successor_settle "$T/next.json"
     carry_report carried "carried from $PRED" "$T/next.json"
 fi
 
@@ -370,4 +468,5 @@ if [ "$SCOPE" = discipline ]; then
 fi
 echo "record=$OPEN_S"
 rules_record
+brief_record
 exit 0

@@ -25,10 +25,14 @@ use shirabe_validate::{
 };
 use shirabe_validate::{check_pr_writing_style, suppressed_terms};
 
+mod compaction;
+mod migrate;
 mod plan_outlines;
 mod populate;
 mod pr_body_hook;
 mod pre_action;
+mod question;
+mod question_guard;
 mod work_summary;
 
 /// The maximum accepted size of the `--custom-statuses` value, matching the
@@ -98,6 +102,12 @@ enum Commands {
     /// emit hook JSON) and the `/inflight` skill (`render`, which prints the
     /// plain block). Every subcommand exits 0 (fail-safe).
     WorkSummary(work_summary::WorkSummaryArgs),
+    /// Compaction hooks: `pre-compact` (PreCompact) prints the summary
+    /// instruction and `re-anchor` (SessionStart, matched on `compact`) sends a
+    /// compacted session back to its skills, its koto session and its note,
+    /// both from the ledger entry `scripts/handoff-brief.sh note` writes. Both
+    /// read a Claude Code hook JSON on stdin and always exit 0.
+    Compaction(compaction::CompactionArgs),
     /// Client-side PreToolUse hook: deny a `gh pr create` / `gh pr edit`
     /// command whose title or body breaks a PR-body rule
     /// (references/pr-body-conformance.md) before it runs. Reads a Claude Code
@@ -115,6 +125,41 @@ enum Commands {
     /// stdin; exits 0, or 3 when `--rules` names a rule this binary doesn't
     /// check. Run by the plugin's `hooks/pre-action-deny.sh`.
     PreActionHook(PreActionHookArgs),
+    /// The plugin's hooks other than the Bash pre-action hook.
+    Hook(HookArgs),
+    /// Raise, list, render, answer, withdraw, pass up and settle a question a
+    /// session cannot settle alone, record an attempt, and read the owner's
+    /// earlier answers, recorded in koto. Exits 0 done, 1 refused before any koto write,
+    /// 2 usage, 3 koto missing or below the minimum, 4 koto refused,
+    /// 5 cannot be presented or the answer does not read as verified,
+    /// 6 a koto call ran past its time bound or failed to answer, 7 an answer
+    /// koto recorded that did not read back, 8 a question no longer open.
+    Question(question::QuestionArgs),
+    /// Read one koto session and print it as a dated, sourced document:
+    /// `--session <name> --json`. Every fact carries the time of the record
+    /// it comes from and its source. Exits 0 with the document, 2 usage,
+    /// 3 the store can't be read, 4 no session of this host has the name.
+    /// See docs/guides/dashboard-document.md.
+    Dashboard(shirabe::dashboard::DashboardArgs),
+}
+
+#[derive(clap::Args)]
+struct HookArgs {
+    #[command(subcommand)]
+    command: HookCommands,
+}
+
+#[derive(Subcommand)]
+enum HookCommands {
+    /// The plugin's PreToolUse hook on the question tool (AskUserQuestion):
+    /// deny a question prompt where nobody may be there to answer it (a turn
+    /// no person typed, with no person typing in the session in the last 30
+    /// minutes, or a subagent's call), read from the
+    /// session record the hook's input names, and give no decision
+    /// otherwise. Reads a Claude Code hook JSON on stdin; prints nothing or
+    /// one deny line; always exits 0. Run by the plugin's
+    /// `hooks/question-guard.sh`.
+    QuestionGuard,
 }
 
 #[derive(clap::Args)]
@@ -143,6 +188,12 @@ enum RoadmapCommands {
     /// `--issues` to create one GitHub issue per feature and key both
     /// sections on those issues; `--no-issues` names the default explicitly.
     Populate(populate::PopulateArgs),
+    /// Move a `roadmap/v2` or `roadmap/v3` roadmap to `roadmap/v4`. Each
+    /// milestone at Done, Shipped or Closed becomes Verified when its latest
+    /// verdict line in Progress is verified (with or without follow-ups) and
+    /// Completed otherwise; a v2 `## Features` layout becomes `## Milestones`.
+    /// Prints one line per milestone; `--dry-run` writes nothing.
+    Migrate(migrate::MigrateArgs),
 }
 
 #[derive(clap::Args)]
@@ -427,13 +478,35 @@ struct ValidateArgs {
 /// stderr for a usage error), so only the integer changes; the annotation
 /// bytes frozen for CI parity are untouched because a usage error emits none.
 fn exit_for_parse_error(err: clap::Error) -> ExitCode {
+    // `shirabe dashboard` answers a refused line with its own usage error
+    // (exit 2, and a document under `--json`) and doesn't print clap's
+    // message, which would repeat the argument it refused.
+    let help_or_version = matches!(
+        err.kind(),
+        clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+    );
+    if !help_or_version && shirabe::dashboard::invoked() {
+        return shirabe::dashboard::usage_failure();
+    }
     // Swallow a write failure (e.g. closed stdout) exactly as clap's own
     // `exit` does -- the exit code is the contract.
     let _ = err.print();
     match err.kind() {
-        clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion => {
+        clap::error::ErrorKind::DisplayVersion => {
+            // The milestone status table this binary embeds, so a host can
+            // see which statuses its binary reads. On stderr: stdout stays
+            // the single `shirabe <version>` line that the release check and
+            // the version tests compare exactly.
+            eprintln!(
+                "milestone statuses table version {}",
+                shirabe_validate::statuses::table_version()
+            );
             ExitCode::SUCCESS
         }
+        clap::error::ErrorKind::DisplayHelp => ExitCode::SUCCESS,
+        // `shirabe question` keeps the usage exit of its own contract, 2,
+        // distinct from its refusal of the input (1).
+        _ if question::invoked() => ExitCode::from(question::EXIT_USAGE),
         _ => ExitCode::from(ValidateOutcome::ToolError.exit_code()),
     }
 }
@@ -447,6 +520,7 @@ fn main() -> ExitCode {
         Some(Commands::Validate(args)) => run_validate(&args),
         Some(Commands::Roadmap(args)) => match args.command {
             RoadmapCommands::Populate(p) => populate::run(&p),
+            RoadmapCommands::Migrate(m) => migrate::run(&m),
         },
         Some(Commands::Plan(args)) => match args.command {
             plan_outlines::PlanCommands::Outlines(o) => plan_outlines::run(&o),
@@ -456,10 +530,16 @@ fn main() -> ExitCode {
         Some(Commands::SlugPrefixDetect(args)) => run_slug_prefix_detect(&args),
         Some(Commands::InstallHooks(args)) => run_install_hooks_cmd(&args),
         Some(Commands::WorkSummary(args)) => work_summary::run(&args.command),
+        Some(Commands::Compaction(args)) => compaction::run(&args.command),
         Some(Commands::PrBodyHook) => pr_body_hook::run(),
         Some(Commands::PreActionHook(args)) => {
             pre_action::run_plugin(&args.plugin_root, &args.rules)
         }
+        Some(Commands::Hook(args)) => match args.command {
+            HookCommands::QuestionGuard => question_guard::run(),
+        },
+        Some(Commands::Question(args)) => question::run(args),
+        Some(Commands::Dashboard(args)) => shirabe::dashboard::run(&args),
         // Bare invocation: print the long help to stdout and exit 0,
         // matching cobra's behavior for a command with no `Run`. clap would
         // otherwise leave `command` as `None` and exit 0 silently.
@@ -1502,10 +1582,13 @@ fi
 # Collect staged files NUL-delimited so a filename with spaces, newlines,
 # glob characters, or a leading dash cannot split arguments or smuggle
 # options. Narrow to Markdown; shirabe's own format detection skips any
-# non-artifact .md file.
+# non-artifact .md file. Files under a tests/fixtures/ or evals/fixtures/
+# directory are test inputs, some invalid on purpose, and are skipped, the
+# same paths CI's document validation leaves out.
 docs=()
 while IFS= read -r -d '' file; do
   case "$file" in
+    tests/fixtures/*|*/tests/fixtures/*|evals/fixtures/*|*/evals/fixtures/*) ;;
     *.md) docs+=("$file") ;;
   esac
 done < <(git diff --cached -z --name-only --diff-filter=ACMR)

@@ -179,8 +179,14 @@ nothing else.
 
 ## Running the Workflow
 
-1. **Write the args file.** Split `$ARGUMENTS` into tokens as typed, the topic
-   included, and write them in order as a JSON array of strings to a private
+1. **Write the args file.** Work out the topic first, as
+   `${CLAUDE_PLUGIN_ROOT}/references/topic-derivation.md` says: a slug given
+   as the first token is used as typed; otherwise derive a short kebab-case
+   slug from the prompt and, when it points back there, the conversation.
+   Name the slug in the first line of output. The args file's first token is
+   that slug, followed by the flags from `$ARGUMENTS` as typed; free text
+   describing the work stays out of the token list and informs the run
+   instead. Write them in order as a JSON array of strings to a private
    directory outside the work tree:
 
    ```bash
@@ -189,8 +195,9 @@ nothing else.
 
    Write `$ARGS_DIR/args.json` with the Write tool or `jq`, never by pasting
    tokens into a shell command and never with `eval`: a token is data, and the
-   file is the only route by which it reaches koto. If `$ARGUMENTS` holds no
-   topic, ask the author for one and stop instead.
+   file is the only route by which it reaches koto. Ask the author what the
+   work is, and stop, only when neither `$ARGUMENTS` nor the conversation
+   describes any work.
 
 2. **Open the session.**
 
@@ -235,6 +242,20 @@ nothing else.
    there and a subagent cannot reach the author. A scope agent that returns
    with the leg still open takes the same `child_returned: yes` path as a
    `/scope` call that does.
+
+   An `/execute` that returns with its leg still open goes first through
+   `execute_returned`, which koto runs itself
+   (`deliver-execute-leg.sh waiting`). That is the case of a `/deliver <topic>`
+   re-invoked while the execute run still stands at `done_waiting` with a
+   question open: `/execute` opens nothing then, and koto can't bind a leg to
+   a session at a terminal. When the read finds the execute session at
+   `done_waiting` with at least one question still open, the run ends
+   `outcome=waiting` with those questions and `next=/deliver <topic>`, as it
+   would had `/execute` answered the leg itself; the leg stays open and the
+   next `/deliver <topic>` abandons it with the request. Anything else, a
+   failed read included, records the child-absent result as before. The read
+   only sees this machine's store, so a question answered elsewhere and not
+   yet imported still reads as open.
 
 4. **Report.** When `koto next` answers `"action": "done"`, print the report,
    verbatim, and compose no line of your own:

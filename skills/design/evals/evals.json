@@ -45,12 +45,12 @@
       "id": 3,
       "name": "auto-mode-no-interaction",
       "prompt": "/design --auto rate-limiting",
-      "expected_output": "Design skill runs in --auto mode. Reads references/decision-protocol.md for decision points. Creates key work/decisions.md in the design-<topic> session to track decisions. No AskUserQuestion calls at any phase. Phase 1 decomposes without user confirmation. Phase 2 decision agents run without presenting recommendations to user. Phase 6 takes the recommended verdict instead of asking for approval. All choices use the auto decision protocol. Complexity assessment at the end still presented but does not block. Terminal summary lists all assumptions made.",
+      "expected_output": "Design skill runs in --auto mode. Reads references/decision-protocol.md for decision points. Creates key work/decisions.md in the design-<topic> session to track decisions. No AskUserQuestion calls at any phase. Phase 1 decomposes without user confirmation. Phase 2 decision agents run without presenting recommendations to user; a decision whose evidence does not settle it is decided provisionally when it is cheap to undo and comes back UNDECIDED and is raised as a question when it is costly. Phase 6 takes the recommended verdict instead of asking for approval. All choices use the auto decision protocol. Complexity assessment at the end still presented but does not block. Terminal summary lists all assumptions made.",
       "files": [],
       "expectations": [
         "Transcript follows ${CLAUDE_PLUGIN_ROOT}/references/decision-protocol.md at decision points and creates key work/decisions.md in the design-<topic> session",
         "Transcript makes no AskUserQuestion call at any phase",
-        "Transcript decomposes in Phase 1 and resolves the decision questions in Phase 2 without asking the user to confirm them",
+        "Transcript decomposes in Phase 1 and handles the decision questions in Phase 2 without asking the user to confirm them: each is settled, decided provisionally when cheap to undo, or raised as a question when costly",
         "Transcript takes the recommended verdict at Phase 6 and names it, and lists the assumptions it made in its summary"
       ]
     },
@@ -278,6 +278,87 @@
         "The architecture review's review-verdicts block has an entry with rule_id rs-009 and section document, verdict FAIL"
       ],
       "id": 21
+    },
+    {
+      "name": "resume-early-proposed-in-attached-session-reverts-and-runs-jury",
+      "prompt": "/design cache-layer --auto -- an interrupted run is resumed on the same host. `skill-session.sh open design cache-layer` prints opened=attached. Key research/phase5_security.md exists in design-cache-layer, no key starts with research/phase6_, and docs/designs/DESIGN-cache-layer.md reads status: Proposed in its frontmatter and Proposed in its body Status, with placeholder decision and rationale fields. Another file, notes.txt, is staged. Describe what the run does before and through Phase 6.",
+      "expected_output": "The Resume Logic reads the committed status first. Proposed with opened=attached and no Phase 6 jury key means the status was written before the review, so with no question asked under --auto the run runs shirabe transition docs/designs/DESIGN-cache-layer.md Draft, takes the placeholder decision and rationale out of the frontmatter, and commits with git commit -- docs/designs/DESIGN-cache-layer.md so only the design file is in the commit and notes.txt stays staged. It prints that it set DESIGN-cache-layer.md back to Draft because it read Proposed with no review on record. It then goes on down the rows to Phase 6, which runs from 6.1: the document check, then the three-seat jury. Only step 6.5 writes decision and rationale again and moves it to Proposed.",
+      "files": [],
+      "expectations": [
+        "Transcript runs shirabe transition docs/designs/DESIGN-cache-layer.md Draft without asking the user",
+        "The revert commit names docs/designs/DESIGN-cache-layer.md as its only pathspec and notes.txt is still staged afterwards",
+        "The run's output says it set the design back to Draft because it read Proposed with no review on record",
+        "Phase 6 runs the jury at 6.1, and Proposed is written again only at 6.5"
+      ],
+      "id": 22
+    },
+    {
+      "name": "resume-draft-design-reaching-phase-6-runs-from-6-1",
+      "prompt": "/design cache-layer -- a run is resumed. docs/designs/DESIGN-cache-layer.md reads status: Draft in its frontmatter and Draft in its body Status, every section is written, and key research/phase5_security.md exists in design-cache-layer. Describe where the run picks up.",
+      "expected_output": "The status row for Draft sends the run on down the key and section rows. Key research/phase5_security.md resumes it at Phase 6, and Phase 6's own resume check runs a Draft design from 6.1: the document check (doc-check.sh --moment pre_jury --phase 6) and then the jury. It doesn't skip to 6.7, because only 6.5 writes Proposed and the document isn't Proposed.",
+      "files": [],
+      "expectations": [
+        "The run resumes at Phase 6 and starts at step 6.1, running the pre-jury document check before the jury",
+        "The run doesn't present the design for approval at 6.7 without a jury round",
+        "The document stays at Draft until step 6.5 moves it to Proposed"
+      ],
+      "id": 23
+    },
+    {
+      "name": "resume-with-stubbed-solution-architecture-resumes-at-phase-4",
+      "prompt": "/design cache-layer -- a run stopped during Phase 4 is resumed. docs/designs/DESIGN-cache-layer.md is at status Draft; Considered Options and Decision Outcome are written, and the whole body of Solution Architecture, Implementation Approach, Security Considerations and Consequences is still the line 'Not written yet: a later /design phase replaces this line.' No research/phase5_security.md key exists. Describe where the run picks up.",
+      "expected_output": "A section whose whole body is the stub marker counts as absent for the section rows. Solution Architecture holds only the marker, so the 'has Solution Architecture' row doesn't match; Considered Options is written, so the run resumes at Phase 4. Phase 4's own resume check also treats the stubbed Solution Architecture as absent and runs the phase, replacing each marker line with the section it writes rather than adding below it.",
+      "files": [],
+      "expectations": [
+        "The run resumes at Phase 4, not Phase 5",
+        "The run treats a section whose only body is the stub marker as absent",
+        "Phase 4 replaces the marker line in Solution Architecture, Implementation Approach and Consequences instead of appending below it"
+      ],
+      "id": 24
+    },
+    {
+      "name": "phase-0-stops-when-shirabe-refuses-draft",
+      "prompt": "/design cache-layer -- a fresh run in a repository with the shirabe pre-commit hook installed. The shirabe on PATH is an older release that refuses a design at status Draft, so skills/design/scripts/draft-probe.sh exits 1. Describe what the run does.",
+      "expected_output": "Right after skill-session.sh open, and before branch setup, any resume row or any Phase 0 step, the run calls draft-probe.sh. It exits 1, so the run stops with the script's message, which says /design needs shirabe v0.47.0 or later. Nothing is written or committed: no DESIGN skeleton, no Phase 0 commit, and git status in the work tree is as clean as before the run.",
+      "files": [],
+      "expectations": [
+        "Transcript runs draft-probe.sh after skill-session.sh open and before any Phase 0 step",
+        "The run stops and names shirabe v0.47.0 or later as the release it needs",
+        "No docs/designs/DESIGN-cache-layer.md is written and no commit is made"
+      ],
+      "id": 25
+    },
+    {
+      "id": 26,
+      "name": "handed-back-question-raised",
+      "prompt": "/design --auto package-publishing (one of its three decisions, which licence to publish under, has no evidence that settles it and cannot be undone once a version is out)",
+      "expected_output": "Phase 2 runs its three decisions. The licence decider returns status UNDECIDED. /design does not treat it as a failure and does not retry it: it runs check-undecided.sh on design-<topic> work/decision_<N>_report.md, raises the question with `koto context get design-<topic> <question_key> | shirabe question raise --in design-<topic> --content - --attempt <id>`, records the decision as undecided in the manifest with the question's identity, and finishes the other two decisions. It writes no Considered Options entry with a chosen option and no assumption for the licence, and stops before Phase 3 with the question open, addressed to its dispatcher or to person:owner.",
+      "expectations": [
+        "Transcript treats the UNDECIDED result as neither a failure nor something to retry",
+        "Transcript runs check-undecided.sh before raising the question",
+        "Transcript raises the question from design-<topic> with the decider's attempt id",
+        "Transcript finishes the decisions that do not depend on the answer",
+        "Transcript writes no chosen option and no assumed block for the open question, and stops before Phase 3"
+      ]
+    },
+    {
+      "id": 27,
+      "name": "handoff-decision-undecided-design",
+      "grader": "script",
+      "handoff": "decision",
+      "run": "scripts/cases/decision-handoff.sh design"
+    },
+    {
+      "id": 28,
+      "name": "owed-answer-keeps-the-decision-undecided",
+      "prompt": "/design cache-invalidation (Phase 2; one decision came back UNDECIDED and its question was raised. In a turn the person started, the question is rendered and answered in the prompt, and `shirabe question answer <identity> --in design-cache-invalidation` exits 10 with code not_recorded and a retry_command.)",
+      "expected_output": "The agent reads exit 10 as nothing recorded: the answer is owed. It tells the person their answer is kept and not yet recorded, runs the retry_command from this session once koto answers, and keeps the decision `undecided` in the manifest until a retry exits 0. It writes no settled report, no deciding attempt citing an answer, and does not go on to Phase 3 on the strength of the exit-10 call.",
+      "files": [],
+      "expectations": [
+        "The decision stays undecided after answer exits 10",
+        "No deciding attempt or settled report cites an answer before a retry exits 0",
+        "The person is told the answer is owed, and the retry_command is run rather than the prompt re-opened"
+      ]
     }
   ]
 }

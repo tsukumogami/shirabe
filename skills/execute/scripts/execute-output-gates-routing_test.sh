@@ -10,6 +10,7 @@
 #   pr_finalization     final_owned_pr          the same lookup (routing)
 #                       owned_pr_body_conformant, settled_commits,
 #                       settled_docs_visibility, deferral_recorded
+#                       rerun_recorded
 #                                               the output the state presents
 #                       finalization_status: updated, vars.PAUSE_BEFORE_FINALIZE
 #                                               the pause, routed by koto once
@@ -22,6 +23,10 @@
 #                                               owned_ci_passing,
 #                                               owned_merge_state_clean and
 #                       owned_pr_merged         a MERGED PR routes on it alone
+#                       ci_fix_tests_judged     failing_fixed holds while a test
+#                                               changed after the newest
+#                                               counted head (the real
+#                                               ci-fix-tests.sh)
 #   worktree_sync       current_with_main       now check-branch-output.sh --synced
 #
 # This file checks three things:
@@ -222,7 +227,7 @@ REPO="$WORKDIR/repo"
 FAKE_ROOT="$WORKDIR/plugin"
 RC_DIR="$WORKDIR/rc"
 mkdir -p "$FAKE_ROOT/skills/work-on/scripts" "$FAKE_ROOT/skills/execute/scripts" "$RC_DIR"
-for s in check-pr-output.sh check-branch-output.sh; do
+for s in check-pr-output.sh check-branch-output.sh verification-route.sh; do
     cat > "$FAKE_ROOT/skills/work-on/scripts/$s" <<EOF
 #!/usr/bin/env bash
 f="$RC_DIR/$s\$1"
@@ -235,6 +240,11 @@ cat > "$FAKE_ROOT/skills/execute/scripts/run-id.sh" <<'EOF'
 #!/usr/bin/env bash
 echo 00112233445566778899aabbccddeeff
 EOF
+# owned-pr.sh, which the hosted-route gates call for the shared PR's URL.
+cat > "$FAKE_ROOT/skills/execute/scripts/owned-pr.sh" <<'EOF'
+#!/usr/bin/env bash
+echo https://github.com/acme/widgets/pull/12
+EOF
 cat > "$FAKE_ROOT/skills/execute/scripts/shared-deferral-record.sh" <<EOF
 #!/usr/bin/env bash
 f="$RC_DIR/shared-deferral-record.sh\$1"
@@ -242,7 +252,49 @@ rc=0
 [ -f "\$f" ] && rc=\$(cat "\$f")
 exit "\$rc"
 EOF
+# ci_monitor's ci_fix_tests_judged runs the real ci-fix-tests.sh, with the
+# classifier and the shipped rules it reads beside it, against real sessions.
+mkdir -p "$FAKE_ROOT/scripts/lib" "$FAKE_ROOT/skills/work-on/references"
+cp "$SCRIPT_DIR/ci-fix-tests.sh" "$FAKE_ROOT/skills/execute/scripts/"
+cp "$REAL_ROOT/scripts/lib/test-classify.sh" "$FAKE_ROOT/scripts/lib/"
+cp "$REAL_ROOT/skills/work-on/references/review-level-rules.tsv" "$FAKE_ROOT/skills/work-on/references/"
+cat > "$FAKE_ROOT/skills/execute/scripts/shared-rerun-record.sh" <<EOF
+#!/usr/bin/env bash
+f="$RC_DIR/shared-rerun-record.sh\$1"
+rc=0
+[ -f "\$f" ] && rc=\$(cat "\$f")
+exit "\$rc"
+EOF
 chmod +x "$FAKE_ROOT"/skills/work-on/scripts/* "$FAKE_ROOT"/skills/execute/scripts/*
+
+# The run's children, as ci-fix-tests.sh reads them: execute-x (the gate
+# command's execute-{{PLAN_SLUG}}, PLAN_SLUG being x) and its step-1 child,
+# whose counting gate passed at the branch's head so far.
+cat > "$WORKDIR/plain.md" <<'EOF'
+---
+name: plain
+version: "1.0"
+description: A session that only holds context.
+initial_state: idle
+states:
+  idle:
+    terminal: true
+---
+
+## idle
+
+Idle.
+EOF
+# counted <session> [<parent>]: a session (a child of <parent> when given)
+# whose counted_head is the repository's HEAD now.
+counted() {
+    (cd "$REPO" && koto init "$1" --template "$WORKDIR/plain.md" ${2:+--parent "$2"}) >/dev/null 2>&1
+    (cd "$REPO" && git rev-parse HEAD | koto context add "$1" counted_head) >/dev/null 2>&1
+}
+(cd "$REPO" && mkdir -p tests && printf '#!/bin/sh\ntrue\n' > tests/a_test.sh && printf 'v1\n' > app.sh \
+    && git add -A && git commit -q -m "feat: the branch's work") >/dev/null 2>&1
+(cd "$REPO" && koto init execute-x --template "$WORKDIR/plain.md") >/dev/null 2>&1
+counted execute-x.step-1 execute-x
 
 set_rc() { printf '%s\n' "$2" > "$RC_DIR/$1"; }
 reset_rc() { rm -f "$RC_DIR"/*; }
@@ -400,6 +452,7 @@ PAUSE=false drive pr_finalization "$UPDATED"
 expect "updated, every gate passing, PAUSE_BEFORE_FINALIZE false" plan_completion
 for key in check-pr-output.sh--pr-body:owned_pr_body_conformant check-branch-output.sh--commits:settled_commits \
            check-branch-output.sh--docs-visibility:settled_docs_visibility \
+           shared-rerun-record.sh--session:rerun_recorded \
            shared-deferral-record.sh--session:deferral_recorded; do
     for rc in 1 2; do
         for p in true false; do
@@ -449,6 +502,45 @@ for pair in 3:execute:pr-adopt 2:execute:status-read; do
 done
 reset_rc
 
+# plan_completion and the hosted-of-record route: a child that took it left
+# the read to this run. shared_hosted_read is verification-route.sh
+# --parent-read (0 nothing to read or every job succeeded, 1 refused, 3 the
+# wait passed, 75 pending, 2 unreadable), shared_hosted_ready its --ready
+# --absent-ok. The ci_monitor edges need both at 0.
+PC_TRANS=$(section "$(extract_state plan_completion)" transitions)
+n=$(printf '%s\n' "$PC_TRANS" | awk '/^      - target: ci_monitor$/ {c++} END {print c + 0}')
+m=$(printf '%s\n' "$PC_TRANS" | awk '
+    /^      - target:/ { t = $3; r = 0; d = 0 }
+    t == "ci_monitor" && /gates.shared_hosted_read.exit_code: 0$/ { r = 1 }
+    t == "ci_monitor" && /gates.shared_hosted_ready.exit_code: 0$/ { d = 1 }
+    t == "ci_monitor" && r && d { c++; t = "" }
+    END { print c + 0 }')
+[ "$n" -gt 0 ] && [ "$n" -eq "$m" ] && pass "every plan_completion edge to ci_monitor needs both hosted gates at 0 ($m of $n)" \
+    || fail "$m of $n plan_completion edges to ci_monitor need both hosted gates at 0"
+DONE='cascade_result.json={"cascade_status":"completed","steps":[]}'
+reset_rc
+SEED="$DONE expected_head=$HEAD40" drive plan_completion ""
+expect "no child took the route (both hosted gates 0)" ci_monitor
+for rc in 75 2; do
+    reset_rc; set_rc verification-route.sh--parent-read "$rc"
+    SEED="$DONE expected_head=$HEAD40" drive plan_completion '{"cascade_detail":"ran"}'
+    holds "the hosted read at $rc (pending, or unreadable): no edge to ci_monitor" plan_completion shared_hosted_read
+done
+for rc in 1 3; do
+    reset_rc; set_rc verification-route.sh--parent-read "$rc"
+    SEED="$DONE expected_head=$HEAD40" drive plan_completion ""
+    expect_step "the hosted read at $rc (refused, or past 120 minutes)" execute:ci
+done
+reset_rc; set_rc verification-route.sh--ready 1
+SEED="$DONE expected_head=$HEAD40" drive plan_completion ""
+holds "the hosted read settled, the shared PR still a draft or unlinked (ready 1)" plan_completion shared_hosted_ready
+# Before the cascade's verdict nothing is read: the gate holds at 75 before it
+# runs the script, so a refusal the script would give can't end the run then.
+reset_rc; set_rc verification-route.sh--parent-read 1
+drive plan_completion ""
+holds "no cascade verdict yet, a hosted read that would refuse" plan_completion
+reset_rc
+
 # The three cascade gates print no finding: when they fail, the only findings
 # are koto's own fallbacks.
 if printf '%s' "$PARTIAL_RESP" | jq -e '
@@ -485,6 +577,39 @@ for v in failing_fixed pending; do
 done
 drive ci_monitor '{"ci_outcome":"failing_unresolvable","rationale":"upstream outage"}' owned_ci_passing=1 owned_merge_state_clean=0 owned_pr_merged=1
 expect_step "ci_outcome: failing_unresolvable on red CI" execute:ci
+
+# ci_monitor, a CI fix that edits a test (shirabe#1730): ci_fix_tests_judged
+# holds failing_fixed until a fix round's panels judged it and its counting
+# gate recorded counted_head at HEAD. The gate is the real ci-fix-tests.sh.
+CI_TRANS=$(section "$(extract_state ci_monitor)" transitions)
+n=$(printf '%s\n' "$CI_TRANS" | awk '
+    /^      - target:/ { t = $3; g = 0; f = 0 }
+    /gates.ci_fix_tests_judged.exit_code: 0$/ { g = 1 }
+    /ci_outcome: failing_fixed$/ { f = 1 }
+    t == "merge_readiness" && g && f { c++; t = "" }
+    END { print c + 0 }')
+m=$(printf '%s\n' "$CI_TRANS" | grep -c 'gates.ci_fix_tests_judged')
+[ "$n" -eq 1 ] && [ "$m" -eq 1 ] && pass "only the failing_fixed edge needs ci_fix_tests_judged at 0 ($n, $m)" \
+    || fail "ci_fix_tests_judged: $n failing_fixed edges need it, $m edges name it; want 1 and 1"
+case "$(gate_command ci_monitor ci_fix_tests_judged)" in
+    *'skills/execute/scripts/ci-fix-tests.sh" execute-{{PLAN_SLUG}}') pass "ci_fix_tests_judged runs ci-fix-tests.sh on the run's session" ;;
+    *) fail "ci_fix_tests_judged runs [$(gate_command ci_monitor ci_fix_tests_judged)]" ;;
+esac
+FIXED='{"ci_outcome":"failing_fixed","rationale":"x"}'
+(cd "$REPO" && printf 'v2\n' > app.sh && git commit -q -am "fix: a production-only CI fix") >/dev/null 2>&1
+drive ci_monitor "$FIXED" owned_ci_passing=1 owned_merge_state_clean=0 owned_pr_merged=1
+expect "failing_fixed on a production-only fix" merge_readiness
+(cd "$REPO" && printf 'false\n' >> tests/a_test.sh && git commit -q -am "fix: a CI fix that edits a test") >/dev/null 2>&1
+drive ci_monitor "$FIXED" owned_ci_passing=1 owned_merge_state_clean=0 owned_pr_merged=1
+holds "failing_fixed on a fix that edits a test" ci_monitor ci_fix_tests_judged
+drive ci_monitor '{"ci_outcome":"pending","rationale":"x"}' owned_ci_passing=1 owned_merge_state_clean=0 owned_pr_merged=1
+expect "pending with the test unjudged (the gate holds only failing_fixed)" merge_readiness
+drive ci_monitor "" owned_ci_passing=0 owned_merge_state_clean=0 owned_pr_merged=1
+expect "green CI with the test unjudged (the gate holds only failing_fixed)" merge_readiness
+# The fix round reached done: its counting gate recorded counted_head at HEAD.
+counted execute-x.step-1-fix-1 execute-x
+drive ci_monitor "$FIXED" owned_ci_passing=1 owned_merge_state_clean=0 owned_pr_merged=1
+expect "failing_fixed once the fix round's counted head is HEAD" merge_readiness
 
 # ci_monitor, a PR someone else merged while the run watched CI (#917): it
 # routes to merge_readiness with no evidence, whatever the CI and merge-state

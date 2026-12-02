@@ -1,0 +1,6 @@
+{
+  "schema": "shirabe-verification-map/v1",
+  "commands": {},
+  "entries": [],
+  "coverage": {"lint": {"run": ["scripts/lint.sh", "--all"]}}
+}

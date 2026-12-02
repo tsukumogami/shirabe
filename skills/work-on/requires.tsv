@@ -10,7 +10,8 @@
 #
 # `koto context remove` and `koto context exists` are declared for
 # scripts/record-changed-paths.sh, which koto runs as a default_action: it tests
-# for impl_base with `exists`, and removes a stale changed_paths.txt with
+# for impl_base and for a fix round's fix_round.json with `exists`, and removes
+# a stale changed_paths.txt with
 # `remove` when no base resolves. The context-extraction call site still keeps
 # its extracted context under its own key rather than removing one.
 #
@@ -33,7 +34,8 @@
 #                   state from it before reading that sibling's summary
 #   session cleanup the Resume step's recovery once that record has been read
 #   session dir     scripts/panel-scope.sh finds the session's state log with
-#                   it, no flag
+#                   it, and so does scripts/record-choice.sh to count a
+#                   state's visits, no flag
 #   rewind          step back after a failed gate, no flag
 #   context add     --from-file for the file-backed keys (context.md,
 #                   introspection.md, plan.md); the stdin heredoc form of the
@@ -45,14 +47,16 @@
 #                   record-changed-paths.sh and has-commits.sh, and pre_pr.md in
 #                   check-pre-pr-referents.sh (the referent gates), no flag
 #   context exists  the impl_base test in record-changed-paths.sh and
-#                   has-commits.sh, no flag
+#                   has-commits.sh, and record-changed-paths.sh's fix_round.json
+#                   test, no flag
 #   context remove  record-changed-paths.sh clears a stale changed_paths.txt,
 #                   no flag
 #   context exists/get/add are also panel-scope.sh's, which koto runs as each
 #                   panel state's default_action and gate: it reads and writes
 #                   verdict_ledger.json and the <panel>_scope.json and
 #                   <panel>_results.json keys, no flag
-#   decisions record  --with-data carries the decision object
+#   decisions record  --with-data carries the decision object, from the
+#                   directives and from scripts/record-choice.sh
 #   init --attach-live  scripts/review-level.sh set rebinds REVIEW_LEVEL on the
 #                   live session with `koto init <s> --template <t>
 #                   --attach-live --var REVIEW_LEVEL=<level>`, on every run that
@@ -65,7 +69,13 @@
 #                   the level check's gates, no flag
 #   overrides record  --gate names the gate and --rationale says why: the
 #                   review_level_check directive's way past a hold or a wrong
-#                   veto without a raise
+#                   veto without a raise. The panel verdict directives
+#                   (scrutiny_verdict, review_verdict, qa_verdict,
+#                   light_verdict) also use it for a person's override, run
+#                   by the agent once the person says so: --by
+#                   person:<handle> names the person, --surface says where
+#                   they said it (terminal, forge or relay), and --link
+#                   points at the original for relay (koto 0.37.0 and later)
 #
 # gh reads the issue and drives the PR; git merges main in, pushes, and inspects the
 # worktree; jq builds the JSON in references/scripts/extract-context.sh.
@@ -113,8 +123,10 @@
 #not-a-call-site	skills/work-on/scripts/check-pr-output.sh	shirabe	-n	The -n is tail's, in an error message quoting the validator's stderr; the validator itself is called without it.
 #not-a-call-site	skills/work-on/scripts/check-branch-output.sh	shirabe	-n	The -n is tail's, in an error message quoting the validator's stderr; the validator itself is called without it.
 #
-# The koto floor. /work-on needs koto 0.33.0, shirabe's koto minimum
-# (scripts/assert-koto-floor.sh). 0.15.0 is the release whose value routing and
+# The koto floor. /work-on needs koto 0.42.0, shirabe's koto minimum
+# (scripts/assert-koto-floor.sh). 0.37.0 is the release whose `overrides
+# record` takes a decider (`--by`, `--surface`, `--link`, declared below).
+# 0.15.0 is the release whose value routing and
 # decider checks the review level states use, and 0.20.0 the one whose decider
 # check hands a criterion the decider couldn't answer back to the agent: the
 # review_level_check directive tells the agent to answer it with
@@ -164,8 +176,43 @@ koto	context exists	-	always
 koto	context remove	-	always
 koto	decisions record	--with-data	always
 koto	overrides list	-	always
-koto	overrides record	--gate,--rationale	always
+koto	overrides record	--gate,--rationale,--by,--surface,--link	always
 koto	decider answer	--gate,--criterion,--answer	always
+# decide_first (scripts/decide-first-gate.sh: two default actions and five
+# command gates, entry's included) reads the run's record: `decisions attempts
+# --in` for the arrival's attempt, `decisions show` for an attempt's basis and
+# an answer's reading, `decisions list --format v1 --kind escalate` for the
+# open question naming it, `decisions history` for whether a question is still
+# open and who answered it, `session hierarchy --json` for the sessions the run
+# continues, `session origin` for the dispatcher a session names, and
+# `context history` for the transition writes of decide_origin the arrivals
+# are counted from and for when a dispatched-by link was recorded, which
+# decides whether a dispatcher's answer approves a deferral. These are `always`: entry's gate runs on every run, so
+# every run's preflight needs them, and each is in koto 0.42.0, the minimum
+# scripts/assert-koto-floor.sh holds. The `shirabe question` subcommands are
+# the ones the directive has the agent run, `always` for the same reason; the
+# shirabe this plugin ships carries them, and the gate refuses an older one by
+# name (`question precedent --help`). A waiting run is continued by
+# work-on-open.sh --continue-waiting: `session hierarchy --json` finds the
+# newest session in the run's chain, `session origin` reads the waiting
+# session's dispatcher before a successor is linked to one, and the init
+# records the succession. That
+# init runs only on a continued run, so it is declared under its own mode and
+# checked by `skill-preflight.sh work-on --mode continue-waiting` before the open.
+koto	decisions attempts	--in	always
+koto	decisions show	-	always
+koto	decisions list	--format,--kind	always
+koto	decisions history	-	always
+koto	session hierarchy	--json	always
+koto	session origin	-	always
+koto	context history	-	always
+koto	init	--template,--vars-file,--continues,--supersede,--carry,--expect-state	mode:continue-waiting
+shirabe	question precedent	--in,--label,--help	always
+shirabe	question attempt	--in,--state,--result,--basis,--chosen,--what,--undo,--undo-reason	always
+shirabe	question raise	--in,--attempt,--state	always
+shirabe	question render	-	always
+shirabe	question answer	-	always
+shirabe	question withdraw	--in,--reason	always
 shirabe	validate	--lifecycle-chain,--format,--mode,--allow-untracked-acs,--pr-body,--pr-title,--writing-style,--visibility	always
 shirabe	finalize-chain	-	always
 shirabe	transition	-	always
@@ -174,3 +221,5 @@ git	-	-	always
 jq	-	-	always
 ps	-	-	always
 python3	-	-	always
+#not-a-call-site	skills/work-on/scripts/fixtures/decide-first/testlib.sh	koto	--text	a test fixture sourced by the route suites, never by a run
+#not-a-call-site	skills/work-on/scripts/fixtures/decide-first/testlib.sh	shirabe	--content	a test fixture sourced by the route suites, never by a run

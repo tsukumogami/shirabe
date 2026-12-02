@@ -14,6 +14,9 @@ on:
     paths:
       - 'scripts/review-packet.sh'
       - 'scripts/review-packet_test.sh'
+      # review-packet.sh sources it to fold a merge of the default branch
+      # into the packet's base.
+      - 'scripts/lib/default-merge.sh'
       # A relative --format resolves against the plugin root, and the suite
       # reads a shipped format reference to prove it.
       - 'skills/brief/references/brief-format.md'
@@ -33,6 +36,7 @@ on:
     paths:
       - 'scripts/review-packet.sh'
       - 'scripts/review-packet_test.sh'
+      - 'scripts/lib/default-merge.sh'
       - 'skills/brief/references/brief-format.md'
       - 'skills/*/references/phases/*.md'
       - 'skills/review-plan/SKILL.md'
@@ -45,10 +49,10 @@ permissions:
 
 # A newer push to the same pull request supersedes this run, so it is
 # cancelled rather than left holding a macOS runner. The group is this
-# workflow plus the pull request; any other event groups on its own commit
+# workflow plus the pull request; any other event groups on its own run
 # and is never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

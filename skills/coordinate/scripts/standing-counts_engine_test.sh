@@ -20,8 +20,10 @@
 #      Standing rows plus the Run rules rows (these records hold no Run rules
 #      row, so the Standing row count);
 #   3. --rules --counts --id is a usage error (64, nothing on stdout), and a
-#      logging koto (KOTO_BIN) shows --counts lists no entry and no read on A
-#      runs a `koto decisions` command;
+#      logging koto (KOTO_BIN) shows --counts lists no entry, and --counts,
+#      --rules and the handover read on A each run `koto decisions show` of
+#      the decision A's row cites once, the handover besides listing the open
+#      questions once, and no other `koto decisions` command;
 #   4. the handover read on A prints the four rule_lists in order under their
 #      fixed headings, the inferred brief row alone awaiting confirmation;
 #   5. on I awaiting-confirmation lists the three inferred rows in record
@@ -290,11 +292,19 @@ logged "$T/A.rules.log" "$A" state-stored-set.sh --rules > /dev/null 2> "$T/A.ru
 logged "$T/A.handover.log" "$A" state-handover.sh > "$T/A.handover" 2> "$T/A.handover.err" || needf "the logged handover read on A fails: $(cat "$T/A.handover.err")"
 for l in counts rules handover; do
     [ -s "$T/A.$l.log" ] || needf "the $l read made no call through KOTO_BIN, so its log proves nothing"
-    need "  ... the $l read on A runs no koto decisions command" 0 "$(grep -c '^decisions\( \|$\)' "$T/A.$l.log")"
 done
+# Every rule read on A reads the one decision A's s9 row cites, a show koto
+# answers not found, so nothing more; the handover read also lists the
+# questions open at the run (state-decision.sh --open-questions, `decisions
+# open --at`), once.
+for l in counts rules handover; do
+    need "  ... the $l read on A runs koto decisions show of the cited decision alone" \
+        "decisions show coordinate-roadmap-rules-20261001T100000Z 000000000007" "$(grep '^decisions\( \|$\)' "$T/A.$l.log" | grep -v '^decisions open --at ')"
+done
+need "  ... the handover read lists the open questions once" 1 "$(grep -c '^decisions open --at ' "$T/A.handover.log")"
 need "  ... --counts lists no record/entries/ key" 0 "$(grep -c 'record/entries/' "$T/A.counts.log")"
 grep -q 'record/entries/' "$T/A.rules.log" || needf "--rules, which reads the entries, logged no record/entries/ call, so the log can't tell"
-crit "3. --rules --counts --id exits 64 with nothing on stdout; through a logging koto, --counts lists no entry and no read on A runs koto decisions"
+crit "3. --rules --counts --id exits 64 with nothing on stdout; through a logging koto, --counts lists no entry, every rule read on A runs decisions show of the cited decision alone, and the handover read lists the open questions once"
 
 # ---- 4 ----------------------------------------------------------------------
 HEADINGS='[
@@ -402,20 +412,46 @@ crit "5. on I, awaiting-confirmation lists the three inferred rows in record ord
 # neither (a shallow clone) still checks that the table records this
 # template's structure and gate scripts digest, and says it had no base.
 BASE=$(git -C "$REPO_ROOT" rev-parse --verify -q origin/main 2>/dev/null) || BASE=$(git -C "$REPO_ROOT" rev-parse --verify -q main 2>/dev/null) || BASE=
-CARGS=(--template skills/coordinate/koto-templates/coordinate.md)
+# While the template keeps the structure the base lists at its compat, compat
+# stays the base's. A structure the base doesn't list there is the change's
+# own, and check-template-compat.sh decides whether its raise holds.
+# compat_vs_base <table> <base-table> [<compiled>]: 0 when the table holds
+# against the base, else 1 with the reason on stdout.
+compat_vs_base() {
+    local tab=$1 base=$2 fp args=(--template skills/coordinate/koto-templates/coordinate.md)
+    [ -n "${3-}" ] && args+=(--compiled "$3")
+    fp=$(cd "$REPO_ROOT" && bash scripts/check-template-compat.sh "${args[@]}" --print 2>/dev/null | jq -r '.fingerprint // empty')
+    [ -n "$fp" ] || { echo "check-template-compat.sh printed no fingerprint"; return 1; }
+    if jq -e --arg f "$fp" '.fingerprints[$f] == .compat' "$base" >/dev/null; then
+        [ "$(jq -c .compat "$tab")" = "$(jq -c .compat "$base")" ] \
+            || { echo "compat $(jq -c .compat "$tab") is not the base's $(jq -c .compat "$base") over the base's own structure"; return 1; }
+    fi
+    (cd "$REPO_ROOT" && bash scripts/check-template-compat.sh "${args[@]}" --base-table "$base") > "$T/compat.out" 2>&1 \
+        || { echo "scripts/check-template-compat.sh: $(cat "$T/compat.out")"; return 1; }
+}
+TAB=$REPO_ROOT/skills/coordinate/koto-templates/coordinate.compat.json
 if [ -n "$BASE" ]; then
     git -C "$REPO_ROOT" show "$BASE:skills/coordinate/koto-templates/coordinate.compat.json" > "$T/base.compat.json" 2> "$T/base.err" \
         || needf "the base's coordinate.compat.json can't be read: $(cat "$T/base.err")"
-    CARGS+=(--base-table "$T/base.compat.json")
-    need "  ... compat unchanged from the base's" "$(jq -c .compat "$T/base.compat.json" 2>/dev/null)" \
-        "$(jq -c .compat "$REPO_ROOT/skills/coordinate/koto-templates/coordinate.compat.json")"
+    WHYC=$(compat_vs_base "$TAB" "$T/base.compat.json") || needf "$WHYC"
 else
     echo "     (no origin/main or main in this checkout: the compat check runs without a base table)"
+    (cd "$REPO_ROOT" && bash scripts/check-template-compat.sh --template skills/coordinate/koto-templates/coordinate.md) > "$T/compat.out" 2>&1 \
+        || needf "scripts/check-template-compat.sh: $(cat "$T/compat.out")"
 fi
-(cd "$REPO_ROOT" && bash scripts/check-template-compat.sh "${CARGS[@]}") > "$T/compat.out" 2>&1
-rc=$?
-[ "$rc" = 0 ] || needf "scripts/check-template-compat.sh exits $rc: $(cat "$T/compat.out")"
-crit "8. scripts/check-template-compat.sh passes against the base branch's coordinate.compat.json, compat unchanged, the gate scripts digest recorded"
+# Each branch refuses its own wrong case: a compat raised over the base's
+# own structure, and a structure changed with no raise.
+jq '.compat += 1' "$TAB" > "$T/raised.compat.json"
+WHYR=$(compat_vs_base "$T/raised.compat.json" "$TAB") && needf "  ... a compat raised over the base's own structure passes"
+case $WHYR in *"is not the base's"*) ;; *) needf "  ... a compat raised over the base's own structure is refused for another reason: $WHYR" ;; esac
+# koto template compile prints the compiled file's path; take JSON printed in
+# its place as the compiled template itself.
+JC=$(cd "$REPO_ROOT" && koto template compile skills/coordinate/koto-templates/coordinate.md 2>/dev/null) || needf "the template doesn't compile"
+case $JC in "{"*) printf '%s\n' "$JC" > "$T/compiled.json"; JC=$T/compiled.json ;; esac
+jq '.initial_state = "changed-" + .initial_state' "$JC" > "$T/changed.json" || needf "the compiled template can't be read: $JC"
+WHYS=$(compat_vs_base "$TAB" "$TAB" "$T/changed.json") && needf "  ... a structure changed with no raise passes"
+case $WHYS in "scripts/check-template-compat.sh:"*"structure:"*) ;; *) needf "  ... a structure changed with no raise is refused for another reason: $WHYS" ;; esac
+crit "8. scripts/check-template-compat.sh passes against the base branch's coordinate.compat.json, compat the base's over the base's own structure, the gate scripts digest recorded"
 
 report
 done_tests standing-counts-engine
