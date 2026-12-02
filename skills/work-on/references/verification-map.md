@@ -342,8 +342,8 @@ hosted jobs as they are; a `hosted_only` entry is how it says a job is accounted
    script, and that command is a unit's `run` or a command of that unit's `setup`. A multi-line
    step, a step the shell would have to interpret, and a command that starts with anything
    else are findings. A step whose text names a unit's script without being the unit's
-   `run` is that unit's step, and the finding names the unit: `bash scripts/x.sh`, a longer
-   path that ends in the script, the script with other arguments. A step that runs a unit
+   `run` is that unit's step, and the finding names the unit: the script behind `bash` or
+   `sh`, a longer path that ends in the script, the script with other arguments. A step that runs a unit
    runs it as the unit declares it:
    - every variable the workflow's, the job's or the step's `env` sets for the step is in
      the unit's `env` or in `local_ci.env`, with the same value, and every variable the
