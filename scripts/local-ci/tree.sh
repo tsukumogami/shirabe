@@ -299,8 +299,12 @@ lci_tree_repository() {
 # under one is not the tree the hosted job sees. It is never called on a tree
 # a unit has written to: such a tree is removed, not reused.
 #
-# The two clones run through lci_tree_clone, under the same two settings. The
-# reads of a remote are the exception and keep the caller's configuration:
+# The two clones run through lci_tree_clone, under the same settings
+# (lci_tree_git_alone). Commands that only read the caller's own checkout
+# (its branch, its remote, a commit id) run under the caller's configuration
+# and write nothing.
+#
+# The reads of a remote are the exception and keep the caller's configuration:
 # the ls-remote of the tested branch's pushed head (lci_tree_remote_head), the
 # ls-remote of the default branch's name, the fetch of the default branch's
 # head, and with --ref the fetch of the tested branch. They are the only
@@ -314,16 +318,31 @@ lci_tree_repository() {
 lci_tree_git() {
     local dir=$1
     shift
-    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
     GIT_AUTHOR_NAME=local-ci GIT_AUTHOR_EMAIL=local-ci@localhost \
     GIT_COMMITTER_NAME=local-ci GIT_COMMITTER_EMAIL=local-ci@localhost \
-        git -C "$dir" "$@"
+        lci_tree_git_alone -C "$dir" "$@"
+}
+
+# lci_tree_git_alone <git arguments>: git with nothing of the caller's that
+# decides what a checkout writes. The two configuration files are off. So is
+# what git takes from outside them: the user's attributes and excludes files,
+# which it reads from $XDG_CONFIG_HOME/git or ~/.config/git when no setting
+# names another (an `eol` or `filter` attribute there rewrites files as
+# core.autocrlf does), the system's attributes file, and configuration handed
+# over in the environment, GIT_CONFIG_COUNT with its keys and values and
+# GIT_CONFIG_PARAMETERS, which this replaces with its own.
+lci_tree_git_alone() {
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 \
+    GIT_CONFIG_PARAMETERS='' GIT_CONFIG_COUNT=2 \
+    GIT_CONFIG_KEY_0=core.attributesFile GIT_CONFIG_VALUE_0=/dev/null \
+    GIT_CONFIG_KEY_1=core.excludesFile GIT_CONFIG_VALUE_1=/dev/null \
+        git "$@"
 }
 
 # lci_tree_clone <git clone arguments>: a clone under none of the caller's
-# global or system configuration.
+# settings, as lci_tree_git_alone runs it.
 lci_tree_clone() {
-    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git clone "$@"
+    lci_tree_git_alone clone "$@"
 }
 
 lci_tree_prepare() {

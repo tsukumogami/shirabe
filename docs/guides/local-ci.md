@@ -471,9 +471,19 @@ changes what later units run without changing what the record says they ran.
 Your git configuration doesn't reach the tree. Both clones, and every git
 command the runner runs in the repository it made or in a unit's tree, run
 with the global and the system configuration off, so a `core.autocrlf` or a
-filter of yours changes no file a unit sees.
+filter of yours changes no file a unit sees. What git takes from outside
+those two files is off as well: your attributes and excludes files
+(`$XDG_CONFIG_HOME/git/attributes` or `~/.config/git/attributes`, where an
+`eol` or `filter` attribute rewrites files as `core.autocrlf` does), the
+system's attributes file, and configuration handed over in the environment
+(`GIT_CONFIG_COUNT` with its keys and values, and `GIT_CONFIG_PARAMETERS`).
 
-The reads of a remote are the exception, and keep your configuration. There
+Two kinds of git command do run under your configuration. The first reads
+your own checkout and the runner's: which branch you are on, which remote it
+pushes to, the commit ids, whether the runner's own files have uncommitted
+changes. Those read what is already there and write nothing.
+
+The second is the reads of a remote. There
 are four: the `git ls-remote` that reads the pushed head of the tested
 branch, the `git ls-remote` that reads the default branch's name, the
 `git fetch` of the default branch's head, and with `--ref` the `git fetch` of
