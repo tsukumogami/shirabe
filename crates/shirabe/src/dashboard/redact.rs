@@ -868,6 +868,32 @@ mod tests {
     }
 
     #[test]
+    fn free_text_withholds_a_github_link_with_a_second_name_in_its_path() {
+        // A public link's path that goes on into punctuation and a second
+        // name can't be blanked as the public repository: the name after
+        // it would never be scanned.
+        let i = inputs(false);
+        for text in [
+            "https://github.com/example/tools/pull/1,example/other",
+            "https://github.com/example/tools/issues/3;example/other",
+            "https://github.com/example/tools/tree/main:example/other",
+        ] {
+            assert!(withheld_text(&i, text), "{text:?}");
+        }
+        for text in [
+            "https://github.com/example/tools/issues/3",
+            "https://github.com/example/tools/issues/3, thanks",
+            "https://github.com/example/tools/tree/main",
+            "https://github.com/example/tools/pull/1/files",
+            "https://github.com/example/tools/pull/1/files.",
+            "https://github.com/example/tools/pull/1#issuecomment-9",
+            "https://github.com/example/tools/blob/main/a~b%20c.md",
+        ] {
+            assert!(!withheld_text(&i, text), "{text:?}");
+        }
+    }
+
+    #[test]
     fn a_shown_dispatchers_name_and_rows_are_not_withheld() {
         let i = inputs(false);
         assert!(!withheld_text(&i, "see coordinate-x-20261101T000000Z"));

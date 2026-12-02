@@ -726,7 +726,17 @@ fn links_in_text() -> Vec<(String, Option<&'static str>)> {
             "https://github.com/example/tools/pull/1?r=example/hidden",
             Some("hidden"),
         ),
+        (
+            "https://github.com/example/tools/pull/1,example/hidden",
+            Some("hidden"),
+        ),
+        (
+            "https://github.com/example/tools/issues/3;example/hidden",
+            Some("hidden"),
+        ),
         ("https://github.com/example/tools/issues/3", None),
+        ("https://github.com/example/tools/issues/3, thanks", None),
+        ("https://github.com/example/tools/pull/1/files", None),
         (
             "https://github.com/example/tools/pull/1#issuecomment-9",
             None,
