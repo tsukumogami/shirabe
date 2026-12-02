@@ -709,6 +709,46 @@ else
     fail "issue listing before re-run (rc=$RC): $OUT"
 fi
 
+# A run being re-run is unfinished, so the completed run before it is the
+# newest completed one on the next pass. It must not be re-run as well.
+fresh
+add 1 80 finished=79 conclusion=failure
+suites 1 plan=passed scope=lost
+add 2 60 status=in_progress
+run
+if [ "$RC" -eq 0 ] && none reran dispatched && did created \
+    && has "Not asking for a re-run of floor run 1: a floor run on main is queued or running."; then
+    pass "no re-run while a floor run on main is in progress: the run before the one being re-run is left alone"
+else
+    fail "no re-run while in progress (rc=$RC, calls: $(cat "$CASE/calls")): $OUT"
+fi
+
+fresh
+add 1 20
+add 2 6 conclusion=failure
+suites 2 plan=passed scope=lost
+add 3 1 status=queued
+run
+if [ "$RC" -eq 0 ] && none reran dispatched created && has "The floor is current" \
+    && has "Not asking for a re-run of floor run 2"; then
+    pass "no re-run while a floor run on main is queued"
+else
+    fail "no re-run while queued (rc=$RC): $OUT"
+fi
+
+fresh
+add 1 20
+add 2 6 conclusion=failure
+suites 2 plan=passed scope=passed
+run
+case "$(last_line)" in *"/runs/1 (success,"*) named=1 ;; *) named="" ;; esac
+if [ "$RC" -eq 0 ] && [ -n "$named" ] && none reran dispatched created \
+    && has "Not a verdict on main: https://github.com/owner/repo/actions/runs/2"; then
+    pass "a failure run with no failed suite and none not run is neither counted nor re-run"
+else
+    fail "failure run, nothing failed or lost (rc=$RC): $OUT"
+fi
+
 # --- The workflow that runs it -------------------------------------------
 
 WORKFLOW="$SCRIPT_DIR/../.github/workflows/macos-floor-watchdog.yml"

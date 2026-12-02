@@ -21,8 +21,11 @@
 # when it ended failure on its first attempt with no failed suite and at
 # least one not run: the watchdog asks GitHub to re-run that run's failed
 # jobs, once, however old the run is. A run with a failed suite is never
-# re-run, and neither is a run already on a later attempt. A refused re-run
-# is printed and changes nothing else: the run stays uncounted and the rules
+# re-run, and neither is a run already on a later attempt. Nothing is re-run
+# while a floor run on main is queued or running: a run being re-run is
+# unfinished, so without that the next pass would take the completed run
+# before it as the newest and re-run that one too. A refused re-run is
+# printed and changes nothing else: the run stays uncounted and the rules
 # below apply as if it had not been asked for.
 #
 # When the last verdict run finished less than STALE_HOURS ago the floor is
@@ -128,8 +131,14 @@ jq -r '.completed[] | [.id, .conclusion, .html_url, .finished, .age_h] | @tsv' "
 # to the first one that counts. A success run counts without a call, since a
 # run ends success only when every suite job passed. A failure run is read
 # with the verdict script and counts only as red, so only the failure runs
-# newer than the last verdict cost a read. The newest completed run, and no
-# other, is the one a re-run can be asked for.
+# newer than the last verdict cost a read. The read is the verdict script's
+# four lines, verdict=, failed=, not_run= and attempt=, and a read that fails
+# stops this pass with exit 1: a run that can't be read is neither counted
+# nor skipped on a guess. The newest completed run, and no other, is the one
+# a re-run can be asked for; a cancelled run after it means the floor has
+# moved on from it, and the dispatch rules below cover that case.
+# The "Last completed floor run on main" line and the last-completed marker
+# keep their wording and name this last verdict run.
 last_id=none
 last_age=""
 last_desc="none found"
@@ -184,15 +193,21 @@ open_issue() {
 number=$(open_issue) || fail "could not list the open issues"
 
 # The one re-run, asked before the 36-hour rule so it comes however old the
-# run is and whether or not an older verdict keeps the floor current. It is
-# asked once because the rule reads the run's attempt: once GitHub accepts
-# it the run is unfinished, and when it completes it is on attempt 2. A
-# refusal leaves rerun_note empty, so the rules below run as they would have.
+# run is and whether or not an older verdict keeps the floor current, and
+# after the issue listing so a listing that fails stops the pass before any
+# write. It is asked once because the rule reads the run's attempt: once
+# GitHub accepts it the run is unfinished, and when it completes it is on
+# attempt 2. While any floor run on main is unfinished nothing is asked,
+# since the run being re-run is among them and the candidate here would be
+# the completed run before it. A refusal leaves rerun_note empty, so the
+# rules below run as they would have.
 rerun_note=""
-if [ -n "$rerun_id" ]; then
+if [ -n "$rerun_id" ] && [ -n "$unfinished" ]; then
+    echo "Not asking for a re-run of floor run $rerun_id: a floor run on main is queued or running."
+elif [ -n "$rerun_id" ]; then
     if [ "$DRY_RUN" = 1 ]; then
         echo "Dry run: would ask for a re-run of the failed jobs of floor run $rerun_id ($rerun_url); not run: $rerun_not_run"
-        rerun_note="Dry run: would dispatch nothing after asking for the re-run of floor run $rerun_id."
+        rerun_note="Dry run: would not dispatch, since it would ask for a re-run of floor run $rerun_id."
     elif gh api -X POST "repos/$R/actions/runs/$rerun_id/rerun-failed-jobs" >/dev/null; then
         echo "Asked for a re-run of the failed jobs of floor run $rerun_id ($rerun_url); not run: $rerun_not_run"
         rerun_note="Not dispatching: asked for a re-run of the failed jobs of $rerun_url"
