@@ -149,40 +149,54 @@ else
     fail "sha-concurrency workflow (rc=$RC): $OUT"
 fi
 
-lint "$FIXTURES/draft-gate.yml"
+lint "$FIXTURES/pr-macos.yml"
 if [ "$RC" -eq 1 ] \
-    && has "draft-gate.yml: draft: job test runs shell suites on macOS for a draft pull request" \
-    && has "draft-gate.yml: draft: the pull_request trigger lacks opened, synchronize, reopened, ready_for_review" \
-    && has "github.event.pull_request.draft" \
+    && has "pr-macos.yml: pull request: job test can run shell suites on macOS for a pull request" \
+    && has "os: \${{ fromJSON(github.event_name == 'pull_request' && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}" \
+    && ! has "the pull_request trigger lacks" \
     && [ "$(count 'step "')" -eq 0 ]; then
-    pass "a suite workflow on pull_request with a fixed macOS matrix and no types fails, naming both"
+    pass "a suite workflow on pull_request with a fixed macOS matrix fails, naming the push-only line"
 else
-    fail "draft-gate fixture (rc=$RC): $OUT"
+    fail "pr-macos fixture (rc=$RC): $OUT"
 fi
 
-# The same workflow with no pull_request trigger has no draft to wait for.
-sed "s/^on: .*/on: [push]/" "$FIXTURES/draft-gate.yml" >"$T/push-only.yml"
-lint "$T/push-only.yml"
+# The same workflow with no pull_request trigger starts no pull request leg.
+sed "s/^on: .*/on: [push]/" "$FIXTURES/pr-macos.yml" >"$T/push-trigger.yml"
+lint "$T/push-trigger.yml"
 if [ "$RC" -eq 0 ]; then
     pass "a suite workflow with no pull_request trigger keeps its fixed macOS matrix"
 else
-    fail "push-only workflow (rc=$RC): $OUT"
+    fail "push-trigger workflow (rc=$RC): $OUT"
 fi
 
-# Naming types without ready_for_review leaves a draft's macOS leg unrun.
+# The old draft form kept macOS on every ready pull request; it fails now.
+sed "s/github.event_name == 'pull_request' && '\[/github.event_name == 'pull_request' \&\& github.event.pull_request.draft \&\& '[/" \
+    "$FIXTURES/push-only.yml" >"$T/draft-form.yml"
+if ! grep -qF "github.event.pull_request.draft &&" "$T/draft-form.yml"; then
+    fail "draft-form workflow: the sed did not add the draft test"
+else
+    lint "$T/draft-form.yml"
+    if [ "$RC" -eq 1 ] \
+        && has "draft-form.yml: pull request: job test can run shell suites on macOS for a pull request"; then
+        pass "the draft-only matrix, which keeps macOS on a ready pull request, fails"
+    else
+        fail "draft-form workflow (rc=$RC): $OUT"
+    fi
+fi
+
+# A push-only job lists no types: it has no macOS leg for ready_for_review.
 sed "s/, ready_for_review//" "$FIXTURES/clean.yml" >"$T/no-ready.yml"
 lint "$T/no-ready.yml"
-if [ "$RC" -eq 1 ] && has "no-ready.yml: draft: the pull_request trigger lacks ready_for_review;" \
-    && ! has "no-ready.yml: draft: job"; then
-    pass "a pull_request trigger without ready_for_review fails"
+if grep -qF "types: [opened, synchronize, reopened]" "$T/no-ready.yml" && [ "$RC" -eq 0 ]; then
+    pass "a push-only workflow whose trigger lacks ready_for_review passes"
 else
     fail "no-ready workflow (rc=$RC): $OUT"
 fi
 
-# The draft matrix with a runner that names macOS outright still runs it.
+# The push-only matrix with a runner that names macOS outright still runs it.
 sed 's/runs-on: \${{ matrix.os }}/runs-on: macos-latest/' "$FIXTURES/clean.yml" >"$T/fixed-runner.yml"
 lint "$T/fixed-runner.yml"
-if [ "$RC" -eq 1 ] && has "fixed-runner.yml: draft: job test runs shell suites on macOS"; then
+if [ "$RC" -eq 1 ] && has "fixed-runner.yml: pull request: job test can run shell suites on macOS"; then
     pass "a job whose runs-on names macOS instead of the matrix fails"
 else
     fail "fixed-runner workflow (rc=$RC): $OUT"
@@ -203,11 +217,11 @@ if ! grep -qF "github.event_name != 'pull_request' &&" "$T/push-only-flipped.yml
 else
     lint "$T/push-only-flipped.yml"
     if [ "$RC" -eq 1 ] \
-        && has "push-only-flipped.yml: draft: job test runs shell suites on macOS" \
-        && has "github.event.pull_request.draft" \
-        && has "so it runs on the push to main and never on a pull request" \
-        && has "push-only-flipped.yml: draft: the pull_request trigger lacks opened, synchronize, reopened, ready_for_review"; then
-        pass "a matrix in neither shape fails, naming both, and the types are checked again"
+        && has "push-only-flipped.yml: pull request: job test can run shell suites on macOS" \
+        && has "never on a pull request" \
+        && has "needs.skill-changes.outputs.macos" \
+        && ! has "the pull_request trigger lacks"; then
+        pass "a matrix in neither shape fails, naming both lines"
     else
         fail "push-only-flipped workflow (rc=$RC): $OUT"
     fi
@@ -216,10 +230,69 @@ fi
 # The push-only matrix with a runner that names macOS outright still runs it.
 sed 's/runs-on: \${{ matrix.os }}/runs-on: macos-latest/' "$FIXTURES/push-only.yml" >"$T/push-only-fixed-runner.yml"
 lint "$T/push-only-fixed-runner.yml"
-if [ "$RC" -eq 1 ] && has "push-only-fixed-runner.yml: draft: job test runs shell suites on macOS"; then
+if [ "$RC" -eq 1 ] && has "push-only-fixed-runner.yml: pull request: job test can run shell suites on macOS"; then
     pass "a push-only job whose runs-on names macOS instead of the matrix fails"
 else
     fail "push-only-fixed-runner workflow (rc=$RC): $OUT"
+fi
+
+# The skill-gate exception: check-skill-gate.yml, a job that needs
+# skill-changes, and a skill-changes job that reports `macos`.
+SKILL_GATE="$FIXTURES/skill-gate/check-skill-gate.yml"
+lint "$SKILL_GATE"
+if [ "$RC" -eq 0 ]; then
+    pass "check-skill-gate.yml's skill-gate matrix, needing skill-changes, passes"
+else
+    fail "skill-gate fixture (rc=$RC): $OUT"
+fi
+
+# The same workflow under any other name gets no exception.
+cp "$SKILL_GATE" "$T/check-other.yml"
+lint "$T/check-other.yml"
+if [ "$RC" -eq 1 ] && has "check-other.yml: pull request: job test can run shell suites on macOS"; then
+    pass "the skill-gate matrix in another workflow fails"
+else
+    fail "skill-gate matrix elsewhere (rc=$RC): $OUT"
+fi
+
+# A job that does not need skill-changes reads an output it never gets.
+mkdir -p "$T/no-needs"
+sed '/^    needs: skill-changes$/d' "$SKILL_GATE" >"$T/no-needs/check-skill-gate.yml"
+if grep -qF "needs: skill-changes" "$T/no-needs/check-skill-gate.yml"; then
+    fail "no-needs workflow: the sed did not drop needs"
+else
+    lint "$T/no-needs/check-skill-gate.yml"
+    if [ "$RC" -eq 1 ] && has "pull request: job test can run shell suites on macOS"; then
+        pass "the skill-gate matrix on a job that does not need skill-changes fails"
+    else
+        fail "no-needs workflow (rc=$RC): $OUT"
+    fi
+fi
+
+# A skill-changes job that reports no `macos` output gives the matrix nothing.
+mkdir -p "$T/no-output"
+sed 's/^      macos: /      mac: /' "$SKILL_GATE" >"$T/no-output/check-skill-gate.yml"
+if ! grep -qF "      mac: " "$T/no-output/check-skill-gate.yml"; then
+    fail "no-output workflow: the sed did not rename the output"
+else
+    lint "$T/no-output/check-skill-gate.yml"
+    if [ "$RC" -eq 1 ] && has "pull request: job test can run shell suites on macOS"; then
+        pass "the skill-gate matrix with no macos output on skill-changes fails"
+    else
+        fail "no-output workflow (rc=$RC): $OUT"
+    fi
+fi
+
+# The exception keeps a macOS leg on a ready pull request, so ready_for_review
+# has to start it when a draft is marked ready.
+mkdir -p "$T/no-ready-gate"
+sed "s/, ready_for_review//" "$SKILL_GATE" >"$T/no-ready-gate/check-skill-gate.yml"
+lint "$T/no-ready-gate/check-skill-gate.yml"
+if [ "$RC" -eq 1 ] && has "pull request: the pull_request trigger lacks ready_for_review;" \
+    && ! has "pull request: job"; then
+    pass "the skill-gate exception without ready_for_review in its trigger fails"
+else
+    fail "no-ready-gate workflow (rc=$RC): $OUT"
 fi
 
 lint "$FIXTURES/clean.yml" "$FIXTURES/plain-bash.yml"
