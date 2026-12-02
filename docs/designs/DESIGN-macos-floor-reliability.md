@@ -182,8 +182,10 @@ push to main, already lists the floor's runs, and its job already holds
 `actions: write`. It gains one step: when the newest completed run titled
 `macOS floor on main` ended `failure` on its first attempt, no suite in it
 failed and at least one was not run, it calls `rerun-failed-jobs` for that
-run. The re-run makes the run unfinished again, which the watchdog already
-treats as a reason to dispatch nothing else. A run is retried once because
+run. A run that lost jobs does end `failure`: run 41874534268 did, on its
+second attempt with three jobs lost. The re-run makes the run unfinished
+again, which the watchdog already treats as a reason to dispatch nothing
+else. A run is retried once because
 the rule reads `run_attempt`.
 
 #### Alternatives Considered
@@ -210,9 +212,13 @@ check's first run.
 #### Chosen: a check script in that list
 
 `scripts/release-floor-check.sh` joins the list and the prose section
-`## The macOS floor run` is rewritten to describe it. For `origin/main`'s
-head it finds the dispatched run named `macOS floor on <sha>`, or dispatches
-one, waits for it by polling, and reads it with the shared rule:
+`## The macOS floor run` is rewritten to describe it. The commit is the one
+that section uses today: it fetches `origin/main` and takes its head's full
+sha. It finds the dispatched run titled `macOS floor on <full sha>`, or
+dispatches one with `ref=<full sha>`, waits for it by polling, and reads it
+with the shared rule. That title is never `macOS floor on main`, so the
+watchdog neither counts this run nor retries it, and the check does its own
+one retry:
 
 | Result | Exit |
 |---|---|
@@ -223,8 +229,11 @@ one, waits for it by polling, and reads it with the shared rule:
 | Same, with `RELEASE_CONFIRMED_FLOOR` naming this commit | 0 |
 
 A green run that already exists for the commit passes without a new run.
-With `RELEASE_DRY_RUN=1` it starts nothing and prints the commit and what it
-found.
+A call that fails, the verdict script's exit 2 included, exits 1: a check
+that can't read the floor stops the release. With `RELEASE_DRY_RUN=1` it
+starts nothing, prints the commit and what it found, and exits 0. The wait
+has no cap of its own: each suite job is bounded by its timeout, and a
+person watching a release can stop the check.
 
 #### Alternatives Considered
 
@@ -279,37 +288,50 @@ run's jobs for the latest attempt, every page, and gives each job named
 | Result | Job record |
 |---|---|
 | passed | conclusion `success` |
-| failed | conclusion `failure` or `timed_out`; or `cancelled` after getting a runner and running for at least the 90-minute timeout |
-| not run | anything else: never given a runner, cancelled early, skipped or unfinished |
+| failed | conclusion `failure` or `timed_out`; or `cancelled` with a non-empty `runner_name` and at least 90 minutes between `started_at` and `completed_at` |
+| not run | anything else: never given a runner (empty `runner_name`), cancelled before the timeout, skipped or unfinished |
+
+The 90 minutes is the job's own timeout, so a job GitHub stops at the
+timeout has run at least that long and there is no tolerance to choose. Not
+run is the wide class on purpose: a job a person cancels at 80 minutes gave
+no answer either, so it is not run and gets the one retry.
 
 It prints `verdict=<green|red|none>`, `failed=<suites>`, `not_run=<suites>`
 and `attempt=<n>`. `green` needs the `suites` job to have succeeded, at
 least one suite, and every suite passed;
 `red` needs no suite not run and at least one failed; anything else is
-`none`, and a failed suite is still listed beside suites not run. A suite
-name that isn't letters, digits, `.`, `_` or `-` is counted as not run and
-not printed. Exit 2 when a call fails.
+`none`, and a failed suite is still listed beside suites not run. Such a
+run is reported, because a suite failed, but it is not a verdict and is not
+retried: the watchdog's existing rules start a fresh run when main has gone
+too long without one. Exit 2 when a call fails.
+
+**`scripts/macos-floor-report.sh` (new).** The `report` job's step is inline
+shell today and can't be run by a test, so its body moves into this script
+unchanged apart from the rule. It runs the verdict script on its own run and
+writes to the tracking issue only when `failed` isn't empty or the `suites`
+job didn't succeed. `suites` is the Linux job that works out the suite list
+before any macOS job is asked for, so it can't be lost to macOS capacity;
+when it fails no suite runs at all, which is a real fault and is reported as
+it is today. The comment names the failed suites and lists suites not run
+apart, as not run (R3). The issue's title is unchanged.
 
 **`.github/workflows/macos-floor.yml` (changed).** Two edits, neither to a
 setup step. The `floor` job gets `timeout-minutes: 90` at job level, which
 `scripts/check-macos-floor-setup.sh` doesn't compare (R1). The `report` job
-checks out the workflow's own commit with `persist-credentials: false`, runs
-the verdict script on its own run, and writes to the tracking issue only
-when `failed` isn't empty or the `suites` job didn't succeed. `suites` is
-the Linux job that works out the suite list before any macOS job is asked
-for, so it can't be lost to macOS capacity; when it fails no suite runs at
-all, which is a real fault and is reported as it is today. The comment
-names the failed suites and lists suites not run apart, as not run (R3). The
-issue's title, the job's permissions and its trigger condition stay as they
-are, and so do the schedule and the concurrency block.
+checks out the workflow's own commit with `persist-credentials: false` and
+runs the report script. Its permissions stay `actions: read` and
+`issues: write`; the checkout needs no `contents` permission in a public
+repository, as the watchdog's job already shows. Its trigger condition, the
+schedule and the concurrency block stay as they are.
 
 **`scripts/macos-floor-watchdog.sh` (changed).** Two edits. When it looks
 for the last completed run on main, a run that ended `failure` counts only
 if the verdict script calls it `red`; a `success` run counts as before (R2).
-And the retry of Decision 1. It considers only runs whose event is
-`schedule` or `workflow_dispatch`. Its 36-hour rule, its one dispatch a day
-and its missing-run issue are unchanged. In its pull-request dry run it
-prints the re-run it would ask for and asks for nothing.
+And the retry of Decision 1. Which runs it looks at doesn't change: runs of
+`macos-floor.yml` on main titled `macOS floor on main`. Its 36-hour rule,
+its one dispatch a day and its missing-run issue are unchanged. In its
+pull-request dry run it prints the re-run it would ask for and asks for
+nothing.
 
 **`scripts/release-floor-check.sh` (new)** and the edit to
 `.claude/shirabe-extensions/release.md`, as Decision 2 describes (R4).
@@ -317,7 +339,8 @@ prints the re-run it would ask for and asks for nothing.
 **Tests.** The verdict script gets a test with a stub `gh` and recorded job
 lists as fixtures: run 41874534268, a green run, and built cases for a
 failed suite, a failed suite beside a lost one, and a job stopped at the
-timeout. The watchdog's existing test gains cases for the new verdict rule
+timeout. The same test runs the report script against the stub and reads
+what it would write. The watchdog's existing test gains cases for the new verdict rule
 and the retry. Both run in `check-macos-floor-legs.yml`, where the
 watchdog's test runs today. The release check's test joins
 `scripts/bash-floor/release.list`.
@@ -341,7 +364,8 @@ asks a person when the run is still incomplete.
 
 No workflow is added and no trigger, permission or concurrency block
 changes, so `scripts/check-ci-layout.sh` needs no new exception and nothing
-here needs a decision from the CI job-count work. That work also edits
+here needs a decision from the CI job-count work (pull request #2316 in
+this repository, `docs(scope): ci-job-count`). That work also edits
 `macos-floor.yml` (its setup steps) and owns
 `scripts/check-macos-floor-setup.sh` and `scripts/check-macos-floor-legs.sh`;
 this design touches neither script and no setup step.
@@ -353,9 +377,9 @@ because the watchdog and the release check both call it.
 
 ### Phase 1: The verdict script and the report
 
-`scripts/macos-floor-verdict.sh`, its test and fixtures; the timeout and the
-`report` job in `macos-floor.yml`; the test step and path filter in
-`check-macos-floor-legs.yml`.
+`scripts/macos-floor-verdict.sh` and `scripts/macos-floor-report.sh`, their
+test and fixtures; the timeout and the `report` job in `macos-floor.yml`;
+the test step and path filter in `check-macos-floor-legs.yml`.
 
 ### Phase 2: The watchdog
 
@@ -370,8 +394,9 @@ test, and the path filter and comments in `macos-floor-watchdog.yml`.
 
 ### Phase 4: Real runs
 
-After merge, link the first floor run that loses a job, showing one re-run
-and no comment, and the first release's check output.
+After merge, the session or person that merged the pull request links, in a
+comment on it, the first floor run that loses a job, showing one re-run and
+no comment, and the first release's check output.
 
 ## Security Considerations
 
@@ -379,16 +404,15 @@ The scripts read run and job metadata that is already public and add no
 dependency, download or secret. Three points matter.
 
 The watchdog's job already holds `actions: write`; it gains one write call,
-`rerun-failed-jobs`, made only for a run of `macos-floor.yml` on main whose
-event is `schedule` or `workflow_dispatch`. A pull request, a fork's
-included, can't create a run with either event in this repository, so it
-can't get a run of its own re-run or counted as a verdict.
+`rerun-failed-jobs`, made only for a run of `macos-floor.yml` on main.
+That workflow starts only on its schedule and on a dispatch, so a pull
+request, a fork's included, can't create a run of it and can't get a run of
+its own re-run or counted as a verdict.
 
 The `report` job keeps the permissions it has today and now checks out the
 workflow's own commit to run one script, without persisting credentials.
-Suite names come from job names and are matched against a fixed pattern
-before they are printed into an issue or a `confirm:` line; nothing from a
-job's log is copied anywhere.
+Suite names come from the workflow's own matrix, as they do in today's
+comment; nothing from a job's log is copied anywhere.
 
 `RELEASE_CONFIRMED_FLOOR` is a check that a person looked, not an
 authorization boundary: anyone with a shell on the release host can set a
@@ -433,9 +457,8 @@ use the releaser's own `gh` login, and it counts only runs of
 The schedule doesn't change: one run a day of 20 macOS jobs, about 202
 macOS minutes, three at a time, plus the release-commit run about daily at
 about 222 minutes. The only addition is the retry: at most once per run,
-lost jobs only. At the measured rate (9 of 24 runs lost about 3 jobs each)
-that is about one extra macOS job a day. A release that finds a green run
-for its commit starts none.
+lost jobs only. A release that finds a green run for its commit starts
+none.
 
 ### Considered and left out
 
@@ -444,9 +467,3 @@ with a label and a commit range, a new staleness notice, one shared
 concurrency group, runs started by pushes to main, bounds on API requests,
 waits and starts, and a follower workflow. A week of real runs after merge
 is the evidence for bringing any of them back.
-
-### A note on niwa
-
-niwa is outside this work. Its one macOS job runs on each merge commit, so
-it needs no schedule, but a red or never-placed leg there tells nobody and
-its release has no macOS gate. The same distinction would apply.
