@@ -1,20 +1,33 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The macOS floor workflow judges itself from inside the run and treats any
   job that didn't succeed as a failed suite, so a job that never got a
   runner is reported as a break. The watchdog takes any completed run as the
   floor's word on main, nothing retries a lost job, the suite job has no
   timeout, and the release-commit run is a paragraph of prose.
+decision: |
+  One script classifies each suite in a run as passed, failed or not run,
+  and a run is a verdict only when none is not run. The floor's report job
+  writes only on a failed suite, the watchdog counts only verdicts and asks
+  once for a re-run of lost jobs, a release check script stops on a failed
+  suite and asks a person about an incomplete run, and the suite job gets a
+  90-minute timeout.
+rationale: |
+  Every measured fault comes from not telling a failed suite from one that
+  never ran. Making that one distinction in the three places that judge a
+  run fixes them without a new workflow, trigger, permission or concurrency
+  group; the larger options were considered and left out as unneeded now.
 upstream: docs/prds/PRD-macos-floor-reliability.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: macos-floor-reliability
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
