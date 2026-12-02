@@ -753,6 +753,7 @@ fn links_in_text() -> Vec<(String, Option<&'static str>)> {
         "https://github.com/example/REPO/issues/3",
     ] {
         cases.push((shape.replace("REPO", "internal"), Some("internal")));
+        cases.push((shape.replace("REPO", "hidden"), Some("hidden")));
         cases.push((shape.replace("REPO", "tools"), None));
     }
     cases
