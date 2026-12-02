@@ -546,6 +546,85 @@ away from a post with no run behind it.
 **A check run instead of a status**: richer output. Rejected because a check
 run can only be created by a GitHub App, not by a user token.
 
+### Decision 7: Unit setup, commands and pins that differ by platform, and suite lists
+
+Decided after the runner merged, from what the first coverage work and a read
+of both repositories' workflows showed. The first version of the map assumed
+one unit is one argument array that every platform runs, with nothing before
+it. Four things break that assumption.
+
+- A hosted job often does something before its check: builds the binary,
+  installs a tool, installs an old release. A unit that runs alone has to do
+  the same or it tests something else.
+- Some checks run different commands on each platform. shirabe's bash 3.2
+  floor runs `scripts/check-bash-floor.sh --backend system <suite>` on macOS,
+  which stops on any machine whose system bash is not 3.2, and a different
+  step on Linux.
+- Tool pins are exact versions, and a macOS machine's versions differ from a
+  Linux one's.
+- koto's hosted jobs each run one script over a list file whose lines are the
+  checks, so the workflow file alone does not say what a job runs.
+
+#### Chosen: declare each of the four in the map, and have the drift check hold the hosted side to the declaration
+
+*Setup.* A unit may carry `setup`, an array of argument arrays, each one a
+direct invocation of a script in the repository. The runner runs them in order
+in the unit's own clone, under the unit's environment, before the unit; a
+setup command that fails leaves the unit not run, with the command named. The
+drift check accepts a hosted step before a unit's step only when the steps
+before it are exactly the unit's `setup`, in order, after the allowed
+checkout and tool-setup actions; anything else before the unit is a finding.
+`local_ci.setup`, reserved until now, is removed: setup belongs to a unit,
+because two units in one repository rarely need the same preparation.
+
+*Commands by platform.* A `per-platform` unit's `run` (and its `setup`) may be
+an object with a `linux` and a `macos` key in place of one array. Each leg
+runs its own array on its own platform, and the drift check matches each
+hosted job to the array for that job's runner. A fourth class, `macos-bound`,
+mirrors `linux-bound` for a check that exists only on macOS. A unit's class
+must agree with the platforms its hosted jobs run on, as before, and a
+matrix may carry a slice dimension when the unit declares `sliced_by`; a
+runner written as one expression is read by evaluating it for the
+pull-request event, and reported when it cannot be.
+
+*Pins by platform.* A tool's `version` (and `probe`) may be an object with a
+`linux` and a `macos` key. A unit is checked against the value for the
+platform the run is on; a tool with no value for that platform leaves the
+units that name it not run. The changed-definition comparison covers the
+whole object.
+
+*Suite lists.* `local_ci.suite_runners` declares each list runner a repository
+uses: the script, the option that names a list file, the option that runs one
+entry, and which field of a list line is the entry's name. Where a hosted step
+is that script over a list file, the drift check reads the file and requires
+one unit per entry whose `run` is the runner's single-entry invocation for
+that entry; an entry with no unit, a unit naming an entry the list lacks, and
+an unreadable line are findings. The reader holds no knowledge of any one
+repository's runner.
+
+#### Alternatives considered
+
+- **Keep one array per unit and write a wrapper script per check that hides
+  the platform difference and the setup.** Rejected: the wrapper becomes the
+  check, the hosted job and the local run could then both call the wrapper and
+  still differ inside it, and shirabe alone would gain dozens of files whose
+  only content is a platform switch.
+- **Run setup once per run from `local_ci.setup`.** Rejected: units run in
+  separate fresh clones, so run-wide setup either repeats for every unit or
+  leaks state between them, which the per-unit clone exists to prevent.
+- **Have the drift check understand koto's list runner directly.** Rejected:
+  it puts one repository's file format in shared code and breaks when that
+  repository changes it; a declared runner form is checked like any other
+  map field.
+
+#### Consequences
+
+The map grows three shapes (`setup`, per-platform objects, `suite_runners`)
+and one class. Every one is validated in `scripts/local-ci/units.sh`, compared
+when deciding whether a definition changed, and documented in the schema
+reference. A unit with setup costs that setup on every run of the unit, since
+nothing is shared between clones but the shared build directory.
+
 ## Decision Outcome
 
 **Chosen: a standalone runner in shirabe, coverage declared in the map by script path, a drift check, and a koto gate built from a deciding job, class conditions and a scripted required check**
