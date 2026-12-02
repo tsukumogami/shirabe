@@ -10,8 +10,8 @@
 //! session's dispatcher reads `withheld` unless its holdings name only
 //! public repositories, and its `verified_head`s then read `withheld` too.
 //! A shown dispatcher's `verified_head` reads `withheld` unless it is plain
-//! hex. A free-text cell that names something not public, or holds a
-//! control, escape or format character, reads `withheld`. A withheld fact
+//! hex. A free-text cell that names something not public, or holds any
+//! character that isn't printable ASCII, reads `withheld`. A withheld fact
 //! keeps the time and source of the public row that refers to it, and is
 //! never null.
 //!
@@ -71,7 +71,7 @@ use super::schema::{
     AbsentReason, EnvelopeVisibility, ErrorCode, IncompleteReason, Kind, Source, UnreadableReason,
     Visibility,
 };
-use super::text::{fold, has_control};
+use super::text::{fold, is_public_ascii};
 use super::time::Timestamp;
 use super::visibility::{
     mention_of_link_in_text, mention_of_repo_field, RepoClass, RepoMention, VisibilityLists,
@@ -444,13 +444,11 @@ fn public_pull_request(entry: PrEntry, dispatcher_withheld: bool) -> PrEntry {
     }
 }
 
-/// The free-text check, a best effort. A cell whose raw value holds a
-/// control, escape or format character other than a tab, or a line or
-/// paragraph separator, reads `withheld` outright, since the document
-/// prints the value as written and the match below reads it stripped (see
-/// [`has_control`]). Otherwise a cell reads `withheld` when it names, after
-/// folding fullwidth forms and folding ASCII case, a session the read
-/// touched that isn't a public row's own, a withheld row's unit,
+/// The free-text check, a best effort. A cell whose raw value holds any
+/// character that isn't printable ASCII, a tab included, reads `withheld`
+/// outright (see [`is_public_ascii`]). Otherwise a cell reads `withheld`
+/// when it names, after folding ASCII case, a session the read touched
+/// that isn't a public row's own, a withheld row's unit,
 /// branch or pull request, a repository not on the public list
 /// (`owner/repo`, `owner/repo#n` or a `github.com` link), the bare name of
 /// a repository on the private list, a link on any other host, or a
@@ -502,13 +500,15 @@ impl<'a> FreeText<'a> {
     }
 
     /// Whether `text` names something a public document withholds. Text
-    /// holding a control, escape or format character always does: the check
-    /// reads it folded, with whole escape sequences and invisible characters
-    /// stripped, while the document prints it as written, so a payload or a
-    /// run of tag characters could name what the check never saw. See
-    /// [`has_control`].
+    /// that isn't all printable ASCII always does, and only text that is
+    /// reaches the name and link scan. The document prints a value as
+    /// written while the scan reads it folded, so outside ASCII an escape
+    /// payload, an invisible character inside a name or a homoglyph in
+    /// place of one of its letters could show a name the scan never read.
+    /// An allowlist closes them all with one rule that doesn't depend on a
+    /// Unicode version. See [`is_public_ascii`].
     fn names_withheld(&self, text: &str) -> bool {
-        if has_control(text) {
+        if !is_public_ascii(text) {
             return true;
         }
         let folded = fold(text);

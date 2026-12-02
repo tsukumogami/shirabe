@@ -11,7 +11,8 @@
 //! character. [`fold`] is what the free-text check compares: the stripped
 //! text with fullwidth forms folded to ASCII and ASCII case folded.
 //! [`has_control`] says whether a value holds a control, escape or format
-//! character other than a tab, which withholds a public free-text cell.
+//! character other than a tab. [`is_public_ascii`] says whether a value is
+//! all printable ASCII, the only text a public free-text cell shows.
 
 /// The ASCII mark a truncated value ends with.
 pub const CUT_MARK: &str = "...";
@@ -146,13 +147,25 @@ pub fn is_format(c: char) -> bool {
 /// A name inside an OSC link or a DCS payload would be read away and then
 /// published, and tag characters (U+E0020 to U+E007F) can spell a whole
 /// name that renders as nothing and that the ASCII scan never reads. A
-/// public document withholds any free-text value this is true of, so the
-/// text the check reads and the text the document prints never differ by
-/// more than width and case.
+/// public document withholds any free-text value this is true of, through
+/// the stricter [`is_public_ascii`], which every such value fails.
 pub fn has_control(value: &str) -> bool {
     value.chars().any(|c| {
         c != '\t' && (c.is_control() || is_format(c) || matches!(c, '\u{2028}' | '\u{2029}'))
     })
+}
+
+/// Whether every character of `value` is printable ASCII, U+0020 to U+007E,
+/// the only text a public free-text cell shows.
+///
+/// An allowlist, so it doesn't depend on a Unicode version: no list of
+/// invisible, format or confusable characters has to be kept current. One
+/// rule closes the invisible characters that split a name for the match
+/// while it renders whole, and the homoglyphs (a Cyrillic `а` for a Latin
+/// `a`) that misspell it, along with every control character, a tab
+/// included. Every character [`strip`] drops fails it.
+pub fn is_public_ascii(value: &str) -> bool {
+    value.bytes().all(|b| matches!(b, 0x20..=0x7e))
 }
 
 /// `value` stripped, then cut to at most `max` characters followed by
@@ -318,5 +331,27 @@ mod tests {
             "example/internal"
         );
         assert_eq!(fold("A\u{3000}B"), "a b");
+    }
+
+    #[test]
+    fn is_public_ascii_allows_only_printable_ascii() {
+        assert!(is_public_ascii(""));
+        assert!(is_public_ascii(" ~"));
+        for c in [
+            '\t', '\u{1f}', '\u{7f}', '\u{80}', '\u{a0}', '\u{e9}', '\u{430}',
+        ] {
+            assert!(!is_public_ascii(&format!("a{c}b")), "{c:?}");
+        }
+    }
+
+    /// The withhold set is a superset of the strip set: every character
+    /// `strip` drops fails `is_public_ascii`.
+    #[test]
+    fn every_character_strip_drops_fails_is_public_ascii() {
+        let dropped = ('\u{0}'..='\u{10ffff}')
+            .filter(|c| c.is_control() || is_bidi_control(*c) || is_zero_width(*c));
+        for c in dropped {
+            assert!(!is_public_ascii(&c.to_string()), "{c:?}");
+        }
     }
 }
