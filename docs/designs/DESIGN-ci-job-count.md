@@ -555,6 +555,15 @@ design was first written with the four-slice workflow as its choice.
 
 **First stage (built now).**
 
+Amended during the build: the default branch has since made it policy that
+pull requests start no macOS job except the skill-gate slice, and that macOS
+is checked after merge and before every release (#2417). The `macos-smoke`
+job described below was built and then dropped for that reason, and no
+`macos-floor-pr.yml` ships. Its hooks list and smoke floor list run on
+macOS with koto in `macos-floor.yml`, the scheduled floor and the floor a
+release must pass. The per-skill macOS legs follow the default branch's
+policy rather than the draft condition below.
+
 - Today's macOS legs on pull requests and on pushes stay as they are. The
   per-skill workflows that Decision 1 cuts down keep their macOS legs as
   macOS-only jobs under a job-level draft condition, which the floor guards
