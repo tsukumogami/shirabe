@@ -107,13 +107,16 @@ jobs:
   # into the base branch's tip, and two deep, so HEAD^1..HEAD is the pull
   # request's whole change set, every commit of it, the same diff the gate's
   # own base step takes. A failed diff fails this job, and the jobs that need
-  # it are skipped rather than run on a guess.
+  # it are skipped rather than run on a guess. On any other event the job only
+  # sets its output, with no checkout and no git, so it can't fail and take
+  # the push's macOS legs down with it.
   skill-changes:
     runs-on: ubuntu-latest
     outputs:
       macos: ${{ steps.pick.outputs.macos }}
     steps:
       - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
         with:
           fetch-depth: 2
 
