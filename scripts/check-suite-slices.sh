@@ -65,7 +65,7 @@ set -uo pipefail
 # line, one line per job.
 REQUIRED='
 check-coordinate-scripts.yml test-coordinate-scripts
-check-koto-entry-floor.yml entry-floor-coordinate
+check-koto-entry-floor.yml entry-floor
 check-rule-registry.yml test-rule-registry
 check-skill-gate.yml skill-gate-suites
 check-work-on-scripts.yml test-work-on-scripts
