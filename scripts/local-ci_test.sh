@@ -1261,6 +1261,66 @@ if [ "$RC" -eq 13 ] && has_line "$OUT" '^local-ci: drift check: not run: .*not m
 else fail "a run with another yq: rc $RC [$OUT] [$ERR]"; fi
 export LOCAL_CI_DRIFT_CHECK="$DRIFT_STUB"
 
+echo "--- the drift check when the change selects no unit"
+# The unit has `paths`, and its workflow the same path filter. The commit
+# edits the unit's hosted step and widens the workflow's filter to reach its
+# own change, and touches nothing the unit's paths match: no unit is selected
+# here, and the hosted run starts the edited step. The drift check still runs,
+# since the merged map declares a unit.
+if [ "$HAVE_YQ" -eq 1 ]; then
+    unset LOCAL_CI_DRIFT_CHECK
+    new_fixture scoped '[{"id": "one", "run": ["ci/one.sh"], "class": "neutral", "reason": "reads text", "paths": ["src/**"]}]'
+    mkdir -p "$WORK/.github/workflows"
+    cat > "$WORK/.github/workflows/ci.yml" <<'EOF'
+name: CI
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+jobs:
+  one:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ci/one.sh
+EOF
+    commit_all "$WORK" "a hosted workflow that runs the path-scoped unit"
+    q "$WORK" push origin main
+    q "$WORK" checkout -b topic
+    cat > "$WORK/.github/workflows/ci.yml" <<'EOF'
+name: CI
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - '.github/workflows/ci.yml'
+jobs:
+  one:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ci/one.sh --fast
+EOF
+    commit_all "$WORK" "edit the hosted step and widen the workflow's path filter"
+    q "$WORK" push -u origin topic
+    rm -rf "$RECORDS"
+    run_ci "$WORK"
+    REC=$(record_of "$OUT")
+    if [ "$RC" -eq 17 ] && has_line "$OUT" '^local-ci: no unit is selected for this change$' \
+        && has_line "$ERR" '^local-ci: drift check: rule [0-9]+: .*unit one( |$)' && ! ran one; then
+        pass "a workflow-only edit that selects no unit still exits 17, naming the declared unit"
+    else fail "the drift check is skipped when no unit is selected: rc $RC, want 17 naming unit one: [$OUT] [$ERR]"; fi
+    if [ "$(jq -c '[.exit_code, .outcome, .drift_check.outcome, (.units | length)]' "$REC" 2>/dev/null)" = '[17,"workflows-disagree","findings",0]' ]; then
+        pass "the record of that run holds exit code 17 and the findings, with no unit line"
+    else fail "record of a workflow-only edit that selects no unit: [$(jq -c '{exit_code, outcome, drift_check}' "$REC" 2>/dev/null)]"; fi
+    run_ci "$WORK" --list
+    if [ "$RC" -eq 0 ] && ! has_line "$OUT" 'drift check'; then pass "--list of that commit still runs no drift check"
+    else fail "--list of a commit that selects no unit: rc $RC [$OUT] [$ERR]"; fi
+    export LOCAL_CI_DRIFT_CHECK="$DRIFT_STUB"
+else
+    echo "SKIP: mikefarah yq v4 not on PATH -- the real drift check cannot run"
+fi
+
 echo "--- a tool probe that is a script of the tree"
 # A probe written as a path inside the tree is the tested commit's own script
 # answering for a tool, so the map is refused, on either side.
