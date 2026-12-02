@@ -41,10 +41,17 @@ fresh() { # a new copy of the clean workflows in $CASE
 edit() {
     sed -e "$2" "$CASE/$1" >"$CASE/$1.new" && mv "$CASE/$1.new" "$CASE/$1"
 }
+# The floor-only suites the check holds; none unless a case sets them, since
+# the recorded ones name the repository's suites, not the fixtures'.
+FLOOR_ONLY=""
 check() { # check [--suites|--workflows]
     RC=0
-    OUT=$(CHECK_MACOS_FLOOR_SETUP_DIR="$CASE" "$CHECK" "$@" 2>&1) || RC=$?
+    OUT=$(CHECK_MACOS_FLOOR_SETUP_DIR="$CASE" CHECK_MACOS_FLOOR_SETUP_FLOOR_ONLY="$FLOOR_ONLY" \
+        "$CHECK" "$@" 2>&1) || RC=$?
 }
+# The floor-only shapes, as check-macos-floor-legs.sh spells them.
+FLOOR_ONLY_MATRIX="\${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'push') && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}"
+FLOOR_ONLY_IF="github.event_name != 'pull_request' && github.event_name != 'push'"
 has() { grep -qF -- "$1" <<<"$OUT"; }
 
 fresh
@@ -178,6 +185,67 @@ if [ "$RC" -eq 1 ] && has "floor-b.yml job test names its floor suite at run tim
 else
     fail "run-time suite elsewhere (rc=$RC): $OUT"
 fi
+
+# -- floor-only suites ---------------------------------------------------------
+# A suite recorded as floor-only keeps its macOS job, started by no pull
+# request and no push, so macos-floor.yml's matrix still has it.
+fresh
+M=$FLOOR_ONLY_MATRIX yq -i '.jobs.test.strategy.matrix.os = strenv(M)' "$CASE/floor-a.yml"
+I=$FLOOR_ONLY_IF yq -i '.jobs.test.if = strenv(I)' "$CASE/floor-b.yml"
+FLOOR_ONLY="demo other"
+check
+if [ "$RC" -eq 0 ]; then
+    pass "floor-only suites, one with the floor-only matrix and one macOS-only with the floor-only if, pass"
+else
+    fail "floor-only clean (rc=$RC): $OUT"
+fi
+check --suites
+if [ "$RC" -eq 0 ] && [ "$OUT" = '["demo", "other"]' ]; then
+    pass "  ... and both stay in macos-floor.yml's matrix"
+else
+    fail "floor-only --suites (rc=$RC): $OUT"
+fi
+
+# The defect the record guards: the macOS leg dropped outright, which takes the
+# suite out of macos-floor.yml's matrix too.
+yq -i '.jobs.test.strategy.matrix.os = ["ubuntu-latest"]' "$CASE/floor-a.yml"
+check --suites
+SUITES_OUT=$OUT
+check
+if [ "$SUITES_OUT" = '["other"]' ] && [ "$RC" -eq 1 ] \
+    && has "suite demo: is recorded as floor-only on macOS, but no workflow's macOS job runs it" \
+    && has "matrix (--suites) lost it" && ! has "suite other"; then
+    pass "a floor-only suite whose macOS leg is dropped, leaving macos-floor.yml's matrix, fails"
+else
+    fail "floor-only suite left the matrix (suites=$SUITES_OUT, rc=$RC): $OUT"
+fi
+
+# So does a macOS-only floor-only job deleted outright.
+fresh
+I=$FLOOR_ONLY_IF yq -i '.jobs.test.if = strenv(I)' "$CASE/floor-b.yml"
+yq -i 'del(.jobs.test)' "$CASE/floor-b.yml"
+FLOOR_ONLY="other"
+check
+if [ "$RC" -eq 1 ] && has "suite other: is recorded as floor-only on macOS, but no workflow's macOS job runs it"; then
+    pass "a floor-only suite whose macOS-only job is deleted fails"
+else
+    fail "floor-only job deleted (rc=$RC): $OUT"
+fi
+
+# A floor-only suite whose leg runs on pull requests again fails, in either
+# shape.
+fresh
+FLOOR_ONLY="demo other"
+check
+if [ "$RC" -eq 1 ] \
+    && has "suite demo: is recorded as floor-only on macOS, but floor-a.yml job test can start its macOS leg" \
+    && has "suite other: is recorded as floor-only on macOS, but floor-b.yml job test can start its macOS leg" \
+    && has "if: $FLOOR_ONLY_IF"; then
+    pass "a floor-only suite whose job can start its macOS leg on a pull request or push fails"
+else
+    fail "floor-only leg back on pull requests (rc=$RC): $OUT"
+fi
+FLOOR_ONLY=""
 
 fresh
 rm "$CASE/macos-floor.yml"

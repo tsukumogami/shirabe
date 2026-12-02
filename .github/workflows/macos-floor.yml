@@ -4,9 +4,14 @@ name: macOS floor
 # macOS floor workflows also run on the push a merge makes to main, but only
 # when the merge touches their own paths, so a suite broken on the bash 3.2
 # floor by a change outside its path filter could stay broken on main unseen.
-# check-execute-scripts.yml and check-rule-registry.yml don't run on push at
-# all, since their macOS legs are the longest and most merges touch their
-# paths, so this run is their suites' only floor read on main (shirabe#1085).
+# check-execute-scripts.yml doesn't run on push at all, since its macOS leg is
+# one of the longest and most merges touch its paths, so this run is its
+# suite's only floor read on main (shirabe#1085). Five suites are floor-only
+# on macOS: rule-registry, plan, deliver, offload-baseline and jev-withhold
+# keep their macOS jobs as the setup copied below, but no pull request or
+# push starts them, so this run is their only macOS read of any commit
+# (scripts/check-macos-floor-setup.sh records them and fails if one leaves
+# the matrix).
 # This runs every macOS floor suite against main once a day, and against any ref
 # when dispatched; the release procedure dispatches it on the commit a release
 # is cut from (.claude/shirabe-extensions/release.md). A red run files an

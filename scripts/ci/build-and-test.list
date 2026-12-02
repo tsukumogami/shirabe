@@ -50,7 +50,8 @@
 # macOS legs into a workflow of their own ends the duplicate. Until then a
 # suite added to one of those jobs needs adding to its entry here.
 # test-plan-scripts and test-check-skill were two more; their jobs now run on
-# macOS only.
+# macOS only, and test-plan-scripts' only in macos-floor.yml, never on a pull
+# request or a push.
 #
 # Some suites here are a skill's own (the design, plan, scope and pending
 # entries, and the three under "what the per-skill workflows ran"), and the

@@ -15,12 +15,13 @@ name: Check Jev criteria
 # runs against the merge base: the history rules compare a changed
 # declaration's date with the base's, and the base branch's tip can be newer
 # than the point a branch left it. What stays here is the withholding
-# script's suite, which has a macOS leg.
+# script's suite, whose macOS steps run on no pull request and no push:
+# macos-floor.yml copies them and runs the suite daily on main and on the
+# commit a release is cut from.
 
 on:
   # The two paths lists below must match; edit both together.
   pull_request:
-    # ready_for_review runs the macOS leg a draft skipped.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'scripts/jev-criteria/**'
@@ -42,9 +43,7 @@ on:
       - '.github/workflows/check-jev-criteria.yml'
   push:
     branches: [main]
-    # Must match the pull_request paths list above. A merge cancels the pull
-    # request's macOS leg (cancel-closed-pr-macos-runs.yml), so this is the
-    # merge commit's own run on the bash 3.2 floor.
+    # Must match the pull_request paths list above.
     paths:
       - 'scripts/jev-criteria/**'
       - 'references/rule-registry.json'
@@ -77,14 +76,19 @@ concurrency:
 
 jobs:
   # The withholding script decides what a run loads, so its suite runs on
-  # Linux's bash 5 and on the bash 3.2 floor macOS ships. The suite uses a
+  # Linux's bash 5 here and on the bash 3.2 floor macOS ships in
+  # macos-floor.yml. The suite uses a
   # stub koto and a scratch plugin root; no real koto or key is involved.
   withhold:
     strategy:
       matrix:
-        # No macOS leg while the pull request is a draft (shirabe#1300);
-        # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        # No macOS leg on a pull request or a push: the suite's macOS run is
+        # macos-floor.yml's, daily and on the commit a release is cut from,
+        # which copies this job's macOS steps.
+        # scripts/check-macos-floor-legs.sh holds the one copy of this line,
+        # and scripts/check-macos-floor-setup.sh records the suite as
+        # floor-only.
+        os: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'push') && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

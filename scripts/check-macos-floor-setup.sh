@@ -41,6 +41,15 @@
 # macos-floor.yml, the one workflow whose suites this checks;
 # check-macos-floor-legs.sh can't read such a suite either.
 #
+# Some suites are floor-only on macOS: their own workflow keeps the macOS job
+# as the setup macos-floor.yml copies, but starts it on no pull request and no
+# push (FLOOR_ONLY_SUITES below: deliver, jev-withhold, offload-baseline,
+# plan and rule-registry). Each must still be a floor suite, since taking its
+# macOS job out would take it out of macos-floor.yml's matrix and leave it
+# with no macOS run at all, and each job that runs it must stay in the
+# floor-only shape check-macos-floor-legs.sh defines, so a pull request leg
+# doesn't come back unnoticed.
+#
 # The same parse gives macos-floor.yml its matrix (--suites), so the suites
 # it runs and the suites this checks can't disagree, and gives
 # cancel-closed-pr-macos-runs.yml the workflows whose runs it cancels when a
@@ -61,6 +70,9 @@
 # Environment:
 #   CHECK_MACOS_FLOOR_SETUP_DIR   the workflows directory to read (the tests);
 #                                 default .github/workflows
+#   CHECK_MACOS_FLOOR_SETUP_FLOOR_ONLY
+#                                 the floor-only suites, space-separated, in
+#                                 place of the recorded ones (the tests)
 #
 # Requires mikefarah yq v4 (to read the YAML) and python3.
 #
@@ -108,6 +120,30 @@ import json, os, re, sys
 mode, json_dir = sys.argv[1], sys.argv[2]
 # The safety net: the one workflow that runs every floor suite after merge.
 NET = "macos-floor.yml"
+
+# The suites whose macOS run is NET's alone: their own workflows keep the
+# macOS job, as the setup NET copies, but start it on no pull request and no
+# push. Dropping that job would drop the suite from NET's matrix too, and
+# with it the suite's last macOS read, so each one must stay a floor suite,
+# and its job must stay in the floor-only shape.
+FLOOR_ONLY_SUITES = ("deliver", "jev-withhold", "offload-baseline", "plan", "rule-registry")
+override = os.environ.get("CHECK_MACOS_FLOOR_SETUP_FLOOR_ONLY")
+if override is not None:
+    FLOOR_ONLY_SUITES = tuple(override.split())
+# check-macos-floor-legs.sh's FLOOR_ONLY_MATRIX and FLOOR_ONLY_IF; a change to
+# either belongs in both files.
+FLOOR_ONLY_MATRIX = (
+    "${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'push')"
+    " && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}")
+FLOOR_ONLY_IF = "github.event_name != 'pull_request' && github.event_name != 'push'"
+
+
+def floor_only_shape(job):
+    """The job starts its macOS leg on no pull request and no push."""
+    matrix = (job.get("strategy") or {}).get("matrix")
+    if isinstance(matrix, dict) and "os" in matrix:
+        return matrix["os"] == FLOOR_ONLY_MATRIX and job.get("runs-on") == "${{ matrix.os }}"
+    return job.get("runs-on") == "macos-latest" and job.get("if") == FLOOR_ONLY_IF
 
 workflows = {}
 for name in sorted(os.listdir(json_dir)):
@@ -201,6 +237,8 @@ def env_of(wf, job, step):
 suites = {}
 # The workflows those suites run in.
 floor_workflows = set()
+# Every job a suite runs in, with whether it is in the floor-only shape.
+suite_jobs = {}
 problems = []
 for wf_name, wf in workflows.items():
     if wf_name == NET:
@@ -239,6 +277,7 @@ for wf_name, wf in workflows.items():
                                      "with different setups; macos-floor.yml can copy only one"))
                 suites.setdefault(suite, entry)
                 floor_workflows.add(wf_name)
+                suite_jobs.setdefault(suite, []).append((entry["where"], floor_only_shape(job)))
 
 if not suites:
     print("check-macos-floor-setup: no workflow runs a macOS floor suite", file=sys.stderr)
@@ -321,6 +360,21 @@ for suite in sorted(suites):
         problems.append((suite, f"the checkout in {own['where']} has "
                          f"{json.dumps(own['checkout'])}; {NET}'s has "
                          f"{json.dumps(net_checkout)} (ref and fetch-depth aside)"))
+
+for suite in FLOOR_ONLY_SUITES:
+    if suite not in suites:
+        problems.append((suite, "is recorded as floor-only on macOS, but no workflow's macOS "
+                         f"job runs it on the floor any more, so {NET}'s matrix (--suites) "
+                         "lost it and nothing runs it on macOS; keep its own job's macOS "
+                         "steps, in the floor-only shape"))
+        continue
+    for where, ok in suite_jobs.get(suite, ()):
+        if not ok:
+            problems.append((suite, f"is recorded as floor-only on macOS, but {where} can "
+                             "start its macOS leg on a pull request or a push; give the job\n"
+                             f"      os: {FLOOR_ONLY_MATRIX}\n"
+                             "    or, for a job on macOS alone,\n"
+                             f"      if: {FLOOR_ONLY_IF}"))
 
 for suite, why in problems:
     print(f"{NET}: suite {suite}: {why}")

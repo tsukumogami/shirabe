@@ -114,11 +114,12 @@ check | pr,push | scripts/jev-criteria/**,references/rule-registry.json,referenc
 # -- the rule registry: the checks against the merge base, then the suites ----
 # -- of scripts/bash-floor/rule-registry.list, one entry each ------------------
 # These suites also still run on Linux in .github/workflows/check-rule-registry.yml,
-# in four slices, so for now they run twice. That job has a macOS leg whose
-# matrix scripts/check-macos-floor-legs.sh and scripts/check-suite-slices.sh
-# pin, so its Linux leg can't be removed alone; the change that moves the
-# macOS legs into a workflow of their own ends the duplicate. Until then a
-# suite added to scripts/bash-floor/rule-registry.list needs an entry here.
+# in four slices, so for now they run twice. That job keeps macOS steps, run
+# by no pull request or push but copied by macos-floor.yml, in a matrix
+# scripts/check-macos-floor-legs.sh and scripts/check-suite-slices.sh pin, so
+# its Linux leg can't be removed alone; the change that moves the macOS steps
+# into a workflow of their own ends the duplicate. Until then a suite added
+# to scripts/bash-floor/rule-registry.list needs an entry here.
 test-rule-registry | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | base=$(git merge-base "${CI_BASE_SHA:-origin/main}" HEAD) && scripts/check-rule-registry.sh --base "$base" && scripts/check-rule-registry-adoption.sh "$base"
 test-rule-registry@check-rule-registry_1 | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/check-rule-registry_1_test.sh
 test-rule-registry@check-rule-registry_2 | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/check-rule-registry_2_test.sh
@@ -136,7 +137,8 @@ bash-floor | pr,push | skills/coordinate/scripts/reconcile-*,skills/coordinate/s
 # -- what the per-skill workflows ran beside their skills' suites -------------
 # The skill gate runs every skills/<skill>/scripts/*_test.sh on Linux
 # (scripts/ci/skill-paths.tsv), so the workflows that used to run them keep
-# only their macOS legs. What those jobs ran that is not a suite of a skill,
+# only their macOS legs (some of which, offload-baseline's and deliver's
+# among them, now run in macos-floor.yml alone). What those jobs ran that is not a suite of a skill,
 # and needs no more than a checkout, is here, each under its job's name with
 # the job's path filter: the review packet's and the offload baseline's own
 # suites, /execute's merged-wording check, the squash-message builder's

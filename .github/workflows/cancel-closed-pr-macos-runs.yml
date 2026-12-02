@@ -9,8 +9,10 @@ name: Cancel a closed pull request's macOS runs
 # is the post-merge macOS check of every suite. Most floor workflows also run
 # on the push a merge makes to main when the merge touches their paths, so
 # their suites get the merge commit's own floor run too (all but
-# check-execute-scripts.yml and check-rule-registry.yml); this workflow never
-# touches those runs, since it cancels pull_request runs only.
+# check-execute-scripts.yml, and the floor-only suites
+# scripts/check-macos-floor-setup.sh records, whose macOS legs run on no pull
+# request and no push); this workflow never touches those runs, since it
+# cancels pull_request runs only.
 #
 # The workflows it covers are the ones scripts/check-macos-floor-setup.sh
 # --workflows lists, the same parse that gives macos-floor.yml its suites, so

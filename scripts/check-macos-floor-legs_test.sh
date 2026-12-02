@@ -222,6 +222,17 @@ else
     fail "push-only-fixed-runner workflow (rc=$RC): $OUT"
 fi
 
+# The floor-only matrix drops macOS on pull requests and pushes alike, so
+# macos-floor.yml alone runs the leg; it needs no types either.
+FLOOR_ONLY_MATRIX="\${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'push') \&\& '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}"
+sed "s/^        os: .*/        os: $FLOOR_ONLY_MATRIX/" "$FIXTURES/push-only.yml" >"$T/floor-only.yml"
+lint "$T/floor-only.yml"
+if grep -qF "github.event_name == 'push')" "$T/floor-only.yml" && [ "$RC" -eq 0 ]; then
+    pass "a matrix that drops macOS on every pull_request and push run passes, with no types listed"
+else
+    fail "floor-only workflow (rc=$RC): $OUT"
+fi
+
 # -- a job that runs on macOS alone ------------------------------------------------
 # Its only suite line is the floor call, and it takes its runner outright, so
 # what the matrix rule held is held by the job-level condition instead.
@@ -272,6 +283,16 @@ if grep -qxF "    if: github.event_name != 'pull_request'" "$T/macos-only-push.y
     pass "a macOS-only job skipped on every pull request run passes, whatever the types"
 else
     fail "macos-only-push workflow (rc=$RC): $OUT"
+fi
+
+# The floor-only condition skips it on pull requests and pushes alike.
+sed -e "s/^    if: .*/    if: github.event_name != 'pull_request' \&\& github.event_name != 'push'/" -e "s/, ready_for_review//" "$MO" >"$T/macos-only-floor.yml"
+lint "$T/macos-only-floor.yml"
+if grep -qxF "    if: github.event_name != 'pull_request' && github.event_name != 'push'" "$T/macos-only-floor.yml" \
+    && [ "$RC" -eq 0 ]; then
+    pass "a macOS-only job skipped on every pull request and push run passes, whatever the types"
+else
+    fail "macos-only-floor workflow (rc=$RC): $OUT"
 fi
 
 # The condition on a job that still has an `os` matrix is not the shape: the
