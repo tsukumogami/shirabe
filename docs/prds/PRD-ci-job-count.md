@@ -572,19 +572,27 @@ cut jobs further. Each changes when a failure is seen. None is adopted on
 Linux.
 
 **Five suite lists leave macOS on pull requests and pushes.** The macOS legs
-exist to catch what only macOS shows: bash 3.2 and a BSD userland. A census
-of the floor lists found five whose suites exercise no code with a macOS-only
-path, meaning no BSD fallback, no deadline or job-control code and no path
-canonicalization: rule-registry, plan, deliver, offload-baseline and jev-withhold. Their macOS legs,
-eight jobs counting slices and about 44 macOS minutes for rule-registry alone,
-stop running on pull requests and on pushes to the default branch. The same
-suites keep running on Linux on every pull request and push, and on macOS in
-the scheduled floor run, which is where a macOS regression in them would now
-be seen, up to a day after merge instead of before it. This amends R3 and R4
-for those five lists only. Each list is read again for those constructs
-before its leg is removed, and a list that has one keeps its leg. The
-repository's owner decided this to shorten the macOS queue now, since 27 legs
-against 5 macOS slots is the tightest queue in the system.
+exist to catch what only macOS shows: bash 3.2 and a BSD userland. Five
+lists lose those legs on pull requests and on pushes to the default branch:
+rule-registry, plan, deliver, offload-baseline and jev-withhold. Their macOS
+legs come to eight jobs counting slices, and rule-registry alone takes about
+44 macOS minutes. The same suites keep running on Linux on every pull request
+and push, and on macOS in the scheduled floor run and in the floor run a
+release must pass. A macOS regression in them would now be seen there, or in
+daily use on a Mac, up to a day after merge instead of before it. This amends
+R3 and R4 for those five lists only.
+
+Reading the five lists' suites found code that does behave differently on
+macOS, and the legs are removed anyway. In rule-registry, deliver and
+jev-withhold the suites and the scripts they run resolve scratch directories
+and the work tree's top with `cd -P` and `pwd -P`. On macOS, `/tmp` and
+`TMPDIR` are behind a symlink, so those paths differ from Linux. The plan
+suites reach the same resolution only through the shared koto test guard they
+source. offload-baseline's suite falls back from `sha256sum` to `shasum -a 256`,
+and only macOS takes that branch. The repository's owner accepted catching a
+break in these places on the scheduled and release floors rather than before
+merge, to shorten the macOS queue now: 27 legs against 5 macOS slots is the
+tightest queue in the system.
 
 **Run every suite, fail at the end.** Separate jobs don't stop each other
 today, so one push shows every failing suite. Stopping a merged job at its
