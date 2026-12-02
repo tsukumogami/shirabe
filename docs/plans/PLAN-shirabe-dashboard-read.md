@@ -121,13 +121,13 @@ session-level part of AC50.
 
 **Acceptance Criteria**:
 
-- [ ] With the stand-in serving facts recorded 45 seconds, 59 seconds, 60
+- [x] With the stand-in serving facts recorded 45 seconds, 59 seconds, 60
   seconds, 12 minutes 59 seconds, 3 hours 59 minutes and 2 days 23 hours
   before `read_at`, the human print shows ages of exactly `45s`, `59s`, `1m`,
   `12m`, `3h` and `2d`, and shows `read_at` as its read time; a fact recorded
   an hour after the producer's clock prints `0s`, while `--json` carries that
   time as recorded and `read_at` as the producer's clock.
-- [ ] For a fixture session holding `pr_url`, `home_pr` and `PLAN_DOC`, a
+- [x] For a fixture session holding `pr_url`, `home_pr` and `PLAN_DOC`, a
   human print and a `--json` document taken with no write between them
   agree: every value the print shows equals the document's value, or equals
   it with control sequences stripped, or is the words of a null fact's
@@ -135,14 +135,14 @@ session-level part of AC50.
   every non-null value shown carries an age equal to the read time minus
   that fact's `recorded_at`, clamped at zero, and a null fact prints its
   reason words with no age; and no value in the print is missing from the document.
-- [ ] A pull request whose dispatcher's holding row holds a verified head
+- [x] A pull request whose dispatcher's holding row holds a verified head
   `X` prints as its link followed by `verified at head X`, and one with no
   such row prints its link followed by `not verified`.
-- [ ] With `--sources`, every fact in the print shows its source, in R15's
+- [x] With `--sources`, every fact in the print shows its source, in R15's
   words, beside its age; without it, the print holds none of the seven
   source strings. `--json --sources` prints a document byte-identical to
   `--json` alone once `read_at` is removed.
-- [ ] With a `pr_url` link and a `PLAN_DOC` path holding a CSI colour
+- [x] With a `pr_url` link and a `PLAN_DOC` path holding a CSI colour
   sequence, an OSC 8 link, an OSC 0 window title, the single-byte C1 CSI,
   DEL, U+202E, U+200B, and an in-cell newline and tab, the human print
   contains none of those bytes or characters, the newline and tab show as
@@ -151,7 +151,7 @@ session-level part of AC50.
   first 72 characters is stripped before it's cut, so the shown part never
   holds half a sequence or a split character. Neither output holds the
   fixture's home directory or store root.
-- [ ] With `public-repos` naming `example/tools` and `example/both` and
+- [x] With `public-repos` naming `example/tools` and `example/both` and
   `private-repos` naming `example/internal` and `example/both`, the `full`
   `--session --json` document gives `visibility` `public` to a session whose
   `pr_url` and `home_pr` name only `example/tools` (also when written
@@ -161,7 +161,7 @@ session-level part of AC50.
   and `unknown` to one whose `pr_url` doesn't parse or links to a host other
   than `github.com`. With both files missing, or both empty, every one of
   those sessions is `unknown`.
-- [ ] Under `--public --json`, the `example/tools` session prints in full
+- [x] Under `--public --json`, the `example/tools` session prints in full
   with `visibility: public` and exits 0. The private, both-lists,
   `example/other`, no-repository and unparseable sessions each exit 4 with
   an `unknown_name` document byte-identical, once `read_at` is removed, to
@@ -169,7 +169,7 @@ session-level part of AC50.
   contains the requested name; the same requests without `--json` exit 4
   with a stderr message that doesn't name it. With both lists empty, the
   `example/tools` session exits 4 the same way.
-- [ ] Each of these, for each of the two files, makes the file defective: a
+- [x] Each of these, for each of the two files, makes the file defective: a
   symlink to a valid list, a directory, a file not owned by the operator, a
   group- or world-writable file, a file the operator can't read, a file over 1 MiB, bytes that aren't UTF-8,
   and a malformed line (`example/tools/x`, a URL, a glob, `example/..`). A
@@ -185,7 +185,7 @@ session-level part of AC50.
   classification above. A
   file with `#` comments, blank lines and surrounding whitespace parses
   clean, and a relative `XDG_CONFIG_HOME` falls back to `$HOME/.config`.
-- [ ] Whenever the session has a dispatcher, the read opens the
+- [x] Whenever the session has a dispatcher, the read opens the
   dispatcher's `record/holdings`, with or without pull requests, and
   classifies the dispatcher across all its holdings (each holding's `repo`
   and the `owner/repo` of its pull request link). Under `--public`, a
@@ -218,7 +218,7 @@ session-level part of AC50.
   same write in `full` mode does both. With the dispatcher public, the row
   stays in the ledger and a new verified head changes the public token. The
   `full` and `--public` tokens for the same store differ.
-- [ ] Step 1's compile-fail test extends to the human renderer: handing it
+- [x] Step 1's compile-fail test extends to the human renderer: handing it
   a document that didn't pass through `redact` fails to compile. Step 1's
   `redact` counter records exactly one call per run for the human print,
   `--sources`, `--public` and `--public --json`, and a test-build hook shows
@@ -237,7 +237,7 @@ session-level part of AC50.
   serialization of that captured value plus a newline, computed in the test
   without calling `to_bytes`, so a renderer that withholds by reading the
   envelope's `visibility` fails this criterion.
-- [ ] Under `--public`, a public session's free-text cells (the context
+- [x] Under `--public`, a public session's free-text cells (the context
   key's `writer` among them) read `withheld` in both outputs when they name
   the withheld dispatcher's session name (also with a zero-width character
   inside, in fullwidth form, or in other ASCII case), `example/internal`,
@@ -245,7 +245,7 @@ session-level part of AC50.
   than `github.com`; the same cell naming only `example/tools` prints as
   written. A withheld cell keeps the `recorded_at` and source it has in the
   full-mode run.
-- [ ] Appending an event to the dispatcher's log, which the session read
+- [x] Appending an event to the dispatcher's log, which the session read
   opens in neither mode (the dispatcher is named from the `dispatched-by`
   link and classified from its `record/holdings` row), leaves the session's
   `change_token` unchanged under `--public` and in `full` mode, and, served
@@ -255,15 +255,15 @@ session-level part of AC50.
   either file doesn't. In `full` mode, where the lists' normalized text is in
   the ledger, adding a repository to either list changes the token and adding
   a comment or blank line doesn't.
-- [ ] With stdout on `/dev/full`, or on a pipe whose reader has closed where
+- [x] With stdout on `/dev/full`, or on a pipe whose reader has closed where
   that device doesn't exist, `--session <name>` with and without `--json`
   exits 1 and writes one stderr message naming the failed write, with no
   panic.
-- [ ] The store snapshot (paths, sizes, times and hashes, directories' modification times included) and the shirabe
+- [x] The store snapshot (paths, sizes, times and hashes, directories' modification times included) and the shirabe
   config directory snapshot, list files included, are equal before and
   after every human, `--sources` and `--public` run in the suite, and a
   trace of those runs shows no network connection.
-- [ ] The reference page describes the two list files (location, line
+- [x] The reference page describes the two list files (location, line
   format, comments, case, and each fail-closed rule), `--sources`, the age
   format with the examples above, the `public` document (the `withheld`
   value, the dispatcher rule, the free-text check as best effort, and

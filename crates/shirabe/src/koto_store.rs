@@ -396,6 +396,7 @@ pub struct FixtureAccess {
     calls: RefCell<Vec<String>>,
     fail: RefCell<Option<String>>,
     change: RefCell<Option<FixtureChange>>,
+    after_read: RefCell<Option<(String, FixtureChange)>>,
     rechecking: Cell<bool>,
 }
 
@@ -407,7 +408,25 @@ impl FixtureAccess {
             calls: RefCell::new(Vec::new()),
             fail: RefCell::new(None),
             change: RefCell::new(None),
+            after_read: RefCell::new(None),
             rechecking: Cell::new(false),
+        }
+    }
+
+    /// Apply `change` to the fixture directory right after the assembly
+    /// read of `rel`, so it lands between two of the read's own reads.
+    pub fn change_after_read(&self, rel: &str, change: impl FnOnce(&Path) + 'static) {
+        *self.after_read.borrow_mut() = Some((rel.to_string(), Box::new(change)));
+    }
+
+    /// Run the pending after-read change if `rel` is its path.
+    fn after(&self, rel: &str) {
+        let due = matches!(&*self.after_read.borrow(), Some((at, _)) if at == rel);
+        if due {
+            if let Some((_, change)) = self.after_read.borrow_mut().take() {
+                self.log(format!("change after {rel}"));
+                change(&self.root);
+            }
         }
     }
 
@@ -487,6 +506,7 @@ impl FileAccess for FixtureAccess {
             "read"
         };
         self.log(format!("{verb} {rel}"));
+        self.after(rel);
         got
     }
     fn list(&self, rel: &str) -> Fetch<Vec<String>> {
@@ -497,6 +517,7 @@ impl FileAccess for FixtureAccess {
             "list"
         };
         self.log(format!("{verb} {rel}"));
+        self.after(rel);
         got
     }
     fn dir_exists(&self, rel: &str) -> bool {
@@ -634,7 +655,12 @@ pub trait StoreReader {
     fn manifest_entry(&self, session: &SessionName, key: &str) -> ManifestRead;
     /// Recheck every ledger entry; `true` when an input changed since it
     /// was read.
-    fn recheck(&self) -> bool;
+    fn recheck(&self) -> bool {
+        self.recheck_where(&|_| true)
+    }
+    /// Recheck the ledger entries `keep` accepts, and nothing else: a
+    /// public document's recheck leaves out a withheld row's files.
+    fn recheck_where(&self, keep: &dyn Fn(&Entry) -> bool) -> bool;
     /// The ledger so far.
     fn ledger(&self) -> Ledger;
 }
@@ -823,9 +849,9 @@ impl<A: FileAccess> StoreReader for KotoReader<A> {
         }
     }
 
-    fn recheck(&self) -> bool {
+    fn recheck_where(&self, keep: &dyn Fn(&Entry) -> bool) -> bool {
         self.access.begin_recheck();
-        let ledger = self.ledger.borrow().clone();
+        let ledger = self.ledger.borrow().retain(keep);
         crate::dashboard::ledger::recheck(&ledger, &self.access)
     }
 
