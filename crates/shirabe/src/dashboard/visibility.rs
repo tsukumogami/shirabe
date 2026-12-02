@@ -26,7 +26,11 @@
 //! makes it `private`, every one public (and at least one named) makes it
 //! `public`, and anything else is `unknown`. A field that names a
 //! repository but can't be parsed, or links to a host other than
-//! `github.com`, counts as naming a repository on neither list.
+//! `github.com`, counts as naming a repository on neither list. A link
+//! parses only when the whole value is one link: a pull request link that
+//! goes on, to a second line, trailing text, a `..` segment, a query or a
+//! fragment, doesn't parse, so it can't make its row public by its first
+//! repository.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -247,37 +251,69 @@ fn strip_prefix_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
         .then(|| &text[prefix.len()..])
 }
 
-/// The `owner/repo` of a link whose host is exactly `github.com` (no port,
-/// no user part, no other subdomain), from its first two path segments.
-fn github_link(text: &str) -> Option<RepoRef> {
+/// The path of a link whose scheme is `http` or `https` and whose host is
+/// exactly `github.com` (no port, no user part, no other subdomain), in
+/// any ASCII case: everything after the host's `/`.
+fn github_path(text: &str) -> Option<&str> {
     let rest = strip_prefix_ci(text, "https://").or_else(|| strip_prefix_ci(text, "http://"))?;
     let (host, path) = rest.split_once('/')?;
-    if !host.eq_ignore_ascii_case("github.com") {
-        return None;
-    }
-    let path = path.split(['?', '#']).next().unwrap_or("");
+    host.eq_ignore_ascii_case("github.com").then_some(path)
+}
+
+/// The path without the one trailing `/` a link may end with.
+fn without_trailing_slash(path: &str) -> &str {
+    path.strip_suffix('/').unwrap_or(path)
+}
+
+/// The `owner/repo` of a value that is, whole, one pull request link:
+/// `http(s)://github.com/<owner>/<repo>/pull/<n>` with a decimal `n` and at
+/// most one trailing `/`. A query, a fragment, a further segment, an empty,
+/// `.` or `..` segment, whitespace or a control character anywhere makes it
+/// no link: the owner and repository rules admit none of them, `pull` must
+/// be exactly that, and `n` must be only digits.
+fn github_pull_link(text: &str) -> Option<RepoRef> {
+    let path = without_trailing_slash(github_path(text)?);
     let mut segments = path.split('/');
     let owner = segments.next()?;
     let repo = segments.next()?;
+    let pull = segments.next()?;
+    let n = segments.next()?;
+    let digits = !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    if segments.next().is_some() || pull != "pull" || !digits {
+        return None;
+    }
     RepoRef::from_parts(owner, repo)
 }
 
+/// The `owner/repo` of a value that is, whole, one repository link:
+/// `http(s)://github.com/<owner>/<repo>` with at most one trailing `/`.
+fn github_repo_link(text: &str) -> Option<RepoRef> {
+    RepoRef::parse(without_trailing_slash(github_path(text)?))
+}
+
 /// What a pull request link names: a `pr_url` or `home_pr` value, or the
-/// URL of a holding's pull request. Only a `github.com` link or
-/// `owner/repo#n` names a repository; any other non-empty value is
-/// [`RepoMention::Unparseable`]. An empty value names nothing.
+/// URL of a holding's pull request. A value names a repository only when,
+/// apart from surrounding whitespace, the whole of it is one pull request
+/// link (`http(s)://github.com/<owner>/<repo>/pull/<n>`) or one
+/// `owner/repo#n`. The value is published whole, so a link that says more
+/// than that, on a second line, in trailing text, through a `..` segment,
+/// in a query or a fragment, is [`RepoMention::Unparseable`], never its
+/// first repository; so is any other non-empty value. An empty value names
+/// nothing.
 pub fn mention_of_link(value: &str) -> Option<RepoMention> {
     let value = trim(value);
     if value.is_empty() {
         return None;
     }
-    let found = github_link(value).or_else(|| short_ref(value));
+    let found = github_pull_link(value).or_else(|| short_ref(value));
     Some(found.map_or(RepoMention::Unparseable, RepoMention::Repo))
 }
 
-/// What a holding's `repo` field names: `owner/repo`, `owner/repo#n` or a
-/// `github.com` link. Any other non-empty value is
-/// [`RepoMention::Unparseable`]. An empty value names nothing.
+/// What a holding's `repo` field names when the whole value, apart from
+/// surrounding whitespace, is one `owner/repo`, one `owner/repo#n`, one
+/// repository link or one pull request link on `github.com`. Any other
+/// non-empty value is [`RepoMention::Unparseable`]. An empty value names
+/// nothing.
 pub fn mention_of_repo_field(value: &str) -> Option<RepoMention> {
     let value = trim(value);
     if value.is_empty() {
@@ -285,8 +321,28 @@ pub fn mention_of_repo_field(value: &str) -> Option<RepoMention> {
     }
     let found = RepoRef::parse(value)
         .or_else(|| short_ref(value))
-        .or_else(|| github_link(value));
+        .or_else(|| github_repo_link(value))
+        .or_else(|| github_pull_link(value));
     Some(found.map_or(RepoMention::Unparseable, RepoMention::Repo))
+}
+
+/// The repository a `github.com` link found inside free text points into,
+/// from its first two path segments, whatever follows them; any other
+/// link is [`RepoMention::Unparseable`]. Only the free-text check reads a
+/// link this way: it withholds the whole cell on a repository that isn't
+/// public, so reading an issue or a tree link by its repository is the
+/// cautious reading there. A value published as a link is read by
+/// [`mention_of_link`] instead, which names a repository only for the
+/// whole value.
+pub fn mention_of_link_in_text(link: &str) -> RepoMention {
+    let found = github_path(trim(link)).and_then(|path| {
+        let path = path.split(['?', '#']).next().unwrap_or("");
+        let mut segments = path.split('/');
+        let owner = segments.next()?;
+        let repo = segments.next()?;
+        RepoRef::from_parts(owner, repo)
+    });
+    found.map_or(RepoMention::Unparseable, RepoMention::Repo)
 }
 
 /// The URL inside a holdings row's `[#n](URL)`. Assembly reads a row's
@@ -722,12 +778,15 @@ mod tests {
         let tools = Some(RepoMention::Repo(repo("example/tools")));
         assert_eq!(r("https://github.com/example/tools/pull/12"), tools);
         assert_eq!(r("  https://GitHub.com/Example/Tools/pull/12\n"), tools);
-        assert_eq!(r("http://github.com/example/tools"), tools);
-        assert_eq!(r("https://github.com/example/tools?x=1"), tools);
+        assert_eq!(r("http://github.com/example/tools/pull/12"), tools);
         assert_eq!(r("example/tools#12"), tools);
         assert_eq!(r(""), None);
         assert_eq!(r("  \n"), None);
         for other in [
+            // A pull request link names a repository; a repository link,
+            // or one with a query, isn't one.
+            "http://github.com/example/tools",
+            "https://github.com/example/tools?x=1",
             "https://gitlab.com/example/tools/pull/1",
             "https://www.github.com/example/tools/pull/1",
             "https://github.com.evil.example/example/tools/pull/1",

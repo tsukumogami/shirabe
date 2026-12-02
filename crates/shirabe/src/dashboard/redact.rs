@@ -72,7 +72,7 @@ use super::schema::{
 use super::text::fold;
 use super::time::Timestamp;
 use super::visibility::{
-    mention_of_link, mention_of_repo_field, RepoClass, RepoMention, VisibilityLists,
+    mention_of_link_in_text, mention_of_repo_field, RepoClass, RepoMention, VisibilityLists,
 };
 
 /// The value a withheld fact holds.
@@ -397,8 +397,9 @@ fn public_document(entry: DocumentEntry, check: &FreeText<'_>) -> DocumentEntry 
 /// A pull request entry as a public section shows it.
 fn public_pull_request(entry: PrEntry, dispatcher_withheld: bool) -> PrEntry {
     let PrEntry {
-        // Exempt: the classification read it, so a public section's links
-        // name only public repositories.
+        // Exempt: the classification read all of it, and a value names a
+        // repository only when the whole of it is one pull request link,
+        // so a public section's links name only public repositories.
         link,
         // Exempt from the free-text check: the dispatcher rule decides it.
         verified_head,
@@ -540,7 +541,7 @@ fn names_non_public_repo(text: &str, lists: &VisibilityLists) -> bool {
                 .split(['/', '?', '#'])
                 .next()
                 .unwrap_or("");
-            if host != "github.com" || not_public(mention_of_link(link)) {
+            if host != "github.com" || not_public(Some(mention_of_link_in_text(link))) {
                 return true;
             }
             rest.replace_range(start..end, &" ".repeat(end - start));
