@@ -125,8 +125,8 @@ for s in brief prd vision strategy roadmap; do
         || fail "/$s: jury order in $f"
 done
 before design/references/phases/phase-6-final-review.md "--moment pre_jury" 'review-events.sh" round-started --skill design ' \
-    && before design/references/phases/phase-5-security.md "--moment pre_jury" "Launch a dedicated security agent" \
-    && pass "/design: a pre-jury check before the security researcher and before the review panel" \
+    && before design/references/phases/phase-5-security.md "--moment pre_jury" "Then hold the analysis to the four questions" \
+    && pass "/design: a pre-jury check before the inline security analysis and before the review panel" \
     || fail "/design: jury order"
 before plan/references/phases/phase-6-review.md "--moment pre_jury" "/review-plan <topic>" \
     && pass "/plan: the not-ready check comes before /review-plan runs" || fail "/plan: review order"

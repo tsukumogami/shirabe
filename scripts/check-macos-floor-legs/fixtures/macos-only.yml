@@ -1,7 +1,6 @@
 # Passes: a job that runs on macOS alone. Its suites' Linux run is elsewhere,
 # so it has no matrix to drop the macOS leg from: its runner is macos-latest
-# and the job-level condition skips it while the pull request is a draft.
-# The trigger lists ready_for_review, which starts the run that un-skips it.
+# and the job-level condition skips it on every pull request run.
 name: macos-only
 on:
   pull_request:
@@ -13,7 +12,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

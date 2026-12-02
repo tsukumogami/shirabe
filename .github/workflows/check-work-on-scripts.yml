@@ -3,7 +3,6 @@ name: Check work-on scripts
 on:
   # The two paths: lists below must match; edit both together.
   pull_request:
-    # ready_for_review runs the macOS leg a draft skipped.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       # Every file under the skill, not just its scripts: retry-clearing_test.sh
@@ -157,9 +156,11 @@ jobs:
   # scripts/ci/build-and-test.list; the libraries' suites are
   # test-work-on-scripts@lib in scripts/ci/static-checks.list.
   test-work-on-scripts:
-    # macOS only, and not while the pull request is a draft (shirabe#1300);
+    # macOS only, and never on a pull request: hosted macOS runners are
+    # scarce, so macOS runs after merge, on the push to main and in
+    # macos-floor.yml before a release.
     # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:

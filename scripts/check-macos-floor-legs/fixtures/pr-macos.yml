@@ -1,7 +1,7 @@
-# Fails: the macOS leg reaches the floor, but it runs on a draft pull request.
-# The matrix lists macos-latest outright, and the pull_request trigger names no
-# types, so marking a draft ready would start nothing (shirabe#1300).
-name: draft-gate
+# Fails: the macOS leg reaches the floor, but it runs on every pull request.
+# The matrix lists macos-latest outright instead of dropping it on a
+# pull_request run, so each push to a pull request queues a macOS leg.
+name: pr-macos
 on: [push, pull_request]
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}

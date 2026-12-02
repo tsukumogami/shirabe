@@ -1,6 +1,6 @@
 # Passes: Linux runs its suites with bash, the macOS leg reaches the floor
 # through the runner, and the installer pipe and bash -c are not suite runs.
-# The macOS leg waits for a draft pull request to be marked ready.
+# The macOS leg runs on the push to main and on no pull request.
 name: clean
 on:
   pull_request:
@@ -12,7 +12,7 @@ jobs:
   test:
     strategy:
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

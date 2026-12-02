@@ -39,10 +39,16 @@
 #       4. Read the map at the merge-base
 #          (`git show <merge-base>:.claude/shirabe-extensions/verification-map.json`),
 #          so a branch that edits the map is still verified by the map it
-#          started from. Absent: a `no-map` result. Doesn't parse: `bad-map`.
+#          started from. Doesn't parse: `bad-map`. Absent: the repository's
+#          own test entry point at the merge-base runs in the map's place, as
+#          a one-command map with the id `entry-point` that selects every
+#          path (the first of a Makefile `test` target, scripts/test.sh,
+#          go.mod, Cargo.toml, a package.json test script; see
+#          nomap_entry_point). No entry point: a `no-map` result.
 #       5. Select commands for `git diff --name-only <merge-base>..HEAD`.
-#          Nothing selected: `no-map`. A selected `unattended: false`
-#          command: `attended`, and nothing is started.
+#          Nothing selected: the entry point as in step 4, or `no-map`
+#          without one. A selected `unattended: false` command: `attended`,
+#          and nothing is started.
 #       5b. In a fix round, carry what the run it follows passed (below).
 #       6. A lock naming a live supervisor for this head: exit 0. A lock
 #          whose process is gone is removed.
@@ -164,31 +170,77 @@
 #       resolves to local, saying why, for a non-empty --shared-branch (a
 #       step on /execute's shared branch, whose pull request is /execute's),
 #       for a session holding `verification_twin_gone` (ci_monitor found a
-#       twin gone; see --twins), and for every case --start would settle
-#       without a run: a dirty tree, no map or a bad one at the merge-base, a
-#       selection of nothing, an attended command. It first removes any
-#       `verification_plan` an earlier visit left, then, either way, writes
-#       the koto key `verification_plan`:
+#       twin gone; see --twins), and for a dirty tree, a bad map at the
+#       merge-base or an attended command, all of which --start settles
+#       without a run.
+#
+#       A repository with no map at the merge-base, or a map that selects
+#       nothing for the change, is one of three cases (plan_nomap):
+#         - a pull-request workflow at the merge-base reaches the change (its
+#           pull_request or pull_request_target trigger admits the target
+#           branch and the changed paths, and raises the default activity
+#           types; a trigger it can't parse counts as reaching):
+#           `hosted-ci` (exit 0), reason `no verification map: hosted CI is
+#           the build of record`, the workflow in the record's `workflow`;
+#         - otherwise, a test entry point (see --start step 4): `local`
+#           (exit 1), the command in the record's `entry_point`;
+#         - otherwise `none` (exit 3): nothing verifies the change. The
+#           notice in the record's `notice` goes to stdout and stderr.
+#       With the koto key `zero_checks` present (ci_monitor found no hosted
+#       checks at the head after the start window), the plan never resolves
+#       hosted-ci: a map's selection resolves local, and no map resolves to
+#       the entry point or none, so it never exits 2 on that ground.
+#
+#       It first removes any `verification_plan` an earlier visit left, then,
+#       either way, writes the koto key `verification_plan`:
 #
 #         {"schema": "shirabe-verification-plan/v1", "head", "merge_base",
-#          "resolution": "hosted-ci|local", "reason", "started": [{"check",
-#          "id", "hosted"}], "carried": [{"check", "carried_from"}],
-#          "decided_at"}
+#          "resolution": "hosted-ci|local|none", "reason", "started":
+#          [{"check", "id", "hosted"}], "carried": [{"check",
+#          "carried_from"}], "decided_at"}
 #
-#       and prints `<resolution>: <reason>`. A hosted resolution's reason is
-#       `hosted twins cover every selected command`, the deferral reason
-#       verification_deferred writes for an auto run. Without koto on PATH it
-#       resolves to local and records nothing. Exit 2: usage, a koto read or
-#       write that failed, or no HEAD or merge-base; the template routes that
-#       to local verification too.
+#       with `workflow`, `entry_point` ({"id", "argv", "from"}), `notice` and
+#       `zero_checks: true` added only when they apply, and prints
+#       `<resolution>: <reason>`. A twins resolution's reason is `hosted twins
+#       cover every selected command`. Without koto on PATH it resolves to
+#       local and records nothing. Exit 2: usage, a koto read or write that
+#       failed, or no HEAD or merge-base; the template sends that, like exit
+#       3, to verification_deferred, whose --deferral records it as hosted.
 #   --resolved --session <s> [--base-ref <ref>]
 #       Print `hosted-ci` when the session's `verification_plan` resolved to
-#       hosted-ci and it holds no `verification_twin_gone`, else `local` (no
-#       record included). Exit 0, or 2 when koto can't answer. pr_creation's
-#       deferral record gate reads it for an auto run.
+#       hosted-ci and it holds no `verification_twin_gone`, `none` when it
+#       resolved none, else `local` (no record included). Exit 0, or 2 when
+#       koto can't answer or the record is not one JSON object (said on
+#       stderr). pr_creation's deferral record gate reads it for an
+#       auto run.
+#   --deferral --session <s> [--base-ref <ref>]
+#       verification_deferred's deferral_reason gate, for an auto run: which
+#       reason the deferral carries. 0 a twins resolution, 4 the no-map hosted
+#       resolution, 3 none, 1 anything else (a plan that exited 2 or -1, or no
+#       record): it writes an undecided record (resolution `hosted-ci`,
+#       reason `the verification plan could not decide: hosted CI is the
+#       build of record`, `undecided: true`, `replaced` naming what it
+#       replaced), so the deferral and ci_monitor read the run as hosted. 2
+#       koto can't answer, or the record is not one JSON object (said on
+#       stderr; nothing is written over it).
+#   --zero-checks --session <s> [--base-ref <ref>]
+#       ci_monitor's zero_checks_route gate, for an auto run. Never exits 2:
+#       a failure is said on stderr and exits 0. It reads the plan's record
+#       first and the checks only when it could route: 3 is possible for a
+#       hosted-ci resolution with no `zero_checks` key, 5 for none, or for
+#       local with `zero_checks` recorded or an `entry_point`; anything else
+#       exits 0 unread. It reads the pull request for the branch
+#       (`gh pr list --head`) and its checks (pr-checks.sh --json bucket).
+#       Any check: 0. None: the first read at a head records
+#       `zero_checks_seen` ({"head", "at"}) and exits 0; a later one exits 0
+#       inside the window (SHIRABE_ZERO_CHECKS_WINDOW seconds, 600 by
+#       default) and the route past it.
 #   --twins --session <s> [--base-ref <ref>]
 #       ci_monitor's re-check, before its green edge. Exit 0 when the run did
-#       not resolve to hosted-ci (as --resolved decides). Otherwise it fetches
+#       not resolve to hosted-ci (as --resolved decides), and when the record
+#       started no command: a hosted resolution with no map behind it (the
+#       repository's pull-request workflow, or a plan that could not decide)
+#       resolved with no twin, so none can go. Otherwise it fetches
 #       the default branch when it is a remote-tracking ref (origin/<b>), reads
 #       its current map, and exits 0 when each started command of the record
 #       still has one of the twins it resolved with: the same workflow, job
@@ -390,7 +442,9 @@
 # Exit status: 0 the launcher did its job (a result exists, or a supervisor is
 # running, or --archive archived); 1 --archive refused; 2 it could not decide
 # (usage, a missing tool, no HEAD, no merge-base, no state directory). The
-# verdict is never this script's exit. --await-removals has its own (above).
+# verdict is never this script's exit. --await-removals has its own (above),
+# and so does each mode a gate routes on (--plan, --deferral, --zero-checks,
+# --twins): its exit is the route, as its entry above says.
 #
 # Written for the bash 3.2 floor, without `set -e`, and without the GNU-only
 # time-limit and new-session commands, which the macOS floor lacks.
@@ -410,6 +464,23 @@ PLAN_KEY=verification_plan
 PLAN_SCHEMA=shirabe-verification-plan/v1
 GONE_KEY=verification_twin_gone
 HOSTED_REASON="hosted twins cover every selected command"
+# A repository with no map (or a map that selects nothing): the reason of its
+# hosted resolution, the reason a plan that could not decide defers with
+# (--deferral), the plan-time notice for none, the id of the one command
+# inferred from its test entry point, and where the pull-request workflows are
+# read (see plan_nomap).
+NOMAP_HOSTED_REASON="no verification map: hosted CI is the build of record"
+UNDECIDED_REASON="the verification plan could not decide: hosted CI is the build of record"
+NONE_NOTICE="notice: nothing will verify this change. The repository has no $MAP_PATH at the merge-base, no pull-request workflow whose on: block reaches the change, and no test entry point (a Makefile test target, scripts/test.sh, go.mod, Cargo.toml, or a package.json test script). The run goes on to its pull request, whose body must say the repository has no verification. A one-line map names a command for the next run."
+ENTRY_ID=entry-point
+WORKFLOW_DIR=.github/workflows
+# ci_monitor's zero-checks edge (--zero-checks): the key that edge writes, which
+# --plan reads to stop resolving hosted, the key recording when zero checks
+# were first seen at a head, and how long a head may report none before that
+# counts (the start window; SHIRABE_ZERO_CHECKS_WINDOW overrides it in tests).
+ZERO_KEY=zero_checks
+ZERO_SEEN_KEY=zero_checks_seen
+ZERO_WINDOW=${SHIRABE_ZERO_CHECKS_WINDOW:-600}
 # ci_monitor's relevant set (--relevant).
 REL_KEY=relevant_checks.txt
 # The job of a relevant line that stands for every check of its workflow.
@@ -436,6 +507,8 @@ Usage: run-verification.sh --start --session <s> [--base-ref <ref>]
        run-verification.sh --launch-check --session <s> [--base-ref <ref>]
        run-verification.sh --plan --session <s> [--shared-branch <branch>] [--base-ref <ref>]
        run-verification.sh --resolved --session <s> [--base-ref <ref>]
+       run-verification.sh --deferral --session <s> [--base-ref <ref>]
+       run-verification.sh --zero-checks --session <s> [--base-ref <ref>]
        run-verification.sh --twins --session <s> [--base-ref <ref>]
        run-verification.sh --relevant --session <s> [--ci-wait <all|>] [--base-ref <ref>]
        run-verification.sh --await-removals
@@ -731,6 +804,14 @@ ctx_read() {
     CTX_VALUE=$(koto context get "$SESSION" "$1") || { CTX_VALUE=""; return 1; }
     CTX_PRESENT=1
     return 0
+}
+
+# ctx_malformed: true when the last ctx_read found the key but its value is not
+# one JSON object. The plan's record is always an object, so anything else is
+# a broken record, said on stderr by the caller and never read as no record.
+ctx_malformed() {
+    [ "$CTX_PRESENT" -eq 1 ] || return 1
+    ! printf '%s' "$CTX_VALUE" | jq -R -s -e '(try fromjson catch null) | type == "object"' >/dev/null
 }
 
 # count_lines <text>: the number of non-empty lines.
@@ -1280,7 +1361,7 @@ case "$MODE" in
     --await-removals)
         [ $# -eq 0 ] || { usage; exit 2; }
         await_removals_once ;;
-    --start|--hold|--locate|--in-flight|--launch|--launch-check|--archive|--plan|--resolved|--twins|--relevant) ;;
+    --start|--hold|--locate|--in-flight|--launch|--launch-check|--archive|--plan|--resolved|--deferral|--zero-checks|--twins|--relevant) ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;
 esac
@@ -1554,19 +1635,285 @@ carry() {
 # --resolved reads what was decided, and --twins re-reads the twins from the
 # current default branch's map at ci_monitor.
 
+# --- a repository with no map ----------------------------------------------------
+#
+# No map at the merge-base, or one that selects nothing for the change, takes
+# one of three cases (see the header's --plan): hosted CI when a pull-request
+# workflow reaches the change, the repository's own test entry point when none
+# does, and none when it has neither. --start runs the entry point the same
+# way, as a one-command map.
+
+# The on: block of one workflow file, as lines "<event>\ton\t" for each
+# pull_request or pull_request_target trigger and "<event>\t<filter>\t<value>"
+# for each value of its types, branches, branches-ignore, paths and
+# paths-ignore filters (a filter with no value yet is "<event>\t<filter>\t").
+# A shape this reader doesn't follow (a flow mapping, a tab indent, an
+# indentation it can't place) prints "unparsed", which counts as reaching.
+# shellcheck disable=SC2016 # an awk program: its $names are awk's
+NOMAP_ON_AWK='
+function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+function unq(s) {
+    s = trim(s)
+    if (length(s) >= 2 && ((substr(s, 1, 1) == "\"" && substr(s, length(s), 1) == "\"") \
+                           || (substr(s, 1, 1) == q && substr(s, length(s), 1) == q)))
+        s = substr(s, 2, length(s) - 2)
+    return s
+}
+function keyof(s) { sub(/:.*$/, "", s); return unq(s) }
+function valof(s) { if (index(s, ":") == 0) return ""; return trim(substr(s, index(s, ":") + 1)) }
+function isev(s) { return s == "pull_request" || s == "pull_request_target" }
+function flow(s, e, k,   n, a, i, v) {
+    s = trim(s)
+    if (substr(s, 1, 1) != "[" || substr(s, length(s), 1) != "]") { print "unparsed"; return }
+    n = split(substr(s, 2, length(s) - 2), a, ",")
+    for (i = 1; i <= n; i++) {
+        v = unq(a[i])
+        if (v == "") continue
+        if (k == "") { if (isev(v)) print v "\ton\t" }
+        else print e "\t" k "\t" v
+    }
+}
+BEGIN { inon = 0; onind = -1; ev = ""; evind = -1; key = "" }
+{
+    line = $0
+    sub(/\r$/, "", line)
+    if (line ~ /^[ \t]*(#|$)/) next
+    sub(/[ \t]+#.*$/, "", line)
+    if (line ~ /^ *\t/) { if (inon) print "unparsed"; next }
+    match(line, /^ */)
+    ind = RLENGTH
+    body = substr(line, ind + 1)
+    if (ind == 0) {
+        inon = 0; ev = ""; key = ""
+        k = keyof(body)
+        if (k != "on" && k != "true") next
+        rest = valof(body)
+        if (rest == "") { inon = 1; onind = -1; next }
+        if (substr(rest, 1, 1) == "[") flow(rest, "", "")
+        else if (substr(rest, 1, 1) == "{") print "unparsed"
+        else if (isev(unq(rest))) print unq(rest) "\ton\t"
+        next
+    }
+    if (!inon) next
+    if (onind < 0) onind = ind
+    if (ind < onind) { print "unparsed"; next }
+    if (ind == onind) {
+        ev = ""; key = ""
+        if (substr(body, 1, 2) == "- ") {
+            if (isev(unq(substr(body, 3)))) print unq(substr(body, 3)) "\ton\t"
+            next
+        }
+        k = keyof(body)
+        if (!isev(k)) next
+        ev = k; evind = -1
+        print ev "\ton\t"
+        rest = valof(body)
+        if (rest != "" && rest != "null" && rest != "~" && rest != "{}") print "unparsed"
+        next
+    }
+    if (ev == "") next
+    if (evind < 0) evind = ind
+    if (ind < evind) { print "unparsed"; next }
+    if (ind == evind && substr(body, 1, 2) != "- ") {
+        key = ""
+        k = keyof(body)
+        if (k != "branches" && k != "branches-ignore" && k != "paths" && k != "paths-ignore" && k != "types") next
+        print ev "\t" k "\t"
+        rest = valof(body)
+        if (rest == "") { key = k; next }
+        if (substr(rest, 1, 1) == "[") flow(rest, ev, k)
+        else print ev "\t" k "\t" unq(rest)
+        next
+    }
+    if (key == "") next
+    if (substr(body, 1, 2) == "- ") {
+        v = unq(substr(body, 3))
+        if (v != "") print ev "\t" key "\t" v
+        next
+    }
+    print "unparsed"
+}'
+
+# Whether the on: lines above reach this change: a trigger with no types
+# filter, or one listing an event a pull request from this run raises
+# (opened, synchronize, reopened, ready_for_review), whose branches filters
+# admit the target branch, and
+# whose paths filters admit at least one changed path. Filter patterns are
+# GitHub's: `**` crosses `/`, `*` does not, `?` and `+` act on the character
+# before them, and a pattern starting `!` excludes, the last match deciding.
+# shellcheck disable=SC2016 # a jq program: its $names are jq's
+NOMAP_REACH_JQ='
+def gh_re: "^" + (split("**")
+                  | map(gsub("(?<c>[.(){}|^$\\\\])"; "\\\(.c)") | gsub("\\*"; "[^/]*"))
+                  | join(".*")) + "$";
+def admits($s): reduce .[] as $p (false;
+    if ($p | startswith("!")) then (if ($s | test($p[1:] | gh_re)) then false else . end)
+    else (if ($s | test($p | gh_re)) then true else . end) end);
+def raised: ["opened", "synchronize", "reopened", "ready_for_review"];
+split("\n") | map(select(length > 0) | split("\t")) as $rows
+| if any($rows[]; .[0] == "unparsed") then true
+  else
+    ([$rows[] | select(.[1] == "on") | .[0]] | unique) as $events
+    | any($events[]; . as $e
+        | ([$rows[] | select(.[0] == $e and .[1] != "on")] | group_by(.[1])
+           | map({key: .[0][1], value: [.[] | (.[2] // "") | select(. != "")]}) | from_entries) as $f
+        | (($f | has("types") | not) or any($f.types[]; . as $t | raised | index([$t]) != null))
+          and (($f | has("branches") | not) or ($f.branches | admits($target)))
+          and (($f | has("branches-ignore") | not) or ($f["branches-ignore"] | admits($target) | not))
+          and (($f | has("paths") | not) or any($changed[]; . as $c | $f.paths | admits($c)))
+          and (($f | has("paths-ignore") | not) or any($changed[]; . as $c | $f["paths-ignore"] | admits($c) | not)))
+  end'
+
+# nomap_changed: sets CHANGED, the change's paths as a JSON array, when it is
+# not set yet. Returns 1 when they can't be listed.
+nomap_changed() {
+    [ -n "${CHANGED:-}" ] && return 0
+    CHANGED=$(git -C "$ROOT" diff --name-only -z "$MB..HEAD" | jq -Rs 'split("\u0000") | map(select(length > 0))')
+}
+
+# nomap_workflow: sets NOMAP_WF to the first workflow at the merge-base whose
+# on: block reaches this change through pull_request or pull_request_target
+# (NOMAP_REACH_JQ), or to "" when none does. A workflow directory that can't
+# be listed, a file that can't be read and an on: block the reader doesn't
+# follow all count as reaching: the route then resolves hosted, and a head that
+# gets no checks comes back through ci_monitor's zero-checks edge.
+nomap_workflow() {
+    local list path text lines target
+    NOMAP_WF=""
+    target=${BASE_RESOLVED#refs/heads/}
+    target=${target#refs/remotes/}
+    target=${target#origin/}
+    list=$(git -C "$ROOT" ls-tree --name-only "$MB" -- "$WORKFLOW_DIR/") \
+        || { NOMAP_WF="$WORKFLOW_DIR (could not be listed)"; return 0; }
+    nomap_changed || { NOMAP_WF="$WORKFLOW_DIR (the changed paths could not be listed)"; return 0; }
+    while IFS= read -r path; do
+        case "$path" in
+            *.yml|*.yaml) ;;
+            *) continue ;;
+        esac
+        text=$(git -C "$ROOT" show "$MB:$path") || { NOMAP_WF="$path (could not be read)"; return 0; }
+        lines=$(printf '%s\n' "$text" | awk -v q="'" "$NOMAP_ON_AWK") || lines=unparsed
+        if printf '%s' "$lines" | jq -Rse --arg target "$target" --argjson changed "$CHANGED" "$NOMAP_REACH_JQ" >/dev/null; then
+            NOMAP_WF=$path
+            return 0
+        fi
+    done <<EOF
+$list
+EOF
+    return 0
+}
+
+# nomap_mode <path>: the git mode of <path> at the merge-base when it is a
+# file, else nothing.
+nomap_mode() {
+    git -C "$ROOT" ls-tree "$MB" -- "$1" | awk '$2 == "blob" { print $1; exit }'
+}
+
+# nomap_entry_point: sets NOMAP_ENTRY to the argv (a JSON array) of the
+# repository's own test entry point at the merge-base, and NOMAP_ENTRY_FROM to
+# what it was found in, the first of: a test target in the top-level Makefile,
+# scripts/test.sh, go.mod, Cargo.toml, and a test script in package.json other
+# than the placeholder npm init writes. Both are "" when there is none.
+nomap_entry_point() {
+    local mode
+    NOMAP_ENTRY=""
+    NOMAP_ENTRY_FROM=""
+    if [ -n "$(nomap_mode Makefile)" ] \
+        && git -C "$ROOT" show "$MB:Makefile" \
+            | grep -Eq '^([^[:space:]:#=]+[[:space:]]+)*test([[:space:]]+[^[:space:]:#=]+)*[[:space:]]*::?([^=:]|$)'; then
+        NOMAP_ENTRY='["make","test"]'
+        NOMAP_ENTRY_FROM="the test target of Makefile"
+        return 0
+    fi
+    mode=$(nomap_mode scripts/test.sh)
+    if [ -n "$mode" ]; then
+        if [ "$mode" = 100755 ]; then
+            NOMAP_ENTRY='["scripts/test.sh"]'
+        else
+            NOMAP_ENTRY='["bash","scripts/test.sh"]'
+        fi
+        NOMAP_ENTRY_FROM="scripts/test.sh"
+        return 0
+    fi
+    if [ -n "$(nomap_mode go.mod)" ]; then
+        NOMAP_ENTRY='["go","test","./..."]'
+        NOMAP_ENTRY_FROM="go.mod"
+        return 0
+    fi
+    if [ -n "$(nomap_mode Cargo.toml)" ]; then
+        NOMAP_ENTRY='["cargo","test"]'
+        NOMAP_ENTRY_FROM="Cargo.toml"
+        return 0
+    fi
+    if [ -n "$(nomap_mode package.json)" ] \
+        && git -C "$ROOT" show "$MB:package.json" \
+            | jq -R -s -e '(try fromjson catch null) | (.scripts.test | type) == "string" and (.scripts.test | test("no test specified") | not)' >/dev/null; then
+        NOMAP_ENTRY='["npm","test"]'
+        NOMAP_ENTRY_FROM="the test script of package.json"
+        return 0
+    fi
+    return 0
+}
+
+# nomap_map <argv>: a map whose one command, ENTRY_ID, runs <argv> as the
+# default for every changed path. The library builds it, since the map's
+# schema is the library's alone.
+nomap_map() {
+    verification_map_single "$ENTRY_ID" "$1"
+}
+
+# plan_nomap <why>: the three cases, for a plan with no map or a map that
+# selects nothing (<why> says which). With zero_checks recorded (PLAN_ZERO=1)
+# the head already got no hosted checks, so the hosted case is skipped.
+plan_nomap() {
+    local why=$1
+    if [ "$PLAN_ZERO" -eq 1 ]; then
+        why="$why, and the head got no hosted checks after the start window ($ZERO_KEY)"
+    else
+        nomap_workflow
+        if [ -n "$NOMAP_WF" ]; then
+            PLAN_RES=hosted-ci
+            PLAN_REASON=$NOMAP_HOSTED_REASON
+            PLAN_WORKFLOW=$NOMAP_WF
+            return 0
+        fi
+        why="$why, and no pull-request workflow at the merge-base reaches the change"
+    fi
+    nomap_entry_point
+    if [ -n "$NOMAP_ENTRY" ]; then
+        PLAN_RES=local
+        PLAN_REASON="$why: the repository's own test entry point runs here, from $NOMAP_ENTRY_FROM: $(printf '%s' "$NOMAP_ENTRY" | jq -r 'join(" ")')"
+        PLAN_ENTRY=$(jq -nc --arg id "$ENTRY_ID" --argjson argv "$NOMAP_ENTRY" --arg from "$NOMAP_ENTRY_FROM" \
+            '{id: $id, argv: $argv, from: $from}')
+        PLAN_STARTED=$(jq -nc --arg id "$ENTRY_ID" '[{check: $id, id: $id, hosted: []}]')
+        return 0
+    fi
+    PLAN_RES=none
+    PLAN_REASON="$why, and the repository has no test entry point: nothing verifies this change"
+    PLAN_NOTICE=$NONE_NOTICE
+}
+
 # plan_local <reason>: resolve to local, for the reason given.
 plan_local() {
     PLAN_RES=local
     PLAN_REASON=$1
 }
 
-# plan_decide: sets PLAN_RES, PLAN_REASON, PLAN_STARTED and PLAN_CARRIED. Every
+# plan_decide: sets PLAN_RES, PLAN_REASON, PLAN_STARTED and PLAN_CARRIED, and
+# for a repository with no map PLAN_WORKFLOW, PLAN_ENTRY or PLAN_NOTICE. Every
 # question it can't answer resolves to local, which runs the map and reports
 # the cause there; only a koto read that fails is exit 2.
 plan_decide() {
     local rc dirty map_entry err classes risky planner started untwinned
     PLAN_STARTED="[]"
     PLAN_CARRIED="[]"
+    koto context exists "$SESSION" "$ZERO_KEY"
+    rc=$?
+    case "$rc" in
+        0) PLAN_ZERO=1 ;;
+        1) PLAN_ZERO=0 ;;
+        *) die "koto context exists $SESSION $ZERO_KEY exited $rc" ;;
+    esac
     if [ -n "$SHARED_BRANCH" ]; then
         plan_local "a step on the shared branch $SHARED_BRANCH verifies locally: its pull request is /execute's, and this run never reaches ci_monitor to re-check a twin"
         return 0
@@ -1590,7 +1937,7 @@ plan_decide() {
     map_entry=$(git -C "$ROOT" ls-tree "$MB" -- "$MAP_PATH") \
         || { plan_local "$MAP_PATH could not be listed at the merge-base $MB"; return 0; }
     if [ -z "$map_entry" ]; then
-        plan_local "no $MAP_PATH at the merge-base $MB"
+        plan_nomap "no $MAP_PATH at the merge-base $MB"
         return 0
     fi
     MAP_JSON=$(git -C "$ROOT" show "$MB:$MAP_PATH") \
@@ -1609,11 +1956,15 @@ plan_decide() {
         return 0
     fi
     if [ "$(printf '%s' "$SELECTION" | jq '.invocations | length')" -eq 0 ]; then
-        plan_local "the map selects nothing for this change"
+        plan_nomap "the map selects nothing for this change"
         return 0
     fi
     if [ -n "$(printf '%s' "$SELECTION" | jq -r '.attended | join(", ")')" ]; then
         plan_local "a selected command is marked unattended: false"
+        return 0
+    fi
+    if [ "$PLAN_ZERO" -eq 1 ]; then
+        plan_local "the head got no hosted checks after the start window ($ZERO_KEY), so the commands the map selects run here"
         return 0
     fi
 
@@ -1681,19 +2032,39 @@ if [ "$MODE" = --plan ]; then
     esac
     PLAN_RES=local
     PLAN_REASON=""
+    PLAN_ZERO=0
+    PLAN_WORKFLOW=""
+    PLAN_ENTRY=null
+    PLAN_NOTICE=""
     plan_decide
     PLAN_TMP=$(mktemp "${TMPDIR:-/tmp}/run-verification-plan.XXXXXX") || die "could not create a temporary file"
     trap 'rm -f "$PLAN_TMP"' EXIT
+    # The fields a repository with no map adds appear only when set, so a
+    # record with a map reads as it always has.
     jq -n --arg schema "$PLAN_SCHEMA" --arg head "$HEAD_SHA" --arg mb "$MB" --arg res "$PLAN_RES" \
         --arg reason "$PLAN_REASON" --argjson started "$PLAN_STARTED" --argjson carried "$PLAN_CARRIED" \
-        --arg at "$(now_iso)" \
+        --arg at "$(now_iso)" --arg workflow "$PLAN_WORKFLOW" --argjson entry "$PLAN_ENTRY" \
+        --arg notice "$PLAN_NOTICE" --argjson zero "$PLAN_ZERO" \
         '{schema: $schema, head: $head, merge_base: $mb, resolution: $res, reason: $reason,
-          started: $started, carried: $carried, decided_at: $at}' > "$PLAN_TMP" \
+          started: $started, carried: $carried, decided_at: $at}
+         + (if $workflow != "" then {workflow: $workflow} else {} end)
+         + (if $entry != null then {entry_point: $entry} else {} end)
+         + (if $notice != "" then {notice: $notice} else {} end)
+         + (if $zero == 1 then {zero_checks: true} else {} end)' > "$PLAN_TMP" \
         || die "could not build the $PLAN_KEY record"
     koto context add "$SESSION" "$PLAN_KEY" --from-file "$PLAN_TMP" >/dev/null \
         || die "could not write $PLAN_KEY for session $SESSION"
     printf '%s: %s\n' "$PLAN_RES" "$PLAN_REASON"
-    [ "$PLAN_RES" = hosted-ci ] && exit 0
+    case "$PLAN_RES" in
+        hosted-ci) exit 0 ;;
+        none)
+            # Said when the plan runs, before anything else: the one case in
+            # which nothing verifies the change.
+            printf '%s\n' "$PLAN_NOTICE"
+            printf '%s\n' "$PLAN_NOTICE" >&2
+            exit 3
+            ;;
+    esac
     exit 1
 fi
 
@@ -1717,16 +2088,156 @@ plan_hosted() {
 }
 
 if [ "$MODE" = --resolved ]; then
+    # plan_hosted read the record in this shell (and died on a koto failure),
+    # so CTX_PRESENT and CTX_VALUE are its read when it returns 1.
     if plan_hosted; then
         echo hosted-ci
+    elif ctx_malformed; then
+        die "$PLAN_KEY for session $SESSION is not one JSON object"
+    elif [ "$CTX_PRESENT" -eq 1 ] \
+        && [ "$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" then .resolution // "" else "" end')" = none ]; then
+        echo none
     else
         echo local
     fi
     exit 0
 fi
 
+# --deferral: the reason verification_deferred records for an auto run, from
+# the plan's record (see the header). Exit 0 hosted twins, 4 hosted CI with no
+# map, 3 none, 1 no hosted or none record, which it then writes as hosted CI
+# with UNDECIDED_REASON, 2 koto could not answer.
+if [ "$MODE" = --deferral ]; then
+    # Read in this shell, never in a command substitution: a die there would
+    # end only the subshell, and a koto failure would read as no record and
+    # be written over.
+    command -v koto >/dev/null || die "koto is not on PATH"
+    ctx_read "$PLAN_KEY" || die "could not read $PLAN_KEY for session $SESSION"
+    # A broken record is never written over as undecided: that would hide it.
+    ctx_malformed && die "$PLAN_KEY for session $SESSION is not one JSON object; nothing was written"
+    RES=""
+    REASON_NOW=""
+    if [ "$CTX_PRESENT" -eq 1 ]; then
+        RES=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.resolution | type) == "string" then .resolution else "" end')
+        REASON_NOW=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.reason | type) == "string" then .reason else "" end')
+    fi
+    case "$RES" in
+        hosted-ci)
+            echo "hosted-ci: $REASON_NOW"
+            [ "$REASON_NOW" = "$NOMAP_HOSTED_REASON" ] && exit 4
+            [ "$REASON_NOW" = "$UNDECIDED_REASON" ] && exit 1
+            exit 0
+            ;;
+        none)
+            echo "none: $REASON_NOW"
+            exit 3
+            ;;
+    esac
+    # The plan stopped before it recorded a hosted or none resolution (exit 2,
+    # or koto killed it, -1), so it never said what verifies this run. It
+    # defers like any other doubt: the record says hosted CI, so --resolved,
+    # the deferral record gate and the zero-checks edge read it as they read a
+    # hosted plan, and a head that then gets no checks comes back to plan.
+    DEF_TMP=$(mktemp "${TMPDIR:-/tmp}/run-verification-plan.XXXXXX") || die "could not create a temporary file"
+    trap 'rm -f "$DEF_TMP"' EXIT
+    jq -n --arg schema "$PLAN_SCHEMA" --arg head "$HEAD_SHA" --arg mb "$MB" --arg reason "$UNDECIDED_REASON" \
+        --arg was "$RES" --arg at "$(now_iso)" \
+        '{schema: $schema, head: $head, merge_base: $mb, resolution: "hosted-ci", reason: $reason,
+          started: [], carried: [], decided_at: $at, undecided: true}
+         + (if $was != "" then {replaced: $was} else {} end)' > "$DEF_TMP" \
+        || die "could not build the $PLAN_KEY record"
+    koto context add "$SESSION" "$PLAN_KEY" --from-file "$DEF_TMP" >/dev/null \
+        || die "could not write $PLAN_KEY for session $SESSION"
+    echo "hosted-ci: $UNDECIDED_REASON"
+    exit 1
+fi
+
+# --zero-checks: ci_monitor's zero-checks edge (see the header). Exit 3 sends
+# the run back to verification_plan, 5 lets it past ci_monitor with nothing
+# hosted to wait on, and 0 is every other answer, a failed read included, so
+# the edges the agent submits on stay open.
+if [ "$MODE" = --zero-checks ]; then
+    case "$ZERO_WINDOW" in
+        ''|*[!0-9]*) die "SHIRABE_ZERO_CHECKS_WINDOW [$ZERO_WINDOW] is not a number of seconds" ;;
+    esac
+    command -v koto >/dev/null || { echo "run-verification: koto is not on PATH" >&2; exit 0; }
+    ctx_read "$PLAN_KEY" || { echo "run-verification: could not read $PLAN_KEY" >&2; exit 0; }
+    if ctx_malformed; then
+        echo "run-verification: $PLAN_KEY is not one JSON object, so the zero-checks edge does not route" >&2
+        exit 0
+    fi
+    RES=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.resolution | type) == "string" then .resolution else "" end')
+    ENTRY=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.entry_point | type) == "object" then "yes" else "" end')
+    koto context exists "$SESSION" "$ZERO_KEY"
+    rc=$?
+    case "$rc" in
+        0) ZERO_SET=1 ;;
+        1) ZERO_SET=0 ;;
+        *) echo "run-verification: koto context exists $SESSION $ZERO_KEY exited $rc" >&2; exit 0 ;;
+    esac
+    ROUTE=0
+    if [ "$RES" = hosted-ci ] && [ "$ZERO_SET" -eq 0 ]; then
+        ROUTE=3
+    elif [ "$RES" = none ]; then
+        ROUTE=5
+    elif [ "$RES" = local ] && { [ "$ZERO_SET" -eq 1 ] || [ -n "$ENTRY" ]; }; then
+        ROUTE=5
+    fi
+    # Nothing to route on: no read of the checks at all.
+    [ "$ROUTE" -ne 0 ] || exit 0
+    BRANCH=$(git -C "$ROOT" rev-parse --abbrev-ref HEAD) || exit 0
+    PR=$(gh pr list --head "$BRANCH" --json number --jq '.[0].number // empty') || exit 0
+    [ -n "$PR" ] || exit 0
+    ZC_TMP=$(mktemp -d "${TMPDIR:-/tmp}/run-verification-zero.XXXXXX") || exit 0
+    trap 'rm -rf "$ZC_TMP"' EXIT
+    # gh answers an empty rollup with a `no checks reported` error, not `[]`;
+    # an empty list is read the same way (ci-none-declared.sh reads it so too).
+    if "$HERE/pr-checks.sh" "$PR" --json bucket </dev/null >"$ZC_TMP/checks" 2>"$ZC_TMP/err"; then
+        COUNT=$(jq -R -s -r '(try fromjson catch null) | if type == "array" then length else "" end' "$ZC_TMP/checks")
+    elif grep -q 'no checks reported' "$ZC_TMP/err"; then
+        COUNT=0
+    else
+        echo "run-verification: could not read the checks of #$PR: $(head -n 1 "$ZC_TMP/err")" >&2
+        exit 0
+    fi
+    case "$COUNT" in
+        0) ;;
+        ''|*[!0-9]*) echo "run-verification: the checks of #$PR did not read as a list" >&2; exit 0 ;;
+        *) exit 0 ;;
+    esac
+    # The start window runs from the first read that found no checks at this
+    # head: GitHub creates the check suites a little after a push.
+    NOW=$(date +%s)
+    ctx_read "$ZERO_SEEN_KEY" || { echo "run-verification: could not read $ZERO_SEEN_KEY" >&2; exit 0; }
+    ctx_malformed && echo "run-verification: $ZERO_SEEN_KEY is not one JSON object; it is recorded again" >&2
+    SEEN_AT=$(printf '%s' "$CTX_VALUE" | jq -R -s -r --arg h "$HEAD_SHA" \
+        '(try fromjson catch null) | if type == "object" and .head == $h and (.at | type) == "number" then .at else "" end')
+    if [ -z "$SEEN_AT" ]; then
+        jq -n --arg h "$HEAD_SHA" --argjson at "$NOW" '{head: $h, at: $at}' > "$ZC_TMP/seen" \
+            && koto context add "$SESSION" "$ZERO_SEEN_KEY" --from-file "$ZC_TMP/seen" >/dev/null \
+            || echo "run-verification: could not record $ZERO_SEEN_KEY" >&2
+        echo "no checks yet on $HEAD_SHA; the start window of ${ZERO_WINDOW}s runs from now"
+        exit 0
+    fi
+    if [ $((NOW - SEEN_AT)) -lt "$ZERO_WINDOW" ]; then
+        echo "no checks yet on $HEAD_SHA, $((NOW - SEEN_AT))s into the start window of ${ZERO_WINDOW}s"
+        exit 0
+    fi
+    echo "no hosted checks on $HEAD_SHA after the start window of ${ZERO_WINDOW}s (resolution $RES)"
+    exit "$ROUTE"
+fi
+
 if [ "$MODE" = --twins ]; then
     plan_hosted || exit 0
+    # A hosted record that started no command has no twin to lose: the
+    # no-map hosted case (a pull-request workflow reaches the change) and an
+    # undecided plan both record started: []. Reading the default branch's
+    # map here would find none in a repository without one and send the run
+    # back to local verification, which is the route those records exist to
+    # avoid.
+    N_STARTED=$(printf '%s' "$CTX_VALUE" | jq -r '.started // [] | length') \
+        || die "could not read the started commands from $PLAN_KEY"
+    [ "$N_STARTED" -gt 0 ] || exit 0
     # The current default branch, fetched first when it is a remote-tracking
     # ref, so a twin removed on the remote since the run began is seen.
     case "$BASE_RESOLVED" in
@@ -1992,26 +2503,43 @@ fi
 # 3. The map, from the merge-base.
 # ls-tree prints nothing for an absent path and exits 0, so absence is read
 # from its output and a failure from its status, with git's message intact.
+#    With no map, or a map that selects nothing, the repository's own test
+#    entry point runs in its place, as a one-command map (start_nomap); only
+#    a repository with neither settles no-map.
+CHANGED=$(git -C "$ROOT" diff --name-only -z "$MB..HEAD" | jq -Rs 'split("\u0000") | map(select(length > 0))') \
+    || die "could not list the changed paths"
+start_nomap() {
+    nomap_entry_point
+    if [ -z "$NOMAP_ENTRY" ]; then
+        settle no-map "$1, and no test entry point at the merge-base (a Makefile test target, scripts/test.sh, go.mod, Cargo.toml, or a package.json test script)"
+    fi
+    MAP_JSON=$(nomap_map "$NOMAP_ENTRY") || die "could not build the entry point's map"
+    SELECTION=$(verification_map_select "$MAP_JSON" "$CHANGED") \
+        || die "the selection program failed on the entry point's map"
+    if [ "$(printf '%s' "$SELECTION" | jq '.invocations | length')" -eq 0 ]; then
+        settle no-map "$1, and the change has no paths for the test entry point to run on"
+    fi
+    echo "run-verification: $1: running the repository's own test entry point, from $NOMAP_ENTRY_FROM: $(printf '%s' "$NOMAP_ENTRY" | jq -r 'join(" ")')" >&2
+}
 MAP_ENTRY=$(git -C "$ROOT" ls-tree "$MB" -- "$MAP_PATH") \
     || die "could not list $MAP_PATH at $MB"
 if [ -z "$MAP_ENTRY" ]; then
-    settle no-map "no $MAP_PATH at the merge-base $MB"
+    start_nomap "no $MAP_PATH at the merge-base $MB"
+else
+    MAP_JSON=$(git -C "$ROOT" show "$MB:$MAP_PATH") || die "could not read $MAP_PATH at $MB"
+    if ! printf '%s' "$MAP_JSON" | jq -se 'length == 1' >/dev/null; then
+        settle bad-map "$MAP_PATH at $MB is not one valid JSON value"
+    fi
+    SELECTION=$(verification_map_select "$MAP_JSON" "$CHANGED") \
+        || die "the selection program failed"
+    ERR=$(printf '%s' "$SELECTION" | jq -r '.error // empty')
+    [ -z "$ERR" ] || settle bad-map "$ERR"
+    if [ "$(printf '%s' "$SELECTION" | jq '.invocations | length')" -eq 0 ]; then
+        start_nomap "the map selects nothing for this change"
+    fi
 fi
-MAP_JSON=$(git -C "$ROOT" show "$MB:$MAP_PATH") || die "could not read $MAP_PATH at $MB"
-CHANGED=$(git -C "$ROOT" diff --name-only -z "$MB..HEAD" | jq -Rs 'split("\u0000") | map(select(length > 0))') \
-    || die "could not list the changed paths"
-if ! printf '%s' "$MAP_JSON" | jq -se 'length == 1' >/dev/null; then
-    settle bad-map "$MAP_PATH at $MB is not one valid JSON value"
-fi
-SELECTION=$(verification_map_select "$MAP_JSON" "$CHANGED") \
-    || die "the selection program failed"
-ERR=$(printf '%s' "$SELECTION" | jq -r '.error // empty')
-[ -z "$ERR" ] || settle bad-map "$ERR"
 
 # 4. What to run.
-if [ "$(printf '%s' "$SELECTION" | jq '.invocations | length')" -eq 0 ]; then
-    settle no-map "the map selects nothing for this change"
-fi
 ATTENDED=$(printf '%s' "$SELECTION" | jq -r '.attended | join(", ")')
 if [ -n "$ATTENDED" ]; then
     settle attended "commands marked unattended: false need a person: $ATTENDED" \

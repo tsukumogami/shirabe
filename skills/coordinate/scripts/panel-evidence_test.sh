@@ -4,7 +4,9 @@
 # first rule the round breaks, and never a pull request body.
 #
 # Covers: a well-formed round (a failing seat still ok); each malformed reason
-# in its order; stdin and a file argument; a body with a Review panel table
+# in its order; the optional level (each code level and jury ok and echoed, no
+# key without one, a non-string or unknown level malformed) and the jury table
+# --jury reads; stdin and a file argument; a body with a Review panel table
 # read as a round (shape) and refused without --round (usage); an unreadable
 # file and usage.
 #
@@ -62,6 +64,30 @@ eq "an uppercase reviewed head: head" "malformed head 1" "$(rreason "$(round ABC
 eq "seat rules run before round rules" "malformed verdict 2" "$(rreason "$(round "$H" "$S1" architect:sonnet:agent-a1:ok)")"
 eq "one Seat twice, without case: seat-repeated" "malformed seat-repeated 0" "$(rreason "$(round "$H" "$S1" Architect:sonnet:agent-a2:pass "$S3")")"
 eq "one Run twice: run-repeated (the niwa#346 case)" "malformed run-repeated 0" "$(rreason "$(round "$H" "$S1" maintainer:sonnet:agent-a1:pass "$S3")")"
+
+echo "== level =="
+# leveled <level-json> <round>: the round with a top-level level.
+leveled() { printf '%s' "$2" | jq -c --argjson l "$1" '. + {level: $l}'; }
+OUT=$(rparse "$(leveled '"jury:design"' "$(round "$H" architecture:opus:agent-a1:pass security:opus:agent-a2:pass)")")
+eq "a two-seat jury:design round parses ok" "ok 2 jury:design" "$(field "$OUT" '"\(.status) \(.count) \(.level)"')"
+OUT=$(rparse "$(round "$H" "$S1" "$S2" "$S3")")
+eq "a round with no level prints no level key" false "$(field "$OUT" 'has("level")')"
+for L in light standard full jury:brief jury:prd; do
+    eq "level $L is ok" "ok $L" "$(field "$(rparse "$(leveled "\"$L\"" "$(round "$H" "$S1")")")" '"\(.status) \(.level)"')"
+done
+eq "a non-string level: level" "malformed level 0" "$(rreason "$(leveled 2 "$(round "$H" "$S1")")")"
+eq "a null level, written out, reads as none" ok "$(field "$(rparse "$(leveled null "$(round "$H" "$S1")")")" .status)"
+eq "a jury the table doesn't name (jury:plan): level" "malformed level 0" "$(rreason "$(leveled '"jury:plan"' "$(round "$H" "$S1" "$S2")")")"
+eq "a level case-folded differently (Jury:Design): level" "malformed level 0" "$(rreason "$(leveled '"Jury:Design"' "$(round "$H" "$S1" "$S2")")")"
+eq "seat rules run before the level" "malformed verdict 1" "$(rreason "$(leveled '"jury:plan"' "$(round "$H" architect:sonnet:agent-a1:ok)")")"
+
+echo "== the jury table =="
+eq "--jury jury:design: two seats, design documents" '2 ^docs/designs/design-[^/]*\.md$' "$(bash "$PE" --jury jury:design | jq -r '"\(.size) \(.documents)"')"
+eq "--jury jury:brief: one seat" 1 "$(bash "$PE" --jury jury:brief | jq -r .size)"
+eq "--jury jury:prd: three seats" 3 "$(bash "$PE" --jury jury:prd | jq -r .size)"
+OUT=$(bash "$PE" --jury light); eq "--jury on a code level: exit 1, nothing printed" "1 " "$? $OUT"
+OUT=$(bash "$PE" --jury jury:plan); eq "--jury on an unknown jury: exit 1" "1 " "$? $OUT"
+bash "$PE" --jury >/dev/null 2>&1; eq "--jury with no level: exit 64" 64 $?
 
 echo "== a body is not a round =="
 TABLE=$(printf 'Part one.\n\n---\n\n## Review panel\n\n| Seat | Model | Run | Verdict | Reviewed head |\n|---|---|---|---|---|\n| architect | sonnet | agent-a1 | pass | %s |\n| maintainer | sonnet | agent-a2 | pass | %s |\n| pragmatic | sonnet | agent-a3 | pass | %s |\n' "$H" "$H" "$H")
