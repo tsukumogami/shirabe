@@ -448,8 +448,9 @@ capitalized word, so `myInternal`, `internalNotes` and `MyINTERNALPlan`
 name it too, while `internally` and `internals` don't.
 It's a best effort, not a guarantee: free text is whatever an agent
 wrote, and a name can be spelled in ways no matcher catches. An HTML
-entity (`&#105;nternal`), percent-encoding (`%69nternal`) or a name split
-across two cells all stay printable ASCII and aren't caught. Keep
+entity (`&#105;nternal`), percent-encoding (`%69nternal`), an all-capitals
+join (`MYINTERNAL`) or a name split across two cells all stay printable
+ASCII and aren't caught. Keep
 anything that must not leak out of free-text cells.
 
 A withheld fact isn't unreadable. A holdings read that failed behind a
