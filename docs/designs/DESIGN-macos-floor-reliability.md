@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   The macOS floor workflow judges itself from inside the run and treats any
   job that didn't succeed as a failed suite, so a job that never got a
@@ -27,7 +27,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
