@@ -11,8 +11,9 @@
 //! public repositories, and its `verified_head`s then read `withheld` too.
 //! A shown dispatcher's `verified_head` reads `withheld` unless it is plain
 //! hex. A free-text cell that names something not public, or holds a
-//! control or escape character, reads `withheld`. A withheld fact keeps the
-//! time and source of the public row that refers to it, and is never null.
+//! control, escape or format character, reads `withheld`. A withheld fact
+//! keeps the time and source of the public row that refers to it, and is
+//! never null.
 //!
 //! `Published`'s field is private to this module, so building one anywhere
 //! else doesn't compile:
@@ -444,12 +445,12 @@ fn public_pull_request(entry: PrEntry, dispatcher_withheld: bool) -> PrEntry {
 }
 
 /// The free-text check, a best effort. A cell whose raw value holds a
-/// control or escape character other than a tab reads `withheld` outright,
-/// since the document prints the value as written and the match below
-/// reads it stripped (see [`has_control`]). Otherwise a cell reads
-/// `withheld` when it names, after removing zero-width and bidirectional
-/// characters, folding fullwidth forms and folding ASCII case, a session
-/// the read touched that isn't a public row's own, a withheld row's unit,
+/// control, escape or format character other than a tab, or a line or
+/// paragraph separator, reads `withheld` outright, since the document
+/// prints the value as written and the match below reads it stripped (see
+/// [`has_control`]). Otherwise a cell reads `withheld` when it names, after
+/// folding fullwidth forms and folding ASCII case, a session the read
+/// touched that isn't a public row's own, a withheld row's unit,
 /// branch or pull request, a repository not on the public list
 /// (`owner/repo`, `owner/repo#n` or a `github.com` link), the bare name of
 /// a repository on the private list, a link on any other host, or a
@@ -501,10 +502,11 @@ impl<'a> FreeText<'a> {
     }
 
     /// Whether `text` names something a public document withholds. Text
-    /// holding a control or escape character always does: the check reads
-    /// it folded, with whole escape sequences stripped, while the document
-    /// prints it as written, so a payload could name what the check never
-    /// saw. See [`has_control`].
+    /// holding a control, escape or format character always does: the check
+    /// reads it folded, with whole escape sequences and invisible characters
+    /// stripped, while the document prints it as written, so a payload or a
+    /// run of tag characters could name what the check never saw. See
+    /// [`has_control`].
     fn names_withheld(&self, text: &str) -> bool {
         if has_control(text) {
             return true;
