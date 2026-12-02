@@ -128,6 +128,7 @@ case "$name:$1:$2" in
     niwa:list:*) key=niwa-list ;;
     koto:request:get) key=koto-request ;;
     koto:decisions:history) key=koto-history ;;
+    koto:decisions:content) key=koto-content ;;
     board-verdict.sh:*) key=board ;;
     deferral-check.sh:*) key=deferral ;;
     *) echo "stub: unexpected call: $name $*" >&2; exit 99 ;;
@@ -428,6 +429,67 @@ fail_with koto-history 1 2 '{"code":"decision_not_found"}'
 expect "a read koto refuses is unknown" '.status == "not_verified" and .reason == "koto could not read the question"' "$(run question --identity "$QID")"
 new_case question-bad
 expect "an identity that isn't one reaches no command" '.status == "not_verified"' "$(run question --identity '../x/1')"
+[ -s "$CASE/log" ] && bad "  ... making no call" "$(cat "$CASE/log")" || ok "  ... making no call"
+new_case question-no-wording
+serve koto-history 1 "{\"identity\":\"$QID\",\"open\":true}"
+expect "a question read carries no wording" '.status == "ok" and (has("wording") | not)' "$(run question --identity "$QID")"
+grep -q '^koto decisions content' "$CASE/log" && bad "  ... and reads no content" "$(cat "$CASE/log")" || ok "  ... and reads no content"
+
+echo "== escalated (shirabe#2333) =="
+OPEN_H="{\"identity\":\"$QID\",\"open\":true}"
+OPTS='{"context":"c","problem":"p","ask":"a","question":"q","options":[{"label":"keep","reason":"it is cheap"},{"label":"drop","reason":"x"}],"ground":"g","waiting":[],"label":"flag"}'
+new_case escalated-options
+serve koto-history 1 "$OPEN_H"
+serve koto-content 1 "$OPTS"
+expect "an open question with options reads koto's recommendation and its reason" \
+    '.kind == "question" and .status == "ok" and .open == true and .wording == {recommendation: "keep", reason: "it is cheap"}' "$(run escalated --identity "$QID")"
+[ "$(cat "$CASE/log")" = "$(printf 'koto decisions history %s\nkoto decisions content read %s' "$QID" "$QID")" ] \
+    && ok "  ... with one history read, then one content read" || bad "  ... with one history read, then one content read" "$(cat "$CASE/log")"
+new_case escalated-need
+serve koto-history 1 "$OPEN_H"
+serve koto-content 1 '{"question":"q","need":"credential","needed":"NPM_TOKEN for\nthe publish job","label":"npm"}'
+expect "a question that states a need reads the need, on one line" \
+    '.wording == {need: "credential", needed: "NPM_TOKEN for the publish job"}' "$(run escalated --identity "$QID")"
+for o in answered withdrawn; do
+    new_case "escalated-$o"
+    serve koto-history 1 "{\"identity\":\"$QID\",\"open\":false,\"answer\":{\"session\":\"s\",\"id\":3,\"outcome\":\"$o\",\"text\":\"x\"}}"
+    serve koto-content 1 "$OPTS"
+    expect "a question closed as $o reads closed, with no wording" ".status == \"ok\" and .open == false and .outcome == \"$o\" and .wording == null" "$(run escalated --identity "$QID")"
+    grep -q '^koto decisions content' "$CASE/log" && bad "  ... and no content read" "$(cat "$CASE/log")" || ok "  ... and no content read"
+done
+new_case escalated-hash
+serve koto-history 1 "$OPEN_H"
+serve koto-content 1 '{"options":[{"label":"rebase onto 0123abcd","reason":"the base moved"},{"label":"merge","reason":"x"}]}'
+expect "hash-shaped content gives no wording, and the question still reads open" '.status == "ok" and .open == true and .wording == null' "$(run escalated --identity "$QID")"
+new_case escalated-hash-reason
+serve koto-history 1 "$OPEN_H"
+serve koto-content 1 '{"options":[{"label":"keep","reason":"it is at 0123456789abcdef0123456789abcdef01234567"},{"label":"merge","reason":"x"}]}'
+expect "  ... in a reason too" '.wording == null' "$(run escalated --identity "$QID")"
+new_case escalated-content-fails
+serve koto-history 1 "$OPEN_H"
+fail_with koto-content 1 4 '{"code":"decision_not_found"}'
+expect "a content read koto refuses gives no wording, not a refusal" '.status == "ok" and .open == true and .wording == null' "$(run escalated --identity "$QID")"
+new_case escalated-content-slow
+serve koto-history 1 "$OPEN_H"
+serve koto-content 1 "$OPTS"
+echo 4 > "$CASE/koto-content.sleep.1"
+expect "a content read past its deadline gives no wording" '.status == "ok" and .open == true and .wording == null' "$(DL=1 run escalated --identity "$QID")"
+for junk in 'not json' '[1,2]' '{"options":[]}' '{"options":[{"label":"","reason":"r"},{"label":"b","reason":"s"}]}' '{"need":"credential"}' "$OPTS $OPTS"; do
+    new_case escalated-junk
+    serve koto-history 1 "$OPEN_H"
+    serve koto-content 1 "$junk"
+    expect "content that isn't a question's gives no wording: [${junk:0:40}]" '.status == "ok" and .wording == null' "$(run escalated --identity "$QID")"
+done
+new_case escalated-history-fails
+fail_with koto-history 1 2 '{"code":"decision_not_found"}'
+expect "a history read koto refuses is unknown, as for question" '.kind == "question" and .status == "not_verified" and .reason == "koto could not read the question"' "$(run escalated --identity "$QID")"
+grep -q '^koto decisions content' "$CASE/log" && bad "  ... and reads no content" "$(cat "$CASE/log")" || ok "  ... and reads no content"
+new_case escalated-history-slow
+serve koto-history 1 "$OPEN_H"
+echo 4 > "$CASE/koto-history.sleep.1"
+expect "a history read past its deadline is unknown" '.status == "not_verified" and .reason == "timed out after 1s"' "$(DL=1 run escalated --identity "$QID")"
+new_case escalated-bad
+expect "an identity that isn't one reaches no command" '.status == "not_verified"' "$(run escalated --identity '-x/000000000001')"
 [ -s "$CASE/log" ] && bad "  ... making no call" "$(cat "$CASE/log")" || ok "  ... making no call"
 
 echo "== inventory =="
@@ -1062,7 +1124,7 @@ echo "== read-only =="
 ALL="$T/all.log"
 cat "$T"/case-*/log > "$ALL"
 [ "$(wc -l < "$ALL" | tr -d ' ')" -gt 40 ] && ok "the read-only check sees every case's calls" || bad "the read-only check sees every case's calls"
-ALLOW='^(gh pr view [0-9]+ --repo [^ ]+ --json [a-zA-Z,]+|gh pr list --repo [^ ]+ --head [^ ]+ --state all --json [a-z,]+|gh issue view [0-9]+ --repo [^ ]+ --json [a-z]+|gh api repos/[^ ]+ --jq .*|gh api repos/[^ ]+ --paginate --jq .*|gh api --method GET repos/[^ ]+|gh auth git-credential get|board-verdict\.sh --repo [^ ]+ --sha [0-9a-f]{40} --base [^ ]+|deferral-check\.sh --row-file [^ ]+ --run-start [^ ]+( --chain-start [^ ]+)?|niwa list --json|koto request get [a-z0-9_-]+|koto decisions history [A-Za-z0-9][A-Za-z0-9._-]*/[0-9]{12}|git --no-optional-locks -c core\.fsmonitor= -c core\.hooksPath=/dev/null -c protocol\.allow=never (-C / -c protocol\.https\.allow=always -c protocol\.file\.allow=always -c core\.askPass= -c credential\.interactive=false -c credential\.helper= -c credential\.https://github\.com\.helper= -c credential\.helper=!gh auth git-credential ls-remote --symref https://github\.com/[^ ]+\.git( refs/heads/[^ ]+)?|-C [^ ]+ (config --get remote\.origin\.url|rev-parse --path-format=absolute --git-common-dir --show-toplevel|cat-file --batch-check=.*|cat-file -e [0-9a-f]{40}\^\{commit\}|symbolic-ref -q HEAD|rev-parse --verify --quiet .*|rev-list --stdin --count|rev-list --walk-reflogs --count refs/stash|merge-base [0-9a-f]{40} [0-9a-f]{40}|diff --name-only -z [0-9a-f]{40} [0-9a-f]{40}|for-each-ref refs/heads refs/tags --format=.*|ls-files -z -s -v|hash-object --no-filters --stdin|ls-files -z --others --exclude-standard|ls-tree -r -z --full-tree HEAD|hash-object --no-filters --stdin-paths|worktree list --porcelain)))$'
+ALLOW='^(gh pr view [0-9]+ --repo [^ ]+ --json [a-zA-Z,]+|gh pr list --repo [^ ]+ --head [^ ]+ --state all --json [a-z,]+|gh issue view [0-9]+ --repo [^ ]+ --json [a-z]+|gh api repos/[^ ]+ --jq .*|gh api repos/[^ ]+ --paginate --jq .*|gh api --method GET repos/[^ ]+|gh auth git-credential get|board-verdict\.sh --repo [^ ]+ --sha [0-9a-f]{40} --base [^ ]+|deferral-check\.sh --row-file [^ ]+ --run-start [^ ]+( --chain-start [^ ]+)?|niwa list --json|koto request get [a-z0-9_-]+|koto decisions history [A-Za-z0-9][A-Za-z0-9._-]*/[0-9]{12}|koto decisions content read [A-Za-z0-9][A-Za-z0-9._-]*/[0-9]{12}|git --no-optional-locks -c core\.fsmonitor= -c core\.hooksPath=/dev/null -c protocol\.allow=never (-C / -c protocol\.https\.allow=always -c protocol\.file\.allow=always -c core\.askPass= -c credential\.interactive=false -c credential\.helper= -c credential\.https://github\.com\.helper= -c credential\.helper=!gh auth git-credential ls-remote --symref https://github\.com/[^ ]+\.git( refs/heads/[^ ]+)?|-C [^ ]+ (config --get remote\.origin\.url|rev-parse --path-format=absolute --git-common-dir --show-toplevel|cat-file --batch-check=.*|cat-file -e [0-9a-f]{40}\^\{commit\}|symbolic-ref -q HEAD|rev-parse --verify --quiet .*|rev-list --stdin --count|rev-list --walk-reflogs --count refs/stash|merge-base [0-9a-f]{40} [0-9a-f]{40}|diff --name-only -z [0-9a-f]{40} [0-9a-f]{40}|for-each-ref refs/heads refs/tags --format=.*|ls-files -z -s -v|hash-object --no-filters --stdin|ls-files -z --others --exclude-standard|ls-tree -r -z --full-tree HEAD|hash-object --no-filters --stdin-paths|worktree list --porcelain)))$'
 off=$(grep -vE "$ALLOW" "$ALL" || true)
 [ -z "$off" ] && ok "every call matches the read allowlist" || bad "every call matches the read allowlist" "$off"
 # --method is allowed only as `--method GET`, the merge check's reads.
