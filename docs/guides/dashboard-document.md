@@ -413,7 +413,10 @@ The verified heads. A withheld dispatcher's `record/holdings` is a withheld
 row's file, so every pull request's `verified_head`, whose only source is
 that file, reads `withheld` with the time and source of its entry's `link`.
 The pull request list's own time is the newest of its entries' times again.
-No part of the head appears in either output.
+No part of the head appears in either output. With the dispatcher shown, a
+head shows only when its whole value is 7 to 64 lowercase hex characters,
+since an agent writes that row too; any other head reads `withheld` the
+same way, and an empty one reads as not recorded.
 
 Free text. A `template`, `state`, `assistant_session_id`, or a document's
 `path` or `status` reads `withheld`, keeping its own time and source, when
@@ -428,11 +431,13 @@ of its path is plain segments of letters, digits and `._~%-`, with no `.`
 or `..` segment and no `/` or `\` in its query or fragment; trailing
 punctuation such as a closing comma or full stop is allowed. A free-text
 cell holding a control or escape character other than a tab (a newline,
-ESC, DEL or a C1 control) reads `withheld` under `--public`, whatever it
-names, because `--json` prints the value as written, escape payloads
-included. Otherwise the match runs after removing zero-width and
-bidirectional characters, folding fullwidth forms and folding ASCII case,
-and looks for whole words. It's a best effort, not a guarantee: free text
+ESC, DEL or a C1 control), a Unicode format character (a soft hyphen, a
+zero-width or bidirectional character, a byte order mark or a tag
+character, among others) or a line or paragraph separator reads `withheld`
+under `--public`, whatever it names, because `--json` prints the value as
+written, escape payloads and invisible characters included. Otherwise the
+match runs after folding fullwidth forms and folding ASCII case, and looks
+for whole words. It's a best effort, not a guarantee: free text
 is whatever an agent wrote, and a name can be spelled in ways no matcher
 catches. Keep anything that must not leak out of free-text cells.
 
