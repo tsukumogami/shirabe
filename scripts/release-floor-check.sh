@@ -85,7 +85,9 @@ fail() { echo "release-floor-check: $*" >&2; exit 1; }
 
 FLOOR_WORKFLOW=macos-floor.yml
 # macos-floor.yml's run-name is "macOS floor on <ref>". Rewording it without
-# this would leave the check finding no run and dispatching at every release.
+# this would leave the check finding no run: it would dispatch one at every
+# release and then wait for a title that never appears.
+# scripts/macos-floor-verdict_test.sh fails when the two differ.
 TITLE_PREFIX="macOS floor on "
 DRY_RUN=${RELEASE_DRY_RUN:-0}
 CONFIRMED=${RELEASE_CONFIRMED_FLOOR:-}

@@ -584,6 +584,26 @@ else
     fail "check-macos-floor-legs.yml: missing path$missing, or no step running this harness"
 fi
 
+# The run's title and the suites job's name are read outside the workflow:
+# the watchdog and scripts/release-floor-check.sh find a run by its title, and
+# the rule finds the job that lists the suites by its name.
+RELEASE_CHECK="$SCRIPT_DIR/release-floor-check.sh"
+WATCHDOG="$SCRIPT_DIR/macos-floor-watchdog.sh"
+if grep -qxF 'run-name: macOS floor on ${{ inputs.ref || github.ref_name }}' "$FLOOR_YML" \
+    && { [ ! -f "$RELEASE_CHECK" ] || grep -qxF 'TITLE_PREFIX="macOS floor on "' "$RELEASE_CHECK"; } \
+    && grep -qxF 'FLOOR_TITLE="macOS floor on main"' "$WATCHDOG"; then
+    pass "macos-floor.yml titles a run \"macOS floor on <ref>\", the title the watchdog and the release check find it by"
+else
+    fail "macos-floor.yml's run-name, the watchdog's title or the release check's TITLE_PREFIX changed without the others"
+fi
+
+if job_block "$FLOOR_YML" suites | grep -q . \
+    && ! job_block "$FLOOR_YML" suites | grep -q "^    name:"; then
+    pass "macos-floor.yml's suites job keeps its id as its name, the name the rule reads"
+else
+    fail "macos-floor.yml has no suites job, or it has a name: of its own"
+fi
+
 echo ""
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]
