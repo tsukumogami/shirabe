@@ -105,3 +105,30 @@ jobs:
       # entry with its own paths, in the change that deletes this file.
       - name: Run the misbehavior reader's tests
         run: bash scripts/misbehavior_test.sh
+
+      # The writer, session and structure suites came in the same way, after
+      # the reader's, and run here on the same terms. The writer's and the
+      # session suite run a real koto, so the project's tools are installed
+      # first, after the guards above so those report whatever happens here.
+      - name: Install tsuku
+        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+
+      - name: Install project tools
+        env:
+          TSUKU_TELEMETRY: "0"
+          # `tsuku install` calls the GitHub API; the token keeps shared
+          # runners from hitting the unauthenticated rate limit.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: tsuku install -y
+
+      - name: Assert koto meets the floor
+        run: bash scripts/assert-koto-floor.sh
+
+      - name: Run the misbehavior writer's tests
+        run: bash scripts/misbehavior-writer_test.sh
+
+      - name: Run the misbehavior session tests
+        run: bash scripts/misbehavior-session_test.sh
+
+      - name: Run the misbehavior structure tests
+        run: bash scripts/misbehavior-structure_test.sh
