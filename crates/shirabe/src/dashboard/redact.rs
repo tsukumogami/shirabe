@@ -522,14 +522,25 @@ fn ends_link(c: char) -> bool {
     c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | '`')
 }
 
-/// Whether folded `text` names a repository that isn't public, or links to
-/// a host other than `github.com`.
+/// Whether folded `text` names a repository that isn't public, links to a
+/// host other than `github.com`, or holds a `github.com` link whose
+/// repository can't be read.
 fn names_non_public_repo(text: &str, lists: &VisibilityLists) -> bool {
     let not_public = |m: Option<RepoMention>| match m {
         Some(RepoMention::Repo(r)) => lists.repo_class(&r) != RepoClass::Public,
         _ => false,
     };
-    // Links first, blanked out of the text the token scan reads.
+    // Links first. The token scan below splits text at `:`, so it would
+    // see a link as `https` and one long `//host/...` token that parses as
+    // no repository and passes: left to the token scan, every link would
+    // be published, whatever it points to. So each `http(s)://` link is
+    // read here as a whole, and then blanked out of the text the token
+    // scan reads, so its pieces aren't read a second time. Every link
+    // either reads as a public `github.com` repository or withholds the
+    // cell: a link to another host, a github.com link to a repository that
+    // isn't public, and a github.com link whose repository can't be read
+    // (`Unparseable`) all withhold it. An unreadable link fails closed here
+    // because blanking it would otherwise hide whatever it names.
     let mut rest = text.to_string();
     for scheme in ["https://", "http://"] {
         while let Some(start) = rest.find(scheme) {
@@ -541,7 +552,12 @@ fn names_non_public_repo(text: &str, lists: &VisibilityLists) -> bool {
                 .split(['/', '?', '#'])
                 .next()
                 .unwrap_or("");
-            if host != "github.com" || not_public(Some(mention_of_link_in_text(link))) {
+            let public = host == "github.com"
+                && match mention_of_link_in_text(link) {
+                    RepoMention::Repo(r) => lists.repo_class(&r) == RepoClass::Public,
+                    RepoMention::Unparseable => false,
+                };
+            if !public {
                 return true;
             }
             rest.replace_range(start..end, &" ".repeat(end - start));

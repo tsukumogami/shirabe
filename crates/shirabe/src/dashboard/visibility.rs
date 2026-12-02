@@ -326,20 +326,58 @@ pub fn mention_of_repo_field(value: &str) -> Option<RepoMention> {
     Some(found.map_or(RepoMention::Unparseable, RepoMention::Repo))
 }
 
+/// Whether `c` may sit in a path segment after `owner/repo` of a link the
+/// free-text check reads: unreserved URL characters and `%`.
+fn is_path_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '~' | '%' | '-')
+}
+
+/// The punctuation prose puts right after a link.
+const TRAILING_PUNCTUATION: [char; 6] = ['.', ',', ';', ':', '!', '?'];
+
+/// Whether a path segment is `.` or `..`, counting a percent-encoded dot,
+/// which a browser resolves the same way.
+fn is_dot_segment(segment: &str) -> bool {
+    let plain = segment.to_ascii_lowercase().replace("%2e", ".");
+    plain == "." || plain == ".."
+}
+
 /// The repository a `github.com` link found inside free text points into,
-/// from its first two path segments, whatever follows them; any other
-/// link is [`RepoMention::Unparseable`]. Only the free-text check reads a
-/// link this way: it withholds the whole cell on a repository that isn't
-/// public, so reading an issue or a tree link by its repository is the
-/// cautious reading there. A value published as a link is read by
-/// [`mention_of_link`] instead, which names a repository only for the
-/// whole value.
-pub fn mention_of_link_in_text(link: &str) -> RepoMention {
+/// or [`RepoMention::Unparseable`] when the link can't be read as exactly
+/// one repository.
+///
+/// The free-text check calls this on a link that runs to the next space,
+/// quote, bracket or backtick, so prose punctuation is still attached. One
+/// trailing run of `.,;:!?` at the end of the path is that punctuation and
+/// is set aside, so `example/tools,` and `example/tools.` read as
+/// `example/tools`. The rest of the path must be `owner/repo`, each whole
+/// by the lists' shape rules, followed by nothing or by segments of
+/// `[A-Za-z0-9._~%-]` only, none of them `.` or `..`; the query and the
+/// fragment must hold no `/` or `\`. Anything else (a second name joined
+/// on with a comma, a second `://` link, a dot segment, a backslash) could
+/// lead past the repository to another one, so it is
+/// [`RepoMention::Unparseable`] and the check withholds the cell. An issue,
+/// a tree or a pull request link reads by its repository, which is the
+/// cautious reading for a cell withheld whole on a repository that isn't
+/// public.
+///
+/// Never use this for a value that is published as a link: it names a
+/// repository for a link that goes on past it. [`mention_of_link`] reads
+/// those, and names a repository only for the whole value.
+pub(super) fn mention_of_link_in_text(link: &str) -> RepoMention {
     let found = github_path(trim(link)).and_then(|path| {
-        let path = path.split(['?', '#']).next().unwrap_or("");
-        let mut segments = path.split('/');
+        let (path, query) = path.split_at(path.find(['?', '#']).unwrap_or(path.len()));
+        // Dot segments are looked for before the trailing run is set
+        // aside, so `tools/..` can't pass as `tools/`.
+        if query.contains(['/', '\\']) || path.split('/').any(is_dot_segment) {
+            return None;
+        }
+        let mut segments = path.trim_end_matches(TRAILING_PUNCTUATION).split('/');
         let owner = segments.next()?;
         let repo = segments.next()?;
+        if !segments.all(|s| !is_dot_segment(s) && s.chars().all(is_path_char)) {
+            return None;
+        }
         RepoRef::from_parts(owner, repo)
     });
     found.map_or(RepoMention::Unparseable, RepoMention::Repo)
