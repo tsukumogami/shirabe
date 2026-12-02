@@ -5,6 +5,13 @@ edition = "2021"
 license = "MIT"
 publish = false
 
+# The library holds the modules an integration or compile-fail test builds
+# against directly (the koto read seam and the dashboard producer); the binary
+# uses them through `shirabe::`.
+[lib]
+name = "shirabe"
+path = "src/lib.rs"
+
 [[bin]]
 name = "shirabe"
 path = "src/main.rs"
@@ -13,6 +20,7 @@ path = "src/main.rs"
 clap = { version = "4", features = ["derive"] }
 saphyr = "=0.0.6"
 shirabe-validate = { path = "../shirabe-validate" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 regex = "1"
