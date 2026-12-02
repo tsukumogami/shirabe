@@ -1,0 +1,11 @@
+name: CI
+on:
+  pull_request:
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: example/generate-code@v2
+      - name: Lint
+        run: scripts/lint.sh --all

@@ -84,6 +84,25 @@ GOT=$(PATH=/nonexistent lci_env_refused '{"A": "1"}')
 RC=$?
 if [ "$RC" -eq 2 ]; then pass "without jq the answer is 2, not accepted"
 else fail "without jq: rc $RC [$GOT]"; fi
+# Nothing to read is not an object with no reserved name: a caller whose own
+# read of the object failed hands over an empty string.
+GOT=$(lci_env_refused '')
+RC=$?
+if [ "$RC" -eq 2 ] && [ -z "$GOT" ]; then pass "an empty string returns 2, never accepted"
+else fail "an empty string was accepted: rc $RC [$GOT]"; fi
+# A temporary directory nothing can be written to. Before 5.1 bash writes a
+# here-document to a file, so a check that walks the names through one walks
+# none of them when the file can't be made. bash 3.2 takes no notice of
+# TMPDIR for that file, so there, on 5.1 and later, and as root, this case
+# runs as any other; the check itself now needs no file.
+FULL_TMP="$WORKDIR/full-tmp"
+mkdir -p "$FULL_TMP"
+chmod 0555 "$FULL_TMP"
+GOT=$(TMPDIR="$FULL_TMP" lci_env_refused '{"A": "1", "LD_PRELOAD": "x.so"}' 2>/dev/null)
+RC=$?
+chmod 0755 "$FULL_TMP"
+if [ "$RC" -ne 1 ]; then pass "with a temporary directory that can't be written to, a reserved name is not accepted"
+else fail "an unwritable TMPDIR let a reserved name through: rc $RC [$GOT]"; fi
 
 echo "--- the search path"
 CARGO_BIN="/srv/toolchains/cargo/bin"
