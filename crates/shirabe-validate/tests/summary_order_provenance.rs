@@ -232,8 +232,12 @@ fn fc24_reports_a_late_status_at_the_first_displaced_key() {
 /// the same document gets with its keys in order.
 #[test]
 fn fc24_order_notice_changes_no_exit_status() {
-    let in_order = findings("docs/designs/DESIGN-widgets.md", &design(CANONICAL, ONE_OPTION));
-    let out_of_order = "schema: design/v1\nproblem: |\n  Widgets are hard to find.\nstatus: Proposed\n\
+    let in_order = findings(
+        "docs/designs/DESIGN-widgets.md",
+        &design(CANONICAL, ONE_OPTION),
+    );
+    let out_of_order =
+        "schema: design/v1\nproblem: |\n  Widgets are hard to find.\nstatus: Proposed\n\
                         decision: |\n  An index.\nrationale: |\n  Fast to read.\n";
     let moved = findings(
         "docs/designs/DESIGN-widgets.md",
@@ -242,7 +246,11 @@ fn fc24_order_notice_changes_no_exit_status() {
     assert!(with_code(&in_order, "FC24").is_empty(), "{in_order:?}");
     let fc24 = with_code(&moved, "FC24");
     assert_eq!(fc24.len(), 1, "{moved:?}");
-    assert!(fc24[0].message.contains("out of order"), "{}", fc24[0].message);
+    assert!(
+        fc24[0].message.contains("out of order"),
+        "{}",
+        fc24[0].message
+    );
     fn others(errs: &[ValidationError]) -> Vec<(String, String)> {
         errs.iter()
             .filter(|e| e.code != "FC24")
@@ -294,7 +302,11 @@ fn fc24_reports_each_key_not_written_as_a_literal_block() {
     let errs = findings("docs/designs/DESIGN-widgets.md", &design(fm, ONE_OPTION));
     let fc24 = with_code(&errs, "FC24");
     assert_eq!(fc24.len(), 4, "{errs:?}");
-    assert!(fc24[0].message.contains("out of order"), "{}", fc24[0].message);
+    assert!(
+        fc24[0].message.contains("out of order"),
+        "{}",
+        fc24[0].message
+    );
     let shape: Vec<(usize, &str)> = fc24[1..]
         .iter()
         .map(|e| (e.line, e.message.as_str()))
@@ -416,11 +428,7 @@ fn drivers_design(body: &str) -> (String, usize) {
         "## Decision Drivers\n\nSearch must be fast.",
         &format!("## Decision Drivers\n\n{body}"),
     );
-    let line = md
-        .lines()
-        .position(|l| l == "## Decision Drivers")
-        .unwrap()
-        + 1;
+    let line = md.lines().position(|l| l == "## Decision Drivers").unwrap() + 1;
     (md, line)
 }
 
@@ -453,10 +461,16 @@ fn fc26_leaves_out_code_tables_and_html_comments() {
     let mut code = String::from("```text\n");
     code.push_str(&words(700));
     code.push_str("\n```");
-    let table = format!("| a | b |\n|---|---|\n| {} | x |", words(700).replace('\n', " "));
+    let table = format!(
+        "| a | b |\n|---|---|\n| {} | x |",
+        words(700).replace('\n', " ")
+    );
     let comment = format!("<!-- {} -->", words(700));
     let inline = format!("Before <!-- {} --> after.", words(50));
-    let body = format!("{}\n\n{code}\n\n{table}\n\n{comment}\n\n{inline}", words(590));
+    let body = format!(
+        "{}\n\n{code}\n\n{table}\n\n{comment}\n\n{inline}",
+        words(590)
+    );
     let (md, _) = drivers_design(&body);
     let errs = findings("docs/designs/DESIGN-widgets.md", &md);
     // 590 + "Before" + "after." is 592 words, within 600.
@@ -466,24 +480,37 @@ fn fc26_leaves_out_code_tables_and_html_comments() {
     let errs = findings("docs/designs/DESIGN-widgets.md", &md);
     let fc26 = with_code(&errs, "FC26");
     assert_eq!(fc26.len(), 1, "601 words: {errs:?}");
-    assert!(fc26[0].message.contains("runs 601 words"), "{}", fc26[0].message);
+    assert!(
+        fc26[0].message.contains("runs 601 words"),
+        "{}",
+        fc26[0].message
+    );
 }
 
 #[test]
 fn fc26_ignores_a_heading_inside_a_code_block_and_an_unbudgeted_section() {
     // A `## Consequences` line inside a fence does not end Decision Drivers,
     // and a section with no budget is never measured.
-    let body = format!("{}\n\n```markdown\n## Consequences\n```\n\n{}", words(300), words(301));
+    let body = format!(
+        "{}\n\n```markdown\n## Consequences\n```\n\n{}",
+        words(300),
+        words(301)
+    );
     let (md, _) = drivers_design(&body);
     let md = md.replace(
         "## Consequences\n\nSearch gets faster.",
-        &format!("## Consequences\n\nSearch gets faster.\n\n## Appendix\n\n{}", words(5000)),
+        &format!(
+            "## Consequences\n\nSearch gets faster.\n\n## Appendix\n\n{}",
+            words(5000)
+        ),
     );
     let errs = findings("docs/designs/DESIGN-widgets.md", &md);
     let fc26 = with_code(&errs, "FC26");
     assert_eq!(fc26.len(), 1, "{errs:?}");
     assert!(
-        fc26[0].message.contains("'Decision Drivers' runs 601 words"),
+        fc26[0]
+            .message
+            .contains("'Decision Drivers' runs 601 words"),
         "{}",
         fc26[0].message
     );
