@@ -33,10 +33,9 @@ RV_ID_SHAPE='^([a-z0-9-]+/[a-z0-9-]+|rs-[0-9]{3}|rs-verdict-missing)$'
 
 rv_seats_of() {
     case "$1" in
-        brief) printf '%s\t%s\n' content-quality phase4_content-quality.md structural-format phase4_structural-format.md ;;
+        brief) printf '%s\t%s\n' content-quality phase4_content-quality.md ;;
         prd) printf '%s\t%s\n' completeness phase4_completeness.md clarity phase4_clarity.md testability phase4_testability.md ;;
-        design) printf '%s\t%s\n' architecture phase6_architecture-review.md security phase6_security-review.md \
-            structural-format phase6_structural-format-review.md ;;
+        design) printf '%s\t%s\n' architecture phase6_architecture-review.md security phase6_security-review.md ;;
         plan) printf '%s\t%s\n' scope-gate category-a.md design-fidelity category-b.md ac-discriminability category-c.md \
             sequencing category-d.md functional-shape category-e.md ;;
         vision) printf '%s\t%s\n' thesis-quality phase4_thesis-quality.md content-boundary phase4_content-boundary.md \

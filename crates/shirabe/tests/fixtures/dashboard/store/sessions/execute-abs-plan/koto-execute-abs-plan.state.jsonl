@@ -1,0 +1,5 @@
+{"schema_version":1,"workflow":"execute-abs-plan","template_hash":"f835a92644c285fc52737b02eddd59fcdb1aea229fd1366bb27cf6d887bff7ef","created_at":"2026-11-01T09:00:00Z","session_id":"734a1bcb-2244-4177-871a-08268a43e71e","template_name":"execute"}
+{"seq":1,"timestamp":"2026-11-01T09:00:01Z","type":"workflow_initialized","payload":{"template_path":"execute.md","variables":{"PLAN_DOC":"/home/fixture-user/work/docs/plans/PLAN-x.md"},"machine":"fixture-host"}}
+{"seq":2,"timestamp":"2026-11-01T09:00:03Z","type":"context_added","payload":{"key":"koto/links/held-by/anchor-7c9e6679-7425-40de-944b-e07fc1f90ae7","hash":"87d8f6c0841b8e0e443138a5f296299dd7d2c26778c83fad8531f09bd525037b","size":188,"writer":"koto"}}
+{"seq":3,"timestamp":"2026-11-01T09:01:00Z","type":"transitioned","payload":{"from":null,"to":"analysis","condition_type":"auto"}}
+{"seq":4,"timestamp":"2026-11-01T09:05:00Z","type":"transitioned","payload":{"from":"analysis","to":"implementation","condition_type":"auto"}}

@@ -6,6 +6,10 @@ name: Check PR workflow content switch
 # files and needs only bash, awk, tr and git: the Linux leg runs it under
 # bash 5, the macOS leg on the bash 3.2 floor.
 #
+# The same job and floor list run scripts/lib/suite-run_test.sh, the suite of
+# the library every suite runner sources (scripts/lib/suite-run.sh), so the
+# runners' concurrency, reporting and path skipping are proven on both shells.
+#
 # It also runs scripts/check-suite-slices.sh, which holds every sliced CI job
 # to running all of its slices, on any change to a workflow, and the tests of
 # that check and of the selector the sliced runners share
@@ -21,7 +25,7 @@ name: Check PR workflow content switch
 
 on:
   pull_request:
-    # ready_for_review runs the macOS leg a draft skipped.
+    # ready_for_review starts a Linux-only run like any other pull request event.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'scripts/pr-workflow-content.sh'
@@ -31,6 +35,11 @@ on:
       # has to re-run this suite.
       - 'scripts/check-bash-floor.sh'
       - 'scripts/bash-floor/pr-workflow-content.list'
+      # The suite runners' library, its suite, and the runner that suite
+      # drives.
+      - 'scripts/lib/suite-run.sh'
+      - 'scripts/lib/suite-run_test.sh'
+      - 'scripts/run-suites.sh'
       # check-suite-slices reads every workflow.
       - '.github/workflows/**'
       - 'scripts/check-suite-slices.sh'
@@ -56,9 +65,11 @@ jobs:
   test-pr-workflow-content:
     strategy:
       matrix:
-        # No macOS leg while the pull request is a draft (shirabe#1300);
+        # No macOS leg on any pull request run, draft or ready: hosted macOS
+        # runners are scarce, so macOS runs after merge, on the push to main
+        # where this workflow has one and in macos-floor.yml before a release.
         # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -66,6 +77,10 @@ jobs:
       - name: Run the suite (Linux)
         if: runner.os == 'Linux'
         run: bash scripts/pr-workflow-content_test.sh
+
+      - name: Run the suite runners' library suite (Linux)
+        if: runner.os == 'Linux'
+        run: bash scripts/lib/suite-run_test.sh
 
       # A bare `bash` on a macOS runner is Homebrew's bash 5; only /bin/bash
       # is 3.2 (shirabe#416), and the runner is the one way onto it.

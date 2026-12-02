@@ -93,7 +93,7 @@ use std::time::{Duration, Instant};
 use clap::{Args, Subcommand};
 use regex::Regex;
 
-use crate::koto_store::{read_run_log, RunEvent, RunLog};
+use shirabe::koto_store::{read_run_log, RunEvent, RunLog};
 
 /// The one key a compaction note lives under in the session's koto session.
 pub const NOTE_KEY: &str = "compaction/note.md";

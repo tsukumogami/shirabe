@@ -26,7 +26,6 @@ use shirabe_validate::{
 use shirabe_validate::{check_pr_writing_style, suppressed_terms};
 
 mod compaction;
-mod koto_store;
 mod migrate;
 mod plan_outlines;
 mod populate;
@@ -136,6 +135,12 @@ enum Commands {
     /// 6 a koto call ran past its time bound or failed to answer, 7 an answer
     /// koto recorded that did not read back, 8 a question no longer open.
     Question(question::QuestionArgs),
+    /// Read one koto session and print it as a dated, sourced document:
+    /// `--session <name> --json`. Every fact carries the time of the record
+    /// it comes from and its source. Exits 0 with the document, 2 usage,
+    /// 3 the store can't be read, 4 no session of this host has the name.
+    /// See docs/guides/dashboard-document.md.
+    Dashboard(shirabe::dashboard::DashboardArgs),
 }
 
 #[derive(clap::Args)]
@@ -294,7 +299,7 @@ struct ValidateArgs {
     /// Run only the named check(s) instead of the full applicable pass.
     /// Repeatable and comma-splittable (e.g. `--check FC01 --check R7` or
     /// `--check FC01,R7`). Codes are the per-file checks: `SCHEMA`,
-    /// `FC01`-`FC25`, `FC-CONVENTIONS`, `R6`-`R11`. The lifecycle codes
+    /// `FC01`-`FC26`, `FC-CONVENTIONS`, `R6`-`R11`. The lifecycle codes
     /// `L01`-`L11` come from `--lifecycle` and `--lifecycle-chain` and are not
     /// selectable. An unknown code is a tool error. A valid but
     /// format-inapplicable code is a clean no-op.
@@ -473,6 +478,16 @@ struct ValidateArgs {
 /// stderr for a usage error), so only the integer changes; the annotation
 /// bytes frozen for CI parity are untouched because a usage error emits none.
 fn exit_for_parse_error(err: clap::Error) -> ExitCode {
+    // `shirabe dashboard` answers a refused line with its own usage error
+    // (exit 2, and a document under `--json`) and doesn't print clap's
+    // message, which would repeat the argument it refused.
+    let help_or_version = matches!(
+        err.kind(),
+        clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+    );
+    if !help_or_version && shirabe::dashboard::invoked() {
+        return shirabe::dashboard::usage_failure();
+    }
     // Swallow a write failure (e.g. closed stdout) exactly as clap's own
     // `exit` does -- the exit code is the contract.
     let _ = err.print();
@@ -524,6 +539,7 @@ fn main() -> ExitCode {
             HookCommands::QuestionGuard => question_guard::run(),
         },
         Some(Commands::Question(args)) => question::run(args),
+        Some(Commands::Dashboard(args)) => shirabe::dashboard::run(&args),
         // Bare invocation: print the long help to stdout and exit 0,
         // matching cobra's behavior for a command with no `Run`. clap would
         // otherwise leave `command` as `None` and exit 0 silently.
@@ -704,7 +720,7 @@ fn run_validate(args: &ValidateArgs) -> ExitCode {
     for code in &args.check {
         if !is_known_check_code(code) {
             eprintln!(
-                "unknown --check code {:?}; valid codes: SCHEMA, FC01-FC25, FC-CONVENTIONS, R6-R11 (the lifecycle codes L01-L11 come from --lifecycle and --lifecycle-chain and are not selectable)",
+                "unknown --check code {:?}; valid codes: SCHEMA, FC01-FC26, FC-CONVENTIONS, R6-R11 (the lifecycle codes L01-L11 come from --lifecycle and --lifecycle-chain and are not selectable)",
                 code
             );
             return ValidateOutcome::ToolError.exit();

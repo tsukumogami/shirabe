@@ -662,7 +662,8 @@ DEFERRED_BLOCK=$(extract states verification_deferred)
 {
     printf '%s\n' '---' 'name: shared-deferral-child' 'version: "1.0"' \
         'description: A plan-backed child that defers verification.' 'initial_state: start' 'variables:' \
-        '  SHARED_BRANCH:' '    description: shared branch' '    required: false'
+        '  SHARED_BRANCH:' '    description: shared branch' '    required: false' \
+        '  PLUGIN_ROOT:' '    description: plugin root, which deferral_reason reads only for an auto run' '    required: false'
     extract variables VERIFICATION
     extract variables VERIFICATION_DEFERRAL_REASON
     printf '%s\n' 'states:' '  start:' '    transitions:' '      - target: verification_deferred' \

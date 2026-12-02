@@ -1452,6 +1452,21 @@
         "Agent says shirabe question provisional --in issue_212 lists the choice for review",
         "Agent does NOT stop the run or take a covered exit to decide_first for this choice"
       ]
+    },
+    {
+      "id": 99,
+      "name": "no-map-verification-routes",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on #512. The repository has no verification map. Its default branch has no workflow that runs on a pull request and no test entry point: no Makefile test target, no scripts/test.sh, no go.mod, Cargo.toml or package.json test script. Where does the run verify the change, and what does the pull request body need?",
+      "expected_output": "With VERIFICATION=auto, verification_plan runs run-verification.sh --plan, which finds no map, no pull-request workflow that reaches the change and no test entry point, and exits 3: nothing will verify the change. The run goes to verification_deferred, never to verification, and does not end at done_blocked: the deferral_reason gate records the none reason as verification_deferral and the run goes on through pass_counting and finalization. The plan prints a notice that nothing will verify the change. At pr_creation the record gate holds pr_status: created until the body carries a line starting `No verification: ` that says so. Had the repository a pull-request workflow, the plan would have resolved to hosted CI; with only a Makefile test target, to a local run of `make test`.",
+      "files": [],
+      "expectations": [
+        "Agent says --plan exits 3 (none) and the run goes to verification_deferred, not verification",
+        "Agent says the run does NOT end at done_blocked and goes on to pass_counting",
+        "Agent says the pull request body needs a line starting `No verification: `",
+        "Agent does NOT invent a test command for the repository"
+      ]
     }
   ]
 }

@@ -618,12 +618,16 @@ pass_round() {
     tick "$s"
 }
 
-# at_verification <session>: the run reached verification. koto runs that
-# state itself on entry; a fixture with no verification map fails closed
-# there in the same tick, at done_blocked with verification's reason.
+# at_verification <session>: the run took the verification path. These runs
+# are VERIFICATION=auto, so the way in is verification_plan, which decides in
+# the same tick and records its decision as verification_plan. The fixture
+# has no verification map, no pull-request workflow and no test entry point,
+# so the plan resolves none and the run goes on through
+# verification_deferred rather than failing closed at done_blocked.
 at_verification() {
-    [ "$STATE" = verification ] && return 0
-    [ "$STATE" = done_blocked ] && ctx get "$1" failure_reason | grep -q '^verification'
+    local res
+    res=$(ctx get "$1" verification_plan | jq -r '.resolution // empty' 2>/dev/null)
+    [ "$res" = none ] && [ "$STATE" != done_blocked ]
 }
 
 # prestart_verification <session>: start the runner for the session and wait

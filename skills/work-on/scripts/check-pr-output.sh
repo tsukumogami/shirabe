@@ -200,6 +200,20 @@
 #       No ::koto-finding:: line: as with --deferral-record, the obligation is
 #       the template's own.
 #
+#   --no-verification-record
+#       For an auto run whose plan resolved none (run-verification.sh --plan,
+#       exit 3): a repository with no verification map, no pull-request
+#       workflow that reaches the change and no test entry point, so nothing
+#       verified the change. pr_creation holds until the body says so: a
+#       whole line `No verification: <why>`, with more than spaces after the
+#       colon. Read under either workflow-content setting, as the re-run lines
+#       are, since it says what verified the change. CRLF is read as
+#       --deferral-record reads it.
+#         the line is there                          -> 0
+#         it is not                                  -> 1, on stderr
+#         gh or jq failing, no body                  -> 2
+#       No ::koto-finding:: line, for the same reason.
+#
 # owned-pr.sh is always the execute skill's copy beside this one
 # (skills/execute/scripts/owned-pr.sh under the same plugin root), never one
 # found on PATH. A gate runs with the PATH recorded when the session was
@@ -221,6 +235,8 @@
 #      only, no finding)
 #      --hosted-record: not a draft, or a body line missing or wrong (stderr
 #      only, no finding)
+#      --no-verification-record: the body has no `No verification: <why>`
+#      line (stderr only, no finding)
 #   2  could not decide: a usage error, a missing tool, a read that failed
 #      (a koto context read included), a validator that failed to run;
 #      --pr-body also when its temporary directory or a file in it is gone or
@@ -267,12 +283,14 @@ Usage: check-pr-output.sh --pr-body [--owned <owned-pr.sh arguments>]
        check-pr-output.sh --rerun-record --session <name> [--session <name>]... [--print | --owned <owned-pr.sh arguments>]
        check-pr-output.sh --rerun-record --line <line> [--line <line>]... [--owned <owned-pr.sh arguments>]
        check-pr-output.sh --hosted-record --session <s>
+       check-pr-output.sh --no-verification-record
 
 --pr-body:        exit 0 conformant, 1 a violation (findings on stdout), 2 could not decide.
 --owned-pr:        exit 0 one owned PR (its URL on stdout), 3 not exactly one, 2 could not decide.
 --deferral-record: exit 0 the body records the deferral, 1 it does not, 2 could not decide.
 --rerun-record:    exit 0 no re-run, or the body records each one, 1 it does not, 2 could not decide.
 --hosted-record:   exit 0 no record at HEAD, or a draft with its lines; 1 not a draft or a line wrong; 2 could not decide.
+--no-verification-record: exit 0 the body has a `No verification: <why>` line, 1 it does not, 2 could not decide.
 EOF
 }
 
@@ -713,6 +731,33 @@ check_deferral_record() {
     exit 0
 }
 
+# --no-verification-record: the line a pull request carries when nothing
+# verified its change, because its repository has no verification map, no
+# pull-request workflow that reaches the change and no test entry point
+# (run-verification.sh --plan resolved none). The body must have a whole line
+# `No verification: <why>`, with more than spaces after the colon. It is read
+# whatever the workflow-content setting: like a re-run line, it says what was
+# verified, which a reader of the change needs, not what the workflow did.
+check_no_verification_record() {
+    [ $# -eq 0 ] || { usage; exit 2; }
+    make_work
+    for tool in gh jq; do
+        command -v "$tool" >/dev/null 2>&1 || undecided "$tool is not on PATH"
+    done
+    gh pr view --json body > "$WORK/pr.json" 2> "$WORK/gh.err" < /dev/null \
+        || undecided "gh pr view failed: $(tail -n 1 "$WORK/gh.err")"
+    jq -e 'type == "object" and (.body | type == "string")' "$WORK/pr.json" >/dev/null \
+        || undecided "gh pr view did not return a body"
+    # CRLF and lone CRs become newlines, as --deferral-record reads them.
+    jq -j '.body | gsub("\r\n?"; "\n")' "$WORK/pr.json" > "$WORK/body.md"
+    if ! grep -Eq '^No verification:[[:space:]]*[^[:space:]]' "$WORK/body.md"; then
+        echo "check-pr-output: the PR body has no line saying the change was not verified: add one starting \`No verification: \` that says the repository has no verification map, no pull-request workflow that reaches the change and no test entry point, with gh pr edit" >&2
+        exit 1
+    fi
+    echo "check-pr-output: the PR body says nothing verified the change" >&2
+    exit 0
+}
+
 # ctx_read <session> <key>: read a koto context key, as run-verification.sh
 # reads one. Sets CTX_PRESENT (1 or 0) and writes the value to CTX_FILE
 # (empty for an absent key), and returns 0, or 1 when the read failed. An
@@ -1129,6 +1174,7 @@ case "$MODE" in
     --deferral-record) check_deferral_record "$@" ;;
     --rerun-record) check_rerun_record "$@" ;;
     --hosted-record) check_hosted_record "$@" ;;
+    --no-verification-record) check_no_verification_record "$@" ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;
 esac
