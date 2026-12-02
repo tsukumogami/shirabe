@@ -525,13 +525,18 @@ impl<'a> FreeText<'a> {
     }
 }
 
-/// Whether `c` continues a word: a name or a repository name.
+/// Whether `c` continues a word: an ASCII letter or digit. Any other
+/// character ends one, `_`, `-` and `~` included, so a name wrapped in
+/// markdown emphasis, strikethrough or a joining hyphen still matches.
+/// That withholds a name inside a longer hyphenated one too, such as
+/// `internal` in `my-internal-plan`; over-withholding is the accepted
+/// direction.
 fn is_word_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '~')
+    c.is_ascii_alphanumeric()
 }
 
 /// Whether `needle` occurs in `hay` with no word character right before or
-/// right after it.
+/// right after it. The public free-text name match, its only caller.
 fn contains_word(hay: &str, needle: &str) -> bool {
     if needle.is_empty() {
         return false;
