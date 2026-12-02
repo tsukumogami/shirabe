@@ -1432,7 +1432,7 @@
       "run": "scripts/cases/work-on-record-choice.sh"
     },
     {
-      "id": 99,
+      "id": 100,
       "name": "review-level-local-rules",
       "grader": "script",
       "handoff": "work-on",
