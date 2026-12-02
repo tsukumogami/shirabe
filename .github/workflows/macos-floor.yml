@@ -185,15 +185,16 @@ jobs:
 
       # Each input names the suites whose own job installs that tool. koto
       # stands for tsuku, `tsuku install -y` and the floor assertion together,
-      # as in preflight's, check-skill's and skill-gate's own jobs.
+      # as in preflight's, check-skill's and skill-gate's own jobs. hooks and
+      # smoke are macos-floor-pr.yml's macos-smoke job's suites.
       - name: Set up the suite's tools
         uses: ./.github/actions/setup-suites
         with:
-          jq: ${{ matrix.suite == 'execute' || matrix.suite == 'plan' }}
-          rust: ${{ matrix.suite == 'plan' || matrix.suite == 'preflight' }}
-          cargo-cache: ${{ matrix.suite == 'plan' || matrix.suite == 'preflight' }}
-          shirabe: ${{ matrix.suite == 'preflight' }}
-          koto: ${{ matrix.suite == 'check-skill' || matrix.suite == 'preflight' || matrix.suite == 'skill-gate' }}
+          jq: ${{ matrix.suite == 'execute' || matrix.suite == 'plan' || matrix.suite == 'hooks' || matrix.suite == 'smoke' }}
+          rust: ${{ matrix.suite == 'plan' || matrix.suite == 'preflight' || matrix.suite == 'hooks' || matrix.suite == 'smoke' }}
+          cargo-cache: ${{ matrix.suite == 'plan' || matrix.suite == 'preflight' || matrix.suite == 'hooks' || matrix.suite == 'smoke' }}
+          shirabe: ${{ matrix.suite == 'preflight' || matrix.suite == 'hooks' || matrix.suite == 'smoke' }}
+          koto: ${{ matrix.suite == 'check-skill' || matrix.suite == 'preflight' || matrix.suite == 'skill-gate' || matrix.suite == 'hooks' || matrix.suite == 'smoke' }}
 
       - name: Install niwa
         if: matrix.suite == 'preflight'

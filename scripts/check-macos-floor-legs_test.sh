@@ -335,6 +335,39 @@ else
     fail "macos-only-plain-bash workflow (rc=$RC): $OUT"
 fi
 
+# The macos-smoke job of macos-floor-pr.yml, read against the real registry:
+# as written it passes; without its draft condition, or with a step running a
+# floor script outside the floor runner, it fails.
+SMOKE="$SCRIPT_DIR/../.github/workflows/macos-floor-pr.yml"
+lint_real() { # lint_real <workflow>...
+    RC=0
+    OUT=$("$LINT" "$@" 2>&1) || RC=$?
+}
+lint_real "$SMOKE"
+if [ "$RC" -eq 0 ]; then
+    pass "macos-floor-pr.yml's macos-smoke job passes"
+else
+    fail "macos-floor-pr.yml (rc=$RC): $OUT"
+fi
+
+grep -v '^    if: ' "$SMOKE" >"$T/smoke-no-if.yml"
+lint_real "$T/smoke-no-if.yml"
+if ! grep -q '^    if: ' "$T/smoke-no-if.yml" && [ "$RC" -eq 1 ] \
+    && has "smoke-no-if.yml: draft: job macos-smoke runs shell suites on macOS for a draft pull request"; then
+    pass "macos-smoke with no draft condition fails"
+else
+    fail "smoke-no-if workflow (rc=$RC): $OUT"
+fi
+
+awk '{ print } /check-bash-floor.sh --backend system hooks smoke/ { print "      - name: Run one more"; print "        run: bash scripts/skill-session_test.sh" }' "$SMOKE" >"$T/smoke-plain-bash.yml"
+lint_real "$T/smoke-plain-bash.yml"
+if grep -q 'Run one more' "$T/smoke-plain-bash.yml" && [ "$RC" -eq 1 ] \
+    && has "smoke-plain-bash.yml: job macos-smoke: step \"Run one more\": bash scripts/skill-session_test.sh"; then
+    pass "macos-smoke running a floor script outside the floor runner fails"
+else
+    fail "smoke-plain-bash workflow (rc=$RC): $OUT"
+fi
+
 lint "$FIXTURES/clean.yml" "$FIXTURES/plain-bash.yml"
 if [ "$RC" -eq 1 ] && has "plain-bash.yml" && ! has "clean.yml:"; then
     pass "several workflows at once: only the failing one is named"

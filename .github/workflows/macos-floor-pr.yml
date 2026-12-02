@@ -1,0 +1,64 @@
+name: macOS smoke
+
+# One macOS job on every ready pull request, whatever it touches: a quick read
+# that the shirabe build, the Rust tests and the shell code that sits closest
+# to koto still work on macOS. The per-skill macOS legs run their suites on
+# the bash 3.2 floor without koto, so the engine cases of skill-session.sh's
+# and koto-open.sh's suites skip there; this job installs the newest koto
+# first, so those cases run on the floor with koto on the host.
+#
+# It runs two floor suites: `hooks` (the plugin's hooks and the pre-commit
+# setup, which need the shirabe build) and `smoke`
+# (scripts/bash-floor/smoke.list, the skill-session and koto-open suites'
+# scripts). Both are floor suites like any other, so
+# scripts/check-macos-floor-setup.sh adds them to macos-floor.yml's daily run
+# and checks that it sets them up the way this job does. The floor call comes
+# right after the setup and `cargo test` after it, so the suites' setup is the
+# setup-suites step alone.
+#
+# No path filter: a ready pull request always runs it, so an edit to either
+# list runs it too. A draft runs nothing here; marking it ready starts the job
+# on the same head (the job-level condition check-macos-floor-legs.sh accepts
+# for a job that runs on macOS alone).
+
+on:
+  pull_request:
+    # ready_for_review starts the job a draft skipped.
+    types: [opened, synchronize, reopened, ready_for_review]
+
+# A newer push to the same pull request supersedes this run, so it is
+# cancelled rather than left holding a macOS runner. The group is this
+# workflow plus the pull request; any other event groups on its own run
+# and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  macos-smoke:
+    # Skipped while the pull request is a draft (shirabe#1300).
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      # tsuku, the newest koto with its floor assertion (which logs the
+      # `koto version` line), and the shirabe build the hooks suite runs; jq
+      # for the skill-session and koto-open suites.
+      - name: Set up the suite tools
+        uses: ./.github/actions/setup-suites
+        with:
+          jq: true
+          rust: true
+          cargo-cache: true
+          shirabe: true
+          koto: true
+
+      - name: Run the hooks and smoke suites on the bash 3.2 floor (macOS, system bash)
+        run: scripts/check-bash-floor.sh --backend system hooks smoke
+
+      - name: Run the Rust tests
+        run: cargo test --workspace

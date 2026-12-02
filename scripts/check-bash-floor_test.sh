@@ -721,20 +721,72 @@ test_every_list_names_a_workflow_and_scripts() {
 
 # A list edit re-runs its suite's floor only through the workflow's path
 # filter, so every workflow that runs a suite on the macOS floor has to name
-# that suite's list in its paths.
-test_every_macos_workflow_names_its_list() {
-    local name="every workflow that runs a suite on the macOS floor filters on its list"
-    local wf suite missing=""
-
-    for wf in "$SCRIPT_DIR"/../.github/workflows/*.yml; do
-        for suite in $(sed -n 's/.*check-bash-floor\.sh --backend system \([a-z0-9-]*\).*/\1/p' "$wf"); do
-            grep -qF "'scripts/bash-floor/$suite.list'" "$wf" || missing="$missing $(basename "$wf"):$suite"
+# that suite's list in its paths. A workflow with no path filter at all (no
+# `paths:` or `paths-ignore:`) runs on every change, a list edit included, so
+# it has nothing to name; macos-floor-pr.yml is one. Every suite of a floor
+# call that names several is read.
+#
+# lists_missing_from_filters <workflow>...: prints `<file>:<suite>` for each
+# suite a floor call hands the system backend whose list the workflow's
+# filter leaves out.
+lists_missing_from_filters() {
+    local wf suite
+    for wf in "$@"; do
+        grep -Eq '^[[:space:]]*paths(-ignore)?:' "$wf" || continue
+        for suite in $(grep -o 'check-bash-floor\.sh --backend system [a-z0-9 -]*' "$wf" \
+                | sed 's/^check-bash-floor\.sh --backend system //'); do
+            grep -qF "'scripts/bash-floor/$suite.list'" "$wf" || printf '%s:%s\n' "$(basename "$wf")" "$suite"
         done
     done
+}
+test_every_macos_workflow_names_its_list() {
+    local name="every workflow that runs a suite on the macOS floor filters on its list"
+    local missing
+
+    missing=$(lists_missing_from_filters "$SCRIPT_DIR"/../.github/workflows/*.yml | tr '\n' ' ')
     if [ -n "$missing" ]; then
-        fail "$name" "no list in the paths filter:$missing"
+        fail "$name" "no list in the paths filter: $missing"
     else
         pass "$name"
+    fi
+}
+
+# The rule above, on fixtures: a workflow with a path filter must name every
+# suite's list, the second suite of a call included; one with no filter
+# passes without naming any.
+test_list_filter_rule_on_fixtures() {
+    local name="a filtered workflow must name each floor suite's list; an unfiltered one need not"
+    local dir got
+
+    dir=$(mktemp -d) || { fail "$name" "mktemp failed"; return; }
+    printf '%s\n' 'on:' '  pull_request:' '    paths:' "      - 'scripts/bash-floor/one.list'" \
+        'jobs:' '  t:' '    steps:' '      - run: scripts/check-bash-floor.sh --backend system one two' \
+        > "$dir/filtered.yml"
+    printf '%s\n' 'on:' '  pull_request:' '    types: [opened]' \
+        'jobs:' '  t:' '    steps:' '      - run: scripts/check-bash-floor.sh --backend system one two' \
+        > "$dir/unfiltered.yml"
+    got=$(lists_missing_from_filters "$dir/filtered.yml" "$dir/unfiltered.yml" | tr '\n' ' ')
+    rm -rf "$dir"
+    if [ "$got" = "filtered.yml:two " ]; then
+        pass "$name"
+    else
+        fail "$name" "reported [$got], expected [filtered.yml:two ]"
+    fi
+}
+
+# The smoke suite (macos-floor-pr.yml's macos-smoke job) runs the scripts of
+# the skill-session and koto-open suites with koto installed, so its list
+# names exactly theirs.
+test_smoke_list_is_skill_session_and_koto_open() {
+    local name="the smoke list names exactly the skill-session and koto-open lists' scripts"
+    local want got
+
+    want=$({ $RUNNER --scripts skill-session; $RUNNER --scripts koto-open; } | LC_ALL=C sort -u | tr '\n' ' ')
+    got=$($RUNNER --scripts smoke | LC_ALL=C sort | tr '\n' ' ')
+    if [ -n "$want" ] && [ "$got" = "$want" ]; then
+        pass "$name"
+    else
+        fail "$name" "smoke: [$got]; skill-session and koto-open: [$want]"
     fi
 }
 
@@ -1121,6 +1173,8 @@ test_registry_scripts_exist
 test_machine_readable_registry
 test_every_list_names_a_workflow_and_scripts
 test_every_macos_workflow_names_its_list
+test_list_filter_rule_on_fixtures
+test_smoke_list_is_skill_session_and_koto_open
 test_every_floor_call_names_a_list
 test_floor_calls_reads_every_suite
 test_suite_name_is_not_a_path
