@@ -1,0 +1,2 @@
+{"schema_version":1,"workflow":"anchor-7c9e6679-7425-40de-944b-e07fc1f90ae7","template_hash":"3304878c26cbb40c524e4cf566b95b88015db6df7492d96a29e8de25fe7af265","created_at":"2026-11-01T08:59:00Z","session_id":"83aaefa8-48ac-4ab9-8231-8137348c95ac","kind":"anchor"}
+{"seq":1,"timestamp":"2026-11-01T08:59:01Z","type":"workflow_initialized","payload":{"template_path":"anchor","variables":{},"machine":"fixture-host"}}

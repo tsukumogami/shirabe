@@ -671,6 +671,25 @@ gate_ledger() {
         || refuse "$1" "$LEDGER is unreadable, or predates finding records: re-plan the panel as a full round"
 }
 
+# gate_unrecorded <exit> <what>: the runs $scope planned that $ledger doesn't
+# hold as recorded, space-separated, in $unrec; or refuse with <exit>, <what>
+# and jq's own first line of error. Both values reach jq from files: Linux caps
+# one argument at 128 KiB, and a long run's ledger passes that (shirabe#2372).
+unrec=""
+gate_unrecorded() {
+    local gt err
+    gt=$(mktemp -d) || refuse "$1" "$2: could not create a temporary directory"
+    printf '%s' "$scope" > "$gt/scope"
+    printf '%s' "$ledger" > "$gt/ledger"
+    if ! unrec=$(jq -nr --slurpfile sf "$gt/scope" --slurpfile lf "$gt/ledger" --arg panel "$PANEL" "$JQ_DEFS"'
+        ($sf[0]) as $s | ($lf[0]) as $l | unrecorded($s; $l; $panel) | join(" ")' 2>"$gt/err"); then
+        err=$(head -n 1 "$gt/err")
+        rm -rf "$gt"
+        refuse "$1" "$2: ${err:-jq exited non-zero with no message}"
+    fi
+    rm -rf "$gt"
+}
+
 # -------------------------------------------------------------- --escalated ---
 
 # light_review's light_escalate gate. Exit 0 when the light seat's latest
@@ -739,10 +758,8 @@ if [ "$MODE" = "--recorded" ]; then
     [ -n "$scope" ] || exit 0
     ledger=$(ctx_get "$LEDGER")
     [ -n "$ledger" ] || exit 0
-    stale=$(jq -nr --argjson s "$scope" --argjson l "$ledger" --arg panel "$PANEL" "$JQ_DEFS"'
-        unrecorded($s; $l; $panel) | join(" ")' 2>/dev/null) \
-        || refuse 1 "could not read ${PANEL}_scope.json or $LEDGER"
-    [ -z "$stale" ] || refuse 1 "no run recorded this round for: $stale (run panel-scope.sh --record $PANEL)"
+    gate_unrecorded 1 "could not read ${PANEL}_scope.json or $LEDGER"
+    [ -z "$unrec" ] || refuse 1 "no run recorded this round for: $unrec (run panel-scope.sh --record $PANEL)"
     exit 0
 fi
 
@@ -764,9 +781,7 @@ if [ "$MODE" = "--verdict" ] || [ "$MODE" = "--open-count" ] || [ "$MODE" = "--o
     gate_ledger 2
     scope=$(ctx_get "${PANEL}_scope.json")
     if [ -n "$scope" ]; then
-        unrec=$(jq -nr --argjson s "$scope" --argjson l "$ledger" --arg panel "$PANEL" "$JQ_DEFS"'
-            unrecorded($s; $l; $panel) | join(" ")' 2>/dev/null) \
-            || refuse 2 "could not read ${PANEL}_scope.json against $LEDGER"
+        gate_unrecorded 2 "could not read ${PANEL}_scope.json against $LEDGER"
         [ -z "$unrec" ] \
             || refuse 2 "no run recorded since ${PANEL}_scope.json was planned for: $unrec (run panel-scope.sh --record $PANEL)"
     fi
@@ -856,6 +871,10 @@ if [ -z "$LEDGER_JSON" ] || ! printf '%s' "$LEDGER_JSON" | jq -e 'type == "objec
     [ -n "$LEDGER_JSON" ] && echo "panel-scope: $LEDGER is unreadable; starting a new ledger" >&2
     LEDGER_JSON='{"rev": 0, "seats": {}, "findings": {}, "history": []}'
 fi
+# The ledger as jq reads it beside another input: with --slurpfile from this
+# file, or on stdin, never as an argument. Linux caps one argument at 128 KiB,
+# and a long run's ledger passes that (shirabe#2372).
+printf '%s' "$LEDGER_JSON" > "$WORK/ledger.json" || die 64 "could not write the ledger to a temporary file"
 
 put() {
     # $1 key, $2 file
@@ -1139,6 +1158,9 @@ if [ "$MODE" = "--record" ]; then
     if [ -n "$SCOPE_JSON" ] && ! printf '%s' "$SCOPE_JSON" | jq -e 'type == "object"' >/dev/null; then
         die 65 "${PANEL}_scope.json is unreadable"
     fi
+    # The scope lists every open finding, so it grows with the run as the
+    # ledger does: jq reads it from this file, as `null` when there is none.
+    printf '%s' "${SCOPE_JSON:-null}" > "$WORK/scope.json" || die 64 "could not write the scope to a temporary file"
     scope_head=$(printf '%s' "${SCOPE_JSON:-{\}}" | jq -r '.head // empty')
     [ -z "$scope_head" ] || [ "$scope_head" = "$HEAD" ] \
         || die 68 "HEAD moved since ${PANEL}_scope.json was planned at $scope_head; tick koto without evidence to re-plan, then run the round again"
@@ -1151,9 +1173,10 @@ if [ "$MODE" = "--record" ]; then
     # recorded. The checks need the scope (which runs were planned, which ids
     # each run may answer) and the ledger (which runs are already recorded,
     # which ids exist).
-    problems=$(jq -r --argjson scope "${SCOPE_JSON:-null}" --argjson l "$LEDGER_JSON" \
+    problems=$(jq -r --slurpfile scopef "$WORK/scope.json" --slurpfile lf "$WORK/ledger.json" \
         --arg panel "$PANEL" --arg seats "$SEATS" "$JQ_DEFS"'
-        ($seats | split(" ")) as $real
+        ($scopef[0]) as $scope | ($lf[0]) as $l
+        | ($seats | split(" ")) as $real
         | (($scope // {}).decisions // []) as $decs
         | [ .[] | . as $e
             | if (.decider? != null) then
@@ -1232,8 +1255,9 @@ if [ "$MODE" = "--record" ]; then
     # one corrects or weakens, and nothing else. A round whose re-verifier
     # misses one, or judges one it wasn't given, is refused whole, so the item
     # stays due.
-    problems=$(jq -r --argjson scope "${SCOPE_JSON:-null}" '
-        ([(($scope // {}).decisions // [])[] | select(.seat == "reverifier")][0] // {}) as $d
+    problems=$(jq -r --slurpfile scopef "$WORK/scope.json" '
+        ($scopef[0]) as $scope
+        | ([(($scope // {}).decisions // [])[] | select(.seat == "reverifier")][0] // {}) as $d
         | [($d.due_items // [])[] | .item? // empty | strings | select(. != "observation")] as $D
         | .[] | select(.seat? == "reverifier") | . as $e
         | if (.test_edits // []) | type != "array" then "the reverifier: test_edits is not an array"
@@ -1262,7 +1286,7 @@ if [ "$MODE" = "--record" ]; then
     # due. A round that misses a judgment, or judges a pair the unit doesn't
     # have or the re-verifier wasn't given, is refused whole, so the pair
     # stays due.
-    problems=$(jq -r --arg obs "$OBS_CONTENT" --arg seats "$SEATS" --argjson scope "${SCOPE_JSON:-null}" '
+    problems=$(jq -r --arg obs "$OBS_CONTENT" --arg seats "$SEATS" --slurpfile scopef "$WORK/scope.json" '
         def obs_problem($who):
             if type != "object" then "\($who): observations is not an object"
             elif (.judgment != "shown" and .judgment != "not_shown") then
@@ -1270,7 +1294,8 @@ if [ "$MODE" = "--record" ]; then
             elif (.reason // "") != "" and ((.reason | type) != "string" or (.reason | utf8bytelength) > 1000) then
                 "\($who): the reason for the observation pair is not a string of at most 1000 bytes"
             else empty end;
-        ([(($scope // {}).decisions // [])[] | select(.seat == "reverifier")][0] // {}) as $d
+        ($scopef[0]) as $scope
+        | ([(($scope // {}).decisions // [])[] | select(.seat == "reverifier")][0] // {}) as $d
         | (any(($d.due_items // [])[]; (.item? // "") == "observation")) as $due
         | ($seats | split(" ")) as $real
         | .[] | select((.seat? | type) == "string") | . as $e
@@ -1410,9 +1435,9 @@ if [ "$MODE" = "--record" ]; then
     # entry cites its path: the seat read the file itself. Otherwise the seat
     # entry keeps its judgment but the panel's list doesn't, so the test stays
     # due.
-    jq -nr --argjson scope "${SCOPE_JSON:-null}" '
-        [(($scope // {}).decisions // [])[] | select(.seat == "reverifier")][0] // {}
-        | (.due_items // [])[] | .item? // empty | strings' > "$WORK/due_list" \
+    jq -r '
+        [((. // {}).decisions // [])[] | select(.seat == "reverifier")][0] // {}
+        | (.due_items // [])[] | .item? // empty | strings' "$WORK/scope.json" > "$WORK/due_list" \
         || die 65 "could not read the reverifier's due items"
     : > "$WORK/cut_seats"
     : > "$WORK/cut_rev"
@@ -1464,8 +1489,9 @@ if [ "$MODE" = "--record" ]; then
         id=$(printf '%s' "$c" | jq -j '.canon' | git hash-object --stdin) || die 65 "git hash-object failed"
         printf '%s' "$c" | jq -c --arg id "${id:0:16}" '{i, j, id: $id, canon}' >> "$WORK/ids"
     done < "$WORK/canon"
-    problems=$(jq -rs --argjson l "$LEDGER_JSON" '
-        ( group_by(.i) | map(group_by(.id) | map(select(length > 1) | "two findings of one run share id \(.[0].id): word their summaries apart")) | flatten[] ),
+    problems=$(jq -rs --slurpfile lf "$WORK/ledger.json" '
+        ($lf[0]) as $l
+        | ( group_by(.i) | map(group_by(.id) | map(select(length > 1) | "two findings of one run share id \(.[0].id): word their summaries apart")) | flatten[] ),
         ( .[] | . as $f | ($l.findings // {})[$f.id] // null | select(. != null and .canon != $f.canon)
           | "finding id \($f.id) collides with a different finding already in the ledger" )' "$WORK/ids")
     [ -z "$problems" ] || die 65 "round file [$ROUND_FILE] refused: $(head -n 3 <<<"$problems" | paste -sd ';' -)"
@@ -1501,7 +1527,7 @@ if [ "$MODE" = "--record" ]; then
     done
     ROUND_NO=$(printf '%s' "$LEDGER_JSON" | jq --arg p "$PANEL" '[(.history // [])[] | select(.panel == $p) | .round] | max // 1')
     printf '%s' "$LEDGER_JSON" | jq --arg panel "$PANEL" --arg head "$HEAD" --arg ac "$AC_SHA" \
-        --arg seats "$SEATS" --argjson round "$ROUND_NO" --argjson scope "${SCOPE_JSON:-null}" \
+        --arg seats "$SEATS" --argjson round "$ROUND_NO" \
         --slurpfile entries "$ROUND_FILE" --slurpfile ids "$WORK/ids" --slurpfile moved "$WORK/moved" \
         --slurpfile judg "$WORK/judgments" \
         --rawfile events "$WORK/decider_events" "$JQ_DEFS"'
@@ -1730,9 +1756,12 @@ ctx_get red_first.json > "$WORK/plan_red"
 PLAN_OBS=$(obs_content "$WORK/plan_red") || die 65 "red_first.json does not parse, so the observation pair can't be read"
 if [ -z "$DIRTY" ]; then
     prev_scope=$(ctx_get "${PANEL}_scope.json")
-    if [ -n "$prev_scope" ] && [ "$(jq -n --argjson s "$prev_scope" --argjson l "$LEDGER_JSON" \
+    [ -z "$prev_scope" ] || printf '%s' "$prev_scope" > "$WORK/prev_scope.json" \
+        || die 64 "could not write the scope to a temporary file"
+    if [ -n "$prev_scope" ] && [ "$(jq -n --slurpfile sf "$WORK/prev_scope.json" --slurpfile lf "$WORK/ledger.json" \
             --arg panel "$PANEL" --arg head "$HEAD" --arg ac "$AC_SHA" --arg obs "$PLAN_OBS" "$JQ_DEFS"'
-            $s.head == $head and ($s.ac_sha // "") == $ac
+            ($sf[0]) as $s | ($lf[0]) as $l
+            | $s.head == $head and ($s.ac_sha // "") == $ac
             and ($s.observation_content // "") == $obs
             and all(($s.decisions // [])[]; .decision == "keep" or (.run // null) != null)
             and (unrecorded($s; $l; $panel) | length) == 0
@@ -1956,12 +1985,13 @@ OPEN_FROM=$(oldest_base 'select(.status != "closed")')
 # its own base, saying so, for any value that can't bound a diff. Renaming a
 # field changes what that packet holds; panel-scope_test.sh drives the two
 # scripts together.
-jq -n --argjson l "$LEDGER_JSON" --arg panel "$PANEL" --arg seats "$SEATS" \
+jq -n --slurpfile lf "$WORK/ledger.json" --arg panel "$PANEL" --arg seats "$SEATS" \
     --argjson round "$ROUND" --argjson rev "$REV" --arg head "$HEAD" --arg ac "$AC_SHA" \
     --arg full "$FULL_REASON" --slurpfile due "$WORK/due" --arg fixreview "$FIX_REVIEW" \
     --arg fixbase "$FIXBASE" --arg duefrom "$DUE_FROM" --arg openfrom "$OPEN_FROM" \
     --rawfile dueitems "$WORK/plan_due" --arg obs "$PLAN_OBS" "$JQ_DEFS"'
-    def mint($seat): ("\($panel)-r\($round)-\($seat)") as $r
+    ($lf[0]) as $l
+    | def mint($seat): ("\($panel)-r\($round)-\($seat)") as $r
         | if ((($l.runs // {})[$r].recorded) // false) then "\($r)-v\($rev)" else $r end;
     def fshape: {id, severity, summary, raiser: (.raiser.name // ""), status: status}
         + (if (.location.path // "") != "" then {path: .location.path} else {} end)

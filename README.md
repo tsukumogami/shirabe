@@ -536,6 +536,14 @@ arguments, output fields, exit codes and stored format are in
 what a session does with a question is in
 [references/question-procedure.md](references/question-procedure.md).
 
+`shirabe dashboard --session <name> --json` reads one koto session of this
+host straight from koto's files, writing nothing, and prints it as one JSON
+document: each fact with the time it was recorded and its source, a
+`change_token` that moves when the read's inputs move, and a flag for a read
+that raced a write. The fields, closed lists, exit codes and the rules a
+reader follows across revisions are in
+[docs/guides/dashboard-document.md](docs/guides/dashboard-document.md).
+
 ### Reusable workflow
 
 Add this to `.github/workflows/validate-docs.yml` in your repo:

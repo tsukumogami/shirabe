@@ -1,0 +1,1 @@
+{"schema_version":"shirabe-dashboard/v1","schema_revision":1,"kind":"error","read_at":"<read_at>","visibility":"full","code":"usage","message":"usage error: the command line isn't one this command accepts; run it with --help for its form"}
