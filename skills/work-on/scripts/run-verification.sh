@@ -2003,7 +2003,7 @@ place_lookup() {
             PLACE_FOUND=$(ciaj_jobs "$dir/m" "$3" "$4" "${BASE_RESOLVED#origin/}" 2>"$dir/err") \
                 || { rc=1; err=$(head -n 1 "$dir/err"); }
         fi
-        [ "$rc" -eq 0 ] || PLACE_WHY="the coverage reader could not read the workflows at $1: $(printf '%s' "$err" | head -n 1)"
+        [ "$rc" -eq 0 ] || PLACE_WHY="the coverage reader could not read the workflows at $1: $(head -n 1 <<<"$err")"
     else
         PLACE_WHY="could not write the map for the coverage reader"
     fi
