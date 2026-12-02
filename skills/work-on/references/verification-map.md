@@ -828,8 +828,9 @@ that admit the change on every push; the job has no `if` other than
 `github.event_name == 'pull_request'`, calls no reusable workflow, sets no working directory
 and runs on a Linux or macOS runner for a pull request; and the step has no `if` other
 than `runner.os == 'Linux'` or `runner.os == 'macOS'` naming one of those runners, sets no
-working directory, and runs the argv word for word. A macOS job counts, since the local run
-it stands in for is on a macOS host, but a job a pull request skips does not, whatever it
+working directory, and runs the argv word for word. A macOS job counts as a Linux one does:
+hosted CI is what the merge rests on, so a job covers a command, or a unit, on whichever OS
+the pull request runs it. A job a pull request skips does not, whatever it
 runs on the default branch: a job whose `if` is anything else, `always()` included, is no
 twin, so its command runs here as well as there. The lookup only ever finds fewer
 jobs than run, so a doubt costs a local run, never a skipped check. Without mikefarah yq v4

@@ -29,7 +29,9 @@
 #     that names `pull_request`, the pull-request side of it (the text after
 #     `'pull_request'`, up to `||`) is what is read, so a job whose pull-request
 #     runner names neither is no twin, whatever it runs on the default branch.
-#     A macOS job counts: the local run it stands in for is on a macOS host;
+#     A macOS job counts as a Linux one does: hosted CI is what the merge
+#     rests on, so a job covers a command on whichever OS the pull request
+#     runs it;
 #   - one of its `run:` steps has no `if`, or an `if` that is exactly
 #     `runner.os == 'Linux'` or `runner.os == 'macOS'` naming an OS the job
 #     runs on for a pull request, sets no working directory, and is exactly the argv: the reader's argv

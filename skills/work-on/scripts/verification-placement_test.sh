@@ -293,7 +293,7 @@ eq "no plan: the result holds both" '["lo","unit-a"]' "$(jq -c '[.commands[].che
 
 echo "--- a macOS job a pull request runs, and a filtered-out workflow"
 # The macos job has no if: and a pull request runs it, so it is mac's twin:
-# the local run it stands in for is on a macOS host too. The filtered
+# a hosted job covers a command on whichever OS it runs. The filtered
 # workflow's paths leave this change out, so filtered stays here.
 git checkout -q -B mac main
 change mac/x.txt f/x.txt
