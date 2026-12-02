@@ -21,6 +21,7 @@ pub mod redact;
 pub mod render_json;
 pub mod schema;
 pub mod time;
+pub mod visibility;
 
 use std::ffi::OsString;
 use std::io::Write;
