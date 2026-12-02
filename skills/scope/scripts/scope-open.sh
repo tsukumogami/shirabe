@@ -116,7 +116,9 @@
 # For a session at done_waiting (continue_waiting, below), before any of
 # those: `waiting=<identity>` and `session=<name>` while its question is open
 # (exit 3, nothing opened), `continued=waiting` once it is closed and the
-# session rewound, or `failed=waiting` (exit 70, nothing opened).
+# session rewound, or `failed=waiting` (exit 70, nothing opened). A session
+# koto reports as held under another directory (`session_unlocated`, reason
+# `no_local_copy`) is `failed=waiting` too, with stderr saying so.
 #
 # `refused` is never printed after `outcome=`; it is only ever a value in a
 # result payload. The human-readable message goes to stderr, rendered from
@@ -488,6 +490,18 @@ continue_waiting() {
     command -v "${KOTO_BIN:-koto}" >/dev/null || return 0
     status=$("${KOTO_BIN:-koto}" status "$SESSION" </dev/null) || rc=$?
     if [ "$rc" -ne 0 ]; then
+        # koto answers no_local_copy only when another directory's part of the
+        # sync bucket holds a copy of the session (a session held nowhere is
+        # `not found`, below). That copy may be waiting on a question, so the
+        # open refuses as for any failed read, and says what koto found. The
+        # code and reason come from koto's JSON fields, never from its message.
+        if printf '%s' "$status" | jq -e 'type == "object" and .code == "session_unlocated" and .reason == "no_local_copy"' >/dev/null 2>&1; then
+            printf 'failed=waiting\n'
+            printf '%s: koto holds a copy of %s under another directory, not this one, and that run may be waiting on a question. Nothing was opened or replaced.\n' "$PROG" "$SESSION" >&2
+            printf '%s: to read that copy without changing it, run `koto --workspace <the directory %s was started in> status %s`.\n' "$PROG" "$SESSION" "$SESSION" >&2
+            printf '%s: whether to move that run into this directory is a person'"'"'s decision. To scope the topic here now without touching it, use a different topic name.\n' "$PROG" >&2
+            exit 70
+        fi
         case "$status" in
             *"not found"*) return 0 ;;
         esac
