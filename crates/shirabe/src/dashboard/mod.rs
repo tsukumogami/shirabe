@@ -296,13 +296,14 @@ fn read<A: FileAccess>(
         name: d.name.as_str().to_string(),
         row_values: d.row_values,
     });
-    // The prefix of a dispatcher's files the document won't show. A session
-    // dispatched by itself keeps its own files.
+    // The dispatcher whose files the document won't show; they leave the
+    // public recheck and token. A session dispatched by itself keeps its
+    // own files.
     let hidden = dispatcher
         .as_ref()
         .filter(|d| !dispatcher_shown(mode, d.class) && d.name != name.as_str())
-        .map(|d| format!("{}/", d.name));
-    let keep = |e: &ledger::Entry| hidden.as_ref().is_none_or(|p| !e.path.starts_with(p));
+        .map(|d| d.name.as_str());
+    let keep = |e: &ledger::Entry| hidden.is_none_or(|h| !e.in_session(h));
 
     hook();
     let changed = reader.recheck_where(&keep);

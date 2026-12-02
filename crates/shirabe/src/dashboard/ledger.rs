@@ -95,6 +95,16 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// Whether the entry is one of session `name`'s files. The ledger keys
+    /// a session's files as `<session>/...` under the sessions directory;
+    /// a public run's dispatcher filter, like [`Ledger::sessions`], relies
+    /// on that.
+    pub fn in_session(&self, name: &str) -> bool {
+        self.path
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.starts_with('/'))
+    }
+
     /// The entry's line in the token's hash.
     fn token_line(&self) -> String {
         match &self.kind {
@@ -383,6 +393,18 @@ mod tests {
             self.log.borrow_mut().push(format!("list {rel}"));
             Ok(self.dirs.get(rel).map(|d| d.0.clone()))
         }
+    }
+
+    #[test]
+    fn an_entry_is_in_a_session_only_under_its_directory() {
+        let at = |path: &str| Entry {
+            path: path.into(),
+            kind: EntryKind::Absent,
+        };
+        assert!(at("coord/ctx/record/holdings").in_session("coord"));
+        assert!(!at("coord").in_session("coord"));
+        assert!(!at("coord-2/ctx/x").in_session("coord"));
+        assert!(!at("worker/ctx/coord/x").in_session("coord"));
     }
 
     #[test]
