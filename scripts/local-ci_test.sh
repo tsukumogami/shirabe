@@ -1152,6 +1152,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: ci/one.sh
+  other:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo a job that runs no unit
 EOF
 commit_all "$WORK" "a hosted workflow that runs the unit"
 q "$WORK" push origin main
@@ -1171,6 +1175,9 @@ if [ "$HAVE_YQ" -eq 1 ]; then
         && [ "$(jq -c '[.drift_check.outcome, .drift_check.program_overridden]' "$REC" 2>/dev/null)" = '["agree",false]' ]; then
         pass "a run whose workflows agree with the map says the drift check agreed, and the record holds it"
     else fail "the drift check of an agreeing tree: rc $RC [$OUT] [$ERR]"; fi
+    if [ "$RC" -eq 0 ] && has_line "$OUT" '^local-ci: drift check: 1 not covered'; then
+        pass "a hosted job that runs no unit is counted as not covered and the run exits 0"
+    else fail "a hosted step with no unit fails the run or is not counted: rc $RC [$OUT] [$ERR]"; fi
     q "$WORK" checkout -b topic
     sed -i.bak 's|run: ci/one.sh|run: ci/one.sh --fast|' "$WORK/.github/workflows/ci.yml"
     rm -f "$WORK/.github/workflows/ci.yml.bak"

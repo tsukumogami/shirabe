@@ -19,8 +19,14 @@
 #   no-class               a unit with no class, on a Linux job
 #   paths-equal            the unit's paths are the workflow's path filter
 #   per-platform           a per-platform unit on a Linux and a macOS leg
-# Failing cases (exit 1, the finding names the job, unit or script):
+# Not-covered cases (exit 0, a `not covered:` line names the job): what is
+# found in a job that runs no unit is listed and fails nothing
 #   uncovered-script       a job runs a script no unit names
+#   uses-only-job          a job of `uses:` steps alone, no hosted_only entry
+#   no-unit-job            a job whose only command is a setup entry
+#   trigger-pull-request-target, trigger-merge-group
+#                          a second workflow with that trigger and such a job
+# Failing cases (exit 1, the finding names the job, unit or script):
 #   unit-not-run           a unit names a script no job runs
 #   neutral-macos          a neutral unit on a job with a macOS leg
 #   no-class-macos         a unit with no class on a job with a macOS leg
@@ -40,10 +46,6 @@
 #   matrix-windows         a runner the classes do not know
 #   setup-unpinned         a setup action for a tool the map does not pin
 #   setup-version-differs  a setup action at another version than the pin
-#   uses-only-job          a job of `uses:` steps alone, no hosted_only entry
-#   no-unit-job            a job whose only command is a setup entry
-#   trigger-pull-request-target, trigger-merge-group
-#                          a second workflow with that trigger and a finding
 #   env-unit-only, env-local-ci-only
 #                          a variable the unit's env, or local_ci.env, declares
 #                          and the matched step never sets
@@ -186,6 +188,38 @@ EOF
     fi
 }
 
+# expect_not_covered <case> <text>...: exit 0, and one `not covered:` line
+# holds every <text>.
+expect_not_covered() {
+    local name=$1 line want ok found=0
+    shift
+    run_case "$name"
+    if [ "$RC" -ne 0 ]; then
+        fail "$name: a hosted step with no unit fails the check: it exits $RC, want 0: $OUT $ERR"
+        return 0
+    fi
+    while IFS= read -r line; do
+        case "$line" in
+            "check-ci-coverage: not covered: rule "*) ok=1 ;;
+            *) ok=0 ;;
+        esac
+        for want in "$@"; do
+            case "$line" in
+                *"$want"*) ;;
+                *) ok=0 ;;
+            esac
+        done
+        [ "$ok" -eq 1 ] && found=1
+    done <<EOF
+$OUT
+EOF
+    if [ "$found" -eq 1 ]; then
+        pass "$name: exits 0 with a not-covered line naming: $*"
+    else
+        fail "$name: no not-covered line holds all of ($*): $OUT"
+    fi
+}
+
 # expect_unreadable <case> <text>: exit 2, <text> on stderr, nothing on stdout.
 expect_unreadable() {
     run_case "$1"
@@ -234,7 +268,6 @@ fi
 
 # --- the check: failing fixtures -------------------------------------------
 
-expect_finding uncovered-script "rule 2" "job extra" "scripts/extra.sh" "no unit names"
 expect_finding unit-not-run "rule 3" "unit orphan" "scripts/orphan.sh"
 expect_finding neutral-macos "rule 4" "job lint" "macOS leg" "unit lint" "neutral"
 expect_finding no-class-macos "rule 4" "job lint" "macOS leg" "unit lint" "linux-bound"
@@ -247,6 +280,40 @@ expect_finding inline-multiline "rule 2" "job lint" "Count files" "multi-line ru
 expect_finding inline-not-script "rule 2" "job lint" "Unit tests" "cargo" "not a repository script"
 expect_finding paths-differ "rule 6" "unit lint" "src/**" "docs/**"
 expect_finding args-changed "rule 2" "job lint" "scripts/lint.sh --fast" "unit lint" "arguments are not"
+
+# --- the check: a job that runs no unit is not covered, and fails nothing ----
+
+# Only a declared unit's disagreement fails. What the check finds in a job
+# that runs no unit is listed as not covered, and the check exits 0.
+expect_not_covered uncovered-script "rule 2" "job extra" "scripts/extra.sh" "no unit names"
+expect_not_covered uses-only-job "rule 2" "job scan" "runs no unit" "hosted_only"
+expect_not_covered no-unit-job "rule 2" "job prepare" "runs no unit" "hosted_only"
+# A workflow that gates a pull request through another trigger is read too.
+expect_not_covered trigger-pull-request-target "rule 2" "target.yml" "job gate" "inline step"
+expect_not_covered trigger-merge-group "rule 2" "queue.yml" "job gate" "scripts/extra.sh --queue" "no unit names"
+# The count of what is not covered is printed after the lines.
+run_case uncovered-script
+case "$OUT" in
+    *"check-ci-coverage: 1 not covered"*) pass "uncovered-script: the not-covered lines are counted" ;;
+    *) fail "uncovered-script: no count of the not-covered lines: $OUT" ;;
+esac
+# The gap the rule keeps closed: beside a job that is not covered, a step of
+# a declared unit given another argument, with the map left alone, still
+# fails, and the finding names the unit.
+ROOT=$(build uncovered-script)
+sed 's|run: scripts/lint.sh.*|run: scripts/lint.sh --edited|' "$FIXTURES/uncovered-script/ci.yml" > "$ROOT/.github/workflows/ci.yml"
+RC=0
+OUT=$("$BASH_BIN" "$CHECK" --root "$ROOT" 2>/dev/null) || RC=$?
+EDITED=$(printf '%s\n' "$OUT" | grep '^check-ci-coverage: rule 2: .*scripts/lint.sh --edited.*unit lint')
+case "$RC:$OUT" in
+    1:*"check-ci-coverage: not covered: rule 2: "*"job extra"*)
+        if [ -n "$EDITED" ]; then
+            pass "a step of a declared unit given another argument exits 1 naming the unit, beside a job that is not covered"
+        else
+            fail "an edited step of a declared unit is not a finding naming the unit: $OUT"
+        fi ;;
+    *) fail "an edited step of a declared unit beside a job that is not covered: exit $RC, want 1: $OUT" ;;
+esac
 
 # --- the check: a matched step that runs under other conditions than its unit
 
@@ -263,11 +330,6 @@ expect_finding matrix-windows "rule 4" "job suite" "unit suite" "windows-latest"
 expect_finding setup-unpinned "rule 2" "job lint" "actions/setup-python@v5" "python" "pins no"
 expect_finding setup-version-differs "rule 2" "job lint" "actions/setup-python@v5" "3.11" "python3" "3.12.3"
 expect_pass setup-pinned
-expect_finding uses-only-job "rule 2" "job scan" "runs no unit" "hosted_only"
-expect_finding no-unit-job "rule 2" "job prepare" "runs no unit" "hosted_only"
-# A workflow that gates a pull request through another trigger is read too.
-expect_finding trigger-pull-request-target "rule 2" "target.yml" "job gate" "inline step"
-expect_finding trigger-merge-group "rule 2" "queue.yml" "job gate" "scripts/extra.sh --queue" "no unit names"
 # The other direction: what the unit declares, the hosted step has to set.
 expect_finding env-unit-only "rule 2" "job lint" "unit lint" "STRICT=1" "its env" "sets STRICT"
 expect_finding env-local-ci-only "rule 2" "job lint" "unit lint" "MODE=ci" "local_ci.env" "sets MODE"
@@ -390,7 +452,7 @@ for name in uncovered-script unit-not-run neutral-macos per-platform-no-macos \
     uses-codegen checkout-ref checkout-submodules checkout-lfs \
     setup-missing setup-after-unit; do
     run_case "$name"
-    count=$(printf '%s\n' "$OUT" | grep -c '^check-ci-coverage: rule ')
+    count=$(printf '%s\n' "$OUT" | grep -c -E '^check-ci-coverage: (not covered: )?rule ')
     if [ "$count" -eq 1 ]; then
         pass "$name: one finding, not several"
     else
