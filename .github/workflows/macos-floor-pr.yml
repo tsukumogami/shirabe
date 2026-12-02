@@ -1,8 +1,10 @@
 name: macOS smoke
 
 # One macOS job on every ready pull request, whatever it touches: a quick read
-# that the shirabe build, the Rust tests and the shell code that sits closest
-# to koto still work on macOS. The per-skill macOS legs run their suites on
+# that the shirabe build and the shell code that sits closest to koto still
+# work on macOS. It takes a macOS runner on every ready pull request, so it
+# stays short: `cargo test` runs on Linux in build-and-test.yml, and the
+# scheduled and release floors cover macOS. The per-skill macOS legs run their suites on
 # the bash 3.2 floor without koto, so the engine cases of skill-session.sh's
 # and koto-open.sh's suites skip there; this job installs the newest koto
 # first, so those cases run on the floor with koto on the host.
@@ -13,8 +15,8 @@ name: macOS smoke
 # scripts). Both are floor suites like any other, so
 # scripts/check-macos-floor-setup.sh adds them to macos-floor.yml's daily run
 # and checks that it sets them up the way this job does. The floor call comes
-# right after the setup and `cargo test` after it, so the suites' setup is the
-# setup-suites step alone.
+# right after the setup and is the job's last step, so the suites' setup is
+# the setup-suites step alone.
 #
 # No path filter: a ready pull request always runs it, so an edit to either
 # list runs it too. A draft runs nothing here; marking it ready starts the job
@@ -59,6 +61,3 @@ jobs:
 
       - name: Run the hooks and smoke suites on the bash 3.2 floor (macOS, system bash)
         run: scripts/check-bash-floor.sh --backend system hooks smoke
-
-      - name: Run the Rust tests
-        run: cargo test --workspace
