@@ -277,7 +277,12 @@ and the unit's own setup:
   `action.yml` names, and the map has to pin yq at that version; the check
   reads it from the tree under test. jq is not pinned by that action: on the
   hosted runner it comes from the runner image or apt, as any unpinned tool
-  does, and a unit that needs it names the map's `jq` pin.
+  does, and a unit that needs it names the map's `jq` pin. The action may
+  also be given `rust`, `cargo-cache` and `koto`, each only for a unit that
+  lists it in its `suites_inputs`. With `rust` the build uses the channel
+  `rust-toolchain.toml` names, so the map pins `rustc` at that channel, and
+  the unit names `rustc`. Any other input (`shirabe`, `tsuku`) makes it a
+  local action like any other.
 
 A commit that changes a unit's `paths` is selected by either side's globs. The
 hosted path filter is read from the commit, so a commit that widens `paths` to
@@ -329,8 +334,13 @@ uses, and holds the unit to it:
 - the job's steps after the list's step are listed as not covered, as is
   each pull-request entry no unit names.
 
-shirabe's ten units each declare the static-checks job's two preparation
-steps, the git identity and the base for path skipping, in `list_setup`.
+shirabe's ten static-checks units each declare that job's two preparation
+steps, the git identity and the base for path skipping, in `list_setup`. The
+`cargo-test` unit, the `build-and-test@cargo-test` entry of
+`scripts/ci/build-and-test.list`, declares the build-and-test job's seven:
+the release build, the installs of niwa, the pinned koto releases, the floor
+koto and the latest released shirabe, then the same two. Its id is the id of
+`/work-on`'s `cargo-test` command, so that command runs through this runner.
 
 ### Which repository
 
