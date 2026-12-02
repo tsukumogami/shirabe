@@ -548,7 +548,7 @@ run can only be created by a GitHub App, not by a user token.
 
 ### Decision 7: Unit setup, commands and pins that differ by platform, and suite lists
 
-Decided after the runner merged, from what the first coverage work and a read
+Resolved inline. Decided after the runner merged, from what the first coverage work and a read
 of both repositories' workflows showed. The first version of the map assumed
 one unit is one argument array that every platform runs, with nothing before
 it. Four things break that assumption.
