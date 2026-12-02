@@ -122,7 +122,9 @@ check | pr,push | scripts/jev-criteria/**,references/rule-registry.json,referenc
 
 # -- the rule registry: the checks against the merge base, then the suites ----
 # -- of scripts/bash-floor/rule-registry.list, one entry each ------------------
-# These suites also still run on Linux in .github/workflows/check-rule-registry.yml,
+# The check-rule-registry_N entries are the one run of the check's suite: it
+# tests a CI-only checker, so it left that list and the macOS floor.
+# The other suites also still run on Linux in .github/workflows/check-rule-registry.yml,
 # in four slices, so for now they run twice. That job keeps macOS steps, run
 # by no pull request or push but copied by macos-floor.yml, in a matrix
 # scripts/check-macos-floor-legs.sh and scripts/check-suite-slices.sh pin, so
