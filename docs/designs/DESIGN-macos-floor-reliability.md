@@ -397,8 +397,24 @@ scripts/macos-floor-reading.sh <-- macos-floor-follow.yml
 ### Components
 
 **`scripts/macos-floor-reading.sh` (new), the classifier.** Read-only. Two
-forms: `run <run-id>` and `commit <sha>`. It lists the run's jobs with
-`filter=latest` and classifies each job named `macOS floor: <suite>`:
+forms: `run <run-id>` and `commit <sha>`.
+
+A run is a floor run only when its own record says all of: `path` is
+`.github/workflows/macos-floor.yml`, `event` is `workflow_dispatch`,
+`head_repository.full_name` is this repository, and `head_branch` is the
+default branch. Any other run, whatever it is named, is reported as
+`state=not-floor` and no caller acts on it. A workflow's name and a run's
+name can be set by a pull request or a branch; these four fields can't,
+since only someone with write access can dispatch the default branch's copy
+of the file. The classifier also checks every value it takes from the API
+before using it: a run id is digits, the sha in a run's name is 40 hex
+characters or the run counts for no commit, and a suite name must match
+`^[A-Za-z0-9._-]{1,64}$` or its job is `unread` and its name is never
+printed. Values reach `gh` as arguments and are compared in shell; none is
+placed inside a `--jq` program or any other program string.
+
+It lists the run's jobs with `filter=latest` and classifies each job named
+`macOS floor: <suite>`:
 
 | Suite state | Job record |
 |---|---|
@@ -431,8 +447,8 @@ and for a final run one outcome:
 
 A run cancelled as a whole (conclusion `cancelled`) is `final` and
 `incomplete`. A run is in flight when it is `running` or `retry-pending`.
-`commit <sha>` applies this to the runs named `macOS floor on <sha>`, newest
-first, and prints the in-flight run if there is one, else the newest final
+`commit <sha>` lists the runs of the workflow file, keeps the floor runs
+named `macOS floor on <sha>`, newest first, and prints the in-flight run if there is one, else the newest final
 run's outcome, else `none`.
 
 The 60-minute limit in `retry-pending` is what makes the state a function of
@@ -443,6 +459,7 @@ watchdog is free to start another.
 **`scripts/macos-floor-follow.sh <run-id> [--dry-run]` (new).** Loops on the
 classifier's state:
 
+0. `not-floor`: exit at once, having called nothing that changes anything.
 1. `running`: poll every five minutes.
 2. `retry-pending`: sleep until 30 minutes after the attempt ended, read the
    state again, and if it is still `retry-pending` call
@@ -458,8 +475,10 @@ Issue sync for a final run on main, each write carrying a hidden marker
 (R19):
 
 - For each `failed` suite: an open issue titled
-  `macOS floor: <suite> is failing` gets a comment, or a new one is opened
-  with the label `blocks-release`. Either carries the run link, the commit,
+  `macOS floor: <suite> is failing` and opened by `github-actions[bot]` gets
+  a comment and, if it lost it, the label `blocks-release` again; otherwise
+  a new one is opened with that label. An issue of the same title opened by
+  anyone else is ignored. Either write carries the run link, the commit,
   and a compare link from the commit of the newest earlier run on main in
   which that suite passed, found by walking back at most ten runs, or a
   sentence saying no passing run was found (R15). This happens whether or
@@ -473,6 +492,8 @@ Issue sync for a final run on main, each write carrying a hidden marker
   run with no failed suite (R4, R7).
 - Nothing reads or writes the old issue `CI: the macOS floor run is red`
   (R21).
+- An issue or comment holds the suite name, the run link, the commit and the
+  compare link, and nothing copied from a job's log or error text.
 
 Open issues are listed, not searched, as the watchdog does today, because
 the search index lags. `--dry-run` prints the table, the state, the jobs it
@@ -487,9 +508,14 @@ Top-level `permissions: {}`; the one job, on `ubuntu-latest` with
 `timeout-minutes: 350`, has `contents: read`, `actions: write` and
 `issues: write`. Concurrency group
 `macos-floor-follow-${{ github.event.workflow_run.id || inputs.run_id }}`,
-`cancel-in-progress: false`. It checks out the default branch with
-`persist-credentials: false` and runs the script with the run id passed
-through `env`.
+`cancel-in-progress: false`. The job carries an `if:` that, for a
+`workflow_run` event, requires the triggering run's `path`, `event`,
+repository and `head_branch` to be those of a floor run, so a run that only
+shares the floor's name starts no job and gets no token. It checks out the
+default branch with `persist-credentials: false` and runs the script with
+the run id passed through `env`; no other field of the event is used in an
+expression or a command. The script checks the dispatched `run_id` is digits
+and re-checks the run through the classifier.
 
 **`.github/workflows/macos-floor.yml` (changed).** Five edits, none to a
 setup step: the concurrency block of Decision 2; `timeout-minutes: 90` on
@@ -510,7 +536,10 @@ with `contents: read` only.
    least six hours ago, and either the head has no complete reading or
    main's newest complete reading is more than 24 hours old (R11 to R14). A
    release run doesn't count toward the six hours, since a person's `gh`
-   started it.
+   started it. A second, independent brake refuses a start when four
+   automatic runs were already created in the last 24 hours, so a
+   misclassification can't turn the watchdog, floor and follower into a loop
+   that spends macOS minutes.
 3. At 36 hours since main's newest complete reading, opens or comments on
    `CI: the macOS floor run is missing`, saying which of two causes applies:
    no run was started, or runs were started and ended incomplete, with links
@@ -533,7 +562,9 @@ does, with the clock fixed by an environment variable. Fixtures under
 `scripts/macos-floor-reading/fixtures/` are the recorded job lists of real
 runs: 41874534268 (jobs lost in two attempts), a green run, a run a person
 cancelled, plus built cases for a failed suite beside a lost one, a job
-stopped at the ceiling and a failed `suites` job. The classifier, follower
+stopped at the ceiling, a failed `suites` job, a run with the floor's name
+from another path, branch, event or repository, and a job whose suite name
+holds characters outside the allowed set. The classifier, follower
 and watchdog tests run on Linux in `check-macos-floor-legs.yml`, where the
 watchdog's tests run today. The release check's test joins
 `scripts/bash-floor/release.list`, so it also runs under bash 3.2, as the
@@ -542,7 +573,7 @@ other release check's test does.
 ### Key Interfaces
 
 `macos-floor-reading.sh run <id>` prints, one per line and in this order,
-`run=<id>`, `attempt=<n>`, `sha=<sha or empty>`, `state=<running|retry-pending|final>`,
+`run=<id>`, `attempt=<n>`, `sha=<sha or empty>`, `state=<not-floor|running|retry-pending|final>`,
 `outcome=<green|red|incomplete|no-suites>` (final only), `retry_at=<epoch>`
 (retry-pending only), then `suite <name> <passed|failed|unread> <reason> <job-id>`
 per suite. Reasons are `success`, `failure`, `ceiling`, `never-placed`,
@@ -553,13 +584,14 @@ lines and nothing else.
 
 Dispatch contract: a counting run is `macos-floor.yml` dispatched on the
 default branch with `inputs.ref` set to a 40-character sha. Its name,
-`macOS floor on <sha>`, is the only link between a run and its commit.
+`macOS floor on <sha>`, says which commit it read, and counts only on a run
+that passes the classifier's four provenance checks.
 
 Issue contract: titles `macOS floor: <suite> is failing`,
 `macOS floor: the run could not list its suites` and
-`CI: the macOS floor run is missing`; the first two carry `blocks-release`.
-The release check's open-issue stop matches the `macOS floor: ` prefix and
-the label together.
+`CI: the macOS floor run is missing`, each opened by `github-actions[bot]`;
+the first two carry `blocks-release`. The release check's open-issue stop
+matches the `macOS floor: ` prefix, that author and the label together.
 
 Release contract: exit 0 pass, 1 stop, 5 with
 `confirm: RELEASE_CONFIRMED_FLOOR=<first 12 of sha>,<unread suites, sorted>`.
@@ -624,12 +656,17 @@ hand.
 
 On the job-count design's line that new or merged workflows never use
 `workflow_run`: the line guards against a privileged run acting on
-pull-request code. The follower runs the default branch's copy of one
-script, is triggered only by a workflow that has no pull-request trigger,
-never checks out the commit the floor run read, downloads no artifact, and
-takes one integer from the event. Its token is the job token with the three
-scopes named above and no secret. That line should be read as scoped to
-pull-request workflows, with the follower named as outside it.
+pull-request code or on a run a pull request shaped. `workflow_run` matches
+the triggering workflow by name, and a pull request can add a workflow with
+the floor's name, so the follower's safety rests on what it checks, not on
+the floor having no pull-request trigger: its job doesn't start unless the
+triggering run is the default branch's `macos-floor.yml`, dispatched in this
+repository; it runs the default branch's copy of one script; it never checks
+out the commit the floor run read; it downloads no artifact; and it takes
+one integer from the event. Its token is the job token with the three scopes
+named above and no secret. With those checks stated, that line should be
+read as scoped to pull-request workflows, with the follower named as outside
+it.
 
 ### Cost
 
@@ -698,8 +735,9 @@ One change, because the pieces are only correct together: the floor's
 ceiling, group, name and removed cron and report job; the follower's
 `workflow_run` trigger; and the watchdog's new rules. Before it merges, a
 proof run on the branch (dispatched with the branch as the workflow ref)
-shows a suite stopped at a lowered ceiling classified `failed`, and
-`queue: max` accepted.
+shows `queue: max` accepted and a suite stopped at a lowered ceiling. A
+branch run is not a floor run to the classifier, so the stopped job's API
+record is saved as a fixture, and the classifier's test shows it `failed`.
 
 Deliverables:
 - `.github/workflows/macos-floor.yml`
@@ -730,7 +768,71 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+The repository is public, and the design adds a workflow that holds a write
+token and a script whose answer decides whether a release ships. Four things
+matter.
+
+**A run that only looks like the floor.** `workflow_run` matches a workflow
+by name, and a pull request, a fork's included, can add a workflow named
+`macOS floor` whose run is named for main's head. Without a check, that run
+would start the follower, which could then open `blocks-release` issues on
+forged failures, or leave a forged green run for the release check to
+accept. The classifier therefore accepts a run only on four fields of the
+run's own record that a pull request can't set: the workflow file's path,
+the `workflow_dispatch` event, this repository as the head repository, and
+the default branch as the head branch. The follower's job carries the same
+test as an `if:`, so a look-alike run starts no job and is issued no token.
+The watchdog and the release check list runs through the workflow file and
+the classifier, never by title alone. What remains is a person with write
+access, who can dispatch the real workflow on any commit: a run on a commit
+that isn't on main writes no issue, and a run on main's head is the floor
+doing its job.
+
+**Values taken from the API.** Run ids, the sha in a run's name, and suite
+names taken from job names are data, not trusted text. Each is checked
+against a fixed pattern before use (digits; 40 hex characters; letters,
+digits, `.`, `_` and `-`), is passed to `gh` as an argument or compared in
+shell, and is never placed in a program string or evaluated. A suite name outside the
+pattern is never printed, so it can't break out of an issue's hidden marker
+or put text into the `confirm:` line the release skill reads. Nothing from a
+job's log or error message is copied into an issue.
+
+**The follower's token.** Top-level `permissions: {}`; the one job has
+`contents: read`, `actions: write` and `issues: write`, and no secret.
+`actions: write` could cancel or re-run any run and dispatch any workflow,
+so the script calls exactly two write endpoints: `rerun-failed-jobs` on a
+run the classifier has accepted, and a dispatch of
+`macos-floor-watchdog.yml`. It runs the default branch's copy of the script,
+checked out with `persist-credentials: false`, never checks out the commit
+the floor read, and downloads no artifact. Only the run id is taken from the
+event, through `env`. A dispatch of the follower with `dry_run` off lets a
+person with write access repeat the issue writes for a past run; the markers
+make that a no-op. The watchdog's cap of four automatic starts in 24 hours
+bounds what a fault in the watchdog, floor and follower cycle can spend.
+Existing issues are matched on title and on `github-actions[bot]` as their
+author, so an issue someone else opens with a floor title is neither
+commented on, closed, nor allowed to stand in for the labelled one.
+
+**The release confirmation.** `RELEASE_CONFIRMED_FLOOR` is a check that a
+person looked, not an authorization boundary: anyone with a shell on the
+release host can set a variable. What it can let through is narrow. The
+release skill clears every `RELEASE_CONFIRMED_*` variable before the first
+run of a check, and the script reads the run again and passes only when the
+value names this commit and exactly the suites still unread, with no suite
+failed. A failed suite has no confirmation at all. The script dispatches
+only `macos-floor.yml` on the default branch with `origin/main`'s sha, using
+the maintainer's own `gh` login.
+
+No new dependency, download or secret is added. The scripts use `gh` with
+its built-in `--jq`, `git` and bash, as the watchdog does, and the follower uses the same
+`actions/checkout` reference as the sibling workflows. Everything read and
+written (run and job metadata, commit ids, links) is already public.
+
+Residual risk: a maintainer with write access can still spend macOS minutes
+by dispatching the floor by hand, as today; and until the first lost job
+after merge, the job token's right to call `rerun-failed-jobs` is assumed
+from GitHub's reference. A refusal there leaves a run incomplete, which is
+the safe direction.
 
 ## Consequences
 
