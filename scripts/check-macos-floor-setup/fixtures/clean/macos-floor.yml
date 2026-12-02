@@ -1,9 +1,12 @@
-# The safety net for floor-a and floor-b: demo gets brew's jq, other gets
-# nothing, and the job's env carries floor-a's token.
+# The safety net for floor-a and floor-b: demo gets jq through setup-suites,
+# other gets nothing, both in the floor matrix; short is folded, in a job whose
+# setup-suites step turns nothing on. The workflow's env carries floor-a's
+# token and the fold.
 name: macos-floor
 on: workflow_dispatch
 env:
   GITHUB_TOKEN: ${{ github.token }}
+  FLOOR_FOLDED_SUITES: short
 jobs:
   suites:
     runs-on: ubuntu-latest
@@ -19,12 +22,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Install jq
-        if: matrix.suite == 'demo'
-        run: brew install jq
+      - name: Set up the suite's tools
+        uses: ./.github/actions/setup-suites
+        with:
+          jq: ${{ matrix.suite == 'demo' }}
       - name: Run the suite on the floor
         env:
           SUITE: ${{ matrix.suite }}
         run: scripts/check-bash-floor.sh --backend system "$SUITE"
       - name: After the floor call, not setup
         run: echo done
+  folded:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Set up the folded suites' tools
+        uses: ./.github/actions/setup-suites
+        with:
+          jq: false
+      - name: Run the folded suites on the floor
+        env:
+          FOLDED: short
+        run: scripts/check-bash-floor.sh --backend system $FOLDED

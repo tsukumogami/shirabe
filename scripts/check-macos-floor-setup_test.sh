@@ -6,8 +6,11 @@
 #
 # Every case starts from the workflows under
 # scripts/check-macos-floor-setup/fixtures/clean/, which match, copies them to
-# a scratch directory, changes one thing and runs the check over it. Requires
-# mikefarah yq v4 and python3, like the check itself.
+# a scratch directory, changes one thing and runs the check over it. In the
+# clean fixtures demo and other run in macos-floor.yml's floor matrix, demo
+# with jq through .github/actions/setup-suites, and short is folded; the
+# check reads the repository's own setup-suites action for its inputs and
+# pins. Requires mikefarah yq v4 and python3, like the check itself.
 #
 # Exit codes:
 #   0 -- all cases pass
@@ -54,9 +57,15 @@ FLOOR_ONLY_MATRIX="\${{ fromJSON((github.event_name == 'pull_request' || github.
 FLOOR_ONLY_IF="github.event_name != 'pull_request' && github.event_name != 'push'"
 has() { grep -qF -- "$1" <<<"$OUT"; }
 
+# set_input <job> <input> <value>: give the job's setup-suites step that input.
+set_input() {
+    V=$3 yq -i "(.jobs.$1.steps[] | select(.uses == \"./.github/actions/setup-suites\")).with.$2 = strenv(V)" \
+        "$CASE/macos-floor.yml"
+}
+
 fresh
 check
-if [ "$RC" -eq 0 ] && has "gives all 2 floor suites their own setup"; then
+if [ "$RC" -eq 0 ] && has "gives all 3 floor suites their own setup, 2 in a job each and 1 in the folded job"; then
     pass "matching setups pass: Linux-only steps, checkouts and steps after the floor call are not setup"
 else
     fail "clean (rc=$RC): $OUT"
@@ -64,7 +73,7 @@ fi
 
 fresh
 check --suites
-if [ "$RC" -eq 0 ] && [ "$OUT" = '["demo", "other"]' ]; then
+if [ "$RC" -eq 0 ] && [ "$OUT" = '["demo", "other", "short"]' ]; then
     pass "--suites lists the macOS floor suites, not a docker-only one or macos-floor.yml's own"
 else
     fail "--suites (rc=$RC): $OUT"
@@ -88,30 +97,212 @@ else
 fi
 
 fresh
-edit macos-floor.yml "s/if: matrix.suite == 'demo'/if: matrix.suite == 'demo' || matrix.suite == 'other'/"
+set_input floor jq "\${{ matrix.suite == 'demo' || matrix.suite == 'other' }}"
 check
 if [ "$RC" -eq 1 ] && has "suite other: setup differs from floor-b.yml job test" && ! has "suite demo"; then
-    pass "a step given to a suite whose own workflow lacks it fails"
+    pass "a tool given to a suite whose own workflow lacks it fails"
 else
-    fail "extra step (rc=$RC): $OUT"
+    fail "extra tool (rc=$RC): $OUT"
 fi
 
 fresh
-edit macos-floor.yml "s/if: matrix.suite == 'demo'/if: matrix.suite == 'demo' || matrix.suite == 'gone'/"
+set_input floor jq false
 check
-if [ "$RC" -eq 1 ] && has "suite gone: step \"Install jq\" names a suite no workflow runs"; then
-    pass "a step naming a suite no workflow runs fails"
+if [ "$RC" -eq 1 ] && has "suite demo: setup differs from floor-a.yml job test" \
+    && has 'own:         tools ["jq"], steps []' && has 'macos-floor: tools [], steps []'; then
+    pass "a tool the suite's own job installs and macos-floor.yml doesn't give it fails, naming both setups"
+else
+    fail "missing tool (rc=$RC): $OUT"
+fi
+
+fresh
+set_input floor jq "\${{ matrix.suite == 'demo' || matrix.suite == 'gone' }}"
+check
+if [ "$RC" -eq 1 ] && has "suite gone: setup-suites input jq names a suite no workflow runs"; then
+    pass "an input naming a suite no workflow runs fails"
 else
     fail "stale suite (rc=$RC): $OUT"
 fi
 
 fresh
-edit macos-floor.yml "s/if: matrix.suite == 'demo'/if: runner.os == 'macOS'/"
+set_input floor jq "\${{ matrix.suite == 'demo' || matrix.suite == 'short' }}"
+check
+if [ "$RC" -eq 1 ] && has "suite short: setup-suites input jq names a suite job floor doesn't run"; then
+    pass "an input naming a folded suite in the matrix job fails"
+else
+    fail "folded suite named in the matrix job (rc=$RC): $OUT"
+fi
+
+fresh
+set_input floor jq "\${{ runner.os == 'macOS' }}"
+check
+if [ "$RC" -eq 1 ] && has "input jq is" && has "not true, false or"; then
+    pass "an input value that can't be mapped to suites fails"
+else
+    fail "unreadable input (rc=$RC): $OUT"
+fi
+
+fresh
+set_input floor ruby true
+check
+if [ "$RC" -eq 1 ] && has "gives setup-suites the input 'ruby', which it doesn't declare"; then
+    pass "an input setup-suites doesn't declare fails"
+else
+    fail "unknown input (rc=$RC): $OUT"
+fi
+
+# A copied step, for what setup-suites has no input for, and its condition.
+fresh
+yq -i '.jobs.floor.steps |= (.[:2] + [{"name": "Extra", "if": "matrix.suite == '"'"'other'"'"'", "run": "echo extra"}] + .[2:])' \
+    "$CASE/macos-floor.yml"
+yq -i '.jobs.test.steps |= (.[:1] + [{"name": "Extra (own)", "run": "echo extra"}] + .[1:])' "$CASE/floor-b.yml"
+check
+if [ "$RC" -eq 0 ]; then
+    pass "a step setup-suites has no input for, copied with an if naming its suite, passes"
+else
+    fail "copied step (rc=$RC): $OUT"
+fi
+edit macos-floor.yml "s/if: matrix.suite == 'other'/if: runner.os == 'macOS'/"
 check
 if [ "$RC" -eq 1 ] && has "is not matrix.suite == '<suite>' clauses joined by ||"; then
-    pass "a condition that can't be mapped to suites fails"
+    pass "  ... and a copied step's condition that can't be mapped to suites fails"
 else
     fail "unreadable condition (rc=$RC): $OUT"
+fi
+
+# The must-deliver for a pull-request floor job on the composite: a suite's own
+# job that sets up through setup-suites is compared input for tool.
+fresh
+yq -i '.jobs.test.steps[2] = {"name": "Set up", "if": "runner.os == '"'"'macOS'"'"'", "uses": "./.github/actions/setup-suites", "with": {"jq": true}}' \
+    "$CASE/floor-a.yml"
+check
+if [ "$RC" -eq 0 ]; then
+    pass "a suite's own job on setup-suites matches macos-floor.yml's setup-suites input"
+else
+    fail "own job on the composite (rc=$RC): $OUT"
+fi
+yq -i '.jobs.test.steps[2].with.koto = true' "$CASE/floor-a.yml"
+check
+if [ "$RC" -eq 1 ] && has "suite demo: setup differs from floor-a.yml job test" \
+    && has 'own:         tools ["jq", "koto", "koto-floor", "tsuku"]'; then
+    pass "  ... and fails once the own job's inputs differ"
+else
+    fail "own job on the composite, koto added (rc=$RC): $OUT"
+fi
+
+# A pinned action at another commit is not the composite's tool.
+fresh
+yq -i '.jobs.test.steps[2] = {"name": "Rust", "uses": "dtolnay/rust-toolchain@0000000000000000000000000000000000000000"}' \
+    "$CASE/floor-a.yml"
+set_input floor rust "\${{ matrix.suite == 'demo' }}"
+check
+if [ "$RC" -eq 1 ] && has "suite demo: setup differs from floor-a.yml job test" \
+    && has 'dtolnay/rust-toolchain@0000000000000000000000000000000000000000'; then
+    pass "an action at a pin other than setup-suites' is a step of its own, and doesn't match the input"
+else
+    fail "other pin (rc=$RC): $OUT"
+fi
+
+# -- the folded job --------------------------------------------------------------
+
+fresh
+yq -i 'del(.jobs.folded)' "$CASE/macos-floor.yml"
+check
+if [ "$RC" -eq 1 ] && has "suite short: runs in no job of macos-floor.yml: FLOOR_FOLDED_SUITES folds it, and macos-floor.yml has no folded job"; then
+    pass "a folded suite with no folded job runs in no job, and fails"
+else
+    fail "no folded job (rc=$RC): $OUT"
+fi
+
+fresh
+yq -i 'del(.jobs.floor)' "$CASE/macos-floor.yml"
+check
+if [ "$RC" -eq 1 ] && has "suite demo: runs in no job of macos-floor.yml" \
+    && has "suite other: runs in no job of macos-floor.yml" && ! has "suite short"; then
+    pass "suites that aren't folded, with no matrix job, run in no job, and fail"
+else
+    fail "no matrix job (rc=$RC): $OUT"
+fi
+
+fresh
+yq -i '.env.FLOOR_FOLDED_SUITES = "short gone"' "$CASE/macos-floor.yml"
+check
+if [ "$RC" -eq 1 ] && has "suite gone: is in FLOOR_FOLDED_SUITES, but no workflow runs it"; then
+    pass "a folded suite no workflow runs fails"
+else
+    fail "stale folded suite (rc=$RC): $OUT"
+fi
+
+# Folding demo means the folded job has to give jq, which demo's own job
+# installs.
+fresh
+yq -i '.env.FLOOR_FOLDED_SUITES = "demo short"' "$CASE/macos-floor.yml"
+set_input floor jq false
+check
+if [ "$RC" -eq 1 ] && has "job folded's setup differs from its suites' own" \
+    && has 'own (all folded suites): tools ["jq"], steps []'; then
+    pass "a folded job without a tool a folded suite's own job installs fails"
+else
+    fail "folded job lacks a tool (rc=$RC): $OUT"
+fi
+set_input folded jq true
+check
+if [ "$RC" -eq 0 ] && has "1 in a job each and 2 in the folded job"; then
+    pass "  ... and passes once the folded job gives it"
+else
+    fail "folded job with the tool (rc=$RC): $OUT"
+fi
+
+fresh
+set_input folded jq true
+check
+if [ "$RC" -eq 1 ] && has "job folded's setup differs from its suites' own"; then
+    pass "a folded job giving a tool no folded suite's own job installs fails"
+else
+    fail "folded job extra tool (rc=$RC): $OUT"
+fi
+
+fresh
+set_input folded jq "\${{ matrix.suite == 'short' }}"
+check
+if [ "$RC" -eq 1 ] && has "the folded job's inputs are true or false"; then
+    pass "a per-suite input in the folded job fails"
+else
+    fail "folded per-suite input (rc=$RC): $OUT"
+fi
+
+# A folded suite whose own job has a step setup-suites can't give.
+fresh
+yq -i '.jobs.short.steps |= (.[:1] + [{"name": "Extra", "run": "echo extra"}] + .[1:])' "$CASE/floor-b.yml"
+check
+if [ "$RC" -eq 1 ] && has "suite short: is folded, but floor-b.yml job short has setup steps setup-suites has no input for"; then
+    pass "a folded suite whose own job has a step that isn't a tool fails"
+else
+    fail "folded suite with a step (rc=$RC): $OUT"
+fi
+
+fresh
+yq -i '.jobs.short.env.SHORT_ONLY = "1"' "$CASE/floor-b.yml"
+check
+if [ "$RC" -eq 1 ] && has "suite short: floor-b.yml job short sets env SHORT_ONLY='1'; macos-floor.yml job folded does not"; then
+    pass "a variable a folded suite's own job sets and the folded job doesn't fails"
+else
+    fail "folded env (rc=$RC): $OUT"
+fi
+
+fresh
+yq -i '.env.FLOOR_FOLDED_SUITES = "short other"' "$CASE/macos-floor.yml"
+check
+OUT_TWO=$OUT
+RC_TWO=$RC
+CHECK_MACOS_FLOOR_SETUP_FOLD_MAX=1
+export CHECK_MACOS_FLOOR_SETUP_FOLD_MAX
+check
+unset CHECK_MACOS_FLOOR_SETUP_FOLD_MAX
+if [ "$RC_TWO" -eq 0 ] && [ "$RC" -eq 1 ] && has "2 suites are folded, more than 1"; then
+    pass "more folded suites than the annotation limit allows fails"
+else
+    fail "fold limit (rc=$RC_TWO then $RC): $OUT_TWO / $OUT"
 fi
 
 fresh
@@ -200,7 +391,7 @@ else
     fail "floor-only clean (rc=$RC): $OUT"
 fi
 check --suites
-if [ "$RC" -eq 0 ] && [ "$OUT" = '["demo", "other"]' ]; then
+if [ "$RC" -eq 0 ] && [ "$OUT" = '["demo", "other", "short"]' ]; then
     pass "  ... and both stay in macos-floor.yml's matrix"
 else
     fail "floor-only --suites (rc=$RC): $OUT"
@@ -212,7 +403,7 @@ yq -i '.jobs.test.strategy.matrix.os = ["ubuntu-latest"]' "$CASE/floor-a.yml"
 check --suites
 SUITES_OUT=$OUT
 check
-if [ "$SUITES_OUT" = '["other"]' ] && [ "$RC" -eq 1 ] \
+if [ "$SUITES_OUT" = '["other", "short"]' ] && [ "$RC" -eq 1 ] \
     && has "suite demo: is recorded as floor-only on macOS, but no workflow's macOS job runs it" \
     && has "matrix (--suites) lost it" && ! has "suite other"; then
     pass "a floor-only suite whose macOS leg is dropped, leaving macos-floor.yml's matrix, fails"
@@ -263,6 +454,21 @@ if [ "$RC" -eq 2 ] && has "no workflow runs a macOS floor suite"; then
     pass "no floor suite at all exits 2, not an empty list"
 else
     fail "no suites (rc=$RC): $OUT"
+fi
+
+fresh
+CHECK_MACOS_FLOOR_SETUP_ACTION="$CASE/no-such-action.yml"
+export CHECK_MACOS_FLOOR_SETUP_ACTION
+check
+SETUP_RC=$RC
+SETUP_OUT=$OUT
+check --suites
+unset CHECK_MACOS_FLOOR_SETUP_ACTION
+if [ "$SETUP_RC" -eq 2 ] && grep -qF "could not read the setup-suites action" <<<"$SETUP_OUT" \
+    && [ "$RC" -eq 0 ]; then
+    pass "a setup-suites action that can't be read exits 2 when checking, and --suites doesn't need it"
+else
+    fail "no action (rc=$SETUP_RC, --suites rc=$RC): $SETUP_OUT"
 fi
 
 fresh
