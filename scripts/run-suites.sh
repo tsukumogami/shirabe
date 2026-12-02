@@ -30,6 +30,14 @@
 #   reaches, and SUITE_SLICE takes a slice of the entries. A malformed line
 #   or a repeated name is refused before anything runs.
 #
+# run-suites.sh --list <file> --only <entry name>
+#   Runs exactly the named entry, one name per run, whatever its events, its
+#   paths, its `ready-only` flag and SUITE_SLICE say; the whole list is still
+#   checked first. A name the list doesn't hold exits 2, so a typo never
+#   passes having run nothing. A local run of one entry
+#   (scripts/local-ci.sh) runs the line from the tree under test this way.
+#   `--only` without `--list` is a usage error.
+#
 # run-suites.sh --list <file> --report-not-run
 #   Runs nothing. For a job whose setup step failed before the runner step:
 #   writes the table with every suite the run would have had as `not run`,
@@ -40,13 +48,14 @@
 # others with nothing else running.
 #
 # Exit codes: 0 every suite passed or was skipped; 1 a suite failed (or
-# --report-not-run); 2 usage, a list the runner refuses, or a SUITE_SLICE,
-# cost table, SUITE_EVENT or SUITE_JOBS it refuses.
+# --report-not-run); 2 usage, a list the runner refuses, an --only name the
+# list doesn't hold, or a SUITE_SLICE, cost table, SUITE_EVENT or SUITE_JOBS
+# it refuses.
 set -uo pipefail
 
 usage() {
     echo "usage: run-suites.sh <suite>..." >&2
-    echo "       run-suites.sh --list <file> [--report-not-run]" >&2
+    echo "       run-suites.sh --list <file> [--only <entry name>] [--report-not-run]" >&2
     exit 2
 }
 
@@ -71,13 +80,49 @@ if [ "$1" = "--list" ]; then
     LIST=$2
     shift 2
     NOT_RUN=0
-    for arg in "$@"; do
-        case "$arg" in
+    ONLY=""
+    ONLY_SET=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
             --report-not-run) NOT_RUN=1 ;;
+            --only)
+                [ "$#" -ge 2 ] && [ -n "$2" ] && [ "$ONLY_SET" = 0 ] || usage
+                ONLY=$2
+                ONLY_SET=1
+                shift
+                ;;
             *) usage ;;
         esac
+        shift
     done
+    # The whole list is loaded first, so a malformed line or a repeated name
+    # anywhere in it is refused before the one entry is picked.
     suite_run_load_list "$LIST" || exit 2
+    if [ "$ONLY_SET" = 1 ]; then
+        ONLY_AT=""
+        i=0
+        while [ "$i" -lt "$SR_COUNT" ]; do
+            [ "${SR_NAME[$i]}" = "$ONLY" ] && ONLY_AT=$i
+            i=$((i + 1))
+        done
+        if [ -z "$ONLY_AT" ]; then
+            echo "run-suites: $LIST has no entry named $ONLY" >&2
+            exit 2
+        fi
+        # The named entry runs whatever its events, its paths, its
+        # ready-only flag and the slice say.
+        unset SUITE_EVENT SUITE_BASE SUITE_SLICE
+        SUITE_READY=1
+    fi
+    # only_drop: leave out every entry but the --only one.
+    only_drop() {
+        [ "$ONLY_SET" = 1 ] || return 0
+        local j=0
+        while [ "$j" -lt "$SR_COUNT" ]; do
+            [ "$j" = "$ONLY_AT" ] || SR_STATE[$j]=dropped
+            j=$((j + 1))
+        done
+    }
     # The list's path from the repository root, as a diff names it: a change
     # to the list itself has to run every entry.
     ROOT=$(cd "$HERE/.." && pwd -P)
@@ -95,12 +140,14 @@ if [ "$1" = "--list" ]; then
         SUITE_BASE=""
         SUITE_READY=1
         suite_run_select "$ROOT" "$LIST_REL" >/dev/null || exit 2
+        only_drop
         suite_run_mark_not_run
         suite_run_summary
         echo "::error title=setup::a setup step failed, so none of the $SR_TOTAL suites of $LIST ran"
         exit 1
     fi
     suite_run_select "$ROOT" "$LIST_REL" || exit 2
+    only_drop
     rc=0
     suite_run_execute || rc=$?
     [ "$rc" -le 1 ] || exit 2
@@ -112,6 +159,10 @@ if [ "$1" = "--list" ]; then
     fi
     exit 0
 fi
+
+for arg in "$@"; do
+    [ "$arg" != "--only" ] || usage
+done
 
 TOTAL=$#
 # This job's slice of the named suites, one per line; the whole list when no
