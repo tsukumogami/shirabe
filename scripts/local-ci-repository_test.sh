@@ -52,6 +52,13 @@ export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid
 export GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
 export LOCAL_CI_PLATFORM=linux
 mkdir -p "$HOME"
+# The fixtures here hold no hosted workflow, so the drift check a run makes is
+# answered by a stand-in that agrees. scripts/local-ci_test.sh runs the real
+# one.
+DRIFT_STUB="$WORKDIR/drift-agrees"
+printf '#!/bin/sh\nexit 0\n' > "$DRIFT_STUB"
+chmod +x "$DRIFT_STUB"
+export LOCAL_CI_DRIFT_CHECK="$DRIFT_STUB"
 
 RECORDS="$WORKDIR/records"
 STATE_DIR="$XDG_STATE_HOME/shirabe/local-ci"

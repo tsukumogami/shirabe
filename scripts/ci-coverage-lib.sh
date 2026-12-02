@@ -33,6 +33,13 @@
 #     a slash and names a file under the root. Every other `run:` step is
 #     inline. A leading `./` is set aside on both sides of a comparison.
 #     `bash scripts/x.sh` is inline: its first word is `bash`.
+#   - A step that is neither a unit's `run` nor a setup command, and whose
+#     text names a unit's script as a word of its own (through `bash` or
+#     `sh`, behind a longer path, or with other arguments), is `near` that
+#     unit: it is the unit's step, run another way than the unit declares.
+#   - A workflow a pull request itself starts has a `pull_request` or
+#     `pull_request_target` trigger. One that only `merge_group` starts is
+#     read, and its jobs do not count as running a unit.
 #   - A job's platforms are read from the text of its `runs-on` and of every
 #     matrix value that text names: `linux` when it says ubuntu or linux,
 #     `macos` when it says macos. A matrix written as one expression counts
@@ -56,8 +63,14 @@
 #     `services`.
 #   - A setup action is a `uses:` step whose action is named `setup-<tool>`;
 #     its version is the first `with` key ending `-version`, and its version
-#     file the first ending `-version-file`. An action that installs a tool
-#     under any other name is not recognised.
+#     file the first ending `-version-file`.
+#   - Every `uses:` step is read against the list of actions a job that runs
+#     a unit may use, before the unit or after it: `actions/checkout` with the keys
+#     `fetch-depth`, `persist-credentials` and `show-progress`, and
+#     `actions/setup-<tool>` with its version key. An action that is not on
+#     the list is marked so, and so is each `with` key a listed action is
+#     given that the list does not name. `uses_listing` is the one place the
+#     list is kept.
 #   - A local action is a `uses:` step whose value starts `./`. The steps
 #     inside it are not read.
 #   - A `hosted_only` entry accounts for a job when its `match` is `{"run":
@@ -82,11 +95,10 @@
 #          "units": [{"id", "run", "class", "reason", "paths", "tools",
 #                     "env", "container", "tree_only", "sliced_by"}...],
 #          "tools": {...}, "env": {...},
-#          "hosted_only": [{"n", "match", "reason"}...],
-#          "setup": [[<argument>...]...]}
-#       A unit with no `class` has "linux-bound". `setup` is the map's
-#       `local_ci.setup`: commands a hosted job runs to prepare itself, which
-#       are no unit. Returns 2, with the reason on stderr and nothing on
+#          "hosted_only": [{"n", "match", "reason"}...]}
+#       A unit with no `class` has "linux-bound", and each unit carries its
+#       `setup`, the commands its job runs before it, [] when it declares
+#       none. Returns 2, with the reason on stderr and nothing on
 #       stdout, for a map that is missing, malformed or breaks a field rule.
 #
 #   ccov_workflows_load <root> <out file> <workflow file>...
@@ -100,9 +112,9 @@
 #       <map json file> holds what ccov_map_load printed. Each job of a
 #       pull-request workflow is
 #         {"workflow", "job", "name", "uses", "if", "platforms",
-#          "filter", "paths_ignore", "workdir", "hosted_only", "steps",
+#          "pr_started", "filter", "paths_ignore", "workdir", "hosted_only", "steps",
 #          "runners", "container", "services", "setup_actions",
-#          "local_actions"}
+#          "local_actions", "uses_steps"}
 #       where `hosted_only` is the entry that accounts for the job or null,
 #       `filter` the workflow's path filter or null, `runners` is
 #       {"labels": [...], "unknown": [<label the reader can't place>...],
@@ -110,14 +122,16 @@
 #        matrix is one expression>}, `container` is {"image"} or null,
 #       `services` the names of the job's services, each setup action is
 #       {"n", "uses", "tool", "version", "version_file"}, each local action
-#       {"n", "uses"}, and each `run:` step is
+#       {"n", "uses"}, each of `uses_steps` (every `uses:` step of the job)
+#       {"n", "uses", "listed", "with_unlisted"}, and each `run:` step is
 #         {"n", "name", "if", "kind", "text", "argv", "why",
 #          "unit", "setup", "near", "workdir", "shell", "shell_from",
 #          "env": [{"name", "value", "from"}...]}
 #       with `kind` "command" or "inline", `why` saying what makes it
 #       inline, `unit` the id of the unit whose `run` equals `argv` or null,
-#       `setup` whether `argv` is a setup entry, `near` a unit that names
-#       the same script with other arguments, and `shell_from` the level
+#       `setup` whether `argv` is a setup command of some unit, `near` a unit whose
+#       script the step's text names without being its `run`, `pr_started`
+#       whether a pull request itself starts the job's workflow, and `shell_from` the level
 #       the shell came from, null with no shell. Returns 2, with the
 #       reason on stderr, for a workflow whose jobs or steps aren't shaped
 #       as a workflow's are.
@@ -174,12 +188,6 @@ def hosted_only_ok:
                  "the map: hosted_only entry \($n): match is not {\"run\": [<argument>...]}, {\"uses\": \"<workflow>\"} or {\"workflow\": \"<path>\", \"job\": \"<id>\"}")
           | {n: $n, match, reason})
   end;
-def setup_ok:
-  if (has("local_ci") | not) or (.local_ci | has("setup") | not) then []
-  else need((.local_ci.setup | type) == "array" and (.local_ci.setup | all(cmd_shape));
-            "the map: local_ci.setup is not an array of non-empty argument arrays")
-    | .local_ci.setup
-  end;
 try (
   . as $map
   | side_units("the map") as $units
@@ -187,7 +195,7 @@ try (
   | tools_pinned($units; $tools)
   | ((if has("local_ci") then .local_ci else {} end) | local_ci_ok("the map")) as $lc
   | {declared: has("coverage"), units: $units, tools: $tools, env: ($lc.env // {}),
-     hosted_only: hosted_only_ok, setup: setup_ok}
+     hosted_only: hosted_only_ok}
 ) catch {error: (if type == "string" then . else tostring end)}
 '
 
@@ -252,12 +260,28 @@ def cond: if . == null then null elif type == "string" then squash else tojson e
 # the one in the base repository, and the merge queue.
 def pr_triggers: ["pull_request", "pull_request_target", "merge_group"];
 # `.["true"]` covers a YAML 1.1 reader, which turns the key `on` into `true`.
-def pr_trigger:
+def on_any($names):
   (.on // .["true"] // null) as $on
-  | if ($on | type) == "string" then (pr_triggers | index($on)) != null
-    elif ($on | type) == "array" then any(pr_triggers[]; . as $t | ($on | index($t)) != null)
-    elif ($on | type) == "object" then any(pr_triggers[]; . as $t | $on | has($t))
+  | if ($on | type) == "string" then ($names | index($on)) != null
+    elif ($on | type) == "array" then any($names[]; . as $t | ($on | index($t)) != null)
+    elif ($on | type) == "object" then any($names[]; . as $t | $on | has($t))
     else false end;
+def pr_trigger: on_any(pr_triggers);
+# pr_started: whether a pull request itself starts the workflow. The merge
+# queue starts its run after the checks of the pull request have passed, so
+# a unit only a merge_group workflow runs is run by no job of a pull request.
+def pr_started: on_any(["pull_request", "pull_request_target"]);
+# names_unit($units): input the text of a step. Output the id of the first
+# unit whose script the text names as a word of its own: bare, behind `./`
+# or a longer path, after a shell (`bash scripts/x.sh`), with any arguments.
+# The words are the runs of characters a path is written with. null when it
+# names none. A unit whose first word has no slash (a program on the search
+# path) is named by no step this way.
+def names_unit($units):
+  [splits("[^A-Za-z0-9_./@%+-]+") | select(length > 0) | ltrimstr("./")] as $words
+  | first($units[] | (.run | norm)[0] as $script
+          | select(($script | test("/")) and any($words[]; . == $script or endswith("/" + $script)))
+          | .id) // null;
 # The path filter is that of the pull_request trigger, or of
 # pull_request_target when the workflow has no pull_request trigger. The
 # merge queue has none.
@@ -358,6 +382,39 @@ def setup_action:
            version_file: (first($with[] | select(.key | endswith("-version-file")) | .key) // null)}
       end
   end;
+# uses_listing: a `uses:` step read against the list of actions a job that
+# runs a unit may use before the unit, as {listed, with_unlisted}. The list
+# is short on purpose. A unit starts from a fresh clone of the merge commit
+# with the pinned tools, and each entry is an action the local run has an
+# equal of:
+#   actions/checkout         the clone. It may be given fetch-depth,
+#                            persist-credentials and show-progress, which
+#                            change no file of the tree. Any other key
+#                            (ref, repository, path, submodules, lfs,
+#                            sparse-checkout and the rest) gives the hosted
+#                            unit another tree than the local one.
+#   actions/setup-<tool>     a tool the map pins. It may be given the key
+#                            that names the version (`*-version`);
+#                            setup_action below holds that version to the
+#                            pin. A `*-version-file` key is let through here
+#                            only because setup_action reports it itself:
+#                            the version is then in a file the check does
+#                            not read.
+# Every other action is not listed, whatever it does: one that installs a
+# tool under another name, one that generates code, one that restores a
+# cache into the tree. `with_unlisted` holds the keys a listed action was
+# given that the list does not name. This is the one place the list is kept;
+# skills/work-on/references/verification-map.md states it for a reader.
+def uses_listing:
+  (.uses | uses_name) as $a
+  | ((.with? // {}) | if type == "object" then keys else ["(a with that is not a mapping)"] end) as $keys
+  | if $a == "actions/checkout" then
+      {listed: true,
+       with_unlisted: [$keys[] | select(. as $k | ["fetch-depth", "persist-credentials", "show-progress"] | index($k) == null)]}
+    elif ($a | test("^actions/setup-[A-Za-z0-9_.-]+$")) then
+      {listed: true,
+       with_unlisted: [$keys[] | select((endswith("-version") or endswith("-version-file")) | not)]}
+    else {listed: false, with_unlisted: []} end;
 # local_action: whether a step calls an action kept in the repository.
 def local_action: (.uses? | type) == "string" and (.uses | startswith("./"));
 def platforms:
@@ -421,13 +478,14 @@ def shaped($wf):
                         elif $wf_shell != null then "the defaults.run.shell of the workflow"
                         else null end)}
         | . as $s
-        | if .kind == "command" then
-            . + {unit: (first($cov.units[] | select((.run | norm) == $s.argv) | .id) // null),
-                 setup: any($cov.setup[]; norm == $s.argv)}
-            | . + {near: (if .unit == null and (.setup | not)
-                          then (first($cov.units[] | select((.run | norm)[0] == $s.argv[0]) | .id) // null)
-                          else null end)}
-          else . + {unit: null, setup: false, near: null} end] as $steps
+        | (if .kind == "command" then
+             . + {unit: (first($cov.units[] | select((.run | norm) == $s.argv) | .id) // null),
+                  setup: any($cov.units[].setup[]; norm == $s.argv)}
+           else . + {unit: null, setup: false} end)
+        # A step that is no unit and no setup command, and whose text names
+        # the script of a unit, is still the step of that unit, command or
+        # inline.
+        | . + {near: (if .unit == null and (.setup | not) then ($s.text | names_unit($cov.units)) else null end)}] as $steps
      | ([$steps[] | select(.kind == "command") | .argv]) as $cmds
      | (first($cov.hosted_only[]
               | select(if (.match | has("run")) then (.match.run | norm) as $r | any($cmds[]; . == $r)
@@ -438,6 +496,7 @@ def shaped($wf):
      | {workflow: $wf, job: $id, name: ($job.name // null | if . == null then null else tostring end),
         uses: ($job.uses // null | if . == null then null else tostring end),
         if: ($job.if // null | cond), platforms: ($job | platforms),
+        pr_started: ($doc | pr_started),
         filter: (if ($pr.paths | type) == "array" then $pr.paths else null end),
         paths_ignore: ($pr | has("paths-ignore")),
         workdir: ($wf_workdir or $job_workdir), hosted_only: $hosted, steps: $steps,
@@ -446,7 +505,10 @@ def shaped($wf):
         setup_actions: [($job.steps // []) | to_entries[]
                         | .key as $i | (.value | setup_action) | select(. != null) | . + {n: ($i + 1)}],
         local_actions: [($job.steps // []) | to_entries[]
-                        | select(.value | local_action) | {n: (.key + 1), uses: .value.uses}]}]
+                        | select(.value | local_action) | {n: (.key + 1), uses: .value.uses}],
+        uses_steps: [($job.steps // []) | to_entries[]
+                     | select((.value.uses? | type) == "string")
+                     | {n: (.key + 1), uses: .value.uses} + (.value | uses_listing)]}]
     | if $found == null then
         {candidates: ([.[].steps[] | select(.kind == "command" and (.first | script_shaped)) | .argv[0]] | unique)}
       else {map: $cov, jobs: .} end

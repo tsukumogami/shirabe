@@ -152,14 +152,28 @@ probe odd
 if [ "$RC" -eq 1 ]; then pass "a pin that is only part of a word is not met"
 else fail "a partial word met the pin"; fi
 
-echo "--- one probe per run"
+echo "--- no answer is read back from a file"
+# Every call runs the probe and answers from what it printed. A file in the
+# output directory, whoever wrote it, answers for no tool.
 BEFORE=$(calls alpha)
 probe alpha
-SECOND_RC=$RC
-probe beta
-if [ "$SECOND_RC" -eq 0 ] && [ "$RC" -eq 1 ] && [ "$(calls alpha)" = "$BEFORE" ] && [ "$LCI_TOOL_FOUND" = 4.5.6 ]; then
-    pass "a second question about a tool is answered from the first, without running it again"
-else fail "cached: alpha rc $SECOND_RC, beta rc $RC, alpha ran $(calls alpha) times (was $BEFORE)"; fi
+if [ "$RC" -eq 0 ] && [ "$(calls alpha)" -gt "$BEFORE" ]; then
+    pass "a second question about a tool runs its probe again"
+else fail "a second question was answered without the probe: rc $RC, alpha ran $(calls alpha) times (was $BEFORE)"; fi
+PLANTED="$WORKDIR/planted"
+mkdir "$PLANTED"
+echo 4.5.7 > "$PLANTED/beta.found"
+: > "$PLANTED/beta.why"
+echo 4.5.7 > "$PLANTED/beta.pinned"
+: > "$PLANTED/beta.met"
+lci_tools_probe "$TOOLS" beta "$PLANTED" "$WORKDIR/tree" "$UNIT_PATH" "PATH=$UNIT_PATH" "CI=true"
+RC=$?
+if [ "$RC" -eq 1 ] && [ "$LCI_TOOL_FOUND" = 4.5.6 ]; then
+    pass "an answer planted in the output directory does not stand in for the probe's"
+else fail "a planted answer was taken for the tool's: rc $RC found [$LCI_TOOL_FOUND]"; fi
+if [ "$(type -t lci_tools_found)" != function ]; then
+    pass "nothing reads the probes' answers back from files"
+else fail "lci_tools_found still builds the answers from files"; fi
 
 echo "--- the probe's environment"
 cat > "$BIN/envy" <<'EOF'
@@ -175,19 +189,19 @@ if [ -f "$WORKDIR/sees" ] && ! grep -q LOCAL_CI_PROBE "$WORKDIR/sees" && grep -q
     pass "a probe sees the assignments it was given and none of the caller's variables"
 else fail "the probe saw [$(cat "$WORKDIR/sees" 2>/dev/null)]"; fi
 
-echo "--- what was found"
-FOUND=$(lci_tools_found "$CACHE")
-if [ "$(jq -r '.alpha.pinned + " " + .alpha.found' <<<"$FOUND")" = "1.2.3 1.2.3" ] \
-    && [ "$(jq -r '.beta.pinned + " " + .beta.found' <<<"$FOUND")" = "4.5.7 4.5.6" ] \
-    && [ "$(jq -r '.absent.found' <<<"$FOUND")" = null ]; then
-    pass "the versions found are reported per tool, null for one with none"
-else fail "found: [$FOUND]"; fi
-if [ "$(jq -r '.alpha.why' <<<"$FOUND")" = null ] && [ "$(jq -r '.broken.why' <<<"$FOUND")" = "its probe failed" ] \
-    && [ "$(jq -r '.gamma.why' <<<"$FOUND")" = "gamma is not on the unit's search path" ]; then
-    pass "a tool with no version found carries why, and a tool that was found carries none"
-else fail "why: [$FOUND]"; fi
-if [ "$(lci_tools_found "$WORKDIR/tree")" = '{}' ]; then pass "with nothing probed the report is empty"
-else fail "an empty cache reported tools"; fi
+echo "--- a probe by a path"
+# A probe written as a path inside the tree would be a script of the tested
+# commit answering for a tool. The map's validation refuses one; the probe
+# itself never starts one either.
+mkdir -p "$WORKDIR/tree/tools"
+printf '#!/bin/sh\necho "local 1.0.0"\necho ran > "%s/tree-probe-ran"\n' "$WORKDIR" > "$WORKDIR/tree/tools/local.sh"
+chmod +x "$WORKDIR/tree/tools/local.sh"
+# Nothing an earlier question about this tool left stands in for this one.
+rm -f "$CACHE"/slashed.*
+probe slashed
+if [ "$RC" -eq 1 ] && [ -z "$LCI_TOOL_FOUND" ] && [ ! -e "$WORKDIR/tree-probe-ran" ]; then
+    pass "a probe written as a path inside the tree is not started"
+else fail "a script of the tree answered for a tool: rc $RC found [$LCI_TOOL_FOUND]"; fi
 
 echo
 echo "tools_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"

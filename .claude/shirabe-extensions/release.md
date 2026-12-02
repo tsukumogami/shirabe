@@ -7,6 +7,7 @@ shirabe's declarations for `/shirabe:release`, imported by
 
 - `scripts/release-eval-check.sh`
 - `scripts/release-koto-reader.sh`
+- `scripts/release-floor-check.sh`
 
 ## Release assets
 
@@ -37,29 +38,63 @@ macOS floor runs that are still queued or running, so a merged change's
 own macOS result is often never reported. The `macos-floor.yml` run is the
 only macOS check after merge.
 
-Before dispatching the release workflow, run every floor suite on the
-commit the release is cut from and wait for the result:
+The `scripts/release-floor-check.sh` check runs every floor suite on the
+commit the release is cut from. It fetches `origin/main` and takes its head's
+full sha, then reads the newest dispatched run of `macos-floor.yml` titled
+`macOS floor on <full sha>`. When the commit has no such run it dispatches
+one with `ref=<full sha>`; it never dispatches a second run for a commit that
+has one. It waits for the run and reads it by the rule the floor's own report
+uses, `scripts/macos-floor-verdict.sh`: each suite passed, failed, or was not
+run because its job never got a runner.
 
-```bash
-git fetch origin main
-sha=$(git rev-parse origin/main)
-gh workflow run macos-floor.yml -f ref="$sha"
-# The run is named after its ref; repeat until this prints an id.
-gh run list --workflow macos-floor.yml --event workflow_dispatch --json databaseId,displayTitle \
-  --jq ".[] | select(.displayTitle == \"macOS floor on $sha\") | .databaseId"
-gh run watch <databaseId> --exit-status
-```
+| The run | The check |
+|---------|-----------|
+| Every suite passed | exits 0; a green run already on record for the commit passes without a new one |
+| A suite failed | exits 1 and names each failed suite; no variable changes this |
+| The suites could not be listed, so no suite ran | exits 1 |
+| Suites not run, none failed, on the run's first attempt | asks GitHub once to re-run the run's failed jobs, waits, and reads the run again |
+| Suites still not run after that re-run, or the run was already on a later attempt | exits 1 and lists them |
 
-A red run stops the release; nothing enforces that but this step. The run
-files an issue titled "CI: the macOS floor run is red", or comments on the
-open one, naming the suites that failed; the release waits until a run on the
-new main commit is green. The same workflow
-runs on main every day, so its latest scheduled run says whether the floor was
-already red before the release started. When no run named "macOS floor on
-main" (the scheduled run, or a dispatch with `ref=main`) has finished green or
-red for 36 hours, `macos-floor-watchdog.yml` files an issue titled "CI: the
-macOS floor run is missing" and dispatches one; an open one means the floor's
-state on main is unknown. A release run on a commit doesn't close it.
+No variable passes an incomplete or a red floor: the tests stay in the
+release. A run stays incomplete or red until a person re-runs its failed jobs
+on GitHub, and the check, run again, then reads that run's newest attempt.
+
+The floor shares the hosted macOS runners with every open pull request, and
+pull request jobs, even ones queued after it, can take them first. So just
+before it
+dispatches, and on each poll while the floor run or one of its jobs is
+queued, the check cancels the unfinished `pull_request` runs of the floor
+workflows, picked the way `scripts/cancel-closed-pr-runs.sh` picks them: never
+a push, schedule or dispatch run, never a run on main, never a fork's, and
+never `macos-floor.yml`. When the floor is done it re-runs each run it
+cancelled, unless a newer run of that workflow on that branch exists, and it
+does so on any exit, a failed one or a person stopping the check included. A
+refused cancel or re-run is a warning and never changes the check's exit. It
+also never dispatches while any dispatched floor run for another commit is
+unfinished, as when main moved since an earlier pass: it waits for that run
+first.
+
+A call that fails stops the release with exit 1: a failed `git fetch`, a
+refused `gh` call for the floor run, or a run the verdict script can't read. The wait has no
+limit of its own, since each suite job stops after 90 minutes, and a person
+watching the release can stop the check. With `RELEASE_DRY_RUN=1` the check
+starts nothing: it prints the commit and the run it found with its verdict,
+or that it found none, and exits 0.
+
+The check needs `git`, `jq` and a logged-in `gh` on the release host; the
+dispatch, the re-runs and the cancels are the releaser's own. Listing the
+floor workflows also needs mikefarah `yq` v4 and `python3`; without them the
+check warns and cancels nothing.
+
+A run with a failed suite also files an issue titled "CI: the macOS floor run
+is red", or comments on the open one, naming the suites that failed. The same
+workflow runs on main every day, so its latest scheduled run says whether the
+floor was already red before the release started. When no run named "macOS
+floor on main" (the scheduled run, or a dispatch with `ref=main`) has finished
+green or red for 36 hours, `macos-floor-watchdog.yml` files an issue titled
+"CI: the macOS floor run is missing" and dispatches one; an open one means the
+floor's state on main is unknown. A release run on a commit doesn't close it,
+and the watchdog neither counts nor re-runs it.
 
 ## The koto session reader
 
