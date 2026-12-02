@@ -439,16 +439,19 @@ lci_tree_drop_refs() {
         echo "local-ci: could not list the refs of $dir" >&2
         return 2
     fi
-    while IFS= read -r ref; do
+    # Split in this shell, not read through a here-document: before 5.1 bash
+    # writes one to a file, and where that file can't be made the loop would
+    # be skipped and every ref left, with nothing said.
+    refs="$refs"$'\n'
+    while [ -n "$refs" ]; do
+        ref=${refs%%$'\n'*}; refs=${refs#*$'\n'}
         [ -n "$ref" ] || continue
         # --no-deref: origin/HEAD is a symbolic ref, removed as itself.
         if ! lci_tree_git "$dir" update-ref --no-deref -d "$ref" 2>/dev/null; then
             echo "local-ci: could not remove the copied ref $(printf '%s' "$ref" | lci_tree_printable) from $dir" >&2
             return 2
         fi
-    done <<EOF
-$refs
-EOF
+    done
     return 0
 }
 

@@ -166,9 +166,14 @@ lci_env_refused() {
 }
 
 lci_env_path() {
-    local sys dirs="" d
+    local sys dirs="" d rest
     if [ "$1" = macos ]; then sys=$LCI_ENV_SYSTEM_PATH_MACOS; else sys=$LCI_ENV_SYSTEM_PATH_LINUX; fi
-    while IFS= read -r d; do
+    # Split in this shell, not read through a here-document: before 5.1 bash
+    # writes one to a file, and where that file can't be made the tools'
+    # directories would be left off the path with nothing said.
+    rest="$2"$'\n'
+    while [ -n "$rest" ]; do
+        d=${rest%%$'\n'*}; rest=${rest#*$'\n'}
         case "$d" in
             ""|*:*) continue ;;
             /*) ;;
@@ -176,9 +181,7 @@ lci_env_path() {
         esac
         case ":$dirs$sys:" in *":$d:"*) continue ;; esac
         dirs="$dirs$d:"
-    done <<EOF
-$2
-EOF
+    done
     printf '%s\n' "$dirs$sys"
 }
 
