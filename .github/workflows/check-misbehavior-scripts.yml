@@ -6,7 +6,11 @@ name: Check misbehavior scripts
 # suites fail with exit 2 when koto is not on PATH.
 #
 # Linux only. The reader suite and the structure check need no koto and run
-# in check-ci-layout.yml, which has no paths filter.
+# as the `misbehavior` and `misbehavior-structure` entries of
+# scripts/ci/static-checks.list. The two suites here also run as the
+# `misbehavior-writer` and `misbehavior-session` entries of
+# scripts/ci/build-and-test.list, so this workflow is a duplicate run that
+# can be deleted once the record in scripts/ci/former-filters.tsv carries it.
 
 on:
   pull_request:
