@@ -1,0 +1,19 @@
+name: CI
+on:
+  pull_request:
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/example/build@sha256:1111111111111111111111111111111111111111111111111111111111111111
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint
+        run: scripts/lint.sh --all
+  lint-again:
+    runs-on: ubuntu-latest
+    container: ghcr.io/example/build@sha256:1111111111111111111111111111111111111111111111111111111111111111
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint
+        run: scripts/lint.sh --all

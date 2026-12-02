@@ -1,0 +1,93 @@
+name: Set up koto at the floor
+description: >-
+  Install exactly the koto release shirabe names as its floor, and assert
+  that the koto on PATH is that release and no other.
+
+# The floor suites prove shirabe works on the oldest koto it supports, which
+# they only do if the koto on PATH is that release: a newer one would pass
+# the same suites and prove nothing. So this action installs the release
+# scripts/assert-koto-floor.sh names, its one definition, and then fails
+# unless `koto version` reports exactly it.
+#
+# Run after actions/checkout: the floor is read from the checkout.
+#
+# tsuku is installed here unless the job already has it from setup-suites,
+# which leaves the SHIRABE_CI_TSUKU marker; either way a job installs it
+# once. A job that already installed the newest koto through setup-suites is
+# refused: one job runs its suites on one koto.
+#
+# One retry, as in setup-suites: each install makes one more attempt when
+# the first fails, and no more. The version assertion is not retried.
+#
+# The third-party action is the one the workflows already use, at the same
+# commit. There are no inputs.
+
+runs:
+  using: composite
+  steps:
+    - name: Read the floor
+      shell: bash
+      env:
+        INSTALLED_KOTO: ${{ env.SHIRABE_CI_KOTO }}
+      run: |
+        set -euo pipefail
+        if [ "$INSTALLED_KOTO" = newest ]; then
+          echo "setup-floor-koto: this job already installed the newest koto (setup-suites); a job runs its suites on one koto" >&2
+          exit 1
+        fi
+        floor=$(bash scripts/assert-koto-floor.sh --print-floor)
+        if [ -z "$floor" ]; then
+          echo "cannot read the floor from scripts/assert-koto-floor.sh" >&2
+          exit 1
+        fi
+        echo "koto floor: $floor"
+        echo "KOTO_FLOOR_RELEASE=$floor" >> "$GITHUB_ENV"
+
+    - name: Install tsuku
+      id: tsuku
+      if: env.SHIRABE_CI_TSUKU != '1'
+      continue-on-error: true
+      uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+
+    - name: Install tsuku (second and last attempt)
+      if: env.SHIRABE_CI_TSUKU != '1' && steps.tsuku.outcome == 'failure'
+      uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+
+    - name: Record that tsuku is installed
+      if: env.SHIRABE_CI_TSUKU != '1'
+      shell: bash
+      run: |
+        set -euo pipefail
+        command -v tsuku
+        echo "SHIRABE_CI_TSUKU=1" >> "$GITHUB_ENV"
+
+    # `tsuku install` lists recipes through the GitHub API, and the token
+    # keeps it off the anonymous allowance every job on the runner's address
+    # shares.
+    - name: Install koto at the floor
+      if: env.SHIRABE_CI_KOTO == ''
+      shell: bash
+      env:
+        TSUKU_TELEMETRY: "0"
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        # Two attempts, no more.
+        if ! tsuku install -y "tsukumogami/koto@$KOTO_FLOOR_RELEASE"; then
+          echo "::warning title=setup-floor-koto::tsuku install failed; trying once more"
+          sleep 10
+          tsuku install -y "tsukumogami/koto@$KOTO_FLOOR_RELEASE"
+        fi
+        echo "SHIRABE_CI_KOTO=floor" >> "$GITHUB_ENV"
+
+    - name: Assert koto is exactly the floor release
+      shell: bash
+      run: |
+        set -euo pipefail
+        bash scripts/assert-koto-floor.sh
+        got=$(koto version | head -1 | sed -n 's/^koto v\{0,1\}\([0-9][0-9.]*\).*$/\1/p')
+        echo "koto on PATH: ${got:-unknown}"
+        if [ "$got" != "$KOTO_FLOOR_RELEASE" ]; then
+          echo "koto on PATH is ${got:-unknown}, expected exactly $KOTO_FLOOR_RELEASE" >&2
+          exit 1
+        fi
