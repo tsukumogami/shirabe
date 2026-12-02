@@ -815,7 +815,8 @@ A command's one run happens in one place. The first rule that holds decides it:
 1. **`local_only`**, when its row says `local_only: true`.
 2. **`unit`**, when its row names `units`, or its `run` is exactly a `coverage` unit's
    `run`: on its declared `hosted` twin, or else on a pull-request job that runs every one
-   of those units' `run` argvs. No such job places it `local_only`.
+   of those units' `run` argvs. Units spread over several jobs, with no one job running
+   them all, are no such job. No such job places it `local_only`.
 3. **`hosted`**, on its declared `hosted` twin, or else on an **inferred twin**: a job of
    the workflows at the run's head that a pull request against the default branch runs, and
    that has a step running exactly the command's argv.
@@ -841,7 +842,8 @@ on the host, or with a workflow the reader can't read, no twin is inferred.
 `--plan` prints the resolution line, then one line a placement, and records the placements
 in `verification_plan` as `placements`: `{"check", "place", "units", "job", "reason"}`,
 with `job` the `<workflow file>/<job>` the command runs on (`null` when local), and `twin`
-(`declared` or `inferred`) on a hosted or unit one. A row whose `units` or `local_only` is
+(`declared` or `inferred`) on a hosted or unit one, an inferred one also carrying `argvs`,
+the argvs `--twins` looks up again. A row whose `units` or `local_only` is
 malformed resolves the run `local`, naming the row.
 
 ### Resolution
@@ -948,7 +950,8 @@ judged on those checks alone.
 An inferred twin (see [Placement](#placement)) adds the same kind of `*` line for its
 workflow: the plan knows the job's id, not the name GitHub reports its check under (a job's
 `name:` or matrix changes it), so every check of that workflow is waited on. The job has no
-`if:` of its own and its workflow's filters admit the change, so it runs; a job it `needs:`
+`if:` but the pull-request event comparison, and its workflow's filters admit the change, so
+it runs; a job it `needs:`
 that fails is a failed check of the same workflow and holds the run.
 
 A reusable workflow reports under its caller: its jobs are the caller's checks and its runs

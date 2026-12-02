@@ -227,7 +227,7 @@
 #       3, to verification_deferred, whose --deferral records it as hosted.
 #   --resolved --session <s> [--base-ref <ref>]
 #       Print `hosted-ci` when the session's `verification_plan` resolved to
-#       hosted-ci, placed no command local_only (one that was ran here, so
+#       hosted-ci, placed no command local_only (one placed so ran here, so
 #       the run verified locally too) and the session holds no
 #       `verification_twin_gone`, `none` when it
 #       resolved none, else `local` (no record included). Exit 0, or 2 when
@@ -266,10 +266,12 @@
 #       its current map, and exits 0 when each started command of the record
 #       still has one of the twins it resolved with: the same workflow, job
 #       and runs on the same row, with the workflow file on the default
-#       branch. A record with `placements` reads that way only its declared
-#       twins: a local_only command ran here and has no twin to lose, and an
-#       inferred one (hosted or unit) is looked up again in the default
-#       branch's workflows, which must still run each argv it was placed by.
+#       branch. A record with `placements` is read by placement: a command
+#       with a declared twin is checked against the map as above; a
+#       local_only command ran here and has no twin to lose, so it is
+#       skipped; and one with an inferred twin (hosted or unit) is looked up
+#       again in the default branch's workflows, where one job must still
+#       run every argv it was placed by.
 #       Exit 1, naming each check on stderr, when one has none (or the
 #       map is gone or isn't a map), which sends the run back to local
 #       verification. Exit 2 when koto, the fetch or git can't answer.

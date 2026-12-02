@@ -19,7 +19,8 @@
 #   - the lookup's own command entry (ci-argv-jobs.sh model and jobs) finds
 #     the same job;
 #   - a command whose argv is a coverage unit's run, and one whose row names
-#     `units`, are placed as units on the job that runs them;
+#     `units`, are placed as units on the job that runs them, and one whose
+#     units run in two different jobs, none running both, is local_only;
 #   - `local_only: true` keeps a command here beside a hosted one: exit 1,
 #     --start runs only it, --resolved reads local;
 #   - a command a macOS job runs on every pull request is hosted on it, and
@@ -119,7 +120,7 @@ mkrepo() {
     mkdir -p "$dir/scripts" "$dir/src" "$dir/.claude/shirabe-extensions" "$dir/.github/workflows"
     cd "$dir" || exit 2
     git init -q -b main .
-    for spec in check-a check-b lo mac twin filtered; do
+    for spec in check-a check-b check-s spread lo mac twin filtered; do
         printf '#!/bin/sh\necho "%s $*" >> "$REC"\n' "$spec" > "scripts/$spec.sh"
         chmod +x "scripts/$spec.sh"
     done
@@ -215,6 +216,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: scripts/check-a.sh
       - run: ./scripts/check-b.sh
+  other:
+    runs-on: ubuntu-latest
+    steps:
+      - run: scripts/check-s.sh
   macos:
     runs-on: macos-latest
     steps:
@@ -251,16 +256,19 @@ jobs:
 PL_MAP=$(jq -cn '{schema: "shirabe-verification-map/v1",
     always_required: [],
     coverage: [{id: "check-a", run: ["scripts/check-a.sh"], class: "neutral", paths: ["a/**"]},
-               {id: "check-b", run: ["scripts/check-b.sh"], class: "neutral", paths: ["b/**"]}],
+               {id: "check-b", run: ["scripts/check-b.sh"], class: "neutral", paths: ["b/**"]},
+               {id: "check-s", run: ["scripts/check-s.sh"], class: "neutral", paths: ["s/**"]}],
     commands: {
         "unit-a": {run: ["scripts/check-a.sh"]},
         "named-b": {run: ["scripts/check-b.sh", "--all"], units: ["check-b"]},
+        spread: {run: ["scripts/spread.sh"], units: ["check-a", "check-s"]},
         lo: {run: ["scripts/lo.sh"], local_only: true},
         mac: {run: ["scripts/mac.sh"]},
         twin: {run: ["scripts/twin.sh"]},
         filtered: {run: ["scripts/filtered.sh"]}},
     entries: [{paths: ["a/**"], commands: ["unit-a"]},
               {paths: ["b/**"], commands: ["named-b"]},
+              {paths: ["s/**"], commands: ["spread"]},
               {paths: ["lo/**"], commands: ["lo"]},
               {paths: ["mac/**"], commands: ["mac"]},
               {paths: ["twin/**"], commands: ["twin"]},
@@ -274,6 +282,18 @@ eq "units: --plan exits 0" 0 "$RC"
 eq "units: both are units on the checks job" \
     '[{"check":"unit-a","place":"unit","job":".github/workflows/ci.yml/checks"},{"check":"named-b","place":"unit","job":".github/workflows/ci.yml/checks"}]' "$(placed)"
 eq "units: each names its unit" '[["check-a"],["check-b"]]' "$(recq '[.placements[].units] | tojson')"
+
+echo "--- units spread over two jobs"
+# spread names check-a and check-s; the checks job runs one and the other job
+# the other, and no one job runs both, so no job is its twin: a placement
+# records one job, the one its checks are waited on by.
+git checkout -q -B spread main
+change s/x.txt
+plan spread
+eq "spread: --plan exits 1 (local)" 1 "$RC"
+eq "spread: placed local_only" '[{"check":"spread","place":"local_only","job":null}]' "$(placed)"
+eq "spread: the reason names both units" "no pull-request job runs coverage unit check-a, check-s" \
+    "$(recq '.placements[0].reason')"
 
 echo "--- local_only beside a hosted command"
 git checkout -q -B lo-mixed main

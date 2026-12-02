@@ -50,7 +50,6 @@
 # Usage, sourced (the functions) or run (the subcommands, the same arguments):
 #   ci-argv-jobs.sh model <repo root> <ref> <map file> <out dir>
 #   ci-argv-jobs.sh jobs <out dir> <targets json> <changed json> <default branch>
-#   ci-argv-jobs.sh unit-runs <out dir>
 #
 #   ciaj_model <repo root> <ref> <map file> <out dir>
 #       Writes <out dir>/wfs.jsonl (the ref's workflows, as
@@ -61,12 +60,13 @@
 #       reader's tools are missing or it can't read the map or a workflow.
 #   ciaj_jobs <out dir> <targets json> <changed json> <default branch>
 #       Prints one JSON array, an entry per target: {key, jobs:
-#       [{workflow, job}...], missing: [<argv the jobs don't cover>...]}.
+#       [{workflow, job}...], missing: [<argv no job runs>...]}.
 #       A target is {key, argvs: [[<word>...]...]}: the argvs one placement
 #       needs run, every one of them (a command's own, or each of its
-#       coverage units' `run`). Returns 2 when jq fails.
-#   ciaj_unit_runs <out dir>
-#       Prints the coverage units as one JSON object, {<id>: <run>}.
+#       coverage units' `run`). `jobs` lists only the jobs that run every
+#       one of the argvs: a placement records one job, the one its checks
+#       are waited on and re-read by, so argvs spread over several jobs
+#       place nothing. Returns 2 when jq fails.
 #
 # Bash 3.2: no associative arrays, no mapfile. Each function runs in a
 # subshell, so sourcing the coverage reader leaves the caller's shell as it
@@ -145,7 +145,7 @@ def step_argv:
    | . as $t
    | [$t.argvs[] | norm] as $want
    | {key: $t.key,
-      jobs: [$jobs[] | select(any(.argvs[]; . as $a | $want | index([$a]) != null)) | {workflow, job}],
+      jobs: [$jobs[] | . as $jb | select(all($want[]; . as $a | $jb.argvs | index([$a]) != null)) | {workflow, job}],
       missing: [$want[] | . as $a | select(all($jobs[]; .argvs | index([$a]) == null))]}]
 '
 
@@ -186,12 +186,7 @@ ciaj_jobs() (
         || { echo "ci-argv-jobs: the job lookup failed" >&2; exit 2; }
 )
 
-ciaj_unit_runs() (
-    jq -c '[.units[] | {key: .id, value: .run}] | from_entries' "$1/map.json" \
-        || { echo "ci-argv-jobs: could not read the coverage units" >&2; exit 2; }
-)
-
-# Run as a command rather than sourced, the same three functions are its
+# Run as a command rather than sourced, the same two functions are its
 # subcommands, so an agent or a script can ask the question in one command.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     set -u
@@ -200,8 +195,6 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
                ciaj_model "$2" "$3" "$4" "$5"; exit $? ;;
         jobs) [ $# -eq 5 ] || { echo "usage: ci-argv-jobs.sh jobs <out dir> <targets json> <changed json> <default branch>" >&2; exit 2; }
               ciaj_jobs "$2" "$3" "$4" "$5"; exit $? ;;
-        unit-runs) [ $# -eq 2 ] || { echo "usage: ci-argv-jobs.sh unit-runs <out dir>" >&2; exit 2; }
-                   ciaj_unit_runs "$2"; exit $? ;;
-        *) echo "usage: ci-argv-jobs.sh model|jobs|unit-runs ..." >&2; exit 2 ;;
+        *) echo "usage: ci-argv-jobs.sh model|jobs ..." >&2; exit 2 ;;
     esac
 fi
