@@ -917,6 +917,62 @@ mod tests {
     }
 
     #[test]
+    fn a_link_in_text_reads_its_repository_past_trailing_punctuation() {
+        let tools = RepoMention::Repo(repo("example/tools"));
+        for link in [
+            "https://github.com/example/tools",
+            "https://github.com/example/tools,",
+            "https://github.com/example/tools;",
+            "https://github.com/example/tools:",
+            "https://github.com/example/tools!",
+            "https://github.com/example/tools?",
+            "https://github.com/example/tools.",
+            "https://github.com/example/tools...",
+            "https://github.com/example/tools/",
+            "https://github.com/example/tools/tree/main",
+            "https://github.com/example/tools/issues/3,",
+            "https://github.com/example/tools/pull/1#issuecomment-9",
+            "https://github.com/example/tools/issues?q=is%3Aopen",
+        ] {
+            assert_eq!(mention_of_link_in_text(link), tools, "{link:?}");
+        }
+        assert_eq!(
+            mention_of_link_in_text("https://github.com/example/tools.js"),
+            RepoMention::Repo(repo("example/tools.js"))
+        );
+    }
+
+    #[test]
+    fn a_link_in_text_that_could_lead_elsewhere_is_unparseable() {
+        for link in [
+            "https://github.com/",
+            "https://github.com/example",
+            "https://github.com/example,",
+            "https://github.com/exa,mple/tools",
+            "https://github.com/example/,tools",
+            "https://github.com/example/tools,https://github.com/example/hidden",
+            "https://github.com/example/tools,example/hidden",
+            "https://github.com/example/tools/issues/3,https://github.com/example/hidden",
+            "https://github.com/example/tools/../../example/hidden/x",
+            "https://github.com/example/tools/./x",
+            "https://github.com/example/tools.js/../tools",
+            "https://github.com/example/tools/%2e%2E/%2e./example/hidden",
+            "https://github.com/example/tools\\..\\..\\example\\hidden",
+            "https://github.com/example/tools/x\\..\\..\\..\\example\\hidden",
+            "https://github.com/example/tools/pull/1?r=example/hidden",
+            "https://github.com/example/tools/pull/1#example/hidden",
+            "https://github.com/example/tools/pull/1?r=example\\hidden",
+            "https://gitlab.com/example/tools",
+        ] {
+            assert_eq!(
+                mention_of_link_in_text(link),
+                RepoMention::Unparseable,
+                "{link:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_holdings_cell_gives_its_url() {
         assert_eq!(
             holding_link("[#12](https://github.com/example/tools/pull/12)").as_deref(),

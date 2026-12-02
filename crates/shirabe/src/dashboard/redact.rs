@@ -828,6 +828,46 @@ mod tests {
     }
 
     #[test]
+    fn free_text_withholds_a_github_link_it_cant_read() {
+        // A github.com link either reads as a public repository or
+        // withholds the cell: punctuation glued to an unlisted repository's
+        // name, a second link joined on, a dot segment or a `/` in the query
+        // or the fragment can't hide it.
+        let i = inputs(false);
+        for text in [
+            "see https://github.com/example/other, thanks",
+            "see https://github.com/example/other; thanks",
+            "see https://github.com/example/other: thanks",
+            "see https://github.com/example/other! thanks",
+            "see https://github.com/example/other? thanks",
+            "see https://github.com/example/other.",
+            "https://github.com/example/tools,https://github.com/example/other",
+            "https://github.com/example/tools/../../example/other/x",
+            "https://github.com/example/tools/pull/1?r=example/other",
+            "https://github.com/example/tools/pull/1#example/other",
+            "https://github.com/example",
+            "https://github.com/",
+        ] {
+            assert!(withheld_text(&i, text), "{text:?}");
+        }
+        for text in [
+            "see https://github.com/example/tools, thanks",
+            "see https://github.com/example/tools; thanks",
+            "see https://github.com/example/tools: thanks",
+            "see https://github.com/example/tools! thanks",
+            "see https://github.com/example/tools? thanks",
+            "see https://github.com/example/tools.",
+            "(see https://github.com/example/tools)",
+            "[x](https://github.com/example/tools)",
+            "https://github.com/example/tools/",
+            "https://github.com/example/tools/issues/3",
+            "https://github.com/example/tools/pull/1#issuecomment-9",
+        ] {
+            assert!(!withheld_text(&i, text), "{text:?}");
+        }
+    }
+
+    #[test]
     fn a_shown_dispatchers_name_and_rows_are_not_withheld() {
         let i = inputs(false);
         assert!(!withheld_text(&i, "see coordinate-x-20261101T000000Z"));

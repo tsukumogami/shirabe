@@ -693,6 +693,126 @@ fn free_text_naming_anything_not_public_reads_withheld_in_both_outputs() {
     }
 }
 
+/// Free text holding a `github.com` link, with the name a withheld cell must
+/// not show: `Some(name)` when the cell must read withheld, `None` when it
+/// names only the public `example/tools` and must stay shown. The private
+/// `example/internal` and the unlisted `example/hidden` each sit behind the
+/// punctuation that ends a link in prose; the rest point past a public
+/// repository into one that isn't public.
+fn links_in_text() -> Vec<(String, Option<&'static str>)> {
+    let mut cases: Vec<(String, Option<&'static str>)> = Vec::new();
+    for p in [",", ";", ":", "!", "?"] {
+        for (repo, leaks) in [
+            ("internal", Some("internal")),
+            ("hidden", Some("hidden")),
+            ("tools", None),
+        ] {
+            cases.push((
+                format!("see https://github.com/example/{repo}{p} thanks"),
+                leaks,
+            ));
+        }
+    }
+    for (shape, leaks) in [
+        (
+            "https://github.com/example/tools,https://github.com/example/hidden",
+            Some("hidden"),
+        ),
+        (
+            "https://github.com/example/tools/../../example/hidden/x",
+            Some("hidden"),
+        ),
+        (
+            "https://github.com/example/tools/pull/1?r=example/hidden",
+            Some("hidden"),
+        ),
+        ("https://github.com/example/tools/issues/3", None),
+        (
+            "https://github.com/example/tools/pull/1#issuecomment-9",
+            None,
+        ),
+    ] {
+        cases.push((shape.to_string(), leaks));
+    }
+    for shape in [
+        "see https://github.com/example/REPO.",
+        "(see https://github.com/example/REPO)",
+        "https://github.com/example/REPO/",
+        "[x](https://github.com/example/REPO)",
+        "https://github.com/example/REPO/tree/main",
+        "https://github.com/example/REPO/issues/3",
+    ] {
+        cases.push((shape.replace("REPO", "internal"), Some("internal")));
+        cases.push((shape.replace("REPO", "tools"), None));
+    }
+    cases
+}
+
+/// A public session's free text that holds a `github.com` link reads
+/// withheld under `--public`, in the document and in the human print,
+/// unless the link reads as the public repository and nothing past it can
+/// lead anywhere else. Ordinary punctuation after a public link leaves the
+/// cell shown. Every shape is checked in both outputs before the test
+/// fails, so a failure lists each one that leaks.
+#[test]
+fn free_text_with_a_github_link_it_cant_read_reads_withheld_in_both_outputs() {
+    let store = fixture();
+    let mut failures = Vec::new();
+    for (i, (text, leaks)) in links_in_text().into_iter().enumerate() {
+        let name = format!("execute-prose-{i}");
+        store.add_session(&Spec::worker(&name).template(&text).plan_doc(&text).key(
+            "pr_url",
+            tools_pr(100 + i as u32),
+            PR_AT,
+        ));
+        let json = public_json(&store, &name);
+        let human = public_human(&store, &name);
+        if json.code != 0 || human.code != 0 {
+            failures.push(format!(
+                "{text:?}: exit {} and {}: {}{}",
+                json.code, human.code, json.stderr, human.stderr
+            ));
+            continue;
+        }
+        let doc = json.doc();
+        let session = &doc["session"];
+        let cells = [
+            session["template"]["value"].as_str().unwrap_or(""),
+            session["documents"]["value"][0]["path"]["value"]
+                .as_str()
+                .unwrap_or(""),
+        ];
+        let human_text = human.text();
+        let (json_ok, human_ok) = match leaks {
+            Some(_) => (
+                cells.iter().all(|c| *c == "withheld"),
+                human_text.contains("\ntemplate: withheld (")
+                    && human_text.contains("\n  withheld ("),
+            ),
+            None => (
+                cells.iter().all(|c| *c == text),
+                human_text.contains(&format!("\ntemplate: {text} ("))
+                    && human_text.contains(&format!("\n  {text} (")),
+            ),
+        };
+        let want = if leaks.is_some() { "withheld" } else { "shown" };
+        for (output, printed, ok) in [
+            ("--public --json", json.text(), json_ok),
+            ("--public", human_text.clone(), human_ok),
+        ] {
+            if let Some(repo) = leaks {
+                if printed.contains(repo) {
+                    failures.push(format!("{text:?}: {output} names {repo}"));
+                }
+            }
+            if !ok {
+                failures.push(format!("{text:?}: {output} doesn't read {want}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
 // ---------------------------------------------------------------------------
 // A link names a repository only when the whole value is one pull request link
 // ---------------------------------------------------------------------------
