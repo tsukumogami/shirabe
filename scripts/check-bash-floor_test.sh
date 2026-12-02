@@ -742,23 +742,51 @@ test_every_macos_workflow_names_its_list() {
 # renamed or removed would otherwise fail only when that workflow next runs,
 # and a suite would drop off the floor until then. It reads the one-line form
 # every workflow uses today (`check-bash-floor.sh --backend <b> <suite>`) and
-# the docker matrix in check-bash-floor.yml; a call written another way is not
-# seen, and check-macos-floor-legs.sh is what catches a leg that skips the runner.
+# the docker calls in the CI suite lists (scripts/ci/*.list), which may name
+# several suites; a call written another way is not seen, and
+# check-macos-floor-legs.sh is what catches a leg that skips the runner.
+#
+# floor_calls <file>...: the suite names those calls hand the runner.
+floor_calls() {
+    grep -ho 'check-bash-floor\.sh --backend [a-z]* [a-z0-9 -]*' "$@" 2>/dev/null \
+        | sed 's/^check-bash-floor\.sh --backend [a-z]* //' | tr ' ' '\n' | sed '/^$/d'
+}
 test_every_floor_call_names_a_list() {
-    local name="every suite a workflow runs on the floor has a list"
-    local calls suite missing=""
+    local name="every suite a workflow or a CI suite list runs on the floor has a list"
+    local calls docker suite missing=""
 
     calls=$(sed -n 's/.*check-bash-floor\.sh --backend [a-z]* \([a-z0-9-]*\).*/\1/p' "$SCRIPT_DIR"/../.github/workflows/*.yml
-        sed -n 's/^ *suite: \[\(.*\)\]/\1/p' "$SCRIPT_DIR/../.github/workflows/check-bash-floor.yml" | tr ',' '\n')
+        floor_calls "$SCRIPT_DIR"/ci/*.list)
+    docker=$(grep -h 'check-bash-floor\.sh --backend docker ' "$SCRIPT_DIR"/ci/*.list 2>/dev/null)
     for suite in $calls; do
         [ -f "$SCRIPT_DIR/bash-floor/$suite.list" ] || missing="$missing $suite"
     done
     if [ -z "$calls" ]; then
-        fail "$name" "found no floor call in .github/workflows/"
+        fail "$name" "found no floor call in .github/workflows/ or scripts/ci/"
+    elif [ -z "$docker" ]; then
+        fail "$name" "no CI suite list runs the docker floor"
     elif [ -n "$missing" ]; then
         fail "$name" "no list for:$missing"
     else
         pass "$name"
+    fi
+}
+
+# The reader above sees every suite of a call that names several, and stops
+# at the end of the call.
+test_floor_calls_reads_every_suite() {
+    local name="a floor call naming several suites is read whole"
+    local dir got
+
+    dir=$(mktemp -d) || { fail "$name" "mktemp failed"; return; }
+    printf '%s\n' 'floor | pr | * | alone | scripts/check-bash-floor.sh --backend docker templates no-such-suite && true' \
+        'other | pr | * | - | bash scripts/a_test.sh' > "$dir/a.list"
+    got=$(floor_calls "$dir/a.list" | tr '\n' ' ')
+    rm -rf "$dir"
+    if [ "$got" = "templates no-such-suite " ]; then
+        pass "$name"
+    else
+        fail "$name" "read [$got]"
     fi
 }
 
@@ -1028,6 +1056,7 @@ test_machine_readable_registry
 test_every_list_names_a_workflow_and_scripts
 test_every_macos_workflow_names_its_list
 test_every_floor_call_names_a_list
+test_floor_calls_reads_every_suite
 test_suite_name_is_not_a_path
 test_unknown_suite_is_refused
 test_no_suite_is_refused

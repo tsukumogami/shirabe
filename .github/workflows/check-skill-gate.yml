@@ -21,8 +21,9 @@ name: Check skill gate
 #
 # test-check-skill runs the suites of check-skill.sh and skill-gate.sh, which
 # build throwaway skills and repositories with stand-in shirabe, koto, claude,
-# check-skill.sh and script-cases.py, and test-evals-shape runs the shape
-# checker's suite. None of the three needs a model or a secret.
+# check-skill.sh and script-cases.py. The shape checker's suite runs in the
+# build-and-test job, as the test-evals-shape entry of
+# scripts/ci/build-and-test.list. None of them needs a model or a secret.
 #
 # Read-only: the jobs run shell from the pull request's own tree, as the
 # other script-suite workflows do, so the token gets nothing it could write
@@ -47,7 +48,7 @@ on:
       # ... through this script, which holds the comparison.
       - 'scripts/check-cost-rows.sh'
       - '.github/workflows/check-skill-gate.yml'
-      # test-evals-shape installs koto from the manifest and checks the floor.
+      # Every job here installs koto from the manifest and checks the floor.
       - '.tsuku.toml'
       - 'scripts/assert-koto-floor.sh'
       # The macOS leg reaches bash 3.2 through the runner, so a change to it
@@ -333,36 +334,8 @@ jobs:
         if: runner.os == 'macOS'
         run: scripts/check-bash-floor.sh --backend system skill-gate
 
-  # The shape checker's own suite: the tier-2 release-subset rule (every
-  # tier-2 scenario names a behaviour, one release scenario per behaviour).
-  # The checker reads templates as text and every case runs with koto off
-  # PATH, but one case runs the checker again with koto on PATH and compares
-  # the verdicts; it fails rather than skips without koto, so the job installs
-  # koto and checks it against the floor first.
-  test-evals-shape:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
-
-      - name: Install tsuku
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
-
-      - name: Install koto
-        env:
-          TSUKU_TELEMETRY: "0"
-          # tsuku install calls the GitHub API; the token keeps shared runners
-          # from hitting the unauthenticated rate limit.
-          GITHUB_TOKEN: ${{ github.token }}
-        run: tsuku install -y
-
-      - name: Assert koto meets the floor
-        run: |
-          command -v koto
-          bash scripts/assert-koto-floor.sh
-
-      - name: Run check-evals-shape tests
-        run: python3 scripts/lib/check-evals-shape_test.py
+  # The shape checker's own suite (scripts/lib/check-evals-shape_test.py: the
+  # tier-2 release-subset rule, and one case that runs the checker again with
+  # koto on PATH and compares the verdicts) is the test-evals-shape entry of
+  # scripts/ci/build-and-test.list, which the build-and-test job runs with
+  # the newest koto installed and checked against the floor.
