@@ -175,6 +175,21 @@ A finding is printed on standard error, the units still run, and the run
 exits 17 with the outcome `workflows-disagree`. `--list` makes no drift check,
 and neither does a run that selects no unit.
 
+Only a declared unit's disagreement is a finding. A hosted job that runs no
+unit is not covered: a local run doesn't stand for it, and it fails nothing,
+so a repository can declare a few units and leave its other jobs as they are.
+The report counts what the check found in such jobs, and
+`scripts/check-ci-coverage.sh`, run by hand, lists each line with
+`not covered:` before its rule and still exits 0:
+
+```text
+local-ci: drift check: 345 not covered: found in hosted jobs that run no unit, which this run does not stand for and which fail nothing; scripts/check-ci-coverage.sh lists them
+```
+
+A job is a unit's when one of its steps runs the unit, or runs the unit's
+script with other arguments. So a commit that adds an argument to a unit's
+step and leaves the map alone is still a finding, and names the unit.
+
 The check reads the workflows with [mikefarah `yq`](https://github.com/mikefarah/yq)
 v4, which has to be on your search path; the units themselves don't need it.
 Without it the check is not made. The units still run, and a run whose units

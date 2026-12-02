@@ -120,8 +120,10 @@
 #   hosted workflows against the tested tree's map. A unit that passes here
 #   stands for a hosted job only while that job runs what the unit declares,
 #   and a commit can edit a workflow step and leave the map alone. The report
-#   says whether the two agree. A finding is printed on stderr and the run
-#   exits 17 once its units have run; a check that could not be made (no
+#   says whether the two agree. Only a declared unit's disagreement is a
+#   finding: what the check finds in a hosted job that runs no unit is not
+#   covered, and the report gives its count and nothing fails. A finding is
+#   printed on stderr and the run exits 17 once its units have run; a check that could not be made (no
 #   mikefarah yq v4 on PATH, a workflow that can't be read) leaves the run
 #   incomplete, exit 13. --list makes no drift check, and neither does a run
 #   that selects no unit.
@@ -1451,6 +1453,7 @@ if [ -n "${LOCAL_CI_DRIFT_CHECK:-}" ]; then
 fi
 drift_check() {
     local out rc err="$RUNNER_DIR/logs/drift-check.err" line
+    DRIFT_NOT_COVERED=0
     if ! unit_dir_fresh; then
         DRIFT_OUTCOME=not-run
         DRIFT_WHY="a tree to read the workflows from could not be made"
@@ -1463,6 +1466,15 @@ drift_check() {
     fi
     rc=$?
     unit_dir_remove
+    # What the check found in a hosted job that runs no unit: counted for the
+    # report, and never a finding.
+    while IFS= read -r line; do
+        case "$line" in
+            "check-ci-coverage: not covered: rule "*) DRIFT_NOT_COVERED=$((DRIFT_NOT_COVERED + 1)) ;;
+        esac
+    done <<EOF
+$out
+EOF
     case "$rc" in
         0) DRIFT_OUTCOME=agree ;;
         1)
@@ -1500,6 +1512,9 @@ if [ "$LIST" -eq 0 ] && [ "$COUNT" -gt 0 ]; then
             DRIFT_OUTCOME=not-run
             echo "local-ci: drift check: not run: ${DRIFT_WHY:-no reason given}" ;;
     esac
+    if [ "$DRIFT_NOT_COVERED" -gt 0 ]; then
+        echo "local-ci: drift check: $DRIFT_NOT_COVERED not covered: found in hosted jobs that run no unit, which this run does not stand for and which fail nothing; scripts/check-ci-coverage.sh lists them"
+    fi
 fi
 
 if [ "$LIST" -eq 0 ]; then

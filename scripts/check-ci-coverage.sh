@@ -81,6 +81,14 @@
 #      pull_request trigger), the same globs in the same order, and absent
 #      where the workflow has none.
 #
+# Only a declared unit's disagreement fails. A job is a unit's when one of
+# its steps runs a unit, or runs a unit's script with other arguments, and
+# what rule 2 finds in any other job is not covered: each such line is
+# printed with `not covered:` before its rule, their count follows, and none
+# of them changes the exit code. A repository can so declare a few units and
+# leave the rest of its hosted jobs as they are. A finding of rules 3 to 6
+# names a unit or a `hosted_only` entry, and fails.
+#
 # The reader's header says how a step, a platform, a runner label and a
 # `hosted_only` match are read, and holds the list of actions and `with`
 # keys. scripts/local-ci.sh runs this check on the merged tree in every run
@@ -89,7 +97,8 @@
 # Requires jq and mikefarah yq v4.
 #
 # Exit codes:
-#   0 - the workflows and the map agree
+#   0 - no finding names a declared unit or its job; the lines that are not
+#       covered, if any, are on standard output with their count
 #   1 - one finding or more, each on its own line of standard output naming
 #       its rule, the workflow, and the job, unit or script
 #   2 - usage error, a missing tool, or a map or workflow that can't be read
@@ -175,7 +184,8 @@ def norm: if length > 0 then [(.[0] | ltrimstr("./"))] + .[1:] else . end;
 | [
     # rule 2
     ($jobs[] | . as $j | "\(.workflow): job \(.job)" as $at
-     | (if .uses != null then
+     | (
+       (if .uses != null then
           "rule 2: \($at): calls the reusable workflow \(.uses), which no hosted_only entry accounts for"
         else empty end),
        (if .workdir and ((.steps | length) > 0) then
@@ -309,7 +319,11 @@ def norm: if length > 0 then [(.[0] | ltrimstr("./"))] + .[1:] else . end;
             else
               "rule 2: \($at): \(step_name) runs the script \(.argv | cmd), which no unit names and no hosted_only entry accounts for"
             end
-          else empty end)),
+          else empty end)
+       # A job belongs to a unit when one of its steps runs a unit, or runs
+       # the script of a unit with other arguments. What is found in any
+       # other job is not covered, and is listed without failing the check.
+       ) | if ($j.steps | any(.unit != null or .near != null)) then . else "not covered: " + . end),
     # rule 3
     ($map.units[] | . as $u
      | select(any($runs[]; .unit == $u.id) | not)
@@ -366,20 +380,27 @@ if ! FINDINGS=$(jq -rn --slurpfile m "$T/model.json" --arg reasons "$CCOV_HOSTED
     exit 2
 fi
 
-if [ -n "$FINDINGS" ]; then
-    COUNT=0
-    while IFS= read -r LINE; do
-        [ -n "$LINE" ] || continue
-        printf 'check-ci-coverage: %s\n' "$LINE"
-        COUNT=$((COUNT + 1))
-    done <<EOF
+COUNT=0
+NOT_COVERED=0
+while IFS= read -r LINE; do
+    [ -n "$LINE" ] || continue
+    printf 'check-ci-coverage: %s\n' "$LINE"
+    case "$LINE" in
+        "not covered: "*) NOT_COVERED=$((NOT_COVERED + 1)) ;;
+        *) COUNT=$((COUNT + 1)) ;;
+    esac
+done <<EOF
 $FINDINGS
 EOF
+if [ "$NOT_COVERED" -gt 0 ]; then
+    echo "check-ci-coverage: $NOT_COVERED not covered: in a hosted job that runs no unit, which a local run does not stand for"
+fi
+if [ "$COUNT" -gt 0 ]; then
     echo "check-ci-coverage: $COUNT finding(s): the workflows and the map's coverage disagree" >&2
     exit 1
 fi
 
 jq -rn --slurpfile m "$T/model.json" '
     ($m[0]) as $model
-    | "check-ci-coverage: \($model.jobs | length) job(s) of \([$model.jobs[].workflow] | unique | length) pull-request workflow(s) agree with \($model.map.units | length) unit(s); \([$model.jobs[] | select(.hosted_only != null)] | length) hosted-only"'
+    | "check-ci-coverage: \($model.map.units | length) unit(s) agree with the \($model.jobs | length) job(s) of \([$model.jobs[].workflow] | unique | length) pull-request workflow(s); \([$model.jobs[] | select(.hosted_only != null)] | length) hosted-only"'
 exit 0

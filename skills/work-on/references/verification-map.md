@@ -321,6 +321,13 @@ its jobs with these sections. It matches a step to a unit by script path and arg
 never by a job's id or display name, so a renamed job changes nothing and an edited command
 is a finding.
 
+Only a declared unit's disagreement fails the check. A job is a unit's when one of its steps
+runs the unit, or runs the unit's script with other arguments. What rule 2 finds in any
+other job is not covered: the check prints each such line with `not covered:` before its
+rule, then their count, and exits 0 when no finding names a unit, a unit's job or a
+`hosted_only` entry. A repository can so declare a few units and leave its other hosted jobs
+as they are; a `hosted_only` entry is how it says a job is accounted for.
+
 1. A job a `hosted_only` entry matches is accounted for and read no further.
 2. In any other job, every `run:` step is one command whose first word is a repository
    script, and that command is a unit's `run` or a command of that unit's `setup`. A multi-line
@@ -356,7 +363,7 @@ is a finding.
      the list does not name. A step after the unit's is not held to the list.
 
    A job that runs no unit at all, one made of `uses:` steps or of setup commands alone,
-   needs a `hosted_only` entry.
+   is listed as not covered until a `hosted_only` entry accounts for it.
 
    The actions a job may use before its unit, and why each is there:
 
@@ -384,7 +391,8 @@ is a finding.
 
 `scripts/local-ci.sh` runs this check itself, on a clone of the merge commit, in every run
 that selects a unit: a commit that edits a workflow step and leaves the map alone would
-otherwise pass every unit. A finding makes that run exit 17, and a check that could not be
+otherwise pass every unit. A finding makes that run exit 17 (what is not covered is counted
+in the report and is no finding), and a check that could not be
 made leaves it incomplete, exit 13. A unit that failed (1) or that the commit changes (16)
 decides the exit code first; neither outcome is a pass.
 
