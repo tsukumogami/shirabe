@@ -27,7 +27,8 @@ was a platform break: 14 were jobs GitHub never gave a runner (the job ends
 24 scheduled runs were red for that reason alone.
 `scripts/macos-floor-watchdog.sh` accepts any run that completed with
 `success` or `failure` as current, including one where 15 of 19 suites never
-ran. The suite job has no `timeout-minutes`, and the slowest suite takes 57
+ran (the floor has since grown to 20). The suite job has no
+`timeout-minutes`, and the slowest suite takes 57
 minutes at worst. The release procedure asks the releaser to dispatch the
 floor on the release commit and watch it, and nothing checks that they did.
 
@@ -128,7 +129,9 @@ found.
 One small script, `scripts/macos-floor-verdict.sh`, turns a run's job list
 into a result per suite: passed, failed or not run. A run is a verdict only
 when no suite is not run. Three callers use it. The floor's own `report` job
-writes to the existing tracking issue only when a suite failed. The watchdog
+writes to the existing tracking issue only when a suite failed, or when the
+Linux job that lists the suites failed before any macOS job started. The
+watchdog
 counts a run as current only when it is a verdict, and asks once for a
 re-run of a run whose only fault is suites that were not run. The release
 check stops on a failed suite and asks a person about a run still incomplete
@@ -147,7 +150,7 @@ workflow, a trigger, a permission or a concurrency group.
 ### Overview
 
 ```
-macos-floor.yml (timeout added) --> report job --> tracking issue, on a failed suite only
+macos-floor.yml (timeout added) --> report job --> tracking issue, never for a lost runner
         ^                               |
         | re-run once                   v
 macos-floor-watchdog.sh  ---->  macos-floor-verdict.sh  <----  release-floor-check.sh
@@ -166,7 +169,8 @@ run's jobs for the latest attempt, every page, and gives each job named
 | not run | anything else: never given a runner, cancelled early, skipped or unfinished |
 
 It prints `verdict=<green|red|none>`, `failed=<suites>`, `not_run=<suites>`
-and `attempt=<n>`. `green` needs at least one suite and every suite passed;
+and `attempt=<n>`. `green` needs the `suites` job to have succeeded, at
+least one suite, and every suite passed;
 `red` needs no suite not run and at least one failed; anything else is
 `none`, and a failed suite is still listed beside suites not run. A suite
 name that isn't letters, digits, `.`, `_` or `-` is counted as not run and
@@ -177,7 +181,10 @@ setup step. The `floor` job gets `timeout-minutes: 90` at job level, which
 `scripts/check-macos-floor-setup.sh` doesn't compare (R1). The `report` job
 checks out the workflow's own commit with `persist-credentials: false`, runs
 the verdict script on its own run, and writes to the tracking issue only
-when `failed` isn't empty or the `suites` job didn't succeed. The comment
+when `failed` isn't empty or the `suites` job didn't succeed. `suites` is
+the Linux job that works out the suite list before any macOS job is asked
+for, so it can't be lost to macOS capacity; when it fails no suite runs at
+all, which is a real fault and is reported as it is today. The comment
 names the failed suites and lists suites not run apart, as not run (R3). The
 issue's title, the job's permissions and its trigger condition stay as they
 are, and so do the schedule and the concurrency block.
@@ -209,7 +216,7 @@ contract is exit 0 pass, 1 stop, 5 with the `confirm:` line.
 ### Data Flow
 
 A scheduled run ends. If a suite failed, the `report` job comments on the
-tracking issue with its name. If jobs were only lost, nothing is written;
+tracking issue with its name. If macOS jobs were only lost, nothing is written;
 the watchdog's next run asks for them again, and after that attempt the run
 is a verdict or it isn't, and the watchdog's existing rules decide whether
 main has gone too long without one. At a release, the check runs the floor
@@ -227,7 +234,8 @@ this design touches neither script and no setup step.
 
 ## Implementation Approach
 
-One pull request's worth of work, in this order.
+One pull request's worth of work, in this order: the verdict script first,
+because the watchdog and the release check both call it.
 
 ### Phase 1: The verdict script and the report
 
@@ -271,7 +279,9 @@ job's log is copied anywhere.
 `RELEASE_CONFIRMED_FLOOR` is a check that a person looked, not an
 authorization boundary: anyone with a shell on the release host can set a
 variable. It can only pass a run with no failed suite, for the one commit it
-names. A failed suite has no confirmation.
+names. A failed suite has no confirmation. The check's dispatch and re-run
+use the releaser's own `gh` login, and it counts only runs of
+`macos-floor.yml` whose event is `workflow_dispatch`.
 
 ## Consequences
 
@@ -296,7 +306,9 @@ names. A failed suite has no confirmation.
 
 ### Mitigations
 
-- A retried run's own `report` job runs again and reads the new attempt.
+- A later retry is no worse than an early one: the one immediate retry
+  measured lost the same jobs. A retried run's own `report` job runs again
+  and reads the new attempt.
 - A job lost to an overlap is what the retry is for.
 - A refused re-run call leaves the run incomplete, never green, and the
   watchdog's existing rules still dispatch a fresh run.
