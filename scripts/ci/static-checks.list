@@ -1,0 +1,139 @@
+# The checks that need only a checkout, jq, yq, python3 or docker: the suites
+# of the `static-checks` job in .github/workflows/ci-static.yml.
+#
+#   bash scripts/run-suites.sh --list scripts/ci/static-checks.list
+#
+# runs them from a checkout, as the job does. scripts/lib/suite-run.sh has the
+# format: name | events | paths | flags | command.
+#
+# Each entry is a job a pull request used to start, under that job's name, so
+# scripts/check-ci-layout.sh can hold its events and paths to what
+# scripts/ci/former-filters.tsv records for the job: the job's identifier
+# when only one recorded workflow has a job of that name, else
+# `<workflow file stem>/<job>`. A job that ran as several matrix legs, or
+# whose parts are reported apart, is several entries named `<job>@<part>`.
+# The paths are the former workflow's filter, the workflow file's own path
+# included: the record holds it, and a change under .github/workflows/ runs
+# every entry anyway. So a glob that names a workflow file which no longer
+# exists is the record's, not a leftover; the guard fails an entry without it.
+#
+# Some of those job names say little alone. `consistency` is the koto
+# minimum's, `test` the coordination gate refs', `check` the Jev criteria's,
+# `suite` the review shadow's, `runner` the bash floor runner's own suite,
+# `floor` and `bash-floor` the docker bash 3.2 floor. The section headings
+# below say which checks each group holds.
+#
+# A new check that needs only a checkout goes here as a new entry: a name of
+# its own that says what it checks (the record has no row for it, so nothing
+# holds its name), the events it runs on, the paths that can change its
+# result or `*`, and its command. An entry that runs a `*_test.sh` under
+# scripts/ is what scripts/check-ci-layout.sh counts as running that suite.
+#
+# What the job hands a command, each with a value a local run falls back on:
+#   CI_BASE_SHA  the pull request's base commit, or the commit a push to main
+#                replaced (origin/main)
+#   CI_HEAD_SHA  the pull request's head commit (HEAD)
+#   PR_BODY      the pull request's description (empty)
+#
+# `alone`: `floor` and `bash-floor` each build and tag the bash 3.2 docker
+# image before they run, so they go one at a time after the others.
+#
+# A command leaves the work tree as it found it, so a local run can be
+# followed by a commit: a python entry that imports a module from the tree
+# sets PYTHONDONTWRITEBYTECODE.
+
+# -- one script each ----------------------------------------------------------
+check-status-words | pr,push | * | - | bash scripts/check-status-words_test.sh && bash scripts/check-status-words.sh
+check-emit-event | pr | * | - | bash scripts/check-event-sender-names_test.sh && bash scripts/emit-event_test.sh
+shipped-paths | pr | * | - | bash scripts/ablation/check-public-content_test.sh && scripts/ablation/check-public-content.sh --diff "${CI_BASE_SHA:-origin/main}" --head "${CI_HEAD_SHA:-HEAD}" -- docs skills references .claude .claude-plugin ':(glob)*.md'
+shipped-paths@body | pr | * | - | printf '%s\n' "${PR_BODY:-}" | scripts/ablation/check-public-content.sh -
+check-sentinel | pr | .claude-plugin/** | - | scripts/check-sentinel.sh
+check-skill-injection | pr | skills/**/SKILL.md,scripts/check-skill-injection.sh,scripts/check-skill-injection_test.sh,.github/workflows/check-skill-injection.yml | - | bash scripts/check-skill-injection_test.sh
+check-inline-evidence | pr | skills/**/*.md,references/**/*.md,koto-templates/**/*.md,scripts/check-inline-evidence.sh,scripts/check-inline-evidence_test.sh,.github/workflows/check-inline-evidence.yml | - | bash scripts/check-inline-evidence_test.sh
+check-mktemp-guards | pr | **/*.sh,scripts/check-mktemp-guards.cases,.github/workflows/check-mktemp-guards.yml | - | bash scripts/check-mktemp-guards_test.sh && bash scripts/mktemp-failure_test.sh
+check-pipe-readers | pr | **/*.sh,scripts/check-pipe-readers.cases,.github/workflows/check-pipe-readers.yml | - | bash scripts/check-pipe-readers_test.sh
+check-tick-launches | pr | koto-templates/**,skills/*/koto-templates/**,**/*.sh,**/*.py,scripts/check-tick-launches.allow,.github/workflows/check-tick-launches.yml | - | bash scripts/check-tick-launches_test.sh
+check-directive-invocations | pr | skills/**/*.md,references/**,.claude/shirabe-extensions/**,CLAUDE.md,AGENTS.md,.gitattributes,skills/*/scripts/**,skills/*/references/scripts/**,scripts/**,.github/workflows/check-directive-invocations.yml | - | bash scripts/check-directive-invocations_test.sh && bash scripts/check-directive-invocations.sh
+check-no-duplicate-rule-list | pr | skills/**,crates/**,scripts/check-no-duplicate-rule-list.sh | - | scripts/check-no-duplicate-rule-list.sh
+check-no-fixture-design-leak | pr | docs/designs/current/**,skills/*/evals/fixtures/designs/**,scripts/check-no-fixture-design-leak.sh,scripts/check-no-fixture-design-leak_test.sh,.github/workflows/check-no-fixture-design-leak.yml | - | bash scripts/check-no-fixture-design-leak_test.sh
+check-koto-test-guard | pr,push | **/*_test.sh,scripts/lib/koto-test-guard.sh,scripts/check-koto-test-guard.sh,.github/workflows/check-koto-test-guard.yml | - | bash scripts/check-koto-test-guard_test.sh
+consistency | pr | scripts/**,README.md,CLAUDE.md,.tsuku.toml,docs/guides/**,references/**,skills/**/SKILL.md,skills/**/requires.tsv,skills/*/koto-templates/**,skills/*/references/**,skills/*/scripts/**,.github/workflows/** | - | bash scripts/koto-minimum-consistency_test.sh
+check-cost-rows | pr,push | skills/*/scripts/*_test.sh,skills/*/check-skill.tsv,scripts/check-cost-rows.sh,scripts/check-cost-rows_test.sh,.github/workflows/check-cost-rows.yml | - | bash scripts/check-cost-rows_test.sh && bash scripts/check-cost-rows.sh
+test | pr | scripts/coordination-gate-refs.sh,scripts/coordination-gate-refs_test.sh,skills/execute/scripts/testdata/rendered-body-*.md,.github/workflows/lifecycle.yml,.github/workflows/check-coordination-gate-refs.yml | - | bash scripts/coordination-gate-refs_test.sh
+check-tool-diagnostic-discards | pr | skills/**,references/tool-diagnostic-discards.md,scripts/check-tool-diagnostic-discards.sh,scripts/check-tool-diagnostic-discards_test.sh,.github/workflows/check-tool-diagnostic-discards.yml | - | bash scripts/check-tool-diagnostic-discards_test.sh
+check-evals | pr | skills/** | - | scripts/check-evals-exist.sh
+# The finding reader's suite, on fixture issues a stubbed gh serves: it needs
+# jq and no network. No workflow ran it before this entry (shirabe#2358), so
+# the record has no row for it; the paths are what the reader loads.
+misbehavior | pr | scripts/misbehavior.sh,scripts/misbehavior_test.sh,scripts/lib/misbehavior.jq,skills/coordinate/scripts/state-stored-set.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior_test.sh
+# Where a finding may be written from: the suite reads every script and
+# workflow file in the tree, so any path can change its result. It starts no
+# koto. The writer and session suites do, and are entries of
+# scripts/ci/build-and-test.list.
+misbehavior-structure | pr | * | - | bash scripts/misbehavior-structure_test.sh
+
+# -- the template checks ------------------------------------------------------
+interpolation | pr | skills/*/koto-templates/**,skills/*/scripts/**,scripts/**,.github/workflows/check-templates.yml | - | bash scripts/check-template-interpolation_test.sh && bash scripts/check-template-interpolation.sh
+directives | pr | skills/*/koto-templates/**,skills/*/scripts/**,scripts/**,.github/workflows/check-templates.yml | - | bash scripts/check-template-directives_test.sh && bash scripts/check-template-directives.sh
+init-sites | pr | skills/*/koto-templates/**,skills/*/scripts/**,scripts/**,.github/workflows/check-templates.yml | - | bash scripts/check-init-site-vars_test.sh && bash scripts/check-init-site-vars.sh
+decider-declarations | pr | skills/*/koto-templates/**,skills/*/scripts/**,scripts/**,.github/workflows/check-templates.yml | - | bash scripts/check-decider-declarations_test.sh && bash scripts/check-decider-declarations.sh
+check-template-consistency | pr | skills/*/koto-templates/**,skills/*/koto-templates/*.mermaid.md,koto-templates/doc-criteria/**,scripts/validate-template-mermaid.sh,scripts/validate-template-mermaid_test.sh,scripts/ci-gate-expression_test.sh,scripts/lib/koto-gates.sh,.github/workflows/check-template-consistency.yml | - | bash scripts/validate-template-mermaid.sh && bash scripts/validate-template-mermaid_test.sh && bash scripts/ci-gate-expression_test.sh && bash scripts/lib/koto-gates_test.sh
+
+# -- the workflow guards ------------------------------------------------------
+check-ci-layout | pr | * | - | bash scripts/check-ci-layout_test.sh && bash scripts/check-ci-layout.sh && bash scripts/check-former-filters_test.sh && bash scripts/check-former-filters.sh
+check-macos-floor-legs | pr | .github/workflows/**,scripts/check-macos-floor-legs.sh,scripts/check-macos-floor-legs_test.sh,scripts/check-macos-floor-legs/**,scripts/check-macos-floor-setup.sh,scripts/check-macos-floor-setup_test.sh,scripts/check-macos-floor-setup/**,scripts/cancel-closed-pr-runs.sh,scripts/cancel-closed-pr-runs_test.sh,scripts/macos-floor-watchdog.sh,scripts/macos-floor-watchdog_test.sh,scripts/macos-floor-verdict.sh,scripts/macos-floor-report.sh,scripts/macos-floor-verdict_test.sh,scripts/macos-floor-verdict/**,scripts/check-bash-floor.sh,scripts/bash-floor/** | - | bash scripts/check-macos-floor-legs_test.sh && bash scripts/check-macos-floor-legs.sh && bash scripts/check-macos-floor-setup_test.sh && bash scripts/check-macos-floor-setup.sh && bash scripts/cancel-closed-pr-runs_test.sh && bash scripts/macos-floor-watchdog_test.sh && bash scripts/macos-floor-verdict_test.sh
+check-suite-slices | pr | scripts/pr-workflow-content.sh,scripts/pr-workflow-content_test.sh,.github/workflows/check-pr-workflow-content.yml,scripts/check-bash-floor.sh,scripts/bash-floor/pr-workflow-content.list,scripts/lib/suite-run.sh,scripts/lib/suite-run_test.sh,scripts/run-suites.sh,.github/workflows/**,scripts/check-suite-slices.sh,scripts/check-suite-slices_test.sh,scripts/lib/suite-slice.sh,scripts/lib/suite-slice_test.sh,scripts/check-tsuku-install-token.sh,scripts/check-tsuku-install-token_test.sh | - | bash scripts/lib/suite-slice_test.sh && bash scripts/check-suite-slices_test.sh && bash scripts/check-suite-slices.sh && bash scripts/check-tsuku-install-token_test.sh && bash scripts/check-tsuku-install-token.sh
+inputs-via-env | pr | .github/workflows/release.yml,.github/workflows/finalize-release.yml,.github/workflows/check-release-workflows.yml,scripts/release-workflow-inputs_test.sh | - | shellcheck scripts/release-workflow-inputs_test.sh && bash scripts/release-workflow-inputs_test.sh
+test-eval-workflows | pr | scripts/run-evals.sh,scripts/run-evals_test.sh,scripts/lib/classify-eval-session.py,scripts/lib/script-cases.py,scripts/lib/koto-test-guard.sh,scripts/check-handoff.sh,scripts/check-handoff_test.sh,skills/deliver/evals/evals.json,skills/deliver/koto-templates/**,skills/execute/koto-templates/**,skills/execute/SKILL.md,skills/work-on/koto-templates/**,.tsuku.toml,scripts/assert-koto-floor.sh,scripts/run-evals/fixtures/**,scripts/release-eval-check.sh,scripts/release-eval-check_test.sh,scripts/lib/eval-pass-rates.py,scripts/lib/eval-pass-rates_test.py,scripts/scheduled-evals.py,scripts/scheduled-evals_test.py,.github/workflows/check-run-evals.yml,.github/workflows/run-evals.yml,.github/workflows/check-evals.yml,.github/workflows/check-skill-gate.yml,.github/workflows/ci-static.yml,scripts/ci/static-checks.list,.github/actions/setup-suites/action.yml,scripts/eval-workflows_test.sh | - | bash scripts/eval-workflows_test.sh
+
+# -- the review shadow: one entry per criterion class, then the whole suite ---
+script-criterion@rs-001 | pr | scripts/review-shadow/**,.github/workflows/check-review-shadow.yml | - | PYTHONDONTWRITEBYTECODE=1 python3 scripts/review-shadow/test_review_shadow.py -v TestRs001Attribution
+script-criterion@rs-002 | pr | scripts/review-shadow/**,.github/workflows/check-review-shadow.yml | - | PYTHONDONTWRITEBYTECODE=1 python3 scripts/review-shadow/test_review_shadow.py -v TestRs002PrivateTerms
+script-criterion@rs-003 | pr | scripts/review-shadow/**,.github/workflows/check-review-shadow.yml | - | PYTHONDONTWRITEBYTECODE=1 python3 scripts/review-shadow/test_review_shadow.py -v TestRs003ScratchPath
+script-criterion@rs-004 | pr | scripts/review-shadow/**,.github/workflows/check-review-shadow.yml | - | PYTHONDONTWRITEBYTECODE=1 python3 scripts/review-shadow/test_review_shadow.py -v TestRs004UnfinishedWording
+script-criterion@rs-005 | pr | scripts/review-shadow/**,.github/workflows/check-review-shadow.yml | - | PYTHONDONTWRITEBYTECODE=1 python3 scripts/review-shadow/test_review_shadow.py -v TestRs005PastedParagraph
+script-criterion@rs-006 | pr | scripts/review-shadow/**,.github/workflows/check-review-shadow.yml | - | PYTHONDONTWRITEBYTECODE=1 python3 scripts/review-shadow/test_review_shadow.py -v TestRs006DanglingPath
+suite | pr | scripts/review-shadow/**,.github/workflows/check-review-shadow.yml | - | PYTHONDONTWRITEBYTECODE=1 python3 scripts/review-shadow/test_review_shadow.py -v && python3 scripts/review-shadow/review-shadow.py check
+
+# -- the eval pass-rate, release-eval and scheduled-eval checks ---------------
+test-eval-pass-rates | pr | scripts/run-evals.sh,scripts/run-evals_test.sh,scripts/lib/classify-eval-session.py,scripts/lib/script-cases.py,scripts/lib/koto-test-guard.sh,scripts/check-handoff.sh,scripts/check-handoff_test.sh,skills/deliver/evals/evals.json,skills/deliver/koto-templates/**,skills/execute/koto-templates/**,skills/execute/SKILL.md,skills/work-on/koto-templates/**,.tsuku.toml,scripts/assert-koto-floor.sh,scripts/run-evals/fixtures/**,scripts/release-eval-check.sh,scripts/release-eval-check_test.sh,scripts/lib/eval-pass-rates.py,scripts/lib/eval-pass-rates_test.py,scripts/scheduled-evals.py,scripts/scheduled-evals_test.py,.github/workflows/check-run-evals.yml,.github/workflows/run-evals.yml,.github/workflows/check-evals.yml,.github/workflows/check-skill-gate.yml,scripts/eval-workflows_test.sh | - | python3 scripts/lib/eval-pass-rates_test.py
+test-release-eval-check | pr | scripts/run-evals.sh,scripts/run-evals_test.sh,scripts/lib/classify-eval-session.py,scripts/lib/script-cases.py,scripts/lib/koto-test-guard.sh,scripts/check-handoff.sh,scripts/check-handoff_test.sh,skills/deliver/evals/evals.json,skills/deliver/koto-templates/**,skills/execute/koto-templates/**,skills/execute/SKILL.md,skills/work-on/koto-templates/**,.tsuku.toml,scripts/assert-koto-floor.sh,scripts/run-evals/fixtures/**,scripts/release-eval-check.sh,scripts/release-eval-check_test.sh,scripts/lib/eval-pass-rates.py,scripts/lib/eval-pass-rates_test.py,scripts/scheduled-evals.py,scripts/scheduled-evals_test.py,.github/workflows/check-run-evals.yml,.github/workflows/run-evals.yml,.github/workflows/check-evals.yml,.github/workflows/check-skill-gate.yml,scripts/eval-workflows_test.sh | - | bash scripts/release-eval-check_test.sh
+test-scheduled-evals | pr | scripts/run-evals.sh,scripts/run-evals_test.sh,scripts/lib/classify-eval-session.py,scripts/lib/script-cases.py,scripts/lib/koto-test-guard.sh,scripts/check-handoff.sh,scripts/check-handoff_test.sh,skills/deliver/evals/evals.json,skills/deliver/koto-templates/**,skills/execute/koto-templates/**,skills/execute/SKILL.md,skills/work-on/koto-templates/**,.tsuku.toml,scripts/assert-koto-floor.sh,scripts/run-evals/fixtures/**,scripts/release-eval-check.sh,scripts/release-eval-check_test.sh,scripts/lib/eval-pass-rates.py,scripts/lib/eval-pass-rates_test.py,scripts/scheduled-evals.py,scripts/scheduled-evals_test.py,.github/workflows/check-run-evals.yml,.github/workflows/run-evals.yml,.github/workflows/check-evals.yml,.github/workflows/check-skill-gate.yml,scripts/eval-workflows_test.sh | - | python3 scripts/scheduled-evals_test.py
+
+# -- the ablation harness: unchanged normal runs, public content, figures, ----
+# -- and the fixture rule ------------------------------------------------------
+# normal-runs-unchanged and public-content read the pull request's own diff,
+# so each first asks whether the change reaches it: the harness's files for
+# the first, as the former job did, and the entry's own paths for the second.
+# The runner runs every entry when a workflow, the list or a runner changes,
+# and without the question public-content would then hold the added lines of
+# a change that has nothing to do with the harness to its whole-tree rules.
+normal-runs-unchanged | pr | scripts/ablation/**,scripts/run-evals.sh,scripts/run-evals_test.sh,scripts/offload-baseline.sh,docs/measurement/**,skills/*/koto-templates/**,skills/*/references/**,.github/workflows/offload-ablation.yml | - | if git diff --name-only "${CI_BASE_SHA:-origin/main}...${CI_HEAD_SHA:-HEAD}" | grep -E '^(scripts/ablation/|scripts/run-evals\.sh|scripts/run-evals_test\.sh|scripts/offload-baseline\.sh|docs/measurement/|\.github/workflows/offload-ablation\.yml)' > /dev/null; then bash scripts/ablation/check-normal-runs-unchanged_test.sh && scripts/ablation/check-normal-runs-unchanged.sh "${CI_BASE_SHA:-origin/main}" "${CI_HEAD_SHA:-HEAD}"; else echo "No harness file changed; nothing to compare."; fi
+public-content | pr | scripts/ablation/**,scripts/run-evals.sh,scripts/run-evals_test.sh,scripts/offload-baseline.sh,docs/measurement/**,skills/*/koto-templates/**,skills/*/references/**,.github/workflows/offload-ablation.yml | - | bash scripts/ablation/check-public-content_test.sh && if git diff --name-only "${CI_BASE_SHA:-origin/main}...${CI_HEAD_SHA:-HEAD}" | grep -E '^(scripts/ablation/|scripts/run-evals\.sh$|scripts/run-evals_test\.sh$|scripts/offload-baseline\.sh$|docs/measurement/|skills/[^/]+/koto-templates/|skills/[^/]+/references/|\.github/workflows/offload-ablation\.yml$)' > /dev/null; then scripts/ablation/check-public-content.sh --diff "${CI_BASE_SHA:-origin/main}" --head "${CI_HEAD_SHA:-HEAD}" && printf '%s\n' "${PR_BODY:-}" | scripts/ablation/check-public-content.sh -; else echo "No path of the ablation harness changed; nothing to check."; fi
+ablation-figures | pr,push | scripts/ablation/**,scripts/run-evals.sh,scripts/run-evals_test.sh,scripts/offload-baseline.sh,docs/measurement/**,skills/*/koto-templates/**,skills/*/references/**,.github/workflows/offload-ablation.yml | - | python3 scripts/ablation/ablation.py check-figures
+fixture-rule | pr,push | scripts/ablation/**,scripts/run-evals.sh,scripts/run-evals_test.sh,scripts/offload-baseline.sh,docs/measurement/**,skills/*/koto-templates/**,skills/*/references/**,.github/workflows/offload-ablation.yml | - | cd scripts/ablation && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v ablation_test.FixtureRule
+
+# -- the criteria checks ------------------------------------------------------
+check | pr,push | scripts/jev-criteria/**,references/rule-registry.json,references/jev-criteria.md,docs/guides/jev-criteria.md,scripts/rule-registry.sh,scripts/rule-registry_test.sh,scripts/review-shadow/**,scripts/jev-withhold.sh,scripts/jev-withhold_test.sh,scripts/bash-floor/jev-withhold.list,skills/*/koto-templates/**,koto-templates/**,scripts/doc-criteria/**,references/doc-criteria.json,skills/work-on/scripts/review-level.sh,skills/work-on/references/review-level-rules.tsv,.github/workflows/check-jev-criteria.yml | - | export PYTHONDONTWRITEBYTECODE=1; python3 scripts/jev-criteria/test_jev_criteria.py -v && python3 scripts/doc-criteria/test_slice.py -v && python3 scripts/jev-criteria/jev_criteria.py check --base "$(git merge-base "${CI_BASE_SHA:-origin/main}" HEAD)"
+
+# -- the rule registry: the checks against the merge base, then the suites ----
+# -- of scripts/bash-floor/rule-registry.list, one entry each ------------------
+# These suites also still run on Linux in .github/workflows/check-rule-registry.yml,
+# in four slices, so for now they run twice. That job has a macOS leg whose
+# matrix scripts/check-macos-floor-legs.sh and scripts/check-suite-slices.sh
+# pin, so its Linux leg can't be removed alone; the change that moves the
+# macOS legs into a workflow of their own ends the duplicate. Until then a
+# suite added to scripts/bash-floor/rule-registry.list needs an entry here.
+test-rule-registry | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | base=$(git merge-base "${CI_BASE_SHA:-origin/main}" HEAD) && scripts/check-rule-registry.sh --base "$base" && scripts/check-rule-registry-adoption.sh "$base"
+test-rule-registry@check-rule-registry_1 | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/check-rule-registry_1_test.sh
+test-rule-registry@check-rule-registry_2 | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/check-rule-registry_2_test.sh
+test-rule-registry@check-rule-registry_3 | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/check-rule-registry_3_test.sh
+test-rule-registry@check-rule-registry_4 | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/check-rule-registry_4_test.sh
+test-rule-registry@rule-registry | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/rule-registry_test.sh
+test-rule-registry@rule-lifecycle | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/rule-lifecycle_test.sh
+test-rule-registry@rule-dispute | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/rule-dispute_test.sh
+
+# -- the bash 3.2 floor in docker, and the floor runner's own suite -----------
+runner | pr | scripts/**,skills/*/koto-templates/**,.github/workflows/check-bash-floor.yml | - | bash scripts/check-bash-floor_test.sh
+floor | pr | scripts/**,skills/*/koto-templates/**,.github/workflows/check-bash-floor.yml | alone | scripts/check-bash-floor.sh --backend docker templates template-consistency
+bash-floor | pr,push | skills/coordinate/scripts/reconcile-*,skills/coordinate/scripts/state-*,skills/coordinate/scripts/coord-log.sh,skills/coordinate/scripts/coord-verdict.sh,skills/execute/scripts/coord-common.sh,scripts/check-bash-floor.sh,scripts/bash-floor/coordinate-reconcile.list,.github/workflows/check-coordinate-reconcile-scripts.yml | alone | scripts/check-bash-floor.sh --backend docker coordinate-reconcile

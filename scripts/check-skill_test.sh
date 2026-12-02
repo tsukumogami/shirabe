@@ -1711,8 +1711,8 @@ rm -rf "$WALK_COPY"
 
 # Every coordinate suite has a cost row and every cost row names a suite, so
 # a new suite can't quietly launch last. scripts/check-cost-rows.sh holds the
-# one copy of the comparison; pull request CI runs it in check-cost-rows.yml,
-# and this case keeps it on the macOS floor.
+# one copy of the comparison; pull request CI runs it in the static-checks
+# job, and this case keeps it on the macOS floor.
 if OUT=$("$BASH_BIN" "$SCRIPT_DIR/check-cost-rows.sh" coordinate 2>&1); then
     pass "coordinate: check-skill.tsv has one cost row per suite"
 else

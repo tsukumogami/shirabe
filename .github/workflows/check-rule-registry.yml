@@ -15,6 +15,16 @@ name: Check rule registry
 # registry at run time.
 # Keep the filter to literal paths and a trailing /**: the check matches
 # globs as a path or a directory prefix, not with GitHub's full syntax.
+#
+# The Linux leg's work also runs in the static-checks job of ci-static.yml,
+# as the test-rule-registry entries of scripts/ci/static-checks.list, so for
+# now the same suites run twice on Linux. That is on purpose and temporary.
+# This job has a macOS leg, and scripts/check-macos-floor-legs.sh and
+# scripts/check-suite-slices.sh pin the shape of its matrix, so its Linux
+# leg can't be taken out alone. The change that moves the macOS legs into a
+# workflow of their own ends the duplicate, and the list entries are then
+# the one Linux copy. Until then a suite added to
+# scripts/bash-floor/rule-registry.list needs an entry in that list too.
 
 on:
   # No push trigger, unlike the other macOS floor workflows: its macOS work
