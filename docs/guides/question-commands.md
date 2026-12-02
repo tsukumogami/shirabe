@@ -70,13 +70,16 @@ a person waits at most about 30 seconds for `answer` or `settle` (the
 `render --person owner` (the 10-second list of what waits on the owner and
 the 20-second budget).
 
-**koto's own deadline.** koto is to take a per-call read deadline as a flag on
-`decisions list`, `show` and `open` (tsukumogami/koto#846). When the installed
-koto offers it (`koto decisions show --help` lists `--deadline-secs`, asked
-once per command and only of a koto newer than those known without it), those
-reads carry the flag with the same bound, koto stops itself, and its deadline
-exit reads as the timeout it is. Without the flag shirabe stops the process
-itself, as before.
+**koto's own deadline.** koto takes a per-call read deadline,
+`--deadline-secs <n>`, on `decisions list`, `show`, `open` and `content read`
+(tsukumogami/koto#855). When the installed koto offers it
+(`koto decisions show --help` lists the flag, asked once per command and only
+of a koto newer than those known without it), those reads carry the flag with
+the same bound, and koto stops itself. A read koto stops there exits 4 and
+prints one JSON line on stdout with `code: read_deadline`; shirabe reads that
+code as the timeout it is, whatever the exit. Exit 4 is also koto's refusal
+exit, so any other code stays a refusal. Without the flag shirabe stops the
+process itself, as before.
 
 **Not recorded.** When a read before the write stops on time, `answer` and
 `settle` write nothing and exit 10 with `code: not_recorded`. The error

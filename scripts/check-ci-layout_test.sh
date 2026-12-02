@@ -788,8 +788,12 @@ else
     fail "ready-only (rc=$READY_RC, draft-skip rc=$RC): $READY_OUT $OUT"
 fi
 
-# Permissions: a job the record does not hold gets exactly contents: read.
-# merged <root> <file> <workflow-level permissions line or ''> <job-level block or ''>
+# Permissions: a job the record does not hold declares them. One that runs a
+# suite list is a merged job and gets exactly contents: read; any other holds
+# read scopes only, from the guard's list.
+# merged <root> <file> <workflow-level permissions line or ''> <job-level block or ''> [<steps>]
+# writes a pull-request workflow of one job outside the record; with no steps
+# given the job runs no suite list.
 merged() {
     {
         printf 'name: Merged %s\n%s\n' "$2" "$ON_PR"
@@ -797,9 +801,17 @@ merged() {
         printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "$GROUP" "$CANCEL"
         printf 'jobs:\n  static-checks:\n    runs-on: ubuntu-latest\n'
         [ -z "$4" ] || printf '%s\n' "$4"
-        printf '    steps:\n      - run: "true"\n'
+        printf '    steps:\n%s\n' "${5:-      - run: \"true\"}"
     } >"$1/.github/workflows/$2"
 }
+LIST_STEP='      - run: bash scripts/run-suites.sh --list scripts/ci/x.list'
+LIST_AND_MORE='      - uses: actions/checkout@v4
+      - run: echo unrelated
+      - name: suites
+        run: |
+          # the suites of the former jobs
+          bash scripts/run-suites.sh --event pr \
+            --list scripts/ci/x.list'
 READ_JOB='    permissions:
       contents: read'
 
@@ -807,10 +819,10 @@ tree "$T/tree-perm-none"
 merged "$T/tree-perm-none" ci-static.yml '' ''
 tree_guard "$T/tree-perm-none"
 if [ "$RC" -eq 1 ] && has 'ci-static.yml: permissions: job static-checks runs on a pull request with no `permissions:`' \
-    && [ "$(count ': permissions: ')" -eq 1 ]; then
-    pass "a merged pull-request job with no permissions fails, naming the job"
+    && has "it runs no suite list: declare" && [ "$(count ': permissions: ')" -eq 1 ]; then
+    pass "a new pull-request job that runs no suite list and has no permissions fails, naming the job"
 else
-    fail "merged job without permissions (rc=$RC): $OUT"
+    fail "new job without permissions (rc=$RC): $OUT"
 fi
 
 tree "$T/tree-perm-wide"
@@ -824,9 +836,9 @@ tree_guard "$T/tree-perm-wide"
 if [ "$RC" -eq 1 ] && has "ci-static.yml: permissions: job static-checks runs on a pull request and the job declares" \
     && has "ci-write.yml: permissions: job static-checks runs on a pull request and the workflow declares" \
     && has "ci-all.yml: permissions: " && [ "$(count ': permissions: ')" -eq 3 ]; then
-    pass "a merged job with a scope beyond contents: read fails, on the job or the workflow"
+    pass "a new job with a write scope fails, on the job or the workflow"
 else
-    fail "merged job with wider permissions (rc=$RC): $OUT"
+    fail "new job with a write scope, on the job or the workflow (rc=$RC): $OUT"
 fi
 
 tree "$T/tree-perm-read"
@@ -836,9 +848,116 @@ merged "$T/tree-perm-read" ci-build.yml 'permissions:
 merged "$T/tree-perm-read" ci-narrowed.yml 'permissions: {}' "$READ_JOB"
 tree_guard "$T/tree-perm-read"
 if [ "$RC" -eq 0 ]; then
-    pass "merged jobs with contents: read, on the job or the workflow, pass"
+    pass "new jobs with contents: read, on the job or the workflow, pass"
 else
-    fail "merged jobs with contents: read (rc=$RC): $OUT"
+    fail "new jobs with contents: read (rc=$RC): $OUT"
+fi
+
+# A new job that runs no suite list is no merged job: it may read more than
+# the tree, as a workflow that watches other runs' statuses does.
+WATCH='permissions:
+  actions: read
+  contents: read
+  statuses: read'
+
+tree "$T/tree-perm-new-read"
+merged "$T/tree-perm-new-read" watch.yml "$WATCH" ''
+merged "$T/tree-perm-new-read" watch-none.yml 'permissions:
+  checks: read
+  pull-requests: read
+  issues: none' ''
+tree_guard "$T/tree-perm-new-read"
+if [ "$RC" -eq 0 ]; then
+    pass "a new job that runs no suite list and declares actions, contents and statuses at read passes"
+else
+    fail "the layout guard holds a job that runs no suite list to contents: read alone (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-perm-new-write"
+merged "$T/tree-perm-new-write" watch.yml 'permissions:
+  actions: read
+  contents: read
+  statuses: write' ''
+tree_guard "$T/tree-perm-new-write"
+if [ "$RC" -eq 1 ] && has "watch.yml: permissions: job static-checks runs on a pull request and the workflow declares" \
+    && has "the job runs no suite list" && has '`statuses: write` is not `read` or `none`' \
+    && [ "$(count ': permissions: ')" -eq 1 ]; then
+    pass "the same job with statuses: write fails, naming the scope"
+else
+    fail "new job with a write scope (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-perm-new-all"
+merged "$T/tree-perm-new-all" watch.yml 'permissions: write-all' ''
+merged "$T/tree-perm-new-all" watch-read.yml '' '    permissions: read-all'
+tree_guard "$T/tree-perm-new-all"
+if [ "$RC" -eq 1 ] && has 'watch.yml: permissions: ' && has '`permissions: write-all` names no scope' \
+    && has 'watch-read.yml: permissions: ' && has '`permissions: read-all` names no scope' \
+    && [ "$(count ': permissions: ')" -eq 2 ]; then
+    pass "the same job with permissions: write-all, or read-all, fails"
+else
+    fail "new job with a bare permissions string (rc=$RC): $OUT"
+fi
+
+# Reading is allowed scope by scope: a scope the guard's list does not name
+# fails at read too.
+tree "$T/tree-perm-new-unlisted"
+merged "$T/tree-perm-new-unlisted" watch.yml 'permissions:
+  contents: read
+  id-token: read' ''
+tree_guard "$T/tree-perm-new-unlisted"
+if [ "$RC" -eq 1 ] && has 'watch.yml: permissions: ' && has '`id-token: read` is a scope outside the ones such a job may read' \
+    && has "READ_SCOPES in scripts/check-ci-layout.sh lists (contents, actions, statuses, checks, pull-requests)" \
+    && [ "$(count ': permissions: ')" -eq 1 ]; then
+    pass "a read scope the guard's list does not name fails, naming the scope and the list"
+else
+    fail "the layout guard takes any scope at read on a job that runs no suite list (rc=$RC): $OUT"
+fi
+
+# A job that runs a suite list is a merged job, whatever else it runs.
+tree "$T/tree-perm-list-wide"
+merged "$T/tree-perm-list-wide" ci-static.yml 'permissions:
+  actions: read
+  contents: read' '' "$LIST_STEP"
+tree_guard "$T/tree-perm-list-wide"
+if [ "$RC" -eq 1 ] && has "ci-static.yml: permissions: job static-checks runs on a pull request and the workflow declares" \
+    && has 'a merged job gets exactly `contents: read`' && [ "$(count ': permissions: ')" -eq 1 ]; then
+    pass "a job that runs a suite list and declares actions: read beside contents: read fails as a merged job"
+else
+    fail "the layout guard lets a list-running job hold more than contents: read (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-perm-list-more"
+merged "$T/tree-perm-list-more" ci-static.yml '' '    permissions:
+      actions: read
+      contents: read' "$LIST_AND_MORE"
+tree_guard "$T/tree-perm-list-more"
+if [ "$RC" -eq 1 ] && has "ci-static.yml: permissions: job static-checks runs on a pull request and the job declares" \
+    && has 'a merged job gets exactly `contents: read`' && [ "$(count ': permissions: ')" -eq 1 ]; then
+    pass "a job with other steps beside its suite-list run is still held to exactly contents: read"
+else
+    fail "the layout guard misses a list run among a job's other steps (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-perm-list-read"
+merged "$T/tree-perm-list-read" ci-static.yml '' "$READ_JOB" "$LIST_STEP"
+merged "$T/tree-perm-list-read" ci-more.yml 'permissions:
+  contents: read' '' "$LIST_AND_MORE"
+tree_guard "$T/tree-perm-list-read"
+if [ "$RC" -eq 0 ]; then
+    pass "a job that runs a suite list with exactly contents: read passes"
+else
+    fail "list-running job with contents: read (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-perm-list-none"
+merged "$T/tree-perm-list-none" ci-static.yml '' '' "$LIST_STEP"
+tree_guard "$T/tree-perm-list-none"
+if [ "$RC" -eq 1 ] && has 'ci-static.yml: permissions: job static-checks runs on a pull request with no `permissions:`' \
+    && has "it runs a suite list, so it is a merged job" && [ "$(count ': permissions: ')" -eq 1 ]; then
+    pass "a job that runs a suite list with no permissions fails as a merged job"
+else
+    fail "list-running job without permissions (rc=$RC): $OUT"
 fi
 
 # The two workflows that need write scopes are left out, by file name only.

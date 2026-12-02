@@ -7,6 +7,8 @@ name: Check release scripts
 # runs against a stub niwa with no koto. after-release.sh runs the installs a
 # repository declares under `## After release`; its suite stubs koto, gh and
 # niwa, and reads this repository's own release extension.
+# head-ci.sh is the job-level read of every push run at one commit, which
+# /release's CI check and main-job-watch.yml run; its suite stubs gh.
 # release-koto-reader.sh, a release check, names the koto release the binary's
 # session reader is pinned to in crates/shirabe/Cargo.toml and Cargo.lock; its
 # suite runs on throwaway copies of the two files and on the repository's own.

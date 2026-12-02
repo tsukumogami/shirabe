@@ -143,10 +143,28 @@
 #     condition with. An entry that drops either half fails.
 #
 #   - permissions: a pull-request workflow's job the record does not hold (a
-#     job added since, which is what a merged job is) has exactly
-#     `permissions: contents: read` in effect, set on the job or on the
-#     workflow. cancel-closed-pr-macos-runs.yml and macos-floor-watchdog.yml
-#     need write scopes and are left out.
+#     job added since) declares `permissions:`, on the job or on the workflow,
+#     and what is in effect depends on what the job runs:
+#
+#       - a job that runs a suite list, meaning one with a step whose `run:`
+#         calls `run-suites.sh ... --list`, is a merged job: it stands in for
+#         several former jobs, and it has exactly `contents: read`, so merging
+#         them gains no privilege. Other steps beside the list run change
+#         nothing: the job is still held to exactly that.
+#
+#       - any other job is a new workflow's own, and may need to read more
+#         than the tree. Each scope it declares is `read` or `none`, and a
+#         scope at `read` is one of READ_SCOPES in the Python below (contents,
+#         actions, statuses, checks, pull-requests). A `write` scope, a scope
+#         at `read` that the list does not name, or a bare string such as
+#         `write-all` or `read-all` fails, naming the scope. A job that needs
+#         another scope to read adds its name to that list, in a change a
+#         reviewer sees.
+#
+#     A job with no `permissions:` on the job or the workflow fails in both
+#     cases: it would get the repository's default token.
+#     cancel-closed-pr-macos-runs.yml and macos-floor-watchdog.yml need write
+#     scopes and are left out.
 #
 # Usage: scripts/check-ci-layout.sh
 #            every rule, on this repository
@@ -756,6 +774,48 @@ def check_list_conditions(workflows, tree):
 PERMISSION_EXEMPT = {"cancel-closed-pr-macos-runs.yml", "macos-floor-watchdog.yml"}
 
 
+# The scopes a pull-request job that runs no suite list may hold at `read`.
+# A job that needs to read another one adds its name here.
+READ_SCOPES = ("contents", "actions", "statuses", "checks", "pull-requests")
+
+# A call of the suite runner with a list: `run-suites.sh`, under any directory,
+# and `--list` after it in the same command.
+LIST_RUN = re.compile(
+    r"(?<![A-Za-z0-9_.-])run-suites\.sh(?![A-Za-z0-9_.-])[^\n;|&]*?"
+    r"(?<![A-Za-z0-9_-])--list(?![A-Za-z0-9_-])")
+
+
+def runs_suite_list(job):
+    """The job has a step whose `run:` calls run-suites.sh with --list."""
+    for step in job.get("steps") or []:
+        if not isinstance(step, dict) or not isinstance(step.get("run"), str):
+            continue
+        # A command continued over several lines is one command; a shell
+        # comment line is no command.
+        text = "\n".join(line for line in step["run"].replace("\\\n", " ").splitlines()
+                         if not line.lstrip().startswith("#"))
+        if LIST_RUN.search(text):
+            return True
+    return False
+
+
+def scope_faults(scopes):
+    """What is wrong with the `permissions:` of a job that runs no suite list."""
+    if not isinstance(scopes, dict):
+        shown = "" if scopes is None else f" {scopes}"
+        yield (f"`permissions:{shown}` names no scope, so nothing says which ones the job "
+               "holds; declare each scope it reads")
+        return
+    for scope, level in scopes.items():
+        if level == "none":
+            continue
+        if level != "read":
+            yield f"`{scope}: {level}` is not `read` or `none`"
+        elif scope not in READ_SCOPES:
+            yield (f"`{scope}: read` is a scope outside the ones such a job may read, which "
+                   f"READ_SCOPES in scripts/check-ci-layout.sh lists ({', '.join(READ_SCOPES)})")
+
+
 def check_permissions(workflows, tree):
     recorded = {(row["workflow"], row["job"]) for row in tree["record"]}
     for name, _raw, wf in workflows:
@@ -764,21 +824,35 @@ def check_permissions(workflows, tree):
         for job_name, job in wf["jobs"].items():
             if (name, job_name) in recorded or not isinstance(job, dict):
                 continue
+            merged = runs_suite_list(job)
             if "permissions" in job:
                 where, scopes = "the job", job["permissions"]
             elif "permissions" in wf:
                 where, scopes = "the workflow", wf["permissions"]
             else:
+                if merged:
+                    want = ("it runs a suite list, so it is a merged job: declare "
+                            "`permissions: contents: read`")
+                else:
+                    want = ("it runs no suite list: declare `permissions:` with the scopes "
+                            "it reads, each at `read`")
                 yield (name, "permissions",
                        f"job {job_name} runs on a pull request with no `permissions:` on the "
-                       "job or the workflow, so it gets the repository's default token; "
-                       "declare `permissions: contents: read`")
+                       f"job or the workflow, so it gets the repository's default token; {want}")
                 continue
-            if scopes != {"contents": "read"}:
+            declares = (f"job {job_name} runs on a pull request and {where} declares "
+                        f"`permissions: {json.dumps(scopes)}`; ")
+            if merged:
+                if scopes != {"contents": "read"}:
+                    yield (name, "permissions",
+                           declares + "the job runs a suite list, so it is a merged job, and a "
+                           "merged job gets exactly `contents: read`")
+                continue
+            faults = list(scope_faults(scopes))
+            if faults:
                 yield (name, "permissions",
-                       f"job {job_name} runs on a pull request and {where} declares "
-                       f"`permissions: {json.dumps(scopes)}`; a merged job gets exactly "
-                       "`contents: read`")
+                       declares + "the job runs no suite list, so it may hold read scopes "
+                       "only, and " + "; ".join(faults))
 
 
 # Every rule on the workflow files alone: a function taking the list of
