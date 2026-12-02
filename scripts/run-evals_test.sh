@@ -709,7 +709,10 @@ fi
 # refusal the harness gives every graded case: no claude, no secret, the skill
 # input passed through the environment and held to a skill name.
 WF="$REPO_ROOT/.github/workflows/run-evals.yml"
-CHECK_WF="$REPO_ROOT/.github/workflows/check-run-evals.yml"
+# The composite action the build-and-test job, which runs this suite, installs
+# tsuku through: the dispatch workflow has to pin setup-tsuku at the same
+# commit.
+CHECK_WF="$REPO_ROOT/.github/actions/setup-suites/action.yml"
 
 indent_awk='function indent(s) { match(s, /^ */); return RLENGTH }'
 
@@ -803,7 +806,7 @@ floor_at=$(line_of "bash scripts/assert-koto-floor.sh")
 evals_at=$(line_of "- name: Run evals")
 if [ -n "$pin" ] && [ -n "$pin_at" ] && [ -n "$install_at" ] && [ -n "$floor_at" ] && [ -n "$evals_at" ] \
   && [ "$pin_at" -lt "$install_at" ] && [ "$install_at" -lt "$floor_at" ] && [ "$floor_at" -lt "$evals_at" ]; then
-  pass "dispatch workflow: setup-tsuku pinned as check-run-evals.yml pins it, tsuku install -y and the floor check run before Run evals"
+  pass "dispatch workflow: setup-tsuku pinned as the setup-suites action pins it, tsuku install -y and the floor check run before Run evals"
 else
   fail "dispatch workflow: install order pin=[$pin] at [$pin_at] install [$install_at] floor [$floor_at] evals [$evals_at]"
 fi

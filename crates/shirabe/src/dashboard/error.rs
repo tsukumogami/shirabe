@@ -13,6 +13,26 @@ use super::time::Timestamp;
 pub const USAGE_MESSAGE: &str =
     "usage error: the command line isn't one this command accepts; run it with --help for its form";
 
+/// The one `unknown_name` message of a public run. It names nothing, so a
+/// session that is there but isn't public reads exactly like a name the
+/// store doesn't hold.
+pub const PUBLIC_UNKNOWN_NAME_MESSAGE: &str =
+    "no public session of this host has the requested name";
+
+/// The stderr line for `message`: shirabe's prefix, then the message with
+/// every control character escaped, so a typed name can't move the terminal.
+pub fn stderr_line_for(message: &str) -> String {
+    let mut line = String::from("shirabe dashboard: ");
+    for c in message.chars() {
+        if c.is_control() {
+            line.extend(c.escape_default());
+        } else {
+            line.push(c);
+        }
+    }
+    line
+}
+
 /// A run that ends without a session document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardError {
@@ -71,15 +91,7 @@ impl DashboardError {
     /// The one line written on stderr: the message with every control
     /// character escaped, so a typed name can't move the terminal.
     pub fn stderr_line(&self) -> String {
-        let mut line = String::from("shirabe dashboard: ");
-        for c in self.message.chars() {
-            if c.is_control() {
-                line.extend(c.escape_default());
-            } else {
-                line.push(c);
-            }
-        }
-        line
+        stderr_line_for(&self.message)
     }
 }
 
