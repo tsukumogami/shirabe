@@ -9,7 +9,8 @@
 //! `unknown_name` error a name the store doesn't hold gives. A public
 //! session's dispatcher reads `withheld` unless its holdings name only public
 //! repositories, its `verified_head`s then read `withheld` too, and a
-//! free-text cell that names something not public reads `withheld`. A
+//! free-text cell that names something not public, or holds a control or
+//! escape character, reads `withheld`. A
 //! withheld fact keeps the time and source of the public row that refers to
 //! it, and is never null.
 //!
@@ -69,7 +70,7 @@ use super::schema::{
     AbsentReason, EnvelopeVisibility, ErrorCode, IncompleteReason, Kind, Source, UnreadableReason,
     Visibility,
 };
-use super::text::fold;
+use super::text::{fold, has_control};
 use super::time::Timestamp;
 use super::visibility::{
     mention_of_link_in_text, mention_of_repo_field, RepoClass, RepoMention, VisibilityLists,
@@ -476,8 +477,15 @@ impl<'a> FreeText<'a> {
         }
     }
 
-    /// Whether `text` names something a public document withholds.
+    /// Whether `text` names something a public document withholds. Text
+    /// holding a control or escape character always does: the check reads
+    /// it folded, with whole escape sequences stripped, while the document
+    /// prints it as written, so a payload could name what the check never
+    /// saw. See [`has_control`].
     fn names_withheld(&self, text: &str) -> bool {
+        if has_control(text) {
+            return true;
+        }
         let folded = fold(text);
         self.words.iter().any(|w| contains_word(&folded, w))
             || names_non_public_repo(&folded, self.lists)

@@ -10,6 +10,8 @@
 //! boundary, so a shown value never holds half a sequence or half a
 //! character. [`fold`] is what the free-text check compares: the stripped
 //! text with fullwidth forms folded to ASCII and ASCII case folded.
+//! [`has_control`] says whether a value holds a control character other
+//! than a tab, which withholds a public free-text cell.
 
 /// The ASCII mark a truncated value ends with.
 pub const CUT_MARK: &str = "...";
@@ -101,6 +103,21 @@ pub fn strip(value: &str) -> String {
     out
 }
 
+/// Whether `value` holds a control or escape character other than a tab:
+/// a C0 control (ESC, newline and carriage return among them), DEL, or a C1
+/// control (U+0080 to U+009F).
+///
+/// The free-text check reads a value through [`fold`], which strips whole
+/// escape sequences, payload included, while `--json` publishes the value
+/// as written. A name inside an OSC link or a DCS payload would be read
+/// away and then published. A public document withholds any free-text
+/// value this is true of, so the text the check reads and the text the
+/// document prints never differ by more than width, case, and the
+/// bidirectional and zero-width characters `strip` drops.
+pub fn has_control(value: &str) -> bool {
+    value.chars().any(|c| c != '\t' && c.is_control())
+}
+
 /// `value` stripped, then cut to at most `max` characters followed by
 /// [`CUT_MARK`] when it is longer.
 pub fn cut(value: &str, max: usize) -> String {
@@ -185,6 +202,26 @@ mod tests {
         // Multibyte characters count as one each.
         let wide = "é".repeat(80);
         assert_eq!(cut(&wide, 72), format!("{}{CUT_MARK}", "é".repeat(72)));
+    }
+
+    #[test]
+    fn has_control_finds_every_control_but_a_tab() {
+        for c in [
+            '\u{0}', '\u{7}', '\n', '\r', '\u{1b}', '\u{1f}', '\u{7f}', '\u{80}', '\u{9f}',
+        ] {
+            assert!(has_control(&format!("a{c}b")), "{c:?}");
+        }
+        for v in [
+            "a\tb",
+            "plain",
+            "",
+            "a\u{a0}b",
+            "a\u{200b}b",
+            "a\u{202e}b",
+            "\u{ff45}",
+        ] {
+            assert!(!has_control(v), "{v:?}");
+        }
     }
 
     #[test]
