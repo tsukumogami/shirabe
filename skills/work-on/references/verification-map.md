@@ -210,7 +210,7 @@ arguments.
 | Field | Type | Default | Meaning |
 |-------|------|---------|---------|
 | `id` | string | required | The unit's name: letters, digits, dots, underscores and dashes, starting with a letter or digit. No two units share one. |
-| `run` | array of strings | required | The argv, started from the repository root with no shell. `run[0]` is a script in the repository. No element holds a control character. |
+| `run` | array of strings | required | The argv, started from the repository root with no shell. `run[0]` is a script in the repository. No element holds a control character. A unit of a suite-list entry is written `["scripts/run-suites.sh", "--list", "<list file>", "--only", "<entry name>"]`; see [A unit of a suite-list entry](#a-unit-of-a-suite-list-entry). |
 | `setup` | array of argument arrays | `[]` | What the unit's hosted job runs before the unit: each entry one call of a script in the repository, written as a path under its root, with its arguments. The runner starts them in order, in the unit's own clone and under the unit's environment, before the unit. A setup command that fails leaves the unit not run, with the command named. A unit with setup pays for it on every run of the unit, since nothing is shared between clones but the shared build directory. |
 | `class` | string | `linux-bound` | Which platforms a run has to cover; one of the three classes below. |
 | `reason` | string | absent | Why the class is right. A `neutral` unit must give one that isn't empty. |
@@ -419,7 +419,51 @@ made leaves it incomplete, exit 13. A unit that failed (1) or that the commit ch
 decides the exit code first; neither outcome is a pass.
 
 `scripts/check-ci-coverage.sh --table` prints what it read: one line per step with its job,
-platforms, conditions and the unit it matched.
+platforms, conditions and the unit it matched, and `list` for a step that runs a suite list.
+
+### A unit of a suite-list entry
+
+A hosted check that is an entry of a suite list (`name | events | paths | flags | command`,
+read by `scripts/lib/suite-run.sh`) has a unit whose `run` is exactly
+`["scripts/run-suites.sh", "--list", "<list file>", "--only", "<entry name>"]`, the list
+written as a path from the root. The same command behind `bash` is not one: it is a plain
+unit that no step runs, and rule 3 says how to write it. `run-suites.sh --only` runs the
+named entry and nothing else, whatever its events, its paths, its `ready-only` flag and any
+slice say, after checking the whole list; a name the list doesn't hold exits 2. So the local
+run starts the entry's line from the tested tree, and the drift check compares the line with
+nothing: an edit to it is tested like an edit to a script.
+
+The drift check holds such a unit to the list instead of to a step of its own:
+
+- **Its step** (rule 3) is a `run:` step of a pull-request job that is
+  `scripts/run-suites.sh --list <list file>`, through `bash` or not. The same step with
+  `--report-not-run` runs no entry. A list no such job runs, a list the runner refuses
+  (the finding quotes the runner), an entry the list doesn't hold, an entry whose events
+  leave out `pr`, and a flag other than `alone` and `ready-only` are findings naming the unit.
+- **Its paths** (rule 6) are the entry's globs with each run of `*` written `**`, then the
+  list file, then the runner's own files (`SUITE_RUN_PROTECTED` in `scripts/lib/suite-run.sh`,
+  then `.github/actions/**` and `.github/workflows/**`), each once. The list runner matches a
+  glob with `case`, where `*` crosses `/`, and runs every entry when one of those files
+  changes; a unit's `*` stops at `/`, so these are the globs that select the unit for every
+  change the hosted job runs the entry for. An entry whose paths are `*` always runs, and its
+  unit has no `paths`. A workflow that runs the list with a path filter of its own is a
+  finding: the unit's `paths` can't state both. The finding prints the list the unit has to
+  declare.
+- **Its job** (rule 2) is held as the job of any unit is: the step's env, its shell, the
+  job's container and services, its setup actions, and the actions it may use, before and
+  after the list's step. Two things in the env the step is given are set aside: the
+  runner's own variables (`SUITE_JOBS`, `SUITE_BASE`, `SUITE_EVENT`, `SUITE_READY`,
+  `SUITE_SLICE`, `SUITE_SLICE_COSTS` and `GITHUB_STEP_SUMMARY`), which `run-suites.sh` never
+  passes to an entry, and a variable whose value is a `${{ }}` expression and that the unit
+  doesn't declare. The local run doesn't give such a variable; an entry that reads one runs
+  without it, and the unit's `reason` says what its command does then (falls back to
+  `origin/main`, say, which in the runner's clone is the default branch commit the run
+  merged). A variable the unit declares is still compared.
+- **The rest of the job** is listed, not held: its other `run:` steps prepare the runner
+  (a base for path skipping, a git identity), not one entry, and a pull-request entry of the
+  list that no unit names is listed as not covered, as a step no unit names is.
+
+Rule 4 reads the list's job as it reads any unit's job.
 
 ### What a run record is evidence of
 

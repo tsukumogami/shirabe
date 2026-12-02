@@ -275,6 +275,40 @@ reach its own change starts the hosted job; the runner selects the unit for
 the same change and reports it as changed, where the default branch's
 narrower globs alone would have left it out of a green run.
 
+### A unit of a suite-list entry
+
+Many hosted checks are entries of a suite list (`scripts/ci/*.list`), which
+one job runs with `bash scripts/run-suites.sh --list <file>`. A unit can stand
+for one such entry: its `run` is `scripts/run-suites.sh` given the list and
+the entry's name in its one-entry form, written without `bash`.
+`skills/work-on/references/verification-map.md` has the exact array. Here the
+runner starts that command in the unit's clone, so the entry's line is read
+from the tested tree and runs whatever its events and paths say, and an edit
+to the line is tested like an edit to any script.
+
+The drift check finds the entry's hosted step as the step of a pull-request
+job that runs the list, reads the list with the same library the runner
+uses, and holds the unit to it:
+
+- the list is run by such a job, the runner reads it, it holds the entry, and
+  the entry runs on pull requests (`pr` among its events);
+- the unit's `paths` are the entry's: its globs with each `*` written `**`,
+  because the list runner's `*` crosses `/` and a unit's does not, then the
+  list itself and the runner's own files, a change to which makes the hosted
+  job run every entry. An entry whose paths are `*` always runs, and its unit
+  has no `paths`. The workflow that runs the list has no path filter of its
+  own. A finding prints the list the unit has to declare;
+- the list's job is held to the same rules as any unit's job: its env, its
+  shell, its container and services, its setup actions and the list of
+  actions above. Two things in the list step's env are set aside: the
+  runner's own variables (`SUITE_JOBS` and the rest), which never reach an
+  entry, and a value written as a `${{ }}` expression, which a local run has
+  no value for. An entry that reads one of those runs here without it, and
+  its unit's `reason` says what the command does then;
+- the job's other `run:` steps prepare the runner (a base for path skipping,
+  a git identity) and are listed as not covered, as is each pull-request
+  entry no unit names.
+
 ### Which repository
 
 The commit is merged with the default branch of the GitHub repository your
@@ -699,19 +733,28 @@ It holds no unit output. Records are not pruned, and `--list` writes none.
 
 ## shirabe's seed units
 
-shirabe's map declares two units, for hosted checks whose step is one call
-of a script, written as the unit's `run` is:
+shirabe's map declares ten units, each an entry of
+`scripts/ci/static-checks.list`, the list the `static-checks` job runs. All
+are `neutral`:
 
-| Unit | Runs | Class |
-|------|------|-------|
-| `check-sentinel` | `scripts/check-sentinel.sh` | `neutral` |
-| `check-no-duplicate-rule-list` | `scripts/check-no-duplicate-rule-list.sh` | `neutral` |
+| Unit | Tools |
+|------|-------|
+| `check-sentinel` | `jq` |
+| `check-no-duplicate-rule-list` | `python3` |
+| `check-cost-rows` | none |
+| `shipped-paths` | `python3` |
+| `interpolation` | none |
+| `directives` | none |
+| `init-sites` | `python3` |
+| `decider-declarations` | `jq`, `yq` |
+| `check-tool-diagnostic-discards` | none |
+| `check-status-words` | none |
 
-It pins `jq` at 1.7 and `python3` at 3.12.3, the versions the hosted Linux
-runner has. The other hosted checks have no unit yet, so a green local run
-says these two pass and nothing about the rest. A check whose hosted step
-starts its script through `bash` has no unit until the step calls the script
-directly, since a unit has to be the same command as its step.
+It pins `jq` at 1.7, `python3` at 3.12.3 and `yq` at 4.47.1, the versions the
+hosted job has. `shipped-paths` is the diff half of that entry; the half that
+reads the pull request's description, `shipped-paths@body`, needs the
+description and has no unit. The other hosted checks have no unit yet, so a
+green local run says these pass and nothing about the rest.
 
 `scripts/check-ci-coverage.sh` compares the units with the workflows and lists
 every place they disagree. Its rules are in
