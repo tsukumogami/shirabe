@@ -362,8 +362,11 @@ private. Every one public, with at least one named and the private list
 sound, makes it `public`. Anything else is `unknown`: a repository on
 neither list, a session that names none (one whose only produced key is
 `PLAN_DOC`, say), and a link that doesn't parse or points at a host other
-than `github.com`. With both files missing, or both empty, every session is
-`unknown`.
+than `github.com`. A link parses only when its whole value is one pull
+request link, `https://github.com/<owner>/<repo>/pull/<n>`, or one
+`<owner>/<repo>#<n>`: a query, a fragment, a further path segment, a `.` or
+`..` segment, or any text after it leaves the link unparsed. With both files
+missing, or both empty, every session is `unknown`.
 
 The lists fail closed, each file on its own. A missing file is an empty
 list. A file is defective when it is a symlink, isn't a regular file, isn't
