@@ -31,6 +31,9 @@
 #   - --deferral exits 0 for twins, 4 for a no-map hosted plan, 3 for none,
 #     and 1 for a plan with no hosted or none record, which it writes as an
 #     undecided hosted-ci record; a koto failure is exit 2 and writes nothing;
+#   - a plan record that is not one JSON object is never read as no record:
+#     --deferral and --resolved exit 2 and say so, --deferral writes nothing
+#     over it, and --zero-checks says so and does not route;
 #   - --twins keeps a no-map hosted plan and an undecided one hosted when the
 #     default branch has no map, since neither started a command with a twin;
 #   - --zero-checks reads no checks only where it could route, starts the
@@ -420,6 +423,26 @@ eq "koto can't be read: --deferral exits 2" 2 "$RC"
 [ ! -e "$KOTO_STUB_STORE/broken-koto/verification_plan" ] && pass "koto can't be read: nothing is written" \
     || fail "koto can't be read: a record was written"
 
+# A broken record, text that isn't JSON or JSON that isn't an object, is said
+# on stderr and never read as no record, so it is never written over as an
+# undecided plan or taken to mean local.
+mkdir -p "$KOTO_STUB_STORE/m-text" "$KOTO_STUB_STORE/m-array"
+printf 'not json' > "$KOTO_STUB_STORE/m-text/verification_plan"
+printf '["none"]' > "$KOTO_STUB_STORE/m-array/verification_plan"
+mode m-text --deferral
+eq "a record that is not JSON: --deferral exits 2" 2 "$RC"
+has "a record that is not JSON: --deferral says why" "is not one JSON object" "$ERR"
+eq "a record that is not JSON: it is not written over" "not json" "$(cat "$KOTO_STUB_STORE/m-text/verification_plan")"
+mode m-array --deferral
+eq "a record that is not an object: --deferral exits 2" 2 "$RC"
+eq "a record that is not an object: it is not written over" '["none"]' "$(cat "$KOTO_STUB_STORE/m-array/verification_plan")"
+mode m-text --resolved
+eq "a record that is not JSON: --resolved exits 2" 2 "$RC"
+eq "a record that is not JSON: --resolved prints no route" "" "$OUT"
+has "a record that is not JSON: --resolved says why" "is not one JSON object" "$ERR"
+mode m-array --resolved
+eq "a record that is not an object: --resolved exits 2" 2 "$RC"
+
 # --- --twins ------------------------------------------------------------------------
 #
 # ci_monitor's twin re-check reads the default branch's map. In a repository
@@ -518,6 +541,12 @@ eq "a local run after zero_checks, past the window: exit 5" 5 "$RC"
 
 mode z-twin-local --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=ten
 eq "a window that is not a number of seconds: exit 2" 2 "$RC"
+
+: > "$GH_STUB/calls"
+mode m-text --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "a record that is not JSON: --zero-checks exits 0" 0 "$RC"
+has "a record that is not JSON: --zero-checks says why" "is not one JSON object" "$ERR"
+eq "a record that is not JSON: --zero-checks reads no checks" "" "$(cat "$GH_STUB/calls")"
 
 echo
 echo "verification-nomap_test: $PASS_COUNT passed, $FAIL_COUNT failed"

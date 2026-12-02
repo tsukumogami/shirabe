@@ -210,7 +210,8 @@
 #       Print `hosted-ci` when the session's `verification_plan` resolved to
 #       hosted-ci and it holds no `verification_twin_gone`, `none` when it
 #       resolved none, else `local` (no record included). Exit 0, or 2 when
-#       koto can't answer. pr_creation's deferral record gate reads it for an
+#       koto can't answer or the record is not one JSON object (said on
+#       stderr). pr_creation's deferral record gate reads it for an
 #       auto run.
 #   --deferral --session <s> [--base-ref <ref>]
 #       verification_deferred's deferral_reason gate, for an auto run: which
@@ -220,7 +221,8 @@
 #       reason `the verification plan could not decide: hosted CI is the
 #       build of record`, `undecided: true`, `replaced` naming what it
 #       replaced), so the deferral and ci_monitor read the run as hosted. 2
-#       koto can't answer.
+#       koto can't answer, or the record is not one JSON object (said on
+#       stderr; nothing is written over it).
 #   --zero-checks --session <s> [--base-ref <ref>]
 #       ci_monitor's zero_checks_route gate, for an auto run. Never exits 2:
 #       a failure is said on stderr and exits 0. It reads the plan's record
@@ -802,6 +804,14 @@ ctx_read() {
     CTX_VALUE=$(koto context get "$SESSION" "$1") || { CTX_VALUE=""; return 1; }
     CTX_PRESENT=1
     return 0
+}
+
+# ctx_malformed: true when the last ctx_read found the key but its value is not
+# one JSON object. The plan's record is always an object, so anything else is
+# a broken record, said on stderr by the caller and never read as no record.
+ctx_malformed() {
+    [ "$CTX_PRESENT" -eq 1 ] || return 1
+    ! printf '%s' "$CTX_VALUE" | jq -R -s -e '(try fromjson catch null) | type == "object"' >/dev/null
 }
 
 # count_lines <text>: the number of non-empty lines.
@@ -1796,7 +1806,7 @@ EOF
 # nomap_mode <path>: the git mode of <path> at the merge-base when it is a
 # file, else nothing.
 nomap_mode() {
-    git -C "$ROOT" ls-tree "$MB" -- "$1" 2>/dev/null | awk '$2 == "blob" { print $1; exit }'
+    git -C "$ROOT" ls-tree "$MB" -- "$1" | awk '$2 == "blob" { print $1; exit }'
 }
 
 # nomap_entry_point: sets NOMAP_ENTRY to the argv (a JSON array) of the
@@ -1809,7 +1819,7 @@ nomap_entry_point() {
     NOMAP_ENTRY=""
     NOMAP_ENTRY_FROM=""
     if [ -n "$(nomap_mode Makefile)" ] \
-        && git -C "$ROOT" show "$MB:Makefile" 2>/dev/null \
+        && git -C "$ROOT" show "$MB:Makefile" \
             | grep -Eq '^([^[:space:]:#=]+[[:space:]]+)*test([[:space:]]+[^[:space:]:#=]+)*[[:space:]]*::?([^=:]|$)'; then
         NOMAP_ENTRY='["make","test"]'
         NOMAP_ENTRY_FROM="the test target of Makefile"
@@ -1836,8 +1846,8 @@ nomap_entry_point() {
         return 0
     fi
     if [ -n "$(nomap_mode package.json)" ] \
-        && git -C "$ROOT" show "$MB:package.json" 2>/dev/null \
-            | jq -e '(.scripts.test | type) == "string" and (.scripts.test | test("no test specified") | not)' >/dev/null 2>&1; then
+        && git -C "$ROOT" show "$MB:package.json" \
+            | jq -R -s -e '(try fromjson catch null) | (.scripts.test | type) == "string" and (.scripts.test | test("no test specified") | not)' >/dev/null; then
         NOMAP_ENTRY='["npm","test"]'
         NOMAP_ENTRY_FROM="the test script of package.json"
         return 0
@@ -2082,8 +2092,10 @@ if [ "$MODE" = --resolved ]; then
     # so CTX_PRESENT and CTX_VALUE are its read when it returns 1.
     if plan_hosted; then
         echo hosted-ci
+    elif ctx_malformed; then
+        die "$PLAN_KEY for session $SESSION is not one JSON object"
     elif [ "$CTX_PRESENT" -eq 1 ] \
-        && [ "$(printf '%s' "$CTX_VALUE" | jq -r 'if type == "object" then .resolution // "" else "" end' 2>/dev/null)" = none ]; then
+        && [ "$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" then .resolution // "" else "" end')" = none ]; then
         echo none
     else
         echo local
@@ -2101,11 +2113,13 @@ if [ "$MODE" = --deferral ]; then
     # be written over.
     command -v koto >/dev/null || die "koto is not on PATH"
     ctx_read "$PLAN_KEY" || die "could not read $PLAN_KEY for session $SESSION"
+    # A broken record is never written over as undecided: that would hide it.
+    ctx_malformed && die "$PLAN_KEY for session $SESSION is not one JSON object; nothing was written"
     RES=""
     REASON_NOW=""
     if [ "$CTX_PRESENT" -eq 1 ]; then
-        RES=$(printf '%s' "$CTX_VALUE" | jq -r 'if type == "object" and (.resolution | type) == "string" then .resolution else "" end' 2>/dev/null)
-        REASON_NOW=$(printf '%s' "$CTX_VALUE" | jq -r 'if type == "object" and (.reason | type) == "string" then .reason else "" end' 2>/dev/null)
+        RES=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.resolution | type) == "string" then .resolution else "" end')
+        REASON_NOW=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.reason | type) == "string" then .reason else "" end')
     fi
     case "$RES" in
         hosted-ci)
@@ -2148,8 +2162,12 @@ if [ "$MODE" = --zero-checks ]; then
     esac
     command -v koto >/dev/null || { echo "run-verification: koto is not on PATH" >&2; exit 0; }
     ctx_read "$PLAN_KEY" || { echo "run-verification: could not read $PLAN_KEY" >&2; exit 0; }
-    RES=$(printf '%s' "$CTX_VALUE" | jq -r 'if type == "object" and (.resolution | type) == "string" then .resolution else "" end' 2>/dev/null)
-    ENTRY=$(printf '%s' "$CTX_VALUE" | jq -r 'if type == "object" and (.entry_point | type) == "object" then "yes" else "" end' 2>/dev/null)
+    if ctx_malformed; then
+        echo "run-verification: $PLAN_KEY is not one JSON object, so the zero-checks edge does not route" >&2
+        exit 0
+    fi
+    RES=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.resolution | type) == "string" then .resolution else "" end')
+    ENTRY=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.entry_point | type) == "object" then "yes" else "" end')
     koto context exists "$SESSION" "$ZERO_KEY"
     rc=$?
     case "$rc" in
@@ -2168,7 +2186,7 @@ if [ "$MODE" = --zero-checks ]; then
     # Nothing to route on: no read of the checks at all.
     [ "$ROUTE" -ne 0 ] || exit 0
     BRANCH=$(git -C "$ROOT" rev-parse --abbrev-ref HEAD) || exit 0
-    PR=$(gh pr list --head "$BRANCH" --json number --jq '.[0].number // empty' 2>/dev/null) || exit 0
+    PR=$(gh pr list --head "$BRANCH" --json number --jq '.[0].number // empty') || exit 0
     [ -n "$PR" ] || exit 0
     ZC_TMP=$(mktemp -d "${TMPDIR:-/tmp}/run-verification-zero.XXXXXX") || exit 0
     trap 'rm -rf "$ZC_TMP"' EXIT
@@ -2191,8 +2209,9 @@ if [ "$MODE" = --zero-checks ]; then
     # head: GitHub creates the check suites a little after a push.
     NOW=$(date +%s)
     ctx_read "$ZERO_SEEN_KEY" || { echo "run-verification: could not read $ZERO_SEEN_KEY" >&2; exit 0; }
-    SEEN_AT=$(printf '%s' "$CTX_VALUE" | jq -r --arg h "$HEAD_SHA" \
-        'if type == "object" and .head == $h and (.at | type) == "number" then .at else "" end' 2>/dev/null)
+    ctx_malformed && echo "run-verification: $ZERO_SEEN_KEY is not one JSON object; it is recorded again" >&2
+    SEEN_AT=$(printf '%s' "$CTX_VALUE" | jq -R -s -r --arg h "$HEAD_SHA" \
+        '(try fromjson catch null) | if type == "object" and .head == $h and (.at | type) == "number" then .at else "" end')
     if [ -z "$SEEN_AT" ]; then
         jq -n --arg h "$HEAD_SHA" --argjson at "$NOW" '{head: $h, at: $at}' > "$ZC_TMP/seen" \
             && koto context add "$SESSION" "$ZERO_SEEN_KEY" --from-file "$ZC_TMP/seen" >/dev/null \
