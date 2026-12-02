@@ -3,6 +3,7 @@
 //!
 //! The harness session ids here are made up and not UUID-shaped.
 
+mod guard_records;
 mod question_support;
 
 use std::path::{Path, PathBuf};
@@ -284,8 +285,50 @@ fn harness(s: &Standin, fixture: &str) -> PathBuf {
     let dir = s.root.join("claude");
     let proj = dir.join("projects").join("p");
     std::fs::create_dir_all(&proj).unwrap();
-    std::fs::copy(guard_fixture(fixture), proj.join(format!("{HID}.jsonl"))).unwrap();
+    guard_records::place_record(&guard_fixture(fixture), &proj.join(format!("{HID}.jsonl")));
     dir
+}
+
+#[test]
+fn render_and_the_guard_agree_on_a_turn_soon_after_a_person_typed() {
+    // A background session reads as unattended for its whole life, even
+    // while a person types into it. Render applies the guard's rule: a turn
+    // no person typed, soon after a person's later turn, prints the prompt;
+    // the same turn with old or unreadable typing, or after only a first
+    // turn, does not.
+    for (fixture, ok) in [
+        ("notify-after-typed", true),
+        ("peer-after-typed", true),
+        ("hook-after-typed", true),
+        ("typed-later-turn", true),
+        ("notify-after-typed-old", false),
+        ("notify-no-time", false),
+        ("notify-after-first-typed", false),
+    ] {
+        let s = Standin::new();
+        owner_question(&s);
+        let dir = harness(&s, fixture);
+        let mut c = s.cmd(&["render", "--person", "owner"]);
+        c.env("CLAUDE_CODE_SESSION_ID", HID)
+            .env("CLAUDE_CONFIG_DIR", &dir)
+            .env("CLAUDE_CODE_SESSION_ATTENDED", "0")
+            .env("SHIRABE_PRE_ACTION_HOOK", "off");
+        if ok {
+            let out = c.assert().success().get_output().clone();
+            assert_eq!(
+                json(&out.stdout)["prompts"].as_array().unwrap().len(),
+                1,
+                "{fixture}"
+            );
+        } else {
+            let out = c.assert().code(9).get_output().clone();
+            assert_eq!(
+                json(&out.stdout)["error"]["code"],
+                json!("no_person_turn"),
+                "{fixture}"
+            );
+        }
+    }
 }
 
 fn owner_question(s: &Standin) {
@@ -558,6 +601,155 @@ fn a_raise_whose_content_is_refused_opens_no_anchor() {
         s.rawlog()
     );
     assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+/// The calls that removed a session.
+fn cleanups(s: &Standin) -> Vec<String> {
+    s.log()
+        .into_iter()
+        .filter(|l| l.starts_with("session cleanup"))
+        .collect()
+}
+
+/// `answer` for a served question raised by solo, in harness session HID.
+fn answer_from_harness(s: &Standin) -> assert_cmd::Command {
+    s.serve("solo", "000000000001", &stored_of(&good()), "");
+    let mut c = s.cmd(&[
+        "answer",
+        "sid-solo/000000000001",
+        "--call",
+        "toolu_1",
+        "--position",
+        "1",
+    ]);
+    c.env("CLAUDE_CODE_SESSION_ID", HID);
+    c
+}
+
+/// `settle --what` of a relayed claim, in harness session HID.
+fn settle_what(s: &Standin) -> assert_cmd::Command {
+    let mut c = s.cmd(&[
+        "settle",
+        "--what",
+        "licence",
+        "--chosen",
+        "MIT",
+        "--owner-note",
+        "the owner said MIT",
+    ]);
+    c.env("CLAUDE_CODE_SESSION_ID", HID);
+    c
+}
+
+#[test]
+fn a_write_koto_refuses_removes_the_anchor_it_opened() {
+    let anchor = format!("anchor-{HID}");
+    for (name, refused) in [
+        ("attempt", "decisions record"),
+        ("answer", "decisions answer"),
+        ("settle --what", "decisions record"),
+    ] {
+        let s = Standin::new();
+        s.write("fail", format!("{refused}|invalid_state|koto refuses it\n"));
+        let cmd = match name {
+            "attempt" => attempt(&s, &[]),
+            "answer" => answer_from_harness(&s),
+            _ => settle_what(&s),
+        };
+        let mut cmd = cmd;
+        let out = cmd.assert().failure().get_output().clone();
+        let j = json(&out.stdout);
+        assert_eq!(j["error"]["code"], json!("invalid_state"), "{name}: {j}");
+        assert_eq!(j["error"]["anchor_removed"], json!(anchor), "{name}: {j}");
+        assert_eq!(
+            cleanups(&s),
+            vec![format!("session cleanup {anchor}")],
+            "{name}: {:?}",
+            s.log()
+        );
+        // The anchor is listed empty before it is removed.
+        let log = s.log();
+        let listed = log
+            .iter()
+            .position(|l| l.starts_with(&format!("decisions list {anchor}")));
+        let removed = log.iter().position(|l| l.starts_with("session cleanup"));
+        assert!(listed.is_some() && listed < removed, "{name}: {log:?}");
+        assert!(
+            !s.data.join("anchors").join(&anchor).exists(),
+            "{name}: the anchor is still there"
+        );
+    }
+}
+
+#[test]
+fn a_refusal_before_koto_is_asked_also_removes_the_anchor_it_opened() {
+    // settle --what with no --owner-note is refused by shirabe itself, after
+    // the anchor was resolved.
+    let s = Standin::new();
+    let anchor = format!("anchor-{HID}");
+    let out = s
+        .cmd(&["settle", "--what", "licence", "--chosen", "MIT"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["field"], json!("owner_note"), "{j}");
+    assert_eq!(j["error"]["anchor_removed"], json!(anchor), "{j}");
+    assert!(!s.data.join("anchors").join(&anchor).exists());
+}
+
+#[test]
+fn a_refused_write_keeps_an_anchor_it_did_not_open() {
+    let s = Standin::new();
+    let anchor = format!("anchor-{HID}");
+    // An earlier command opened the anchor.
+    attempt(&s, &[]).assert().success();
+    s.write("fail", "decisions record|invalid_state|koto refuses it\n");
+    let out = attempt(&s, &[]).assert().failure().get_output().clone();
+    let j = json(&out.stdout);
+    assert!(j["error"].get("anchor_removed").is_none(), "{j}");
+    assert!(cleanups(&s).is_empty(), "{:?}", s.log());
+    assert!(s.data.join("anchors").join(&anchor).is_file());
+}
+
+#[test]
+fn a_refused_write_keeps_an_anchor_that_holds_a_decision() {
+    // koto recorded something in the new anchor before the command failed:
+    // the anchor is kept.
+    let s = Standin::new();
+    let anchor = format!("anchor-{HID}");
+    s.write(
+        &format!("list/{anchor}"),
+        json!({"v": 1, "session": anchor, "decisions": [{"id": "000000000001"}]}).to_string(),
+    );
+    s.write("fail", "decisions answer|invalid_state|koto refuses it\n");
+    let out = answer_from_harness(&s)
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert!(j["error"].get("anchor_removed").is_none(), "{j}");
+    assert!(cleanups(&s).is_empty(), "{:?}", s.log());
+    assert!(s.data.join("anchors").join(&anchor).is_file());
+}
+
+#[test]
+fn a_refused_write_in_a_driven_session_or_an_explicit_in_removes_nothing() {
+    let s = Standin::new();
+    listed_anchor(&s);
+    holds(&s, &["worker"]);
+    s.write("fail", "decisions record|invalid_state|koto refuses it\n");
+    attempt(&s, &[]).assert().failure();
+    attempt(&s, &["--in", "solo"]).assert().failure();
+    assert!(cleanups(&s).is_empty(), "{:?}", s.log());
+    assert!(
+        !s.log().iter().any(|l| l.starts_with("decisions list")),
+        "{:?}",
+        s.log()
+    );
 }
 
 /// An open question as `koto decisions open --at` lists it.

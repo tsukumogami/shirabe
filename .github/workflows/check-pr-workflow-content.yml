@@ -6,6 +6,10 @@ name: Check PR workflow content switch
 # files and needs only bash, awk, tr and git: the Linux leg runs it under
 # bash 5, the macOS leg on the bash 3.2 floor.
 #
+# The same job and floor list run scripts/lib/suite-run_test.sh, the suite of
+# the library every suite runner sources (scripts/lib/suite-run.sh), so the
+# runners' concurrency, reporting and path skipping are proven on both shells.
+#
 # It also runs scripts/check-suite-slices.sh, which holds every sliced CI job
 # to running all of its slices, on any change to a workflow, and the tests of
 # that check and of the selector the sliced runners share
@@ -31,6 +35,11 @@ on:
       # has to re-run this suite.
       - 'scripts/check-bash-floor.sh'
       - 'scripts/bash-floor/pr-workflow-content.list'
+      # The suite runners' library, its suite, and the runner that suite
+      # drives.
+      - 'scripts/lib/suite-run.sh'
+      - 'scripts/lib/suite-run_test.sh'
+      - 'scripts/run-suites.sh'
       # check-suite-slices reads every workflow.
       - '.github/workflows/**'
       - 'scripts/check-suite-slices.sh'
@@ -46,10 +55,10 @@ permissions:
 
 # A newer push to the same pull request supersedes this run, so it is
 # cancelled rather than left holding a macOS runner. The group is this
-# workflow plus the pull request; any other event groups on its own commit
+# workflow plus the pull request; any other event groups on its own run
 # and is never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -66,6 +75,10 @@ jobs:
       - name: Run the suite (Linux)
         if: runner.os == 'Linux'
         run: bash scripts/pr-workflow-content_test.sh
+
+      - name: Run the suite runners' library suite (Linux)
+        if: runner.os == 'Linux'
+        run: bash scripts/lib/suite-run_test.sh
 
       # A bare `bash` on a macOS runner is Homebrew's bash 5; only /bin/bash
       # is 3.2 (shirabe#416), and the runner is the one way onto it.

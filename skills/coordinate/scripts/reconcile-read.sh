@@ -131,9 +131,11 @@ rd_valid_repo "$REPO" || refuse 5 failed "the run's host is unreadable"
 # deadline: rs_record, so a pass that began the step's one read
 # (rs_once_begin) shares it with the settle and the legs classification. Only
 # the sections the view is built from are read (shirabe#1315): the four the
-# rows come from and the Run section, for its `successor` row;
-# reconcile-pass.sh names the same five for the pass's one read.
-RD_FIELDS="holdings deferrals side_effects decisions run"
+# rows come from, the Run section, for its `successor` row, and the Standing
+# and Work sections, for the answers the owner gave and the ones koto still
+# owes (shirabe#2306); reconcile-pass.sh names the same seven for the pass's
+# one read.
+RD_FIELDS="holdings deferrals side_effects decisions run standing work"
 session_view() {
     RS_SESSION=$RS rs_record "$T/rec" "$RD_FIELDS" || return $?
     cat "$T/rec"
@@ -196,6 +198,10 @@ fi
 # The record's rows, each labelled with its source.
 jq -c --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson import "$IMPORT" '
     def labelled($rows; $src): [$rows[] | {row: ., source: $src}];
+    # A question identity, <session>/<12 digits>, as standing-provenance.sh
+    # reads it; standing alone when scanned out of a sentence.
+    "(?<![A-Za-z0-9._/-])[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}(?![0-9])" as $qid_re
+    |
     # Every string that leaves this script is free of control characters
     # other than the newline and tab a text field may hold.
     def clean: if type == "string" then gsub("[\u0000-\u0008\u000b-\u001f\u007f]"; "")
@@ -216,7 +222,19 @@ jq -c --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson import "$IMP
        # this run.
        decisions: ([(.decisions.entries // [])[]]
                    | unique_by(.decision) | map(select(.state == "escalated")
-                   | {decision, question, recommendation: (.recommendation // ""), reason: (.reason // ""), target: (.target // "")})),
+                   | {decision, question, recommendation: (.recommendation // ""), reason: (.reason // ""), target: (.target // ""),
+                      # The question an entry held by one names, which the
+                      # pass reads in koto (shirabe#2306).
+                      identity: ([(.source // "") | capture("^question (?<id>" + $qid_re + ")( |$)") | .id][0])})),
+       # The answers koto still owes (owed-answer Work rows), and the owner'"'"'s
+       # standing answers that cite a question, each read in koto by the pass.
+       owed_answers: [(.work // [])[] | select(.kind == "owed-answer" and ((.item // "") | test("^" + $qid_re + "$")))
+                      | {identity: .item, row: {item, kind, who, next, updated}}] | unique_by(.identity),
+       answers: ([(.work // [])[] | select(.kind == "owed-answer") | .item] as $owed
+                 | [(.standing // [])[] | select(.kind == "answer")
+                    | . as $s | [(.what // "") | scan($qid_re)] | unique | .[]
+                    | {identity: ., what: ($s.what // ""), owed: (. as $i | $owed | index($i) != null)}]
+                 | unique_by(.identity)),
        unparseable: .unparseable,
        reasoning: $reasoning,
        successor: ([(.run // [])[] | select(.key == "successor") | .value | strings][0] // null)}' "$T/record.json" \

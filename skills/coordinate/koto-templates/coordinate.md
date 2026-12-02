@@ -3055,8 +3055,9 @@ First, every time you are here, check that this run has reconciled on this
 host: `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/reconcile-report-get.sh" --session {{SESSION_NAME}} --check`.
 Exit 3 means it was imported to this host and hasn't reconciled here since:
 tick `moved` before anything else, and take the event you came with on the
-tick after the reconcile. The check reads what the run holds, so it holds
-after a restart.
+tick after the reconcile. Then run
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session {{SESSION_NAME}} --retry`
+for owed answers.
 
 Tick on each message or notification and name the `event`, with the `unit` it is
 about; never poll. `progress` for a worker's checkpoint report that only says
@@ -3168,12 +3169,11 @@ takeover rings this run's wake file once, so a watch that wakes with no
 worker's message behind it may be that ring: the tick it brings is refused. Stop: tick
 nothing more, write nothing, and don't re-arm the watch or arm a new one. Report
 the newest session's name to whoever launched this session, and end your turn.
-Nothing is lost: the newest session holds the record and the legs.
 
-**Handing over:** add `successor_input.json` (a brief input with its `topic`
-and no role, scope or repository; unseen owner answers too, as `rotation_end`
-says) to the run's context and run `dispatch-worker.sh --session
-{{SESSION_NAME}} --successor`, needing no unit.
+**Handing over** (a worker's `cant_continue` too): you compact in place; hand
+over only as `references/loop.md`, "Handing over", says. Add
+`successor_input.json` to the run's context and run `dispatch-worker.sh
+--session {{SESSION_NAME}} --successor`, needing no unit.
 
 **A usage-limit stop is not a pause.** Nobody sets it and nobody resumes it:
 the account's reset does, so write no Standing row for one. It shows as a
@@ -3436,7 +3436,12 @@ alternatives, each with its explanation.
   {{SESSION_NAME}} --chosen <outcome> --reason <reason>`. When koto shows an
   answer the owner already gave that covers it (`koto decisions precedent
   --person owner --chain {{SESSION_NAME}} --label <its label>`), add `--basis
-  <session>:<answer id>` naming that answer: no prompt is needed for it.
+  <session>:<answer id>` naming that answer: no prompt is needed for it. A
+  settle that exits 10 (`not_recorded`) is owed, not lost: keep what it
+  printed in a file, run `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh"
+  --session {{SESSION_NAME}} --add <file>`, then hold the entry (`--hold
+  --reason <the settle is owed to koto>`) and submit `hold`: it settles from
+  koto once a retry has recorded the answer.
 - `escalate`: it changes the effort's scope, reverses or extends a decision the
   dispatcher supplied, needs a step that isn't yours to take (a merge, close or
   release goes to the coordinator that dispatched you when your session is
@@ -3551,6 +3556,17 @@ stand, and record the choice with `shirabe question answer <identity> --in
 from koto. koto records an answer in the session it is given in and never in
 the asker's, so a question this session raised itself can't be answered here:
 it stays open for the owner, who answers it from another session.
+
+When `shirabe question answer` exits 10 (`not_recorded`), koto didn't record
+the answer and the owner isn't asked again: tell them it is owed, not yet
+recorded, keep what it printed in a file and
+run `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session
+{{SESSION_NAME}} --add <file> --label <the option the owner chose>`, then
+submit `answered: recorded`. The answer is owed from then on, retried at every
+wait turn and every reconcile until koto holds it; `decision_next` settles the
+entry once it does. Exit 6 means the write's outcome is unknown: read the
+question's history (`koto decisions history <identity>`) before doing anything
+else, since it may be recorded.
 
 <!-- details -->
 
@@ -4481,6 +4497,12 @@ failure is outside the scope, when what was pushed can't be picked up cold, or
 when the conflict means two units disagree about something only a decision can
 settle. The escalation's shape is in `references/loop.md`; a re-dispatch writes
 its brief from `references/brief-template.md`.
+
+A worker that reported `cant_continue` (`references/loop.md`, "Handing
+over") hasn't failed its unit; it stopped at a handover. Redispatch the
+unit, with `"{{PLUGIN_ROOT}}/scripts/handoff-brief.sh" read --session <the
+worker's koto session>` in the new brief input's `read_first`, so the next
+worker starts from the stopped one's brief.
 
 Checks run in your own environment: koto runs every action and gate with the
 environment of the `koto next` call that triggered it (koto#261), so a `PATH`

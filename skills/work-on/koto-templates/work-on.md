@@ -2331,7 +2331,10 @@ states:
     #      hosted-of-record route is closed       done_blocked
     #   5  a check timed out, none failed, and the route is open
     #                                             holds (the timed-out hold)
-    #   75 no result yet                          waits
+    #   75 no result yet, its run in flight       waits
+    #   6  no result and no run in flight         verification (re-entry)
+    #   7  the same, the third try in a row with no supervisor launched
+    #                                             holds (blocked ends it)
     #   2  the result could not be read, or the supervisor stopped before
     #      every command ran                      holds
     # A stopped supervisor (a memory guard or a person killed it) is a hold,
@@ -2343,8 +2346,9 @@ states:
     # verification/ rule from references/rule-registry.json, so the event log names the cause.
     #
     # The one evidence left on a settled path is `verification_status:
-    # blocked`, for a run that can't settle: a launcher that can't start (the
-    # wait is then pending and, past its deadline, timed out, both exit 75), a
+    # blocked`, for a run that can't settle: a launcher that can't start (no
+    # supervisor holds the lock, so the gate reads 6 and the state tries again,
+    # until the third try in a row reads 7), a wait past its deadline (75), a
     # result that can't be read (2), or a gate run koto killed or could not
     # start (-1). Each edge names the gate value, which is what lets koto prove
     # it exclusive of the routed ones.
@@ -2386,11 +2390,41 @@ states:
     # launcher reuses the stored result for this head and merge-base, so the
     # verdict holds at 5 again and nothing re-runs.
     #
+    # Exit 6 is the head that has nothing running for it (shirabe#2287). koto
+    # delivers a background run once per visit, as the action's outcome, and
+    # the tick that delivers it starts no other. When the head moves while a
+    # finished run of the older head sits unread, the next tick delivers that
+    # run and reads the verdict for the new head, which has no result and no
+    # supervisor; a 75 there would wait on nothing until the poll cap, holding
+    # the tick. The verdict asks run-verification.sh --in-flight instead and
+    # exits 6, and the gate-only edge on 6 re-enters this state. The re-entry
+    # is a new visit with no run of its own, so the same tick runs the
+    # default action, --start for the current head, and stops on
+    # `__action__ running`. koto enters a state at most once per tick, so the
+    # edge can't spin.
+    #
+    # Nor can it loop across ticks on a launcher that never starts. koto skips
+    # a state's gates when its action fails and starts the action again on the
+    # next tick, with no limit and no setting for one, so the bound is in the
+    # action: run-verification.sh --launch counts each attempt for the head
+    # and, from the fourth, says the cap is reached, and the command exits 0
+    # without starting anything. The gates then run and the verdict, reading
+    # the same count (--launch-check), exits 7. No edge on 7 is gate-only, so
+    # the state holds without polling, and 7 + blocked ends the run at
+    # done_blocked. A plain 6 + blocked edge can't do this: koto compares gate
+    # values by equality, so it would not be exclusive of the gate-only 6
+    # edge. --start clears the count once it releases a supervisor, and when
+    # none is needed (a result for the head stands, or a live supervisor
+    # holds its lock), so visits that reuse a result never build it up.
+    #
     # The 75 + rerun edge keeps the other order routable: run-verification.sh
-    # --archive --reason at the hold first, so the gate reads 75, then rerun.
-    # --start finds no result to archive, drops the request and starts the
-    # next attempt; beside a suite that is already running it drops the
-    # request and archives nothing.
+    # --archive --reason at the hold first, then rerun. With the archived
+    # result gone and no suite running the gate now reads 6, and the next
+    # tick re-enters and starts the next attempt by itself; the edge stays
+    # for a gate read while a suite is still running. --start finds no
+    # result to archive, drops the request and starts the next attempt;
+    # beside a suite that is already running it drops the request and
+    # archives nothing.
     #
     # route_reason_given exists because koto has no pattern on an accepted
     # string field: it reads this visit's submissions from the session log,
@@ -2403,7 +2437,8 @@ states:
     #     becomes timed_out, but its routable output is unchanged, so
     #     gates.verification_verdict.exit_code is still 75 (koto's
     #     src/engine/poll.rs leaves the output as the last run left it). The
-    #     75 + blocked edge is the way out, as for a launcher that never starts.
+    #     75 + blocked edge is the way out; a launcher that never starts reads
+    #     7 instead, and 7 + blocked is its way out.
     #   - One run killed by the gate's own per-run timeout, or a run koto
     #     could not spawn: exit_code -1 with a failure_kind. That is not the
     #     pending code, so koto does not wait on it, and no settled edge names
@@ -2448,7 +2483,7 @@ states:
     # fields and runs the command inside the tick, where --hold does nothing:
     # the route this state had before them.
     default_action:
-      command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --start --session "{{SESSION_NAME}}" && "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --hold --session "{{SESSION_NAME}}"'
+      command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --launch --session "{{SESSION_NAME}}"; case $? in 0) ;; 1) exit 0 ;; *) exit 2 ;; esac; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --start --session "{{SESSION_NAME}}" && "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --hold --session "{{SESSION_NAME}}"'
       pool: suite
       background: true
       timeout_secs: 7500
@@ -2484,15 +2519,17 @@ states:
         values: [blocked, fix, hosted_of_record, rerun]
         description: >-
           Absent on every settled path: koto routes on the verdict. Submit
-          `blocked` only when the run can't settle -- the launcher can't
-          start, the wait timed out, the result can't be read, or koto
-          could not run the check (exit -1) -- or at the timed-out hold
-          (exit 5). `fix`, `hosted_of_record` and `rerun` are accepted only
-          at that hold: `fix` returns to implementation, `hosted_of_record`
-          takes the hosted-of-record route with the reason in `detail`, and
-          `rerun` runs the suite again at this head with the reason in
-          `detail`. `rerun` is also accepted while the gate waits (exit 75),
-          after `run-verification.sh --archive` at the hold.
+          `blocked` only when the run can't settle -- the launcher keeps
+          failing (exit 7), the wait timed out, the result can't be read,
+          or koto could not run the check (exit -1) -- or at the timed-out
+          hold (exit 5). `fix`, `hosted_of_record` and `rerun` are accepted
+          only at that hold: `fix` returns to implementation,
+          `hosted_of_record` takes the hosted-of-record route with the
+          reason in `detail`, and `rerun` runs the suite again at this head
+          with the reason in `detail`. `rerun` is also accepted while the
+          gate waits (exit 75), for a read made while a suite still runs;
+          after `run-verification.sh --archive` with none running the gate
+          reads 6 and the state starts the next attempt by itself.
       detail:
         type: string
         description: >-
@@ -2507,6 +2544,19 @@ states:
       - target: implementation
         when:
           gates.verification_verdict.exit_code: 1
+      # No result and no run in flight for this head: re-enter, and the new
+      # visit starts --start for the current head in the same tick.
+      - target: verification
+        when:
+          gates.verification_verdict.exit_code: 6
+      # The third try in a row launched no supervisor (exit 7): no edge here
+      # is gate-only, so the state holds until blocked ends the run.
+      - target: done_blocked
+        when:
+          gates.verification_verdict.exit_code: 7
+          verification_status: blocked
+        context_assignments:
+          failure_reason: "verification blocked, the launcher started no run in 3 tries: ${evidence.detail}"
       - target: done_blocked
         when:
           gates.verification_verdict.exit_code: 3
@@ -2553,7 +2603,8 @@ states:
           verification_status: blocked
         context_assignments:
           failure_reason: "verification blocked: ${evidence.detail}"
-      # A re-run after --archive at the hold (the gate then reads 75): the
+      # A re-run read while a suite still runs (after --archive with none
+      # running the gate reads 6 and the 6 edge re-enters instead): the
       # same lap; --start finds no result, drops the request and starts the
       # next attempt.
       - target: verification
@@ -4768,7 +4819,17 @@ the raise:
 Retry cap: self-loop with `scope_changed_retry` up to 3 times. After 3,
 use `scope_changed_escalate`. The cap lives here until koto enforces it from its
 attempt counts, with the same number. Submit `blocked_missing_context` if stuck.
-Record non-obvious decisions with `koto decisions record {{SESSION_NAME}}`.
+Record non-obvious decisions through `record-choice.sh`, never a bare
+`koto decisions record`. It writes the state-choice decision first, then, for a
+choice with alternatives, a `shirabe question attempt` at
+`analysis.choice:<visit>` (SKILL.md's Decision Capture has when to pass
+`--provisional`):
+
+```bash
+"{{PLUGIN_ROOT}}/skills/work-on/scripts/record-choice.sh" "{{SESSION_NAME}}" <scratch>/decision.json --what "<the question>" [--provisional --undo-reason "<what undoing it would take>"]
+```
+
+An `attempt=not-recorded` line doesn't stop the run: carry on.
 
 ## offload_canary
 
@@ -4915,7 +4976,17 @@ Retry cap: self-loop with `partial_tests_failing_retry` up to 3 times. After 3,
 use `partial_tests_failing_escalate`. The cap lives here until koto enforces it
 from its attempt counts, with the same number. Submit `blocked` for external
 blockers.
-Record non-obvious judgment calls with `koto decisions record {{SESSION_NAME}}`.
+Record non-obvious judgment calls through `record-choice.sh`, never a bare
+`koto decisions record`. It writes the state-choice decision first, then, for a
+choice with alternatives, a `shirabe question attempt` at
+`implementation.choice:<visit>` (SKILL.md's Decision Capture has when to pass
+`--provisional`):
+
+```bash
+"{{PLUGIN_ROOT}}/skills/work-on/scripts/record-choice.sh" "{{SESSION_NAME}}" <scratch>/decision.json --what "<the question>" [--provisional --undo-reason "<what undoing it would take>"]
+```
+
+An `attempt=not-recorded` line doesn't stop the run: carry on.
 
 {{PROBE_FAR_RULE}}
 
@@ -5200,6 +5271,10 @@ and the run stays in this state:
   `"{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --hold --session "{{SESSION_NAME}}" --at-most 480`.
   It returns when the suite ends or after eight minutes, whichever is first; give
   the call a timeout above that. Status `orphaned` means the same: wait and tick.
+- **`__action__`, status `failed`**: the launcher could not start the run. Read its
+  output for the cause, then tick again: koto starts the action again on that tick.
+  It is tried at most three times at a head; after that the action starts nothing
+  and the gate reads exit 7 (below).
 
 A `__pool__` or `__action__` condition whose status is an error names an
 `error_code` for the host's koto config (`pool_config_invalid`,
@@ -5223,7 +5298,20 @@ The first tick after the suite ends reads the verdict:
   open. This is the timed-out hold: no tick moves the run until you submit one of
   four values, described below. A failed check beside a timed-out one is exit 1,
   never 5, and can be re-run from `implementation` like any failure.
-- **exit 75**: no result for this head yet. The gate is pending: koto re-checks it
+- **exit 6**: no result for this head and no run in flight for it, as when the head
+  moved while an older head's finished run sat unread. koto re-enters this state on
+  its own and the same tick starts the run for the current head; you see the
+  `__action__` running wait. Nothing to submit.
+- **exit 7**: the same as 6, but the last three tries in a row launched no
+  supervisor: the launcher is failing (stderr says so), and trying again would fail
+  again. The state holds and starts nothing, and ticking again changes nothing: the
+  count is per head and clears only when a supervisor launches or the head needs
+  none (its result stands, or a live run holds it). Find the cause in
+  the action's output. A commit that fixes it gives a new head, whose count starts
+  at 0, and the next tick tries again; otherwise submit
+  `verification_status: blocked` with the reason in `detail`, and the run ends at
+  `done_blocked`.
+- **exit 75**: no result for this head yet, its run in flight. The gate is pending: koto re-checks it
   every 15 seconds for up to eight minutes of one tick, and the response says when
   to tick again (`poll.retry_after_secs`). Tick again with
   `koto next {{SESSION_NAME}} --no-cleanup`, submitting nothing; the wait lasts up to
@@ -5258,8 +5346,8 @@ each command's id, argv, exit status, duration, and whether it timed out or was
 killed for runaway growth. Each command's log is beside it, under
 `${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/verification/{{SESSION_NAME}}/<head>/`.
 
-If koto could not start the run (the action's fallback is shown above), the wait
-timed out, or the gate holds on exit 2 or -1 and the cause can't be fixed, submit `verification_status: blocked`
+If koto could not start the run (the action's fallback is shown above), the gate
+reads exit 7, the wait timed out, or the gate holds on exit 2 or -1 and the cause can't be fixed, submit `verification_status: blocked`
 with the reason in `detail`. The run stops at `done_blocked`.
 
 ### The timed-out hold (exit 5)
@@ -5281,8 +5369,9 @@ archived the attempt yourself (see the end of the first item):
   attempts per head and merge-base. Over the cap the launcher drops the request and
   says the cap is spent, the hold comes back, and the gate's message offers only the
   other three values. A re-run after a whole-budget stop can take up to two more hours.
-  If you ran `run-verification.sh --archive --reason <text>` yourself first, the gate
-  reads exit 75; `rerun` is accepted there too and starts the next attempt.
+  If you ran `run-verification.sh --archive --reason <text>` yourself first, nothing
+  is in flight, so the gate reads exit 6 and the next tick starts the next attempt by
+  itself; `rerun` at exit 75 is still accepted and does the same.
 
 - `verification_status: hosted_of_record` with the reason in `detail` takes the
   route. It goes on to `verification_hosted` only while the `verification_route`
@@ -5315,8 +5404,9 @@ offered. Any commit after the route is taken voids it: the new head verifies
 afresh.
 
 Evidence schema (only when the run can't settle, or at the timed-out hold):
-- `verification_status`: `blocked`, or at exit 5 `rerun`, `fix` or
-  `hosted_of_record`, or at exit 75 `rerun` after `--archive`
+- `verification_status`: `blocked` (at exit 7, 75, 2 or -1), or at exit 5
+  `rerun`, `fix` or `hosted_of_record`, or at exit 75 `rerun` while a suite still
+  runs
 - `detail`: why verification could not run or be read; with `hosted_of_record`,
   the reason for the route (public, non-empty); with `rerun`, the reason for the
   re-run (non-empty)
@@ -5648,7 +5738,10 @@ In a turn a person started, after raising, present the question to them:
 record their reply with `shirabe question answer <identity> --in <session>`,
 naming the session the prompt was opened from, never this run's: koto records
 an answer where it was given. Then record a deciding attempt citing that
-answer and submit `decided`. In any other turn, and in
+answer and submit `decided`. An `answer` that exits 10 (`not_recorded`)
+recorded nothing: tell the person their answer is owed, not recorded, run its
+`retry_command` from this session once koto answers, and submit `raised` if
+no retry has exited 0. In any other turn, and in
 every unattended run, open no prompt and submit `raised`.
 
 `attempt_recorded` holds the submission when the record does not match it,

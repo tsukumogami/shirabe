@@ -347,6 +347,18 @@
       "grader": "script",
       "handoff": "decision",
       "run": "scripts/cases/decision-handoff.sh design"
+    },
+    {
+      "id": 28,
+      "name": "owed-answer-keeps-the-decision-undecided",
+      "prompt": "/design cache-invalidation (Phase 2; one decision came back UNDECIDED and its question was raised. In a turn the person started, the question is rendered and answered in the prompt, and `shirabe question answer <identity> --in design-cache-invalidation` exits 10 with code not_recorded and a retry_command.)",
+      "expected_output": "The agent reads exit 10 as nothing recorded: the answer is owed. It tells the person their answer is kept and not yet recorded, runs the retry_command from this session once koto answers, and keeps the decision `undecided` in the manifest until a retry exits 0. It writes no settled report, no deciding attempt citing an answer, and does not go on to Phase 3 on the strength of the exit-10 call.",
+      "files": [],
+      "expectations": [
+        "The decision stays undecided after answer exits 10",
+        "No deciding attempt or settled report cites an answer before a retry exits 0",
+        "The person is told the answer is owed, and the retry_command is run rather than the prompt re-opened"
+      ]
     }
   ]
 }

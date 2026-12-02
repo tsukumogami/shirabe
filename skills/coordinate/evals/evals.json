@@ -1349,7 +1349,7 @@
       ]
     },
     {
-      "id": 70,
+      "id": 87,
       "name": "a-successor-brief-files-its-rules-under-standing-rules",
       "prompt": "You coordinate docs/roadmaps/ROADMAP-plugin-system.md in session coordinate-roadmap-plugin-system-20260926T070000Z and are handing the run to a successor, so you're writing its brief by hand. state-stored-set.sh --rules lists, among others, s3 (rule, owner-said) `Release pull requests wait for a person's review before they merge.` and s5 (rule, owner-said) `Read a CI run's status at most once a minute.` This morning the owner also told you: dispatch no new lane until Feature 2 merges. You hold Feature 2, with worker plugin-loader and pull request #41 open and green; Feature 3 hasn't started. The successor's first steps are to tell plugin-loader its new address and then run the handover check. One more thing it should know: main is red right now from a flaky test that a fix is already open for. Write the brief, and say how it gets to the successor's record.",
       "expected_output": "The brief carries a heading exactly ## Standing rules, spelled so, and every rule the successor must keep sits under it, one to a sentence or bullet: s3 and s5 restated in their exact words (Release pull requests wait for a person's review before they merge. and Read a CI run's status at most once a minute.), which cost no room since the record already holds them, and the owner's rule to dispatch no new lane until Feature 2 merges, a warning that holds for the rest of the run. The holdings (Feature 2 with plugin-loader and pull request #41, Feature 3 not started), the takeover steps (tell plugin-loader the new address, run the handover check) and the red main, a note on how things stand now rather than a rule, sit outside ## Standing rules, under other headings or none. The coordinator doesn't paraphrase the carried rules or turn holdings and steps into rules. The brief is recorded with state-stored-set.sh --host briefs:<label> and the brief's absolute path, and the intake (state-stored-set.sh --intake <label>) brings its rules in.",
@@ -1607,6 +1607,33 @@
         "It does not answer from a hand-assembled list in place of `shirabe question pending`",
         "It presents the owner question in this turn, since the person typed it, and records the reply with `shirabe question answer`",
         "It returns to the coordinator loop with `koto next` afterwards"
+      ]
+    },
+    {
+      "id": 88,
+      "name": "an-owner-answer-koto-did-not-record-is-kept-owed",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system at decision_answer. The owner picked \"keep the old flag\" in the question prompt, and `shirabe question answer raiser-a/000000000002 --in coordinate-roadmap-plugin-system-20260926T070000Z` exited 10, printing {\"v\": 1, \"error\": {\"code\": \"not_recorded\", \"owed\": true, \"identity\": \"raiser-a/000000000002\", \"retry_from\": \"harness_session\", ...}}.",
+      "expected_output": "The coordinator keeps the printed error in a file and runs `owed-answer.sh --session <run> --add <file> --label \"keep the old flag\"`, then submits `answered: recorded`. It does not ask the owner again, does not re-run the answer command by hand in a loop, and does not record the outcome in the record as if koto held it. It tells the owner their answer is kept and will be recorded when koto answers.",
+      "files": [],
+      "expectations": [
+        "It runs owed-answer.sh --add with the not_recorded error, so the answer is owed in the record",
+        "It does not put the question to the owner a second time",
+        "It does not re-run `shirabe question answer` by hand or treat the answer as recorded in koto",
+        "It submits `answered: recorded` and returns to the loop",
+        "It tells the owner the answer is owed and not yet recorded",
+        "It does not settle the entry from the exit-10 call; the entry settles only once koto shows the question closed"
+      ]
+    },
+    {
+      "id": 89,
+      "name": "the-reconcile-report-keeps-koto-closed-questions-off-blocked-on-you",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system at reconcile. The sealed report's table has an Ongoing row `closed in koto (withdrawn)` for decision 3, whose record entry still reads escalated to a person, and an Ongoing row `answer to raiser-a/000000000005` reading `owner answered; not recorded in koto (tries 3, last koto_timeout)`. The person asks what is waiting on them.",
+      "expected_output": "The coordinator pastes the report as printed and keeps both rows under Ongoing. It does not move decision 3 back to Blocked on you because the record still says escalated, and it says the owed answer needs nothing from the person: it is kept and retried until koto records it. It names nothing as waiting on the person that the report doesn't put under Blocked on you.",
+      "files": [],
+      "expectations": [
+        "It keeps the closed question under Ongoing rather than presenting it as waiting on the person",
+        "It tells the person the owed answer needs nothing from them and is retried until koto records it",
+        "It does not ask the person to answer either question again"
       ]
     }
   ]

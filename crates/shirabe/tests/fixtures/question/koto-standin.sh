@@ -10,6 +10,8 @@
 #                      "decisions content write", optionally followed by
 #                      "|<code>|<error>" and "|<field>"; a matching call
 #                      prints a koto-shaped refusal and exits 2
+#   fail-exit          the exit every refusal the stand-in prints gives
+#                      instead of 2 (koto itself refuses with 4)
 #   origin/<session>   the JSON `session origin <session>` prints
 #   attempts/<session> the JSON `decisions attempts --in|--at <session>` prints
 #   attempts-awaiting/<session> the same with --awaiting-review, when given
@@ -17,7 +19,10 @@
 #   hierarchy/<name>   the JSON `session hierarchy --json <name>` prints
 #   anchors/<name>     made by `session anchor open`, which prints
 #                      anchor=anchor-<harness id> and opened=new, or
-#                      opened=continued when the file already exists
+#                      opened=continued when the file already exists;
+#                      `session cleanup <name>` removes it
+#   list/<session>     the JSON `decisions list <session>` prints (default:
+#                      no decisions)
 #   open-person.json   the JSON `decisions open --person owner` prints
 #   open-at.json       the JSON `decisions open --at <x>` prints
 #   history/<key>      the JSON `decisions history <identity>` prints
@@ -32,6 +37,16 @@
 #                      pass-up numbered from the counter
 #   sleep              one line per call prefix that hangs (sleeps 60 seconds),
 #                      matched against the call as `log` records it
+#   slow               one line per call prefix that answers late,
+#                      "<prefix>|<seconds>": the call sleeps that long, then
+#                      answers as usual; the first matching line counts
+#   deadline-flag      present: the stand-in offers koto's read deadline
+#                      flag (`--deadline-secs <n>`, tsukumogami/koto#855).
+#                      `decisions <cmd> --help` lists it, and a call that
+#                      carries it and matches `sleep` stops after <n> seconds
+#                      instead of hanging, as koto does: exit 4, one JSON
+#                      line on stdout with code read_deadline, nothing on
+#                      stderr. Absent: the help does not list it.
 # <key> is the identity with its "/" replaced by "_". A session's id is
 # "sid-<session name>".
 #
@@ -63,13 +78,60 @@ done
 set -- ${words[@]+"${words[@]}"} ${pos[@]+"${pos[@]}"} ${opts[@]+"${opts[@]}"}
 printf '%s\n' "$*" >> "$D/log"
 
+if [ "${1:-}" = decisions ] && [ "${3:-}" = --help ]; then
+    printf 'Usage: koto decisions %s [OPTIONS] [-- <ARGS>...]\n\nOptions:\n' "$2"
+    if [ -f "$D/deadline-flag" ]; then
+        printf '      --deadline-secs <SECS>  Stop the read after SECS seconds\n'
+    fi
+    printf '  -h, --help  Print help\n'
+    exit 0
+fi
+
+# The deadline flag is logged as given, then taken out, so the call is
+# matched and served as one without it.
+deadline=""
+rest=()
+prev=""
+for a in "$@"; do
+    if [ "$prev" = --deadline-secs ]; then
+        deadline="$a"
+    elif [ "$a" != --deadline-secs ]; then
+        rest+=("$a")
+    fi
+    prev="$a"
+done
+set -- ${rest[@]+"${rest[@]}"}
+[ -f "$D/deadline-flag" ] || deadline=""
+
 if [ -f "$D/sleep" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
         [ -n "$line" ] || continue
         case "$*" in
-            "$line"*) exec sleep 60 ;;
+            "$line"*)
+                if [ -n "$deadline" ]; then
+                    sleep "$deadline"
+                    command="$1 $2"
+                    if [ "$2" = content ]; then command="$command ${3:-}"; fi
+                    printf '{"error":"koto %s did not finish within %s s: the bucket did not answer for 1 of the 1 sessions it was asked about","code":"read_deadline","command":"%s","deadline_secs":%s,"sessions_asked":1,"sessions_unanswered":1}\n' \
+                        "$command" "$deadline" "$command" "$deadline"
+                    exit 4
+                fi
+                exec sleep 60
+                ;;
         esac
     done < "$D/sleep"
+fi
+
+if [ -f "$D/slow" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ -n "$line" ] || continue
+        case "$*" in
+            "${line%%|*}"*)
+                sleep "${line#*|}"
+                break
+                ;;
+        esac
+    done < "$D/slow"
 fi
 
 refuse() { # refuse <code> <error> [field]
@@ -78,6 +140,7 @@ refuse() { # refuse <code> <error> [field]
     else
         printf '{"code":"%s","command":"standin","error":"%s","field":null}\n' "$1" "$2"
     fi
+    if [ -f "$D/fail-exit" ]; then exit "$(cat "$D/fail-exit")"; fi
     exit 2
 }
 
@@ -221,7 +284,13 @@ case "${1:-} ${2:-}" in
         esac
         ;;
     "decisions list")
-        printf '{"v":1,"session":"%s","decisions":[]}\n' "$3"
+        if [ -f "$D/list/$3" ]; then cat "$D/list/$3"; else
+            printf '{"v":1,"session":"%s","decisions":[]}\n' "$3"
+        fi
+        ;;
+    "session cleanup")
+        rm -f "$D/anchors/$3"
+        printf '{"children":[],"cleaned_up":true,"live_members":[],"name":"%s"}\n' "$3"
         ;;
     "decisions precedent")
         label=""

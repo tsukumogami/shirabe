@@ -129,7 +129,7 @@ Do this:
 If an AC is literally under-specified or contradicts reality (e.g., an
 AC references `rule.config.pattern` but the rest of the system uses
 `rule.tools`), implement what makes sense for the system and record a
-decision via `koto decisions record` — don't ship a contorted
+decision with `record-choice.sh` (SKILL.md's Decision Capture) — don't ship a contorted
 implementation to transcribe the AC verbatim.
 
 ## Acceptance Criteria Validation Scripts

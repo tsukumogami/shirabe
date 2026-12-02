@@ -110,8 +110,8 @@ holds your role; read its list and the shared one.
 - Call yourself only by the role your record holds, in every report.
 - Report up to your reviewer as Reporting says, naming your record.
 - Brief a successor with the role your record holds; it never changes it.
-  Hand over from `wait`, `roadmap_close_step` or `rotation_end`, as each
-  says. A hand-written brief files its rules under `## Standing rules`.
+  Compact in place; hand over only per `references/loop.md`, "Handing over",
+  `roadmap_close_step` or `rotation_end`. A hand-written brief files its rules under `## Standing rules`.
 
 **Manager**
 
@@ -142,21 +142,21 @@ holds your role; read its list and the shared one.
 
 Report up after each reconcile, each landed or handed-over unit, each
 escalation, each need `surface_check` accepts, and at the end. Lead with what
-changed and what you hold. Name what you verified and what you didn't, and
+changed and what you hold. Name what you verified and what you didn't;
 grade every claim as measured, verified by reading, or inferred.
 
 Every report opens with the record line, printed by a script, never typed:
-the first from the reconcile report, every later one from
+the first from the reconcile report, later ones from
 `coordinate-report.sh --session <session> --record-line`. What waits on the
 human goes in "Blocked on you" rows, never a free-text section.
 
-The first report, at reconcile, comes before the first pick and has no
+The first report, at reconcile, precedes the first pick and has no
 progress table; a start told to stop after it stops before submitting
-`reconciled`. End every later report with the progress table, rendered by
-`koto context get <session> coord/pick.json | progress-view.sh --merge-order
-<sessions> --blocked <session>=<need> --next <session>=<step>`. In any table,
-a pull request is a link `[#<n>](<URL>)`, a session is inline code, and no
-commit hash appears.
+`reconciled`. End every later report with the progress table from
+`koto context get <session> coord/pick.json | progress-view.sh --session
+<session> --merge-order <sessions> --blocked <session>=<need> --next
+<session>=<step>`. In any table, a pull request is a link `[#<n>](<URL>)`, a
+session is inline code, and no commit hash appears.
 
 ## Glossary
 

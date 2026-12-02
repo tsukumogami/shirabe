@@ -321,7 +321,7 @@ nothing else, sits in three more keys, `record/run`, `record/standing` and
                "set": "<YYYY-MM-DDTHH:MMZ>",
                "source": "<where its words come from; a rule row's always, left out when blank>"}],
  "work": [{"item": "<a holding's unit, a parked or follow-up unit, a milestone's tag, or what the work is>",
-           "kind": "<holding, local-agent, decision, follow-up, verdict-owed or rework>",
+           "kind": "<holding, local-agent, decision, follow-up, verdict-owed, rework or owed-answer>",
            "who": "<its worker, who does it, decision <n>, owner/repo#n, none, verdict <id> or failure <id>>",
            "next": "<what happens next>", "wakes": "<the holding's wakes so far; 0 otherwise>",
            "updated": "<YYYY-MM-DDTHH:MMZ>"}]}
@@ -443,7 +443,18 @@ parked on a person's decision, Who `decision <n>` (an unsettled entry); and
 landed it (`owner/repo#n`) and Next step its execution. An Item has one row
 per kind, and a holding's row for the unit replaces both. Two more kinds
 belong to a milestone roadmap, `verdict-owed` and `rework`, and only
-`roadmap-status.sh` writes them (see Milestone Verdicts below).
+`roadmap-status.sh` writes them (see Milestone Verdicts below). An
+`owed-answer` row is an owner's answer koto hasn't recorded: Item the
+question's identity (`<session>/<12 digits>`), Who the session that keeps its
+retry, and Next the line the reconcile report shows the owner. Only
+`scripts/owed-answer.sh` writes or removes one: `--add` from a `not_recorded`
+error, `--retry`, which writes the answer again and removes the row once koto
+shows the question answered, `--end` with a
+person's reason. Its retry, the error `shirabe question` printed with the
+owner's label and the tries so far, is the context key
+`coord/owed-answer/<identity>.json` on that session; an ended row's reason is
+kept as `coord/owed-answer-ended/<identity>.json`. `references/loop.md`,
+"Questions Addressed to This Run", says when it is retried.
 
 `scripts/state-stored-set.sh` is the only writer, and every change it makes is
 written to the state and then told as an entry:

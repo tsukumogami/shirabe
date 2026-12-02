@@ -1,0 +1,221 @@
+name: Set up the suite tools
+description: >-
+  Install what a job needs before it runs a suite list: jq, the pinned yq,
+  the Rust toolchain, the cargo cache, the shirabe binary built from the
+  checkout, tsuku, and the newest koto. Each is behind an input and off by
+  default.
+
+# The one copy of the setup steps the suite jobs share. Each tool is an
+# input, so a job asks for what its suites need and nothing else.
+#
+# Run after actions/checkout: the shirabe build, the koto install (which
+# reads .tsuku.toml) and the floor assertion all read the checkout.
+#
+# Once per job. tsuku and koto are installed at most once in a job however
+# often the action runs there: the first install exports a marker through
+# GITHUB_ENV (SHIRABE_CI_TSUKU, SHIRABE_CI_KOTO), and a later run of this
+# action, or of setup-floor-koto, sees it and skips the step. A job that
+# installed the newest koto here can't then install the floor release: one
+# job runs its suites on one koto, and setup-floor-koto refuses the mix.
+#
+# One retry. Every step that downloads makes one more attempt when the first
+# fails, and no more, so a transient download error doesn't fail the job and
+# a real one fails it after two attempts. A `run:` step retries in its own
+# shell after a pause; a `uses:` step can't loop, so it is written twice,
+# the first with continue-on-error and the second only when the first
+# failed. The cargo build is not retried: it downloads through the cache and
+# a second failure there is a real one. Nothing here retries a suite: a
+# suite that fails has failed.
+#
+# Inputs reach the scripts through `env:`, never spliced into a `run:` body.
+# The third-party actions are the ones the workflows already use, at the
+# same commits.
+
+inputs:
+  jq:
+    description: Install jq (apt on Linux, Homebrew on macOS) when it is not already on PATH.
+    required: false
+    default: 'false'
+  yq:
+    description: Install mikefarah yq at the pinned version, checksum verified. Linux x86-64 only.
+    required: false
+    default: 'false'
+  rust:
+    description: Install the stable Rust toolchain.
+    required: false
+    default: 'false'
+  cargo-cache:
+    description: Restore and save the cargo registry and the target directory.
+    required: false
+    default: 'false'
+  shirabe:
+    description: >-
+      Build the shirabe binary from the checkout and put it on PATH. Needs a
+      Rust toolchain: set `rust` too unless the job has one already.
+    required: false
+    default: 'false'
+  tsuku:
+    description: Install tsuku. Implied by `koto`.
+    required: false
+    default: 'false'
+  koto:
+    description: >-
+      Install the newest koto the project manifest (.tsuku.toml) allows, and
+      assert it meets the floor.
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Install jq
+      if: inputs.jq == 'true'
+      shell: bash
+      env:
+        RUNNER_OS_NAME: ${{ runner.os }}
+      run: |
+        set -euo pipefail
+        if command -v jq >/dev/null 2>&1; then
+          echo "jq is already on PATH: $(jq --version)"
+          exit 0
+        fi
+        install_jq() {
+          case "$RUNNER_OS_NAME" in
+            Linux) sudo apt-get install -y jq ;;
+            macOS) brew install jq ;;
+            *) echo "setup-suites: no jq install for $RUNNER_OS_NAME" >&2; return 1 ;;
+          esac
+        }
+        # Two attempts, no more.
+        if ! install_jq; then
+          echo "::warning title=setup-suites::installing jq failed; trying once more"
+          sleep 10
+          install_jq
+        fi
+        jq --version
+
+    # The version and checksum are the ones the workflows pin, so the runner
+    # image moving to another yq can't change what a check parses.
+    - name: Install pinned mikefarah yq
+      if: inputs.yq == 'true'
+      shell: bash
+      env:
+        RUNNER_OS_NAME: ${{ runner.os }}
+        RUNNER_ARCH_NAME: ${{ runner.arch }}
+        YQ_VERSION: v4.47.1
+        YQ_SHA256: 0fb28c6680193c41b364193d0c0fc4a03177aecde51cfc04d506b1517158c2fb
+      run: |
+        set -euo pipefail
+        if [ "$RUNNER_OS_NAME" != Linux ] || [ "$RUNNER_ARCH_NAME" != X64 ]; then
+          echo "setup-suites: the pinned yq is the Linux x86-64 build; this runner is $RUNNER_OS_NAME $RUNNER_ARCH_NAME" >&2
+          exit 1
+        fi
+        dir="$RUNNER_TEMP/yq-bin"
+        mkdir -p "$dir"
+        fetch_yq() {
+          curl -fsSL -o "$dir/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64" \
+            && echo "${YQ_SHA256}  $dir/yq" | sha256sum -c -
+        }
+        # Two attempts, no more.
+        if ! fetch_yq; then
+          echo "::warning title=setup-suites::downloading yq failed; trying once more"
+          sleep 10
+          fetch_yq
+        fi
+        chmod +x "$dir/yq"
+        out=$("$dir/yq" --version)
+        case "$out" in
+          *mikefarah/yq*" version ${YQ_VERSION}") ;;
+          *) echo "unexpected yq version: $out" >&2; exit 1 ;;
+        esac
+        echo "$dir" >> "$GITHUB_PATH"
+
+    - name: Install Rust toolchain
+      id: rust
+      if: inputs.rust == 'true'
+      continue-on-error: true
+      uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8  # stable
+
+    - name: Install Rust toolchain (second and last attempt)
+      if: inputs.rust == 'true' && steps.rust.outcome == 'failure'
+      uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8  # stable
+
+    # A cache that can't be restored is a slower build, not a failed job:
+    # actions/cache reports a failed restore as a miss, so there is nothing
+    # to retry.
+    - name: Cache Cargo
+      if: inputs.cargo-cache == 'true'
+      uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4.2.3
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-
+
+    - name: Build and install shirabe
+      if: inputs.shirabe == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        cargo build --release --bin shirabe
+        dir="$RUNNER_TEMP/shirabe-bin"
+        mkdir -p "$dir"
+        install -m 0755 target/release/shirabe "$dir/shirabe"
+        echo "$dir" >> "$GITHUB_PATH"
+
+    - name: Install tsuku
+      id: tsuku
+      if: (inputs.tsuku == 'true' || inputs.koto == 'true') && env.SHIRABE_CI_TSUKU != '1'
+      continue-on-error: true
+      uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+
+    - name: Install tsuku (second and last attempt)
+      if: (inputs.tsuku == 'true' || inputs.koto == 'true') && env.SHIRABE_CI_TSUKU != '1' && steps.tsuku.outcome == 'failure'
+      uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+
+    - name: Record that tsuku is installed
+      if: (inputs.tsuku == 'true' || inputs.koto == 'true') && env.SHIRABE_CI_TSUKU != '1'
+      shell: bash
+      run: |
+        set -euo pipefail
+        command -v tsuku
+        echo "SHIRABE_CI_TSUKU=1" >> "$GITHUB_ENV"
+
+    # `tsuku install` with no argument installs the project manifest's tools,
+    # which is the newest koto of the major version shirabe tracks. It lists
+    # recipes through the GitHub API, and the token keeps it off the
+    # anonymous allowance every job on the runner's address shares.
+    - name: Install the newest koto
+      if: inputs.koto == 'true' && env.SHIRABE_CI_KOTO == ''
+      shell: bash
+      env:
+        TSUKU_TELEMETRY: "0"
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        # Two attempts, no more.
+        if ! tsuku install -y; then
+          echo "::warning title=setup-suites::tsuku install failed; trying once more"
+          sleep 10
+          tsuku install -y
+        fi
+        echo "SHIRABE_CI_KOTO=newest" >> "$GITHUB_ENV"
+
+    # The suites skip their engine cases with exit 0 when koto is absent.
+    # This fails the job instead, and also when koto is older than the floor.
+    - name: Assert koto meets the floor
+      if: inputs.koto == 'true'
+      shell: bash
+      env:
+        INSTALLED_KOTO: ${{ env.SHIRABE_CI_KOTO }}
+      run: |
+        set -euo pipefail
+        if [ "$INSTALLED_KOTO" = floor ]; then
+          echo "setup-suites: this job already installed the floor koto (setup-floor-koto); a job runs its suites on one koto" >&2
+          exit 1
+        fi
+        command -v koto
+        bash scripts/assert-koto-floor.sh

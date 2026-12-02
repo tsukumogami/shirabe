@@ -125,6 +125,30 @@
 #   --locate --session <s> [--base-ref <ref>]
 #       Print three lines: the head, the merge-base, and the result file's
 #       path. check-verification.sh calls this so the path rules live here.
+#   --in-flight --session <s> [--base-ref <ref>]
+#       Exit 0 when a live supervisor of ours holds this head's lock, 1 when
+#       none does. Starts nothing and writes nothing. check-verification.sh
+#       asks it when there is no result for this head, so a head with no run
+#       in flight is told apart from one whose run hasn't finished yet.
+#   --launch --session <s> [--base-ref <ref>]
+#       Count one launch attempt for this head, in <head dir>/launches, and
+#       exit 0; at the cap of 3 counted attempts, count nothing and exit 1
+#       (2 when the count can't be read or written). The verification
+#       state's action runs it before --start and, on 1, exits 0 without
+#       starting anything. That is the only way to bound the attempts: koto
+#       skips a state's gates when its action fails and starts the action
+#       again on the next tick, with no limit and no template setting for
+#       one. So the launcher is tried at most 3 times, and then the action
+#       succeeds without launching, the gates run, and the verdict exits 7.
+#       The file lives in the head's own directory, so a new head starts at
+#       0; --start removes it once it has released a supervisor, and on every
+#       exit where none was needed (a result for the head stands, or a live
+#       supervisor holds its lock), so the count is of launch attempts in a
+#       row that launched nothing a run needed.
+#   --launch-check --session <s> [--base-ref <ref>]
+#       The same cap, read only: exit 0 under it, 1 at it, 2 on an error.
+#       The verdict gate asks it to tell a launcher at its cap (7) from a
+#       head whose run hasn't been started yet (6).
 #   --plan --session <s> [--shared-branch <branch>] [--base-ref <ref>]
 #       VERIFICATION=auto's resolution, the routing gate of the work-on
 #       template's verification_plan state. Starts nothing and writes no
@@ -185,7 +209,7 @@
 #       the set comes out empty; each but CI_WAIT=all is named on stderr. An
 #       empty `always_required` array counts as present. Otherwise the set is
 #       the union of two reads, each the `hosted` twins of the commands
-#       --start's selection (SELECT_JQ, over `git diff --name-only
+#       --start's selection (VL_SELECT_JQ, over `git diff --name-only
 #       <merge-base>..HEAD`) picks plus the map's `always_required`: one of
 #       the merge-base's map, and one of the current default branch's,
 #       fetched first when it is a remote-tracking ref, as --twins does. A
@@ -330,7 +354,8 @@
 # order): a failed record exits 1, a timed-out one exits 5 when the
 # hosted-of-record route is open and 4 when it isn't.
 #
-# The bound on each command: its own process group and its own deadline
+# The bound on each command (verification-lib.sh's verification_exec is the
+# code): its own process group and its own deadline
 # (timeout_secs; TERM to the group, then KILL), and a watchdog that counts the
 # group's processes and kills the group when the count passes max_procs. Where
 # `systemd-run --user --scope` works, the command also runs in a scope with
@@ -406,6 +431,9 @@ Usage: run-verification.sh --start --session <s> [--base-ref <ref>]
        run-verification.sh --hold --session <s> [--at-most <secs>] [--base-ref <ref>]
        run-verification.sh --archive --session <s> --reason <text> [--base-ref <ref>]
        run-verification.sh --locate --session <s> [--base-ref <ref>]
+       run-verification.sh --in-flight --session <s> [--base-ref <ref>]
+       run-verification.sh --launch --session <s> [--base-ref <ref>]
+       run-verification.sh --launch-check --session <s> [--base-ref <ref>]
        run-verification.sh --plan --session <s> [--shared-branch <branch>] [--base-ref <ref>]
        run-verification.sh --resolved --session <s> [--base-ref <ref>]
        run-verification.sh --twins --session <s> [--base-ref <ref>]
@@ -431,6 +459,23 @@ test_pause() {
 
 # shellcheck source=SCRIPTDIR/verification-eligibility.sh
 . "$HERE/verification-eligibility.sh" || die "cannot load verification-eligibility.sh"
+
+# The map's validation and selection, and the bounded execution of one
+# command, shared with any other runner of the map (verification-lib.sh's
+# header). It sits beside this script. A plugin root that links this script
+# alone, as a test's stand-in root does, has no library of its own, so there
+# it is read from beside the file the link names.
+LIB_DIR=$HERE
+if [ ! -r "$LIB_DIR/verification-lib.sh" ] && [ -L "$SELF" ]; then
+    LIB_TARGET=$(readlink "$SELF")
+    case "$LIB_TARGET" in
+        /*) ;;
+        *) LIB_TARGET="$HERE/$LIB_TARGET" ;;
+    esac
+    LIB_DIR=$(cd "$(dirname "$LIB_TARGET")" && pwd)
+fi
+# shellcheck source=SCRIPTDIR/verification-lib.sh
+. "$LIB_DIR/verification-lib.sh" || die "cannot load verification-lib.sh"
 
 # --- build-output removals (see the header) ---------------------------------------
 
@@ -495,94 +540,6 @@ await_removals_once() {
     exit 1
 }
 
-# --- the map: validation, defaults and selection, in one jq program -------------
-#
-# Input: the map. $changed: the changed paths. Output: {"error": "..."} or
-# {"invocations": [...], "attended": [ids]}. Globs: `**` matches across path
-# components, `*` within one; every other character is literal. Each
-# invocation carries its row's validated `timeout_form` (null when the row has
-# none) and `hosted` ([] when the row declares none), so a later reader takes
-# them from run.json rather than parsing the map again. `hosted` names nothing
-# that runs here: it is the row's declaration of the hosted jobs that run its
-# suites, for the hosted-of-record route to read. `check` is the record's
-# check id (see the header).
-SELECT_JQ='
-def glob_re:
-  "^" + (split("**")
-         | map(gsub("(?<c>[.+?^$(){}|\\[\\]\\\\])"; "\\\(.c)") | gsub("\\*"; "[^/]*"))
-         | join(".*")) + "$";
-def is_int: type == "number" and . == floor;
-def need(cond; msg): if cond then . else error(msg) end;
-def command_ok($id):
-  need(type == "object"; "command \($id) is not an object")
-  | need((.run | type) == "array" and (.run | length) > 0 and (.run | all(type == "string")) and (.run[0] != "");
-         "command \($id): run is not a non-empty array of strings")
-  | need((has("each") | not) or ((.each | type) == "string" and .each != ""); "command \($id): each is not a glob string")
-  | need((has("timeout_secs") | not) or ((.timeout_secs | is_int) and .timeout_secs >= 1 and .timeout_secs <= 3600);
-         "command \($id): timeout_secs is not an integer from 1 to 3600")
-  | need((has("network") | not) or (.network | type) == "boolean"; "command \($id): network is not a boolean")
-  | need((has("unattended") | not) or (.unattended | type) == "boolean"; "command \($id): unattended is not a boolean")
-  | need((.network != true) or has("unattended"); "command \($id): network is true and unattended is not set")
-  | need((has("max_procs") | not) or ((.max_procs | is_int) and .max_procs >= 1); "command \($id): max_procs is not a positive integer")
-  | need((has("timeout_form") | not)
-         or ((.timeout_form | type) == "string" and .timeout_form != ""
-             and (.timeout_form as $f | try ("" | test($f) | true) catch false));
-         "command \($id): timeout_form is not a non-empty string that compiles as a regular expression")
-  | need((has("hosted") | not) or ((.hosted | type) == "array" and (.hosted | length) > 0);
-         "command \($id): hosted is not a non-empty array")
-  | need((has("hosted") | not)
-         or (.hosted | all(type == "object"
-                           and all(.workflow, .job, .runs; type == "string" and . != "")));
-         "command \($id): hosted has an entry that is not an object with non-empty string workflow, job and runs")
-  | need((has("hosted") | not)
-         or (.hosted | all(.workflow | startswith(".github/workflows/")
-                                       and (split("/") | all(. != ".." and . != "." and . != ""))));
-         "command \($id): hosted names a workflow outside .github/workflows/")
-  | {id: $id, run: .run, each: (.each // null), timeout_secs: (.timeout_secs // 1800),
-     max_procs: (.max_procs // 256), unattended: (if has("unattended") then .unattended else true end),
-     timeout_form: (.timeout_form // null), hosted: (.hosted // [])};
-def ids_ok($where; $defined):
-  need(type == "array" and all(type == "string"); "\($where) is not an array of command ids")
-  | (map(select(. as $i | $defined | index([$i]) | not))) as $bad
-  | need(($bad | length) == 0; "\($where) names undefined command ids: \($bad | join(", "))");
-def dedupe: reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end);
-
-try (
-  need(type == "object"; "the map is not a JSON object")
-  | need(.schema == "shirabe-verification-map/v1"; "schema is not shirabe-verification-map/v1")
-  | need((.commands | type) == "object"; "commands is not an object")
-  | need((.entries | type) == "array"; "entries is not an array")
-  | (.commands | keys) as $defined
-  | (.commands | to_entries | map(.key as $k | .value | command_ok($k))) as $cmds
-  | (.entries | to_entries | map(
-       .key as $n | .value
-       | need(type == "object"; "entry \($n) is not an object")
-       | need((.paths | type) == "array" and (.paths | length) > 0 and (.paths | all(type == "string"));
-              "entry \($n): paths is not a non-empty array of globs")
-       | (.commands | ids_ok("entry \($n) commands"; $defined)) as $_
-       | {res: (.paths | map(glob_re)), commands: .commands})) as $entries
-  | (if has("default") then (.default | ids_ok("default"; $defined)) else [] end) as $default
-  | ($entries | map(. as $e | select(any($changed[]; . as $p | any($e.res[]; . as $r | $p | test($r)))))
-     | map(.commands[])) as $from_entries
-  | [$changed[] | . as $p | select(all($entries[]; all(.res[]; . as $r | $p | test($r) | not)))] as $unmatched_paths
-  | ($unmatched_paths | length) as $unmatched
-  | ($from_entries + (if $unmatched > 0 then $default else [] end) | dedupe) as $ids
-  | ($cmds | map({key: .id, value: .}) | from_entries) as $byid
-  | [$changed[] | split("/") as $parts | range(1; $parts | length) | $parts[0:.] | join("/")] | unique as $dirs
-  | [$ids[] | $byid[.] as $c
-     | if $c.each == null then {id: $c.id, check: $c.id, argv: $c.run, timeout_secs: $c.timeout_secs, max_procs: $c.max_procs, unattended: $c.unattended,
-                                timeout_form: $c.timeout_form, hosted: $c.hosted}
-       else ($c.each | glob_re) as $er
-         | $dirs[] | select(test($er))
-         | (split("/") | last) as $leaf
-         | {id: $c.id, check: "\($c.id):\($leaf)", argv: ($c.run + [$leaf]), timeout_secs: $c.timeout_secs, max_procs: $c.max_procs, unattended: $c.unattended,
-            timeout_form: $c.timeout_form, hosted: $c.hosted}
-       end] as $inv
-  | {invocations: $inv, attended: ($inv | map(select(.unattended == false) | .id) | dedupe),
-     unmatched: $unmatched_paths}
-) catch {error: (if type == "string" then . else tostring end)}
-'
-
 # --- shared: where this head's result lives ---------------------------------------
 
 # resolve: sets ROOT, HEAD_SHA, MB, SESSION_DIR, HEAD_DIR, RESULT.
@@ -635,6 +592,20 @@ now_iso() {
     date -u +%Y-%m-%dT%H:%M:%SZ
 }
 
+# start_settled: end --start with exit 0 when the head needs no new launch: a
+# result for it stands, or a live supervisor holds its lock. The launch count
+# (--launch) bounds attempts that launched nothing; these launched nothing
+# because nothing was needed, so the count starts over here as well as on a
+# release. Without this, a head whose result is reused on each visit, or one
+# re-entered while its suite runs, builds up the count until --launch stops
+# a healthy run's next --start, a pending rerun request with it. An exit that
+# launched nothing and settled nothing, such as a lock that can't be created,
+# keeps the count.
+start_settled() {
+    rm -f "$HEAD_DIR/launches"
+    exit 0
+}
+
 # settle <status> <detail> [<commands json>]: write a result that needs no run.
 settle() {
     write_result "$RESULT" "$(jq -cn --arg schema "$RESULT_SCHEMA" --arg head "$HEAD_SHA" --arg mb "$MB" \
@@ -642,7 +613,7 @@ settle() {
         '{schema: $schema, head: $head, merge_base: $mb, status: $status, detail: $detail, finished_at: $fin,
           commands: $commands}')" \
         || die "could not write $RESULT"
-    exit 0
+    start_settled
 }
 
 # prune: keep the KEEP_HEADS most recently modified head directories.
@@ -1080,14 +1051,6 @@ consume_request() {
 
 # --- --supervise ---------------------------------------------------------------------
 
-count_group() {
-    ps -A -o pgid= 2>/dev/null | awk -v g="$1" '$1 == g { c++ } END { print c + 0 }'
-}
-
-kill_group() {
-    kill "-$1" -- "-$2" 2>/dev/null
-}
-
 # suites_of <file>: the suite summary a command left at <file>, compact, when
 # it is one object of the four string arrays; null otherwise (no file, a file
 # that doesn't parse, or one of another shape).
@@ -1146,8 +1109,6 @@ supervise() {
     SUP_LOCK="$dir/lock"
     SUP_ENTRIES="$dir/.entries"
     SUP_WRITTEN=0
-    # The running command's process group, empty between commands.
-    SUP_PGID=""
     : > "$SUP_ENTRIES"
 
     # Whatever stops the supervisor, a result gets written, so the verdict
@@ -1159,28 +1120,21 @@ supervise() {
               detail: "the supervisor stopped before every command ran", finished_at: $fin, commands: .}' "$SUP_ENTRIES")"
         rm -f "$SUP_LOCK" "$SUP_ENTRIES"
     }
+    trap finish EXIT
     # A signal that stops the supervisor stops the running command too. The
     # command has its own process group, so nothing sent to the supervisor
-    # reaches it, and exiting without this left it and everything it started
-    # running after the supervisor was gone. The same TERM, then KILL, as a
-    # command past its deadline.
-    stop_running() {
-        [ -n "$SUP_PGID" ] || return 0
-        kill_group TERM "$SUP_PGID"; sleep 1; kill_group KILL "$SUP_PGID"
-        SUP_PGID=""
-    }
-    trap finish EXIT
-    trap 'stop_running; exit 1' HUP INT TERM
+    # reaches it, and exiting without verification_exec_stop left it and
+    # everything it started running after the supervisor was gone. It sends
+    # the same TERM, then KILL, as a command past its deadline gets.
+    trap 'verification_exec_stop; exit 1' HUP INT TERM
 
     cd "$ROOT" || exit 1
 
-    local scope=0
-    if command -v systemd-run >/dev/null 2>&1 \
-        && systemd-run --user --scope --quiet -p TasksMax=8 true </dev/null >/dev/null 2>&1; then
-        scope=1
-    fi
+    # A transient scope, where the host can start one, is a second bound on
+    # each command's process count.
+    verification_exec_probe_scope
 
-    local n i id safe limit maxp prog log start now pid status timed_out runaway count carried vbase
+    local n i id safe limit maxp prog log pid status timed_out runaway carried vbase
     local budget sup_start left capped=0 over=0 stopped="" sumf form suites outcome attempt logdir
     # The attempt's folder holds its logs; a run.json without one (written
     # before attempt folders) keeps them in the head directory.
@@ -1258,13 +1212,7 @@ supervise() {
         sumf="$dir/$i-$safe.suites.json"
         rm -f "$sumf"
         form=$(jq -r --argjson i "$i" '.invocations[$i].timeout_form // empty' "$RUN")
-        prog=${argv[0]}
-        case "$prog" in
-            /*) ;;
-            */*) prog="$ROOT/$prog" ;;
-            *) prog=$(type -P "$prog" 2>/dev/null) ;;
-        esac
-        if [ -z "$prog" ] || [ ! -f "$prog" ] || [ ! -x "$prog" ]; then
+        if ! prog=$(verification_exec_resolve "$ROOT" "${argv[0]}"); then
             jq -cn --arg id "$id" --argjson i "$i" --slurpfile run "$RUN" --arg log "$log" \
                 '{id: $id, check: $run[0].invocations[$i].check, argv: $run[0].invocations[$i].argv, exit_status: null, duration_secs: 0,
                   timed_out: false, runaway: false, not_started: true, pgid: null, log: $log,
@@ -1274,8 +1222,6 @@ supervise() {
         fi
         argv[0]=$prog
 
-        start=$(date +%s)
-        timed_out=false; runaway=false
         # The round's base, for the command the round's diff selects; no other
         # command sees one.
         if [ -n "$vbase" ]; then
@@ -1283,41 +1229,15 @@ supervise() {
         else
             unset SHIRABE_VERIFY_BASE
         fi
-        set -m
-        if [ "$scope" -eq 1 ]; then
-            SHIRABE_SUITE_SUMMARY=$sumf systemd-run --user --scope --quiet -p "TasksMax=$((maxp * 2 + 64))" -- "${argv[@]}" </dev/null >"$log" 2>&1 &
-        else
-            SHIRABE_SUITE_SUMMARY=$sumf "${argv[@]}" </dev/null >"$log" 2>&1 &
-        fi
-        pid=$!
-        SUP_PGID=$pid
-        set +m
-        # The job's process group is its pid: job control put it there.
-        while kill -0 "$pid" 2>/dev/null; do
-            count=$(count_group "$pid")
-            if [ "$count" -gt "$maxp" ]; then
-                kill_group KILL "$pid"; runaway=true; break
-            fi
-            now=$(date +%s)
-            if [ $((now - start)) -ge "$limit" ]; then
-                kill_group TERM "$pid"; sleep 1; kill_group KILL "$pid"; timed_out=true; break
-            fi
-            sleep 0.25
-        done
-        # The leader may exit leaving its group behind; a group still past the
-        # bound at that point is a runaway too.
-        if [ "$runaway" = false ] && [ "$timed_out" = false ] && [ "$(count_group "$pid")" -gt "$maxp" ]; then
-            runaway=true
-        fi
-        wait "$pid" 2>/dev/null
-        status=$?
-        kill_group KILL "$pid"
-        SUP_PGID=""
-        now=$(date +%s)
+        # Where the command leaves its suite summary: set for this one call,
+        # so the command inherits it and the supervisor's own environment
+        # stays as it was.
+        SHIRABE_SUITE_SUMMARY=$sumf verification_exec "$limit" "$maxp" "$log" "${argv[@]}"
+        pid=$VL_PID; status=$VL_STATUS; timed_out=$VL_TIMED_OUT; runaway=$VL_RUNAWAY
         suites=$(suites_of "$sumf")
         outcome=$(outcome_of "$status" "$timed_out" "$runaway" "$suites" "$form" "$log")
         jq -cn --arg id "$id" --argjson i "$i" --slurpfile run "$RUN" --argjson status "$status" \
-            --argjson dur $((now - start)) --argjson to "$timed_out" --argjson ra "$runaway" \
+            --argjson dur "$VL_DURATION_SECS" --argjson to "$timed_out" --argjson ra "$runaway" \
             --argjson pgid "$pid" --arg log "$log" --arg outcome "$outcome" --argjson suites "$suites" \
             '{id: $id, check: $run[0].invocations[$i].check, argv: $run[0].invocations[$i].argv, exit_status: $status, duration_secs: $dur,
               timed_out: $to, runaway: $ra, not_started: false, pgid: $pgid, log: $log,
@@ -1360,7 +1280,7 @@ case "$MODE" in
     --await-removals)
         [ $# -eq 0 ] || { usage; exit 2; }
         await_removals_once ;;
-    --start|--hold|--locate|--archive|--plan|--resolved|--twins|--relevant) ;;
+    --start|--hold|--locate|--in-flight|--launch|--launch-check|--archive|--plan|--resolved|--twins|--relevant) ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;
 esac
@@ -1426,6 +1346,27 @@ resolve
 
 if [ "$MODE" = --locate ]; then
     printf '%s\n%s\n%s\n' "$HEAD_SHA" "$MB" "$RESULT"
+    exit 0
+fi
+
+if [ "$MODE" = --in-flight ]; then
+    lock_live "$HEAD_DIR/lock" && exit 0
+    exit 1
+fi
+
+# --launch and --launch-check: see the header. One line per attempt.
+LAUNCH_CAP=3
+if [ "$MODE" = --launch ] || [ "$MODE" = --launch-check ]; then
+    [ -L "$HEAD_DIR/launches" ] && exit 2
+    n=0
+    if [ -e "$HEAD_DIR/launches" ]; then
+        n=$(grep -c . "$HEAD_DIR/launches")
+        [ -n "$n" ] || exit 2
+    fi
+    [ "$n" -ge "$LAUNCH_CAP" ] && exit 1
+    [ "$MODE" = --launch-check ] && exit 0
+    (umask 077 && mkdir -p "$HEAD_DIR") || exit 2
+    printf 'launch\n' >> "$HEAD_DIR/launches" || exit 2
     exit 0
 fi
 
@@ -1580,7 +1521,7 @@ carry() {
         note "could not list the paths changed since $cbase, so nothing is carried; every selected check runs"
         return 0
     fi
-    round_sel=$(printf '%s' "$MAP_JSON" | jq -c --argjson changed "$round_changed" "$SELECT_JQ") \
+    round_sel=$(verification_map_select "$MAP_JSON" "$round_changed") \
         || die "the selection program failed on the round's diff"
     round_checks=$(printf '%s' "$round_sel" | jq -c 'if has("error") then null else [.invocations[].check] end')
     if [ "$round_checks" = null ] || [ -z "$round_checks" ]; then
@@ -1660,7 +1601,7 @@ plan_decide() {
         plan_local "$MAP_PATH at $MB is not one valid JSON value"
         return 0
     fi
-    SELECTION=$(printf '%s' "$MAP_JSON" | jq -c --argjson changed "$CHANGED" "$SELECT_JQ") \
+    SELECTION=$(verification_map_select "$MAP_JSON" "$CHANGED") \
         || { plan_local "the selection program failed"; return 0; }
     err=$(printf '%s' "$SELECTION" | jq -r '.error // empty')
     if [ -n "$err" ]; then
@@ -1839,7 +1780,8 @@ fi
 # --- --relevant -------------------------------------------------------------------------
 #
 # ci_monitor's relevant set (see the header). Never a selection of its own:
-# the twins come from SELECT_JQ, as --start's and --plan's do.
+# the twins come from verification-lib.sh's selection, as --start's and
+# --plan's do.
 
 # rel_off <reason>: the filter is off for this read, and ci_monitor waits on
 # every check.
@@ -1885,7 +1827,7 @@ rel_set() {
     else
         always=$(printf '%s' "$1" | jq -c "[$REL_ALWAYS_JQ]") || { REL_WHY="its always_required is malformed"; return 1; }
     fi
-    sel=$(printf '%s' "$1" | jq -c --argjson changed "$CHANGED" "$SELECT_JQ") \
+    sel=$(verification_map_select "$1" "$CHANGED") \
         || { REL_WHY="the selection program failed"; return 1; }
     err=$(printf '%s' "$sel" | jq -r '.error // empty')
     if [ -n "$err" ]; then
@@ -2032,11 +1974,11 @@ consume_request
 #    which the next start re-checks once the tree is clean.
 if [ -f "$RESULT" ]; then
     if jq -e --arg mb "$MB" '.merge_base == $mb and .status != "dirty-tree"' "$RESULT" >/dev/null; then
-        exit 0
+        start_settled
     fi
     # Another process's lock, not one this process holds: consume_request
     # releases its hold, but a lock naming this pid must never stop the start.
-    lock_other "$HEAD_DIR/lock" && exit 0
+    lock_other "$HEAD_DIR/lock" && start_settled
     rm -f "$RESULT"
 fi
 
@@ -2061,7 +2003,7 @@ CHANGED=$(git -C "$ROOT" diff --name-only -z "$MB..HEAD" | jq -Rs 'split("\u0000
 if ! printf '%s' "$MAP_JSON" | jq -se 'length == 1' >/dev/null; then
     settle bad-map "$MAP_PATH at $MB is not one valid JSON value"
 fi
-SELECTION=$(printf '%s' "$MAP_JSON" | jq -c --argjson changed "$CHANGED" "$SELECT_JQ") \
+SELECTION=$(verification_map_select "$MAP_JSON" "$CHANGED") \
     || die "the selection program failed"
 ERR=$(printf '%s' "$SELECTION" | jq -r '.error // empty')
 [ -z "$ERR" ] || settle bad-map "$ERR"
@@ -2093,7 +2035,7 @@ carry
 #    reads as stale while a run is live.
 LOCK="$HEAD_DIR/lock"
 test_pause lock
-lock_other "$LOCK" && exit 0
+lock_other "$LOCK" && start_settled
 
 BUDGET=${SHIRABE_VERIFICATION_BUDGET_SECS:-$BUDGET_SECS}
 case "$BUDGET" in ''|*[!0-9]*|0) BUDGET=$BUDGET_SECS ;; esac
@@ -2138,6 +2080,9 @@ held_abort() {
 
 if ! lock_take "$LOCK" "$SUP"; then
     held_abort
+    # A live holder is a run for the head; a lock that couldn't be created
+    # at all launched nothing, so the count stays.
+    [ -n "$LOCK_HOLDER" ] && start_settled
     exit 0
 fi
 
@@ -2145,7 +2090,7 @@ fi
 # removed its lock, so the check made again under the lock is exact.
 if [ -f "$RESULT" ] && jq -e --arg mb "$MB" '.merge_base == $mb and .status != "dirty-tree"' "$RESULT" >/dev/null; then
     held_abort
-    exit 0
+    start_settled
 fi
 
 # This run's attempt folder: the next free number, created here under the
@@ -2168,5 +2113,9 @@ jq -cn --arg root "$ROOT" --arg head "$HEAD_SHA" --arg mb "$MB" --argjson inv "$
 test_pause held
 printf 'go\n' >&3 || { held_abort; die "could not release the supervisor"; }
 exec 3>&-
+# A supervisor is out: the head's launch count (--launch) starts over. Here
+# and in start_settled only, so a --start that fails, or one that launches
+# nothing a run needed, never resets it.
+rm -f "$HEAD_DIR/launches"
 test_pause started
 exit 0

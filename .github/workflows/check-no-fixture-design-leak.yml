@@ -9,6 +9,13 @@ on:
       - 'scripts/check-no-fixture-design-leak_test.sh'
       - '.github/workflows/check-no-fixture-design-leak.yml'
 
+# A newer push to the same pull request supersedes this run, so it is
+# cancelled. The group is this workflow plus the pull request; any other
+# event groups on its own run and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check-no-fixture-design-leak:
     runs-on: ubuntu-latest

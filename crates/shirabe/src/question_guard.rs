@@ -1,26 +1,33 @@
 //! `shirabe hook question-guard`: the plugin's PreToolUse hook on the
 //! question tool (`AskUserQuestion`).
 //!
-//! A question prompt opened in a turn no person started blocks a session
-//! that nobody is watching, so the guard denies it (PRD-decision-escalation-
-//! ladder R27). It leaves alone a prompt opened in a turn a person typed, in
-//! any session, including one a skill the person invoked opens later in that
-//! turn.
+//! A question prompt opened where nobody is there to answer it blocks the
+//! session, so the guard denies it (PRD-decision-escalation-ladder R27, as
+//! amended by docs/decisions/DECISION-question-guard-patience-2026-11-30.md).
+//! It leaves alone a prompt opened in a turn a person typed, in any session,
+//! including one a skill the person invoked opens later in that turn, and a
+//! prompt opened in a turn no person typed while a person who typed in the
+//! session shortly before may still be there.
 //!
 //! The rule comes from docs/spikes/SPIKE-question-guard-turn-origin.md, which
 //! records what the harness reported for each way a turn starts:
 //!
 //! - The hook's input names the turn by `prompt_id`. The session record the
 //!   input's `transcript_path` names holds, for the entry that started that
-//!   turn, `turnOrigin`, `origin.kind`, `promptSource`, `isMeta` and
-//!   `turnPosition`. A background-task notification, a scheduled wake-up, a
-//!   message from another session and a harness notice each carry a label of
-//!   their own there, and the guard denies them.
+//!   turn, `turnOrigin`, `origin.kind`, `promptSource`, `isMeta`,
+//!   `turnPosition` and `timestamp`. A background-task notification, a
+//!   scheduled wake-up, a message from another session and a harness notice
+//!   each carry a label of their own there.
 //! - A continuation a Stop hook injected keeps the person's `prompt_id`; the
-//!   injected entry carries `rowSource: "hook"` (and `hookText: true`), and
-//!   the guard denies a turn holding one.
+//!   injected entry carries `rowSource: "hook"` (and `hookText: true`).
+//! - Such a turn, not typed, is allowed when the session's most recent entry
+//!   labelled as typed carries a `timestamp` no more than `PATIENCE_MS`
+//!   (30 minutes) before the hook's own clock, and no more than
+//!   `CLOCK_SKEW_MS` after it. In an unattended session only a typed entry
+//!   after the opening turn counts, so a dispatch brief never does. With no
+//!   such entry, no readable time or no clock, the turn is denied.
 //! - A call from a subagent carries `agent_id` in the hook's input, and the
-//!   guard denies it.
+//!   guard denies it in every case: a subagent can't reach the person.
 //! - A dispatch brief carries the same label as a typed prompt, and it is
 //!   always the session's first turn (`turnIndex` 1). A typed turn later in
 //!   the session is a person's, and is allowed whatever the run mode. A typed
@@ -34,10 +41,12 @@
 //! so it decides only the turns the record can't place. Any other value, or
 //! none, is no recorded run mode, which is not unattended.
 //!
-//! The origin is taken only from structured fields, never from message text.
-//! The record is opened only when its path, with symbolic links resolved, is
-//! a `.jsonl` regular file under the harness's session records, and no line
-//! longer than `MAX_LINE` is buffered. The guard decides only for the
+//! The origin and the time are taken only from structured fields, never from
+//! message text. The record is opened only when its path, with symbolic links
+//! resolved, is a `.jsonl` regular file under the harness's session records,
+//! and no line longer than `MAX_LINE` is buffered. The guard reads the whole
+//! record once, parsing only the lines that name the turn or carry a typed
+//! label. The guard decides only for the
 //! question tool, prints nothing or one deny line, never `allow` or `ask`,
 //! and writes nothing. `SHIRABE_PRE_ACTION_HOOK=off` turns it off, as it
 //! turns off the plugin's Bash hook.
@@ -54,8 +63,11 @@ pub const QUESTION_TOOL: &str = "AskUserQuestion";
 
 /// The deny reason: constant text, quoted in full in README.md.
 pub const REASON: &str =
-    "A question prompt was denied because no person typed the message that started this turn. \
+    "A question prompt was denied because nobody may be there to answer it: \
+no person is known to have typed in this session in the last 30 minutes, or a subagent made the call. \
 Do not open a question prompt again in this turn. \
+Say in plain text what is waiting on the person and let them type; \
+a question prompt opens in the next turn they type. \
 Record the question with shirabe question raise after recording your attempt to decide it, \
 then continue with work that does not depend on the answer. \
 The person resolves what is waiting by typing /shirabe:pending in any session. \
@@ -91,6 +103,9 @@ pub struct Env {
     /// The harness's own directory: `CLAUDE_CONFIG_DIR` when absolute, else
     /// `$HOME/.claude`; `None` when neither names one.
     pub harness_dir: Option<PathBuf>,
+    /// The hook's wall clock, in milliseconds since the Unix epoch; `None`
+    /// when it can't be read.
+    pub now_ms: Option<i64>,
 }
 
 impl Env {
@@ -110,8 +125,84 @@ impl Env {
                     .as_deref(),
             ),
             harness_dir: config.or(home),
+            now_ms: wall_clock_ms(),
         }
     }
+}
+
+/// The system clock, in milliseconds since the Unix epoch.
+pub fn wall_clock_ms() -> Option<i64> {
+    let d = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    i64::try_from(d.as_millis()).ok()
+}
+
+/// A record `timestamp` (`YYYY-MM-DDTHH:MM:SS[.fff...]Z`, UTC) in milliseconds
+/// since the Unix epoch; `None` for any other form.
+pub fn parse_timestamp(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() < 20 || b[b.len() - 1] != b'Z' {
+        return None;
+    }
+    let num = |from: usize, to: usize| -> Option<i64> {
+        let part = b.get(from..to)?;
+        if !part.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        std::str::from_utf8(part).ok()?.parse().ok()
+    };
+    if b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let (y, mo, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
+    let (h, mi, sec) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    let ms = match &b[19..b.len() - 1] {
+        [] => 0,
+        [b'.', frac @ ..] if !frac.is_empty() && frac.len() <= 9 => {
+            if !frac.iter().all(u8::is_ascii_digit) {
+                return None;
+            }
+            frac.iter()
+                .chain(std::iter::repeat(&b'0'))
+                .take(3)
+                .fold(0, |acc, c| acc * 10 + i64::from(c - b'0'))
+        }
+        _ => return None,
+    };
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let days_in = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if !(1..=12).contains(&mo)
+        || d < 1
+        || d > days_in[(mo - 1) as usize]
+        || h > 23
+        || mi > 59
+        || sec > 59
+    {
+        return None;
+    }
+    // Days from the civil date (proleptic Gregorian), after H. Hinnant.
+    let yy = if mo <= 2 { y - 1 } else { y };
+    let era = yy.div_euclid(400);
+    let yoe = yy - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(((days * 24 + h) * 60 + mi) * 60_000 + sec * 1000 + ms)
 }
 
 /// Where the turn the call is in came from, as far as the record shows.
@@ -140,6 +231,53 @@ pub struct Turn {
     /// isn't recorded. A dispatch brief is always such a turn; a person's
     /// later turn never is.
     pub opening: bool,
+    /// When a person last typed in the session: the most recent entry in the
+    /// record labelled as typed, whichever turn it started.
+    pub last_typed: Typed,
+    /// The same, counting only entries placed after the session's opening
+    /// turn, so never a dispatch brief.
+    pub last_typed_later: Typed,
+}
+
+/// When the record shows a person last typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Typed {
+    /// No such entry was read.
+    Never,
+    /// The latest such entry carries no `timestamp` the guard can read.
+    Unreadable,
+    /// The latest such entry's `timestamp`, in milliseconds since the epoch.
+    At(i64),
+}
+
+impl Turn {
+    /// A turn whose origin isn't established.
+    pub fn unknown() -> Self {
+        Turn {
+            origin: Origin::Unknown,
+            opening: true,
+            last_typed: Typed::Never,
+            last_typed_later: Typed::Never,
+        }
+    }
+}
+
+/// True when a person typed in the session recently enough that a turn no
+/// person typed may still open a prompt: the most recent typed entry that
+/// counts (in an unattended session, only one after the opening turn) is no
+/// more than `PATIENCE_MS` old by the hook's clock, and no more than
+/// `CLOCK_SKEW_MS` ahead of it. A missing or unreadable time, or no clock,
+/// is not recent.
+pub fn typed_recently(turn: &Turn, run_mode: RunMode, now_ms: Option<i64>) -> bool {
+    let stamp = if run_mode == RunMode::Unattended {
+        turn.last_typed_later
+    } else {
+        turn.last_typed
+    };
+    match (stamp, now_ms) {
+        (Typed::At(t), Some(now)) => now - t <= PATIENCE_MS && t - now <= CLOCK_SKEW_MS,
+        _ => false,
+    }
 }
 
 /// The labels the capture showed for turns no person typed.
@@ -153,6 +291,24 @@ const TYPED_PROMPT_SOURCES: [&str; 3] = ["typed", "queued", "suggestion_accepted
 /// The longest record line the guard buffers. A longer line that names the
 /// turn leaves its origin not established.
 pub const MAX_LINE: usize = 4 << 20;
+
+/// How long after a person typed in the session a turn no person typed may
+/// still open a question prompt. The measurement behind the value is in
+/// docs/decisions/DECISION-question-guard-patience-2026-11-30.md.
+pub const PATIENCE_MS: i64 = 30 * 60 * 1000;
+
+/// How far ahead of the hook's clock a typed entry's time may sit and still
+/// count: the entry's time and the clock are read at different moments, and a
+/// clock corrected in between can put a fresh entry slightly ahead. A time
+/// further ahead is not recent, and the turn is denied.
+pub const CLOCK_SKEW_MS: i64 = 60 * 1000;
+
+/// The bytes every entry labelled as typed by a person carries, as the
+/// harness writes its record: compact JSON, with no space after the colon.
+/// The scan parses a line only when it carries these bytes or names the turn
+/// being decided, so in a record written any other way a typed entry of an
+/// earlier turn starts no clock, and the turn falls to a deny.
+const TYPED_NEEDLE: &[u8] = br#""turnOrigin":"human""#;
 
 fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
@@ -201,9 +357,15 @@ pub fn classify_entry(e: &Value) -> Option<Origin> {
 }
 
 /// Calls `each` with every record line of at most `MAX_LINE` bytes that
-/// contains `needle`. Returns false on a read error or when a longer line
-/// contains `needle`; such a line is scanned in pieces, never buffered.
-fn scan_lines<R: BufRead>(mut reader: R, needle: &[u8], mut each: impl FnMut(&[u8])) -> bool {
+/// contains `needle` or `also`. Returns false on a read error or when a
+/// longer line contains `needle`; such a line is scanned in pieces, never
+/// buffered. A longer line holding only `also` is skipped.
+fn scan_lines<R: BufRead>(
+    mut reader: R,
+    needle: &[u8],
+    also: &[u8],
+    mut each: impl FnMut(&[u8]),
+) -> bool {
     let keep = needle.len().saturating_sub(1);
     let mut line = Vec::new();
     loop {
@@ -217,7 +379,7 @@ fn scan_lines<R: BufRead>(mut reader: R, needle: &[u8], mut each: impl FnMut(&[u
             Err(_) => return false,
         }
         if line.len() <= MAX_LINE || line.last() == Some(&b'\n') {
-            if contains(&line, needle) {
+            if contains(&line, needle) || contains(&line, also) {
                 each(&line);
             }
             continue;
@@ -259,18 +421,27 @@ fn scan_lines<R: BufRead>(mut reader: R, needle: &[u8], mut each: impl FnMut(&[u
 /// When a line naming the turn is too long to read, a not-typed label or a
 /// typed label placed after the first turn, read from its other entries,
 /// still stands; otherwise the origin is unknown.
+///
+/// The same pass finds when a person last typed in the session: the last
+/// entry, in record order, labelled as typed, outside a subagent's sidechain,
+/// a compaction summary and the entries a copy restates (whose `promptId`
+/// differs from their `turnPromptId`). Such an entry is placed after the
+/// opening turn when its `turnIndex` is 2 or more and it isn't the prompt
+/// that opened a copy, which is known only from restated entries written
+/// earlier in the record, as a copy writes them. Only lines naming the turn
+/// or carrying a typed label are parsed; an over-long line carrying only a
+/// typed label is skipped.
 pub fn turn_from_record<R: BufRead>(reader: R, prompt_id: &str) -> Turn {
-    let unknown = Turn {
-        origin: Origin::Unknown,
-        opening: true,
-    };
     let mut typed = false;
     let mut odd = false;
     let mut not_typed = false;
     let mut later = false;
     let mut first = false;
     let mut copy = false;
-    let complete = scan_lines(reader, prompt_id.as_bytes(), |line| {
+    let mut copies: Vec<String> = Vec::new();
+    let mut last_typed = Typed::Never;
+    let mut last_typed_later = Typed::Never;
+    let complete = scan_lines(reader, prompt_id.as_bytes(), TYPED_NEEDLE, |line| {
         let Ok(e) = serde_json::from_slice::<Value>(line) else {
             return;
         };
@@ -278,6 +449,30 @@ pub fn turn_from_record<R: BufRead>(reader: R, prompt_id: &str) -> Turn {
             return;
         }
         let pid = str_field(&e, "promptId");
+        let restated = str_field(&e, "turnPromptId").is_some_and(|t| Some(t) != pid);
+        if restated && e.get("turnOrigin").is_some() {
+            if let Some(p) = pid.filter(|p| !copies.iter().any(|c| c == p)) {
+                copies.push(p.to_string());
+            }
+        }
+        if !restated
+            && !is_true(&e, "isSidechain")
+            && classify_entry(&e) == Some(Origin::TypedLabel)
+        {
+            let at = str_field(&e, "timestamp")
+                .and_then(parse_timestamp)
+                .map_or(Typed::Unreadable, Typed::At);
+            let placed = e
+                .get("turnPosition")
+                .and_then(|p| p.get("turnIndex"))
+                .and_then(Value::as_u64)
+                .is_some_and(|i| i >= 2)
+                && !pid.is_some_and(|p| copies.iter().any(|c| c == p));
+            last_typed = at;
+            if placed {
+                last_typed_later = at;
+            }
+        }
         let turn_pid = str_field(&e, "turnPromptId").or(pid);
         if turn_pid != Some(prompt_id) {
             if pid == Some(prompt_id) && e.get("turnOrigin").is_some() {
@@ -312,15 +507,19 @@ pub fn turn_from_record<R: BufRead>(reader: R, prompt_id: &str) -> Turn {
             return Turn {
                 origin: Origin::NotTyped,
                 opening: first || copy || !later,
+                last_typed,
+                last_typed_later,
             };
         }
         if typed && !odd && later && !first && !copy {
             return Turn {
                 origin: Origin::TypedLabel,
                 opening: false,
+                last_typed,
+                last_typed_later,
             };
         }
-        return unknown;
+        return Turn::unknown();
     }
     let origin = if not_typed {
         Origin::NotTyped
@@ -332,6 +531,8 @@ pub fn turn_from_record<R: BufRead>(reader: R, prompt_id: &str) -> Turn {
     Turn {
         origin,
         opening: first || copy || !later,
+        last_typed,
+        last_typed_later,
     }
 }
 
@@ -361,10 +562,7 @@ pub fn checked_record_path(path: &str, harness_dir: Option<&Path>) -> Option<Pat
 }
 
 fn read_turn(input: &Value, env: &Env) -> Turn {
-    let unknown = Turn {
-        origin: Origin::Unknown,
-        opening: true,
-    };
+    let unknown = Turn::unknown();
     let (Some(path), Some(prompt_id)) = (
         str_field(input, "transcript_path"),
         str_field(input, "prompt_id").filter(|s| !s.is_empty()),
@@ -395,12 +593,21 @@ pub fn should_deny(input: &[u8], env: &Env) -> bool {
         return true;
     }
     let turn = read_turn(&v, env);
+    !turn_allows_prompt(&turn, env.run_mode, env.now_ms)
+}
+
+/// Whether a question prompt may open in `turn`: the one rule the guard and
+/// `shirabe question render` share.
+pub fn turn_allows_prompt(turn: &Turn, run_mode: RunMode, now_ms: Option<i64>) -> bool {
     match turn.origin {
-        Origin::NotTyped => true,
+        // A notification, a hook's continuation, another session's message,
+        // a wake-up or a harness notice: allowed while a person who typed in
+        // the session may still be there.
+        Origin::NotTyped => typed_recently(turn, run_mode, now_ms),
         // A person's later turn, in any session.
-        Origin::TypedLabel if !turn.opening => false,
+        Origin::TypedLabel if !turn.opening => true,
         // A dispatch brief can't be told from a typed first prompt.
-        Origin::TypedLabel | Origin::Unknown => env.run_mode == RunMode::Unattended,
+        Origin::TypedLabel | Origin::Unknown => run_mode != RunMode::Unattended,
     }
 }
 
@@ -621,7 +828,287 @@ mod tests {
             off: false,
             run_mode: m,
             harness_dir: None,
+            now_ms: Some(NOW),
         }
+    }
+
+    /// 2026-11-30T12:00:00.000Z.
+    const NOW: i64 = 1_796_040_000_000;
+    const MIN: i64 = 60_000;
+
+    fn stamp(ms: i64) -> String {
+        // Inverse of parse_timestamp's day count, for the tests only.
+        let days = ms.div_euclid(86_400_000);
+        let rem = ms.rem_euclid(86_400_000);
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let y = yoe + era * 400 + i64::from(m <= 2);
+        format!(
+            "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z",
+            rem / 3_600_000,
+            rem / 60_000 % 60,
+            rem / 1000 % 60,
+            rem % 1000
+        )
+    }
+
+    fn typed_at(pid: &str, index: u64, ms: i64) -> Value {
+        let mut e = typed(pid, index);
+        e["timestamp"] = json!(stamp(ms));
+        e
+    }
+
+    fn notice(pid: &str, index: u64) -> Value {
+        json!({"type":"user","promptId":pid,"turnPromptId":pid,"turnOrigin":"task_notification",
+               "origin":{"kind":"task-notification"},"promptSource":"system",
+               "turnPosition":{"promptIndex":1,"turnIndex":index},"timestamp":stamp(NOW)})
+    }
+
+    fn recent(rows: &[Value], pid: &str, m: RunMode) -> bool {
+        let t = turn_of(rows, pid);
+        assert_eq!(t.origin, Origin::NotTyped);
+        typed_recently(&t, m, Some(NOW))
+    }
+
+    #[test]
+    fn timestamps_parse_in_the_record_form_only() {
+        assert_eq!(parse_timestamp("2026-11-30T12:00:00.000Z"), Some(NOW));
+        assert_eq!(parse_timestamp("2026-11-30T12:00:00Z"), Some(NOW));
+        assert_eq!(parse_timestamp("2026-11-30T12:00:00.5Z"), Some(NOW + 500));
+        assert_eq!(parse_timestamp("1970-01-01T00:00:00.000Z"), Some(0));
+        assert_eq!(
+            parse_timestamp("2024-02-29T00:00:00.000Z"),
+            Some(1_709_164_800_000)
+        );
+        for bad in [
+            "",
+            "NOTIFY-TEXT-11",
+            "2026-11-30 12:00:00.000Z",
+            "2026-11-30T12:00:00.000",
+            "2026-11-30T12:00:00.000+00:00",
+            "2026-13-01T00:00:00.000Z",
+            "2025-02-29T00:00:00.000Z",
+            "2026-11-30T24:00:00.000Z",
+            "2026-11-30T12:00:00.Z",
+            "2026-11-30T12:00:00.0000000000Z",
+            "+026-11-30T12:00:00.000Z",
+        ] {
+            assert_eq!(parse_timestamp(bad), None, "{bad}");
+        }
+        for ms in [0, NOW, NOW + 59_999, 951_782_400_000] {
+            assert_eq!(parse_timestamp(&stamp(ms)), Some(ms), "{}", stamp(ms));
+        }
+    }
+
+    #[test]
+    fn a_notice_soon_after_a_later_typed_turn_is_allowed_in_any_run_mode() {
+        let rows = [
+            typed("d", 1),
+            typed_at("p", 2, NOW - 2 * MIN),
+            notice("n", 3),
+        ];
+        for m in [RunMode::Unattended, RunMode::Attended, RunMode::Unknown] {
+            assert!(recent(&rows, "n", m), "{m:?}");
+        }
+        // At the bound, and just past it.
+        let edge = [
+            typed("d", 1),
+            typed_at("p", 2, NOW - PATIENCE_MS),
+            notice("n", 3),
+        ];
+        assert!(recent(&edge, "n", RunMode::Unattended));
+        let past = [
+            typed("d", 1),
+            typed_at("p", 2, NOW - PATIENCE_MS - 1),
+            notice("n", 3),
+        ];
+        assert!(!recent(&past, "n", RunMode::Unattended));
+    }
+
+    #[test]
+    fn the_latest_typed_entry_sets_the_clock() {
+        // A recent turn after an old one counts; an old turn after a recent
+        // one in record order is the latest, and is too old.
+        let rows = [
+            typed("d", 1),
+            typed_at("a", 2, NOW - 40 * MIN),
+            typed_at("b", 3, NOW - MIN),
+            notice("n", 4),
+        ];
+        assert!(recent(&rows, "n", RunMode::Unattended));
+        let rows = [
+            typed("d", 1),
+            typed_at("a", 2, NOW - MIN),
+            typed_at("b", 3, NOW - 40 * MIN),
+            notice("n", 4),
+        ];
+        assert!(!recent(&rows, "n", RunMode::Unattended));
+    }
+
+    #[test]
+    fn an_opening_typed_turn_counts_only_outside_an_unattended_session() {
+        let rows = [typed_at("d", 1, NOW - MIN), notice("n", 2)];
+        assert!(!recent(&rows, "n", RunMode::Unattended));
+        assert!(recent(&rows, "n", RunMode::Attended));
+        assert!(recent(&rows, "n", RunMode::Unknown));
+        // A later turn with no recorded position isn't placed either.
+        let mut bare = typed_at("p", 2, NOW - MIN);
+        bare.as_object_mut().unwrap().remove("turnPosition");
+        assert!(!recent(
+            &[typed("d", 1), bare, notice("n", 3)],
+            "n",
+            RunMode::Unattended
+        ));
+    }
+
+    #[test]
+    fn no_readable_time_or_clock_is_not_recent() {
+        let mut no_time = typed("p", 2);
+        no_time["timestamp"] = json!("NOTIFY-TEXT-11");
+        assert!(!recent(
+            &[typed("d", 1), no_time, notice("n", 3)],
+            "n",
+            RunMode::Attended
+        ));
+        assert!(!recent(
+            &[typed("d", 1), typed("p", 2), notice("n", 3)],
+            "n",
+            RunMode::Attended
+        ));
+        // An unreadable latest entry is not rescued by an older readable one.
+        let mut bad = typed("q", 3);
+        bad["timestamp"] = json!(17);
+        let rows = [
+            typed("d", 1),
+            typed_at("p", 2, NOW - MIN),
+            bad,
+            notice("n", 4),
+        ];
+        assert!(!recent(&rows, "n", RunMode::Attended));
+        // Further ahead of the hook's clock than the skew allows.
+        let ahead = [
+            typed("d", 1),
+            typed_at("p", 2, NOW + CLOCK_SKEW_MS + 1),
+            notice("n", 3),
+        ];
+        assert!(!recent(&ahead, "n", RunMode::Attended));
+        let near = [
+            typed("d", 1),
+            typed_at("p", 2, NOW + CLOCK_SKEW_MS),
+            notice("n", 3),
+        ];
+        assert!(recent(&near, "n", RunMode::Attended));
+        // No clock.
+        let rows = [typed("d", 1), typed_at("p", 2, NOW - MIN), notice("n", 3)];
+        assert!(!typed_recently(
+            &turn_of(&rows, "n"),
+            RunMode::Attended,
+            None
+        ));
+    }
+
+    #[test]
+    fn a_hook_continuation_of_a_recent_typed_turn_is_allowed() {
+        let hook = json!({"type":"user","promptId":"p","isMeta":true,"rowSource":"hook","hookText":true,
+                          "timestamp":stamp(NOW)});
+        let rows = [typed("d", 1), typed_at("p", 2, NOW - 3 * MIN), hook.clone()];
+        assert!(recent(&rows, "p", RunMode::Unattended));
+        // Continuing a dispatch brief in an unattended session is not.
+        let rows = [typed_at("d", 1, NOW - MIN), {
+            let mut h = hook;
+            h["promptId"] = json!("d");
+            h
+        }];
+        assert!(!recent(&rows, "d", RunMode::Unattended));
+    }
+
+    #[test]
+    fn restated_summarised_and_sidechain_entries_do_not_count() {
+        // A copy restates the earlier turns with the new promptId and keeps
+        // their own in turnPromptId; the prompt that opened the copy is an
+        // opening turn.
+        let mut a = typed_at("c", 1, NOW - MIN);
+        a["turnPromptId"] = json!("d");
+        let mut b = typed_at("c", 2, NOW - MIN);
+        b["turnPromptId"] = json!("e");
+        let rows = [a, b, typed_at("c", 3, NOW - MIN), notice("n", 4)];
+        assert!(!recent(&rows, "n", RunMode::Unattended));
+        assert!(recent(&rows, "n", RunMode::Attended));
+        let mut summary = typed_at("p", 2, NOW - MIN);
+        summary["isCompactSummary"] = json!(true);
+        assert!(!recent(
+            &[typed("d", 1), summary, notice("n", 3)],
+            "n",
+            RunMode::Unattended
+        ));
+        let mut side = typed_at("p", 2, NOW - MIN);
+        side["isSidechain"] = json!(true);
+        assert!(!recent(
+            &[typed("d", 1), side, notice("n", 3)],
+            "n",
+            RunMode::Unattended
+        ));
+    }
+
+    #[test]
+    fn an_over_long_typed_line_is_skipped_for_the_clock() {
+        let mut text = String::new();
+        for r in [typed("d", 1), typed_at("p", 2, NOW - MIN)] {
+            text.push_str(&format!("{r}\n"));
+        }
+        let pad = "x".repeat(MAX_LINE + 10);
+        text.push_str(&format!(
+            "{{\"type\":\"user\",\"promptId\":\"q\",\"turnOrigin\":\"human\",\"pad\":\"{pad}\"}}\n"
+        ));
+        // The turn's id must not occur in the long line, which is scanned for
+        // it byte for byte; real ids are long and unique.
+        text.push_str(&format!("{}\n", notice("NOTICE-ID-4", 4)));
+        let t = turn_from_record(text.as_bytes(), "NOTICE-ID-4");
+        assert_eq!(t.origin, Origin::NotTyped);
+        assert_eq!(t.last_typed_later, Typed::At(NOW - MIN));
+    }
+
+    #[test]
+    fn decision_on_a_notice_follows_the_clock() {
+        let h = std::env::temp_dir().join(format!("shirabe-qg-unit-{}", std::process::id()));
+        let dir = h.join("projects/p");
+        std::fs::create_dir_all(&dir).unwrap();
+        let rec = dir.join("r.jsonl");
+        let input = format!(
+            r#"{{"tool_name":"AskUserQuestion","prompt_id":"n","transcript_path":"{}"}}"#,
+            rec.display()
+        );
+        let at = |e: &Env, typed_ms: i64| {
+            let rows = [typed("d", 1), typed_at("p", 2, typed_ms), notice("n", 3)];
+            let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
+            std::fs::write(&rec, text).unwrap();
+            should_deny(input.as_bytes(), e)
+        };
+        let e = Env {
+            harness_dir: Some(h.clone()),
+            ..env(RunMode::Unattended)
+        };
+        assert!(!at(&e, NOW - 5 * MIN));
+        assert!(at(&e, NOW - 40 * MIN));
+        let off = Env {
+            off: true,
+            ..e.clone()
+        };
+        assert!(!at(&off, NOW - 40 * MIN));
+        // A subagent's call is denied however recent the typing.
+        let sub = format!(
+            r#"{{"tool_name":"AskUserQuestion","agent_id":"a","prompt_id":"n","transcript_path":"{}"}}"#,
+            rec.display()
+        );
+        at(&e, NOW - MIN);
+        assert!(should_deny(sub.as_bytes(), &e));
+        let _ = std::fs::remove_dir_all(&h);
     }
 
     #[test]
@@ -656,14 +1143,24 @@ mod tests {
         assert_eq!(REASON.matches("shirabe:pending").count(), 1);
         let at = |s: &str| REASON.find(s).unwrap_or_else(|| panic!("{s:?} missing"));
         let order = [
-            at("no person typed the message that started this turn"),
+            at("no person is known to have typed in this session in the last 30 minutes"),
             at("Do not open a question prompt again in this turn"),
+            at("Say in plain text what is waiting on the person and let them type"),
+            at("a question prompt opens in the next turn they type"),
             at("shirabe question raise"),
             at("continue with work that does not depend on the answer"),
             at("/shirabe:pending"),
             at("SHIRABE_PRE_ACTION_HOOK to off"),
         ];
         assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
-        assert!(REASON.starts_with("A question prompt was denied because no person typed"));
+        assert!(REASON.starts_with("A question prompt was denied because nobody may be there"));
+        assert!(!REASON.contains('\n'));
+    }
+
+    #[test]
+    fn reason_states_the_patience_the_guard_applies() {
+        assert_eq!(PATIENCE_MS % MIN, 0);
+        let said = format!("in the last {} minutes", PATIENCE_MS / MIN);
+        assert!(REASON.contains(&said), "{said}");
     }
 }

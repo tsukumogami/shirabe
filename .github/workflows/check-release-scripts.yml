@@ -7,6 +7,8 @@ name: Check release scripts
 # runs against a stub niwa with no koto. after-release.sh runs the installs a
 # repository declares under `## After release`; its suite stubs koto, gh and
 # niwa, and reads this repository's own release extension.
+# head-ci.sh is the job-level read of every push run at one commit, which
+# /release's CI check and main-job-watch.yml run; its suite stubs gh.
 # release-koto-reader.sh, a release check, names the koto release the binary's
 # session reader is pinned to in crates/shirabe/Cargo.toml and Cargo.lock; its
 # suite runs on throwaway copies of the two files and on the repository's own.
@@ -75,10 +77,10 @@ env:
 
 # A newer push to the same pull request supersedes this run, so it is
 # cancelled rather than left holding a macOS runner. The group is this
-# workflow plus the pull request; any other event groups on its own commit
+# workflow plus the pull request; any other event groups on its own run
 # and is never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -103,7 +105,7 @@ jobs:
 
       - name: Install tsuku (Linux)
         if: runner.os == 'Linux'
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@d45bd520886554384942a6e017908bdf6b8cf0b9  # installs tsuku 0.15.2
+        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
 
       - name: Install project tools (Linux)
         if: runner.os == 'Linux'
@@ -126,6 +128,10 @@ jobs:
       - name: Run the after-release install tests (Linux)
         if: runner.os == 'Linux'
         run: bash skills/release/scripts/after-release_test.sh
+
+      - name: Run the head CI read tests (Linux)
+        if: runner.os == 'Linux'
+        run: bash skills/release/scripts/head-ci_test.sh
 
       - name: Run the koto session reader pin tests (Linux)
         if: runner.os == 'Linux'

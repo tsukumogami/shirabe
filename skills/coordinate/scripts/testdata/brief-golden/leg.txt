@@ -79,6 +79,32 @@ Enter a worktree before the first koto init of any run.
 
 Keep test runs targeted.
 
+## Context and handover
+
+This section wins over any context-size line elsewhere in this brief, the
+Workspace rules included. You compact in place: no context size below your
+hard stop is a reason to stop. Run this check on your first turn, after each
+compaction once the re-anchor steps are done (on a later turn than the cut),
+and before each report:
+```sh
+t=$(ls "$HOME"/.claude/projects/*/"$CLAUDE_CODE_SESSION_ID".jsonl)
+r=$("${CLAUDE_PLUGIN_ROOT}/scripts/context-size.sh" "$t")
+printf '%s\n' "$r"
+printf '%s\n' "$r" | "${CLAUDE_PLUGIN_ROOT}/scripts/thrash-check.sh"
+```
+Put the reader's lines and the status lines in your report. If the reader
+prints window: unset, say so in your first report: you have no hard stop and
+hand over only on thrash or a reason below. If it can't find or read your
+transcript (no match, several matches, or a refusal), say so and hand over
+only for a reason below.
+Hand over only when the check prints cant_continue, or when your instance is
+lost, you're blocked, your authority no longer covers the work, or a new
+shirabe release needs a fresh session. To hand over, follow the closing step
+in ${CLAUDE_PLUGIN_ROOT}/references/handoff-brief.md (closing-step.sh, then
+handoff-brief.sh write --event stop with its reasoning file, then the
+closing step again), and report cant_continue as Reporting says. Your
+coordinator continues the unit. Never dispatch your own continuation.
+
 ## Keep-alive
 
 The workspace manager schedules your keep-alive at dispatch. Don't schedule one.

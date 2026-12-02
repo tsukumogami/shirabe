@@ -1,0 +1,107 @@
+name: Check CI layout
+
+# Two guards on the pull-request CI's layout, each with its harness.
+#
+# scripts/check-ci-layout.sh holds the rules the layout depends on. On the
+# workflow files: every pull-request workflow carries the one concurrency
+# block (macos-floor-watchdog.yml is the named exception), no concurrency
+# block falls back to the commit SHA, no job waits on its own run's group,
+# no reusable workflow has a block, and no two workflows share a name. On
+# the whole tree: every test suite is run by something, every recorded
+# pull-request job is still answered for, a suite list entry's paths are no
+# narrower than the filter of the job it came from, and a job added since
+# the record declares its permissions: exactly `contents: read` when it runs
+# a suite list, and otherwise read access on a short list of scopes only.
+#
+# scripts/check-former-filters.sh holds the record those rules read,
+# scripts/ci/former-filters.tsv: it derives every row again from the
+# workflow files of the commit the record names and prints the row count
+# beside the count of pull-request jobs it found. That commit is not in a
+# shallow checkout, so a step fetches it first.
+#
+# No `paths:` filter: the guards read every workflow, and a pull request that
+# adds one anywhere must be checked.
+#
+# This workflow is temporary. The guards and their harnesses move into the
+# list a single static-checks job runs, and this file is deleted with that
+# change.
+#
+# yq is the pinned build, as in check-macos-floor-legs.yml, so the runner
+# image moving to another yq can't change what the guards parse. Each run
+# downloads it from the release and verifies its checksum. It is not kept in
+# the Actions cache: this workflow runs on pull requests only, a cache entry
+# saved by a pull request's run is restored only by later runs of that same
+# pull request, and there is no run on the default branch to seed one every
+# pull request could read. A cache step here saved a download on a re-run
+# and nothing else.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request supersedes this run, so it is
+# cancelled. The group is this workflow plus the pull request; any other
+# event groups on its own run and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check-ci-layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      YQ_VERSION: v4.47.1
+      YQ_SHA256: 0fb28c6680193c41b364193d0c0fc4a03177aecde51cfc04d506b1517158c2fb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install pinned mikefarah yq
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/yq-bin"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
+          echo "${YQ_SHA256}  $dir/yq" | sha256sum -c -
+          chmod +x "$dir/yq"
+          out=$("$dir/yq" --version)
+          case "$out" in
+            *mikefarah/yq*" version ${YQ_VERSION}") ;;
+            *) echo "unexpected yq version: $out" >&2; exit 1 ;;
+          esac
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Fetch the commit the record of former filters names
+        run: |
+          set -euo pipefail
+          commit=$(sed -n 's/^# commit: \([0-9a-f]\{40\}\)$/\1/p' scripts/ci/former-filters.tsv | head -n 1)
+          if [ -z "$commit" ]; then
+            echo "scripts/ci/former-filters.tsv has no '# commit: <40 hex>' header line" >&2
+            exit 1
+          fi
+          if ! git cat-file -e "$commit^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$commit"
+          fi
+
+      - name: Run check-ci-layout tests
+        run: bash scripts/check-ci-layout_test.sh
+
+      - name: Check the layout
+        run: bash scripts/check-ci-layout.sh
+
+      - name: Run check-former-filters tests
+        run: bash scripts/check-former-filters_test.sh
+
+      - name: Check the record of former filters
+        run: bash scripts/check-former-filters.sh
+
+      # scripts/misbehavior_test.sh reached the default branch with no
+      # workflow running it (issue #2358), which the layout check above
+      # reports. It runs here until the static-checks list takes it as an
+      # entry with its own paths, in the change that deletes this file.
+      - name: Run the misbehavior reader's tests
+        run: bash scripts/misbehavior_test.sh

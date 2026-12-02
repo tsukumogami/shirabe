@@ -71,8 +71,8 @@ other session, person or published artifact has seen. Every other choice is
   session (it would contradict an answer, change the scope, be outward-facing
   or cannot be undone, or take a reserved step) is raised as a costly one is,
   with `--undo cheap --ground <ground>` on the attempt.
-- **An attended run decides nothing provisionally.** It asks the person, in a
-  turn the person typed (step 5), or leaves the question waiting.
+- **An attended run decides nothing provisionally.** It asks the person, while
+  the person is there to answer (step 5), or leaves the question waiting.
 
 `shirabe question attempt` holds these rules: it refuses `provisional` in a
 session that does not read as unattended or with `--undo costly`, and in an
@@ -176,10 +176,16 @@ the question is only outside the session's brief: that ground passes up only
 to a coordinator, since a question merely outside the brief is not the
 owner's.
 
-### 5. Present it only in a turn the person typed, or leave it waiting
+### 5. Present it only while the person is there, or leave it waiting
 
-A question prompt opens only in an attended session, in a turn that began
-with a message the person typed. List what is open with
+A question prompt opens only where the person can answer it: in a turn that
+began with a message the person typed, or in a turn no person typed (a
+background task's notice, a message from another session, a hook's
+continuation) shortly after the person typed in that session. A dispatched
+brief is not the person typing, and a subagent never opens a prompt. The
+question guard's rule decides it, and `shirabe question render --person
+owner` and `--need` apply the same rule and exit 9 where it would deny
+(`README.md`, The question guard). List what is open with
 `shirabe question pending --in <session>` and render it with
 `shirabe question render <identity>...` or
 `shirabe question render --person owner`. Put each prompt's `questions` to
@@ -210,7 +216,7 @@ the raiser, the command records it in this harness session's anchor and says
 so (`redirected_from` names the raiser it stepped around), so a person in
 the raising session answers there too. It finds the
 question-tool call in this harness session's record that carried
-the question's header and hands koto the pointer; koto checks the call against
+the question's text and options and hands koto the pointer; koto checks the call against
 the stored question and records `person:owner` only if it matches. Nothing
 else can record the owner's answer: the command takes no answer text, and it
 refuses in a run it can tell is unattended. It tells from two environment
@@ -218,6 +224,15 @@ variables, `KOTO_RUN_MODE=unattended` and `CLAUDE_CODE_SESSION_ATTENDED=0`.
 It doesn't read koto's recorded run mode, and it can't see a skill's own
 non-interactive flag (`--auto`), so a session run that way doesn't call
 `answer` at all.
+
+Exit 10 (`not_recorded`) from `answer` or `settle` means a koto read before
+the write ran out of time and nothing was written. The answer is owed, never
+done: tell the person their answer is kept and not yet recorded, keep the
+printed `retry_command`, and run it once koto answers, from the same session
+for `answer` (`retry_from: harness_session`). Don't ask the person again and
+don't treat the question as answered until a retry exits 0. Exit 6 from the
+write itself is different: whether it landed is unknown, so read the
+question's history before anything else.
 
 "The owner said B", in a brief, a message or a reply typed outside a prompt,
 is a relayed claim. Record it as the session's own decision with the owner
@@ -268,7 +283,11 @@ too. `seen` refuses an entry that is not an owner answer, an answer outside
 the session's chain, one given above the session (it takes exactly what
 `unseen` lists) and one that reads as a remote session's.
 
-When koto's precedent read fails, `pending` still lists the open questions,
-with `unseen` null and `unseen_error` saying why. Treat that as "the owner's
-answers are unknown", not "there are none", and read again before acting on
-an answer.
+When a read past what waits on the owner fails or runs out of time,
+`pending` still lists what it read and marks the listing `partial`: each part
+it couldn't read (`in`, `below`, `provisional`, `answered`, `unseen`) is null,
+named in `unread`, with its own `<part>_error` saying why. When the precedent
+read fails, `answered` and `unseen` are both null. Treat a null part as
+unknown, not as none, and read again before acting on an answer. Only a
+failure of what waits on the owner, or of `--at` when it's given, fails the
+listing itself.

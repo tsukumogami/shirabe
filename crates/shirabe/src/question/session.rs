@@ -28,7 +28,7 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use super::{koto, name_ok, run_mode, Failure, RunMode, EXIT_NO_PERSON};
-use crate::question_guard::{self, Origin};
+use crate::question_guard;
 
 /// How the recording session was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +56,11 @@ impl How {
 pub struct Resolved {
     pub name: String,
     pub how: How,
+    /// The anchor was created by this resolution (`opened=new` or
+    /// `reopened`): the only anchor a refused write may remove. Another
+    /// command in the same harness session can still write to it meanwhile,
+    /// which is why [`discard_unused`] checks it holds nothing first.
+    pub opened: bool,
 }
 
 /// The harness session id, when it is one koto takes as an anchor's key:
@@ -107,12 +112,15 @@ fn existing_anchor(id: &str) -> Result<Option<String>, Failure> {
     Ok(best.map(|(_, n)| n))
 }
 
-/// Open (or continue) the harness session's anchor and return its name.
-fn open_anchor(id: &str) -> Result<String, Failure> {
+/// Open (or continue) the harness session's anchor and return its name, and
+/// whether this open created it: koto prints `opened=new` for a first open
+/// and `opened=reopened` for one that was removed and is created again.
+fn open_anchor(id: &str) -> Result<(String, bool), Failure> {
     let arg = format!("--harness-session={id}");
     let out = koto::run_raw(&["session", "anchor", "open", &arg, "--source=other"])?;
     let text = String::from_utf8_lossy(&out);
-    text.lines()
+    let name = text
+        .lines()
         .find_map(|l| l.strip_prefix("anchor="))
         .map(str::trim)
         .filter(|n| name_ok(n))
@@ -123,7 +131,37 @@ fn open_anchor(id: &str) -> Result<String, Failure> {
                 "koto_output",
                 "koto session anchor open printed no anchor name",
             )
-        })
+        })?;
+    let created = text
+        .lines()
+        .find_map(|l| l.strip_prefix("opened="))
+        .map(str::trim)
+        .is_some_and(|o| o == "new" || o == "reopened");
+    Ok((name, created))
+}
+
+/// Remove the anchor a write opened when the write was refused and the
+/// anchor holds no decision, so a refused command leaves no empty anchor
+/// behind. Only an anchor this command created is touched, and only when
+/// koto lists no decision in it: a write that recorded something before it
+/// failed keeps its anchor. Two guards keep an answer from being lost: the
+/// empty listing here, and `koto session cleanup` without `--force`, which
+/// refuses a session holding a question, its answer or a pass-up even if one
+/// lands between the two calls. Returns whether the anchor was removed. A failed
+/// read or removal leaves the anchor as it is, open and empty, which the next
+/// command in the harness session reuses.
+pub fn discard_unused(r: &Resolved) -> bool {
+    if !r.opened || r.how != How::Anchor {
+        return false;
+    }
+    let Ok(listed) = koto::run(&["decisions", "list", "--format=v1", "--", &r.name]) else {
+        return false;
+    };
+    let empty = listed
+        .get("decisions")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty);
+    empty && koto::run_raw(&["session", "cleanup", "--", &r.name]).is_ok()
 }
 
 /// The live workflow sessions holding a held-by link to `anchor`.
@@ -179,6 +217,7 @@ pub fn for_write(given: Option<&str>, avoid: Option<&str>) -> Result<Resolved, F
         return Ok(Resolved {
             name: g.to_string(),
             how: How::Given,
+            opened: false,
         });
     }
     let id = harness_id().ok_or_else(no_harness)?;
@@ -189,13 +228,16 @@ pub fn for_write(given: Option<&str>, avoid: Option<&str>) -> Result<Resolved, F
                 return Ok(Resolved {
                     name: one.clone(),
                     how: How::Driven,
+                    opened: false,
                 });
             }
         }
     }
+    let (name, opened) = open_anchor(&id)?;
     Ok(Resolved {
-        name: open_anchor(&id)?,
+        name,
         how: How::Anchor,
+        opened,
     })
 }
 
@@ -218,6 +260,7 @@ pub fn for_read(given: Option<&str>) -> Result<Option<Resolved>, Failure> {
         return Ok(Some(Resolved {
             name: g.to_string(),
             how: How::Given,
+            opened: false,
         }));
     }
     let Some(id) = harness_id() else {
@@ -231,11 +274,13 @@ pub fn for_read(given: Option<&str>) -> Result<Option<Resolved>, Failure> {
         return Ok(Some(Resolved {
             name: one.clone(),
             how: How::Driven,
+            opened: false,
         }));
     }
     Ok(Some(Resolved {
         name: anchor,
         how: How::Anchor,
+        opened: false,
     }))
 }
 
@@ -314,23 +359,35 @@ pub fn latest_turn<R: BufRead>(mut reader: R) -> Option<String> {
     latest
 }
 
-/// Why no prompt may be opened here, or `None` when one may: the session
-/// reads as unattended (as `answer` reads it), or the record shows that no
-/// person typed the message that started the latest turn. A turn whose
-/// origin the record can't place is left to the run mode, as the guard
-/// leaves it.
+/// The latest turn of this session's own record, as the guard reads it; an
+/// unknown turn when the record or its latest turn can't be found.
+fn own_latest_turn() -> question_guard::Turn {
+    let read = || {
+        let path = own_record()?;
+        let pid = latest_turn(BufReader::with_capacity(1 << 16, File::open(&path).ok()?))?;
+        Some(question_guard::turn_from_record(
+            BufReader::with_capacity(1 << 16, File::open(&path).ok()?),
+            &pid,
+        ))
+    };
+    read().unwrap_or_else(question_guard::Turn::unknown)
+}
+
+/// Why no prompt may be opened here, or `None` when one may. It applies the
+/// guard's own rule (`question_guard::turn_allows_prompt`) to the latest turn
+/// of this session's record, with the run mode as `answer` reads it, so
+/// render and the guard agree: a person's later turn, or a turn no person
+/// typed soon after one, allows a prompt in any session, and a turn the
+/// record can't place, a dispatch brief among them, follows the run mode.
 pub fn no_person_turn() -> Option<&'static str> {
-    if run_mode() == RunMode::Unattended {
-        return Some("this session runs unattended");
-    }
-    let path = own_record()?;
-    let pid = latest_turn(BufReader::with_capacity(1 << 16, File::open(&path).ok()?))?;
-    let turn = question_guard::turn_from_record(
-        BufReader::with_capacity(1 << 16, File::open(&path).ok()?),
-        &pid,
-    );
-    (turn.origin == Origin::NotTyped)
-        .then_some("no person typed the message that started this turn")
+    let mode = match run_mode() {
+        RunMode::Unattended => question_guard::RunMode::Unattended,
+        RunMode::Attended => question_guard::RunMode::Attended,
+        RunMode::Unknown => question_guard::RunMode::Unknown,
+    };
+    let turn = own_latest_turn();
+    (!question_guard::turn_allows_prompt(&turn, mode, question_guard::wall_clock_ms()))
+        .then_some("no person has typed in this session recently enough to answer a prompt")
 }
 
 /// Refuse prompt input when no person can answer it now.
