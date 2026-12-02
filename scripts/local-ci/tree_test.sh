@@ -432,6 +432,51 @@ else fail "the remote read did not use the caller's configuration: rc $RC [$(cat
 if [ "$RC" -eq 0 ] && cmp -s "$CRLF_SRC/run.sh" "$WORKDIR/rewritten-tree/run.sh"; then
     pass "and the tree made after it still holds the committed line endings"
 else fail "the configuration the remote read kept reached the tree: rc $RC"; fi
+# git also takes settings from outside its configuration files: the user's
+# attributes file, which it reads from $XDG_CONFIG_HOME/git/attributes when
+# no setting names another, and configuration handed over in the
+# environment. None of them reaches the tree either.
+# crlf_tree <name>: prepares and clones a tree of the fixture under whatever
+# the caller has set, leaving RC.
+crlf_tree() {
+    lci_tree_resolve "$CRLF_SRC" head 2>/dev/null
+    lci_tree_prepare "$CRLF_SRC" "$CRLF_HUB" "$WORKDIR/$1-pristine.git" 2>"$WORKDIR/stderr" \
+        && lci_tree_unit "$WORKDIR/$1-pristine.git" "$WORKDIR/$1-tree" 2>>"$WORKDIR/stderr"
+    RC=$?
+}
+# crlf_kept <name> <what was set>
+crlf_kept() {
+    if [ "$RC" -eq 0 ] && cmp -s "$CRLF_SRC/run.sh" "$WORKDIR/$1-tree/run.sh"; then
+        pass "with $2 a script of the tree keeps its line endings"
+    else
+        fail "$2 reached the tested tree: rc $RC, first line [$(sed -n 1p "$WORKDIR/$1-tree/run.sh" 2>/dev/null | od -c | sed -n 1p)] [$(cat "$WORKDIR/stderr")]"
+    fi
+}
+HAD_XDG=${XDG_CONFIG_HOME+set}
+WAS_XDG=${XDG_CONFIG_HOME:-}
+mkdir -p "$WORKDIR/xdg/git"
+printf '* text eol=crlf\n' > "$WORKDIR/xdg/git/attributes"
+export XDG_CONFIG_HOME="$WORKDIR/xdg"
+crlf_tree attr
+if [ -n "$HAD_XDG" ]; then export XDG_CONFIG_HOME="$WAS_XDG"; else unset XDG_CONFIG_HOME; fi
+crlf_kept attr "an attributes file of the caller's in XDG_CONFIG_HOME"
+# A caller may have these set already; they are put back after the case.
+HAD_COUNT=${GIT_CONFIG_COUNT+set}
+WAS_COUNT=${GIT_CONFIG_COUNT:-}
+WAS_KEY=${GIT_CONFIG_KEY_0:-}
+WAS_VALUE=${GIT_CONFIG_VALUE_0:-}
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=true
+crlf_tree envcount
+if [ -n "$HAD_COUNT" ]; then
+    export GIT_CONFIG_COUNT="$WAS_COUNT" GIT_CONFIG_KEY_0="$WAS_KEY" GIT_CONFIG_VALUE_0="$WAS_VALUE"
+else
+    unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+fi
+crlf_kept envcount "core.autocrlf in the caller's GIT_CONFIG_COUNT variables"
+export GIT_CONFIG_PARAMETERS="'core.autocrlf=true'"
+crlf_tree envparams
+unset GIT_CONFIG_PARAMETERS
+crlf_kept envparams "core.autocrlf in the caller's GIT_CONFIG_PARAMETERS"
 
 echo
 echo "tree_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
