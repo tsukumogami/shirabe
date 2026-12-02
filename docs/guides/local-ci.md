@@ -172,10 +172,26 @@ local-ci: drift check: the hosted workflows and the map agree
 ```
 
 A finding is printed on standard error, the units still run, and the run
-exits 17 with the outcome `workflows-disagree`. A check that could not be
-made leaves the run `incomplete`, exit 13: it needs mikefarah `yq` v4 on your
-search path, which the units themselves don't. `--list` makes no drift check,
+exits 17 with the outcome `workflows-disagree`. `--list` makes no drift check,
 and neither does a run that selects no unit.
+
+The check reads the workflows with [mikefarah `yq`](https://github.com/mikefarah/yq)
+v4, which has to be on your search path; the units themselves don't need it.
+Without it the check is not made. The units still run, and the run is
+`incomplete`, exit 13, whatever they did, since nothing has said the hosted
+jobs run what the units declare:
+
+```text
+local-ci: drift check: not run: it exited 2: ci-coverage: yq (mikefarah v4) is not on PATH
+```
+
+Another program of the same name, such as the Python `yq` that wraps `jq`,
+reads a workflow differently and is refused the same way; the line then
+quotes the version that program reports. Install mikefarah `yq` v4
+ahead of it on your search path and run again. The record holds the same
+reason in `drift_check.reason`, with `drift_check.outcome` `not-run`. Any
+other reason the check could not be made, such as a workflow that can't be
+read, ends the same way.
 
 Besides the command each step runs, the check holds a job that runs a unit to
 what the runner does around a unit, which is nothing but a fresh clone and
@@ -455,10 +471,26 @@ changes what later units run without changing what the record says they ran.
 Your git configuration doesn't reach the tree. Both clones, and every git
 command the runner runs in the repository it made or in a unit's tree, run
 with the global and the system configuration off, so a `core.autocrlf` or a
-filter of yours changes no file a unit sees. The reads of a remote (the
-default branch, and the branch `--ref` names) are the exception: they keep
-your configuration, since they need your credential helper and URL rewrites,
-and they fetch objects without writing a file of any tree.
+filter of yours changes no file a unit sees.
+
+The reads of a remote are the exception, and keep your configuration. There
+are four: the `git ls-remote` that reads the pushed head of the tested
+branch, the `git ls-remote` that reads the default branch's name, the
+`git fetch` of the default branch's head, and with `--ref` the `git fetch` of
+the tested branch. They are the only commands that talk to a server, and
+they reach it the way your own `git fetch` does: through your credential
+helper, your `url.<base>.insteadOf` rewrites, your proxy and your
+certificates. Without those a private repository, or one you reach over SSH,
+could not be read at all, and the runner would need a token of its own, which
+it never takes.
+
+None of the four can change what is tested. They write objects and one ref
+into a repository with no work tree, so no file is checked out and no
+line-ending, filter or attributes setting has anything to act on. An object
+is named by its content, the commits are then read back by id, and the report
+and the record give those ids (`commit`, `default_commit`, `merge_commit`).
+What your configuration does decide is which server answers for the URL the
+report prints: a rewrite of yours is followed, as it is when you push.
 
 ### What a record is evidence of
 

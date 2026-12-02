@@ -300,10 +300,17 @@ lci_tree_repository() {
 # a unit has written to: such a tree is removed, not reused.
 #
 # The two clones run through lci_tree_clone, under the same two settings. The
-# three reads of a remote (the default branch's name and head, and the tested
-# branch with --ref) are the exception and keep the caller's configuration:
-# they need its credential helper and URL rewrites to reach the remote at
-# all, and they write objects only, never a file of a tree.
+# reads of a remote are the exception and keep the caller's configuration:
+# the ls-remote of the tested branch's pushed head (lci_tree_remote_head), the
+# ls-remote of the default branch's name, the fetch of the default branch's
+# head, and with --ref the fetch of the tested branch. They are the only
+# commands that talk to a server, and they need the caller's credential
+# helper, URL rewrites, proxy and certificates to reach a private repository
+# at all; the runner takes no token of its own. They can't change what is
+# tested: each writes objects and one ref into a repository with no work
+# tree, so nothing is checked out under the caller's settings, an object is
+# named by its content, and the commits are read back by id afterwards. The
+# caller's configuration decides only which server answers for the URL.
 lci_tree_git() {
     local dir=$1
     shift
