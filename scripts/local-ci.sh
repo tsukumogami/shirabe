@@ -129,18 +129,19 @@
 #   its list of allowed actions come from the checkout the runner is started
 #   from: started from the checkout of the commit under test, they are that
 #   commit's, and only the recorded runner commit shows it. A unit that
-#   passes here
-#   stands for a hosted job only while that job runs what the unit declares,
-#   and a commit can edit a workflow step and leave the map alone. The report
-#   says whether the two agree. Only a declared unit's disagreement is a
-#   finding: what the check finds in a hosted job that runs no unit is not
-#   covered, and the report gives its count and nothing fails. A finding is
-#   printed on stderr and the run exits 17 once its units have run; a check that could not be made (no
+#   passes here stands for a hosted job only while that job runs what the
+#   unit declares, and a commit can edit a workflow step and leave the map
+#   alone. The report says whether the two agree. Three things are findings:
+#   a disagreement that names a declared unit or a unit's job, a unit the
+#   default branch's map declares and the merged tree's map does not, and a
+#   `hosted_only` entry whose reason is off the fixed list. What the check
+#   finds in a hosted job that runs no unit is not covered: the report gives
+#   its count and nothing fails. A finding is printed on stderr and the run
+#   exits 17 once its units have run; a check that could not be made (no
 #   mikefarah yq v4 on PATH, a workflow that can't be read) leaves the run
 #   incomplete, exit 13. --list makes no drift check, and neither does a run
 #   where no unit is declared, by the merged map or by the default branch's.
-#   The check is given the default branch's map as well: a unit it declares
-#   and the merged tree's map does not is a finding, so a commit can't take a
+#   The check is given the default branch's map so a commit can't take a
 #   unit out of what is declared and leave its hosted job not covered.
 #
 # A unit's environment:
