@@ -197,12 +197,13 @@ other reason the check could not be made, such as a workflow that can't be
 read, ends the same way.
 
 Besides the command each step runs, the check holds a job that runs a unit to
-what the runner does around a unit, which is nothing but a fresh clone and
-the pinned tools:
+what the runner does around a unit, which is a fresh clone, the pinned tools
+and the unit's own setup:
 
-- a command before the unit's step is a finding, a `local_ci.setup` entry
-  included. The runner accepts `local_ci.setup` in a map and runs none of it,
-  so a job whose unit needs a setup command is hosted-only for now;
+- the `run:` steps before the unit's step are the unit's `setup`, the same
+  commands in the same order. A step there that the unit doesn't declare, a
+  setup command the job leaves out, and a setup command anywhere but before
+  its unit are findings;
 - a job runs one unit. A second unit in the same job starts from what the
   first left, and here each starts fresh;
 - before the unit's step, a `uses:` step is `actions/checkout` or
@@ -367,9 +368,13 @@ and git versions on the unit's search path, and the record keeps them as
 A tool entry may carry a `sha256`. The runner checks its shape and compares
 it between the two sides, and doesn't use it for anything else yet.
 
-`local_ci.setup` lists commands a hosted job runs to prepare itself. The
-runner doesn't read it and doesn't run them, which is why
-[the drift check](#the-drift-check) reports one that runs before a unit.
+A unit's `setup` lists what its hosted job runs before it: a build, an
+install script. Each entry is one call of a script in the repository with its
+arguments. The runner starts them in order in the unit's own clone, under the
+unit's environment, before the unit, so what they leave is there for that unit
+and for no other. A setup command that fails leaves the unit not run, with the
+command named, and the run exits 13. A unit with setup pays for it on every
+run. A map-wide `local_ci.setup` is refused: setup belongs to a unit.
 
 ### Containers
 

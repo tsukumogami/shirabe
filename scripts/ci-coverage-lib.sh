@@ -88,11 +88,10 @@
 #          "units": [{"id", "run", "class", "reason", "paths", "tools",
 #                     "env", "container", "tree_only", "sliced_by"}...],
 #          "tools": {...}, "env": {...},
-#          "hosted_only": [{"n", "match", "reason"}...],
-#          "setup": [[<argument>...]...]}
-#       A unit with no `class` has "linux-bound". `setup` is the map's
-#       `local_ci.setup`: commands a hosted job runs to prepare itself, which
-#       are no unit. Returns 2, with the reason on stderr and nothing on
+#          "hosted_only": [{"n", "match", "reason"}...]}
+#       A unit with no `class` has "linux-bound", and each unit carries its
+#       `setup`, the commands its job runs before it, [] when it declares
+#       none. Returns 2, with the reason on stderr and nothing on
 #       stdout, for a map that is missing, malformed or breaks a field rule.
 #
 #   ccov_workflows_load <root> <out file> <workflow file>...
@@ -123,7 +122,7 @@
 #          "env": [{"name", "value", "from"}...]}
 #       with `kind` "command" or "inline", `why` saying what makes it
 #       inline, `unit` the id of the unit whose `run` equals `argv` or null,
-#       `setup` whether `argv` is a setup entry, `near` a unit that names
+#       `setup` whether `argv` is a setup command of some unit, `near` a unit that names
 #       the same script with other arguments, and `shell_from` the level
 #       the shell came from, null with no shell. Returns 2, with the
 #       reason on stderr, for a workflow whose jobs or steps aren't shaped
@@ -181,12 +180,6 @@ def hosted_only_ok:
                  "the map: hosted_only entry \($n): match is not {\"run\": [<argument>...]}, {\"uses\": \"<workflow>\"} or {\"workflow\": \"<path>\", \"job\": \"<id>\"}")
           | {n: $n, match, reason})
   end;
-def setup_ok:
-  if (has("local_ci") | not) or (.local_ci | has("setup") | not) then []
-  else need((.local_ci.setup | type) == "array" and (.local_ci.setup | all(cmd_shape));
-            "the map: local_ci.setup is not an array of non-empty argument arrays")
-    | .local_ci.setup
-  end;
 try (
   . as $map
   | side_units("the map") as $units
@@ -194,7 +187,7 @@ try (
   | tools_pinned($units; $tools)
   | ((if has("local_ci") then .local_ci else {} end) | local_ci_ok("the map")) as $lc
   | {declared: has("coverage"), units: $units, tools: $tools, env: ($lc.env // {}),
-     hosted_only: hosted_only_ok, setup: setup_ok}
+     hosted_only: hosted_only_ok}
 ) catch {error: (if type == "string" then . else tostring end)}
 '
 
@@ -463,7 +456,7 @@ def shaped($wf):
         | . as $s
         | if .kind == "command" then
             . + {unit: (first($cov.units[] | select((.run | norm) == $s.argv) | .id) // null),
-                 setup: any($cov.setup[]; norm == $s.argv)}
+                 setup: any($cov.units[].setup[]; norm == $s.argv)}
             | . + {near: (if .unit == null and (.setup | not)
                           then (first($cov.units[] | select((.run | norm)[0] == $s.argv[0]) | .id) // null)
                           else null end)}

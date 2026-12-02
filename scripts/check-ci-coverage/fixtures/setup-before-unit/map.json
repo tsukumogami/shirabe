@@ -7,6 +7,5 @@
      "run": ["scripts/lint.sh", "--all"],
      "class": "neutral",
      "reason": "Reads source text only."}
-  ],
-  "local_ci": {"setup": [["scripts/install.sh"]]}
+  ]
 }

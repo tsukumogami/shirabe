@@ -183,16 +183,16 @@ them to the field rules below. The rules for each field's shape are defined once
 `max_procs` come from `skills/work-on/scripts/verification-lib.sh`, which gives a command of
 the gate the same ones.
 
-Four fields are reserved: `tree_only`, `sliced_by`, a tool's `sha256` and `local_ci.setup`.
-Each is checked for its shape (`local_ci.setup` by the drift check, the other three by
-`units.sh`), and the runner doesn't act on any of them yet. They record what a later reader
+Three fields are reserved: `tree_only`, `sliced_by` and a tool's `sha256`.
+Each is checked for its shape by `units.sh`, and the runner doesn't act on any of them yet. `local_ci.setup`, reserved in an earlier form of these sections, is refused:
+setup belongs to a unit, in its own `setup` field. The reserved fields record what a later reader
 needs, and a map can carry them now. A reserved field is still part of a unit's definition:
 a commit that changes a unit's `tree_only` or `sliced_by`, or the `sha256` of a tool the
 unit names, changes the unit, and the runner reports it as it reports any other changed
 field. So is a key the runner doesn't know at all: it is kept as the map writes it and
 compared between the two sides.
 
-The gate reads none of the four. A map that carries them selects the same commands and
+The gate reads none of these sections. A map that carries them selects the same commands and
 settles on the same verdict as the same map without them, and a supervisor installed before
 they existed keeps reading the file: the schema string stays `shirabe-verification-map/v1`.
 `skills/work-on/scripts/verification-map-sections_test.sh` holds the supervisor to that.
@@ -211,6 +211,7 @@ arguments.
 |-------|------|---------|---------|
 | `id` | string | required | The unit's name: letters, digits, dots, underscores and dashes, starting with a letter or digit. No two units share one. |
 | `run` | array of strings | required | The argv, started from the repository root with no shell. `run[0]` is a script in the repository. No element holds a control character. |
+| `setup` | array of argument arrays | `[]` | What the unit's hosted job runs before the unit: each entry one call of a script in the repository, written as a path under its root, with its arguments. The runner starts them in order, in the unit's own clone and under the unit's environment, before the unit. A setup command that fails leaves the unit not run, with the command named. A unit with setup pays for it on every run of the unit, since nothing is shared between clones but the shared build directory. |
 | `class` | string | `linux-bound` | Which platforms a run has to cover; one of the three classes below. |
 | `reason` | string | absent | Why the class is right. A `neutral` unit must give one that isn't empty. |
 | `tools` | array of names | `[]` | The entries of the map's `tools` section the unit needs. Each name must be pinned there. A unit whose tool is missing or at another version is not run. |
@@ -307,7 +308,10 @@ the path. With no map on the default branch, the commit's own tools are used.
 | `repository` | string (`owner/name`) | The GitHub repository the map is for. The runner merges the tested commit with the default branch of the repository the invoking checkout pushes to, read from its remote's push URL, and this field confirms it: a run stops when the default branch's map or the tested commit's names another repository, or when neither names one. |
 | `env` | object | Variables every unit sees: names to one-line strings. Neither it nor a unit's `env` may set `PATH`, `HOME`, `TMPDIR`, `BASH_ENV`, `ENV`, or a name starting `LD_` or `DYLD_`. |
 | `min_free_gb` | integer | The free disk a run needs before it clones anything, in whole gigabytes from 0 to 100000. `5` when absent. The invoking checkout's working copy can raise the figure for a run and never lower it; the run's record says where the figure came from, as one of `default-branch`, `tested-commit`, `runner-default` and `working-copy`. |
-| `setup` | array of argument arrays | Reserved: checked by the drift check, not read by the runner. Commands a hosted job runs to prepare itself that are no check, an install script for example. The local runner doesn't run them. The drift check accepts a step that runs one after the job's unit, or in a job that has a `hosted_only` entry, and reports one that runs before a unit: until the runner runs setup entries, the hosted unit would start from more than the local one does. |
+
+A map that sets `local_ci.setup` is refused. Setup is a unit's own field: units run in
+separate fresh clones, so a run-wide list would repeat for every unit or leak from one into
+the next.
 
 ### What the drift check holds
 
@@ -319,7 +323,7 @@ is a finding.
 
 1. A job a `hosted_only` entry matches is accounted for and read no further.
 2. In any other job, every `run:` step is one command whose first word is a repository
-   script, and that command is a unit's `run` or a `local_ci.setup` entry. A multi-line
+   script, and that command is a unit's `run` or a command of that unit's `setup`. A multi-line
    step, a step the shell would have to interpret, and a command that starts with anything
    else are findings. A step that runs a unit runs it as the unit declares it:
    - every variable the workflow's, the job's or the step's `env` sets for the step is in
@@ -344,8 +348,10 @@ is a finding.
      are not read;
    - the job runs one unit. The runner starts each unit from a fresh clone, and a second
      unit in the same job starts from what the first left;
-   - no `local_ci.setup` command runs before the unit's step. The runner runs no setup
-     entry, so the local unit starts from the checkout alone;
+   - the `run:` steps before the unit's step are exactly the unit's `setup`, the same
+     commands in the same order, which the runner starts in the unit's clone before the
+     unit. A step there that the unit doesn't declare, a setup command the job leaves out,
+     and a setup command anywhere but before its unit are findings;
    - before the unit's step, every `uses:` step is on the list below, with no `with` key
      the list does not name. A step after the unit's is not held to the list.
 

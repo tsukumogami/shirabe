@@ -5,8 +5,8 @@
   "coverage": [
     {"id": "lint",
      "run": ["scripts/lint.sh", "--all"],
+     "setup": [["scripts/install.sh"]],
      "class": "neutral",
      "reason": "Reads source text only."}
-  ],
-  "local_ci": {"setup": [["scripts/install.sh"]]}
+  ]
 }

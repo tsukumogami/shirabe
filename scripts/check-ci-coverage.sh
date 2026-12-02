@@ -33,7 +33,7 @@
 #      further.
 #   2  In any other job, every `run:` step is one command whose first word
 #      is a repository script, and that command is a unit's `run` or a
-#      `local_ci.setup` entry. A multi-line step, a step the shell would
+#      command of that unit's `setup`. A multi-line step, a step the shell would
 #      have to interpret, a command that starts with anything else, and a
 #      script run with arguments no unit declares are findings. So is a job
 #      that calls a reusable workflow no `hosted_only` entry names, and a
@@ -54,10 +54,12 @@
 #      uses a local action (`uses: ./...`) is a finding: the steps inside it
 #      are not read. A job that runs no unit at all (steps that are all
 #      `uses:`, or setup commands alone) has a `hosted_only` entry.
-#      A job that runs a unit runs one unit, and nothing before it but the
-#      listed actions: a `local_ci.setup` command before the unit's step is
-#      a finding, since the runner starts a unit from a fresh checkout and
-#      runs no setup entry, and so is a second unit in the same job. Before
+#      A job that runs a unit runs one unit, and before it exactly the
+#      unit's `setup`: the same commands in the same order, which the runner
+#      starts in the unit's clone before the unit. Any other `run:` step
+#      before the unit, a setup command the job leaves out, and a setup
+#      command anywhere but before its unit are findings, and so is a second
+#      unit in the same job. Before
 #      the unit's step a `uses:` step is `actions/checkout`, given no key
 #      but `fetch-depth`, `persist-credentials` and `show-progress`, or
 #      `actions/setup-<tool>`, given no key but the one naming its version.
@@ -162,6 +164,7 @@ FINDINGS_JQ='
 def cmd: map(if test("^[A-Za-z0-9_./:=@%+,-]+$") then . else tojson end) | join(" ");
 def step_name: if .name != null then "step \(.name | tojson)" else "step \(.n)" end;
 def list: if . == null then "none" else tojson end;
+def norm: if length > 0 then [(.[0] | ltrimstr("./"))] + .[1:] else . end;
 ($m[0]) as $model
 | $model.map as $map
 | ($reasons | split(" ")) as $fixed
@@ -224,15 +227,19 @@ def list: if . == null then "none" else tojson end;
         | (if ($ids | length) > 1 then
              "rule 2: \($at): runs more than one unit (\($ids | join(", "))); the runner starts each unit from a fresh checkout, and here a later one starts from what an earlier one left"
            else empty end),
-          # A setup command before a unit. The runner accepts local_ci.setup
-          # in a map and runs none of its entries, so until it does, a job
-          # whose unit needs one is hosted-only.
-          # A setup command that sets a working directory is left to the
-          # working-directory finding below, which every such step gets.
-          ($j.steps[] | select(.kind == "command" and .setup and (.workdir | not)) | . as $s
-           | (first($us[] | select(.n > $s.n)) // null) as $u
-           | select($u != null)
-           | "rule 2: \($at): \($s | step_name) runs \($s.argv | cmd) before unit \($u.unit), and the runner runs no local_ci.setup entry: the unit starts there from the checkout alone, without what this step leaves"),
+          # The `run:` steps before the unit are the unit`s setup, the same
+          # commands in the same order: the runner starts those, and nothing
+          # else, in the unit`s clone before the unit. A step there that sets
+          # a working directory is left to the working-directory finding
+          # below, and an inline step to its own.
+          ($us[0] as $u
+           | ($map.units[] | select(.id == $u.unit) | .setup | map(norm)) as $exp
+           | [$j.steps[] | select(.n < $u.n)] as $before
+           | ($before | to_entries[] | .key as $k | .value as $s
+              | select($s.kind == "command" and ($s.workdir | not) and $exp[$k] != $s.argv)
+              | "rule 2: \($at): \($s | step_name) runs \($s.argv | cmd) before unit \($u.unit), and unit \($u.unit) declares \(if $exp[$k] == null then "no setup command at that place" else "the setup command " + ($exp[$k] | cmd) + " there" end): what a job runs before a unit is the setup the unit declares, in the same order, or the local run starts the unit from something else"),
+             (range(($before | length); ($exp | length)) as $k
+              | "rule 2: \($at): unit \($u.unit) declares the setup command \($exp[$k] | cmd), and the job does not run it before the unit: the local run prepares the unit with it and the hosted one does not")),
           # An action before a unit that is not on the list, or a listed one
           # given a key that is not. A local action is reported above.
           ($j.uses_steps[] | select(.uses | startswith("./") | not) | . as $a
@@ -282,11 +289,19 @@ def list: if . == null then "none" else tojson end;
           ($declared | to_entries[] | . as $d
            | select(any($s.env[]; .name == $d.key) | not)
            | "rule 2: \($at): \($s | step_name) runs unit \($u.id), which declares \($d.key)=\($d.value) in \(if ($u.env | has($d.key)) then "its env" else "local_ci.env" end), and no workflow, job or step env sets \($d.key) for the step")),
-       (.steps[]
+       # $first is the step of the job that runs its unit. A command before
+       # it is held to the unit`s setup above, so it is not reported again
+       # here.
+       (([.steps[] | select(.unit != null) | .n] | .[0]) as $first
+        | (.steps | all(.kind == "command" and .setup and (.workdir | not))) as $only_setup
+        | .steps[]
         | if .kind == "inline" then
             "rule 2: \($at): \(step_name) is an inline step (\(.why)), not one call of a repository script: \(.text | .[0:120])"
           elif .workdir then
             "rule 2: \($at): \(step_name) sets a working directory for \(.argv | cmd); a unit runs from the root of the repository"
+          elif .unit != null or ($first != null and .n < $first) or $only_setup then empty
+          elif .setup then
+            "rule 2: \($at): \(step_name) runs \(.argv | cmd), a setup command of a unit, where it is not before that unit: a setup command runs before the unit that declares it and nowhere else"
           elif .unit == null and (.setup | not) then
             if .near != null then
               (.near as $n | $map.units[] | select(.id == $n) | .run | cmd) as $declared

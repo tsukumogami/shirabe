@@ -71,7 +71,11 @@
 #   tested commit's names another repository, and when neither names one. Its
 #   `coverage` section declares the units: each an `id`, a `run` argument
 #   array, a `class`, and optionally `paths`, `timeout_secs`, `max_procs`,
-#   `reason` (why the class is right), `tools`, `env` and `container`.
+#   `reason` (why the class is right), `tools`, `env`, `container` and
+#   `setup`. A unit's `setup` is what its hosted job runs before it: argument
+#   arrays, each one call of a script of the tree, started in order in the
+#   unit's own clone and under the unit's environment before the unit. A
+#   setup command that fails leaves the unit not run, with the command named.
 #   The units are those the default branch's map declares, together with any
 #   the tested commit adds. A unit both sides declare is taken from the
 #   default branch's side, so a commit can't remove or weaken the unit that
@@ -852,7 +856,7 @@ SELECTED=$(jq -cn --argjson u "$UNITS" --argjson every "$EVERY" --argjson by "$B
        | . as $unit
        | ($every.invocations[] | select(.id == $unit.id)) as $row
        | {id: $unit.id, class: $unit.class, argv: $row.argv, timeout_secs: $row.timeout_secs, max_procs: $row.max_procs,
-          tools: $unit.tools, env: $unit.env, container: $unit.container,
+          tools: $unit.tools, env: $unit.env, container: $unit.container, setup: $unit.setup,
           changed: (if ($unit.changed | length) == 0 then null else $unit.changed end),
           changed_reason: (if ($unit.changed | length) == 0 then ""
                            else "definition changed by the tested commit: "
@@ -920,6 +924,8 @@ $s
 | need((.[$i].id | line) and (.[$i].id | test("^[A-Za-z0-9][A-Za-z0-9._-]*$")); "id")
 | need(.[$i].class == "neutral" or .[$i].class == "per-platform" or .[$i].class == "linux-bound"; "class")
 | need((.[$i].argv | type) == "array" and (.[$i].argv | length) > 0 and (.[$i].argv | all(line)); "argv")
+| need((.[$i].setup | type) == "array"
+       and (.[$i].setup | all(type == "array" and length > 0 and all(line) and .[0] != "")); "setup")
 | need((.[$i].timeout_secs | type) == "number" and .[$i].timeout_secs >= 1 and .[$i].timeout_secs == (.[$i].timeout_secs | floor); "timeout_secs")
 | need((.[$i].max_procs | type) == "number" and .[$i].max_procs >= 1 and .[$i].max_procs == (.[$i].max_procs | floor); "max_procs")
 | need(.[$i].container == null
@@ -930,16 +936,23 @@ $s
 | need((.[$i].changed_reason | type) == "string"; "changed_reason")
 | .[$i].id, .[$i].class, .[$i].timeout_secs, .[$i].max_procs, (.[$i].container // ""),
   (.[$i].env | tojson), (.[$i].changed | tojson), (.[$i].changed_reason | gsub("[[:cntrl:]]"; "?")),
-  (.[$i].tools | length), .[$i].tools[], (.[$i].argv | length), .[$i].argv[], "end-of-unit"
+  (.[$i].tools | length), .[$i].tools[], (.[$i].argv | length), .[$i].argv[],
+  (.[$i].setup | length), (.[$i].setup[] | length, .[]), "end-of-unit"
 '
 U_ID=""; U_CLASS=""; U_LIMIT=""; U_MAXP=""; U_IMAGE=""; U_ENV=""; U_CHANGED=""; U_WHY=""
 U_TOOLS=()
 U_ARGV=()
+# The unit's setup commands: how many words each one has, and every word of
+# all of them in order.
+U_SETUP_LENS=()
+U_SETUP_WORDS=()
 unit_read() {
-    local out rest n
+    local out rest n count k
     U_ID=""; U_CLASS=""; U_LIMIT=""; U_MAXP=""; U_IMAGE=""; U_ENV=""; U_CHANGED=""; U_WHY=""
     U_TOOLS=()
     U_ARGV=()
+    U_SETUP_LENS=()
+    U_SETUP_WORDS=()
     if ! out=$(jq -rn --argjson s "$SELECTED" --argjson i "$1" "$UNIT_READ_JQ" 2>/dev/null) || [ -z "$out" ]; then
         return 1
     fi
@@ -961,6 +974,18 @@ unit_read() {
     case "$n" in ""|0|*[!0-9]*) return 1 ;; esac
     while [ "${#U_ARGV[@]}" -lt "$n" ]; do
         U_ARGV[${#U_ARGV[@]}]=${rest%%$'\n'*}; rest=${rest#*$'\n'}
+    done
+    count=${rest%%$'\n'*}; rest=${rest#*$'\n'}
+    case "$count" in ""|*[!0-9]*) return 1 ;; esac
+    while [ "${#U_SETUP_LENS[@]}" -lt "$count" ]; do
+        n=${rest%%$'\n'*}; rest=${rest#*$'\n'}
+        case "$n" in ""|0|*[!0-9]*) return 1 ;; esac
+        U_SETUP_LENS[${#U_SETUP_LENS[@]}]=$n
+        k=0
+        while [ "$k" -lt "$n" ]; do
+            U_SETUP_WORDS[${#U_SETUP_WORDS[@]}]=${rest%%$'\n'*}; rest=${rest#*$'\n'}
+            k=$((k + 1))
+        done
     done
     # The closing line: without it the output stopped short of a field.
     [ "${rest%%$'\n'*}" = end-of-unit ] || return 1
@@ -1216,12 +1241,32 @@ probe_tools() {
     unit_dir_remove
 }
 
+# unit_exec <timeout> <max procs> <log> <image or empty> <command>...: starts
+# one command of a unit, its setup or the unit itself, from the tested tree
+# under the unit's mask, and leaves verification_exec's variables. The array
+# is started as the map gives it: a script path stays relative, as the hosted
+# step writes it.
+unit_exec() {
+    local limit=$1 maxp=$2 log=$3 image=$4 was_mask
+    shift 4
+    cd "$TREE" || { echo "local-ci: the tested tree is gone" >&2; exit 2; }
+    was_mask=$(umask)
+    umask "$LCI_ENV_MASK"
+    verification_exec "$limit" "$maxp" "$log" "$@"
+    umask "$was_mask"
+    cd / || exit 2
+    # Stopping the runtime's client doesn't stop the container.
+    if [ -n "$image" ] && { [ "$VL_TIMED_OUT" = true ] || [ "$VL_RUNAWAY" = true ]; }; then
+        container_stop
+    fi
+}
+
 # run_unit <index> <shown id> <class>: runs the unit from the tested tree
-# with exactly its `run` array, under its stated environment, and prints its
-# line.
+# with exactly its `run` array, under its stated environment, after its setup
+# commands, and prints its line.
 run_unit() {
-    local i=$1 shown=$2 class=$3 limit=$U_LIMIT maxp=$U_MAXP log reason image=$U_IMAGE tool e was_mask unmet n
-    local argv cmd
+    local i=$1 shown=$2 class=$3 limit=$U_LIMIT maxp=$U_MAXP log reason image=$U_IMAGE tool e unmet n
+    local argv cmd setup setup_shown setup_log len word k
     # Every field is the one unit_read left, read and checked together.
     argv=("${U_ARGV[@]}")
     log="$RUNNER_DIR/logs/$i.log"
@@ -1278,7 +1323,7 @@ run_unit() {
                 *) cmd+=(--env "$e") ;;
             esac
         done
-        cmd+=("$image" "${argv[@]}")
+        cmd+=("$image")
     else
         # By index: an empty array can't be expanded under `set -u` on bash 3.2.
         n=0
@@ -1302,25 +1347,59 @@ run_unit() {
             not_run "$shown" "$class" "could not start: $(printf '%s' "${argv[0]}" | lci_tree_printable) is not an executable program in the tested tree or on the unit's search path"
             return
         fi
-        cmd=(/usr/bin/env -i "${LCI_ENV[@]}" "${argv[@]}")
+        cmd=(/usr/bin/env -i "${LCI_ENV[@]}")
     fi
 
-    echo "local-ci: running $shown" >&2
-    # From the tested tree, with the array as the map gives it: a script path
-    # stays relative, as the hosted step writes it.
-    cd "$TREE" || { echo "local-ci: the tested tree is gone" >&2; exit 2; }
-    was_mask=$(umask)
-    umask "$LCI_ENV_MASK"
-    verification_exec "$limit" "$maxp" "$log" "${cmd[@]}"
-    umask "$was_mask"
-    cd / || exit 2
-    if [ -n "$image" ]; then
-        # Stopping the runtime's client doesn't stop the container.
-        if [ "$VL_TIMED_OUT" = true ] || [ "$VL_RUNAWAY" = true ]; then
-            container_stop
+    # The unit's setup: the commands its hosted job runs before it, each a
+    # script of the tested tree, started here the way the unit is, in the
+    # unit's own clone and under the unit's own environment, in the order the
+    # map gives them. What one leaves (a built binary, a tool installed under
+    # the unit's HOME) is there for the next and for the unit, and for no
+    # other unit. A setup command that fails leaves the unit not run: the
+    # check never started, so it neither passed nor failed.
+    n=0
+    word=0
+    while [ "$n" -lt "${#U_SETUP_LENS[@]}" ]; do
+        len=${U_SETUP_LENS[$n]}
+        setup=()
+        k=0
+        while [ "$k" -lt "$len" ]; do
+            setup[$k]=${U_SETUP_WORDS[$((word + k))]}
+            k=$((k + 1))
+        done
+        word=$((word + len))
+        n=$((n + 1))
+        setup_shown=$(printf '%s ' "${setup[@]}" | lci_tree_printable)
+        setup_shown=${setup_shown% }
+        if [ -z "$image" ] && ! verification_exec_resolve "$TREE" "${setup[0]}" >/dev/null; then
+            not_run "$shown" "$class" "its setup could not start: $(printf '%s' "${setup[0]}" | lci_tree_printable) is not an executable script in the tested tree"
+            return
+        fi
+        echo "local-ci: running the setup of $shown: $setup_shown" >&2
+        setup_log="$RUNNER_DIR/logs/$i.setup-$n.log"
+        unit_exec "$limit" "$maxp" "$setup_log" "$image" "${cmd[@]}" "${setup[@]}"
+        if [ "$VL_TIMED_OUT" = true ]; then
+            reason="timed out after ${limit}s"
+        elif [ "$VL_RUNAWAY" = true ]; then
+            reason="stopped: more than $maxp processes"
+        elif [ "$VL_STATUS" -ne 0 ]; then
+            reason="exit status $VL_STATUS"
+        else
+            continue
         fi
         CONTAINER=""
-    fi
+        not_run "$shown" "$class" "its setup failed, so the unit was not started: $setup_shown ($reason)"
+        {
+            echo "--- $shown: the last $FAILED_LOG_LINES lines its setup printed"
+            tail -n "$FAILED_LOG_LINES" "$setup_log"
+            echo "--- $shown: end of output"
+        } >&2
+        return
+    done
+
+    echo "local-ci: running $shown" >&2
+    unit_exec "$limit" "$maxp" "$log" "$image" "${cmd[@]}" "${argv[@]}"
+    CONTAINER=""
     if [ "$VL_TIMED_OUT" = true ]; then
         reason="timed out after ${limit}s"
     elif [ "$VL_RUNAWAY" = true ]; then

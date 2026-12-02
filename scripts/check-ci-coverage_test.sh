@@ -11,7 +11,9 @@
 # every job, not from the tree).
 #
 # Passing cases (exit 0):
-#   agree                  one job, one unit, one setup command after it
+#   agree                  one job, one unit, and before it the unit's one
+#                          setup command
+#   setup-ordered          a unit's two setup commands, in the map's order
 #   renamed-job            agree's map, the job's id and name changed
 #   hosted-only-inline     a hosted_only job holding inline steps on macOS
 #   no-class               a unit with no class, on a Linux job
@@ -58,7 +60,11 @@
 #   setup-no-version       a setup action with no `-version` key
 #   setup-version-file     a setup action that reads its version from a file
 #   matrix-expression      a matrix written as one expression
-#   setup-before-unit      a local_ci.setup command before the unit's step
+#   setup-before-unit      a command before the unit's step that the unit does
+#                          not declare as setup
+#   setup-missing          a setup command the unit declares and the job omits
+#   setup-out-of-order     the unit's setup commands in another order
+#   setup-after-unit       a unit's setup command after another unit
 #   two-units-job          one job that runs two units
 #   uses-unlisted-installer, uses-codegen
 #                          an action off the list before the unit's step
@@ -284,11 +290,59 @@ expect_pass runner-exempt-labels
 
 # --- the check: what a job does around its unit ------------------------------
 
-# The runner starts a unit from a fresh checkout and runs no local_ci.setup
-# entry, so a command a hosted job runs before its unit is a finding, and so is
-# a job that runs two units: the second starts from what the first left.
-expect_finding setup-before-unit "rule 2" "job lint" "step 2" "scripts/install.sh" "before unit lint" "local_ci.setup"
+# The runner starts a unit from a fresh checkout and runs the setup the unit
+# declares before it, so a command a hosted job runs before its unit that is
+# not that setup is a finding, and so is a job that runs two units: the second
+# starts from what the first left.
+expect_finding setup-before-unit "rule 2" "job lint" "step 2" "scripts/install.sh" "before unit lint" "declares no setup command at that place"
 expect_finding two-units-job "rule 2" "job checks" "more than one unit" "lint" "test"
+
+# --- the check: a unit's setup -----------------------------------------------
+
+# The steps before a unit are exactly the unit's setup, in the map's order.
+expect_pass setup-ordered
+expect_finding setup-missing "rule 2" "job lint" "unit lint declares the setup command scripts/install.sh" "does not run it before the unit"
+expect_finding setup-out-of-order "rule 2" "job lint" 'step "Build"' "scripts/extra.sh before unit lint" "declares the setup command scripts/install.sh --tools there"
+expect_finding setup-out-of-order "rule 2" "job lint" 'step "Install the tools"' "scripts/install.sh --tools before unit lint" "declares the setup command scripts/extra.sh there"
+# A setup command is the setup of the unit that declares it: after a unit, or
+# before another one, it is a finding.
+expect_finding setup-after-unit "rule 2" "job lint" 'step "Install"' "a setup command of a unit" "not before that unit"
+# A hosted job with a step before its unit that the unit does not declare: one
+# more command than the setup holds.
+ROOT=$(build setup-ordered)
+cat > "$ROOT/.github/workflows/ci.yml" <<'EOF'
+name: CI
+on:
+  pull_request:
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/install.sh --tools
+      - run: scripts/extra.sh
+      - name: Warm the cache
+        run: scripts/test.sh --warm
+      - name: Lint
+        run: scripts/lint.sh --all
+EOF
+RC=0
+OUT=$("$BASH_BIN" "$CHECK" --root "$ROOT" 2>/dev/null) || RC=$?
+case "$RC:$OUT" in
+    1:*'step "Warm the cache" runs scripts/test.sh --warm before unit lint'*"declares no setup command at that place"*)
+        pass "a hosted job with an undeclared step after the unit's setup and before the unit is reported" ;;
+    *) fail "an undeclared earlier step: exit $RC: $OUT" ;;
+esac
+# The map's own setup list is gone: a unit declares its setup.
+ROOT=$(build agree)
+jq '.local_ci.setup = [["scripts/install.sh"]]' "$FIXTURES/agree/map.json" > "$ROOT/.claude/shirabe-extensions/verification-map.json"
+RC=0
+OUT=$("$BASH_BIN" "$CHECK" --root "$ROOT" 2>&1) || RC=$?
+case "$RC:$OUT" in
+    2:*"local_ci.setup is not read: a unit declares its own setup"*) pass "local_ci.setup is refused, naming a unit's setup" ;;
+    *) fail "local_ci.setup: exit $RC: $OUT" ;;
+esac
+
 # A job that runs a unit uses only the listed actions before it, and gives
 # them only the listed `with` keys.
 expect_finding uses-unlisted-installer "rule 2" "job lint" "step 2" "example/install-tool@v1" "before unit lint" "not one of the actions"
@@ -333,7 +387,8 @@ for name in uncovered-script unit-not-run neutral-macos per-platform-no-macos \
     shell-workflow-default shell-step-over-default container-job container-differs \
     container-unit-only services-job local-action setup-no-version setup-version-file \
     matrix-expression setup-before-unit two-units-job uses-unlisted-installer \
-    uses-codegen checkout-ref checkout-submodules checkout-lfs; do
+    uses-codegen checkout-ref checkout-submodules checkout-lfs \
+    setup-missing setup-after-unit; do
     run_case "$name"
     count=$(printf '%s\n' "$OUT" | grep -c '^check-ci-coverage: rule ')
     if [ "$count" -eq 1 ]; then
@@ -441,7 +496,7 @@ if grep -qxF "$WANT" <<<"$OUT"; then
 else
     fail "the table lacks the covered step: $OUT"
 fi
-WANT=".github/workflows/ci.yml${TAB}lint${TAB}linux${TAB}-${TAB}#3${TAB}-${TAB}./scripts/install.sh${TAB}setup${TAB}-"
+WANT=".github/workflows/ci.yml${TAB}lint${TAB}linux${TAB}-${TAB}#2${TAB}-${TAB}./scripts/install.sh${TAB}setup${TAB}-"
 if grep -qxF "$WANT" <<<"$OUT"; then
     pass "the table marks a setup command"
 else

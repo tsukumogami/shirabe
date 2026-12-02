@@ -13,8 +13,8 @@
 #       naming which map is being read:
 #
 #       side_units(<side>)    input a whole map, or null. Output its units,
-#                             an array of {id, run, class, paths, tools, env,
-#                             container, reason, tree_only, sliced_by} and,
+#                             an array of {id, run, class, paths, setup, tools,
+#                             env, container, reason, tree_only, sliced_by} and,
 #                             where declared, timeout_secs, max_procs and
 #                             every other key the unit holds, as written: a
 #                             key the runner does not know is kept so that
@@ -23,7 +23,10 @@
 #                             runner adds.
 #                             An absent class is "linux-bound", absent paths
 #                             null, an absent reason "", an absent tree_only
-#                             true. [] for null or a map with no `coverage`.
+#                             true, an absent setup []. `setup` is the
+#                             commands run before the unit in its clone, each
+#                             an argument array whose program is a script of
+#                             the tree. [] for null or a map with no `coverage`.
 #                             A `paths` glob holding ?, [, ] or ! is refused:
 #                             the runner's matcher reads those characters as
 #                             themselves and a hosted path filter does not.
@@ -84,6 +87,14 @@ def unit_ok($side; $n):
          "\($side): unit \($id): run holds a control character; each element is one line of text")
   | need((has("class") | not) or .class == "neutral" or .class == "per-platform" or .class == "linux-bound";
          "\($side): unit \($id): class is not neutral, per-platform or linux-bound")
+  # Setup: what the hosted job runs before the unit, each entry one call of a
+  # script of the tree, written as a path under the root: with a slash, not
+  # from the file system root, and never climbing out with `..`.
+  | need((has("setup") | not)
+         or ((.setup | type) == "array"
+             and (.setup | all(type == "array" and length > 0 and all(plain)
+                               and (.[0] | (test("/") and (startswith("/") | not) and (test("(^|/)\\.\\.(/|$)") | not))))));
+         "\($side): unit \($id): setup is not an array of argument arrays, each a script of the repository written as a path under its root with its arguments")
   | need((has("paths") | not) or ((.paths | type) == "array" and (.paths | length) > 0 and (.paths | all(type == "string")));
          "\($side): unit \($id): paths is not a non-empty array of globs")
   | need((has("paths") | not) or (.paths | all(test("[?!\\[\\]]") | not));
@@ -116,6 +127,7 @@ def unit_ok($side; $n):
   # misspelt one) goes through as written, so unit_changes compares it and a
   # commit that adds, edits or removes it has changed the unit.
   | . + {id, run, class: (.class // "linux-bound"), paths: (.paths // null),
+     setup: (.setup // []),
      tools: (.tools // []), env: (.env // {}), container: (.container // null),
      reason: (.reason // ""), tree_only: (if has("tree_only") then .tree_only else true end),
      sliced_by: (.sliced_by // null)};
@@ -185,5 +197,9 @@ def local_ci_ok($side):
          "\($side): local_ci.env is not an object of variable names to one-line strings")
   | need((has("min_free_gb") | not)
          or ((.min_free_gb | is_int) and .min_free_gb >= 0 and .min_free_gb <= 100000);
-         "\($side): local_ci.min_free_gb is not a whole number of gigabytes from 0 to 100000");
+         "\($side): local_ci.min_free_gb is not a whole number of gigabytes from 0 to 100000")
+  # Setup belongs to a unit, which runs it in its own clone. A run-wide list
+  # would repeat for every unit or leak from one into the next.
+  | need(has("setup") | not;
+         "\($side): local_ci.setup is not read: a unit declares its own setup, the commands run in its clone before it");
 '
