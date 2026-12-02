@@ -1,0 +1,705 @@
+#!/usr/bin/env bash
+# release-floor-check_test.sh -- test harness for
+# scripts/release-floor-check.sh.
+#
+# Usage: bash scripts/release-floor-check_test.sh
+#
+# Each case runs the check in a throwaway clone whose origin/main head is a
+# known commit, against a stub gh, first on PATH. The stub serves the floor
+# runs a case writes, each run's status and attempt, and its jobs, and records
+# every dispatch and every re-run asked for. A dispatch makes the run the case
+# prepared show up in the listing, and a re-run swaps in the next attempt's
+# jobs, so the check's waits are exercised; the poll interval is 0.
+#
+# The check runs the real scripts/macos-floor-verdict.sh behind the stub, so
+# the job records a case writes are what decides each verdict here. This
+# harness is in scripts/bash-floor/release.list, which is what runs the
+# verdict script on the bash 3.2 floor.
+#
+# The last cases read back .claude/shirabe-extensions/release.md,
+# scripts/bash-floor/release.list and check-release-scripts.yml.
+#
+# Requires git and jq, like the check.
+#
+# Exit codes:
+#   0 -- all cases pass
+#   1 -- one or more cases failed
+#
+# bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
+
+set -uo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+SCRIPT="$SCRIPT_DIR/release-floor-check.sh"
+REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
+
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
+fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/release-floor-check-test.XXXXXX") || exit 1
+cleanup() { [ -n "${T:-}" ] && rm -rf "$T"; return 0; }
+trap cleanup EXIT
+
+mkdir "$T/bin" || exit 1
+cat >"$T/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+# The stub gh: answers the calls release-floor-check.sh and
+# macos-floor-verdict.sh make from the files under $STUB_DIR, and records each
+# write. --jq is applied with the real jq.
+printf '%s\n' "$*" >>"$STUB_DIR/calls"
+jqf=""
+prev=""
+for a in "$@"; do
+    [ "$prev" = "--jq" ] && jqf=$a
+    prev=$a
+done
+rid="" # the run a call names, in repos/<owner>/<repo>/actions/runs/<id>[/...]
+for a in "$@"; do
+    case "$a" in repos/*/actions/runs/*) rid=${a#*/actions/runs/}; rid=${rid%%/*} ;; esac
+done
+out() { if [ -n "$jqf" ]; then jq -r "$jqf"; else cat; fi; }
+fails() { # fails <key>: refuse the call when the case asked for it
+    if [ -f "$STUB_DIR/fail-$1" ]; then echo "gh: stub refusal (HTTP 500)" >&2; exit 1; fi
+}
+case "$*" in
+    "repo view"*)
+        fails repo
+        jq -n '{nameWithOwner: "owner/repo"}' | out ;;
+    *"/actions/runs/"*"/rerun-failed-jobs"*)
+        fails rerun
+        echo "$rid" >>"$STUB_DIR/reran"
+        # The next attempt: the files a case put under after-rerun-<id>
+        # replace the run's jobs, attempt and statuses.
+        if [ -d "$STUB_DIR/after-rerun-$rid" ]; then
+            cp "$STUB_DIR/after-rerun-$rid"/* "$STUB_DIR/"
+        fi ;;
+    *"/actions/runs/"*"/jobs"*)
+        fails jobs
+        jq -s '{jobs: .}' "$STUB_DIR/jobs-$rid" | out ;;
+    *"/actions/runs/"*)
+        # One run: its status and attempt. status-<id> holds one status per
+        # line; each read takes the first while more than one is left, so the
+        # last one stays. A line "<status> <n>" also moves the run to attempt
+        # n from that read on.
+        fails run
+        f="$STUB_DIR/status-$rid"
+        line=$(sed -n 1p "$f")
+        status=${line%% *}
+        case "$line" in *" "*) echo "${line##* }" >"$STUB_DIR/attempt-$rid" ;; esac
+        if [ "$(grep -c . "$f")" -gt 1 ]; then
+            sed 1d "$f" >"$f.next" && mv "$f.next" "$f"
+        fi
+        jq -n --arg s "$status" --argjson a "$(cat "$STUB_DIR/attempt-$rid")" \
+            '{status: $s, run_attempt: $a}' | out ;;
+    *"/actions/workflows/macos-floor.yml/dispatches"*)
+        fails dispatch
+        echo "$*" >>"$STUB_DIR/dispatched"
+        # The run a case prepared arrives in the listing, after list-lag
+        # more listings.
+        if [ -f "$STUB_DIR/on-dispatch" ]; then
+            mv "$STUB_DIR/on-dispatch" "$STUB_DIR/arriving"
+        fi ;;
+    *"/actions/workflows/macos-floor.yml/runs"*)
+        fails list
+        if [ -f "$STUB_DIR/arriving" ]; then
+            lag=$(cat "$STUB_DIR/list-lag" 2>/dev/null || echo 0)
+            if [ "$lag" -gt 0 ]; then
+                echo $((lag - 1)) >"$STUB_DIR/list-lag"
+            else
+                cat "$STUB_DIR/arriving" >>"$STUB_DIR/runs"
+                rm "$STUB_DIR/arriving"
+            fi
+        fi
+        jq -s '{workflow_runs: .}' "$STUB_DIR/runs" | out ;;
+    *) echo "gh stub: unhandled: $*" >&2; exit 1 ;;
+esac
+exit 0
+EOF
+chmod +x "$T/bin/gh" || exit 1
+
+# -- the repository: an origin whose main has one commit, and a clone of it ------
+
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM=1
+g() { git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false "$@"; }
+
+commit() { # commit <work tree> <message>: one more commit on main, pushed to origin
+    echo "$2" >>"$1/file" && g -C "$1" add file && g -C "$1" commit -q -m "$2" \
+        && g -C "$1" push -q origin main
+}
+
+{
+    g init -q --bare "$T/origin.git" \
+        && g --git-dir="$T/origin.git" symbolic-ref HEAD refs/heads/main \
+        && g init -q "$T/work" \
+        && g -C "$T/work" symbolic-ref HEAD refs/heads/main \
+        && g -C "$T/work" remote add origin "$T/origin.git" \
+        && commit "$T/work" "first" \
+        && g clone -q "$T/origin.git" "$T/clone"
+} >"$T/setup.log" 2>&1 || { echo "could not build the test repository:"; cat "$T/setup.log"; exit 1; }
+
+SHA=$(g -C "$T/clone" rev-parse origin/main)
+SHORT=${SHA:0:12}
+OTHER_SHA=0123456789abcdef0123456789abcdef01234567
+OTHER_SHORT=${OTHER_SHA:0:12}
+CLONE="$T/clone"
+
+# A fixed clock for the runs' created_at: 2026-10-22T12:00:00Z.
+NOW=1792670400
+iso() { # iso <hours ago>
+    jq -n -r --argjson s $((NOW - $1 * 3600)) '$s | todate'
+}
+
+N=0
+CASE=""
+fresh() { # a new stub directory in $CASE, with no runs
+    N=$((N + 1))
+    CASE="$T/case$N"
+    mkdir "$CASE" && : >"$CASE/runs"
+}
+
+# suites <dir> <id> [attempt=<n>] [listed=no] <suite>=<passed|failed|lost>...:
+# the jobs of one run as scripts/macos-floor-verdict.sh reads them, and the
+# run's attempt (1 unless given), written under <dir>. A lost suite is a job
+# GitHub never gave a runner: cancelled, with an empty runner_name. listed=no
+# is a run whose suites job failed, so no suite job exists.
+suites() {
+    local dir=$1 id=$2 attempt=1 listed=success kv conclusion runner; shift 2
+    for kv in "$@"; do
+        case "$kv" in listed=no) listed=failure ;; esac
+    done
+    jq -n -c --arg c "$listed" '{name: "suites", conclusion: $c, runner_name: "GitHub Actions 1"}' >"$dir/jobs-$id"
+    for kv in "$@"; do
+        case "$kv" in
+            attempt=*) attempt=${kv#attempt=}; continue ;;
+            listed=*) continue ;;
+        esac
+        runner="GitHub Actions 2"
+        case "${kv#*=}" in
+            passed) conclusion=success ;;
+            failed) conclusion=failure ;;
+            lost) conclusion=cancelled; runner="" ;;
+            *) echo "suites: unknown result: $kv" >&2; exit 1 ;;
+        esac
+        jq -n -c --arg n "macOS floor: ${kv%%=*}" --arg c "$conclusion" --arg r "$runner" \
+            '{name: $n, conclusion: $c, runner_name: $r, started_at: null, completed_at: null}' >>"$dir/jobs-$id"
+    done
+    echo "$attempt" >"$dir/attempt-$id"
+}
+
+# add <id> <created hours ago> [key=value...] [-- <suites arguments>]: one
+# floor run as the API lists it, by default a completed dispatch titled for
+# the commit with every suite passed. into=<file> writes the listing record
+# there, not into the listing; statuses=<a,b,c> is what successive reads of
+# the run's status return.
+add() {
+    local id=$1 created=$2; shift 2
+    local event=workflow_dispatch title="macOS floor on $SHA" statuses=completed into="$CASE/runs" kv
+    while [ $# -gt 0 ]; do
+        kv=$1; shift
+        case "$kv" in
+            event=*) event=${kv#event=} ;;
+            title=*) title=${kv#title=} ;;
+            statuses=*) statuses=${kv#statuses=} ;;
+            into=*) into=${kv#into=} ;;
+            --) break ;;
+        esac
+    done
+    jq -n -c --argjson id "$id" --arg status "${statuses%%,*}" --arg event "$event" \
+        --arg title "$title" --arg created "$(iso "$created")" \
+        '{id: $id, status: $status, event: $event, display_title: $title, created_at: $created,
+          html_url: "https://github.com/owner/repo/actions/runs/\($id)"}' >>"$into"
+    tr ',' '\n' <<<"$statuses" >"$CASE/status-$id"
+    if [ $# -gt 0 ]; then
+        suites "$CASE" "$id" "$@"
+    else
+        suites "$CASE" "$id" plan=passed scope=passed
+    fi
+}
+
+# after_rerun <id> <suites arguments>: what the run reads once a re-run of its
+# failed jobs was asked for: attempt 2, queued, then running, then completed.
+after_rerun() {
+    local id=$1; shift
+    mkdir "$CASE/after-rerun-$id" || exit 1
+    suites "$CASE/after-rerun-$id" "$id" attempt=2 "$@"
+    printf 'queued\nin_progress\ncompleted\n' >"$CASE/after-rerun-$id/status-$id"
+}
+
+RC=0
+OUT=""
+run() { # run [VAR=value...]: the check over $CASE, in $CLONE
+    RC=0
+    OUT=$(cd "$CLONE" && env PATH="$T/bin:$PATH" STUB_DIR="$CASE" GITHUB_REPOSITORY=owner/repo \
+        RELEASE_FLOOR_POLL_SECONDS=0 RELEASE_DRY_RUN=0 RELEASE_CONFIRMED_FLOOR= \
+        "$@" bash "$SCRIPT" 2>&1) || RC=$?
+}
+has() { grep -qF -- "$1" <<<"$OUT"; }
+did() { [ -f "$CASE/$1" ]; }
+none() { # none <file...>: none of the writes happened
+    local f
+    for f in "$@"; do [ -f "$CASE/$f" ] && return 1; done
+    return 0
+}
+posted() { grep -q -- "-X POST" "$CASE/calls" 2>/dev/null; }
+count() { # count <file>: its lines, 0 when it is missing
+    if [ -f "$CASE/$1" ]; then grep -c . "$CASE/$1"; else echo 0; fi
+}
+last_line() { tail -n 1 <<<"$OUT"; }
+CONFIRM_LINE="confirm: RELEASE_CONFIRMED_FLOOR=$SHORT"
+reran_once() { # reran_once <id>: one re-run was asked for, of that run
+    [ "$(count reran)" = 1 ] && [ "$(cat "$CASE/reran")" = "$1" ] \
+        && [ "$(grep -c -- "-X POST repos/owner/repo/actions/runs/$1/rerun-failed-jobs" "$CASE/calls")" = 1 ]
+}
+
+# --- A run on record, or one dispatch ----------------------------------------
+
+fresh
+add 7 3
+run
+if [ "$RC" -eq 0 ] && ! posted && none dispatched reran && has "Release commit: $SHA" \
+    && has "The macOS floor is green on $SHA"; then
+    pass "a green run on record for the commit exits 0 and starts nothing"
+else
+    fail "green on record (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 0 into="$CASE/on-dispatch" statuses=queued,in_progress,completed
+echo 2 >"$CASE/list-lag"
+run
+if [ "$RC" -eq 0 ] && [ "$(count dispatched)" = 1 ] && none reran \
+    && grep -qF -- "-f ref=main -f inputs[ref]=$SHA" "$CASE/dispatched" \
+    && has "Waiting for floor run 7" && has "The macOS floor is green on $SHA" \
+    && [ "$(grep -c "macos-floor.yml/runs" "$CASE/calls")" -ge 4 ]; then
+    pass "no run for the commit starts exactly one, with ref=<full sha>, waits for it and exits 0 once it is green"
+else
+    fail "dispatch and wait (rc=$RC, calls: $(cat "$CASE/calls")): $OUT"
+fi
+
+fresh
+add 7 9 -- plan=failed scope=passed
+add 8 3
+run
+if [ "$RC" -eq 0 ] && none dispatched reran && has "runs/8" && ! has "runs/7"; then
+    pass "with two runs for the commit the newest is read: an older red run behind a green one passes"
+else
+    fail "newest of two, green (rc=$RC): $OUT"
+fi
+
+fresh
+add 8 3 -- plan=failed scope=passed
+add 7 9
+run
+if [ "$RC" -eq 1 ] && none dispatched reran && has "Suites that failed: plan"; then
+    pass "with two runs for the commit the newest is read: an older green run doesn't pass a newer red one, and nothing is dispatched"
+else
+    fail "newest of two, red (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 3 statuses=in_progress,in_progress,completed
+run
+if [ "$RC" -eq 0 ] && none dispatched reran && has "Waiting for floor run 7"; then
+    pass "a run for the commit that is still running is waited for, not dispatched again"
+else
+    fail "unfinished run (rc=$RC): $OUT"
+fi
+
+# --- Only a dispatched run titled for the full sha counts --------------------
+
+fresh
+add 5 3 title="macOS floor on main"
+add 7 0 into="$CASE/on-dispatch"
+run
+if [ "$RC" -eq 0 ] && [ "$(count dispatched)" = 1 ] && has "runs/7"; then
+    pass "a green run titled \"macOS floor on main\" doesn't count: the check still dispatches"
+else
+    fail "titled for main (rc=$RC): $OUT"
+fi
+
+fresh
+add 5 3 title="macOS floor on $OTHER_SHA"
+add 7 0 into="$CASE/on-dispatch"
+run
+if [ "$RC" -eq 0 ] && [ "$(count dispatched)" = 1 ] && has "runs/7"; then
+    pass "a green run titled for another sha doesn't count: the check still dispatches"
+else
+    fail "titled for another sha (rc=$RC): $OUT"
+fi
+
+fresh
+add 5 3 title="macOS floor on $SHORT"
+add 7 0 into="$CASE/on-dispatch"
+run
+if [ "$RC" -eq 0 ] && [ "$(count dispatched)" = 1 ]; then
+    pass "a green run titled for the sha's first 12 characters doesn't count: the title carries the full sha"
+else
+    fail "titled for a short sha (rc=$RC): $OUT"
+fi
+
+fresh
+add 5 3 event=schedule
+add 7 0 into="$CASE/on-dispatch"
+run
+if [ "$RC" -eq 0 ] && [ "$(count dispatched)" = 1 ] && has "runs/7" \
+    && grep -q -- "-f event=workflow_dispatch" "$CASE/calls"; then
+    pass "a green scheduled run doesn't count, whatever its title: the check still dispatches"
+else
+    fail "scheduled run (rc=$RC): $OUT"
+fi
+
+# --- A failed suite stops the release, whatever is set -----------------------
+
+for shape in "attempt=1 plan=failed scope=passed" "attempt=1 plan=failed scope=lost review=failed" \
+    "attempt=2 plan=failed scope=passed" "attempt=3 plan=failed scope=lost"; do
+    ok=1
+    detail=""
+    for confirmed in "" "$SHORT" "$OTHER_SHORT" "yes"; do
+        fresh
+        # shellcheck disable=SC2086
+        add 7 3 -- $shape
+        run RELEASE_CONFIRMED_FLOOR="$confirmed"
+        if [ "$RC" -ne 1 ] || posted || ! none reran dispatched || ! has "Suites that failed: plan" \
+            || has "confirm:"; then
+            ok=""
+            detail="$detail [RELEASE_CONFIRMED_FLOOR=$confirmed rc=$RC: $OUT]"
+        fi
+        case "$shape" in
+            *review=failed*) has "Suites that failed: plan review" || { ok=""; detail="$detail [review not named]"; } ;;
+        esac
+        case "$shape" in
+            *scope=lost*) has "Suites not run: scope" || { ok=""; detail="$detail [not run not listed]"; } ;;
+        esac
+    done
+    if [ -n "$ok" ]; then
+        pass "a failed suite exits 1 with and without RELEASE_CONFIRMED_FLOOR, names each failed suite and gets no re-run ($shape)"
+    else
+        fail "failed suite ($shape):$detail"
+    fi
+done
+
+# --- Lost jobs: one re-run, then a person ------------------------------------
+
+fresh
+add 7 3 -- plan=passed scope=lost review=lost
+after_rerun 7 plan=passed scope=passed review=passed
+run
+if [ "$RC" -eq 0 ] && reran_once 7 && none dispatched \
+    && has "Asked for a re-run of the failed jobs of floor run 7; not run: review scope" \
+    && has "verdict green, attempt 2"; then
+    pass "lost jobs on the first attempt get one rerun-failed-jobs call, and a green second read exits 0"
+else
+    fail "re-run then green (rc=$RC, reran: $(cat "$CASE/reran" 2>/dev/null)): $OUT"
+fi
+
+# The run still reads completed, on attempt 1, right after the re-run is
+# asked for; the check must not take that for the re-run's result.
+fresh
+add 7 3 -- plan=passed scope=lost
+after_rerun 7 plan=passed scope=passed
+printf 'completed 1\ncompleted 1\nqueued 2\ncompleted 2\n' >"$CASE/after-rerun-7/status-7"
+echo 1 >"$CASE/after-rerun-7/attempt-7"
+run
+if [ "$RC" -eq 0 ] && reran_once 7 && has "verdict green, attempt 2" \
+    && [ "$(grep -c "verdict " <<<"$OUT")" = 2 ]; then
+    pass "after asking for the re-run the check waits for the next attempt: a run still reading completed on attempt 1 is not read again"
+else
+    fail "re-run, lagging status (rc=$RC, calls: $(cat "$CASE/calls")): $OUT"
+fi
+
+fresh
+add 7 3 -- plan=passed scope=lost review=lost
+after_rerun 7 plan=passed scope=lost review=passed
+run
+if [ "$RC" -eq 5 ] && reran_once 7 && none dispatched && [ "$(last_line)" = "$CONFIRM_LINE" ] \
+    && has "these never ran, on attempt 2: scope"; then
+    pass "a run still incomplete after its one re-run exits 5, lists the suites not run, with the confirm: line last"
+else
+    fail "still incomplete (rc=$RC, last: $(last_line)): $OUT"
+fi
+# The same run, read again as /release does once a person confirmed.
+run RELEASE_CONFIRMED_FLOOR="$SHORT"
+if [ "$RC" -eq 0 ] && reran_once 7 && none dispatched && has "confirms it for this commit"; then
+    pass "run again with RELEASE_CONFIRMED_FLOOR set to the confirm: value it exits 0 and asks for no further re-run"
+else
+    fail "confirmed (rc=$RC, reran: $(cat "$CASE/reran" 2>/dev/null)): $OUT"
+fi
+run RELEASE_CONFIRMED_FLOOR="$OTHER_SHORT"
+if [ "$RC" -eq 5 ] && reran_once 7 && [ "$(last_line)" = "$CONFIRM_LINE" ]; then
+    pass "run again with another commit's value it exits 5 again"
+else
+    fail "confirmed for another commit (rc=$RC): $OUT"
+fi
+run RELEASE_CONFIRMED_FLOOR="$SHA"
+if [ "$RC" -eq 5 ] && [ "$(last_line)" = "$CONFIRM_LINE" ]; then
+    pass "only the first 12 characters confirm: the full sha exits 5"
+else
+    fail "confirmed with the full sha (rc=$RC): $OUT"
+fi
+
+for attempt in 2 3; do
+    fresh
+    add 7 3 -- attempt=$attempt plan=passed scope=lost
+    run
+    first_rc=$RC
+    first_last=$(last_line)
+    first_posted=""
+    posted && first_posted=1
+    run RELEASE_CONFIRMED_FLOOR="$SHORT"
+    if [ "$first_rc" -eq 5 ] && [ "$first_last" = "$CONFIRM_LINE" ] && [ -z "$first_posted" ] \
+        && [ "$RC" -eq 0 ] && ! posted && none reran dispatched; then
+        pass "a run already on attempt $attempt with suites not run and none failed gets no re-run: exit 5, then 0 with the variable set"
+    else
+        fail "attempt $attempt, not run (first rc=$first_rc last=$first_last, then rc=$RC): $OUT"
+    fi
+done
+
+fresh
+add 7 3 -- plan=passed scope=lost
+after_rerun 7 plan=passed scope=failed
+run RELEASE_CONFIRMED_FLOOR="$SHORT"
+if [ "$RC" -eq 1 ] && reran_once 7 && has "Suites that failed: scope" && ! has "confirm:"; then
+    pass "a suite that fails on the re-run exits 1, confirmation or not"
+else
+    fail "failed on the re-run (rc=$RC): $OUT"
+fi
+
+# --- No suite ran, and calls that fail ---------------------------------------
+
+for confirmed in "" "$SHORT"; do
+    fresh
+    add 7 3 -- listed=no
+    run RELEASE_CONFIRMED_FLOOR="$confirmed"
+    if [ "$RC" -eq 1 ] && ! posted && none reran dispatched && ! has "confirm:" \
+        && has "could not be listed"; then
+        pass "a run whose suites could not be listed exits 1 with no re-run and no confirm: line (RELEASE_CONFIRMED_FLOOR=${confirmed:-unset})"
+    else
+        fail "suites not listed (rc=$RC): $OUT"
+    fi
+done
+
+fresh
+add 7 3
+: >"$CASE/fail-list"
+run
+if [ "$RC" -eq 1 ] && ! posted && has "could not list the macos-floor.yml runs"; then
+    pass "a refused run listing exits 1"
+else
+    fail "refused listing (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 3 statuses=in_progress,completed
+: >"$CASE/fail-run"
+run
+if [ "$RC" -eq 1 ] && ! posted && has "could not read floor run 7"; then
+    pass "a refused read of the run exits 1"
+else
+    fail "refused run read (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 3
+: >"$CASE/fail-jobs"
+run RELEASE_CONFIRMED_FLOOR="$SHORT"
+if [ "$RC" -eq 1 ] && ! posted && has "macos-floor-verdict: could not list the jobs" \
+    && has "could not read the verdict of floor run 7"; then
+    pass "the verdict script's exit 2 exits 1, confirmation or not"
+else
+    fail "verdict exit 2 (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 0 into="$CASE/on-dispatch"
+: >"$CASE/fail-dispatch"
+run
+if [ "$RC" -eq 1 ] && none dispatched && has "could not dispatch macos-floor.yml"; then
+    pass "a refused dispatch exits 1"
+else
+    fail "refused dispatch (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 3 -- plan=passed scope=lost
+: >"$CASE/fail-rerun"
+run RELEASE_CONFIRMED_FLOOR="$SHORT"
+if [ "$RC" -eq 1 ] && none reran && has "was refused" && ! has "confirm:"; then
+    pass "a refused rerun-failed-jobs call exits 1, never 5 and never 0 on a confirmation"
+else
+    fail "refused re-run (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 3
+{
+    g clone -q "$T/origin.git" "$T/orphan" && g -C "$T/orphan" remote set-url origin "$T/no-such-origin.git"
+} >>"$T/setup.log" 2>&1 || exit 1
+CLONE="$T/orphan"
+run
+CLONE="$T/clone"
+if [ "$RC" -eq 1 ] && [ ! -f "$CASE/calls" ] && has "could not fetch origin/main"; then
+    pass "a failed git fetch exits 1 before any gh call: a stale origin/main is never read"
+else
+    fail "failed fetch (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 3
+run GITHUB_REPOSITORY=
+if [ "$RC" -eq 0 ] && grep -q "^repo view --json nameWithOwner" "$CASE/calls" \
+    && grep -q "repos/owner/repo/actions/workflows/macos-floor.yml/runs" "$CASE/calls"; then
+    pass "without GITHUB_REPOSITORY the repository is gh repo view's"
+else
+    fail "repo view (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 3
+: >"$CASE/fail-repo"
+run GITHUB_REPOSITORY=
+if [ "$RC" -eq 1 ] && has "could not read the repository's name"; then
+    pass "a refused gh repo view exits 1"
+else
+    fail "refused repo view (rc=$RC): $OUT"
+fi
+
+fresh
+run RELEASE_DRY_RUN=yes
+if [ "$RC" -eq 2 ] && [ ! -f "$CASE/calls" ]; then
+    pass "a RELEASE_DRY_RUN that isn't 0 or 1 exits 2 before any call"
+else
+    fail "bad RELEASE_DRY_RUN (rc=$RC): $OUT"
+fi
+
+# --- A dry run starts nothing ------------------------------------------------
+
+fresh
+add 7 3
+run RELEASE_DRY_RUN=1
+if [ "$RC" -eq 0 ] && ! posted && has "Release commit: $SHA" \
+    && has "https://github.com/owner/repo/actions/runs/7: verdict green"; then
+    pass "RELEASE_DRY_RUN=1 prints the commit and the run it found with its verdict, exits 0 and records no POST"
+else
+    fail "dry run, green (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 0 into="$CASE/on-dispatch"
+run RELEASE_DRY_RUN=1
+if [ "$RC" -eq 0 ] && ! posted && none dispatched && has "Release commit: $SHA" \
+    && has "found no dispatched floor run"; then
+    pass "RELEASE_DRY_RUN=1 with no run for the commit says it found none and dispatches nothing"
+else
+    fail "dry run, none (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 3 -- plan=passed scope=lost
+after_rerun 7 plan=passed scope=passed
+run RELEASE_DRY_RUN=1
+if [ "$RC" -eq 0 ] && ! posted && none reran && has "verdict none, attempt 1" && has "not run: scope"; then
+    pass "RELEASE_DRY_RUN=1 on a run with lost jobs prints its verdict and asks for no re-run"
+else
+    fail "dry run, lost (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 3 -- plan=failed scope=passed
+run RELEASE_DRY_RUN=1
+if [ "$RC" -eq 0 ] && ! posted && has "verdict red" && has "failed: plan"; then
+    pass "RELEASE_DRY_RUN=1 on a red run prints its verdict and exits 0"
+else
+    fail "dry run, red (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 3 statuses=in_progress
+run RELEASE_DRY_RUN=1
+if [ "$RC" -eq 0 ] && ! posted && has "runs/7, in_progress" && ! grep -q "/actions/runs/7" "$CASE/calls"; then
+    pass "RELEASE_DRY_RUN=1 on an unfinished run prints its status and doesn't wait"
+else
+    fail "dry run, unfinished (rc=$RC): $OUT"
+fi
+
+# --- The commit is origin/main's head after a fetch --------------------------
+
+{
+    g clone -q "$T/origin.git" "$T/behind" && commit "$T/work" "second"
+} >>"$T/setup.log" 2>&1 || exit 1
+NEW_SHA=$(g -C "$T/work" rev-parse HEAD)
+fresh
+add 5 3
+add 7 0 into="$CASE/on-dispatch" title="macOS floor on $NEW_SHA"
+CLONE="$T/behind"
+run
+CLONE="$T/clone"
+if [ "$RC" -eq 0 ] && [ "$NEW_SHA" != "$SHA" ] && has "Release commit: $NEW_SHA" \
+    && grep -qF -- "inputs[ref]=$NEW_SHA" "$CASE/dispatched"; then
+    pass "the commit is origin/main's head after a fetch: a clone behind origin reads the new head, not the green run of the old one"
+else
+    fail "fetch moves origin/main (rc=$RC): $OUT"
+fi
+
+# --- The files that declare and run it ---------------------------------------
+
+EXTENSION="$REPO_ROOT/.claude/shirabe-extensions/release.md"
+checks=$(sed -n '/^## Release checks$/,/^## /p' "$EXTENSION")
+section=$(sed -n '/^## The macOS floor run$/,/^## The koto session reader$/p' "$EXTENSION")
+if grep -qxF -- '- `scripts/release-floor-check.sh`' <<<"$checks" \
+    && grep -qF 'scripts/release-floor-check.sh' <<<"$section" \
+    && grep -qF 'RELEASE_CONFIRMED_FLOOR' <<<"$section" \
+    && grep -qF 'RELEASE_DRY_RUN=1' <<<"$section" \
+    && ! grep -qF 'gh run watch' <<<"$section" && ! grep -qF 'gh workflow run' <<<"$section"; then
+    pass "release.md lists the check under ## Release checks, and its floor section describes the check in place of the manual commands"
+else
+    fail "release.md doesn't declare or describe the check"
+fi
+
+LIST="$REPO_ROOT/scripts/bash-floor/release.list"
+if [ "$(grep -cxF 'scripts/release-floor-check_test.sh' "$LIST")" = 1 ]; then
+    pass "scripts/bash-floor/release.list has one entry for this harness"
+else
+    fail "release.list doesn't hold exactly one entry for this harness"
+fi
+
+WORKFLOW="$REPO_ROOT/.github/workflows/check-release-scripts.yml"
+paths_of() { # paths_of <first line> <last line>: the path entries between them
+    sed -n "/^$1\$/,/^$2\$/p" "$WORKFLOW" | grep -E "^      - '" | sort
+}
+pr_paths=$(paths_of '  pull_request:' '  push:')
+push_paths=$(paths_of '  push:' 'env:')
+ok=1
+for p in scripts/release-floor-check.sh scripts/release-floor-check_test.sh scripts/macos-floor-verdict.sh; do
+    grep -qxF "      - '$p'" <<<"$pr_paths" || ok=""
+done
+if [ -n "$ok" ] && [ -n "$pr_paths" ] && [ "$pr_paths" = "$push_paths" ]; then
+    pass "both paths lists of check-release-scripts.yml hold the check, its test and the verdict script, and are equal"
+else
+    fail "check-release-scripts.yml's paths lists differ or miss a path"
+fi
+
+step=$(grep -B 2 -xF '        run: bash scripts/release-floor-check_test.sh' "$WORKFLOW")
+if grep -qxF "        if: runner.os == 'Linux'" <<<"$step" \
+    && [ "$(grep -cF 'release-floor-check_test.sh' <<<"$(grep -F 'run:' "$WORKFLOW")")" = 1 ]; then
+    pass "the Linux leg of check-release-scripts.yml has one step that runs this harness"
+else
+    fail "check-release-scripts.yml has no Linux step running this harness, or more than one"
+fi
+
+events=$(sed -n '/^on:$/,/^env:$/p' "$WORKFLOW" | grep -E '^  [a-z_]+:' | tr -d ' \n')
+jobs=$(sed -n '/^jobs:$/,$p' "$WORKFLOW" | grep -E '^  [a-z-]+:' | tr -d ' \n')
+if [ "$events" = "pull_request:push:" ] && [ "$jobs" = "test-release-scripts:" ] \
+    && ! grep -q '^ *permissions:' "$WORKFLOW" \
+    && grep -qxF "  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || github.run_id }}" "$WORKFLOW" \
+    && grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" "$WORKFLOW"; then
+    pass "check-release-scripts.yml keeps its two events, its one job, no permissions block and its concurrency block"
+else
+    fail "check-release-scripts.yml's events ($events), jobs ($jobs), permissions or concurrency block changed"
+fi
+
+echo ""
+echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
+[ "$FAIL_COUNT" -eq 0 ]
