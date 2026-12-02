@@ -901,9 +901,13 @@ source is that row, reads `withheld` in the same withheld form as every other
 withheld fact: its value is `withheld`, never null and never the head the row
 holds, with the time and source of its pull request entry's link, the public
 row that refers to it, and never a value read from the withheld row.
-Under `--public`, free-text cells of public rows (next step, decision text,
-unit, branch, `writer`) are matched after removing zero-width and
-bidirectional characters, applying NFKC and folding ASCII case, against every
+Under `--public`, a free-text cell of a public row (next step, decision text,
+unit, branch, `writer`) shows only when every character in it is printable
+ASCII, 0x20 to 0x7E; any other character, a tab included, makes the cell
+`withheld` outright. The allowlist doesn't depend on a Unicode version and
+closes escape payloads, invisible characters and look-alike letters with one
+rule. An all-ASCII cell is then matched after folding ASCII case, with a word
+ending at any character that isn't an ASCII letter or digit, against every
 seat, holder and session name the read touched that isn't a public row's own
 (taken from the ledger, so a `--session` read needs no listing), every
 withheld row's unit, branch, document path and pull request, and every

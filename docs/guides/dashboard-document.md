@@ -439,10 +439,14 @@ as written, so outside ASCII an escape payload, an invisible character
 inside a name or a look-alike letter from another script could show a
 name the match never read, and one allowlist closes all of them without
 tracking a Unicode version. Only an all-ASCII cell is matched, after
-folding ASCII case, looking for whole words. It's a best effort, not a
-guarantee: free text is whatever an agent wrote, and a name can be
-spelled in ways no matcher catches. Keep anything that must not leak out
-of free-text cells.
+folding ASCII case, looking for whole words, where a word ends at any
+character that isn't an ASCII letter or digit: `_internal_`, `~internal~`
+and `internal-notes` all name `internal`, and so does `my-internal-plan`.
+It's a best effort, not a guarantee: free text is whatever an agent
+wrote, and a name can be spelled in ways no matcher catches. An HTML
+entity (`&#105;nternal`), percent-encoding (`%69nternal`) or a name split
+across two cells all stay printable ASCII and aren't caught. Keep
+anything that must not leak out of free-text cells.
 
 A withheld fact isn't unreadable. A holdings read that failed behind a
 withheld dispatcher adds nothing to `incomplete_reasons`, and the public
