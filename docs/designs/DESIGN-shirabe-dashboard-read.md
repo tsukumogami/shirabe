@@ -907,7 +907,10 @@ ASCII, 0x20 to 0x7E; any other character, a tab included, makes the cell
 `withheld` outright. The allowlist doesn't depend on a Unicode version and
 closes escape payloads, invisible characters and look-alike letters with one
 rule. An all-ASCII cell is then matched after folding ASCII case, with a word
-ending at any character that isn't an ASCII letter or digit, against every
+ending at any character that isn't an ASCII letter, a digit included, and at a
+lowercase-to-uppercase change in the cell as written (or the last capital of a
+run before a capitalized word), so `internal2` and `myInternal` both match
+`internal`, against every
 seat, holder and session name the read touched that isn't a public row's own
 (taken from the ledger, so a `--session` read needs no listing), every
 withheld row's unit, branch, document path and pull request, and every

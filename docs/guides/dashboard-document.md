@@ -440,8 +440,12 @@ inside a name or a look-alike letter from another script could show a
 name the match never read, and one allowlist closes all of them without
 tracking a Unicode version. Only an all-ASCII cell is matched, after
 folding ASCII case, looking for whole words, where a word ends at any
-character that isn't an ASCII letter or digit: `_internal_`, `~internal~`
-and `internal-notes` all name `internal`, and so does `my-internal-plan`.
+character that isn't an ASCII letter, a digit included: `_internal_`,
+`~internal~`, `internal-notes` and `internal2` all name `internal`, and so
+does `my-internal-plan`. A change from lowercase to uppercase in the cell as
+written also ends a word, as does the last capital of a run before a
+capitalized word, so `myInternal`, `internalNotes` and `MyINTERNALPlan`
+name it too, while `internally` and `internals` don't.
 It's a best effort, not a guarantee: free text is whatever an agent
 wrote, and a name can be spelled in ways no matcher catches. An HTML
 entity (`&#105;nternal`), percent-encoding (`%69nternal`) or a name split
