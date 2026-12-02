@@ -91,9 +91,10 @@ RC=$?
 if [ "$RC" -eq 2 ] && [ -z "$GOT" ]; then pass "an empty string returns 2, never accepted"
 else fail "an empty string was accepted: rc $RC [$GOT]"; fi
 # A temporary directory nothing can be written to. Before 5.1 bash writes a
-# here-document to a file there, so a check that walks the names through one
-# walks none of them. On a later bash, and as root, this case runs as any
-# other.
+# here-document to a file, so a check that walks the names through one walks
+# none of them when the file can't be made. bash 3.2 takes no notice of
+# TMPDIR for that file, so there, on 5.1 and later, and as root, this case
+# runs as any other; the check itself now needs no file.
 FULL_TMP="$WORKDIR/full-tmp"
 mkdir -p "$FULL_TMP"
 chmod 0555 "$FULL_TMP"

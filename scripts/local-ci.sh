@@ -725,12 +725,39 @@ env_allowed() {
 }
 RUN_ENV_JSON=$(jq -c '.env' <<<"$UNITS") || { echo "local-ci: could not read local_ci.env" >&2; exit 2; }
 env_allowed "$RUN_ENV_JSON" "local_ci.env"
-UNIT_ENVS=$(jq -c '.units[] | select(.env != {}) | {id, env}' <<<"$UNITS") \
+# Each unit that declares an env, by its place among them: how many there
+# are, then one checked read per unit of its id and its env together. A read
+# that fails stops the run. Read apart, a failed read of the env handed the
+# check nothing, and nothing sets no reserved name.
+# shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
+UNIT_ENV_JQ='
+[$u.units[] | select(.env != {})] as $unit_envs
+| if $n < 0 then ($unit_envs | length)
+  else $unit_envs[$n]
+       | if (.id | type) == "string" and (.id | test("[[:cntrl:]]") | not) and (.env | type) == "object"
+         then .id, (.env | tojson), "end-of-unit-env"
+         else error("not a unit and its env") end
+  end
+'
+UNIT_ENV_COUNT=$(jq -rn --argjson u "$UNITS" --argjson n -1 "$UNIT_ENV_JQ") \
     || { echo "local-ci: could not read the units' env" >&2; exit 2; }
-while IFS= read -r ROW; do
-    [ -n "$ROW" ] || continue
-    env_allowed "$(jq -c '.env' <<<"$ROW")" "the env of unit $(jq -r '.id' <<<"$ROW")"
-done <<<"$UNIT_ENVS"
+case "$UNIT_ENV_COUNT" in
+    ""|*[!0-9]*) echo "local-ci: could not read the units' env" >&2; exit 2 ;;
+esac
+i=0
+while [ "$i" -lt "$UNIT_ENV_COUNT" ]; do
+    ROW=$(jq -rn --argjson u "$UNITS" --argjson n "$i" "$UNIT_ENV_JQ" 2>/dev/null) && [ -n "$ROW" ] \
+        || { echo "local-ci: could not read the env of a unit, so none of the map is taken" >&2; exit 2; }
+    ROW="$ROW"$'\n'
+    ROW_ID=${ROW%%$'\n'*}; ROW=${ROW#*$'\n'}
+    ROW_ENV=${ROW%%$'\n'*}; ROW=${ROW#*$'\n'}
+    if [ "${ROW%%$'\n'*}" != end-of-unit-env ] || [ -z "$ROW_ID" ] || [ -z "$ROW_ENV" ]; then
+        echo "local-ci: could not read the env of a unit, so none of the map is taken" >&2
+        exit 2
+    fi
+    env_allowed "$ROW_ENV" "the env of unit $ROW_ID"
+    i=$((i + 1))
+done
 
 # The threshold of the merged local_ci section, now that it is known: the
 # default branch's when that side has the section, else the tested commit's,
@@ -750,7 +777,8 @@ elif [ "$MIN_FREE_GB" -gt "$MERGED_MIN_FREE_GB" ]; then
 fi
 
 UNKNOWN=$(jq -rn --argjson u "$UNITS" --arg only "$ONLY" \
-    '$only | split("\n") | map(select(length > 0)) | map(select(. as $i | $u.units | all(.id != $i))) | join(", ")')
+    '$only | split("\n") | map(select(length > 0)) | map(select(. as $i | $u.units | all(.id != $i))) | join(", ")') \
+    || { echo "local-ci: could not check the ids --unit names" >&2; exit 2; }
 if [ -n "$UNKNOWN" ]; then
     echo "local-ci: --unit names no declared unit: $(printf '%s' "$UNKNOWN" | lci_tree_printable)" >&2
     exit 2

@@ -1016,8 +1016,15 @@ if ! has_line "$OUT" ' passed, 0 failed'; then pass "and it reports no result fo
 else fail "the run with no count reported a result: [$OUT]"; fi
 
 # A temporary directory nothing can be written to. Before 5.1 bash writes a
-# here-string to a file there, so on bash 3.2 every read made through one
-# fails at once; on a later bash this case runs as any other.
+# here-string to a file, and a read made through one fails when the file
+# can't be made. Which directory that is depends on the bash: 3.2 takes no
+# notice of TMPDIR and tries /tmp, /var/tmp, /usr/tmp and then the current
+# directory, so there this case runs as any other, as it does from 5.1 on,
+# and it is the bashes between that it stops. What 3.2 does when none of its
+# directories can be written was checked by hand in a container: once the
+# runner has left the checkout for /, each read of the next unit failed
+# apart, and under LOCAL_CI_PLATFORM=macos a failing neutral unit was listed
+# as not covered and the run exited 0. The one checked read needs no file.
 FULL_TMP="$WORKDIR/full-tmp"
 mkdir -p "$FULL_TMP"
 chmod 0555 "$FULL_TMP"

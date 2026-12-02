@@ -137,17 +137,31 @@ lci_env_reserved() {
 }
 
 lci_env_refused() {
-    local name names
-    names=$(jq -r 'if type == "object" then keys_unsorted[] else error("not an object") end' <<<"$1" 2>/dev/null) || return 2
-    while IFS= read -r name; do
-        [ -n "$name" ] || continue
+    local name names rest count n=0
+    # One checked read: the number of names, then each on a line of its own,
+    # then a closing line. The object goes in as an argument and the lines
+    # are split in this shell, so the check needs no temporary file, and an
+    # empty string, which is what a caller's own failed read hands over, is
+    # no object. A read that fails or stops short answers 2, never "none".
+    names=$(jq -rn --argjson e "$1" '
+        $e | if type == "object" then (keys_unsorted | length, .[]), "end-of-names"
+             else error("not an object") end' 2>/dev/null) || return 2
+    [ -n "$names" ] || return 2
+    rest="$names"$'\n'
+    count=${rest%%$'\n'*}; rest=${rest#*$'\n'}
+    case "$count" in
+        ""|*[!0-9]*) return 2 ;;
+    esac
+    while [ "$n" -lt "$count" ]; do
+        name=${rest%%$'\n'*}; rest=${rest#*$'\n'}
         if lci_env_reserved "$name"; then
             printf '%s\n' "$name"
             return 0
         fi
-    done <<EOF
-$names
-EOF
+        n=$((n + 1))
+    done
+    # A name holding a line break moves the closing line: refused as unread.
+    [ "${rest%%$'\n'*}" = end-of-names ] || return 2
     return 1
 }
 
