@@ -496,7 +496,7 @@ command the runner runs in the repository it made or in a unit's tree, run
 with the global and the system configuration off, so a `core.autocrlf` or a
 filter of yours changes no file a unit sees. What git takes from outside
 those two files is off as well: your attributes and excludes files
-(`$XDG_CONFIG_HOME/git/attributes` or `~/.config/git/attributes`, where an
+(`$XDG_CONFIG_HOME/git/attributes` or `$HOME/.config/git/attributes`, where an
 `eol` or `filter` attribute rewrites files as `core.autocrlf` does), the
 system's attributes file, and configuration handed over in the environment
 (`GIT_CONFIG_COUNT` with its keys and values, and `GIT_CONFIG_PARAMETERS`).

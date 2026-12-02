@@ -326,7 +326,7 @@ lci_tree_git() {
 # lci_tree_git_alone <git arguments>: git with nothing of the caller's that
 # decides what a checkout writes. The two configuration files are off. So is
 # what git takes from outside them: the user's attributes and excludes files,
-# which it reads from $XDG_CONFIG_HOME/git or ~/.config/git when no setting
+# which it reads from $XDG_CONFIG_HOME/git or $HOME/.config/git when no setting
 # names another (an `eol` or `filter` attribute there rewrites files as
 # core.autocrlf does), the system's attributes file, and configuration handed
 # over in the environment, GIT_CONFIG_COUNT with its keys and values and
