@@ -10,9 +10,8 @@
 //! boundary, so a shown value never holds half a sequence or half a
 //! character. [`fold`] is what the free-text check compares: the stripped
 //! text with fullwidth forms folded to ASCII and ASCII case folded.
-//! [`has_control`] says whether a value holds a control, escape or format
-//! character other than a tab. [`is_public_ascii`] says whether a value is
-//! all printable ASCII, the only text a public free-text cell shows.
+//! [`is_public_ascii`] says whether a value is all printable ASCII, the
+//! only text a public free-text cell shows.
 
 /// The ASCII mark a truncated value ends with.
 pub const CUT_MARK: &str = "...";
@@ -104,57 +103,6 @@ pub fn strip(value: &str) -> String {
     out
 }
 
-/// Whether `c` is a Unicode format character, general category Cf. Rust's
-/// standard library has no category query, so this is the list of Cf
-/// ranges in the Unicode 15.0 Character Database
-/// (`extracted/DerivedGeneralCategory.txt`). The bidirectional controls and
-/// the zero-width characters `strip` drops are all among them.
-pub fn is_format(c: char) -> bool {
-    matches!(
-        c,
-        '\u{00ad}'
-            | '\u{0600}'..='\u{0605}'
-            | '\u{061c}'
-            | '\u{06dd}'
-            | '\u{070f}'
-            | '\u{0890}'..='\u{0891}'
-            | '\u{08e2}'
-            | '\u{180e}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206f}'
-            | '\u{feff}'
-            | '\u{fff9}'..='\u{fffb}'
-            | '\u{110bd}'
-            | '\u{110cd}'
-            | '\u{13430}'..='\u{1343f}'
-            | '\u{1bca0}'..='\u{1bca3}'
-            | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0001}'
-            | '\u{e0020}'..='\u{e007f}'
-    )
-}
-
-/// Whether `value` holds a control, escape or format character other than
-/// a tab: a C0 control (ESC, newline and carriage return among them), DEL,
-/// a C1 control (U+0080 to U+009F), a format character ([`is_format`]), or
-/// the line or paragraph separator (U+2028, U+2029).
-///
-/// The free-text check reads a value through [`fold`], which strips whole
-/// escape sequences, payload included, and the zero-width and
-/// bidirectional characters, while `--json` publishes the value as written.
-/// A name inside an OSC link or a DCS payload would be read away and then
-/// published, and tag characters (U+E0020 to U+E007F) can spell a whole
-/// name that renders as nothing and that the ASCII scan never reads. A
-/// public document withholds any free-text value this is true of, through
-/// the stricter [`is_public_ascii`], which every such value fails.
-pub fn has_control(value: &str) -> bool {
-    value.chars().any(|c| {
-        c != '\t' && (c.is_control() || is_format(c) || matches!(c, '\u{2028}' | '\u{2029}'))
-    })
-}
-
 /// Whether every character of `value` is printable ASCII, U+0020 to U+007E,
 /// the only text a public free-text cell shows.
 ///
@@ -183,6 +131,8 @@ pub fn cut(value: &str, max: usize) -> String {
 /// `c` with a fullwidth form (U+FF01 to U+FF5E, and the ideographic space)
 /// folded to its ASCII character: the part of NFKC that maps onto the
 /// characters a name, a repository or a link is written in.
+// Still matters on the name and withheld-value side; a public cell is
+// all printable ASCII by the time it is folded, so it has nothing to fold.
 fn fold_width(c: char) -> char {
     match c {
         '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xff01 + 0x21).unwrap_or(c),
@@ -252,75 +202,6 @@ mod tests {
         // Multibyte characters count as one each.
         let wide = "é".repeat(80);
         assert_eq!(cut(&wide, 72), format!("{}{CUT_MARK}", "é".repeat(72)));
-    }
-
-    #[test]
-    fn has_control_finds_every_control_and_format_character_but_a_tab() {
-        for c in [
-            '\u{0}',
-            '\u{7}',
-            '\n',
-            '\r',
-            '\u{1b}',
-            '\u{1f}',
-            '\u{7f}',
-            '\u{80}',
-            '\u{9f}',
-            // Format characters, the first and last of each Cf range.
-            '\u{ad}',
-            '\u{600}',
-            '\u{605}',
-            '\u{61c}',
-            '\u{6dd}',
-            '\u{70f}',
-            '\u{890}',
-            '\u{891}',
-            '\u{8e2}',
-            '\u{180e}',
-            '\u{200b}',
-            '\u{200f}',
-            '\u{202a}',
-            '\u{202e}',
-            '\u{2060}',
-            '\u{2064}',
-            '\u{2066}',
-            '\u{206f}',
-            '\u{feff}',
-            '\u{fff9}',
-            '\u{fffb}',
-            '\u{110bd}',
-            '\u{110cd}',
-            '\u{13430}',
-            '\u{1343f}',
-            '\u{1bca0}',
-            '\u{1bca3}',
-            '\u{1d173}',
-            '\u{1d17a}',
-            '\u{e0001}',
-            '\u{e0020}',
-            '\u{e007f}',
-            // The line and paragraph separators.
-            '\u{2028}',
-            '\u{2029}',
-        ] {
-            assert!(has_control(&format!("a{c}b")), "{c:?}");
-        }
-        for v in [
-            "a\tb",
-            "plain",
-            "",
-            "a\u{a0}b",
-            "\u{ff45}",
-            "caf\u{e9}",
-            // Just outside a Cf range.
-            "a\u{606}b",
-            "a\u{2065}b",
-            "a\u{fff8}b",
-            "a\u{e0000}b",
-            "a\u{e0080}b",
-        ] {
-            assert!(!has_control(v), "{v:?}");
-        }
     }
 
     #[test]

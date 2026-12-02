@@ -502,11 +502,13 @@ impl<'a> FreeText<'a> {
     /// Whether `text` names something a public document withholds. Text
     /// that isn't all printable ASCII always does, and only text that is
     /// reaches the name and link scan. The document prints a value as
-    /// written while the scan reads it folded, so outside ASCII an escape
-    /// payload, an invisible character inside a name or a homoglyph in
-    /// place of one of its letters could show a name the scan never read.
-    /// An allowlist closes them all with one rule that doesn't depend on a
-    /// Unicode version. See [`is_public_ascii`].
+    /// written, so outside ASCII an escape payload, an invisible character
+    /// inside a name or a homoglyph in place of one of its letters could
+    /// show a name the scan never read. An allowlist closes them all with
+    /// one rule that doesn't depend on a Unicode version. See
+    /// [`is_public_ascii`]. For an all-ASCII cell [`fold`] only lowers its
+    /// case; its fullwidth folding matters for the names it is matched
+    /// against, not for the cell.
     fn names_withheld(&self, text: &str) -> bool {
         if !is_public_ascii(text) {
             return true;
