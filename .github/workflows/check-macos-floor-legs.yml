@@ -14,7 +14,9 @@ name: Check macOS floor legs
 #
 # And it runs the harness of cancel-closed-pr-runs.sh, which takes the
 # workflows it cancels from that script's parse (--workflows), and the harness
-# of macos-floor-watchdog.sh, which notices a day with no floor run.
+# of macos-floor-watchdog.sh, which notices a day with no floor run, and the
+# harness of macos-floor-verdict.sh and macos-floor-report.sh, which tell a
+# failed floor suite from one whose job never got a runner.
 #
 # yq is pinned here rather than taken from the runner image, as in
 # check-templates.yml, so the image moving to another yq can't change what the
@@ -34,6 +36,10 @@ on:
       - 'scripts/cancel-closed-pr-runs_test.sh'
       - 'scripts/macos-floor-watchdog.sh'
       - 'scripts/macos-floor-watchdog_test.sh'
+      - 'scripts/macos-floor-verdict.sh'
+      - 'scripts/macos-floor-report.sh'
+      - 'scripts/macos-floor-verdict_test.sh'
+      - 'scripts/macos-floor-verdict/**'
       # The lint reads the floor suites from this runner's --list, to check
       # each Linux step's harnesses are in the suite its macOS leg runs.
       - 'scripts/check-bash-floor.sh'
@@ -93,3 +99,9 @@ jobs:
       # this pins its dispatch guards and its one tracking issue.
       - name: Run macos-floor-watchdog tests
         run: bash scripts/macos-floor-watchdog_test.sh
+
+      # macos-floor.yml's report job writes to its tracking issue only for a
+      # failed suite; this pins the rule that tells a failed suite from one
+      # whose job never got a runner, on recorded job lists.
+      - name: Run macos-floor-verdict tests
+        run: bash scripts/macos-floor-verdict_test.sh

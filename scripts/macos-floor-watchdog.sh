@@ -11,16 +11,32 @@
 #
 # It reads the floor runs on main and takes the newest one titled
 # "macOS floor on main" (the scheduled run, and a dispatch on main) that
-# finished with a verdict, success or failure. A cancelled, timed-out or
-# never-started run is not a verdict. When that run finished less than
-# STALE_HOURS ago the floor is current: an open tracking issue gets a comment
-# naming the run and is closed, and nothing else happens. Otherwise:
+# finished with a verdict. A run that ended success is one. A run that ended
+# failure is one only when scripts/macos-floor-verdict.sh calls it red: every
+# suite ran and at least one failed. A failure run with a suite that was not
+# run (its job never got a runner, say) is not the floor's word on main, and
+# neither is a cancelled, timed-out or never-started run.
 #
-#   - It dispatches one floor run on main, unless a floor run on main is
-#     queued or running (that run is the replacement, so it waits for it), or
-#     a floor run on main was created in the last 24 hours (so it dispatches
-#     at most once a day, and a run it dispatched that was cancelled is not
-#     replaced before then).
+# The newest completed run titled "macOS floor on main" gets one more try
+# when it ended failure on its first attempt with no failed suite and at
+# least one not run: the watchdog asks GitHub to re-run that run's failed
+# jobs, once, however old the run is. A run with a failed suite is never
+# re-run, and neither is a run already on a later attempt. Nothing is re-run
+# while a floor run on main is queued or running: a run being re-run is
+# unfinished, so without that the next pass would take the completed run
+# before it as the newest and re-run that one too. A refused re-run is
+# printed and changes nothing else: the run stays uncounted and the rules
+# below apply as if it had not been asked for.
+#
+# When the last verdict run finished less than STALE_HOURS ago the floor is
+# current: an open tracking issue gets a comment naming the run and is
+# closed, and nothing else happens. Otherwise:
+#
+#   - It dispatches one floor run on main, unless it asked for a re-run in
+#     this pass, or a floor run on main is queued or running (that run is the
+#     replacement, so it waits for it), or a floor run on main was created in
+#     the last 24 hours (so it dispatches at most once a day, and a run it
+#     dispatched that was cancelled is not replaced before then).
 #   - It files an issue titled "CI: the macOS floor run is missing" (the red
 #     run's issue is macos-floor.yml's own), or comments on the open one,
 #     naming the last completed run, how long ago it finished, the unfinished
@@ -29,25 +45,29 @@
 #     flagged again on the next fire; a dispatch is always reported.
 #
 # WATCHDOG_DRY_RUN=1 lists and decides, and prints what it would do without
-# dispatching or touching an issue; the pull request check runs it that way.
+# re-running, dispatching or touching an issue; the pull request check runs
+# it that way.
 #
 # Usage: scripts/macos-floor-watchdog.sh
 #
 # Environment:
 #   GITHUB_REPOSITORY   owner/repo (the runner sets it)
-#   GH_TOKEN            the job's token, for gh: actions: write to list and
-#                       dispatch runs, issues: write for the tracking issue
+#   GH_TOKEN            the job's token, for gh: actions: write to list,
+#                       re-run and dispatch runs, issues: write for the
+#                       tracking issue
 #   STALE_HOURS         hours since the last completed run before a day
 #                       counts as missed; default 36 (a day, plus the latest
 #                       start seen from GitHub's scheduler, plus the run)
 #   WATCHDOG_DRY_RUN    1 to decide and print without writing; default 0
 #   WATCHDOG_NOW        the current time in epoch seconds (the tests)
 #
-# Requires gh (with GH_TOKEN) and jq.
+# Requires gh (with GH_TOKEN), jq, and scripts/macos-floor-verdict.sh beside
+# this script.
 #
 # Exit codes:
 #   0 -- the floor is current, or the gap was flagged
-#   1 -- an API call failed
+#   1 -- an API call failed, a failure run's verdict among them; a refused
+#        re-run is not one
 #   2 -- the environment is incomplete
 
 set -uo pipefail
@@ -72,6 +92,9 @@ case "$DRY_RUN" in 0|1) ;; *) die "WATCHDOG_DRY_RUN is not 0 or 1: $DRY_RUN" ;; 
 command -v gh >/dev/null 2>&1 || die "gh is required"
 command -v jq >/dev/null 2>&1 || die "jq is required"
 
+VERDICT="$(cd "$(dirname "$0")" && pwd)/macos-floor-verdict.sh"
+[ -f "$VERDICT" ] || die "macos-floor-verdict.sh is not beside this script"
+
 T=$(mktemp -d "${TMPDIR:-/tmp}/macos-floor-watchdog.XXXXXX") || die "mktemp failed"
 trap 'rm -rf "$T"' EXIT
 
@@ -91,22 +114,68 @@ gh api -X GET "repos/$R/actions/workflows/$FLOOR_WORKFLOW/runs" \
 if ! jq -c --arg title "$FLOOR_TITLE" --argjson now "$NOW" '
     def ts: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
     {
-      last: ([.[] | select(.display_title == $title and .status == "completed"
-                and (.conclusion == "success" or .conclusion == "failure"))]
-             | sort_by(.updated_at | ts) | last
-             | if . == null then null
-               else {id, conclusion, html_url, finished: .updated_at,
-                     age_h: (($now - (.updated_at | ts)) / 3600 | floor)} end),
+      completed: ([.[] | select(.display_title == $title and .status == "completed")]
+                  | sort_by(.updated_at | ts) | reverse
+                  | map({id, conclusion: (.conclusion // "none"), html_url, finished: .updated_at,
+                         age_h: (($now - (.updated_at | ts)) / 3600 | floor)})),
       unfinished: [.[] | select(.status != "completed") | {id, status, html_url, display_title}],
       recent: [.[] | select(($now - (.created_at | ts)) < 86400) | {id, created_at}]
     }' "$T/runs" >"$T/state"; then
     fail "could not read the $FLOOR_WORKFLOW runs listed"
 fi
 
-last_id=$(jq -r '.last.id // "none"' "$T/state")
-last_age=$(jq -r '.last.age_h // empty' "$T/state")
-last_desc=$(jq -r 'if .last == null then "none found"
-    else "\(.last.html_url) (\(.last.conclusion), finished \(.last.finished), \(.last.age_h)h ago)" end' "$T/state")
+jq -r '.completed[] | [.id, .conclusion, .html_url, .finished, .age_h] | @tsv' "$T/state" >"$T/completed" \
+    || fail "could not read the $FLOOR_WORKFLOW runs listed"
+
+# The last verdict run: the completed runs titled for main, newest first, up
+# to the first one that counts. A success run counts without a call, since a
+# run ends success only when every suite job passed. A failure run is read
+# with the verdict script and counts only as red, so only the failure runs
+# newer than the last verdict cost a read. The read is the verdict script's
+# four lines, verdict=, failed=, not_run= and attempt=, and a read that fails
+# stops this pass with exit 1: a run that can't be read is neither counted
+# nor skipped on a guess. The newest completed run, and no other, is the one
+# a re-run can be asked for; a cancelled run after it means the floor has
+# moved on from it, and the dispatch rules below cover that case.
+# The "Last completed floor run on main" line and the last-completed marker
+# keep their wording and name this last verdict run.
+last_id=none
+last_age=""
+last_desc="none found"
+rerun_id=""
+rerun_url=""
+rerun_not_run=""
+newest=1
+while IFS=$'\t' read -r id conclusion url finished age; do
+    counts=""
+    case "$conclusion" in
+        success) counts=1 ;;
+        failure)
+            bash "$VERDICT" "$id" >"$T/verdict" </dev/null \
+                || fail "could not read the verdict of floor run $id"
+            verdict=$(sed -n 's/^verdict=//p' "$T/verdict")
+            failed=$(sed -n 's/^failed=//p' "$T/verdict")
+            not_run=$(sed -n 's/^not_run=//p' "$T/verdict")
+            attempt=$(sed -n 's/^attempt=//p' "$T/verdict")
+            if [ "$verdict" = red ]; then
+                counts=1
+            else
+                echo "Not a verdict on main: $url (failure, attempt ${attempt:-unknown}; failed: ${failed:-none}; not run: ${not_run:-none})"
+                if [ "$newest" = 1 ] && [ "$attempt" = 1 ] && [ -z "$failed" ] && [ -n "$not_run" ]; then
+                    rerun_id=$id
+                    rerun_url=$url
+                    rerun_not_run=$not_run
+                fi
+            fi ;;
+    esac
+    newest=0
+    if [ -n "$counts" ]; then
+        last_id=$id
+        last_age=$age
+        last_desc="$url ($conclusion, finished $finished, ${age}h ago)"
+        break
+    fi
+done <"$T/completed"
 unfinished=$(jq -r '.unfinished[] | "- \(.display_title), \(.status): \(.html_url)"' "$T/state")
 recent=$(jq -r '.recent | length' "$T/state")
 echo "Last completed floor run on main: $last_desc"
@@ -122,6 +191,30 @@ open_issue() {
 }
 
 number=$(open_issue) || fail "could not list the open issues"
+
+# The one re-run, asked before the 36-hour rule so it comes however old the
+# run is and whether or not an older verdict keeps the floor current, and
+# after the issue listing so a listing that fails stops the pass before any
+# write. It is asked once because the rule reads the run's attempt: once
+# GitHub accepts it the run is unfinished, and when it completes it is on
+# attempt 2. While any floor run on main is unfinished nothing is asked,
+# since the run being re-run is among them and the candidate here would be
+# the completed run before it. A refusal leaves rerun_note empty, so the
+# rules below run as they would have.
+rerun_note=""
+if [ -n "$rerun_id" ] && [ -n "$unfinished" ]; then
+    echo "Not asking for a re-run of floor run $rerun_id: a floor run on main is queued or running."
+elif [ -n "$rerun_id" ]; then
+    if [ "$DRY_RUN" = 1 ]; then
+        echo "Dry run: would ask for a re-run of the failed jobs of floor run $rerun_id ($rerun_url); not run: $rerun_not_run"
+        rerun_note="Dry run: would not dispatch, since it would ask for a re-run of floor run $rerun_id."
+    elif gh api -X POST "repos/$R/actions/runs/$rerun_id/rerun-failed-jobs" >/dev/null; then
+        echo "Asked for a re-run of the failed jobs of floor run $rerun_id ($rerun_url); not run: $rerun_not_run"
+        rerun_note="Not dispatching: asked for a re-run of the failed jobs of $rerun_url"
+    else
+        echo "The re-run of the failed jobs of floor run $rerun_id was refused; the run stays uncounted."
+    fi
+fi
 
 if [ -n "$last_age" ] && [ "$last_age" -lt "$STALE_HOURS" ]; then
     echo "The floor is current: the last completed run finished ${last_age}h ago, under ${STALE_HOURS}h."
@@ -143,7 +236,9 @@ fi
 echo "::warning::No macOS floor run on main has completed in the last ${STALE_HOURS}h (last: $last_desc)."
 
 dispatch=""
-if [ -n "$unfinished" ]; then
+if [ -n "$rerun_note" ]; then
+    dispatch_note=$rerun_note
+elif [ -n "$unfinished" ]; then
     dispatch_note="Not dispatching: a floor run on main is queued or running."
 elif [ "$recent" -gt 0 ]; then
     dispatch_note="Not dispatching: a floor run on main was created in the last 24 hours."

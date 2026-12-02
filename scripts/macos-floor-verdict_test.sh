@@ -1,0 +1,623 @@
+#!/usr/bin/env bash
+# macos-floor-verdict_test.sh -- test harness for
+# scripts/macos-floor-verdict.sh and scripts/macos-floor-report.sh.
+#
+# Usage: bash scripts/macos-floor-verdict_test.sh
+#
+# Each case runs a script against a stub gh, first on PATH, that serves a
+# run's job list and attempt number from the files a case writes, and records
+# every call and every issue write. Two job lists are recorded from real runs
+# and kept under scripts/macos-floor-verdict/fixtures/, trimmed to the fields
+# the rule reads: run 41874534268, in which three jobs never got a runner in
+# two attempts, and run 46325385606, which was green. A third,
+# unacquired-failure, is written by hand in the same shape: two jobs GitHub
+# ended as failure without ever giving them a runner. The other cases build
+# their job list a job at a time, so each reads as the record it tests.
+# The last cases read the two workflows back: the floor job's timeout, which
+# the rule's 90 minutes mirrors, the report job's step and permissions, and
+# the path filter and step that run this harness on a pull request.
+# Requires jq, like the scripts.
+#
+# Exit codes:
+#   0 -- all cases pass
+#   1 -- one or more cases failed
+
+set -uo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+VERDICT="$SCRIPT_DIR/macos-floor-verdict.sh"
+REPORT="$SCRIPT_DIR/macos-floor-report.sh"
+FIXTURES="$SCRIPT_DIR/macos-floor-verdict/fixtures"
+WORKFLOWS="$SCRIPT_DIR/../.github/workflows"
+TITLE="CI: the macOS floor run is red"
+
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
+fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/macos-floor-verdict-test.XXXXXX") || exit 1
+cleanup() { [ -n "${T:-}" ] && rm -rf "$T"; return 0; }
+trap cleanup EXIT
+
+mkdir "$T/bin" || exit 1
+cat >"$T/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+# The stub gh: answers the calls the verdict and report scripts make from the
+# files under $STUB_DIR, and records each call and each issue write. --jq is
+# applied with the real jq. Anything else, a write through `gh api` included,
+# is unhandled and fails.
+printf '%s\n' "$*" >>"$STUB_DIR/calls"
+jqf=""
+bodyfile=""
+path=""
+method=GET
+prev=""
+for a in "$@"; do
+    [ "$prev" = "--jq" ] && jqf=$a
+    [ "$prev" = "--body-file" ] && bodyfile=$a
+    [ "$prev" = "-X" ] && method=$a
+    case "$a" in repos/*) path=$a ;; esac
+    prev=$a
+done
+out() { if [ -n "$jqf" ]; then jq -r "$jqf"; else cat; fi; }
+fails() { # fails <key>: refuse the call when the case asked for it
+    if [ -f "$STUB_DIR/fail-$1" ]; then echo "gh: stub refusal (HTTP 500)" >&2; exit 1; fi
+}
+case "$1 $method $path" in
+    "api GET repos/"*"/actions/runs/"*"/jobs")
+        fails jobs
+        id=${path%/jobs}; id=${id##*/}
+        [ -f "$STUB_DIR/runs/$id/jobs" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+        jq -s '{total_count: length, jobs: .}' "$STUB_DIR/runs/$id/jobs" | out ;;
+    "api GET repos/"*"/actions/runs/"*)
+        fails run
+        id=${path##*/}
+        [ -f "$STUB_DIR/runs/$id/attempt" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+        jq -n --argjson a "$(cat "$STUB_DIR/runs/$id/attempt")" '{run_attempt: $a}' | out ;;
+    "issue GET ")
+        case "$2" in
+            list)
+                fails issues
+                jq -s '.' "$STUB_DIR/issues" ;;
+            comment)
+                fails comment
+                echo "$3" >>"$STUB_DIR/commented-on"
+                cat "$bodyfile" >>"$STUB_DIR/commented" ;;
+            create)
+                fails create
+                echo "$*" >>"$STUB_DIR/created-args"
+                cat "$bodyfile" >>"$STUB_DIR/created"
+                echo "https://github.com/owner/repo/issues/50" ;;
+            *) echo "gh stub: unhandled: $*" >&2; exit 1 ;;
+        esac ;;
+    *) echo "gh stub: unhandled: $*" >&2; exit 1 ;;
+esac
+exit 0
+EOF
+chmod +x "$T/bin/gh" || exit 1
+
+N=0
+CASE=""
+fresh() { # a new stub directory in $CASE, with no runs and no open issues
+    N=$((N + 1))
+    CASE="$T/case$N"
+    mkdir -p "$CASE/runs" && : >"$CASE/issues"
+}
+
+load() { # load <fixture> <run id>: a recorded run, served under its own id
+    mkdir "$CASE/runs/$2" || return 1
+    jq -c '.jobs[]' "$FIXTURES/$1/jobs.json" >"$CASE/runs/$2/jobs" || return 1
+    jq -r '.run_attempt' "$FIXTURES/$1/run.json" >"$CASE/runs/$2/attempt"
+}
+
+RUN_ID=""
+build() { # build <run id> [attempt] [suites conclusion]: a run with its
+    # suites job and no floor job yet
+    RUN_ID=$1
+    mkdir "$CASE/runs/$1" || return 1
+    echo "${2:-1}" >"$CASE/runs/$1/attempt"
+    : >"$CASE/runs/$1/jobs"
+    record suites "${3:-success}" "GitHub Actions 1" 1
+}
+
+record() { # record <job name> <conclusion> <runner> <minutes>: one job as
+    # the API lists it. A conclusion of null is a job that hasn't finished.
+    jq -n -c --arg name "$1" --arg conclusion "$2" --arg runner "$3" --argjson minutes "$4" '
+        1793786400 as $start
+        | {name: $name, runner_name: $runner, run_attempt: 1,
+           started_at: ($start | todate)}
+        + (if $conclusion == "null"
+           then {status: "in_progress", conclusion: null, completed_at: null}
+           else {status: "completed", conclusion: $conclusion,
+                 completed_at: ($start + $minutes * 60 | todate)} end)' >>"$CASE/runs/$RUN_ID/jobs"
+}
+
+suite() { # suite <name> <conclusion> [runner] [minutes]: one floor job of
+    # the run being built, by default one that got a runner and ran 5 minutes
+    local runner="GitHub Actions 2"
+    [ "$#" -ge 3 ] && runner=$3
+    record "macOS floor: $1" "$2" "$runner" "${4:-5}"
+}
+
+issue() { # issue <number> [title]: an open issue the listing returns
+    jq -n -c --argjson n "$1" --arg t "${2:-$TITLE}" '{number: $n, title: $t}' >>"$CASE/issues"
+}
+
+RC=0
+OUT=""
+ERR=""
+verdict() { # verdict <run id> [VAR=value...]: the verdict script over $CASE
+    local id=$1; shift
+    RC=0
+    OUT=$(env PATH="$T/bin:$PATH" STUB_DIR="$CASE" GITHUB_REPOSITORY=owner/repo \
+        "$@" bash "$VERDICT" "$id" 2>"$CASE/stderr") || RC=$?
+    ERR=$(cat "$CASE/stderr")
+}
+report() { # report <run id> [VAR=value...]: the report script over $CASE
+    local id=$1; shift
+    RC=0
+    OUT=$(env PATH="$T/bin:$PATH" STUB_DIR="$CASE" GITHUB_REPOSITORY=owner/repo \
+        GITHUB_RUN_ID="$id" GITHUB_SERVER_URL=https://github.com GITHUB_EVENT_NAME=schedule \
+        TRACKING_TITLE="$TITLE" SUITES_RESULT=success RUN_REF=main RUN_SHA=abc123 \
+        "$@" bash "$REPORT" 2>&1) || RC=$?
+}
+is() { # is <four lines>: the verdict script printed exactly these
+    [ "$OUT" = "$1" ]
+}
+none() { # none <file...>: none of the writes happened
+    local f
+    for f in "$@"; do [ -f "$CASE/$f" ] && return 1; done
+    return 0
+}
+count() { # count <file>: how many lines the write recorded
+    if [ -f "$CASE/$1" ]; then wc -l <"$CASE/$1" | tr -d ' '; else echo 0; fi
+}
+before() { # before <file> <first> <second>: the line holding <first> comes
+    # before the line holding <second>, and both are there
+    local a b
+    a=$(grep -nF -- "$2" "$1" | head -n 1 | cut -d: -f1)
+    b=$(grep -nF -- "$3" "$1" | head -n 1 | cut -d: -f1)
+    [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]
+}
+show() { # show <label>: print what the script printed, indented
+    printf '  %s\n' "$1"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+}
+
+LOST=41874534268
+GREEN=46325385606
+
+# --- The verdict script ---
+
+fresh
+load "lost-runners-$LOST" "$LOST"
+verdict "$LOST"
+show "run $LOST, verdict:"
+if [ "$RC" -eq 0 ] && is "verdict=none
+failed=
+not_run=coordinate-reconcile plan review-packet
+attempt=2"; then
+    pass "run $LOST, jobs lost in two attempts: verdict=none, failed= empty, the lost suites under not_run=, attempt=2"
+else
+    fail "run $LOST (rc=$RC): $OUT $ERR"
+fi
+
+if grep -q -- "api --paginate -X GET repos/owner/repo/actions/runs/$LOST/jobs -f filter=latest" "$CASE/calls" \
+    && ! grep -qE -- "-X (POST|PATCH|PUT|DELETE)|^issue " "$CASE/calls"; then
+    pass "the job list is read with filter=latest, every page, and nothing is written"
+else
+    fail "calls: $(cat "$CASE/calls")"
+fi
+
+fresh
+load "green-$GREEN" "$GREEN"
+verdict "$GREEN"
+if [ "$RC" -eq 0 ] && is "verdict=green
+failed=
+not_run=
+attempt=1"; then
+    pass "the recorded green run: verdict=green, failed= and not_run= empty"
+else
+    fail "green run (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+load unacquired-failure 9
+verdict 9
+if [ "$RC" -eq 0 ] && is "verdict=none
+failed=
+not_run=plan scope
+attempt=1"; then
+    pass "a job ended as failure with no runner (null or empty runner_name) never ran: it is under not_run=, never failed="
+else
+    fail "unacquired failure (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 10
+suite comp success
+suite plan failure
+suite scope success
+verdict 10
+show "a failed suite, verdict:"
+if [ "$RC" -eq 0 ] && is "verdict=red
+failed=plan
+not_run=
+attempt=1"; then
+    pass "one failed suite and none not run: verdict=red with the suite under failed="
+else
+    fail "failed suite (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 11
+suite comp success
+suite plan failure
+suite scope cancelled ""
+verdict 11
+if [ "$RC" -eq 0 ] && is "verdict=none
+failed=plan
+not_run=scope
+attempt=1"; then
+    pass "a failed suite beside a lost one: verdict=none, the failed suite still under failed=, the lost one under not_run="
+else
+    fail "failed beside lost (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 12
+suite comp success
+suite plan timed_out "GitHub Actions 2" 90
+verdict 12
+if [ "$RC" -eq 0 ] && is "verdict=red
+failed=plan
+not_run=
+attempt=1"; then
+    pass "a job that ended timed_out is failed, and alone it makes the run red"
+else
+    fail "timed_out (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 13
+suite comp success
+suite plan cancelled "GitHub Actions 2" 90
+verdict 13
+if [ "$RC" -eq 0 ] && is "verdict=red
+failed=plan
+not_run=
+attempt=1"; then
+    pass "a job cancelled on a runner after 90 minutes is failed, and alone it makes the run red"
+else
+    fail "cancelled at 90 minutes (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 14
+suite comp success
+suite plan cancelled "GitHub Actions 2" 89
+verdict 14
+if [ "$RC" -eq 0 ] && is "verdict=none
+failed=
+not_run=plan
+attempt=1"; then
+    pass "the same job cancelled at 89 minutes is not run"
+else
+    fail "cancelled at 89 minutes (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 15
+suite comp success
+suite plan cancelled "" 90
+verdict 15
+if [ "$RC" -eq 0 ] && is "verdict=none
+failed=
+not_run=plan
+attempt=1"; then
+    pass "the same job cancelled at 90 minutes with no runner is not run"
+else
+    fail "cancelled, no runner (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 16
+suite comp success
+suite plan skipped ""
+suite scope null
+verdict 16
+if [ "$RC" -eq 0 ] && is "verdict=none
+failed=
+not_run=plan scope
+attempt=1"; then
+    pass "a skipped job and an unfinished one are not run"
+else
+    fail "skipped and unfinished (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 17 3
+suite comp success
+suite plan success
+verdict 17
+if [ "$RC" -eq 0 ] && is "verdict=green
+failed=
+not_run=
+attempt=3"; then
+    pass "attempt= is the run's own attempt number"
+else
+    fail "attempt (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 18 1 failure
+verdict 18
+if [ "$RC" -eq 0 ] && is "verdict=none
+failed=
+not_run=
+attempt=1"; then
+    pass "a run whose suites job failed, with no suite listed, is not green"
+else
+    fail "suites job failed (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 19
+verdict 19
+if [ "$RC" -eq 0 ] && is "verdict=none
+failed=
+not_run=
+attempt=1"; then
+    pass "a run with no suite job at all is not green"
+else
+    fail "no suite (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+load "lost-runners-$LOST" "$LOST"
+: >"$CASE/fail-jobs"
+verdict "$LOST"
+if [ "$RC" -eq 2 ] && [ -z "$OUT" ] && grep -qF "could not list the jobs" <<<"$ERR"; then
+    pass "a refused job-list call exits 2 and prints no verdict"
+else
+    fail "refused job list (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+load "lost-runners-$LOST" "$LOST"
+: >"$CASE/fail-run"
+verdict "$LOST"
+if [ "$RC" -eq 2 ] && [ -z "$OUT" ] && grep -qF "could not read run" <<<"$ERR"; then
+    pass "a refused read of the run exits 2 and prints no verdict"
+else
+    fail "refused run read (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+verdict "abc"
+if [ "$RC" -eq 2 ] && [ -z "$OUT" ] && [ ! -f "$CASE/calls" ]; then
+    pass "a run id that isn't a number exits 2 before any call"
+else
+    fail "bad run id (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+verdict 10 GITHUB_REPOSITORY=
+if [ "$RC" -eq 2 ] && [ -z "$OUT" ] && [ ! -f "$CASE/calls" ]; then
+    pass "an incomplete environment exits 2 before any call"
+else
+    fail "missing env (rc=$RC): $OUT $ERR"
+fi
+
+# --- The report script ---
+
+fresh
+load "lost-runners-$LOST" "$LOST"
+issue 7
+report "$LOST"
+show "run $LOST, report:"
+if [ "$RC" -eq 0 ] && none commented created && ! grep -q "^issue " "$CASE/calls"; then
+    pass "run $LOST, report: no comment and no new issue, with the tracking issue open"
+else
+    fail "report on lost runners (rc=$RC): $OUT"
+fi
+
+fresh
+load "lost-runners-$LOST" "$LOST"
+report "$LOST"
+if [ "$RC" -eq 0 ] && none commented created; then
+    pass "run $LOST, report: no issue filed when none is open either"
+else
+    fail "report on lost runners, no issue (rc=$RC): $OUT"
+fi
+
+fresh
+build 20
+suite comp success
+suite plan failure
+suite scope cancelled ""
+issue 7
+report 20
+if [ "$RC" -eq 0 ] && none created && [ "$(cat "$CASE/commented-on" 2>/dev/null)" = 7 ] \
+    && before "$CASE/commented" "Suites that failed" '- `plan`' \
+    && before "$CASE/commented" '- `plan`' "Suites not run" \
+    && before "$CASE/commented" "Suites not run" '- `scope`' \
+    && [ "$(grep -c -- '- `scope`' "$CASE/commented")" -eq 1 ] \
+    && ! grep -qF -- '- `comp`' "$CASE/commented" \
+    && grep -qF "actions/runs/20" "$CASE/commented"; then
+    pass "a failed suite beside a lost one: one comment that names the failed suite and lists the lost one apart, as not run"
+    printf '  the comment:\n'
+    sed 's/^/    /' "$CASE/commented"
+else
+    fail "report, failed beside lost (rc=$RC): $OUT $(cat "$CASE/commented" 2>/dev/null)"
+fi
+
+fresh
+build 21
+suite comp success
+suite plan failure
+issue 7
+report 21
+if [ "$RC" -eq 0 ] && [ "$(count commented-on)" -eq 1 ] && none created \
+    && grep -qF -- '- `plan`' "$CASE/commented" && ! grep -qF "Suites not run" "$CASE/commented"; then
+    pass "a failed suite and none not run: one comment naming it, with no not-run list"
+else
+    fail "report, failed only (rc=$RC): $OUT"
+fi
+
+fresh
+build 22
+suite plan failure
+report 22
+if [ "$RC" -eq 0 ] && none commented && [ "$(count created-args)" -eq 1 ] \
+    && grep -qF -- "--title $TITLE" "$CASE/created-args" \
+    && grep -qF -- '- `plan`' "$CASE/created" && grep -qF "Later red runs comment here" "$CASE/created"; then
+    pass "with no tracking issue open, a failed suite files it under the same title"
+else
+    fail "report, file the issue (rc=$RC): $OUT"
+fi
+
+fresh
+build 23
+suite plan failure
+issue 8 "$TITLE again"
+report 23
+if [ "$RC" -eq 0 ] && none commented && [ "$(count created-args)" -eq 1 ]; then
+    pass "an open issue with a longer title is not the tracking issue"
+else
+    fail "report, title match (rc=$RC): $OUT"
+fi
+
+fresh
+build 24 1 failure
+issue 7
+report 24 SUITES_RESULT=failure
+if [ "$RC" -eq 0 ] && [ "$(count commented-on)" -eq 1 ] && none created \
+    && grep -qF "No suite ran: listing the suites ended failure" "$CASE/commented"; then
+    pass "when listing the suites failed and no suite ran, the comment is still written"
+else
+    fail "report, suites job failed (rc=$RC): $OUT"
+fi
+
+fresh
+load "green-$GREEN" "$GREEN"
+issue 7
+report "$GREEN"
+if [ "$RC" -eq 0 ] && none commented created; then
+    pass "a green run writes nothing"
+else
+    fail "report, green (rc=$RC): $OUT"
+fi
+
+fresh
+build 25
+suite plan failure
+issue 7
+: >"$CASE/fail-jobs"
+report 25
+if [ "$RC" -ne 0 ] && none commented created && ! grep -q "^issue " "$CASE/calls"; then
+    pass "a refused job-list call: no comment, no issue, and a non-zero exit"
+else
+    fail "report, refused job list (rc=$RC): $OUT"
+fi
+
+fresh
+build 26
+suite plan failure
+: >"$CASE/fail-issues"
+report 26
+if [ "$RC" -eq 1 ] && none commented created; then
+    pass "a refused issue listing exits 1 and writes nothing"
+else
+    fail "report, refused issue listing (rc=$RC): $OUT"
+fi
+
+fresh
+build 27
+suite plan failure
+issue 7
+: >"$CASE/fail-comment"
+report 27
+if [ "$RC" -eq 1 ] && none created; then
+    pass "a refused comment exits 1"
+else
+    fail "report, refused comment (rc=$RC): $OUT"
+fi
+
+fresh
+build 28
+suite plan failure
+report 28 SUITES_RESULT=
+if [ "$RC" -eq 2 ] && [ ! -f "$CASE/calls" ]; then
+    pass "the report script exits 2 on an incomplete environment before any call"
+else
+    fail "report, missing env (rc=$RC): $OUT"
+fi
+
+# --- The workflows ---
+
+job_block() { # job_block <workflow> <job>: the job's lines, up to the next job
+    awk -v start="  $2:" '
+        $0 == start { on = 1; print; next }
+        on && /^  [^ #]/ { exit }
+        on { print }' "$1"
+}
+
+FLOOR_YML="$WORKFLOWS/macos-floor.yml"
+LEGS_YML="$WORKFLOWS/check-macos-floor-legs.yml"
+
+if job_block "$FLOOR_YML" floor | grep -qx "    timeout-minutes: 90"; then
+    pass "macos-floor.yml's floor job declares timeout-minutes: 90 at job level, the rule's 90 minutes"
+else
+    fail "macos-floor.yml's floor job has no job-level timeout-minutes: 90"
+fi
+
+report_block=$(job_block "$FLOOR_YML" report)
+report_perms=$(printf '%s\n' "$report_block" | awk '
+    /^    permissions:/ { on = 1; next }
+    on && /^      [^ ]/ { sub(/^ +/, ""); print; next }
+    on { exit }')
+if grep -qx "        run: scripts/macos-floor-report.sh" <<<"$report_block" \
+    && grep -qx "          persist-credentials: false" <<<"$report_block" \
+    && [ "$report_perms" = "actions: read
+issues: write" ] \
+    && [ "$(grep -c "^        run:" <<<"$report_block")" -eq 1 ]; then
+    pass "the report job's one run step is scripts/macos-floor-report.sh, with actions: read and issues: write as before"
+else
+    fail "macos-floor.yml's report job: $report_block"
+fi
+
+missing=""
+for p in scripts/macos-floor-verdict.sh scripts/macos-floor-report.sh scripts/macos-floor-verdict_test.sh; do
+    grep -qx "      - '$p'" "$LEGS_YML" || missing="$missing $p"
+done
+if [ -z "$missing" ] && grep -qx "        run: bash scripts/macos-floor-verdict_test.sh" "$LEGS_YML"; then
+    pass "check-macos-floor-legs.yml starts on a change to either script or this harness, and runs it"
+else
+    fail "check-macos-floor-legs.yml: missing path$missing, or no step running this harness"
+fi
+
+# The run's title and the suites job's name are read outside the workflow:
+# the watchdog and scripts/release-floor-check.sh find a run by its title, and
+# the rule finds the job that lists the suites by its name.
+RELEASE_CHECK="$SCRIPT_DIR/release-floor-check.sh"
+WATCHDOG="$SCRIPT_DIR/macos-floor-watchdog.sh"
+if grep -qxF 'run-name: macOS floor on ${{ inputs.ref || github.ref_name }}' "$FLOOR_YML" \
+    && { [ ! -f "$RELEASE_CHECK" ] || grep -qxF 'TITLE_PREFIX="macOS floor on "' "$RELEASE_CHECK"; } \
+    && grep -qxF 'FLOOR_TITLE="macOS floor on main"' "$WATCHDOG"; then
+    pass "macos-floor.yml titles a run \"macOS floor on <ref>\", the title the watchdog and the release check find it by"
+else
+    fail "macos-floor.yml's run-name, the watchdog's title or the release check's TITLE_PREFIX changed without the others"
+fi
+
+if job_block "$FLOOR_YML" suites | grep -q . \
+    && ! job_block "$FLOOR_YML" suites | grep -q "^    name:"; then
+    pass "macos-floor.yml's suites job keeps its id as its name, the name the rule reads"
+else
+    fail "macos-floor.yml has no suites job, or it has a name: of its own"
+fi
+
+echo ""
+echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
+[ "$FAIL_COUNT" -eq 0 ]
