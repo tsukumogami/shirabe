@@ -910,6 +910,34 @@ mod tests {
     }
 
     #[test]
+    fn free_text_holding_a_control_character_is_withheld() {
+        // `--json` publishes a value as written, so the text the check reads
+        // must be the text it publishes: a control or escape character could
+        // carry a payload that stripping removes and the document keeps.
+        let i = inputs(false);
+        for text in [
+            "see \u{1b}]8;;https://github.com/example/other\u{7}x\u{1b}]8;;\u{7}",
+            "see \u{1b}]8;;https://github.com/example/other\u{1b}\\x\u{1b}]8;;\u{1b}\\",
+            "see \u{1b}]8;;https://github.com/example/tools\u{7}x\u{1b}]8;;\u{7}",
+            "see \u{1b}Pinternal\u{1b}\\ now",
+            "a\u{1b}[31mb",
+            "a\u{1b}b",
+            "a\nb",
+            "a\rb",
+            "a\u{0}b",
+            "a\u{7f}b",
+            "a\u{80}b",
+            "a\u{9d}b",
+            "a\u{9f}b",
+        ] {
+            assert!(withheld_text(&i, text), "{text:?}");
+        }
+        for text in ["a\tb", "execute", "see example/tools", "a\u{a0}b"] {
+            assert!(!withheld_text(&i, text), "{text:?}");
+        }
+    }
+
+    #[test]
     fn a_shown_dispatchers_name_and_rows_are_not_withheld() {
         let i = inputs(false);
         assert!(!withheld_text(&i, "see coordinate-x-20261101T000000Z"));

@@ -23,6 +23,7 @@ use shirabe::dashboard::model::Document;
 use shirabe::dashboard::redact::{start_capture, take_capture, Capture, RedactionMode};
 use shirabe::dashboard::render_human::{render, HumanOptions};
 use shirabe::dashboard::schema::{IncompleteReason, Visibility};
+use shirabe::dashboard::text::strip;
 use shirabe::dashboard::time::Timestamp;
 use shirabe::dashboard::visibility::{operator_uid, ListSource};
 use shirabe::dashboard::{run_in, Request};
@@ -812,6 +813,98 @@ fn free_text_with_a_github_link_it_cant_read_reads_withheld_in_both_outputs() {
             ("--public", human_text.clone(), human_ok),
         ] {
             if let Some(repo) = leaks {
+                if printed.contains(repo) {
+                    failures.push(format!("{text:?}: {output} names {repo}"));
+                }
+            }
+            if !ok {
+                failures.push(format!("{text:?}: {output} doesn't read {want}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// Free text holding a control or escape character, and whether the cell
+/// stays shown under `--public`. The human print strips a sequence, but
+/// `--json` prints the value as written, payload included, so any control
+/// character withholds the cell, whatever its payload names; a tab is the
+/// one control character that stays shown.
+fn controls_in_text() -> Vec<(String, bool)> {
+    let osc8 = |repo: &str, end: &str| {
+        format!("see \u{1b}]8;;https://github.com/example/{repo}{end}x\u{1b}]8;;{end} now")
+    };
+    vec![
+        (osc8("hidden", "\u{7}"), false),
+        (osc8("hidden", "\u{1b}\\"), false),
+        ("see \u{1b}Pinternal\u{1b}\\ now".to_string(), false),
+        ("see \u{1b}]0;internal\u{7} now".to_string(), false),
+        (
+            "see \u{9d}8;;https://github.com/example/hidden\u{9c}x now".to_string(),
+            false,
+        ),
+        ("a\u{1b}[31mb".to_string(), false),
+        ("a\u{1b}b".to_string(), false),
+        ("a\nb".to_string(), false),
+        (osc8("tools", "\u{7}"), false),
+        ("a\tb".to_string(), true),
+    ]
+}
+
+/// A public session's free text that holds a control or escape character
+/// reads withheld under `--public`, in the document and in the human
+/// print, and neither output names what an escape sequence's payload
+/// names. A plain tab stays shown: the document holds the value as written
+/// and the human print shows it stripped.
+#[test]
+fn free_text_holding_a_control_character_reads_withheld_in_both_outputs() {
+    let store = fixture();
+    let mut failures = Vec::new();
+    for (i, (text, stays_shown)) in controls_in_text().into_iter().enumerate() {
+        let name = format!("execute-escape-{i}");
+        store.add_session(&Spec::worker(&name).template(&text).plan_doc(&text).key(
+            "pr_url",
+            tools_pr(200 + i as u32),
+            PR_AT,
+        ));
+        let json = public_json(&store, &name);
+        let human = public_human(&store, &name);
+        if json.code != 0 || human.code != 0 {
+            failures.push(format!(
+                "{text:?}: exit {} and {}: {}{}",
+                json.code, human.code, json.stderr, human.stderr
+            ));
+            continue;
+        }
+        let doc = json.doc();
+        let session = &doc["session"];
+        let cells = [
+            session["template"]["value"].as_str().unwrap_or(""),
+            session["documents"]["value"][0]["path"]["value"]
+                .as_str()
+                .unwrap_or(""),
+        ];
+        let human_text = human.text();
+        let shown = strip(&text);
+        let (json_ok, human_ok) = if stays_shown {
+            (
+                cells.iter().all(|c| *c == text),
+                human_text.contains(&format!("\ntemplate: {shown} ("))
+                    && human_text.contains(&format!("\n  {shown} (")),
+            )
+        } else {
+            (
+                cells.iter().all(|c| *c == "withheld"),
+                human_text.contains("\ntemplate: withheld (")
+                    && human_text.contains("\n  withheld ("),
+            )
+        };
+        let want = if stays_shown { "shown" } else { "withheld" };
+        for (output, printed, ok) in [
+            ("--public --json", json.text(), json_ok),
+            ("--public", human_text.clone(), human_ok),
+        ] {
+            for repo in ["hidden", "internal"] {
                 if printed.contains(repo) {
                     failures.push(format!("{text:?}: {output} names {repo}"));
                 }
