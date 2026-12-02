@@ -12,12 +12,17 @@
 //! produce a session prints an `error` document instead. The reference page
 //! is `docs/guides/dashboard-document.md`.
 //!
+//! `shirabe seats` and `shirabe dashboard <seat>` walk the store's session
+//! names, a read koto's crate at shirabe's pin doesn't have, so after the
+//! name and store checks they end in `required_read_missing`.
+//!
 //! The run is: check the name (before any file is opened), load the
 //! visibility lists, find the store, read through
 //! [`crate::koto_store::StoreReader`], assemble, classify, recheck the
 //! inputs the mode's document depends on, redact once, render.
 
 pub mod assemble;
+pub mod completion;
 pub mod error;
 pub mod ledger;
 pub mod model;
@@ -37,7 +42,7 @@ use crate::koto_store::{
     locate_store, FileAccess, KotoEnv, KotoReader, LocatedStore, ProductionAccess, SessionName,
     StoreReader,
 };
-use crate::seat::is_seat_shaped;
+use crate::seat::{in_seat_name_charset, is_seat_shaped};
 
 use assemble::{assemble_section, MachineCheck};
 use error::{stderr_line_for, DashboardError};
@@ -52,6 +57,10 @@ use visibility::{ConfigEnv, ListSource, VisibilityLists};
 /// `shirabe dashboard`'s arguments.
 #[derive(clap::Args, Debug, Clone, Default)]
 pub struct DashboardArgs {
+    /// The seat to show. This build's koto reader can't walk the store's
+    /// session names yet, so a seat exits 3 with `required_read_missing`.
+    #[arg(value_name = "SEAT", conflicts_with = "session")]
+    pub seat: Option<String>,
     /// The koto session to read, by its exact name.
     #[arg(long, value_name = "NAME")]
     pub session: Option<String>,
@@ -68,9 +77,67 @@ pub struct DashboardArgs {
     pub public: bool,
 }
 
-/// Whether this process was invoked as `shirabe dashboard ...`.
-pub fn invoked() -> bool {
-    std::env::args_os().nth(1).is_some_and(|a| a == "dashboard")
+/// `shirabe seats`'s arguments.
+#[derive(clap::Args, Debug, Clone, Default)]
+pub struct SeatsArgs {
+    /// How far back to list seats: a positive whole number followed by
+    /// `s`, `m`, `h` or `d`, such as `9d`.
+    #[arg(long, value_name = "DURATION", value_parser = parse_since)]
+    pub since: Option<u64>,
+    /// The most candidate sessions to read: a positive whole number.
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub limit: Option<u32>,
+    /// Print the document as JSON (one line, then a newline).
+    #[arg(long)]
+    pub json: bool,
+    /// Show each fact's source beside its age.
+    #[arg(long)]
+    pub sources: bool,
+    /// List only seats the visibility lists classify as public.
+    #[arg(long)]
+    pub public: bool,
+}
+
+/// A `--since` value in seconds: a positive whole number, then `s`, `m`,
+/// `h` or `d`. The error names no part of the value.
+fn parse_since(raw: &str) -> Result<u64, String> {
+    let refused = || "not a positive whole number followed by s, m, h or d".to_string();
+    let Some(unit) = raw.chars().last() else {
+        return Err(refused());
+    };
+    let digits = &raw[..raw.len() - unit.len_utf8()];
+    let per = match unit {
+        's' => 1,
+        'm' => 60,
+        'h' => 3_600,
+        'd' => 86_400,
+        _ => return Err(refused()),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(refused());
+    }
+    match digits.parse::<u64>().ok().and_then(|n| n.checked_mul(per)) {
+        Some(secs) if secs > 0 => Ok(secs),
+        _ => Err(refused()),
+    }
+}
+
+/// The subcommands whose refused command line this module answers.
+const DOCUMENT_COMMANDS: [&str; 2] = ["dashboard", "seats"];
+
+/// A command line the parser refused, when it names one of the dashboard's
+/// commands: `shirabe dashboard` and `shirabe seats` answer with a usage
+/// error document under `--json`, and `shirabe completion` and the hidden
+/// names subcommand with one stderr line. Each exits 2 and repeats no
+/// argument. `None` for any other command, which keeps the parser's own
+/// handling.
+pub fn parse_failure() -> Option<ExitCode> {
+    let first = std::env::args_os().nth(1)?;
+    let first = first.to_str()?;
+    if DOCUMENT_COMMANDS.contains(&first) {
+        return Some(usage_failure());
+    }
+    completion::parse_failure(first)
 }
 
 /// Whether a raw command line holds `flag` after the subcommand, read
@@ -139,6 +206,121 @@ impl From<&DashboardArgs> for Request {
     }
 }
 
+/// What a command that walks the store's session names asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Walk {
+    /// `shirabe seats`: this host's seats.
+    Listing,
+    /// `shirabe dashboard <seat>`: one seat's tree, by the name typed.
+    Seat(String),
+}
+
+/// One run of `shirabe seats` or `shirabe dashboard <seat>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WalkRequest {
+    pub walk: Walk,
+    pub json: bool,
+    pub sources: bool,
+    pub public: bool,
+}
+
+impl WalkRequest {
+    /// The output flags, as the session command's request carries them,
+    /// for the shared printing path.
+    fn output(&self) -> Request {
+        Request {
+            session: None,
+            json: self.json,
+            sources: self.sources,
+            public: self.public,
+        }
+    }
+
+    /// The prefix the walk lists session names by, once the typed name
+    /// passes every check made before a file is opened: koto's session-name
+    /// rule and the seat-name character set. The listing lists every name.
+    fn prefix(&self) -> Result<SessionPrefix, DashboardError> {
+        match &self.walk {
+            Walk::Listing => Ok(SessionPrefix(String::new())),
+            Walk::Seat(raw) => SessionName::new(raw)
+                .filter(|n| in_seat_name_charset(n.as_str()))
+                .map(|n| SessionPrefix(n.as_str().to_string()))
+                .ok_or_else(|| DashboardError::unknown_seat(raw)),
+        }
+    }
+}
+
+/// A checked prefix of session names.
+struct SessionPrefix(String);
+
+/// The walk's first read, the session names with its prefix, through
+/// `reader`. The crate at shirabe's pin has no such walk, so the read is
+/// missing and the run ends with the error naming it; the listing and the
+/// seat view are built once the pin carries it.
+fn walk<R: StoreReader>(reader: &R, prefix: &SessionPrefix) -> DashboardError {
+    match reader.session_names(&prefix.0) {
+        Err(missing) => DashboardError::required_read_missing(missing),
+        Ok(_) => DashboardError::internal("this build lists no seats"),
+    }
+}
+
+/// Run `shirabe seats` from the command line.
+pub fn run_seats(args: &SeatsArgs) -> ExitCode {
+    run_walk(WalkRequest {
+        walk: Walk::Listing,
+        json: args.json,
+        sources: args.sources,
+        public: args.public,
+    })
+}
+
+fn run_walk(req: WalkRequest) -> ExitCode {
+    let lists = ListSource::from_env(&ConfigEnv::from_process());
+    emit(run_walk_in(&KotoEnv::from_process(), &lists, &req))
+}
+
+/// A walk over the real store under `env`, with the lists from `lists`.
+/// The name check comes first, then the store, then the names read.
+#[doc(hidden)]
+pub fn run_walk_in(env: &KotoEnv, lists: &ListSource, req: &WalkRequest) -> Outcome {
+    let read_at = Timestamp::now();
+    let out = req.output();
+    let prefix = match req.prefix() {
+        Ok(prefix) => prefix,
+        Err(e) => return finish(&out, &RedactInputs::default(), Vec::new(), Err(e), read_at),
+    };
+    let (lists, diagnostics) = load_lists(lists);
+    let located = match locate_store(env) {
+        Ok(located) => located,
+        Err(e) => {
+            let e = DashboardError::store_unreadable(e.phrase());
+            return finish(&out, &inputs(lists), diagnostics, Err(e), read_at);
+        }
+    };
+    let access = ProductionAccess::new(&located.sessions_dir);
+    let e = walk(&KotoReader::new(access), &prefix);
+    finish(&out, &inputs(lists), diagnostics, Err(e), read_at)
+}
+
+/// A walk over `access` (the stand-in in tests) for a store already
+/// located, read at `read_at`. The name check still comes first.
+#[doc(hidden)]
+pub fn run_walk_with_access<A: FileAccess>(
+    req: &WalkRequest,
+    lists: &ListSource,
+    access: A,
+    read_at: Timestamp,
+) -> Outcome {
+    let out = req.output();
+    let prefix = match req.prefix() {
+        Ok(prefix) => prefix,
+        Err(e) => return finish(&out, &RedactInputs::default(), Vec::new(), Err(e), read_at),
+    };
+    let (lists, diagnostics) = load_lists(lists);
+    let e = walk(&KotoReader::new(access), &prefix);
+    finish(&out, &inputs(lists), diagnostics, Err(e), read_at)
+}
+
 /// What a run produced, before it is written.
 pub struct Outcome {
     /// The exit code.
@@ -153,6 +335,14 @@ pub struct Outcome {
 
 /// Run `shirabe dashboard` from the command line.
 pub fn run(args: &DashboardArgs) -> ExitCode {
+    if let Some(seat) = &args.seat {
+        return run_walk(WalkRequest {
+            walk: Walk::Seat(seat.clone()),
+            json: args.json,
+            sources: args.sources,
+            public: args.public,
+        });
+    }
     let lists = ListSource::from_env(&ConfigEnv::from_process());
     let outcome = run_in(
         &KotoEnv::from_process(),

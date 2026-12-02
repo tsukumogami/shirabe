@@ -13,8 +13,13 @@ This page is the document's contract. A reader of the document, whether a
 script, an agent or a client like bunki, should need nothing else.
 
 The listing (`shirabe seats`) and the seat view (`shirabe dashboard <seat>`)
-come in later steps. Where this page mentions them, it says so; nothing they
-add changes what's here except by the additive rule below.
+are on the command line already, but they can't print their documents yet:
+both need koto's reader to walk the store's session names, which the reader
+shirabe builds against doesn't have. Until it does, both exit 3 with
+`required_read_missing`; see [The listing and the seat
+view](#the-listing-and-the-seat-view). Their documents come in a later
+release, and nothing they add changes what's here except by the additive
+rule below.
 
 ## Running it
 
@@ -57,34 +62,61 @@ a distinct name.
 `host` in the document is the koto machine id: `[machine] id` in koto's
 config, else the first eight hex digits of the SHA-256 of the host name.
 
+## The listing and the seat view
+
+```text
+shirabe seats [--since <n>{s|m|h|d}] [--limit <n>] [--json] [--sources] [--public]
+shirabe dashboard <seat> [--json] [--sources] [--public]
+```
+
+`--since` takes a positive whole number followed by `s`, `m`, `h` or `d`,
+such as `9d`; `--limit` takes a positive whole number. `shirabe dashboard`
+takes a seat or `--session`, never both, and no `--since` or `--limit`.
+
+Both commands need koto's reader to list the store's session names, and the
+reader this build of shirabe uses doesn't have that read yet. So both exit 3
+with `required_read_missing`, and the message names `session names`; under
+`--json` the error document is on stdout, and without it the one stderr line
+says the same. Neither command walks the store some other way in its place,
+and neither opens a session's files.
+
+The checks run in this order, and the first that fails decides the exit: the
+command line (exit 2, `usage`); then, for a seat, its name (exit 4,
+`unknown_name`), which must pass koto's session-name rule and use only
+ASCII letters, digits, `.`, `_` and `-`, not start with `-`, and not be `.`
+or `..`; then the store (exit 3, `store_unreadable`); then the names read
+(exit 3, `required_read_missing`).
+
 ## Exit codes and error codes
 
 Every non-zero exit prints an error document under `--json`. These are all
 six codes the document can carry. The session command emits `usage`, `store_unreadable`,
-`unknown_name` and `internal`; `required_read_missing` and `ambiguous_name`
-first come from the listing and the seat view.
+`unknown_name` and `internal`; the listing and the seat view emit `usage`,
+`store_unreadable` and `required_read_missing`, and the seat view
+`unknown_name` too. `ambiguous_name` first comes from the seat view once it
+can read seats.
 
 ### Error codes
 
 | Value | Exit | Meaning |
 |---|---|---|
-| `usage` | 2 | The command line isn't one the command takes: no `--session`, a positional argument, or a flag it doesn't take, such as `--since`, `--limit` or a mistyped one. The message is fixed and never repeats an argument. |
+| `usage` | 2 | The command line isn't one the command takes: `shirabe dashboard` with neither a seat nor `--session`, or with both; a flag the command doesn't take, such as `--since` or `--limit` given to `shirabe dashboard`, or a mistyped one; a `--since` that isn't a positive whole number followed by `s`, `m`, `h` or `d`; or a `--limit` that isn't a positive whole number. The message is fixed and never repeats an argument. |
 | `store_unreadable` | 3 | koto's store can't be read: no koto root, the sessions directory missing or not a directory or not openable, a layout marker newer than this build reads, or the cloud backend with no local mirror on this host. |
 | `required_read_missing` | 3 | The command needs a koto read the pinned crate doesn't have yet. The message names the read. |
-| `unknown_name` | 4 | No session of this host has the name. The same message, apart from the name, covers a name koto would refuse, a name that isn't a seat's session, a session another machine recorded, and a name nothing has. Under `--public`, a session that isn't classified public reads as one too, and the message names nothing. |
+| `unknown_name` | 4 | No session of this host has the name. The same message, apart from the name, covers a name koto would refuse, a name that isn't a seat's session, a session another machine recorded, and a name nothing has. For a seat, the message names the seat, and a name outside the seat-name characters is one. Under `--public`, a session that isn't classified public reads as one too, and the message names nothing. |
 | `ambiguous_name` | 1 | A seat name that matches more than one seat. |
 | `internal` | 1 | Something failed after the reads, such as rendering the document. |
 
 A failed write to stdout, such as a full device or a pipe whose reader has
 closed, exits 1 with exactly one line on stderr, `shirabe dashboard: the
-document couldn't be written to stdout`, with or without `--json`. It
-doesn't panic.
+document couldn't be written to stdout`, with or without `--json`, for
+`shirabe dashboard` and `shirabe seats` alike. It doesn't panic.
 
 No error message, stderr line or unreadable reason carries a file's content,
 a path, the home directory or the store root. The only outside text a
-message can hold is the name typed after `--session`, in an `unknown_name`
-message of a run without `--public`, and stderr escapes its control
-characters.
+message can hold is the name typed after `--session` or as the seat, in an
+`unknown_name` message of a run without `--public`, and stderr escapes its
+control characters.
 
 ## The version and how to read it
 
@@ -467,6 +499,45 @@ a comment to either file doesn't.
 
 The human print of a public run shows `withheld` exactly where the `--json`
 document holds it.
+
+## Completion
+
+```text
+shirabe completion bash|zsh
+```
+
+`shirabe completion` prints a completion script for bash or zsh and exits 0.
+It reads nothing from koto to do so. Any other shell, no shell, or a flag
+such as `--public` exits 2 with one line on stderr. A failed write of the
+script exits 1 with one line on stderr.
+
+To load it into the current shell:
+
+```bash
+source <(shirabe completion bash)
+```
+
+```zsh
+source <(shirabe completion zsh)    # after compinit
+```
+
+To load it in every new shell, save the bash script where bash-completion
+finds it, such as `~/.local/share/bash-completion/completions/shirabe`, or
+the zsh script as `_shirabe` in a directory on `$fpath`.
+
+Both scripts complete shirabe's subcommands, the flags of `shirabe
+dashboard`, `shirabe seats` and `shirabe completion`, and the shells. Tab
+after `shirabe dashboard ` offers this host's seat names, which the script
+gets by running `shirabe __seat-names` (hidden from `--help`) with the typed
+prefix. It offers them in the order shirabe prints them, which needs bash
+4.4 or later in bash; an older bash sorts them by its own rules. The script
+offers a name only when that run succeeds, and never expands it.
+
+Until koto's reader can list the store's session names, `shirabe
+__seat-names` prints nothing and exits 3, so Tab after `shirabe dashboard `
+offers nothing, leaves the line exactly as typed, and returns 0 to the
+shell. A script loaded now starts offering names, unchanged, once the reader
+can.
 
 ## Closed lists
 
