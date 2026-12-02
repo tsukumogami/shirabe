@@ -1045,6 +1045,98 @@ fn free_text_holding_a_control_character_reads_withheld_in_both_outputs() {
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
+/// `text` spelled in Unicode tag characters (U+E0020 to U+E007F), which
+/// render as nothing.
+fn in_tags(text: &str) -> String {
+    text.chars()
+        .map(|c| char::from_u32(0xE0000 + c as u32).unwrap())
+        .collect()
+}
+
+/// Free text holding a Unicode format character or a line or paragraph
+/// separator, and whether the cell stays shown under `--public`. Tag
+/// characters can spell a whole name invisibly; the ASCII scan never reads
+/// them and `--json` prints them.
+fn format_characters_in_text() -> Vec<(String, bool)> {
+    vec![
+        (format!("example/{}", in_tags("hidden")), false),
+        ("example/hid\u{ad}den".to_string(), false),
+        ("example/hid\u{200d}den".to_string(), false),
+        ("see \u{202e}nedd ih/elpmaxe".to_string(), false),
+        ("line one\u{2028}line two".to_string(), false),
+        ("line one\u{2029}line two".to_string(), false),
+        ("see \u{feff}example/tools".to_string(), false),
+        ("see example/tools".to_string(), true),
+    ]
+}
+
+/// A public session's free text that holds a format character, or a line
+/// or paragraph separator, reads withheld under `--public`, in the document
+/// and in the human print, and neither output shows `hidden`. A plain
+/// public cell stays shown. Every case is checked in both outputs before
+/// the test fails.
+#[test]
+fn free_text_holding_a_format_character_reads_withheld_in_both_outputs() {
+    let store = fixture();
+    let mut failures = Vec::new();
+    for (i, (text, stays_shown)) in format_characters_in_text().into_iter().enumerate() {
+        let name = format!("execute-format-{i}");
+        store.add_session(&Spec::worker(&name).template(&text).plan_doc(&text).key(
+            "pr_url",
+            tools_pr(400 + i as u32),
+            PR_AT,
+        ));
+        let json = public_json(&store, &name);
+        let human = public_human(&store, &name);
+        if json.code != 0 || human.code != 0 {
+            failures.push(format!(
+                "{text:?}: exit {} and {}: {}{}",
+                json.code, human.code, json.stderr, human.stderr
+            ));
+            continue;
+        }
+        let doc = json.doc();
+        let session = &doc["session"];
+        let cells = [
+            session["template"]["value"].as_str().unwrap_or(""),
+            session["documents"]["value"][0]["path"]["value"]
+                .as_str()
+                .unwrap_or(""),
+        ];
+        let human_text = human.text();
+        let shown = strip(&text);
+        let (json_ok, human_ok) = if stays_shown {
+            (
+                cells.iter().all(|c| *c == text),
+                human_text.contains(&format!("\ntemplate: {shown} ("))
+                    && human_text.contains(&format!("\n  {shown} (")),
+            )
+        } else {
+            (
+                cells.iter().all(|c| *c == "withheld"),
+                human_text.contains("\ntemplate: withheld (")
+                    && human_text.contains("\n  withheld ("),
+            )
+        };
+        let want = if stays_shown { "shown" } else { "withheld" };
+        let tagged = in_tags("hidden");
+        for (output, printed, ok) in [
+            ("--public --json", json.text(), json_ok),
+            ("--public", human_text.clone(), human_ok),
+        ] {
+            for name in ["hidden", tagged.as_str()] {
+                if printed.contains(name) {
+                    failures.push(format!("{text:?}: {output} shows {name:?}"));
+                }
+            }
+            if !ok {
+                failures.push(format!("{text:?}: {output} doesn't read {want}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
 // ---------------------------------------------------------------------------
 // A link names a repository only when the whole value is one pull request link
 // ---------------------------------------------------------------------------

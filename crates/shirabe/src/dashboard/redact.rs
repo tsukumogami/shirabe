@@ -969,6 +969,36 @@ mod tests {
     }
 
     #[test]
+    fn free_text_holding_a_format_character_is_withheld() {
+        // A format character can hide text the ASCII scan never reads, and
+        // `--json` prints it as written.
+        let i = inputs(false);
+        let tags: String = "other"
+            .chars()
+            .map(|c| char::from_u32(0xE0000 + c as u32).unwrap())
+            .collect();
+        for text in [
+            format!("example/{tags}"),
+            "a\u{ad}b".to_string(),
+            "a\u{600}b".to_string(),
+            "a\u{200b}b".to_string(),
+            "a\u{202e}b".to_string(),
+            "a\u{2064}b".to_string(),
+            "a\u{feff}b".to_string(),
+            "a\u{fffb}b".to_string(),
+            "a\u{1d173}b".to_string(),
+            "a\u{e0001}b".to_string(),
+            "a\u{2028}b".to_string(),
+            "a\u{2029}b".to_string(),
+        ] {
+            assert!(withheld_text(&i, &text), "{text:?}");
+        }
+        for text in ["a\tb", "a\u{a0}b", "see example/tools", "caf\u{e9}"] {
+            assert!(!withheld_text(&i, text), "{text:?}");
+        }
+    }
+
+    #[test]
     fn a_shown_dispatchers_name_and_rows_are_not_withheld() {
         let i = inputs(false);
         assert!(!withheld_text(&i, "see coordinate-x-20261101T000000Z"));
