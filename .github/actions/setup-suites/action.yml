@@ -95,7 +95,9 @@ runs:
         jq --version
 
     # The version and checksum are the ones the workflows pin, so the runner
-    # image moving to another yq can't change what a check parses.
+    # image moving to another yq can't change what a check parses. The binary
+    # lands in $RUNNER_TEMP/yq-bin, which a job may keep in the Actions cache
+    # so it isn't downloaded on every run.
     - name: Install pinned mikefarah yq
       if: inputs.yq == 'true'
       shell: bash
@@ -116,8 +118,12 @@ runs:
           curl -fsSL -o "$dir/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64" \
             && echo "${YQ_SHA256}  $dir/yq" | sha256sum -c -
         }
-        # Two attempts, no more.
-        if ! fetch_yq; then
+        # A job that restored this directory from its cache has the binary
+        # already; it is used only when it is the pinned build, and anything
+        # else there is downloaded over. Otherwise two attempts, no more.
+        if [ -f "$dir/yq" ] && echo "${YQ_SHA256}  $dir/yq" | sha256sum -c - >/dev/null 2>&1; then
+          echo "the pinned yq is already at $dir/yq"
+        elif ! fetch_yq; then
           echo "::warning title=setup-suites::downloading yq failed; trying once more"
           sleep 10
           fetch_yq

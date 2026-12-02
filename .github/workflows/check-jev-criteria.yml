@@ -9,6 +9,13 @@ name: Check Jev criteria
 # and refuses a veto on those criteria or an auto decider value anywhere. Nothing here
 # calls Jev or the network, and the job reads files only, so a pull request
 # from a fork can't spend anyone's decider key.
+#
+# That check, with the criteria's own tests, is the `check` entry of
+# scripts/ci/static-checks.list, which the static-checks job of ci-static.yml
+# runs against the merge base: the history rules compare a changed
+# declaration's date with the base's, and the base branch's tip can be newer
+# than the point a branch left it. What stays here is the withholding
+# script's suite, which has a macOS leg.
 
 on:
   # The two paths lists below must match; edit both together.
@@ -69,57 +76,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    # yq is pinned rather than taken from the runner image, as in
-    # check-templates.yml: the download is checked against the SHA-256 the
-    # release records, and the version is checked before anything runs.
-    env:
-      YQ_VERSION: v4.47.1
-      YQ_SHA256: 0fb28c6680193c41b364193d0c0fc4a03177aecde51cfc04d506b1517158c2fb
-      PYTHONDONTWRITEBYTECODE: '1'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Install pinned mikefarah yq
-        run: |
-          set -euo pipefail
-          dir="$RUNNER_TEMP/yq-bin"
-          mkdir -p "$dir"
-          curl -fsSL -o "$dir/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
-          echo "${YQ_SHA256}  $dir/yq" | sha256sum -c -
-          chmod +x "$dir/yq"
-          out=$("$dir/yq" --version)
-          case "$out" in
-            *mikefarah/yq*" version ${YQ_VERSION}") ;;
-            *) echo "unexpected yq version: $out" >&2; exit 1 ;;
-          esac
-          echo "$dir" >> "$GITHUB_PATH"
-
-      - name: Run the jev-criteria tests
-        run: |
-          git config --global user.email ci@example.com
-          git config --global user.name ci
-          python3 scripts/jev-criteria/test_jev_criteria.py -v
-
-      - name: Run the document criteria's slice script tests
-        run: python3 scripts/doc-criteria/test_slice.py -v
-
-      # Against the merge base, as check-rule-registry.yml does: the history
-      # rules compare a changed declaration's date with the base's, and the
-      # base branch's tip can be newer than the point this branch left it. A
-      # push to main has no pull request, so its base is main as it was
-      # before the push (github.event.before).
-      - name: Check every Jev criterion against its contract and the base
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          set -euo pipefail
-          base=$(git merge-base "$BASE_SHA" HEAD)
-          python3 scripts/jev-criteria/jev_criteria.py check --base "$base"
-
   # The withholding script decides what a run loads, so its suite runs on
   # Linux's bash 5 and on the bash 3.2 floor macOS ships. The suite uses a
   # stub koto and a scratch plugin root; no real koto or key is involved.

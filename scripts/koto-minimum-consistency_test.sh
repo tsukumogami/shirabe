@@ -292,14 +292,15 @@ fi
 
 # --- the contract job's releases ------------------------------------------------
 
-# check-skill-session-koto-contract.yml runs the koto contract suite against
-# real koto releases, and the suite opens a session with every release in the
-# workflow's KOTO_RELEASES through `skill-session.sh open`, which refuses a koto
-# below the minimum (failed=koto_below_floor) before any case runs. That job
-# runs only when its own paths change, so a minimum raised in another pull
-# request leaves it testing releases it can no longer open, and it goes red on
-# the next pull request that touches it. This case fails the pull request that
-# raises the minimum instead.
+# The build-and-test job runs the koto contract suite against real koto
+# releases (the koto-contract entry of scripts/ci/build-and-test.list), and
+# the suite opens a session with every release in the job's KOTO_RELEASES
+# through `skill-session.sh open`, which refuses a koto below the minimum
+# (failed=koto_below_floor) before any case runs. That entry runs only when
+# its own paths change, so a minimum raised in another pull request leaves it
+# testing releases it can no longer open, and it goes red on the next pull
+# request that touches it. This case fails the pull request that raises the
+# minimum instead.
 #
 # One release is exempt, by name: the workflow's KOTO_PREINDEX_RELEASE, the
 # release before the bucket's name index. It only writes the parent sessions,
@@ -308,7 +309,7 @@ fi
 # the job checks. It sits under its own key and never in KOTO_RELEASES, so no
 # position in the list is exempt and a below-minimum release can't pass by
 # being first.
-CONTRACT_WF="$REPO/.github/workflows/check-skill-session-koto-contract.yml"
+CONTRACT_WF="$REPO/.github/workflows/build-and-test.yml"
 
 # releases_of <file> <key>: every MAJOR.MINOR.PATCH on each line that sets
 # <key> (`<key>: <value>`, any indent, quoting or order), one per line;
@@ -360,7 +361,7 @@ else
         pass "every release the koto contract job opens through skill-session.sh is at or above $MINIMUM ($(releases_of "$CONTRACT_WF" KOTO_RELEASES | tr '\n' ' ' | sed 's/ $//'))"
     else
         fail "the koto contract job opens releases below shirabe's koto floor $MINIMUM through skill-session.sh, which refuses them with failed=koto_below_floor before any case: $LOW
-  Move KOTO_RELEASES in .github/workflows/check-skill-session-koto-contract.yml,
+  Move KOTO_RELEASES in .github/workflows/build-and-test.yml,
   and the releases scripts/skill-session-koto-contract_test.sh runs, to
   releases at or above $MINIMUM. The release that only writes the pre-index
   parent sessions belongs under KOTO_PREINDEX_RELEASE, not KOTO_RELEASES."

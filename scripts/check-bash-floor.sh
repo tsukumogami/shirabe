@@ -169,11 +169,11 @@ mktempdir() {
 #       that has bash 4 (the extension says so), and on workflow_dispatch. An
 #       operator tool that cannot run offline or in a container; no skill runs
 #       it on an adopter's machine, where /bin/bash may be 3.2.
-#   scripts/run-evals_test.sh, scripts/run-evals/fixtures/ (check-run-evals.yml)
+#   scripts/run-evals_test.sh, scripts/run-evals/fixtures/ (build-and-test.yml)
 #       The runner's own suite, run offline against a stub claude on ubuntu
 #       runners. It tests an operator tool that never reaches a user's macOS
 #       /bin/bash, so it stays off the floor with the runner.
-#   scripts/ablation/ (offload-ablation.yml)
+#   scripts/ablation/ (build-and-test.yml and ci-static.yml)
 #       The runner's ablation mode and its checks: an operator tool that
 #       starts model sessions, plus repository lint over pull requests. No
 #       skill invokes any of it, so it stays off the floor with the runner.
@@ -181,24 +181,24 @@ mktempdir() {
 #   finalize-release.yml)
 #       Release automation. Runs only on ubuntu runners, from a workflow,
 #       against a checkout it mutates. Not shipped to adopters.
-#   scripts/release-workflow-inputs_test.sh (check-release-workflows.yml)
+#   scripts/release-workflow-inputs_test.sh (ci-static.yml)
 #       Runs the step scripts of release.yml and finalize-release.yml, which
 #       only ever run under an ubuntu runner's bash, so it runs them there.
 #   scripts/check-evals-exist.sh, scripts/check-no-duplicate-rule-list.sh,
 #   scripts/check-no-fixture-design-leak.sh, scripts/check-sentinel.sh,
 #   scripts/check-macos-floor-legs.sh, scripts/check-macos-floor-legs_test.sh
-#   (check-macos-floor-legs.yml)
+#   (ci-static.yml)
 #       Repository lint over this repository's own tree, on ubuntu runners
 #       only. None of them belongs to a skill, so none reaches a macOS
 #       /bin/bash. Three also shell out to python3, so a floor run would
 #       mostly exercise that rather than bash.
 #   scripts/cancel-closed-pr-runs.sh (cancel-closed-pr-macos-runs.yml),
-#   scripts/cancel-closed-pr-runs_test.sh (check-macos-floor-legs.yml)
+#   scripts/cancel-closed-pr-runs_test.sh (ci-static.yml)
 #       CI automation that cancels a closed pull request's floor runs through
 #       gh, on ubuntu runners only. No skill invokes it, so it never reaches
 #       a macOS /bin/bash.
 #   scripts/macos-floor-watchdog.sh (macos-floor-watchdog.yml),
-#   scripts/macos-floor-watchdog_test.sh (check-macos-floor-legs.yml)
+#   scripts/macos-floor-watchdog_test.sh (ci-static.yml)
 #       CI automation that flags and replaces a missing daily floor run
 #       through gh, on ubuntu runners only. No skill invokes it, so it never
 #       reaches a macOS /bin/bash.
@@ -501,8 +501,9 @@ resolve_shirabe_bin() {
 # fails the build if any bash on PATH is not 3.2, since a floor image that
 # quietly carried a newer one would pass everything.
 #
-# yq is the mikefarah v4 release binary, the same version check-templates.yml
-# pins, checked against the SHA-256 that release's checksums file records.
+# yq is the mikefarah v4 release binary, the same version
+# .github/actions/setup-suites pins, checked against the SHA-256 that
+# release's checksums file records.
 # Alpine's own package is not used: its name and version move with the base
 # image, and the decider-declarations check needs mikefarah's v4 syntax.
 FLOOR_YQ_VERSION="v4.47.1"
