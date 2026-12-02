@@ -12,7 +12,7 @@ split_rationale: |
 tracking_level: none
 upstream: docs/designs/DESIGN-ci-job-count.md
 milestone: "CI job count"
-issue_count: 14
+issue_count: 16
 ---
 
 # PLAN: CI job count
@@ -26,8 +26,17 @@ Active
 Regroup shirabe's and koto's pull-request CI into few jobs that each run many
 suites from a list, and put one concurrency block on every pull-request
 workflow in shirabe, koto, niwa and bunki. A shirabe push goes from a median
-of 69 jobs to 14 on Linux (16 at most) plus 4 on macOS for a ready pull
-request; a koto push goes from 33 to 10 (15 at most). No check is removed.
+of 69 jobs to 14 on Linux (16 at most); a koto push goes from 33 to 10 (15
+at most). No check is removed.
+
+The macOS part is staged, by a decision of the repository's owner made after
+this plan was written. In the first stage, which is what this plan builds, a
+ready pull request and a push to `main` start the macOS legs they start
+today, plus one short macOS smoke job on the ready pull request. The single
+four-slice macOS workflow, which would bring a ready pull request to 4 macOS
+jobs, is held as Issue 16 until a second-stage decision made on a week of
+data from the scheduled macOS floor. The scheduled floor and its watchdog
+are repaired by separate work on the scheduled floor, outside this plan.
 
 ## Decomposition Strategy
 
@@ -46,7 +55,7 @@ Seven pull requests, one per group:
 | tsukumogami/shirabe | concurrency | 6 | the 39 workflows that never cancelled now do |
 | tsukumogami/shirabe | runner | 7, 8 | failed suites named in a summary; a guard against dropped suites |
 | tsukumogami/shirabe | static-build | 9, 10 | about sixty jobs become two |
-| tsukumogami/shirabe | gate-floor-macos | 11, 12, 13, 14 | 14 Linux and 4 macOS jobs |
+| tsukumogami/shirabe | gate-floor-macos | 11, 12, 13, 14, 15, 16 | 14 Linux jobs; no more macOS jobs than before, plus one smoke job (Issue 16 is held and not built in the first stage) |
 
 The order inside shirabe follows from the design's decisions. Cancellation
 goes first because it is small and safe and frees slots by itself. The runner
@@ -55,10 +64,17 @@ guard is what proves a deleted workflow's suites still run somewhere and it
 needs the former path filters recorded while the files still exist. The
 static and build jobs come before the skill gate change because the commands
 that per-skill workflows run beside their suites have to move into those two
-lists before the per-skill workflows can go. The macOS workflow comes last
-because it removes the `os` matrices from the files the earlier issues
-rewrite, and the daily macOS run has to move onto the shared setup action in
-the same commit as the floor guards.
+lists before the per-skill workflows can go. The macOS work comes last and
+is split in three; the decision record names the parts 13a, 13b and 13c,
+which are Issue 13, Issue 15 and Issue 16 here. Issue 13 moves the
+scheduled macOS run onto the shared setup action in the same change as the guard that compares its setup, folds
+its short suites into one job, and fixes the job that cancels a closed pull
+request's macOS runs. Issue 15 adds the one macOS smoke job on ready pull
+requests. Issue 16, the four-slice workflow that removes the `os` matrices
+and macOS-only jobs from the files the earlier issues rewrite, is held: it
+is not built in this plan's first stage. Until it is, the per-skill
+workflows that Issue 11 cuts to macOS-only jobs stay as Issue 11 leaves
+them, and a push to `main` runs the macOS legs it runs today.
 
 The design's central bet is that the skill gate can be the one runner of
 skill suites. Issue 11 tests it per skill. One difference is already known:
@@ -361,14 +377,15 @@ nothing in shirabe has to merge first.
 - [ ] No per-skill suite is dropped: for each of the 12 per-skill workflows, the set of suites its Linux job ran appears in the gate's `--list` output on a change touching a path from its former filter, and the PR shows the diff of the two sets as empty or as named R5 duplicates. The coordinate engine and offline suites, all eight former slices, are covered (PRD R3).
 - [ ] Commands the per-skill workflows ran besides the skill's suites (`check-pr-output_test.sh`, `step-detail-check_test.sh`, `squash-message_test.sh`, the template compat check) are not deleted with the workflow: each is a named entry in the `static-checks` or `build-and-test` list with the old workflow's paths, or the PR names the earlier item that already moved it (PRD R3).
 - [ ] On a shirabe pull request that touches a single skill's scripts, every suite the former workflows would have run appears in a started `skill-gate-suites` job's log, and the job summary lists the untouched skills' suites as `skipped` rather than omitting them (PRD R3, R7).
-- [ ] The Linux jobs of the per-skill workflows are gone: the Actions API shows no job from those workflows on a draft pull request touching every former path, and the macOS legs they carried still run on the ready pull request, so no macOS floor suite is lost before the macOS item lands (PRD R4).
+- [ ] The Linux jobs of the per-skill workflows are gone: the Actions API shows no job from those workflows on a draft pull request touching every former path, and the macOS legs they carried still run on the ready pull request and on every other event they ran on, as macOS-only jobs in the same per-skill workflows. Those jobs stay as this item leaves them through the plan's first stage; only the held Issue 16 would move them, so no macOS floor suite is lost (PRD R3, R4).
 - [ ] On a draft pull request touching every former filter's paths, the Actions API reports `skill-gate-suites` slices 1 to 4 and `skill-gate (ubuntu-latest)` as started, and the check name `skill-gate (ubuntu-latest)` is unchanged; the Linux job total for the head commit is 14, or the pull request names each job above 14, the suite that needed it and why, with the total at most 16 (PRD R1, R12, R15).
 - [ ] The gate's slices still run every suite exactly once: `scripts/check-suite-slices.sh` passes on the new workflow, and a fixture that drops a suite from one slice makes it fail (PRD R16).
 - [ ] For three completed runs on one head commit, each `skill-gate-suites` job reports the same result for every suite, and the median execution time of each slice is at most 25 minutes; the PR lists the times (PRD R19, R21).
 - [ ] `.claude/shirabe-extensions/verification-map.json` still names only workflows and jobs that exist, and the test that checks the map against the workflow files passes, since `skill-gate (ubuntu-latest)` and the per-skill entries it lists are touched by this change (PRD R15).
 - [ ] The guards that read the deleted jobs (`scripts/check-macos-floor-legs.sh`, `scripts/check-suite-slices.sh`, `scripts/check-macos-floor-setup.sh`) pass on the new layout, and no suite that appears in a `scripts/bash-floor/*.list` falls out of every list or the gate (PRD R16).
-- [ ] Must deliver: `scripts/ci/skill-paths.tsv` with each former workflow's path globs verbatim, and a statement of which per-skill workflows still hold macOS legs, so the floor lists can take those globs (required by Issue 13).
-- [ ] Must deliver: `check-skill-gate.yml` with its Linux job set final (four `skill-gate-suites` slices plus `skill-gate (ubuntu-latest)`) and no `ready_for_review` dependency for Linux suites (required by Issue 13).
+- [ ] Must deliver: `scripts/ci/skill-paths.tsv` with each former workflow's path globs verbatim, and a statement of which per-skill workflows still hold macOS legs, so the floor lists can take those globs (required by Issue 16; Issue 13 and Issue 15 read the statement to leave those legs untouched).
+- [ ] Must deliver: `check-skill-gate.yml` with its Linux job set final (four `skill-gate-suites` slices plus `skill-gate (ubuntu-latest)`) and no `ready_for_review` dependency for Linux suites (required by Issue 16).
+- [ ] Must deliver: the floor guards (`scripts/check-macos-floor-legs.sh`, `scripts/check-suite-slices.sh`) accept a job that runs on macOS alone (`runs-on: macos-latest`, no `os` in its matrix) under a job-level draft condition, with the trigger types that let a draft-to-ready flip start it, and still fail such a job with any other condition or none; one passing and one failing fixture per guard (PRD R16; required by Issue 15).
 - [ ] `scripts/check-skill.sh` starts each skill suite through the suite runner library's `suite_run_direct`, so a suite the gate runs gets the default SIGINT and SIGQUIT a direct run has. Its own background launcher no longer hands suites ignored signals, and a test fails without it (PRD R5).
 - [ ] The five entries that `scripts/ci/build-and-test.list` runs while their former jobs still exist for their macOS matrices (`test-plan-scripts`, `test-koto-open`, `test-preflight-scripts`, `test-skill-session`, `test-check-skill`), and the rule-registry suites that `static-checks.list` runs beside `check-rule-registry.yml`'s Linux legs, are named in the pull request as running twice until the macOS item removes the Linux legs, or this item removes the Linux leg where no guard pins it (PRD R5).
 
@@ -394,35 +411,32 @@ nothing in shirabe has to merge first.
 - [ ] Three completed runs on one commit report the same result for every entry, and the pull request lists the median time of each slice, which does not exceed 25 minutes (PRD R19, R21).
 - [ ] The suites that need the machine to themselves, if any, are flagged `alone` in the list and named with the reason in the pull request, or the pull request states there are none (PRD R21).
 - [ ] `bash scripts/check-suite-slices.sh`, `bash scripts/koto-minimum-consistency_test.sh` and `bash scripts/check-ci-layout.sh` (if present on the branch) exit 0 on the new layout; `check-suite-slices.sh` no longer names `entry-floor-coordinate` and instead checks the `entry-floor` slice matrix (PRD R16).
-- [ ] Must deliver: `scripts/ci/entry-floor.list` and the `entry-floor` job in `check-koto-entry-floor.yml` with its `slice: [1, 2]` matrix, with floor setup in a step sequence that the macOS workflow can share (required by Issue 13).
+- [ ] Must deliver: `scripts/ci/entry-floor.list` and the `entry-floor` job in `check-koto-entry-floor.yml` with its `slice: [1, 2]` matrix, with floor setup in a step sequence that the macOS workflow can share (required by Issue 16).
 
 **Dependencies**: Issue 10
 
-### Issue 13: ci(shirabe): move the macOS legs into one four-slice workflow
+### Issue 13: ci(shirabe): move the scheduled macOS floor onto the shared setup and fix cancel-on-close
 
 **Repo**: tsukumogami/shirabe
 
 **Group**: gate-floor-macos
 
-**Goal**: Create `macos-floor-pr.yml` as the one four-slice macOS workflow for ready pull requests, move `macos-floor.yml` onto the shared setup action, remove the `os` matrices and the `ready_for_review` triggers they needed, and update the floor guards in the same change.
+**Goal**: Move `macos-floor.yml` (the scheduled run) onto `.github/actions/setup-suites`, fold its suites that take under two minutes into one job, rewrite `scripts/check-macos-floor-setup.sh` to match, and make the job that cancels a closed pull request's macOS runs cancel only runs created before the close event. It leaves every macOS leg on pull requests and pushes as it is. Besides Issue 11, it waits on the first part of the separate work on the scheduled floor, which is outside this plan and has to be on `main` first.
 
 **Acceptance Criteria**:
-- [ ] On this pull request, with the final layout in place, a draft-to-ready flip and a ready-to-draft flip with no new commit, and two body edits under ten seconds apart, each leave `pr-body / pr-body` and `check-skill-requires` showing the newest run's result on the head commit (PRD R12).
-- [ ] `.github/workflows/macos-floor-pr.yml` exists, triggers on `opened`, `synchronize`, `reopened` and `ready_for_review`, has one job named `macos-floor` with a `slice: [1, 2, 3, 4]` matrix, and carries the standard concurrency block verbatim (PRD R9, R16).
-- [ ] On a draft pull request that touches a floor list path, the Actions API reports zero started macOS jobs for the event, and `macos-floor` appears as skipped. After the same pull request is marked ready, the API reports exactly 4 started macOS jobs and 14 started Linux jobs for that event; any Linux job above 14 is named with the suite that needed it, and the total is at most 16 (PRD R1, R4).
-- [ ] Every suite named in a file under `scripts/bash-floor/` that ran on macOS before this change appears in the log of one of the four `macos-floor` slices on the ready pull request, and each suite appears in exactly one slice. The pull request lists the suites against the slices (PRD R3, R4, R16).
-- [ ] Each of the four slices' median execution time on the ready pull request is at most 40 minutes, and the pull request lists the four durations (PRD R19).
-- [ ] Each `scripts/bash-floor/*.list` carries the path globs of the workflow it used to belong to, and its `workflow:` line names `macos-floor-pr.yml`. A scratch pull request that touches only one list's paths runs that list's suites and skips the others, and a change to a list file, the runner library or a workflow file skips nothing (PRD R3).
-- [ ] No workflow under `.github/workflows/` other than `macos-floor-pr.yml` and `macos-floor.yml` contains a `macos-latest` leg or an `os` matrix that lists it. `check-skill-gate.yml` still produces a job named `skill-gate (ubuntu-latest)` from a one-element `os: [ubuntu-latest]` matrix, and the skill gate's own macOS suites and checks run as floor lists in the new workflow (PRD R4, R12).
-- [ ] No Linux workflow keeps `ready_for_review` among its trigger types unless one of its list entries is `ready-only` or it carries a draft condition of its own. `bash scripts/check-ci-layout.sh` exits 0 on the new layout and exits non-zero on a fixture that keeps the trigger with no `ready-only` entry, and on a fixture that drops it while an entry is `ready-only` (PRD R16).
-- [ ] `macos-floor.yml` (the daily run) sets up through `.github/actions/setup-suites`, still triggers on its schedule and dispatch events, and `bash scripts/check-macos-floor-setup.sh` exits 0 confirming it sets up each suite the way `macos-floor-pr.yml` does. A fixture that changes one setup step in one of the two workflows makes the script exit non-zero (PRD R3, R16).
-- [ ] `bash scripts/check-macos-floor-legs.sh`, `bash scripts/check-suite-slices.sh` and `bash scripts/check-bash-floor_test.sh` exit 0 on the new layout. A fixture per property makes the matching check fail: a macOS job running a suite outside `check-bash-floor.sh --backend system`, a floor-list suite missing from its Linux list, a suite in no slice or in two slices, and a macOS workflow with no concurrency block (PRD R16).
-- [ ] `cancel-closed-pr-macos-runs.yml` reads the macOS workflow list from `scripts/check-macos-floor-setup.sh` and finds `macos-floor-pr.yml` and `macos-floor.yml`, and it still carries the standard concurrency block (PRD R9).
-- [ ] No workflow file touched by this change gains a `uses:` reference to an action the repository did not already use, none names a self-hosted or larger runner, and every job added or merged declares `permissions: contents: read` (PRD R22).
-- [ ] The pull request states the started macOS and Linux job counts per event for a draft and for the ready pull request, and describes the macOS floor suites that moved, with their former workflow names (PRD R18).
-- [ ] Must deliver: the started-job counts, the four slice durations, and the suite-to-slice listing from real runs on this pull request (required by Issue 14).
+- [ ] The first part of the separate work on the scheduled floor is merged to `main` before this change is, and the pull request names the commit. This change keeps what that work put in `macos-floor.yml` and the watchdog; its diff to those files is limited to the setup steps, the folded job and what the fold needs.
+- [ ] `macos-floor.yml` sets up through `.github/actions/setup-suites` and its `on:` block is unchanged, so it still runs on its schedule and dispatch events (PRD R3, R16).
+- [ ] The floor suites whose run takes under two minutes in the scheduled run are run by one job, and every other suite keeps a job of its own. Which suites those are is measured, not assumed: the pull request lists each floor suite with its execution time from at least three completed scheduled or dispatched runs and marks the ones folded (PRD R19).
+- [ ] Every suite that `scripts/check-macos-floor-setup.sh --suites` prints runs in exactly one job of a dispatched run of `macos-floor.yml` on this branch, and the folded job's log and summary name each suite it ran and its result, so a failing suite in the folded job is still named (PRD R3, R7).
+- [ ] `bash scripts/check-macos-floor-setup.sh` is rewritten for the composite setup and the folded job and exits 0. It still fails when the scheduled run sets up a suite differently from the pull-request job that runs it, and when a floor suite is run by no job of the scheduled run: one fixture for each, plus its existing test file updated and passing. `--suites` and `--workflows` keep their output format (PRD R16).
+- [ ] No macOS leg on a pull request or a push changes in this item: the diff touches no `os` matrix, no macOS-only job, no draft condition and no `pull_request` trigger types in any workflow other than `macos-floor.yml` and `cancel-closed-pr-macos-runs.yml` (PRD R3, R4).
+- [ ] `scripts/cancel-closed-pr-runs.sh` cancels only runs created before the pull request's close time, which the workflow passes from the event through `env:`. Its test harness gains two cases: a run created before the close is cancelled, and a run created after it (a pull request closed and at once reopened) is left alone. The existing guards in that script (pull-request runs of this pull request only, never `main`, never `macos-floor.yml`) still pass their cases (PRD R4).
+- [ ] `cancel-closed-pr-macos-runs.yml` still triggers on `closed` only, still carries the standard concurrency block, and its permissions are unchanged (PRD R9).
+- [ ] `bash scripts/check-macos-floor-legs.sh`, `bash scripts/check-suite-slices.sh`, `bash scripts/check-bash-floor_test.sh` and `bash scripts/check-ci-layout.sh` exit 0 on the new layout (PRD R16).
+- [ ] No workflow file touched by this change gains a `uses:` reference to an action the repository did not already use, and none names a self-hosted or larger runner (PRD R22).
+- [ ] Must deliver: `macos-floor.yml` on `setup-suites` with the rewritten `check-macos-floor-setup.sh`, so a new pull-request floor job's setup is compared against the composite and not against copied steps (required by Issue 15).
 
-**Dependencies**: Issue 11, Issue 12
+**Dependencies**: Issue 11
 
 ### Issue 14: docs(shirabe): record the evidence and note the superseded suite-split requirements
 
@@ -435,17 +449,69 @@ nothing in shirabe has to merge first.
 **Acceptance Criteria**:
 - [ ] The pull request description carries a table with one row per former shirabe pull-request job across all four groups (concurrency, runner, static-build, gate-floor-macos): the job that now runs it, its commands, and for each command a step name or log line from a real run of the new job showing it executed (PRD R18). A former job with no row, or a row with no log reference, fails the criterion.
 - [ ] Every duplicate that now runs once (for example a skill's suites in its own workflow and in the skill gate) is named with both former job names, the runner image and the tool versions of each, and no other absent command exists (PRD R3, R5). The table marks which commands ran on a push, a schedule or a dispatch and that the new workflow still triggers on that event.
-- [ ] The description states the before count of 69 started jobs and, for a draft pull request touching a path in every former workflow's filter, the Actions API count for one `synchronize` event on one head commit: at most 16, all Linux, with the run's URL. It states whether the planned 14 holds and names any job above 14. On the same pull request marked ready, at most 16 Linux and at most 4 macOS (PRD R1).
-- [ ] Per job, the description lists the execution times of at least three completed runs and their median: no shirabe Linux job above 25 minutes and no macOS job above 40 (PRD R19).
+- [ ] The description states the before count of 69 started jobs and, for a draft pull request touching a path in every former workflow's filter, the Actions API count for one `synchronize` event on one head commit: at most 16, all Linux, with the run's URL. It states whether the planned 14 holds and names any job above 14. On the same pull request marked ready, at most 16 Linux, and no more macOS jobs than before, plus one: the description states the macOS job count of the earlier ready pull-request run it compares with, names that run, and shows its own count is at most that figure plus the `macos-smoke` job (PRD R1).
+- [ ] Per job, the description lists the execution times of at least three completed runs and their median: no shirabe Linux job above 25 minutes and no macOS job above 40, `macos-smoke` included (PRD R19).
 - [ ] The description states the before runner-minutes figure with the earlier run it came from (the most recent pull-request run whose started jobs cover the same former workflows) and the runner-minutes of each of its own non-cold runs, none higher; cold runs (a cache restore logging no hit) are excluded on both sides (PRD R20). It also lists the suites that run `alone` and why (PRD R21).
 - [ ] The description links scratch commits that show failure reporting on a multi-suite job: two failing suites give a red job, one error annotation per failed suite, a summary listing both as `failed` and the rest as `passed` or `skipped`, and log output from suites after the first failure; a broken shared build gives a red job whose summary lists every suite `not run` with no suite started; a passing run lists every suite as `passed` or `skipped` with none missing (PRD R6, R7, R8). The scratch commits are not part of the merged diff.
 - [ ] The description records the required-check re-trigger tests: after a draft-to-ready flip and a ready-to-draft flip with no new commit, and after two body edits under ten seconds apart, `pr-body / pr-body` and `check-skill-requires` show the newest run's result and end green on the head commit (PRD R12). Their workflows still have no `paths` or `paths-ignore` filter.
 - [ ] A section of the description states that the branch protection and ruleset settings were read from the settings API before and after and are identical, or names any change it asks the admin to consider (PRD R23). The diff adds no new `uses:` action reference and no self-hosted or larger `runs-on` value (PRD R22).
 - [ ] `docs/prds/PRD-shirabe-ci-suite-split.md` has a note in its `## Status` section, after the status word, that names the requirements `docs/prds/PRD-ci-job-count.md` supersedes: R1 (separate parallel floor jobs per skill), R2 (at least two slices per coordinate list), R7 (a job name per list and slice) and R8 (the 15 and 25 minute limits), and that R14 gives way to R16 of the job-count PRD; `grep -n "PRD-ci-job-count" docs/prds/PRD-shirabe-ci-suite-split.md` matches it (PRD R24).
 - [ ] The note is the only content change to that file: its other requirements are untouched, the first non-blank line under `## Status` is still the bare status word with the note in a paragraph after it, and `shirabe validate docs/prds/PRD-shirabe-ci-suite-split.md` exits 0. This item's own commit touches that file and nothing under `.github/`, `scripts/` or `skills/`; the scratch commits are reverted, so they add nothing to the pull request's net diff.
-- [ ] The workflow guard checks and the verification-map test still pass on the branch (the same commands CI runs, exit 0), and the table's job names match jobs that exist in the merged layout (14 Linux and 4 macOS started jobs, or at most 16 Linux with each job above 14 named).
+- [ ] The workflow guard checks and the verification-map test still pass on the branch (the same commands CI runs, exit 0), and the table's job names match jobs that exist in the merged layout (14 Linux started jobs, or at most 16 Linux with each job above 14 named; on macOS the legs that ran before, plus `macos-smoke`).
+- [ ] The description says that the macOS part is at its first stage: the per-skill macOS legs are where Issue 11 left them, on ready pull requests and on pushes to `main`; the four-slice workflow (Issue 16) is held and not part of this pull request; and the ceiling of 4 macOS jobs is not claimed (PRD R1, R3, R4).
+
+**Dependencies**: Issue 13, Issue 15
+
+### Issue 15: ci(shirabe): add one macOS smoke job on ready pull requests
+
+**Repo**: tsukumogami/shirabe
+
+**Group**: gate-floor-macos
+
+**Goal**: Add one job, `macos-smoke`, in a new `.github/workflows/macos-floor-pr.yml`, on ready pull requests only: it installs tsuku and koto, builds `shirabe`, runs `cargo test --workspace`, and runs `scripts/check-bash-floor.sh --backend system` on the hooks list and on a smoke floor list that holds the skill-session and koto-open suites. Every other macOS leg stays as it is.
+
+**Acceptance Criteria**:
+- [ ] `.github/workflows/macos-floor-pr.yml` exists, triggers on `pull_request` with types `opened`, `synchronize`, `reopened` and `ready_for_review`, carries the standard concurrency block verbatim, and has one job, `macos-smoke`, with `runs-on: macos-latest`, no `os` in a matrix, `permissions: contents: read`, and the job-level draft condition the floor guards accept (PRD R9, R16, R22).
+- [ ] On a draft pull request the Actions API reports no started job from this workflow and `macos-smoke` appears as skipped; after the pull request is marked ready with no new commit, it reports exactly one. The ready pull request's started macOS job count is no more than the count of the earlier ready pull-request run the description names, plus one (PRD R1, R4).
+- [ ] The job sets up through `.github/actions/setup-suites` (tsuku, the newest koto, the `shirabe` build), then runs `cargo test --workspace` and `scripts/check-bash-floor.sh --backend system` on `hooks` and on the smoke suite. A real run's log shows the koto version, the `/bin/bash` version line the floor runner prints, and the engine cases of the skill-session and koto-open scripts running with koto on the host, where the per-skill macOS legs skip them (PRD R16).
+- [ ] The smoke floor list is a new file under `scripts/bash-floor/` whose `workflow:` line names `macos-floor-pr.yml` and whose scripts are those of `scripts/bash-floor/skill-session.list` and `scripts/bash-floor/koto-open.list`. A test script may be named in more than one floor list: `check-bash-floor.sh` reads each list by itself, and `check-macos-floor-legs.sh` takes the union of the lists as its set of floor scripts. The two existing lists and the legs that run them are unchanged, so their setup without koto is still what `check-macos-floor-setup.sh` compares for those suites, and the smoke suite's setup with koto is compared under its own name (PRD R3, R16).
+- [ ] `bash scripts/check-macos-floor-legs.sh`, `bash scripts/check-macos-floor-setup.sh`, `bash scripts/check-suite-slices.sh`, `bash scripts/check-ci-layout.sh` and `bash scripts/check-bash-floor_test.sh` exit 0 on the new layout. The last one requires a workflow that runs a suite on the macOS floor to name that suite's list in its path filter; the workflow names both lists there, or the pull request says how that rule was changed for a workflow with no path filter and shows a fixture for it. A fixture of `macos-smoke` with no draft condition, and one that runs a floor script outside `check-bash-floor.sh --backend system`, each make the matching guard fail (PRD R16).
+- [ ] `scripts/check-macos-floor-setup.sh --suites` lists `hooks` and the smoke suite, so the scheduled floor's matrix includes them, and a dispatched run of `macos-floor.yml` on this branch runs both with the setup `macos-smoke` gives them (PRD R16).
+- [ ] `scripts/check-macos-floor-setup.sh --workflows` lists `macos-floor-pr.yml`, so `cancel-closed-pr-macos-runs.yml` finds the file and cancels a closed pull request's unfinished `macos-smoke` run (PRD R9).
+- [ ] The per-skill macOS legs are untouched: on the ready pull request every macOS floor suite that ran on macOS before appears in the log of a macOS job, and no workflow's `push` trigger or macOS job changes, so a push to `main` runs on macOS what it ran before (PRD R3, R4).
+- [ ] On this pull request, with the first-stage layout in place, a draft-to-ready flip and a ready-to-draft flip with no new commit each leave `pr-body / pr-body` and `check-skill-requires` showing the newest run's result on the head commit (PRD R12).
+- [ ] The median execution time of `macos-smoke` over at least three completed runs on the ready pull request is under 40 minutes, and the pull request lists the times (PRD R19).
+- [ ] No workflow file touched by this change gains a `uses:` reference to an action the repository did not already use, and none names a self-hosted or larger runner (PRD R22).
+- [ ] Must deliver: the started macOS and Linux job counts per event for a draft and for the ready pull request, and the `macos-smoke` durations, from real runs on this pull request (required by Issue 14).
 
 **Dependencies**: Issue 13
+
+### Issue 16: ci(shirabe): move the macOS legs into one four-slice workflow (held)
+
+**Repo**: tsukumogami/shirabe
+
+**Group**: gate-floor-macos
+
+**Goal**: Held: this item is not built in this plan's first stage. It is released only by the second-stage decision of the repository's owner, made on a week of data from the scheduled macOS floor, on whether the macOS legs become this four-slice workflow or a smaller macOS-only subset. If released as written, it turns `macos-floor-pr.yml` into the one four-slice macOS workflow for ready pull requests and for pushes to `main`, removes the `os` matrices, the macOS-only jobs and the `ready_for_review` triggers they needed, and updates the floor guards in the same change. Its sizing is not settled: four slices were sized at 19 to 28 minutes each from one sampled pull request (127 serial minutes) and an assumed 1.7x gain from running three suites at once, while a later measurement puts the macOS legs at about 236 serial minutes without the coordinate suite. The gain has to be measured, and the slice count re-derived from it, before this item is built.
+
+**Acceptance Criteria**:
+- [ ] The second-stage decision is recorded in `docs/designs/DESIGN-ci-job-count.md` (Decision 5) before any of this item is built, with the measured gain from running three suites at once on a macOS runner, the serial minutes it was measured on, and the slice count that follows; if that count is not 4, the figures in the criteria below change with it (PRD R1, R19).
+- [ ] On this pull request, with the final layout in place, a draft-to-ready flip and a ready-to-draft flip with no new commit, and two body edits under ten seconds apart, each leave `pr-body / pr-body` and `check-skill-requires` showing the newest run's result on the head commit (PRD R12).
+- [ ] `.github/workflows/macos-floor-pr.yml` triggers on `pull_request` with types `opened`, `synchronize`, `reopened` and `ready_for_review`, and on `push` to `main`, has one job named `macos-floor` with a `slice: [1, 2, 3, 4]` matrix, and carries the standard concurrency block verbatim, whose cancel expression is false for the push (PRD R3, R9, R10, R16).
+- [ ] A push to `main` runs on macOS what it runs today. Every floor suite whose former job the record `scripts/ci/former-filters.tsv` lists with the `push` event runs in a `macos-floor` slice on a push to `main` that touches its former path filter, and the coordinate suites, which ran on macOS on pushes only and on no pull request, still run on the push and still do not run on a pull request. A suite whose former job had no `push` event need not run there. The pull request lists, per suite, the events it ran on before and runs on after, and a merge to `main` during review shows the slices starting (PRD R3).
+- [ ] On a draft pull request that touches a floor list path, the Actions API reports zero started macOS jobs for the event, and `macos-floor` appears as skipped. After the same pull request is marked ready, the API reports exactly 4 started `macos-floor` jobs (and `macos-smoke` if the second-stage decision keeps it) and 14 started Linux jobs for that event; any Linux job above 14 is named with the suite that needed it, and the total is at most 16 (PRD R1, R4).
+- [ ] Every suite named in a file under `scripts/bash-floor/` that ran on macOS on ready pull requests before this change appears in the log of one of the four `macos-floor` slices on the ready pull request, and each suite appears in exactly one slice. The pull request lists the suites against the slices (PRD R3, R4, R16).
+- [ ] Each of the four slices' median execution time on the ready pull request is at most 40 minutes, and the pull request lists the four durations (PRD R19).
+- [ ] Each `scripts/bash-floor/*.list` carries the path globs of the workflow it used to belong to, and its `workflow:` line names `macos-floor-pr.yml`. A scratch pull request that touches only one list's paths runs that list's suites and skips the others, and a change to a list file, the runner library or a workflow file skips nothing (PRD R3).
+- [ ] No workflow under `.github/workflows/` other than `macos-floor-pr.yml` and `macos-floor.yml` contains a `macos-latest` leg or an `os` matrix that lists it. `check-skill-gate.yml` still produces a job named `skill-gate (ubuntu-latest)` from a one-element `os: [ubuntu-latest]` matrix, and the skill gate's own macOS suites and checks run as floor lists in the new workflow (PRD R4, R12).
+- [ ] No Linux workflow keeps `ready_for_review` among its trigger types unless one of its list entries is `ready-only` or it carries a draft condition of its own. `bash scripts/check-ci-layout.sh` exits 0 on the new layout and exits non-zero on a fixture that keeps the trigger with no `ready-only` entry, and on a fixture that drops it while an entry is `ready-only` (PRD R16).
+- [ ] `macos-floor.yml` still sets up through `.github/actions/setup-suites` and still triggers on its schedule and dispatch events, and `bash scripts/check-macos-floor-setup.sh` exits 0 confirming it sets up each suite the way `macos-floor-pr.yml` does. A fixture that changes one setup step in one of the two workflows makes the script exit non-zero (PRD R3, R16).
+- [ ] `bash scripts/check-macos-floor-legs.sh`, `bash scripts/check-suite-slices.sh` and `bash scripts/check-bash-floor_test.sh` exit 0 on the new layout. A fixture per property makes the matching check fail: a macOS job running a suite outside `check-bash-floor.sh --backend system`, a floor-list suite missing from its Linux list, a suite in no slice or in two slices, and a macOS workflow with no concurrency block (PRD R16).
+- [ ] `cancel-closed-pr-macos-runs.yml` reads the macOS workflow list from `scripts/check-macos-floor-setup.sh` and finds `macos-floor-pr.yml`, never cancels a push run or a run of `macos-floor.yml`, and still carries the standard concurrency block (PRD R9, R10).
+- [ ] No workflow file touched by this change gains a `uses:` reference to an action the repository did not already use, none names a self-hosted or larger runner, and every job added or merged declares `permissions: contents: read` (PRD R22).
+- [ ] The pull request states the started macOS and Linux job counts per event for a draft, for the ready pull request and for a push to `main`, and describes the macOS floor suites that moved, with their former workflow names (PRD R18).
+
+**Dependencies**: Issue 11, Issue 12, Issue 15
 
 ## Dependency Graph
 
@@ -470,8 +536,10 @@ graph TD
         I10["10: build-and-test widened"]
         I11["11: skill gate runs skill suites"]
         I12["12: floor in two slices"]
-        I13["13: macOS workflow"]
+        I13["13: scheduled floor on shared setup, cancel-on-close"]
         I14["14: evidence and PRD note"]
+        I15["15: macOS smoke job"]
+        I16["16: four-slice macOS workflow (held)"]
     end
 
     I3 --> I4
@@ -483,8 +551,12 @@ graph TD
     I10 --> I11
     I10 --> I12
     I11 --> I13
-    I12 --> I13
+    I13 --> I15
     I13 --> I14
+    I15 --> I14
+    I11 --> I16
+    I12 --> I16
+    I15 --> I16
 
     classDef done fill:#c8e6c9
     classDef ready fill:#bbdefb
@@ -497,15 +569,21 @@ graph TD
     classDef tracksPlan fill:#FFE0B2,stroke:#F57C00,color:#000
 
     class I1,I2,I3,I6,I7 ready
-    class I4,I5,I8,I9,I10,I11,I12,I13,I14 blocked
+    class I4,I5,I8,I9,I10,I11,I12,I13,I14,I15 blocked
+    class I16 needsDecision
 ```
 
-**Legend**: Green = done, Blue = ready, Yellow = blocked, Purple = needs-design, Orange = tracks-design/tracks-plan
+**Legend**: Green = done, Blue = ready, Yellow = blocked, Purple = needs-design, Lavender = needs-decision (held), Orange = tracks-design/tracks-plan
+
+Issue 13 also waits on something the graph can't show: the first part of the
+separate work on the scheduled floor, outside this plan, has to be on `main`
+first. Issue 16 is held, not merely blocked: its dependencies landing does
+not start it; the second-stage decision does.
 
 ## Implementation Sequence
 
-**Critical path:** Issue 7, 8, 9, 10, 11, 13, 14 (seven issues, all in
-shirabe).
+**Critical path:** Issue 7, 8, 9, 10, 11, 13, 15, 14 (eight issues, all in
+shirabe). Issue 16 is held and is on no path of the first stage.
 
 **Start at once, in parallel:** Issues 1, 2, 3, 6 and 7. They sit in four
 repositories and two shirabe groups, and none waits on another.
@@ -513,11 +591,18 @@ repositories and two shirabe groups, and none waits on another.
 **Merge order.** niwa, bunki and koto merge whenever they are ready. In
 shirabe the four groups merge in order: concurrency, runner, static-build,
 gate-floor-macos. Issues 11 and 12 can be worked in parallel once Issue 10 is
-in, and Issue 13 follows both.
+in. Issue 13 follows Issue 11 and the first part of the separate work on the
+scheduled floor, which is outside this plan and does not wait on it. Issue
+15 follows Issue 13, and Issue 14 closes the first stage after both. Issue
+16 waits on the second-stage decision, which is made on a week of data from
+the scheduled floor; nothing in the first stage waits on it.
 
 **Where the risk is.** Issue 11 carries the design's main assumption, and
-Issues 7, 9 and 13 carry the estimate that four suites at once halve a job's
-time. Each of those issues measures its jobs on real runs. If a median passes
+Issues 7 and 9 carry the estimate that four suites at once halve a job's
+time. Each of those issues measures its jobs on real runs. Issue 16 carries
+a separate, unmeasured estimate, that three suites at once on a macOS runner
+gain about 1.7x; that gain is to be measured before Issue 16 is built, which
+is one reason it is held. If a median passes
 its limit, the job's slice count goes up by one from the two spare jobs; if
 the spare is gone, the work stops and the budget goes back to the
 requirements.

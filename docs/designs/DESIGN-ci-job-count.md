@@ -12,8 +12,10 @@ problem: |
 decision: |
   Group shirabe's pull-request jobs by the setup they need into 14 Linux jobs
   driven by suite list files, make the skill gate's four slices the one place
-  a skill's script suites run, and move the macOS legs into one workflow of
-  four slices on ready pull requests. Regroup koto's validate.yml into seven
+  a skill's script suites run, and stage the macOS legs: in the first stage
+  they stay where they are and one short macOS smoke job is added on ready
+  pull requests, while one macOS workflow of four slices is held for a
+  second-stage decision. Regroup koto's validate.yml into seven
   jobs with one shared release build. Give all four of shirabe's runners
   in-job concurrency, per-suite log groups, error annotations and a summary
   table through one library, and put one concurrency block, keyed on workflow
@@ -83,8 +85,10 @@ The requirements this design answers, stated here so the document stands
 without its PRD:
 
 - **Budgets (PRD R1, R2).** One pull-request event on one head commit starts
-  at most 16 Linux jobs in shirabe, whatever paths the change touches, and at
-  most 4 macOS jobs on a ready pull request. In koto it starts at most 10
+  at most 16 Linux jobs in shirabe, whatever paths the change touches. On
+  macOS the budget is staged: in the first stage a ready pull request starts
+  no more macOS jobs than before, plus one smoke job, and the ceiling of 4
+  macOS jobs is held for the second stage. In koto it starts at most 10
   jobs when no path-filtered workflow matches and at most 15 for any change.
   A job counts when it starts on a runner.
 - **Nothing lost (R3, R4, R5).** Every command a pull-request job runs today
@@ -233,7 +237,10 @@ The workflow files that remain are the ones other things read:
 `check-skill-gate.yml`, `check-koto-entry-floor.yml`, `build-and-test.yml`,
 the four fixed workflows, `macos-floor-watchdog.yml`,
 `cancel-closed-pr-macos-runs.yml` and the non-pull-request workflows. About
-45 workflow files are deleted. The three jobs the hosted-verification map
+45 workflow files are deleted once the macOS legs have moved too. In the
+first stage of Decision 5 they have not: a per-skill workflow that carries a
+macOS leg stays, cut to a macOS-only job, so the count of deleted files is
+lower until the second stage. The three jobs the hosted-verification map
 names as always required (`shipped-paths`, `check-status-words`,
 `check-rustfmt`) become entries of `static-checks` and `build-and-test`, and
 the map is updated to name those jobs.
@@ -536,11 +543,62 @@ Key assumptions:
 - On one sampled ready pull request the macOS legs summed to 127 serial
   minutes without the coordinate suites.
 
-#### Chosen: one macOS workflow, four slices over the union of floor lists
+The second and third assumptions did not hold up. The 1.7x gain was never
+measured, and a later measurement puts the macOS legs at about 236 serial
+minutes without the coordinate suite, against the 127 of the one sample.
+That is why the choice below is staged.
 
-A new workflow, `macos-floor-pr.yml`, triggers on `opened`, `synchronize`,
-`reopened` and `ready_for_review`, on the union of the paths the floor lists
-name. Its one job, `macos-floor`, has a job-level condition that the pull
+#### Chosen: two stages; keep the legs and add one smoke job now, hold the four-slice workflow
+
+The repository's owner decided the macOS footprint in stages, after this
+design was first written with the four-slice workflow as its choice.
+
+**First stage (built now).**
+
+- Today's macOS legs on pull requests and on pushes stay as they are. The
+  per-skill workflows that Decision 1 cuts down keep their macOS legs as
+  macOS-only jobs under a job-level draft condition, which the floor guards
+  are changed to accept, and they stay that way through this stage. Nothing
+  about when a macOS suite runs changes: ready pull requests, and pushes to
+  main where a leg runs on them today.
+- One job is added. A new workflow, `macos-floor-pr.yml`, triggers on
+  `opened`, `synchronize`, `reopened` and `ready_for_review` and has one
+  job, `macos-smoke`, with a job-level condition that the pull request is
+  not a draft. It installs tsuku and koto, builds `shirabe`, runs
+  `cargo test --workspace`, and calls `check-bash-floor.sh --backend system`
+  on the hooks list and on a smoke floor list that names the scripts of the
+  skill-session and koto-open suites. Those two suites run on macOS today
+  with no koto on the host, so their engine cases skip; the smoke job is
+  where they run with koto. A script may sit in two floor lists: the runner
+  reads each list by itself, and the legs guard takes the union. The smoke
+  list is a suite of its own because the setup guard allows one suite in
+  two jobs only when their setups match, and here they differ by design.
+- `macos-floor.yml`, the scheduled run, moves onto
+  `.github/actions/setup-suites`, which replaces the per-suite copied setup
+  steps that `check-macos-floor-setup.sh` compares today, and its suites
+  that take under two minutes run in one job. The guard is rewritten in the
+  same change. Because the scheduled run's matrix is derived from every
+  macOS floor call, the smoke suite and the hooks suite join it.
+- `cancel-closed-pr-macos-runs.yml` reads the macOS workflow list from that
+  script and finds the new file with the per-skill ones. It is also changed
+  to cancel only runs created before the close event; today a pull request
+  closed and at once reopened can lose the new round's macOS jobs.
+- The repair of the scheduled floor and its watchdog is separate work on the
+  scheduled floor, outside this design. The move onto the composite waits
+  for that work's first part.
+
+That is one more macOS job on a ready pull request than today and none more
+on a draft. The macOS queue is not shortened in this stage. The smoke job's
+duration is to be measured; its limit is the 40 minutes of every macOS job.
+
+**Second stage (held).** Whether the legs are regrouped, and into what, is
+decided on a week of data from the repaired scheduled floor. The candidate
+this design carries is the four-slice workflow below; a smaller macOS-only
+subset is the other. Nothing of it is built in the first stage.
+
+`macos-floor-pr.yml` would trigger, as above, on the four pull-request
+types, on the union of the paths the floor lists name, and also on a push
+to main. Its job `macos-floor` would have a job-level condition that a pull
 request is not a draft, a `slice: [1, 2, 3, 4]` matrix, and one call:
 `check-bash-floor.sh --backend system` with every floor suite named, sliced
 by the existing cost-balanced selector over the union. Each floor list gains
@@ -548,13 +606,26 @@ the path globs of the workflow it used to belong to, and the runner skips a
 list none of whose paths changed. The skill gate's macOS runs (suites and
 checks) are floor lists like the others.
 
-That is 4 macOS jobs on a ready pull request and none on a draft, where the
-condition skips the job before it takes a runner. At 127 to roughly 190
-serial minutes and a 1.7x gain, each slice runs 19 to 28 minutes, under the
-40-minute limit.
+The push trigger was missing from this design's first text, which gave the
+workflow pull-request triggers only. Most macOS legs also run on a push to
+main today, and the coordinate legs run on macOS on pushes only, so a
+workflow with no push trigger would have taken those runs away, against the
+requirement that every command still runs on each event it runs on today.
+The second stage has to state, per suite, what a push to main runs on
+macOS, and it has to be no less than today.
 
-Because the macOS legs leave the other workflows, those workflows' `os`
-matrices and their `ready_for_review` triggers go too. A workflow may drop
+That would be 4 macOS jobs on a ready pull request and none on a draft,
+where the condition skips the job before it takes a runner. The sizing is
+the open problem. At 127 to roughly 190 serial minutes and a 1.7x gain,
+each slice was estimated at 19 to 28 minutes, under the 40-minute limit.
+With about 236 serial minutes measured before the coordinate suite is
+added, the same assumed gain gives about 35 minutes a slice with no margin,
+and the gain itself is unmeasured. It has to be measured, and the slice
+count derived from it, before this stage is built.
+
+Because the macOS legs would then leave the other workflows, those
+workflows' `os` matrices, macOS-only jobs and their `ready_for_review`
+triggers would go too. In the first stage they stay. A workflow may drop
 `ready_for_review` only when none of its list entries is `ready-only`; no
 shirabe Linux suite is conditional on draft state today, and the layout
 guard keeps the two in step. Marking a pull
@@ -562,12 +633,9 @@ request ready then starts the macOS workflow and the workflows that have a
 draft condition of their own, and no longer reruns every Linux suite on the
 same commit. `check-skill-gate.yml` keeps a one-element `os:
 [ubuntu-latest]` matrix so `skill-gate (ubuntu-latest)` keeps its name.
-
-`macos-floor.yml`, the daily run, and `macos-floor-pr.yml` share their setup
-through `.github/actions/setup-suites`, which replaces the per-suite copied
-setup steps that `check-macos-floor-setup.sh` compares today.
-`cancel-closed-pr-macos-runs.yml` reads the macOS workflow list from that
-script and now finds one file.
+All of that paragraph belongs to the second stage. In both stages
+`macos-floor.yml` and `macos-floor-pr.yml` share their setup through
+`.github/actions/setup-suites`.
 
 #### Alternatives Considered
 
@@ -575,7 +643,13 @@ script and now finds one file.
 pull requests; `check-coordinate-scripts.yml` already does this. Rejected
 because it changes when a bash 3.2 or BSD regression is seen, from before
 merge to after, and the requirements keep every macOS suite on ready pull
-requests.
+requests. The staged decision does not adopt it either: the first stage
+keeps every leg where it is.
+
+**Build the four-slice workflow now.** This design's first choice, and the
+second stage's candidate above. Not built now because its sizing rested on
+an unmeasured gain and one sample that a later measurement nearly doubled,
+and because its first text dropped the macOS runs on pushes to main.
 
 **Keep the legs in their workflows with fewer slices.** No new workflow.
 Rejected because twelve workflows with one macOS leg each is already twelve
@@ -591,24 +665,31 @@ because 190 serial minutes at 1.7x is 56 minutes a slice.
 ## Decision Outcome
 
 **Chosen: 1 (group by setup, skill gate as the one runner) + 2 (shared runner
-library) + 3 (one block, run-ID fallback) + 4 (seven koto jobs) + 5 (one
-macOS workflow, four slices)**
+library) + 3 (one block, run-ID fallback) + 4 (seven koto jobs) + 5 (macOS
+in two stages: legs kept and one smoke job now, the four-slice workflow
+held)**
 
 ### Summary
 
 shirabe goes from 59 pull-request workflows to about a dozen, and from a
-median of 69 jobs per push to 14 on Linux plus 4 on macOS for a ready pull
-request. Five jobs stay exactly as they are because their names are
+median of 69 jobs per push to 14 on Linux. On macOS a ready pull request
+starts, in the first stage, the legs it starts today plus one smoke job; the
+workflow count stays above a dozen until the second stage, because the
+per-skill workflows that carry a macOS leg remain as macOS-only jobs. Five
+jobs stay exactly as they are because their names are
 contracts. One new job, `static-checks`, runs every check that needs only a
 checkout, about sixty former jobs, from a list file. `build-and-test` grows
 to hold everything that needs the `shirabe` binary or the newest koto and
 isn't a skill's suite. The floor workflow drops from nine jobs to two. The
 skill gate's four suite slices become the only place a skill's script suites
 run on the newest koto on Linux; the per-skill workflows that ran the same
-suites a second time are deleted, and the gate's selection widens to the
-paths those workflows watched so no change runs fewer suites than before.
-The macOS legs leave their nineteen workflows for one, sliced four ways and
-skipped on drafts.
+suites a second time lose their Linux jobs, and the gate's selection widens
+to the paths those workflows watched so no change runs fewer suites than
+before. The macOS legs stay in their workflows for the first stage, on
+ready pull requests and on pushes to main as today, and one `macos-smoke`
+job joins them on ready pull requests. Whether they later leave their
+nineteen workflows for one, sliced four ways and skipped on drafts, is the
+held second-stage decision.
 
 The runners change to make that safe. A shared library gives all four of
 shirabe's runners concurrent execution with per-suite captured output, a log
@@ -636,9 +717,10 @@ group. Reusable workflows get none. niwa and bunki get nothing else.
 The decisions lean on each other. The job budget only closes because the
 skill gate's duplicate goes (Decision 1), and merged jobs only stay under 25
 minutes because the runners use the cores (Decision 2). Moving macOS into
-its own workflow (Decision 5) is what lets the Linux workflows drop their
-`ready_for_review` rerun and their `os` matrices, which is also what makes
-their concurrency blocks uniform (Decision 3). koto needs none of the
+its own workflow (Decision 5, second stage) is what would let the Linux
+workflows drop their `ready_for_review` rerun and their `os` matrices; while
+that stage is held, a workflow that still carries a macOS leg keeps both.
+The concurrency block is uniform either way (Decision 3). koto needs none of the
 concurrency machinery, because its problem is twelve copies of one build,
 so it gets a serial runner with the same reporting contract (Decision 4).
 
@@ -670,10 +752,13 @@ Three kinds of change, in four repositories:
 .github/workflows/build-and-test.yml           job build-and-test (widened)
 .github/workflows/check-koto-entry-floor.yml   job entry-floor, slice [1, 2]
 .github/workflows/check-skill-gate.yml         jobs skill-gate-suites (slice [1..4]), skill-gate
-.github/workflows/macos-floor-pr.yml           job macos-floor, slice [1..4], ready pull requests only
-.github/workflows/macos-floor.yml              daily run; setup through the composite
+.github/workflows/macos-floor-pr.yml           first stage: job macos-smoke, ready pull requests only
+                                               (second stage, held: job macos-floor, slice [1..4], also on push to main)
+.github/workflows/check-*-scripts.yml and the other per-skill files with a macOS leg
+                                               first stage: kept as macOS-only jobs, events unchanged
+.github/workflows/macos-floor.yml              schedule and dispatch; setup through the composite; short suites in one job
 .github/workflows/macos-floor-watchdog.yml     cancellation for its pull-request dry run only
-.github/workflows/cancel-closed-pr-macos-runs.yml  standard concurrency block
+.github/workflows/cancel-closed-pr-macos-runs.yml  standard concurrency block; cancels only runs created before the close
 .github/workflows/validate-pr-body.yml         unchanged but for concurrency
 .github/workflows/check-skill-requires.yml     unchanged but for concurrency
 .github/workflows/validate-lifecycle.yml       unchanged but for concurrency
@@ -688,7 +773,8 @@ scripts/ci/static-checks.list                  one entry per former job's comman
 scripts/ci/build-and-test.list
 scripts/ci/entry-floor.list
 scripts/ci/skill-paths.tsv                     skill -> former workflow path globs
-scripts/bash-floor/*.list                      gain paths; `workflow:` lines name the new files
+scripts/bash-floor/*.list                      first stage: one new smoke list; the others unchanged
+                                               (second stage, held: gain paths; `workflow:` lines name the new file)
 scripts/ci/former-filters.tsv                  recorded: former workflow and job -> events, path filter
 scripts/check-ci-layout.sh                     new guard: concurrency block, unique names, permissions,
                                                list coverage, paths no narrower than former-filters.tsv
@@ -772,7 +858,9 @@ request and workflow cancels the run through its concurrency group.
 
 On a push to main the same lists run with `SUITE_EVENT=push`, the previous
 commit as base, and no cancellation. Scheduled and dispatched runs set
-`SUITE_EVENT` accordingly and no base, so nothing is skipped.
+`SUITE_EVENT` accordingly and no base, so nothing is skipped. A push to main
+also runs the macOS legs it runs today, from the workflows that hold them;
+the smoke job does not run on a push.
 
 Workflows that still have a draft-conditional entry (koto's `validate.yml`)
 keep `ready_for_review` and `converted_to_draft` among their trigger types,
@@ -826,20 +914,30 @@ Deliverables:
 
 ### Phase 4: shirabe skill gate, floor and macOS
 
-Three steps, each of which leaves CI green. First, add `skill-paths.tsv`
-and the gate's wider suite selection, show identity per skill, and delete
-the per-skill workflows' Linux jobs. Second, write `entry-floor.list` and
-reduce the floor workflow to two slices. Third, create `macos-floor-pr.yml`,
-move `macos-floor.yml` onto the composite, remove the `os` matrices and the
-`ready_for_review` triggers they needed, and update the floor guards in the
-same commit.
+Four steps built now, each of which leaves CI green, and one held. First,
+add `skill-paths.tsv` and the gate's wider suite selection, show identity
+per skill, delete the per-skill workflows' Linux jobs, and change the floor
+guards to accept the macOS-only jobs that are left. Second, write
+`entry-floor.list` and reduce the floor workflow to two slices. Third, once
+the first part of the separate work on the scheduled floor is in, move
+`macos-floor.yml` onto the composite, fold its short suites into one job,
+rewrite `check-macos-floor-setup.sh` in the same commit, and make the
+cancel-on-close job leave runs created after the close alone. Fourth,
+create `macos-floor-pr.yml` with the `macos-smoke` job and its floor list.
+
+Held for the second-stage decision: turn `macos-floor-pr.yml` into the
+four-slice workflow, with its push-to-main runs stated, remove the `os`
+matrices, the macOS-only jobs and the `ready_for_review` triggers they
+needed, and update the floor guards in the same commit.
 
 Deliverables:
 - `check-skill-gate.yml`, `scripts/ci/skill-paths.tsv`
 - `check-koto-entry-floor.yml`, `scripts/ci/entry-floor.list`
-- `macos-floor-pr.yml`; per-skill workflows removed; floor lists with paths
+- `macos-floor.yml` on the composite; the cancel-on-close fix
+- `macos-floor-pr.yml` with `macos-smoke`; one smoke floor list
 - updated `check-suite-slices.sh`, `check-macos-floor-legs.sh`,
   `check-macos-floor-setup.sh`, `check-bash-floor_test.sh`
+- held: per-skill workflows removed; floor lists with paths
 
 ### Phase 5: koto regrouping
 
@@ -945,14 +1043,24 @@ purpose.
   shirabe's coordinate-touching push from 341 to roughly 150 job-minutes,
   because duplicate suite runs and about forty job setups go away.
 - A superseded run frees its slots at once in all four repositories.
-- Marking a pull request ready no longer reruns every Linux suite.
+- Marking a pull request ready no longer reruns every Linux suite, once the
+  second stage removes the macOS legs from the Linux workflows. In the first
+  stage a workflow that holds both still reruns on that event.
 - Every job that runs several suites reports the same way, and its list is
   one file a contributor can run locally.
 - `bash-sh-reproduction` in koto starts blocking merges when it fails.
-- The macOS queue drops from 27 legs to 4 jobs.
+- The scheduled macOS floor shares its setup with the pull-request jobs
+  through one composite action, and a pull request closed and reopened no
+  longer loses its new macOS jobs.
+- The skill-session and koto-open suites run on macOS with koto installed
+  for the first time, in the smoke job.
 
 ### Negative
 
+- The macOS queue is unchanged in the first stage, plus one smoke job: a
+  ready pull request still asks for more macOS jobs than the 5 slots. The
+  drop from 27 legs to 4 jobs is the held second stage's, if that is what
+  the decision picks.
 - A failing suite is one click further away: the job is red, and the suite
   is in the summary.
 - Suites share a machine. A suite that leaks state, or that is sensitive to

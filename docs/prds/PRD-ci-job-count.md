@@ -29,6 +29,16 @@ serial time, not a quarter, so the first figures (14 Linux jobs, 20 minutes
 per Linux job, 30 per macOS job) could not all hold. R1 now allows 16 Linux
 jobs, and R19 allows 25 minutes on Linux and 40 on macOS.
 
+Amended after planning: the macOS part of R1 is staged, by a decision of the
+repository's owner. In the first stage the macOS legs stay as they are on
+ready pull requests and on pushes to the default branch, one short macOS
+smoke job is added on ready pull requests, and the scheduled macOS floor is
+repaired by separate work on the scheduled floor. The regrouping of the
+macOS legs into 4 jobs is held until a second-stage decision, to be made on
+a week of data from the scheduled floor. R1, its acceptance criterion and
+the macOS decision under Decisions and Trade-offs say so; R3 and R4 are
+unchanged and hold in both stages.
+
 ## Absorbed Brief
 
 The feature exists because contributors to shirabe and koto wait far longer for
@@ -138,10 +148,14 @@ cannot.
 ### Functional
 
 **R1. shirabe job budget.** A pull-request event on one head commit starts at
-most 16 jobs on Linux runners in shirabe, whatever paths the change touches. A
-ready (non-draft) pull request may start at most 4 further jobs on macOS
-runners. A job counts when it starts on a runner; a job skipped by a condition
-does not.
+most 16 jobs on Linux runners in shirabe, whatever paths the change touches.
+On macOS runners the budget is staged. In the first stage a ready (non-draft)
+pull request starts no more macOS jobs than it did before this work, plus
+one: a short smoke job that builds and tests the binary and runs a few floor
+suites with koto installed. The ceiling of 4 macOS jobs on a ready pull
+request is the second stage's target and is held until the decision that
+opens that stage. A job counts when it starts on a runner; a job skipped by
+a condition does not.
 
 **R2. koto job budget.** A pull-request event on one head commit starts at
 most 10 jobs in koto when the change matches none of the path filters on
@@ -155,12 +169,18 @@ today still runs after the change, on every pull request on which it runs
 today. A command may run on more pull requests than it does today; it may not
 run on fewer. The same holds for the other events those workflows run on: a
 command that runs today on a push to the default branch, on a schedule or on
-a manual dispatch still runs on that event.
+a manual dispatch still runs on that event. That includes the macOS legs
+that run today on a push to the default branch: the first stage leaves them
+in place, and a later regrouping of the macOS legs has to keep them on that
+event.
 
 **R4. Conditions are preserved.** A check that today skips draft pull requests
 still runs on every ready pull request. A check that today runs on macOS for
 ready pull requests still runs on macOS for ready pull requests. A check that
-runs against a specific koto release still runs against that release.
+runs against a specific koto release still runs against that release. In the
+first stage the macOS legs keep the jobs they run in today, so this holds
+without any of them moving; the smoke job is added beside them and replaces
+none.
 
 **R5. Duplicates may run once.** A command that today runs more than once for
 the same head commit under identical conditions (the same command, runner
@@ -310,7 +330,9 @@ Job inventory and preservation (R3, R4, R5, R18):
       absent from the started jobs or reported `skipped`; after the pull
       request is marked ready, each of them appears in a started job's log.
 - [ ] On the ready shirabe pull request, every macOS floor suite that ran on
-      macOS before appears in the log of a macOS job.
+      macOS before appears in the log of a macOS job, and the macOS smoke job
+      appears as one further started job. On a push to the default branch,
+      every macOS leg that ran on that event before still runs.
 - [ ] For each koto release a job pinned before (in shirabe the floor release
       and the contract releases; in koto v0.12.2, v0.14.1, v0.23.0 and
       v0.38.0), a log line in the absorbing job prints that exact version
@@ -326,7 +348,11 @@ Job budgets (R1, R2, R19, R20):
       started jobs for one `synchronize` event on one head commit, all on
       Linux.
 - [ ] On the same pull request marked ready, the API reports at most 16
-      started Linux jobs and at most 4 started macOS jobs for one event.
+      started Linux jobs for one event, and no more started macOS jobs than
+      the earlier ready pull-request run the pull request names for
+      comparison, plus one. (First stage. The second stage's figure is at
+      most 4 started macOS jobs, and is not tested until that stage is
+      built.)
 - [ ] On a pull request in koto that touches only `src/`, the API reports at
       most 10 started jobs for one `synchronize` event; on one that also
       matches every path filter R2 lists, at most 15. Both hold with the pull
@@ -455,9 +481,13 @@ Required checks and contracts (R12, R13, R14, R15, R16, R22, R23, R24):
   rule-registry and work-on runners run theirs one at a time today. If too
   many suites turn out to need exclusive use of the runner, a group has to
   split, and R1's ceilings leave room for only a few such splits.
-- A ready pull request can start 16 Linux jobs and 4 macOS jobs, which is
-  the whole cap, so a second push anywhere in the organization waits for the
-  first jobs to finish. The design plans for 14 and 4.
+- A ready pull request can start 16 Linux jobs, and in the first stage as
+  many macOS jobs as it starts today plus one, against 5 concurrent macOS
+  slots. The macOS queue this PRD set out to shorten is therefore not
+  shortened in the first stage; it gets one job longer. The design plans for
+  14 Linux jobs now, and for 4 macOS jobs only in the held second stage, at
+  which point 16 and 4 would be the whole cap and a second push anywhere in
+  the organization would wait for the first jobs to finish.
 - The budgets bound one push. A shirabe push and a koto push at the same
   moment can together start up to 26 Linux jobs, six over the cap, and
   several pull requests active at once will still queue. What changes is the
@@ -506,14 +536,27 @@ imbalance, which with the fixed five is 14. The ceiling of 16 leaves two
 spare for a suite that has to run alone or a group that has to split. A
 20-minute limit would need more jobs than that.
 
-**macOS legs stay on ready pull requests, in fewer jobs.** None of 51 sampled
-macOS jobs failed in shirabe, and 27 macOS legs against a cap of 5 is the
-tightest queue in the system. Moving them to push-to-main plus the existing
-daily floor run would remove that queue, at the cost of seeing a BSD-userland
-or bash 3.2 regression after merge instead of before. One shirabe workflow
-already works that way. This PRD does not adopt it: R4 keeps every macOS
-suite on ready pull requests, and R1 caps them at 4 jobs. Because merges don't wait on
+**macOS legs stay on ready pull requests; fewer jobs is a second stage.**
+None of 51 sampled macOS jobs failed in shirabe, and 27 macOS legs against a
+cap of 5 is the tightest queue in the system. Moving them to push-to-main
+plus the existing daily floor run would remove that queue, at the cost of
+seeing a BSD-userland or bash 3.2 regression after merge instead of before.
+One shirabe workflow already works that way. This PRD does not adopt it: R4
+keeps every macOS suite on ready pull requests. Because merges don't wait on
 them, R19 lets a macOS job run up to 40 minutes.
+
+How many jobs those legs run in is decided in two stages, by the repository's
+owner. The first stage, which is what this work delivers, keeps today's
+macOS legs on pull requests and on pushes exactly as they are, adds one
+short macOS smoke job on ready pull requests, and leaves the repair of the
+scheduled macOS floor to separate work on the scheduled floor. The second
+stage decides whether the legs are regrouped into 4 jobs, as R1 first
+required, or into a smaller macOS-only subset; that decision waits for a
+week of data from the repaired scheduled floor. It was staged because the
+sizing behind 4 jobs rested on one sampled pull request and an unmeasured
+gain from running suites at once on a macOS runner, and a later measurement
+of the macOS legs came out well above the sample. The cost of the first
+stage is that the macOS queue is not shortened yet.
 
 **No merge queue.** GitHub's documentation says merge queues are available in
 any public repository owned by an organization, which covers these
