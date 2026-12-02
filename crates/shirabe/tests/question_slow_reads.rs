@@ -10,8 +10,11 @@
 //!   answer; run once the stand-in answers, it records exactly what the first
 //!   call would have.
 //! - With every read working the output is what it was, plus the markers.
-//! - A koto that offers its own read deadline (tsukumogami/koto#846) is given
-//!   it, and one that does not is not.
+//! - A koto that offers its own read deadline (tsukumogami/koto#855) is given
+//!   it on `decisions list`, `show`, `open` and `content read`, and one that
+//!   does not is not. koto's stop at that deadline (exit 4, code
+//!   `read_deadline` on stdout) reads as a timeout, as shirabe's own stop
+//!   does; any other exit-4 refusal stays a refusal.
 //!
 //! Each time bound here bounds the stand-in's 60-second stall: a command
 //! that waited the stall out would miss it.
@@ -353,7 +356,98 @@ fn a_settle_whose_write_stalls_keeps_exit_6() {
 }
 
 // ---------------------------------------------------------------------------
-// koto's own read deadline (tsukumogami/koto#846)
+// koto's own read deadline (tsukumogami/koto#855)
+
+/// A koto newer than any release without the flag, which offers it.
+fn offer_the_flag(s: &Standin) {
+    s.write("version", "0.45.0");
+    s.write("deadline-flag", "");
+}
+
+#[test]
+fn a_settle_koto_stopped_at_its_deadline_is_owed_and_its_retry_records_it() {
+    let fresh = settle_store();
+    offer_the_flag(&fresh);
+    fresh.cmd(&SETTLE).assert().success();
+    let expected = the_answer_write(&fresh);
+
+    // The basis check reads the basis with `decisions show`, before the
+    // write; koto stops it at the deadline shirabe gives.
+    let s = settle_store();
+    offer_the_flag(&s);
+    s.write("sleep", "decisions show\n");
+    let t = Instant::now();
+    let out = s.cmd(&SETTLE).assert().code(10).get_output().clone();
+    assert!(
+        t.elapsed() < UNDER_THE_STALL,
+        "settle took {:?}",
+        t.elapsed()
+    );
+    let raw = s.rawlog();
+    assert!(
+        raw.iter()
+            .any(|l| l.starts_with("decisions show --deadline-secs ")),
+        "{raw:?}"
+    );
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+    let j = json(&out.stdout);
+    let e = &j["error"];
+    assert_eq!(e["code"], json!("not_recorded"), "{j}");
+    assert_eq!(e["exit"], json!(10), "{j}");
+    assert_eq!(e["recorded"], json!(false), "{j}");
+    assert_eq!(e["owed"], json!(true), "{j}");
+    assert_eq!(e["identity"], json!(Q), "{j}");
+    assert_eq!(e["cause"]["code"], json!("koto_timeout"), "{j}");
+    assert!(e["retry_command"].is_string(), "{j}");
+
+    s.write("sleep", "");
+    run_retry(&s, &j, None).success();
+    assert_eq!(the_answer_write(&s), expected);
+}
+
+#[test]
+fn an_exit_4_refusal_with_another_code_stays_a_refusal() {
+    // koto refuses with exit 4 too: only the code names its deadline.
+    let s = settle_store();
+    offer_the_flag(&s);
+    s.write(
+        "fail",
+        "decisions show|decision_not_found|no such decision\n",
+    );
+    s.write("fail-exit", "4");
+    let out = s.cmd(&SETTLE).assert().code(4).get_output().clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["code"], json!("decision_not_found"), "{j}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn render_names_a_question_whose_content_read_koto_stopped() {
+    let s = Standin::new();
+    offer_the_flag(&s);
+    let (slow, slow_el) = for_owner(&s, "slow");
+    let (fine, fine_el) = for_owner(&s, "fine");
+    open_for_owner(&s, &[slow_el, fine_el]);
+    s.write("sleep", format!("decisions content read {slow}\n"));
+    let (r, took) = render_owner(&s);
+    assert!(took < UNDER_THE_STALL, "render took {took:?}");
+    let raw = s.rawlog();
+    let read = raw
+        .iter()
+        .find(|l| l.starts_with("decisions content read") && l.contains(&slow))
+        .unwrap();
+    assert!(
+        read.starts_with("decisions content read --deadline-secs "),
+        "{read}"
+    );
+    assert_eq!(presented(&r), vec![fine], "{r}");
+    assert_eq!(r["listing"], json!("partial"), "{r}");
+    let unread = r["unread_questions"].as_array().unwrap();
+    assert_eq!(unread.len(), 1, "{r}");
+    assert_eq!(unread[0]["identity"], json!(slow), "{r}");
+    assert_eq!(unread[0]["code"], json!("koto_timeout"), "{r}");
+    assert!(s.writes().is_empty());
+}
 
 #[test]
 fn a_koto_that_offers_the_deadline_flag_is_given_it_on_its_reads() {

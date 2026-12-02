@@ -182,6 +182,16 @@
 #                      the last whole summary. The variable is unset before any
 #                      check runs, so no suite can write the summary itself.
 #                      Unset, nothing is written and nothing else changes.
+#   GITHUB_STEP_SUMMARY
+#                      A CI step's summary file. When set (and not with
+#                      --list), step 4 ends by appending the table every
+#                      suite runner writes (scripts/lib/suite-run.sh): one
+#                      row per selected suite, with its result (`passed`,
+#                      `failed`, or `not run` for one that never started) and
+#                      its seconds. Taken and unset before any check runs,
+#                      like SHIRABE_SUITE_SUMMARY, so a suite that drives a
+#                      runner of its own writes nothing into this step's
+#                      summary. Unset, no table is written.
 #   SKILL_GATE_PART    Which half of the run to make, for the skill gate's two
 #                      jobs (.github/workflows/check-skill-gate.yml). `suites`
 #                      runs step 4 only, still resolving the shirabe the
@@ -251,6 +261,15 @@ SKILL="$1"
 SUMMARY="${SHIRABE_SUITE_SUMMARY:-}"
 unset SHIRABE_SUITE_SUMMARY
 [ "$LIST" = 0 ] || SUMMARY=""
+# A CI step's summary file, for the per-suite table (see the header). Taken
+# and unset for the same reason.
+STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-}"
+unset GITHUB_STEP_SUMMARY
+[ "$LIST" = 0 ] || STEP_SUMMARY=""
+# The table's writer, shared with the other suite runners. This script keeps
+# its own launcher (cost order, the JSON summary, the stop report).
+# shellcheck source=scripts/lib/suite-run.sh
+. "$SCRIPT_DIR/lib/suite-run.sh"
 # The base --changed diffs against in a fix round (see the header). Taken here
 # and unset for the same reason: a suite that runs this script on a fixture
 # repository must diff against that repository's merge-base.
@@ -1178,8 +1197,12 @@ for i in "${ORDER[@]+"${ORDER[@]}"}"; do
     LAUNCHED=$((LAUNCHED + 1))
     echo "check-skill: started bash ${suites[$i]} ($LAUNCHED of ${#suites[@]})"
     : > "$RUNS/$i.log"
-    ( bash "${suites[$i]}" </dev/null >"$RUNS/$i.log" 2>&1
+    # SECONDS, not `date`, times the suite for the step summary's table: the
+    # wrapper then needs no command at all.
+    ( started=$SECONDS
+      bash "${suites[$i]}" </dev/null >"$RUNS/$i.log" 2>&1
       rc=$?
+      echo $((SECONDS - started)) > "$RUNS/$i.secs"
       [ "$rc" = 0 ] || load1 > "$RUNS/$i.load"
       echo "$rc" > "$RUNS/$i.rc.tmp" && mv "$RUNS/$i.rc.tmp" "$RUNS/$i.rc" ) &
     summary_tick
@@ -1204,6 +1227,27 @@ while [ "$NEXT" -lt "${#suites[@]}" ]; do
     report_ready
 done
 write_summary final
+# The step summary's table: one row per selected suite. A suite with a log
+# and no status is the failure reported just above; one with neither never
+# started.
+if [ -n "$STEP_SUMMARY" ] && [ "${#suites[@]}" -gt 0 ]; then
+    i=0
+    : > "$RUNS/rows.tsv"
+    while [ "$i" -lt "${#suites[@]}" ]; do
+        result="not run"
+        secs=""
+        if [ -f "$RUNS/$i.rc" ]; then
+            result=failed
+            [ "$(cat "$RUNS/$i.rc")" != 0 ] || result=passed
+        elif [ -f "$RUNS/$i.log" ]; then
+            result=failed
+        fi
+        [ ! -f "$RUNS/$i.secs" ] || secs=$(cat "$RUNS/$i.secs")
+        printf '%s\t%s\t%s\n' "${suites[$i]}" "$result" "$secs" >> "$RUNS/rows.tsv"
+        i=$((i + 1))
+    done
+    SUITE_RUN_SUMMARY_FILE="$STEP_SUMMARY" suite_run_write_table "$RUNS/rows.tsv"
+fi
 
 if run_part checks; then
 # 5. The shape of the eval scenarios.

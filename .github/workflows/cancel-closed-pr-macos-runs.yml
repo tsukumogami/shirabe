@@ -40,9 +40,12 @@ on:
 
 permissions: {}
 
-# A newer push to the same pull request supersedes this run, so it is
-# cancelled. The group is this workflow plus the pull request; any other
-# event groups on its own run and is never cancelled.
+# This workflow fires only when a pull request closes, so a pull request
+# starts one run of it, and a second only if it is reopened and closed
+# again. The group is this workflow plus the pull request: that later run
+# cancels the earlier one if it is still going, which loses nothing, since
+# the later run cancels the same macOS runs. The block is the one every
+# pull-request workflow carries (scripts/check-ci-layout.sh holds it).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
