@@ -849,10 +849,34 @@ has "a copy held under another directory: stderr says where the copy is" "under 
 has "a copy held under another directory: stderr says it may be waiting" "may be waiting on a question" "$STDERR"
 has "a copy held under another directory: stderr names the read-only read" "koto --workspace <the directory scope-wait was started in> status scope-wait" "$STDERR"
 has "a copy held under another directory: stderr leaves moving the run to a person" "a person's decision" "$STDERR"
-if grep -Eq 'koto( session)? import' <<<"$STDERR"; then
-    bad "a copy held under another directory: stderr offers no koto import command" "$STDERR"
+# The refusal is text an agent acts on, so it offers one command, the read
+# that changes nothing, and no other: every backticked span is that read (and
+# there is at least one), nothing says import, `koto` appears only inside the
+# read, and no word names a command that moves, copies, removes or rewinds.
+ALLOWED_READ='`koto --workspace <the directory scope-wait was started in> status scope-wait`'
+SPANS=$(grep -o '`[^`]*`' <<<"$STDERR")
+if [ -z "$SPANS" ]; then
+    bad "a copy held under another directory: stderr's only command is the read" "no backticked command in [$STDERR]"
+elif grep -qvxF -- "$ALLOWED_READ" <<<"$SPANS"; then
+    bad "a copy held under another directory: stderr's only command is the read" "$SPANS"
 else
-    ok "a copy held under another directory: stderr offers no koto import command"
+    ok "a copy held under another directory: stderr's only command is the read"
+fi
+if grep -qi 'import' <<<"$STDERR"; then
+    bad "a copy held under another directory: stderr never says import" "$STDERR"
+else
+    ok "a copy held under another directory: stderr never says import"
+fi
+OUTSIDE_READ=${STDERR//"$ALLOWED_READ"/}
+if grep -qi 'koto' <<<"$OUTSIDE_READ"; then
+    bad "a copy held under another directory: koto appears only inside the read" "$OUTSIDE_READ"
+else
+    ok "a copy held under another directory: koto appears only inside the read"
+fi
+if grep -Eqiw 'mv|cp|rm|copy-to|rebind|resolve|rewind|cleanup|cancel|init|session' <<<"$OUTSIDE_READ"; then
+    bad "a copy held under another directory: no command word outside the read" "$OUTSIDE_READ"
+else
+    ok "a copy held under another directory: no command word outside the read"
 fi
 
 wait_scope KOTO_STUB_STATUS=unlocated_other

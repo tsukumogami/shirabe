@@ -497,7 +497,7 @@ continue_waiting() {
         # code and reason come from koto's JSON fields, never from its message.
         if printf '%s' "$status" | jq -e 'type == "object" and .code == "session_unlocated" and .reason == "no_local_copy"' >/dev/null 2>&1; then
             printf 'failed=waiting\n'
-            printf '%s: koto holds a copy of %s under another directory, not this one, and that run may be waiting on a question. Nothing was opened or replaced.\n' "$PROG" "$SESSION" >&2
+            printf '%s: a copy of %s is held under another directory, not this one, and that run may be waiting on a question. Nothing was opened or replaced.\n' "$PROG" "$SESSION" >&2
             printf '%s: to read that copy without changing it, run `koto --workspace <the directory %s was started in> status %s`.\n' "$PROG" "$SESSION" "$SESSION" >&2
             printf '%s: whether to move that run into this directory is a person'"'"'s decision. To scope the topic here now without touching it, use a different topic name.\n' "$PROG" >&2
             exit 70
