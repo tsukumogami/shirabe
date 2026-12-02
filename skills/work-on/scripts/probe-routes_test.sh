@@ -157,8 +157,8 @@ if [ -s "$COMPILED" ]; then
         "$(jq -r '[.states.pr_creation.transitions[] | select(.target != "ci_monitor") | select(.when | has("gates.probe_ack.exit_code"))] | length' "$COMPILED")" 0
     check "pr_precheck's edges into probe_near need probe_value_absent 0" \
         "$(jq -r '[.states.pr_precheck.transitions[] | select(.target == "probe_near") | .when["gates.probe_value_absent.exit_code"]] | map(tostring) | join(",")' "$COMPILED")" "0,0"
-    check "ci_monitor's green edge needs probe_value_absent 0" \
-        "$(jq -r '[.states.ci_monitor.transitions[] | select(.target == "ci_pass_counting") | .when["gates.probe_value_absent.exit_code"]] | map(tostring) | join(",")' "$COMPILED")" "0"
+    check "ci_monitor's edges into ci_pass_counting (green CI, and no checks past the start window) need probe_value_absent 0" \
+        "$(jq -r '[.states.ci_monitor.transitions[] | select(.target == "ci_pass_counting") | .when["gates.probe_value_absent.exit_code"]] | map(tostring) | join(",")' "$COMPILED")" "0,0"
     check "the three probe_value_absent gates run one command" \
         "$(jq -r '[.states.pr_precheck.gates.probe_value_absent.command, .states.pr_creation.gates.probe_value_absent.command, .states.ci_monitor.gates.probe_value_absent.command] | unique | length' "$COMPILED")" 1
 fi
@@ -269,7 +269,7 @@ build() {
 " ;;
             pr_creation) blocks="$blocks$(stub_block "$(extract_state $s)" closing_keyword=0 pr_body_conformant=0 verification_deferral_recorded=0 verification_rerun_recorded=0)
 " ;;
-            ci_monitor) blocks="$blocks$(stub_block "$(extract_state $s)" ci_passing=0 merge_state_clean=0 hosted_twins=0)
+            ci_monitor) blocks="$blocks$(stub_block "$(extract_state $s)" ci_passing=0 merge_state_clean=0 hosted_twins=0 zero_checks_route=0)
 " ;;
             *) blocks="$blocks$(extract_state $s)
 " ;;

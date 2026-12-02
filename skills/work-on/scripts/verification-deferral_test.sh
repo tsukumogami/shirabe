@@ -57,15 +57,23 @@
 #
 # VERIFICATION=auto, the default, adds a third twin to every such edge, into
 # verification_plan, whose verification_route_plan gate (run-verification.sh
-# --plan, a fake here) routes in the same tick: 0 to verification_deferred,
-# which writes the hosted resolution's own reason, and 1, 2 or -1 to
-# verification. The suite checks those edges statically, drives them through
+# --plan, a fake here) routes in the same tick: 1 (local) to verification,
+# and 0 (hosted CI), 3 (none: nothing verifies the change), 2 or -1 (it could
+# not decide) to verification_deferred, whose deferral_reason gate
+# (run-verification.sh --deferral, a fake here) picks the reason the run
+# records. The suite checks those edges statically, drives them through
 # koto from each panel and from issue_type_routing, checks that an explicit
-# local or hosted-ci never runs --plan, checks the record gate's auto branch
-# (--resolved first, then the hosted reason), and drives ci_monitor's
+# local or hosted-ci never runs --plan or --deferral, checks the record
+# gate's auto branch (--resolved first, then the recorded reason for hosted
+# CI, or --no-verification-record for none), and drives ci_monitor's
 # hosted_twins: a twin gone (--twins exit 1) sends an auto run back through
 # verification with verification_twin_gone written; local and hosted-ci runs
-# never start --twins. The resolution itself is verification-plan_test.sh's.
+# never start --twins. It drives ci_monitor's zero_checks_route the same way:
+# a head with no hosted checks past the start window (--zero-checks exit 3)
+# goes back to verification_plan with zero_checks written, exit 5 goes on to
+# ci_pass_counting, and local and hosted-ci runs never start it. The
+# resolutions themselves are verification-plan_test.sh's and
+# verification-nomap_test.sh's.
 #
 # The engine part skips, loudly, when koto is not on PATH (the bash 3.2 floor
 # leg has no koto), and its leg cases skip when koto lacks --koto-leg.
@@ -164,11 +172,12 @@ EDGES=$(edges)
 # A loop inside verification (its re-run at the timed-out hold) isn't a way in,
 # and a hosted-ci run never reaches that hold, so only edges from other states
 # count and need a twin. verification_plan is where an auto run's twins go, and
-# its own edges route on its gate; ci_monitor's edge in is the twin re-check,
-# which only an auto run resolved to hosted CI takes. Both are checked below.
+# its own edges route on its gate; ci_monitor's edges in are the twin re-check
+# and the zero-checks edge, which only an auto run takes. Both are checked
+# below.
 INTO=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 != "verification" && $1 != "verification_plan" && $1 != "ci_monitor" && $2 == "verification"')
 TWINS=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 != "verification_plan" && $2 == "verification_deferred"')
-AUTOS=$(printf '%s\n' "$EDGES" | awk -F'|' '$2 == "verification_plan"')
+AUTOS=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 != "ci_monitor" && $2 == "verification_plan"')
 N_INTO=$(printf '%s\n' "$INTO" | grep -c .)
 N_TWINS=$(printf '%s\n' "$TWINS" | grep -c .)
 N_AUTOS=$(printf '%s\n' "$AUTOS" | grep -c .)
@@ -215,16 +224,17 @@ for src in issue_type_routing light_review review qa_validation; do
     if [ "$n" -ge 1 ]; then pass "$src has $n edge(s) into verification_deferred"; else fail "$src has no edge into verification_deferred"; fi
 done
 
-# verification_plan routes on its gate alone, in the tick that arrives: 0 to
-# verification_deferred, and 1, 2 and -1 (anything it could not decide) to
-# local verification.
+# verification_plan routes on its gate alone, in the tick that arrives: 1
+# (local) to verification, and 0 (hosted CI), 3 (none) and 2 and -1 (anything
+# it could not decide) to verification_deferred.
 PLAN_EDGES=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "verification_plan" { print $2 "|" $3 }' | sort)
 WANT_PLAN=$(printf '%s\n' \
     "verification_deferred|gates.verification_route_plan.exit_code: 0;" \
     "verification|gates.verification_route_plan.exit_code: 1;" \
-    "verification|gates.verification_route_plan.exit_code: 2;" \
-    "verification|gates.verification_route_plan.exit_code: -1;" | sort)
-eq "verification_plan routes 0 to verification_deferred and 1, 2, -1 to verification" "$WANT_PLAN" "$PLAN_EDGES"
+    "verification_deferred|gates.verification_route_plan.exit_code: 3;" \
+    "verification_deferred|gates.verification_route_plan.exit_code: 2;" \
+    "verification_deferred|gates.verification_route_plan.exit_code: -1;" | sort)
+eq "verification_plan routes 1 to verification and 0, 3, 2, -1 to verification_deferred" "$WANT_PLAN" "$PLAN_EDGES"
 PLAN_BLOCK=$(extract_state verification_plan)
 if grep -qE '^    (default_action|accepts):' <<<"$PLAN_BLOCK"; then
     fail "verification_plan declares an action or accepts evidence; it must only route"
@@ -257,6 +267,37 @@ esac
 case "$(gate_command ci_monitor hosted_twins)" in
     'test "{{VERIFICATION}}" = auto || exit 0; '*'run-verification.sh" --twins --session "{{SESSION_NAME}}"') pass "hosted_twins runs --twins for an auto run only" ;;
     *) fail "hosted_twins's command: [$(gate_command ci_monitor hosted_twins)]" ;;
+esac
+
+# The zero-checks edges: a head with no checks (ci_passing 1) and a clean
+# merge state goes back to verification_plan on exit 3, writing zero_checks,
+# which --plan reads; exit 5 goes on to ci_pass_counting past the leak gate
+# and the hosted-of-record read, as green CI does. The gate answers only 0, 3
+# or 5, so every other ci_monitor edge stays open on 0.
+ZBACK=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "ci_monitor" && $2 == "verification_plan"')
+eq "ci_monitor's zero-checks edge into verification_plan" \
+    "ci_monitor|verification_plan|gates.ci_passing.exit_code: 1;gates.merge_state_clean.exit_code: 0;gates.zero_checks_route.exit_code: 3;" "$ZBACK"
+case "$MONITOR" in
+    *'
+          zero_checks: "'*) pass "ci_monitor's zero-checks edge writes zero_checks" ;;
+    *) fail "ci_monitor's zero-checks edge does not write zero_checks" ;;
+esac
+ZON=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "ci_monitor" && $2 == "ci_pass_counting" && $3 ~ /zero_checks_route/')
+case "$ZON" in
+    *"gates.ci_passing.exit_code: 1;"*"gates.probe_value_absent.exit_code: 0;"*"gates.hosted_settled.exit_code: 0;"*"gates.zero_checks_route.exit_code: 5;"*)
+        pass "ci_monitor's exit-5 edge goes to ci_pass_counting past the leak gate and the hosted read" ;;
+    *) fail "ci_monitor's exit-5 edge: [$ZON]" ;;
+esac
+OPEN=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "ci_monitor" && $3 ~ /ci_outcome: failing_/')
+if [ -n "$OPEN" ] && ! printf '%s\n' "$OPEN" | grep -v 'gates.zero_checks_route.exit_code: 0;' | grep -q .; then
+    pass "ci_monitor's failing_* evidence edges need zero_checks_route 0"
+else
+    fail "a failing_* edge without zero_checks_route 0: [$OPEN]"
+fi
+case "$(gate_command ci_monitor zero_checks_route)" in
+    'test "{{VERIFICATION}}" = auto || exit 0; '*'run-verification.sh" --zero-checks --session "{{SESSION_NAME}}"; case $? in 3) exit 3 ;; 5) exit 5 ;; esac; exit 0')
+        pass "zero_checks_route runs --zero-checks for an auto run only, and answers 0, 3 or 5" ;;
+    *) fail "zero_checks_route's command: [$(gate_command ci_monitor zero_checks_route)]" ;;
 esac
 
 V_BLOCK=$(extract_var VERIFICATION)
@@ -304,11 +345,20 @@ fi
 
 DEFERRED=$(extract_state verification_deferred)
 [ -n "$DEFERRED" ] || { echo "verification_deferred not found in $TEMPLATE" >&2; exit 2; }
-if grep -qE '^    (default_action|gates):' <<<"$DEFERRED"; then
-    fail "verification_deferred declares an action or gates; it must run nothing"
+if grep -qE '^    default_action:' <<<"$DEFERRED"; then
+    fail "verification_deferred declares an action; it must start nothing"
 else
-    pass "verification_deferred has no action and no gates"
+    pass "verification_deferred has no action"
 fi
+# Its one gate reads the plan's record for an auto run and passes at once for
+# any other, so nothing in it starts a command of the map.
+eq "verification_deferred's only gate is deferral_reason" deferral_reason \
+    "$(printf '%s\n' "$DEFERRED" | awk '/^    gates:$/ { g = 1; next } g && /^    [a-z_]+:/ { g = 0 } g && /^      [a-z_]+:$/ { sub(/:$/, ""); sub(/^ +/, ""); print }' | tr '\n' ' ' | sed 's/ $//')"
+case "$(gate_command verification_deferred deferral_reason)" in
+    'test "{{VERIFICATION}}" = auto || exit 0; '*'run-verification.sh" --deferral --session "{{SESSION_NAME}}"')
+        pass "deferral_reason runs --deferral for an auto run only" ;;
+    *) fail "deferral_reason's command: [$(gate_command verification_deferred deferral_reason)]" ;;
+esac
 # shellcheck disable=SC2016 # the {{...}} is koto's, matched literally
 grep -q '^          verification_deferral: "{{VERIFICATION_DEFERRAL_REASON}}"$' <<<"$DEFERRED" \
     && pass "verification_deferred writes the reason to context" \
@@ -317,16 +367,34 @@ grep -q '^          verification_deferral: "{{VERIFICATION_DEFERRAL_REASON}}"$' 
 # run-verification.sh prints and pr_creation's record gate looks for.
 SCRIPT_REASON=$(sed -n 's/^HOSTED_REASON="\(.*\)"$/\1/p' "$SCRIPT_DIR/run-verification.sh")
 [ -n "$SCRIPT_REASON" ] || fail "run-verification.sh declares no HOSTED_REASON"
-grep -qF "          verification_deferral: \"$SCRIPT_REASON\"" <<<"$DEFERRED" \
-    && pass "verification_deferred writes an auto run's reason, run-verification.sh's HOSTED_REASON" \
-    || fail "verification_deferred does not write [$SCRIPT_REASON] for an auto run"
+NOMAP_REASON=$(sed -n 's/^NOMAP_HOSTED_REASON="\(.*\)"$/\1/p' "$SCRIPT_DIR/run-verification.sh")
+UNDECIDED_REASON=$(sed -n 's/^UNDECIDED_REASON="\(.*\)"$/\1/p' "$SCRIPT_DIR/run-verification.sh")
+[ -n "$NOMAP_REASON" ] && [ -n "$UNDECIDED_REASON" ] \
+    || fail "run-verification.sh declares no NOMAP_HOSTED_REASON or UNDECIDED_REASON"
+NONE_REASON="no verification: the repository has no verification map, no pull-request workflow that reaches the change and no test entry point"
+# One edge per answer of deferral_reason, each writing the reason
+# run-verification.sh holds for it, so the body record checks the same words.
+# deferral_reason_edge <exit>: the reason the auto edge on <exit> writes.
+deferral_reason_edge() {
+    printf '%s\n' "$DEFERRED" | awk -v want="          gates.deferral_reason.exit_code: $1" '
+        /^      - target:/ { inedge = 1; hit = 0; auto = 0; next }
+        inedge && $0 == "          vars.VERIFICATION: auto" { auto = 1 }
+        inedge && $0 == want { hit = 1 }
+        inedge && hit && auto && /^          verification_deferral: "/ { sub(/^          verification_deferral: "/, ""); sub(/"$/, ""); print; exit }'
+}
+eq "deferral_reason 0 writes HOSTED_REASON" "$SCRIPT_REASON" "$(deferral_reason_edge 0)"
+eq "deferral_reason 4 writes NOMAP_HOSTED_REASON" "$NOMAP_REASON" "$(deferral_reason_edge 4)"
+eq "deferral_reason 1 writes UNDECIDED_REASON" "$UNDECIDED_REASON" "$(deferral_reason_edge 1)"
+eq "deferral_reason 3 writes the none reason" "$NONE_REASON" "$(deferral_reason_edge 3)"
+AUTO_EDGES=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "verification_deferred" && $3 ~ /vars.VERIFICATION: auto;/' | grep -c .)
+eq "verification_deferred has four auto edges, none on deferral_reason 2" 4 "$AUTO_EDGES"
+# For an auto run the record gate checks the body for the reason the run
+# recorded, and for none, the no-verification line.
 case "$(gate_command pr_creation verification_deferral_recorded)" in
-    *"--deferral-record --reason \"$SCRIPT_REASON\""*) pass "the record gate checks an auto run's body for the same reason" ;;
-    *) fail "the record gate does not check for [$SCRIPT_REASON]" ;;
+    *'hosted-ci) "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" --deferral-record --reason "$(koto context get "{{SESSION_NAME}}" verification_deferral)" ;; none) "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" --no-verification-record ;; local) exit 0 ;; *) exit 2 ;;'*)
+        pass "the record gate checks an auto run's body for its recorded reason, or the no-verification line" ;;
+    *) fail "the record gate's auto branch: [$(gate_command pr_creation verification_deferral_recorded)]" ;;
 esac
-AUTO_EDGE=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "verification_deferred" && $3 ~ /vars.VERIFICATION: auto;/')
-[ -n "$AUTO_EDGE" ] && pass "verification_deferred has an edge for an auto run" \
-    || fail "verification_deferred has no edge on vars.VERIFICATION: auto"
 
 CREATED_EDGE=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "pr_creation" && $2 == "ci_monitor"')
 case "$CREATED_EDGE" in
@@ -418,31 +486,65 @@ set_rc check-pr-output.sh--deferral-record 1
 sh -c "$(render hosted-ci "$REASON")" >/dev/null 2>&1
 eq "hosted-ci, body lacks it: the record gate fails" 1 "$?"
 
-# auto: --resolved says whether verification_plan resolved the run to hosted
-# CI; only then is the body checked, for the hosted resolution's own reason.
+# auto: --resolved says what verification_plan resolved the run to. For
+# hosted CI the body is checked for the reason the run recorded at
+# verification_deferred (verification_deferral, read with koto context get: a
+# stand-in here, which prints $FAKE_DEFERRAL), and for none for the
+# no-verification line.
+FAKE_BIN="$WORKDIR/fakebin"
+mkdir -p "$FAKE_BIN"
+cat > "$FAKE_BIN/koto" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "koto \$*" >> "$LOG"
+[ "\$1 \$2 \$4" = "context get verification_deferral" ] || exit 9
+printf '%s' "\$FAKE_DEFERRAL"
+EOF
+chmod +x "$FAKE_BIN/koto"
+# render_auto: the auto branch, run with the koto stand-in first on PATH.
+render_auto() { PATH="$FAKE_BIN:$PATH" sh -c "$(render auto "")"; }
+export FAKE_DEFERRAL="$NOMAP_REASON"
+
 reset_rc; : > "$LOG"
 set_out run-verification.sh--resolved hosted-ci
-sh -c "$(render auto "")" >/dev/null 2>&1
+render_auto >/dev/null 2>&1
 eq "auto resolved to hosted-ci, body records it: the record gate passes" 0 "$?"
-eq "auto resolved to hosted-ci: the gate asks --resolved, then checks the hosted reason" \
+eq "auto resolved to hosted-ci: the gate asks --resolved, then checks the recorded reason" \
     "run-verification.sh --resolved --session {{SESSION_NAME}}
-check-pr-output.sh --deferral-record --reason $SCRIPT_REASON" "$(cat "$LOG")"
+koto context get {{SESSION_NAME}} verification_deferral
+check-pr-output.sh --deferral-record --reason $NOMAP_REASON" "$(cat "$LOG")"
 set_rc check-pr-output.sh--deferral-record 1
-sh -c "$(render auto "")" >/dev/null 2>&1
+render_auto >/dev/null 2>&1
 eq "auto resolved to hosted-ci, body lacks it: the record gate fails" 1 "$?"
+
+reset_rc; : > "$LOG"
+set_out run-verification.sh--resolved none
+set_rc check-pr-output.sh--no-verification-record 1
+render_auto >/dev/null 2>&1
+eq "auto resolved to none, body lacks the line: the record gate fails" 1 "$?"
+eq "auto resolved to none: the gate checks the no-verification line, and no reason" \
+    "run-verification.sh --resolved --session {{SESSION_NAME}}
+check-pr-output.sh --no-verification-record" "$(cat "$LOG")"
+set_rc check-pr-output.sh--no-verification-record 0
+render_auto >/dev/null 2>&1
+eq "auto resolved to none, body has the line: the record gate passes" 0 "$?"
 
 reset_rc; : > "$LOG"
 set_out run-verification.sh--resolved local
 set_rc check-pr-output.sh--deferral-record 1
-sh -c "$(render auto "")" >/dev/null 2>&1
+render_auto >/dev/null 2>&1
 eq "auto resolved to local: the record gate passes" 0 "$?"
 eq "auto resolved to local: check-pr-output.sh is never started" 0 "$(calls check-pr-output.sh)"
 
 reset_rc; : > "$LOG"
 set_rc run-verification.sh--resolved 2
-sh -c "$(render auto "")" >/dev/null 2>&1
+render_auto >/dev/null 2>&1
 eq "auto, --resolved can't answer: the record gate holds at 2" 2 "$?"
 eq "auto, --resolved can't answer: check-pr-output.sh is never started" 0 "$(calls check-pr-output.sh)"
+
+reset_rc; : > "$LOG"
+set_out run-verification.sh--resolved something
+render_auto >/dev/null 2>&1
+eq "auto, --resolved answers something else: the record gate holds at 2" 2 "$?"
 
 # --- 3. engine -----------------------------------------------------------------------
 
@@ -618,25 +720,58 @@ for src in qa_validation light_review review; do
     eq "$src, auto resolved to hosted-ci: the map is never started" 0 "$(calls "run-verification.sh --start")"
     eq "$src, auto resolved to hosted-ci: check-verification.sh is never called" 0 "$(calls check-verification.sh)"
 
-    # auto resolved to local (1), or undecided (2): local verification.
-    for rc in 1 2; do
-        set_rc run-verification.sh--plan "$rc"
+    # auto resolved to local (1): local verification.
+    set_rc run-verification.sh--plan 1
+    # shellcheck disable=SC2086
+    run_entry "$src" $extra --var VERIFICATION=auto
+    eq "$src, auto, --plan exit 1: reaches finalization through verification" finalization "$STATE"
+    if [ "$(calls "run-verification.sh --start")" -ge 1 ]; then
+        pass "$src, auto, --plan exit 1: verification's action starts the map"
+    else
+        fail "$src, auto, --plan exit 1: run-verification.sh --start was not called"
+    fi
+    eq "$src, auto, --plan exit 1: --deferral never runs" 0 "$(calls "run-verification.sh --deferral")"
+    if (cd "$REPO" && koto context exists "$S" verification_deferral) >/dev/null 2>&1; then
+        fail "$src, auto, --plan exit 1: verification_deferral is in context"
+    else
+        pass "$src, auto, --plan exit 1: nothing records a deferral"
+    fi
+
+    # None (3), and a plan that could not decide (2), defer: --deferral's
+    # answer picks the reason, and the map never starts.
+    for pair in "3 3 no verification: the repository has no verification map" "2 1 $UNDECIDED_REASON" "0 4 $NOMAP_REASON"; do
+        prc=${pair%% *}
+        rest=${pair#* }
+        drc=${rest%% *}
+        want=${rest#* }
+        reset_rc
+        set_rc run-verification.sh--plan "$prc"
+        set_rc run-verification.sh--deferral "$drc"
         # shellcheck disable=SC2086
-        run_entry "$src" $extra --var VERIFICATION=auto
-        eq "$src, auto, --plan exit $rc: reaches finalization through verification" finalization "$STATE"
-        if [ "$(calls "run-verification.sh --start")" -ge 1 ]; then
-            pass "$src, auto, --plan exit $rc: verification's action starts the map"
-        else
-            fail "$src, auto, --plan exit $rc: run-verification.sh --start was not called"
-        fi
-        if (cd "$REPO" && koto context exists "$S" verification_deferral) >/dev/null 2>&1; then
-            fail "$src, auto, --plan exit $rc: verification_deferral is in context"
-        else
-            pass "$src, auto, --plan exit $rc: nothing records a deferral"
-        fi
+        run_entry "$src" $extra
+        eq "$src, auto, --plan exit $prc, --deferral exit $drc: reaches finalization through verification_deferred" finalization "$STATE"
+        eq "$src, auto, --plan exit $prc: --deferral ran once" 1 "$(calls "run-verification.sh --deferral --session $S")"
+        case "$(ctx verification_deferral)" in
+            "$want"*) pass "$src, auto, --deferral exit $drc: verification_deferral is [$want...]" ;;
+            *) fail "$src, auto, --deferral exit $drc: verification_deferral is [$(ctx verification_deferral)]" ;;
+        esac
+        eq "$src, auto, --plan exit $prc: the map is never started" 0 "$(calls "run-verification.sh --start")"
     done
     reset_rc
 done
+
+# --deferral can't read koto (2): no edge, so the run holds at
+# verification_deferred and a later tick reads it again.
+set_rc run-verification.sh--plan 2
+set_rc run-verification.sh--deferral 2
+run_entry qa_validation
+eq "auto, --deferral can't answer: the run holds at verification_deferred" verification_deferred "$STATE"
+eq "auto, --deferral can't answer: the map is never started" 0 "$(calls "run-verification.sh --start")"
+reset_rc
+
+# A hosted-ci run passes deferral_reason at its test, never starting the script.
+run_entry qa_validation --var VERIFICATION=hosted-ci --var "VERIFICATION_DEFERRAL_REASON=$REASON"
+eq "hosted-ci: --deferral is never started" 0 "$(calls "run-verification.sh --deferral")"
 
 # run_routing <issue_type> <var>...: builds a fixture from the shipped
 # issue_type_routing, verification, verification_deferred, pass_counting and
@@ -791,7 +926,8 @@ reset_rc
 echo "--- ci_monitor's twin re-check"
 
 # run_monitor <var>...: a fixture from the shipped ci_monitor onward, CI green
-# and the pull request clean, ticked once. Sets S and STATE.
+# (ci_passing exits $MON_CI, 0 unless set) and the pull request clean, ticked
+# once. Sets S and STATE.
 run_monitor() {
     N=$((N + 1))
     local dir="$WORKDIR/m$N"
@@ -799,7 +935,7 @@ run_monitor() {
     mkdir -p "$dir"
     build "$dir/fixture.md" verification-deferral-fixture ci_monitor \
         "ci_monitor verification_plan verification verification_deferred pass_counting done_blocked" \
-        ci_passing=0 merge_state_clean=0
+        "ci_passing=${MON_CI:-0}" merge_state_clean=0
     : > "$LOG"
     if ! (cd "$REPO" && koto init "$S" --template "$dir/fixture.md" --var PLUGIN_ROOT="$FAKE_ROOT" "$@") \
         >"$dir/init.out" 2>&1; then
@@ -840,6 +976,63 @@ eq "local: --twins is never started" 0 "$(calls "run-verification.sh --twins")"
 run_monitor --var VERIFICATION=hosted-ci --var "VERIFICATION_DEFERRAL_REASON=$REASON"
 eq "hosted-ci, --twins would fail: the green edge goes to ci_pass_counting" ci_pass_counting "$STATE"
 eq "hosted-ci: --twins is never started" 0 "$(calls "run-verification.sh --twins")"
+reset_rc
+
+# --- ci_monitor's zero-checks edge ------------------------------------------------------
+#
+# ci_passing answers 1 for a head with no checks. zero_checks_route
+# (run-verification.sh --zero-checks) sends an auto run past the start window
+# back to verification_plan with zero_checks written (3), or on to
+# ci_pass_counting (5); 0 leaves the run at ci_monitor for its evidence.
+
+echo "--- ci_monitor's zero-checks edge"
+
+MON_CI=1
+reset_rc
+set_rc run-verification.sh--zero-checks 3
+set_rc run-verification.sh--plan 1
+run_monitor
+eq "auto, no checks past the window: back through verification_plan to local verification in one tick" finalization "$STATE"
+eq "auto, no checks: --zero-checks ran" 1 "$(calls "run-verification.sh --zero-checks --session $S")"
+eq "auto, no checks: verification_plan ran --plan" 1 "$(calls "run-verification.sh --plan")"
+case "$(ctx zero_checks)" in
+    *"no hosted checks"*) pass "auto, no checks: zero_checks is in context" ;;
+    *) fail "auto, no checks: zero_checks is [$(ctx zero_checks)]" ;;
+esac
+
+set_rc run-verification.sh--plan 3
+set_rc run-verification.sh--deferral 3
+run_monitor
+eq "auto, no checks, and the plan says none: on through verification_deferred" finalization "$STATE"
+case "$(ctx verification_deferral)" in
+    "no verification:"*) pass "auto, no checks, none: the none reason is recorded" ;;
+    *) fail "auto, no checks, none: verification_deferral is [$(ctx verification_deferral)]" ;;
+esac
+
+reset_rc
+set_rc run-verification.sh--zero-checks 5
+run_monitor
+eq "auto, none or local with no checks past the window: on to ci_pass_counting" ci_pass_counting "$STATE"
+
+reset_rc
+run_monitor
+eq "auto, inside the window (0): the run waits at ci_monitor" ci_monitor "$STATE"
+eq "auto, inside the window: --plan never runs" 0 "$(calls "run-verification.sh --plan")"
+
+# The gate maps any other answer to 0, so a --zero-checks that fails never
+# opens or closes an edge.
+set_rc run-verification.sh--zero-checks 2
+run_monitor
+eq "auto, --zero-checks fails (2): the run waits at ci_monitor" ci_monitor "$STATE"
+
+set_rc run-verification.sh--zero-checks 3
+run_monitor --var VERIFICATION=local
+eq "local, --zero-checks would answer 3: the run waits at ci_monitor" ci_monitor "$STATE"
+eq "local: --zero-checks is never started" 0 "$(calls "run-verification.sh --zero-checks")"
+run_monitor --var VERIFICATION=hosted-ci --var "VERIFICATION_DEFERRAL_REASON=$REASON"
+eq "hosted-ci, --zero-checks would answer 3: the run waits at ci_monitor" ci_monitor "$STATE"
+eq "hosted-ci: --zero-checks is never started" 0 "$(calls "run-verification.sh --zero-checks")"
+MON_CI=0
 reset_rc
 
 # --- the leg -------------------------------------------------------------------------
@@ -917,13 +1110,15 @@ if open_leg --var VERIFICATION=local; then
     eq "local: the leg's payload carries the pull request" "\"$URL\"" "$(leg .result.payload.pr)"
 fi
 
-# auto, resolved to hosted CI: the body must record the hosted resolution's
-# reason, as a hosted-ci run's must record its stated one.
+# auto, resolved to hosted CI: the body must record the reason the run
+# recorded at verification_deferred (seeded here, since the fixture opens at
+# pr_creation), as a hosted-ci run's must record its stated one.
 reset_rc
 set_rc find-anchor-plan.sh 1
 set_out run-verification.sh--resolved hosted-ci
 set_rc check-pr-output.sh--deferral-record 1
 if open_leg; then
+    printf '%s' "$SCRIPT_REASON" | (cd "$REPO" && koto context add "$S" verification_deferral) >/dev/null 2>&1
     : > "$LOG"
     tick --with-data '{"go":"pr"}'
     tick --with-data "$CREATED"

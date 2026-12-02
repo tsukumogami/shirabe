@@ -2268,15 +2268,29 @@ states:
     #                   review-level.sh classify, and writes the koto key
     #                   verification_plan.
     #     0  hosted-ci: every started command has a hosted twin, and no path
-    #        is in the ci, security, template or engine class
+    #        is in the ci, security, template or engine class; or there is
+    #        no map (or one that selects nothing) and a pull-request
+    #        workflow at the merge-base reaches the change
     #                                       verification_deferred
-    #     1  local: anything else, each cause named on stdout
+    #     1  local: anything else, each cause named on stdout, a repository
+    #        with no map and no such workflow among them, which runs its own
+    #        test entry point (a Makefile test target, scripts/test.sh,
+    #        go.mod, Cargo.toml, a package.json test script)
     #                                       verification
+    #     3  none: no map, no such workflow and no test entry point. Nothing
+    #        verifies the change, and the plan prints a notice saying so
+    #        (the record's `notice`); pr_creation then holds until the body
+    #        says it                        verification_deferred
     #     2  it could not decide (usage, no HEAD or merge-base, a koto read or
-    #        write that failed)             verification
-    #    -1  koto could not run it          verification
-    # Local is where every undecided case goes: it runs the map, which says
-    # what is wrong with it, and costs time, never a check.
+    #        write that failed)             verification_deferred
+    #    -1  koto could not run it          verification_deferred
+    # A plan that could not decide defers like any other doubt:
+    # verification_deferred's deferral_reason gate records it as hosted CI,
+    # and a head that then gets no checks comes back here through
+    # ci_monitor's zero-checks edge, with zero_checks written, which --plan
+    # reads to resolve local (exit 1) or none (exit 3), never hosted again.
+    # A map that exists and doesn't parse still resolves local, and
+    # verification's bad-map verdict stops it, fail-closed.
     gates:
       verification_route_plan:
         type: command
@@ -2289,10 +2303,13 @@ states:
       - target: verification
         when:
           gates.verification_route_plan.exit_code: 1
-      - target: verification
+      - target: verification_deferred
+        when:
+          gates.verification_route_plan.exit_code: 3
+      - target: verification_deferred
         when:
           gates.verification_route_plan.exit_code: 2
-      - target: verification
+      - target: verification_deferred
         when:
           gates.verification_route_plan.exit_code: -1
 
@@ -2641,8 +2658,9 @@ states:
     # a state's default_action before its skip_if and its transitions: once a
     # run enters verification, run-verification.sh --start has already
     # launched the map, in a detached supervisor or in line. Never entering it
-    # is the only way the map never starts. This state has no action and no
-    # gates, so nothing here runs a command.
+    # is the only way the map never starts. This state has no action, and its
+    # one gate reads the plan's record for an auto run, so nothing here starts
+    # a command of the map.
     #
     # The deferral is explicit and leaves three records: VERIFICATION and its
     # reason are fixed at init (neither is rebindable), the edge in records
@@ -2664,12 +2682,27 @@ states:
     # A deferral counts as a passing check here, so the run goes through
     # pass_counting like a local pass does.
     #
-    # An auto run reaches this state only from verification_plan's exit 0, and
-    # its edge writes the hosted resolution's fixed reason ("hosted twins
-    # cover every selected command", run-verification.sh's HOSTED_REASON) to
-    # verification_deferral, so the pull request body record and
-    # pr_creation's gate apply to it unchanged.
-    # VERIFICATION_DEFERRAL_REASON plays no part in it.
+    # An auto run reaches this state from verification_plan's exits 0, 3, 2
+    # and -1. Its edges write the reason the plan's record carries, read by
+    # the deferral_reason gate (run-verification.sh --deferral), each a fixed
+    # string the script holds too, so the pull request body record and
+    # pr_creation's gate apply to it unchanged:
+    #     0  hosted twins cover every selected command (HOSTED_REASON)
+    #     4  no map, and a pull-request workflow reaches the change
+    #        (NOMAP_HOSTED_REASON)
+    #     3  none: no map, no such workflow, no test entry point. Nothing
+    #        verifies the change; pr_creation holds until the body says so
+    #     1  the plan could not decide (exit 2 or -1): the gate records the
+    #        resolution as hosted CI (UNDECIDED_REASON), so the deferral
+    #        record and ci_monitor's zero-checks edge read it as hosted
+    #     2  koto could not answer: no edge, and a tick reads it again
+    # VERIFICATION_DEFERRAL_REASON plays no part in it. A hosted-ci or local
+    # run never starts the script: the gate passes at its test.
+    gates:
+      deferral_reason:
+        type: command
+        command: 'test "{{VERIFICATION}}" = auto || exit 0; test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --deferral --session "{{SESSION_NAME}}"'
+        timeout: 60
     transitions:
       - target: pass_counting
         when:
@@ -2685,13 +2718,31 @@ states:
             is_set: false
         context_assignments:
           failure_reason: "verification_deferred: VERIFICATION=hosted-ci was chosen without VERIFICATION_DEFERRAL_REASON. A deferral to hosted CI needs a stated reason, and the variable is fixed at init: start the run again with both, or without the deferral."
-      # An auto run comes here only through verification_plan's hosted
-      # resolution, and carries that resolution's own reason.
+      # An auto run carries the reason its plan's record gives.
       - target: pass_counting
         when:
           vars.VERIFICATION: auto
+          gates.deferral_reason.exit_code: 0
         context_assignments:
           verification_deferral: "hosted twins cover every selected command"
+      - target: pass_counting
+        when:
+          vars.VERIFICATION: auto
+          gates.deferral_reason.exit_code: 4
+        context_assignments:
+          verification_deferral: "no verification map: hosted CI is the build of record"
+      - target: pass_counting
+        when:
+          vars.VERIFICATION: auto
+          gates.deferral_reason.exit_code: 3
+        context_assignments:
+          verification_deferral: "no verification: the repository has no verification map, no pull-request workflow that reaches the change and no test entry point"
+      - target: pass_counting
+        when:
+          vars.VERIFICATION: auto
+          gates.deferral_reason.exit_code: 1
+        context_assignments:
+          verification_deferral: "the verification plan could not decide: hosted CI is the build of record"
 
   verification_hosted:
     # The recording step of the hosted-of-record route, entered only from
@@ -3623,11 +3674,16 @@ states:
       # starts the script: the case short-circuits to 0, with no process and
       # no GitHub read. An auto run asks run-verification.sh --resolved first:
       # `hosted-ci` (verification_plan resolved it to hosted CI and no twin has
-      # gone since) checks the body for the hosted resolution's own reason;
-      # `local` passes as a local run does; no answer is 2 and holds.
+      # gone since) checks the body for the reason verification_deferred
+      # recorded (verification_deferral: the twins, no map, or a plan that
+      # could not decide); `none` (no map, no pull-request workflow that
+      # reaches the change, no test entry point) requires the body's
+      # `No verification: <why>` line under either workflow-content setting
+      # (check-pr-output.sh --no-verification-record); `local` passes as a
+      # local run does; no answer is 2 and holds.
       verification_deferral_recorded:
         type: command
-        command: 'case "{{VERIFICATION}}" in hosted-ci) test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" --deferral-record --reason "{{VERIFICATION_DEFERRAL_REASON}}" ;; auto) test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" || exit 2; case "$("{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --resolved --session "{{SESSION_NAME}}")" in hosted-ci) test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" --deferral-record --reason "hosted twins cover every selected command" ;; local) exit 0 ;; *) exit 2 ;; esac ;; *) exit 0 ;; esac'
+        command: 'case "{{VERIFICATION}}" in hosted-ci) test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" --deferral-record --reason "{{VERIFICATION_DEFERRAL_REASON}}" ;; auto) test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" || exit 2; test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" || exit 2; case "$("{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --resolved --session "{{SESSION_NAME}}")" in hosted-ci) "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" --deferral-record --reason "$(koto context get "{{SESSION_NAME}}" verification_deferral)" ;; none) "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" --no-verification-record ;; local) exit 0 ;; *) exit 2 ;; esac ;; *) exit 0 ;; esac'
       # A run that re-ran a failed verification command at the same head
       # (verification_attempts holds one JSON line per archived attempt) says
       # so where a reviewer reads it. check-pr-output.sh --rerun-record reads
@@ -3935,6 +3991,29 @@ states:
         type: command
         command: 'test "{{VERIFICATION}}" = auto || exit 0; test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --twins --session "{{SESSION_NAME}}"'
         timeout: 120
+      # A head that got no hosted checks (an auto run only). Zero checks is
+      # never green, and ci_passing holds on it; this gate decides what an
+      # auto run does once the head has had none for the start window (10
+      # minutes from the first read that found none at this head, recorded as
+      # zero_checks_seen). run-verification.sh --zero-checks reads the plan's
+      # record first and reads the checks only when it could route:
+      #   3  the plan resolved hosted CI (twins, no map, or a plan that could
+      #      not decide) and zero_checks is not recorded yet: back to
+      #      verification_plan, writing zero_checks, which --plan reads to
+      #      resolve local (the map's commands, or the repository's own test
+      #      entry point) or none, never hosted again, so the edge can't loop
+      #   5  the plan resolved none, or local after zero_checks or on an
+      #      inferred entry point: nothing hosted is coming, and the
+      #      verification the run had is the record, so on to
+      #      ci_pass_counting
+      #   0  anything else: checks exist, the window is still open, another
+      #      resolution, or a read that failed (said on stderr). The gate
+      #      turns every answer but 3 and 5 into 0, so the evidence edges
+      #      below, which need 0, stay open to the agent whatever it reads.
+      zero_checks_route:
+        type: command
+        command: 'test "{{VERIFICATION}}" = auto || exit 0; test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" || exit 0; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --zero-checks --session "{{SESSION_NAME}}"; case $? in 3) exit 3 ;; 5) exit 5 ;; esac; exit 0'
+        timeout: 120
     accepts:
       ci_outcome:
         type: enum
@@ -3998,22 +4077,48 @@ states:
           gates.merge_state_clean.exit_code: 1
         context_assignments:
           failure_reason: "ci_monitor: the pull request is DIRTY — it has merge conflicts, and GitHub creates no check-runs for one, so its CI gate means nothing here. Resolve the conflicts and re-run."
+      # An auto run whose head got no hosted checks after the start window
+      # (zero_checks_route). One the plan sent to hosted CI goes back to
+      # verification_plan with zero_checks written, and verifies there: the
+      # map's commands or the repository's own test entry point run here, or
+      # nothing does and the pull request says so. The key is never removed,
+      # so the plan can't resolve hosted again and the edge fires once.
+      - target: verification_plan
+        when:
+          gates.ci_passing.exit_code: 1
+          gates.merge_state_clean.exit_code: 0
+          gates.zero_checks_route.exit_code: 3
+        context_assignments:
+          zero_checks: "the head got no hosted checks after the start window"
+      # One that verified here, or that nothing verifies, expects no hosted
+      # check: the verification it had is the record, and the run goes on as
+      # green CI would, through the leak gate.
+      - target: ci_pass_counting
+        when:
+          gates.ci_passing.exit_code: 1
+          gates.merge_state_clean.exit_code: 0
+          gates.probe_value_absent.exit_code: 0
+          gates.hosted_settled.exit_code: 0
+          gates.zero_checks_route.exit_code: 5
       # failing_fixed: the agent pushed a fix. The run comes back here rather
       # than finishing, so the gates poll CI on the new push before anything
       # can reach done: the skill promises a pull request with passing CI,
       # and a fix nobody re-checked does not keep that promise. The directive's
       # retry cap bounds the loop. Both evidence edges name ci_passing's
-      # failure and a clean merge state, which is when they apply and what
-      # lets koto prove them exclusive of the green and DIRTY ones.
+      # failure, a clean merge state and zero_checks_route's 0, which is when
+      # they apply and what lets koto prove them exclusive of the green, DIRTY
+      # and zero-checks ones.
       - target: ci_monitor
         when:
           gates.ci_passing.exit_code: 1
           gates.merge_state_clean.exit_code: 0
+          gates.zero_checks_route.exit_code: 0
           ci_outcome: failing_fixed
       - target: done_blocked
         when:
           gates.ci_passing.exit_code: 1
           gates.merge_state_clean.exit_code: 0
+          gates.zero_checks_route.exit_code: 0
           ci_outcome: failing_unresolvable
         context_assignments:
           failure_reason: "ci_monitor: unresolvable CI failures: ${evidence.rationale}"
@@ -5232,10 +5337,25 @@ run has `VERIFICATION=auto`, the default, and the `verification_route_plan` gate
   template or engine class (`review-level.sh classify`). In a fix round a check the
   carry marks `carried` starts nothing, so it needs no twin. The run goes to
   `verification_deferred` with the reason `hosted twins cover every selected
-  command`, and the pull request's hosted CI is its build of record.
-- **Local** (exit 1, or 2 and -1 when it could not decide) otherwise: the run goes
-  to `verification`, which runs the map here. The gate's output names the cause, and
-  so does `koto context get {{SESSION_NAME}} verification_plan`.
+  command`, and the pull request's hosted CI is its build of record. A repository
+  with no verification map, or one that selects nothing for the change, resolves
+  here too when a pull-request workflow at the merge-base reaches the change.
+- **Local** (exit 1) otherwise: the run goes to `verification`, which runs the map
+  here. A repository with no map and no such workflow runs its own test entry
+  point instead: a Makefile `test` target, `scripts/test.sh`, `go.mod`,
+  `Cargo.toml` or a `package.json` test script, the first one found.
+- **None** (exit 3): no map, no such workflow and no test entry point, so nothing
+  verifies the change. The gate prints a notice saying so. The run goes to
+  `verification_deferred` and on to its pull request, whose body must carry a
+  `No verification: <why>` line.
+- **Could not decide** (exit 2, or -1 when koto could not run it): the run goes to
+  `verification_deferred`, which records it as hosted CI. If the pull request
+  then gets no hosted checks, `ci_monitor` brings the run back here with
+  `zero_checks` written, and the plan resolves local or none.
+
+The gate's output names the cause, and so does
+`koto context get {{SESSION_NAME}} verification_plan`. A run that comes back
+from `ci_monitor` with `zero_checks` recorded never resolves hosted CI again.
 
 A run started with `--verification=local` never enters this state.
 
@@ -5448,20 +5568,26 @@ Evidence schema (only when the record can't be written or read):
 
 ## verification_deferred
 
-koto passes through this state without stopping, and nothing here runs a
-command. The run was started with `VERIFICATION=hosted-ci`, or with `auto` and
-`verification_plan` resolved it to hosted CI, so it came here instead of
-`verification`: local verification did not run, and the verification map was
-never launched. The reason is in context as `verification_deferral`
-(`koto context get {{SESSION_NAME}} verification_deferral`): the stated
-`VERIFICATION_DEFERRAL_REASON` for `hosted-ci`, and `hosted twins cover every
-selected command` for `auto`.
+koto passes through this state without stopping, and you submit nothing here.
+The run was started with `VERIFICATION=hosted-ci`, or with `auto` and
+`verification_plan` resolved it to hosted CI, to none, or could not decide, so it
+came here instead of `verification`: local verification did not run, and the
+verification map was never launched. The reason is in context as
+`verification_deferral` (`koto context get {{SESSION_NAME}} verification_deferral`):
+the stated `VERIFICATION_DEFERRAL_REASON` for `hosted-ci`, and for `auto` the one
+the plan's record gives, read by the `deferral_reason` gate
+(`run-verification.sh --deferral`): `hosted twins cover every selected command`,
+`no verification map: hosted CI is the build of record`, a none reason saying
+nothing verifies the change, or `the verification plan could not decide: hosted
+CI is the build of record`.
 
 The run goes on to `pass_counting`, then `finalization`. The pull request's hosted
 CI is the build of record: `pr_creation` holds until the pull request body records
-the deferral, and `ci_monitor` requires that CI green. A run that chose the deferral
-without a reason stops at `done_blocked` instead; start it again with both
-variables, or without the deferral.
+the deferral, and `ci_monitor` requires that CI green. For a plan that resolved
+none, `pr_creation` holds instead until the body carries a `No verification: <why>`
+line. A run that chose the deferral without a reason stops at `done_blocked`
+instead; start it again with both variables, or without the deferral. If the
+`deferral_reason` gate exits 2 (koto could not answer), tick again.
 
 ## pass_counting
 
@@ -5797,10 +5923,12 @@ Author the title and body to the mechanical rule in `{{PR_BODY_RULES}}`, which
 `skills/writing-style`: the gate below also holds on a banned word from its
 rules (`pr-body/banned-word`), a check that runs here, not in CI.
 
-Check if a PR already exists: `gh pr list --head {{BRANCH}}`. A run that came
-back here from `ci_pass_counting` on `test_gap` has one: reuse it, push the new
-commits to its branch, and submit its URL with `pr_status: created` rather than
-opening another.
+Check if a PR already exists: `gh pr list --head {{BRANCH}} --state open`. A run
+that came back here from `ci_pass_counting` on `test_gap`, or from `ci_monitor`
+because its head got no hosted checks and it verified again, has one: reuse it,
+push the new commits to its branch, rewrite its body for what the run now knows
+with `gh pr edit <number> --body-file <file>`, and submit its URL with
+`pr_status: created`. Never open a second pull request for the branch.
 
 Push with `git push -u origin {{BRANCH}}`. `pr_precheck` read the branch and it is already interpolated above; do not recover it again.
 
@@ -5874,6 +6002,20 @@ deferral in Part 2, under a `Verification` heading, with the three lines
 `references/phases/phase-6-pr.md` gives: that local verification did not run,
 `Reason: ` followed by the `verification_deferral` value verbatim, and that
 hosted CI is the build of record for this change.
+
+A run whose plan resolved none (`run-verification.sh --resolved --session
+{{SESSION_NAME}}` prints `none`: no verification map, no pull-request workflow
+that reaches the change, no test entry point) verified nothing, and the body says
+so under either setting, on a line of its own in the Verification section:
+
+```text
+No verification: the repository has no verification map, no pull-request workflow that reaches this change, and no test entry point.
+```
+
+Any wording after `No verification: ` will do if it says why. The
+`verification_deferral_recorded` gate runs `check-pr-output.sh
+--no-verification-record` for such a run and holds `pr_status: created` until the
+line is there.
 
 A run that took the hosted-of-record route (`hosted_of_record` is in context for
 this head) opens its pull request as a draft: `gh pr create --draft --body-file
@@ -5991,7 +6133,22 @@ init) waits on every check, as does a map with no `always_required`.
 A pull request with no checks at all is not green. Just after a push, before
 GitHub creates the check suites, `gh pr checks` answers `no checks reported`:
 that is pending, and the state holds on `ci_passing` exactly as it does while a
-check runs. If no check has appeared 10 minutes after the push, CI is not
+check runs.
+
+A `VERIFICATION=auto` run doesn't decide that wait itself: the
+`zero_checks_route` gate (`run-verification.sh --zero-checks`) does. It records
+when it first found no checks at this head and, 10 minutes after that, routes
+the run. A run its plan sent to hosted CI goes back to `verification_plan` with
+`zero_checks` written, and verifies there: the map's commands, or the
+repository's own test entry point, run here, or nothing does and the pull
+request says so. A run that already verified here, or that nothing verifies,
+goes on to `ci_pass_counting`, since no hosted check is coming. Until then tick
+again; don't submit `failing_unresolvable` for a head with no checks. When the
+run comes back to `pr_creation` with its pull request open, edit that pull
+request's body (`gh pr edit --body-file`) so its Verification section says what
+verified the change; never open a second one.
+
+In any other run, if no check has appeared 10 minutes after the push, CI is not
 running for this pull request: submit `ci_outcome: failing_unresolvable` with a
 rationale saying no checks were reported on the head and since when. The one
 exception is a repository that has no hosted CI and says so: its default

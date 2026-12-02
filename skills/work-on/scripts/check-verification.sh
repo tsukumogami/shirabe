@@ -43,7 +43,12 @@
 #   1   a check failed (outcome failed,        verification/command-failed
 #       including a stop at its limit with a
 #       finished-failed suite)
-#   3   no map, or a map that selects nothing  verification/no-map
+#   3   no map, or a map that selects nothing, verification/no-map
+#       and no test entry point to run in its
+#       place (run-verification.sh runs the
+#       repository's own entry point when it
+#       has one, so this is a repository that
+#       has nothing that verifies a change)
 #       a map that does not parse              verification/bad-map
 #   4   a command needs a person               verification/needs-person
 #       a check timed out, or the run passed   verification/timed-out

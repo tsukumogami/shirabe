@@ -787,9 +787,9 @@ fi
 
 echo "--- ci_pass_counting: a test edited while fixing CI is held after CI passes until a panel judges it"
 
-CI_BLOCKS="$(stub_block "$(extract_state ci_monitor)" ci_passing=0 merge_state_clean=0)
+CI_BLOCKS="$(stub_block "$(extract_state ci_monitor)" ci_passing=0 merge_state_clean=0 zero_checks_route=0)
 $(extract_state ci_pass_counting)"
-fixture "$WORKDIR/ci.md" ci_monitor "$CI_BLOCKS" hosted_record implementation verification
+fixture "$WORKDIR/ci.md" ci_monitor "$CI_BLOCKS" hosted_record implementation verification verification_plan
 git checkout -q main
 git checkout -q -b case-ci
 S=tc_ci
@@ -826,11 +826,11 @@ GAP_STUBS=$(printf '%s\n' \
     '    accepts:' '      implementation_status:' '        type: enum' '        values: [complete]' \
     '    transitions:' '      - target: scrutiny' '        when:' '          implementation_status: complete' \
     '  review:' '    transitions:' '      - target: ci_monitor')
-GAP_BLOCKS="$(stub_block "$(extract_state ci_monitor)" ci_passing=0 merge_state_clean=0)
+GAP_BLOCKS="$(stub_block "$(extract_state ci_monitor)" ci_passing=0 merge_state_clean=0 zero_checks_route=0)
 $(extract_state ci_pass_counting)
 $(extract_state scrutiny)
 $GAP_STUBS"
-fixture "$WORKDIR/ci-gap.md" ci_monitor "$GAP_BLOCKS" hosted_record verification
+fixture "$WORKDIR/ci-gap.md" ci_monitor "$GAP_BLOCKS" hosted_record verification verification_plan
 FULL_SCRUTINY="[{\"seat\":\"completeness\",\"findings\":[],$JUDGED},{\"seat\":\"justification\",\"findings\":[],$JUDGED},{\"seat\":\"intent\",\"findings\":[],$JUDGED}]"
 
 # ci_gap_hold <session>: a panel round judges the edited test, a CI fix edits it
