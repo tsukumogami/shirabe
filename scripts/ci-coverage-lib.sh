@@ -73,6 +73,14 @@
 #     list is kept.
 #   - A local action is a `uses:` step whose value starts `./`. The steps
 #     inside it are not read.
+#   - A step runs a suite list when it is `scripts/run-suites.sh --list
+#     <file>`, through `bash` or not; with `--report-not-run` after it, it
+#     runs no entry. Its kind is `list`. A unit whose `run` is
+#     `scripts/run-suites.sh --list <file> --only <entry>` is that entry's
+#     unit: no step matches it by its command, and a job runs it when a step
+#     of the job runs its list and the list holds the entry. Each list is
+#     read with scripts/lib/suite-run.sh, the runner's own reader, so a list
+#     the runner would refuse is refused here in its words.
 #   - A `hosted_only` entry accounts for a job when its `match` is `{"run":
 #     [...]}` and the job has that single command; `{"uses": "<workflow>"}`
 #     and the job calls that reusable workflow (a trailing `@<ref>` set
@@ -93,12 +101,14 @@
 #       Prints the map's coverage as one JSON object:
 #         {"declared": <whether it has a coverage section>,
 #          "units": [{"id", "run", "class", "reason", "paths", "tools",
-#                     "env", "container", "tree_only", "sliced_by"}...],
+#                     "env", "container", "tree_only", "sliced_by",
+#                     "list"}...],
 #          "tools": {...}, "env": {...},
 #          "hosted_only": [{"n", "match", "reason"}...]}
 #       A unit with no `class` has "linux-bound", and each unit carries its
 #       `setup`, the commands its job runs before it, [] when it declares
-#       none. Returns 2, with the reason on stderr and nothing on
+#       none, and `list`, {"file", "entry"} for a unit of a list entry and
+#       null for any other. Returns 2, with the reason on stderr and nothing on
 #       stdout, for a map that is missing, malformed or breaks a field rule.
 #
 #   ccov_workflows_load <root> <out file> <workflow file>...
@@ -108,11 +118,14 @@
 #       is not one YAML document.
 #
 #   ccov_model <root> <map json file> <workflows file>
-#       Prints the join as one JSON object, {"map": ..., "jobs": [...]}.
-#       <map json file> holds what ccov_map_load printed. Each job of a
-#       pull-request workflow is
+#       Prints the join as one JSON object, {"map": ..., "jobs": [...],
+#       "lists": {"files": {<path>: {"ok", "entries" or "error"}},
+#       "protected": [<path>...]}}, `protected` being the runner's
+#       SUITE_RUN_PROTECTED. <map json file> holds what ccov_map_load
+#       printed. Each job of a pull-request workflow is
 #         {"workflow", "job", "name", "uses", "if", "platforms",
 #          "pr_started", "filter", "paths_ignore", "workdir", "hosted_only", "steps",
+#          "list_units",
 #          "runners", "container", "services", "setup_actions",
 #          "local_actions", "uses_steps"}
 #       where `hosted_only` is the entry that accounts for the job or null,
@@ -125,9 +138,12 @@
 #       {"n", "uses"}, each of `uses_steps` (every `uses:` step of the job)
 #       {"n", "uses", "listed", "with_unlisted"}, and each `run:` step is
 #         {"n", "name", "if", "kind", "text", "argv", "why",
-#          "unit", "setup", "near", "workdir", "shell", "shell_from",
+#          "unit", "setup", "near", "workdir", "list", "shell", "shell_from",
 #          "env": [{"name", "value", "from"}...]}
-#       with `kind` "command" or "inline", `why` saying what makes it
+#       `list_units` the list-entry units the job runs, each {"unit", "n"
+#       (the step), "file", "entry": {"name", "events", "paths", "flags"}},
+#       `list` {"file", "report"} for a step that runs a suite list,
+#       with `kind` "command", "inline" or "list", `why` saying what makes it
 #       inline, `unit` the id of the unit whose `run` equals `argv` or null,
 #       `setup` whether `argv` is a setup command of some unit, `near` a unit whose
 #       script the step's text names without being its `run`, `pr_started`
@@ -140,7 +156,7 @@
 #       Prints the model as tab-separated lines under a header line:
 #       workflow, job, platforms, job_if, step, step_if, command, matched,
 #       class. One line per `run:` step, and one for a job that has none or
-#       is hosted-only. `matched` is a unit's id, `setup`,
+#       is hosted-only. `matched` is a unit's id, `setup`, `list`,
 #       `hosted-only:<reason>` or `-`; an empty column is `-`.
 #
 #   ccov_read <root> <map file> <workflow file>...
@@ -165,6 +181,14 @@ CCOV_LIB_DIR=${BASH_SOURCE[0]%/*}
 # shellcheck disable=SC2034 # read by check-ci-coverage.sh and by a caller
 CCOV_MAP_PATH=.claude/shirabe-extensions/verification-map.json
 CCOV_HOSTED_ONLY_REASONS="pr-state secret write-token runner-timing clean-install required-check"
+# The variables scripts/run-suites.sh reads for itself and starts no entry's
+# command with (scripts/lib/suite-run.sh, "The runner environment"): a list
+# step's env may set them without a list-entry unit declaring them.
+CCOV_RUNNER_VARS="SUITE_JOBS SUITE_BASE SUITE_EVENT SUITE_READY SUITE_SLICE SUITE_SLICE_COSTS GITHUB_STEP_SUMMARY"
+# The paths, besides a list and the files SUITE_RUN_PROTECTED names in
+# scripts/lib/suite-run.sh, a change to which makes the runner skip no entry:
+# its two directory rules, as a unit's globs write them.
+CCOV_RUNNER_DIRS=".github/actions/** .github/workflows/**"
 
 # The map's part: the runner's field rules, then the two sections only the
 # reader reads.
@@ -172,6 +196,13 @@ CCOV_HOSTED_ONLY_REASONS="pr-state secret write-token runner-timing clean-instal
 CCOV_MAP_JQ='
 def cmd_shape: type == "array" and length > 0 and all(type == "string") and .[0] != "";
 def text_shape: type == "string" and . != "";
+# list_ref: a unit`s run as {file, entry} when it is one entry of a suite
+# list, `scripts/run-suites.sh --list <file> --only <entry>`, else null. The
+# form behind `bash` is not one: the unit is then a plain unit no step runs.
+def list_ref:
+  (if length > 0 then [(.[0] | ltrimstr("./"))] + .[1:] else . end) as $r
+  | if ($r | length) == 5 and $r[0] == "scripts/run-suites.sh" and $r[1] == "--list" and $r[3] == "--only"
+    then {file: ($r[2] | ltrimstr("./")), entry: $r[4]} else null end;
 def hosted_only_ok:
   if has("hosted_only") | not then []
   else need((.hosted_only | type) == "array"; "the map: hosted_only is not an array")
@@ -194,7 +225,8 @@ try (
   | side_tools("the map") as $tools
   | tools_pinned($units; $tools)
   | ((if has("local_ci") then .local_ci else {} end) | local_ci_ok("the map")) as $lc
-  | {declared: has("coverage"), units: $units, tools: $tools, env: ($lc.env // {}),
+  | {declared: has("coverage"), units: ($units | map(. + {list: (.run | list_ref)})),
+     tools: $tools, env: ($lc.env // {}),
      hosted_only: hosted_only_ok}
 ) catch {error: (if type == "string" then . else tostring end)}
 '
@@ -254,6 +286,19 @@ def step_cmd:
 # A first word that could name a file under the root: written with a slash,
 # not from the file system root, and never climbing out with `..`.
 def script_shaped: test("/") and (startswith("/") | not) and (test("(^|/)\\.\\.(/|$)") | not);
+# list_cmd: input what step_cmd gave. {file, report} for a step that runs a
+# suite list, `scripts/run-suites.sh --list <file>`, through `bash` or not,
+# with `report` true for the same with `--report-not-run`, which runs no
+# entry. null for any other step.
+def list_cmd:
+  if .kind != "command" then null
+  else (.argv | if .[0] == "bash" then .[1:] | norm else . end) as $a
+    | if ($a | length) >= 3 and $a[0] == "scripts/run-suites.sh" and $a[1] == "--list" then
+        if ($a | length) == 3 then {file: ($a[2] | ltrimstr("./")), report: false}
+        elif ($a | length) == 4 and $a[3] == "--report-not-run" then {file: ($a[2] | ltrimstr("./")), report: true}
+        else null end
+      else null end
+  end;
 
 def cond: if . == null then null elif type == "string" then squash else tojson end;
 # The triggers that gate a pull request: the run on the pull request itself,
@@ -443,6 +488,12 @@ def shaped($wf):
 
 ($map[0]) as $cov
 | ($scripts[0]) as $found
+# The suite lists the first pass named, as the runner reads them: {files:
+# {<path>: {ok, entries, error}}, protected: [...]}; {} in the first pass.
+| ($lists[0] // {}) as $lists
+# The units a step can run by its own command: every unit but those of a
+# list entry, which only a step that runs their list runs.
+| [$cov.units[] | select(.list == null)] as $plain
 | try (
     [$wfs[] | select((.doc | type) != "object" or (.doc | pr_trigger))
      | .workflow as $wf
@@ -459,14 +510,16 @@ def shaped($wf):
         | .key as $i | .value as $step
         | ($step.shell? // null | if . == null then null else env_text end) as $step_shell
         | ($step | step_cmd) as $c
-        | (if $c.kind == "command" and $found != null
+        | ($c | list_cmd) as $lc
+        | (if $lc != null then $c + {kind: "list"}
+           elif $c.kind == "command" and $found != null
               and (($c.first | script_shaped | not) or (($found | index($c.argv[0])) == null))
            then {kind: "inline", text: $c.text, why: "its first word, \($c.first), is not a repository script"}
            else $c end) as $c
         | {n: ($i + 1), name: ($step.name // null | if . == null then null else tostring end),
            if: ($step.if // null | cond), kind: $c.kind, text: $c.text,
            argv: ($c.argv // null), first: ($c.first // null), why: ($c.why // null),
-           workdir: ($step | has_workdir),
+           workdir: ($step | has_workdir), list: $lc,
            env: ((($doc.env? // null) | env_of("workflow env"))
                  + (($job.env? // null) | env_of("job env"))
                  + (($step.env? // null) | env_of("step env")) | env_merged),
@@ -479,13 +532,22 @@ def shaped($wf):
                         else null end)}
         | . as $s
         | (if .kind == "command" then
-             . + {unit: (first($cov.units[] | select((.run | norm) == $s.argv) | .id) // null),
+             . + {unit: (first($plain[] | select((.run | norm) == $s.argv) | .id) // null),
                   setup: any($cov.units[].setup[]; norm == $s.argv)}
            else . + {unit: null, setup: false} end)
         # A step that is no unit and no setup command, and whose text names
         # the script of a unit, is still the step of that unit, command or
-        # inline.
-        | . + {near: (if .unit == null and (.setup | not) then ($s.text | names_unit($cov.units)) else null end)}] as $steps
+        # inline. The step that runs a list is the list`s.
+        | . + {near: (if .unit == null and (.setup | not) and .kind != "list" then ($s.text | names_unit($plain)) else null end)}] as $steps
+     # The list-entry units this job runs: each unit that names an entry of a
+     # list one of its steps runs, with that step and the entry as the
+     # runner read it.
+     | [$steps[] | select(.kind == "list" and (.list.report | not)) | . as $st
+        | (($lists.files // {})[$st.list.file] // {ok: false}) as $l
+        | select($l.ok)
+        | $l.entries[] as $e
+        | $cov.units[] | select(.list != null and .list.file == $st.list.file and .list.entry == $e.name)
+        | {unit: .id, n: $st.n, file: $st.list.file, entry: $e}] as $list_units
      | ([$steps[] | select(.kind == "command") | .argv]) as $cmds
      | (first($cov.hosted_only[]
               | select(if (.match | has("run")) then (.match.run | norm) as $r | any($cmds[]; . == $r)
@@ -500,6 +562,7 @@ def shaped($wf):
         filter: (if ($pr.paths | type) == "array" then $pr.paths else null end),
         paths_ignore: ($pr | has("paths-ignore")),
         workdir: ($wf_workdir or $job_workdir), hosted_only: $hosted, steps: $steps,
+        list_units: $list_units,
         runners: ($job | runners),
         container: ($job | job_container), services: ($job | job_services),
         setup_actions: [($job.steps // []) | to_entries[]
@@ -510,8 +573,9 @@ def shaped($wf):
                      | select((.value.uses? | type) == "string")
                      | {n: (.key + 1), uses: .value.uses} + (.value | uses_listing)]}]
     | if $found == null then
-        {candidates: ([.[].steps[] | select(.kind == "command" and (.first | script_shaped)) | .argv[0]] | unique)}
-      else {map: $cov, jobs: .} end
+        {candidates: ([.[].steps[] | select(.kind == "command" and (.first | script_shaped)) | .argv[0]] | unique),
+         lists: ([(.[].steps[] | select(.list != null) | .list.file), ($cov.units[] | .list | select(. != null) | .file)] | unique)}
+      else {map: $cov, jobs: ., lists: $lists} end
   ) catch {error: (if type == "string" then . else tostring end)}
 '
 
@@ -532,7 +596,7 @@ def col: if . == null or . == "" then "-" else (tostring | gsub("[\\t\\r\\n]+"; 
        $j.steps[]
        | . as $s
        | $head + [$j.if, ($s.name // "#\($s.n)"), $s.if, $s.text,
-                  (if $s.unit != null then $s.unit elif $s.setup then "setup" else null end),
+                  (if $s.unit != null then $s.unit elif $s.setup then "setup" elif $s.kind == "list" then "list" else null end),
                   (if $s.unit != null then ($model.map.units[] | select(.id == $s.unit) | .class) else null end)]
      end
    | map(col) | join("\t"))
@@ -624,11 +688,72 @@ ccov_workflows_load() {
     return 0
 }
 
-# ccov_model_pass <map json file> <workflows file> <scripts file>: one run
-# of the join; prints its answer or returns 2 with the reason.
+# ccov_list_read <root> <list path from the root>: the list as the runner
+# reads it, through scripts/lib/suite-run.sh beside this file, as one JSON
+# line: {"file", "ok": true, "entries": [{"name", "events": [...], "paths",
+# "flags"}...]}, or {"file", "ok": false, "error"} for a list the runner
+# would refuse, with the runner's own words. A path that climbs out of the
+# root is refused without being read.
+ccov_list_read() {
+    local root=$1 file=$2 lib out
+    case "$file" in
+        /*|..|../*|*/..|*/../*)
+            jq -cn --arg f "$file" '{file: $f, ok: false, error: "the path is outside the repository"}'
+            return 0 ;;
+    esac
+    lib="$(CDPATH='' cd "$CCOV_LIB_DIR" && pwd)/lib/suite-run.sh" || return 2
+    # shellcheck disable=SC2016 # the script is bash -c's, run with its own $1 and $2
+    if out=$(CDPATH='' cd "$root" && bash -c '
+            . "$1" || exit 3
+            SUITE_RUN_LABEL=run-suites
+            suite_run_load_list "$2" 2>&1 >/dev/null || exit 2
+            i=0
+            while [ "$i" -lt "$SR_COUNT" ]; do
+                printf "%s\t%s\t%s\t%s\n" "${SR_NAME[$i]}" "${SR_EVENTS[$i]}" "${SR_PATHS[$i]}" "${SR_FLAGS[$i]}"
+                i=$((i + 1))
+            done' _ "$lib" "$file"); then
+        printf '%s' "$out" | jq -Rsc --arg f "$file" '
+            {file: $f, ok: true,
+             entries: [split("\n")[] | select(length > 0) | split("\t")
+                       | {name: .[0], events: (.[1] | split(",")), paths: .[2], flags: .[3]}]}'
+    elif [ "$?" -eq 2 ]; then
+        jq -cn --arg f "$file" --arg e "$out" '{file: $f, ok: false, error: ($e | sub("\n+$"; "") | gsub("\n"; "; "))}'
+    else
+        echo "ci-coverage: could not read the suite list $file with $lib" >&2
+        return 2
+    fi
+}
+
+# ccov_lists <root> <first pass file> <out file>: the lists the first pass
+# named, read as the runner reads them, and the paths a change to which makes
+# the runner skip no entry, written to <out file> as one JSON object.
+ccov_lists() {
+    local root=$1 first=$2 out=$3 file lib protected rows
+    lib="$(CDPATH='' cd "$CCOV_LIB_DIR" && pwd)/lib/suite-run.sh" || return 2
+    # shellcheck disable=SC2016 # the script is bash -c's, run with its own $1
+    protected=$(bash -c '. "$1" || exit 3; printf "%s\n" $SUITE_RUN_PROTECTED' _ "$lib") || {
+        echo "ci-coverage: could not read the runner's protected paths from $lib" >&2
+        return 2
+    }
+    rows=""
+    while IFS= read -r file; do
+        [ -n "$file" ] || continue
+        rows="$rows$(ccov_list_read "$root" "$file")"$'\n' || return 2
+    done <<EOF
+$(jq -r '.lists[]?' "$first")
+EOF
+    printf '%s' "$rows" | jq -sc --arg p "$protected" \
+        '{files: (map({(.file): .}) | add // {}), protected: ($p | split("\n") | map(select(length > 0)))}' > "$out" || {
+        echo "ci-coverage: could not write the suite lists" >&2
+        return 2
+    }
+}
+
+# ccov_model_pass <map json file> <workflows file> <scripts file> <lists
+# file>: one run of the join; prints its answer or returns 2 with the reason.
 ccov_model_pass() {
     local out err
-    if ! out=$(jq -cn --slurpfile map "$1" --slurpfile wfs "$2" --slurpfile scripts "$3" "$CCOV_MODEL_JQ"); then
+    if ! out=$(jq -cn --slurpfile map "$1" --slurpfile wfs "$2" --slurpfile scripts "$3" --slurpfile lists "$4" "$CCOV_MODEL_JQ"); then
         echo "ci-coverage: could not read the workflows" >&2
         return 2
     fi
@@ -645,10 +770,16 @@ ccov_model() {
     root=$(CDPATH='' cd "$1" 2>/dev/null && pwd -P) || { echo "ci-coverage: no such root: $1" >&2; return 2; }
     tmp=$(mktemp "${TMPDIR:-/tmp}/ci-coverage-scripts.XXXXXX") || { echo "ci-coverage: mktemp failed" >&2; return 2; }
     # jq can't look at the file system, so the join runs twice: once to list
-    # the first words that could be scripts, and again knowing which are.
+    # the first words that could be scripts and the suite lists steps and
+    # units name, and again knowing which are scripts and what each list
+    # holds.
     echo null > "$tmp"
-    if ! first=$(ccov_model_pass "$map" "$wfs" "$tmp"); then
-        rm -f "$tmp"
+    if ! echo null > "$tmp.lists" || ! first=$(ccov_model_pass "$map" "$wfs" "$tmp" "$tmp.lists"); then
+        rm -f "$tmp" "$tmp.lists"
+        return 2
+    fi
+    if ! printf '%s\n' "$first" > "$tmp.first" || ! ccov_lists "$root" "$tmp.first" "$tmp.lists"; then
+        rm -f "$tmp" "$tmp.lists" "$tmp.first"
         return 2
     fi
     found=""
@@ -660,9 +791,9 @@ $(jq -r '.candidates[]' <<<"$first")
 EOF
     printf '%s' "$found" | jq -Rsc 'split("\n") | map(select(length > 0))' > "$tmp" || rc=2
     if [ "$rc" -eq 0 ]; then
-        ccov_model_pass "$map" "$wfs" "$tmp" || rc=2
+        ccov_model_pass "$map" "$wfs" "$tmp" "$tmp.lists" || rc=2
     fi
-    rm -f "$tmp"
+    rm -f "$tmp" "$tmp.lists" "$tmp.first"
     return "$rc"
 }
 

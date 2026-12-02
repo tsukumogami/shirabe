@@ -80,6 +80,9 @@
 #   container-declared     the unit declares the job's container image, written
 #                          as a string in one job and as `image:` in another
 #   runner-exempt-labels   self-hosted and an architecture beside a Linux label
+# A list-entry unit (`scripts/run-suites.sh --list <file> --only <entry>`):
+#   list-agree             one job runs a suite list whose entries three units
+#                          name; the variations of it are built in place below
 # Unreadable cases (exit 2, a message on stderr, nothing on stdout):
 #   malformed-map, malformed-workflow
 #
@@ -133,6 +136,11 @@ build() {
     done
     cp "$FIXTURES/$1/map.json" "$root/.claude/shirabe-extensions/verification-map.json" || return 1
     cp "$FIXTURES/$1"/*.yml "$root/.github/workflows/" || return 1
+    # A case's suite lists go where its workflow runs them from.
+    for f in "$FIXTURES/$1"/*.list; do
+        [ -f "$f" ] || continue
+        mkdir -p "$root/scripts/ci" && cp "$f" "$root/scripts/ci/" || return 1
+    done
     printf '%s\n' "$root"
 }
 
@@ -551,6 +559,139 @@ RC=0
 OUT=$("$BASH_BIN" "$CHECK" --root "$ROOT" 2>&1) || RC=$?
 if [ "$RC" -eq 0 ]; then pass "a unit a pull_request_target workflow runs is run by a pull-request job"
 else fail "a unit in a pull_request_target workflow: exit $RC: $OUT"; fi
+
+# --- the check: a unit of a suite-list entry ----------------------------------
+
+# A unit whose run is `scripts/run-suites.sh --list <file> --only <entry>` is
+# run by the job whose step runs that list. The runner variables and a value
+# the event gives (an expression) are not the entry's to declare, an inline
+# step that prepares the runner is only listed, and so is an entry on pull
+# requests that no unit names. The report step runs nothing.
+expect_not_covered list-agree "rule 2" "job checks" "entry spare" "scripts/ci/checks.list" "no unit names it"
+run_case list-agree
+case "$OUT" in
+    *"nightly"*) fail "list-agree: an entry that runs on no pull request is listed: $OUT" ;;
+    *) pass "list-agree: an entry that runs on no pull request is not listed" ;;
+esac
+case "$OUT" in
+    *"not covered: rule 2: .github/workflows/ci.yml: job checks: step \"Give git an identity\""*)
+        pass "list-agree: an inline step of the list's job is listed as not covered" ;;
+    *) fail "list-agree: the inline step of the list's job is not listed as not covered: $OUT" ;;
+esac
+case "$OUT" in
+    *"3 unit(s) agree with the 1 job(s) that run a unit"*) pass "list-agree: the closing line counts the list's job as one that runs a unit" ;;
+    *) fail "list-agree: the closing line: $OUT" ;;
+esac
+OUT=$("$BASH_BIN" "$CHECK" --root "$(build list-agree)" --table 2>&1)
+LT=$(printf '\t')
+if grep -qF "${LT}Run the checks${LT}-${LT}bash scripts/run-suites.sh --list scripts/ci/checks.list${LT}list${LT}" <<<"$OUT"; then
+    pass "--table marks the step that runs a list"
+else
+    fail "--table does not mark the list's step: $OUT"
+fi
+
+# list_ci <root> <job lines> <steps before the list's> <list step lines>
+#         <runs-on> <pull_request lines>: list-agree's workflow, with lines
+# added to the job, steps added before the list's step, keys added to that
+# step, another runner, and keys under the pull_request trigger.
+list_ci() {
+    cat > "$1/.github/workflows/ci.yml" <<EOF
+name: Checks
+on:
+  pull_request:
+$6
+jobs:
+  checks:
+    runs-on: ${5:-ubuntu-latest}
+$2
+    steps:
+      - uses: actions/checkout@v4
+$3
+      - name: Run the checks
+        run: bash scripts/run-suites.sh --list scripts/ci/checks.list
+$4
+EOF
+}
+# list_map <jq program>: list-agree's map through the program, into $ROOT.
+list_map() {
+    jq "$1" "$FIXTURES/list-agree/map.json" > "$ROOT/.claude/shirabe-extensions/verification-map.json"
+}
+
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" "" "" "" ""
+RC=0
+OUT=$("$BASH_BIN" "$CHECK" --root "$ROOT" 2>&1) || RC=$?
+if [ "$RC" -eq 0 ]; then pass "list_ci with nothing added agrees, as list-agree does"
+else fail "list_ci with nothing added: exit $RC: $OUT"; fi
+
+ROOT=$(build list-agree)
+list_map '.coverage[0].run[4] = "gone"'
+bound "a unit naming an entry the list does not hold is a finding" "rule 3" "unit lint" "gone" "scripts/ci/checks.list does not hold"
+ROOT=$(build list-agree)
+list_map '.coverage[0].run[4] = "nightly"'
+bound "a unit naming an entry that does not run on pull requests is a finding" "rule 3" "unit lint" "nightly" "leave out pr"
+ROOT=$(build list-agree)
+sed 's|ci/checks.list|ci/other.list|' "$FIXTURES/list-agree/ci.yml" > "$ROOT/.github/workflows/ci.yml"
+bound "a unit whose list no pull-request job runs is a finding" "rule 3" "unit lint" "no pull-request job runs" "scripts/ci/checks.list"
+ROOT=$(build list-agree)
+printf 'broken line\n' >> "$ROOT/scripts/ci/checks.list"
+bound "a unit whose list the runner refuses is a finding" "rule 3" "unit lint" "refuses" "not 'name | events | paths | flags | command'"
+ROOT=$(build list-agree)
+list_map '.coverage[0].run = ["bash"] + .coverage[0].run'
+bound "a list-entry unit written behind bash is a finding" "rule 3" "unit lint" "without bash"
+ROOT=$(build list-agree)
+list_map '.coverage[1].paths = ["docs/*.md", "scripts/test.sh"]'
+bound "a unit whose paths are not its entry's is a finding" "rule 6" "unit docs" "docs/**.md" "scripts/ci/checks.list" ".github/workflows/**"
+ROOT=$(build list-agree)
+list_map '.coverage[0].paths = ["src/**"]'
+bound "a unit with paths, for an entry whose paths are *, is a finding" "rule 6" "unit lint" "src/**" "none"
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" "" "" "" "    paths: ['docs/**']"
+bound "a list run by a workflow with a path filter of its own is a finding" "rule 6" "unit lint" "path filter" "docs/**"
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" "" '        env:
+          STRICT: "1"' "" ""
+bound "a variable the list step is given with a value in the file is held to the unit's env" "rule 2" "job checks" "unit lint" "STRICT=1"
+ROOT=$(build list-agree)
+list_map '.coverage[0].env = {"CI_BASE_SHA": "origin/main"}'
+cp "$FIXTURES/list-agree/ci.yml" "$ROOT/.github/workflows/ci.yml"
+bound "a variable the unit declares and the list step gives as an expression is a finding" "rule 2" "job checks" "unit lint" "CI_BASE_SHA" "declares CI_BASE_SHA=origin/main"
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" "" "        shell: bash" "" ""
+bound "a shell on the list's step is a finding naming the unit" "rule 2" "job checks" "shell: bash" "unit lint"
+ROOT=$(build list-agree)
+list_ci "$ROOT" "    container: ghcr.io/example/build:latest" "" "" "" ""
+bound "a container on the list's job is a finding naming the unit" "rule 2" "job checks" "unit lint" "no container"
+ROOT=$(build list-agree)
+list_ci "$ROOT" "    services:
+      db:
+        image: postgres" "" "" "" ""
+bound "services beside the list's job are a finding" "rule 2" "job checks" "services" "db"
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" "      - uses: actions/cache@v4
+        with:
+          path: x
+          key: y" "" "" ""
+bound "an action off the list in the list's job is a finding" "rule 2" "job checks" "actions/cache@v4" "not one of the actions"
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" "      - uses: actions/checkout@v4
+        with:
+          ref: other" "" "" ""
+bound "a listed action given a key off the list in the list's job is a finding" "rule 2" "job checks" "with ref"
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" "      - uses: ./.github/actions/prepare" "" "" ""
+bound "a local action in the list's job is a finding" "rule 2" "job checks" "local action"
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" "      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'" "" "" ""
+bound "a setup action for a tool the map does not pin, in the list's job, is a finding" "rule 2" "job checks" "actions/setup-python@v5" "pins no"
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" "" "" "macos-latest" ""
+bound "a list's job on macOS runs only per-platform units" "rule 4" "job checks" "macOS leg" "unit lint"
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" "" "        working-directory: sub" "" ""
+bound "a list's step that sets a working directory is a finding" "rule 2" "job checks" "working directory"
 
 # --- the check: a unit the default branch declares ---------------------------
 

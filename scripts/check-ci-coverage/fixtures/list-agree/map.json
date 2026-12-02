@@ -1,0 +1,24 @@
+{
+  "schema": "shirabe-verification-map/v1",
+  "commands": {},
+  "entries": [],
+  "coverage": [
+    {"id": "lint",
+     "run": ["scripts/run-suites.sh", "--list", "scripts/ci/checks.list", "--only", "lint"],
+     "class": "neutral",
+     "reason": "Reads source text only."},
+    {"id": "docs",
+     "run": ["scripts/run-suites.sh", "--list", "scripts/ci/checks.list", "--only", "docs"],
+     "class": "neutral",
+     "reason": "Reads source text only.",
+     "paths": ["docs/**.md", "scripts/test.sh", "scripts/ci/checks.list",
+               "scripts/lib/suite-run.sh", "scripts/lib/suite-slice.sh", "scripts/run-suites.sh",
+               "scripts/check-skill.sh", "scripts/check-bash-floor.sh",
+               "skills/coordinate/scripts/run-tests.sh", "scripts/ci/skill-paths.tsv",
+               ".github/actions/**", ".github/workflows/**"]},
+    {"id": "late",
+     "run": ["scripts/run-suites.sh", "--list", "scripts/ci/checks.list", "--only", "late"],
+     "class": "neutral",
+     "reason": "Reads source text only."}
+  ]
+}

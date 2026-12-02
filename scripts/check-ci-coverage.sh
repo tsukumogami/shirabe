@@ -98,6 +98,26 @@
 #      finding, so its hosted job can't be turned into one that is not
 #      covered.
 #
+# A unit of a suite-list entry, one whose `run` is exactly
+# `scripts/run-suites.sh --list <file> --only <entry>` (never behind `bash`),
+# is run by the job whose `run:` step is `scripts/run-suites.sh --list
+# <file>`, through `bash` or not; a step that adds `--report-not-run` runs no
+# entry. The list is read with scripts/lib/suite-run.sh, as the runner reads
+# it. Rule 3 needs a pull-request job that runs the list, a list the runner
+# reads, the entry in it, `pr` among its events and no flag but `alone` and
+# `ready-only`. Rule 6 needs the unit's `paths` to be the entry's globs with
+# each run of `*` written `**` (the runner's `*` crosses `/`), then the list
+# and the runner's own files, a change to which runs every entry; no `paths`
+# for an entry whose paths are `*`; and no path filter on the workflow. Rule
+# 2 holds the job to the env, shell, container, services, setup-action and
+# allowed-action rules above, with two things set aside in the list step's
+# env: the runner's own variables, which never reach an entry, and a value
+# written as an expression, which the local run has no value for unless the
+# unit declares one. The job's other `run:` steps prepare the runner, so they
+# are listed as not covered, and so is each pull-request entry no unit names.
+# The entry's command is compared with nothing: it is tree content, and the
+# local run runs the same line through `run-suites.sh --only`.
+#
 # What fails, and what is only listed. Three things fail the check, exit 1:
 #   - a declared unit's disagreement: a finding of rules 2 to 6 that names a
 #     unit or a unit's job. A job is a unit's when one of its steps runs the
@@ -205,16 +225,29 @@ def cmd: map(if test("^[A-Za-z0-9_./:=@%+,-]+$") then . else tojson end) | join(
 def step_name: if .name != null then "step \(.name | tojson)" else "step \(.n)" end;
 def list: if . == null then "none" else tojson end;
 def norm: if length > 0 then [(.[0] | ltrimstr("./"))] + .[1:] else . end;
+# unit_ids: the units a job runs, by a step of their own or as entries of a
+# list one of its steps runs.
+def unit_ids: ([.steps[] | select(.unit != null) | .unit] + [.list_units[].unit]) | unique;
+def trimmed: sub("^[ \\t]+"; "") | sub("[ \\t]+$"; "");
+def kept_once: reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end);
+def is_expr: test("\\$\\{\\{");
 ($m[0]) as $model
 | $model.map as $map
+| ($model.lists // {}) as $lists
 | ($reasons | split(" ")) as $fixed
+| ($runner_vars | split(" ")) as $runner
+| ($runner_dirs | split(" ")) as $rdirs
 | [$model.jobs[] | select(.hosted_only == null)] as $jobs
 # What runs a unit, for rules 3, 4 and 6: the jobs of a workflow a pull
 # request itself starts. A workflow only the merge queue starts is read by
-# rule 2 and does not count here.
-| [$jobs[] | select(.pr_started) | . as $j | .steps[] | select(.unit != null)
-   | {unit, workflow: $j.workflow, job: $j.job, platforms: $j.platforms, filter: $j.filter,
-      paths_ignore: $j.paths_ignore}] as $runs
+# rule 2 and does not count here. A list-entry unit is run by the job whose
+# step runs its list, when its entry runs on pull requests.
+| ([$jobs[] | select(.pr_started) | . as $j | .steps[] | select(.unit != null)
+    | {unit, workflow: $j.workflow, job: $j.job, platforms: $j.platforms, filter: $j.filter,
+       paths_ignore: $j.paths_ignore, list: null}]
+   + [$jobs[] | select(.pr_started) | . as $j | .list_units[] | select(.entry.events | index("pr"))
+      | {unit, workflow: $j.workflow, job: $j.job, platforms: $j.platforms, filter: $j.filter,
+         paths_ignore: $j.paths_ignore, list: {file, entry}}]) as $runs
 | [
     # rule 2
     ($jobs[] | . as $j | "\(.workflow): job \(.job)" as $at
@@ -298,10 +331,25 @@ def norm: if length > 0 then [(.[0] | ltrimstr("./"))] + .[1:] else . end;
                ($a.with_unlisted[]
                 | "rule 2: \($at): step \($a.n) uses \($a.uses) with \(.) \($where) unit \($u.unit), and \(.) is not a key the check lists for that action, so the hosted job can differ from the local run")
              end)),
+       # The job of a list the entries of units run from is held to the same
+       # list of actions, before the list`s step and after it: an action
+       # off the list prepares the runner with what the local run has none
+       # of, and one that fails fails the hosted job where the local run
+       # passes. A local action is reported above.
+       (if (.list_units | length) > 0 and ([.steps[] | select(.unit != null)] | length) == 0 then
+          ([.list_units[].unit] | unique | join(", ")) as $names
+          | ($j.uses_steps[] | select(.uses | startswith("./") | not) | . as $a
+             | if ($a.listed | not) then
+                 "rule 2: \($at): step \($a.n) uses \($a.uses) in the job that runs the list entries of units \($names), and it is not one of the actions a job that runs a unit may use (actions/checkout, actions/setup-<tool>): the local run has no such step"
+               else
+                 ($a.with_unlisted[]
+                  | "rule 2: \($at): step \($a.n) uses \($a.uses) with \(.) in the job that runs the list entries of units \($names), and \(.) is not a key the check lists for that action, so the hosted job can differ from the local run")
+               end)
+        else empty end),
        # A job that runs a unit runs it on the runner itself, or in the
        # image the unit declares, and with no service beside it: the local
        # run starts neither.
-       (([.steps[] | select(.unit != null) | .unit] | unique) as $ids
+       (unit_ids as $ids
         | (if .container != null then
              $ids[] as $id
              | ($map.units[] | select(.id == $id)) as $u
@@ -320,14 +368,25 @@ def norm: if length > 0 then [(.[0] | ltrimstr("./"))] + .[1:] else . end;
            else empty end)),
        # A matched step runs under exactly what its unit declares: no shell,
        # its own or a default from its job or workflow, and the same
-       # variables with the same values, read in both directions.
-       (.steps[] | select(.unit != null) | . as $s
-        | ($map.units[] | select(.id == $s.unit)) as $u
+       # variables with the same values, read in both directions. The step
+       # that runs a list is matched to each unit of an entry it runs. Of
+       # what it is given, the runner`s own variables never reach an entry`s
+       # command, and a value the event gives (an expression) has none in
+       # the file: the entry runs without it locally, and its unit`s reason
+       # says what the command does then. A unit that declares such a
+       # variable is still held to it.
+       (([.steps[] | select(.unit != null) | {s: ., id: .unit, via_list: false}]
+         + [.list_units[] | .n as $n | {s: first($j.steps[] | select(.n == $n)), id: .unit, via_list: true}])[]
+        | .via_list as $via_list | .s as $s | .id as $pid
+        | ($map.units[] | select(.id == $pid)) as $u
         | ($map.env + $u.env) as $declared
         | (if $s.shell != null then
-             "rule 2: \($at): \($s | step_name) has shell: \($s.shell) (from \($s.shell_from)) for \($s.argv | cmd); a unit is started with no shell"
+             "rule 2: \($at): \($s | step_name) has shell: \($s.shell) (from \($s.shell_from)) for \($s.argv | cmd)\(if $via_list then ", which runs the list entry of unit " + $u.id else "" end); a unit is started with no shell"
            else empty end),
           ($s.env[] | . as $e
+           | select(($via_list | not)
+                    or ((($runner | index($e.name)) == null)
+                        and (($e.value | is_expr | not) or ($declared | has($e.name)))))
            | if ($declared | has($e.name) | not) then
                "rule 2: \($at): \($s | step_name) runs unit \($u.id) with \($e.name)=\($e.value) (\($e.from)), and unit \($u.id) declares no \($e.name) in its env or in local_ci.env"
              elif $declared[$e.name] != $e.value then
@@ -339,10 +398,21 @@ def norm: if length > 0 then [(.[0] | ltrimstr("./"))] + .[1:] else . end;
        # $first is the step of the job that runs its unit. A command before
        # it is held to the unit`s setup above, so it is not reported again
        # here.
+       # In a job whose units are list entries alone, the runner starts
+       # each entry itself, from what the steps before it prepared for the
+       # runner (a base for path skipping, a git identity). Those steps are
+       # the runner`s, not an entry`s setup, so what is found in them is
+       # listed and fails nothing; a step that names a unit`s script is
+       # still that unit`s.
        (([.steps[] | select(.unit != null) | .n] | .[0]) as $first
         | (.steps | all(.kind == "command" and .setup and (.workdir | not))) as $only_setup
-        | .steps[]
-        | if .kind == "inline" then
+        | ((.list_units | length) > 0 and $first == null) as $list_only
+        | .steps[] | . as $st
+        | (if .kind == "list" then
+            (if .workdir then
+               "rule 2: \($at): \(step_name) sets a working directory for the list \(.list.file); the runner, and a unit, run from the root of the repository"
+             else empty end)
+          elif .kind == "inline" then
             "rule 2: \($at): \(step_name) is an inline step (\(.why)), not one call of a repository script: \(.text | .[0:120])"
             # An inline step that names the script of a unit is the step of
             # that unit, and the line says which.
@@ -367,17 +437,54 @@ def norm: if length > 0 then [(.[0] | ltrimstr("./"))] + .[1:] else . end;
               "rule 2: \($at): \(step_name) runs the script \(.argv | cmd), which no unit names and no hosted_only entry accounts for"
             end
           end)
+        | if $list_only and $st.near == null and $st.kind != "list" then "not covered: " + . else . end),
+       # The entries of a list this job runs that run on pull requests and
+       # that no unit names, listed as a step no unit names is; and a list
+       # the runner refuses, when no unit names an entry of it (rule 3 has
+       # the one a unit names).
+       (.steps[] | select(.kind == "list" and (.list.report | not)) | . as $st
+        | (($lists.files // {})[$st.list.file] // {ok: false, error: "it was not read"}) as $l
+        | if $l.ok then
+            ($l.entries[] | select(.events | index("pr")) | . as $e
+             | select(any($map.units[]; .list != null and .list.file == $st.list.file and .list.entry == $e.name) | not)
+             | "not covered: rule 2: \($at): \($st | step_name) runs the entry \($e.name) of \($st.list.file), which runs on pull requests, and no unit names it")
+          elif any($map.units[]; .list != null and .list.file == $st.list.file) then empty
+          else "not covered: rule 2: \($at): \($st | step_name) runs \($st.list.file), which the runner refuses: \($l.error)"
+          end)
        # A job belongs to a unit when one of its steps runs a unit, or runs
-       # the script of a unit with other arguments. What is found in any
-       # other job is not covered, and is listed without failing the check.
-       ) | if ($j.steps | any(.unit != null or .near != null)) then . else "not covered: " + . end),
+       # the script of a unit with other arguments, or runs a list an entry
+       # of which a unit names. What is found in any other job is not
+       # covered, and is listed without failing the check.
+       ) | if startswith("not covered: ") then .
+           elif ($j.steps | any(.unit != null or .near != null)) or (($j.list_units | length) > 0) then .
+           else "not covered: " + . end),
     # rule 3
-    ($map.units[] | . as $u
+    ($map.units[] | select(.list == null) | . as $u
      | select(any($runs[]; .unit == $u.id) | not)
-     | "rule 3: unit \(.id) names \(.run | cmd), which no pull-request job runs\(if any($jobs[] | select(.pr_started | not) | .steps[]; .unit == $u.id) then "; a workflow only the merge queue starts runs it, which does not count" else "" end)"),
+     | "rule 3: unit \(.id) names \(.run | cmd), which no pull-request job runs\(if any($jobs[] | select(.pr_started | not) | .steps[]; .unit == $u.id) then "; a workflow only the merge queue starts runs it, which does not count" else "" end)\(if (.run | length) > 1 and (.run[0] == "bash" or .run[0] == "sh") and (.run[1:] | norm | .[0]) == "scripts/run-suites.sh" then "; a unit of a suite-list entry is written scripts/run-suites.sh --list <file> --only <entry>, without bash" else "" end)"),
+    # rule 3, for a unit of a list entry: a pull-request job runs its list,
+    # the runner reads the list, the list holds the entry, and the entry
+    # runs on pull requests with flags the check knows.
+    ($map.units[] | select(.list != null) | . as $u | .list as $l
+     | ($lists.files // {})[$l.file] as $f
+     | if any($jobs[] | select(.pr_started) | .steps[]; .kind == "list" and (.list.report | not) and .list.file == $l.file) | not then
+         "rule 3: unit \(.id) names the entry \($l.entry) of \($l.file), and no pull-request job runs that list (scripts/run-suites.sh --list \($l.file))\(if any($jobs[] | select(.pr_started | not) | .steps[]; .kind == "list" and .list.file == $l.file) then "; a workflow only the merge queue starts runs it, which does not count" else "" end)"
+       elif $f == null or ($f.ok | not) then
+         "rule 3: unit \(.id) names the entry \($l.entry) of \($l.file), which the runner refuses: \($f.error // "it was not read")"
+       else
+         (first($f.entries[] | select(.name == $l.entry)) // null) as $e
+         | if $e == null then
+             "rule 3: unit \(.id) names the entry \($l.entry), which \($l.file) does not hold"
+           elif ($e.events | index("pr")) == null then
+             "rule 3: unit \(.id) names the entry \($l.entry) of \($l.file), whose events (\($e.events | join(","))) leave out pr: no pull request runs it"
+           else
+             ($e.flags | split(",")[] | select(. != "-" and . != "alone" and . != "ready-only")
+              | "rule 3: unit \($u.id) names the entry \($l.entry) of \($l.file), whose flag \(.) the check does not know")
+           end
+       end),
     # rule 4
     ($jobs[] | . as $j
-     | [.steps[] | select(.unit != null) | .unit] | unique | .[] as $id
+     | unit_ids | .[] as $id
      | ($map.units[] | select(.id == $id)) as $u
      | if ($j.platforms | length) == 0 then
          "rule 4: \($j.workflow): job \($j.job) runs unit \($id), and its runs-on names neither a Linux nor a macOS runner the check can read"
@@ -385,7 +492,7 @@ def norm: if length > 0 then [(.[0] | ltrimstr("./"))] + .[1:] else . end;
          "rule 4: \($j.workflow): job \($j.job) has a macOS leg and runs unit \($id), whose class is \($u.class); a job with a macOS leg runs only per-platform units"
        else empty end),
     ($jobs[] | . as $j
-     | [.steps[] | select(.unit != null) | .unit] | unique | .[] as $id
+     | unit_ids | .[] as $id
      | (if ($j.runners.extra | length) > 0 then
           "rule 4: \($j.workflow): job \($j.job) runs unit \($id) under a matrix dimension other than the runner (\($j.runners.extra | join(", "))); a unit has one leg per platform and no other"
         else empty end),
@@ -412,13 +519,32 @@ def norm: if length > 0 then [(.[0] | ltrimstr("./"))] + .[1:] else . end;
     ($map.hosted_only[] | . as $h | select(($fixed | index($h.reason)) == null)
      | "rule 5: hosted_only entry \(.n) (\(.match | tojson)) gives the reason \(.reason | tojson), which is not one of \($fixed | join(", "))"),
     # rule 6
-    ([$runs[] | {unit, workflow, filter, paths_ignore}] | unique | .[] | . as $r
+    ([$runs[] | select(.list == null) | {unit, workflow, filter, paths_ignore}] | unique | .[] | . as $r
      | ($map.units[] | select(.id == $r.unit)) as $u
      | if $r.paths_ignore then
          "rule 6: \($r.workflow): its pull_request trigger filters with paths-ignore, which the paths of unit \($u.id) can not state"
        elif $u.paths != $r.filter then
          "rule 6: \($r.workflow): unit \($u.id) declares paths \($u.paths | list) and the pull_request path filter is \($r.filter | list); the two must be the same list"
        else empty end),
+    # rule 6, for a unit of a list entry: the runner runs the entry when a
+    # change touches one of its paths, or the list, or a file of the runner
+    # itself, and the workflow that runs the list filters nothing besides.
+    # The runner matches a glob with case, where * crosses /; a unit`s glob
+    # crosses / only with **, so each run of * is written **. An entry
+    # whose paths are * always runs, and its unit has no paths.
+    ([$runs[] | select(.list != null) | {unit, workflow, filter, paths_ignore, list}] | unique | .[] | . as $r
+     | ($map.units[] | select(.id == $r.unit)) as $u
+     | $r.list.entry as $e
+     | if $r.paths_ignore or $r.filter != null then
+         "rule 6: \($r.workflow): its pull_request trigger has a path filter (\(if $r.paths_ignore then "paths-ignore" else $r.filter | list end)) and runs the list \($r.list.file), whose entry \($e.name) has paths of its own; the paths of unit \($u.id) can state those of the entry alone"
+       else
+         (if ($e.paths | trimmed) == "*" then null
+          else ([($e.paths | split(",")[] | trimmed | gsub("\\*+"; "**")), $r.list.file]
+                + ($lists.protected // []) + $rdirs) | kept_once end) as $want
+         | if $u.paths != $want then
+             "rule 6: \($r.list.file): unit \($u.id) declares paths \($u.paths | list) and its entry \($e.name) runs for \($want | list): the paths of the entry with each * written **, then the list and the files of the runner, a change to which runs every entry; the two must be the same list"
+           else empty end
+       end),
     # rule 7: $default is [] without --default-map
     ($default[] | .units[] | . as $u
      | select(any($map.units[]; .id == $u.id) | not)
@@ -433,7 +559,8 @@ else
     : > "$T/default-map.json" || exit 2
 fi
 if ! FINDINGS=$(jq -rn --slurpfile m "$T/model.json" --slurpfile default "$T/default-map.json" \
-        --arg reasons "$CCOV_HOSTED_ONLY_REASONS" "$FINDINGS_JQ"); then
+        --arg reasons "$CCOV_HOSTED_ONLY_REASONS" --arg runner_vars "$CCOV_RUNNER_VARS" \
+        --arg runner_dirs "$CCOV_RUNNER_DIRS" "$FINDINGS_JQ"); then
     echo "check-ci-coverage: could not compare the workflows with the map" >&2
     exit 2
 fi
@@ -475,6 +602,6 @@ fi
 jq -rn --slurpfile m "$T/model.json" '
     ($m[0]) as $model
     | [$model.jobs[] | select(.hosted_only == null)] as $read
-    | [$read[] | select(.steps | any(.unit != null))] as $covered
+    | [$read[] | select((.steps | any(.unit != null)) or ((.list_units // []) | length) > 0)] as $covered
     | "check-ci-coverage: \($model.map.units | length) unit(s) agree with the \($covered | length) job(s) that run a unit, of \($model.jobs | length) job(s) in \([$model.jobs[].workflow] | unique | length) pull-request workflow(s); \(($read | length) - ($covered | length)) job(s) not covered; \(($model.jobs | length) - ($read | length)) hosted-only"'
 exit 0
