@@ -211,6 +211,7 @@ arguments.
 |-------|------|---------|---------|
 | `id` | string | required | The unit's name: letters, digits, dots, underscores and dashes, starting with a letter or digit. No two units share one. |
 | `run` | array of strings | required | The argv, started from the repository root with no shell. `run[0]` is a script in the repository. No element holds a control character. A unit of a suite-list entry is written `["scripts/run-suites.sh", "--list", "<list file>", "--only", "<entry name>"]`; see [A unit of a suite-list entry](#a-unit-of-a-suite-list-entry). |
+| `list_setup` | array of steps | `[]` | Only on a unit of a suite-list entry: the `run:` steps its list's job runs before the list's step to prepare the runner that the unit's `setup` can't stand for, each `{"run": "<the step's run text>", "env": {<the step's own env>}}` as the workflow writes it, `env` optional. The drift check matches each, in order, to a step before the list's; the local runner runs none of them. See [A unit of a suite-list entry](#a-unit-of-a-suite-list-entry). |
 | `setup` | array of argument arrays | `[]` | What the unit's hosted job runs before the unit: each entry one call of a script in the repository, written as a path under its root, with its arguments. The runner starts them in order, in the unit's own clone and under the unit's environment, before the unit. A setup command that fails leaves the unit not run, with the command named. A unit with setup pays for it on every run of the unit, since nothing is shared between clones but the shared build directory. |
 | `class` | string | `linux-bound` | Which platforms a run has to cover; one of the three classes below. |
 | `reason` | string | absent | Why the class is right. A `neutral` unit must give one that isn't empty. |
@@ -401,7 +402,8 @@ hosted jobs as they are; a `hosted_only` entry is how it says a job is accounted
    kept in one place, `uses_listing` in `scripts/ci-coverage-lib.sh`.
 3. Every unit's `run` is a step of at least one such job, in a workflow a pull request
    itself starts (a `pull_request` or `pull_request_target` trigger). A workflow only
-   `merge_group` starts is read by rule 2 and does not count as running a unit.
+   `merge_group` starts is read by rule 2 and does not count as running a unit (a list-entry
+   unit: see below).
 4. A job with a macOS runner runs only `per-platform` units, and a `per-platform` unit has a
    job on Linux and a job on macOS. A job that runs a unit has no matrix dimension other
    than its runner (two tool versions, say), no matrix written as one expression
@@ -411,7 +413,8 @@ hosted jobs as they are; a `hosted_only` entry is how it says a job is accounted
    name no operating system and are set aside, and any other label is a finding.
 5. A `neutral` unit gives a reason, and a `hosted_only` entry gives one of the six.
 6. A unit's `paths` is its workflow's path filter: the `paths` of its `pull_request` trigger,
-   or of `pull_request_target` in a workflow that has no `pull_request` trigger.
+   or of `pull_request_target` in a workflow that has no `pull_request` trigger (a list-entry
+   unit: see below).
 7. With the default branch's map given (`--default-map`): every unit that map declares is
    declared by the map under test. A unit the commit removed is a finding, so its hosted
    job can't be turned into one that is not covered.
@@ -466,10 +469,22 @@ The drift check holds such a unit to the list instead of to a step of its own:
   doesn't declare. The local run doesn't give such a variable; an entry that reads one runs
   without it, and the unit's `reason` says what its command does then (falls back to
   `origin/main`, say, which in the runner's clone is the default branch commit the run
-  merged). A variable the unit declares is still compared.
-- **The rest of the job** is listed, not held: its other `run:` steps prepare the runner
-  (a base for path skipping, a git identity), not one entry, and a pull-request entry of the
-  list that no unit names is listed as not covered, as a step no unit names is.
+  merged). A variable the unit declares is still compared. Three of the runner's variables
+  decide whether the entry runs on a pull request at all, so a value written for one, on the
+  step, its job or its workflow, is held: `SUITE_EVENT` may only be `pr`, `SUITE_READY` only
+  `1`, and `SUITE_SLICE` is a finding whatever its value. A unit that names the tool `yq`
+  needs `./.github/actions/setup-suites` with `yq: 'true'` in the job.
+- **The steps before the list's step** are held as the steps before a unit's are: in order,
+  each is one of the unit's `setup` commands (which the local run runs too) or the next step
+  its `list_setup` declares, matched by its run text and its own `env` as written, with no
+  shell and no working directory. A step there that the unit declares neither way, a setup
+  command or a `list_setup` step the job leaves out, and a declared step whose text or env
+  changed are findings naming the unit. `list_setup` is for steps that prepare the runner and
+  can't be a script call, such as a git identity or the base for path skipping; the local
+  run runs none of them, so an entry that needs what one sets fails here, never passes.
+- **The rest of the job** is listed, not held: a `run:` step after the list's, and a
+  pull-request entry of the list that no unit names, are listed as not covered, as a step no
+  unit names is.
 
 Rule 4 reads the list's job as it reads any unit's job.
 

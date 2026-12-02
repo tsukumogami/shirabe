@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # run-suites.sh -- run shell suites and fail when any of them failed.
 #
-# Two forms. Both run every suite whatever the ones before it did, so one run
-# reports every failing suite, and both run through scripts/lib/suite-run.sh,
+# The suite form and the list form (with or without --only). Each runs every
+# suite whatever the ones before it did, so one run reports every failing
+# suite, and each runs through scripts/lib/suite-run.sh,
 # which holds the rules: a suite fails when it exits non-zero, or when its
 # output says "command not found" (shirabe#1330); each suite's output is
 # printed whole in its own `::group::`; each failed suite gets one
@@ -36,16 +37,18 @@
 #   checked first. A name the list doesn't hold exits 2, so a typo never
 #   passes having run nothing. A local run of one entry
 #   (scripts/local-ci.sh) runs the line from the tree under test this way.
-#   `--only` without `--list` is a usage error.
+#   With --report-not-run it reports just that entry as not run. `--only`
+#   without `--list` is a usage error.
 #
 # run-suites.sh --list <file> --report-not-run
 #   Runs nothing. For a job whose setup step failed before the runner step:
 #   writes the table with every suite the run would have had as `not run`,
 #   prints `::error title=setup::`, and exits 1.
 #
-# Both forms take SUITE_JOBS, the number of suites run at once (default 1,
-# which keeps list order). In a list, an entry flagged `alone` runs after the
-# others with nothing else running.
+# The suite form and the list form (with or without --only) take SUITE_JOBS,
+# the number of suites run at once (default 1, which keeps list order). In a
+# list, an entry flagged `alone` runs after the others with nothing else
+# running.
 #
 # Exit codes: 0 every suite passed or was skipped; 1 a suite failed (or
 # --report-not-run); 2 usage, a list the runner refuses, an --only name the

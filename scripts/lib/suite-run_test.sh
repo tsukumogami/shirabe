@@ -818,6 +818,14 @@ if [ $RC -eq 2 ] && [ -z "$(marks)" ] && grep -q "t.list has no entry named nope
 else
     bad "--only with an unknown name exits 2, naming the list and the name, and runs nothing" "exit $RC; ran: $(marks); $(cat "$T/out")"
 fi
+rm -f "$MARKS"/*
+env bash "$RUNNER" --list "$LIST" --only docs --report-not-run >"$T/out" 2>&1
+RC=$?
+if [ $RC -eq 1 ] && [ -z "$(marks)" ] && [ "$(rows "$T/out" | cut -f1,2 | tr '\t\n' '= ')" = "docs=not run " ]; then
+    ok "--only with --report-not-run reports just that entry as not run"
+else
+    bad "--only with --report-not-run reports just that entry as not run" "exit $RC; ran: $(marks); $(cat "$T/out")"
+fi
 printf 'docs | pr | * | - | touch "%s/docs"\nbroken line\n' "$MARKS" > "$LIST"
 only docs
 if [ $RC -eq 2 ] && [ -z "$(marks)" ] && grep -q "t.list:2: " "$T/out"; then

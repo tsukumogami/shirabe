@@ -314,10 +314,23 @@ uses, and holds the unit to it:
   runner's own variables (`SUITE_JOBS` and the rest), which never reach an
   entry, and a value written as a `${{ }}` expression, which a local run has
   no value for. An entry that reads one of those runs here without it, and
-  its unit's `reason` says what the command does then;
-- the job's other `run:` steps prepare the runner (a base for path skipping,
-  a git identity) and are listed as not covered, as is each pull-request
-  entry no unit names.
+  its unit's `reason` says what the command does then. A value written for
+  `SUITE_EVENT` other than `pr`, for `SUITE_READY` other than `1`, and any
+  `SUITE_SLICE` are findings, since each would keep the entry from running
+  on a pull request. A unit that names `yq` needs the suites setup action
+  with `yq` on in the job;
+- the `run:` steps before the list's step are held as the steps before a
+  unit's are: in order, each is one of the unit's `setup` commands or a step
+  its `list_setup` declares, the step's run text and its own env as the
+  workflow writes them. `list_setup` is for steps that prepare the runner
+  and can't be a script call, such as a git identity or the base for path
+  skipping. This runner runs none of them, so an entry that needs what one
+  sets fails here rather than passing;
+- the job's steps after the list's step are listed as not covered, as is
+  each pull-request entry no unit names.
+
+shirabe's ten units each declare the static-checks job's two preparation
+steps, the git identity and the base for path skipping, in `list_setup`.
 
 ### Which repository
 
