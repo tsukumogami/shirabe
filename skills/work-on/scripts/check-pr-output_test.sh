@@ -2037,6 +2037,69 @@ esac
 FAKE_GH_BRANCH_JSON=$VANISH_SAVED_BRANCH_JSON
 cd "$SUITE_PWD" || exit 2
 
+# --- --no-verification-record: a change nothing verified says so ---------------
+# A repository with no map, no pull-request workflow that reaches the change
+# and no test entry point resolves to none; its body must carry a line
+# starting `No verification:` that says why, in every repository.
+NV_SAVED_BRANCH_JSON=$FAKE_GH_BRANCH_JSON
+FAKE_GH_RC=0
+nv_body() { pr_json "feat: an unverified change" "A change.
+
+---
+
+## Verification
+
+$1
+
+Fixes #12"; }
+cd "$WORKDIR/omit-repo" || exit 2
+FAKE_GH_BRANCH_JSON=$(nv_body "No verification: this repository has no verification map, no pull-request workflow that reaches the change and no test entry point.")
+run --no-verification-record
+[ "$RC" -eq 0 ] && [ -z "$(findings)" ] && pass "--no-verification-record: a body with the line passes (0), with no finding" \
+    || fail "--no-verification-record: the line present: rc $RC, stdout [$OUT], stderr [$(cat "$WORKDIR/stderr")]"
+if [ "$(cat "$LOG/gh/arg.1" "$LOG/gh/arg.2" "$LOG/gh/arg.3" "$LOG/gh/arg.4" 2>/dev/null | tr -d '\n')" = "prview--jsonbody" ] \
+    && [ "$(cat "$LOG/gh/argc")" = 4 ]; then
+    pass "--no-verification-record: reads the checked-out branch's body with gh pr view --json body"
+else
+    fail "--no-verification-record: gh was called with $(cat "$LOG/gh/argc" 2>/dev/null) argument(s)"
+fi
+FAKE_GH_BRANCH_JSON=$(pr_json "feat: an unverified change" "A change.$(printf '\r\n')No verification: nothing here runs tests.$(printf '\r\n')")
+run --no-verification-record
+[ "$RC" -eq 0 ] && pass "--no-verification-record: a body whose lines end in carriage returns is read line by line (0)" \
+    || fail "--no-verification-record: carriage-return body rc $RC"
+for shape in "Nothing verified this change." "No verification:" "No verification:   " \
+    "- No verification: none" " No verification: none" "no verification: none" "**No verification:** none"; do
+    FAKE_GH_BRANCH_JSON=$(nv_body "$shape")
+    run --no-verification-record
+    if [ "$RC" -eq 1 ] && grep -qF 'add one starting `No verification: `' "$WORKDIR/stderr"; then
+        pass "--no-verification-record: a line [$shape] is not the line (1), and stderr says what to add"
+    else
+        fail "--no-verification-record: line [$shape] rc $RC, stderr [$(cat "$WORKDIR/stderr")]"
+    fi
+done
+cd "$WORKDIR/include-repo" || exit 2
+FAKE_GH_BRANCH_JSON=$(nv_body "Nothing ran.")
+run --no-verification-record
+[ "$RC" -eq 1 ] && pass "--no-verification-record: a repository that opts in to workflow content needs it too (1)" \
+    || fail "--no-verification-record: include repo without the line rc $RC"
+FAKE_GH_RC=1
+FAKE_GH_ERR='no pull requests found for branch "work"'
+export FAKE_GH_ERR
+run --no-verification-record
+[ "$RC" -eq 2 ] && pass "--no-verification-record: a failed gh pr view is undecided (2)" \
+    || fail "--no-verification-record: failed gh rc $RC"
+unset FAKE_GH_ERR
+FAKE_GH_RC=0
+FAKE_GH_BRANCH_JSON='{"title": "x"}'
+run --no-verification-record
+[ "$RC" -eq 2 ] && pass "--no-verification-record: an answer with no body is undecided (2)" \
+    || fail "--no-verification-record: no body rc $RC"
+run --no-verification-record extra
+[ "$RC" -eq 2 ] && pass "--no-verification-record takes no argument (2)" \
+    || fail "--no-verification-record with an argument: rc $RC"
+FAKE_GH_BRANCH_JSON=$NV_SAVED_BRANCH_JSON
+cd "$SUITE_PWD" || exit 2
+
 # --- the rule registry ----------------------------------------------------------
 
 # The stand-in validator reports a PB3 violation, so the unaltered copy's

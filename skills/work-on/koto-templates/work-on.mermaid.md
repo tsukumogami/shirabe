@@ -32,8 +32,10 @@ stateDiagram-v2
     ci_monitor --> hosted_record : gates.ci_passing.exit_code: 0, gates.hosted_settled.exit_code: 1, gates.merge_state_clean.exit_code: 0, gates.probe_value_absent.exit_code: 0
     ci_monitor --> done_blocked : gates.ci_passing.exit_code: 0, gates.merge_state_clean.exit_code: 1
     ci_monitor --> done_blocked : gates.ci_passing.exit_code: 1, gates.merge_state_clean.exit_code: 1
-    ci_monitor --> ci_monitor : ci_outcome: failing_fixed, gates.ci_passing.exit_code: 1, gates.merge_state_clean.exit_code: 0
-    ci_monitor --> done_blocked : ci_outcome: failing_unresolvable, gates.ci_passing.exit_code: 1, gates.merge_state_clean.exit_code: 0
+    ci_monitor --> verification_plan : gates.ci_passing.exit_code: 1, gates.merge_state_clean.exit_code: 0, gates.zero_checks_route.exit_code: 3
+    ci_monitor --> ci_pass_counting : gates.ci_passing.exit_code: 1, gates.hosted_settled.exit_code: 0, gates.merge_state_clean.exit_code: 0, gates.probe_value_absent.exit_code: 0, gates.zero_checks_route.exit_code: 5
+    ci_monitor --> ci_monitor : ci_outcome: failing_fixed, gates.ci_passing.exit_code: 1, gates.merge_state_clean.exit_code: 0, gates.zero_checks_route.exit_code: 0
+    ci_monitor --> done_blocked : ci_outcome: failing_unresolvable, gates.ci_passing.exit_code: 1, gates.merge_state_clean.exit_code: 0, gates.zero_checks_route.exit_code: 0
     ci_pass_counting --> cascade_entry : gates.fix_green.exit_code: 0, gates.is_root.exit_code: 0, gates.tests_counted.exit_code: 0
     ci_pass_counting --> done : gates.fix_green.exit_code: 0, gates.is_root.exit_code: 1, gates.tests_counted.exit_code: 0
     ci_pass_counting --> done_blocked : gates.tests_counted.exit_code: 3
@@ -254,7 +256,10 @@ stateDiagram-v2
     verification --> done_blocked : gates.verification_verdict.exit_code: -1, verification_status: blocked
     verification_deferred --> pass_counting : vars.VERIFICATION: hosted-ci, vars.VERIFICATION_DEFERRAL_REASON: {"is_set":true}
     verification_deferred --> done_blocked : vars.VERIFICATION: hosted-ci, vars.VERIFICATION_DEFERRAL_REASON: {"is_set":false}
-    verification_deferred --> pass_counting : vars.VERIFICATION: auto
+    verification_deferred --> pass_counting : gates.deferral_reason.exit_code: 0, vars.VERIFICATION: auto
+    verification_deferred --> pass_counting : gates.deferral_reason.exit_code: 4, vars.VERIFICATION: auto
+    verification_deferred --> pass_counting : gates.deferral_reason.exit_code: 3, vars.VERIFICATION: auto
+    verification_deferred --> pass_counting : gates.deferral_reason.exit_code: 1, vars.VERIFICATION: auto
     verification_hosted --> pass_counting : gates.hosted_record_valid.exit_code: 0
     verification_hosted --> verification : gates.hosted_record_valid.exit_code: 1, vars.VERIFICATION: local
     verification_hosted --> verification_deferred : gates.hosted_record_valid.exit_code: 1, vars.VERIFICATION: hosted-ci
@@ -263,8 +268,9 @@ stateDiagram-v2
     verification_hosted --> done_blocked : gates.hosted_record_valid.exit_code: -1, hosted_status: blocked
     verification_plan --> verification_deferred : gates.verification_route_plan.exit_code: 0
     verification_plan --> verification : gates.verification_route_plan.exit_code: 1
-    verification_plan --> verification : gates.verification_route_plan.exit_code: 2
-    verification_plan --> verification : gates.verification_route_plan.exit_code: -1
+    verification_plan --> verification_deferred : gates.verification_route_plan.exit_code: 3
+    verification_plan --> verification_deferred : gates.verification_route_plan.exit_code: 2
+    verification_plan --> verification_deferred : gates.verification_route_plan.exit_code: -1
     waiting_record --> done_waiting : gates.question_recorded.exit_code: 0
     waiting_record --> decide_first : gates.question_recorded.exit_code: 1
     done --> [*]
@@ -296,6 +302,9 @@ stateDiagram-v2
     end note
     note left of ci_monitor
         gate: probe_value_absent
+    end note
+    note left of ci_monitor
+        gate: zero_checks_route
     end note
     note left of ci_pass_counting
         gate: fix_green
@@ -542,6 +551,9 @@ stateDiagram-v2
     end note
     note left of verification
         gate: verification_verdict
+    end note
+    note left of verification_deferred
+        gate: deferral_reason
     end note
     note left of verification_hosted
         gate: hosted_record_valid

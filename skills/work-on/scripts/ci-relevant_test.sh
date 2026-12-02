@@ -671,6 +671,8 @@ $STUBBED
     terminal: true
   verification:
     terminal: true
+  verification_plan:
+    terminal: true
   done_blocked:
     terminal: true
     failure: true
@@ -692,6 +694,9 @@ Stand-in terminal: green CI reached it.
 Stand-in terminal.
 
 ## verification
+Stand-in terminal.
+
+## verification_plan
 Stand-in terminal.
 
 ## done_blocked

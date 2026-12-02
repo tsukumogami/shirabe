@@ -315,13 +315,19 @@ setlevel() {
     "$RL" set "$s" "$l" "$@" >/dev/null 2>"$WORKDIR/set.err" \
         || fail "$s: review-level.sh set $l failed: $(cat "$WORKDIR/set.err")"
 }
-# entered_verification <session>: the last transition in koto's own log went
-# into or out of verification. koto runs that state itself on entry, and these
-# fixtures commit no verification map, so a run that reaches it fails closed
-# at done_blocked in the same tick.
+# entered_verification <session>: the run's last move out of the states
+# before verification went into the verification path (verification_plan,
+# verification or verification_deferred). koto runs those states itself on
+# entry, in the same tick: these fixtures commit no verification map, no
+# pull-request workflow and no test entry point, so an auto run's plan
+# resolves to none and goes on through verification_deferred, and a run that
+# reaches verification fails closed there.
 entered_verification() {
-    [ "$(jq -rs '[.[] | select(.type == "transitioned")] | last
-                 | (.payload.to == "verification" or .payload.from == "verification")' \
+    [ "$(jq -rs '["verification_plan", "verification", "verification_deferred"] as $path
+                 | [.[] | select(.type == "transitioned")
+                        | select(.payload.from as $f
+                                 | ($path + ["pass_counting", "finalization", "done_blocked"]) | index($f) | not)]
+                 | last | (.payload.to as $t | $path | index($t) != null)' \
         "$HOME/.koto/sessions/$1/koto-$1.state.jsonl" 2>/dev/null)" = true ]
 }
 expect_state() {
@@ -329,7 +335,7 @@ expect_state() {
     if [ "$NEXT_STATE" = "$2" ]; then
         pass "$1: at $2"
     elif [ "$2" = verification ] && entered_verification "$LAST_SESSION"; then
-        pass "$1: reached verification (and failed closed there: no map in the fixture)"
+        pass "$1: reached the verification path (the fixture has nothing to verify with)"
     else
         fail "$1: at [$NEXT_STATE], expected $2"
     fi

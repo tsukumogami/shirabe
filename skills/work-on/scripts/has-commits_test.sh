@@ -244,13 +244,16 @@ tick() {
 
 ctx() { (cd "$RUN" && koto context "$@") 2>/dev/null; }
 
-# at_verification <session>: the run reached the verification state. koto runs
-# that state itself on entry, and these fixtures commit no verification map,
-# so the run either waits there (a launcher that can't resolve a merge-base)
-# or has already failed closed at done_blocked with verification's reason.
+# at_verification <session>: the run took the verification path. These runs
+# are VERIFICATION=auto, so the way in is verification_plan, which decides in
+# the same tick and records its decision as verification_plan. These fixtures
+# commit no verification map, no pull-request workflow and no test entry
+# point, so the plan resolves none and the run goes on through
+# verification_deferred rather than failing closed at done_blocked.
 at_verification() {
-    [ "$STATE" = verification ] && return 0
-    [ "$STATE" = done_blocked ] && ctx get "$1" failure_reason | grep -q '^verification'
+    local res
+    res=$(ctx get "$1" verification_plan | jq -r '.resolution // empty' 2>/dev/null)
+    [ "$res" = none ] && [ "$STATE" != done_blocked ]
 }
 
 # to_routing <session>: issue-backed through analysis (which records impl_base
