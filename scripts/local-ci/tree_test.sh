@@ -415,6 +415,23 @@ fi
 if [ -z "$(git -C "$WORKDIR/crlf-tree" status --porcelain 2>/dev/null)" ] && [ "$RC" -eq 0 ]; then
     pass "that tree is clean"
 else fail "the tree made under the caller's configuration has changes"; fi
+# The reads of a remote keep the caller's configuration: a URL rewrite there
+# (as a credential helper would be) is what reaches the remote, and the same
+# configuration's core.autocrlf still changes no file of the tree.
+REWRITTEN=https://rewritten.invalid/acme/widget.git
+printf '[core]\n\tautocrlf = true\n\teol = crlf\n[url "%s"]\n\tinsteadOf = %s\n' "$CRLF_HUB" "$REWRITTEN" > "$WORKDIR/crlf-gitconfig"
+export GIT_CONFIG_GLOBAL="$WORKDIR/crlf-gitconfig"
+lci_tree_resolve "$CRLF_SRC" head 2>/dev/null
+lci_tree_prepare "$CRLF_SRC" "$REWRITTEN" "$WORKDIR/rewritten-pristine.git" 2>"$WORKDIR/stderr" \
+    && lci_tree_unit "$WORKDIR/rewritten-pristine.git" "$WORKDIR/rewritten-tree" 2>>"$WORKDIR/stderr"
+RC=$?
+export GIT_CONFIG_GLOBAL=/dev/null
+if [ "$RC" -eq 0 ] && [ "$LCI_DEFAULT_COMMIT" = "$(git -C "$CRLF_SRC" rev-parse HEAD)" ]; then
+    pass "a read of the remote follows a URL rewrite of the caller's configuration"
+else fail "the remote read did not use the caller's configuration: rc $RC [$(cat "$WORKDIR/stderr")]"; fi
+if [ "$RC" -eq 0 ] && cmp -s "$CRLF_SRC/run.sh" "$WORKDIR/rewritten-tree/run.sh"; then
+    pass "and the tree made after it still holds the committed line endings"
+else fail "the configuration the remote read kept reached the tree: rc $RC"; fi
 
 echo
 echo "tree_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"

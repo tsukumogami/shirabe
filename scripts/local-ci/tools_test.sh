@@ -196,6 +196,8 @@ echo "--- a probe by a path"
 mkdir -p "$WORKDIR/tree/tools"
 printf '#!/bin/sh\necho "local 1.0.0"\necho ran > "%s/tree-probe-ran"\n' "$WORKDIR" > "$WORKDIR/tree/tools/local.sh"
 chmod +x "$WORKDIR/tree/tools/local.sh"
+# Nothing an earlier question about this tool left stands in for this one.
+rm -f "$CACHE"/slashed.*
 probe slashed
 if [ "$RC" -eq 1 ] && [ -z "$LCI_TOOL_FOUND" ] && [ ! -e "$WORKDIR/tree-probe-ran" ]; then
     pass "a probe written as a path inside the tree is not started"

@@ -1200,6 +1200,58 @@ run_ci "$WORK"
 if [ "$RC" -eq 13 ] && has_line "$OUT" '^local-ci: drift check: not run'; then
     pass "a drift check that could not run leaves the run incomplete, exit 13"
 else fail "a drift check that could not run: rc $RC [$OUT] [$ERR]"; fi
+# The real check needs mikefarah yq v4. Without it, or with another yq in its
+# place, the check is not made: the run says why, the unit still runs, and
+# the run is incomplete, not a pass. Neither case needs a yq on this host.
+unset LOCAL_CI_DRIFT_CHECK
+# A search path with every program of this one but yq: each directory that
+# holds a yq is replaced by one of links to everything else in it.
+NO_YQ_PATH=""
+NO_YQ_N=0
+OLD_IFS=$IFS
+IFS=:
+for d in $PATH; do
+    IFS=$OLD_IFS
+    [ -n "$d" ] || continue
+    if [ -e "$d/yq" ]; then
+        NO_YQ_N=$((NO_YQ_N + 1))
+        mkdir -p "$WORKDIR/no-yq/$NO_YQ_N"
+        for f in "$d"/*; do
+            [ "${f##*/}" = yq ] || ln -s "$f" "$WORKDIR/no-yq/$NO_YQ_N/" 2>/dev/null
+        done
+        d="$WORKDIR/no-yq/$NO_YQ_N"
+    fi
+    NO_YQ_PATH="${NO_YQ_PATH:+$NO_YQ_PATH:}$d"
+done
+IFS=$OLD_IFS
+# with_path <search path> <checkout>: a run under that search path.
+with_path() {
+    local was=$PATH
+    PATH=$1
+    run_ci "$2"
+    PATH=$was
+}
+rm -rf "$RECORDS"
+with_path "$NO_YQ_PATH" "$WORK"
+REC=$(record_of "$OUT")
+if [ "$RC" -eq 13 ] && has_line "$OUT" '^local-ci: drift check: not run: .*yq \(mikefarah v4\) is not on PATH'; then
+    pass "with no yq on the search path the drift check is not run, the run says why and exits 13"
+else fail "a run with no yq: rc $RC [$OUT] [$ERR]"; fi
+if [ "$(jq -c '[.exit_code, .outcome, .drift_check.outcome]' "$REC" 2>/dev/null)" = '[13,"incomplete","not-run"]' ] \
+    && [ "$(jq -r '.drift_check.reason | test("yq")' "$REC" 2>/dev/null)" = true ]; then
+    pass "the record of a run with no yq is incomplete and holds the reason"
+else fail "record of a run with no yq: [$(jq -c '{exit_code, outcome, drift_check}' "$REC" 2>/dev/null)]"; fi
+# Another program named yq: the Python wrapper of jq answers --version so.
+mkdir -p "$WORKDIR/other-yq"
+printf '#!/bin/sh\necho "yq 3.4.3"\n' > "$WORKDIR/other-yq/yq"
+chmod +x "$WORKDIR/other-yq/yq"
+rm -rf "$RECORDS"
+with_path "$WORKDIR/other-yq:$NO_YQ_PATH" "$WORK"
+REC=$(record_of "$OUT")
+if [ "$RC" -eq 13 ] && has_line "$OUT" '^local-ci: drift check: not run: .*not mikefarah yq v4 \(yq 3\.4\.3\)' \
+    && [ "$(jq -c '[.outcome, .drift_check.outcome]' "$REC" 2>/dev/null)" = '["incomplete","not-run"]' ]; then
+    pass "with a yq that is not mikefarah yq v4 the drift check is not run, and the run names the yq it found"
+else fail "a run with another yq: rc $RC [$OUT] [$ERR]"; fi
 export LOCAL_CI_DRIFT_CHECK="$DRIFT_STUB"
 
 echo "--- a tool probe that is a script of the tree"
