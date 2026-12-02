@@ -58,10 +58,11 @@
 #      one that reads the version from a file (a `-version-file` key), is a
 #      finding, since there is nothing to compare with the pin. A step that
 #      uses a local action (`uses: ./...`) is a finding, but for the suites
-#      setup action below: the steps inside it are not read. A job that runs no unit at all, one made of `uses:`
-#      steps or of setup commands alone, is listed as not covered until a
-#      `hosted_only` entry accounts for it, and so is a job that calls a
-#      reusable workflow no `hosted_only` entry names.
+#      setup action below: the steps inside it are not read. A job that runs
+#      no unit at all, one made of `uses:` steps or of setup commands alone,
+#      is listed as not covered until a `hosted_only` entry accounts for it,
+#      and so is a job that calls a reusable workflow no `hosted_only` entry
+#      names.
 #      A job that runs a unit runs one unit, and before it exactly the
 #      unit's `setup`: the same commands in the same order, which the runner
 #      starts in the unit's clone before the unit. Any other `run:` step
@@ -90,7 +91,8 @@
 #   3  Every unit's `run` is a step of at least one such job, in a workflow
 #      a pull request itself starts (a `pull_request` or
 #      `pull_request_target` trigger). A workflow only `merge_group` starts
-#      is read by rule 2 and does not count as running a unit.
+#      is read by rule 2 and does not count as running a unit (a list-entry
+#      unit: see below).
 #   4  A job with a macOS runner runs only `per-platform` units, and a
 #      `per-platform` unit has a job on Linux and a job on macOS. A unit
 #      with no class is `linux-bound`. A job that runs a unit has no matrix
@@ -102,7 +104,7 @@
 #   6  A unit's `paths` is its workflow's path filter (the `paths` of its
 #      pull_request trigger, or of pull_request_target where it has no
 #      pull_request trigger), the same globs in the same order, and absent
-#      where the workflow has none.
+#      where the workflow has none (a list-entry unit: see below).
 #   7  With --default-map: every unit the default branch's map declares is
 #      declared by the map under test. A unit the commit removed is a
 #      finding, so its hosted job can't be turned into one that is not
@@ -123,9 +125,15 @@
 # allowed-action rules above, with two things set aside in the list step's
 # env: the runner's own variables, which never reach an entry, and a value
 # written as an expression, which the local run has no value for unless the
-# unit declares one. The job's other `run:` steps prepare the runner, so they
-# are listed as not covered, and so is each pull-request entry no unit names.
-# The entry's command is compared with nothing: it is tree content, and the
+# unit declares one. Three runner variables decide whether the entry runs on
+# a pull request at all, so a value written for them is held: SUITE_EVENT
+# only `pr`, SUITE_READY only `1`, and no SUITE_SLICE. A unit that names the
+# tool yq needs the suites setup action with yq on in its job. The `run:`
+# steps before the list's step are, in order, the unit's setup commands and
+# the steps its `list_setup` declares ({run, env} as written; the local run
+# runs none of them), and nothing the unit declares is left out. The steps
+# after the list's are listed as not covered, and so is each pull-request
+# entry no unit names. The entry's command is compared with nothing: it is tree content, and the
 # local run runs the same line through `run-suites.sh --only`.
 #
 # What fails, and what is only listed. Three things fail the check, exit 1:
@@ -389,6 +397,37 @@ def uses_held($at; $ctx; $after):
                  "rule 2: \($at): step \($sa.n) uses \($sa.uses), which installs yq \($f.version), and the tools section pins yq at \($pin.value.version)"
                else empty end
            else empty end)),
+       # A list-entry unit that names yq gets the pinned yq on the hosted
+       # runner from the suites setup action, with yq on.
+       (([.list_units[].unit] | unique)[] as $id
+        | ($map.units[] | select(.id == $id)) as $u
+        | select(($u.tools | index("yq")) != null and (any($j.suites_actions[]; .yq) | not))
+        | "rule 2: \($at): unit \($u.id) names the tool yq, and no step of the job uses ./.github/actions/setup-suites with yq: true, so the hosted entry runs with a yq the pin does not stand for"),
+       # In a job that runs list entries alone, the run: steps before the
+       # list`s step are what every entry starts from, held as the steps
+       # before a unit are: in order, each is a setup command of the unit
+       # (the local run runs it too) or a step its list_setup declares, run
+       # text and own env as written (the local run runs none of those), and
+       # nothing the unit declares is left out.
+       (if (.list_units | length) > 0 and ([.steps[] | select(.unit != null)] | length) == 0 then
+          ([.list_units[] | {unit, n, file}] | group_by(.unit) | map(.[0] + {n: (map(.n) | min)}))[] as $lu
+          | ($map.units[] | select(.id == $lu.unit)) as $u
+          | ($u.setup | map(norm)) as $exp
+          | ($u.list_setup // []) as $decl
+          | (reduce ($j.steps[] | select(.n < $lu.n and .kind != "list")) as $s
+               ({si: 0, li: 0, bad: []};
+                . as $st
+                | if $s.kind == "command" and ($s.workdir | not) and $exp[$st.si] != null and $exp[$st.si] == $s.argv then .si += 1
+                  elif $decl[$st.li] != null and $decl[$st.li].run == $s.raw and ($decl[$st.li].env // {}) == $s.own_env
+                       and $s.shell == null and ($s.workdir | not) then .li += 1
+                  else .bad += [$s] end)) as $r
+          | ($r.bad[]
+             | "rule 2: \($at): \(step_name) runs \(.text | .[0:120]) before the list \($lu.file), and unit \($u.id) declares it neither as a setup command nor in its list_setup at that place: what runs before the list is what every entry starts from"),
+            (range($r.si; $exp | length) as $k
+             | "rule 2: \($at): unit \($u.id) declares the setup command \($exp[$k] | cmd), and the job does not run it before the list \($lu.file)"),
+            (range($r.li; $decl | length) as $k
+             | "rule 2: \($at): unit \($u.id) declares in its list_setup the step that runs \($decl[$k].run | gsub("\n"; " ") | .[0:120]), and the job does not run it before the list \($lu.file), with that env, at that place")
+        else empty end),
        # A job that runs a unit runs it on the runner itself, or in the
        # image the unit declares, and with no service beside it: the local
        # run starts neither.
@@ -426,6 +465,15 @@ def uses_held($at; $ctx; $after):
         | (if $s.shell != null then
              "rule 2: \($at): \($s | step_name) has shell: \($s.shell) (from \($s.shell_from)) for \($s.argv | cmd)\(if $via_list then ", which runs the list entry of unit " + $u.id else "" end); a unit is started with no shell"
            else empty end),
+          # Three of the runner`s variables decide whether the entry runs on
+          # a pull request at all: SUITE_EVENT may only be pr, SUITE_READY
+          # only 1, each when written as a value, and a slice runs part of
+          # the list.
+          ($s.env[] | select($via_list) | . as $e
+           | select(($e.name == "SUITE_EVENT" and ($e.value | is_expr | not) and $e.value != "pr")
+                    or ($e.name == "SUITE_READY" and ($e.value | is_expr | not) and $e.value != "1")
+                    or $e.name == "SUITE_SLICE")
+           | "rule 2: \($at): \($s | step_name) runs the list entry of unit \($u.id) with \($e.name)=\($e.value) (\($e.from)): \(if $e.name == "SUITE_SLICE" then "a slice runs part of the list, and the entry may not be in it" else "the runner then leaves the entry out of a pull-request run, or skips it there" end)"),
           ($s.env[] | . as $e
            | select(($via_list | not)
                     or ((($runner | index($e.name)) == null)
@@ -450,7 +498,9 @@ def uses_held($at; $ctx; $after):
        (([.steps[] | select(.unit != null) | .n] | .[0]) as $first
         | (.steps | all(.kind == "command" and .setup and (.workdir | not))) as $only_setup
         | ((.list_units | length) > 0 and $first == null) as $list_only
-        | .steps[] | . as $st
+        | ([.list_units[].n] | min) as $ln
+        # The steps before the list`s step are held above.
+        | .steps[] | select(($list_only and .n < $ln) | not) | . as $st
         | (if .kind == "list" then
             (if .workdir then
                "rule 2: \($at): \(step_name) sets a working directory for the list \(.list.file); the runner, and a unit, run from the root of the repository"

@@ -574,9 +574,9 @@ case "$OUT" in
     *) pass "list-agree: an entry that runs on no pull request is not listed" ;;
 esac
 case "$OUT" in
-    *"not covered: rule 2: .github/workflows/ci.yml: job checks: step \"Give git an identity\""*)
-        pass "list-agree: an inline step of the list's job is listed as not covered" ;;
-    *) fail "list-agree: the inline step of the list's job is not listed as not covered: $OUT" ;;
+    *"Give git an identity"*)
+        fail "list-agree: the step its units declare in list_setup is still reported: $OUT" ;;
+    *) pass "list-agree: an inline step before the list that the units declare in list_setup is no finding" ;;
 esac
 case "$OUT" in
     *"3 unit(s) agree with the 1 job(s) that run a unit"*) pass "list-agree: the closing line counts the list's job as one that runs a unit" ;;
@@ -606,6 +606,10 @@ jobs:
 $2
     steps:
       - uses: actions/checkout@v4
+      - name: Give git an identity
+        run: |
+          git config --global user.email ci@example.com
+          git config --global user.name ci
 $3
       - name: Run the checks
         run: bash scripts/run-suites.sh --list scripts/ci/checks.list
@@ -637,7 +641,7 @@ ROOT=$(build list-agree)
 printf 'broken line\n' >> "$ROOT/scripts/ci/checks.list"
 bound "a unit whose list the runner refuses is a finding" "rule 3" "unit lint" "refuses" "not 'name | events | paths | flags | command'"
 ROOT=$(build list-agree)
-list_map '.coverage[0].run = ["bash"] + .coverage[0].run'
+list_map '.coverage[0].run = ["bash"] + .coverage[0].run | del(.coverage[0].list_setup)'
 bound "a list-entry unit written behind bash is a finding" "rule 3" "unit lint" "without bash"
 ROOT=$(build list-agree)
 list_map '.coverage[1].paths = ["docs/*.md", "scripts/test.sh"]'
@@ -787,6 +791,87 @@ bound "a list's job on macOS runs only per-platform units" "rule 4" "job checks"
 ROOT=$(build list-agree)
 list_ci "$ROOT" "" "" "        working-directory: sub" "" ""
 bound "a list's step that sets a working directory is a finding" "rule 2" "job checks" "working directory"
+
+# The run: steps before the list's step are held as the steps before a
+# unit's are: each is a setup command of the unit or a step its list_setup
+# declares, in order, and nothing the unit declares is left out.
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" '      - name: Point git elsewhere
+        run: |
+          echo "SUITE_EVENT=push" >> "$GITHUB_ENV"
+          git config --global core.hooksPath /tmp' "" "" ""
+bound "an undeclared inline step before the list's step is a finding naming the unit" "rule 2" "job checks" 'step "Point git elsewhere"' "before the list" "unit lint"
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" "      - run: scripts/extra.sh" "" "" ""
+bound "an undeclared command before the list's step is a finding naming the unit" "rule 2" "job checks" "scripts/extra.sh" "before the list" "unit docs"
+ROOT=$(build list-agree)
+list_map '.coverage |= map(.setup = [["scripts/extra.sh"]])'
+list_ci "$ROOT" "" "      - run: scripts/extra.sh" "" "" ""
+agrees "a command before the list's step that each unit declares as setup agrees"
+ROOT=$(build list-agree)
+sed 's|user.name ci|user.name someone|' "$FIXTURES/list-agree/ci.yml" > "$ROOT/.github/workflows/ci.yml"
+bound "a declared list_setup step whose text changed is a finding" "rule 2" "job checks" 'step "Give git an identity"' "unit lint"
+ROOT=$(build list-agree)
+list_map '.coverage |= map(.list_setup += [{"run": "echo more"}])'
+bound "a list_setup step the job does not run is a finding" "rule 2" "job checks" "unit lint" "list_setup" "echo more" "does not run it"
+ROOT=$(build list-agree)
+list_map '.coverage |= map(.list_setup = [{"run": (.list_setup[0].run), "env": {"X": "1"}}])'
+bound "a list_setup step declared with an env the step does not have is a finding" "rule 2" "job checks" "unit lint" "list_setup"
+ROOT=$(build list-agree)
+list_map '.coverage[0].list_setup = "git config"'
+RC=0
+OUT=$("$BASH_BIN" "$CHECK" --root "$ROOT" 2>&1) || RC=$?
+case "$RC:$OUT" in
+    2:*"unit lint: list_setup"*) pass "a list_setup that is not a list of steps is refused" ;;
+    *) fail "a malformed list_setup: exit $RC: $OUT" ;;
+esac
+ROOT=$(build agree)
+jq '.coverage[0].list_setup = [{"run": "true"}]' "$FIXTURES/agree/map.json" > "$ROOT/.claude/shirabe-extensions/verification-map.json"
+RC=0
+OUT=$("$BASH_BIN" "$CHECK" --root "$ROOT" 2>&1) || RC=$?
+case "$RC:$OUT" in
+    2:*"unit lint: list_setup"*) pass "list_setup on a unit that is no list entry is refused" ;;
+    *) fail "list_setup on a plain unit: exit $RC: $OUT" ;;
+esac
+
+# The runner's own variables reach no entry, but three of them decide
+# whether the entry runs at all on a pull request.
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" "" '        env:
+          SUITE_EVENT: push' "" ""
+bound "a literal SUITE_EVENT other than pr on the list step is a finding" "rule 2" "job checks" "unit lint" "SUITE_EVENT=push"
+ROOT=$(build list-agree)
+list_ci "$ROOT" "    env:
+      SUITE_EVENT: push" "" "" "" ""
+bound "a literal SUITE_EVENT other than pr on the list's job is a finding" "rule 2" "job checks" "unit lint" "SUITE_EVENT=push" "job env"
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" "" '        env:
+          SUITE_EVENT: pr
+          SUITE_READY: "1"' "" ""
+agrees "SUITE_EVENT=pr and SUITE_READY=1 on the list step agree"
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" "" '        env:
+          SUITE_READY: "0"' "" ""
+bound "a literal SUITE_READY other than 1 is a finding" "rule 2" "job checks" "unit late" "SUITE_READY=0"
+ROOT=$(build list-agree)
+list_ci "$ROOT" "" "" '        env:
+          SUITE_SLICE: 1/2' "" ""
+bound "a SUITE_SLICE on the list step is a finding" "rule 2" "job checks" "unit lint" "SUITE_SLICE=1/2"
+
+# A list-entry unit that names yq gets it from the suites setup action with
+# yq on.
+ROOT=$(build list-agree)
+list_map "$YQ_PIN"' | .coverage[0].tools = ["yq"]'
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
+list_ci "$ROOT" "" "      - uses: ./.github/actions/setup-suites
+        with:
+          jq: 'true'" "" "" ""
+bound "a list-entry unit naming yq, in a job whose suites setup installs no yq, is a finding" "rule 2" "job checks" "unit lint" "yq"
+ROOT=$(build list-agree)
+list_map "$YQ_PIN"' | .coverage[0].tools = ["yq"]'
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
+list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
+agrees "a list-entry unit naming yq, in a job whose suites setup installs yq, agrees"
 
 # --- the check: a unit the default branch declares ---------------------------
 

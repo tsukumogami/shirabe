@@ -65,14 +65,13 @@
 #     its version is the first `with` key ending `-version`, and its version
 #     file the first ending `-version-file`.
 #   - Every `uses:` step is read against the list of actions a job that runs
-#     a unit may use, before the unit or after it: `actions/checkout` with the keys
-#     `fetch-depth`, `persist-credentials` and `show-progress`,
+#     a unit may use, before the unit or after it: `actions/checkout` with
+#     the keys `fetch-depth`, `persist-credentials` and `show-progress`,
 #     `actions/setup-<tool>` with its version key, and, before the unit
 #     only, `actions/cache` of paths under `${{ runner.temp }}` with `path`,
-#     `key` and `restore-keys`. An action that is not on
-#     the list is marked so, and so is each `with` key a listed action is
-#     given that the list does not name. `uses_listing` is the one place the
-#     list is kept.
+#     `key` and `restore-keys`. An action that is not on the list is marked
+#     so, and so is each `with` key a listed action is given that the list
+#     does not name. `uses_listing` is the one place the list is kept.
 #   - A local action is a `uses:` step whose value starts `./`. The steps
 #     inside it are not read. `./.github/actions/setup-suites` given no
 #     input but `jq` and `yq` is not counted as one: it is a job's
@@ -113,8 +112,10 @@
 #          "hosted_only": [{"n", "match", "reason"}...]}
 #       A unit with no `class` has "linux-bound", and each unit carries its
 #       `setup`, the commands its job runs before it, [] when it declares
-#       none, and `list`, {"file", "entry"} for a unit of a list entry and
-#       null for any other. Returns 2, with the reason on stderr and nothing on
+#       none, `list`, {"file", "entry"} for a unit of a list entry and
+#       null for any other, and `list_setup`, [] when it declares none; a
+#       `list_setup` on a unit that is no list entry, or not a list of
+#       {"run", "env"} steps, refuses the map. Returns 2, with the reason on stderr and nothing on
 #       stdout, for a map that is missing, malformed or breaks a field rule.
 #
 #   ccov_workflows_load <root> <out file> <workflow file>...
@@ -128,11 +129,12 @@
 #       "lists": {"files": {<path>: {"ok", "entries" or "error"}},
 #       "protected": [<path>...], "setup_suites": {"ok", "version" or
 #       "error"}}}, `protected` being the runner's SUITE_RUN_PROTECTED and
-#       `setup_suites` the yq version the suites setup action installs. <map json file> holds what ccov_map_load
-#       printed. Each job of a pull-request workflow is
+#       `setup_suites` the yq version the suites setup action installs.
+#       <map json file> holds what ccov_map_load printed. Each job of a
+#       pull-request workflow is
 #         {"workflow", "job", "name", "uses", "if", "platforms",
-#          "pr_started", "filter", "paths_ignore", "workdir", "hosted_only", "steps",
-#          "list_units", "suites_actions",
+#          "pr_started", "filter", "paths_ignore", "workdir", "hosted_only",
+#          "steps", "list_units", "suites_actions",
 #          "runners", "container", "services", "setup_actions",
 #          "local_actions", "uses_steps"}
 #       where `hosted_only` is the entry that accounts for the job or null,
@@ -147,16 +149,18 @@
 #       "listed", "before_only", "outside", "with_unlisted"}, and each
 #       `run:` step is
 #         {"n", "name", "if", "kind", "text", "argv", "why",
-#          "unit", "setup", "near", "workdir", "list", "shell", "shell_from",
-#          "env": [{"name", "value", "from"}...]}
+#          "unit", "setup", "near", "workdir", "list", "raw", "own_env",
+#          "shell", "shell_from", "env": [{"name", "value", "from"}...]}
 #       `list_units` the list-entry units the job runs, each {"unit", "n"
 #       (the step), "file", "entry": {"name", "events", "paths", "flags"}},
-#       `list` {"file", "report"} for a step that runs a suite list,
-#       with `kind` "command", "inline" or "list", `why` saying what makes it
-#       inline, `unit` the id of the unit whose `run` equals `argv` or null,
-#       `setup` whether `argv` is a setup command of some unit, `near` a unit whose
-#       script the step's text names without being its `run`, `pr_started`
-#       whether a pull request itself starts the job's workflow, and `shell_from` the level
+#       `list` {"file", "report"} for a step that runs a suite list, `raw`
+#       the step's run text as written and `own_env` its own env, which a
+#       unit's list_setup is compared with, with `kind` "command", "inline"
+#       or "list", `why` saying what makes it inline, `unit` the id of the
+#       unit whose `run` equals `argv` or null, `setup` whether `argv` is a
+#       setup command of some unit, `near` a unit whose script the step's
+#       text names without being its `run`, `pr_started` whether a pull
+#       request itself starts the job's workflow, and `shell_from` the level
 #       the shell came from, null with no shell. Returns 2, with the
 #       reason on stderr, for a workflow whose jobs or steps aren't shaped
 #       as a workflow's are.
@@ -234,7 +238,20 @@ try (
   | side_tools("the map") as $tools
   | tools_pinned($units; $tools)
   | ((if has("local_ci") then .local_ci else {} end) | local_ci_ok("the map")) as $lc
-  | {declared: has("coverage"), units: ($units | map(. + {list: (.run | list_ref)})),
+  # list_setup: the steps a list`s job runs before the list for the runner
+  # (inline steps no unit setup can be), each {run, env} as the step is
+  # written. Only a list-entry unit has one; the local run runs none.
+  | ($units | map(. as $u | (.run | list_ref) as $l
+      | need(($u | has("list_setup") | not) or $l != null;
+             "the map: unit \($u.id): list_setup is only for a unit of a suite-list entry")
+      | need(($u | has("list_setup") | not)
+             or (($u.list_setup | type) == "array"
+                 and ($u.list_setup | all(type == "object" and (.run | type) == "string" and .run != ""
+                      and ((keys - ["run", "env"]) | length) == 0
+                      and ((has("env") | not) or ((.env | type) == "object" and all(.env[]; type == "string"))))));
+             "the map: unit \($u.id): list_setup is not a list of steps, each {\"run\": <text>} with an optional \"env\" of strings")
+      | . + {list: $l, list_setup: (.list_setup // [])})) as $units
+  | {declared: has("coverage"), units: $units,
      tools: $tools, env: ($lc.env // {}),
      hosted_only: hosted_only_ok}
 ) catch {error: (if type == "string" then . else tostring end)}
@@ -551,6 +568,10 @@ def shaped($wf):
            if: ($step.if // null | cond), kind: $c.kind, text: $c.text,
            argv: ($c.argv // null), first: ($c.first // null), why: ($c.why // null),
            workdir: ($step | has_workdir), list: $lc,
+           # The step as written, for a list_setup entry to be compared with:
+           # its run text unsquashed and its own env.
+           raw: ($step.run | if type == "string" then . else tojson end | trimmed),
+           own_env: (($step.env? // {}) | if type == "object" then map_values(env_text) else {"(the whole env)": tojson} end),
            env: ((($doc.env? // null) | env_of("workflow env"))
                  + (($job.env? // null) | env_of("job env"))
                  + (($step.env? // null) | env_of("step env")) | env_merged),
@@ -763,20 +784,28 @@ ccov_list_read() {
 # named, read as the runner reads them, and the paths a change to which makes
 # the runner skip no entry, written to <out file> as one JSON object.
 ccov_lists() {
-    local root=$1 first=$2 out=$3 file lib protected rows suites yqv suites_err
+    local root=$1 first=$2 out=$3 file lib protected rows rest suites yqv suites_err
     lib="$(CDPATH='' cd "$CCOV_LIB_DIR" && pwd)/lib/suite-run.sh" || return 2
     # shellcheck disable=SC2016 # the script is bash -c's, run with its own $1
     protected=$(bash -c '. "$1" || exit 3; printf "%s\n" $SUITE_RUN_PROTECTED' _ "$lib") || {
         echo "ci-coverage: could not read the runner's protected paths from $lib" >&2
         return 2
     }
+    # The paths are split in this shell and not read from a here-document:
+    # before 5.1 bash writes one to a temporary file and skips the loop when
+    # the file can't be made, which would read no list at all.
+    rest=$(jq -r '.lists[]?' "$first") || {
+        echo "ci-coverage: could not read the suite lists the workflows name" >&2
+        return 2
+    }
+    rest="$rest"$'\n'
     rows=""
-    while IFS= read -r file; do
+    while [ -n "$rest" ]; do
+        file=${rest%%$'\n'*}
+        rest=${rest#*$'\n'}
         [ -n "$file" ] || continue
         rows="$rows$(ccov_list_read "$root" "$file")"$'\n' || return 2
-    done <<EOF
-$(jq -r '.lists[]?' "$first")
-EOF
+    done
     # The yq version .github/actions/setup-suites installs, from its
     # YQ_VERSION line in the tree under check, without a leading v.
     suites="$root/.github/actions/setup-suites/action.yml"

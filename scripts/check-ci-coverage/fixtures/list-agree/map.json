@@ -6,11 +6,13 @@
     {"id": "lint",
      "run": ["scripts/run-suites.sh", "--list", "scripts/ci/checks.list", "--only", "lint"],
      "class": "neutral",
-     "reason": "Reads source text only."},
+     "reason": "Reads source text only.",
+     "list_setup": [{"run": "git config --global user.email ci@example.com\ngit config --global user.name ci"}]},
     {"id": "docs",
      "run": ["scripts/run-suites.sh", "--list", "scripts/ci/checks.list", "--only", "docs"],
      "class": "neutral",
      "reason": "Reads source text only.",
+     "list_setup": [{"run": "git config --global user.email ci@example.com\ngit config --global user.name ci"}],
      "paths": ["docs/**.md", "scripts/test.sh", "scripts/ci/checks.list",
                "scripts/lib/suite-run.sh", "scripts/lib/suite-slice.sh", "scripts/run-suites.sh",
                "scripts/check-skill.sh", "scripts/check-bash-floor.sh",
@@ -19,6 +21,7 @@
     {"id": "late",
      "run": ["scripts/run-suites.sh", "--list", "scripts/ci/checks.list", "--only", "late"],
      "class": "neutral",
-     "reason": "Reads source text only."}
+     "reason": "Reads source text only.",
+     "list_setup": [{"run": "git config --global user.email ci@example.com\ngit config --global user.name ci"}]}
   ]
 }
