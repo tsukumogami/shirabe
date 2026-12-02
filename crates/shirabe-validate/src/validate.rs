@@ -11,9 +11,10 @@ use crate::checks::{
     check_fc03, check_fc04, check_fc05, check_fc06, check_fc07, check_fc08, check_fc09, check_fc14,
     check_fc15, check_fc17, check_fc18, check_fc19, check_fc21_milestones, check_fc22_steps,
     check_fc23_summary_length, check_fc24_key_order, check_fc25_provenance_opener,
-    check_plan_design_field_consistency, check_plan_section_structure, check_private_only,
-    check_roadmap_reserved_sections, check_schema, check_stale_references, check_strategy_public,
-    check_upstream_legality, check_upstream_resolves, check_vision_public, check_writing_style,
+    check_fc26_section_length, check_plan_design_field_consistency, check_plan_section_structure,
+    check_private_only, check_roadmap_reserved_sections, check_schema, check_stale_references,
+    check_strategy_public, check_upstream_legality, check_upstream_resolves, check_vision_public,
+    check_writing_style,
 };
 use crate::doc::{Doc, ValidationError};
 use crate::formats::FormatSpec;
@@ -101,11 +102,11 @@ pub enum PostureClass {
 /// against a dirty corpus and was promoted once that corpus was clean, which
 /// is the path each remaining arm above is on.
 ///
-/// `FC23` (BRIEF summary length), `FC24` (DESIGN key order) and `FC25`
-/// (DESIGN provenance openers) arrive here rather than at error level
-/// because a large share of merged BRIEFs and DESIGNs break them: at error
-/// level every repository's docs check would turn red on documents nobody
-/// is editing. As notices they still reach the JSON envelope with file and
+/// `FC23` (BRIEF summary length), `FC24` (DESIGN key order and summary
+/// shape), `FC25` (DESIGN provenance openers) and `FC26` (DESIGN section
+/// length) arrive here rather than at error level because a large share of
+/// merged BRIEFs and DESIGNs break them: at error level every repository's
+/// docs check would turn red on documents nobody is editing. As notices they still reach the JSON envelope with file and
 /// line, where a caller that wants to act on them selects them by code.
 fn is_intrinsic_notice(code: &str) -> bool {
     matches!(
@@ -123,6 +124,7 @@ fn is_intrinsic_notice(code: &str) -> bool {
             | "FC23"
             | "FC24"
             | "FC25"
+            | "FC26"
             | "FC-CONVENTIONS"
     )
 }
@@ -174,7 +176,7 @@ pub fn is_notice(err: &ValidationError, posture: ReviewPosture) -> bool {
 
 /// Reports whether `code` is a known per-file check code that the `--check`
 /// selector can address. The set is the codes the per-file validation pass
-/// can emit: `SCHEMA`, `FC01`-`FC25`, `FC-CONVENTIONS`, and `R6`-`R11`. The
+/// can emit: `SCHEMA`, `FC01`-`FC26`, `FC-CONVENTIONS`, and `R6`-`R11`. The
 /// lifecycle codes (`L01`-`L11`) are produced by the `--lifecycle` traversal
 /// modes, not the per-file pass, so they are not selectable here.
 pub fn is_known_check_code(code: &str) -> bool {
@@ -206,6 +208,7 @@ pub fn is_known_check_code(code: &str) -> bool {
             | "FC23"
             | "FC24"
             | "FC25"
+            | "FC26"
             | "FC-CONVENTIONS"
             | "R6"
             | "R7"
@@ -364,7 +367,7 @@ fn validate_structural(doc: &Doc, spec: &FormatSpec, cfg: &Config) -> Vec<Valida
         "Strategy" => {
             errs.extend(check_strategy_public(doc, cfg));
         }
-        // FC23-FC25 are notice-level (in is_intrinsic_notice), so these two
+        // FC23-FC26 are notice-level (in is_intrinsic_notice), so these two
         // arms change no exit code, only what the envelope reports.
         "Brief" => {
             errs.extend(check_fc23_summary_length(doc, spec));
@@ -372,6 +375,7 @@ fn validate_structural(doc: &Doc, spec: &FormatSpec, cfg: &Config) -> Vec<Valida
         "Design" => {
             errs.extend(check_fc24_key_order(doc, spec));
             errs.extend(check_fc25_provenance_opener(doc, spec));
+            errs.extend(check_fc26_section_length(doc, spec));
         }
         _ => {}
     }
@@ -729,6 +733,7 @@ mod tests {
             "FC23",
             "FC24",
             "FC25",
+            "FC26",
             "FC-CONVENTIONS",
             "R6",
             "R7",

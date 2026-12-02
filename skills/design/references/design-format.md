@@ -91,7 +91,7 @@ Required fields: `schema`, `status` and `problem` at `Draft`; from
   needs-design issue: an object naming the source `issue` number,
   its `repo` (`owner/repo`), and the `parent_design` path. Triggers
   parent-doc update behavior at Phase 6.8.
-- **motivating_context** -- 1 paragraph naming the situation or
+- **motivating_context** -- 1 paragraph using `|`, naming the situation or
   signal that triggered the design. Optional; reach for it when the
   problem statement alone does not convey why the design exists
   *now*.
@@ -115,7 +115,11 @@ Required fields: `schema`, `status` and `problem` at `Draft`; from
 A design's frontmatter keys appear in this order: `schema`, `status`,
 `problem`, `decision`, `rationale`, `upstream`, `spawned_from`,
 `motivating_context`, `user_visible_surface`, `decision_provenance`; a key
-not in that list may sit anywhere and is ignored. `shirabe validate` reports
+not in that list may sit anywhere and is ignored. Whichever of `problem`,
+`decision`, `rationale` and `motivating_context` are present are each
+written as a YAML literal block scalar, `key: |` (`|-` and `|+` count
+too), never as a value on the key's own line or a folded `>` block; a key
+written otherwise is an FC24 notice at its line. `shirabe validate` reports
 the first key out of place as FC24, a notice that changes no exit status.
 
 With `decision_provenance` set, each `###` heading between `## Considered
@@ -172,6 +176,33 @@ Every DESIGN has these nine sections in order:
    and mitigations. Forces the design to be honest about its
    trade-offs.
 
+### Section length budgets
+
+Each required section has a word budget. The budgets were set against the
+141 designs under `docs/designs/`, each near the length nine in ten of them
+stay under, so a healthy design rarely goes past one:
+
+| Section | Budget (words) | Median in the corpus |
+|---------|----------------|----------------------|
+| Status | 100 | 1 |
+| Context and Problem Statement | 800 | 394 |
+| Decision Drivers | 400 | 194 |
+| Considered Options | 4500 | 1881 |
+| Decision Outcome | 800 | 233 |
+| Solution Architecture | 2500 | 811 |
+| Implementation Approach | 900 | 299 |
+| Security Considerations | 1200 | 577 |
+| Consequences | 600 | 314 |
+
+Status is a status word and at most a short paragraph, so its budget is
+small. A section's words are counted from the line after its `## ` heading
+to the next `## ` heading, or the end of the document, skipping code
+blocks (fenced or indented), table rows and HTML comments; a `## ` line
+inside a code block neither starts nor ends a section. Words are split on
+whitespace. A section whose prose runs more than 50% over its budget gets
+an FC26 notice from `shirabe validate` naming the section, at its heading;
+one exactly half again over passes. The notice never changes the exit status.
+
 ### The stub marker
 
 A Draft design carries all nine sections from its first commit. A
@@ -198,9 +229,8 @@ checked against it by `skills/design/scripts/draft-skeleton_test.sh`.
 ## Context-Aware Sections
 
 Some sections are conditionally required based on the design's
-context. The validator does not enforce these (they are advisory),
-but the Phase 6 structural-format reviewer flags missing
-context-aware sections.
+context. The validator does not enforce these; the Phase 6
+architecture reviewer judges them, as its sixth question.
 
 | Section | When required |
 |---------|---------------|
@@ -208,8 +238,9 @@ context-aware sections.
 | Required Tactical Designs | When this is a strategic-altitude DESIGN that decomposes into multiple tactical-altitude DESIGNs. Names the child DESIGNs and their scopes. |
 | Upstream Design Reference | When the design lands as a child of a parent DESIGN (`spawned_from:` set in frontmatter). Names the parent and the slice this child operationalizes. |
 
-The reviewer flags absence as an advisory; the author decides
-whether the section is genuinely required.
+The reviewer decides whether the design's context calls for a
+section, and records one that is called for and missing as a FAIL on
+the whole document. No validator check reports it.
 
 ## Implementation Issues Ownership
 
@@ -331,10 +362,16 @@ The validator-side contracts:
 - **FC04** -- all nine required sections present.
 - **FC15** -- the required sections appear in the canonical order above.
 - **FC24** (notice) -- the frontmatter keys appear in the order
-  [Frontmatter](#frontmatter) gives.
+  [Frontmatter](#frontmatter) gives, and `problem`, `decision`,
+  `rationale` and `motivating_context`, when present, are each a literal
+  block scalar (`key: |`). One notice at the first key out of place, and
+  one at each summary key written another way.
 - **FC25** (notice) -- with `decision_provenance` set, each Considered
   Options entry opens with its provenance, as
   [Frontmatter](#frontmatter) describes.
+- **FC26** (notice) -- no required section runs more than 50% over its
+  word budget in [Section length budgets](#section-length-budgets). One
+  notice per section, at its heading.
 - **L11** -- the design is still at `Draft`. Reported by the lifecycle
   modes (`--lifecycle`, `--lifecycle-chain`), not by a plain
   `shirabe validate`: a notice while the pull request is a draft, an
@@ -343,12 +380,16 @@ The validator-side contracts:
 Phase 6 jury reviewers add discretionary rubric coverage:
 
 - **Architecture reviewer** -- architecture clarity, missing
-  components, sequencing, simpler alternatives.
+  components, sequencing, simpler alternatives, contradictions
+  between passages, and section altitude: whether each section holds
+  the content this reference prescribes, with the context-aware
+  sections it calls for present.
 - **Security reviewer** -- attack vectors, mitigations, residual
   risk.
-- **Structural-format reviewer** -- artifact-shape conformance
-  against this format reference (section presence and order,
-  frontmatter field order, R19 budget-vs-spec sub-rubric).
+
+No reviewer checks the document's shape. Section presence and order
+belong to FC04 and FC15, frontmatter key order and the summary keys'
+block shape to FC24, and section length to FC26.
 
 ## Quality Guidance
 
