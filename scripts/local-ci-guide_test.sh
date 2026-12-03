@@ -138,6 +138,25 @@ for doc in "$GUIDE|the guide" "$SCHEMA|the schema reference"; do
         'record +resisting +tampering\. It relies on .*signoff.s creator and the pull +request.s author'
 done
 
+echo "--- units of one hosted job share its tree"
+# The runner gives units of one suite list a shared tree, HOME and TMPDIR,
+# and its record says which unit's each was given. Both the help and the
+# guide say when units share and what the record's field holds.
+HELP_FILE=$(mktemp "${TMPDIR:-/tmp}/local-ci-guide.XXXXXX") || exit 2
+trap 'rm -f "$HELP_FILE"' EXIT
+printf '%s\n' "$HELP" > "$HELP_FILE"
+for doc in "$GUIDE|the guide" "$HELP_FILE|the runner's help"; do
+    FILE=${doc%%|*}
+    NAME=${doc##*|}
+    says "$FILE" "$NAME" "units of one suite list whose other fields agree share a tree" \
+        '[Uu]nits of the same list +file'
+    # shellcheck disable=SC2016 # backquotes of Markdown in a regex
+    says "$FILE" "$NAME" "the shared fields include list_setup and max_procs, and not the class" \
+        'timeout_secs`? and `?class`?: `?env`?, `?tools`?, `?setup`?, `?list_setup`?, `?container`?, +`?max_procs'
+    says "$FILE" "$NAME" "the record's shared_tree_with names the unit the directory was made for" \
+        'shared_tree_with'
+done
+
 echo
 echo "local-ci-guide_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

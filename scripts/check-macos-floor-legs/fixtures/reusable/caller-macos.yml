@@ -1,0 +1,10 @@
+# Fails: a pull request job that calls a reusable workflow in this repository
+# and passes it a macOS runner.
+name: caller-macos
+on:
+  pull_request:
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+    with:
+      runs-on: macos-latest

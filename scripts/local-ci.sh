@@ -18,14 +18,36 @@
 # commits, or on commits whose scripts you have read. It refuses to run as
 # root and never calls for more privilege.
 #
-# Every unit starts from a tree, HOME and TMPDIR of its own, as each hosted
-# job starts from a fresh checkout: the merged commit is kept in a repository
-# no unit is given, and each unit gets a new clone of it, checked out at the
-# merge commit, in a directory made for that unit and removed when it ends.
+# A unit starts from a tree, HOME and TMPDIR of its own, as each hosted job
+# starts from a fresh checkout: the merged commit is kept in a repository no
+# unit is given, and a unit gets a new clone of it, checked out at the merge
+# commit, in a directory made for that unit and removed when it ends.
 # Nothing one unit builds or writes reaches the next, in the tree or in its
 # git repository (hooks, configuration, index flags, submodules), except in
 # the --shared-build directory. A file a unit writes outside the directory it
 # is given is not undone: a unit runs as you, and this is not a sandbox.
+#
+# The exception is the units one hosted job runs. A unit whose `run` is one
+# entry of a suite list, `scripts/run-suites.sh --list <file> --only
+# <entry>`, is run by the job that runs <file> (the drift check holds the
+# two together), and that job runs every entry of the list in its one
+# checkout, with one HOME and one runner temp, after one run of its setup.
+# So units of the same list file whose hosted job runs on the same platform
+# and whose other fields agree (every field but id, run, paths, reason,
+# timeout_secs and class: env, tools, setup, list_setup, container,
+# max_procs and any other key) form a group. The job's platform is Linux for
+# a neutral or linux-bound unit, since the drift check allows a job on macOS
+# per-platform units only, and this run's platform for a per-platform leg;
+# so on Linux a neutral and a linux-bound unit of one list share. They run one
+# after another, in the order they were selected, at the place of the
+# group's first unit, in one directory, the tree, HOME and TMPDIR all three
+# shared as the job shares them. The group's setup runs once, before the
+# first of its units to get that far; when it fails, none of them starts.
+# A unit of the group that fails or times out doesn't stop the next one,
+# as an entry that fails doesn't stop the list. Each unit keeps its own line,
+# outcome and record entry, whose `shared_tree_with` names the unit the
+# directory was made for. A unit of another list, or with any other field
+# different, gets a directory of its own, and so does every other unit.
 #
 # Usage:
 #   scripts/local-ci.sh [--ref <branch>] [--commit <id> --unpushed]
@@ -74,8 +96,9 @@
 #   `reason` (why the class is right), `tools`, `env`, `container` and
 #   `setup`. A unit's `setup` is what its hosted job runs before it: argument
 #   arrays, each one call of a script of the tree, started in order in the
-#   unit's own clone and under the unit's environment before the unit. A
-#   setup command that fails leaves the unit not run, with the command named.
+#   unit's own clone (once for a group's, in its shared one) and under the
+#   unit's environment before the unit. A setup command that fails leaves
+#   the unit not run, with the command named.
 #   The units are those the default branch's map declares, together with any
 #   the tested commit adds. A unit both sides declare is taken from the
 #   default branch's side, so a commit can't remove or weaken the unit that
@@ -169,8 +192,9 @@
 #   your checkout's branches, tags or remotes are in it. It holds the whole
 #   history, where a hosted checkout at its default depth holds one commit.
 #   A unit's `tree_only` is reserved and changes none of this. The tree is a
-#   clone made for the unit, so its repository holds no hook, setting, index
-#   flag or initialised submodule of an earlier unit's.
+#   clone made for the unit, or for the first unit of its group, so its
+#   repository holds no hook, setting, index flag or initialised submodule
+#   of a unit outside the group.
 #
 #   The run's directory has two parts. `unit` is what a unit is given: its
 #   tree, HOME and TMPDIR. `runner` is the runner's own: the repository the
@@ -272,9 +296,11 @@
 #   for, never null: the
 #   leg of a per-platform unit, linux for a linux-bound one, the run's for a
 #   neutral one), `class`, `outcome`, `duration_secs`, `reason` (which
-#   stands alone, without the report beside it) and `definition_changed`,
-#   each changed field with both values, null for an unchanged unit. It
-#   holds no unit output.
+#   stands alone, without the report beside it), `definition_changed`,
+#   each changed field with both values, null for an unchanged unit, and
+#   `shared_tree_with`, the id of the unit of its group whose tree, HOME and
+#   TMPDIR it was given, null for a unit given its own. It holds no unit
+#   output.
 #
 #   A record is evidence of what an honest run did. It is not evidence
 #   against a hostile author: the repository the trees are cloned from and
@@ -583,7 +609,8 @@ lci_run_mark "$RUN" || { echo "local-ci: could not mark $RUN as this run's" >&2;
 # runner's own: the pristine repository every unit's tree is cloned from, the
 # units' logs and the tool probes' output. No unit's HOME, TMPDIR or tree is
 # under it, and no container mounts it. $RUN/unit is what a unit is given: its
-# tree, HOME and TMPDIR, made before the unit and removed after it. What the
+# tree, HOME and TMPDIR, made before the unit and removed after it (after
+# the last unit of a group, for a group's units). What the
 # runner decides from (each unit's line, each tool's probe answer) is held in
 # this shell's variables and never read back from a file a unit ran beside.
 RUNNER_DIR="$RUN/runner"
@@ -592,7 +619,7 @@ PRISTINE="$RUNNER_DIR/pristine.git"
 TREE="$UNIT_DIR/tree"
 mkdir "$RUNNER_DIR" "$RUNNER_DIR/logs" "$RUNNER_DIR/tools" \
     || { echo "local-ci: could not make the run's directories under $RUN" >&2; exit 2; }
-# One JSON line per unit, in the order the units were taken.
+# One JSON line per unit, in the order the units were taken (run).
 UNIT_LINES=""
 
 # --- the tested commit, merged ----------------------------------------------------
@@ -881,8 +908,22 @@ EVERY=$(verification_map_select "$EVERY_MAP" '["."]') \
 # The selected units in declaration order: those --unit named, or else every
 # unit without `paths` and every unit the changed paths reach, on the default
 # branch's side or the tested commit's.
+#
+# `group` says which hosted job's checkout a unit shares, or null for a unit
+# that gets a tree of its own. It is set for a unit this run would start (not
+# changed, covered on this platform) whose `run` is one entry of a suite list:
+# the list file, the platform of the hosted job that runs the unit, and every
+# field of the unit but those that name the entry or only bound its own
+# command (id, run, paths, reason, timeout_secs), its class, which the job's
+# platform stands for, and those the runner adds. The job's platform is
+# Linux for a neutral or linux-bound unit, since a job on macOS runs only
+# per-platform units (the drift check's rule 4), and this run's platform for
+# the leg of a per-platform one. Two units with an equal `group` are run by
+# the one job that runs the list on that platform, in one checkout, under
+# the same env, tools, setup, list_setup, container and max_procs, so they
+# share a tree here too.
 SELECTED=$(jq -cn --argjson u "$UNITS" --argjson every "$EVERY" --argjson by "$BY_PATH" \
-        --argjson by_tested "$BY_TESTED_PATH" --arg only "$ONLY" '
+        --argjson by_tested "$BY_TESTED_PATH" --arg only "$ONLY" --arg platform "$PLATFORM" "$LCI_UNITS_DEFS_JQ"'
     def show: if . == null then "absent" else tojson end;
     ($only | split("\n") | map(select(length > 0))) as $named
     | (($by.invocations + $by_tested.invocations) | map(.id)) as $reached
@@ -894,6 +935,13 @@ SELECTED=$(jq -cn --argjson u "$UNITS" --argjson every "$EVERY" --argjson by "$B
        | ($every.invocations[] | select(.id == $unit.id)) as $row
        | {id: $unit.id, class: $unit.class, argv: $row.argv, timeout_secs: $row.timeout_secs, max_procs: $row.max_procs,
           tools: $unit.tools, env: $unit.env, container: $unit.container, setup: $unit.setup,
+          group: (($unit.run | list_ref) as $l
+                  | if ($unit.changed | length) == 0 and $l != null
+                       and ($unit.class != "linux-bound" or $platform == "linux")
+                    then {list: $l.file,
+                          job_platform: (if $unit.class == "per-platform" then $platform else "linux" end),
+                          unit: ($unit | del(.id, .run, .paths, .reason, .timeout_secs, .class, .changed, .tested_paths))}
+                    else null end),
           changed: (if ($unit.changed | length) == 0 then null else $unit.changed end),
           changed_reason: (if ($unit.changed | length) == 0 then ""
                            elif ($unit.changed | any(.field == "coverage entry")) then
@@ -1131,7 +1179,10 @@ fi
 # line answers for and is never null: the leg of a per-platform unit, linux
 # for a linux-bound unit wherever the run is, and the run's platform for a
 # neutral one. The changed fields are those of a unit whose definition the
-# tested commit changes, null for any other.
+# tested commit changes, null for any other. The record's shared_tree_with
+# is SHARED_WITH: the id of the unit whose tree, HOME and TMPDIR this one was
+# given, null for a unit given its own.
+SHARED_WITH=""
 unit_line() {
     local dur=$4 id=$1 answers_for=$PLATFORM line
     case "$2" in
@@ -1142,11 +1193,12 @@ unit_line() {
         # Kept in this shell and not in a file: a unit runs as the same user
         # beside the run's directory, and the record is written from this.
         if ! line=$(jq -cn --arg id "$id" --arg platform "$answers_for" --arg class "$2" --arg outcome "$3" --arg dur "$4" --arg reason "$5" \
-            --argjson changed "${6:-null}" \
+            --argjson changed "${6:-null}" --arg shared "$SHARED_WITH" \
             '{id: $id, platform: $platform, class: $class, outcome: $outcome,
               duration_secs: (if $dur == "-" then null else ($dur | tonumber) end),
               reason: (if $reason == "" then null else $reason end),
-              definition_changed: $changed}'); then
+              definition_changed: $changed,
+              shared_tree_with: (if $shared == "" then null else $shared end)}'); then
             echo "local-ci: could not keep the line of unit $1 for the record" >&2
             exit 2
         fi
@@ -1191,13 +1243,9 @@ start_unit() {
             unit_line "$2" "$3" covered - ""
         else
             run_unit "$i" "$2" "$3"
-            # The unit's directory goes as soon as the unit has ended, so
-            # nothing it left is on disk while the next one runs. A removal
-            # that fails has said so on stderr, and its status is not acted
-            # on here: unit_dir_fresh removes the directory again before the
-            # next unit and leaves that unit not run when it still can't,
-            # which is what keeps a unit out of a directory another left.
-            unit_dir_remove
+            SHARED_WITH=""
+            # The unit's directory is removed by the loop below as soon as
+            # the unit has ended, unless the next unit is of its group.
         fi
         return
     fi
@@ -1320,15 +1368,33 @@ run_unit() {
     # Every field is the one unit_read left, read and checked together.
     argv=("${U_ARGV[@]}")
     log="$RUNNER_DIR/logs/$i.log"
-    # Every unit starts from a clone of its own at the merge commit and from
-    # an empty HOME and TMPDIR, as a hosted job starts from a fresh checkout
-    # on a fresh machine: nothing an earlier unit built, edited or wrote is
-    # there, in the tree or in its repository. The --shared-build directory
-    # is outside the unit's directory and is kept.
-    if ! unit_dir_fresh; then
-        not_run "$shown" "$class" "the unit's own tree, HOME and TMPDIR could not be made, so it was not started"
-        return
+    # A unit starts from a clone of its own at the merge commit and from an
+    # empty HOME and TMPDIR, as a hosted job starts from a fresh checkout on
+    # a fresh machine: nothing an earlier unit built, edited or wrote is
+    # there, in the tree or in its repository. The one exception is a later
+    # unit of a group (see `group` above), which the hosted job runs in the
+    # checkout, HOME and runner temp its earlier units ran in: it is given
+    # the directory the group's unit before it left, and the group's setup,
+    # which the job runs once before the list, has already run there. The
+    # --shared-build directory is outside the unit's directory and is kept.
+    if [ "$SHARE_TREE" = 1 ] && [ -n "$TREE_FOR" ]; then
+        SHARED_WITH=$TREE_FOR
+        echo "local-ci: running $shown in the tree, HOME and TMPDIR of $TREE_FOR, which its hosted job shares between them" >&2
+    else
+        TREE_FOR=""
+        SETUP_STATE=""
+        if ! unit_dir_fresh; then
+            not_run "$shown" "$class" "the unit's own tree, HOME and TMPDIR could not be made, so it was not started"
+            return
+        fi
+        TREE_FOR=$U_ID
     fi
+    # The group's setup failed or could not start before an earlier unit of
+    # it: the hosted job stops there, and this unit is not started either.
+    case "$SETUP_STATE" in
+        ""|ok) ;;
+        *) not_run "$shown" "$class" "$SETUP_STATE"; return ;;
+    esac
     LCI_ENV=("${RUN_ENV[@]}")
     if ! lci_env_overlay "$U_ENV"; then
         not_run "$shown" "$class" "the unit's env could not be read, so it was not started without it"
@@ -1405,10 +1471,13 @@ run_unit() {
     # unit's own clone and under the unit's own environment, in the order the
     # map gives them. What one leaves (a built binary, a tool installed under
     # the unit's HOME) is there for the next and for the unit, and for no
-    # other unit. A setup command that fails leaves the unit not run: the
-    # check never started, so it neither passed nor failed.
+    # unit outside its group. A setup command that fails leaves the unit not run: the
+    # check never started, so it neither passed nor failed. In a group it runs
+    # once, before the group's first unit to get this far; SETUP_STATE keeps
+    # how it ended for the later units: ok, or the reason none of them runs.
     n=0
     word=0
+    [ "$SETUP_STATE" != ok ] || n=${#U_SETUP_LENS[@]}
     while [ "$n" -lt "${#U_SETUP_LENS[@]}" ]; do
         len=${U_SETUP_LENS[$n]}
         setup=()
@@ -1422,7 +1491,8 @@ run_unit() {
         setup_shown=$(printf '%s ' "${setup[@]}" | lci_tree_printable)
         setup_shown=${setup_shown% }
         if [ -z "$image" ] && ! verification_exec_resolve "$TREE" "${setup[0]}" >/dev/null; then
-            not_run "$shown" "$class" "its setup could not start: $(printf '%s' "${setup[0]}" | lci_tree_printable) is not an executable script in the tested tree"
+            SETUP_STATE="its setup could not start: $(printf '%s' "${setup[0]}" | lci_tree_printable) is not an executable script in the tested tree"
+            not_run "$shown" "$class" "$SETUP_STATE"
             return
         fi
         echo "local-ci: running the setup of $shown: $setup_shown" >&2
@@ -1438,7 +1508,8 @@ run_unit() {
             continue
         fi
         CONTAINER=""
-        not_run "$shown" "$class" "its setup failed, so the unit was not started: $setup_shown ($reason)"
+        SETUP_STATE="its setup failed, so the unit was not started: $setup_shown ($reason)"
+        not_run "$shown" "$class" "$SETUP_STATE"
         {
             echo "--- $shown: the last $FAILED_LOG_LINES lines its setup printed"
             tail -n "$FAILED_LOG_LINES" "$setup_log"
@@ -1446,6 +1517,7 @@ run_unit() {
         } >&2
         return
     done
+    SETUP_STATE=ok
 
     echo "local-ci: running $shown" >&2
     unit_exec "$limit" "$maxp" "$log" "$image" "${cmd[@]}" "${argv[@]}"
@@ -1595,8 +1667,80 @@ if [ "$LIST" -eq 0 ]; then
     probe_tools || exit $?
 fi
 
-i=0
-while [ "$i" -lt "$COUNT" ]; do
+# The order the units run in, and which of them share a tree. A group's
+# units (see `group` above) run one after another, in the order they were
+# selected, at the place of its first; every other unit keeps its place.
+# For each place the program prints the unit's index and `-`, or `shared`
+# when the unit runs in the tree the unit before it left, then a closing
+# line. --list starts nothing and keeps the selection's order.
+# shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
+ORDER_JQ='
+[range(0; $s | length)] as $ix
+| (reduce $ix[] as $i ([];
+     if any(.[]; .i == $i) then .
+     else $s[$i].group as $g
+       | if $g == null then . + [{i: $i, shared: false}]
+         else . + [$ix[] | select(. >= $i and $s[.].group == $g) | {i: ., shared: (. != $i)}] end
+     end)) as $order
+| if ($order | map(.i) | sort) == $ix then ($order[] | "\(.i) \(if .shared then "shared" else "-" end)"), "end-of-order"
+  else error("not every selected unit once") end
+'
+EXEC_IDX=()
+EXEC_SHARED=()
+if [ "$LIST" -eq 0 ]; then
+    ORDER=$(jq -rn --argjson s "$SELECTED" "$ORDER_JQ") \
+        || { echo "local-ci: could not order the selected units" >&2; exit 2; }
+    ORDER="$ORDER"$'\n'
+    while [ "${#EXEC_IDX[@]}" -lt "$COUNT" ]; do
+        ROW=${ORDER%%$'\n'*}; ORDER=${ORDER#*$'\n'}
+        ROW_IDX=${ROW%% *}
+        case "$ROW_IDX" in
+            ""|*[!0-9]*) ROW=bad ;;
+        esac
+        case "${ROW#* }" in
+            -) EXEC_SHARED[${#EXEC_SHARED[@]}]=0 ;;
+            shared) EXEC_SHARED[${#EXEC_SHARED[@]}]=1 ;;
+            *) ROW=bad ;;
+        esac
+        EXEC_IDX[${#EXEC_IDX[@]}]=$ROW_IDX
+        if [ "$ROW" = bad ]; then
+            echo "local-ci: could not order the selected units" >&2
+            exit 2
+        fi
+    done
+    if [ "${ORDER%%$'\n'*}" != end-of-order ]; then
+        echo "local-ci: could not order the selected units" >&2
+        exit 2
+    fi
+else
+    while [ "${#EXEC_IDX[@]}" -lt "$COUNT" ]; do
+        EXEC_IDX[${#EXEC_IDX[@]}]=${#EXEC_IDX[@]}
+        EXEC_SHARED[${#EXEC_SHARED[@]}]=0
+    done
+fi
+# The tree on disk, kept for the next unit of its group: the id of the unit
+# it was made for, empty when there is none to share. SETUP_STATE: how the
+# group's setup ended there (see run_unit). SHARE_TREE: whether the unit
+# about to run may take that tree.
+TREE_FOR=""
+SETUP_STATE=""
+SHARE_TREE=0
+
+POS=0
+while [ "$POS" -lt "$COUNT" ]; do
+    i=${EXEC_IDX[$POS]}
+    SHARE_TREE=${EXEC_SHARED[$POS]}
+    POS=$((POS + 1))
+    # The unit's directory goes as soon as the unit has ended, so nothing it
+    # left is on disk while the next one runs, unless the next is of its
+    # group. A removal that fails has said so on stderr, and its status is
+    # not acted on here: unit_dir_fresh removes the directory again before
+    # the next unit and leaves that unit not run when it still can't, which
+    # is what keeps a unit out of a directory another left.
+    KEEP_TREE=0
+    if [ "$POS" -lt "$COUNT" ] && [ "${EXEC_SHARED[$POS]}" = 1 ]; then
+        KEEP_TREE=1
+    fi
     if ! unit_read "$i"; then
         # Nothing of the unit is known, its id and class included, so its
         # line is given its place in the selection.
@@ -1606,30 +1750,33 @@ while [ "$i" -lt "$COUNT" ]; do
             exit 2
         fi
         not_run "selected-unit-$((i + 1))" unknown "$WHY"
-        i=$((i + 1))
-        continue
-    fi
-    ID=$U_ID
-    CLASS=$U_CLASS
-    case "$CLASS" in
-        neutral)
-            start_unit "$i" "$ID" "$CLASS"
-            ;;
-        per-platform)
-            # Two legs: this platform's runs here, and the other's is covered
-            # only by a run there.
-            start_unit "$i" "$ID@$PLATFORM" "$CLASS"
-            not_covered "$ID@$OTHER_PLATFORM" "$CLASS" "the $OTHER_PLATFORM leg is covered only by a run on $OTHER_PLATFORM"
-            ;;
-        *)
-            if [ "$PLATFORM" = linux ]; then
+    else
+        ID=$U_ID
+        CLASS=$U_CLASS
+        case "$CLASS" in
+            neutral)
                 start_unit "$i" "$ID" "$CLASS"
-            else
-                not_covered "$ID" "$CLASS" "a linux-bound unit is covered only by a run on Linux"
-            fi
-            ;;
-    esac
-    i=$((i + 1))
+                ;;
+            per-platform)
+                # Two legs: this platform's runs here, and the other's is
+                # covered only by a run there.
+                start_unit "$i" "$ID@$PLATFORM" "$CLASS"
+                not_covered "$ID@$OTHER_PLATFORM" "$CLASS" "the $OTHER_PLATFORM leg is covered only by a run on $OTHER_PLATFORM"
+                ;;
+            *)
+                if [ "$PLATFORM" = linux ]; then
+                    start_unit "$i" "$ID" "$CLASS"
+                else
+                    not_covered "$ID" "$CLASS" "a linux-bound unit is covered only by a run on Linux"
+                fi
+                ;;
+        esac
+    fi
+    if [ "$LIST" -eq 0 ] && [ "$KEEP_TREE" -eq 0 ]; then
+        unit_dir_remove
+        TREE_FOR=""
+        SETUP_STATE=""
+    fi
 done
 
 if [ "$LIST" -eq 1 ]; then

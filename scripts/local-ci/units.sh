@@ -56,6 +56,15 @@
 #                             unit names is pinned.
 #       local_ci_ok(<side>)   input a `local_ci` section; passes it through
 #                             when `env` and `min_free_gb` are well formed.
+#       list_ref              input a unit's `run`. Output {file, entry} when
+#                             it is one entry of a suite list,
+#                             `scripts/run-suites.sh --list <file> --only
+#                             <entry>` (a leading `./` on the script or the
+#                             file set aside), else null. The form behind
+#                             `bash` is not one. The drift check reads the
+#                             unit as run by the job that runs <file>, and
+#                             scripts/local-ci.sh runs the units of one list
+#                             in one tree, as that job does.
 #       need(<cond>; <msg>), is_int, env_shape, plain
 #                             the helpers the four are written with. `plain`
 #                             is a string with no control character, NUL
@@ -72,6 +81,10 @@ LCI_UNITS_DEFS_JQ='
 def is_int: type == "number" and . == floor;
 def need(cond; msg): if cond then . else error(msg) end;
 def plain: type == "string" and (test("[[:cntrl:]]") | not);
+def list_ref:
+  (if length > 0 then [(.[0] | ltrimstr("./"))] + .[1:] else . end) as $r
+  | if ($r | length) == 5 and $r[0] == "scripts/run-suites.sh" and $r[1] == "--list" and $r[3] == "--only"
+    then {file: ($r[2] | ltrimstr("./")), entry: $r[4]} else null end;
 def env_shape:
   type == "object"
   and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]*$"))

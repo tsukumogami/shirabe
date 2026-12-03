@@ -10,4 +10,4 @@ skills/coordinate/scripts/reconcile-legs.sh	skills/coordinate/scripts/dispatch-w
 skills/work-on/scripts/verification-route.sh	scripts/check-skill.sh	verification-route.sh only names it, as a path whose change closes the hosted-of-record route and as a file it reads at the merge-base with git show; it never runs it
 skills/work-on/scripts/verification-route.sh	scripts/skill-gate.sh	verification-route.sh only names it, as a path whose change closes the hosted-of-record route and as a file it reads at the merge-base with git show; it never runs it
 skills/work-on/scripts/verification-route.sh	skills/work-on/scripts/verification-hosted-coverage_test.sh	verification-route.sh only names it, as a path whose change closes the hosted-of-record route; it never runs it
-scripts/lib/suite-run.sh	scripts/check-skill.sh	suite-run.sh only names it, in SUITE_RUN_PROTECTED, as a path whose change disables suite skipping; it never runs it
+scripts/lib/suite-run.sh	scripts/check-skill.sh	suite-run.sh only names it, in SUITE_RUN_PROTECTED, as a path whose change makes every suite run; it never runs it

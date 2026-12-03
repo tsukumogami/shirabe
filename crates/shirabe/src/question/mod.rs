@@ -2819,15 +2819,23 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
             "answer takes no answer text, on standard input or otherwise: the answer is what the person chose in the prompt",
         ));
     }
-    if run_mode() == RunMode::Unattended {
+    let mode = run_mode();
+    let sid = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
+    // The record koto reads the prompt from, where this command can find it;
+    // `render` reads the same one in an unattended session.
+    let record = session::answer_record();
+    // In a session that reads as unattended, an answer is a person's only
+    // when the record places its call in a turn they typed (below). With no
+    // record to read, no call can be placed, so the command refuses here,
+    // before it asks koto for anything.
+    if mode == RunMode::Unattended && record.is_none() {
         return Err(Failure::refused(
             "run_mode",
-            "this session runs unattended, so no person answered a prompt in it; nothing was recorded",
+            "this session runs unattended and its record can't be read, so no turn shows a person answered a prompt in it; nothing was recorded",
         ));
     }
     let h = History::read(&a.identity)?;
     let (raiser, id) = (h.raiser(), h.id());
-    let sid = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
     let unverifiable = |check: &str, why: &str| {
         let mut f = Failure::new(
             EXIT_KOTO_REFUSED,
@@ -2837,12 +2845,6 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
         f.check = Some(check.to_string());
         f.field = Some("prompt".into());
         f
-    };
-    // The record koto reads the prompt from, where this command can find it.
-    let record = if sid.is_empty() || std::env::var_os("CLAUDE_CONFIG_DIR").is_some() {
-        None
-    } else {
-        answer::account_home().and_then(|home| answer::record_path(&home, &sid))
     };
     let (call, position) = match (&a.call, a.position) {
         (Some(c), Some(p)) => (c.clone(), p as usize),
@@ -2875,6 +2877,28 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
         }
     };
     known.call = Some((call.clone(), position));
+    // The pick is recorded as a person's only when `render` would have put
+    // the prompt to them in the turn the call sits in (the one rule both
+    // read, `session::person_can_answer`), and only from the turn the
+    // session is in now: a call from an earlier turn, even one a person
+    // typed, may hold a pick they have since taken back.
+    if let Err(why) = session::answer_verdict(
+        record.as_deref(),
+        &call,
+        mode,
+        crate::question_guard::DispatchMode::from_process(),
+        crate::question_guard::wall_clock_ms(),
+    ) {
+        let what = match why {
+            session::NotAnswered::NoPerson => "in a turn no person typed (a notification, another session's message, a wake-up, a hook's continuation or a dispatch brief), or one the record can't place",
+            session::NotAnswered::EarlierTurn => "in an earlier turn, not the one the session is in now",
+        };
+        return Err(Failure::refused(
+            "turn",
+            format!("the prompt for {} was answered {what}, so the pick is not recorded as a person's answer and the question stays open; it is presented again when a person types /shirabe:pending", a.identity),
+        )
+        .with("identity", json!(a.identity)));
+    }
     // A reply typed in free text that carries a secret's shape is refused
     // before koto sees it, so no answer entry ever holds a credential's
     // value. The text itself is never printed. A record this command cannot

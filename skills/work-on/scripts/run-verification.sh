@@ -407,9 +407,45 @@
 #    timed-out|supervisor-error|removal-running", "detail": "...", "finished_at": "<UTC
 #    ISO-8601>", "commands": [{"id", "check", "argv", "exit_status",
 #    "duration_secs", "timed_out", "runaway", "not_started", "pgid", "log",
-#    "outcome", "suites", "carried_from"}]}
+#    "outcome", "suites", "carried_from", "local_ci"}]}
 #
-# `carried_from` ({session, head}) is on a carried record only.
+# `carried_from` ({session, head}) is on a carried record only. `local_ci` is
+# on a coverage unit's record only (below).
+#
+# Coverage units. A selected plain row (not an `each` row, not carried) whose
+# id is the id of a unit in the map's `coverage` section is a coverage unit:
+# --start marks it `unit: true` in run.json, and the supervisor runs it
+# through the local runner, scripts/local-ci.sh beside this plugin's skills/
+# (SHIRABE_LOCAL_CI_RUNNER names another program, for tests only), never in
+# the working tree. Before the other commands, every such unit of the run goes
+# to one runner call, `local-ci.sh --commit <head> --unpushed --unit <id>...`,
+# bounded like a command (the run's remaining budget, the largest max_procs of
+# the units, at least 256) and logged to attempts/<n>/local-ci.log. --unpushed
+# because the run comes before the push. The runner's record, named on its
+# `local-ci: record <path>` line, is copied to <head dir>/local-ci.json. Each
+# unit's record then comes from the runner, with `log` the runner's log and
+# `local_ci` {exit (the runner's), outcome (the unit's), reason, record (the
+# copy's path, or null)}:
+#   - exit 0, 1 or 13 with a record: the unit's lines in it (a per-platform
+#     unit has one per leg). A failed line: outcome failed, exit_status the
+#     runner's exit. Passed lines, the rest not covered: passed. Otherwise
+#     (not run because of this host, such as a tool off its pin, a platform
+#     the unit doesn't cover, no container runtime): the unit runs here as
+#     any command does, as it did before units went through the runner, and
+#     its record gets `local_ci: {fallback: <the runner's reasons>}`;
+#   - exit 12 (a conflict with the default branch), 16 (the commit changes a
+#     unit's definition) or 17 (the drift check found the workflows and the
+#     map disagree): every unit of the call failed, exit_status the runner's
+#     exit, since hosted CI would fail the same way;
+#   - the runner stopped at its bound: timed-out-limit, or failed for a
+#     runaway, as a command;
+#   - anything else (the runner missing, exit 2 such as no network to fetch
+#     the default branch, 10, 11, 14, 15, a signal, no readable record, or no
+#     line for the unit): the runner refused for a reason outside the change,
+#     so each such unit runs here as any command does, and its record gets
+#     `local_ci: {fallback: <reason>}`.
+# A unit is never run both ways. The result for the head is reused as any
+# result is (step 2), so the runner runs once per head and merge-base.
 #
 # `id` is the map row's id; `check` names the check the record is: the row id
 # for a plain row, `<row id>:<last argv>` for an `each` row (check-skill's
@@ -1213,6 +1249,136 @@ outcome_of() {
     fi
 }
 
+# unit_record <index> <outcome> <exit status> <local_ci json>: one coverage
+# unit's record, from the runner's run (see the header), written to
+# <dir>/.unit-<index>.json for the loop to take in order. Reads RUN, the
+# runner's VL_ variables and LCI_LOG.
+unit_record() {
+    jq -cn --argjson i "$1" --slurpfile run "$RUN" --arg outcome "$2" --argjson status "$3" \
+        --argjson dur "$VL_DURATION_SECS" --argjson to "$VL_TIMED_OUT" --argjson ra "$VL_RUNAWAY" \
+        --argjson pgid "${VL_PID:-null}" --arg log "$LCI_LOG" --argjson lci "$4" \
+        '$run[0].invocations[$i] as $inv
+         | {id: $inv.id, check: $inv.check, argv: $inv.argv, exit_status: $status, duration_secs: $dur,
+            timed_out: $to, runaway: $ra, not_started: false, pgid: $pgid, log: $log,
+            outcome: $outcome, suites: null, local_ci: $lci}' > "$SUP_DIR/.unit-$1.json"
+}
+
+# run_units <logdir>: run every coverage unit of run.json (an invocation with
+# `unit: true` and no `carried`) through the local runner, in one call, and
+# leave each unit's record, or its fallback reason in .unit-<index>.fallback,
+# for the loop (see the header). Uses the supervisor's sup_start and budget.
+run_units() {
+    local logdir=$1 idx i id runner rc rec lcirec unit outcome reason left maxp mp args ustatus
+    rm -f "$SUP_DIR"/.unit-*
+    idx=$(jq -r '.invocations | to_entries[] | select(.value.unit == true and .value.carried == null) | .key' "$RUN")
+    [ -n "$idx" ] || return 0
+    runner=${SHIRABE_LOCAL_CI_RUNNER:-$LIB_DIR/../../../scripts/local-ci.sh}
+    LCI_LOG="$logdir/local-ci.log"
+    (umask 077 && : > "$LCI_LOG") 2>/dev/null
+    chmod 600 "$LCI_LOG" 2>/dev/null
+    args=(--commit "$HEAD_SHA" --unpushed)
+    maxp=256
+    while IFS= read -r i; do
+        id=$(jq -r --argjson i "$i" '.invocations[$i].id' "$RUN")
+        args+=(--unit "$id")
+        mp=$(jq -r --argjson i "$i" '.invocations[$i].max_procs // 256' "$RUN")
+        case "$mp" in ''|*[!0-9]*) ;; *) [ "$mp" -gt "$maxp" ] && maxp=$mp ;; esac
+    done <<EOF
+$idx
+EOF
+    reason=""
+    left=$((sup_start + budget - $(date +%s)))
+    if [ "$left" -le 0 ]; then
+        return 0
+    elif [ ! -f "$runner" ] || [ ! -x "$runner" ]; then
+        reason="the local runner $runner is not an executable file"
+    else
+        verification_exec "$left" "$maxp" "$LCI_LOG" "$runner" "${args[@]}"
+        rc=$VL_STATUS
+        rec=$(sed -n 's/^local-ci: record //p' "$LCI_LOG" | tail -n 1)
+        lcirec=null
+        if [ -n "$rec" ] && [ -f "$rec" ] \
+            && jq -e '.schema == "shirabe-local-ci-record/v1" and (.units | type) == "array"' "$rec" >/dev/null; then
+            (umask 077 && cp "$rec" "$SUP_DIR/local-ci.json") \
+                && lcirec=$(jq -cn --arg p "$SUP_DIR/local-ci.json" '$p')
+        else
+            rec=""
+        fi
+        if [ "$VL_TIMED_OUT" = true ] || [ "$VL_RUNAWAY" = true ]; then
+            outcome=failed
+            [ "$VL_TIMED_OUT" = true ] && [ "$VL_RUNAWAY" != true ] && outcome=timed-out-limit
+            while IFS= read -r i; do
+                unit_record "$i" "$outcome" "$rc" "$(jq -cn --argjson e "$rc" --argjson r "$lcirec" \
+                    '{exit: $e, outcome: null, reason: "the local runner was stopped", record: $r}')"
+            done <<EOF
+$idx
+EOF
+            return 0
+        fi
+        case "$rc" in
+            12|16|17)
+                case "$rc" in
+                    12) reason="the commit conflicts with the default branch" ;;
+                    16) reason="the commit changes a selected unit's definition" ;;
+                    17) reason="the drift check found the hosted workflows and the map disagree" ;;
+                esac
+                while IFS= read -r i; do
+                    unit_record "$i" failed "$rc" "$(jq -cn --argjson e "$rc" --arg why "$reason" --argjson r "$lcirec" \
+                        '{exit: $e, outcome: null, reason: "the local runner exited \($e): \($why)", record: $r}')"
+                done <<EOF
+$idx
+EOF
+                return 0
+                ;;
+            0|1|13)
+                if [ -z "$rec" ]; then
+                    reason="the local runner exited $rc and left no readable record"
+                fi
+                ;;
+            *) reason="the local runner exited $rc" ;;
+        esac
+    fi
+    while IFS= read -r i; do
+        if [ -n "$reason" ]; then
+            printf '%s\n' "$reason" > "$SUP_DIR/.unit-$i.fallback"
+            continue
+        fi
+        id=$(jq -r --argjson i "$i" '.invocations[$i].id' "$RUN")
+        # A per-platform unit has a line per leg: one failed leg fails it, a
+        # passed one with the rest not covered passes it, and a unit with no
+        # leg passed was not run by the runner on this host.
+        unit=$(jq -c --arg id "$id" '[.units[] | objects | select(.id == $id)] as $u
+            | if ($u | length) == 0 then null
+              elif any($u[]; .outcome == "failed") then {o: "failed", r: ([$u[] | select(.outcome == "failed") | .reason // empty] | join("; "))}
+              elif any($u[]; .outcome == "passed") and all($u[]; .outcome == "passed" or .outcome == "not-covered")
+              then {o: "passed", r: null}
+              else {o: "not-run-here", r: ([$u[] | select(.outcome != "passed") | "\(.outcome): \(.reason // "no reason given")"] | join("; "))}
+              end' "$rec" 2>/dev/null)
+        case "$unit" in
+            ''|null)
+                printf 'the local runner'"'"'s record has no line for unit %s\n' "$id" > "$SUP_DIR/.unit-$i.fallback"
+                continue
+                ;;
+        esac
+        outcome=$(printf '%s' "$unit" | jq -r .o)
+        # A unit the runner could not run on this host runs here as it did
+        # before units went through the runner, so the agent keeps that check;
+        # the runner's reason goes in local_ci.fallback.
+        if [ "$outcome" = not-run-here ]; then
+            printf 'the local runner did not run it on this host: %s\n' "$(printf '%s' "$unit" | jq -r .r)" \
+                > "$SUP_DIR/.unit-$i.fallback"
+            continue
+        fi
+        ustatus=0
+        [ "$outcome" = failed ] && ustatus=$rc
+        unit_record "$i" "$outcome" "$ustatus" "$(printf '%s' "$unit" | jq -c --argjson e "$rc" --argjson r "$lcirec" \
+            '{exit: $e, outcome: .o, reason: .r, record: $r}')"
+    done <<EOF
+$idx
+EOF
+    return 0
+}
+
 supervise() {
     local dir=$1 go=""
     # Held until --start writes `go` on fd 3 (its step 6), so run.json is
@@ -1231,6 +1397,7 @@ supervise() {
     RESULT="$dir/result.json"
     # Globals, not locals: the EXIT trap reads them after the function is gone.
     SUP_LOCK="$dir/lock"
+    SUP_DIR=$dir
     SUP_ENTRIES="$dir/.entries"
     SUP_WRITTEN=0
     : > "$SUP_ENTRIES"
@@ -1242,7 +1409,7 @@ supervise() {
         write_result "$RESULT" "$(jq -cs --arg schema "$RESULT_SCHEMA" --arg head "$HEAD_SHA" --arg mb "$MB" --arg fin "$(now_iso)" \
             '{schema: $schema, head: $head, merge_base: $mb, status: "supervisor-error",
               detail: "the supervisor stopped before every command ran", finished_at: $fin, commands: .}' "$SUP_ENTRIES")"
-        rm -f "$SUP_LOCK" "$SUP_ENTRIES"
+        rm -f "$SUP_LOCK" "$SUP_ENTRIES" "$SUP_DIR"/.unit-*
     }
     trap finish EXIT
     # A signal that stops the supervisor stops the running command too. The
@@ -1259,7 +1426,7 @@ supervise() {
     verification_exec_probe_scope
 
     local n i id safe limit maxp prog log pid status timed_out runaway carried vbase
-    local budget sup_start left capped=0 over=0 stopped="" sumf form suites outcome attempt logdir
+    local budget sup_start left capped=0 over=0 stopped="" sumf form suites outcome attempt logdir fallback
     # The attempt's folder holds its logs; a run.json without one (written
     # before attempt folders) keeps them in the head directory.
     logdir=$dir
@@ -1300,6 +1467,9 @@ supervise() {
             live_removals "$bodir"
         done
     fi
+    # The coverage units, all in one call of the local runner, before the
+    # commands that run here.
+    run_units "$logdir"
     n=$(jq '.invocations | length' "$RUN")
     i=0
     while [ "$i" -lt "$n" ]; do
@@ -1311,6 +1481,15 @@ supervise() {
             printf '%s\n' "$carried" >> "$SUP_ENTRIES"
             i=$((i + 1)); continue
         fi
+        # A coverage unit the runner answered for: its record, and nothing
+        # runs here. One the runner could not answer for runs below, with the
+        # reason in its record's local_ci.fallback.
+        if [ -f "$dir/.unit-$i.json" ]; then
+            cat "$dir/.unit-$i.json" >> "$SUP_ENTRIES"
+            i=$((i + 1)); continue
+        fi
+        fallback=""
+        [ -f "$dir/.unit-$i.fallback" ] && fallback=$(cat "$dir/.unit-$i.fallback")
         vbase=$(jq -r --argjson i "$i" '.invocations[$i].verify_base // empty' "$RUN")
         limit=$(jq -r --argjson i "$i" '.invocations[$i].timeout_secs' "$RUN")
         # The run's budget caps each command's own deadline.
@@ -1337,10 +1516,11 @@ supervise() {
         rm -f "$sumf"
         form=$(jq -r --argjson i "$i" '.invocations[$i].timeout_form // empty' "$RUN")
         if ! prog=$(verification_exec_resolve "$ROOT" "${argv[0]}"); then
-            jq -cn --arg id "$id" --argjson i "$i" --slurpfile run "$RUN" --arg log "$log" \
+            jq -cn --arg id "$id" --argjson i "$i" --slurpfile run "$RUN" --arg log "$log" --arg fb "$fallback" \
                 '{id: $id, check: $run[0].invocations[$i].check, argv: $run[0].invocations[$i].argv, exit_status: null, duration_secs: 0,
                   timed_out: false, runaway: false, not_started: true, pgid: null, log: $log,
-                  outcome: "failed", suites: null}' >> "$SUP_ENTRIES"
+                  outcome: "failed", suites: null}
+                 + (if $fb == "" then {} else {local_ci: {fallback: $fb}} end)' >> "$SUP_ENTRIES"
             echo "not started: [${argv[0]}] is not an executable program" > "$log"
             i=$((i + 1)); continue
         fi
@@ -1362,10 +1542,11 @@ supervise() {
         outcome=$(outcome_of "$status" "$timed_out" "$runaway" "$suites" "$form" "$log")
         jq -cn --arg id "$id" --argjson i "$i" --slurpfile run "$RUN" --argjson status "$status" \
             --argjson dur "$VL_DURATION_SECS" --argjson to "$timed_out" --argjson ra "$runaway" \
-            --argjson pgid "$pid" --arg log "$log" --arg outcome "$outcome" --argjson suites "$suites" \
+            --argjson pgid "$pid" --arg log "$log" --arg outcome "$outcome" --argjson suites "$suites" --arg fb "$fallback" \
             '{id: $id, check: $run[0].invocations[$i].check, argv: $run[0].invocations[$i].argv, exit_status: $status, duration_secs: $dur,
               timed_out: $to, runaway: $ra, not_started: false, pgid: $pgid, log: $log,
-              outcome: $outcome, suites: $suites}' >> "$SUP_ENTRIES"
+              outcome: $outcome, suites: $suites}
+             + (if $fb == "" then {} else {local_ci: {fallback: $fb}} end)' >> "$SUP_ENTRIES"
         i=$((i + 1))
         if [ "$timed_out" = true ] && [ "$capped" -eq 1 ]; then
             over=1; stopped=$id; break
@@ -1380,15 +1561,26 @@ supervise() {
         # A carried check after the stop needs no time: its record is kept,
         # and only the checks that would have run are counted as not started.
         jq -c --argjson i "$i" '.invocations[$i:][] | .carried // empty' "$RUN" >> "$SUP_ENTRIES"
-        left_ids=$(jq -r --argjson i "$i" '[.invocations[$i:][] | select(.carried == null) | .id] | join(", ")' "$RUN")
-        [ -n "$left_ids" ] && detail="$detail; $(jq -r --argjson i "$i" '[.invocations[$i:][] | select(.carried == null)] | length' "$RUN") later command(s) were not started: $left_ids"
+        # So is a coverage unit's the runner already answered for.
+        local k=$i unitdone=","
+        while [ "$k" -lt "$n" ]; do
+            if [ -f "$dir/.unit-$k.json" ]; then
+                cat "$dir/.unit-$k.json" >> "$SUP_ENTRIES"
+                unitdone="$unitdone$k,"
+            fi
+            k=$((k + 1))
+        done
+        left_ids=$(jq -r --argjson i "$i" --arg done "$unitdone" '[.invocations | to_entries | .[$i:][]
+            | .key as $k | select(.value.carried == null and ($done | contains(",\($k),") | not)) | .value.id] | join(", ")' "$RUN")
+        [ -n "$left_ids" ] && detail="$detail; $(jq -r --argjson i "$i" --arg done "$unitdone" '[.invocations | to_entries | .[$i:][]
+            | .key as $k | select(.value.carried == null and ($done | contains(",\($k),") | not))] | length' "$RUN") later command(s) were not started: $left_ids"
     fi
     write_result "$RESULT" "$(jq -cs --arg schema "$RESULT_SCHEMA" --arg head "$HEAD_SHA" --arg mb "$MB" \
         --arg status "$final" --arg detail "$detail" --arg fin "$(now_iso)" \
         '{schema: $schema, head: $head, merge_base: $mb, status: $status, detail: $detail, finished_at: $fin,
           commands: .}' "$SUP_ENTRIES")" \
         && SUP_WRITTEN=1
-    rm -f "$SUP_LOCK" "$SUP_ENTRIES"
+    rm -f "$SUP_LOCK" "$SUP_ENTRIES" "$dir"/.unit-*
     exit 0
 }
 
@@ -2779,7 +2971,17 @@ INVOCATIONS=$(printf '%s' "$SELECTION" | jq -c '.invocations') || die "could not
 
 carry
 
-# 5c. Under a hosted plan for this head and merge-base, a command placed on a
+# 5c. Coverage units (see the header): a plain row whose id is a unit of the
+#     map's `coverage` section, not carried, is marked `unit: true`, and the
+#     supervisor runs it through the local runner instead of here.
+COVERAGE_IDS=$(printf '%s' "$MAP_JSON" | jq -c '[(.coverage // []) | if type == "array" then .[] else empty end
+    | objects | .id | strings]' 2>/dev/null) || COVERAGE_IDS='[]'
+INVOCATIONS=$(printf '%s' "$INVOCATIONS" | jq -c --argjson units "$COVERAGE_IDS" \
+    'map(.id as $i | if .carried == null and .check == $i and ($units | index([$i])) != null
+                     then . + {unit: true} else . end)') \
+    || die "could not mark the coverage units"
+
+# 5d. Under a hosted plan for this head and merge-base, a command placed on a
 #     hosted job runs there and not here: only the local_only ones start (a
 #     carried one still writes its record). A plan with no local_only command
 #     never sends the run here, so an empty set runs everything, as before.
