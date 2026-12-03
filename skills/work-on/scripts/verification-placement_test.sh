@@ -242,7 +242,7 @@ else
         "$(recq '.placements[] | select(.check == "cargo-test-host-shell") | {check, place, job} | tojson')"
     # The map's default selects plan-to-tasks and run-cascade with cargo test.
     # No coverage unit names either, and a pull request touching only a Rust
-    # file doesn't start run-cascade's list entry (its paths are skills/**),
+    # file doesn't start run-cascade's list entry (none of its paths is under crates/),
     # so both stay here: the plan is hosted-ci with those two local (exit 1),
     # and nothing it starts here is cargo.
     eq "clone: --plan resolves hosted-ci with local-only commands (exit 1)" "1 hosted-ci" "$RC $(recq .resolution)"

@@ -935,7 +935,9 @@ no longer has. Without the coverage reader (no mikefarah yq v4, or a workflow it
 read), only the workflow file is checked: a missing one holds the run the same way, and a
 present one keeps the command on its twin, the placement's reason saying its job wasn't
 checked. Nothing checks that job later: `--twins` at `ci_monitor` re-reads only the map
-row and the workflow file.
+row and the workflow file. When not even the workflow files can be listed, the command is
+placed `local_only`. Only a row's first `hosted` entry is checked, the one placement puts
+the command on, so a row whose first entry is gone holds even when a later one is there.
 
 An inferred twin is found through the coverage reader (`scripts/ci-coverage-lib.sh`), run
 over the whole tree at the head so that it reads the suite lists and scripts the
@@ -994,7 +996,9 @@ malformed resolves the run `local`, naming the row.
   is not at the head: <check>: <workflow>/<job>`, one a missing twin, joined by `; `. No
   edge leaves on it but a `plan_status: blocked` submission, so the run waits at
   `verification_plan` for the map or the workflows to agree on the default branch;
-  `--resolved` reads it as not hosted.
+  `--resolved` reads it as not hosted. A twin lost later, while the run waits at
+  `ci_monitor`, doesn't hold: `--twins` sends the run back to local verification
+  (`verification_twin_gone`), and the plan then resolves local before it checks twins.
 
 A hosted resolution writes its own deferral reason, `hosted twins cover every selected
 command`, where a `hosted-ci` run writes its stated one, so the pull request body's record

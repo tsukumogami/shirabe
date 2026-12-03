@@ -169,10 +169,12 @@
 #         - `local_only`: its map row says `local_only: true`;
 #         - `unit`: its row names coverage units (`units`), or its argv is
 #           a coverage unit's `run`; placed on its declared twin, else on a
-#           pull-request job that runs every one of its units' `run` argvs;
+#           pull-request job that runs every one of its units' `run` argvs,
+#           directly or through the suite list the unit is an entry of;
 #         - `hosted`: on its declared twin (the row's `hosted`), else on an
 #           inferred one, a pull-request job of the tree at HEAD that runs
-#           exactly its argv, or runs the suite list a unit is an entry of
+#           exactly its argv (a row that runs a suite list itself, with no
+#           coverage unit, isn't found through the list and stays local)
 #           (ci-argv-jobs.sh says which jobs count: Linux or macOS on a pull
 #           request, no `if` but the pull_request event, no reusable
 #           workflow);
@@ -2260,10 +2262,15 @@ place_twin_files() {
 # read), only the workflow file is checked: a missing one still holds, and a
 # present one keeps its command on the twin, the reason saying its job wasn't
 # checked. Nothing checks that job later: ci_monitor's --twins re-reads only
-# the map row and the workflow file. Returns 1, the reason
+# the map row and the workflow file. When not even the files can be listed,
+# a command on a declared twin is placed local_only. Only a row's first
+# `hosted` entry is checked, the one placement uses. A held plan's
+# placements keep the twin they name, for the record's reader to see which
+# one is missing; they place nothing, since a held run never leaves
+# verification_plan. Returns 1, the reason
 # in PLACE_WHY, for a map whose units or local_only can't be read.
 plan_place() {
-    local pre bad targets twins found checked
+    local pre bad targets twins found checked twin_why=""
     PLAN_PLACEMENTS="[]"
     PLAN_HELD=""
     PLACE_WHY=""
@@ -2293,16 +2300,16 @@ plan_place() {
         else
             echo "run-verification: placement: $PLACE_WHY; a command without a twin found at the head stays local" >&2
             checked=$(place_twin_files "$twins") \
-                || { checked=null; PLACE_WHY="the workflow files at the head could not be listed"; }
+                || { checked=null; twin_why="the workflow files at the head could not be listed"; }
         fi
     fi
     PLAN_HELD=$(jq -r '[.[]? | select(.present == false) | "\(.key): \(.workflow)/\(.job)"] | join("; ")' <<<"$checked") \
         || { PLACE_WHY="the declared twins could not be checked"; return 1; }
-    PLAN_PLACEMENTS=$(jq -c --argjson found "$found" --argjson checked "$checked" --arg why "$PLACE_WHY" '[.[]
+    PLAN_PLACEMENTS=$(jq -c --argjson found "$found" --argjson checked "$checked" --arg why "$PLACE_WHY" --arg twhy "$twin_why" '[.[]
         | . as $p
         | if .twin == "declared" and $checked == null then
             {check, place: "local_only", units, job: null,
-             reason: "its declared twin \(.job) could not be checked at the head: \($why)"}
+             reason: "its declared twin \(.job) could not be checked at the head: \($twhy)"}
           elif .twin == "declared" and any($checked[]; .key == $p.check and .present == false) then
             . + {reason: "its declared twin \(.job) is not at the head, so the run holds"}
           elif .twin == "declared" and any($checked[]; .key == $p.check and .present == null) then

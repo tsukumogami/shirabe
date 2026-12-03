@@ -6,10 +6,12 @@
 # run-verification.sh sources it; run as a command, it answers the same
 # questions as subcommands (Usage, below). It reads a ref's workflows through the coverage reader
 # (scripts/ci-coverage-lib.sh: ccov_map_load, ccov_workflows_load,
-# ccov_model) and answers one question: for each command, given as the argv
+# ccov_model) and answers two questions: for each command, given as the argv
 # a step must run, which jobs of a pull request against the default branch run
-# exactly that argv. It is kept apart from run-verification.sh, and small, so
-# it can move into the coverage library as is.
+# that argv, as a step's own or through a suite list the step runs (`jobs`);
+# and whether each declared twin's workflow and job are in the ref (`twins`).
+# It is kept apart from run-verification.sh, and small, so it can move into
+# the coverage library as is.
 #
 # A job runs a command for a pull request when all of these hold:
 #   - its workflow is started by the pull request itself (`pull_request`, or
@@ -56,6 +58,9 @@
 #     its paths are
 #     `*` or a changed path matches one of them as the runner's `case` does
 #     (`*` crossing `/`; a pattern with `[` is read as matching nothing).
+#     SUITE_SLICE is the only env guard here: a step that pins SUITE_EVENT
+#     to anything but `pr` isn't read, and the map's drift check is what
+#     holds the SUITE_EVENT a list step of a unit sets to `pr` (references/verification-map.md, the coverage drift check).
 # Anything else is no twin. The lookup only ever finds fewer jobs than run:
 # a command it finds no job for runs locally, so a doubt costs a local run,
 # never a skipped check.
@@ -247,7 +252,9 @@ ciaj_model() (
     mkdir -p "$out/root" || { echo "ci-argv-jobs: could not create $out/root" >&2; exit 2; }
     # The whole tree at the ref, as the reader reads a checkout: it finds a
     # step's script in it and joins a step that runs a suite list to the
-    # list's units through the list file.
+    # list's units through the list file. git archive honours the tree's
+    # .gitattributes: a path marked export-ignore is left out, so a workflow
+    # under it reads as not a file below.
     git -C "$root" archive --format=tar -o "$out/tree.tar" "$ref" \
         || { echo "ci-argv-jobs: could not read the tree at $ref" >&2; exit 2; }
     tar -xf "$out/tree.tar" -C "$out/root" \
@@ -262,7 +269,7 @@ ciaj_model() (
             *) continue ;;
         esac
         case "${wf#.github/workflows/}" in */*) continue ;; esac
-        [ -f "$out/root/$wf" ] || { echo "ci-argv-jobs: $wf at $ref is not a file" >&2; exit 2; }
+        [ -f "$out/root/$wf" ] || { echo "ci-argv-jobs: $wf at $ref is not a file in git archive's tree (export-ignore in .gitattributes?)" >&2; exit 2; }
         files="$files$out/root/$wf"$'\n'
     done <<EOF
 $names
