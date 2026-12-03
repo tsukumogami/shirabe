@@ -15,12 +15,15 @@ name: Check skill gate
 # checks a skill, every slice included, and skill-gate.sh finds that build,
 # or makes it, before script-cases.py --all, so a leg that checks no skill
 # runs the cases against the tree's shirabe too. The Linux legs run it under bash 5,
-# the macOS legs as the skill-gate floor suite on bash 3.2.
+# the macOS legs as the skill-gate floor suite on bash 3.2. On a pull request
+# the two jobs get their macOS legs only when skill-changes finds the pull
+# request ready and changing skills/**; a push to main always gets them.
 #
 # test-check-skill runs the suites of check-skill.sh and skill-gate.sh, which
 # build throwaway skills and repositories with stand-in shirabe, koto, claude,
-# check-skill.sh and script-cases.py, and test-evals-shape runs the shape
-# checker's suite. None of the three needs a model or a secret.
+# check-skill.sh and script-cases.py. The shape checker's suite runs in the
+# build-and-test job, as the test-evals-shape entry of
+# scripts/ci/build-and-test.list. None of them needs a model or a secret.
 #
 # Read-only: the jobs run shell from the pull request's own tree, as the
 # other script-suite workflows do, so the token gets nothing it could write
@@ -31,7 +34,8 @@ name: Check skill gate
 on:
   # The two paths lists below must match; edit both together.
   pull_request:
-    # ready_for_review runs the macOS leg a draft skipped.
+    # ready_for_review runs the skill-gate macOS legs a draft skipped, when
+    # the pull request changes skills/**.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'scripts/check-skill.sh'
@@ -44,7 +48,7 @@ on:
       # ... through this script, which holds the comparison.
       - 'scripts/check-cost-rows.sh'
       - '.github/workflows/check-skill-gate.yml'
-      # test-evals-shape installs koto from the manifest and checks the floor.
+      # Every job here installs koto from the manifest and checks the floor.
       - '.tsuku.toml'
       - 'scripts/assert-koto-floor.sh'
       # The macOS leg reaches bash 3.2 through the runner, so a change to it
@@ -93,12 +97,53 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Whether this run's skill-gate jobs get their macOS legs. Hosted macOS
+  # runners are scarce, so a pull request starts no macOS job but one: the
+  # skill-gate slice, on a ready pull request that changes skills/**, since
+  # that is the gate a skill change has to pass. Every other macOS leg runs
+  # on the push to main and in macos-floor.yml before a release. The output
+  # is true only for such a pull request; skill-gate-suites and skill-gate
+  # read it in their os line, and a push gets both legs whatever it says.
+  # On a pull request the checkout is the merge commit of the pull request
+  # into the base branch's tip, and two deep, so HEAD^1..HEAD is the pull
+  # request's whole change set, every commit of it, the same diff the gate's
+  # own base step takes. A failed diff fails this job, and the jobs that need
+  # it are skipped rather than run on a guess. On any other event the job only
+  # sets its output, with no checkout and no git, so it can't fail and take
+  # the push's macOS legs down with it.
+  skill-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.pick.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+
+      - name: Pick the platforms
+        id: pick
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          macos=false
+          if [ "$EVENT_NAME" = pull_request ] && [ "$DRAFT" != true ]; then
+            changed=$(git diff --name-only HEAD^1 HEAD -- skills/)
+            if [ -n "$changed" ]; then
+              macos=true
+            fi
+          fi
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+
   test-check-skill:
     strategy:
       matrix:
-        # No macOS leg while the pull request is a draft (shirabe#1300);
+        # No macOS leg on any pull request run, draft or ready: hosted macOS
+        # runners are scarce, so macOS runs after merge, on the push to main
+        # where this workflow has one and in macos-floor.yml before a release.
         # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -106,7 +151,7 @@ jobs:
       # The real-tree copy's hand-off case runs deliver's case 34, which needs
       # koto with --koto-leg; the suite fails rather than skips without it.
       - name: Install tsuku
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
 
       - name: Install koto
         env:
@@ -148,12 +193,14 @@ jobs:
   # a change to one belongs in both (check-macos-floor-setup.sh fails the
   # macOS legs' setups drifting apart).
   skill-gate-suites:
+    needs: skill-changes
     strategy:
       fail-fast: false
       matrix:
-        # No macOS leg while the pull request is a draft (shirabe#1300);
+        # A macOS leg on a pull request only when skill-changes says so (a
+        # ready pull request that changes skills/**); always on a push.
         # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && needs.skill-changes.outputs.macos != 'true' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
         slice: [1, 2, 3, 4]
     env:
       SUITE_SLICE: ${{ matrix.slice }}/4
@@ -169,7 +216,7 @@ jobs:
       # check-skill.sh compiles each skill's templates with koto, and the
       # script cases attach templates with it.
       - name: Install tsuku
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
 
       - name: Install koto
         env:
@@ -223,12 +270,13 @@ jobs:
   # takes no job-level if: and no continue-on-error;
   # scripts/check-suite-slices.sh fails the workflow that gives it either.
   skill-gate:
-    needs: skill-gate-suites
+    needs: [skill-changes, skill-gate-suites]
     strategy:
       matrix:
-        # No macOS leg while the pull request is a draft (shirabe#1300);
+        # A macOS leg on a pull request only when skill-changes says so (a
+        # ready pull request that changes skills/**); always on a push.
         # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && needs.skill-changes.outputs.macos != 'true' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     env:
       SKILL_GATE_PART: checks
     runs-on: ${{ matrix.os }}
@@ -242,7 +290,7 @@ jobs:
       # check-skill.sh compiles each skill's templates with koto, and the
       # script cases attach templates with it.
       - name: Install tsuku
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
 
       - name: Install koto
         env:
@@ -286,36 +334,8 @@ jobs:
         if: runner.os == 'macOS'
         run: scripts/check-bash-floor.sh --backend system skill-gate
 
-  # The shape checker's own suite: the tier-2 release-subset rule (every
-  # tier-2 scenario names a behaviour, one release scenario per behaviour).
-  # The checker reads templates as text and every case runs with koto off
-  # PATH, but one case runs the checker again with koto on PATH and compares
-  # the verdicts; it fails rather than skips without koto, so the job installs
-  # koto and checks it against the floor first.
-  test-evals-shape:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
-
-      - name: Install tsuku
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
-
-      - name: Install koto
-        env:
-          TSUKU_TELEMETRY: "0"
-          # tsuku install calls the GitHub API; the token keeps shared runners
-          # from hitting the unauthenticated rate limit.
-          GITHUB_TOKEN: ${{ github.token }}
-        run: tsuku install -y
-
-      - name: Assert koto meets the floor
-        run: |
-          command -v koto
-          bash scripts/assert-koto-floor.sh
-
-      - name: Run check-evals-shape tests
-        run: python3 scripts/lib/check-evals-shape_test.py
+  # The shape checker's own suite (scripts/lib/check-evals-shape_test.py: the
+  # tier-2 release-subset rule, and one case that runs the checker again with
+  # koto on PATH and compares the verdicts) is the test-evals-shape entry of
+  # scripts/ci/build-and-test.list, which the build-and-test job runs with
+  # the newest koto installed and checked against the floor.

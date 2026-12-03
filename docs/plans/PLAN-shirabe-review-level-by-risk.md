@@ -267,48 +267,48 @@ Docs coverage for the user-visible surface rides with the issues that change it.
 
 *Shipping order and interim guard*
 
-- [ ] The smaller document juries ship only together with the land-step change that accepts them: at the head, `git diff --name-only $(git merge-base origin/main HEAD) HEAD` lists `phase-4-validate.md` (brief), `phase-6-final-review.md` (design), `panel-evidence.sh` and `land-check.sh` together, so no coordinated design or brief round is refused `too-few-seats` because of the jury change.
-- [ ] Code rounds keep the three-seat minimum until <<ISSUE:7>>: in `land-check_test.sh` a one-seat `"level": "light"` round, two-seat `standard` and `full` rounds and a two-seat round with no `level` each end `unready` with `coord/land.json` reason `too-few-seats`; a three-seat all-pass `light` round gets past step 4 as today.
+- [x] The smaller document juries ship only together with the land-step change that accepts them: at the head, `git diff --name-only $(git merge-base origin/main HEAD) HEAD` lists `phase-4-validate.md` (brief), `phase-6-final-review.md` (design), `panel-evidence.sh` and `land-check.sh` together, so no coordinated design or brief round is refused `too-few-seats` because of the jury change.
+- [x] Code rounds keep the three-seat minimum until <<ISSUE:7>>: in `land-check_test.sh` a one-seat `"level": "light"` round, two-seat `standard` and `full` rounds and a two-seat round with no `level` each end `unready` with `coord/land.json` reason `too-few-seats`; a three-seat all-pass `light` round gets past step 4 as today.
 
 *panel-evidence.sh*
 
-- [ ] `panel-evidence.sh --round` accepts an optional string `level` and returns it in the `ok` output: a two-seat `"level": "jury:design"` round prints `status: ok`, `count: 2`, `level: "jury:design"`. A round with no `level` parses as before and the existing `panel-evidence_test.sh` cases pass unchanged.
-- [ ] A non-string `level` is `malformed`. A two-seat round with an unknown jury such as `jury:plan` never lands: it ends `unready`, and `land-check_test.sh` pins whether as `malformed:<rule>` or `too-few-seats`.
-- [ ] The jury-size table (`jury:design` 2, `jury:brief` 1, `jury:prd` 3) lives in `panel-evidence.sh`, and `land-check.sh` reads its minimum from there.
+- [x] `panel-evidence.sh --round` accepts an optional string `level` and returns it in the `ok` output: a two-seat `"level": "jury:design"` round prints `status: ok`, `count: 2`, `level: "jury:design"`. A round with no `level` parses as before and the existing `panel-evidence_test.sh` cases pass unchanged.
+- [x] A non-string `level` is `malformed`. A two-seat round with an unknown jury such as `jury:plan` never lands: it ends `unready`, and `land-check_test.sh` pins whether as `malformed:<rule>` or `too-few-seats`.
+- [x] The jury-size table (`jury:design` 2, `jury:brief` 1, `jury:prd` 3) lives in `panel-evidence.sh`, and `land-check.sh` reads its minimum from there.
 
 *land-check.sh step 4*
 
-- [ ] A two-seat all-pass `jury:design` round changing only `docs/designs/DESIGN-foo.md` reaches the freshness check (case-folded matching). A one-seat `jury:brief` round on `docs/briefs/BRIEF-foo.md` and a three-seat `jury:prd` round on `docs/prds/PRD-foo.md` pass step 4; a two-seat `jury:prd` round and a one-seat `jury:design` round are `unready too-few-seats`.
-- [ ] Each of these is `unready` with `coord/land.json` reason `level-mismatch` and token `unready <pr> <sha>`: a `jury:design` round that also changes `scripts/foo.sh`; a `jury:brief` round changing `docs/designs/DESIGN-foo.md`; a `jury:brief` round whose `BRIEF-foo.md` is a symlink (mode `120000`); a `jury:design` round renaming `DESIGN-a.md` to `DESIGN-b.md`; a `jury:design` round whose design document only changes mode. A GitHub read that can't tell these apart and fails exits 2.
-- [ ] `coord/land.json`'s `evidence` carries a document round's `level`, and `land-check.sh`'s header names the document minimum and `level-mismatch` beside `too-few-seats` and `not-unanimous`.
+- [x] A two-seat all-pass `jury:design` round changing only `docs/designs/DESIGN-foo.md` reaches the freshness check (case-folded matching). A one-seat `jury:brief` round on `docs/briefs/BRIEF-foo.md` and a three-seat `jury:prd` round on `docs/prds/PRD-foo.md` pass step 4; a two-seat `jury:prd` round and a one-seat `jury:design` round are `unready too-few-seats`.
+- [x] Each of these is `unready` with `coord/land.json` reason `level-mismatch` and token `unready <pr> <sha>`: a `jury:design` round that also changes `scripts/foo.sh`; a `jury:brief` round changing `docs/designs/DESIGN-foo.md`; a `jury:brief` round whose `BRIEF-foo.md` is a symlink (mode `120000`); a `jury:design` round renaming `DESIGN-a.md` to `DESIGN-b.md`; a `jury:design` round whose design document only changes mode. A GitHub read that can't tell these apart and fails exits 2.
+- [x] `coord/land.json`'s `evidence` carries a document round's `level`, and `land-check.sh`'s header names the document minimum and `level-mismatch` beside `too-few-seats` and `not-unanimous`.
 
 *Brief jury*
 
-- [ ] `skills/brief/references/phases/phase-4-validate.md` spawns one content-quality reviewer and announces `review-events.sh round-started ... --seat-count 1`. Its prompt carries rs-029, rs-030, rs-012, rs-031 and the writing-style `judgment_only` items.
-- [ ] Phase 4's resume check treats the jury as run when `research/phase4_content-quality.md` exists, also when an older `research/phase4_structural-format.md` key is present. `grep -rn structural-format skills/brief` prints nothing.
+- [x] `skills/brief/references/phases/phase-4-validate.md` spawns one content-quality reviewer and announces `review-events.sh round-started ... --seat-count 1`. Its prompt carries rs-029, rs-030, rs-012, rs-031 and the writing-style `judgment_only` items.
+- [x] Phase 4's resume check treats the jury as run when `research/phase4_content-quality.md` exists, also when an older `research/phase4_structural-format.md` key is present. `grep -rn structural-format skills/brief` prints nothing.
 
 *Design Phases 5 and 6*
 
-- [ ] `phase-5-security.md` launches no agent, writes Security Considerations inline against rs-051 to rs-054, keeps its three outcomes and still stores `research/phase5_security.md`, so the Resume Check and the resume row in `skills/design/SKILL.md` are unchanged.
-- [ ] `phase-6-final-review.md` runs architecture and security with `--seat-count 2`, its serial fallback names two files and 6.2's table has two rows; the architecture prompt gains a sixth question, rs-057, for altitude and context-aware sections. `grep -rn structural-format skills/design` prints nothing, and `SKILL.md` and the evals describe the inline Phase 5 and the two-seat jury.
+- [x] `phase-5-security.md` launches no agent, writes Security Considerations inline against rs-051 to rs-054, keeps its three outcomes and still stores `research/phase5_security.md`, so the Resume Check and the resume row in `skills/design/SKILL.md` are unchanged.
+- [x] `phase-6-final-review.md` runs architecture and security with `--seat-count 2`, its serial fallback names two files and 6.2's table has two rows; the architecture prompt gains a sixth question, rs-057, for altitude and context-aware sections. `grep -rn structural-format skills/design` prints nothing, and `SKILL.md` and the evals describe the inline Phase 5 and the two-seat jury.
 
 *Warn-stage document checks and the registry*
 
-- [ ] rs-056 is held by the warn-stage `design/frontmatter-order` check (FC24), extended if it misses the shape the item asks about, and its registry entry names that check in `held_by`. A design fixture with frontmatter keys out of order gets an FC24 notice from `shirabe validate` and the same exit status as without it; the same design in order gets no notice.
-- [ ] rs-058 becomes a warn-stage check: `design-format.md` documents a length budget per section, a fixture section more than 50% over budget gets a notice naming it with the exit status unchanged, and at or under budget gets none.
-- [ ] Each registry entry for rs-055 to rs-058, rs-012 and rs-026 to rs-032 points at wording that exists or follows the retirement rule, rs-057 and the folded brief items name the seat that judges them, and `scripts/check-rule-registry.sh` exits 0.
+- [x] rs-056 is held by the warn-stage `design/frontmatter-order` check (FC24), extended if it misses the shape the item asks about, and its registry entry names that check in `held_by`. A design fixture with frontmatter keys out of order gets an FC24 notice from `shirabe validate` and the same exit status as without it; the same design in order gets no notice.
+- [x] rs-058 becomes a warn-stage check: `design-format.md` documents a length budget per section, a fixture section more than 50% over budget gets a notice naming it with the exit status unchanged, and at or under budget gets none.
+- [x] Each registry entry for rs-055 to rs-058, rs-012 and rs-026 to rs-032 points at wording that exists or follows the retirement rule, rs-057 and the folded brief items name the seat that judges them, and `scripts/check-rule-registry.sh` exits 0.
 
 *Compat table and checks*
 
-- [ ] The `gate_scripts` digest in `skills/coordinate/koto-templates/coordinate.compat.json` is re-recorded from `scripts/check-template-compat.sh --template skills/coordinate/koto-templates/coordinate.md --print` after the last merge into this branch touching a file `--list` prints (`land-check.sh`, `board-lib.sh`, `panel-evidence.sh` among them); the check exits 0 at the head and `compat` isn't raised.
-- [ ] `verification-checklist.md` shows a `"level": "jury:<skill>"` round, the jury minimums and the document-kind rule, and keeps "at least three seats" for code rounds. `review-round_test.sh` stores a `jury:design` round and finds `level` in `review_round.json`.
-- [ ] `panel-evidence_test.sh`, `land-check_test.sh` and `review-round_test.sh` pass, and `scripts/check-skill.sh --changed` exits 0 for `brief`, `design` and `coordinate`.
+- [x] The `gate_scripts` digest in `skills/coordinate/koto-templates/coordinate.compat.json` is re-recorded from `scripts/check-template-compat.sh --template skills/coordinate/koto-templates/coordinate.md --print` after the last merge into this branch touching a file `--list` prints (`land-check.sh`, `board-lib.sh`, `panel-evidence.sh` among them); the check exits 0 at the head and `compat` isn't raised.
+- [x] `verification-checklist.md` shows a `"level": "jury:<skill>"` round, the jury minimums and the document-kind rule, and keeps "at least three seats" for code rounds. `review-round_test.sh` stores a `jury:design` round and finds `level` in `review_round.json`.
+- [x] `panel-evidence_test.sh`, `land-check_test.sh` and `review-round_test.sh` pass, and `scripts/check-skill.sh --changed` exits 0 for `brief`, `design` and `coordinate`.
 
 *Downstream deliverables*
 
-- [ ] Must deliver: `panel-evidence.sh --round` accepting a top-level `level` field and returning it in the `ok` output, with rounds that have no `level` still valid. <<ISSUE:6>> extends this same script with the version 2 round (per-seat `head`, `deltas`) and needs `level` already accepted. (required by <<ISSUE:6>>)
-- [ ] Must deliver: the jury-size rows (`jury:design` 2, `jury:brief` 1, `jury:prd` 3) and the document-kind check with its `level-mismatch` refusal in `land-check.sh` step 4, plus the interim three-seat minimum for code rounds as a single place in step 4 that <<ISSUE:7>> replaces with the level-based minimum (light 1, standard and full 3). (required by <<ISSUE:7>>)
-- [ ] Must deliver: the two-seat Phase 6 jury with its session keys `research/phase6_architecture-review.md` and `research/phase6_security-review.md`, and the one-seat brief jury with its key `research/phase4_content-quality.md`. These are the keys <<ISSUE:8>>'s `jury-scope.sh plan` removes selectively on a rerun. (required by <<ISSUE:8>>)
+- [x] Must deliver: `panel-evidence.sh --round` accepting a top-level `level` field and returning it in the `ok` output, with rounds that have no `level` still valid. <<ISSUE:6>> extends this same script with the version 2 round (per-seat `head`, `deltas`) and needs `level` already accepted. (required by <<ISSUE:6>>)
+- [x] Must deliver: the jury-size rows (`jury:design` 2, `jury:brief` 1, `jury:prd` 3) and the document-kind check with its `level-mismatch` refusal in `land-check.sh` step 4, plus the interim three-seat minimum for code rounds as a single place in step 4 that <<ISSUE:7>> replaces with the level-based minimum (light 1, standard and full 3). (required by <<ISSUE:7>>)
+- [x] Must deliver: the two-seat Phase 6 jury with its session keys `research/phase6_architecture-review.md` and `research/phase6_security-review.md`, and the one-seat brief jury with its key `research/phase4_content-quality.md`. These are the keys <<ISSUE:8>>'s `jury-scope.sh plan` removes selectively on a rerun. (required by <<ISSUE:8>>)
 
 **Dependencies**: None
 

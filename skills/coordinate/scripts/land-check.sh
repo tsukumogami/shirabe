@@ -24,9 +24,20 @@
 #    through the leg its holding returns on, else the round the worker's
 #    report carried in its result block, read from this run's own log. The
 #    body is never read for it: a Review panel table there is not a round.
-#    No round in either, a malformed one, fewer than three seats or any
-#    verdict but pass is `unready <pr> <sha>`. The detail's
-#    `evidence.source` says which was read (`session`, `report` or `none`).
+#    No round in either, a malformed one, too few seats or any verdict but
+#    pass is `unready <pr> <sha>`. The minimum is the round's level: a
+#    document jury's round (`level: jury:<skill>`) needs its jury's size from
+#    panel-evidence.sh's jury table (design 2, brief 1, PRD 3); every code
+#    round, with a level or without, needs at least three seats. A jury's
+#    round then lands only on a pull request whose every file is a document
+#    of that skill's kind: a file GitHub lists as added or modified, whose
+#    path folded to lower case matches the jury's documents, and which the
+#    head's listing of its directory shows as a regular file. A code path, a
+#    document of another kind, a symlink, a rename, a copy, a removal or a
+#    mode change is `unready <pr> <sha>` with reason `level-mismatch`, the
+#    file named in the detail's `level_mismatch`; a read that fails or can't
+#    settle a file exits 2. The detail's `evidence.source` says which round
+#    was read (`session`, `report` or `none`), and `evidence.level` its level.
 # 5. The reviewed head against <sha> (board-lib.sh's bl_reviewed_fresh): a
 #    head further from it than merge-ins of the base branch is `unready`.
 # 6. The body's mechanical checks (shirabe validate --pr-body, with the
@@ -58,8 +69,8 @@
 # detail goes to context key coord/land.json as data: the verdict and the
 # pull request it is about; the pauses as read (pause-read.sh's JSON, with
 # the unit and the pause that holds it); for `unready`, the reason (no-evidence,
-# malformed:<rule>, too-few-seats, not-unanimous, stale:<why>, body-checks or
-# message); the changed files, the evidence as parsed, the freshness result, the body checks' findings, the
+# malformed:<rule>, too-few-seats, not-unanimous, level-mismatch, stale:<why>,
+# body-checks or message); the changed files, the evidence as parsed, the freshness result, the body checks' findings, the
 # built message and the holds with their states, as far as the check got;
 # and from step 9, `milestone` ({tag, evidence}) when the milestone's
 # Evidence was read, or `milestone_error` (why it couldn't be) when it wasn't.
@@ -227,6 +238,54 @@ if [ -n "$PAUSED" ]; then
     finish "paused $PR $SHA"
 fi
 
+# jury_documents <regex>: a document jury's round lands only on a pull
+# request whose every file is a document of the jury's kind: a file GitHub
+# lists as added or modified (a rename, copy, removal or mode change is not
+# one), whose path folded to lower case matches <regex>, and which the
+# listing of its directory at the head shows as a regular file, not a
+# symlink. Any other file is `level-mismatch`. A read that fails, or that
+# can't settle a file (a list at GitHub's 3000-file cap, a directory listing
+# that doesn't hold the file), exits 2.
+jury_documents() {
+    local re=$1 n path dir
+    bl_gh "$MS.prfiles" api --method GET "repos/$REPO/pulls/$PR/files?per_page=100" --paginate \
+        || { echo "$PROG: the pull request's files couldn't be read" >&2; exit 2; }
+    jq -sc 'if all(.[]; type == "array") then add // [] else error("not a list") end
+        | map({filename, status})' "$MS.prfiles" > "$MS.docs" 2>/dev/null \
+        || { echo "$PROG: the pull request's files read as no list" >&2; exit 2; }
+    n=$(jq length "$MS.docs")
+    [ "$n" -lt 3000 ] || { echo "$PROG: the pull request lists $n files, at GitHub's cap: the jury's documents can't be settled" >&2; exit 2; }
+    [ "$n" -gt 0 ] || unready level-mismatch
+    path=$(jq -r --arg re "$re" 'map(select((.filename | type) != "string"
+            or (.status | IN("added", "modified") | not)
+            or (.filename | ascii_downcase | test($re) | not)))
+        | first | if . == null then "" else "\(.filename) (\(.status))" end' "$MS.docs") \
+        || { echo "$PROG: the pull request's files couldn't be judged" >&2; exit 2; }
+    if [ -n "$path" ]; then
+        echo "$PROG: $path is not a document of the $LEVEL jury's kind" >&2
+        detail ".level_mismatch = \$m" --arg m "$path"; unready level-mismatch
+    fi
+    # Each directory once. The regex has held every path to one directory of
+    # letters, so it needs no escaping in the URL.
+    for dir in $(jq -r '.[].filename | split("/") | .[:-1] | join("/")' "$MS.docs" | sort -u); do
+        bl_gh "$MS.dir" api --method GET "repos/$REPO/contents/$dir?ref=$SHA" \
+            || { echo "$PROG: $dir couldn't be listed at $SHA" >&2; exit 2; }
+        path=$(jq -r --arg d "$dir" --slurpfile f "$MS.docs" '
+            if type != "array" then error("not a listing") else . end
+            | . as $ls
+            | [$f[0][] | select(.filename | split("/") | .[:-1] | join("/") == $d) | .filename as $p
+               | ($ls | map(select(.path == $p)) | first) as $e
+               | if $e == null then error("\($p) is not in the listing")
+                 elif $e.type != "file" then "\($p) (\($e.type))" else empty end]
+            | first // ""' "$MS.dir" 2> "$MS.dir.err") \
+            || { echo "$PROG: $dir at $SHA can't settle the jury's documents: $(head -c 200 "$MS.dir.err")" >&2; exit 2; }
+        if [ -n "$path" ]; then
+            echo "$PROG: $path is not a regular file" >&2
+            detail ".level_mismatch = \$m" --arg m "$path"; unready level-mismatch
+        fi
+    done
+}
+
 EV=$(bl_review_evidence "$SESSION" "$REPO" "$PR") || { echo "$PROG: the evidence couldn't be read" >&2; exit 2; }
 detail '.evidence = $e' --argjson e "$EV"
 case "$(printf '%s' "$EV" | jq -r .status)" in
@@ -234,8 +293,19 @@ case "$(printf '%s' "$EV" | jq -r .status)" in
     absent) unready no-evidence ;;
     *) unready "malformed:$(printf '%s' "$EV" | jq -r .reason)" ;;
 esac
-[ "$(printf '%s' "$EV" | jq .count)" -ge 3 ] || unready too-few-seats
+LEVEL=$(printf '%s' "$EV" | jq -r '.level // ""')
+JURY=
+case "$LEVEL" in
+    jury:*)
+        JURY=$(bash "$HERE/panel-evidence.sh" --jury "$LEVEL") || unready "malformed:level"
+        MIN=$(printf '%s' "$JURY" | jq .size) ;;
+    # Every code round, with a level or without one, needs three seats until
+    # the level-based minimum replaces this line.
+    *) MIN=3 ;;
+esac
+[ "$(printf '%s' "$EV" | jq .count)" -ge "$MIN" ] || unready too-few-seats
 [ "$(printf '%s' "$EV" | jq '.passes == .count')" = true ] || unready not-unanimous
+[ -z "$JURY" ] || jury_documents "$(printf '%s' "$JURY" | jq -r .documents)"
 
 REVIEWED=$(printf '%s' "$EV" | jq -r .reviewed_head)
 FRESH=$(bl_reviewed_fresh "$REPO" "$BASE" "$REVIEWED" "$SHA") || { echo "$PROG: the reviewed head's comparison failed" >&2; exit 2; }

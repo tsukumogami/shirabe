@@ -139,8 +139,20 @@ enum Commands {
     /// `--session <name> --json`. Every fact carries the time of the record
     /// it comes from and its source. Exits 0 with the document, 2 usage,
     /// 3 the store can't be read, 4 no session of this host has the name.
+    /// `dashboard <seat>` shows one seat, and exits 3 until koto's reader
+    /// can walk the store's session names.
     /// See docs/guides/dashboard-document.md.
     Dashboard(shirabe::dashboard::DashboardArgs),
+    /// List this host's seats. Exits 3 with `required_read_missing` until
+    /// koto's reader can walk the store's session names; 2 on a usage error.
+    /// See docs/guides/dashboard-document.md.
+    Seats(shirabe::dashboard::SeatsArgs),
+    /// Print the bash or zsh completion script, which completes seat names
+    /// after `shirabe dashboard `. Reads nothing; exits 0.
+    Completion(shirabe::dashboard::completion::CompletionArgs),
+    /// The seat names completion offers. Hidden: the completion scripts run it.
+    #[command(name = "__seat-names", hide = true)]
+    SeatNames(shirabe::dashboard::completion::SeatNamesArgs),
 }
 
 #[derive(clap::Args)]
@@ -299,7 +311,7 @@ struct ValidateArgs {
     /// Run only the named check(s) instead of the full applicable pass.
     /// Repeatable and comma-splittable (e.g. `--check FC01 --check R7` or
     /// `--check FC01,R7`). Codes are the per-file checks: `SCHEMA`,
-    /// `FC01`-`FC25`, `FC-CONVENTIONS`, `R6`-`R11`. The lifecycle codes
+    /// `FC01`-`FC26`, `FC-CONVENTIONS`, `R6`-`R11`. The lifecycle codes
     /// `L01`-`L11` come from `--lifecycle` and `--lifecycle-chain` and are not
     /// selectable. An unknown code is a tool error. A valid but
     /// format-inapplicable code is a clean no-op.
@@ -478,15 +490,18 @@ struct ValidateArgs {
 /// stderr for a usage error), so only the integer changes; the annotation
 /// bytes frozen for CI parity are untouched because a usage error emits none.
 fn exit_for_parse_error(err: clap::Error) -> ExitCode {
-    // `shirabe dashboard` answers a refused line with its own usage error
-    // (exit 2, and a document under `--json`) and doesn't print clap's
-    // message, which would repeat the argument it refused.
+    // `shirabe dashboard`, `seats`, `completion` and the hidden names
+    // subcommand answer a refused line with their own usage error (exit 2,
+    // and a document under `--json` where the command prints one) and don't
+    // print clap's message, which would repeat the argument it refused.
     let help_or_version = matches!(
         err.kind(),
         clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
     );
-    if !help_or_version && shirabe::dashboard::invoked() {
-        return shirabe::dashboard::usage_failure();
+    if !help_or_version {
+        if let Some(code) = shirabe::dashboard::parse_failure() {
+            return code;
+        }
     }
     // Swallow a write failure (e.g. closed stdout) exactly as clap's own
     // `exit` does -- the exit code is the contract.
@@ -540,6 +555,9 @@ fn main() -> ExitCode {
         },
         Some(Commands::Question(args)) => question::run(args),
         Some(Commands::Dashboard(args)) => shirabe::dashboard::run(&args),
+        Some(Commands::Seats(args)) => shirabe::dashboard::run_seats(&args),
+        Some(Commands::Completion(args)) => shirabe::dashboard::completion::run(&args),
+        Some(Commands::SeatNames(args)) => shirabe::dashboard::completion::run_seat_names(&args),
         // Bare invocation: print the long help to stdout and exit 0,
         // matching cobra's behavior for a command with no `Run`. clap would
         // otherwise leave `command` as `None` and exit 0 silently.
@@ -720,7 +738,7 @@ fn run_validate(args: &ValidateArgs) -> ExitCode {
     for code in &args.check {
         if !is_known_check_code(code) {
             eprintln!(
-                "unknown --check code {:?}; valid codes: SCHEMA, FC01-FC25, FC-CONVENTIONS, R6-R11 (the lifecycle codes L01-L11 come from --lifecycle and --lifecycle-chain and are not selectable)",
+                "unknown --check code {:?}; valid codes: SCHEMA, FC01-FC26, FC-CONVENTIONS, R6-R11 (the lifecycle codes L01-L11 come from --lifecycle and --lifecycle-chain and are not selectable)",
                 code
             );
             return ValidateOutcome::ToolError.exit();

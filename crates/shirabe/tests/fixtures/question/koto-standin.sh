@@ -170,8 +170,14 @@ if [ -f "$D/fail" ]; then
     done < "$D/fail"
 fi
 
+# sha256sum is GNU coreutils; macOS ships shasum instead. Either prints the
+# same hex digest first, so the header is the same on both.
+sha256_of_stdin() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi
+}
+
 header_of() {
-    printf '#%s' "$(printf '%s' "$1" | sha256sum | cut -c1-11)"
+    printf '#%s' "$(printf '%s' "$1" | sha256_of_stdin | cut -c1-11)"
 }
 
 next_id() {

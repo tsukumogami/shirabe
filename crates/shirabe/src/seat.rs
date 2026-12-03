@@ -1,7 +1,8 @@
 //! The seat rules, as far as the dashboard's `--session` read needs them.
 //!
-//! Today this holds the seat-name shape test alone: whether a koto session
-//! name has the shape of a session shirabe opens from its shipped templates.
+//! Today this holds the seat-name shape test, whether a koto session name
+//! has the shape of a session shirabe opens from its shipped templates, and
+//! the seat-name character set.
 //! The seat reader's other rules (role, parent, holder, unit, entry-point
 //! skill and holder count) join this module when `shirabe seat read` lands.
 
@@ -55,9 +56,35 @@ pub fn is_seat_shaped(name: &str) -> bool {
     })
 }
 
+/// Whether `name` is in the seat-name character set: ASCII letters, digits,
+/// `.`, `_` and `-`, not starting with `-`, and not `.` or `..`. A name
+/// outside it can't be a seat's, and completion never offers one, so no
+/// name agents wrote can carry shell syntax onto a command line.
+pub fn in_seat_name_charset(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && name != "."
+        && name != ".."
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_seat_name_charset_takes_letters_digits_dot_underscore_and_dash() {
+        for name in ["coordinate-roadmap-x", "issue_42", "a.b", "A9"] {
+            assert!(in_seat_name_charset(name), "{name}");
+        }
+        for name in [
+            "", "-x", ".", "..", "a b", "a/b", "../x", "/tmp/x", "a~b", "a$b", "*", "é",
+        ] {
+            assert!(!in_seat_name_charset(name), "{name:?}");
+        }
+    }
 
     #[test]
     fn coordinator_and_skill_sessions_are_seat_shaped() {

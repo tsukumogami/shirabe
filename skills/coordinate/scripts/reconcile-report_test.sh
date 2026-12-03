@@ -449,6 +449,29 @@ for o in withdrawn answered settled; do
     fi
 done
 
+# koto's own wording for an open question escalated to a person
+# (reconcile-check.sh escalated, shirabe#2333) takes the pointer's place.
+qw() { qf true | jq -c --argjson w "$1" '. + {wording: $w}'; }
+t=$(qtable "$(qdec "$(qw '{"recommendation":"keep","reason":"it is cheap"}')" "" "")")
+grep -qF '| Blocked on you | Keep the old flag? | N/A | N/A | decide | recommended: keep, because it is cheap |' <<<"$t" \
+  && ok "an open question shows koto's recommendation and its reason" || bad "an open question shows koto's recommendation and its reason" "$t"
+t=$(qtable "$(qdec "$(qw '{"recommendation":"keep","reason":"it is cheap"}')" "" "the owner asked for it")")
+grep -qF '| decide | recommended: keep, because it is cheap |' <<<"$t" \
+  && ok "  ... and koto's reason, not the record's" || bad "  ... and koto's reason, not the record's" "$t"
+t=$(qtable "$(qdec "$(qw '{"need":"credential","needed":"NPM_TOKEN for the publish job"}')" "" "")")
+grep -qF '| Blocked on you | Keep the old flag? | N/A | N/A | decide | needed (credential): NPM_TOKEN for the publish job |' <<<"$t" \
+  && ok "a question that states a need shows the need" || bad "a question that states a need shows the need" "$t"
+t=$(qtable "$(qdec "$(qw null)" "" "")")
+grep -qF "| Blocked on you | Keep the old flag? | N/A | N/A | decide | options and recommendation in question \`$QID\` |" <<<"$t" \
+  && ok "no wording (hash-shaped or unread content) falls back to the pointer" || bad "no wording falls back to the pointer" "$t"
+t=$(qtable "$(qdec "$(qf false withdrawn | jq -c '. + {wording: {recommendation: "keep", reason: "r"}}')" "" "")")
+if ! grep -q '^| Blocked on you |' <<<"$t" && grep -qF '| Ongoing | Keep the old flag? | N/A | N/A | closed in koto (withdrawn) |' <<<"$t"; then
+  ok "a withdrawn question with wording still leaves Blocked on you"
+else bad "a withdrawn question with wording still leaves Blocked on you" "$t"; fi
+t=$(facts '[]' | jq -c --argjson d "$(qdec "$(jq -c '. + {wording: {recommendation: "keep", reason: "r"}}' <<<"$QNV")" "" "")" '.decisions = $d' | render)
+grep -qF "| Blocked on you | Keep the old flag? | N/A | N/A | decide; koto not read (timed out after 8s) | options and recommendation in question \`$QID\` |" <<<"$t" \
+  && ok "wording on a read that failed is not used" || bad "wording on a read that failed is not used" "$t"
+
 t=$(facts '[]' | jq -c --argjson d "$(qdec "$QNV" keep r)" '.decisions = $d' | render)
 grep -qF "| Blocked on you | Keep the old flag? | N/A | N/A | decide; koto not read (timed out after 8s) | recommended: keep, because r |" <<<"$t" \
   && grep -qF -e "- question \`$QID\`: koto not read: timed out after 8s" <<<"$t" \

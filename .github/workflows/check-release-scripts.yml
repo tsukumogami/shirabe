@@ -12,6 +12,9 @@ name: Check release scripts
 # release-koto-reader.sh, a release check, names the koto release the binary's
 # session reader is pinned to in crates/shirabe/Cargo.toml and Cargo.lock; its
 # suite runs on throwaway copies of the two files and on the repository's own.
+# release-floor-check.sh, a release check, runs the macOS floor on the release
+# commit and reads it through scripts/macos-floor-verdict.sh; its suite stubs
+# gh, builds a throwaway git origin, and runs the real verdict script.
 # The state suite drives the real koto in a
 # store isolated by KOTO_SESSIONS_BASE with a stubbed gh, extracts the Phase 4
 # blocks out of SKILL.md at run time, and also reads the prose, so a change to
@@ -25,7 +28,7 @@ name: Check release scripts
 on:
   # The two paths lists below must match; edit both together.
   pull_request:
-    # ready_for_review runs the macOS leg a draft skipped.
+    # ready_for_review starts a Linux-only run like any other pull request event.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'skills/release/scripts/**'
@@ -46,6 +49,10 @@ on:
       - 'scripts/release-koto-reader_test.sh'
       - 'crates/shirabe/Cargo.toml'
       - 'Cargo.lock'
+      # The floor's release check runs the verdict script beside it.
+      - 'scripts/release-floor-check.sh'
+      - 'scripts/release-floor-check_test.sh'
+      - 'scripts/macos-floor-verdict.sh'
       - '.tsuku.toml'
       - '.github/workflows/check-release-scripts.yml'
   push:
@@ -67,6 +74,9 @@ on:
       - 'scripts/release-koto-reader_test.sh'
       - 'crates/shirabe/Cargo.toml'
       - 'Cargo.lock'
+      - 'scripts/release-floor-check.sh'
+      - 'scripts/release-floor-check_test.sh'
+      - 'scripts/macos-floor-verdict.sh'
       - '.tsuku.toml'
       - '.github/workflows/check-release-scripts.yml'
 
@@ -88,9 +98,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # No macOS leg while the pull request is a draft (shirabe#1300);
+        # No macOS leg on any pull request run, draft or ready: hosted macOS
+        # runners are scarce, so macOS runs after merge, on the push to main
+        # where this workflow has one and in macos-floor.yml before a release.
         # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -105,7 +117,7 @@ jobs:
 
       - name: Install tsuku (Linux)
         if: runner.os == 'Linux'
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
 
       - name: Install project tools (Linux)
         if: runner.os == 'Linux'
@@ -136,6 +148,10 @@ jobs:
       - name: Run the koto session reader pin tests (Linux)
         if: runner.os == 'Linux'
         run: bash scripts/release-koto-reader_test.sh
+
+      - name: Run the macOS floor release check tests (Linux)
+        if: runner.os == 'Linux'
+        run: bash scripts/release-floor-check_test.sh
 
       - name: Run release script tests on the bash 3.2 floor (macOS, system bash)
         if: runner.os == 'macOS'

@@ -1,0 +1,16 @@
+{
+  "schema": "shirabe-verification-map/v1",
+  "commands": {},
+  "entries": [],
+  "coverage": [
+    {"id": "lint",
+     "run": ["scripts/lint.sh", "--all"],
+     "class": "neutral",
+     "reason": "Reads source text only."},
+    {"id": "test",
+     "run": ["scripts/test.sh"],
+     "setup": [["scripts/install.sh"]],
+     "class": "neutral",
+     "reason": "Reads source text only."}
+  ]
+}

@@ -82,7 +82,9 @@
 #       temporary directory nothing has written to. Returns 2 with a message
 #       when one can't be made.
 #   lci_env_overlay <json object of strings>
-#       Applies the object's entries to LCI_ENV.
+#       Applies the object's entries to LCI_ENV. Returns 1, having applied
+#       none, when the object could not be read whole; the caller then does
+#       not start the unit.
 #   lci_env_print [<suffix>]
 #       Prints LCI_ENV, one `local-ci: env NAME=value` line each.
 #
@@ -111,15 +113,19 @@ lci_env_locale() {
     # A host with no `locale` program, or one that lists nothing, gets the
     # fallback: every host has the C locale.
     listed=$(locale -a 2>/dev/null) || listed=""
-    while IFS= read -r name; do
+    # Split in this shell: before 5.1 bash writes a here-document to a
+    # temporary file and skips the loop when that file can't be made, which
+    # would answer with the fallback on a host that has the wanted locale.
+    listed="$listed"$'\n'
+    while [ -n "$listed" ]; do
+        name=${listed%%$'\n'*}
+        listed=${listed#*$'\n'}
         case "$name" in
             C.UTF-8|C.utf8|C.UTF8|C.utf-8)
                 printf '%s\n' "$LCI_ENV_LOCALE_WANTED"
                 return 0 ;;
         esac
-    done <<EOF
-$listed
-EOF
+    done
     printf '%s\n' "$LCI_ENV_LOCALE_FALLBACK"
 }
 
@@ -135,24 +141,43 @@ lci_env_reserved() {
 }
 
 lci_env_refused() {
-    local name names
-    names=$(jq -r 'if type == "object" then keys_unsorted[] else error("not an object") end' <<<"$1" 2>/dev/null) || return 2
-    while IFS= read -r name; do
-        [ -n "$name" ] || continue
+    local name names rest count n=0
+    # One checked read: the number of names, then each on a line of its own,
+    # then a closing line. The object goes in as an argument and the lines
+    # are split in this shell, so the check needs no temporary file, and an
+    # empty string, which is what a caller's own failed read hands over, is
+    # no object. A read that fails or stops short answers 2, never "none".
+    names=$(jq -rn --argjson e "$1" '
+        $e | if type == "object" then (keys_unsorted | length, .[]), "end-of-names"
+             else error("not an object") end' 2>/dev/null) || return 2
+    [ -n "$names" ] || return 2
+    rest="$names"$'\n'
+    count=${rest%%$'\n'*}; rest=${rest#*$'\n'}
+    case "$count" in
+        ""|*[!0-9]*) return 2 ;;
+    esac
+    while [ "$n" -lt "$count" ]; do
+        name=${rest%%$'\n'*}; rest=${rest#*$'\n'}
         if lci_env_reserved "$name"; then
             printf '%s\n' "$name"
             return 0
         fi
-    done <<EOF
-$names
-EOF
+        n=$((n + 1))
+    done
+    # A name holding a line break moves the closing line: refused as unread.
+    [ "${rest%%$'\n'*}" = end-of-names ] || return 2
     return 1
 }
 
 lci_env_path() {
-    local sys dirs="" d
+    local sys dirs="" d rest
     if [ "$1" = macos ]; then sys=$LCI_ENV_SYSTEM_PATH_MACOS; else sys=$LCI_ENV_SYSTEM_PATH_LINUX; fi
-    while IFS= read -r d; do
+    # Split in this shell, not read through a here-document: before 5.1 bash
+    # writes one to a file, and where that file can't be made the tools'
+    # directories would be left off the path with nothing said.
+    rest="$2"$'\n'
+    while [ -n "$rest" ]; do
+        d=${rest%%$'\n'*}; rest=${rest#*$'\n'}
         case "$d" in
             ""|*:*) continue ;;
             /*) ;;
@@ -160,9 +185,7 @@ lci_env_path() {
         esac
         case ":$dirs$sys:" in *":$d:"*) continue ;; esac
         dirs="$dirs$d:"
-    done <<EOF
-$2
-EOF
+    done
     printf '%s\n' "$dirs$sys"
 }
 
@@ -224,10 +247,36 @@ lci_env_dirs() {
 }
 
 lci_env_overlay() {
-    local name value
-    while IFS= read -r -d '' name && IFS= read -r -d '' value; do
+    local name value out rest check count n=0
+    # One checked read: the number of entries, then each name and value on a
+    # line of its own (neither holds a line break: the map's validation
+    # refuses a control character), then a closing line. The object goes in
+    # as an argument, so nothing here needs a temporary file. A read that
+    # fails, or stops short of the closing line, sets nothing and returns 1:
+    # a unit must not start with part of its env.
+    # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
+    out=$(jq -rn --argjson e "$1" '
+        $e
+        | if type != "object" or (all(type == "string" and (test("[[:cntrl:]]") | not)) | not)
+          then error("not an object of one-line strings")
+          else length, (to_entries[] | (.key, .value)), "end-of-env" end' 2>/dev/null) || return 1
+    [ -n "$out" ] || return 1
+    rest="$out"$'\n'
+    count=${rest%%$'\n'*}; rest=${rest#*$'\n'}
+    case "$count" in
+        ""|*[!0-9]*) return 1 ;;
+    esac
+    check=$rest
+    while [ "$n" -lt $((count * 2)) ]; do check=${check#*$'\n'}; n=$((n + 1)); done
+    [ "${check%%$'\n'*}" = end-of-env ] || return 1
+    n=0
+    while [ "$n" -lt "$count" ]; do
+        name=${rest%%$'\n'*}; rest=${rest#*$'\n'}
+        value=${rest%%$'\n'*}; rest=${rest#*$'\n'}
         lci_env_set "$name" "$value"
-    done < <(jq -j 'to_entries[] | (.key, "\u0000", .value, "\u0000")' <<<"$1")
+        n=$((n + 1))
+    done
+    return 0
 }
 
 lci_env_print() {

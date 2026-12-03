@@ -15,6 +15,10 @@
 #   - the warning that the runner is not a sandbox comes before the guide's
 #     first code block.
 #
+# It also holds the guide and the schema reference
+# (skills/work-on/references/verification-map.md) to saying what a run record
+# is evidence of and what it is not.
+#
 # Usage: local-ci-guide_test.sh
 # Exit codes: 0 all pass, 1 any failed, 2 a file is missing.
 #
@@ -108,6 +112,31 @@ if [ -z "$WARN_LINE" ]; then fail "the guide never says the runner is not a sand
 elif [ -z "$CODE_LINE" ]; then fail "the guide has no command example"
 elif [ "$WARN_LINE" -lt "$CODE_LINE" ]; then pass "the warning (line $WARN_LINE) is before the first example (line $CODE_LINE)"
 else fail "the first example (line $CODE_LINE) is before the warning (line $WARN_LINE)"; fi
+
+echo "--- what a run record is evidence of"
+# A later gate reads a record, so both documents say what one is and is not:
+# what an honest run did, nothing against a hostile author since the same
+# user can write the record and the repository the trees come from, and that
+# a gate relies on who made the signoff and wrote the pull request.
+SCHEMA="$SCRIPT_DIR/../skills/work-on/references/verification-map.md"
+# says <file> <its name> <the statement> <extended regex>: the file's text,
+# with its line breaks taken as spaces, holds the statement.
+says() {
+    if [ -f "$1" ] && tr '\n' ' ' < "$1" | grep -qE -- "$4"; then pass "$2 says $3"
+    else fail "$2 does not say $3"; fi
+}
+for doc in "$GUIDE|the guide" "$SCHEMA|the schema reference"; do
+    FILE=${doc%%|*}
+    NAME=${doc##*|}
+    says "$FILE" "$NAME" "a record is evidence of what an honest run did" \
+        'record is evidence of what an honest run +did'
+    says "$FILE" "$NAME" "it is not evidence against a hostile author" \
+        'not evidence against a +hostile author'
+    says "$FILE" "$NAME" "the repository the trees are cloned from and the records' directory are writable by the user the units run as" \
+        'cloned +from and the directory +the records are kept in are (both )?writable by the same user +the +units run as'
+    says "$FILE" "$NAME" "a later gate relies on the signoff's creator and the pull request's author, not on the record resisting tampering" \
+        'record +resisting +tampering\. It relies on .*signoff.s creator and the pull +request.s author'
+done
 
 echo
 echo "local-ci-guide_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
