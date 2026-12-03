@@ -219,7 +219,11 @@ mktempdir() {
 # docker backend for a non-bash reason (the image has no koto, gh or shirabe,
 # so the shipped declarations are not silent there, as they are on a
 # provisioned host), so `all` on Linux reports it red; its floor run is the
-# macOS leg, on the system backend.
+# macOS leg, on the system backend. The `hooks` suite's
+# scripts/host-shell-cargo_test.sh fails there too: it runs
+# `cargo test`, and the container's cargo is a stub that answers
+# only `cargo build`. Its floor run is macos-floor.yml's, also on
+# the system backend.
 
 FLOOR_DIR="$SCRIPT_DIR/bash-floor"
 
