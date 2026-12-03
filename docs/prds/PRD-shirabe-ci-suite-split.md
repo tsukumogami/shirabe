@@ -22,6 +22,16 @@ absorbed:
 
 Done
 
+Partly superseded by [PRD-ci-job-count](docs/prds/PRD-ci-job-count.md),
+which cuts the number of jobs a push starts. It replaces R1 (separate
+parallel floor jobs per skill: the floor check is now one job in two
+slices), R2 (at least two slices per coordinate list: the coordinate suites
+run inside the shared slices), R7 (a job name per list and slice: a job's
+summary now names each suite and its result) and R8 (the 15 and 25 minute
+limits, replaced by that PRD's limits for merged jobs). R14 gives way to
+R16 of that PRD, which changes the floor guards' rules alongside the new
+layout. The other requirements here still hold.
+
 Absorbed [BRIEF-shirabe-ci-suite-split](docs/briefs/BRIEF-shirabe-ci-suite-split.md); carried in Absorbed Brief.
 
 ## Absorbed Brief
