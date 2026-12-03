@@ -409,6 +409,103 @@ fn render_and_the_guard_agree_on_the_dispatch_mark() {
     }
 }
 
+#[test]
+fn render_and_the_guard_agree_on_a_message_typed_mid_turn() {
+    // A message a person typed while a turn was running is recorded as a
+    // queued command, not a user entry. A human one counts as a person typing
+    // at its time, for render as for the guard; any other origin, or none,
+    // starts no clock. The turn is one another session's message started.
+    let now = guard_records::stamp(guard_records::now_ms());
+    let old = guard_records::stamp(guard_records::now_ms() - 31 * 60_000);
+    for (what, attachment, at, ok) in [
+        ("human", json!({"origin": {"kind": "human"}}), &now, true),
+        (
+            "human, old",
+            json!({"origin": {"kind": "human"}}),
+            &old,
+            false,
+        ),
+        (
+            "notification",
+            json!({"origin": {"kind": "task-notification"}}),
+            &now,
+            false,
+        ),
+        (
+            "peer",
+            json!({"origin": {"kind": "peer"}, "isMeta": true}),
+            &now,
+            false,
+        ),
+        ("no origin", json!({}), &now, false),
+    ] {
+        for (mode, attended) in [("0", false), ("1", true)] {
+            let what = format!("{what}, CLAUDE_CODE_SESSION_ATTENDED={mode}");
+            let s = Standin::new();
+            owner_question(&s);
+            let dir = s.root.join("claude");
+            let proj = dir.join("projects").join("p");
+            std::fs::create_dir_all(&proj).unwrap();
+            guard_records::place_record_with(
+                &guard_fixture("peer-message"),
+                &proj.join(format!("{HID}.jsonl")),
+                &[guard_records::queued_command(attachment.clone(), at)],
+            );
+            let guard_deny = if attended {
+                guard_denies_attended(&dir, "peer-message")
+            } else {
+                guard_denies(&dir, "peer-message", None)
+            };
+            assert_eq!(guard_deny, !ok, "guard: {what}");
+            let mut c = s.cmd(&["render", "--person", "owner"]);
+            c.env("CLAUDE_CODE_SESSION_ID", HID)
+                .env("CLAUDE_CONFIG_DIR", &dir)
+                .env("CLAUDE_CODE_SESSION_ATTENDED", mode)
+                .env("SHIRABE_PRE_ACTION_HOOK", "off");
+            if ok {
+                let out = c.assert().success().get_output().clone();
+                assert_eq!(
+                    json(&out.stdout)["prompts"].as_array().unwrap().len(),
+                    1,
+                    "render: {what}"
+                );
+            } else {
+                let out = c.assert().code(9).get_output().clone();
+                assert_eq!(
+                    json(&out.stdout)["error"]["code"],
+                    json!("no_person_turn"),
+                    "render: {what}"
+                );
+            }
+        }
+    }
+}
+
+/// `guard_denies` for an attended session.
+fn guard_denies_attended(dir: &Path, fixture: &str) -> bool {
+    let raw =
+        std::fs::read_to_string(guard_fixture(fixture).with_file_name(format!("{fixture}.json")))
+            .unwrap();
+    let rec = dir.join("projects").join("p").join(format!("{HID}.jsonl"));
+    let input = raw.replace(
+        r#""transcript_path":"PATH-1""#,
+        &format!(r#""transcript_path":"{}""#, rec.display()),
+    );
+    let out = assert_cmd::Command::cargo_bin("shirabe")
+        .unwrap()
+        .env_clear()
+        .env("CLAUDE_CONFIG_DIR", dir)
+        .env("CLAUDE_CODE_SESSION_ATTENDED", "1")
+        .args(["hook", "question-guard"])
+        .write_stdin(input)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    !out.is_empty()
+}
+
 fn owner_question(s: &Standin) {
     let identity = s.serve("solo", "000000000003", &stored_of(&good()), "");
     s.write(

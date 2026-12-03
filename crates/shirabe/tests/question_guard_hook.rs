@@ -12,7 +12,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use assert_cmd::Command;
-use guard_records::{now_ms, place_record, place_record_at};
+use guard_records::{
+    now_ms, place_record, place_record_at, place_record_with, queued_command, stamp,
+};
+use serde_json::json;
 
 const DENY_PREFIX: &str =
     r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","#;
@@ -291,6 +294,103 @@ fn a_turn_no_person_typed_is_denied_once_the_typing_is_old_or_unreadable() {
         now_ms() - 25 * 60_000,
     );
     assert_eq!(h.run(&input, &[UNATT]), "", "typing 25 minutes old");
+}
+
+/// The `peer-message` record, its turn started by another session's message,
+/// with `lines` appended as entries written while that turn ran.
+fn peer_turn_with(h: &Host, name: &str, lines: &[String]) -> String {
+    let rec = h.path(&format!("home/.claude/projects/p/{name}.jsonl"));
+    place_record_with(&fixtures().join("peer-message.record.jsonl"), &rec, lines);
+    h.input_pointing("peer-message", &rec)
+}
+
+#[test]
+fn a_message_typed_mid_turn_counts_as_a_person_typing() {
+    // A person typed into a background session while a turn another session
+    // started was running. The harness records the message as a queued
+    // command whose origin is human, not as a user entry. It counts as a
+    // person typing at its time, as a typed later turn does.
+    let h = Host::new();
+    let input = peer_turn_with(
+        &h,
+        "queued-human",
+        &[queued_command(
+            json!({"origin": {"kind": "human"}, "humanTurn": true}),
+            &stamp(now_ms()),
+        )],
+    );
+    assert_eq!(h.run(&input, &[UNATT]), "", "unattended");
+    assert_eq!(h.run(&input, &[ATT]), "", "attended");
+}
+
+#[test]
+fn a_message_typed_mid_turn_counts_only_while_it_is_recent() {
+    let h = Host::new();
+    for (what, at) in [
+        ("31 minutes old", stamp(now_ms() - 31 * 60_000)),
+        ("unreadable time", "QUEUED-TEXT-9".to_string()),
+    ] {
+        let input = peer_turn_with(
+            &h,
+            "queued-human-late",
+            &[queued_command(json!({"origin": {"kind": "human"}}), &at)],
+        );
+        assert_deny(&h.run(&input, &[UNATT]), &format!("{what}, unattended"));
+        assert_deny(&h.run(&input, &[ATT]), &format!("{what}, attended"));
+    }
+    let input = peer_turn_with(
+        &h,
+        "queued-human-25",
+        &[queued_command(
+            json!({"origin": {"kind": "human"}}),
+            &stamp(now_ms() - 25 * 60_000),
+        )],
+    );
+    assert_eq!(h.run(&input, &[UNATT]), "", "25 minutes old");
+}
+
+#[test]
+fn a_queued_command_nobody_typed_starts_no_clock() {
+    // Every other origin a queued command carries, and none at all, is no
+    // person typing, however recent.
+    let h = Host::new();
+    let now = stamp(now_ms());
+    for (what, attachment) in [
+        (
+            "notification",
+            json!({"origin": {"kind": "task-notification", "producer": "session-task"},
+                   "commandMode": "task-notification"}),
+        ),
+        (
+            "peer",
+            json!({"origin": {"kind": "peer", "from": "QUEUED-TEXT-2", "name": "QUEUED-TEXT-3",
+                              "body": "QUEUED-TEXT-4"}, "isMeta": true}),
+        ),
+        (
+            "coordinator",
+            json!({"origin": {"kind": "coordinator"}, "isMeta": true}),
+        ),
+        (
+            "auto-continuation",
+            json!({"origin": {"kind": "auto-continuation"}}),
+        ),
+        ("scheduled", json!({"origin": {"kind": "scheduled"}})),
+        ("dispatch", json!({"origin": {"kind": "dispatch"}})),
+        (
+            "hook",
+            json!({"origin": {"kind": "human"}, "rowSource": "hook"}),
+        ),
+        ("meta", json!({"origin": {"kind": "human"}, "isMeta": true})),
+        ("no origin", json!({"commandMode": "task-notification"})),
+        ("null origin", json!({"origin": null})),
+        ("origin without a kind", json!({"origin": {}})),
+        ("origin as text", json!({"origin": "human"})),
+        ("kind in another case", json!({"origin": {"kind": "Human"}})),
+    ] {
+        let input = peer_turn_with(&h, "queued-other", &[queued_command(attachment, &now)]);
+        assert_deny(&h.run(&input, &[UNATT]), &format!("{what}, unattended"));
+        assert_deny(&h.run(&input, &[ATT]), &format!("{what}, attended"));
+    }
 }
 
 #[test]
