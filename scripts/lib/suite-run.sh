@@ -108,11 +108,14 @@
 #   SUITE_READY   1 on a ready pull request; anything else skips `ready-only`
 #   SUITE_SLICE   i/n, chosen by scripts/lib/suite-slice.sh
 #   GITHUB_STEP_SUMMARY  where the table goes
-#   A suite is started with SUITE_JOBS, SUITE_BASE, SUITE_EVENT, SUITE_READY
-#   and GITHUB_STEP_SUMMARY unset: a suite that is itself a runner (a test of
-#   one, say) must not skip its fixtures on this run's base or write its
-#   fixtures' table into this job's summary. SUITE_SLICE is the caller's to
-#   unset, in its SUITE_RUN_EXEC.
+#   SUITE_SIGNOFF and SUITE_SIGNOFF_*  scripts/run-suites.sh's local sign-off
+#                 skipping (see its header); this library reads none of them
+#   A suite is started with SUITE_JOBS, SUITE_BASE, SUITE_EVENT, SUITE_READY,
+#   GITHUB_STEP_SUMMARY and the SUITE_SIGNOFF variables unset: a suite that
+#   is itself a runner (a test of one, say) must not skip its fixtures on
+#   this run's base or write its fixtures' table into this job's summary, and
+#   no suite is handed the token the sign-off check reads with. SUITE_SLICE
+#   is the caller's to unset, in its SUITE_RUN_EXEC.
 #
 # A suite list (scripts/ci/*.list), one entry per line:
 #   <name> | <events> | <paths> | <flags> | <command>
@@ -487,6 +490,7 @@ _sr_launch() {
     : > "$SR_DIR/$i.log"
     (
         unset SUITE_JOBS SUITE_BASE SUITE_EVENT SUITE_READY GITHUB_STEP_SUMMARY
+        unset SUITE_SIGNOFF SUITE_SIGNOFF_SHA SUITE_SIGNOFF_BASE SUITE_SIGNOFF_TOKEN SUITE_SIGNOFF_REPO
         started=$SECONDS
         "$fn" "${SR_NAME[$i]}" "${SR_CMD[$i]}" </dev/null >"$SR_DIR/$i.log" 2>&1
         rc=$?

@@ -50,8 +50,11 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # statuses and checks: read, for the local sign-offs on the head commit.
     permissions:
       contents: read
+      statuses: read
+      checks: read
     env:
       # Four suites at once: the runner has four cores.
       SUITE_JOBS: "4"
@@ -82,7 +85,21 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Before any setup: is any entry left once local sign-offs are counted
+      # (docs/guides/local-ci.md, "How a sign-off is used in hosted CI")? It
+      # never waits and never fails the job. When every entry is signed off,
+      # the setup and the runner are skipped.
+      - name: Look for local sign-offs
+        id: signoff
+        if: github.event_name == 'pull_request'
+        env:
+          SUITE_SIGNOFF_SHA: ${{ github.event.pull_request.head.sha }}
+          SUITE_SIGNOFF_REPO: ${{ github.repository }}
+          SUITE_SIGNOFF_TOKEN: ${{ github.token }}
+        run: bash scripts/signoff-decide.sh scripts/ci/build-and-test.list
+
       - uses: actions/setup-python@v5
+        if: steps.signoff.outputs.all_signed_off != 'true'
         with:
           python-version: '3.x'
 
@@ -91,6 +108,7 @@ jobs:
       # build, and the newest koto the project manifest allows, checked
       # against the floor. tsuku and koto are installed once, with one retry.
       - name: Set up the tools, the toolchain and the newest koto
+        if: steps.signoff.outputs.all_signed_off != 'true'
         uses: ./.github/actions/setup-suites
         with:
           jq: 'true'
@@ -106,6 +124,7 @@ jobs:
       # whose former job installed one there: the preflight probe does not
       # run a binary that resolves under the directory it was invoked from.
       - name: Cargo build (release)
+        if: steps.signoff.outputs.all_signed_off != 'true'
         run: |
           set -euo pipefail
           cargo build --release
@@ -119,6 +138,7 @@ jobs:
       # The bare name is ambiguous in tsuku's registry, so it's named by its
       # recipe source.
       - name: Install niwa
+        if: steps.signoff.outputs.all_signed_off != 'true'
         env:
           TSUKU_TELEMETRY: "0"
           GITHUB_TOKEN: ${{ github.token }}
@@ -138,6 +158,7 @@ jobs:
       # linked as $SHIRABE_KOTO_PINS/<release>/koto once it reports exactly
       # its release. tsuku verifies each download as it always did.
       - name: Install the pinned koto releases
+        if: steps.signoff.outputs.all_signed_off != 'true'
         env:
           TSUKU_TELEMETRY: "0"
           GITHUB_TOKEN: ${{ github.token }}
@@ -180,6 +201,7 @@ jobs:
       # the release it came from; a floor with no entry fails until one is
       # added. The asset is public, so the download takes no token.
       - name: Download koto at the repository floor
+        if: steps.signoff.outputs.all_signed_off != 'true'
         run: |
           set -euo pipefail
           KOTO_FLOOR_RELEASE=$(scripts/assert-koto-floor.sh --print-floor)
@@ -217,6 +239,7 @@ jobs:
       # goes into a tsuku home of its own, so the released binary never
       # shadows the one this job built.
       - name: Install the latest released shirabe (best effort)
+        if: steps.signoff.outputs.all_signed_off != 'true'
         continue-on-error: true
         env:
           TSUKU_TELEMETRY: "0"
@@ -229,6 +252,7 @@ jobs:
 
       # Some suites commit in scratch repositories.
       - name: Give git an identity
+        if: steps.signoff.outputs.all_signed_off != 'true'
         run: |
           git config --global user.email ci@example.com
           git config --global user.name ci
@@ -239,6 +263,7 @@ jobs:
       # pull_request.base.sha can be older than that. On a push it is the
       # commit the push replaced. A base the clone doesn't have skips nothing.
       - name: Choose the base for path skipping
+        if: steps.signoff.outputs.all_signed_off != 'true'
         env:
           EVENT_NAME: ${{ github.event_name }}
           PUSH_BEFORE: ${{ github.event.before }}
@@ -252,12 +277,19 @@ jobs:
           echo "SUITE_BASE=$base" >> "$GITHUB_ENV"
           echo "path skipping compares with ${base:-nothing}"
 
+      # On a pull request the runner also skips each entry a local run signed
+      # off; SUITE_SIGNOFF_BASE comes from the sign-off step above.
       - name: Run the suites
         id: suites
+        if: steps.signoff.outputs.all_signed_off != 'true'
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           CI_BASE_REF: ${{ github.base_ref }}
           REPO_VISIBILITY: ${{ github.repository_visibility }}
+          SUITE_SIGNOFF: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+          SUITE_SIGNOFF_SHA: ${{ github.event.pull_request.head.sha }}
+          SUITE_SIGNOFF_REPO: ${{ github.repository }}
+          SUITE_SIGNOFF_TOKEN: ${{ github.event_name == 'pull_request' && github.token || '' }}
         run: bash scripts/run-suites.sh --list scripts/ci/build-and-test.list
 
       # A setup step failed, so the runner step was skipped and no suite
