@@ -76,8 +76,8 @@ for b in "${TMPDIR-}" "${RUNNER_TEMP-}" "${XDG_RUNTIME_DIR-}"; do
     case "$b" in /*) ;; *) continue ;; esac
     [ -d "$b" ] || continue
     probe=$(mktemp -d "$b/cut-capture-probe.XXXXXX") || continue
-    if chain_ok "$probe"; then BASE=$b; rmdir "$probe"; break; fi
-    rmdir "$probe"
+    if chain_ok "$probe"; then BASE=$b; rm -d "$probe"; break; fi
+    rm -d "$probe"
 done
 [ -n "$BASE" ] || { echo "FAIL no scratch directory whose path passes the sender's discovery checks: set TMPDIR to a directory that no other user can write to, nor any directory above it"; exit 1; }
 export TMPDIR="$BASE"

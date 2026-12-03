@@ -5,6 +5,6 @@ set -eu
 r=$1
 h=$r/home/u
 mkdir -p "$h/ws/public/pub/docs" "$h/ws/private/priv"
-long=$(printf 'a%.0s' $(seq 1 67)).md
+long=$(printf 'a%.0s' {1..67}).md
 printf 'long name body\n' >"$h/ws/public/pub/docs/$long"
 printf 'notes body\n' >"$h/ws/public/pub/docs/my notes.md"
