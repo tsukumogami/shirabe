@@ -4555,6 +4555,15 @@ step counts anything written since the run last reached `wait`, so a row written
 first needs no second write. Tick `decision` next; handling another event first
 brings the run back to `wait`, and the row then has to be written again.
 
+A decision the owner made outside the prompt that settles a question this run
+raised to them is a Standing row written with `--covers <identity>`
+(`references/loop.md`, Questions Addressed to This Run): the row withdraws the
+question with a reason citing it, and a row written without it names the
+run's open questions on stderr. No decision
+write closes a question waiting on the owner: `shirabe question settle`
+refuses an `--owner-note` on one, and a Decisions entry it holds settles
+`withdrawn` only once koto shows it closed.
+
 ## roadmap_status
 
 A roadmap feature landed: its last pull request merged, or for a spike or a

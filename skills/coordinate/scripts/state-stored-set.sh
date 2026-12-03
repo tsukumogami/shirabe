@@ -19,7 +19,7 @@
 #   state-stored-set.sh --session S --told WHO --by WHO
 #   state-stored-set.sh --session S --pending WHO --by WHO
 #   state-stored-set.sh --session S --missing WHO --by WHO
-#   state-stored-set.sh --session S --standing KIND [--on SCOPE] [--until COND] --what TEXT --owner WHO [--relayed-by WHO]
+#   state-stored-set.sh --session S --standing KIND [--on SCOPE] [--until COND] --what TEXT --owner WHO [--relayed-by WHO] [--covers ID]...
 #   state-stored-set.sh --session S --standing rule --what TEXT --source FORM
 #   state-stored-set.sh --session S --end ID --by WHO
 #   state-stored-set.sh --session S --intake LABEL --by WHO
@@ -191,6 +191,30 @@
 # An assignment is work a person assigned outside the scope: --on names it,
 # an issue (`#12`, `owner/repo#12`) or `release owner/repo <tag>`, and pick
 # lists it as a unit from then on (shirabe#607).
+# --covers ID, on an event row and repeatable, names a question this run
+# raised that the person's word decides, by its identity as shirabe question
+# prints it (shirabe#2356). An owner who decides outside the prompt leaves the
+# question open in koto, and `shirabe question pending --person owner` keeps
+# listing it, so the row and the question's withdrawal go in one call. Before
+# anything is written, one `koto decisions open --at` read must list each ID
+# as raised by this run (or a session it continues) and still open: a closed
+# question, or one another session raised, is refused (65) with nothing
+# written; koto lets only a question's raiser withdraw it. --covers on a rule
+# row or any other mode, or an ID that isn't an identity, is a usage error
+# (64). Once the row is written, each ID is withdrawn with `shirabe question
+# withdraw ID --in S --reason R`, R built here from the row: the Owner's word,
+# relayed by whom (or given to this run), standing s<n> and its kind, and the
+# record's session, ending that it is a relayed claim (or the run's own
+# record), not the owner's answer. koto records the withdrawal decided by the
+# session, with no option chosen, so the owner's precedent never counts it.
+# Each withdrawal prints `withdrawn=<ID> entry=<S>:<id>` on stdout; one that
+# fails leaves the row, names the command that finishes it on stderr, and the
+# exit is 14. An event row written without --covers reads the same list, best
+# effort, and names on stderr each of the run's own open questions with the
+# withdrawal command that would close it, in case the row decides one. No
+# decision write can close a question waiting on the owner instead: `shirabe
+# question settle` refuses an --owner-note on one, and koto refuses a settle
+# of it with no owner's answer behind it.
 # --end removes a Standing row (a resume ends a pause; a go-ahead or approval
 # ends when used; an answer when withdrawn; an assignment once its work is
 # done; a rule once it no longer binds).
@@ -463,7 +487,8 @@
 # record's driver; 11 and 12 (the record changed between
 # this script's read and its write) from the write core; 14
 # the state was written but the entry wasn't posted (post it with
-# state-entry.sh; the change it names is on stderr); 64 usage; 65 refused
+# state-entry.sh; the change it names is on stderr), or a --covers question
+# wasn't withdrawn (the command that withdraws it is on stderr); 64 usage; 65 refused
 # (the reason on stderr; for --rules, a row that breaks a rule, named, or an
 # --id the record has no row for), and for --list a record the schema
 # refuses (a row this plugin doesn't know, as a newer plugin's looks),
@@ -489,6 +514,11 @@ SOURCE= HAS_SOURCE=0
 INFERRED= HAS_INFERRED=0
 # --rules' --id values, one per line.
 RIDS=
+# --covers' question identities, one per line.
+COVERS= COVERS_REASON= OWN_OPEN= COVERS_FAILED=0
+SHIRABE=${SHIRABE_BIN:-shirabe}
+# A question identity as shirabe question prints it (owed-answer.sh's).
+RE_IDENTITY='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}$'
 COUNTS=0
 SKIP_CHECKS=0
 # --host pairs, one `key<TAB>value` line each.
@@ -531,6 +561,7 @@ while [ $# -gt 0 ]; do
         --inferred) [ $# -ge 2 ] && [ "$HAS_INFERRED" = 0 ] || usage; HAS_INFERRED=1; INFERRED=$2; shift 2 ;;
         --owner) [ $# -ge 2 ] || usage; OWNER=$2; shift 2 ;;
         --relayed-by) [ $# -ge 2 ] || usage; RELAYED=$2; shift 2 ;;
+        --covers) [ $# -ge 2 ] || usage; COVERS="$COVERS$2"$'\n'; shift 2 ;;
         --on) [ $# -ge 2 ] || usage; ON=$2; shift 2 ;;
         --until) [ $# -ge 2 ] || usage; UNTIL=$2; shift 2 ;;
         --kind) [ $# -ge 2 ] || usage; KIND=$2; shift 2 ;;
@@ -572,6 +603,19 @@ EOF
     *) usage ;;
 esac
 [ -z "$RIDS" ] || [ "$MODE" = rules ] || usage
+# --covers goes only with an event row, which a person's word decides; a rule
+# row answers no question. Each value is a question identity.
+if [ -n "$COVERS" ]; then
+    { [ "$MODE" = standing ] && [ "$KIND" != rule ]; } \
+        || { echo "$PROG: --covers goes only with --standing pause, go-ahead, approval, answer or assignment: the row that records the word deciding the question" >&2; exit 64; }
+    [ -n "$SESSION" ] || { echo "$PROG: --covers needs --session, the run that raised the question" >&2; exit 64; }
+    while IFS= read -r CID; do
+        [ -z "$CID" ] || [[ $CID =~ $RE_IDENTITY ]] \
+            || { echo "$PROG: --covers takes a question identity, <session id>/<12-digit decision id>, as shirabe question prints it" >&2; exit 64; }
+    done <<EOF
+$COVERS
+EOF
+fi
 # --intervention goes only with --run role, and names where the change comes
 # from: the dispatching session or a person.
 if [ "$HAS_INTERVENTION" = 1 ]; then
@@ -918,6 +962,47 @@ else
 fi
 P="$WD/parsed.json"
 refuse() { echo "$PROG: refused: $*" >&2; exit 65; }
+
+# ---- an event row's questions (--covers) ------------------------------------
+# run_open_read: the open questions this run raised and that wait elsewhere or
+# on it, from one `koto decisions open --at` read (the run and the sessions it
+# continues), as `<identity>` lines in $WD/own-open.txt. Returns 1, writing
+# nothing, when koto can't be read.
+run_open_read() {
+    "$KOTO" decisions open --at="$SESSION" > "$WD/open.json" 2> "$WD/open.err" < /dev/null || return 1
+    jq -r '.questions[]? | select(.relation == "raised" or .relation == "both") | .identity // empty' \
+        "$WD/open.json" > "$WD/own-open.txt" 2> /dev/null || return 1
+}
+# covers_checks: every --covers identity is open and raised by this run, or
+# the write is refused (65) with nothing written: koto lets only a question's
+# raiser, or a session continuing it, withdraw it, and a closed question has
+# nothing left to withdraw.
+covers_checks() {
+    run_open_read || lib_die2 "cannot read this run's open questions: $(head -1 "$WD/open.err" | lib_scrub)"
+    while IFS= read -r CID; do
+        [ -n "$CID" ] || continue
+        grep -qxF "$CID" "$WD/own-open.txt" && continue
+        if "$KOTO" decisions history "$CID" > "$WD/covers-h.json" 2> /dev/null < /dev/null \
+            && [ "$(jq -r '.open' "$WD/covers-h.json" 2> /dev/null)" = false ]; then
+            refuse "--covers $CID: koto shows that question closed already, so there is nothing to withdraw; nothing was written"
+        fi
+        refuse "--covers $CID: that question isn't one this run raised and still has open, and only its raiser can withdraw it; tell the session that raised it, and write the row without --covers; nothing was written"
+    done <<EOF
+$COVERS
+EOF
+}
+# covers_reason: the withdrawal's reason, built from the row: whose word, who
+# carried it, and the row and record that hold it. It never claims the owner
+# answered.
+covers_reason() {
+    if [ -n "$RELAYED" ]; then
+        printf 'Decided outside the prompt and acted on: %s'"'"'s word, relayed by %s, recorded as standing %s (%s) in the record of %s. A relayed claim, not the owner'"'"'s answer.' \
+            "$OWNER" "$RELAYED" "$SID" "$KIND" "$SESSION"
+    else
+        printf 'Decided outside the prompt and acted on: %s'"'"'s word to this run, recorded as standing %s (%s) in the record of %s. The run'"'"'s own record of it, not the owner'"'"'s answer.' \
+            "$OWNER" "$SID" "$KIND" "$SESSION"
+    fi
+}
 
 # ---- a rule row's checks (--standing rule) ----------------------------------
 # What they read, handed to the write core: the host's visibility
@@ -1352,6 +1437,16 @@ standing)
             fi
             cite_checks
         fi
+        # The run's own open questions: those --covers names must be among
+        # them, checked before anything is written; without --covers they
+        # are named after the write, in case the row decides one.
+        if [ -n "$COVERS" ]; then
+            covers_checks
+            COVERS_REASON=$(covers_reason)
+        elif [ "$OVERRIDE" != 1 ] && [ -n "$SESSION" ] && run_open_read; then
+            OWN_OPEN=$(cat "$WD/own-open.txt")
+            [ -z "$OWN_OPEN" ] || COVERS_REASON=$(covers_reason)
+        fi
         ETEXT="$SID ($KIND${ON:+ on $ON}${UNTIL:+, until $UNTIL}): $WHAT. Owner: $OWNER.${RELAYED:+ Relayed by $RELAYED.}${SOURCE:+ Source: $SOURCE.}"
     fi
     ;;
@@ -1682,6 +1777,31 @@ core_write
 # The record is written now, so a driver refusal of the entries below must not
 # say nothing was (lib_driver_check reads this tail).
 export LIB_DRIVER_TAIL="this entry wasn't written, but the record write before it was"
+# The row is written, so each question it covers is withdrawn now, with the
+# reason naming it: the owner's list stops showing a question the run has
+# already acted on (shirabe#2356). A withdrawal that fails leaves the row
+# and says how to finish; the exit is 14 once the entries are told.
+while IFS= read -r CID; do
+    [ -n "$CID" ] || continue
+    if WOUT=$("$SHIRABE" question withdraw "$CID" --in "$SESSION" --reason "$COVERS_REASON" < /dev/null); then
+        printf 'withdrawn=%s entry=%s\n' "$CID" "$(printf '%s' "$WOUT" | jq -r '.entry // ""' 2> /dev/null)"
+    else
+        echo "$PROG: the row $SID was written, but $CID wasn't withdrawn; withdraw it with: shirabe question withdraw $CID --in $SESSION --reason $(printf '%q' "$COVERS_REASON")" >&2
+        COVERS_FAILED=1
+    fi
+done <<EOF
+$COVERS
+EOF
+# Without --covers, the run's own open questions are named, so a row that
+# decides one gets its withdrawal.
+if [ -n "$OWN_OPEN" ]; then
+    echo "$PROG: this run has questions of its own still open; if $SID decides one, withdraw it now:" >&2
+    while IFS= read -r CID; do
+        [ -n "$CID" ] && echo "$PROG:   shirabe question withdraw $CID --in $SESSION --reason $(printf '%q' "$COVERS_REASON")" >&2
+    done <<EOF
+$OWN_OPEN
+EOF
+fi
 # An intake the caps stopped: its rows are written, its briefs row isn't, and
 # the brief-unread gap stays open; it exits 1 once its entries are told (14
 # when one isn't).
@@ -1723,5 +1843,5 @@ while IFS= read -r LINE; do
     fi
 done < "$LEAVING_FILE"
 rm -f "$LEAVING_FILE" "$LEAVING_FILE.one"
-[ "$UNPOSTED" = 0 ] || exit 14
+[ "$UNPOSTED" = 0 ] && [ "$COVERS_FAILED" = 0 ] || exit 14
 [ -z "$INTAKE_CAPPED" ] || exit 1

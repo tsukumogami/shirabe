@@ -75,7 +75,10 @@ eq "after the row, the owner's list drops it, not kept listing it as waiting on 
 (cd "$WD" && koto decisions history "$Q1" > "$T/h1.json" 2> "$T/h1.err")
 eq "koto shows the question closed" "false" "$(jq -r '.open' "$T/h1.json")"
 eq "... closed as withdrawn" "withdrawn" "$(jq -r '.answer.outcome // .outcome // ""' "$T/h1.json")"
-REASON=$(jq -r '.answer.reason // ""' "$T/h1.json")
+# The withdrawal's reason is on its own record, which `decisions show` reads.
+(cd "$WD" && koto decisions show "$(jq -r '.answer.session // ""' "$T/h1.json")" "$(jq -r '.answer.id // ""' "$T/h1.json")" \
+    > "$T/w1.json" 2> "$T/w1.err")
+REASON=$(jq -r '.decision.reason // .reason // ""' "$T/w1.json" 2> /dev/null)
 case "$REASON" in *"standing $SID"*) r=ok ;; *) r="reason: $REASON" ;; esac
 eq "... its reason names the standing row" "ok" "$r"
 case "$REASON" in *"$S"*) r=ok ;; *) r="reason: $REASON" ;; esac
