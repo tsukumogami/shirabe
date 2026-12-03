@@ -130,9 +130,10 @@
 #
 # Environment:
 #   RELEASE_COMMIT              the full 40-hex sha of the commit the release is
-#                               cut from, when /release got --commit; used in
-#                               place of origin/main's head. Empty or unset:
-#                               origin/main's head. Anything else is refused
+#                               cut from, when /release got --commit. Empty or
+#                               unset: HEAD. origin/main's head is read only to
+#                               decide whether a dispatch may run, since one
+#                               records on main's tip. Anything else is refused
 #   RELEASE_DRY_RUN             1 to read and print without starting anything;
 #                               default 0
 #   GITHUB_REPOSITORY           owner/repo; default `gh repo view`'s
