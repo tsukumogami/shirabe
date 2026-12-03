@@ -209,10 +209,8 @@
 # session, with no option chosen, so the owner's precedent never counts it.
 # Each withdrawal prints `withdrawn=<ID> entry=<S>:<id>` on stdout; one that
 # fails leaves the row, names the command that finishes it on stderr, and the
-# exit is 14. An event row written without --covers reads the same list, best
-# effort, and names on stderr each of the run's own open questions with the
-# withdrawal command that would close it, in case the row decides one. No
-# decision write can close a question waiting on the owner instead: `shirabe
+# exit is 14. A row written without --covers reads no questions: it makes no
+# koto call it didn't make before --covers existed. No decision write can close a question waiting on the owner instead: `shirabe
 # question settle` refuses an --owner-note on one, and koto refuses a settle
 # of it with no owner's answer behind it.
 # --end removes a Standing row (a resume ends a pause; a go-ahead or approval
@@ -515,7 +513,7 @@ INFERRED= HAS_INFERRED=0
 # --rules' --id values, one per line.
 RIDS=
 # --covers' question identities, one per line.
-COVERS= COVERS_REASON= OWN_OPEN= COVERS_FAILED=0
+COVERS= COVERS_REASON= COVERS_FAILED=0
 SHIRABE=${SHIRABE_BIN:-shirabe}
 # A question identity as shirabe question prints it (owed-answer.sh's).
 RE_IDENTITY='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}$'
@@ -1437,15 +1435,12 @@ standing)
             fi
             cite_checks
         fi
-        # The run's own open questions: those --covers names must be among
-        # them, checked before anything is written; without --covers they
-        # are named after the write, in case the row decides one.
+        # The questions --covers names must be the run's own and open,
+        # checked before anything is written. Without --covers nothing is
+        # read: the write makes no koto call it didn't make before.
         if [ -n "$COVERS" ]; then
             covers_checks
             COVERS_REASON=$(covers_reason)
-        elif [ "$OVERRIDE" != 1 ] && [ -n "$SESSION" ] && run_open_read; then
-            OWN_OPEN=$(cat "$WD/own-open.txt")
-            [ -z "$OWN_OPEN" ] || COVERS_REASON=$(covers_reason)
         fi
         ETEXT="$SID ($KIND${ON:+ on $ON}${UNTIL:+, until $UNTIL}): $WHAT. Owner: $OWNER.${RELAYED:+ Relayed by $RELAYED.}${SOURCE:+ Source: $SOURCE.}"
     fi
@@ -1792,16 +1787,6 @@ while IFS= read -r CID; do
 done <<EOF
 $COVERS
 EOF
-# Without --covers, the run's own open questions are named, so a row that
-# decides one gets its withdrawal.
-if [ -n "$OWN_OPEN" ]; then
-    echo "$PROG: this run has questions of its own still open; if $SID decides one, withdraw it now:" >&2
-    while IFS= read -r CID; do
-        [ -n "$CID" ] && echo "$PROG:   shirabe question withdraw $CID --in $SESSION --reason $(printf '%q' "$COVERS_REASON")" >&2
-    done <<EOF
-$OWN_OPEN
-EOF
-fi
 # An intake the caps stopped: its rows are written, its briefs row isn't, and
 # the brief-unread gap stays open; it exits 1 once its entries are told (14
 # when one isn't).

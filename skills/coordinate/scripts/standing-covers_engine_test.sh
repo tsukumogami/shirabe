@@ -18,8 +18,10 @@
 #   4. the refusals write nothing (the Standing rows unchanged, the question
 #      still open): a question already closed, an identity this run didn't
 #      raise, --covers on a rule row and on --end, and a malformed identity;
-#   5. a standing row written without --covers names the run's own open
-#      question on stderr, so the write asks whether the row decides it;
+#   5. a standing row written without --covers reads no questions: under a
+#      koto that fails every `decisions` call it writes with no such call,
+#      and exits, prints (stdout and stderr) and stores the same as the same
+#      row written through the real koto, with the run's own question open;
 #   6. no decision write closes an owner question: `question settle` with an
 #      --owner-note is refused (exit 1) and without one koto refuses it (exit
 #      4), the question still open, so the withdrawal is the only way it
@@ -118,12 +120,36 @@ eq "a malformed identity is a usage error (64)" "64" "$SS_RC"
 eq "... every refusal left the rows as they were" "$BEFORE" "$(standing)"
 eq "... and the question open" "true" "$(q_open "$WD" "$Q2")"
 
-# 5. A row written without --covers asks about the run's open questions.
+# 5. Without --covers the write is what it was before the flag existed: it
+# reads no questions, so a koto that fails any `decisions` call changes
+# nothing. The same row written through the real koto and through that stub,
+# with the run's own question Q2 open, exits, prints and stores the same.
+REAL_KOTO=$(command -v koto)
+mkdir -p "$T/stub"
+printf '#!/usr/bin/env bash\nif [ "${1:-}" = decisions ]; then echo "$*" >> "%s"; exit 99; fi\nexec "%s" "$@"\n' \
+    "$T/stub-called" "$REAL_KOTO" > "$T/stub/koto"
+chmod +x "$T/stub/koto"
+# norm SID FILE: the file with the row's id and the entry's sequence number,
+# which every write moves on, made neutral.
+norm() { sed -E -e "s/(^|[^a-z0-9])$1([^0-9]|\$)/\\1s#\\2/g" -e 's|record/entries/[0-9]+|record/entries/#|g' "$2"; }
+row() { live_body | jq -c --arg s "$1" '[(.standing // [])[] | select(.standing == $s) | del(.standing)]'; }
 ss --standing answer --what "keep the docs short" --owner "the owner" --relayed-by "the director"
-eq "a standing row without --covers still writes" "0" "$SS_RC"
-case "$(cat "$T/ss.err")" in *"$Q2"*) r=ok ;; *) r="stderr: $(cat "$T/ss.err")" ;; esac
-eq "... and names the run's open question on stderr" "ok" "$r"
-eq "... leaving it open" "true" "$(q_open "$WD" "$Q2")"
+RC_REAL=$SS_RC; cp "$T/ss.out" "$T/real.out"; cp "$T/ss.err" "$T/real.err"
+SID_REAL=$(standing | jq -r '.[-1].standing')
+ROW_REAL=$(row "$SID_REAL")
+(cd "$WD" && PATH="$T/stub:$PATH" KOTO_BIN="$T/stub/koto" bash "$SS" --session "$S" \
+    --standing answer --what "keep the docs short" --owner "the owner" --relayed-by "the director" \
+    > "$T/ss.out" 2> "$T/ss.err"); SS_RC=$?
+SID_STUB=$(standing | jq -r '.[-1].standing')
+eq "a standing row without --covers writes under a koto that fails every decisions call" "0" "$SS_RC"
+eq "... and made no decisions call" "" "$(cat "$T/stub-called" 2>/dev/null)"
+eq "... a new row" "yes" "$([ "$SID_STUB" != "$SID_REAL" ] && echo yes || echo "no: $SID_STUB")"
+eq "... the same exit as through the real koto" "$RC_REAL" "$SS_RC"
+eq "... the same stdout, its row id and entry number aside" "$(norm "$SID_REAL" "$T/real.out")" "$(norm "$SID_STUB" "$T/ss.out")"
+eq "... the same stderr, its row id and entry number aside" "$(norm "$SID_REAL" "$T/real.err")" "$(norm "$SID_STUB" "$T/ss.err")"
+eq "... the same row stored, its id aside" "$ROW_REAL" "$(row "$SID_STUB")"
+eq "... nothing on stderr about the run's questions" "" "$(grep -i "question" "$T/ss.err")"
+eq "... leaving Q2 open" "true" "$(q_open "$WD" "$Q2")"
 
 # 6. No decision write closes an owner question.
 (cd "$WD" && "$SHIRABE_BIN" question settle "$Q2" --in "$S" --chosen yes --reason "relayed" --owner-note "the owner said yes" \
