@@ -60,11 +60,10 @@
 # compat and fingerprint in place of the predecessor's, its sessions list this
 # session's Claude session id after the predecessor's, and its lineage, when
 # the predecessor held none, is the chain's first run's header session_id,
-# all in the same write as the driver (chain_set after it fills what that
-# write left out: the chain on a re-run that found the driver written, or a
-# lineage the first walk couldn't read). Its coordinator row this
-# session's name (which clears the told set), one takeover entry is
-# appended, and record/meta's takeover_done is written last. Nothing is
+# all in the same write as the driver (chain_set after it fills only a
+# lineage that write couldn't read). Its coordinator row takes this session's
+# name (which clears the told set), one takeover entry is appended, and
+# record/meta's takeover_done is written last. Nothing is
 # cancelled, rebound or copied key by key. It prints `outcome=continued`,
 # `predecessor=<run>`, `session=<new>` and `predecessor_stopped=yes|no`: yes
 # when the old run was live by the liveness probe (dispatch-common.sh
@@ -924,10 +923,10 @@ compat_meta() {
     o=$( . "$HERE/state-common.sh" && . "$HERE/state-write-core.sh" && core_compat_meta "$1" ) 2> /dev/null
     jq -e 'type == "object"' <<< "$o" > /dev/null 2>&1 && printf '%s\n' "$o" || echo '{}'
 }
-# chain_set <run> [<carried chain>] [resume]: the run chain in the run's record/meta
-# (DESIGN-coordinator-succession-context-breakdown.md). sessions gets the
-# caller's Claude session id appended when its last entry isn't that id
-# already; a caller with no id appends nothing. lineage, when record/meta
+# chain_set <run> [<carried chain>] [resume]: the run chain in the run's
+# record/meta (DESIGN-coordinator-succession-context-breakdown.md). sessions
+# gets the caller's Claude session id appended when its last entry isn't that
+# id already; a caller with no id appends nothing. lineage, when record/meta
 # holds none, is the session_id in the header of the chain's first run, as
 # coord-log.sh chain-start --id reads it; one that can't be read is left for a
 # later start to fill, and one record/meta holds is kept. <carried chain> is
@@ -1162,12 +1161,11 @@ successor_clear() {
 # record changes after the fence, each written once, so a re-run after a crash
 # finishes what is missing: the driver (first, so a re-run knows the run is
 # its own, with the run chain in the same write; chain_set after it fills
-# what that write left out, or the whole chain on a re-run that skipped it),
-# the coordinator row naming
-# the caller, which clears the told set,
-# the role row, the carried successor row when this start is that successor
-# (successor_clear), an import's record/host, one takeover entry, and
-# record/meta's takeover_done last. Then the result.
+# only a lineage that write couldn't read), the coordinator row naming the
+# caller, which clears the told set, the role row, the carried successor row
+# when this start is that successor (successor_clear), an import's
+# record/host, one takeover entry, and record/meta's takeover_done last.
+# Then the result.
 finish_takeover() {
     local succ=$1 pred=$2 stopped=$3 d
     if [ "$(meta_field "$succ" driver)" != "$CALLER" ] || [ "$(meta_field "$succ" takeover_done)" = true ]; then
@@ -1185,9 +1183,9 @@ finish_takeover() {
             --argjson k '{}' --arg l "$(chain_lineage "$succ" "$(meta_json "$succ" 2> /dev/null || echo '{}')" '{}')" \
             || takeover_failed "$pred is fenced and $succ holds its record, but $succ's record/meta wasn't written"
     fi
-    # The run chain again, writing nothing when the write above holds it: a
-    # re-run that finds the driver written skips that write, and this
-    # finishes the chain for it.
+    # The run chain again, writing nothing when the write above holds it
+    # whole; it fills a lineage that write couldn't read, on a first run or a
+    # re-run.
     chain_set "$succ" \
         || takeover_failed "$succ's record/meta run chain (sessions, lineage) wasn't written"
     if [ -n "$CALLER_NAME" ]; then
