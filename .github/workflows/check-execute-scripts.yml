@@ -59,6 +59,9 @@ on:
       - 'skills/coordinate/scripts/testdata/fake-s3.py'
       # lead-shape-text_test.sh pins the nesting rule's team_primitive value.
       - 'references/parent-skill-pattern.md'
+      # lead-shape-text_test.sh reads step-agent-handoff.md's template line
+      # from shirabe's own review-level rules.
+      - '.claude/shirabe-extensions/review-level-rules.tsv'
       # An edit to this workflow changes what runs, so it has to run the suite.
       - '.github/workflows/check-execute-scripts.yml'
 
