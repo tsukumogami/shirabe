@@ -73,7 +73,22 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Before any setup: is any entry left once local sign-offs are counted
+      # (docs/guides/local-ci.md, "How a sign-off is used in hosted CI")? It
+      # never waits and never fails the job. When every entry is signed off,
+      # the setup and the runner are skipped; when only the drift check is
+      # left, so is the Python setup it doesn't need.
+      - name: Look for local sign-offs
+        id: signoff
+        if: github.event_name == 'pull_request'
+        env:
+          SUITE_SIGNOFF_SHA: ${{ github.event.pull_request.head.sha }}
+          SUITE_SIGNOFF_REPO: ${{ github.repository }}
+          SUITE_SIGNOFF_TOKEN: ${{ github.token }}
+        run: bash scripts/signoff-decide.sh scripts/ci/static-checks.list
+
       - uses: actions/setup-python@v5
+        if: steps.signoff.outputs.all_signed_off != 'true' && steps.signoff.outputs.only_drift_check != 'true'
         with:
           python-version: '3.x'
 
@@ -83,6 +98,7 @@ jobs:
       # setup-suites verifies the checksum either way, a restored copy
       # included.
       - name: Restore the pinned yq from the cache
+        if: steps.signoff.outputs.all_signed_off != 'true'
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4.2.3
         with:
           path: ${{ runner.temp }}/yq-bin
@@ -92,6 +108,7 @@ jobs:
       # guards that read the workflow files, so the runner image moving to
       # another yq can't change what they parse.
       - name: Set up jq and the pinned yq
+        if: steps.signoff.outputs.all_signed_off != 'true'
         uses: ./.github/actions/setup-suites
         with:
           jq: 'true'
@@ -99,6 +116,7 @@ jobs:
 
       # Some suites commit in scratch repositories.
       - name: Give git an identity
+        if: steps.signoff.outputs.all_signed_off != 'true'
         run: |
           git config --global user.email ci@example.com
           git config --global user.name ci
@@ -109,6 +127,7 @@ jobs:
       # pull_request.base.sha can be older than that. On a push it is the
       # commit the push replaced. A base the clone doesn't have skips nothing.
       - name: Choose the base for path skipping
+        if: steps.signoff.outputs.all_signed_off != 'true'
         env:
           EVENT_NAME: ${{ github.event_name }}
           PUSH_BEFORE: ${{ github.event.before }}
@@ -122,12 +141,19 @@ jobs:
           echo "SUITE_BASE=$base" >> "$GITHUB_ENV"
           echo "path skipping compares with ${base:-nothing}"
 
+      # On a pull request the runner also skips each entry a local run signed
+      # off; SUITE_SIGNOFF_BASE comes from the sign-off step above.
       - name: Run the static checks
         id: suites
+        if: steps.signoff.outputs.all_signed_off != 'true'
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          SUITE_SIGNOFF: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+          SUITE_SIGNOFF_SHA: ${{ github.event.pull_request.head.sha }}
+          SUITE_SIGNOFF_REPO: ${{ github.repository }}
+          SUITE_SIGNOFF_TOKEN: ${{ github.event_name == 'pull_request' && github.token || '' }}
         run: bash scripts/run-suites.sh --list scripts/ci/static-checks.list
 
       # A setup step failed, so the runner step was skipped and no suite
