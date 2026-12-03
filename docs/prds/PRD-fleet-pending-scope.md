@@ -304,6 +304,9 @@ depth three (coordinator, manager, worker) and a second tree on the same machine
 - Correcting existing sessions' records in bulk: records are put right as
   sessions next start, restart or hand over (R11).
 - Changing who may answer a question or how a question climbs the ladder.
+- Replacing a still-live, stalled execution batch with a fresh run: that is the
+  execution workflow's own gap, filed separately. When it is fixed, R21 applies to
+  its open owner questions as it does to a finished run's.
 
 ## Decisions and Trade-offs
 
