@@ -67,6 +67,14 @@ out() { if [ -n "$jqf" ]; then jq -r "$jqf"; else cat; fi; }
 fails() { # fails <key>: refuse the call when the case asked for it
     if [ -f "$STUB_DIR/fail-$1" ]; then echo "gh: stub refusal (HTTP 500)" >&2; exit 1; fi
 }
+limit() { # limit: in a case on the stub clock, refuse past 200 reads of a run or
+    # the listing, so a cap that never fires fails the case instead of hanging it
+    [ -f "$STUB_DIR/clock-step" ] || return 0
+    echo x >>"$STUB_DIR/reads"
+    if [ "$(grep -c . "$STUB_DIR/reads")" -gt 200 ]; then
+        echo "gh: stub refusal: over 200 reads, the wait has no cap" >&2; exit 1
+    fi
+}
 case "$*" in
     "repo view"*)
         fails repo
@@ -128,6 +136,7 @@ case "$*" in
         # last one stays. A line "<status> <n>" also moves the run to attempt
         # n from that read on.
         fails run
+        limit
         f="$STUB_DIR/status-$rid"
         line=$(sed -n 1p "$f")
         status=${line%% *}
@@ -147,6 +156,7 @@ case "$*" in
         fi ;;
     *"/actions/workflows/macos-floor.yml/runs"*)
         fails list
+        limit
         if [ -f "$STUB_DIR/arriving" ]; then
             lag=$(cat "$STUB_DIR/list-lag" 2>/dev/null || echo 0)
             if [ "$lag" -gt 0 ]; then
@@ -1077,6 +1087,37 @@ if [ "$RC" -eq 1 ] && [ "$(count dispatched)" = 1 ] \
     pass "a dispatched run GitHub never lists fails at the cap, counted from the dispatch"
 else
     fail "never listed (rc=$RC): $OUT"
+fi
+
+# A cap with a leading zero is read in base 10, not as octal.
+fresh
+add 7 3 statuses=queued
+echo 600 >"$CASE/clock-step"
+run RELEASE_FLOOR_MAX_WAIT_SECONDS=0900
+if [ "$RC" -eq 1 ] \
+    && has "is still queued on attempt 1 after waiting 0h20m, the cap set by RELEASE_FLOOR_MAX_WAIT_SECONDS (900 seconds)." \
+    && has "RELEASE_FLOOR_MAX_WAIT_SECONDS=1800, and run the check again." \
+    && ! has "value too great"; then
+    pass "a RELEASE_FLOOR_MAX_WAIT_SECONDS of 0900 is 900 seconds, not an octal error"
+else
+    fail "leading-zero cap (rc=$RC): $OUT"
+fi
+
+# Another commit's run still queued at the cap: the message says whose run
+# it is, and nothing is dispatched.
+fresh
+add 6 1 title="macOS floor on $OTHER_SHA" statuses=queued
+add 7 0 into="$CASE/on-dispatch"
+echo 600 >"$CASE/clock-step"
+run "$CAP"
+if [ "$RC" -eq 1 ] && none dispatched \
+    && has "release-floor-check: floor run 6 (https://github.com/owner/repo/actions/runs/6), \"macOS floor on $OTHER_SHA\", is for another commit and is still queued on attempt 1 after waiting 1h00m" \
+    && has "The check waits for it before it dispatches a floor run on $SHA." \
+    && has "To go on, run the check again: it waits for that run again, and dispatches on $SHA once it has finished." \
+    && ! has "it finds this run"; then
+    pass "another commit's run still queued at the cap exits 1, naming that run as another commit's, and dispatches nothing"
+else
+    fail "other commit's run at the cap (rc=$RC): $OUT"
 fi
 
 # The runs cancelled to make room are re-run on the exit at the cap too.

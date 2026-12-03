@@ -166,6 +166,8 @@ STATUS_EVERY=600 # seconds between two status lines while a run is waited for
 case "$DRY_RUN" in 0|1) ;; *) die "RELEASE_DRY_RUN is not 0 or 1: $DRY_RUN" ;; esac
 case "$POLL" in ''|*[!0-9]*) die "RELEASE_FLOOR_POLL_SECONDS is not a number: $POLL" ;; esac
 case "$MAX_WAIT" in ''|*[!0-9]*) die "RELEASE_FLOOR_MAX_WAIT_SECONDS is not a number: $MAX_WAIT" ;; esac
+# Base 10, so a leading zero is not read as octal: 0900 is 900 seconds.
+MAX_WAIT=$((10#$MAX_WAIT))
 command -v git >/dev/null 2>&1 || die "git is required"
 command -v gh >/dev/null 2>&1 || die "gh is required"
 command -v jq >/dev/null 2>&1 || die "jq is required"
@@ -413,15 +415,16 @@ cap_hint() {
     echo "Or raise the cap, for example RELEASE_FLOOR_MAX_WAIT_SECONDS=$more, and run the check again." >&2
 }
 
-# wait_for <attempt> [<start>]: poll the run until it is completed on that
-# attempt or a later one. The attempt matters after a re-run is asked for:
-# until GitHub starts it the run still reads completed, on the attempt that
-# lost its jobs. While the run waits for a runner, each poll makes room for it.
-# The wait is counted from <start>, the clock when it was called unless given,
-# prints the run's status every STATUS_EVERY seconds, and fails once it has
-# lasted MAX_WAIT seconds.
+# wait_for <attempt> [<start> [other]]: poll the run until it is completed on
+# that attempt or a later one. The attempt matters after a re-run is asked
+# for: until GitHub starts it the run still reads completed, on the attempt
+# that lost its jobs. While the run waits for a runner, each poll makes room
+# for it. The wait is counted from <start>, the clock when it was called when
+# that is empty, prints the run's status every STATUS_EVERY seconds, and fails
+# once it has lasted MAX_WAIT seconds; "other" says the run is another
+# commit's, titled OTHER_TITLE, for that failure's message.
 wait_for() {
-    local min=$1 start=${2:-} state status attempt said="" waited told=0
+    local min=$1 start=${2:-} whose=${3:-} state status attempt said="" waited told=0
     if [ -z "$start" ]; then
         clock
         start=$NOW_S
@@ -443,9 +446,17 @@ wait_for() {
             told=$waited
         fi
         if [ "$waited" -ge "$MAX_WAIT" ]; then
-            echo "release-floor-check: floor run $RUN ($RUN_URL) is still $status on attempt $attempt after waiting $(span "$waited"), the cap set by RELEASE_FLOOR_MAX_WAIT_SECONDS ($MAX_WAIT seconds)." >&2
+            if [ "$whose" = other ]; then
+                echo "release-floor-check: floor run $RUN ($RUN_URL), \"$OTHER_TITLE\", is for another commit and is still $status on attempt $attempt after waiting $(span "$waited"), the cap set by RELEASE_FLOOR_MAX_WAIT_SECONDS ($MAX_WAIT seconds). The check waits for it before it dispatches a floor run on $SHA." >&2
+            else
+                echo "release-floor-check: floor run $RUN ($RUN_URL) is still $status on attempt $attempt after waiting $(span "$waited"), the cap set by RELEASE_FLOOR_MAX_WAIT_SECONDS ($MAX_WAIT seconds)." >&2
+            fi
             echo "A floor job's own timeout starts only once it has a runner, so a run waiting for macOS runners is bounded by this cap alone." >&2
-            echo "To go on, run the check again: it finds this run and waits for it again, without dispatching another." >&2
+            if [ "$whose" = other ]; then
+                echo "To go on, run the check again: it waits for that run again, and dispatches on $SHA once it has finished." >&2
+            else
+                echo "To go on, run the check again: it finds this run and waits for it again, without dispatching another." >&2
+            fi
             cap_hint
             exit 1
         fi
@@ -527,7 +538,7 @@ while [ -z "$RUN" ]; do
     other_run
     [ -n "$RUN" ] || break
     echo "Floor run $RUN_URL (\"$OTHER_TITLE\") is still $RUN_STATUS; waiting for it to finish before dispatching on $SHA."
-    wait_for 1
+    wait_for 1 "" other
     WAITED="$WAITED $RUN"
     find_run
 done
