@@ -148,7 +148,8 @@ the owner had decided it.
   launcher recorded when starting it is corrected, the next time it starts,
   restarts or hands over, to the launcher's recorded dispatcher. When the
   launcher has no record for it, the session's dispatcher is left as it is.
-  This correction is the one exception to R10.
+  This correction is the one exception to R10, and it writes one record entry
+  naming the old dispatcher and the new.
 
 ### Answers
 
@@ -159,7 +160,10 @@ the owner had decided it.
   reads the answer on its next read of its own questions, and the question
   leaves every list it appeared in.
 - **R18.** A prompt the owner answers in a background session they are attached
-  to records a verified answer, the same as in a foreground session.
+  to records a verified answer, the same as in a foreground session, including
+  when the question was raised on another machine. (The same-machine case is
+  already fixed and awaiting release; this requirement keeps the cross-machine
+  part.)
 - **R19.** The record of a closed question keeps its settlement kind, and every
   session that reads the question afterwards, on any machine, sees that kind and
   who closed it, so no session asks the owner again for a question the owner
@@ -170,22 +174,46 @@ the owner had decided it.
 - **R20.** An open owner question stays open, listed and answerable when the
   session that raised it finishes, stops on a usage limit, is archived, or is
   replaced, until it is answered, settled, withdrawn or closed as moot.
-- **R21.** A run that replaces a finished run, for the same work, takes over the
-  finished run's open owner questions, which stay open and listed under the new
-  run; a finished run holding an open owner question never blocks its
-  replacement from starting.
+- **R21.** A run that replaces an earlier run for the same work, whether the
+  earlier run finished or stalled while still live, takes over the earlier run's
+  open owner questions, which stay open and listed under the new run; an earlier
+  run holding an open owner question never blocks its replacement from starting.
 - **R22.** A restart that starts a copy in place of the original session gives
   the copy the original's dispatcher; when it can't, the list names the copy's
   questions as having no known place in the tree rather than dropping them.
 - **R23.** A question can be closed as moot, with its reason and what superseded
-  it, by the session that raised it or a session above it; the closed question
-  leaves every list.
-- **R24.** A question raised with the same question text and option labels as an
-  open question already in the same tree, by a successor or on another machine,
-  appears once in a list, with the other raisings linked to it.
+  it, by the session that raised it or a session above it, including a question
+  reserved for the owner and one waiting on a session; the moot record names no
+  chosen option, and the closed question leaves every list.
+- **R24.** A question carries a key its raiser supplies, naming the unit of work
+  and the decision. Raising a question with the key of an open question already in
+  the same tree, by a successor or on another machine, is refused unless the
+  raiser links the new raising to the open one, and a linked raising appears once
+  in a list. Matching is by key only, never by similarity of wording.
+- **R28.** Retiring or tearing down a session that holds open owner questions
+  moves each one to its dispatcher, recorded with the move, so no question waits
+  on a session that can no longer act; when the session has no dispatcher, the
+  retire step refuses until each question is closed as moot or named in the
+  handoff.
+- **R29.** At a manager, the list separates questions waiting on the owner from
+  questions a worker passed up to the manager, and shows a retired worker's open
+  questions as raised by that worker, still answerable there.
 - **R26.** A question whose raising run has reached its end (merged, finished or
   abandoned) is marked in every list as having a finished raiser, so a stale
   question stands out without anyone having to remember to close it.
+
+### Routing and identity
+
+- **R30.** A question raised without a named recipient, and a question passed
+  up, goes to the live session that owns the raiser in the same tree record the
+  listing reads, never to a finished predecessor.
+- **R31.** Raising or passing up a question to a recipient that is not in the
+  raiser's tree is refused.
+- **R32.** A session's place in the tree is its anchor, which stays the same
+  across every workflow run the session drives.
+- **R33.** Answering, settling and withdrawing a question read only the chains of
+  the raiser, the addressee and the closing session, and finish within the read
+  bound's budget for a tree of at least 50 anchors.
 
 ### Deterministic behaviour
 
@@ -205,7 +233,9 @@ the owner had decided it.
 - **R16.** The list at the root of a tree returns within the read bound's
   20-second budget, with every part not read named.
 - **R25.** Nothing that reads the list, a gate, a coordinator's report or a
-  count, treats a part not read as having no open questions.
+  count, treats a part not read as having no open questions. A coordinator's
+  report of what is blocked on the owner is built from the same scope read as
+  the pending list, with the same unread parts named.
 
 ### Proof
 
@@ -304,9 +334,9 @@ depth three (coordinator, manager, worker) and a second tree on the same machine
 - Correcting existing sessions' records in bulk: records are put right as
   sessions next start, restart or hand over (R11).
 - Changing who may answer a question or how a question climbs the ladder.
-- Replacing a still-live, stalled execution batch with a fresh run: that is the
-  execution workflow's own gap, filed separately. When it is fixed, R21 applies to
-  its open owner questions as it does to a finished run's.
+- The execution workflow's own way to retire a stalled live batch, filed
+  separately; R21 requires only that the replacement takes over the batch's open
+  owner questions.
 
 ## Decisions and Trade-offs
 
@@ -335,6 +365,15 @@ depth three (coordinator, manager, worker) and a second tree on the same machine
   re-asked because a relayed answer carried no proof, and a part not read counted
   as zero by a gate. Each became a requirement here; a dashboard and finer than
   per-machine reporting of unread parts were judged not worth doing.
+- **Fixes in flight are prerequisites, not part of this work.** Several of the
+  failures the coordinators reported are already being fixed in shirabe on their
+  own issues: the attached-background answer on one machine (#2448, fixed by
+  #2488), withdrawing a question decided outside the prompt with a reason
+  (#2356), a moot question whose raiser has retired (#2480), a pass-up routed to
+  a finished predecessor (#2452), settle timing out on long chains (#2484), and
+  #2481, #2482 and #2483. They land first, as they are, and the design builds on
+  them rather than redoing them; the execution workflow's stalled-batch case is
+  #2495.
 - **Adopted sessions count as dispatched (R2).** Sessions placed in a lane by the
   owner's word, after starting elsewhere, are below the lane that adopted them;
   how adoption is recorded is separate work this PRD depends on.
@@ -360,4 +399,10 @@ depth three (coordinator, manager, worker) and a second tree on the same machine
   route itself exists (the owning session decides from its data, the seat from
   the owner's known intent, and only the rest reaches the owner); whether it may
   close an owner-reserved question is the owner's to confirm before this PRD is
-  accepted.
+  accepted. The lanes disagree. One view: give the relayed ruling its own
+  settlement kind, carrying the owner's words, the time and who relayed them,
+  reversible by a later verified answer, because withdrawing records a false
+  kind for something the owner decided. The other: no relayed kind; the lane
+  withdraws with a reason citing the record, because a relayed-intent kind is a
+  rule agents must apply by hand, which the owner's direction against recall
+  rules out.
