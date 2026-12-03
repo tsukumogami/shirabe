@@ -59,18 +59,22 @@ the codes every `handoff-brief.sh` subcommand uses.
 
 No hook writes the note: the hooks only read it, so a run that never calls
 `note` comes back from a compaction with nothing to read. `/work-on` writes
-it at five checkpoints in its Execution Loop, not on every tick: after the
-tick that leaves `analysis`, after the tick that leaves `implementation`, and
-on landing at `verification`, `ci_monitor` or `deferral_approval`, where the
-run waits on a suite, on CI or on a person. The note is a few plain lines:
-the state, the next step, and any words from the person the run is holding
-to. A refused note is rewritten once without the flagged text; if `note`
-still refuses or fails, the run carries on without one and says so.
+it at checkpoints in its Execution Loop, not on every tick: on landing at
+`analysis`, after the tick that leaves `analysis`, after the tick that leaves
+`implementation`, and on landing at `verification`, `ci_monitor` or
+`deferral_approval`, where the run waits on a suite, on CI or on a person.
+The first of these comes before any code, so its note says the context and
+baseline are stored and nothing is committed yet. The note is a few plain
+lines: the state, the next step, and any words from the person the run is
+holding to. A refused note is rewritten once without the flagged text; if
+`note` still refuses or fails, the run carries on without one and says so.
 
 Because `note` rewrites the session's one ledger entry, a conversation that
 drives two runs needs no rule for choosing between them: the note written
 last names the run being driven, the entry wins over the anchor lookup, and
-both hooks follow it. The run parked earlier keeps its own note.
+both hooks follow it. The run parked earlier keeps its own note. When the
+agent takes a parked run back, it writes that run's note before its first
+tick on it, so the entry stops naming the run it just left.
 
 ### Cleanup
 

@@ -6,14 +6,15 @@
 # A session compacted in place comes back through two hooks that read the
 # run's `compaction/note.md`, and nothing writes that note but the agent
 # running `handoff-brief.sh note`. This harness pins the Execution Loop's
-# paragraph that says when: after the ticks that leave `analysis` and
-# `implementation`, and on landing at `verification`, `ci_monitor` and
-# `deferral_approval`, and not on every tick. It checks that each named state
-# is still one of the template's, so a rename fails here; that the paragraph
-# names no other template state, so a checkpoint isn't added without this
-# list changing; that the command writes under the run being driven
-# (`--koto-session <WF>`); and that a refused or failed note doesn't stop the
-# run.
+# paragraph that says when: on landing at `analysis`, after the ticks that
+# leave `analysis` and `implementation`, on landing at `verification`,
+# `ci_monitor` and `deferral_approval`, and before the first tick on a run the
+# agent takes back after parking it, and not on every tick. It checks that
+# each named state is still one of the template's, so a rename fails here;
+# that the paragraph names no other template state, so a checkpoint isn't
+# added without this list changing; that the command writes under the run
+# being driven (`--koto-session <WF>`); and that a refused or failed note
+# doesn't stop the run.
 #
 # Usage: compaction-note_test.sh
 #
@@ -109,6 +110,39 @@ else
 fi
 
 FLAT=$(printf '%s\n' "$PARA" | tr '\n' ' ')
+
+# Each checkpoint as the paragraph words it: the state alone could be named
+# for the wrong moment (landing where leaving was meant).
+for phrase in \
+    'on landing at `analysis`' \
+    'after the tick that leaves `analysis`' \
+    'after the tick that leaves `implementation`' \
+    'on landing at `verification`, `ci_monitor` or `deferral_approval`'; do
+    if printf '%s' "$FLAT" | grep -qF "$phrase"; then
+        pass "the step says: $phrase"
+    else
+        fail "the step says: $phrase"
+    fi
+done
+
+# The landing at analysis comes before anything is committed, so the
+# paragraph says what that note holds.
+if printf '%s' "$FLAT" | grep -qF 'context and baseline are stored' \
+    && printf '%s' "$FLAT" | grep -qF 'nothing is committed yet'; then
+    pass "the note on landing at analysis says what it holds"
+else
+    fail "the note on landing at analysis says what it holds"
+fi
+
+# Taking a parked run back: the write comes before the first tick on it, so
+# the ledger entry stops naming the other run.
+if printf '%s' "$FLAT" | grep -qF 'take back a run you parked' \
+    && printf '%s' "$FLAT" | grep -qF 'before your first `koto next <WF> --no-cleanup` on it'; then
+    pass "taking a parked run back writes its note before the first tick on it"
+else
+    fail "taking a parked run back writes its note before the first tick on it"
+fi
+
 if printf '%s' "$FLAT" | grep -qF 'secret scan' \
     && printf '%s' "$FLAT" | grep -qF 'once more' \
     && printf '%s' "$FLAT" | grep -qF 'carry on without a note'; then
