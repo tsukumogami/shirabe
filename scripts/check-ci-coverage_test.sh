@@ -1253,20 +1253,30 @@ done
 
 # --- the repository's own map ------------------------------------------------
 
-# The cargo-test row of the verification run is a coverage unit: a unit with
-# the row's id is what run-verification.sh runs through local-ci.sh, and the
+# The two cargo rows of the verification run are coverage units: a unit with
+# a row's id is what run-verification.sh runs through local-ci.sh, and the
 # list entry that unit names has to run the row's own command, or a pass of
-# one would stand for another check.
+# one would stand for another check. cargo-test runs the tests not named
+# host_shell_ and cargo-test-host-shell runs those that are; libtest's filter
+# and --skip both match substrings, so together they run every test once.
 REPO_MAP="$SCRIPT_DIR/../.claude/shirabe-extensions/verification-map.json"
 REPO_LIST="$SCRIPT_DIR/ci/build-and-test.list"
-ROW_CMD=$(jq -r '.commands["cargo-test"].run // [] | join(" ")' "$REPO_MAP")
-UNIT_ENTRY=$(jq -r '.coverage[] | select(.id == "cargo-test") | .run
-    | select(.[0:4] == ["scripts/run-suites.sh", "--list", "scripts/ci/build-and-test.list", "--only"]) | .[4]' "$REPO_MAP")
-ENTRY_CMD=$(awk -F ' [|] ' -v n="$UNIT_ENTRY" 'n != "" && $1 == n { print $5 }' "$REPO_LIST")
-if [ -n "$ROW_CMD" ] && [ -n "$UNIT_ENTRY" ] && [ "$ENTRY_CMD" = "$ROW_CMD" ]; then
-    pass "the map's cargo-test row has a unit of its id, whose entry $UNIT_ENTRY runs the row's command"
+for row in cargo-test cargo-test-host-shell; do
+    ROW_CMD=$(jq -r --arg id "$row" '.commands[$id].run // [] | join(" ")' "$REPO_MAP")
+    UNIT_ENTRY=$(jq -r --arg id "$row" '.coverage[] | select(.id == $id) | .run
+        | select(.[0:4] == ["scripts/run-suites.sh", "--list", "scripts/ci/build-and-test.list", "--only"]) | .[4]' "$REPO_MAP")
+    ENTRY_CMD=$(awk -F ' [|] ' -v n="$UNIT_ENTRY" 'n != "" && $1 == n { print $5 }' "$REPO_LIST")
+    if [ -n "$ROW_CMD" ] && [ -n "$UNIT_ENTRY" ] && [ "$ENTRY_CMD" = "$ROW_CMD" ]; then
+        pass "the map's $row row has a unit of its id, whose entry $UNIT_ENTRY runs the row's command"
+    else
+        fail "the map's $row row: unit entry '$UNIT_ENTRY' runs '$ENTRY_CMD', the row runs '$ROW_CMD'"
+    fi
+done
+ROWS_IN_DEFAULT=$(jq -r '[.default[] | select(. == "cargo-test" or . == "cargo-test-host-shell")] | join(" ")' "$REPO_MAP")
+if [ "$ROWS_IN_DEFAULT" = "cargo-test cargo-test-host-shell" ]; then
+    pass "the map's default runs both cargo rows"
 else
-    fail "the map's cargo-test row: unit entry '$UNIT_ENTRY' runs '$ENTRY_CMD', the row runs '$ROW_CMD'"
+    fail "the map's default runs '$ROWS_IN_DEFAULT' of the two cargo rows"
 fi
 
 echo

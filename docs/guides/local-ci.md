@@ -336,11 +336,18 @@ uses, and holds the unit to it:
 
 shirabe's ten static-checks units each declare that job's two preparation
 steps, the git identity and the base for path skipping, in `list_setup`. The
-`cargo-test` unit, the `build-and-test@cargo-test` entry of
-`scripts/ci/build-and-test.list`, declares the build-and-test job's seven:
-the release build, the installs of niwa, the pinned koto releases, the floor
-koto and the latest released shirabe, then the same two. Its id is the id of
-`/work-on`'s `cargo-test` command, so that command runs through this runner.
+Rust tests are two units of `scripts/ci/build-and-test.list`, split by test
+name so that together they run every test of the workspace once. The
+`cargo-test` unit, the `build-and-test@cargo-test` entry, runs every test
+whose name does not contain `host_shell_` and is `neutral`: those tests pass
+on Linux and macOS alike. The `cargo-test-host-shell` unit, the
+`build-and-test@cargo-test-host-shell` entry, runs the five whose names do,
+the tests that depend on the host's shell, and is `linux-bound`. Each
+declares the build-and-test job's seven steps: the
+release build, the installs of niwa, the pinned koto releases, the floor koto
+and the latest released shirabe, then the same two. Their ids are the ids of
+`/work-on`'s `cargo-test` and `cargo-test-host-shell` commands, so those
+commands run through this runner.
 
 ### Which repository
 

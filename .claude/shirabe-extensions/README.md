@@ -55,8 +55,10 @@ and **fails closed** (never reads as "verified").
   maintainer confirms it. `scripts/run-evals.sh <skill>` runs a skill's script cases on an
   author's host.
 
-- **Default** (no entry matches) — every one of `cargo test --workspace` (with a 1200-second
-  deadline), `skills/plan/scripts/plan-to-tasks_test.sh`, and
+- **Default** (no entry matches) — every one of `cargo test --workspace -- --skip host_shell_`
+  and `cargo test --workspace -- host_shell_` (each with a 1200-second deadline; the second
+  runs the tests that depend on the host's shell, the first everything else),
+  `skills/plan/scripts/plan-to-tasks_test.sh`, and
   `skills/work-on/scripts/run-cascade_test.sh` must pass.
 
 ### `--changed`: the suites a change touches
