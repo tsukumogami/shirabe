@@ -274,10 +274,17 @@ fn install_hooks_cmd(repo: &Repo, args: &[&str]) -> Output {
 fn install_hooks_writes_the_pre_push_hook_and_its_poster() {
     let repo = Repo::new();
     let out = install_hooks_cmd(&repo, &[]);
-    assert!(out.status.success(), "install-hooks failed:\n{}", text(&out));
+    assert!(
+        out.status.success(),
+        "install-hooks failed:\n{}",
+        text(&out)
+    );
     let hooks = repo.root.join(".git/hooks");
     let pre_push = std::fs::read_to_string(hooks.join("pre-push")).expect("a pre-push hook");
-    assert!(pre_push.contains("shirabe install-hooks"), "not our pre-push hook");
+    assert!(
+        pre_push.contains("shirabe install-hooks"),
+        "not our pre-push hook"
+    );
     assert!(
         hooks.join("shirabe-local-ci-post").is_file(),
         "no poster beside the pre-push hook"
@@ -311,7 +318,11 @@ fn install_hooks_leaves_a_foreign_pre_push_hook_unless_forced() {
     std::fs::write(hooks.join("pre-push"), "#!/bin/sh\nmake check\n").unwrap();
 
     let out = install_hooks_cmd(&repo, &[]);
-    assert!(out.status.success(), "install-hooks failed:\n{}", text(&out));
+    assert!(
+        out.status.success(),
+        "install-hooks failed:\n{}",
+        text(&out)
+    );
     assert_eq!(
         std::fs::read_to_string(hooks.join("pre-push")).unwrap(),
         "#!/bin/sh\nmake check\n"
