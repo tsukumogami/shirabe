@@ -283,8 +283,11 @@ echo "--- a unit run through a suite list, and the entries a pull request doesn'
 # their step that runs signoff-decide.sh on t.list. `sliced` sets
 # SUITE_SLICE at job level, `report` only reports, and the sign-off `if`
 # doesn't count in `wrongid` (it names another step than the decide step),
-# `tailed` (more follows the comparison), `decidedir` and `decideevent`
-# (the decide step has its own working directory or SUITE_EVENT),
+# `tailed` and `headed` (more follows or comes before the comparison),
+# `decidedir`, `decideevent` and
+# `decideready` (the decide step has its own working directory,
+# SUITE_EVENT or SUITE_READY), `listevent` (the list step sets SUITE_EVENT
+# to pr over the job's push, so the decide step selects other entries),
 # `otherlist` (its decide step reads another list) or `notdecide` (its step
 # isn't signoff-decide.sh). check-b runs plainly in `cmdplain` and behind the
 # sign-off `if` in `cmdgate`, which gets no leave since it isn't a list step.
@@ -327,6 +330,13 @@ jobs:
         run: bash scripts/signoff-decide.sh scripts/ci/t.list
       - if: steps.signoff.outputs.all_signed_off != '\''true'\'' && github.actor == '\''x'\''
         run: scripts/run-suites.sh --list scripts/ci/t.list
+  headed:
+    runs-on: ubuntu-latest
+    steps:
+      - id: signoff
+        run: bash scripts/signoff-decide.sh scripts/ci/t.list
+      - if: github.actor == '\''x'\'' && steps.signoff.outputs.all_signed_off != '\''true'\''
+        run: scripts/run-suites.sh --list scripts/ci/t.list
   decidedir:
     runs-on: ubuntu-latest
     steps:
@@ -343,6 +353,26 @@ jobs:
           SUITE_EVENT: push
         run: bash scripts/signoff-decide.sh scripts/ci/t.list
       - if: steps.signoff.outputs.all_signed_off != '\''true'\''
+        run: scripts/run-suites.sh --list scripts/ci/t.list
+  decideready:
+    runs-on: ubuntu-latest
+    steps:
+      - id: signoff
+        env:
+          SUITE_READY: "1"
+        run: bash scripts/signoff-decide.sh scripts/ci/t.list
+      - if: steps.signoff.outputs.all_signed_off != '\''true'\''
+        run: scripts/run-suites.sh --list scripts/ci/t.list
+  listevent:
+    runs-on: ubuntu-latest
+    env:
+      SUITE_EVENT: push
+    steps:
+      - id: signoff
+        run: bash scripts/signoff-decide.sh scripts/ci/t.list
+      - if: steps.signoff.outputs.all_signed_off != '\''true'\''
+        env:
+          SUITE_EVENT: pr
         run: scripts/run-suites.sh --list scripts/ci/t.list
   otherlist:
     runs-on: ubuntu-latest
