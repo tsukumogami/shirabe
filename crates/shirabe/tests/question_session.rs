@@ -303,6 +303,12 @@ fn render_asks_an_unattended_session_only_in_a_turn_a_person_typed() {
     // turns and render asks in none of them, a typed later turn included. The
     // session module's tests apply both commands' rule to each turn of a
     // record `answer` can read.
+    //
+    // The same record read in an attended session, where render reads it under
+    // CLAUDE_CONFIG_DIR and applies the guard's rule, shows render reads the
+    // turn rather than refusing every one: it prints the prompt exactly where
+    // the attended guard would let it open, and in a typed later turn it does.
+    let mut printed = Vec::new();
     for (fixture, guard_ok) in [
         ("notify-after-typed", true),
         ("peer-after-typed", true),
@@ -337,7 +343,35 @@ fn render_asks_an_unattended_session_only_in_a_turn_a_person_typed() {
             json!("no_person_turn"),
             "{fixture}"
         );
+
+        let attended_ok = !guard_denies_attended(&dir, fixture);
+        let mut c = s.cmd(&["render", "--person", "owner"]);
+        c.env("CLAUDE_CODE_SESSION_ID", HID)
+            .env("CLAUDE_CONFIG_DIR", &dir)
+            .env("CLAUDE_CODE_SESSION_ATTENDED", "1")
+            .env("SHIRABE_PRE_ACTION_HOOK", "off");
+        let out = c.output().unwrap();
+        if attended_ok {
+            assert_eq!(out.status.code(), Some(0), "{fixture}, attended");
+            assert_eq!(
+                json(&out.stdout)["prompts"].as_array().unwrap().len(),
+                1,
+                "{fixture}, attended"
+            );
+            printed.push(fixture);
+        } else {
+            assert_eq!(out.status.code(), Some(9), "{fixture}, attended");
+            assert_eq!(
+                json(&out.stdout)["error"]["code"],
+                json!("no_person_turn"),
+                "{fixture}, attended"
+            );
+        }
     }
+    assert!(
+        printed.contains(&"typed-later-turn"),
+        "attended render printed in {printed:?}, not in the typed later turn"
+    );
 }
 
 /// The guard's answer for `fixture`'s hook input, its record at the place

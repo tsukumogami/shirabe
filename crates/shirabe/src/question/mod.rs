@@ -2826,8 +2826,8 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
     let record = session::answer_record();
     // In a session that reads as unattended, an answer is a person's only
     // when the record places its call in a turn they typed (below). With no
-    // record to read, nothing can be placed, so nothing past koto's version
-    // is asked.
+    // record to read, no call can be placed, so the command refuses here,
+    // before it asks koto for anything.
     if mode == RunMode::Unattended && record.is_none() {
         return Err(Failure::refused(
             "run_mode",

@@ -374,7 +374,8 @@ only until tsukumogami/koto#841 is released and backfilled.
 
 `--person owner` and `--need` print input for the question tool only where
 `answer` would record the pick as the person's: both apply the same rule to
-the harness session's record. In a session that reads as unattended
+a turn of the harness session's record (which copy of the record each reads
+is below). In a session that reads as unattended
 (`KOTO_RUN_MODE` or `CLAUDE_CODE_SESSION_ATTENDED`), which a background
 session does for its whole life even while a person is attached and typing,
 the latest turn must be one a person typed after the session's opening turn.

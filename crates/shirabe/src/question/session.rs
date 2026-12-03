@@ -16,10 +16,13 @@
 //! `koto session hierarchy` reports them. A command that only reads opens
 //! no anchor: with none, it has no position of its own.
 //!
-//! The turn a command runs in is read from the harness record the way the
-//! question guard reads it (`crate::question_guard`): the record is the
-//! harness session's `.jsonl` under the harness's own directory, and the
-//! turn is the latest one in it.
+//! Whether a person can answer is one rule, [`person_can_answer`], applied
+//! to a turn of the harness session's record: by `render` to the latest turn,
+//! and by `answer` to the turn its question-tool call's result is recorded
+//! in. `answer` reads the record koto reads, under the account's home
+//! directory ([`answer_record`]). `render` reads that same record in a
+//! session that reads as unattended, and otherwise the one the question
+//! guard reads (`crate::question_guard`), under the harness's own directory.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
