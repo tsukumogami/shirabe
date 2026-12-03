@@ -26,7 +26,7 @@ standard error.
 | 6 | a koto call ran past its time bound and was stopped (`code: koto_timeout`) |
 | 7 | `answer`: koto recorded the owner's answer, but reading it back failed |
 | 8 | `render`: the question given is no longer open |
-| 9 | `render --person owner` or `render --need`: the question guard would deny a prompt here (no person typed in the session recently enough, or an unattended session's turn can't be placed); nothing is printed for a prompt |
+| 9 | `render --person owner` or `render --need`: `answer` wouldn't record a pick made here as the person's (in an unattended session, the latest turn isn't one a person typed after the opening turn; otherwise, the question guard would deny a prompt); nothing is printed for a prompt |
 | 10 | `answer` or `settle`: a koto read before the write didn't finish in time, so nothing was written and the answer is owed (`code: not_recorded`); the error carries the command that records it |
 
 A failure prints `{"v":1,"error":{"exit","code","field","check","message",...}}`,
@@ -372,21 +372,29 @@ recorded against another question: `answer` exits 4, the question stays
 open, and it is presented again once its header reads. The fallback is there
 only until tsukumogami/koto#841 is released and backfilled.
 
-`--person owner` and `--need` print input for the question tool, so they make
-the check the question guard makes before a prompt opens. In a session that
-reads as unattended (`KOTO_RUN_MODE` or `CLAUDE_CODE_SESSION_ATTENDED`), or
-when the harness session's own record shows that the turn's latest message
-wasn't typed by a person (a background notification, a message from another
-session, a scheduled wake, a dispatch brief), they exit 9 with a message
-saying the questions wait on the record, and print no `questions`. They read
-`NIWA_DISPATCH_MODE` as the guard does: when niwa dispatched the session with
-`niwa dispatch --interactive`, the value is exactly `interactive`, and a
-typed opening turn, a dispatch brief among them, prints the prompt even
-though the session reads as unattended. The check
-reads the harness session's record under the `projects` folder of the Claude
-configuration directory (`CLAUDE_CONFIG_DIR`, else `.claude` in the home
-directory); when there's no harness session or no record to read, it doesn't
-refuse, and the question guard stays the check at the prompt itself. The
+`--person owner` and `--need` print input for the question tool only where
+`answer` would record the pick as the person's: both apply the same rule to
+a turn of the harness session's record (which copy of the record each reads
+is below). In a session that reads as unattended
+(`KOTO_RUN_MODE` or `CLAUDE_CODE_SESSION_ATTENDED`), which a background
+session does for its whole life even while a person is attached and typing,
+the latest turn must be one a person typed after the session's opening turn.
+A background notification, a message from another session, a scheduled wake,
+a hook's continuation and a dispatch brief don't count, whether or not niwa
+marked the dispatch `interactive`, and neither does a turn the record can't
+place or a record that can't be read. This is stricter than the question
+guard, which lets a prompt open in a turn no person typed soon after a person
+did. In any other session they apply the guard's own rule, reading
+`NIWA_DISPATCH_MODE` as the guard does. Where the rule refuses they exit 9
+with a message saying the questions wait on the record, and print no
+`questions`. In a session that reads as unattended the check reads the record
+`answer` reads, under `.claude/projects` in the account's home directory, so
+with no harness session id, or with `CLAUDE_CONFIG_DIR` set, it refuses, as
+`answer` does. In any other session it reads the harness session's record under
+the `projects` folder of the Claude configuration directory
+(`CLAUDE_CONFIG_DIR`, else `.claude` in the home directory), and when there's
+no harness session or no record to read it doesn't refuse, leaving the
+question guard as the check at the prompt itself. The
 limit: the check reads only those variables and that record, so a session
 that unsets or changes them gets past it. It keeps an agent from opening a
 prompt by mistake; the guard, which reads the record at the prompt, is the
@@ -462,10 +470,19 @@ Refusals:
 - exit 3 first, whatever else is wrong, when koto is missing or below the
   minimum; a pre-release of the minimum (`0.42.0-rc1`) doesn't meet it;
 - exit 1 before any other koto call in an unattended run
-  (`KOTO_RUN_MODE=unattended` or `CLAUDE_CODE_SESSION_ATTENDED=0`). It reads
-  those two environment variables only: it doesn't read koto's recorded run
-  mode, and a skill started with `--auto` sets neither, so this check can't see
-  it. koto's own reading of the run mode still applies;
+  (`KOTO_RUN_MODE=unattended` or `CLAUDE_CODE_SESSION_ATTENDED=0`) whose
+  harness record it can't read (no `CLAUDE_CODE_SESSION_ID`, or
+  `CLAUDE_CONFIG_DIR` set). It reads those two environment variables only: it
+  doesn't read koto's recorded run mode, and a skill started with `--auto` sets
+  neither, so this check can't see it. koto's own reading of the run mode still
+  applies;
+- exit 1 with `field: turn` when the question-tool call isn't in a turn where
+  `render` would have printed the prompt (the same rule, applied to the turn
+  the call's result is recorded in), so in an unattended run only a turn a
+  person typed after the opening turn records an answer; and exit 1 with
+  `field: turn` when the call is in an earlier turn than the session's latest,
+  even one a person typed, since that pick may since have been taken back.
+  Either way nothing is recorded and the question stays open;
 - exit 4 with `check: call` when no call carries the question (without
   `--call`, a prompt whose question text or an option label differs matches
   no call and is refused here; koto's `question-text` and `options` checks

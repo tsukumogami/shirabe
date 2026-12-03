@@ -219,9 +219,14 @@ question-tool call in this harness session's record that carried
 the question's text and options and hands koto the pointer; koto checks the call against
 the stored question and records `person:owner` only if it matches. Nothing
 else can record the owner's answer: the command takes no answer text, and it
-refuses in a run it can tell is unattended. It tells from two environment
-variables, `KOTO_RUN_MODE=unattended` and `CLAUDE_CODE_SESSION_ATTENDED=0`.
-It doesn't read koto's recorded run mode, and it can't see a skill's own
+records only a pick made in the session's latest turn, where `render` would
+have printed the prompt. In a run it can tell is unattended, from
+`KOTO_RUN_MODE=unattended` or `CLAUDE_CODE_SESSION_ATTENDED=0` (a background
+session reads that way even while a person is attached), that turn must be one
+a person typed after the session's opening turn: a pick made in a turn a
+notification, another session's message, a wake-up, a hook or a dispatch brief
+started is refused, and so is any pick when the record can't be read. It
+doesn't read koto's recorded run mode, and it can't see a skill's own
 non-interactive flag (`--auto`), so a session run that way doesn't call
 `answer` at all.
 
