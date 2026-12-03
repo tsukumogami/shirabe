@@ -180,9 +180,20 @@ the owner had decided it.
 - **R23.** A question can be closed as moot, with its reason and what superseded
   it, by the session that raised it or a session above it; the closed question
   leaves every list.
-- **R24.** The same question raised again by a successor, or raised for the same
-  matter on another machine, appears once in a list, with the other raisings
-  linked to it.
+- **R24.** A question raised with the same question text and option labels as an
+  open question already in the same tree, by a successor or on another machine,
+  appears once in a list, with the other raisings linked to it.
+- **R26.** A question whose raising run has reached its end (merged, finished or
+  abandoned) is marked in every list as having a finished raiser, so a stale
+  question stands out without anyone having to remember to close it.
+
+### Deterministic behaviour
+
+- **R27.** Every behaviour this PRD requires happens through the commands,
+  launchers and records themselves, on every run: none depends on an agent or a
+  person remembering a rule, a step or a flag. Where a requirement names a
+  session's action (closing a question as moot, settling one), the product
+  records it, carries it and lists it without further steps.
 
 ### Partial reads
 
@@ -340,7 +351,10 @@ depth three (coordinator, manager, worker) and a second tree on the same machine
 ## Open Questions
 
 - May a session settle a question reserved for the owner from a ruling the
-  merge seat relays as the owner's stated intent, recorded under its own
-  settlement kind (R19), or must every owner-reserved question wait for a
-  verified owner answer or be withdrawn? The coordinators asked for a clear rule;
-  it is the owner's to make before this PRD is accepted.
+  merge seat relays as the owner's stated intent, recorded as settled by the
+  seat on intent and never as the owner's answer (R19), or must every
+  owner-reserved question wait for a verified owner answer or be withdrawn? The
+  route itself exists (the owning session decides from its data, the seat from
+  the owner's known intent, and only the rest reaches the owner); whether it may
+  close an owner-reserved question is the owner's to confirm before this PRD is
+  accepted.
