@@ -2,11 +2,13 @@
 //!
 //! Every message is shirabe's own text. None carries a file's content, a
 //! path, the home directory or the store root; the only text from outside
-//! is the session name the operator typed, in an `unknown_name` message.
+//! is the session or seat name the operator typed, in an `unknown_name`
+//! message.
 
 use super::model::{Document, ErrorDoc, ErrorKind, SchemaRevision, SchemaVersion};
 use super::schema::{EnvelopeVisibility, ErrorCode};
 use super::time::Timestamp;
+use crate::koto_store::MissingRead;
 
 /// The fixed message of every usage error. It never repeats an argument,
 /// not even a flag the command takes, so a document can't echo a typed name.
@@ -64,6 +66,27 @@ impl DashboardError {
         DashboardError {
             code: ErrorCode::UnknownName,
             message: format!("no session named \"{name}\" is among this host's sessions"),
+        }
+    }
+
+    /// A koto read the command needs isn't in this build's reader. The
+    /// message names the read.
+    pub fn required_read_missing(read: MissingRead) -> DashboardError {
+        DashboardError {
+            code: ErrorCode::RequiredReadMissing,
+            message: format!(
+                "required read missing: {}, which this build's koto reader doesn't have yet",
+                read.name()
+            ),
+        }
+    }
+
+    /// No seat of this host has the name. Like [`DashboardError::unknown_name`],
+    /// one shape whatever the reason, naming the seat typed.
+    pub fn unknown_seat(name: &str) -> DashboardError {
+        DashboardError {
+            code: ErrorCode::UnknownName,
+            message: format!("no seat named \"{name}\" is among this host's seats"),
         }
     }
 
