@@ -88,6 +88,13 @@ Q_HOSTED='.commands["check-skill"]
                    "job": "skill-gate (ubuntu-latest)",
                    "runs": "check-skill {skill}"}]
       and (.run | index("--changed")) != null'
+# The seven default commands that exist only so their units can be signed off
+# locally carry signoff_only: true, and no other command does. Every
+# signoff_only in the map is a boolean.
+Q_SIGNOFF='([.commands[] | select(has("signoff_only")) | .signoff_only | type == "boolean"] | all)
+    and ([.commands | to_entries[] | select(.value.signoff_only == true) | .key] | sort)
+        == (["pre-action-hook", "question-guard", "shirabe-pre-commit", "handoff-brief",
+             "question-commands", "pending", "check-rustfmt"] | sort)'
 
 # holds <file> <query>: exit 0 when the query is true on the file.
 holds() { jq -e "$2" "$1" >/dev/null 2>&1; }
@@ -102,6 +109,7 @@ check "the skills/** entry runs scripts/check-skill.sh --changed with each: skil
 check "every network: true command sets unattended explicitly" "$Q_NETWORK"
 check "every command id an entry or the default names is defined" "$Q_IDS"
 check "the check-skill row declares skill-gate (ubuntu-latest) running check-skill {skill}, and still runs --changed" "$Q_HOSTED"
+check "exactly the seven sign-off-only commands set signoff_only: true, and every signoff_only is a boolean" "$Q_SIGNOFF"
 
 # Negative cases: altered copies of the map must fail the same queries.
 neg() { # neg <label> <query> <jq edit>
@@ -132,6 +140,12 @@ neg "a hosted runs carrying --changed is refused" "$Q_HOSTED" \
     '.commands["check-skill"].hosted[0].runs = "check-skill --changed {skill}"'
 neg "a check-skill row that stops running --changed is refused" "$Q_HOSTED" \
     '.commands["check-skill"].run = ["scripts/check-skill.sh"]'
+neg "a sign-off-only command without the flag is refused" "$Q_SIGNOFF" \
+    '.commands["pending"] |= del(.signoff_only)'
+neg "the flag on a command that runs a suite for the change is refused" "$Q_SIGNOFF" \
+    '.commands["run-cascade"].signoff_only = true'
+neg "a signoff_only that is not a boolean is refused" "$Q_SIGNOFF" \
+    '.commands["pending"].signoff_only = "true"'
 
 # The positive twin of the network case: setting unattended either way passes.
 copy="$WORKDIR/net.json"
@@ -153,14 +167,14 @@ for field in run each timeout_secs network unattended max_procs entries default 
 done
 # The optional command field timeout_form, and the two fields each command
 # record carries: outcome and suites.
-for field in timeout_form outcome suites; do
+for field in timeout_form signoff_only outcome suites; do
     if grep -Fq "\`$field\`" "$REF"; then
         pass "verification-map.md documents \`$field\`"
     else
         fail "verification-map.md documents \`$field\`"
     fi
 done
-for value in passed failed timed-out-limit timed-out-inside SHIRABE_SUITE_SUMMARY; do
+for value in passed failed timed-out-limit timed-out-inside skipped-no-signoff SHIRABE_SUITE_SUMMARY; do
     if grep -Fq "\`$value\`" "$REF"; then
         pass "verification-map.md names \`$value\`"
     else

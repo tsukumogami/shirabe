@@ -351,11 +351,26 @@ and the latest released shirabe, then the same two. Their ids are the ids of
 `/work-on`'s `cargo-test` and `cargo-test-host-shell` commands, so those
 commands run through this runner.
 
+When the runner reports such a unit not run here (a platform its class
+doesn't cover, a tool off its pin, no container runtime), `/work-on` runs
+the command in the working tree instead, as it did before units went
+through the runner. The exception is a command marked `"signoff_only": true`
+in the map: it exists only so its unit can be signed off locally, and a host
+that can't sign it off would spend local time on it without saving the
+hosted run. `/work-on` skips such a command: it runs nothing, its record's
+outcome is `skipped-no-signoff`, which the verdict counts as neither a
+failure nor a pass, and the run's log says so in one line. A runner that is
+missing, refuses the call or leaves no readable record still sends the
+command to the working tree, flag or not. shirabe's map marks the seven
+default commands that exist only for sign-off this way: `pre-action-hook`,
+`question-guard`, `shirabe-pre-commit`, `handoff-brief`,
+`question-commands`, `pending` and `check-rustfmt`.
+
 Sixteen more entries of that list are units with the same env, tools,
 setup-suites inputs and `list_setup`, so the ones a run selects share one
 tree with the cargo units. The
-ones that read `target/release/shirabe` start with the job's own
-`cargo build --release`: the job's release step has already built it there,
+ones that read `target/release/shirabe` start with the job's own release
+build of the binary: the job's release step has already built it there,
 so the hosted run finds the build current, and since this runner runs none
 of the job's steps, the first such unit in the shared tree builds the binary
 for the rest. A unit is `neutral` only where the macOS floor run

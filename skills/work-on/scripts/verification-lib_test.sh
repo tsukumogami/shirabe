@@ -129,6 +129,8 @@ jq '.entries[0].commands = ["nope"]' "$MAPS/good.json" > "$MAPS/undefined.json"
 refused "an entry naming an undefined command" "$MAPS/undefined.json" "names undefined command ids: nope"
 jq '.commands.unit.run = "bin/unit.sh --all"' "$MAPS/good.json" > "$MAPS/runstring.json"
 refused "a run that is a string, not an array" "$MAPS/runstring.json" "run is not a non-empty array of strings"
+jq '.commands.unit.signoff_only = "yes"' "$MAPS/good.json" > "$MAPS/signoffstring.json"
+refused "a signoff_only that is not a boolean" "$MAPS/signoffstring.json" "command unit: signoff_only is not a boolean"
 printf '{"schema": ' > "$MAPS/cut.json"
 refused "a file that is not JSON" "$MAPS/cut.json" "not one valid JSON value"
 cat "$MAPS/good.json" "$MAPS/good.json" > "$MAPS/two.json"
@@ -168,6 +170,13 @@ selects "falls through to the default for a path no entry matches" '["README.md"
 selects "adds the default beside an entry when one path matches nothing" '["src/a.c", "README.md"]' \
     '[.invocations[].check] == ["unit", "fallback"]'
 selects "selects nothing for no changed path" '[]' '.invocations == [] and .attended == []'
+selects "marks every invocation signoff_only false when its row does not set it" '["src/a.c", "README.md"]' \
+    '[.invocations[].signoff_only] == [false, false]'
+MAP_PLAIN=$MAP
+MAP=$(printf '%s' "$MAP_PLAIN" | jq -c '.commands.unit.signoff_only = true')
+selects "carries a row's signoff_only: true onto its invocation" '["src/a.c", "README.md"]' \
+    '[.invocations[] | {check, signoff_only}] == [{"check": "unit", "signoff_only": true}, {"check": "fallback", "signoff_only": false}]'
+MAP=$MAP_PLAIN
 SEL=$(verification_map_select "$(cat "$MAPS/other.json")" '["src/a.c"]')
 RC=$?
 if [ "$RC" -eq 0 ] && [ "$(printf '%s' "$SEL" | jq -r '.error')" = "schema is not shirabe-verification-map/v1" ]; then
