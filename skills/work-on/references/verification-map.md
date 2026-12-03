@@ -907,7 +907,9 @@ would start, then resolves `auto` from the placements.
 
 A command's one run happens in one place. The first rule that holds decides it:
 
-1. **`local_only`**, when its row says `local_only: true`.
+1. **`local_only`**, when its row says `local_only: true` or `signoff_only: true`. A
+   `signoff_only` row exists so that a local run signs its unit off and spares the hosted
+   run, so placement doesn't move it to a job that runs it: it keeps its local sign-off.
 2. **`unit`**, when its row names `units`, or its `run` is exactly a `coverage` unit's
    `run`: on its declared `hosted` twin, or else on a pull-request job that runs every one
    of those units' `run` argvs. Units spread over several jobs, with no one job running
@@ -952,7 +954,8 @@ and runs on a Linux or macOS runner for a pull request; and the step has no `if`
 than `runner.os == 'Linux'` or `runner.os == 'macOS'` naming one of those runners, sets no
 working directory, and runs the argv word for word. A step that runs a suite list may also
 carry the sign-off `if`, `steps.<id>.outputs.all_signed_off != 'true'`, when the job's
-step `<id>` runs `scripts/signoff-decide.sh` on that same list: that step skips the list
+step `<id>` runs `scripts/signoff-decide.sh` on that same list, with no working directory and
+no `SUITE_EVENT` or `SUITE_READY` of its own: that step skips the list
 only when a local run signed off, at the head, every entry the runner would start, so
 each skipped entry ran and passed there. A step that runs a command rather than a list
 gets no such leave. A macOS job counts as a Linux one does:

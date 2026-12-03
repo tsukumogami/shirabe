@@ -166,7 +166,10 @@
 #       under the top-level scripts/ the hosted gate runs from the branch
 #       (PLAN_PLANNER_PREFIX), it places each command the run would start,
 #       the first rule that holds deciding:
-#         - `local_only`: its map row says `local_only: true`;
+#         - `local_only`: its map row says `local_only: true`, or
+#           `signoff_only: true` (such a row exists so that a local run
+#           signs its unit off and spares the hosted run, so placement
+#           leaves it here even when a job runs it);
 #         - `unit`: its row names coverage units (`units`), or its argv is
 #           a coverage unit's `run`; placed on its declared twin, else on a
 #           pull-request job that runs every one of its units' `run` argvs,
@@ -2203,6 +2206,9 @@ def place_pre:
     {error: "\($inv.id): units names a unit the coverage section does not have: \([$cmd.units[] | . as $u | select($cov | map(.id) | index([$u]) == null)] | join(", "))"}
   elif $cmd.local_only == true then
     {check: $inv.check, place: "local_only", units: [], job: null, reason: "the map marks it local_only"}
+  elif $cmd.signoff_only == true then
+    {check: $inv.check, place: "local_only", units: [], job: null,
+     reason: "the map marks it signoff_only: it keeps its local sign-off"}
   else
     ((if $cmd | has("units") then $cmd.units
       else [$cov[] | select((.run | type) == "array" and (.run | norm) == ($inv.argv | norm)) | .id] end)) as $units

@@ -65,9 +65,10 @@
 #     local run signed off at this head, which ran it. For the same reason
 #     a list step may also carry the sign-off `if`, exactly
 #     `steps.<id>.outputs.all_signed_off != 'true'` where the job's step
-#     `<id>` runs `scripts/signoff-decide.sh` on the same list: it skips the
-#     step only when every entry the runner would start is signed off. A
-#     step that isn't a list step gets no such leave.
+#     `<id>` runs `scripts/signoff-decide.sh` on the same list, setting no
+#     working directory and no SUITE_EVENT or SUITE_READY of its own: it
+#     skips the step only when every entry the runner would start is signed
+#     off. A step that isn't a list step gets no such leave.
 # Anything else is no twin. The lookup only ever finds fewer jobs than run:
 # a command it finds no job for runs locally, so a doubt costs a local run,
 # never a skipped check.
@@ -160,14 +161,18 @@ def step_on($os):
 # A list step`s if that skips it only when a local run signed off, at this
 # head, every entry of its list the runner would start: exactly
 # steps.<id>.outputs.all_signed_off != true (quoted), where the job`s step
-# <id> runs scripts/signoff-decide.sh on that same list. A signed-off entry
-# ran and passed locally at the head, so the skip leaves no check unrun.
+# <id> runs scripts/signoff-decide.sh on that same list, with no working
+# directory and no SUITE_EVENT or SUITE_READY of its own (so it selects the
+# entries the list step does). A signed-off entry ran and passed locally at
+# the head, so the skip leaves no check unrun.
 def signoff_if($dsteps; $file):
   type == "string"
   and ((capture("^\\s*(\\$\\{\\{\\s*)?steps\\.(?<id>[A-Za-z0-9_-]+)\\.outputs\\.all_signed_off\\s*!=\\s*\u0027true\u0027\\s*(\\}\\}\\s*)?$")? // null) as $m
        | $m != null
          and any(($dsteps | if type == "array" then .[] else empty end);
                  type == "object" and .id == $m.id and (.run | type) == "string"
+                 and (has("working-directory") | not)
+                 and ((.env // {}) | type == "object" and ((has("SUITE_EVENT") or has("SUITE_READY")) | not))
                  and ([.run | splits("\\s+") | select(length > 0) | ltrimstr("./")] as $w
                       | $w == ["bash", "scripts/signoff-decide.sh", $file]
                         or $w == ["scripts/signoff-decide.sh", $file])));

@@ -22,8 +22,9 @@
 #     runs them through scripts/ci/build-and-test.list, runs no cargo and
 #     starts no suite; the map's default also selects plan-to-tasks and
 #     run-cascade, which no pull-request job runs for that change, so those
-#     two are local_only and the plan exits 1; skipped, saying so, outside a
-#     git checkout;
+#     two are local_only, as are its signoff_only rows, and the plan exits 1;
+#     skipped, saying so, outside a git checkout;
+#   - a signoff_only row whose unit a pull-request job runs stays local_only;
 #   - the lookup's own command entry (ci-argv-jobs.sh model and jobs) finds
 #     the same job;
 #   - a declared twin whose job, or whose workflow, isn't at the head holds
@@ -244,10 +245,16 @@ else
     # No coverage unit names either, and a pull request touching only a Rust
     # file doesn't start run-cascade's list entry (none of its paths is under crates/),
     # so both stay here: the plan is hosted-ci with those two local (exit 1),
-    # and nothing it starts here is cargo.
+    # and nothing it starts here is cargo. The default's signoff_only rows,
+    # read from the map rather than named, keep their local sign-off too.
+    SELF_SO=$(jq -c '. as $m | [$m.default[] | select($m.commands[.].signoff_only == true)]' \
+        .claude/shirabe-extensions/verification-map.json)
     eq "clone: --plan resolves hosted-ci with local-only commands (exit 1)" "1 hosted-ci" "$RC $(recq .resolution)"
-    eq "clone: only plan-to-tasks and run-cascade are local_only" '["plan-to-tasks","run-cascade"]' \
+    eq "clone: only plan-to-tasks, run-cascade and the signoff_only rows are local_only" \
+        "$(jq -cn --argjson so "$SELF_SO" '["plan-to-tasks","run-cascade"] + $so | sort')" \
         "$(recq '[.placements[] | select(.place == "local_only") | .check] | sort | tojson')"
+    eq "clone: each signoff_only row stays here by its flag" "$SELF_SO" \
+        "$(recq '[.placements[] | select(.reason == "the map marks it signoff_only: it keeps its local sign-off") | .check] | tojson')"
     [ ! -e "$REC" ] && pass "clone: --plan ran neither cargo nor gh" || fail "clone: --plan ran [$(cat "$REC")]"
     RES=$("$RV" --locate --session self | sed -n 3p)
     [ ! -e "$RES" ] && pass "clone: no result, so no suite started" || fail "clone: a result exists at $RES"
@@ -270,12 +277,16 @@ eq "ci-argv-jobs.sh jobs with too few arguments: exit 2" 2 "$?"
 eq "ci-argv-jobs.sh with an unknown subcommand: exit 2" 2 "$?"
 
 echo "--- a unit run through a suite list, and the entries a pull request doesn't start"
-# Each unit is an entry of scripts/ci/t.list. `plain` and `signed` count as
-# running the list: `signed` carries the sign-off `if`, naming its step that
-# runs signoff-decide.sh on t.list. `sliced` sets SUITE_SLICE at job level,
-# `report` only reports, and the sign-off `if` doesn't count in `otherlist`
-# (its decide step reads another list) or `notdecide` (its step isn't
-# signoff-decide.sh). check-b runs plainly in `cmdplain` and behind the
+# Each unit is an entry of scripts/ci/t.list. `plain`, `signed` and
+# `signedexpr` count as running the list: the last two carry the sign-off
+# `if` (bare, and inside ${{ }} with a decide step run without bash), naming
+# their step that runs signoff-decide.sh on t.list. `sliced` sets
+# SUITE_SLICE at job level, `report` only reports, and the sign-off `if`
+# doesn't count in `wrongid` (it names another step than the decide step),
+# `tailed` (more follows the comparison), `decidedir` and `decideevent`
+# (the decide step has its own working directory or SUITE_EVENT),
+# `otherlist` (its decide step reads another list) or `notdecide` (its step
+# isn't signoff-decide.sh). check-b runs plainly in `cmdplain` and behind the
 # sign-off `if` in `cmdgate`, which gets no leave since it isn't a list step.
 # Of the entries, a pull request changing src/main.rs starts on-pr (paths
 # `*`) and crosses (`sr*.rs`, whose `*` crosses `/` as the runner's case
@@ -292,6 +303,44 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - id: signoff
+        run: bash scripts/signoff-decide.sh scripts/ci/t.list
+      - if: steps.signoff.outputs.all_signed_off != '\''true'\''
+        run: scripts/run-suites.sh --list scripts/ci/t.list
+  signedexpr:
+    runs-on: ubuntu-latest
+    steps:
+      - id: decide
+        run: ./scripts/signoff-decide.sh scripts/ci/t.list
+      - if: ${{ steps.decide.outputs.all_signed_off != '\''true'\'' }}
+        run: scripts/run-suites.sh --list scripts/ci/t.list
+  wrongid:
+    runs-on: ubuntu-latest
+    steps:
+      - id: decide
+        run: bash scripts/signoff-decide.sh scripts/ci/t.list
+      - if: steps.signoff.outputs.all_signed_off != '\''true'\''
+        run: scripts/run-suites.sh --list scripts/ci/t.list
+  tailed:
+    runs-on: ubuntu-latest
+    steps:
+      - id: signoff
+        run: bash scripts/signoff-decide.sh scripts/ci/t.list
+      - if: steps.signoff.outputs.all_signed_off != '\''true'\'' && github.actor == '\''x'\''
+        run: scripts/run-suites.sh --list scripts/ci/t.list
+  decidedir:
+    runs-on: ubuntu-latest
+    steps:
+      - id: signoff
+        working-directory: sub
+        run: bash scripts/signoff-decide.sh scripts/ci/t.list
+      - if: steps.signoff.outputs.all_signed_off != '\''true'\''
+        run: scripts/run-suites.sh --list scripts/ci/t.list
+  decideevent:
+    runs-on: ubuntu-latest
+    steps:
+      - id: signoff
+        env:
+          SUITE_EVENT: push
         run: bash scripts/signoff-decide.sh scripts/ci/t.list
       - if: steps.signoff.outputs.all_signed_off != '\''true'\''
         run: scripts/run-suites.sh --list scripts/ci/t.list
@@ -351,13 +400,13 @@ git add -A && git commit -q -m list
 eq "lists: ci-argv-jobs.sh model: exit 0" 0 "$?"
 LIST_TARGETS=$(jq -cn --arg e "$LIST_ENTRIES" '[$e | split(" ")[]
     | {key: ., argvs: [["scripts/run-suites.sh", "--list", "scripts/ci/t.list", "--only", .]]}]')
-eq "lists: only plain and signed run the entries a pull request starts" \
-    '{"on-pr":["plain","signed"],"push-only":[],"ready":[],"far":[],"bracket":[],"crosses":["plain","signed"]}' \
+eq "lists: only plain, signed and signedexpr run the entries a pull request starts" \
+    '{"on-pr":["plain","signed","signedexpr"],"push-only":[],"ready":[],"far":[],"bracket":[],"crosses":["plain","signed","signedexpr"]}' \
     "$("$CIAJ" jobs "$WORKDIR/ciaj-lists" "$LIST_TARGETS" '["src/main.rs"]' main | jq -c 'map({(.key): [.jobs[].job]}) | add')"
 eq "lists: the sign-off if gives a step that isn't a list step no leave" \
     '[{"key":"b","jobs":[{"workflow":".github/workflows/lists.yml","job":"cmdplain"}],"missing":[]}]' \
     "$("$CIAJ" jobs "$WORKDIR/ciaj-lists" '[{"key":"b","argvs":[["scripts/check-b.sh"]]}]' '["src/main.rs"]' main)"
-eq "lists: a change far's paths match starts far too" '["plain","signed"]' \
+eq "lists: a change far's paths match starts far too" '["plain","signed","signedexpr"]' \
     "$("$CIAJ" jobs "$WORKDIR/ciaj-lists" "$LIST_TARGETS" '["docs/a/b.md"]' main | jq -c '.[] | select(.key == "far") | [.jobs[].job]')"
 
 # --- a declared twin missing at the head ---------------------------------------------
@@ -579,6 +628,7 @@ PL_MAP=$(jq -cn '{schema: "shirabe-verification-map/v1",
         "named-b": {run: ["scripts/check-b.sh", "--all"], units: ["check-b"]},
         spread: {run: ["scripts/spread.sh"], units: ["check-a", "check-s"]},
         lo: {run: ["scripts/lo.sh"], local_only: true},
+        "so-a": {run: ["scripts/check-a.sh"], signoff_only: true},
         mac: {run: ["scripts/mac.sh"]},
         twin: {run: ["scripts/twin.sh"]},
         filtered: {run: ["scripts/filtered.sh"]},
@@ -590,6 +640,7 @@ PL_MAP=$(jq -cn '{schema: "shirabe-verification-map/v1",
               {paths: ["b/**"], commands: ["named-b"]},
               {paths: ["s/**"], commands: ["spread"]},
               {paths: ["lo/**"], commands: ["lo"]},
+              {paths: ["so/**"], commands: ["so-a"]},
               {paths: ["mac/**"], commands: ["mac"]},
               {paths: ["twin/**"], commands: ["twin"]},
               {paths: ["f/**"], commands: ["filtered"]},
@@ -642,6 +693,18 @@ RES=$("$RV" --locate --session lo-noplan | sed -n 3p)
 k=0
 while [ ! -f "$RES" ] && [ "$k" -lt 150 ]; do sleep 0.2; k=$((k + 1)); done
 eq "no plan: the result holds both" '["lo","unit-a"]' "$(jq -c '[.commands[].check] | sort' "$RES" 2>/dev/null)"
+
+echo "--- a signoff_only row keeps its local sign-off"
+# so-a runs coverage unit check-a, which the checks job runs on a pull
+# request, as unit-a does; its row says signoff_only, so it stays here.
+git checkout -q -B so-mixed main
+change a/x.txt so/x.txt
+plan so-mixed
+eq "signoff_only: --plan exits 1 (something runs here)" 1 "$RC"
+eq "signoff_only: unit-a goes to the checks job, so-a stays here" \
+    '[{"check":"unit-a","place":"unit","job":".github/workflows/ci.yml/checks"},{"check":"so-a","place":"local_only","job":null}]' "$(placed)"
+eq "signoff_only: the reason says it keeps its local sign-off" "the map marks it signoff_only: it keeps its local sign-off" \
+    "$(recq '.placements[] | select(.check == "so-a") | .reason')"
 
 echo "--- a macOS job a pull request runs, and a filtered-out workflow"
 # The macos job has no if: and a pull request runs it, so it is mac's twin:
