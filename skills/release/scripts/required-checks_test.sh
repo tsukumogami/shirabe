@@ -9,9 +9,14 @@
 # commit is simply absent from the commit asked about. Nothing reaches GitHub.
 #
 # The last cases read the repository's own files: the release workflow's gate
-# step and shirabe's caller, whose floor names must match the macOS floor's
-# jobs. The floor-name case needs mikefarah yq v4 and python3, as
-# scripts/check-macos-floor-setup.sh does, and is skipped without them.
+# step and shirabe's caller, prepare-release.yml, every one of whose required
+# names must be a job some workflow defines, with the macOS floor's jobs listed
+# exactly. A renamed job or a floor suite folded away without updating the list
+# would refuse every release, so these cases fail on that change, and two of
+# them show it on copies of the workflows. They need mikefarah yq v4 and
+# python3, as scripts/check-macos-floor-setup.sh does, and are skipped without
+# them unless REQUIRED_CHECKS_REQUIRE_YQ is set, as the static-checks entry
+# sets it.
 #
 # Usage: required-checks_test.sh
 # Exit codes: 0 all pass, 1 any failed.
@@ -113,7 +118,8 @@ run_gate() {
     RC=$?
 }
 
-has_line() { printf '%s\n' "$OUT" | grep -qxF -- "$1"; }
+has_line() { grep -qxF -- "$1" <<<"$OUT"; }
+out_has() { grep -q -- "$1" <<<"$OUT"; }
 
 # -- pass -------------------------------------------------------------------------
 
@@ -153,7 +159,7 @@ new_case missing
 check "$SHA" build completed success 2026-01-01T10:00:00Z 2026-01-01T10:05:00Z
 run_gate "$SHA" "build
 static-checks"
-if [ "$RC" -eq 1 ] && has_line "pass: build" && printf '%s\n' "$OUT" | grep -q '^missing: static-checks'; then
+if [ "$RC" -eq 1 ] && has_line "pass: build" && out_has '^missing: static-checks'; then
     pass "a required check with no result on the commit refuses the release and is named"
 else
     fail "missing: rc=$RC out=[$OUT]"
@@ -229,8 +235,8 @@ check "$OTHER" build completed success 2026-01-01T10:00:00Z 2026-01-01T10:05:00Z
 check "$OTHER" "macOS floor: plan" completed success 2026-01-01T10:00:00Z 2026-01-01T10:30:00Z
 run_gate "$SHA" "build
 macOS floor: plan"
-if [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q '^missing: build' \
-        && printf '%s\n' "$OUT" | grep -q '^missing: macOS floor: plan'; then
+if [ "$RC" -eq 1 ] && out_has '^missing: build' \
+        && out_has '^missing: macOS floor: plan'; then
     pass "green results recorded on another commit don't count for the release commit"
 else
     fail "other sha: rc=$RC out=[$OUT]"
@@ -247,7 +253,7 @@ new_case status-newest
 check "$SHA" build completed success 2026-01-01T10:00:00Z 2026-01-01T10:05:00Z
 status "$SHA" build failure 2026-01-01T11:00:00Z
 run_gate "$SHA" "build"
-if [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q '^failed: build (commit status failure'; then
+if [ "$RC" -eq 1 ] && out_has '^failed: build (commit status failure'; then
     pass "a newer failed commit status under a required name refuses"
 else
     fail "status newest failure: rc=$RC out=[$OUT]"
@@ -256,7 +262,7 @@ fi
 new_case status-only
 status "$SHA" build success 2026-01-01T11:00:00Z
 run_gate "$SHA" "build"
-if [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q '^failed: build (commit status success'; then
+if [ "$RC" -eq 1 ] && out_has '^failed: build (commit status success'; then
     pass "a green commit status can't stand in for a required check run"
 else
     fail "status only: rc=$RC out=[$OUT]"
@@ -268,7 +274,7 @@ new_case read-fails
 check "$SHA" build completed success 2026-01-01T10:00:00Z 2026-01-01T10:05:00Z
 : >"$FIX/fail"
 run_gate "$SHA" "build"
-if [ "$RC" -eq 3 ] && ! printf '%s\n' "$OUT" | grep -q '^pass:'; then
+if [ "$RC" -eq 3 ] && ! out_has '^pass:'; then
     pass "a read that fails exits 3 and passes nothing"
 else
     fail "read fails: rc=$RC out=[$OUT]"
@@ -317,27 +323,67 @@ else
     fail "release.yml's gate step is missing or out of place: resolve=$resolve_at gate=$gate_at stamp=$stamp_at"
 fi
 
-# shirabe's caller lists the floor's jobs: one "macOS floor: <suite>" per suite
-# with a job of its own, and "macOS floor (folded)" when any suite is folded.
-if command -v yq >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 \
-        && yq --version 2>/dev/null | grep -q 'mikefarah'; then
-    suites=$(bash "$REPO_ROOT/scripts/check-macos-floor-setup.sh" --suites 2>/dev/null | jq -r '.[]' 2>/dev/null)
-    folded=$(yq -r '.env.FLOOR_FOLDED_SUITES' "$REPO_ROOT/.github/workflows/macos-floor.yml" 2>/dev/null)
-    want=""
-    any_folded=""
-    for s in $suites; do
-        case " $folded " in
-            *" $s "*) any_folded=1 ;;
-            *) want="$want
-macOS floor: $s" ;;
+# -- every required name is a job a workflow defines ------------------------------
+#
+# A required name that no job carries any more (a renamed job, a folded floor
+# suite) would refuse every release as missing, so a change that renames a job
+# without updating prepare-release.yml fails here first.
+#
+# required_names <prepare-release.yml>: the names, trimmed, blank lines dropped.
+required_names() {
+    yq -r '.jobs.release.with["required-checks"] // ""' "$1" 2>/dev/null \
+        | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | sed '/^$/d'
+}
+# floor_names <workflows dir> <suites, space-separated>: the macOS floor's job
+# names: "macOS floor: <suite>" for each suite with a job of its own, and
+# "macOS floor (folded)" when FLOOR_FOLDED_SUITES folds any. The matrix job's
+# name is an expression, so its names come from the suites, not the file.
+floor_names() {
+    local folded s any=""
+    folded=$(yq -r '.env.FLOOR_FOLDED_SUITES // ""' "$1/macos-floor.yml" 2>/dev/null)
+    for s in $2; do
+        case " $(printf "%s" "$folded" | tr "\n" " ") " in
+            *" $s "*) any=1 ;;
+            *) echo "macOS floor: $s" ;;
         esac
     done
-    [ -z "$any_folded" ] || want="$want
-macOS floor (folded)"
-    want=$(printf '%s\n' "$want" | sed '/^$/d' | LC_ALL=C sort)
-    have=$(yq -r '.jobs.release.with["required-checks"]' "$PREPARE_YML" 2>/dev/null \
-        | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep '^macOS floor' | LC_ALL=C sort)
-    if [ -n "$suites" ] && [ "$want" = "$have" ]; then
+    [ -z "$any" ] || echo "macOS floor (folded)"
+}
+# job_names <workflows dir>: every job's check name (its name:, else its id),
+# leaving out names built from an expression.
+job_names() {
+    local f
+    for f in "$1"/*.yml; do
+        yq -r '.jobs // {} | to_entries[] | (.value.name // .key)' "$f" 2>/dev/null
+    done | grep -v -e '^---$' -e '\${{'
+}
+# undefined <prepare-release.yml> <workflows dir> <suites>: each required name
+# no job defines, one per line; nothing when every name is defined.
+undefined() {
+    local defined
+    defined=$( { job_names "$2"; floor_names "$2" "$3"; } | LC_ALL=C sort -u)
+    required_names "$1" | while IFS= read -r n; do
+        grep -qxF -- "$n" <<<"$defined" || echo "$n"
+    done
+}
+
+if command -v yq >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 \
+        && yq --version 2>/dev/null | grep -q 'mikefarah'; then
+    WF="$REPO_ROOT/.github/workflows"
+    suites=$(bash "$REPO_ROOT/scripts/check-macos-floor-setup.sh" --suites 2>/dev/null | jq -r '.[]' 2>/dev/null | tr '\n' ' ')
+    have_n=$(required_names "$PREPARE_YML" | grep -c .)
+    missing=$(undefined "$PREPARE_YML" "$WF" "$suites")
+    if [ -n "$suites" ] && [ "$have_n" -gt 0 ] && [ -z "$missing" ]; then
+        pass "every name prepare-release.yml requires is a job a workflow defines ($have_n names)"
+    else
+        fail "prepare-release.yml requires names no job defines (suites: [$suites]):
+$missing"
+    fi
+
+    # Every floor job is required, so a new floor suite joins the list too.
+    want=$(floor_names "$WF" "$suites" | LC_ALL=C sort)
+    have=$(required_names "$PREPARE_YML" | grep '^macOS floor' | LC_ALL=C sort)
+    if [ -n "$want" ] && [ "$want" = "$have" ]; then
         pass "prepare-release.yml lists exactly the macOS floor's jobs as required checks"
     else
         fail "prepare-release.yml's floor names differ from the floor's jobs:
@@ -346,8 +392,32 @@ $want
 have:
 $have"
     fi
+
+    # The check fails on the change it exists for: a copy of the workflows in
+    # which a required job was renamed, and one in which a floor suite went
+    # away (renamed or folded), each without updating the list.
+    COPY="$T/workflows-renamed"
+    mkdir -p "$COPY" && cp "$WF"/*.yml "$COPY/"
+    sed 's/^  check-skill-requires:$/  skill-requires-renamed:/' "$WF/check-skill-requires.yml" >"$COPY/check-skill-requires.yml"
+    missing=$(undefined "$COPY/prepare-release.yml" "$COPY" "$suites")
+    if [ "$missing" = "check-skill-requires" ]; then
+        pass "a renamed required job, the list unchanged, is reported by name"
+    else
+        fail "the renamed job check-skill-requires was not reported alone: [$missing]"
+    fi
+
+    # shellcheck disable=SC2086  # the suites split into one per line
+    fewer=$(printf '%s\n' $suites | grep -vx 'plan' | tr '\n' ' ')
+    missing=$(undefined "$PREPARE_YML" "$WF" "$fewer")
+    if [ "$missing" = "macOS floor: plan" ]; then
+        pass "a floor suite that no longer has its own job, the list unchanged, is reported by name"
+    else
+        fail "the floor suite plan was not reported alone: [$missing]"
+    fi
+elif [ -n "${REQUIRED_CHECKS_REQUIRE_YQ:-}" ]; then
+    fail "the required-name checks need mikefarah yq v4 and python3, and REQUIRED_CHECKS_REQUIRE_YQ is set"
 else
-    echo "SKIP: the floor-name check needs mikefarah yq v4 and python3"
+    echo "SKIP: the required-name checks need mikefarah yq v4 and python3"
 fi
 
 echo

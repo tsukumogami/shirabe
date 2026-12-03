@@ -94,10 +94,10 @@ check-suite-slices | pr | scripts/pr-workflow-content.sh,scripts/pr-workflow-con
 inputs-via-env | pr | .github/workflows/release.yml,.github/workflows/finalize-release.yml,.github/workflows/check-release-workflows.yml,scripts/release-workflow-inputs_test.sh | - | shellcheck scripts/release-workflow-inputs_test.sh && bash scripts/release-workflow-inputs_test.sh
 release-named-commit | pr | .github/workflows/release.yml,scripts/release-named-commit_test.sh | - | shellcheck scripts/release-named-commit_test.sh && bash scripts/release-named-commit_test.sh
 # The release gate on the release commit's required checks: its suite also
-# holds release.yml's gate step in place and prepare-release.yml's floor names
-# to the floor's jobs, so a change to either workflow, to the floor's suites or
-# to the shared reader runs it here as well as in the skill gate.
-release-required-checks | pr | skills/release/scripts/required-checks.sh,skills/release/scripts/required-checks_test.sh,scripts/signoff-read.sh,scripts/check-macos-floor-setup.sh,.github/workflows/release.yml,.github/workflows/prepare-release.yml,.github/workflows/macos-floor.yml | - | bash skills/release/scripts/required-checks_test.sh
+# holds release.yml's gate step in place and every name prepare-release.yml
+# requires to a job some workflow defines, so a change to any workflow, to the
+# floor's suites or to the shared reader runs it, and it refuses to skip here.
+release-required-checks | pr | skills/release/scripts/required-checks.sh,skills/release/scripts/required-checks_test.sh,scripts/signoff-read.sh,scripts/check-macos-floor-setup.sh,.github/workflows/** | - | REQUIRED_CHECKS_REQUIRE_YQ=1 bash skills/release/scripts/required-checks_test.sh
 test-eval-workflows | pr | scripts/run-evals.sh,scripts/run-evals_test.sh,scripts/lib/classify-eval-session.py,scripts/lib/script-cases.py,scripts/lib/koto-test-guard.sh,scripts/check-handoff.sh,scripts/check-handoff_test.sh,skills/deliver/evals/evals.json,skills/deliver/koto-templates/**,skills/execute/koto-templates/**,skills/execute/SKILL.md,skills/work-on/koto-templates/**,.tsuku.toml,scripts/assert-koto-floor.sh,scripts/run-evals/fixtures/**,scripts/release-eval-check.sh,scripts/release-eval-check_test.sh,scripts/lib/eval-pass-rates.py,scripts/lib/eval-pass-rates_test.py,scripts/scheduled-evals.py,scripts/scheduled-evals_test.py,.github/workflows/check-run-evals.yml,.github/workflows/run-evals.yml,.github/workflows/check-evals.yml,.github/workflows/check-skill-gate.yml,.github/workflows/ci-static.yml,scripts/ci/static-checks.list,.github/actions/setup-suites/action.yml,scripts/eval-workflows_test.sh | - | bash scripts/eval-workflows_test.sh
 
 # -- the review shadow: one entry per criterion class, then the whole suite ---
