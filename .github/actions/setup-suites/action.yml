@@ -176,11 +176,11 @@ runs:
       id: tsuku
       if: (inputs.tsuku == 'true' || inputs.koto == 'true') && env.SHIRABE_CI_TSUKU != '1'
       continue-on-error: true
-      uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+      uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
 
     - name: Install tsuku (second and last attempt)
       if: (inputs.tsuku == 'true' || inputs.koto == 'true') && env.SHIRABE_CI_TSUKU != '1' && steps.tsuku.outcome == 'failure'
-      uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+      uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
 
     - name: Record that tsuku is installed
       if: (inputs.tsuku == 'true' || inputs.koto == 'true') && env.SHIRABE_CI_TSUKU != '1'

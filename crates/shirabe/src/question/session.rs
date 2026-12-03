@@ -375,10 +375,13 @@ fn own_latest_turn() -> question_guard::Turn {
 
 /// Why no prompt may be opened here, or `None` when one may. It applies the
 /// guard's own rule (`question_guard::turn_allows_prompt`) to the latest turn
-/// of this session's record, with the run mode as `answer` reads it, so
-/// render and the guard agree: a person's later turn, or a turn no person
-/// typed soon after one, allows a prompt in any session, and a turn the
-/// record can't place, a dispatch brief among them, follows the run mode.
+/// of this session's record, with the run mode as `answer` reads it and the
+/// dispatch mode as the guard reads it (`NIWA_DISPATCH_MODE`), so render and
+/// the guard agree: a person's later turn, or a turn no person typed soon
+/// after one, allows a prompt in any session; a typed opening turn, a
+/// dispatch brief among them, is allowed when niwa marked the dispatch
+/// interactive; and any other turn the record can't place follows the run
+/// mode.
 pub fn no_person_turn() -> Option<&'static str> {
     let mode = match run_mode() {
         RunMode::Unattended => question_guard::RunMode::Unattended,
@@ -386,8 +389,13 @@ pub fn no_person_turn() -> Option<&'static str> {
         RunMode::Unknown => question_guard::RunMode::Unknown,
     };
     let turn = own_latest_turn();
-    (!question_guard::turn_allows_prompt(&turn, mode, question_guard::wall_clock_ms()))
-        .then_some("no person has typed in this session recently enough to answer a prompt")
+    (!question_guard::turn_allows_prompt(
+        &turn,
+        mode,
+        question_guard::DispatchMode::from_process(),
+        question_guard::wall_clock_ms(),
+    ))
+    .then_some("no person has typed in this session recently enough to answer a prompt")
 }
 
 /// Refuse prompt input when no person can answer it now.

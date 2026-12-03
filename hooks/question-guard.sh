@@ -9,10 +9,15 @@
 # after the session's first, in any session, including one a skill the person
 # invoked opens later in that turn (PRD-decision-escalation-ladder R27). A
 # session's first turn can't be told from a dispatched brief, so it follows
-# the run mode. The deciding lives in the shirabe
+# the run mode, unless niwa dispatched the session for a person to talk to:
+# niwa writes NIWA_DISPATCH_MODE into the launch settings of every session it
+# dispatches (niwa#623), and when it is exactly `interactive` (niwa dispatch
+# --interactive) a typed first turn may ask even in an unattended session.
+# The deciding lives in the shirabe
 # binary's `hook question-guard` subcommand, which reads the turn's origin
-# from the session record the input names and the run mode from
-# CLAUDE_CODE_SESSION_ATTENDED (docs/spikes/SPIKE-question-guard-turn-origin.md).
+# from the session record the input names, the run mode from
+# CLAUDE_CODE_SESSION_ATTENDED (docs/spikes/SPIKE-question-guard-turn-origin.md)
+# and the dispatch mark from NIWA_DISPATCH_MODE. This script reads neither.
 #
 # What it does, in order:
 #   1. Reads stdin once. SHIRABE_PRE_ACTION_HOOK=off, exactly, gives no

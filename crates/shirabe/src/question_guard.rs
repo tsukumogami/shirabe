@@ -34,12 +34,25 @@
 //!   first turn, the prompt that opened a copy of another session, and a turn
 //!   whose origin can't be read at all fall back to the run mode: denied when
 //!   the session is unattended, allowed otherwise.
+//! - The exception is a session niwa dispatched for a person to talk to. niwa
+//!   writes `NIWA_DISPATCH_MODE` into the env block of the launch settings of
+//!   every session it dispatches (niwa#623): `interactive` for a dispatch
+//!   made with `niwa dispatch --interactive`, `auto` for every other. When it
+//!   is exactly `interactive`, a typed-label opening turn (a `turnIndex`
+//!   below 2, the prompt that opened a copy, or a typed entry with no
+//!   recorded position) is allowed even in an unattended session, so the
+//!   brief may ask. Nothing else changes: a subagent's call, a turn nobody
+//!   typed and a turn whose origin can't be read are decided as without the
+//!   mark, and `auto`, no value or any other value (`Interactive`, `1`) is
+//!   no mark.
 //!
 //! The run mode is `CLAUDE_CODE_SESSION_ATTENDED`, which the harness sets for
 //! every hook (1 attended, 0 unattended). It reports a background session as
 //! unattended for its whole life, even while a person is attached and typing,
 //! so it decides only the turns the record can't place. Any other value, or
-//! none, is no recorded run mode, which is not unattended.
+//! none, is no recorded run mode, which is not unattended. A value set in the
+//! launch settings can't change it, which is why the mark is a variable of
+//! its own.
 //!
 //! The origin and the time are taken only from structured fields, never from
 //! message text. The record is opened only when its path, with symbolic links
@@ -61,7 +74,9 @@ use serde_json::Value;
 /// The tool the guard covers.
 pub const QUESTION_TOOL: &str = "AskUserQuestion";
 
-/// The deny reason: constant text, quoted in full in README.md.
+/// The deny reason: constant text, quoted in full in README.md. Its first
+/// sentence never changes, so a search of a session record for it finds
+/// every denial, old and new.
 pub const REASON: &str =
     "A question prompt was denied because nobody may be there to answer it: \
 no person is known to have typed in this session in the last 30 minutes, or a subagent made the call. \
@@ -69,10 +84,44 @@ Do not open a question prompt again in this turn. \
 Say in plain text what is waiting on the person and let them type; \
 a question prompt opens in the next turn they type. \
 Record the question with shirabe question raise after recording your attempt to decide it, \
-then continue with work that does not depend on the answer. \
+then continue with work that does not depend on the answer, and end your turn when none is left. \
+In a background session, a first turn may open a question prompt only when its dispatch marked the session interactive \
+(niwa dispatch --interactive); if this is your first turn and you were dispatched to talk to a person, \
+say in your text that the dispatch may have lacked that mark. \
 The person resolves what is waiting by typing /shirabe:pending in any session. \
 The person running this host can turn this guard off by setting SHIRABE_PRE_ACTION_HOOK to off \
 in the env block of their Claude Code settings.";
+
+/// The environment variable niwa writes into every session it dispatches:
+/// `interactive` when the dispatch marked the session as one a person will
+/// talk to (`niwa dispatch --interactive`), `auto` otherwise.
+pub const DISPATCH_MODE_VAR: &str = "NIWA_DISPATCH_MODE";
+
+/// How niwa dispatched the session, from `NIWA_DISPATCH_MODE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DispatchMode {
+    /// The value is exactly `interactive`: the dispatch marked the session
+    /// as one a person will talk to, so its opening turn may ask.
+    Interactive,
+    /// `auto`, unset, or any other value (`Interactive` and `1` among them):
+    /// the guard decides as it would with no mark.
+    Unmarked,
+}
+
+impl DispatchMode {
+    pub fn from_value(v: Option<&str>) -> Self {
+        if v == Some("interactive") {
+            DispatchMode::Interactive
+        } else {
+            DispatchMode::Unmarked
+        }
+    }
+
+    /// The mode the running process was dispatched in.
+    pub fn from_process() -> Self {
+        DispatchMode::from_value(std::env::var(DISPATCH_MODE_VAR).ok().as_deref())
+    }
+}
 
 /// The session's run mode, from `CLAUDE_CODE_SESSION_ATTENDED`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +149,8 @@ pub struct Env {
     /// `SHIRABE_PRE_ACTION_HOOK` is exactly `off`.
     pub off: bool,
     pub run_mode: RunMode,
+    /// How niwa dispatched the session (`NIWA_DISPATCH_MODE`).
+    pub dispatch_mode: DispatchMode,
     /// The harness's own directory: `CLAUDE_CONFIG_DIR` when absolute, else
     /// `$HOME/.claude`; `None` when neither names one.
     pub harness_dir: Option<PathBuf>,
@@ -124,6 +175,7 @@ impl Env {
                     .ok()
                     .as_deref(),
             ),
+            dispatch_mode: DispatchMode::from_process(),
             harness_dir: config.or(home),
             now_ms: wall_clock_ms(),
         }
@@ -593,20 +645,29 @@ pub fn should_deny(input: &[u8], env: &Env) -> bool {
         return true;
     }
     let turn = read_turn(&v, env);
-    !turn_allows_prompt(&turn, env.run_mode, env.now_ms)
+    !turn_allows_prompt(&turn, env.run_mode, env.dispatch_mode, env.now_ms)
 }
 
 /// Whether a question prompt may open in `turn`: the one rule the guard and
 /// `shirabe question render` share.
-pub fn turn_allows_prompt(turn: &Turn, run_mode: RunMode, now_ms: Option<i64>) -> bool {
+pub fn turn_allows_prompt(
+    turn: &Turn,
+    run_mode: RunMode,
+    dispatch_mode: DispatchMode,
+    now_ms: Option<i64>,
+) -> bool {
     match turn.origin {
         // A notification, a hook's continuation, another session's message,
         // a wake-up or a harness notice: allowed while a person who typed in
-        // the session may still be there.
+        // the session may still be there. The dispatch mark doesn't reach it.
         Origin::NotTyped => typed_recently(turn, run_mode, now_ms),
         // A person's later turn, in any session.
         Origin::TypedLabel if !turn.opening => true,
-        // A dispatch brief can't be told from a typed first prompt.
+        // The opening turn of a session niwa dispatched for a person to talk
+        // to: its brief may ask, whatever the run mode.
+        Origin::TypedLabel if dispatch_mode == DispatchMode::Interactive => true,
+        // A dispatch brief can't be told from a typed first prompt, and an
+        // origin that can't be read is no turn the mark can vouch for.
         Origin::TypedLabel | Origin::Unknown => run_mode != RunMode::Unattended,
     }
 }
@@ -827,8 +888,16 @@ mod tests {
         Env {
             off: false,
             run_mode: m,
+            dispatch_mode: DispatchMode::Unmarked,
             harness_dir: None,
             now_ms: Some(NOW),
+        }
+    }
+
+    fn marked(m: RunMode) -> Env {
+        Env {
+            dispatch_mode: DispatchMode::Interactive,
+            ..env(m)
         }
     }
 
@@ -1138,9 +1207,148 @@ mod tests {
     }
 
     #[test]
+    fn dispatch_mode_is_interactive_only_for_the_exact_value() {
+        assert_eq!(
+            DispatchMode::from_value(Some("interactive")),
+            DispatchMode::Interactive
+        );
+        for v in [
+            None,
+            Some("auto"),
+            Some("Interactive"),
+            Some("INTERACTIVE"),
+            Some("1"),
+            Some(""),
+            Some(" interactive"),
+            Some("interactive\n"),
+        ] {
+            assert_eq!(DispatchMode::from_value(v), DispatchMode::Unmarked, "{v:?}");
+        }
+        assert_eq!(DISPATCH_MODE_VAR, "NIWA_DISPATCH_MODE");
+    }
+
+    /// The guard's three opening cases, each a typed-label turn: a
+    /// `turnIndex` below 2 (a dispatch brief), the prompt that opened a copy
+    /// of another session, and a typed entry with no recorded position.
+    fn opening_turns() -> Vec<(&'static str, Turn)> {
+        let mut a = typed("c", 1);
+        a["turnPromptId"] = json!("d");
+        let mut b = typed("c", 2);
+        b["turnPromptId"] = json!("e");
+        let mut bare = typed("p", 2);
+        bare.as_object_mut().unwrap().remove("turnPosition");
+        let cases = vec![
+            ("dispatch brief", turn_of(&[typed("p", 1)], "p")),
+            (
+                "copy's opening prompt",
+                turn_of(&[a, b, typed("c", 3)], "c"),
+            ),
+            ("no recorded position", turn_of(&[typed("d", 1), bare], "p")),
+        ];
+        for (what, t) in &cases {
+            assert_eq!(t.origin, Origin::TypedLabel, "{what}");
+            assert!(t.opening, "{what}");
+        }
+        cases
+    }
+
+    #[test]
+    fn a_marked_dispatch_allows_a_typed_opening_turn_in_any_run_mode() {
+        for (what, t) in opening_turns() {
+            for m in [RunMode::Unattended, RunMode::Attended, RunMode::Unknown] {
+                assert!(
+                    turn_allows_prompt(&t, m, DispatchMode::Interactive, Some(NOW)),
+                    "{what} {m:?}"
+                );
+            }
+            // Unmarked, the opening turn follows the run mode, as before.
+            assert!(
+                !turn_allows_prompt(&t, RunMode::Unattended, DispatchMode::Unmarked, Some(NOW)),
+                "{what}"
+            );
+            assert!(
+                turn_allows_prompt(&t, RunMode::Attended, DispatchMode::Unmarked, Some(NOW)),
+                "{what}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_mark_reaches_no_turn_but_the_typed_opening_one() {
+        let i = DispatchMode::Interactive;
+        // A notice after only the opening turn still needs a later typed
+        // entry, and one older than the patience is still too old.
+        let t = turn_of(&[typed_at("d", 1, NOW - MIN), notice("n", 2)], "n");
+        assert_eq!(t.origin, Origin::NotTyped);
+        assert!(!turn_allows_prompt(&t, RunMode::Unattended, i, Some(NOW)));
+        let t = turn_of(
+            &[
+                typed("d", 1),
+                typed_at("p", 2, NOW - 40 * MIN),
+                notice("n", 3),
+            ],
+            "n",
+        );
+        assert!(!turn_allows_prompt(&t, RunMode::Unattended, i, Some(NOW)));
+        // A turn whose origin can't be read still follows the run mode.
+        let sdk = json!({"type":"user","promptId":"p","promptSource":"sdk","turnOrigin":"sdk",
+                         "turnPosition":{"promptIndex":0,"turnIndex":1}});
+        for t in [turn_of(&[sdk], "p"), Turn::unknown()] {
+            assert_eq!(t.origin, Origin::Unknown);
+            assert!(!turn_allows_prompt(&t, RunMode::Unattended, i, Some(NOW)));
+            assert!(turn_allows_prompt(&t, RunMode::Attended, i, Some(NOW)));
+        }
+        // A person's later turn is allowed with or without the mark.
+        let t = turn_of(&[typed("d", 1), typed("p", 2)], "p");
+        for d in [DispatchMode::Interactive, DispatchMode::Unmarked] {
+            assert!(turn_allows_prompt(&t, RunMode::Unattended, d, Some(NOW)));
+        }
+    }
+
+    #[test]
+    fn a_marked_session_still_denies_a_subagent_and_an_unread_record() {
+        let e = marked(RunMode::Unattended);
+        let sub = br#"{"tool_name":"AskUserQuestion","agent_id":"a1","prompt_id":"p"}"#;
+        assert!(should_deny(sub, &e));
+        let missing = br#"{"tool_name":"AskUserQuestion","prompt_id":"p","transcript_path":"/nonexistent/x.jsonl"}"#;
+        assert!(should_deny(missing, &e));
+        // The off switch still wins over everything.
+        let off = Env { off: true, ..e };
+        assert!(!should_deny(sub, &off));
+        assert!(!should_deny(missing, &off));
+    }
+
+    #[test]
+    fn decision_on_a_dispatch_brief_follows_the_mark() {
+        let h = std::env::temp_dir().join(format!("shirabe-qg-mark-{}", std::process::id()));
+        let dir = h.join("projects/p");
+        std::fs::create_dir_all(&dir).unwrap();
+        let rec = dir.join("r.jsonl");
+        std::fs::write(&rec, format!("{}\n", typed("d", 1))).unwrap();
+        let input = format!(
+            r#"{{"tool_name":"AskUserQuestion","prompt_id":"d","transcript_path":"{}"}}"#,
+            rec.display()
+        );
+        let at = |e: Env| {
+            should_deny(
+                input.as_bytes(),
+                &Env {
+                    harness_dir: Some(h.clone()),
+                    ..e
+                },
+            )
+        };
+        assert!(!at(marked(RunMode::Unattended)));
+        assert!(at(env(RunMode::Unattended)));
+        assert!(!at(env(RunMode::Attended)));
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
     fn reason_names_raise_and_pending_once_each_in_order() {
         assert_eq!(REASON.matches("shirabe question raise").count(), 1);
         assert_eq!(REASON.matches("shirabe:pending").count(), 1);
+        assert_eq!(REASON.matches("niwa dispatch --interactive").count(), 1);
         let at = |s: &str| REASON.find(s).unwrap_or_else(|| panic!("{s:?} missing"));
         let order = [
             at("no person is known to have typed in this session in the last 30 minutes"),
@@ -1149,11 +1357,17 @@ mod tests {
             at("a question prompt opens in the next turn they type"),
             at("shirabe question raise"),
             at("continue with work that does not depend on the answer"),
+            at("end your turn when none is left"),
+            at("only when its dispatch marked the session interactive (niwa dispatch --interactive)"),
+            at("say in your text that the dispatch may have lacked that mark"),
             at("/shirabe:pending"),
             at("SHIRABE_PRE_ACTION_HOOK to off"),
         ];
         assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
-        assert!(REASON.starts_with("A question prompt was denied because nobody may be there"));
+        assert!(REASON.starts_with(
+            "A question prompt was denied because nobody may be there to answer it: \
+no person is known to have typed in this session in the last 30 minutes, or a subagent made the call. "
+        ));
         assert!(!REASON.contains('\n'));
     }
 

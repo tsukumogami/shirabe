@@ -331,6 +331,84 @@ fn render_and_the_guard_agree_on_a_turn_soon_after_a_person_typed() {
     }
 }
 
+/// The guard's answer for `fixture`'s hook input, its record at the place
+/// `harness` put it, in an unattended session with `mode` as
+/// `NIWA_DISPATCH_MODE`: true when it denies.
+fn guard_denies(dir: &Path, fixture: &str, mode: Option<&str>) -> bool {
+    let raw = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../hooks/testdata/question-guard")
+            .join(format!("{fixture}.json")),
+    )
+    .unwrap();
+    let rec = dir.join("projects").join("p").join(format!("{HID}.jsonl"));
+    let input = raw.replace(
+        r#""transcript_path":"PATH-1""#,
+        &format!(r#""transcript_path":"{}""#, rec.display()),
+    );
+    assert_ne!(raw, input, "{fixture}: no PATH-1 marker");
+    let mut c = assert_cmd::Command::cargo_bin("shirabe").unwrap();
+    c.env_clear()
+        .env("CLAUDE_CONFIG_DIR", dir)
+        .env("CLAUDE_CODE_SESSION_ATTENDED", "0")
+        .args(["hook", "question-guard"])
+        .write_stdin(input);
+    if let Some(m) = mode {
+        c.env("NIWA_DISPATCH_MODE", m);
+    }
+    let out = c.assert().success().get_output().stdout.clone();
+    !out.is_empty()
+}
+
+#[test]
+fn render_and_the_guard_agree_on_the_dispatch_mark() {
+    // niwa writes NIWA_DISPATCH_MODE into every session it dispatches.
+    // Exactly `interactive` lets a typed opening turn, a dispatch brief
+    // among them, ask in an unattended session; any other value leaves it
+    // refused, and the mark reaches no other turn. Render and the guard read
+    // the same variable and give the same answer on the same record.
+    for (fixture, mode, ok) in [
+        ("dispatch-brief", Some("interactive"), true),
+        ("dispatch-brief", Some("auto"), false),
+        ("dispatch-brief", Some("Interactive"), false),
+        ("dispatch-brief", Some("1"), false),
+        ("dispatch-brief", None, false),
+        ("notify-after-first-typed", Some("interactive"), false),
+        ("sdk-print", Some("interactive"), false),
+        ("typed-later-turn", Some("interactive"), true),
+        ("typed-later-turn", None, true),
+    ] {
+        let s = Standin::new();
+        owner_question(&s);
+        let dir = harness(&s, fixture);
+        let what = format!("{fixture} NIWA_DISPATCH_MODE={mode:?}");
+        assert_eq!(guard_denies(&dir, fixture, mode), !ok, "guard: {what}");
+        let mut c = s.cmd(&["render", "--person", "owner"]);
+        c.env("CLAUDE_CODE_SESSION_ID", HID)
+            .env("CLAUDE_CONFIG_DIR", &dir)
+            .env("CLAUDE_CODE_SESSION_ATTENDED", "0")
+            .env("SHIRABE_PRE_ACTION_HOOK", "off");
+        if let Some(m) = mode {
+            c.env("NIWA_DISPATCH_MODE", m);
+        }
+        if ok {
+            let out = c.assert().success().get_output().clone();
+            assert_eq!(
+                json(&out.stdout)["prompts"].as_array().unwrap().len(),
+                1,
+                "render: {what}"
+            );
+        } else {
+            let out = c.assert().code(9).get_output().clone();
+            assert_eq!(
+                json(&out.stdout)["error"]["code"],
+                json!("no_person_turn"),
+                "render: {what}"
+            );
+        }
+    }
+}
+
 fn owner_question(s: &Standin) {
     let identity = s.serve("solo", "000000000003", &stored_of(&good()), "");
     s.write(
