@@ -77,7 +77,9 @@
 #   0 -- every matching run was cancelled, or there was nothing to cancel, or
 #        the PR is open again, or the PR is from a fork, or the token may not
 #        read the PR or list or cancel runs
-#   1 -- an API call failed for another reason
+#   1 -- an API call failed for another reason, or the PR's state is neither
+#        open nor closed, or the runs listed could not be read; nothing is
+#        cancelled in the last two cases
 #   2 -- the environment is incomplete, or the floor workflows could not be
 #        listed
 
@@ -181,8 +183,11 @@ if ! jq -s -c \
     --argjson pr "$PR_NUMBER" --argjson self "$GITHUB_RUN_ID" \
     --argjson workflows "$workflows" --arg closed "$PR_CLOSED_AT" \
     --rawfile shas "$T/shas" '
+    # The regex $ also matches before a final newline, so endswith pins the
+    # last character.
     def stamp: type == "string"
-        and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$");
+        and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$")
+        and endswith("Z");
     def ts: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
     ($closed | ts) as $closed_at
     | ($shas | split("\n") | map(select(. != ""))) as $commits
@@ -196,16 +201,21 @@ if ! jq -s -c \
     | select([.pull_requests[]?.number] | all(. == $pr))
     | select(.head_sha as $s | any($commits[]; . == $s))
     | select(.id != $self)
-    # keep: empty when the run was created before the close and may be
-    # cancelled, otherwise why it is left alone. A created_at is parsed only
-    # once it has the shape ts reads, so one of another shape is left alone
-    # rather than failing the whole read.
-    | .keep = (if (.created_at | stamp | not) then
-                   "its created_at (\(.created_at // "none")) is not a time it can compare with the close at \($closed)"
-               elif (.created_at | ts) >= $closed_at then
-                   "created at \(.created_at), at or after the close at \($closed)"
-               else "" end)
-    | {id, path, status, head_sha, html_url, keep}' "$T/runs" >"$T/cancel"; then
+    # $t: when the run was created, or null when that cannot be read: a created_at
+    # is parsed only once it has the shape ts reads, and a value of that shape
+    # ts still rejects (month 13, say) is null too, so one bad run is left
+    # alone rather than failing the whole read.
+    | (if (.created_at | stamp) then (try (.created_at | ts) catch null) else null end) as $t
+    # action: "cancel" only for a run provably created before the close; the
+    # loop below cancels on that exact word alone. why: the reason a run is
+    # left alone.
+    | .action = (if $t != null and $t < $closed_at then "cancel" else "keep" end)
+    | .why = (if $t == null then
+                  "its created_at (\(.created_at // "none")) is not a time it can compare with the close at \($closed)"
+              elif $t >= $closed_at then
+                  "created at \(.created_at), at or after the close at \($closed)"
+              else "" end)
+    | {id, path, status, head_sha, html_url, action, why}' "$T/runs" >"$T/cancel"; then
     echo "cancel-closed-pr-runs: could not read the runs listed" >&2
     exit 1
 fi
@@ -217,9 +227,12 @@ left=0
 while IFS= read -r run; do
     id=$(jq -r .id <<<"$run")
     what=$(jq -r '"\(.path | ltrimstr(".github/workflows/")) \(.status) at \(.head_sha[0:7]): \(.html_url)"' <<<"$run")
-    keep=$(jq -r .keep <<<"$run")
-    if [ -n "$keep" ]; then
-        echo "Left run $id alone: $keep; $what"
+    # Cancel only on the exact word: a failed or empty read leaves the run
+    # alone.
+    action=$(jq -er .action <<<"$run") || action=""
+    if [ "$action" != cancel ]; then
+        why=$(jq -r '.why // empty' <<<"$run") || why=""
+        echo "Left run $id alone: ${why:-its record could not be read}; $what"
         left=$((left + 1))
         continue
     fi
@@ -232,6 +245,6 @@ while IFS= read -r run; do
     esac
 done <"$T/cancel"
 
-echo "PR #$PR_NUMBER: cancelled $cancelled run(s), $skipped not cancelled, $failed failed, $left left alone (created at or after the close, or no usable created_at)."
+echo "PR #$PR_NUMBER: cancelled $cancelled run(s), $skipped not cancelled, $failed failed, $left left alone (created at or after the close, or no usable created_at or record)."
 [ "$failed" -eq 0 ] || exit 1
 exit 0

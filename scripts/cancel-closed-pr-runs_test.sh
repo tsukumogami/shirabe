@@ -99,7 +99,8 @@ fresh() { # a new stub directory in $CASE, holding the PR's two commits
 
 # run_json <id> [key=value...]: one run as the API lists it, a run the script
 # should cancel unless a key=value overrides one of its fields. prs is a JSON
-# array of PR numbers; created=none leaves created_at out.
+# array of PR numbers; created=none leaves created_at out, and
+# created=json:<value> gives it a JSON value of any type.
 run_json() {
     local id=$1; shift
     local event=pull_request branch=feature/x path=.github/workflows/floor-a.yml
@@ -123,7 +124,9 @@ run_json() {
           status: $status, head_repository: {full_name: $repo},
           pull_requests: [$prs[] | {number: .}],
           html_url: "https://github.com/\($repo)/actions/runs/\($id)"}
-         + (if $created == "none" then {} else {created_at: $created} end)'
+         + (if $created == "none" then {}
+            elif ($created | startswith("json:")) then {created_at: ($created[5:] | fromjson)}
+            else {created_at: $created} end)'
 }
 
 # add <status> <run_json args...>: list a run under the status it is queried by.
@@ -313,6 +316,36 @@ guard "a run created in the close's second, with fractional seconds, is left alo
 # rest of the runs are still cancelled.
 guard "a run whose created_at has a numeric offset is never cancelled" created=2026-12-01T11:00:00+00:00
 guard "a run whose created_at is not a time is never cancelled" created=2026
+guard "a run whose created_at is null is never cancelled" created=json:null
+guard "a run whose created_at is a number is never cancelled" created=json:1764586800
+guard "a run whose created_at is an object is never cancelled" 'created=json:{"at":"2026-12-01T11:00:00Z"}'
+# Each of these has a time's shape but is no time fromdateiso8601 reads: the
+# run is left alone, and the read doesn't fail for the rest.
+guard "a run created in month 13 is left alone, and the rest are still cancelled" \
+    created=2026-13-01T11:00:00Z
+guard "a run whose created_at ends in a newline is left alone, and the rest are still cancelled" \
+    'created=json:"2026-12-01T11:00:00Z\n"'
+
+# A run is cancelled only on the exact word "cancel": when reading that word
+# fails, the run is left alone. The jq here fails on that one read alone.
+REAL_JQ=$(command -v jq)
+mkdir "$T/badjq" || exit 1
+cat >"$T/badjq/jq" <<EOF
+#!/usr/bin/env bash
+[ "\$*" = "-er .action" ] && exit 5
+exec "$REAL_JQ" "\$@"
+EOF
+chmod +x "$T/badjq/jq" || exit 1
+fresh
+add queued 1
+run PATH="$T/badjq:$T/bin:$PATH"
+if [ "$RC" -eq 0 ] && [ ! -f "$CASE/cancelled" ] \
+    && has "Left run 1 alone: its record could not be read;" \
+    && has "cancelled 0 run(s), 0 not cancelled, 0 failed, 1 left alone"; then
+    pass "a run whose cancel decision can't be read is left alone"
+else
+    fail "unreadable cancel decision (rc=$RC, cancelled: $(cancelled)): $OUT"
+fi
 
 fresh
 add queued 1
