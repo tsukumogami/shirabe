@@ -57,6 +57,9 @@ on:
       - 'scripts/release-floor-check.sh'
       - 'scripts/release-floor-check_test.sh'
       - 'scripts/macos-floor-verdict.sh'
+      # The release gate, skills/release/scripts/required-checks.sh, and the
+      # floor check through it, read the commit's results with this.
+      - 'scripts/signoff-read.sh'
       - '.tsuku.toml'
       - '.github/workflows/check-release-scripts.yml'
   push:
@@ -81,6 +84,7 @@ on:
       - 'scripts/release-floor-check.sh'
       - 'scripts/release-floor-check_test.sh'
       - 'scripts/macos-floor-verdict.sh'
+      - 'scripts/signoff-read.sh'
       - '.tsuku.toml'
       - '.github/workflows/check-release-scripts.yml'
 

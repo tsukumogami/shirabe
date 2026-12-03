@@ -999,7 +999,12 @@ runner runs everything as it always has.
 
 `scripts/signoff-read.sh` is the reader underneath: given a repository, a
 commit and a list of names, it prints the newest status or check run of each
-name on exactly that commit. Its header has the output format.
+name on exactly that commit. Its header has the output format. The release
+gate reads the same way: `/shirabe:release`'s `release.yml` refuses a release
+unless each check its caller names in `required-checks` has a green check
+run as its newest result on the release commit, read through this script by
+`skills/release/scripts/required-checks.sh`. There a local sign-off status
+doesn't count: only a check run passes.
 
 ## shirabe's seed units
 
