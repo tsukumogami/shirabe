@@ -508,6 +508,10 @@ skills/execute/scripts/ci-fix-tests.sh	jq -e 'type == "array" and all(.[]; (.nam
 skills/execute/scripts/ci-fix-tests.sh	git cat-file -e "$sha^{commit}" 2>/dev/null || undecided "$child's $COUNTED_KEY $sha names no commit here"	1	1,128	A recorded counted_head this clone doesn't hold exits 2 naming the child and the sha, and the gate holds.	shirabe#1730
 skills/execute/scripts/ci-fix-tests.sh	git merge-base --is-ancestor "$sha" "$HEAD" 2>/dev/null \	1	1,128	Ancestry predicate: exit 1 (not an ancestor) is an expected answer, and it and any other failure exit 2 naming the child and the sha, so the gate holds.	shirabe#1730
 skills/execute/scripts/ci-fix-tests.sh	dist=$(git rev-list --count "$sha..$HEAD" 2>/dev/null) || undecided "could not count the commits from $sha to HEAD"	1	128	Both commits were checked on the lines above, so a count that still fails exits 2 naming the range, and the gate holds.	shirabe#1730
+# shirabe#2278 -- scope-open's no_local_copy refusal. jq is asked one yes-or-no
+# question about koto's status answer; any failure to answer it leaves the
+# open on the same refusal it already gives.
+skills/scope/scripts/scope-open.sh	if printf '%s' "$status" | jq -e 'type == "object" and .code == "session_unlocated" and .reason == "no_local_copy"' >/dev/null 2>&1; then	1	non-zero	A predicate on koto's status answer: a false result, output that isn't JSON, or jq missing all fall through to the generic failed-read refusal (failed=waiting, exit 70), so nothing opens and only the clearer message is lost.	shirabe#2278
 # panel-scope.sh's due-item reads: each failure below reads as more review,
 # never less -- an item stays due, or a fix-diff review stays planned.
 skills/work-on/scripts/panel-scope.sh	if git merge-base --is-ancestor "$j" HEAD 2>/dev/null; then ok=1; break; fi	1	1,128	A judged_at that isn't an ancestor of HEAD, or names no commit here, leaves the judgment uncounted, so the test stays due and a re-verifier is planned for it.	DESIGN-acceptance-write-drift.md (Decision 2: how the panels and the re-verifier judge due items)
