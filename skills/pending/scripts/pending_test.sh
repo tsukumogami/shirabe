@@ -75,8 +75,10 @@ want() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 # The suite stands in for an attended harness session; each case that needs
-# another run mode or harness sets it on the command it runs.
-unset KOTO_RUN_MODE CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CONFIG_DIR CLAUDE_CODE_SESSION_ID KOTO_ANCHOR SHIRABE_PRE_ACTION_HOOK
+# another run mode or harness sets it on the command it runs. niwa marks every
+# session it dispatches with NIWA_DISPATCH_MODE, so a run inside one would
+# otherwise read its own dispatch mark.
+unset KOTO_RUN_MODE CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CONFIG_DIR CLAUDE_CODE_SESSION_ID KOTO_ANCHOR SHIRABE_PRE_ACTION_HOOK NIWA_DISPATCH_MODE
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$SCRIPT_DIR/../../.." && pwd)

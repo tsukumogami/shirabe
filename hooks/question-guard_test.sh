@@ -8,7 +8,8 @@ set -u
 # for AskUserQuestion, read from that file with sed and run through /bin/sh -c
 # the way Claude Code runs it, with a clean environment: CLAUDE_PLUGIN_ROOT, a
 # scratch HOME and TMPDIR, CLAUDE_CODE_SESSION_ATTENDED when the case sets a
-# run mode, and a PATH built here. That PATH holds links to the few tools the
+# run mode, NIWA_DISPATCH_MODE when the case sets a dispatch mode, and a PATH
+# built here. That PATH holds links to the few tools the
 # script uses and nothing else, so no case finds a shirabe installed on the
 # host. Variants put the repository's binary first, no binary at all, or a
 # stub that exits non-zero, prints something other than a deny, or hangs.
@@ -341,6 +342,56 @@ for case in resume-copy sdk-print; do
     expect_none "$case, attended session: allowed"
 done
 
+# -- a session niwa dispatched interactive -------------------------------------
+
+# niwa writes NIWA_DISPATCH_MODE into every session it dispatches:
+# `interactive` for niwa dispatch --interactive, `auto` otherwise. Exactly
+# `interactive` lets a typed opening turn ask in an unattended session; any
+# other value, or none, leaves the guard as it was. run_hook starts from an
+# empty environment, so a run of this suite inside a dispatched session
+# doesn't carry that session's own mark into a case.
+MARK="NIWA_DISPATCH_MODE=interactive"
+run_hook "$T/dispatch-brief.in" "$P_REPO" "$UNATT" "$MARK"
+expect_none "dispatch-brief, unattended, NIWA_DISPATCH_MODE=interactive: allowed"
+for v in auto Interactive 1 ""; do
+    run_hook "$T/dispatch-brief.in" "$P_REPO" "$UNATT" NIWA_DISPATCH_MODE="$v"
+    expect_deny_constant "dispatch-brief, unattended, NIWA_DISPATCH_MODE=[$v]: denied" dispatch-brief
+done
+run_hook "$T/dispatch-brief.in" "$P_REPO" "$UNATT"
+expect_deny_constant "dispatch-brief, unattended, NIWA_DISPATCH_MODE unset: denied" dispatch-brief
+
+# The guard's other two opening cases are typed turns too: the prompt that
+# opened a copy of a session, and a typed entry with no recorded position.
+run_hook "$T/resume-copy.in" "$P_REPO" "$UNATT" "$MARK"
+expect_none "resume-copy, unattended, marked interactive: allowed"
+sed 's/,"turnPosition":{"promptIndex":1,"turnIndex":1}//' \
+    "$FIX/typed-prompt.record.jsonl" > "$RECORDS/unplaced.jsonl"
+if grep -q '"turnPosition"' "$RECORDS/unplaced.jsonl"; then
+    fail "unplaced typed entry: fixture" "the position was not removed"
+else
+    place typed-prompt "$T/unplaced.in" "$RECORDS/unplaced.jsonl"
+    run_hook "$T/unplaced.in" "$P_REPO" "$UNATT" "$MARK"
+    expect_none "typed entry with no recorded position, unattended, marked interactive: allowed"
+    run_hook "$T/unplaced.in" "$P_REPO" "$UNATT"
+    expect_deny "typed entry with no recorded position, unattended, unmarked: denied"
+fi
+
+# The mark reaches no other turn.
+run_hook "$T/notify-after-first-typed.in" "$P_REPO" "$UNATT" "$MARK"
+expect_deny_constant "notify-after-first-typed (no typed entry after the opening turn), unattended, marked interactive: denied" notify-after-first-typed
+for case in subagent subagent-after-typed; do
+    for m in "$UNATT" "$ATT"; do
+        run_hook "$T/$case.in" "$P_REPO" "$m" "$MARK"
+        expect_deny_constant "$case, $m, marked interactive: denied" "$case"
+    done
+done
+run_hook "$T/sdk-print.in" "$P_REPO" "$UNATT" "$MARK"
+expect_deny_constant "sdk-print (origin not read as typed), unattended, marked interactive: denied" sdk-print
+for case in subagent notify-after-first-typed; do
+    run_hook "$T/$case.in" "$P_REPO" "$UNATT" "$MARK" SHIRABE_PRE_ACTION_HOOK=off
+    expect_none "off switch: SHIRABE_PRE_ACTION_HOOK=off still wins over the $case deny in a marked session"
+done
+
 # -- an origin that can't be read ----------------------------------------------
 
 # Absent: the turn the input names has no entry in the record.
@@ -367,13 +418,15 @@ REASON=$(printf '%s' "$LAST_REASON" | sed 's/.*"permissionDecisionReason":"\(.*\
 pos() { printf '%s' "$REASON" | awk -v s="$1" '{ print index($0, s) }'; }
 p1=$(pos "$REASON_FIRST")
 p2=$(pos "Do not open a question prompt again in this turn.")
-p3=$(pos "Record the question with shirabe question raise after recording your attempt to decide it, then continue with work that does not depend on the answer.")
+p3=$(pos "Record the question with shirabe question raise after recording your attempt to decide it, then continue with work that does not depend on the answer, and end your turn when none is left.")
+p3m=$(pos "In a background session, a first turn may open a question prompt only when its dispatch marked the session interactive (niwa dispatch --interactive); if this is your first turn and you were dispatched to talk to a person, say in your text that the dispatch may have lacked that mark.")
 p4=$(pos "The person resolves what is waiting by typing /shirabe:pending in any session.")
 p5=$(pos "turn this guard off by setting SHIRABE_PRE_ACTION_HOOK to off")
-if [ "$p1" = 1 ] && [ "$p2" -gt "$p1" ] && [ "$p3" -gt "$p2" ] && [ "$p4" -gt "$p3" ] && [ "$p5" -gt "$p4" ]; then
-    pass "reason: denial, do not ask again, raise and continue, /shirabe:pending, the off switch, in that order"
+if [ "$p1" = 1 ] && [ "$p2" -gt "$p1" ] && [ "$p3" -gt "$p2" ] && [ "$p3m" -gt "$p3" ] &&
+    [ "$p4" -gt "$p3m" ] && [ "$p5" -gt "$p4" ]; then
+    pass "reason: denial, do not ask again, raise, continue and end the turn, the dispatch mark, /shirabe:pending, the off switch, in that order"
 else
-    fail "reason: order" "positions $p1 $p2 $p3 $p4 $p5 in [$REASON]"
+    fail "reason: order" "positions $p1 $p2 $p3 $p3m $p4 $p5 in [$REASON]"
 fi
 n_raise=$(printf '%s\n' "$REASON" | grep -c 'shirabe question raise')
 n_pending=$(printf '%s\n' "$REASON" | grep -c 'shirabe:pending')
