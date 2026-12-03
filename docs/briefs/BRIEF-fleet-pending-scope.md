@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A person running a fleet of agent sessions across several machines cannot see,
   from any one session, the questions waiting on them in that session's part of
@@ -16,7 +16,7 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -104,36 +104,26 @@ they would have been before the restart and the handover.
 
 **IN:**
 
-- `/shirabe:pending` at any session in the tree, on any machine the fleet runs
-  on, lists the open questions in that session's part of the fleet.
-- A lane that hands over stays in the scope of the coordinator that owns it,
-  through any number of handovers, and so does a coordinator that hands over.
-- Restarting or respawning a session keeps the dispatcher it was recorded with.
-- The parts of koto, niwa and shirabe this needs: the record of who dispatched
-  whom across machines, handovers and respawns, and the pending listing that
-  reads it.
-- The person's own check as the proof: `/shirabe:pending` at the top
-  coordinator, a manager and a worker, each showing its own scope.
+- Listing the person's open questions from any session in the tree, on any
+  machine the fleet runs on, limited to that session's part of the fleet.
+- Keeping a lane inside the scope of the coordinator that owns it through any
+  number of handovers, including handovers of the coordinator itself.
+- Keeping a session's recorded parent when it is restarted or respawned.
+- The work this needs in koto, niwa and shirabe: recording who dispatched whom
+  across machines, handovers and respawns, and listing pending questions from
+  that record.
+- The person's own check as the proof: listing pending questions at the top
+  coordinator, at a manager and at a worker, each showing its own scope.
 
 **OUT:**
 
 - Closing a question the person decided outside the prompt, or recording a
-  relayed decision as the person's: that is shirabe#2356's subject.
-- Making slow koto reads complete faster or making the listing complete when
-  reads time out (tracked in tsukumogami/koto#837, #841 and #843): a listing
-  here can still be partial, and says so.
-- A web page, dashboard or notification for pending questions: the entry point
-  stays `/shirabe:pending` typed in a session.
+  relayed decision as the person's: that is separate work already filed.
+- Making slow decision-store reads finish faster, or making the listing complete
+  when reads time out: a listing here can still be partial, and says so.
+- A web page, dashboard or notification for pending questions: the person still
+  asks from inside a session.
 - Questions waiting on anyone other than the owner.
 - Repairing the records of sessions that already exist with wrong parents, beyond
   what the new record makes correct as sessions are next started, restarted or
   handed over.
-
-## Open Questions
-
-- When a lane has handed over several times, does the manager's scope cover every
-  predecessor's still-open questions or only the live successor's? The journeys
-  above assume every predecessor's.
-- Is reading the record across machines done through koto's shared cloud store,
-  or by each machine publishing its part? The person's need is satisfied either
-  way; the PRD and design decide.
