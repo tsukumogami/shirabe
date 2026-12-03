@@ -55,9 +55,12 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$(cd "$HERE/../../.." && pwd -P)
 
 # The sender's discovery refuses a path with an other-writable directory
-# above it (/tmp on most hosts), so the scratch goes where that holds: the
-# caller's TMPDIR, else the repository's git directory, as
-# scripts/emit-event_test.sh picks its own.
+# above it, sticky or not (/tmp on most hosts), so the scratch goes under the
+# first of the caller's TMPDIR, RUNNER_TEMP (hosted CI) and XDG_RUNTIME_DIR
+# whose path passes that check. There is no fallback: the repository's git
+# directory would pass, but a run inside it stalls at reconcile_pass, and a
+# test never runs inside .git. With no candidate passing, the suite fails
+# and says why.
 chain_ok() (
     . "$SRC/scripts/emit-event.sh"
     d=$(cd -P -- "$1" && pwd -P) || exit 1
@@ -69,13 +72,14 @@ chain_ok() (
     done
 )
 BASE=""
-for b in "${TMPDIR:-/tmp}" "$(git -C "$HERE" rev-parse --absolute-git-dir 2>/dev/null)"; do
-    [ -n "$b" ] && [ -d "$b" ] || continue
+for b in "${TMPDIR-}" "${RUNNER_TEMP-}" "${XDG_RUNTIME_DIR-}"; do
+    case "$b" in /*) ;; *) continue ;; esac
+    [ -d "$b" ] || continue
     probe=$(mktemp -d "$b/cut-capture-probe.XXXXXX") || continue
     if chain_ok "$probe"; then BASE=$b; rmdir "$probe"; break; fi
     rmdir "$probe"
 done
-[ -n "$BASE" ] || { echo "FAIL no scratch directory whose path passes the sender's discovery checks"; exit 1; }
+[ -n "$BASE" ] || { echo "FAIL no scratch directory whose path passes the sender's discovery checks: set TMPDIR to a directory that no other user can write to, nor any directory above it"; exit 1; }
 export TMPDIR="$BASE"
 
 . "$HERE/testdata/coordinate-engine-lib.sh"
