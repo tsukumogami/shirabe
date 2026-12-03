@@ -147,6 +147,13 @@ scripts/check-ci-coverage_test.sh
 # The runner's guide against the runner's own help: its options and exit
 # codes, read from both. It starts the runner only for `--help`.
 scripts/local-ci-guide_test.sh
+# The pre-push hook that hands a run's sign-off to the poster: scratch
+# repositories pushing to a local bare one, a stub poster and records in a
+# scratch state directory, so every case runs on the floor.
+scripts/local-ci-pre-push_test.sh
+# The sign-off poster against a stub gh that records its calls: jq and
+# nothing on the network, so every case runs on the floor.
+scripts/local-ci-post_test.sh
 # The supervisor's map parse, launcher and verdict on a map with the
 # local runner's sections and on the same map without them: git fixtures
 # and a koto stand-in, so every case runs on the floor.
@@ -285,4 +292,6 @@ cost: scripts/local-ci/env_test.sh 1
 cost: skills/work-on/scripts/verification-map-sections_test.sh 7
 cost: scripts/check-ci-coverage_test.sh 4
 cost: scripts/local-ci-guide_test.sh 1
+cost: scripts/local-ci-pre-push_test.sh 29
+cost: scripts/local-ci-post_test.sh 6
 cost: skills/work-on/scripts/compaction-note_test.sh 1
