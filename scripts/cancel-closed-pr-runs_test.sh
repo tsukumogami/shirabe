@@ -5,8 +5,9 @@
 # Usage: bash scripts/cancel-closed-pr-runs_test.sh
 #
 # Each case runs the script against a stub gh, first on PATH, that serves the
-# runs a case writes for each status and the PR's commits, and records every
-# run it is asked to cancel. The floor workflows come from
+# PR's state (closed unless a case says otherwise), the runs a case writes for
+# each status and the PR's commits, and records every run it is asked to
+# cancel. Every run is created before the close unless a case says otherwise. The floor workflows come from
 # scripts/check-macos-floor-setup.sh over its own clean fixtures, where
 # floor-a.yml and floor-b.yml are the floor workflows. Every guard has a case
 # with one run the guard must keep and one run that must still be cancelled,
@@ -35,7 +36,7 @@ trap cleanup EXIT
 mkdir "$T/bin" || exit 1
 cat >"$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
-# The stub gh: answers the three calls cancel-closed-pr-runs.sh makes from
+# The stub gh: answers the four calls cancel-closed-pr-runs.sh makes from
 # the files under $STUB_DIR.
 printf '%s\n' "$*" >>"$STUB_DIR/calls"
 case "$*" in
@@ -44,6 +45,12 @@ case "$*" in
             echo "gh: stub refusal (HTTP $STUB_COMMITS_FAIL)" >&2; exit 1
         fi
         cat "$STUB_DIR/commits"
+        ;;
+    *"/pulls/"*)
+        if [ -n "${STUB_PR_FAIL:-}" ]; then
+            echo "gh: stub refusal (HTTP $STUB_PR_FAIL)" >&2; exit 1
+        fi
+        if [ -f "$STUB_DIR/pr-state" ]; then cat "$STUB_DIR/pr-state"; else echo closed; fi
         ;;
     *"/actions/runs/"*"/cancel"*)
         id="$*"
@@ -76,6 +83,9 @@ OTHER_SHA=3333333333333333333333333333333333333333
 # The PR's head when it closed, which its commits list leaves out (as it does
 # past 250 commits).
 HEAD_SHA=4444444444444444444444444444444444444444
+# When the PR closed, and when a run is created unless a case says otherwise.
+CLOSED_AT=2026-01-01T01:00:00Z
+BEFORE_CLOSE=2026-01-01T00:30:00Z
 
 N=0
 CASE=""
@@ -87,11 +97,11 @@ fresh() { # a new stub directory in $CASE, holding the PR's two commits
 
 # run_json <id> [key=value...]: one run as the API lists it, a run the script
 # should cancel unless a key=value overrides one of its fields. prs is a JSON
-# array of PR numbers.
+# array of PR numbers; created=none leaves created_at out.
 run_json() {
     local id=$1; shift
     local event=pull_request branch=feature/x path=.github/workflows/floor-a.yml
-    local sha=$PR_SHA prs='[7]' status=queued repo=owner/repo kv
+    local sha=$PR_SHA prs='[7]' status=queued repo=owner/repo created=$BEFORE_CLOSE kv
     for kv in "$@"; do
         case "$kv" in
             event=*) event=${kv#event=} ;;
@@ -101,15 +111,17 @@ run_json() {
             prs=*) prs=${kv#prs=} ;;
             status=*) status=${kv#status=} ;;
             repo=*) repo=${kv#repo=} ;;
+            created=*) created=${kv#created=} ;;
         esac
     done
     jq -n -c --argjson id "$id" --arg event "$event" --arg branch "$branch" \
         --arg path "$path" --arg sha "$sha" --argjson prs "$prs" \
-        --arg status "$status" --arg repo "$repo" \
+        --arg status "$status" --arg repo "$repo" --arg created "$created" \
         '{id: $id, event: $event, head_branch: $branch, path: $path, head_sha: $sha,
           status: $status, head_repository: {full_name: $repo},
           pull_requests: [$prs[] | {number: .}],
-          html_url: "https://github.com/\($repo)/actions/runs/\($id)"}'
+          html_url: "https://github.com/\($repo)/actions/runs/\($id)"}
+         + (if $created == "none" then {} else {created_at: $created} end)'
 }
 
 # add <status> <run_json args...>: list a run under the status it is queried by.
@@ -126,6 +138,7 @@ run() { # run [VAR=value...]: the script, over $CASE, with the PR's environment
         CHECK_MACOS_FLOOR_SETUP_DIR="$FIXTURES" \
         GITHUB_REPOSITORY=owner/repo GITHUB_RUN_ID=999 PR_NUMBER=7 \
         PR_HEAD_REF=feature/x PR_HEAD_SHA=$HEAD_SHA PR_HEAD_REPO=owner/repo DEFAULT_BRANCH=main \
+        PR_CLOSED_AT=$CLOSED_AT \
         "$@" bash "$SCRIPT" 2>&1) || RC=$?
 }
 has() { grep -qF -- "$1" <<<"$OUT"; }
@@ -155,9 +168,11 @@ add waiting 3 sha=$OLD_SHA
 add pending 4
 add requested 5
 run
-if [ "$RC" -eq 0 ] && [ "$(cancelled)" = "1 2 3 4 5" ] && has "cancelled 5 run(s)" \
+if [ "$RC" -eq 0 ] && [ "$(cancelled)" = "1 2 3 4 5" ] \
+    && has "cancelled 5 run(s), 0 not cancelled, 0 failed, 0 left alone" \
+    && has "PR #7 is still closed; cancelling its floor runs created at or before the close at $CLOSED_AT." \
     && has 'Floor workflows: ["floor-a.yml", "floor-b.yml"]'; then
-    pass "queued, in-progress, waiting, pending and requested runs of every floor workflow are cancelled"
+    pass "a PR still closed has its queued, in-progress, waiting, pending and requested runs of every floor workflow cancelled"
 else
     fail "clean (rc=$RC, cancelled: $(cancelled)): $OUT"
 fi
@@ -231,6 +246,81 @@ guard "a run whose pull_requests names this PR and another is never cancelled" '
 guard "a run at a commit that isn't this PR's (a reused branch name) is never cancelled" sha=$OTHER_SHA
 guard "a run from another repository's branch of the same name is never cancelled" repo=fork/repo
 guard "a finished run is never cancelled" status=completed
+
+# A late job: the close queued it, and by the time it starts the PR has been
+# reopened (shirabe#2433).
+fresh
+add queued 1
+add in_progress 2
+echo open >"$CASE/pr-state"
+run
+if [ "$RC" -eq 0 ] && [ ! -f "$CASE/cancelled" ] \
+    && has "PR #7 is open again: it was reopened after the close at $CLOSED_AT this run is for, so that close is stale; nothing cancelled." \
+    && [ "$(wc -l <"$CASE/calls" | tr -d ' ')" -eq 1 ] && grep -q '/pulls/7 ' "$CASE/calls"; then
+    pass "a PR open again when the job starts cancels nothing, says why, and lists no runs"
+else
+    fail "reopened PR (rc=$RC, cancelled: $(cancelled), calls: $(cat "$CASE/calls" 2>/dev/null)): $OUT"
+fi
+
+# Reopened and closed again: this job is for the first close, and the PR is
+# closed again by the time it starts. The reopen's run is still never
+# cancelled.
+fresh
+add queued 1
+add queued 2 created=2026-01-01T01:00:01Z
+run
+if [ "$RC" -eq 0 ] && [ "$(cancelled)" = "1" ] \
+    && has "Left run 2 alone: created at 2026-01-01T01:00:01Z, after the close at $CLOSED_AT;" \
+    && has "cancelled 1 run(s), 0 not cancelled, 0 failed, 1 left alone"; then
+    pass "a run created after the close is never cancelled, even with the PR closed again, and is logged"
+else
+    fail "run created after the close (rc=$RC, cancelled: $(cancelled)): $OUT"
+fi
+
+fresh
+add queued 1 created=$CLOSED_AT
+run
+if [ "$RC" -eq 0 ] && [ "$(cancelled)" = "1" ]; then
+    pass "a run created in the close's own second counts as before it and is cancelled"
+else
+    fail "run created at the close (rc=$RC, cancelled: $(cancelled)): $OUT"
+fi
+
+guard "a run with no created_at is never cancelled" created=none
+# Each of these sorts before the close as a string, so only the shape check
+# keeps them.
+guard "a run whose created_at has fractional seconds is never cancelled" created=2026-01-01T00:30:00.000Z
+guard "a run whose created_at has a numeric offset is never cancelled" created=2026-01-01T00:30:00+00:00
+guard "a run whose created_at is not a time is never cancelled" created=2026
+
+fresh
+add queued 1
+run STUB_PR_FAIL=403
+if [ "$RC" -eq 0 ] && has "::warning::could not read PR #7's state (refused); nothing cancelled" \
+    && [ ! -f "$CASE/cancelled" ] && ! grep -q '/actions/runs' "$CASE/calls"; then
+    pass "a PR state read answered 403 is a logged warning, green, and cancels nothing"
+else
+    fail "403 PR read (rc=$RC): $OUT"
+fi
+
+fresh
+add queued 1
+run STUB_PR_FAIL=500
+if [ "$RC" -eq 1 ] && has "could not read PR #7's state" && [ ! -f "$CASE/cancelled" ]; then
+    pass "a PR state read that fails another way exits 1 and cancels nothing"
+else
+    fail "500 PR read (rc=$RC): $OUT"
+fi
+
+fresh
+add queued 1
+echo merged >"$CASE/pr-state"
+run
+if [ "$RC" -eq 1 ] && has "state is 'merged', neither open nor closed" && [ ! -f "$CASE/cancelled" ]; then
+    pass "a PR state that is neither open nor closed exits 1 and cancels nothing"
+else
+    fail "unknown PR state (rc=$RC): $OUT"
+fi
 
 fresh
 add queued 1
@@ -336,6 +426,24 @@ if [ "$RC" -eq 2 ] && has "PR_NUMBER is not set" && [ ! -f "$CASE/calls" ]; then
     pass "an incomplete environment exits 2 before any API call"
 else
     fail "missing env (rc=$RC): $OUT"
+fi
+
+fresh
+add queued 1
+run PR_CLOSED_AT=
+if [ "$RC" -eq 2 ] && has "PR_CLOSED_AT is not set" && [ ! -f "$CASE/calls" ]; then
+    pass "a missing close time exits 2 before any API call"
+else
+    fail "missing PR_CLOSED_AT (rc=$RC): $OUT"
+fi
+
+fresh
+add queued 1
+run "PR_CLOSED_AT=2026-01-01 01:00:00"
+if [ "$RC" -eq 2 ] && has "PR_CLOSED_AT is not a YYYY-MM-DDTHH:MM:SSZ time" && [ ! -f "$CASE/calls" ]; then
+    pass "a close time of another shape exits 2 before any API call"
+else
+    fail "malformed PR_CLOSED_AT (rc=$RC): $OUT"
 fi
 
 fresh
