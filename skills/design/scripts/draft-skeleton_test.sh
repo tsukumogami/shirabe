@@ -468,14 +468,15 @@ label="phase 6: 6.6 pushes to an open pull request instead of opening a second o
 region "$PHASE6" '### 6.6' '### 6.7' > "$WORKDIR/p6-66"
 if has "$WORKDIR/p6-66" 'already has an open pull request' 'open no second one' 'commit rule'; then pass "$label"; else fail "$label"; fi
 
-label="phase 6: the serial self-review fallback writes the same three review files the parallel seats write"
+label="phase 6: the serial self-review fallback writes the same two review files the parallel seats write"
 region "$PHASE6" '**Serial self-review fallback.**' '### 6.2' > "$WORKDIR/p6-fallback"
 bad=""
-for r in architecture security structural-format; do
+for r in architecture security; do
     grep -qF "Write full analysis to <reviews-dir>/phase6_$r-review.md" "$PHASE6" || bad="$bad seat:$r"
     has "$WORKDIR/p6-fallback" "<reviews-dir>/phase6_$r-review.md" "research/phase6_$r-review.md" || bad="$bad fallback:$r"
 done
 has "$WORKDIR/p6-fallback" '--fallback' 'ingest' || bad="$bad fallback:ingest"
+grep -qF -- '--seat-count 2' "$PHASE6" || bad="$bad seat-count:2"
 if [ -z "$bad" ]; then pass "$label"; else fail "$label (missing:$bad)"; fi
 
 # --- the resume-row commit, in a repository ------------------------------------------

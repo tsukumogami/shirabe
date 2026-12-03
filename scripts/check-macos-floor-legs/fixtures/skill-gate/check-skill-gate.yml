@@ -1,0 +1,40 @@
+# Passes: the one exception to the no-macOS-on-a-pull-request rule. The file
+# is named check-skill-gate.yml, the test job needs skill-changes, which
+# reports a `macos` output, and its matrix keeps macOS on a pull request only
+# when that output is true. The pull_request trigger lists ready_for_review,
+# so marking a draft ready starts the macOS leg it skipped.
+name: skill-gate
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  skill-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.pick.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Pick the platforms
+        id: pick
+        run: echo "macos=true" >> "$GITHUB_OUTPUT"
+  test:
+    needs: skill-changes
+    strategy:
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'pull_request' && needs.skill-changes.outputs.macos != 'true' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests (Linux)
+        if: runner.os == 'Linux'
+        run: bash skills/demo/scripts/one_test.sh
+      - name: Run tests on the floor (macOS)
+        if: runner.os == 'macOS'
+        run: scripts/check-bash-floor.sh --backend system demo

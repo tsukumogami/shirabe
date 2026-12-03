@@ -65,7 +65,7 @@ the PRD begins.
 IN:
 
 - Framing a single named feature: its problem, outcome, journeys, and scope.
-- A two-reviewer jury (content quality, structural format) before acceptance.
+- A one-reviewer content-quality jury before acceptance.
 - A Draft -> Accepted -> Done lifecycle with no directory movement.
 
 OUT:

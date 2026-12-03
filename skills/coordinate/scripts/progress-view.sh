@@ -15,13 +15,26 @@
 #   2. Blocked on you   holdings --blocked names, with what each needs; then
 #                       each decision entry escalated to a person: its
 #                       question, status `decide`, and "recommended: <option>,
-#                       because <reason>", refused when either is empty
+#                       because <reason>", refused when either is empty;
+#                       an entry held by a question (Source `question
+#                       <identity>`) reads koto's wording for it,
+#                       "recommended: <option>, because <reason>" or
+#                       "needed (<kind>): <what>", and when koto gave none,
+#                       with no recommendation, "options and recommendation
+#                       in question `<identity>`", with ", because
+#                       <reason>" only when it has one. Its status reads
+#                       "decide; koto not read (<reason>)" when koto's read
+#                       of its question failed
 #   3. Ongoing          every other holding, its status and what's next; then
 #                       each entry escalated to a coordinator ("with `<topic>`
 #                       for a decision") and each proposed or unjudged entry
 #                       ("with me for a verdict", and when held, what it waits
 #                       on). A decision reaches "Blocked on you" only from an
-#                       escalated entry, never from a flag. Then each unit
+#                       escalated entry, never from a flag. An entry whose
+#                       question koto shows closed is in none of those rows:
+#                       it reads "closed in koto (<outcome>)", next "the
+#                       record settles it at its next decision step", after
+#                       the escalations to a coordinator. Then each unit
 #                       with no holding whose pick facts carry `verdict_owed`
 #                       (its work landed, its verdict not given yet, on any
 #                       roadmap schema): `landed, verdict owed`, its verdict
@@ -59,9 +72,42 @@
 #                            name), or `for the dispatcher` with NAME `-`,
 #                            the same words surface_check's need carries. A
 #                            teardown stays reserved for a person
+#   --session NAME           the run whose coord/pick.json this is: date the
+#                            facts and say when they may be stale (below)
+#
+# The pick facts are a snapshot: pick_facts writes them, and a run that stays
+# away from pick_facts (held at escalate, say) goes on writing its record
+# while the snapshot stays put. With --session the table says how old its
+# facts are, by the rule the seat-progress view uses
+# (docs/designs/DESIGN-shirabe-seat-progress.md, "The staleness line"). To
+# date them it reads the run's own session twice, `koto context history
+# <session> coord/pick.json` and `koto context history <session>
+# record/meta`, and nothing else: no other session, no store scan, no write
+# (the decision rows' question reads, below, are reads by question identity
+# only). The input must be
+# the newest coord/pick.json that session wrote (its sha256 equals that
+# write's hash), or the table is refused. A first line dates the facts by
+# that write's time, `Pick facts as of <UTC time>.` When the log holds a
+# record/meta write with a higher seq than the snapshot's (every record write
+# ends with one), the facts are stale, reason `record changed after it`, and
+# their stale_as_of is the snapshot's time: the line reads `Pick facts as of
+# <time>, may be stale: record changed after it, at <time of the first
+# record/meta write after them>.` and every row's Status cell ends `(may be
+# stale)`. A tie is never stale. Without --session the table is printed as
+# before, undated, and stderr says so.
 #
 # The decision rows come from the facts' `decisions`, the record's unsettled
-# entries that pick-facts.sh adds.
+# entries that pick-facts.sh adds, and from koto's view of each one's
+# question, read when the table is rendered (shirabe#2333), since the facts
+# may predate the question closing. Each entry with a question identity gets
+# the read reconcile's pass makes, reconcile-check.sh: `escalated` for one
+# escalated to a person (one `koto decisions history` read and, while the
+# question is open, one `koto decisions content read`), `question` for any
+# other (the history read alone). Each koto read is bounded by
+# RECONCILE_READ_DEADLINE (default 8 s), and the rows are worded as
+# reconcile-report.sh words them. koto is KOTO_BIN when set. A question
+# identity is left out of the hash scan, as the dispatcher's name is; the
+# rest of its row is scanned.
 #
 # The pauses come from the facts' `pauses` (pause-read.sh, through
 # pick-facts.sh). When any stands, one line goes above the table, `Paused:`
@@ -80,7 +126,8 @@ set -uo pipefail
 PROG=progress-view
 HERE=$(cd "$(dirname "$0")" && pwd)
 usage() { sed -n '/^# Flags/,/^# Exit codes/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
-IN=/dev/stdin ORDER='' BLOCKED='{}' NEXT='{}' DISPATCHER=''
+KOTO=${KOTO_BIN:-koto}
+IN=/dev/stdin ORDER='' BLOCKED='{}' NEXT='{}' DISPATCHER='' SESSION=''
 pair() { # pair <json-object> <KEY=TEXT>: the object with KEY set to TEXT
     case "$2" in *=*) ;; *) usage ;; esac
     [ -n "${2%%=*}" ] || usage
@@ -97,15 +144,45 @@ while [ $# -gt 0 ]; do
             # A name that is itself hash-shaped would exempt a hash.
             [[ $2 =~ ^[0-9a-f]{7,40}$ ]] && usage
             DISPATCHER=$2; shift 2 ;;
+        --session)
+            [ $# -ge 2 ] || usage
+            [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,255}$ ]] || usage
+            SESSION=$2; shift 2 ;;
         -*) usage ;;
         *) [ "$IN" = /dev/stdin ] && [ -r "$1" ] || usage; IN=$1; shift ;;
     esac
 done
 
 T=$(mktemp "${TMPDIR:-/tmp}/progress-view.XXXXXX")
-trap 'rm -f "$T"' EXIT
+F=$(mktemp "${TMPDIR:-/tmp}/progress-view-facts.XXXXXX")
+trap 'rm -f "$T" "$F"' EXIT
 . "$HERE/phrasing-lib.sh"
 refuse() { echo "$PROG: refused: $*" >&2; exit 65; }
+cat "$IN" > "$F" 2> /dev/null || refuse "the input can't be read"
+
+# The facts' date and staleness, from the run's own log (header). DATED is
+# the line printed above the table; STALE is 1 when the record moved past
+# the facts.
+DATED='' STALE=0
+if [ -n "$SESSION" ]; then
+    PH=$("$KOTO" context history "$SESSION" coord/pick.json </dev/null) || refuse "koto can't read $SESSION's coord/pick.json history"
+    MH=$("$KOTO" context history "$SESSION" record/meta </dev/null) || refuse "koto can't read $SESSION's record/meta history"
+    if command -v sha256sum > /dev/null 2>&1; then SUM=$(sha256sum < "$F"); else SUM=$(shasum -a 256 < "$F"); fi
+    SUM=${SUM%% *}
+    DATING=$(jq -nr --argjson ph "$PH" --argjson mh "$MH" --arg sum "$SUM" --arg s "$SESSION" '
+        def stamp: sub("T"; " ") | sub(":[0-9]{2}(\\.[0-9]+)?Z$"; " UTC");
+        ($ph | if type == "array" and length > 0 then max_by(.seq) else null end) as $snap
+        | if $snap == null then error("\($s) holds no coord/pick.json")
+          elif $snap.hash != $sum then error("the input is not the newest coord/pick.json the session wrote")
+          else . end
+        | ([($mh // [])[] | select(.seq > $snap.seq)] | sort_by(.seq) | .[0]) as $moved
+        | if $moved == null then "0\tPick facts as of \($snap.timestamp | stamp)."
+          else "1\tPick facts as of \($snap.timestamp | stamp), may be stale: record changed after it, at \($moved.timestamp | stamp)." end
+    ' 2> "$T") || refuse "$(sed -n 's/^jq: error ([^)]*): //p' "$T" | head -1)"
+    STALE=${DATING%%	*} DATED=${DATING#*	}
+else
+    echo "$PROG: the table is undated: pass --session <session> to date its pick facts" >&2
+fi
 # not_a_decision <what> <text>: the phrasing list's backstop on free text.
 not_a_decision() {
     phrase_match decision "$2"
@@ -146,14 +223,48 @@ while IFS= read -r k; do
     [ -n "$k" ] || continue
     not_a_decision "--next for $k" "$(jq -r --arg k "$k" '.[$k]' <<< "$NEXT")"
 done < <(jq -r 'keys[]' <<< "$NEXT")
-OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjson next "$NEXT" --arg disp "$DISPATCHER" '
+# koto's view of each decision entry's question, read now (shirabe#2333):
+# the pick facts are a snapshot, and a question may have closed in koto since.
+# One reconcile-check.sh read per entry with a question identity, the one
+# reconcile's pass makes: `escalated` for an entry escalated to a person (the
+# history read, and while open the wording koto keeps for it), `question`
+# for any other. Each is bounded by RECONCILE_READ_DEADLINE (default 8 s) per
+# koto read. The fact is attached as the entry's `koto` in a copy of the
+# facts; the input is never written. A read that prints nothing readable is
+# taken as not read. koto is KOTO_BIN when it is set, the koto on PATH else.
+QPATH=$PATH
+if [ -n "${KOTO_BIN:-}" ] && KP=$(command -v "$KOTO_BIN" 2>/dev/null) && [ -n "$KP" ]; then
+    KD=$(mktemp -d "${TMPDIR:-/tmp}/progress-view-koto.XXXXXX") || refuse "a temporary directory can't be made"
+    ln -s "$KP" "$KD/koto" && QPATH="$KD:$PATH"
+fi
+trap 'rm -f "$T" "$F"; rm -rf "${KD:-}"' EXIT
+QREADS=$(jq -r '
+    if type == "object" and (.decisions | type) == "array" then
+      .decisions | to_entries[] | select(.value | type == "object") | .key as $i | .value
+      | ((.identity // null) // ([(.source // "") | strings | capture("^question (?<id>[^ ]+)") | .id][0])) as $q
+      | select($q != null)
+      | "\($i) \(if .state == "escalated" and .target == "a person" then "escalated" else "question" end)"
+    else empty end' "$F" 2> /dev/null)
+while read -r qi qsub; do
+    [ -n "${qi:-}" ] || continue
+    QID=$(jq -r --argjson i "$qi" '.decisions[$i] | (.identity // null) // ([(.source // "") | strings | capture("^question (?<id>[^ ]+)") | .id][0])' "$F")
+    QF=$(PATH=$QPATH bash "$HERE/reconcile-check.sh" "$qsub" --identity "$QID" 2> /dev/null < /dev/null | head -1)
+    printf '%s' "$QF" | jq -e 'type == "object" and (.status | type) == "string"' > /dev/null 2>&1 \
+        || QF='{"kind":"question","status":"not_verified","reason":"the read printed nothing readable"}'
+    jq -c --argjson i "$qi" --argjson k "$QF" '.decisions[$i].koto = $k' "$F" > "$T" && cat "$T" > "$F" \
+        || refuse "koto's read of decision entry $((qi + 1))'s question could not be attached"
+done <<< "$QREADS"
+OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjson next "$NEXT" --arg disp "$DISPATCHER" --arg dated "$DATED" --argjson stale "$( [ "$STALE" = 1 ] && echo true || echo false)" '
     include "state-schema";
     def cell: tostring | gsub("\n"; " ") | gsub("\\|"; "\\|");
     # The dispatcher is an instance name, whose suffix reads like a hash: it
     # alone is left out of the scan.
-    def hashy: (if ($disp | length) > 1 then split($disp) | join(" ") else . end)
+    # A question identity, `<session>/<12 digits>`, names a session too, and
+    # a decision row leaves it out of the scan the same way.
+    def hashy($ex): reduce ($ex[] | strings | select(length > 1)) as $e (.; split($e) | join(" "))
         | [scan("(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])")]
         | any(.[]; test("[0-9]") and test("[a-f]"));
+    def hashy: hashy([$disp]);
     def link($w):
         if . == "" or . == null then "none yet"
         elif ([pr_link] | length) > 0 then .
@@ -161,10 +272,22 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
         end;
     def code($w): if ($w | test(re_topic)) then "`\($w)`"
         else error("\($w): not a session name") end;
-    def row($kind; $unit; $session; $pr; $status; $next):
+    def row($kind; $unit; $session; $pr; $status; $next; $ex):
         [$kind, $unit, $status, $next] as $plain
-        | if any($plain[]; tostring | hashy) then error("\($session): a cell holds a commit hash") else . end
+        | if any($plain[]; tostring | hashy([$disp] + $ex)) then error("\($session): a cell holds a commit hash") else . end
+        | (if $stale then "\($status) (may be stale)" else $status end) as $status
         | "| \($kind) | \($unit | cell) | \($session) | \($pr) | \($status | cell) | \($next | cell) |";
+    def row($kind; $unit; $session; $pr; $status; $next): row($kind; $unit; $session; $pr; $status; $next; []);
+    # A decision entry'"'"'s question and koto'"'"'s read of it, taken as
+    # reconcile-report.sh takes them: closed only on a read that succeeded and
+    # said so; a read that failed is unknown, and the row stays where the
+    # record puts it.
+    def qid: (.identity // null) // ([(.source // "") | strings | capture("^question (?<id>[^ ]+)") | .id][0]);
+    def qex: qid as $q | if ($q | type) == "string" and ($q | test("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}$")) then [$q] else [] end;
+    def kok: (.koto // null) != null and (.koto.status // "") == "ok";
+    def qclosed: qid != null and kok and .koto.open == false;
+    def qunread: qid != null and (.koto // null) != null and (kok | not);
+    def unread_note($f): "koto not read (" + ($f.reason // "read failed") + ")";
     def unitname: if (.title // "") == "" then .unit else "\(.unit): \(.title)" end;
     def stamp: sub("T"; " ") | sub("Z$"; " UTC");
     def until_words: if . == "lifted" then "until a person resumes it"
@@ -194,7 +317,9 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
     | [.units[] | select(.holding == null and (.done | not) and .verdict_owed != true)] as $free
     | ([$free[] | select(.blocked | not)] + [$free[] | select(.blocked)]) as $queue
     | (.pauses // []) as $pz
-    | (if ($pz | length) > 0 then "Paused: " + ([$pz[] | pause_clause] | join("; ")), "" else empty end),
+    | (if $dated != "" then $dated else empty end),
+      (if ($pz | length) > 0 then "Paused: " + ([$pz[] | pause_clause] | join("; ")) else empty end),
+      (if $dated != "" or ($pz | length) > 0 then "" else empty end),
       "| Kind | Unit | Session | PR | Status | Next or needs |",
       "|---|---|---|---|---|---|",
       ($mo | to_entries[] | .key as $i | .value as $w | [$ready[] | select(.worker == $w)][0]
@@ -204,10 +329,28 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
               ($next[$w] // "merge \($i + 1) of \($mo | length)"))),
       ($h[] | select(.worker as $w | $bk | index($w) != null) | .worker as $w
         | row("Blocked on you"; .unit; code($w); (.pull_request | link($w)); "blocked"; $blocked[$w])),
-      ($dec[] | select(.state == "escalated" and .target == "a person")
-        | if ((.recommendation // "") | test("^\\s*$")) or ((.reason // "") | test("^\\s*$"))
+      # An entry held by a question has no Recommendation: its options are
+      # held by koto. The cell gives koto'"'"'s wording when the read brought it
+      # (shirabe#2333), else names the question rather than print an empty
+      # option (shirabe#2306). Any other entry needs both. A question koto
+      # shows closed waits on nobody, and has its row under Ongoing below.
+      ($dec[] | select(.state == "escalated" and .target == "a person" and (qclosed | not))
+        | qid as $qid
+        | (if kok then (.koto.wording // null) else null end) as $w
+        | (((.recommendation // "") | test("^\\s*$")) | not) as $hasrec
+        | (((.reason // "") | test("^\\s*$")) | not) as $hasreason
+        | if $qid == null and (($hasrec and $hasreason) | not)
           then error("decision \(.decision): a decision row needs its recommendation and reason") else . end
-        | row("Blocked on you"; .question; "N/A"; "N/A"; "decide"; "recommended: \(.recommendation), because \(.reason)")),
+        | row("Blocked on you"; .question; "N/A"; "N/A";
+              ("decide" + (if qunread then "; " + unread_note(.koto) else "" end));
+              (if ($w | type) == "object" and ($w.recommendation | type) == "string" and ($w.reason | type) == "string" then
+                 "recommended: \($w.recommendation), because \($w.reason)"
+               elif ($w | type) == "object" and ($w.need | type) == "string" and ($w.needed | type) == "string" then
+                 "needed (\($w.need)): \($w.needed)"
+               else
+                 (if $hasrec then "recommended: \(.recommendation)" else "options and recommendation in question `\($qid)`" end)
+                 + (if $hasreason then ", because \(.reason)" else "" end)
+               end); qex)),
       ($h[] | select((.parked != true) and (.worker as $w | $bk | index($w) == null)) | .worker as $w
         | row("Ongoing"; .unit; code($w); (.pull_request | link($w));
               ({"dispatching": "dispatching", "dispatch-failed": "dispatch failed", "stranded": "stranded"}[.dispatch_status]
@@ -220,11 +363,17 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
                              elif .phase == "scoping-ahead" then "its execution is sent when its blocker lands"
                              else "report at its next checkpoint" end)))),
       # Decisions nobody but a coordinator is asked: the reader is asked nothing.
-      ($dec[] | select(.state == "escalated" and .target != "a person")
-        | row("Ongoing"; .question; "N/A"; "N/A"; "with `\(.target | sub("^coordinator "; ""))` for a decision"; "N/A")),
-      ($dec[] | select(.state == "proposed" or .state == "coordinator-verdict")
+      ($dec[] | select(.state == "escalated" and .target != "a person" and (qclosed | not))
+        | row("Ongoing"; .question; "N/A"; "N/A"; "with `\(.target | sub("^coordinator "; ""))` for a decision"; "N/A"; qex)),
+      # A question koto shows closed waits on nobody: the record settles its
+      # entry at its next decision step (reconcile-report.sh'"'"'s words).
+      ($dec[] | select(qclosed)
         | row("Ongoing"; .question; "N/A"; "N/A";
-              (if .verdict == "hold" then "with me for a verdict, waiting on \(.reason)" else "with me for a verdict" end); "N/A")),
+              ("closed in koto" + (if (.koto.outcome // "") != "" then " (" + .koto.outcome + ")" else "" end));
+              "the record settles it at its next decision step"; qex)),
+      ($dec[] | select((.state == "proposed" or .state == "coordinator-verdict") and (qclosed | not))
+        | row("Ongoing"; .question; "N/A"; "N/A";
+              (if .verdict == "hold" then "with me for a verdict, waiting on \(.reason)" else "with me for a verdict" end); "N/A"; qex)),
       # A unit whose work landed and whose verdict is owed: the verdict is work
       # the coordinator does at its next pass, so the unit is neither queued
       # nor ready to assign.
@@ -240,7 +389,7 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
                                 elif (.awaiting // null) != null then "parked until the decision is settled"
                                 elif (.follow_up // null) != null then "its execution: \(.follow_up.next)"
                                 else "assigned as the cap frees, \($i + 1) of \($queue | length) in line" end))))
-' "$IN" 2> "$T") || {
+' "$F" 2> "$T") || {
     WHY=$(sed -n 's/^jq: error ([^)]*): //p' "$T" | head -1)
     echo "$PROG: refused: ${WHY:-the input is not the pick facts}" >&2; exit 65
 }

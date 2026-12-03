@@ -219,11 +219,12 @@ R="$T/reads"
 mkdir -p "$R" || die "can't create the reads directory"
 # One record read for the pass: reconcile-read.sh's read, and the holding rows
 # the settle and the legs classification read (state-holding.sh --read), all
-# take it from here; a write drops it (shirabe#1095). It is of the five
+# take it from here; a write drops it (shirabe#1095). It is of the seven
 # sections reconcile-read.sh builds its view from, which hold every holding
-# row those reads need and the Run `successor` row (shirabe#1315); a settle's
-# write reads the whole record.
-rs_once_begin "$T/once" "holdings deferrals side_effects decisions run" || die "can't create the record read's directory"
+# row those reads need, the Run `successor` row (shirabe#1315), and the
+# Standing answers and owed-answer Work rows (shirabe#2306); a settle's write
+# reads the whole record.
+rs_once_begin "$T/once" "holdings deferrals side_effects decisions run standing work" || die "can't create the record read's directory"
 
 list_keys
 # A refusal belongs to the pass that wrote it; progress stays until this pass
@@ -478,7 +479,25 @@ plan() {
                  (if ($f[$p].verdict // "") == "confirmed" then {id: "\($p).2", sub: "teardown", args: ["--topic", ($s.target // "")], natural: 8, due: ($f[$p].t + 30)} else empty end)
                else empty end)),
           ($rec.deferrals | to_entries[] | "d\(.key)" as $p
-            | {id: $p, sub: "deferral", args: ["--repo", $rec.scope.repo, "--row-file", "\($w)/\($p).row.json", "--run-start", $work.run_start, "--chain-start", $work.chain_start], natural: 8})
+            | {id: $p, sub: "deferral", args: ["--repo", $rec.scope.repo, "--row-file", "\($w)/\($p).row.json", "--run-start", $work.run_start, "--chain-start", $work.chain_start], natural: 8}),
+          # koto'"'"'s view of each owner question the record cites: a Decisions
+          # entry raised as a question, and a standing answer not owed
+          # (shirabe#2306). One bounded history read each. An entry escalated
+          # to a person also reads, while its question is open, the wording
+          # koto keeps for it (reconcile-check.sh escalated, shirabe#2333):
+          # two reads in turn, so twice the budget, each under half of it.
+          (($rec.decisions // []) | to_entries[] | select((.value.identity // null) != null)
+            | if (.value.target // "") == "a person" then
+                {id: "q\(.key)", sub: "escalated", args: ["--identity", .value.identity], natural: 16}
+              else {id: "q\(.key)", sub: "question", args: ["--identity", .value.identity], natural: 8} end),
+          (($rec.answers // []) | to_entries[] | select(.value.owed != true)
+            | {id: "a\(.key)", sub: "question", args: ["--identity", .value.identity], natural: 8}),
+          # An owner answer koto has not recorded is retried, one of the
+          # pass'"'"'s writes (owed-answer.sh --retry), by the session holding it.
+          (($rec.owed_answers // []) | to_entries[]
+            | {id: "o\(.key)", sub: "owed",
+               args: ["--session", $session, "--retry", "--identity", .value.identity, "--holder", .value.row.who,
+                      "--json", "--read-deadline", "4", "--retry-deadline", "10"], natural: 20})
         ]
         | map(select($f[.id] == null) | .due = (.due // 0))[]'
 }
@@ -573,7 +592,7 @@ running() { local x; for x in ${RUN_IDS[@]+"${RUN_IDS[@]}"}; do [ "$x" = "$1" ] 
 inventories() { local x n=0; for x in ${RUN_SUB[@]+"${RUN_SUB[@]}"}; do [ "$x" = inventory ] && n=$((n + 1)); done; echo "$n"; }
 # writing: a settle, a legs classification or the successor settle, one of
 # the pass's writes, is running.
-writing() { local x; for x in ${RUN_IDS[@]+"${RUN_IDS[@]}"}; do case "$x" in *.settle | *.legs | succ) return 0 ;; esac; done; return 1; }
+writing() { local x; for x in ${RUN_IDS[@]+"${RUN_IDS[@]}"}; do case "$x" in *.settle | *.legs | succ | o[0-9]*) return 0 ;; esac; done; return 1; }
 
 # launch SPEC LEFT -- start one re-check in the background with its deadline
 # clipped to LEFT seconds.
@@ -585,6 +604,8 @@ launch() {
     budget=$nat
     [ "$left" -lt "$budget" ] && { budget=$left; clipped=1; }
     d=8; [ "$budget" -lt "$d" ] && d=$budget
+    # An escalated read is two koto reads in turn: each gets half the budget.
+    if [ "$sub" = escalated ]; then d=$((budget / 2)); [ "$d" -gt 8 ] && d=8; [ "$d" -lt 1 ] && d=1; fi
     bd=26; [ "$budget" -lt "$bd" ] && bd=$budget
     echo "reconcile-pass: launch $id at +$((READS_END - left))s with ${budget}s" >&2
     # Nothing left from an earlier launch of this read.
@@ -605,6 +626,8 @@ launch() {
             RECONCILE_READ_DEADLINE=$d "${RUNBASH[@]}" "$HERE/reconcile-settle.sh" ${args[@]+"${args[@]}"} > "$R/$id.out" 2> "$R/$id.err" < /dev/null
         elif [ "$sub" = legs ]; then
             RECONCILE_READ_DEADLINE=$d "${RUNBASH[@]}" "$HERE/reconcile-legs.sh" ${args[@]+"${args[@]}"} > "$R/$id.out" 2> "$R/$id.err" < /dev/null
+        elif [ "$sub" = owed ]; then
+            "${RUNBASH[@]}" "$HERE/owed-answer.sh" ${args[@]+"${args[@]}"} > "$R/$id.out" 2> "$R/$id.err" < /dev/null
         else
             RECONCILE_READ_DEADLINE=$d RECONCILE_BOARD_DEADLINE=$bd \
                 "${RUNBASH[@]}" "$HERE/reconcile-check.sh" "$sub" ${args[@]+"${args[@]}"} > "$R/$id.out" 2> "$R/$id.err" < /dev/null
@@ -649,7 +672,7 @@ while :; do
         # GitHub and the other re-checks always have one (shirabe#1202).
         whole=1
         case "$(printf '%s' "$spec" | jq -r .sub)" in
-            settle | legs | successor)
+            settle | legs | successor | owed)
                 [ "$left" -lt "$(printf '%s' "$spec" | jq -r .natural)" ] && whole=0
                 writing && whole=0
                 ;;
@@ -736,7 +759,9 @@ jq -c --arg at "$(iso)" --argjson succ "$SUCC" '
     {schema: "coordinate-reconcile-facts/v1",
      scope: $rec.scope, record: $rec.record, reconciled_at: $at, plugin_root: .plugin_root,
      chain: {start: .chain_start, back_to: (.chain_back_to // null)},
-     decisions: ($rec.decisions // []),
+     decisions: [($rec.decisions // []) | to_entries[] | .value + {koto: ($f["q\(.key)"] // null | if . == null then null else strip end)}],
+     owed_answers: [($rec.owed_answers // []) | to_entries[] | .value + {fact: ($f["o\(.key)"] // null | if . == null then null else strip end)}],
+     answers: [($rec.answers // []) | to_entries[] | .value + {koto: ($f["a\(.key)"] // null | if . == null then null else strip end)}],
      holdings: [$rec.holdings | to_entries[] | .key as $i | "h\($i)" as $p
        | (if $f["\($p).host2"] != null then ($f["\($p).host2"] | strip | .reads = 2)
           elif $f["\($p).host1"] != null then ($f["\($p).host1"] | strip) else null end) as $host

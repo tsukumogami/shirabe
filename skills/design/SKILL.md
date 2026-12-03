@@ -209,7 +209,7 @@ stopped run leaves the work tree as it found it.
 | `work/coordination.json` | Phase 1, updated in Phase 2 | the decision coordination manifest |
 | `work/decision_<N>_report.md` | Phase 2 | each decision's report, from `/decision` or resolved inline: settled (`COMPLETE`) or undecided (`UNDECIDED`, block status `undecided`) |
 | `work/decision-<N>/<file>` | Phase 2, by `/decision` | a decider's intermediates (`context.md`, `research.md`, `alternatives.md`, `bakeoff_<k>.md`, `examination.md`), and for an undecided decision `question.json`, the question raised from `design-<topic>`; an undecided decision's intermediates are all kept |
-| `research/phase5_security.md` | Phase 5 | the security researcher's report, ingested |
+| `research/phase5_security.md` | Phase 5 | the security analysis Phase 5 writes inline, ingested |
 | `research/phase6_<role>-review.md` | Phase 6 | the final-review jury's reports, ingested |
 
 Keys are read and written with koto against `design-<topic>`: `koto context
@@ -417,20 +417,21 @@ Execute phases sequentially by reading the corresponding phase file:
 
 ## Team Shape
 
-`/design` spawns agents in three phases:
+`/design` spawns agents in two phases:
 
 - **Phase 2:** one decider per decision question routed to `/decision`,
   independent questions in parallel and coupled ones in sequence. Run
   directly, every question goes to a decider; under a parent, only a
   critical-tier question does, and a standard-tier one is resolved inline.
   Phase 3 re-spawns a decider when cross-validation finds a conflict.
-- **Phase 5:** one security researcher, on the chosen architecture.
-- **Phase 6:** three reviewers in parallel, architecture, security and
-  structural format, on the final DESIGN.
+- **Phase 6:** two reviewers in parallel, architecture and security, on the
+  final DESIGN.
 
-The security researcher and the three reviewers spawn nothing: each reads
-what it is given and writes one file. A decider follows `/decision`'s own
-phases, and on a critical question `/decision` starts its own research,
+Phase 5 spawns no agent: the orchestrator writes the security analysis inline
+to the four questions Phase 6's security reviewer judges. The two reviewers
+spawn nothing: each reads what it is given and writes one file. A decider
+follows `/decision`'s own phases, and on a critical question `/decision`
+starts its own research,
 alternative and validator agents; that is the one place a `/design` run
 goes a level deeper than the nesting rule in
 [`parent-skill-pattern.md`](${CLAUDE_PLUGIN_ROOT}/references/parent-skill-pattern.md)

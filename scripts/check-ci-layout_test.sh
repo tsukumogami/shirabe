@@ -3,11 +3,11 @@
 #
 # Usage: bash scripts/check-ci-layout_test.sh
 #
-# Each case writes a small workflow directory under a scratch directory and
+# Each case writes a small workflow directory, or a small tree with suite
+# lists, suites and a record of former jobs, under a scratch directory and
 # runs the guard over it, checking the exit status and that the violation
 # names the file and the rule. The last case runs the guard over this
-# repository's own workflows. Requires mikefarah yq v4 and python3, like the
-# guard itself.
+# repository. Requires mikefarah yq v4 and python3, like the guard itself.
 #
 # Exit codes:
 #   0 -- all cases pass
@@ -100,13 +100,38 @@ else
     fail "missing block (rc=$RC): $OUT"
 fi
 
-good "$T/target-missing"
-workflow "$T/target-missing" target.yaml "Target checks" 'on: [pull_request_target]'
-guard "$T/target-missing"
-if [ "$RC" -eq 1 ] && has "target.yaml: concurrency-block: "; then
-    pass "a pull_request_target workflow missing the block fails"
+# pull_request_target alone is left out of the rule: the block's
+# cancel-in-progress is false for that event, so it would queue runs, not
+# cancel them. With pull_request beside it no block is right, and the
+# workflow fails with the block as without it.
+good "$T/target-only"
+workflow "$T/target-only" target.yaml "Target checks" 'on: [pull_request_target]'
+guard "$T/target-only"
+if [ "$RC" -eq 0 ]; then
+    pass "a workflow triggered only by pull_request_target is not asked for the block"
 else
     fail "pull_request_target without the block (rc=$RC): $OUT"
+fi
+
+good "$T/target-and-pr"
+workflow "$T/target-and-pr" target.yaml "Target checks" 'on: [pull_request_target, pull_request]'
+guard "$T/target-and-pr"
+if [ "$RC" -eq 1 ] && has "target.yaml: concurrency-block: the workflow runs on both pull_request and pull_request_target" \
+    && [ "$(count ': concurrency-block: ')" -eq 1 ]; then
+    pass "a workflow triggered by pull_request_target and pull_request missing the block fails"
+else
+    fail "pull_request_target with pull_request, no block (rc=$RC): $OUT"
+fi
+
+good "$T/target-and-pr-block"
+workflow "$T/target-and-pr-block" target.yaml "Target checks" 'on: [pull_request_target, pull_request]' "$GROUP"
+guard "$T/target-and-pr-block"
+if grep -qF "group: $GROUP" "$T/target-and-pr-block/target.yaml" && [ "$RC" -eq 1 ] \
+    && has "target.yaml: concurrency-block: the workflow runs on both pull_request and pull_request_target" \
+    && has "Give each event its own workflow file" && [ "$(count ': concurrency-block: ')" -eq 1 ]; then
+    pass "a workflow triggered by pull_request_target and pull_request fails with the standard block too: its target runs would queue"
+else
+    fail "the layout guard takes the standard block on a workflow of both pull_request and pull_request_target (rc=$RC): $OUT"
 fi
 
 # A changed expression, three ways: another group key, a block that never
@@ -254,11 +279,748 @@ else
     fail "unparseable workflow (rc=$RC): $OUT"
 fi
 
-guard
-if [ "$RC" -eq 0 ]; then
-    pass "this repository's workflows hold every layout rule"
+# A job-level block on the workflow's own group waits on the run that holds
+# it. job_block <dir> <file> <job group> writes a pull-request workflow with
+# the standard block and that group on its job.
+job_block() {
+    mkdir -p "$1"
+    {
+        printf 'name: Job block\n%s\n' "$ON_PR"
+        printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "$GROUP" "$CANCEL"
+        printf 'jobs:\n  check:\n    runs-on: ubuntu-latest\n'
+        printf '    concurrency:\n      group: %s\n' "$3"
+        printf '    steps:\n      - run: "true"\n'
+    } >"$1/$2"
+}
+
+good "$T/job-deadlock"
+job_block "$T/job-deadlock" job-block.yml "$GROUP"
+guard "$T/job-deadlock"
+if [ "$RC" -eq 1 ] && has "job-block.yml: job-concurrency: job check has a concurrency block whose group is the workflow-level group" \
+    && [ "$(count ': job-concurrency: ')" -eq 1 ]; then
+    pass "a job-level block on the workflow-level group fails, naming the job"
 else
-    fail "the repository's own workflows (rc=$RC): $OUT"
+    fail "job-level block on the workflow's group (rc=$RC): $OUT"
+fi
+
+# The same group spaced another way is the same group to GitHub.
+good "$T/job-deadlock-spaced"
+job_block "$T/job-deadlock-spaced" job-block.yml '${{github.workflow}}-${{ github.event.pull_request.number||github.run_id }}'
+guard "$T/job-deadlock-spaced"
+if grep -qF 'number||github.run_id' "$T/job-deadlock-spaced/job-block.yml" && [ "$RC" -eq 1 ] \
+    && has "job-block.yml: job-concurrency: job check has a concurrency block whose group is the workflow-level group" \
+    && [ "$(count ': job-concurrency: ')" -eq 1 ]; then
+    pass "a job-level block on the workflow-level group fails when only its white space differs"
+else
+    fail "the layout guard misses a job-level block on the workflow's group spaced another way (rc=$RC): $OUT"
+fi
+
+# The good directory's watchdog carries its own workflow-level block; a job
+# with a group of its own is no deadlock either.
+good "$T/job-own-group"
+job_block "$T/job-own-group" job-block.yml 'deploy-${{ github.ref }}'
+guard "$T/job-own-group"
+if [ "$RC" -eq 0 ]; then
+    pass "the watchdog's own block and a job-level block on another group pass"
+else
+    fail "job-level block on its own group (rc=$RC): $OUT"
+fi
+
+# Malformed input is exit 2 with one line naming the file, never a traceback.
+one_line_refusal() { # <file name>
+    [ "$RC" -eq 2 ] && [ "$(printf '%s\n' "$OUT" | wc -l)" -eq 1 ] && has "$1" && ! has "Traceback"
+}
+
+good "$T/multi-doc"
+printf 'name: One\non: pull_request\njobs: {}\n---\nname: Two\non: push\njobs: {}\n' >"$T/multi-doc/multi.yml"
+guard "$T/multi-doc"
+if one_line_refusal "multi.yml holds more than one YAML document"; then
+    pass "a file of several YAML documents exits 2 with one line naming it"
+else
+    fail "multi-document workflow (rc=$RC): $OUT"
+fi
+
+good "$T/jobs-list"
+printf 'name: Jobs list\non: pull_request\njobs:\n  - check\n  - build\n' >"$T/jobs-list/jobs-list.yml"
+guard "$T/jobs-list"
+if one_line_refusal 'jobs-list.yml: `jobs` is not a mapping'; then
+    pass "a workflow whose jobs is a list exits 2 with one line naming it"
+else
+    fail "jobs given as a list (rc=$RC): $OUT"
+fi
+
+# --- The rules on the whole tree -------------------------------------------
+#
+# tree <root> writes a tree every rule holds for: the good workflows, each of
+# their pull-request jobs in the record, two suites under scripts/ that a
+# list entry runs, a skill suite the skill gate runs, a suite a bash-floor
+# list of an existing workflow runs, and a recorded job of a workflow that is
+# gone, carried by a list entry with the recorded paths.
+TAB=$(printf '\t')
+row() { printf '%s\n' "$1$TAB$2$TAB$3$TAB$4$TAB$5$TAB$6"; }
+record() { # <root>: the record's rows for the good tree
+    {
+        printf '# commit: 0000000000000000000000000000000000000000\n'
+        row pr.yml check pr '*' - -
+        row pr-push.yml check pr,push '*' = -
+        row target.yaml check pull_request_target '*' - -
+        row macos-floor-watchdog.yml check pr,push '*' = -
+        row old.yml lint pr 'scripts/**,docs/guides/*.md' - -
+    } >"$1/scripts/ci/former-filters.tsv"
+}
+# runs_list <root> <on block>: the workflow that runs the tree's suite list.
+runs_list() {
+    {
+        printf 'name: Static\n%s\npermissions:\n  contents: read\n' "$2"
+        printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "$GROUP" "$CANCEL"
+        printf 'jobs:\n  static:\n    runs-on: ubuntu-latest\n    steps:\n'
+        printf '      - run: bash scripts/run-suites.sh --list scripts/ci/static.list\n'
+    } >"$1/.github/workflows/static.yml"
+}
+tree() {
+    local root=$1
+    good "$root/.github/workflows"
+    runs_list "$root" "$ON_PR_PUSH"
+    mkdir -p "$root/scripts/ci" "$root/scripts/bash-floor" "$root/skills/plan/scripts"
+    for suite in scripts/a_test.sh scripts/b_test.sh scripts/floor_test.sh skills/plan/scripts/c_test.sh; do
+        printf '#!/usr/bin/env bash\nexit 0\n' >"$root/$suite"
+    done
+    printf 'workflow: .github/workflows/pr.yml\n# a floor suite\nscripts/floor_test.sh\n' \
+        >"$root/scripts/bash-floor/floor.list"
+    record "$root"
+    cat >"$root/scripts/ci/static.list" <<'LIST'
+# name | events | paths | flags | command
+
+lint | pr | scripts/**,docs/** | - | bash scripts/a_test.sh && bash ./scripts/b_test.sh | tail -n 5
+skill-gate | pr,push | * | alone | bash scripts/skill-gate.sh
+LIST
+}
+tree_guard() { guard --root "$1"; }
+
+tree "$T/tree-good"
+tree_guard "$T/tree-good"
+if [ "$RC" -eq 0 ] && has "7 workflows, 2 list entries, 4 suites, 5 recorded jobs, layout rules hold"; then
+    pass "a tree whose suites are all run, whose record is answered for and whose paths are no narrower passes"
+else
+    fail "good tree (rc=$RC): $OUT"
+fi
+
+# The runner and the guard read a list the same way: the good list is one
+# run-suites.sh --list would take, and a line the runner refuses is a usage
+# error here too.
+tree "$T/tree-bad-list"
+printf 'broken | pr | * | bash scripts/a_test.sh\n' >>"$T/tree-bad-list/scripts/ci/static.list"
+tree_guard "$T/tree-bad-list"
+RUNNER_RC=0
+bash "$SCRIPT_DIR/run-suites.sh" --list "$T/tree-bad-list/scripts/ci/static.list" >/dev/null 2>&1 || RUNNER_RC=$?
+if [ "$RC" -eq 2 ] && [ "$RUNNER_RC" -eq 2 ] && has "static.list:5: not 'name | events | paths | flags | command'" \
+    && has "is not a suite list run-suites.sh --list accepts"; then
+    pass "a list line the runner refuses is a usage error (exit 2) in the guard too"
+else
+    fail "malformed list line (rc=$RC, runner rc=$RUNNER_RC): $OUT"
+fi
+
+tree "$T/tree-duplicate"
+printf 'lint | pr | * | - | bash scripts/a_test.sh\n' >>"$T/tree-duplicate/scripts/ci/static.list"
+tree_guard "$T/tree-duplicate"
+if [ "$RC" -eq 2 ] && has "the name lint is already on the list"; then
+    pass "a list with a repeated name exits 2"
+else
+    fail "repeated list name (rc=$RC): $OUT"
+fi
+
+# A suite nothing runs: under scripts/, and a skill's with no skill gate.
+tree "$T/tree-orphan"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$T/tree-orphan/scripts/orphan_test.sh"
+mkdir -p "$T/tree-orphan/skills/plan/scripts/lib"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$T/tree-orphan/skills/plan/scripts/lib/deep_test.sh"
+tree_guard "$T/tree-orphan"
+if [ "$RC" -eq 1 ] && has "scripts/orphan_test.sh: suite-coverage: the suite is run by no suite list" \
+    && has "skills/plan/scripts/lib/deep_test.sh: suite-coverage: " && [ "$(count ': suite-coverage: ')" -eq 2 ]; then
+    pass "a scripts/ suite and a nested skill suite that nothing runs fail, each named"
+else
+    fail "orphan suites (rc=$RC): $OUT"
+fi
+
+# A suite anywhere in the tree has to be run by something: beside a hook, in
+# a skill's directory outside scripts/, at the root. Directories whose names
+# start with a dot, and build output, are not searched.
+outside() { # <root>: suites outside scripts/ and skills/<skill>/scripts/
+    mkdir -p "$1/hooks" "$1/skills/plan/legacy" "$1/.cache" "$1/target/debug" "$1/web/node_modules/pkg"
+    for suite in hooks/guard_test.sh skills/plan/legacy/import_test.sh root_test.sh \
+        .cache/copy_test.sh target/debug/built_test.sh web/node_modules/pkg/dep_test.sh; do
+        printf '#!/usr/bin/env bash\nexit 0\n' >"$1/$suite"
+    done
+}
+tree "$T/tree-outside"
+outside "$T/tree-outside"
+tree_guard "$T/tree-outside"
+if [ "$RC" -eq 1 ] && has "hooks/guard_test.sh: suite-coverage: the suite is run by no suite list" \
+    && has "skills/plan/legacy/import_test.sh: suite-coverage: " && has "root_test.sh: suite-coverage: " \
+    && [ "$(count ': suite-coverage: ')" -eq 3 ]; then
+    pass "a suite beside a hook, in a skill's directory outside scripts/ and at the root fails when nothing runs it; dot directories and build output are not searched"
+else
+    fail "the layout guard misses suites outside scripts/ and skills/*/scripts/ (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-outside-run"
+outside "$T/tree-outside-run"
+printf 'hooks | pr | * | - | bash hooks/guard_test.sh && bash root_test.sh\n' >>"$T/tree-outside-run/scripts/ci/static.list"
+printf 'workflow: .github/workflows/pr.yml\nskills/plan/legacy/import_test.sh\n' \
+    >"$T/tree-outside-run/scripts/bash-floor/legacy.list"
+tree_guard "$T/tree-outside-run"
+if [ "$RC" -eq 0 ] && has "3 list entries, 7 suites,"; then
+    pass "those suites pass once a list entry or a bash-floor list of an existing workflow runs them, and are counted"
+else
+    fail "suites outside scripts/ that a list runs (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-no-gate"
+sed '/^skill-gate /d' "$T/tree-good/scripts/ci/static.list" >"$T/tree-no-gate/scripts/ci/static.list"
+tree_guard "$T/tree-no-gate"
+if [ "$RC" -eq 1 ] && has "skills/plan/scripts/c_test.sh: suite-coverage: " && [ "$(count ': suite-coverage: ')" -eq 1 ]; then
+    pass "a skill suite fails once nothing runs the skill gate"
+else
+    fail "skill suite without the skill gate (rc=$RC): $OUT"
+fi
+
+# A suite dropped from an entry's command, the entry itself still there.
+tree "$T/tree-dropped"
+sed 's/ && bash \.\/scripts\/b_test\.sh//' "$T/tree-good/scripts/ci/static.list" >"$T/tree-dropped/scripts/ci/static.list"
+tree_guard "$T/tree-dropped"
+if ! grep -q 'b_test' "$T/tree-dropped/scripts/ci/static.list" && [ "$RC" -eq 1 ] \
+    && has "scripts/b_test.sh: suite-coverage: " && [ "$(count ': suite-coverage: ')" -eq 1 ]; then
+    pass "a suite dropped from a list entry's command fails, naming the suite"
+else
+    fail "suite dropped from an entry (rc=$RC): $OUT"
+fi
+
+# A name that only contains the suite's path is not a run of it.
+tree "$T/tree-lookalike"
+sed 's/bash \.\/scripts\/b_test\.sh/bash other\/scripts\/b_test.sh scripts\/b_test.sh.bak/' \
+    "$T/tree-good/scripts/ci/static.list" >"$T/tree-lookalike/scripts/ci/static.list"
+tree_guard "$T/tree-lookalike"
+if [ "$RC" -eq 1 ] && has "scripts/b_test.sh: suite-coverage: "; then
+    pass "a command naming another file whose path contains the suite's does not cover it"
+else
+    fail "lookalike path (rc=$RC): $OUT"
+fi
+
+# A bash-floor list covers its suites only while its workflow exists.
+tree "$T/tree-floor-gone"
+printf 'workflow: .github/workflows/deleted.yml\nscripts/floor_test.sh\n' \
+    >"$T/tree-floor-gone/scripts/bash-floor/floor.list"
+tree_guard "$T/tree-floor-gone"
+if [ "$RC" -eq 1 ] && has "scripts/floor_test.sh: suite-coverage: "; then
+    pass "a bash-floor list whose workflow is gone no longer covers its suites"
+else
+    fail "bash-floor list of a deleted workflow (rc=$RC): $OUT"
+fi
+
+# Paths against the record: narrower fails, equal and wider pass.
+tree "$T/tree-narrow"
+sed 's/^lint | pr | [^|]* |/lint | pr | scripts\/** |/' "$T/tree-good/scripts/ci/static.list" >"$T/tree-narrow/scripts/ci/static.list"
+tree_guard "$T/tree-narrow"
+if [ "$RC" -eq 1 ] && has "scripts/ci/static.list: list-paths: entry lint has paths narrower than the recorded filter of old.yml job lint: no glob of the entry matches docs/guides/*.md" \
+    && [ "$(count ': list-paths: ')" -eq 1 ]; then
+    pass "a list entry with paths narrower than the recorded filter fails, naming the entry"
+else
+    fail "narrower paths (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-equal"
+sed 's/^lint | pr | [^|]* |/lint | pr | scripts\/**,docs\/guides\/*.md |/' "$T/tree-good/scripts/ci/static.list" >"$T/tree-equal/scripts/ci/static.list"
+tree_guard "$T/tree-equal"
+EQUAL_RC=$RC
+tree "$T/tree-wide"
+sed 's/^lint | pr | [^|]* |/old\/lint | pr | * |/' "$T/tree-good/scripts/ci/static.list" >"$T/tree-wide/scripts/ci/static.list"
+tree_guard "$T/tree-wide"
+if [ "$EQUAL_RC" -eq 0 ] && [ "$RC" -eq 0 ]; then
+    pass "a list entry with the recorded paths, or wider ones under the <workflow>/<job> name, passes"
+else
+    fail "equal paths (rc=$EQUAL_RC) or wider paths (rc=$RC): $OUT"
+fi
+
+# A recorded `*` is matched only by `*`.
+tree "$T/tree-star"
+{
+    printf '# commit: 0000000000000000000000000000000000000000\n'
+    sed -n '2,5p' "$T/tree-good/scripts/ci/former-filters.tsv"
+    row old.yml lint pr '*' - -
+} >"$T/tree-star/scripts/ci/former-filters.tsv"
+tree_guard "$T/tree-star"
+if [ "$RC" -eq 1 ] && has "list-paths: entry lint has paths narrower" && has "matches *"; then
+    pass "an entry with globs fails against a job recorded as running on every path"
+else
+    fail "recorded * against globs (rc=$RC): $OUT"
+fi
+
+# A recorded job renamed in its workflow, and one whose workflow is gone with
+# no entry carrying its name.
+tree "$T/tree-renamed"
+sed 's/^  check:$/  verify:/' "$T/tree-good/.github/workflows/pr.yml" >"$T/tree-renamed/.github/workflows/pr.yml"
+tree_guard "$T/tree-renamed"
+if grep -q '^  verify:$' "$T/tree-renamed/.github/workflows/pr.yml" && [ "$RC" -eq 1 ] \
+    && has "pr.yml: recorded-job: the record holds job check and the workflow has no such job" \
+    && has "pr.yml: permissions: job verify"; then
+    pass "a renamed recorded job fails, and the job under its new name is held to the permissions rule"
+else
+    fail "renamed recorded job (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-unanswered"
+sed 's/^lint | /linting | /' "$T/tree-good/scripts/ci/static.list" >"$T/tree-unanswered/scripts/ci/static.list"
+tree_guard "$T/tree-unanswered"
+if [ "$RC" -eq 1 ] && has "old.yml: recorded-job: the record holds job lint and the workflow is gone; no suite list entry is named old/lint or lint" \
+    && [ "$(count ': recorded-job: ')" -eq 1 ]; then
+    pass "a recorded job of a deleted workflow with no list entry of its name fails"
+else
+    fail "recorded job nothing answers for (rc=$RC): $OUT"
+fi
+
+# A job that became several entries: each `<name>@<part>` entry answers for the
+# job and is held to its row.
+tree "$T/tree-parts"
+sed 's/^lint | pr | \([^|]*\) | - | \(.*\)$/lint@a | pr | \1 | - | \2\
+lint@b | pr | scripts\/** | - | true/' "$T/tree-good/scripts/ci/static.list" >"$T/tree-parts/scripts/ci/static.list"
+tree_guard "$T/tree-parts"
+if grep -q '^lint@b ' "$T/tree-parts/scripts/ci/static.list" && [ "$RC" -eq 1 ] \
+    && has "list-paths: entry lint@b has paths narrower than the recorded filter of old.yml job lint" \
+    && [ "$(count ': list-paths: ')" -eq 1 ] && [ "$(count ': recorded-job: ')" -eq 0 ]; then
+    pass "entries named <job>@<part> answer for the recorded job, and each is held to its paths"
+else
+    fail "entries named <job>@<part> (rc=$RC): $OUT"
+fi
+
+# with_row <root> <events> <paths> <push paths> <conditions>: the good record
+# with old.yml's lint row rewritten.
+with_row() {
+    {
+        printf '# commit: 0000000000000000000000000000000000000000\n'
+        sed -n '2,5p' "$T/tree-good/scripts/ci/former-filters.tsv"
+        row old.yml lint "$2" "$3" "$4" "$5"
+    } >"$1/scripts/ci/former-filters.tsv"
+}
+RECORDED_PATHS='scripts/**,docs/guides/*.md'
+
+# Events against the record: an entry that drops one the job ran on fails.
+tree "$T/tree-event-dropped"
+with_row "$T/tree-event-dropped" pr,push "$RECORDED_PATHS" = -
+tree_guard "$T/tree-event-dropped"
+EVENT_RC=$RC EVENT_OUT=$OUT
+tree "$T/tree-event-kept"
+with_row "$T/tree-event-kept" pr,push "$RECORDED_PATHS" = -
+sed 's/^lint | pr |/lint | pr,push |/' "$T/tree-good/scripts/ci/static.list" >"$T/tree-event-kept/scripts/ci/static.list"
+tree_guard "$T/tree-event-kept"
+if [ "$EVENT_RC" -eq 1 ] && [ "$RC" -eq 0 ] \
+    && grep -qF "scripts/ci/static.list: list-events: entry lint is not listed for push, and old.yml job lint is recorded as running on it" <<<"$EVENT_OUT" \
+    && [ "$(grep -c ': list-events: ' <<<"$EVENT_OUT")" -eq 1 ]; then
+    pass "an entry that drops the push event of the recorded job fails, naming the entry, and passes with it"
+else
+    fail "dropped push event (rc=$EVENT_RC, with it rc=$RC): $EVENT_OUT $OUT"
+fi
+
+# A list's entries run somewhere: a workflow runs the list and triggers on
+# each event an entry names.
+tree "$T/tree-no-trigger"
+runs_list "$T/tree-no-trigger" "$ON_PR"
+tree_guard "$T/tree-no-trigger"
+if [ "$RC" -eq 1 ] && has "scripts/ci/static.list: list-events: entry skill-gate is listed for push, and static.yml, which runs the list, has no push trigger" \
+    && [ "$(count ': list-events: ')" -eq 1 ]; then
+    pass "an entry listed for an event the list's workflow doesn't trigger on fails"
+else
+    fail "event with no trigger (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-unrun-list"
+rm "$T/tree-unrun-list/.github/workflows/static.yml"
+tree_guard "$T/tree-unrun-list"
+if [ "$RC" -eq 1 ] && has "scripts/ci/static.list: list-events: no workflow step runs this list" \
+    && [ "$(count ': list-events: ')" -eq 1 ]; then
+    pass "a list no workflow step runs fails"
+else
+    fail "list run by no workflow (rc=$RC): $OUT"
+fi
+
+# A push filter of its own is held like the pull_request one.
+tree "$T/tree-push-paths"
+with_row "$T/tree-push-paths" pr,push "$RECORDED_PATHS" 'scripts/**,hooks/**' -
+sed 's/^lint | pr |/lint | pr,push |/' "$T/tree-good/scripts/ci/static.list" >"$T/tree-push-paths/scripts/ci/static.list"
+tree_guard "$T/tree-push-paths"
+PUSH_RC=$RC PUSH_OUT=$OUT
+sed 's/^lint | pr | \([^|]*\) |/lint | pr,push | \1,hooks\/** |/' "$T/tree-good/scripts/ci/static.list" \
+    >"$T/tree-push-paths/scripts/ci/static.list"
+tree_guard "$T/tree-push-paths"
+if [ "$PUSH_RC" -eq 1 ] && [ "$RC" -eq 0 ] \
+    && grep -qF "list-paths: entry lint has paths narrower than the recorded push filter of old.yml job lint: no glob of the entry matches hooks/**" <<<"$PUSH_OUT" \
+    && [ "$(grep -c ': list-paths: ' <<<"$PUSH_OUT")" -eq 1 ]; then
+    pass "an entry narrower than the recorded push filter fails, and passes once it covers it"
+else
+    fail "push filter (rc=$PUSH_RC, covered rc=$RC): $PUSH_OUT $OUT"
+fi
+
+# Conditions against the record. A macOS leg or a koto pin stays only in the
+# job's own workflow, so an entry for a job that is gone drops it.
+for condition in macos-ready-only macos-off-pr koto-pin=floor; do
+    tree "$T/tree-condition"
+    with_row "$T/tree-condition" pr "$RECORDED_PATHS" - "$condition"
+    tree_guard "$T/tree-condition"
+    if [ "$RC" -eq 1 ] && has "scripts/ci/static.list: list-conditions: entry lint drops $condition: old.yml job lint is recorded with it, the workflow no longer has the job" \
+        && [ "$(count ': list-conditions: ')" -eq 1 ]; then
+        pass "an entry for a deleted job recorded with $condition fails, naming the entry"
+    else
+        fail "dropped $condition (rc=$RC): $OUT"
+    fi
+    rm -rf "$T/tree-condition"
+done
+
+# While the workflow keeps the job, and its macOS runner, the condition is
+# kept there and the entry passes; without the macOS runner it fails.
+macos_job() { # <root> <runs-on value>
+    {
+        printf 'name: Old\n%s\n' "$ON_PR"
+        printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "$GROUP" "$CANCEL"
+        printf 'jobs:\n  lint:\n    strategy:\n      matrix:\n        os: %s\n' "$2"
+        printf '    runs-on: ${{ matrix.os }}\n    steps:\n      - run: "true"\n'
+    } >"$1/.github/workflows/old.yml"
+}
+tree "$T/tree-macos-kept"
+with_row "$T/tree-macos-kept" pr "$RECORDED_PATHS" - macos-ready-only
+macos_job "$T/tree-macos-kept" '[ubuntu-latest, macos-latest]'
+tree_guard "$T/tree-macos-kept"
+KEPT_RC=$RC KEPT_OUT=$OUT
+tree "$T/tree-macos-gone"
+with_row "$T/tree-macos-gone" pr "$RECORDED_PATHS" - macos-ready-only
+macos_job "$T/tree-macos-gone" '[ubuntu-latest]'
+tree_guard "$T/tree-macos-gone"
+if [ "$KEPT_RC" -eq 0 ] && [ "$RC" -eq 1 ] \
+    && has "list-conditions: entry lint drops macos-ready-only: old.yml job lint is recorded with it, and the job no longer names a macOS runner" \
+    && [ "$(count ': list-conditions: ')" -eq 1 ]; then
+    pass "an entry beside a job that keeps its macOS leg passes, and fails once the job has no macOS runner"
+else
+    fail "macOS leg kept (rc=$KEPT_RC) or gone (rc=$RC): $KEPT_OUT $OUT"
+fi
+
+# A koto pin can move with its job: the entry of a job that is gone carries
+# the pin when its command names the pin's variable and the job that runs the
+# list sets the pin up. Dropping either half fails, naming the entry.
+# pinned_tree <root> <condition> <entry command> <job env line or ''>: the
+# good tree with old.yml's lint row recorded with the condition, the lint
+# entry running that command, and the list's job carrying that env line.
+pinned_tree() {
+    tree "$1"
+    with_row "$1" pr "$RECORDED_PATHS" - "$2"
+    {
+        printf 'lint | pr | scripts/**,docs/** | - | %s\n' "$3"
+        printf 'skill-gate | pr,push | * | alone | bash scripts/skill-gate.sh\n'
+    } >"$1/scripts/ci/static.list"
+    {
+        printf 'name: Static\n%s\npermissions:\n  contents: read\n' "$ON_PR_PUSH"
+        printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "$GROUP" "$CANCEL"
+        printf 'jobs:\n  static:\n    runs-on: ubuntu-latest\n'
+        [ -z "$4" ] || printf '    env:\n      %s\n' "$4"
+        printf '    steps:\n      - run: bash scripts/run-suites.sh --list scripts/ci/static.list\n'
+    } >"$1/.github/workflows/static.yml"
+}
+SUITES_CMD='bash scripts/a_test.sh && bash scripts/b_test.sh'
+for pin in "koto-pin=floor KOTO_FLOOR_RELEASE" "koto-pin=releases KOTO_RELEASES"; do
+    condition=${pin%% *}
+    variable=${pin##* }
+    dropped="scripts/ci/static.list: list-conditions: entry lint drops $condition: old.yml job lint is recorded with it, the workflow no longer has the job, and"
+
+    pinned_tree "$T/tree-pin" "$condition" "$variable=\"\${$variable:-}\" $SUITES_CMD" "$variable: \"0.1.0\""
+    tree_guard "$T/tree-pin"
+    if [ "$RC" -eq 0 ]; then
+        pass "an entry for a deleted job recorded with $condition passes when its command names $variable and the list's job sets it"
+    else
+        fail "$condition carried (rc=$RC): $OUT"
+    fi
+    rm -rf "$T/tree-pin"
+
+    # A longer name that only contains the variable's is not the variable.
+    for command in "$SUITES_CMD" "MY_${variable}_X=1 $SUITES_CMD"; do
+        pinned_tree "$T/tree-pin" "$condition" "$command" "$variable: \"0.1.0\""
+        tree_guard "$T/tree-pin"
+        if [ "$RC" -eq 1 ] && has "$dropped the entry's command does not name $variable" \
+            && [ "$(count ': list-conditions: ')" -eq 1 ]; then
+            pass "an entry that drops $condition from its command fails, naming the entry ($command)"
+        else
+            fail "$condition dropped from the command [$command] (rc=$RC): $OUT"
+        fi
+        rm -rf "$T/tree-pin"
+    done
+
+    pinned_tree "$T/tree-pin" "$condition" "$variable=\"\${$variable:-}\" $SUITES_CMD" ""
+    tree_guard "$T/tree-pin"
+    if [ "$RC" -eq 1 ] && has "$dropped no job that runs scripts/ci/static.list sets the pin up ($variable in its steps or its \`env:\`)" \
+        && [ "$(count ': list-conditions: ')" -eq 1 ]; then
+        pass "an entry whose list's job no longer sets $condition up fails, naming the entry"
+    else
+        fail "$condition dropped from the job (rc=$RC): $OUT"
+    fi
+    rm -rf "$T/tree-pin"
+done
+
+# The floor pin is also set up by a step that reads the floor from its one
+# definition, as the record's own test has it.
+pinned_tree "$T/tree-pin-step" koto-pin=floor "KOTO_FLOOR_RELEASE=\"\${KOTO_FLOOR_RELEASE:-}\" $SUITES_CMD" ""
+printf '      - run: echo "KOTO=$(scripts/assert-koto-floor.sh --print-floor)" >> "$GITHUB_ENV"\n' \
+    >>"$T/tree-pin-step/.github/workflows/static.yml"
+tree_guard "$T/tree-pin-step"
+if [ "$RC" -eq 0 ]; then
+    pass "a list's job that reads the floor with assert-koto-floor.sh --print-floor sets the floor pin up"
+else
+    fail "floor pin set up by a step (rc=$RC): $OUT"
+fi
+
+# `ready-only` skips draft pull requests, which only a job recorded as
+# skipping them did.
+tree "$T/tree-ready-only"
+sed 's/^lint | pr | \([^|]*\) | - |/lint | pr | \1 | ready-only |/' "$T/tree-good/scripts/ci/static.list" >"$T/tree-ready-only/scripts/ci/static.list"
+tree_guard "$T/tree-ready-only"
+READY_RC=$RC READY_OUT=$OUT
+with_row "$T/tree-ready-only" pr "$RECORDED_PATHS" - draft-skip
+tree_guard "$T/tree-ready-only"
+if grep -q '| ready-only |' "$T/tree-ready-only/scripts/ci/static.list" && [ "$READY_RC" -eq 1 ] && [ "$RC" -eq 0 ] \
+    && grep -qF "list-conditions: entry lint is \`ready-only\`, and old.yml job lint is not recorded as skipping draft pull requests" <<<"$READY_OUT"; then
+    pass "a ready-only entry fails for a job that ran on drafts, and passes for one recorded draft-skip"
+else
+    fail "ready-only (rc=$READY_RC, draft-skip rc=$RC): $READY_OUT $OUT"
+fi
+
+# Permissions: a job the record does not hold declares them. One that runs a
+# suite list is a merged job and gets exactly contents: read; any other holds
+# read scopes only, from the guard's list.
+# merged <root> <file> <workflow-level permissions line or ''> <job-level block or ''> [<steps>]
+# writes a pull-request workflow of one job outside the record; with no steps
+# given the job runs no suite list.
+merged() {
+    {
+        printf 'name: Merged %s\n%s\n' "$2" "$ON_PR"
+        [ -z "$3" ] || printf '%s\n' "$3"
+        printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "$GROUP" "$CANCEL"
+        printf 'jobs:\n  static-checks:\n    runs-on: ubuntu-latest\n'
+        [ -z "$4" ] || printf '%s\n' "$4"
+        printf '    steps:\n%s\n' "${5:-      - run: \"true\"}"
+    } >"$1/.github/workflows/$2"
+}
+LIST_STEP='      - run: bash scripts/run-suites.sh --list scripts/ci/x.list'
+LIST_AND_MORE='      - uses: actions/checkout@v4
+      - run: echo unrelated
+      - name: suites
+        run: |
+          # the suites of the former jobs
+          bash scripts/run-suites.sh --event pr \
+            --list scripts/ci/x.list'
+READ_JOB='    permissions:
+      contents: read'
+
+tree "$T/tree-perm-none"
+merged "$T/tree-perm-none" ci-static.yml '' ''
+tree_guard "$T/tree-perm-none"
+if [ "$RC" -eq 1 ] && has 'ci-static.yml: permissions: job static-checks runs on a pull request with no `permissions:`' \
+    && has "it runs no suite list: declare" && [ "$(count ': permissions: ')" -eq 1 ]; then
+    pass "a new pull-request job that runs no suite list and has no permissions fails, naming the job"
+else
+    fail "new job without permissions (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-perm-wide"
+merged "$T/tree-perm-wide" ci-static.yml '' '    permissions:
+      contents: read
+      pull-requests: write'
+merged "$T/tree-perm-wide" ci-write.yml 'permissions:
+  contents: write' ''
+merged "$T/tree-perm-wide" ci-all.yml 'permissions: write-all' ''
+tree_guard "$T/tree-perm-wide"
+if [ "$RC" -eq 1 ] && has "ci-static.yml: permissions: job static-checks runs on a pull request and the job declares" \
+    && has "ci-write.yml: permissions: job static-checks runs on a pull request and the workflow declares" \
+    && has "ci-all.yml: permissions: " && [ "$(count ': permissions: ')" -eq 3 ]; then
+    pass "a new job with a write scope fails, on the job or the workflow"
+else
+    fail "new job with a write scope, on the job or the workflow (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-perm-read"
+merged "$T/tree-perm-read" ci-static.yml '' "$READ_JOB"
+merged "$T/tree-perm-read" ci-build.yml 'permissions:
+  contents: read' ''
+merged "$T/tree-perm-read" ci-narrowed.yml 'permissions: {}' "$READ_JOB"
+tree_guard "$T/tree-perm-read"
+if [ "$RC" -eq 0 ]; then
+    pass "new jobs with contents: read, on the job or the workflow, pass"
+else
+    fail "new jobs with contents: read (rc=$RC): $OUT"
+fi
+
+# A new job that runs no suite list is no merged job: it may read more than
+# the tree, as a workflow that watches other runs' statuses does.
+WATCH='permissions:
+  actions: read
+  contents: read
+  statuses: read'
+
+tree "$T/tree-perm-new-read"
+merged "$T/tree-perm-new-read" watch.yml "$WATCH" ''
+merged "$T/tree-perm-new-read" watch-none.yml 'permissions:
+  checks: read
+  pull-requests: read
+  issues: none' ''
+tree_guard "$T/tree-perm-new-read"
+if [ "$RC" -eq 0 ]; then
+    pass "a new job that runs no suite list and declares actions, contents and statuses at read passes"
+else
+    fail "the layout guard holds a job that runs no suite list to contents: read alone (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-perm-new-write"
+merged "$T/tree-perm-new-write" watch.yml 'permissions:
+  actions: read
+  contents: read
+  statuses: write' ''
+tree_guard "$T/tree-perm-new-write"
+if [ "$RC" -eq 1 ] && has "watch.yml: permissions: job static-checks runs on a pull request and the workflow declares" \
+    && has "the job runs no suite list" && has '`statuses: write` is not `read` or `none`' \
+    && [ "$(count ': permissions: ')" -eq 1 ]; then
+    pass "the same job with statuses: write fails, naming the scope"
+else
+    fail "new job with a write scope (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-perm-new-all"
+merged "$T/tree-perm-new-all" watch.yml 'permissions: write-all' ''
+merged "$T/tree-perm-new-all" watch-read.yml '' '    permissions: read-all'
+tree_guard "$T/tree-perm-new-all"
+if [ "$RC" -eq 1 ] && has 'watch.yml: permissions: ' && has '`permissions: write-all` names no scope' \
+    && has 'watch-read.yml: permissions: ' && has '`permissions: read-all` names no scope' \
+    && [ "$(count ': permissions: ')" -eq 2 ]; then
+    pass "the same job with permissions: write-all, or read-all, fails"
+else
+    fail "new job with a bare permissions string (rc=$RC): $OUT"
+fi
+
+# Reading is allowed scope by scope: a scope the guard's list does not name
+# fails at read too.
+tree "$T/tree-perm-new-unlisted"
+merged "$T/tree-perm-new-unlisted" watch.yml 'permissions:
+  contents: read
+  id-token: read' ''
+tree_guard "$T/tree-perm-new-unlisted"
+if [ "$RC" -eq 1 ] && has 'watch.yml: permissions: ' && has '`id-token: read` is a scope outside the ones such a job may read' \
+    && has "READ_SCOPES in scripts/check-ci-layout.sh lists (contents, actions, statuses, checks, pull-requests)" \
+    && [ "$(count ': permissions: ')" -eq 1 ]; then
+    pass "a read scope the guard's list does not name fails, naming the scope and the list"
+else
+    fail "the layout guard takes any scope at read on a job that runs no suite list (rc=$RC): $OUT"
+fi
+
+# A job that runs a suite list is a merged job, whatever else it runs.
+tree "$T/tree-perm-list-wide"
+merged "$T/tree-perm-list-wide" ci-static.yml 'permissions:
+  actions: read
+  contents: read' '' "$LIST_STEP"
+tree_guard "$T/tree-perm-list-wide"
+if [ "$RC" -eq 1 ] && has "ci-static.yml: permissions: job static-checks runs on a pull request and the workflow declares" \
+    && has 'a merged job gets exactly `contents: read`' && [ "$(count ': permissions: ')" -eq 1 ]; then
+    pass "a job that runs a suite list and declares actions: read beside contents: read fails as a merged job"
+else
+    fail "the layout guard lets a list-running job hold more than contents: read (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-perm-list-more"
+merged "$T/tree-perm-list-more" ci-static.yml '' '    permissions:
+      actions: read
+      contents: read' "$LIST_AND_MORE"
+tree_guard "$T/tree-perm-list-more"
+if [ "$RC" -eq 1 ] && has "ci-static.yml: permissions: job static-checks runs on a pull request and the job declares" \
+    && has 'a merged job gets exactly `contents: read`' && [ "$(count ': permissions: ')" -eq 1 ]; then
+    pass "a job with other steps beside its suite-list run is still held to exactly contents: read"
+else
+    fail "the layout guard misses a list run among a job's other steps (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-perm-list-read"
+merged "$T/tree-perm-list-read" ci-static.yml '' "$READ_JOB" "$LIST_STEP"
+merged "$T/tree-perm-list-read" ci-more.yml 'permissions:
+  contents: read' '' "$LIST_AND_MORE"
+tree_guard "$T/tree-perm-list-read"
+if [ "$RC" -eq 0 ]; then
+    pass "a job that runs a suite list with exactly contents: read passes"
+else
+    fail "list-running job with contents: read (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-perm-list-none"
+merged "$T/tree-perm-list-none" ci-static.yml '' '' "$LIST_STEP"
+tree_guard "$T/tree-perm-list-none"
+if [ "$RC" -eq 1 ] && has 'ci-static.yml: permissions: job static-checks runs on a pull request with no `permissions:`' \
+    && has "it runs a suite list, so it is a merged job" && [ "$(count ': permissions: ')" -eq 1 ]; then
+    pass "a job that runs a suite list with no permissions fails as a merged job"
+else
+    fail "list-running job without permissions (rc=$RC): $OUT"
+fi
+
+# The two workflows that need write scopes are left out, by file name only.
+tree "$T/tree-perm-exempt"
+merged "$T/tree-perm-exempt" cancel-closed-pr-macos-runs.yml 'permissions: {}' '    permissions:
+      actions: write
+      contents: read'
+sed 's/^  check:$/  watchdog:\
+    permissions:\
+      actions: write\
+      issues: write/' "$T/tree-good/.github/workflows/macos-floor-watchdog.yml" \
+    >"$T/tree-perm-exempt/.github/workflows/macos-floor-watchdog.yml"
+sed '/^macos-floor-watchdog/d' "$T/tree-good/scripts/ci/former-filters.tsv" >"$T/tree-perm-exempt/scripts/ci/former-filters.tsv"
+tree_guard "$T/tree-perm-exempt"
+if grep -q 'issues: write' "$T/tree-perm-exempt/.github/workflows/macos-floor-watchdog.yml" && [ "$RC" -eq 0 ]; then
+    pass "the cancel and watchdog workflows keep their write scopes"
+else
+    fail "exempt workflows (rc=$RC): $OUT"
+fi
+
+# The workflow rules still run on a tree.
+tree "$T/tree-no-block"
+workflow "$T/tree-no-block/.github/workflows" pr.yml "PR checks" "$ON_PR"
+workflow "$T/tree-no-block/.github/workflows" twin.yml "PR and push checks" 'on: workflow_dispatch'
+tree_guard "$T/tree-no-block"
+if [ "$RC" -eq 1 ] && has "pr.yml: concurrency-block: " && [ "$(count ': unique-names: ')" -eq 2 ]; then
+    pass "the concurrency-block and unique-names rules still fail on a tree"
+else
+    fail "workflow rules on a tree (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-no-record"
+rm "$T/tree-no-record/scripts/ci/former-filters.tsv"
+tree_guard "$T/tree-no-record"
+if [ "$RC" -eq 2 ] && has "no record at"; then
+    pass "a tree with no record exits 2, not a silent pass"
+else
+    fail "missing record (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-bad-record"
+printf 'pr.yml\tcheck\tpr\n' >>"$T/tree-bad-record/scripts/ci/former-filters.tsv"
+tree_guard "$T/tree-bad-record"
+if one_line_refusal "former-filters.tsv:7: not a record row"; then
+    pass "a record row with missing fields exits 2 with one line"
+else
+    fail "malformed record row (rc=$RC): $OUT"
+fi
+
+guard --root
+USAGE_RC=$RC
+guard "$T/good" extra
+if [ "$USAGE_RC" -eq 2 ] && [ "$RC" -eq 2 ] && has "usage:"; then
+    pass "--root with no directory, and a second argument, are usage errors"
+else
+    fail "usage (rc=$USAGE_RC, $RC): $OUT"
+fi
+
+guard
+if [ "$RC" -eq 0 ] && has "recorded jobs, layout rules hold"; then
+    pass "this repository holds every layout rule"
+else
+    fail "the repository itself (rc=$RC): $OUT"
 fi
 
 printf '\nResults: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"

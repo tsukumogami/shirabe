@@ -36,7 +36,9 @@ impl Standin {
     }
 
     /// `shirabe question <args>` with the stand-in first on PATH and the
-    /// run-mode and harness variables cleared.
+    /// run-mode, dispatch-mode and harness variables cleared. niwa sets
+    /// `NIWA_DISPATCH_MODE` in every session it dispatches, so a test run
+    /// from one would otherwise read the mark it was dispatched with.
     pub fn cmd(&self, args: &[&str]) -> Command {
         let mut c = Command::cargo_bin("shirabe").expect("binary `shirabe` builds");
         let path = format!(
@@ -48,6 +50,7 @@ impl Standin {
             .env("KOTO_STANDIN", &self.data)
             .env_remove("KOTO_RUN_MODE")
             .env_remove("CLAUDE_CODE_SESSION_ATTENDED")
+            .env_remove("NIWA_DISPATCH_MODE")
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("KOTO_ANCHOR")
@@ -64,6 +67,7 @@ impl Standin {
         c.env("PATH", &empty)
             .env_remove("KOTO_RUN_MODE")
             .env_remove("CLAUDE_CODE_SESSION_ATTENDED")
+            .env_remove("NIWA_DISPATCH_MODE")
             .env_remove("CLAUDE_CONFIG_DIR")
             .arg("question")
             .args(args);

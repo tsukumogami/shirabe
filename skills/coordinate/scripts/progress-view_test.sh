@@ -5,6 +5,7 @@
 # code, and no commit hash.
 # Usage: bash skills/coordinate/scripts/progress-view_test.sh
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
 V="$HERE/progress-view.sh"
@@ -13,7 +14,30 @@ PASS=0 FAIL=0
 ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n%s\n' "$1" "${2-}"; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/progress-view-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+ktg_on_exit 'rm -rf "$T"'
+# The table reads koto's view of each decision entry's question through
+# reconcile-check.sh (shirabe#2333). A stub koto, first on PATH for the whole
+# suite so no case reaches a real store, answers `decisions history <id>` and
+# `decisions content read <id>` from $QSTUB/<id with / as _>.history and
+# .content, with an optional .rc exit status and .sleep delay; a missing file
+# is koto's refusal (exit 2). Every call is logged to $QSTUB/calls.
+mkdir -p "$T/qbin" "$T/qstub"
+cat > "$T/qbin/koto" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$QSTUB/calls"
+case "$1 ${2-}" in
+    "decisions history") k=${3-}; f=history ;;
+    "decisions content") [ "${3-}" = read ] || exit 9; k=${4-}; f=content ;;
+    *) exit 9 ;;
+esac
+k=$(printf '%s' "$k" | tr / _)
+[ -f "$QSTUB/$k.$f.sleep" ] && sleep "$(cat "$QSTUB/$k.$f.sleep")"
+[ -f "$QSTUB/$k.$f" ] || exit 2
+cat "$QSTUB/$k.$f"
+exit "$(cat "$QSTUB/$k.$f.rc" 2>/dev/null || echo 0)"
+STUB
+chmod +x "$T/qbin/koto"
+export QSTUB="$T/qstub" PATH="$T/qbin:$PATH"
 kinds() { printf '%s\n' "$1" | tail -n +3 | awk -F' \\| ' '{print $1}' | sed 's/^| //' | tr '\n' ','; }
 col() { printf '%s\n' "$1" | tail -n +3 | awk -F' \\| ' -v c="$2" '{print $c}' | tr '\n' ','; }
 
@@ -183,6 +207,99 @@ jq '.decisions[0].reason = " "' "$T/dec.json" > "$T/dec-noreason.json"
 refused "a decision row without its reason is refused" "recommendation and reason" "${MO[@]}" "$T/dec-noreason.json"
 jq '.decisions[0].recommendation = ""' "$T/dec.json" > "$T/dec-norec.json"
 refused "a decision row without its recommendation is refused" "recommendation and reason" "${MO[@]}" "$T/dec-norec.json"
+# An entry held by a question carries no Recommendation (shirabe#2306): its
+# cell names the question, with no empty option, and its reason when it has one.
+# koto shows the question open, and its content can't be read here.
+QK="$QSTUB/raiser-a_000000000002"
+echo '{"identity":"raiser-a/000000000002","open":true}' > "$QK.history"
+jq '.decisions[0] += {recommendation: "", reason: "", identity: "raiser-a/000000000002"}' "$T/dec.json" > "$T/dec-q.json"
+OUT=$(bash "$V" "${MO[@]}" "$T/dec-q.json" 2> "$T/err")
+grep -qF '| Blocked on you | Ship without the arm64 build? | N/A | N/A | decide | options and recommendation in question `raiser-a/000000000002` |' <<<"$OUT" \
+    && ok "a held entry with no recommendation names its question" || bad "a held entry with no recommendation names its question" "$OUT $(cat "$T/err")"
+grep -q 'recommended: ,' <<<"$OUT" && bad "no cell renders an empty option" "$OUT" || ok "no cell renders an empty option"
+jq '.decisions[0].reason = "the owner asked"' "$T/dec-q.json" > "$T/dec-q2.json"
+OUT=$(bash "$V" "${MO[@]}" "$T/dec-q2.json" 2> "$T/err")
+grep -qF 'options and recommendation in question `raiser-a/000000000002`, because the owner asked |' <<<"$OUT" \
+    && ok "  ... with its reason when it has one" || bad "  ... with its reason when it has one" "$OUT $(cat "$T/err")"
+
+echo "== koto's view of a decision row's question (shirabe#2333) =="
+# pv <facts>: the table, its exit status in $RC, the stub's calls in $CALLS.
+pv() { : > "$QSTUB/calls"; OUT=$(bash "$V" "${MO[@]}" "$1" 2> "$T/err"); RC=$?; CALLS=$(cat "$QSTUB/calls"); }
+QROW='| Ship without the arm64 build? | N/A | N/A |'
+cp "$T/dec-q.json" "$T/dec-q.orig"
+pv "$T/dec-q.json"
+[ "$CALLS" = "$(printf 'decisions history raiser-a/000000000002\ndecisions content read raiser-a/000000000002')" ] \
+    && ok "an open entry escalated to a person costs one history read and one content read" || bad "the reads for an open escalated entry" "$CALLS"
+cmp -s "$T/dec-q.json" "$T/dec-q.orig" \
+    && ok "  ... and the input facts are left as they were" || bad "  ... and the input facts are left as they were" "$(cat "$T/dec-q.json")"
+for o in withdrawn answered; do
+    echo "{\"identity\":\"raiser-a/000000000002\",\"open\":false,\"answer\":{\"session\":\"s\",\"id\":3,\"outcome\":\"$o\",\"text\":\"x\"}}" > "$QK.history"
+    pv "$T/dec-q.json"
+    if [ "$RC" = 0 ] && ! grep -qF "| Blocked on you $QROW" <<<"$OUT" \
+        && grep -qF "| Ongoing $QROW closed in koto ($o) | the record settles it at its next decision step |" <<<"$OUT"; then
+        ok "a question koto shows $o is not Blocked on you, and reads closed under Ongoing"
+    else bad "a question koto shows $o is not Blocked on you" "exit $RC: $OUT $(cat "$T/err")"; fi
+    [ "$CALLS" = "decisions history raiser-a/000000000002" ] \
+        && ok "  ... with no content read for a closed question" || bad "  ... with no content read for a closed question" "$CALLS"
+done
+echo '{"identity":"raiser-a/000000000002","open":true}' > "$QK.history"
+echo '{"context":"c","problem":"p","ask":"a","question":"q","options":[{"label":"wait","reason":"the release requires it"},{"label":"ship","reason":"users asked"}],"ground":"g","waiting":[],"label":"arm64"}' > "$QK.content"
+pv "$T/dec-q.json"
+[ "$RC" = 0 ] && grep -qF "| Blocked on you $QROW decide | recommended: wait, because the release requires it |" <<<"$OUT" \
+    && ok "an open question escalated to a person shows koto's recommendation and its reason" || bad "koto's recommendation and reason" "exit $RC: $OUT $(cat "$T/err")"
+pv "$T/dec-q2.json"
+grep -qF "| decide | recommended: wait, because the release requires it |" <<<"$OUT" \
+    && ok "  ... in place of the pointer and the record's reason" || bad "  ... in place of the pointer and the record's reason" "$OUT $(cat "$T/err")"
+echo '{"context":"c","problem":"p","ask":"a","question":"q","need":"credential","needed":"NPM_TOKEN for the publish job","ground":"g","waiting":[],"label":"npm"}' > "$QK.content"
+pv "$T/dec-q.json"
+[ "$RC" = 0 ] && grep -qF "| Blocked on you $QROW decide | needed (credential): NPM_TOKEN for the publish job |" <<<"$OUT" \
+    && ok "a question that states a need shows the need" || bad "a question that states a need" "exit $RC: $OUT $(cat "$T/err")"
+POINTER="| Blocked on you $QROW decide | options and recommendation in question \`raiser-a/000000000002\` |"
+echo '{"options":[{"label":"rebase onto 0123abcd","reason":"the base moved"},{"label":"merge","reason":"x"}]}' > "$QK.content"
+pv "$T/dec-q.json"
+[ "$RC" = 0 ] && grep -qF "$POINTER" <<<"$OUT" \
+    && ok "hash-shaped content falls back to the pointer, never a refusal" || bad "hash-shaped content falls back to the pointer" "exit $RC: $OUT $(cat "$T/err")"
+echo '{"options":[{"label":"wait","reason":"r"},{"label":"ship","reason":"s"}]}' > "$QK.content"
+echo 4 > "$QK.content.rc"
+pv "$T/dec-q.json"
+[ "$RC" = 0 ] && grep -qF "$POINTER" <<<"$OUT" \
+    && ok "a content read koto fails falls back to the pointer" || bad "a failed content read falls back to the pointer" "exit $RC: $OUT $(cat "$T/err")"
+rm -f "$QK.content" "$QK.content.rc"
+echo 2 > "$QK.history.rc"
+pv "$T/dec-q.json"
+[ "$RC" = 0 ] && grep -qF "| Blocked on you $QROW decide; koto not read (koto could not read the question) | options and recommendation in question" <<<"$OUT" \
+    && ok "an unread history read keeps the row, saying koto was not read" || bad "an unread history read" "exit $RC: $OUT $(cat "$T/err")"
+[ "$CALLS" = "decisions history raiser-a/000000000002" ] && ok "  ... with no content read" || bad "  ... with no content read" "$CALLS"
+rm -f "$QK.history.rc"
+echo 3 > "$QK.history.sleep"
+OUT=$(RECONCILE_READ_DEADLINE=1 bash "$V" "${MO[@]}" "$T/dec-q.json" 2> "$T/err"); RC=$?
+[ "$RC" = 0 ] && grep -qF "| Blocked on you $QROW decide; koto not read (timed out after 1s) |" <<<"$OUT" \
+    && ok "a history read past its deadline reads not read, timed out" || bad "a history read past its deadline" "exit $RC: $OUT $(cat "$T/err")"
+rm -f "$QK.history.sleep"
+# A question raised by a session named after its instance: the identity's
+# suffix reads like a hash, and is left out of the scan as the dispatcher's
+# name is, so the row renders instead of refusing the table.
+HQ=work-1a2b3c4d/000000000007
+echo "{\"identity\":\"$HQ\",\"open\":true}" > "$QSTUB/work-1a2b3c4d_000000000007.history"
+jq --arg q "$HQ" '.decisions[0] += {recommendation: "", reason: "", identity: $q}' "$T/dec.json" > "$T/dec-hq.json"
+pv "$T/dec-hq.json"
+[ "$RC" = 0 ] && grep -qF "options and recommendation in question \`$HQ\` |" <<<"$OUT" \
+    && ok "a question-held entry never refuses the table, even with a hash-like session name" || bad "a question-held entry never refuses the table" "exit $RC: $OUT $(cat "$T/err")"
+jq '.decisions[0].recommendation = "rebase onto 0123abcd"' "$T/dec-hq.json" > "$T/dec-hq2.json"
+refused "  ... while a hash elsewhere in its row is still refused" "a cell holds a commit hash" "${MO[@]}" "$T/dec-hq2.json"
+# An entry escalated to a coordinator reads its history only, and a closed one
+# leaves its row for the closed one.
+echo '{"identity":"raiser-a/000000000002","open":false,"answer":{"outcome":"settled"}}' > "$QK.history"
+jq '.decisions[1] += {identity: "raiser-a/000000000002"} | .decisions = [.decisions[1]]' "$T/dec.json" > "$T/dec-cq.json"
+pv "$T/dec-cq.json"
+[ "$RC" = 0 ] && grep -qF '| Ongoing | Adopt the new schema? | N/A | N/A | closed in koto (settled) | the record settles it at its next decision step |' <<<"$OUT" \
+    && ! grep -qF 'for a decision' <<<"$OUT" \
+    && ok "an entry escalated to a coordinator whose question closed reads closed, once" || bad "a coordinator entry whose question closed" "exit $RC: $OUT $(cat "$T/err")"
+[ "$CALLS" = "decisions history raiser-a/000000000002" ] \
+    && ok "  ... with one history read and no content read" || bad "  ... with one history read and no content read" "$CALLS"
+# Pick facts with no question identity make no koto read.
+pv "$T/dec.json"
+[ -z "$CALLS" ] && ok "entries with no question make no koto read" || bad "entries with no question make no koto read" "$CALLS"
 
 # Pauses: a line above the table, the paused rows saying so, the table unchanged.
 jq '.pauses = [{standing: "s4", kind: "pause", on: "all", until: "time 2026-10-07T14:00Z", what: "x", owner: "the human", relayed_by: "the process owner", set: "2026-10-01T19:37Z", state: "in-force"},
@@ -206,6 +323,88 @@ grep -qF '| held by pause s4 |' <<<"$f2_rows" \
 NOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$F" 2> "$T/err")
 [ "$(head -1 <<<"$NOUT")" = "| Kind | Unit | Session | PR | Status | Next or needs |" ] \
     && ok "with no pause the table starts at its header" || bad "with no pause the table starts at its header" "$NOUT"
+grep -qF 'the table is undated: pass --session' "$T/err" \
+    && ok "without --session stderr says the table is undated" || bad "without --session stderr says the table is undated" "$(cat "$T/err")"
+
+# --session: the facts are dated by their own coord/pick.json write and read
+# stale once a record/meta write has a higher seq (the seat-progress design's
+# rule). A stub koto answers `context history` from files and logs each call.
+mkdir -p "$T/bin" "$T/hist"
+cat > "$T/bin/koto" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$STUB_DIR/calls"
+[ "$1 $2" = "context history" ] || exit 9
+[ "$3" = run-a ] || exit 1
+case "$4" in
+    coord/pick.json) cat "$STUB_DIR/pick.hist" ;;
+    record/meta) cat "$STUB_DIR/meta.hist" ;;
+    *) exit 9 ;;
+esac
+STUB
+chmod +x "$T/bin/koto"
+export STUB_DIR="$T/hist"
+if command -v sha256sum > /dev/null 2>&1; then SUM=$(sha256sum < "$F"); else SUM=$(shasum -a 256 < "$F"); fi
+SUM=${SUM%% *}
+# hist <file> <seq:time:hash>...: a history array, oldest first.
+hist() {
+    local out=$1; shift
+    printf '%s\n' "$@" | jq -R 'split("|") | {seq: (.[0] | tonumber), timestamp: .[1], writer: "agent", hash: .[2], size: 1, state: .[3]}' \
+        | jq -s . > "$out"
+}
+sv() { KOTO_BIN="$T/bin/koto" bash "$V" --merge-order plugin-sandbox,plugin-manifest --session run-a "$F" 2> "$T/err"; }
+rows() { printf '%s\n' "$1" | grep '^| ' | grep -vc '^| Kind |'; }
+
+# Fresh: the newest record/meta write is older than the facts.
+hist "$T/hist/pick.hist" "40|2026-11-28T10:00:00.000Z|0000|pick_facts" "100|2026-11-29T22:10:31.512Z|$SUM|pick_facts"
+hist "$T/hist/meta.hist" "90|2026-11-29T22:09:02.000Z|aa|record"
+: > "$T/hist/calls"
+FOUT=$(sv); RC=$?
+[ "$RC" = 0 ] && ok "fresh facts render with --session" || bad "fresh facts render with --session" "exit $RC: $(cat "$T/err")"
+[ "$(head -1 <<<"$FOUT")" = "Pick facts as of 2026-11-29 22:10 UTC." ] \
+    && ok "the first line dates the facts by their own write" || bad "the first line dates the facts" "$FOUT"
+[ "$(sed -n 3p <<<"$FOUT")" = "| Kind | Unit | Session | PR | Status | Next or needs |" ] \
+    && ok "a blank line separates the date from the table" || bad "a blank line separates the date from the table" "$FOUT"
+if grep -qF 'may be stale' <<<"$FOUT"; then bad "fresh facts carry no stale mark" "$FOUT"; else ok "fresh facts carry no stale mark"; fi
+[ "$(tail -n +3 <<<"$FOUT")" = "$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$F" 2>/dev/null)" ] \
+    && ok "fresh facts render the same rows as without --session" || bad "fresh facts render the same rows" "$FOUT"
+[ "$(sort "$T/hist/calls")" = "$(printf 'context history run-a coord/pick.json\ncontext history run-a record/meta')" ] \
+    && ok "the reads are two context histories of the run's own session" || bad "the reads" "$(cat "$T/hist/calls")"
+
+# Held at escalate: decision_raise wrote the record after the facts, and the
+# record kept changing while the escalation's render failed; pick_facts never
+# ran again.
+hist "$T/hist/meta.hist" "90|2026-11-29T22:09:02.000Z|aa|record" "120|2026-11-29T23:01:44.100Z|bb|decision_raise" "160|2026-11-30T09:15:00.000Z|cc|escalate"
+SOUT=$(sv); RC=$?
+[ "$RC" = 0 ] && ok "stale facts still render" || bad "stale facts still render" "exit $RC: $(cat "$T/err")"
+[ "$(head -1 <<<"$SOUT")" = "Pick facts as of 2026-11-29 22:10 UTC, may be stale: record changed after it, at 2026-11-29 23:01 UTC." ] \
+    && ok "a run held at escalate: the facts read stale, as of their write, since the first record write after them" \
+    || bad "a run held at escalate: the stale line" "$SOUT"
+NR=$(rows "$SOUT"); NM=$(grep -c '(may be stale) |' <<<"$SOUT")
+[ "$NR" -gt 0 ] && [ "$NR" = "$NM" ] && ok "every row's Status cell is marked (may be stale)" || bad "every row is marked" "$NR rows, $NM marked: $SOUT"
+grep -qF '| Waiting to be assigned | Feature 2: Plugin loader | N/A | N/A | waits on feature 1 (may be stale) |' <<<"$SOUT" \
+    && ok "a queued row's status keeps its words and adds the mark" || bad "a queued row's mark" "$SOUT"
+
+# A tie is never stale.
+hist "$T/hist/meta.hist" "100|2026-11-29T22:10:31.512Z|aa|pick_facts"
+if sv | grep -qF 'may be stale'; then bad "a tie is never stale" "$(sv)"; else ok "a tie is never stale"; fi
+# No record/meta write at all: fresh.
+echo '[]' > "$T/hist/meta.hist"
+[ "$(sv | head -1)" = "Pick facts as of 2026-11-29 22:10 UTC." ] && ok "a run with no record write reads fresh" || bad "no record write" "$(sv)"
+
+# The input must be the newest coord/pick.json the session wrote.
+hist "$T/hist/pick.hist" "100|2026-11-29T22:10:31.512Z|$SUM|pick_facts" "200|2026-11-30T10:00:00.000Z|ffff|pick_facts"
+ROUT=$(sv); RC=$?
+[ "$RC" = 65 ] && [ -z "$ROUT" ] && grep -qF 'not the newest coord/pick.json' "$T/err" \
+    && ok "an older copy of the facts is refused" || bad "an older copy is refused" "exit $RC: $ROUT $(cat "$T/err")"
+echo '[]' > "$T/hist/pick.hist"
+ROUT=$(sv); RC=$?
+[ "$RC" = 65 ] && grep -qF 'run-a holds no coord/pick.json' "$T/err" \
+    && ok "a session with no pick facts is refused" || bad "no pick facts" "exit $RC: $ROUT $(cat "$T/err")"
+ROUT=$(KOTO_BIN="$T/bin/koto" bash "$V" --merge-order plugin-sandbox,plugin-manifest --session run-b "$F" 2> "$T/err"); RC=$?
+[ "$RC" = 65 ] && grep -qF "koto can't read run-b's coord/pick.json history" "$T/err" \
+    && ok "a koto read that fails refuses the table" || bad "a failed koto read" "exit $RC: $ROUT $(cat "$T/err")"
+bash "$V" --session 'bad name' "$F" > /dev/null 2>&1; RC=$?
+[ "$RC" = 64 ] && ok "a malformed session name is a usage error" || bad "a malformed session name" "exit $RC"
 
 echo
 echo "progress-view: $PASS passed, $FAIL failed"

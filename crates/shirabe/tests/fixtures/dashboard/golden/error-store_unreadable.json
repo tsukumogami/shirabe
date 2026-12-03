@@ -1,0 +1,1 @@
+{"schema_version":"shirabe-dashboard/v1","schema_revision":1,"kind":"error","read_at":"<read_at>","visibility":"full","code":"store_unreadable","message":"the koto store can't be read: the sessions directory doesn't exist"}

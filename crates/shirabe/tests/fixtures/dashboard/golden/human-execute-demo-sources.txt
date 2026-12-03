@@ -1,0 +1,21 @@
+session execute-demo
+session visibility: unknown
+document visibility: full
+read at: 2026-11-05T12:00:00Z
+host: 5eed0001
+store: local
+complete: yes
+template: execute (4d, the session's own log)
+state: implementation (4d, the session's own log)
+last write: 2026-11-01T09:40:00Z (4d, the session's own log)
+dispatcher: coordinate-roadmap-demo-20261101T000000Z (4d, a session context key with its koto writer)
+assistant session id: example-assistant-session (4d, a session context key with its koto writer)
+documents (4d, composed by shirabe):
+  docs/plans/PLAN-x.md (4d, the session's own log)
+    kind: plan (4d, the session's own log)
+    status: not recorded (the session's own log)
+    relation: worked_from, from PLAN_DOC
+pull requests (4d, composed by shirabe):
+  https://github.com/example/tools/pull/12 verified at head abc1234 (4d, a session context key with its koto writer; head 4d, the coordinator's record)
+    merged: waits on later work (a session context key with its koto writer)
+    from: pr_url

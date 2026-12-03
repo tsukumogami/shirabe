@@ -7,9 +7,9 @@
 #
 # Usage: bash scripts/skill-session-koto-contract_test.sh
 #
-# .github/workflows/check-skill-session-koto-contract.yml provisions the
-# releases and a MinIO bucket on 127.0.0.1 and runs this. Run by hand, it
-# skips unless every input below is set.
+# The build-and-test job provisions the releases, and scripts/ci/koto-contract.sh
+# starts a MinIO bucket on 127.0.0.1 and runs this. Run by hand, it skips
+# unless every input below is set.
 #
 # Inputs, read after the guard line above (the guard clears KOTO_SESSION_*
 # and AWS_*, not these):

@@ -1,0 +1,12 @@
+{
+  "schema": "shirabe-verification-map/v1",
+  "commands": {},
+  "entries": [],
+  "coverage": [
+    {"id": "lint",
+     "run": ["scripts/lint.sh", "--all"],
+     "class": "neutral",
+     "reason": "Reads source text only.",
+     "container": "ghcr.io/example/build@sha256:1111111111111111111111111111111111111111111111111111111111111111"}
+  ]
+}

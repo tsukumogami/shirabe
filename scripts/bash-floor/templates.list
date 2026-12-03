@@ -1,4 +1,4 @@
-workflow: .github/workflows/check-templates.yml
+workflow: .github/workflows/ci-static.yml
 scripts/check-template-interpolation_test.sh
 scripts/check-template-interpolation.sh
 scripts/check-template-directives_test.sh

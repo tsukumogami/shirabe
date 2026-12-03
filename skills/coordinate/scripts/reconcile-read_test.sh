@@ -107,7 +107,25 @@ PROP='{"decision":"4","round":"0","question":"Pin it?","options":"pin -- a\nfloa
 run_at "$(roadmap_vars plugin-system)" "$(printf '%s' "$ROADMAP" | jq -c --argjson e "$ESC" --argjson p "$PROP" '.decisions = {next: 5, entries: [$e, $p]}')"
 read_rec --session "$S"
 expect "an escalated entry is carried with its question, recommendation, reason and target; a proposed one isn't" \
-    '.status == "found" and .decisions == [{decision: "3", question: "Ship before the release?", recommendation: "wait", reason: "the release is Friday", target: "a person"}]'
+    '.status == "found" and .decisions == [{decision: "3", question: "Ship before the release?", recommendation: "wait", reason: "the release is Friday", target: "a person", identity: null}]'
+# An entry raised as an owner question carries the question's identity, so
+# the pass reads koto's view of it (shirabe#2306).
+QESC=$(printf '%s' "$ESC" | jq -c '.decision = "5" | .source = "question raiser-a/000000000002 [20260926T080000Z raise 4]" | .recommendation = ""')
+run_at "$(roadmap_vars plugin-system)" "$(printf '%s' "$ROADMAP" | jq -c --argjson e "$QESC" '.decisions = {next: 6, entries: [$e]}')"
+read_rec --session "$S"
+expect "an entry held by a question carries its identity" '.decisions[0].identity == "raiser-a/000000000002"'
+# The owed-answer Work rows and the Standing answers citing a question.
+OWED='{"item":"raiser-a/000000000003","kind":"owed-answer","who":"coordinate-holder-a","next":"nothing to do: your answer (yes) is kept","wakes":"0","updated":"2026-09-26T11:00Z"}'
+ANS='{"standing":"s1","kind":"answer","on":"","until":"","what":"the owner chose yes on raiser-a/000000000004","owner":"the owner","relayed_by":"","set":"2026-09-26T10:00Z"}'
+ANS2='{"standing":"s2","kind":"answer","on":"","until":"","what":"the owner chose no on raiser-a/000000000003","owner":"the owner","relayed_by":"","set":"2026-09-26T10:00Z"}'
+run_at "$(roadmap_vars plugin-system)" "$ROADMAP"
+printf '[%s]' "$OWED" | koto context add "$S" record/work
+printf '[%s,%s]' "$ANS" "$ANS2" | koto context add "$S" record/standing
+read_rec --session "$S"
+expect "an owed-answer Work row is carried with its question" \
+    '.owed_answers == [{identity: "raiser-a/000000000003", row: {item: "raiser-a/000000000003", kind: "owed-answer", who: "coordinate-holder-a", next: "nothing to do: your answer (yes) is kept", updated: "2026-09-26T11:00Z"}}]'
+expect "a Standing answer is carried with the question it cites, and marked owed when a row retries it" \
+    '[.answers[] | {identity, owed}] == [{identity: "raiser-a/000000000003", owed: true}, {identity: "raiser-a/000000000004", owed: false}]'
 jq -nc '{source_workspace: "ws-old", source_session: "coordinate-roadmap-plugin-system-20260901T000000Z", template_hash: "abc123"}' \
     | koto context add "$S" record/host
 read_rec --session "$S"

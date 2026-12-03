@@ -2443,6 +2443,69 @@ expect_rc "--verdict scrutiny once the finding is re-verified" 0
 run --open-count review "$SESSION"
 [ "$OUT" = 0 ] && pass "the re-verified finding no longer counts against review" || fail "--open-count review printed [$OUT]"
 
+echo "--- script: a ledger past one argument's size limit (shirabe#2372)"
+
+# Linux caps one argv string at 131,072 bytes. A long run's ledger passes
+# that, and every mode must still read it: the ledger and the scope reach jq
+# from files or stdin, never as one argument.
+fixture bigledger
+jq -n '{rev: 0, seats: {}, findings: {}, runs: {}, history: [range(0; 300) | {
+        panel: "qa", round: (. + 1), head: ("0" * 40), rev: 0, spawned: 3,
+        decisions: [{seat: "qa", decision: "full", reason: ("an earlier round of a long run " * 16)}]}]}' \
+    > "$SHIM_STORE/$SESSION/verdict_ledger.json"
+SIZE=$(wc -c < "$SHIM_STORE/$SESSION/verdict_ledger.json" | tr -d ' ')
+[ "$SIZE" -gt 131072 ] && pass "the ledger is $SIZE bytes, past one argument's limit" \
+    || fail "the ledger is only $SIZE bytes"
+run --plan scrutiny "$SESSION"
+expect_rc "--plan with a ledger past 128 KiB" 0
+record scrutiny "$ALL_PASS"
+run --plan scrutiny "$SESSION"
+expect_rc "--plan again at the same head, the round standing" 0
+run --recorded scrutiny "$SESSION"
+expect_rc "--recorded with a ledger past 128 KiB" 0
+run --verdict scrutiny "$SESSION"
+expect_rc "--verdict with a ledger past 128 KiB" 0
+
+# The gates on their own: a round planned and recorded while the ledger was
+# small, whose ledger has since grown past the limit. Its rev is left alone,
+# so the stored scope still describes the round.
+fixture biggates
+plan_record scrutiny "$ALL_PASS"
+jq '.history += [range(0; 300) | {
+        panel: "qa", round: (. + 1), head: ("0" * 40), rev: 0, spawned: 3,
+        decisions: [{seat: "qa", decision: "full", reason: ("an earlier round of a long run " * 16)}]}]' \
+    "$SHIM_STORE/$SESSION/verdict_ledger.json" > "$WORKDIR/grown.json" \
+    && mv "$WORKDIR/grown.json" "$SHIM_STORE/$SESSION/verdict_ledger.json"
+SIZE=$(wc -c < "$SHIM_STORE/$SESSION/verdict_ledger.json" | tr -d ' ')
+[ "$SIZE" -gt 131072 ] && pass "the grown ledger is $SIZE bytes, past one argument's limit" \
+    || fail "the grown ledger is only $SIZE bytes"
+run --recorded scrutiny "$SESSION"
+expect_rc "--recorded on a recorded round whose ledger grew past 128 KiB" 0
+run --verdict scrutiny "$SESSION"
+expect_rc "--verdict on a recorded round whose ledger grew past 128 KiB" 0
+
+echo "--- script: a gate that can't read its keys names jq's error"
+
+fixture unreadable
+run --plan scrutiny "$SESSION"
+printf '{"panel": "scrutiny",\n' > "$SHIM_STORE/$SESSION/scrutiny_scope.json"
+run --recorded scrutiny "$SESSION"
+expect_rc "--recorded on an unreadable scope" 1
+grep -q 'jq: ' "$WORKDIR/stderr" && pass "--recorded names jq's error" \
+    || fail "--recorded stderr names no jq error: $(cat "$WORKDIR/stderr")"
+run --verdict scrutiny "$SESSION"
+expect_rc "--verdict on an unreadable scope" 2
+grep -q 'jq: ' "$WORKDIR/stderr" && pass "--verdict names jq's error" \
+    || fail "--verdict stderr names no jq error: $(cat "$WORKDIR/stderr")"
+
+echo "--- script: no jq argument carries the ledger or the scope"
+
+# The guard on shirabe#2372: a value that grows with the run goes to jq from a
+# file or stdin. One argument past 128 KiB is refused before jq starts.
+ARGV_HITS=$(grep -nE -- '--arg(json)?[[:space:]]+[A-Za-z_]+[[:space:]]+"\$\{?(ledger|LEDGER_JSON|scope|SCOPE_JSON|prev_scope)[}:"]' "$SCRIPT")
+[ -z "$ARGV_HITS" ] && pass "panel-scope.sh passes no ledger or scope as a jq argument" \
+    || fail "panel-scope.sh passes the ledger or a scope as a jq argument: $ARGV_HITS"
+
 # --- engine cases -------------------------------------------------------------
 
 if ! command -v koto >/dev/null 2>&1; then
@@ -2610,10 +2673,13 @@ if engine_to_qa_retry "$S"; then
     panel_round_runs "$S" qa "$WORKDIR/r.json"
     "$SCRIPT" --record qa "$S" "$WORKDIR/r.json" || fail "$S: --record qa failed"
     tick "$S"
-    # koto runs verification itself on entry; this fixture commits no
-    # verification map, so the run fails closed there in the same tick. The
-    # transition into verification in koto's log is the advance.
-    { [ "$NEXT_STATE" = verification ] || [ "$(visits "$S" verification)" = 1 ]; } \
+    # The run is VERIFICATION=auto, so QA's way into verification is
+    # verification_plan, which decides in the same tick. This fixture has no
+    # verification map, no pull-request workflow and no test entry point, so
+    # the plan resolves none and the run goes on through verification_deferred
+    # rather than failing closed at done_blocked.
+    RES=$(koto context get "$S" verification_plan 2>/dev/null | jq -r '.resolution // empty' 2>/dev/null)
+    { [ "$RES" = none ] && [ "$(visits "$S" verification_deferred)" = 1 ] && [ "$NEXT_STATE" != done_blocked ]; } \
         && pass "the recorded re-check advances to verification" \
         || fail "the recorded re-check went to [$NEXT_STATE]"
 fi

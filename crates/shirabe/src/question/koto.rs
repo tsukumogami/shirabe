@@ -98,18 +98,17 @@ static INSTALLED: OnceLock<([u64; 3], bool)> = OnceLock::new();
 /// than waited on.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
-// koto's own per-call read deadline (tsukumogami/koto#846). koto is to take
-// it as a flag on `decisions list`, `show` and `open`, stop at it with a
-// distinct exit and a named cause, and never print partial output as
-// complete. Its final name and exit are not settled: these constants and
+// koto's own per-call read deadline (tsukumogami/koto#855). koto takes it as
+// a flag on `decisions list`, `show`, `open` and `content read`. A read it
+// stops at the deadline exits 4 and prints one JSON line on stdout with the
+// code `read_deadline`, and nothing on stderr. Exit 4 is also koto's refusal
+// exit, so only the code tells the stop from a refusal. These constants and
 // `deadline_offered` are the whole switch.
 
 /// The flag, given the bound in whole seconds.
 pub const DEADLINE_FLAG: &str = "--deadline-secs";
-/// The exit koto gives a call it stopped at its deadline.
-pub const DEADLINE_EXIT: i32 = 124;
-/// The `code` koto prints for it.
-pub const DEADLINE_CODE: &str = "deadline_exceeded";
+/// The `code` koto prints for a read it stopped at its deadline.
+pub const DEADLINE_CODE: &str = "read_deadline";
 /// The newest koto known not to offer the flag: the latest koto release
 /// while koto#846 was still open, so no release up to it has the flag. A
 /// koto at or below it is never asked, so a koto without the flag costs no
@@ -149,9 +148,17 @@ fn deadline_offered() -> bool {
     })
 }
 
-/// Whether `args` is one of the reads koto's deadline flag applies to.
-fn takes_deadline(args: &[&str]) -> bool {
-    matches!(args, ["decisions", "list" | "show" | "open", ..]) && !args.contains(&"--help")
+/// How many command words open `args` when it is one of the reads koto's
+/// deadline flag applies to: the flag goes right after them.
+fn takes_deadline(args: &[&str]) -> Option<usize> {
+    if args.contains(&"--help") {
+        return None;
+    }
+    match args {
+        ["decisions", "list" | "show" | "open", ..] => Some(2),
+        ["decisions", "content", "read", ..] => Some(3),
+        _ => None,
+    }
 }
 
 /// koto's stdout and stderr past this are not read; no koto output these
@@ -250,24 +257,26 @@ fn drain<R: Read + Send + 'static>(r: R) -> mpsc::Receiver<Vec<u8>> {
 /// Run koto with `args`, stopping it at its bound (`bound_now`). A read
 /// koto's deadline flag applies to carries the flag when the installed koto
 /// offers it: koto then stops itself at the bound, shirabe's own stop waits
-/// [`DEADLINE_BACKSTOP`] longer, and koto's deadline exit reads as a timeout.
+/// [`DEADLINE_BACKSTOP`] longer, and koto's stop at its deadline (a failed
+/// call whose stdout carries [`DEADLINE_CODE`], whatever the exit) reads as
+/// a timeout. shirabe's own stop is a kill at the bound, never an exit.
 fn exec(args: &[&str]) -> Result<Output, ExecError> {
     bound_now().ok_or(ExecError::NoTime)?;
-    let offered = takes_deadline(args) && deadline_offered();
+    let words = takes_deadline(args).filter(|_| deadline_offered());
     // Taken after the ask, which may have spent some of the budget.
     let bound = bound_now().ok_or(ExecError::NoTime)?;
-    if !offered {
+    let Some(words) = words else {
         return exec_for(args, bound);
-    }
+    };
     let secs = bound.as_secs().max(1).to_string();
-    let mut with: Vec<&str> = args[..2].to_vec();
+    let mut with: Vec<&str> = args[..words].to_vec();
     with.extend([DEADLINE_FLAG, secs.as_str()]);
-    with.extend_from_slice(&args[2..]);
+    with.extend_from_slice(&args[words..]);
     let out = exec_for(&with, bound + DEADLINE_BACKSTOP).map_err(|e| match e {
         ExecError::TimedOut(_) => ExecError::TimedOut(bound),
         e => e,
     })?;
-    if !out.ok && (out.code == Some(DEADLINE_EXIT) || refusal(args, &out).code == DEADLINE_CODE) {
+    if !out.ok && refusal(args, &out).code == DEADLINE_CODE {
         return Err(ExecError::TimedOut(bound));
     }
     Ok(out)
@@ -566,14 +575,24 @@ mod tests {
     }
 
     #[test]
-    fn the_deadline_flag_goes_only_on_list_show_and_open() {
-        assert!(takes_deadline(&["decisions", "show", "--", "s", "1"]));
-        assert!(takes_deadline(&["decisions", "open", "--person=owner"]));
-        assert!(takes_deadline(&["decisions", "list", "--format", "v1"]));
-        assert!(!takes_deadline(&["decisions", "show", "--help"]));
-        assert!(!takes_deadline(&["decisions", "history", "--", "x"]));
-        assert!(!takes_deadline(&["decisions", "answer", "--in", "s"]));
-        assert!(!takes_deadline(&["session", "list"]));
+    fn the_deadline_flag_goes_only_on_list_show_open_and_content_read() {
+        let takes: [(&[&str], Option<usize>); 12] = [
+            (&["decisions", "show", "--", "s", "1"], Some(2)),
+            (&["decisions", "open", "--person=owner"], Some(2)),
+            (&["decisions", "list", "--format", "v1"], Some(2)),
+            (&["decisions", "content", "read", "--", "sid-a/1"], Some(3)),
+            (&["decisions", "show", "--help"], None),
+            (&["decisions", "content", "write", "--", "s"], None),
+            (&["decisions", "history", "--", "x"], None),
+            (&["decisions", "precedent", "--chain=s"], None),
+            (&["decisions", "attempts", "--in=s"], None),
+            (&["decisions", "chain", "--", "s"], None),
+            (&["decisions", "answer", "--in", "s"], None),
+            (&["session", "list"], None),
+        ];
+        for (args, words) in takes {
+            assert_eq!(takes_deadline(args), words, "{args:?}");
+        }
     }
 
     #[test]

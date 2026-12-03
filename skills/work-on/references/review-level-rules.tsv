@@ -228,6 +228,7 @@ class	engine	skills/coordinate/scripts/template-fingerprint.sh
 class	engine	skills/coordinate/scripts/unit-cost.sh
 class	engine	skills/coordinate/scripts/reconcile-owe.sh
 class	engine	skills/coordinate/scripts/roadmap-status.sh
+class	engine	skills/coordinate/scripts/owed-answer.sh
 
 # Text an agent follows as instructions.
 class	instruction	**/SKILL.md
