@@ -16,3 +16,9 @@ hooks/question-guard_test.sh
 # the contributor's host has. Its suite runs the shirabe on PATH
 # (or SHIRABE_BIN) against throwaway git repositories.
 scripts/shirabe-pre-commit_test.sh
+# The Rust tests named host_shell_, which commit through the
+# installed pre-commit hook or run the rule registry's shell
+# reader. Hosted CI runs them on Linux only; here they reach
+# macOS's bash 3.2. The docker backend's container has only a
+# stub cargo, so there the suite skips.
+scripts/host-shell-cargo_test.sh

@@ -822,6 +822,60 @@ group's units together.
 
 It holds no unit output. Records are not pruned, and `--list` writes none.
 
+## How a sign-off is published
+
+A run posts nothing itself. Its result reaches GitHub when you push the
+commit it tested, through the git `pre-push` hook `shirabe install-hooks`
+installs beside the pre-commit one (an existing `pre-push` hook of another
+origin is left alone and reported, as for pre-commit). The hook runs no test,
+never blocks or fails a push and prints nothing. What it has to say goes to
+`.git/shirabe/local-ci-post.log` (under the repository's git directory),
+which it cuts back to its last 500 lines once it passes 256 KiB.
+
+For each commit a push sends, the hook looks for a record of exactly that
+commit in the two places records are kept: the runner's records directory
+(see "Where a run writes") and the copy a verification run keeps beside its
+result, `verification/<name>/<commit>/local-ci.json` under the same state
+directory. A record counts when its drift check agreed (`agree`), no test
+variable was set, it names the repository the push goes to, and a unit
+passed; the latest such record is used. When there is none, nothing happens.
+When there is one, the hook starts the poster, `shirabe-local-ci-post` in the
+hooks directory (the source is `scripts/local-ci-post.sh`), detached from the
+push, and returns at once.
+
+The poster does nothing unless `gh` and `jq` are on your search path, the gh
+login is authenticated, and GitHub says it can push to the repository the
+record names (the `permissions.push` field of `gh api repos/<owner>/<repo>`). It waits
+up to 60 seconds for the commit to reach GitHub, then posts one commit status
+per unit the record shows `passed`:
+
+| Field | Value |
+|-------|-------|
+| context | `local-ci/<unit id>@<platform>`, the platform `linux` or `macos`: the one the unit's record entry answers for, which for a passed unit is the host the run ran on |
+| state | `success` |
+| description | `def=<map blob> base=<default commit>`, both full hexadecimal object ids, separated by one space |
+
+`base` is the record's `default_commit`, the default branch's commit the run
+merged. `def` is the record's `maps.default_branch`, the blob id of the
+verification map on that commit, from which every passed unit's definition
+was read. The description is at most 138 characters, inside GitHub's limit of
+140, and a reader can split it on the space and the first `=` of each part.
+A record whose default branch had no map gets no status.
+
+A unit that failed, was not run, is not covered on this platform, or whose
+definition the tested commit changes gets nothing: only a pass is signed
+off. A status with the same context and description already on the commit is
+not posted again, so pushing the same commit twice posts once. Every failure
+(gh missing, no push access, the commit not on GitHub within the wait, an API
+error) is written to the log and nothing is retried.
+
+A sign-off belongs to one commit. Amend or rebase it and the new commit has
+no record, so nothing is posted for it until a run tests it.
+
+The statuses are for GitHub's view of the commit. `skills/work-on/scripts/pr-checks.sh`,
+which /work-on reads a pull request's checks through, leaves every
+`local-ci/*` row out of its list.
+
 ## shirabe's seed units
 
 shirabe's map declares ten units, each an entry of
