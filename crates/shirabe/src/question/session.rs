@@ -397,15 +397,15 @@ pub fn call_turn_in(path: &Path, call: &str) -> question_guard::Turn {
 /// at `path`: the turn the person is answering in now. A call from an earlier
 /// turn is a pick the person made before, which they may since have taken
 /// back, so `answer` never records it, even from a turn they typed. False
-/// when the record holds no result for the call or no latest turn.
-pub fn call_in_latest_turn(path: &Path, call: &str) -> bool {
+/// when the record has no latest turn. `None` when the record holds no
+/// result for the call outside a subagent's sidechain: no such call, or one
+/// a subagent made, which koto's own checks refuse by name.
+pub fn call_in_latest_turn(path: &Path, call: &str) -> Option<bool> {
+    let c = answer::call_prompt_id(path, call)?;
     let latest = File::open(path)
         .ok()
         .and_then(|f| latest_turn(BufReader::with_capacity(1 << 16, f)));
-    match (answer::call_prompt_id(path, call), latest) {
-        (Some(c), Some(l)) => c == l,
-        _ => false,
-    }
+    Some(latest.as_deref() == Some(c.as_str()))
 }
 
 /// Whether a person can answer a prompt opened in `turn`: the one rule
@@ -461,8 +461,10 @@ pub enum NotAnswered {
 /// person's, reading the record koto reads (`None` when it can't be found).
 /// The call's turn has to pass [`person_can_answer`], the rule `render`
 /// applies before it prints the prompt, and has to be the record's latest
-/// turn. With no record the turn is unknown: refused in an unattended
-/// session, and left to koto's own checks in any other.
+/// turn. With no record, or no result for the call in the session's own
+/// conversation, the turn is unknown: refused in an unattended session, and
+/// left to koto's own checks in any other, which refuse a call that isn't
+/// there or that a subagent made.
 pub fn answer_verdict(
     record: Option<&Path>,
     call: &str,
@@ -476,7 +478,7 @@ pub fn answer_verdict(
     if !person_can_answer(&turn, mode, dispatch_mode, now_ms) {
         return Err(NotAnswered::NoPerson);
     }
-    if record.is_some_and(|p| !call_in_latest_turn(p, call)) {
+    if record.and_then(|p| call_in_latest_turn(p, call)) == Some(false) {
         return Err(NotAnswered::EarlierTurn);
     }
     Ok(())
@@ -875,6 +877,41 @@ mod tests {
                 answer_verdict(Some(&path), "new", mode, DispatchMode::Unmarked, now()),
                 Ok(()),
                 "{mode:?}"
+            );
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_call_the_record_cant_place_is_left_to_koto_outside_an_unattended_session() {
+        // No result for "gone", and "sub"'s result is in a subagent's
+        // sidechain: neither is placed in a turn. Outside an unattended
+        // session koto's own checks refuse them by name ('call',
+        // 'sidechain'), so answer doesn't call them an earlier turn; in an
+        // unattended session an unplaced turn is still refused.
+        let mut rows = vec![typed("P1", 1), typed("P2", 2)];
+        let mut sub = asks("P2", "sub");
+        sub[1] = sub[1].replace(r#""isSidechain":false"#, r#""isSidechain":true"#);
+        rows.extend(sub);
+        let path = scratch(&rows);
+        for call in ["gone", "sub"] {
+            for mode in [RunMode::Attended, RunMode::Unknown] {
+                assert_eq!(
+                    answer_verdict(Some(&path), call, mode, DispatchMode::Unmarked, now()),
+                    Ok(()),
+                    "{call} {mode:?}"
+                );
+            }
+            assert_eq!(
+                answer_verdict(
+                    Some(&path),
+                    call,
+                    RunMode::Unattended,
+                    DispatchMode::Unmarked,
+                    now()
+                ),
+                Err(NotAnswered::NoPerson),
+                "{call}"
             );
         }
         let _ = std::fs::remove_file(&path);
