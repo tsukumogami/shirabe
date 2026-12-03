@@ -711,6 +711,33 @@ else
 fi
 gh_clean
 
+# with_limit's children never run the caller's EXIT trap. leak-pr removes its
+# temporary directory in an EXIT trap and reads its gh answers from it after
+# each with_limit call; a watchdog killed before it dropped the inherited trap
+# ran that trap and removed the directory, and leak-pr exited 2 (#1925). Many
+# callers at once, each with an instant command, so the kill comes right after
+# the fork on a busy host; every caller's directory must survive every call.
+WL="$T/wl"; mkdir -p "$WL"
+wl_loop() { # wl_loop <n>: prints the number of calls that lost the directory
+    ( . "$SUT"
+      lost=0 i=0
+      while [ $i -lt 50 ]; do
+          d=$(mktemp -d "$WL/d.XXXXXX") || exit 1
+          ( trap 'rm -rf "$d"' EXIT
+            with_limit 5 "$d/out" true
+            [ -d "$d" ] && [ -f "$d/out" ] ) || lost=$((lost + 1))
+          rm -rf "$d"
+          i=$((i + 1))
+      done
+      echo "$lost" ) > "$WL/lost.$1" 2>/dev/null
+}
+n=0; WLP=""
+while [ $n -lt 16 ]; do wl_loop $n & WLP="$WLP $!"; n=$((n + 1)); done
+# shellcheck disable=SC2086 # the pids, one word each
+wait $WLP
+check "with_limit, 800 calls from 16 callers at once: no caller's directory removed by a child" \
+    "$(cat "$WL"/lost.* | awk '{ s += $1 } END { print s + 0 }')/$(ls "$WL"/lost.* | wc -l | tr -d ' ')" "0/16"
+
 # The matching and the stderr discipline, read from the source.
 grep -q 'grep -F -i -q -e "$LEAK_VALUE"' "$SUT" && pass "the leak gates match with grep -F -i -e" \
     || fail "the leak gates don't match as a case-insensitive fixed string"
