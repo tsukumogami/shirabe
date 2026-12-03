@@ -2233,10 +2233,13 @@ place_lookup() {
 # `present` false when its workflow file isn't at HEAD, and null when it is:
 # without the coverage reader the file's jobs can't be read.
 place_twin_files() {
-    local t wf out="[]"
+    local t wf hit out="[]"
     while IFS= read -r t; do
         wf=$(jq -r '.workflow | ltrimstr("./")' <<<"$t") || return 1
-        if git cat-file -e "HEAD:$wf" 2>/dev/null; then
+        # ls-tree prints nothing for a path HEAD doesn't have; a git that
+        # fails says why on stderr and fails the check.
+        hit=$(git ls-tree --name-only HEAD -- "$wf") || return 1
+        if [ "$hit" = "$wf" ]; then
             out=$(jq -c --argjson t "$t" '. + [$t + {present: null}]' <<<"$out") || return 1
         else
             out=$(jq -c --argjson t "$t" '. + [$t + {present: false}]' <<<"$out") || return 1
