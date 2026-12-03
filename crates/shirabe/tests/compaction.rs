@@ -1649,6 +1649,29 @@ fn a_recorded_entry_wins_over_the_anchored_run() {
     );
 }
 
+/// One session driving two runs: its anchor holds both, and the entry its
+/// last `note` wrote names the run being driven. Both hooks follow the entry
+/// and never name the parked run.
+#[test]
+fn a_recorded_entry_names_the_driven_run_when_the_anchor_holds_two() {
+    let fx = Fx::new();
+    fs::write(
+        fx.p("stub/hierarchy"),
+        hierarchy_holding(&[KS, "parked-run"]),
+    )
+    .unwrap();
+    let pc = fx.pre_compact();
+    for want in [KS, "compaction/note.md", SKILL] {
+        assert!(pc.contains(want), "missing {want}: {pc}");
+    }
+    assert!(!pc.contains("parked-run"), "{pc}");
+    let ctx = context_of(&fx.run("re-anchor", "repo"));
+    assert!(
+        ctx.contains(&format!("read --note --session {KS}")) && !ctx.contains("parked-run"),
+        "{ctx}"
+    );
+}
+
 #[test]
 fn a_refused_entry_takes_the_anchored_run_and_prints_none_of_the_entry() {
     let anchor = format!("anchor-{SID}");
