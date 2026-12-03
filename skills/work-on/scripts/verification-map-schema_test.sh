@@ -55,12 +55,21 @@ Q_SCHEMA='.schema == "shirabe-verification-map/v1"'
 # Markdown default named, in that order, with `cargo test --workspace` split
 # in two: the tests not named host_shell_, then those that are. libtest's
 # filter and --skip both match substrings, so the two halves run every test
-# once.
+# once. After them come the build-and-test entries every pull request runs
+# that are short enough to run on every change: each is one entry of the
+# list, and the release build the first of them makes serves the rest.
 Q_DEFAULT='. as $m | [$m.default[] | $m.commands[.].run | join(" ")]
     == ["cargo test --workspace -- --skip host_shell_",
         "cargo test --workspace -- host_shell_",
         "skills/plan/scripts/plan-to-tasks_test.sh",
-        "skills/work-on/scripts/run-cascade_test.sh"]'
+        "skills/work-on/scripts/run-cascade_test.sh",
+        "scripts/run-suites.sh --list scripts/ci/build-and-test.list --only build-and-test@pre-action-hook",
+        "scripts/run-suites.sh --list scripts/ci/build-and-test.list --only build-and-test@question-guard",
+        "scripts/run-suites.sh --list scripts/ci/build-and-test.list --only build-and-test@shirabe-pre-commit",
+        "scripts/run-suites.sh --list scripts/ci/build-and-test.list --only build-and-test@handoff-brief",
+        "scripts/run-suites.sh --list scripts/ci/build-and-test.list --only build-and-test@question-commands",
+        "scripts/run-suites.sh --list scripts/ci/build-and-test.list --only build-and-test@pending",
+        "scripts/run-suites.sh --list scripts/ci/build-and-test.list --only check-rustfmt"]'
 # A skills/** entry exists, and one of its commands runs
 # scripts/check-skill.sh --changed once per changed skill.
 Q_SKILLS='. as $m | [$m.entries[] | select(.paths | index("skills/**"))

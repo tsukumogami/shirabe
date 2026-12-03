@@ -351,6 +351,19 @@ and the latest released shirabe, then the same two. Their ids are the ids of
 `/work-on`'s `cargo-test` and `cargo-test-host-shell` commands, so those
 commands run through this runner.
 
+Sixteen more entries of that list are units with the same env, tools,
+setup-suites inputs and `list_setup`, so the ones a run selects share one
+tree with the cargo units. The
+ones that read `target/release/shirabe` start with the job's own
+`cargo build --release`: the job's release step has already built it there,
+so the hosted run finds the build current, and since this runner runs none
+of the job's steps, the first such unit in the shared tree builds the binary
+for the rest. A unit is `neutral` only where the macOS floor run
+(`macos-floor.yml`) passes the entry's suites with no case skipped, or where
+the entry runs no shell suite and nothing it runs reads the host; each
+unit's `reason` names the floor runs it rests on. The rest are
+`linux-bound`.
+
 ### Which repository
 
 The commit is merged with the default branch of the GitHub repository your
