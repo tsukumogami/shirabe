@@ -28,7 +28,7 @@
 # The suite is an argument so the list entry's command names it, which is
 # how scripts/check-ci-layout.sh knows the entry runs it.
 #
-# Read from the environment, all set by the build-and-test job:
+# Read from the environment, all set by the build-and-test-hosted job:
 #   KOTO_RELEASES, KOTO_PREINDEX_RELEASE  the releases, MAJOR.MINOR.PATCH
 #   SHIRABE_KOTO_PINS  the directory of their binaries, <release>/koto
 #   MINIO_RELEASE, MINIO_SHA256  the MinIO server release and the sha256 of
