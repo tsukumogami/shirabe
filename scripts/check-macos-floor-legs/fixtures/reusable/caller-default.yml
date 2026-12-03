@@ -1,0 +1,9 @@
+# Passes: a pull request job that calls a reusable workflow in this
+# repository and passes no runner, so the callee's default, ubuntu-latest, is
+# the runner.
+name: caller-default
+on:
+  pull_request:
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml

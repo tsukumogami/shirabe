@@ -107,7 +107,7 @@ fi
 
 lint "$FIXTURES/not-macos.yml"
 if [ "$RC" -eq 0 ]; then
-    pass "a Linux-only job, and a macOS job that runs no suite (only names one in a comment), pass"
+    pass "a Linux-only job, and a macOS job on a push that runs no suite (only names one in a comment), pass"
 else
     fail "not-macos fixture (rc=$RC): $OUT"
 fi
@@ -350,8 +350,8 @@ else
     fail "macos-only-plain-bash workflow (rc=$RC): $OUT"
 fi
 
-# The skill-gate exception: check-skill-gate.yml, a job that needs
-# skill-changes, and a skill-changes job that reports `macos`.
+# The skill-gate exception: check-skill-gate.yml, the skill-gate-suites or
+# skill-gate job, needing skill-changes, whose `macos` output is a step's.
 SKILL_GATE="$FIXTURES/skill-gate/check-skill-gate.yml"
 lint "$SKILL_GATE"
 if [ "$RC" -eq 0 ]; then
@@ -363,7 +363,7 @@ fi
 # The same workflow under any other name gets no exception.
 cp "$SKILL_GATE" "$T/check-other.yml"
 lint "$T/check-other.yml"
-if [ "$RC" -eq 1 ] && has "check-other.yml: pull request: job test can run shell suites on macOS"; then
+if [ "$RC" -eq 1 ] && has "check-other.yml: pull request: job skill-gate-suites can run shell suites on macOS"; then
     pass "the skill-gate matrix in another workflow fails"
 else
     fail "skill-gate matrix elsewhere (rc=$RC): $OUT"
@@ -376,7 +376,7 @@ if grep -qF "needs: skill-changes" "$T/no-needs/check-skill-gate.yml"; then
     fail "no-needs workflow: the sed did not drop needs"
 else
     lint "$T/no-needs/check-skill-gate.yml"
-    if [ "$RC" -eq 1 ] && has "pull request: job test can run shell suites on macOS"; then
+    if [ "$RC" -eq 1 ] && has "pull request: job skill-gate-suites can run shell suites on macOS"; then
         pass "the skill-gate matrix on a job that does not need skill-changes fails"
     else
         fail "no-needs workflow (rc=$RC): $OUT"
@@ -390,7 +390,7 @@ if ! grep -qF "      mac: " "$T/no-output/check-skill-gate.yml"; then
     fail "no-output workflow: the sed did not rename the output"
 else
     lint "$T/no-output/check-skill-gate.yml"
-    if [ "$RC" -eq 1 ] && has "pull request: job test can run shell suites on macOS"; then
+    if [ "$RC" -eq 1 ] && has "pull request: job skill-gate-suites can run shell suites on macOS"; then
         pass "the skill-gate matrix with no macos output on skill-changes fails"
     else
         fail "no-output workflow (rc=$RC): $OUT"
@@ -407,6 +407,165 @@ if [ "$RC" -eq 1 ] && has "pull request: the pull_request trigger lacks ready_fo
     pass "the skill-gate exception without ready_for_review in its trigger fails"
 else
     fail "no-ready-gate workflow (rc=$RC): $OUT"
+fi
+
+# The exception covers two jobs by name. A third job in the same workflow,
+# with the same needs and matrix, gets none of it.
+mkdir -p "$T/third-job"
+{ cat "$SKILL_GATE"; sed -n '/^  skill-gate-suites:$/,$p' "$SKILL_GATE" | sed 's/^  skill-gate-suites:$/  extra:/'; } \
+    >"$T/third-job/check-skill-gate.yml"
+if ! grep -qx '  extra:' "$T/third-job/check-skill-gate.yml"; then
+    fail "third-job workflow: the copy did not add the extra job"
+else
+    lint "$T/third-job/check-skill-gate.yml"
+    if [ "$RC" -eq 1 ] && has "pull request: job extra can run shell suites on macOS" \
+        && ! has "job skill-gate-suites"; then
+        pass "the skill-gate matrix on a third job in check-skill-gate.yml fails"
+    else
+        fail "third-job workflow (rc=$RC): $OUT"
+    fi
+fi
+
+# Under any other job name, the one exception job gets none of it either.
+mkdir -p "$T/other-name"
+sed 's/^  skill-gate-suites:$/  test:/' "$SKILL_GATE" >"$T/other-name/check-skill-gate.yml"
+if ! grep -qx '  test:' "$T/other-name/check-skill-gate.yml"; then
+    fail "other-name workflow: the sed did not rename the job"
+else
+    lint "$T/other-name/check-skill-gate.yml"
+    if [ "$RC" -eq 1 ] && has "pull request: job test can run shell suites on macOS"; then
+        pass "the skill-gate matrix on a job not named skill-gate-suites or skill-gate fails"
+    else
+        fail "other-name workflow (rc=$RC): $OUT"
+    fi
+fi
+
+# A `macos` output that is a literal, not a step's output, turns the macOS
+# leg on for every pull request.
+mkdir -p "$T/literal-output"
+sed "s/^      macos: .*/      macos: 'true'/" "$SKILL_GATE" >"$T/literal-output/check-skill-gate.yml"
+if ! grep -qxF "      macos: 'true'" "$T/literal-output/check-skill-gate.yml"; then
+    fail "literal-output workflow: the sed did not set the output"
+else
+    lint "$T/literal-output/check-skill-gate.yml"
+    if [ "$RC" -eq 1 ] && has "pull request: job skill-gate-suites can run shell suites on macOS"; then
+        pass "the skill-gate matrix with a literal macos output on skill-changes fails"
+    else
+        fail "literal-output workflow (rc=$RC): $OUT"
+    fi
+fi
+
+# The output names a step skill-changes doesn't have, so nothing sets it.
+mkdir -p "$T/no-step"
+sed 's/steps\.pick\.outputs\.macos/steps.nope.outputs.macos/' "$SKILL_GATE" >"$T/no-step/check-skill-gate.yml"
+if ! grep -qF "steps.nope.outputs.macos" "$T/no-step/check-skill-gate.yml"; then
+    fail "no-step workflow: the sed did not rename the step"
+else
+    lint "$T/no-step/check-skill-gate.yml"
+    if [ "$RC" -eq 1 ] && has "pull request: job skill-gate-suites can run shell suites on macOS"; then
+        pass "the skill-gate matrix with a macos output from a step skill-changes lacks fails"
+    else
+        fail "no-step workflow (rc=$RC): $OUT"
+    fi
+fi
+
+# -- every job on a pull request, suite or not -----------------------------------
+lint "$FIXTURES/pr-macos-no-suite.yml"
+if [ "$RC" -eq 1 ] && has "pr-macos-no-suite.yml: pull request: job build can run on macOS for a pull request"; then
+    pass "a pull request job on macOS that runs no shell suite fails"
+else
+    fail "pr-macos-no-suite fixture (rc=$RC): $OUT"
+fi
+
+# pull_request_target runs on a pull request as much as pull_request does.
+sed 's/^  pull_request:$/  pull_request_target:/' "$FIXTURES/pr-macos-no-suite.yml" >"$T/pr-target.yml"
+if ! grep -qx '  pull_request_target:' "$T/pr-target.yml"; then
+    fail "pr-target workflow: the sed did not change the trigger"
+else
+    lint "$T/pr-target.yml"
+    if [ "$RC" -eq 1 ] && has "pr-target.yml: pull request: job build can run on macOS for a pull request"; then
+        pass "a pull_request_target job on macOS fails like a pull_request one"
+    else
+        fail "pr-target workflow (rc=$RC): $OUT"
+    fi
+fi
+
+# The push-only condition keeps it off every pull request, suite or not.
+awk '{ print } /^  build:$/ { print "    if: github.event_name != '"'"'pull_request'"'"'" }' \
+    "$FIXTURES/pr-macos-no-suite.yml" >"$T/pr-no-suite-push-only.yml"
+lint "$T/pr-no-suite-push-only.yml"
+if grep -qxF "    if: github.event_name != 'pull_request'" "$T/pr-no-suite-push-only.yml" && [ "$RC" -eq 0 ]; then
+    pass "a macOS job that runs no shell suite, skipped on every pull request run, passes"
+else
+    fail "pr-no-suite-push-only workflow (rc=$RC): $OUT"
+fi
+
+lint "$FIXTURES/pr-macos-include.yml"
+if [ "$RC" -eq 1 ] && has "pr-macos-include.yml: pull request: job build can run on macOS for a pull request"; then
+    pass "a pull request job whose matrix include adds a macOS runner fails"
+else
+    fail "pr-macos-include fixture (rc=$RC): $OUT"
+fi
+
+lint "$FIXTURES/pr-runner-expression.yml"
+if [ "$RC" -eq 1 ] \
+    && has "pr-runner-expression.yml: pull request: job build: can't tell whether its runner can be macOS" \
+    && has 'vars.RUNNER'; then
+    pass "a pull request job whose runner the check can't read fails"
+else
+    fail "pr-runner-expression fixture (rc=$RC): $OUT"
+fi
+
+# A reusable workflow in this repository is read, with the inputs its caller
+# passes and the defaults for the rest.
+lint "$FIXTURES/reusable/caller-default.yml"
+if [ "$RC" -eq 0 ]; then
+    pass "a pull request call to a local reusable workflow on its ubuntu default passes"
+else
+    fail "caller-default fixture (rc=$RC): $OUT"
+fi
+
+lint "$FIXTURES/reusable/caller-macos.yml"
+if [ "$RC" -eq 1 ] && has "caller-macos.yml: pull request: job call can run on macOS for a pull request"; then
+    pass "a pull request call that passes a local reusable workflow a macOS runner fails"
+else
+    fail "caller-macos fixture (rc=$RC): $OUT"
+fi
+
+# A reusable workflow in another repository can't be read here: only one in
+# the checker's list, matched on the whole uses string, passes.
+lint "$FIXTURES/remote-listed.yml"
+if [ "$RC" -eq 0 ]; then
+    pass "a pull request call to a listed remote reusable workflow passes"
+else
+    fail "remote-listed fixture (rc=$RC): $OUT"
+fi
+
+sed 's/check-template-freshness\.yml@main$/check-template-freshness.yml@v1/' "$FIXTURES/remote-listed.yml" >"$T/remote-other-ref.yml"
+if ! grep -qF "check-template-freshness.yml@v1" "$T/remote-other-ref.yml"; then
+    fail "remote-other-ref workflow: the sed did not change the ref"
+else
+    lint "$T/remote-other-ref.yml"
+    if [ "$RC" -eq 1 ] \
+        && has "remote-other-ref.yml: pull request: job call: can't tell whether its runner can be macOS" \
+        && has "LINUX_ONLY_CALLS"; then
+        pass "a pull request call to an unlisted remote reusable workflow fails, naming the list"
+    else
+        fail "remote-other-ref workflow (rc=$RC): $OUT"
+    fi
+fi
+
+awk '{ print } /template-paths:/ { print "      runs-on: macos-latest" }' \
+    "$FIXTURES/remote-listed.yml" >"$T/remote-listed-macos.yml"
+if ! grep -qF "runs-on: macos-latest" "$T/remote-listed-macos.yml"; then
+    fail "remote-listed-macos workflow: the awk did not add the input"
+else
+    lint "$T/remote-listed-macos.yml"
+    if [ "$RC" -eq 1 ] && has "remote-listed-macos.yml: pull request: job call can run on macOS for a pull request"; then
+        pass "a listed remote call passed an input that names macOS fails"
+    else
+        fail "remote-listed-macos workflow (rc=$RC): $OUT"
+    fi
 fi
 
 lint "$FIXTURES/clean.yml" "$FIXTURES/plain-bash.yml"

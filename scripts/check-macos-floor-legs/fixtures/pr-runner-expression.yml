@@ -1,0 +1,13 @@
+# Fails: a runner the check can't read. A repository variable can name any
+# runner, macOS among them, so a pull request job that takes one fails rather
+# than passing unread.
+name: pr-runner-expression
+on:
+  pull_request:
+jobs:
+  build:
+    runs-on: ${{ vars.RUNNER }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: echo build
