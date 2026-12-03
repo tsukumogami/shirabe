@@ -618,9 +618,8 @@ else
     fail "macos-floor.yml's run-name, the watchdog's title or the release check's TITLE_PREFIX changed without the others"
 fi
 
-# The name check is a pattern match rather than a grep here-string: a
-# here-string bash 3.2 can't create reads as no match, and the ! would turn
-# that into a pass.
+# The name check is a pattern match rather than a grep: behind the !, any
+# grep failure, not only a lost match, would turn into a pass.
 suites_block=$(job_block "$FLOOR_YML" suites)
 if [ -n "$suites_block" ] \
     && [[ $'\n'$suites_block != *$'\n    name:'* ]]; then
