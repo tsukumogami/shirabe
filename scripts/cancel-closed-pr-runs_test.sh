@@ -10,7 +10,8 @@
 # scripts/check-macos-floor-setup.sh over its own clean fixtures, where
 # floor-a.yml and floor-b.yml are the floor workflows. Every guard has a case
 # with one run the guard must keep and one run that must still be cancelled,
-# so a guard that dropped everything would fail too. Requires jq, mikefarah
+# so a guard that dropped everything would fail too. Every run is created
+# before the PR closed unless a case gives it a later time. Requires jq, mikefarah
 # yq v4 and python3, like the script.
 #
 # Exit codes:
@@ -76,6 +77,10 @@ OTHER_SHA=3333333333333333333333333333333333333333
 # The PR's head when it closed, which its commits list leaves out (as it does
 # past 250 commits).
 HEAD_SHA=4444444444444444444444444444444444444444
+# When the PR closed, as the event gives it, and when a run is created unless
+# a case says otherwise: before the close.
+CLOSED_AT=2026-12-01T12:00:00Z
+CREATED_AT=2026-12-01T11:00:00Z
 
 N=0
 CASE=""
@@ -91,9 +96,10 @@ fresh() { # a new stub directory in $CASE, holding the PR's two commits
 run_json() {
     local id=$1; shift
     local event=pull_request branch=feature/x path=.github/workflows/floor-a.yml
-    local sha=$PR_SHA prs='[7]' status=queued repo=owner/repo kv
+    local sha=$PR_SHA prs='[7]' status=queued repo=owner/repo created=$CREATED_AT kv
     for kv in "$@"; do
         case "$kv" in
+            created=*) created=${kv#created=} ;;
             event=*) event=${kv#event=} ;;
             branch=*) branch=${kv#branch=} ;;
             path=*) path=${kv#path=} ;;
@@ -105,9 +111,9 @@ run_json() {
     done
     jq -n -c --argjson id "$id" --arg event "$event" --arg branch "$branch" \
         --arg path "$path" --arg sha "$sha" --argjson prs "$prs" \
-        --arg status "$status" --arg repo "$repo" \
+        --arg status "$status" --arg repo "$repo" --arg created "$created" \
         '{id: $id, event: $event, head_branch: $branch, path: $path, head_sha: $sha,
-          status: $status, head_repository: {full_name: $repo},
+          status: $status, created_at: $created, head_repository: {full_name: $repo},
           pull_requests: [$prs[] | {number: .}],
           html_url: "https://github.com/\($repo)/actions/runs/\($id)"}'
 }
@@ -126,6 +132,7 @@ run() { # run [VAR=value...]: the script, over $CASE, with the PR's environment
         CHECK_MACOS_FLOOR_SETUP_DIR="$FIXTURES" \
         GITHUB_REPOSITORY=owner/repo GITHUB_RUN_ID=999 PR_NUMBER=7 \
         PR_HEAD_REF=feature/x PR_HEAD_SHA=$HEAD_SHA PR_HEAD_REPO=owner/repo DEFAULT_BRANCH=main \
+        PR_CLOSED_AT=$CLOSED_AT \
         "$@" bash "$SCRIPT" 2>&1) || RC=$?
 }
 has() { grep -qF -- "$1" <<<"$OUT"; }
@@ -231,6 +238,39 @@ guard "a run whose pull_requests names this PR and another is never cancelled" '
 guard "a run at a commit that isn't this PR's (a reused branch name) is never cancelled" sha=$OTHER_SHA
 guard "a run from another repository's branch of the same name is never cancelled" repo=fork/repo
 guard "a finished run is never cancelled" status=completed
+
+# The close time: a run created before the PR closed is the closed PR's and is
+# cancelled; one created after it belongs to the PR reopened since, and is
+# left alone.
+fresh
+add queued 1 created=2026-12-01T11:59:59Z
+run
+if [ "$RC" -eq 0 ] && [ "$(cancelled)" = "1" ]; then
+    pass "a run created before the close is cancelled"
+else
+    fail "created before the close (rc=$RC, cancelled: $(cancelled)): $OUT"
+fi
+guard "a run created after the close (a pull request closed and at once reopened) is left alone" \
+    created=2026-12-01T12:00:05Z
+guard "a run created at the close's own second is left alone" created=$CLOSED_AT
+
+fresh
+add queued 1
+run PR_CLOSED_AT=
+if [ "$RC" -eq 2 ] && has "PR_CLOSED_AT is not set" && [ ! -f "$CASE/calls" ]; then
+    pass "no close time exits 2 before any API call"
+else
+    fail "no close time (rc=$RC): $OUT"
+fi
+
+fresh
+add queued 1
+run PR_CLOSED_AT=yesterday
+if [ "$RC" -eq 2 ] && has "PR_CLOSED_AT is not a UTC time" && [ ! -f "$CASE/calls" ]; then
+    pass "a close time that isn't a UTC timestamp exits 2 before any API call"
+else
+    fail "bad close time (rc=$RC): $OUT"
+fi
 
 fresh
 add queued 1

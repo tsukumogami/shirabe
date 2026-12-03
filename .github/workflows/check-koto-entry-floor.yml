@@ -6,11 +6,25 @@ name: Check koto entry floor
 # definition. .tsuku.toml tracks the newest koto 0.x rather than pinning a
 # release, so every other workflow runs whatever 0.x is newest, and nothing else
 # would notice shirabe starting to depend on something the minimum release
-# lacks. Each job here installs exactly the minimum -- the version is read from
-# assert-koto-floor.sh -- and runs its share of the check on it: the shared leg
-# the templates' compiles, the decider check (scripts/check-koto-release.sh)
-# and the shared entry suites, one leg per skill its koto-backed suites, and
-# entry-floor-coordinate one slice of /coordinate's engine suites.
+# lacks. The one job here, `entry-floor`, installs exactly the minimum -- the
+# version is read from assert-koto-floor.sh -- and runs the entries of
+# scripts/ci/entry-floor.list on it, in two slices: the templates' compiles,
+# the decider check (scripts/check-koto-release.sh), the shared entry suites,
+# each skill's koto-backed suites, and /coordinate's engine suites in four
+# quarters. From a checkout,
+#
+#   bash scripts/run-suites.sh --list scripts/ci/entry-floor.list
+#
+# runs the same list on the koto on PATH. scripts/lib/suite-run.sh has the
+# runner's rules: up to SUITE_JOBS entries at once, each entry's output whole
+# in its own log group, one `::error title=<entry>::` annotation per failed
+# entry, every entry run whatever the ones before it did, and a table of
+# entry, result and seconds in the job's summary.
+#
+# A pull request starts two jobs from this file, one per slice. Each job's
+# summary lists the entries of its slice; the two together list every entry
+# of the list once, and scripts/check-suite-slices.sh holds the matrix to
+# that shape.
 
 on:
   pull_request:
@@ -45,11 +59,14 @@ on:
       - 'crates/**'
       - '.tsuku.toml'
       - '.github/workflows/check-koto-entry-floor.yml'
-
-env:
-  # `tsuku install` calls the GitHub API; the token
-  # keeps shared runners from hitting the unauthenticated rate limit.
-  GITHUB_TOKEN: ${{ github.token }}
+      # The list, its cost rows, the wrapper every entry runs through, and
+      # the two composite actions the job sets itself up with.
+      - 'scripts/ci/entry-floor.list'
+      - 'scripts/ci/entry-floor.costs'
+      - 'scripts/ci/floor-koto.sh'
+      - 'scripts/ci/floor-koto_test.sh'
+      - '.github/actions/setup-suites/**'
+      - '.github/actions/setup-floor-koto/**'
 
 permissions:
   contents: read
@@ -62,17 +79,30 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # One job per leg, so no job carries the whole list. Every leg, and every
-  # slice of entry-floor-coordinate below, sets up the same floor on its own:
-  # full history, the floor read from assert-koto-floor.sh, exactly that koto
-  # installed and asserted, and shirabe built. fail-fast stays off so one red
-  # leg doesn't cancel the others before they report.
+  # Two slices of one list, so no job carries all of it. The runner keeps
+  # slice SUITE_SLICE of the list's entries, balanced by the cost rows of
+  # scripts/ci/entry-floor.costs (scripts/lib/suite-slice.sh), and the two
+  # together run every entry once. fail-fast stays off so one red slice
+  # doesn't cancel the other before it reports.
+  #
+  # The setup is two composite actions and nothing else that is this job's
+  # own, so another job that runs suites on the floor can use the same two:
+  # setup-suites for jq, the toolchain and the binary, setup-floor-koto for
+  # the koto. No step holds a token but the installs inside the actions; the
+  # suites run without one.
   entry-floor:
     strategy:
       fail-fast: false
       matrix:
-        leg: [shared, scope, execute, deliver, work-on]
+        slice: [1, 2]
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SUITE_SLICE: ${{ matrix.slice }}/2
+      SUITE_SLICE_COSTS: scripts/ci/entry-floor.costs
+      # Four entries at once: the runner has four cores.
+      SUITE_JOBS: "4"
+      SUITE_EVENT: pr
     steps:
       # Full history: coordinate's directive-ceiling_engine_test.sh reads the
       # hub's ceiling at the merge base with the base branch, and fails a pull
@@ -81,234 +111,46 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Read the floor
-        run: |
-          set -euo pipefail
-          floor=$(bash scripts/assert-koto-floor.sh --print-floor)
-          if [ -z "$floor" ]; then
-            echo "cannot read the floor from scripts/assert-koto-floor.sh" >&2
-            exit 1
-          fi
-          echo "koto floor: $floor"
-          echo "KOTO_FLOOR_RELEASE=$floor" >> "$GITHUB_ENV"
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8  # stable
-
-      - name: Cache Cargo
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4.2.3
+      # jq, because the suites skip their engine-backed cases with exit 0
+      # without it; the Rust toolchain and the cargo cache for the build; and
+      # the shirabe binary built from the checkout, on PATH from a directory
+      # outside it, because the scope suites and the preflight entry point
+      # call the validator.
+      - name: Set up jq, the toolchain and shirabe
+        uses: ./.github/actions/setup-suites
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
+          jq: 'true'
+          rust: 'true'
+          cargo-cache: 'true'
+          shirabe: 'true'
 
-      # The scope suites and the preflight entry point call the validator.
-      - name: Build and install shirabe
-        run: |
-          cargo build --release --bin shirabe
-          mkdir -p "$HOME/.floor-bin"
-          install -m 0755 target/release/shirabe "$HOME/.floor-bin/shirabe"
-          echo "$HOME/.floor-bin" >> "$GITHUB_PATH"
-
-      # The suites below skip their engine-backed cases with exit 0 without jq,
-      # so it is installed rather than assumed from the runner image.
-      - name: Install jq
-        run: sudo apt-get install -y jq
-
-      - name: Install tsuku
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
-
-      # Exactly the floor release, not the newest 0.x .tsuku.toml resolves to.
+      # Exactly the floor release, not the newest 0.x .tsuku.toml resolves
+      # to. The action reads the release from assert-koto-floor.sh, installs
+      # it, and fails unless `koto version` reports it.
       - name: Install koto at the floor
-        env:
-          TSUKU_TELEMETRY: "0"
-        run: tsuku install -y "tsukumogami/koto@$KOTO_FLOOR_RELEASE"
+        uses: ./.github/actions/setup-floor-koto
 
-      # The suites below skip with exit 0 without koto, and assert-koto-floor.sh
-      # alone would also accept a newer koto; require the floor exactly.
+      # The line the run's record points at: the floor as
+      # assert-koto-floor.sh prints it, and the koto the suites are about to
+      # run on. scripts/ci/floor-koto.sh fails a hosted run whose koto is any
+      # other release, so this step is red before a suite starts; the suites
+      # skip with exit 0 without koto, and assert-koto-floor.sh alone would
+      # also accept a newer one.
       - name: Assert koto is exactly the floor release
         run: |
           set -euo pipefail
+          command -v jq
           command -v shirabe
-          bash scripts/assert-koto-floor.sh
-          got=$(koto version | head -1 | sed -n 's/^koto v\{0,1\}\([0-9][0-9.]*\).*$/\1/p')
-          echo "koto on PATH: ${got:-unknown}"
-          if [ "$got" != "$KOTO_FLOOR_RELEASE" ]; then
-            echo "koto on PATH is ${got:-unknown}, expected exactly $KOTO_FLOOR_RELEASE" >&2
-            exit 1
-          fi
-
-      - name: Compile every shipped template
-        if: matrix.leg == 'shared'
-        run: |
-          set -euo pipefail
-          for t in skills/scope/koto-templates/scope.md \
-                   skills/execute/koto-templates/execute.md \
-                   skills/execute/koto-templates/execute-coordinated.md \
-                   skills/deliver/koto-templates/deliver.md \
-                   skills/work-on/koto-templates/work-on.md \
-                   skills/coordinate/koto-templates/coordinate.md; do
-            echo "Compiling $t..."
-            koto template compile "$t" >/dev/null
-          done
-
-      # Decider declarations compile on the minimum, and its decider floor rule
-      # refuses an auto answer on a route to a terminal.
-      - name: Check the decider declarations on the minimum
-        if: matrix.leg == 'shared'
-        run: bash scripts/check-koto-release.sh
-
-      # The steps below run their suites through scripts/run-suites.sh, which
-      # runs every suite in the list and fails the step on one that exited
-      # non-zero or printed "command not found", naming it. /coordinate's
-      # run-tests.sh applies the same rule to its own suites.
-      - name: Check the suite runner
-        if: matrix.leg == 'shared'
-        run: bash scripts/run-suites_test.sh
-
-      - name: Run the shared entry and preflight suites
-        if: matrix.leg == 'shared'
-        run: |
-          bash scripts/run-suites.sh \
-            scripts/koto-open_test.sh \
-            scripts/skill-preflight_test.sh \
-            scripts/lib/preflight-probe_test.sh
-
-      - name: Run /scope's koto-backed suites
-        if: matrix.leg == 'scope'
-        run: |
-          bash scripts/run-suites.sh \
-            skills/scope/scripts/scope-substrate_test.sh \
-            skills/scope/scripts/scope-open_test.sh \
-            skills/scope/scripts/run-intake_test.sh \
-            skills/scope/scripts/scope-template_test.sh \
-            skills/scope/scripts/scope-result_test.sh \
-            skills/scope/scripts/publish-scoping-pr_test.sh
-
-      - name: Run /execute's koto-backed suites
-        if: matrix.leg == 'execute'
-        run: |
-          bash scripts/run-suites.sh \
-            skills/execute/scripts/settled-branch-record_test.sh \
-            skills/execute/scripts/execute-template-structure_test.sh \
-            skills/execute/scripts/execute-coordinated-structure_test.sh \
-            skills/execute/scripts/execute-coordinated-engine_test.sh \
-            skills/execute/scripts/execute-open_test.sh \
-            skills/execute/scripts/terminal-retention_test.sh \
-            skills/execute/scripts/drift-facts_test.sh
-
-      - name: Run /deliver's koto-backed suites
-        if: matrix.leg == 'deliver'
-        run: |
-          bash scripts/run-suites.sh \
-            skills/deliver/scripts/deliver-template-structure_test.sh \
-            skills/deliver/scripts/deliver-open-request_test.sh \
-            skills/deliver/scripts/deliver-absent_test.sh \
-            skills/deliver/scripts/deliver-open_test.sh \
-            skills/deliver/scripts/deliver-engine_test.sh \
-            skills/deliver/scripts/deliver-requires_test.sh
-
-      - name: Run /work-on's koto-backed suites
-        if: matrix.leg == 'work-on'
-        run: |
-          bash scripts/run-suites.sh \
-            skills/work-on/scripts/terminal-retention_test.sh \
-            skills/work-on/scripts/ci-monitor-role_test.sh \
-            skills/work-on/scripts/ci-passing-timeout_test.sh \
-            skills/work-on/scripts/retry-clearing_test.sh \
-            skills/work-on/scripts/cascade-chaining_test.sh \
-            skills/work-on/scripts/pre-pr-evidence_test.sh \
-            skills/work-on/scripts/finalization-shape_test.sh \
-            skills/work-on/scripts/check-pre-pr-referents_test.sh \
-            skills/work-on/scripts/record-changed-paths_test.sh \
-            skills/work-on/scripts/has-commits_test.sh \
-            skills/work-on/scripts/check-staleness_test.sh \
-            skills/work-on/scripts/work-on-open_test.sh \
-            skills/work-on/scripts/leg-result_test.sh \
-            skills/work-on/scripts/work-on-requires_test.sh
-
-  # /coordinate's koto-backed suites on the floor, as four slices: run-tests.sh
-  # keeps slice SUITE_SLICE of its engine suites, balanced by check-skill.tsv's
-  # cost rows (scripts/lib/suite-slice.sh), and the four together run every
-  # suite once. A job of its own rather than a sixth leg, so the slice sits in
-  # matrix.slice, where scripts/check-suite-slices.sh holds its shape.
-  entry-floor-coordinate:
-    strategy:
-      fail-fast: false
-      matrix:
-        slice: [1, 2, 3, 4]
-    runs-on: ubuntu-latest
-    env:
-      SUITE_SLICE: ${{ matrix.slice }}/4
-      SUITE_SLICE_COSTS: skills/coordinate/check-skill.tsv
-    steps:
-      # Full history: directive-ceiling_engine_test.sh reads the hub's ceiling
-      # at the merge base with the base branch, and fails a pull request run
-      # that can't.
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Read the floor
-        run: |
-          set -euo pipefail
           floor=$(bash scripts/assert-koto-floor.sh --print-floor)
-          if [ -z "$floor" ]; then
-            echo "cannot read the floor from scripts/assert-koto-floor.sh" >&2
-            exit 1
-          fi
-          echo "koto floor: $floor"
-          echo "KOTO_FLOOR_RELEASE=$floor" >> "$GITHUB_ENV"
+          KOTO_FLOOR_RELEASE="$floor" bash scripts/ci/floor-koto.sh koto version
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8  # stable
+      - name: Run the floor suites
+        id: suites
+        run: bash scripts/run-suites.sh --list scripts/ci/entry-floor.list
 
-      - name: Cache Cargo
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4.2.3
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-
-      - name: Build and install shirabe
-        run: |
-          cargo build --release --bin shirabe
-          mkdir -p "$HOME/.floor-bin"
-          install -m 0755 target/release/shirabe "$HOME/.floor-bin/shirabe"
-          echo "$HOME/.floor-bin" >> "$GITHUB_PATH"
-          # The coordinate suites' stand-in passes `shirabe question` calls to this binary.
-          echo "SHIRABE_BIN=$HOME/.floor-bin/shirabe" >> "$GITHUB_ENV"
-
-      - name: Install jq
-        run: sudo apt-get install -y jq
-
-      - name: Install tsuku
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
-
-      - name: Install koto at the floor
-        env:
-          TSUKU_TELEMETRY: "0"
-        run: tsuku install -y "tsukumogami/koto@$KOTO_FLOOR_RELEASE"
-
-      - name: Assert koto is exactly the floor release
-        run: |
-          set -euo pipefail
-          command -v shirabe
-          bash scripts/assert-koto-floor.sh
-          got=$(koto version | head -1 | sed -n 's/^koto v\{0,1\}\([0-9][0-9.]*\).*$/\1/p')
-          echo "koto on PATH: ${got:-unknown}"
-          if [ "$got" != "$KOTO_FLOOR_RELEASE" ]; then
-            echo "koto on PATH is ${got:-unknown}, expected exactly $KOTO_FLOOR_RELEASE" >&2
-            exit 1
-          fi
-
-      - name: Run /coordinate's koto-backed suites
-        run: bash skills/coordinate/scripts/run-tests.sh --engine
+      # A setup step failed, so the runner step was skipped and no suite
+      # started. A failure of the runner step itself is a suite's, and its
+      # own summary and annotations already say which.
+      - name: Report every suite as not run
+        if: failure() && steps.suites.outcome == 'skipped'
+        run: bash scripts/run-suites.sh --list scripts/ci/entry-floor.list --report-not-run

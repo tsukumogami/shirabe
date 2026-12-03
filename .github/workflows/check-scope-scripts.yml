@@ -1,14 +1,25 @@
 name: Check scope scripts
 
+# The scope suite's macOS leg alone. On Linux /scope's suites run in the skill
+# gate (the skill-gate-suites job of check-skill-gate.yml), which selects
+# /scope on the paths below (scripts/ci/skill-paths.tsv), with koto and the
+# checkout's shirabe on PATH, so the suites that drive real sessions against
+# the shipped template can't skip there. What this workflow's jobs ran on
+# Linux that is not one of /scope's suites is in the suite lists: the
+# hop-completion predicate and the document check
+# (test-hop-complete) and the document criteria step's sessions
+# (test-scope-substrate@doc-criteria) in scripts/ci/build-and-test.list, and
+# the path shape shared with the validator (test-scope-scripts@path-shape) in
+# scripts/ci/static-checks.list.
+
 on:
   # The two paths lists below must match; edit both together.
   pull_request:
-    # ready_for_review starts a Linux-only run like any other pull request event.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'skills/scope/scripts/**'
-      # test-scope-substrate drives real sessions against the shipped template,
-      # so a change to the template is a change to what that job asserts. The
+      # The substrate suite drives real sessions against the shipped template,
+      # so a change to the template is a change to what it asserts. The
       # filter omitted it once and #340 added the branch_check state without the
       # suite ever running: the walk then stopped at the initial state, and the
       # breakage surfaced only on the next PR that happened to touch a script.
@@ -32,7 +43,7 @@ on:
       - 'crates/shirabe-validate/src/frontmatter.rs'
       - 'crates/shirabe/src/main.rs'
       - '.github/workflows/check-scope-scripts.yml'
-      # The macOS leg reaches bash 3.2 through the runner, which reads this
+      # The job reaches bash 3.2 through the runner, which reads this
       # suite's scripts from its list, so a change to either has to re-run it.
       - 'scripts/check-bash-floor.sh'
       - 'scripts/bash-floor/scope.list'
@@ -55,7 +66,6 @@ on:
       # The startable and publish suites run /execute's hostile-title step
       # plan through their scripts.
       - 'skills/execute/scripts/testdata/PLAN-v2-hostile.md'
-      # The substrate job runs the newest koto 0.x, checked against the floor.
       - '.tsuku.toml'
       - 'scripts/assert-koto-floor.sh'
       # check-hop-document.sh sources these two libraries, prints findings under
@@ -123,7 +133,6 @@ on:
       - 'scripts/skill-session.sh'
       - 'koto-templates/skill-session.md'
       - 'skills/plan/scripts/resolve-split-mode.sh'
-      # decide_first's gates and arrival run /work-on's decide-first-gate.sh.
       - 'skills/work-on/scripts/decide-first-gate.sh'
       - 'skills/execute/scripts/owned-pr.sh'
       - 'skills/execute/scripts/run-id.sh'
@@ -147,7 +156,6 @@ on:
       - 'scripts/review-events_test.sh'
       - 'scripts/lib/review-verdicts.sh'
       - 'scripts/doc-check-wiring_test.sh'
-      # The criteria step, its suites and what they read.
       - 'scripts/doc-criteria.sh'
       - 'scripts/doc-criteria_test.sh'
       - 'scripts/doc-criteria-wiring_test.sh'
@@ -155,7 +163,6 @@ on:
       - 'scripts/fixtures/doc-criteria/**'
       - 'koto-templates/doc-criteria/**'
       - 'references/doc-criteria.json'
-      # The wiring suite reads every document skill's phase files.
       - 'skills/*/references/phases/**'
       - 'koto-templates/skill-session.md'
       - 'scripts/doc-shadow-check.sh'
@@ -167,8 +174,8 @@ on:
       - 'scripts/doc-corpus-check_test.sh'
 
 env:
-  # `tsuku install` calls the GitHub API; the token
-  # keeps shared runners from hitting the unauthenticated rate limit.
+  # Kept from the workflow's Linux jobs, whose `tsuku install` called the
+  # GitHub API; macos-floor.yml's daily run copies this job's environment.
   GITHUB_TOKEN: ${{ github.token }}
 
 # A newer push to the same pull request supersedes this run, so it is
@@ -181,208 +188,23 @@ concurrency:
 
 jobs:
   test-scope-scripts:
-    strategy:
-      matrix:
-        # No macOS leg on any pull request run, draft or ready: hosted macOS
-        # runners are scarce, so macOS runs after merge, on the push to main
-        # where this workflow has one and in macos-floor.yml before a release.
-        # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
-    runs-on: ${{ matrix.os }}
+    # macOS only, and never on a pull request: hosted macOS runners are
+    # scarce, so macOS runs after merge, on the push to main and in
+    # macos-floor.yml before a release.
+    # scripts/check-macos-floor-legs.sh holds the one copy of this line.
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
-      # The next three steps run under Linux's own bash 5; the macOS leg runs
-      # the same scripts on the bash 3.2 floor in the step after them, through
-      # the `scope` suite. A harness added to one of these steps belongs in
-      # that suite too; scripts/check-macos-floor-legs.sh fails the job if not.
-      #
-      # check-citations.sh uses only POSIX-ish bash plus git grep pathspecs, so
-      # it runs on macOS's bash 3.2 without the newer-bash install the plan
-      # scripts need; the macOS floor step keeps that true.
-      - name: Run check-citations tests (Linux)
-        if: runner.os == 'Linux'
-        run: bash skills/scope/scripts/check-citations_test.sh
-
-      # intake's scripts and the /plan hop's consistency check need bash, git
-      # and jq only, so they run here and on the macOS floor.
-      # run-intake_test.sh and scope-template_test.sh skip their koto cases
-      # here; the substrate job below runs them with koto installed.
-      - name: Run intake and plan-mode script tests (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          bash skills/scope/scripts/resolve-intent_test.sh
-          bash skills/scope/scripts/check-recorded-intent_test.sh
-          bash skills/scope/scripts/check-upstream_test.sh
-          bash skills/scope/scripts/check-plan-mode_test.sh
-          bash skills/scope/scripts/run-intake_test.sh
-          bash skills/scope/scripts/scope-template_test.sh
-
-      # Resume routing, the publish step, the exit records, and the printed
-      # exit block. A gh stub and a local bare origin stand in for GitHub;
-      # the coordinated-body case skips without shirabe, which the substrate
-      # job below has.
-      - name: Run resume, publish, and exit script tests (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          bash skills/scope/scripts/resume-probe_test.sh
-          bash skills/scope/scripts/startable-issues_test.sh
-          bash skills/scope/scripts/record-executed-report_test.sh
-          bash skills/scope/scripts/record-scope-exit_test.sh
-          bash skills/scope/scripts/publish-scoping-pr_test.sh
-          bash skills/scope/scripts/print-scope-exit_test.sh
-
-      # The macOS leg is the floor check, so it goes through the runner: a bare
-      # `bash` on a macOS runner is Homebrew's bash 5, and only /bin/bash is
-      # 3.2 (shirabe#416). The runner refuses a /bin/bash that is not 3.2, logs
+      # The floor check, so it goes through the runner: a bare `bash` on a
+      # macOS runner is Homebrew's bash 5, and only /bin/bash is 3.2
+      # (shirabe#416). The runner refuses a /bin/bash that is not 3.2, logs
       # the version it ran on, and keeps a nested `bash` on 3.2 as well. The
-      # scripts it runs are the `scope` suite in scripts/check-bash-floor.sh,
-      # the same ones the three steps above run on Linux.
+      # scripts it runs are the `scope` suite in scripts/check-bash-floor.sh:
+      # the citation check, intake's scripts and the /plan hop's consistency
+      # check, resume routing, the publish step and the exit records, and the
+      # stub cases of the document check's suites. They need bash, git and jq
+      # only; the cases that need koto or shirabe skip here and run on Linux.
       - name: Run scope script tests on the bash 3.2 floor (macOS, system bash)
-        if: runner.os == 'macOS'
         run: scripts/check-bash-floor.sh --backend system scope
-
-      # The document-path shape has one owner and two readers: this script
-      # (the gate, the only site that can stop a deletion) and the validator's
-      # FC18 (the backstop). Neither substitutes for the other, so the string
-      # is shared rather than the behaviour -- and a grep keeps the copies
-      # honest, which is
-      # strictly more than the contribution-heading table can have, since a
-      # table of headings is not a single string.
-      - name: Assert the path shape matches its owner in formats.rs
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          owner=$(sed -n 's/.*r"\(\^docs\/(briefs|prds|designs)[^"]*\)".*/\1/p' \
-            crates/shirabe-validate/src/formats.rs | head -1)
-          if [ -z "$owner" ]; then
-            echo "could not read ABSORBED_ENTRY_PATTERN from formats.rs" >&2
-            exit 1
-          fi
-          # The script's copy admits PLAN as well, because the survivor at the
-          # terminal hop is one; everything else must match character for
-          # character.
-          expected="${owner/(briefs|prds|designs)/(briefs|prds|designs|plans)}"
-          expected="${expected/(BRIEF|PRD|DESIGN)/(BRIEF|PRD|DESIGN|PLAN)}"
-          actual=$(sed -n "s/^readonly DOC_PATH_RE='\(.*\)'$/\1/p" \
-            skills/scope/scripts/check-citations.sh)
-          if [ "$actual" != "$expected" ]; then
-            echo "path shape drifted between formats.rs and check-citations.sh" >&2
-            echo "  formats.rs (widened): $expected" >&2
-            echo "  check-citations.sh:   $actual" >&2
-            exit 1
-          fi
-          echo "path shape agrees"
-
-  # The hop-completion predicate decides whether a chain hop landed, and it is
-  # the only site that can stop a document being deleted as absorbed. Seven
-  # defeats have been found in it; each one is a fixture in its suite, so the
-  # suite regressing is the defeat returning. That suite runs on Linux only,
-  # against the real binary rather than a stub: the predicate reimplements
-  # the validator's frontmatter splitter, so the fixtures ask "do these two
-  # parsers still agree" against whatever the validator does today.
-  #
-  # It is the test-hop-complete entry of scripts/ci/build-and-test.list, which
-  # the build-and-test job runs against the binary it builds, together with
-  # the document gate's real-validator cases (SCOPE_GATE_REQUIRE_SHIRABE=1),
-  # the document check and its event recorder, the review-events and
-  # doc-shadow-check recorders, and the doc-check wiring suite. The macOS leg
-  # above runs the stub cases of those suites on the bash 3.2 floor, in the
-  # `scope` suite.
-
-  # Drives real koto sessions against the shipped template. This is the job that
-  # asserts the thing the whole feature is for: a run cannot reach the full-run
-  # terminal by claiming it walked the chain. It also asserts the legitimate
-  # paths reach it, without which every refusal here would be satisfied by a
-  # gate that refuses unconditionally.
-  test-scope-substrate:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8  # stable
-
-      - name: Cache Cargo
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4.2.3
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-
-      - name: Build and install shirabe
-        run: |
-          cargo build --release --bin shirabe
-          mkdir -p "$HOME/.scope-bin"
-          install -m 0755 target/release/shirabe "$HOME/.scope-bin/shirabe"
-          echo "$HOME/.scope-bin" >> "$GITHUB_PATH"
-
-      - name: Install tsuku
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
-
-      - name: Install koto
-        env:
-          TSUKU_TELEMETRY: "0"
-        run: tsuku install -y
-
-      # The suite SKIPS with exit 0 when koto or shirabe is missing, which is
-      # right for a developer and wrong for CI: a skip here would report green
-      # having asserted nothing. Both binaries are installed above, so assert
-      # they are actually present and fail the job if not.
-      # assert-koto-floor.sh also fails when koto is older than shirabe's
-      # floor, so the sessions never run on a koto shirabe does not support.
-      - name: Assert both binaries are present
-        run: |
-          command -v shirabe
-          command -v koto
-          bash scripts/assert-koto-floor.sh
-
-      - name: Run scope substrate sessions
-        run: bash skills/scope/scripts/scope-substrate_test.sh
-
-      # The criteria step against the same koto, with a loopback stub decider:
-      # its child sessions, deadline, pins and fixed lines, and the five
-      # juries' runs with the step and without it.
-      - name: Run the document criteria step sessions
-        run: |
-          bash scripts/doc-criteria_test.sh
-          bash scripts/doc-criteria-wiring_test.sh
-
-      # The document gates' escalation and named exit, through real sessions:
-      # koto's own failure count drives what each gate prints, so the ladder
-      # can only be shown against a real store.
-      - name: Run the document gates' escalation sessions
-        run: bash skills/scope/scripts/scope-check-exit_test.sh
-
-      # The entry and intake against the same koto: every argument
-      # refusal, the leg records, attach and mismatch, and intake routing each
-      # verdict to its terminal. TMPDIR is /tmp here, so PLUGIN_ROOT is a path
-      # koto admits and the shipped template runs unmodified.
-      - name: Run scope entry and intake sessions
-        run: |
-          bash skills/scope/scripts/scope-open_test.sh
-          bash skills/scope/scripts/run-intake_test.sh
-          bash skills/scope/scripts/scope-template_test.sh
-
-      # decide_first's routes against the compiled template, and every other
-      # state against the merge-base with the base branch; the suite fetches
-      # that one ref itself, since this checkout is one commit deep.
-      - name: Run decide-first routes
-        run: bash skills/scope/scripts/decide-first-routes_test.sh
-
-      # The probe's Slot 6 reads the children's sessions; the Linux job above
-      # skips those cases without koto, so they run here against the real one.
-      - name: Run the resume probe against real child sessions
-        run: bash skills/scope/scripts/resume-probe_test.sh
-
-      # Every terminal's result through real sessions: the executed report
-      # (also through a request leg), the plan-active refusal, republish, the
-      # intent_declared split, and a failed publish with its retry.
-      - name: Run scope result sessions
-        run: |
-          bash skills/scope/scripts/scope-result_test.sh
-          bash skills/scope/scripts/publish-scoping-pr_test.sh

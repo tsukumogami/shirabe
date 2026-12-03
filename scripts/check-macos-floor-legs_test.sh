@@ -236,6 +236,120 @@ else
     fail "push-only-fixed-runner workflow (rc=$RC): $OUT"
 fi
 
+# The floor-only matrix drops macOS on pull requests and pushes alike, so
+# macos-floor.yml alone runs the leg; it needs no types either.
+FLOOR_ONLY_MATRIX="\${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'push') \&\& '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}"
+sed "s/^        os: .*/        os: $FLOOR_ONLY_MATRIX/" "$FIXTURES/push-only.yml" >"$T/floor-only.yml"
+lint "$T/floor-only.yml"
+if grep -qF "github.event_name == 'push')" "$T/floor-only.yml" && [ "$RC" -eq 0 ]; then
+    pass "a matrix that drops macOS on every pull_request and push run passes, with no types listed"
+else
+    fail "floor-only workflow (rc=$RC): $OUT"
+fi
+
+# -- a job that runs on macOS alone ------------------------------------------------
+# Its only suite line is the floor call, and it takes its runner outright, so
+# what the matrix rule held is held by the job-level condition instead.
+MO="$FIXTURES/macos-only.yml"
+lint "$MO"
+if [ "$RC" -eq 0 ]; then
+    pass "a macOS-only job skipped on every pull request run passes"
+else
+    fail "macos-only fixture (rc=$RC): $OUT"
+fi
+
+# The old defect, in the new shape: no condition, so a pull request holds a
+# macOS runner.
+grep -v '^    if: ' "$MO" >"$T/macos-only-no-if.yml"
+lint "$T/macos-only-no-if.yml"
+if ! grep -q '^    if: ' "$T/macos-only-no-if.yml" && [ "$RC" -eq 1 ] \
+    && has "macos-only-no-if.yml: pull request: job test can run shell suites on macOS for a pull request" \
+    && has "if: github.event_name != 'pull_request'"; then
+    pass "a macOS-only job with no job-level condition fails, naming the condition to give it"
+else
+    fail "macos-only-no-if workflow (rc=$RC): $OUT"
+fi
+
+# A condition that is none of the accepted ones: here one a draft passes.
+sed "s/^    if: .*/    if: github.event_name != 'pull_request' || github.event.pull_request.draft/" "$MO" >"$T/macos-only-weak-if.yml"
+lint "$T/macos-only-weak-if.yml"
+if grep -qF "|| github.event.pull_request.draft" "$T/macos-only-weak-if.yml" && [ "$RC" -eq 1 ] \
+    && has "macos-only-weak-if.yml: pull request: job test can run shell suites on macOS for a pull request"; then
+    pass "a macOS-only job whose condition a draft passes fails"
+else
+    fail "macos-only-weak-if workflow (rc=$RC): $OUT"
+fi
+
+# The draft condition keeps the job on a ready pull request, which no
+# macOS-only job may do.
+sed "s/^    if: .*/    if: github.event_name != 'pull_request' || !github.event.pull_request.draft/" "$MO" >"$T/macos-only-draft-if.yml"
+lint "$T/macos-only-draft-if.yml"
+if grep -qF "|| !github.event.pull_request.draft" "$T/macos-only-draft-if.yml" && [ "$RC" -eq 1 ] \
+    && has "macos-only-draft-if.yml: pull request: job test can run shell suites on macOS for a pull request"; then
+    pass "a macOS-only job skipped only while the pull request is a draft fails"
+else
+    fail "draft-if workflow (rc=$RC): $OUT"
+fi
+
+# The push-only condition has no leg for ready_for_review to restart.
+sed -e "s/^    if: .*/    if: github.event_name != 'pull_request'/" -e "s/, ready_for_review//" "$MO" >"$T/macos-only-push.yml"
+lint "$T/macos-only-push.yml"
+if grep -qxF "    if: github.event_name != 'pull_request'" "$T/macos-only-push.yml" && [ "$RC" -eq 0 ]; then
+    pass "a macOS-only job skipped on every pull request run passes, whatever the types"
+else
+    fail "macos-only-push workflow (rc=$RC): $OUT"
+fi
+
+# The floor-only condition skips it on pull requests and pushes alike.
+sed -e "s/^    if: .*/    if: github.event_name != 'pull_request' \&\& github.event_name != 'push'/" -e "s/, ready_for_review//" "$MO" >"$T/macos-only-floor.yml"
+lint "$T/macos-only-floor.yml"
+if grep -qxF "    if: github.event_name != 'pull_request' && github.event_name != 'push'" "$T/macos-only-floor.yml" \
+    && [ "$RC" -eq 0 ]; then
+    pass "a macOS-only job skipped on every pull request and push run passes, whatever the types"
+else
+    fail "macos-only-floor workflow (rc=$RC): $OUT"
+fi
+
+# The condition on a job that still has an `os` matrix is not the shape: the
+# matrix decides the runner, and a fixed runner beside it is the old defect.
+awk '{ print } /^    if: / { print "    strategy:"; print "      matrix:"; print "        os: [macos-latest]" }' "$MO" >"$T/macos-only-os-matrix.yml"
+lint "$T/macos-only-os-matrix.yml"
+if grep -q '^        os: ' "$T/macos-only-os-matrix.yml" && [ "$RC" -eq 1 ] \
+    && has "macos-only-os-matrix.yml: pull request: job test can run shell suites on macOS"; then
+    pass "a job with the condition and an os matrix of its own fails"
+else
+    fail "macos-only-os-matrix workflow (rc=$RC): $OUT"
+fi
+
+# A runner other than macos-latest named outright is not the shape either.
+sed 's/^    runs-on: macos-latest/    runs-on: macos-15-xlarge/' "$MO" >"$T/macos-only-other-runner.yml"
+lint "$T/macos-only-other-runner.yml"
+if [ "$RC" -eq 1 ] && has "macos-only-other-runner.yml: pull request: job test can run shell suites on macOS"; then
+    pass "a macOS-only job on a runner other than macos-latest fails"
+else
+    fail "macos-only-other-runner workflow (rc=$RC): $OUT"
+fi
+
+# With its floor call alone, the job is still a suite job: no concurrency
+# block fails, as it does for a job with Linux steps.
+awk '/^concurrency:/ { skip = 2; next } skip > 0 { skip--; next } { print }' "$MO" >"$T/macos-only-no-concurrency.yml"
+lint "$T/macos-only-no-concurrency.yml"
+if ! grep -q '^concurrency:' "$T/macos-only-no-concurrency.yml" && [ "$RC" -eq 1 ] \
+    && has "macos-only-no-concurrency.yml: concurrency: the workflow runs shell suites on macOS (job test)"; then
+    pass "a macOS-only job in a workflow without the concurrency block fails"
+else
+    fail "macos-only-no-concurrency workflow (rc=$RC): $OUT"
+fi
+
+# A floor script outside the floor runner is caught in this shape too.
+awk '{ print } /check-bash-floor.sh --backend system demo/ { print "      - name: Run one more"; print "        run: bash skills/demo/scripts/one_test.sh" }' "$MO" >"$T/macos-only-plain-bash.yml"
+lint "$T/macos-only-plain-bash.yml"
+if [ "$RC" -eq 1 ] && has "macos-only-plain-bash.yml: job test: step \"Run one more\": bash skills/demo/scripts/one_test.sh"; then
+    pass "a macOS-only job that runs a suite with plain bash fails"
+else
+    fail "macos-only-plain-bash workflow (rc=$RC): $OUT"
+fi
+
 # The skill-gate exception: check-skill-gate.yml, a job that needs
 # skill-changes, and a skill-changes job that reports `macos`.
 SKILL_GATE="$FIXTURES/skill-gate/check-skill-gate.yml"

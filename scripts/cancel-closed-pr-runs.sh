@@ -28,6 +28,11 @@
 #     push replaced isn't in it; those runs are left alone, which is the safe
 #     side, and the cancel-in-progress groups cancel a replaced head's runs on
 #     the push that replaces it;
+#   - it was created before the PR closed (PR_CLOSED_AT, the event's
+#     closed_at). A PR closed and at once reopened starts new runs on the same
+#     branch and commits, and those belong to the reopened PR: a run created at
+#     the close's second or later is left alone, and so is a run the API
+#     lists with no creation time, the safe side;
 #   - it is not this run.
 #
 # A fork PR's token is read-only, so for a head repository other than this one
@@ -49,6 +54,8 @@
 #   PR_NUMBER           the closed PR's number
 #   PR_HEAD_REF         its head branch
 #   PR_HEAD_SHA         its head commit when it closed
+#   PR_CLOSED_AT        when it closed, as the event gives it
+#                       (YYYY-MM-DDTHH:MM:SSZ)
 #   PR_HEAD_REPO        its head repository, owner/repo; empty when the fork
 #                       it came from was deleted
 #   DEFAULT_BRANCH      the repository's default branch
@@ -74,9 +81,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 die() { echo "cancel-closed-pr-runs: $*" >&2; exit 2; }
 
-for var in GITHUB_REPOSITORY GITHUB_RUN_ID PR_NUMBER PR_HEAD_REF PR_HEAD_SHA DEFAULT_BRANCH; do
+for var in GITHUB_REPOSITORY GITHUB_RUN_ID PR_NUMBER PR_HEAD_REF PR_HEAD_SHA PR_CLOSED_AT DEFAULT_BRANCH; do
     [ -n "${!var:-}" ] || die "$var is not set"
 done
+[[ "$PR_CLOSED_AT" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
+    || die "PR_CLOSED_AT is not a UTC time (YYYY-MM-DDTHH:MM:SSZ): $PR_CLOSED_AT"
 case "$PR_NUMBER" in ''|*[!0-9]*) die "PR_NUMBER is not a number: $PR_NUMBER" ;; esac
 case "$GITHUB_RUN_ID" in ''|*[!0-9]*) die "GITHUB_RUN_ID is not a number: $GITHUB_RUN_ID" ;; esac
 case "$PR_HEAD_SHA" in *[!0-9a-f]*) die "PR_HEAD_SHA is not a commit: $PR_HEAD_SHA" ;; esac
@@ -138,9 +147,11 @@ done
 if ! jq -s -c \
     --arg ref "$PR_HEAD_REF" --arg repo "$GITHUB_REPOSITORY" --arg default "$DEFAULT_BRANCH" \
     --argjson pr "$PR_NUMBER" --argjson self "$GITHUB_RUN_ID" \
-    --argjson workflows "$workflows" \
+    --argjson workflows "$workflows" --arg closed "$PR_CLOSED_AT" \
     --rawfile shas "$T/shas" '
-    ($shas | split("\n") | map(select(. != ""))) as $commits
+    def ts: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
+    ($closed | ts) as $closed_at
+    | ($shas | split("\n") | map(select(. != ""))) as $commits
     | unique_by(.id)[]
     | select(.status != "completed")
     | select(.event == "pull_request")
@@ -150,6 +161,7 @@ if ! jq -s -c \
     | select(.path != ".github/workflows/macos-floor.yml")
     | select([.pull_requests[]?.number] | all(. == $pr))
     | select(.head_sha as $s | any($commits[]; . == $s))
+    | select(((.created_at // "") != "") and ((.created_at | ts) < $closed_at))
     | select(.id != $self)
     | {id, path, status, head_sha, html_url}' "$T/runs" >"$T/cancel"; then
     echo "cancel-closed-pr-runs: could not read the runs listed" >&2

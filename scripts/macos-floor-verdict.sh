@@ -24,6 +24,19 @@
 #   not run  anything else: never given a runner, cancelled before the
 #            timeout, skipped or unfinished
 #
+# The suites that take under two minutes run together in one job, named
+# "macOS floor (folded)". Its suites are the ones the suites job's notice
+# annotation titled "macOS floor: folded" lists, and the job's result, by the
+# same rule, is each one's: passed, or not run. When the job failed, a suite
+# is failed when the job's error annotation titled
+# "bash 3.2 floor: failed suites" names it (scripts/check-bash-floor.sh
+# writes that one annotation, naming every failed suite, so GitHub's ten
+# error annotations per step never crowd one out) and passed otherwise; a
+# failed job whose annotation names none of its suites, or that has none (its
+# setup failed, or it timed out), fails them all.
+# When the suites job left no list, the folded job counts as one suite named
+# `folded`, unless it was skipped, which folds nothing.
+#
 # It prints four lines and nothing else on stdout:
 #
 #   verdict=<green|red|none>
@@ -36,7 +49,9 @@
 # else is none, and a failed suite is still listed under failed= beside the
 # suites not run. A suite that was not run is never listed under failed=.
 #
-# Read-only: it makes two GET calls and writes nothing.
+# Read-only: it makes two GET calls, and up to two more for the annotations
+# of the suites job and the folded job when the run has a folded job, and
+# writes nothing.
 #
 # Usage: scripts/macos-floor-verdict.sh <run-id>
 #
@@ -57,6 +72,12 @@ die() { echo "macos-floor-verdict: $*" >&2; exit 2; }
 
 JOB_PREFIX="macOS floor: "
 TIMEOUT_SECONDS=5400
+# The folded job, the suites job's annotation listing its suites, and the
+# title of the annotation scripts/check-bash-floor.sh writes naming the
+# failed suites. macos-floor.yml writes the first two.
+FOLDED_JOB="macOS floor (folded)"
+FOLD_TITLE="macOS floor: folded"
+FAILED_TITLE="bash 3.2 floor: failed suites"
 
 [ "$#" -eq 1 ] || die "usage: macos-floor-verdict.sh <run-id>"
 RUN=$1
@@ -78,7 +99,9 @@ attempt=$(gh api -X GET "repos/$R/actions/runs/$RUN" --jq '.run_attempt') \
     || die "could not read run $RUN"
 case "$attempt" in ''|*[!0-9]*) die "run $RUN has no attempt number: $attempt" ;; esac
 
-if ! jq -r -s --arg prefix "$JOB_PREFIX" --argjson timeout "$TIMEOUT_SECONDS" '
+# The rule for one job's result, shared by the folded job's read and the
+# verdict below.
+RESULT_DEFS='
     def ts: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
     def ran_seconds:
       if ((.started_at // "") == "") or ((.completed_at // "") == "") then 0
@@ -89,10 +112,67 @@ if ! jq -r -s --arg prefix "$JOB_PREFIX" --argjson timeout "$TIMEOUT_SECONDS" '
       elif .conclusion == "failure" or .conclusion == "timed_out" then "failed"
       elif .conclusion == "cancelled" and ((.runner_name // "") != "")
            and ran_seconds >= $timeout then "failed"
-      else "not_run" end;
+      else "not_run" end;'
+
+# annotations <job id> <jq filter> <out>: the job's check-run annotations,
+# every page, through the filter.
+annotations() {
+    gh api --paginate -X GET "repos/$R/check-runs/$1/annotations" -f per_page=100 \
+        --jq ".[] | $2" >"$3"
+}
+
+# The folded job's suites, one {suite, result} per line.
+: >"$T/fold"
+folded_job=$(jq -c -s --arg name "$FOLDED_JOB" --argjson timeout "$TIMEOUT_SECONDS" "$RESULT_DEFS"'
+    [.[] | select(.name == $name)] | last
+    | if . == null then empty else {id, conclusion, result: result} end
+    ' "$T/jobs") || die "could not read the jobs listed for run $RUN"
+if [ -n "$folded_job" ]; then
+    fold_result=$(jq -r '.result' <<<"$folded_job")
+    suites_id=$(jq -r -s '[.[] | select(.name == "suites")] | last | .id // empty' "$T/jobs") \
+        || die "could not read the jobs listed for run $RUN"
+    fold_list=""
+    if [ -n "$suites_id" ]; then
+        annotations "$suites_id" \
+            "select(.annotation_level == \"notice\" and .title == \"$FOLD_TITLE\") | .message" \
+            "$T/fold-list" || die "could not read the annotations of run $RUN's suites job"
+        fold_list=$(tail -n 1 "$T/fold-list")
+    fi
+    if [ -z "$fold_list" ]; then
+        # A job skipped with no list folded nothing: the run has no short
+        # suites, or its suites job failed, which the verdict reads apart.
+        if [ "$(jq -r '.conclusion' <<<"$folded_job")" = skipped ]; then
+            fold_list=""
+        else
+            fold_list=folded
+        fi
+    fi
+    : >"$T/fold-failed"
+    if [ "$fold_result" = failed ] && [ -n "$fold_list" ]; then
+        # The failed suites the annotation names, one per line.
+        annotations "$(jq -r '.id' <<<"$folded_job")" \
+            "select(.annotation_level == \"failure\" and .title == \"$FAILED_TITLE\") | .message | split(\" \")[] | select(. != \"\")" \
+            "$T/fold-failed" || die "could not read the annotations of run $RUN's folded job"
+    fi
+    named=0
+    for s in $fold_list; do
+        grep -qxF "$s" "$T/fold-failed" && named=1
+    done
+    for s in $fold_list; do
+        r=$fold_result
+        if [ "$fold_result" = failed ] && [ "$named" = 1 ] \
+            && ! grep -qxF "$s" "$T/fold-failed"; then
+            r=passed
+        fi
+        jq -n -c --arg s "$s" --arg r "$r" '{suite: $s, result: $r}' >>"$T/fold"
+    done
+fi
+
+if ! jq -r -s --arg prefix "$JOB_PREFIX" --argjson timeout "$TIMEOUT_SECONDS" \
+    --slurpfile fold "$T/fold" "$RESULT_DEFS"'
     ([.[] | select(.name == "suites") | .conclusion] | any(. == "success")) as $listed
-    | [.[] | select(.name | startswith($prefix))
-       | {suite: (.name | ltrimstr($prefix)), result: result}] as $suites
+    | [(.[] | select(.name | startswith($prefix))
+        | {suite: (.name | ltrimstr($prefix)), result: result}), $fold[]] as $suites
     | ([$suites[] | select(.result == "failed") | .suite] | unique) as $failed
     | ([$suites[] | select(.result == "not_run") | .suite] | unique) as $not_run
     | (if ($not_run | length) > 0 then "none"

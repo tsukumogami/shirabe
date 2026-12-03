@@ -17,7 +17,13 @@
 #   - its `strategy.fail-fast` is the boolean false, so one failing slice
 #     doesn't cancel the others before they report;
 #   - the job has no job-level `if:` and no `continue-on-error`, so no slice
-#     is skipped or passes having failed;
+#     is skipped or passes having failed. One `if:` is allowed: a job that
+#     runs on macOS alone (`runs-on: macos-latest`, no `os` in its matrix),
+#     its suites' Linux run being elsewhere, may carry the condition
+#     scripts/check-macos-floor-legs.sh gives such a job to skip it on every
+#     pull request run. It holds for every slice alike, so the slices all run
+#     or all skip, and a skipped job is never read as a passed one: these are not
+#     the skill gate's jobs, which take no `if:` at all (below);
 #   - no `run:` body in the job holds `${{ matrix`: matrix values reach a
 #     step through `env:` only.
 #
@@ -57,9 +63,8 @@ set -uo pipefail
 # The sliced jobs that must exist: one `<workflow file name> <job>` pair per
 # line, one line per job.
 REQUIRED='
-check-coordinate-scripts.yml test-coordinate-engine
 check-coordinate-scripts.yml test-coordinate-scripts
-check-koto-entry-floor.yml entry-floor-coordinate
+check-koto-entry-floor.yml entry-floor
 check-rule-registry.yml test-rule-registry
 check-skill-gate.yml skill-gate-suites
 check-work-on-scripts.yml test-work-on-scripts
@@ -83,6 +88,22 @@ violation() {
     rc=1
 }
 
+# The job-level condition a sliced job may carry, and only when it runs on
+# macOS alone (see the header). It is scripts/check-macos-floor-legs.sh's
+# PUSH_ONLY_IF; a change to it belongs in both files.
+PUSH_ONLY_IF="github.event_name != 'pull_request'"
+
+# macos_only_if <file> <job>: the job's `if:` is that condition, its runner is
+# macos-latest, and its matrix names no `os`.
+macos_only_if() {
+    local f=$1 j=$2 cond
+    cond=$(J=$j yq -r '.jobs[strenv(J)].if' "$f")
+    [ "$cond" = "$PUSH_ONLY_IF" ] || return 1
+    [ "$(J=$j yq -r '.jobs[strenv(J)]."runs-on"' "$f")" = macos-latest ] || return 1
+    [ "$(J=$j yq -r '.jobs[strenv(J)].strategy.matrix // {} | has("os")' "$f")" = false ] || return 1
+    return 0
+}
+
 # check_job <file> <name> <job>
 check_job() {
     local f=$1 name=$2 j=$3 val n want got tag runs
@@ -104,6 +125,7 @@ check_job() {
     fi
     for key in if continue-on-error; do
         if [ "$(J=$j K=$key yq -r '.jobs[strenv(J)] | has(strenv(K))' "$f")" = true ]; then
+            [ "$key" = if ] && macos_only_if "$f" "$j" && continue
             violation "$name" "$j" "the job has a job-level $key:, which can skip a slice or pass a failed one"
         fi
     done
