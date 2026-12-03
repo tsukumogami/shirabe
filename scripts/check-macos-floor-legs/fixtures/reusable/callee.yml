@@ -1,0 +1,17 @@
+# Not checked on its own: the reusable workflow the callers next to it call.
+# Its runner comes from the runs-on input, ubuntu-latest unless a caller
+# passes another, in the shape the repository's own reusable workflows use.
+name: callee
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        type: string
+        default: ubuntu-latest
+jobs:
+  work:
+    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJSON(inputs.runs-on) || inputs.runs-on }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Work
+        run: echo work
