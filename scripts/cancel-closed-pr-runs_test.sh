@@ -170,9 +170,11 @@ add requested 5
 run
 if [ "$RC" -eq 0 ] && [ "$(cancelled)" = "1 2 3 4 5" ] \
     && has "cancelled 5 run(s), 0 not cancelled, 0 failed, 0 left alone" \
-    && has "PR #7 is still closed; cancelling its floor runs created at or before the close at $CLOSED_AT." \
+    && has "PR #7 is still closed; cancelling its floor runs" \
+    && has "created at or before the close at $CLOSED_AT." \
     && has 'Floor workflows: ["floor-a.yml", "floor-b.yml"]'; then
-    pass "a PR still closed has its queued, in-progress, waiting, pending and requested runs of every floor workflow cancelled"
+    pass "a PR still closed has its queued, in-progress, waiting, pending and requested runs" \
+        "of every floor workflow cancelled"
 else
     fail "clean (rc=$RC, cancelled: $(cancelled)): $OUT"
 fi
@@ -255,7 +257,8 @@ add in_progress 2
 echo open >"$CASE/pr-state"
 run
 if [ "$RC" -eq 0 ] && [ ! -f "$CASE/cancelled" ] \
-    && has "PR #7 is open again: it was reopened after the close at $CLOSED_AT this run is for, so that close is stale; nothing cancelled." \
+    && has "PR #7 is open again: it was reopened after the close at $CLOSED_AT" \
+    && has "this run is for, so that close is stale; nothing cancelled." \
     && [ "$(wc -l <"$CASE/calls" | tr -d ' ')" -eq 1 ] && grep -q '/pulls/7 ' "$CASE/calls"; then
     pass "a PR open again when the job starts cancels nothing, says why, and lists no runs"
 else
@@ -444,6 +447,16 @@ if [ "$RC" -eq 2 ] && has "PR_CLOSED_AT is not a YYYY-MM-DDTHH:MM:SSZ time" && [
     pass "a close time of another shape exits 2 before any API call"
 else
     fail "malformed PR_CLOSED_AT (rc=$RC): $OUT"
+fi
+
+# The script exits 2 without the close time, so the workflow must pass the
+# event's own.
+WORKFLOW="$SCRIPT_DIR/../.github/workflows/cancel-closed-pr-macos-runs.yml"
+# shellcheck disable=SC2016 # the ${{ }} is the workflow's literal text
+if grep -qF 'PR_CLOSED_AT: ${{ github.event.pull_request.closed_at }}' "$WORKFLOW"; then
+    pass "the workflow passes the close event's closed_at as PR_CLOSED_AT"
+else
+    fail "the workflow does not pass PR_CLOSED_AT from github.event.pull_request.closed_at"
 fi
 
 fresh

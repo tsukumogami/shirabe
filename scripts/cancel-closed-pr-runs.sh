@@ -136,6 +136,9 @@ api() {
 
 # The PR's state now, not when it closed: this job may start long after the
 # close, and a PR reopened since has runs of its own that must keep going.
+# A reopen between this read and the cancels below can still lose an older run
+# from before the close, but never its own runs: those are created after the
+# close, and the created_at check leaves them alone.
 rc=0
 api "$T/state" "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.state' || rc=$?
 case $rc in
@@ -229,6 +232,6 @@ while IFS= read -r run; do
     esac
 done <"$T/cancel"
 
-echo "PR #$PR_NUMBER: cancelled $cancelled run(s), $skipped not cancelled, $failed failed, $left left alone (not created before the close)."
+echo "PR #$PR_NUMBER: cancelled $cancelled run(s), $skipped not cancelled, $failed failed, $left left alone (created after the close, or no usable created_at)."
 [ "$failed" -eq 0 ] || exit 1
 exit 0
