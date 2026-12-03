@@ -3,13 +3,14 @@ name: Check review packet
 # scripts/review-packet.sh assembles the input packet every review seat starts
 # from (references/review-seat-commissioning.md). Its suite builds a throwaway
 # repository with stand-in koto and gh, so it needs only bash, git and jq (the
-# recheck kind reads the panel scope with jq; both runner images ship it): the
-# Linux leg runs it under bash 5, the macOS leg on the bash 3.2 floor.
+# recheck kind reads the panel scope with jq; both runner images ship it).
+# This workflow runs it on the bash 3.2 floor, on macOS. On Linux it is the
+# test-review-packet entry of scripts/ci/static-checks.list, which the
+# static-checks job runs under bash 5 on the paths below.
 
 on:
   # The two paths lists below must match; edit both together.
   pull_request:
-    # ready_for_review starts a Linux-only run like any other pull request event.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'scripts/review-packet.sh'
@@ -57,23 +58,16 @@ concurrency:
 
 jobs:
   test-review-packet:
-    strategy:
-      matrix:
-        # No macOS leg on any pull request run, draft or ready: hosted macOS
-        # runners are scarce, so macOS runs after merge, on the push to main
-        # where this workflow has one and in macos-floor.yml before a release.
-        # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
-    runs-on: ${{ matrix.os }}
+    # macOS only, and never on a pull request: hosted macOS runners are
+    # scarce, so macOS runs after merge, on the push to main and in
+    # macos-floor.yml before a release.
+    # scripts/check-macos-floor-legs.sh holds the one copy of this line.
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Run the suite (Linux)
-        if: runner.os == 'Linux'
-        run: bash scripts/review-packet_test.sh
 
       # A bare `bash` on a macOS runner is Homebrew's bash 5; only /bin/bash
       # is 3.2 (shirabe#416), and the runner is the one way onto it.
       - name: Run the suite on the bash 3.2 floor (macOS, system bash)
-        if: runner.os == 'macOS'
         run: scripts/check-bash-floor.sh --backend system review-packet

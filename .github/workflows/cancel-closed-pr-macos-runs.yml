@@ -9,17 +9,18 @@ name: Cancel a closed pull request's macOS runs
 # is the post-merge macOS check of every suite. Most floor workflows also run
 # on the push a merge makes to main when the merge touches their paths, so
 # their suites get the merge commit's own floor run too (all but
-# check-execute-scripts.yml and check-rule-registry.yml); this workflow never
-# touches those runs, since it cancels pull_request runs only.
+# check-execute-scripts.yml, and the floor-only suites
+# scripts/check-macos-floor-setup.sh records, whose macOS legs run on no pull
+# request and no push); this workflow never touches those runs, since it
+# cancels pull_request runs only.
 #
 # The workflows it covers are the ones scripts/check-macos-floor-setup.sh
 # --workflows lists, the same parse that gives macos-floor.yml its suites, so
 # a new floor workflow is covered without an edit here. The guards (only
-# pull_request runs of this PR's branch and commits, never main, never
-# macos-floor.yml, never another PR's run, never this run, never a run created
-# after the close, and nothing at all when the PR is open again by the time
-# the job starts) are in scripts/cancel-closed-pr-runs.sh, and its harness
-# pins each one.
+# pull_request runs of this PR's branch and commits created before it closed,
+# never main, never macos-floor.yml, never another PR's run, never this run,
+# and nothing at all when the PR is open again by the time the job starts)
+# are in scripts/cancel-closed-pr-runs.sh, and its harness pins each one.
 #
 # pull_request, not pull_request_target: a fork PR's token is read-only, so
 # its runs can't be cancelled from here, and the script skips a fork with a
@@ -94,9 +95,10 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          # The close this run is for: a run created after it, by a reopen,
-          # is never cancelled, even if the PR has been closed again since.
+          # Only runs created before this moment are the closed PR's; a PR
+          # reopened at once starts runs of its own after it, and they are
+          # never cancelled, even if the PR has been closed again since.
           PR_CLOSED_AT: ${{ github.event.pull_request.closed_at }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: scripts/cancel-closed-pr-runs.sh

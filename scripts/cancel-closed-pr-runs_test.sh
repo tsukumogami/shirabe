@@ -7,11 +7,12 @@
 # Each case runs the script against a stub gh, first on PATH, that serves the
 # PR's state (closed unless a case says otherwise), the runs a case writes for
 # each status and the PR's commits, and records every run it is asked to
-# cancel. Every run is created before the close unless a case says otherwise. The floor workflows come from
+# cancel. The floor workflows come from
 # scripts/check-macos-floor-setup.sh over its own clean fixtures, where
 # floor-a.yml and floor-b.yml are the floor workflows. Every guard has a case
 # with one run the guard must keep and one run that must still be cancelled,
-# so a guard that dropped everything would fail too. Requires jq, mikefarah
+# so a guard that dropped everything would fail too. Every run is created
+# before the PR closed unless a case gives it a later time. Requires jq, mikefarah
 # yq v4 and python3, like the script.
 #
 # Exit codes:
@@ -83,9 +84,10 @@ OTHER_SHA=3333333333333333333333333333333333333333
 # The PR's head when it closed, which its commits list leaves out (as it does
 # past 250 commits).
 HEAD_SHA=4444444444444444444444444444444444444444
-# When the PR closed, and when a run is created unless a case says otherwise.
-CLOSED_AT=2026-01-01T01:00:00Z
-BEFORE_CLOSE=2026-01-01T00:30:00Z
+# When the PR closed, as the event gives it, and when a run is created unless
+# a case says otherwise: before the close.
+CLOSED_AT=2026-12-01T12:00:00Z
+CREATED_AT=2026-12-01T11:00:00Z
 
 N=0
 CASE=""
@@ -101,9 +103,10 @@ fresh() { # a new stub directory in $CASE, holding the PR's two commits
 run_json() {
     local id=$1; shift
     local event=pull_request branch=feature/x path=.github/workflows/floor-a.yml
-    local sha=$PR_SHA prs='[7]' status=queued repo=owner/repo created=$BEFORE_CLOSE kv
+    local sha=$PR_SHA prs='[7]' status=queued repo=owner/repo created=$CREATED_AT kv
     for kv in "$@"; do
         case "$kv" in
+            created=*) created=${kv#created=} ;;
             event=*) event=${kv#event=} ;;
             branch=*) branch=${kv#branch=} ;;
             path=*) path=${kv#path=} ;;
@@ -111,7 +114,6 @@ run_json() {
             prs=*) prs=${kv#prs=} ;;
             status=*) status=${kv#status=} ;;
             repo=*) repo=${kv#repo=} ;;
-            created=*) created=${kv#created=} ;;
         esac
     done
     jq -n -c --argjson id "$id" --arg event "$event" --arg branch "$branch" \
@@ -171,7 +173,7 @@ run
 if [ "$RC" -eq 0 ] && [ "$(cancelled)" = "1 2 3 4 5" ] \
     && has "cancelled 5 run(s), 0 not cancelled, 0 failed, 0 left alone" \
     && has "PR #7 is still closed; cancelling its floor runs" \
-    && has "created at or before the close at $CLOSED_AT." \
+    && has "created before the close at $CLOSED_AT." \
     && has 'Floor workflows: ["floor-a.yml", "floor-b.yml"]'; then
     pass "a PR still closed has its queued, in-progress, waiting, pending and requested runs" \
         "of every floor workflow cancelled"
@@ -249,6 +251,21 @@ guard "a run at a commit that isn't this PR's (a reused branch name) is never ca
 guard "a run from another repository's branch of the same name is never cancelled" repo=fork/repo
 guard "a finished run is never cancelled" status=completed
 
+# The close time: a run created before the PR closed is the closed PR's and is
+# cancelled; one created after it belongs to the PR reopened since, and is
+# left alone.
+fresh
+add queued 1 created=2026-12-01T11:59:59Z
+run
+if [ "$RC" -eq 0 ] && [ "$(cancelled)" = "1" ]; then
+    pass "a run created before the close is cancelled"
+else
+    fail "created before the close (rc=$RC, cancelled: $(cancelled)): $OUT"
+fi
+guard "a run created after the close (a pull request closed and at once reopened) is left alone" \
+    created=2026-12-01T12:00:05Z
+guard "a run created at the close's own second is left alone" created=$CLOSED_AT
+
 # A late job: the close queued it, and by the time it starts the PR has been
 # reopened (shirabe#2433).
 fresh
@@ -270,30 +287,31 @@ fi
 # cancelled.
 fresh
 add queued 1
-add queued 2 created=2026-01-01T01:00:01Z
+add queued 2 created=2026-12-01T12:00:01Z
 run
 if [ "$RC" -eq 0 ] && [ "$(cancelled)" = "1" ] \
-    && has "Left run 2 alone: created at 2026-01-01T01:00:01Z, after the close at $CLOSED_AT;" \
+    && has "Left run 2 alone: created at 2026-12-01T12:00:01Z, at or after the close at $CLOSED_AT;" \
     && has "cancelled 1 run(s), 0 not cancelled, 0 failed, 1 left alone"; then
     pass "a run created after the close is never cancelled, even with the PR closed again, and is logged"
 else
     fail "run created after the close (rc=$RC, cancelled: $(cancelled)): $OUT"
 fi
 
+guard "a run with no created_at is never cancelled" created=none
+# Fractional seconds are dropped before the times are compared.
 fresh
-add queued 1 created=$CLOSED_AT
+add queued 1 created=2026-12-01T11:59:59.900Z
 run
 if [ "$RC" -eq 0 ] && [ "$(cancelled)" = "1" ]; then
-    pass "a run created in the close's own second counts as before it and is cancelled"
+    pass "a run created before the close, with fractional seconds, is cancelled"
 else
-    fail "run created at the close (rc=$RC, cancelled: $(cancelled)): $OUT"
+    fail "fractional created_at before the close (rc=$RC, cancelled: $(cancelled)): $OUT"
 fi
-
-guard "a run with no created_at is never cancelled" created=none
-# Each of these sorts before the close as a string, so only the shape check
-# keeps them.
-guard "a run whose created_at has fractional seconds is never cancelled" created=2026-01-01T00:30:00.000Z
-guard "a run whose created_at has a numeric offset is never cancelled" created=2026-01-01T00:30:00+00:00
+guard "a run created in the close's second, with fractional seconds, is left alone" \
+    created=2026-12-01T12:00:00.500Z
+# A created_at of any other shape is left alone, not read as a time, and the
+# rest of the runs are still cancelled.
+guard "a run whose created_at has a numeric offset is never cancelled" created=2026-12-01T11:00:00+00:00
 guard "a run whose created_at is not a time is never cancelled" created=2026
 
 fresh
@@ -323,6 +341,24 @@ if [ "$RC" -eq 1 ] && has "state is 'merged', neither open nor closed" && [ ! -f
     pass "a PR state that is neither open nor closed exits 1 and cancels nothing"
 else
     fail "unknown PR state (rc=$RC): $OUT"
+fi
+
+fresh
+add queued 1
+run PR_CLOSED_AT=
+if [ "$RC" -eq 2 ] && has "PR_CLOSED_AT is not set" && [ ! -f "$CASE/calls" ]; then
+    pass "no close time exits 2 before any API call"
+else
+    fail "no close time (rc=$RC): $OUT"
+fi
+
+fresh
+add queued 1
+run PR_CLOSED_AT=yesterday
+if [ "$RC" -eq 2 ] && has "PR_CLOSED_AT is not a UTC time" && [ ! -f "$CASE/calls" ]; then
+    pass "a close time that isn't a UTC timestamp exits 2 before any API call"
+else
+    fail "bad close time (rc=$RC): $OUT"
 fi
 
 fresh
@@ -429,24 +465,6 @@ if [ "$RC" -eq 2 ] && has "PR_NUMBER is not set" && [ ! -f "$CASE/calls" ]; then
     pass "an incomplete environment exits 2 before any API call"
 else
     fail "missing env (rc=$RC): $OUT"
-fi
-
-fresh
-add queued 1
-run PR_CLOSED_AT=
-if [ "$RC" -eq 2 ] && has "PR_CLOSED_AT is not set" && [ ! -f "$CASE/calls" ]; then
-    pass "a missing close time exits 2 before any API call"
-else
-    fail "missing PR_CLOSED_AT (rc=$RC): $OUT"
-fi
-
-fresh
-add queued 1
-run "PR_CLOSED_AT=2026-01-01 01:00:00"
-if [ "$RC" -eq 2 ] && has "PR_CLOSED_AT is not a YYYY-MM-DDTHH:MM:SSZ time" && [ ! -f "$CASE/calls" ]; then
-    pass "a close time of another shape exits 2 before any API call"
-else
-    fail "malformed PR_CLOSED_AT (rc=$RC): $OUT"
 fi
 
 # The script exits 2 without the close time, so the workflow must pass the

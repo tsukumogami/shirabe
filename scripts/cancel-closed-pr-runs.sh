@@ -28,11 +28,12 @@
 #     push replaced isn't in it; those runs are left alone, which is the safe
 #     side, and the cancel-in-progress groups cancel a replaced head's runs on
 #     the push that replaces it;
-#   - it was created at or before the close this run is for (PR_CLOSED_AT),
-#     so a run a later reopen started is never cancelled, even when the PR
-#     has been closed again since. A run whose created_at is missing or isn't
-#     a YYYY-MM-DDTHH:MM:SSZ time can't be placed before the close, and is
-#     left alone too;
+#   - it was created before the PR closed (PR_CLOSED_AT, the event's
+#     closed_at). A PR closed and then reopened starts new runs on the same
+#     branch and commits, and those belong to the reopened PR: a run created at
+#     the close's second or later is left alone, even when the PR has been
+#     closed again since. So is a run the API lists with no creation time, or
+#     with one that isn't a YYYY-MM-DDTHH:MM:SS[.fff]Z time, the safe side;
 #   - it is not this run.
 #
 # This job can start long after the close when the hosted queue is backed up,
@@ -60,10 +61,10 @@
 #   PR_NUMBER           the closed PR's number
 #   PR_HEAD_REF         its head branch
 #   PR_HEAD_SHA         its head commit when it closed
-#   PR_HEAD_REPO        its head repository, owner/repo; empty when the fork
-#                       it came from was deleted
 #   PR_CLOSED_AT        when it closed, as the event gives it
 #                       (YYYY-MM-DDTHH:MM:SSZ)
+#   PR_HEAD_REPO        its head repository, owner/repo; empty when the fork
+#                       it came from was deleted
 #   DEFAULT_BRANCH      the repository's default branch
 #   CHECK_MACOS_FLOOR_SETUP_DIR
 #                       passed through to check-macos-floor-setup.sh (the
@@ -91,15 +92,11 @@ die() { echo "cancel-closed-pr-runs: $*" >&2; exit 2; }
 for var in GITHUB_REPOSITORY GITHUB_RUN_ID PR_NUMBER PR_HEAD_REF PR_HEAD_SHA PR_CLOSED_AT DEFAULT_BRANCH; do
     [ -n "${!var:-}" ] || die "$var is not set"
 done
+[[ "$PR_CLOSED_AT" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
+    || die "PR_CLOSED_AT is not a UTC time (YYYY-MM-DDTHH:MM:SSZ): $PR_CLOSED_AT"
 case "$PR_NUMBER" in ''|*[!0-9]*) die "PR_NUMBER is not a number: $PR_NUMBER" ;; esac
 case "$GITHUB_RUN_ID" in ''|*[!0-9]*) die "GITHUB_RUN_ID is not a number: $GITHUB_RUN_ID" ;; esac
 case "$PR_HEAD_SHA" in *[!0-9a-f]*) die "PR_HEAD_SHA is not a commit: $PR_HEAD_SHA" ;; esac
-# The close time is compared with each run's created_at as a string, which
-# orders correctly only while both have this exact shape.
-case "$PR_CLOSED_AT" in
-    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;;
-    *) die "PR_CLOSED_AT is not a YYYY-MM-DDTHH:MM:SSZ time: $PR_CLOSED_AT" ;;
-esac
 command -v gh >/dev/null 2>&1 || die "gh is required"
 command -v jq >/dev/null 2>&1 || die "jq is required"
 
@@ -149,7 +146,7 @@ esac
 state=$(cat "$T/state")
 case "$state" in
     closed)
-        echo "PR #$PR_NUMBER is still closed; cancelling its floor runs created at or before the close at $PR_CLOSED_AT." ;;
+        echo "PR #$PR_NUMBER is still closed; cancelling its floor runs created before the close at $PR_CLOSED_AT." ;;
     open)
         echo "PR #$PR_NUMBER is open again: it was reopened after the close at $PR_CLOSED_AT this run is for, so that close is stale; nothing cancelled."
         exit 0 ;;
@@ -184,8 +181,11 @@ if ! jq -s -c \
     --argjson pr "$PR_NUMBER" --argjson self "$GITHUB_RUN_ID" \
     --argjson workflows "$workflows" --arg closed "$PR_CLOSED_AT" \
     --rawfile shas "$T/shas" '
-    def stamp: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$");
-    ($shas | split("\n") | map(select(. != ""))) as $commits
+    def stamp: type == "string"
+        and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$");
+    def ts: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
+    ($closed | ts) as $closed_at
+    | ($shas | split("\n") | map(select(. != ""))) as $commits
     | unique_by(.id)[]
     | select(.status != "completed")
     | select(.event == "pull_request")
@@ -196,14 +196,14 @@ if ! jq -s -c \
     | select([.pull_requests[]?.number] | all(. == $pr))
     | select(.head_sha as $s | any($commits[]; . == $s))
     | select(.id != $self)
-    # keep: empty when the run predates the close and may be cancelled,
-    # otherwise why it is left alone. Times compare as strings only when both
-    # have the same shape; a run that cannot be placed before the close is
-    # never cancelled.
+    # keep: empty when the run was created before the close and may be
+    # cancelled, otherwise why it is left alone. A created_at is parsed only
+    # once it has the shape ts reads, so one of another shape is left alone
+    # rather than failing the whole read.
     | .keep = (if (.created_at | stamp | not) then
                    "its created_at (\(.created_at // "none")) is not a time it can compare with the close at \($closed)"
-               elif .created_at > $closed then
-                   "created at \(.created_at), after the close at \($closed)"
+               elif (.created_at | ts) >= $closed_at then
+                   "created at \(.created_at), at or after the close at \($closed)"
                else "" end)
     | {id, path, status, head_sha, html_url, keep}' "$T/runs" >"$T/cancel"; then
     echo "cancel-closed-pr-runs: could not read the runs listed" >&2
@@ -232,6 +232,6 @@ while IFS= read -r run; do
     esac
 done <"$T/cancel"
 
-echo "PR #$PR_NUMBER: cancelled $cancelled run(s), $skipped not cancelled, $failed failed, $left left alone (created after the close, or no usable created_at)."
+echo "PR #$PR_NUMBER: cancelled $cancelled run(s), $skipped not cancelled, $failed failed, $left left alone (created at or after the close, or no usable created_at)."
 [ "$failed" -eq 0 ] || exit 1
 exit 0

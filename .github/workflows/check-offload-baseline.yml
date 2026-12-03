@@ -2,30 +2,30 @@ name: Check offload baseline
 
 # The instruction-offload baseline (docs/measurement/offload-baseline/) is a
 # template pin and a set of token figures that later changes are measured
-# against. This workflow runs the script's own suite, on Linux and on the
-# bash 3.2 floor. The check that the committed pin still verifies, and that
+# against. This workflow holds the macOS job that runs the script's own suite
+# on the bash 3.2 floor; it runs on no pull request and no push, and
+# macos-floor.yml copies its setup and runs the suite daily on main and on
+# the commit a release is cut from. On Linux the suite is the test-offload-baseline-script entry of
+# scripts/ci/static-checks.list, which the static-checks job runs on the
+# paths below. The check that the committed pin still verifies, and that
 # re-running the count at each recorded commit reproduces the recorded
 # figures exactly, runs in the build-and-test job.
 
 on:
   # The two paths lists below must match; edit both together.
   pull_request:
-    # ready_for_review starts a Linux-only run like any other pull request event.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'scripts/offload-baseline.sh'
       - 'scripts/offload-baseline_test.sh'
       - 'docs/measurement/offload-baseline/**'
       - '.github/workflows/check-offload-baseline.yml'
-      # The macOS leg reaches bash 3.2 through the runner, so a change to it
-      # has to re-run this suite.
+      # The macOS job reaches bash 3.2 through the runner.
       - 'scripts/check-bash-floor.sh'
       - 'scripts/bash-floor/offload-baseline.list'
   push:
     branches: [main]
-    # Must match the pull_request paths list above. A merge cancels the pull
-    # request's macOS leg (cancel-closed-pr-macos-runs.yml), so this is the
-    # merge commit's own run on the bash 3.2 floor.
+    # Must match the pull_request paths list above.
     paths:
       - 'scripts/offload-baseline.sh'
       - 'scripts/offload-baseline_test.sh'
@@ -47,33 +47,21 @@ concurrency:
 
 jobs:
   test-offload-baseline-script:
-    strategy:
-      matrix:
-        # No macOS leg on any pull request run, draft or ready: hosted macOS
-        # runners are scarce, so macOS runs after merge, on the push to main
-        # where this workflow has one and in macos-floor.yml before a release.
-        # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
-    runs-on: ${{ matrix.os }}
+    # macOS only, and never on a pull request or a push: the suite's macOS
+    # run is macos-floor.yml's, daily and on the commit a release is cut
+    # from, which copies this job's setup. The job stays as that copy's
+    # source. scripts/check-macos-floor-legs.sh holds the one copy of this
+    # line, and scripts/check-macos-floor-setup.sh records the suite as
+    # floor-only.
+    if: github.event_name != 'pull_request' && github.event_name != 'push'
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install jq (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get install -y jq
-
       # The suite needs bash, git and jq, and a koto stand-in it builds
-      # itself. This step runs it under Linux's own bash 5; the macOS leg runs
-      # it on the floor in the next step, through the `offload-baseline`
-      # suite.
-      - name: Run the suite (Linux)
-        if: runner.os == 'Linux'
-        run: bash scripts/offload-baseline_test.sh
-
-      # A bare `bash` on a macOS runner is Homebrew's bash 5; only /bin/bash
-      # is 3.2 (shirabe#416), and the runner is the one way onto it.
+      # itself. A bare `bash` on a macOS runner is Homebrew's bash 5; only
+      # /bin/bash is 3.2 (shirabe#416), and the runner is the one way onto it.
       - name: Run the suite on the bash 3.2 floor (macOS, system bash)
-        if: runner.os == 'macOS'
         run: scripts/check-bash-floor.sh --backend system offload-baseline
 
   # The check that the committed pin still verifies and the recorded figures

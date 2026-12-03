@@ -49,11 +49,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Listing, re-running and dispatching floor runs, and the tracking issue.
-    # Reading a run's jobs for its verdict needs no more. The checkout
+    # Reading a run's jobs for its verdict needs no more, but for checks:
+    # read, for the annotations that name a folded job's suites. The checkout
     # needs no contents permission because the repository is public; a
     # private copy would need contents: read.
     permissions:
       actions: write
+      checks: read
       issues: write
     steps:
       - uses: actions/checkout@v4
