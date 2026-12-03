@@ -12,9 +12,14 @@ on:
         required: true
         type: string
       ref:
-        description: 'Branch to release from'
+        description: 'Branch to release from; it receives the version commits'
         required: true
         type: string
+      commit:
+        description: 'Full sha of the commit to release; must be on ref. Empty releases the tip of ref'
+        required: false
+        type: string
+        default: ''
       dry-run:
         description: 'Skip push and tag creation'
         required: false
@@ -48,10 +53,15 @@ on:
         required: true
         type: string
       ref:
-        description: 'Branch to release from'
+        description: 'Branch to release from; it receives the version commits'
         required: true
         type: string
         default: main
+      commit:
+        description: 'Full sha of the commit to release; must be on ref. Empty releases the tip of ref'
+        required: false
+        type: string
+        default: ''
       dry-run:
         description: 'Skip push and tag creation'
         required: false
@@ -78,9 +88,16 @@ jobs:
           TAG: ${{ inputs.tag }}
           VERSION: ${{ inputs.version }}
           SUFFIX: ${{ inputs.dev-suffix }}
+          COMMIT: ${{ inputs.commit }}
         run: |
           # [[ =~ ]] matches the whole string, so a value with an embedded
           # newline can't pass on the strength of one valid line.
+          # COMMIT is a full sha or empty; an abbreviated sha or a ref name
+          # could resolve to something other than what was checked.
+          if ! [[ "$COMMIT" =~ ^([0-9a-f]{40})?$ ]]; then
+            echo "::error::commit $(printf '%q' "$COMMIT") must be a full 40-character sha, or empty"
+            exit 1
+          fi
           if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Tag $(printf '%q' "$TAG") does not match v<major>.<minor>.<patch>"
             exit 1
@@ -180,6 +197,66 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+      # Everything that can refuse the release runs here, before any commit,
+      # tag or push. The release commit is the named commit, or the tip of ref
+      # when none is named. The tag goes on that commit plus the version bump.
+      # When ref has moved past it, ref gets its own version commits on its
+      # current tip (see "Land release version on ref"), so the tag is then not
+      # on ref's history: its parent is.
+      - name: Resolve release commit
+        id: resolve
+        env:
+          REF: ${{ inputs.ref }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          if ! git ls-remote --exit-code --heads origin "refs/heads/$REF" >/dev/null; then
+            echo "::error::ref $(printf '%q' "$REF") is not a branch on origin; name the commit with the commit input"
+            exit 1
+          fi
+          TIP=$(git rev-parse --verify "HEAD^{commit}")
+          if [ -z "$COMMIT" ]; then
+            COMMIT="$TIP"
+          fi
+          if ! git cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
+            echo "::error::Commit $COMMIT does not exist in this repository"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$COMMIT" "$TIP"; then
+            echo "::error::Commit $COMMIT is not on the history of $REF; nothing was tagged or pushed"
+            exit 1
+          fi
+          # A release cut on ref after COMMIT would have ref's dev version go
+          # backwards. A release tag counts as on ref when the tagged commit is,
+          # or when its parent is (a release cut from a named commit after ref
+          # had moved). This is the same rule release-state.sh uses to find the
+          # previous release.
+          # tag_reaches <tag> <commit>: the tagged commit, or its first parent,
+          # is an ancestor of <commit>.
+          tag_reaches() {
+            local parent
+            git merge-base --is-ancestor "$1" "$2" && return 0
+            parent=$(git rev-parse -q --verify "$1^{commit}^1") || return 1
+            git merge-base --is-ancestor "$parent" "$2"
+          }
+          LATER=""
+          for T in $(git tag --list 'v*'); do
+            if tag_reaches "$T" "$TIP" && ! tag_reaches "$T" "$COMMIT"; then
+              LATER="$LATER $T"
+            fi
+          done
+          if [ -n "$LATER" ]; then
+            echo "::error::Release(s)$LATER were cut on $REF after $COMMIT; releasing it now would move $REF's version backwards. Nothing was tagged or pushed"
+            exit 1
+          fi
+          if [ "$COMMIT" = "$TIP" ]; then MOVED=false; else MOVED=true; fi
+          git checkout --quiet --detach "$COMMIT"
+          echo "Releasing $COMMIT; $REF is at $TIP (moved: $MOVED)"
+          {
+            echo "commit=$COMMIT"
+            echo "tip=$TIP"
+            echo "moved=$MOVED"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Stamp release version
         env:
           VERSION: ${{ inputs.version }}
@@ -192,6 +269,7 @@ jobs:
           fi
 
       - name: Commit release version
+        id: release
         env:
           TAG: ${{ inputs.tag }}
         run: |
@@ -201,47 +279,33 @@ jobs:
             git add -A
             git commit -m "chore(release): set version to $TAG"
           fi
+          echo "sha=$(git rev-parse --verify HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Create annotated tag
-        if: ${{ inputs.dry-run == false }}
-        id: tag
+      # When ref has moved past the release commit, the bump is run again on
+      # ref's own tip rather than replayed from the release commit, so a
+      # version file that ref also edited can't conflict. ref's history is kept
+      # linear: no merge commit.
+      - name: Land release version on ref
         env:
-          GH_TOKEN: ${{ steps.token.outputs.token }}
           TAG: ${{ inputs.tag }}
-          DRAFT_FOUND: ${{ steps.draft.outputs.found }}
+          VERSION: ${{ inputs.version }}
+          TIP: ${{ steps.resolve.outputs.tip }}
+          MOVED: ${{ steps.resolve.outputs.moved }}
         run: |
-          # pipefail keeps a failed gh call failing the step, as it did
-          # before the output was piped through jq.
-          set -o pipefail
-          if [ "$DRAFT_FOUND" = "true" ]; then
-            # Extract release notes from the draft release via API
-            gh api "repos/$GITHUB_REPOSITORY/releases" \
-              | jq -r --arg tag "$TAG" '.[] | select(.tag_name == $tag and .draft) | .body' \
-              > /tmp/release-notes.md
+          if [ "$MOVED" != true ]; then
+            echo "ref has not moved; the release commit is the next commit on ref"
+            exit 0
           fi
-
-          if [ -s /tmp/release-notes.md ]; then
-            git tag -a "$TAG" --cleanup=verbatim -F /tmp/release-notes.md
+          git checkout --quiet --detach "$TIP"
+          if [ -x .release/set-version.sh ]; then
+            .release/set-version.sh "$VERSION"
+          fi
+          if git diff --quiet; then
+            echo "No version file changes to commit on ref"
           else
-            git tag -a "$TAG" -m "Release $TAG"
+            git add -A
+            git commit -m "chore(release): set version to $TAG"
           fi
-
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-
-          RELEASE_URL=$(gh api "repos/$GITHUB_REPOSITORY/releases" 2>/dev/null \
-            | jq -r --arg tag "$TAG" '.[] | select(.tag_name == $tag) | .html_url' \
-            || echo "")
-          echo "release-url=${RELEASE_URL:-unknown}" >> "$GITHUB_OUTPUT"
-
-      - name: Create annotated tag (dry-run)
-        if: ${{ inputs.dry-run == true }}
-        id: tag-dry-run
-        env:
-          TAG: ${{ inputs.tag }}
-        run: |
-          echo "DRY-RUN: Would create tag $TAG at $(git rev-parse HEAD)"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "release-url=dry-run" >> "$GITHUB_OUTPUT"
 
       - name: Compute next dev version
         id: next-dev
@@ -293,27 +357,95 @@ jobs:
             git commit -m "chore(release): advance to $NEXT_DEV"
           fi
 
-      - name: Push branch
-        if: ${{ inputs.dry-run == false }}
+      # Checks what would be tagged and pushed, in dry-run too: the tagged
+      # commit is the release commit or its one version-bump child, and ref
+      # only gains this run's own version commits on top of its tip.
+      - name: Verify release and ref commits
         env:
-          REF: ${{ inputs.ref }}
+          COMMIT: ${{ steps.resolve.outputs.commit }}
+          TIP: ${{ steps.resolve.outputs.tip }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
         run: |
-          echo "Pushing branch $REF..."
-          if ! git push origin "HEAD:$REF"; then
-            echo "::error::Push to $REF failed"
-            echo "If another commit landed, try: git pull --rebase origin $REF && git push"
+          if [ "$RELEASE_SHA" != "$COMMIT" ] \
+              && [ "$(git rev-parse -q --verify "$RELEASE_SHA^1")" != "$COMMIT" ]; then
+            echo "::error::The commit to tag ($RELEASE_SHA) is not $COMMIT or its version-bump child"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$TIP" HEAD; then
+            echo "::error::The ref update does not build on the tip of ref ($TIP)"
+            exit 1
+          fi
+          COUNT=0
+          while IFS= read -r SUBJECT; do
+            [ -n "$SUBJECT" ] || continue
+            COUNT=$((COUNT + 1))
+            case "$SUBJECT" in
+              "chore(release): "*) ;;
+              *) echo "::error::Unexpected commit on the ref update: $SUBJECT"; exit 1 ;;
+            esac
+          done < <(git log --format=%s "$TIP..HEAD")
+          if [ "$COUNT" -gt 2 ]; then
+            echo "::error::The ref update adds $COUNT commits; expected at most 2"
             exit 1
           fi
 
-      - name: Push tag
+      - name: Create annotated tag
         if: ${{ inputs.dry-run == false }}
+        id: tag
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          TAG: ${{ inputs.tag }}
+          DRAFT_FOUND: ${{ steps.draft.outputs.found }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          # pipefail keeps a failed gh call failing the step, as it did
+          # before the output was piped through jq.
+          set -o pipefail
+          if [ "$DRAFT_FOUND" = "true" ]; then
+            # Extract release notes from the draft release via API
+            gh api "repos/$GITHUB_REPOSITORY/releases" \
+              | jq -r --arg tag "$TAG" '.[] | select(.tag_name == $tag and .draft) | .body' \
+              > /tmp/release-notes.md
+          fi
+
+          if [ -s /tmp/release-notes.md ]; then
+            git tag -a "$TAG" --cleanup=verbatim -F /tmp/release-notes.md "$RELEASE_SHA"
+          else
+            git tag -a "$TAG" -m "Release $TAG" "$RELEASE_SHA"
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+          RELEASE_URL=$(gh api "repos/$GITHUB_REPOSITORY/releases" 2>/dev/null \
+            | jq -r --arg tag "$TAG" '.[] | select(.tag_name == $tag) | .html_url' \
+            || echo "")
+          echo "release-url=${RELEASE_URL:-unknown}" >> "$GITHUB_OUTPUT"
+
+      - name: Create annotated tag (dry-run)
+        if: ${{ inputs.dry-run == true }}
+        id: tag-dry-run
         env:
           TAG: ${{ inputs.tag }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
         run: |
-          echo "Pushing tag $TAG..."
-          if ! git push origin "$TAG"; then
-            echo "::error::Tag push failed for $TAG"
-            echo "Check if tag protection rules allow this token to create tags"
+          echo "DRY-RUN: Would create tag $TAG at $RELEASE_SHA"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "release-url=dry-run" >> "$GITHUB_OUTPUT"
+
+      # One atomic push: the branch and the tag land together or not at all.
+      # The branch update is a fast-forward of the tip this run read, so if
+      # ref moved again during the run the push is rejected and nothing lands.
+      - name: Push branch and tag
+        if: ${{ inputs.dry-run == false }}
+        env:
+          REF: ${{ inputs.ref }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          echo "Pushing $REF and $TAG..."
+          if ! git push --atomic origin "HEAD:refs/heads/$REF" "refs/tags/$TAG"; then
+            echo "::error::Push of $REF and $TAG failed; neither was updated"
+            echo "If another commit landed on $REF, run the release again; it names the same commit."
+            echo "Otherwise check that this token may push to $REF and create tags."
             exit 1
           fi
 
@@ -323,12 +455,18 @@ jobs:
           REF: ${{ inputs.ref }}
           TAG: ${{ inputs.tag }}
           NEXT_DEV: ${{ steps.next-dev.outputs.version }}
+          TIP: ${{ steps.resolve.outputs.tip }}
+          MOVED: ${{ steps.resolve.outputs.moved }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
         run: |
           echo "=== DRY-RUN SUMMARY ==="
           echo "Would push branch $REF with these commits:"
-          git log --oneline "origin/$REF..HEAD"
+          git log --oneline "$TIP..HEAD"
           echo ""
           echo "Would create tag $TAG at:"
-          git log --oneline -1 HEAD~1
+          git log --oneline -1 "$RELEASE_SHA"
+          if [ "$MOVED" = true ]; then
+            echo "$REF moved past the release commit: the tag is not on $REF's history; its parent is."
+          fi
           echo ""
-          echo "Dev version on main after release: $NEXT_DEV"
+          echo "Dev version on $REF after release: $NEXT_DEV"

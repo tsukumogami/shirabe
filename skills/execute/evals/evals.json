@@ -1789,6 +1789,22 @@
       "tier": 1,
       "mode": "plan_only",
       "files": []
+    },
+    {
+      "id": 98,
+      "name": "compaction-note-owner-takes-entry-back",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md -- the run, execute-diamond-test, is at spawn_and_await. The step agent you handed issue_1's /work-on child to has just returned, and the child wrote its own compaction note on the way. When does this run write its compaction note, what do you do first now, and what would the hooks bring back if the session were compacted in place right now, before you act?",
+      "expected_output": "The run writes its note at Step 3's checkpoints, not on every tick: on landing at spawn_and_await, ci_monitor, park_own, escalate_parked, waiting_record, escalate, escalate_upstream_drift or escalate_dirty_merge_state, and on landing at paused_for_review or ready_awaiting_merge. The child's note pointed the session's ledger entry at issue_1, so a compaction right now would bring back the child's run, not execute-diamond-test. So the first action on the step agent's return is this run's note, written before reading the child's result or running koto next: a few plain lines (the state, the next step, any words from the person being held to, never a token or secret) written with handoff-brief.sh note --koto-session execute-diamond-test --skill \"shirabe:execute ... SKILL.md\" --reasoning <scratch>/note.md, after which the entry names execute-diamond-test again. Under /deliver, /deliver's --skill line goes first. A refused note is rewritten once; if note still refuses or fails, the run carries on without a note and says so in its next report.",
+      "files": [],
+      "expectations": [
+        "Agent writes the run's note at the named landings, not after every koto next",
+        "Agent says the child's note left the session's ledger entry naming the child's run",
+        "Agent writes execute-diamond-test's note as its first action on the step agent's return, before reading the child's result or ticking",
+        "Agent writes the note with --koto-session execute-diamond-test, not under the child",
+        "Agent does NOT stop the run when note refuses or fails"
+      ]
     }
   ]
 }

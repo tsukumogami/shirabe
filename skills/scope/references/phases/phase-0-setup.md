@@ -152,6 +152,15 @@ reads the question its result names first:
   run is never replaced on a failed read; report the stderr text and
   stop. A rewind that failed after its first step leaves the session
   at `waiting_record`, which goes back to `decide_first` when ticked.
+  When koto answers that the topic's session has no copy here but
+  another directory holds one (`session_unlocated`, reason
+  `no_local_copy`), it is `failed=waiting` too: that run may be
+  waiting on a question, so it is never replaced. stderr says so and
+  names a read of that copy that changes nothing (`koto --workspace
+  <the directory it was started in> status <session>`). Moving that
+  run here is a person's decision; don't move or import it. To scope
+  the topic now, re-invoke with a different topic name. A session koto
+  holds nowhere answers `not found`, and the open goes ahead.
 
 The refusal text is `/scope`'s own wording, rendered from koto's typed
 error by `scope-open.sh` (`skills/scope/scripts/scope-open.wording.tsv`):

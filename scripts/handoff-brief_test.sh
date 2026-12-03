@@ -1305,5 +1305,46 @@ if [ -n "$SHIRABE" ]; then
         '[ "$rc" -eq 0 ] && grep -qF run-driven <<<"$PC" && ! grep -qF run-parked <<<"$PC"'
 fi
 
+echo "== a nested run's note, then the owner's: the owner takes the entry back =="
+# /execute's run writes its note, a /work-on child under it writes its own,
+# and the owner writes its note again first thing when the child returns.
+# Regression pin: note's last-writer-wins entry is what /execute's and
+# /deliver's take-back rule relies on.
+OWN_SID=5e6f7a8b-2461-4ccc-8ddd-1a2b3c4d5e6f
+OWN_ENTRY="$B/state/shirabe/compaction/$OWN_SID"
+mk_session run-owner || exit 1
+mk_session run-child || exit 1
+printf 'OWNER-MARKER-51: at spawn_and_await, a step agent is out.\n' >"$B/note-owner.md"
+printf 'CHILD-MARKER-52: at ci_monitor, waiting on CI.\n' >"$B/note-child.md"
+printf 'OWNER-MARKER-53: step agent back, reading its result next.\n' >"$B/note-owner2.md"
+# to <koto session> <note file> -- note under that run, in the owner's session.
+to() {
+    (cd "$SR" && PATH="$B/bin-k:$B/tools" KOTO_STUB_STORE="$B/kstore" XDG_STATE_HOME="$B/state" \
+        CLAUDE_CODE_SESSION_ID="$OWN_SID" KOTO_SESSION= \
+        bash "$SCRIPT" note --koto-session "$1" --reasoning "$2" --skill "shirabe:deliver $DELIVER")
+}
+OUT=$(to run-owner "$B/note-owner.md" 2>&1); rc=$?
+check "the owner's note: exit 0, the entry names the owner" \
+    '[ "$rc" -eq 0 ] && grep -qx "koto_session: run-owner" "$OWN_ENTRY"'
+OUT=$(to run-child "$B/note-child.md" 2>&1); rc=$?
+check "the child's note moves the entry to the child" \
+    '[ "$rc" -eq 0 ] && grep -qx "koto_session: run-child" "$OWN_ENTRY"'
+OUT=$(to run-owner "$B/note-owner2.md" 2>&1); rc=$?
+check "the owner's next note takes the entry back" \
+    '[ "$rc" -eq 0 ] && grep -qx "koto_session: run-owner" "$OWN_ENTRY" && ! grep -q run-child "$OWN_ENTRY"'
+N7=$(rd --note --session run-owner 2>&1); rc=$?
+check "read --note on the owner prints its latest note" \
+    '[ "$rc" -eq 0 ] && grep -q OWNER-MARKER-53 <<<"$N7" && ! grep -q CHILD-MARKER <<<"$N7"'
+N8=$(rd --note --session run-child 2>&1); rc=$?
+check "the child keeps its own note" \
+    '[ "$rc" -eq 0 ] && grep -q CHILD-MARKER-52 <<<"$N8" && ! grep -q OWNER-MARKER <<<"$N8"'
+if [ -n "$SHIRABE" ]; then
+    PC=$(printf '{"session_id":"%s"}' "$OWN_SID" | (cd "$SR" && PATH="$B/bin-k:$B/bin-g:$B/tools" \
+        KOTO_STUB_STORE="$B/kstore" KOTO_SESSIONS_BASE="$B/kstore" XDG_STATE_HOME="$B/state" GH_STUB_LOG="$B/gh-own.log" KOTO_SESSION= \
+        "$SHIRABE" compaction pre-compact)); rc=$?
+    check "pre-compact names the owner and not the child" \
+        '[ "$rc" -eq 0 ] && grep -qF run-owner <<<"$PC" && ! grep -qF run-child <<<"$PC"'
+fi
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

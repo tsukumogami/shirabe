@@ -1,7 +1,8 @@
 # Passes: no job can run on macOS, and a macOS job that runs no suite (a
-# release build) has nothing to prove about the floor.
+# release build) has nothing to prove about the floor. It runs on a push, as
+# a release build does: on a pull request any macOS job fails, suite or not.
 name: not-macos
-on: pull_request
+on: push
 jobs:
   linux-only:
     runs-on: ubuntu-latest

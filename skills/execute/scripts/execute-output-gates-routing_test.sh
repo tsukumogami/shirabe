@@ -253,10 +253,13 @@ rc=0
 exit "\$rc"
 EOF
 # ci_monitor's ci_fix_tests_judged runs the real ci-fix-tests.sh, with the
-# classifier and the shipped rules it reads beside it, against real sessions.
+# classifier, and the real review-level.sh with the shipped rules it reads
+# when a child has no stored copy (`review-level.sh rules`), against real
+# sessions.
 mkdir -p "$FAKE_ROOT/scripts/lib" "$FAKE_ROOT/skills/work-on/references"
 cp "$SCRIPT_DIR/ci-fix-tests.sh" "$FAKE_ROOT/skills/execute/scripts/"
-cp "$REAL_ROOT/scripts/lib/test-classify.sh" "$FAKE_ROOT/scripts/lib/"
+cp "$REAL_ROOT/scripts/lib/test-classify.sh" "$REAL_ROOT/scripts/lib/default-merge.sh" "$FAKE_ROOT/scripts/lib/"
+cp "$REAL_ROOT/skills/work-on/scripts/review-level.sh" "$FAKE_ROOT/skills/work-on/scripts/"
 cp "$REAL_ROOT/skills/work-on/references/review-level-rules.tsv" "$FAKE_ROOT/skills/work-on/references/"
 cat > "$FAKE_ROOT/skills/execute/scripts/shared-rerun-record.sh" <<EOF
 #!/usr/bin/env bash

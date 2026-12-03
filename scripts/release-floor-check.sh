@@ -7,7 +7,8 @@
 # release's own read of it, declared as a release check in
 # .claude/shirabe-extensions/release.md.
 #
-# The commit is origin/main's head after a fetch, by its full sha. The run is
+# The commit is RELEASE_COMMIT when /release was given --commit, else
+# origin/main's head after a fetch, by its full sha. The run is
 # the newest run of macos-floor.yml whose event is workflow_dispatch and whose
 # title is "macOS floor on <full sha>", the run-name macos-floor.yml gives a
 # dispatch with that ref. A run titled "macOS floor on main", a run titled for
@@ -103,6 +104,10 @@
 # git reads the repository of the current directory.
 #
 # Environment:
+#   RELEASE_COMMIT              the full 40-hex sha of the commit the release is
+#                               cut from, when /release got --commit; used in
+#                               place of origin/main's head. Empty or unset:
+#                               origin/main's head. Anything else is refused
 #   RELEASE_DRY_RUN             1 to read and print without starting anything;
 #                               default 0
 #   GITHUB_REPOSITORY           owner/repo; default `gh repo view`'s
@@ -157,13 +162,23 @@ trap '[ ! -s "$T/cancelled" ] || restore_runs; rm -rf "$T"' EXIT
 
 # -- the commit -----------------------------------------------------------------
 
-git fetch --quiet origin main || fail "could not fetch origin/main"
-SHA=$(git rev-parse --verify --quiet 'origin/main^{commit}') \
-    || fail "could not read origin/main's head"
-case "$SHA" in *[!0-9a-f]*|"") fail "origin/main's head is not a full sha: $SHA" ;; esac
-[ "${#SHA}" -eq 40 ] || fail "origin/main's head is not a full sha: $SHA"
+if [ -n "${RELEASE_COMMIT:-}" ]; then
+    # A release cut from a named commit: /shirabe:release checked that it is on
+    # origin/main and passes its full sha here.
+    SHA=$RELEASE_COMMIT
+    case "$SHA" in *[!0-9a-f]*|"") fail "RELEASE_COMMIT is not a full sha: $SHA" ;; esac
+    [ "${#SHA}" -eq 40 ] || fail "RELEASE_COMMIT is not a full sha: $SHA"
+    SHA_FROM="RELEASE_COMMIT"
+else
+    git fetch --quiet origin main || fail "could not fetch origin/main"
+    SHA=$(git rev-parse --verify --quiet 'origin/main^{commit}') \
+        || fail "could not read origin/main's head"
+    case "$SHA" in *[!0-9a-f]*|"") fail "origin/main's head is not a full sha: $SHA" ;; esac
+    [ "${#SHA}" -eq 40 ] || fail "origin/main's head is not a full sha: $SHA"
+    SHA_FROM="origin/main"
+fi
 TITLE="$TITLE_PREFIX$SHA"
-echo "Release commit: $SHA (origin/main)"
+echo "Release commit: $SHA ($SHA_FROM)"
 
 R=${GITHUB_REPOSITORY:-}
 if [ -z "$R" ]; then

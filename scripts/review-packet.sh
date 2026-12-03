@@ -37,8 +37,8 @@
 #         - test changes (`## Test changes`): the test files the change
 #           touched, as scripts/lib/test-classify.sh's test_classify_unit
 #           labels them over the same range, with the session's stored rules
-#           copy (`review_level_rules.tsv`, else the shipped
-#           review-level-rules.tsv) and, for a fix, the red's record
+#           copy (`review_level_rules.tsv`, else what `review-level.sh
+#           rules` prints) and, for a fix, the red's record
 #           (`red_first.json`): added tests by path, edited tests by path,
 #           then each edited test's block: the run's note on the edit (its
 #           `test-change.sh note` lines, capped at 2 KiB, fenced with a fence
@@ -479,7 +479,9 @@ test_changes() {
     if koto context exists "$SESSION" review_level_rules.tsv >/dev/null 2>&1; then
         koto context get "$SESSION" review_level_rules.tsv > "$rules" 2>/dev/null || : > "$rules"
     fi
-    [ -s "$rules" ] || cp "$PLUGIN_ROOT/skills/work-on/references/review-level-rules.tsv" "$rules" 2>/dev/null || : > "$rules"
+    # No stored copy: the effective rules, as init would store them. A
+    # non-zero exit is an unreadable rules file, which lists no test.
+    [ -s "$rules" ] || bash "$PLUGIN_ROOT/skills/work-on/scripts/review-level.sh" rules > "$rules" 2>/dev/null || : > "$rules"
     # A rules file with no test class has no test files to list.
     awk -F '\t' '$1 == "class" && $2 == "test" && $3 != "" { f = 1 } END { exit !f }' "$rules" || return 0
     : > "$record"

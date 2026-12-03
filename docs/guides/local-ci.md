@@ -259,7 +259,9 @@ and the unit's own setup:
   setup command the job leaves out, and a setup command anywhere but before
   its unit are findings;
 - a job runs one unit. A second unit in the same job starts from what the
-  first left, and here each starts fresh;
+  first left, and here each starts fresh. The entries of a suite list are
+  the exception: one job runs them all, and here they share a tree (see
+  "Units of one hosted job share its tree");
 - in the unit's job, a `uses:` step is `actions/checkout` or
   `actions/setup-<tool>`, with a short list of `with` keys, or, before the
   unit only, `actions/cache` of paths under `${{ runner.temp }}`, which hold
@@ -381,7 +383,8 @@ repository itself. A checkout with no remote can't be run from at all.
 ### Each unit starts fresh
 
 Every unit starts as a hosted job does, from a fresh checkout on a fresh
-machine. The runner builds the merge once, in a repository of its own that
+machine; units that one hosted job runs share its tree, as described in the
+next section. The runner builds the merge once, in a repository of its own that
 no unit is given, and keeps it read-only. For each unit it makes a new
 directory, clones that repository into it without sharing a file with it,
 checks the merge commit out, and makes an empty `HOME`, `TMPDIR` and
@@ -404,6 +407,50 @@ it fails on the hosted run too.
 
 A fresh clone for each unit copies the repository's history each time, so a
 run of many units on a large repository spends time and disk on it.
+
+### Units of one hosted job share its tree
+
+Units that stand for entries of one suite list are the exception. The hosted
+job that runs a list runs every entry in its one checkout, one after another,
+with one `HOME` and one runner temp directory, after running its setup once.
+Giving each of those units a fresh clone here would make each pay a cold
+build the hosted job pays once: a Rust workspace whose tests are split into
+two entries of one list builds twice, and a second clone at another path
+rebuilds even with a shared cargo target directory, since cargo keys the
+workspace's crates by path and modification time.
+
+So the runner runs such units the way the job does. Units of the same list
+file (each a unit whose `run` is that list's one-entry form, described under
+"A unit of a suite-list entry") whose hosted job runs on the same platform
+and whose other fields all agree form a group. The fields compared are every
+field but `id`, `run`, `paths`, `reason`, `timeout_secs` and `class`: `env`,
+`tools`, `setup`, `list_setup`, `container`, `max_procs` and any other key.
+The class is replaced by the platform of the job: Linux for a `neutral` or
+`linux-bound` unit, since the drift check allows a job on macOS only
+`per-platform` units, and the run's platform for a `per-platform` unit's leg.
+So on Linux a `neutral` and a `linux-bound` unit of one list share a tree, as
+they share the hosted Linux job. The drift check is what ties a list file to
+the job that runs it, and holds that job to each unit's env, setup and
+`list_setup`, so units that disagree on any of those can't be the same job's
+and run apart.
+
+A group's units run one after another, in the order they were selected, at
+the place of the group's first unit, in one directory: the tree, `HOME` and
+`TMPDIR` are all three shared, as the job shares its checkout, home and
+runner temp between steps. The group's setup runs once, before the first of
+its units. When the setup fails, no unit of the group starts and each says
+why, as the hosted job stops before the list. A unit that fails or times out
+doesn't stop the next one, as a failing entry doesn't stop the list. Each
+unit keeps its own line, outcome and record entry; its record entry's
+`shared_tree_with` names the unit the directory was made for, and the report
+prints a line on standard error when a unit is given another's directory:
+
+```text
+local-ci: running cargo-test-host-shell in the tree, HOME and TMPDIR of cargo-test, which its hosted job shares between them
+```
+
+Every other unit, a unit of another list included, still gets a directory of
+its own. `--list` prints the units in the map's order.
 
 ### The git state a unit sees
 
@@ -520,9 +567,10 @@ A unit's `setup` lists what its hosted job runs before it: a build, an
 install script. Each entry is one call of a script in the repository with its
 arguments. The runner starts them in order in the unit's own clone, under the
 unit's environment, before the unit, so what they leave is there for that unit
-and for no other. A setup command that fails leaves the unit not run, with the
-command named, and the run exits 13. A unit with setup pays for it on every
-run. A map-wide `local_ci.setup` is refused: setup belongs to a unit.
+and for no other (units of one hosted job share theirs and run it once; see
+"Units of one hosted job share its tree"). A setup command that fails leaves
+the unit not run, with the command named, and the run exits 13. A unit with
+setup pays for it on every run. A map-wide `local_ci.setup` is refused: setup belongs to a unit.
 
 For a container unit, each setup command and the unit itself run in separate
 containers from the same image. Only what setup writes into the unit's own
@@ -612,7 +660,7 @@ A run's throwaway directory has two parts:
 
 | Part | Holds | Who is given it |
 |------|-------|-----------------|
-| `unit` | the tree, `HOME` and `TMPDIR` of the unit that is running, made before it and removed after it | the unit: its variables point there, and a container mounts it |
+| `unit` | the tree, `HOME` and `TMPDIR` of the unit that is running, made before it and removed after it (for a group of units one hosted job runs, made before the first and removed after the last) | the unit: its variables point there, and a container mounts it |
 | `runner` | the repository every tree is cloned from, kept read-only; each unit's log; the tool probes' output | the runner only: no unit's variable points there and no container mounts it |
 
 What the runner decides from is not read back from a file a unit ran beside.
@@ -765,9 +813,12 @@ platform the line answers for, which is never null (the leg of a
 and the run's platform for a `neutral` one; the `<id>@<platform>` form is the
 report's only); `class`; `outcome`; `duration_secs`, null for a line that is
 not covered; `reason`, null for a unit that passed, and otherwise a sentence
-that stands without the report beside it; and `definition_changed`, null
+that stands without the report beside it; `definition_changed`, null
 unless the tested commit changes the unit, and then each changed field with
-both values.
+both values; and `shared_tree_with`, the id of the unit whose tree, `HOME` and
+`TMPDIR` this one was given because one hosted job runs both, null for a unit
+given its own. The entries are in the order the units ran, which puts a
+group's units together.
 
 It holds no unit output. Records are not pruned, and `--list` writes none.
 

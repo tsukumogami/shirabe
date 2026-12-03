@@ -213,13 +213,8 @@ CCOV_RUNNER_DIRS=".github/actions/** .github/workflows/**"
 CCOV_MAP_JQ='
 def cmd_shape: type == "array" and length > 0 and all(type == "string") and .[0] != "";
 def text_shape: type == "string" and . != "";
-# list_ref: a unit`s run as {file, entry} when it is one entry of a suite
-# list, `scripts/run-suites.sh --list <file> --only <entry>`, else null. The
-# form behind `bash` is not one: the unit is then a plain unit no step runs.
-def list_ref:
-  (if length > 0 then [(.[0] | ltrimstr("./"))] + .[1:] else . end) as $r
-  | if ($r | length) == 5 and $r[0] == "scripts/run-suites.sh" and $r[1] == "--list" and $r[3] == "--only"
-    then {file: ($r[2] | ltrimstr("./")), entry: $r[4]} else null end;
+# list_ref (local-ci/units.sh): a unit`s run as {file, entry} when it is one
+# entry of a suite list, else null.
 def hosted_only_ok:
   if has("hosted_only") | not then []
   else need((.hosted_only | type) == "array"; "the map: hosted_only is not an array")

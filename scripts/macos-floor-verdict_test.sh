@@ -207,8 +207,8 @@ count() { # count <file>: how many lines the write recorded
 before() { # before <file> <first> <second>: the line holding <first> comes
     # before the line holding <second>, and both are there
     local a b
-    a=$(grep -nF -- "$2" "$1" | head -n 1 | cut -d: -f1)
-    b=$(grep -nF -- "$3" "$1" | head -n 1 | cut -d: -f1)
+    a=$(grep -m1 -nF -- "$2" "$1" | cut -d: -f1)
+    b=$(grep -m1 -nF -- "$3" "$1" | cut -d: -f1)
     [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]
 }
 show() { # show <label>: print what the script printed, indented
@@ -753,8 +753,13 @@ job_block() { # job_block <workflow> <job>: the job's lines, up to the next job
 FLOOR_YML="$WORKFLOWS/macos-floor.yml"
 LEGS_LIST="$SCRIPT_DIR/ci/static-checks.list"
 
-if job_block "$FLOOR_YML" floor | grep -qx "    timeout-minutes: 90" \
-    && job_block "$FLOOR_YML" folded | grep -qx "    timeout-minutes: 90"; then
+# Each block is captured before it's matched: piped into grep -q, the job_block
+# writer can take SIGPIPE once grep has its match, and pipefail would read a
+# match as no match (shirabe#2459).
+floor_block=$(job_block "$FLOOR_YML" floor)
+folded_block=$(job_block "$FLOOR_YML" folded)
+if grep -qx "    timeout-minutes: 90" <<<"$floor_block" \
+    && grep -qx "    timeout-minutes: 90" <<<"$folded_block"; then
     pass "macos-floor.yml's floor and folded jobs declare timeout-minutes: 90 at job level, the rule's 90 minutes"
 else
     fail "macos-floor.yml's floor or folded job has no job-level timeout-minutes: 90"
@@ -762,7 +767,7 @@ fi
 
 # The names the rule reads: the folded job's, the suites job's notice and
 # check-bash-floor.sh's annotation title.
-if job_block "$FLOOR_YML" folded | grep -qxF "    name: 'macOS floor (folded)'" \
+if grep -qxF "    name: 'macOS floor (folded)'" <<<"$folded_block" \
     && grep -qF 'echo "::notice title=macOS floor: folded::$folded"' "$FLOOR_YML" \
     && grep -qF '::error title=bash 3.2 floor: failed suites::' "$SCRIPT_DIR/check-bash-floor.sh"; then
     pass "the folded job's name, the suites job's notice and the failed-suite annotation are the ones the rule reads"
@@ -771,10 +776,10 @@ else
 fi
 
 report_block=$(job_block "$FLOOR_YML" report)
-report_perms=$(printf '%s\n' "$report_block" | awk '
+report_perms=$(awk '
     /^    permissions:/ { on = 1; next }
     on && /^      [^ ]/ { sub(/^ +/, ""); print; next }
-    on { exit }')
+    on { exit }' <<<"$report_block")
 if grep -qx "        run: scripts/macos-floor-report.sh" <<<"$report_block" \
     && grep -qx "          persist-credentials: false" <<<"$report_block" \
     && [ "$report_perms" = "actions: read
@@ -812,8 +817,11 @@ else
     fail "macos-floor.yml's run-name, the watchdog's title or the release check's TITLE_PREFIX changed without the others"
 fi
 
-if job_block "$FLOOR_YML" suites | grep -q . \
-    && ! job_block "$FLOOR_YML" suites | grep -q "^    name:"; then
+# The name check is a pattern match rather than a grep: behind the !, any
+# grep failure, not only a lost match, would turn into a pass.
+suites_block=$(job_block "$FLOOR_YML" suites)
+if [ -n "$suites_block" ] \
+    && [[ $'\n'$suites_block != *$'\n    name:'* ]]; then
     pass "macos-floor.yml's suites job keeps its id as its name, the name the rule reads"
 else
     fail "macos-floor.yml has no suites job, or it has a name: of its own"

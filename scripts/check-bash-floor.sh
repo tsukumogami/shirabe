@@ -187,7 +187,8 @@ mktempdir() {
 #   finalize-release.yml)
 #       Release automation. Runs only on ubuntu runners, from a workflow,
 #       against a checkout it mutates. Not shipped to adopters.
-#   scripts/release-workflow-inputs_test.sh (ci-static.yml)
+#   scripts/release-workflow-inputs_test.sh, scripts/release-named-commit_test.sh
+#   (ci-static.yml)
 #       Runs the step scripts of release.yml and finalize-release.yml, which
 #       only ever run under an ubuntu runner's bash, so it runs them there.
 #   scripts/check-evals-exist.sh, scripts/check-no-duplicate-rule-list.sh,

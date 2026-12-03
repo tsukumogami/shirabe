@@ -514,6 +514,79 @@ assert_eq "membership in the untagged repository exits 0" "0" "$RC"
 assert_eq "a first release's range is HEAD" "HEAD" "$(cd "$FIRST" && "$REAL_KOTO" context get release-first-release work/range)"
 assert_eq "a first release's work/prs holds its pull request" "3" "$(cd "$FIRST" && "$REAL_KOTO" context get release-first-release work/prs)"
 
+# membership with a named release commit. History: init (v0.1.0), A, B, then a
+# bump commit on a detached HEAD tagged v0.2.0 (a release cut from a named
+# commit after the branch moved: the tag is off the branch, its parent B is on
+# it), then C, D, E on the branch with v0.3.0 on E.
+NAMED="$T/named"
+mkdir -p "$NAMED"
+gn() { git -C "$NAMED" -c user.name=t -c user.email=t@example.invalid "$@"; }
+gn init -q
+gn checkout -q -b docs/named
+gn commit -q --allow-empty -m "chore: init"
+gn tag v0.1.0
+gn commit -q --allow-empty -m "feat: a (#1)"
+NA=$(gn rev-parse HEAD)
+gn commit -q --allow-empty -m "feat: b (#2)"
+NB=$(gn rev-parse HEAD)
+gn checkout -q --detach
+gn commit -q --allow-empty -m "chore(release): set version to v0.2.0"
+gn tag v0.2.0
+gn checkout -q docs/named
+gn commit -q --allow-empty -m "feat: c (#3)"
+NCOM=$(gn rev-parse HEAD)
+gn commit -q --allow-empty -m "feat: d (#4)"
+gn commit -q --allow-empty -m "chore: e"
+gn tag v0.3.0
+NE=$(gn rev-parse HEAD)
+# nrs <topic> [<commit>] -- open the session in NAMED, run membership there.
+nrs() {
+    RC=0
+    (cd "$NAMED" && PATH="$TOOLS_KOTO:$SYS_PATH" "$BASH_BIN" "$SS" open release "$1") >"$T/stdout" 2>"$T/stderr" || RC=$?
+    [ "$RC" -eq 0 ] || fail "open release $1 exited $RC: $(cat "$T/stderr")"
+    RC=0
+    (cd "$NAMED" && PATH="$TOOLS_KOTO:$SYS_PATH" "$BASH_BIN" "$RS" membership "$@") >"$T/stdout" 2>"$T/stderr" || RC=$?
+    STDOUT=$(cat "$T/stdout")
+    STDERR=$(cat "$T/stderr")
+}
+nget() { (cd "$NAMED" && "$REAL_KOTO" context get "release-$1" "$2" 2>/dev/null) || printf '<absent>'; }
+
+nrs named-none
+assert_eq "no commit given: exits 0" "0" "$RC"
+assert_eq "no commit given: the range is <last tag>..HEAD as before" "v0.3.0..HEAD" "$(nget named-none work/range)"
+assert_eq "no commit given: work/head is HEAD" "$NE" "$(nget named-none work/head)"
+
+nrs named-behind "$NA"
+assert_eq "a named commit behind HEAD: exits 0" "0" "$RC"
+assert_eq "a named commit behind HEAD: the range ends at the commit" "v0.1.0..$NA" "$(nget named-behind work/range)"
+assert_eq "a named commit behind HEAD: work/head is the commit" "$NA" "$(nget named-behind work/head)"
+assert_eq "a named commit behind HEAD: the pull requests stop at the commit" "1" "$(nget named-behind work/prs)"
+
+nrs named-offbranch "$NCOM"
+assert_eq "a previous tag off the branch whose parent is on it: exits 0" "0" "$RC"
+assert_eq "a previous tag off the branch whose parent is on it is found" "v0.2.0..$NCOM" "$(nget named-offbranch work/range)"
+assert_eq "a newer tag on a later commit is not picked for an earlier named commit" "3" "$(nget named-offbranch work/prs)"
+assert_eq "a named commit: work/head is the commit" "$NCOM" "$(nget named-offbranch work/head)"
+
+nrs named-bad "$NB"
+assert_eq "a named commit right at the off-branch tag's parent finds that tag" "v0.2.0..$NB" "$(nget named-bad work/range)"
+RC=0
+(cd "$NAMED" && PATH="$TOOLS_KOTO:$SYS_PATH" "$BASH_BIN" "$RS" membership named-bad HEAD) >"$T/stdout" 2>"$T/stderr" || RC=$?
+assert_eq "a commit that is not a full sha is refused as usage" "64" "$RC"
+
+# A prerelease and its final release on a later commit: the final release is
+# the previous release, not the rc, which git's default version sort ranks
+# above it.
+gn commit -q --allow-empty -m "feat: f (#5)"
+gn tag v0.4.0-rc.1
+gn commit -q --allow-empty -m "feat: g (#6)"
+gn tag v0.4.0
+gn commit -q --allow-empty -m "feat: h (#7)"
+nrs named-prerelease
+assert_eq "a final release sorts above its rc: exits 0" "0" "$RC"
+assert_eq "a final release sorts above its rc: the range starts at the final release" "v0.4.0..HEAD" "$(nget named-prerelease work/range)"
+assert_eq "a final release sorts above its rc: only the later pull request is in the range" "7" "$(nget named-prerelease work/prs)"
+
 # membership outside a git work tree is refused.
 NOREPO="$T/norepo"
 mkdir -p "$NOREPO"
