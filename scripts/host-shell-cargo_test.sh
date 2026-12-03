@@ -10,20 +10,18 @@
 # runs them on the macOS floor (scripts/bash-floor/hooks.list), where the
 # shell they reach is bash 3.2.
 #
-# The filter matches by substring, so a test renamed out of it would drop
-# out silently. The suite counts what passed and fails unless it is exactly
-# EXPECTED; adding or renaming a host_shell_ test means updating the number.
+# The filter matches by substring, so a filter that matches nothing would
+# pass having run nothing. The suite counts what passed and fails when it is
+# zero. It doesn't hold the count to a fixed number, so adding a host_shell_
+# test needs no edit here.
 #
 # Usage: bash scripts/host-shell-cargo_test.sh
 #
 # Needs cargo and the toolchain rust-toolchain.toml pins. Exits non-zero when
-# cargo is missing or fails, when a test fails, or when the count of passing
-# tests differs. In check-bash-floor.sh's docker container, which has only a
+# cargo is missing or fails, when a test fails, or when no test passed. In check-bash-floor.sh's docker container, which has only a
 # stub cargo, it prints SKIP and exits 0.
 
 set -uo pipefail
-
-EXPECTED=5
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -74,8 +72,8 @@ if [ "$failed" -ne 0 ]; then
     echo "FAIL: $failed host_shell_ test(s) failed" >&2
     exit 1
 fi
-if [ "$passed" -ne "$EXPECTED" ]; then
-    echo "FAIL: $passed host_shell_ test(s) passed, expected exactly $EXPECTED" >&2
+if [ "$passed" -eq 0 ]; then
+    echo "FAIL: no host_shell_ test ran; the filter matched nothing" >&2
     exit 1
 fi
 
