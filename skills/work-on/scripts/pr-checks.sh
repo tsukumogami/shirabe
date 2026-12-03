@@ -23,10 +23,20 @@
 # either, everything below holds exactly as written. With one, see "The
 # relevant filter" at the end of this header.
 #
-# 1. It runs `gh pr checks` with its arguments as given. Unless gh's stderr
-#    says the read was refused (`Resource not accessible`), gh's stdout,
-#    stderr and exit status are passed through unchanged: where the token can
-#    read checks, nothing differs from calling gh directly, whatever the
+# Local sign-offs are never listed. A commit status whose context starts
+# `local-ci/` is a local run's sign-off (docs/guides/local-ci.md, "How a
+# sign-off is published"); every form of the list below leaves it out, gh's
+# own included, so none reaches a gate or the agent reading it.
+#
+# 1. It runs `gh pr checks` with its arguments as given, but for two changes
+#    under --json: `name` is added to the fields when it isn't there, and
+#    --jq is kept back. Unless gh's stderr says the read was refused
+#    (`Resource not accessible`), gh's stderr and exit status are passed
+#    through unchanged, and so is its stdout less the sign-off rows: a line
+#    whose first tab-separated field starts `local-ci/` without --json, and
+#    with it an entry of that name, after which a `name` gh was asked for only
+#    here is dropped and the --jq is applied here. Where the token can read
+#    checks, nothing else differs from calling gh directly, whatever the
 #    arguments.
 # 2. On a refusal it reads, with `gh api` on the pull request's own host:
 #      gh pr view [<selector>] [--repo R] --json url,headRefOid,headRefName,baseRefName
@@ -199,10 +209,43 @@ fi
 # a 403 for a rate limit included, passes through as gh's own.
 FALLBACK=1
 if [ -z "$REL_MODE" ]; then
-    gh pr checks ${ARGS[@]+"${ARGS[@]}"} </dev/null >"$TMP/out" 2>"$TMP/err"
+    # With --json, gh is asked for the names too and the --jq is kept back, so
+    # the local sign-off rows can be left out before the filter sees the list.
+    GH_ARGS=() NAME_ADDED=0 next=""
+    for a in ${ARGS[@]+"${ARGS[@]}"}; do
+        case "$next" in
+            jq) next=""; continue ;;
+            json)
+                next=""
+                case ",$a," in *,name,*) ;; *) a="$a,name"; NAME_ADDED=1 ;; esac
+                GH_ARGS+=("$a"); continue ;;
+            value) next=""; GH_ARGS+=("$a"); continue ;;
+        esac
+        case "$a" in
+            --jq|-q) next=jq; continue ;;
+            --json) next=json ;;
+            --repo|-R) next=value ;;
+        esac
+        GH_ARGS+=("$a")
+    done
+    gh pr checks ${GH_ARGS[@]+"${GH_ARGS[@]}"} </dev/null >"$TMP/out" 2>"$TMP/err"
     RC=$?
     if [ "$RC" -eq 0 ] || ! grep -q 'Resource not accessible' "$TMP/err"; then
-        cat "$TMP/out"
+        if [ "$HAVE_JSON" = 0 ]; then
+            # gh's lines, tab-separated, the check's name first.
+            awk -F'\t' 'index($1, "local-ci/") != 1' "$TMP/out"
+        elif jq -e 'type == "array"' "$TMP/out" >/dev/null 2>"$TMP/out.jqerr"; then
+            jq -c --argjson drop "$NAME_ADDED" '[ .[] | select((.name // "") | startswith("local-ci/") | not)
+                                                 | if $drop == 1 then del(.name) else . end ]' \
+                "$TMP/out" >"$TMP/kept.json" || no "internal: the local sign-off rows could not be left out"
+            if [ "$HAVE_JQ" = 1 ]; then
+                jq -r "$JQF" "$TMP/kept.json" || exit 1
+            else
+                cat "$TMP/kept.json"
+            fi
+        else
+            cat "$TMP/out"
+        fi
         cat "$TMP/err" >&2
         exit "$RC"
     fi
@@ -376,7 +419,7 @@ jq -nc --argjson app "$ACTIONS_APP" --slurpfile runs "$TMP/runs.json" --slurpfil
             description: "the workflow run", event: (.event // ""), startedAt: (.run_started_at // .created_at // ""),
             completedAt: "", kind: "run"} ])
     as $actions
-    | [ $st[0][] | {name: .context, workflow: "", link: (.target_url // ""), state: ((.state // "pending") | ascii_upcase),
+    | [ $st[0][] | select(.context | startswith("local-ci/") | not) | {name: .context, workflow: "", link: (.target_url // ""), state: ((.state // "pending") | ascii_upcase),
           description: (.description // ""), event: "", startedAt: (.created_at // ""), completedAt: "", kind: "status"} ] as $statuses
     | ($actions + $statuses) as $seen
     | any($actions[]; .state | IN("QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED", "PENDING")) as $running
@@ -408,6 +451,11 @@ if [ "$(jq length "$TMP/list.json")" = 0 ]; then
 fi
 }
 [ "$FALLBACK" = 0 ] || read_fallback
+
+# Local sign-offs (local-ci/* statuses) are left out of every list.
+jq -c '[ .[] | select((.name // "") | startswith("local-ci/") | not) ]' "$TMP/list.json" >"$TMP/kept.json" \
+    || no "internal: the local sign-off rows could not be left out"
+mv "$TMP/kept.json" "$TMP/list.json"
 
 # ---- 3. the relevant filter -------------------------------------------------
 # Workflow and job together, never a bare name (see the header).

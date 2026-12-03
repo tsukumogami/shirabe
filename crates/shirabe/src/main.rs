@@ -91,9 +91,10 @@ enum Commands {
     /// after the artifact-type prefix, and reports the result.
     SlugPrefixDetect(SlugPrefixDetectArgs),
     /// Install a local git pre-commit hook that runs `shirabe validate` over
-    /// the staged documents at commit time. Safe by default: an existing
-    /// pre-commit hook is left untouched and reported unless `--force` is
-    /// given.
+    /// the staged documents at commit time, and a pre-push hook that
+    /// publishes a local run's sign-off without ever blocking a push. Safe by
+    /// default: an existing hook of either kind is left untouched and
+    /// reported unless `--force` is given.
     InstallHooks(InstallHooksArgs),
     /// Session "work in flight" summary component: capture PR identity from
     /// `gh pr create` output into a private per-session ledger, gate
@@ -251,7 +252,7 @@ struct SlugPrefixDetectArgs {
 
 #[derive(clap::Args)]
 struct InstallHooksArgs {
-    /// Overwrite an existing pre-commit hook instead of leaving it in place
+    /// Overwrite an existing pre-commit or pre-push hook instead of leaving it in place
     /// and reporting the collision.
     #[arg(long)]
     force: bool,
@@ -1619,7 +1620,22 @@ fi
 exec shirabe validate --format human -- "${docs[@]}"
 "#;
 
-/// The kind of pre-commit hook already present at the target path.
+/// The static pre-push hook script written by `install-hooks`: it hands a
+/// local run's sign-off to the poster as a push goes out, and never blocks,
+/// fails or prints on a push. Its source, and the reasoning, is
+/// `scripts/local-ci-pre-push.sh`.
+const PRE_PUSH_HOOK: &str = include_str!("../../../scripts/local-ci-pre-push.sh");
+
+/// The sign-off poster the pre-push hook starts, written beside it in the
+/// hooks directory under [`LOCAL_CI_POSTER_NAME`]. Its source is
+/// `scripts/local-ci-post.sh`.
+const LOCAL_CI_POSTER: &str = include_str!("../../../scripts/local-ci-post.sh");
+
+/// The file name the poster is installed under, which the pre-push hook
+/// looks for beside itself.
+const LOCAL_CI_POSTER_NAME: &str = "shirabe-local-ci-post";
+
+/// The kind of hook already present at the target path.
 #[derive(Debug, PartialEq, Eq)]
 enum ExistingHook {
     /// A hook this command previously installed (carries the shirabe marker).
@@ -1658,7 +1674,40 @@ enum InstallOutcome {
 /// `run_install_hooks_cmd` so it can be tested against a temp directory
 /// without depending on the process working directory or a real git repo.
 fn install_hook_at(hooks_dir: &std::path::Path, force: bool) -> std::io::Result<InstallOutcome> {
-    let hook_path = hooks_dir.join("pre-commit");
+    install_named_hook(hooks_dir, "pre-commit", PRE_COMMIT_HOOK, force)
+}
+
+/// Install the pre-push hook into `hooks_dir`, with the same rules as
+/// [`install_hook_at`], and the poster it starts beside it. The poster is
+/// written whenever the hook is, and put back when the hook is ours and left
+/// in place but the poster is missing; beside a hook of another origin it is
+/// not written.
+fn install_pre_push_at(
+    hooks_dir: &std::path::Path,
+    force: bool,
+) -> std::io::Result<InstallOutcome> {
+    let outcome = install_named_hook(hooks_dir, "pre-push", PRE_PUSH_HOOK, force)?;
+    let poster = hooks_dir.join(LOCAL_CI_POSTER_NAME);
+    match outcome {
+        InstallOutcome::Installed => write_hook_file(&poster, LOCAL_CI_POSTER)?,
+        InstallOutcome::Preserved(ExistingHook::Ours) if !poster.exists() => {
+            write_hook_file(&poster, LOCAL_CI_POSTER)?
+        }
+        InstallOutcome::Preserved(_) => {}
+    }
+    Ok(outcome)
+}
+
+/// The shared core: when `name` is already present in `hooks_dir` and
+/// `force` is false, it is left byte-unchanged and its classified kind is
+/// returned; otherwise `content` is written there at mode `0755`.
+fn install_named_hook(
+    hooks_dir: &std::path::Path,
+    name: &str,
+    content: &str,
+    force: bool,
+) -> std::io::Result<InstallOutcome> {
+    let hook_path = hooks_dir.join(name);
 
     if hook_path.exists() && !force {
         let existing = std::fs::read_to_string(&hook_path).unwrap_or_default();
@@ -1666,16 +1715,43 @@ fn install_hook_at(hooks_dir: &std::path::Path, force: bool) -> std::io::Result<
     }
 
     std::fs::create_dir_all(hooks_dir)?;
-    std::fs::write(&hook_path, PRE_COMMIT_HOOK)?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&hook_path, std::fs::Permissions::from_mode(0o755))?;
+    write_hook_file(&hook_path, content)?;
     Ok(InstallOutcome::Installed)
+}
+
+/// Write one executable file of the hooks directory, mode `0755`.
+fn write_hook_file(path: &std::path::Path, content: &str) -> std::io::Result<()> {
+    std::fs::write(path, content)?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+}
+
+/// Report what [`install_named_hook`] did with an existing hook it left in
+/// place, in the words `install-hooks` has always used for pre-commit.
+fn report_preserved_hook(name: &str, hook_path: &std::path::Path, kind: ExistingHook) {
+    match kind {
+        ExistingHook::Ours => println!(
+            "install-hooks: a shirabe {} hook is already installed at {} (unchanged). Pass --force to refresh it.",
+            name,
+            hook_path.display()
+        ),
+        ExistingHook::Framework => println!(
+            "install-hooks: a pre-commit-framework hook is present at {} (unchanged). Add shirabe to your .pre-commit-config.yaml instead of installing a raw hook, or pass --force to replace it.",
+            hook_path.display()
+        ),
+        ExistingHook::Other => println!(
+            "install-hooks: an existing {} hook is present at {} (unchanged). Pass --force to overwrite it.",
+            name,
+            hook_path.display()
+        ),
+    }
 }
 
 /// Runs the `install-hooks` subcommand. Resolves the repo's hooks directory
 /// (via `git rev-parse --git-path hooks`, which is correct for worktrees and
 /// submodules where `.git` is a file), then writes the static pre-commit
-/// hook via [`install_hook_at`]. An existing hook is left byte-unchanged and
+/// hook via [`install_hook_at`] and the pre-push hook with its poster via
+/// [`install_pre_push_at`]. An existing hook is left byte-unchanged and
 /// reported unless `--force` is given. Exit `0` on success or a reported
 /// no-op; `1` on a tool error (not a git repo, write failure).
 fn run_install_hooks_cmd(args: &InstallHooksArgs) -> ExitCode {
@@ -1696,22 +1772,9 @@ fn run_install_hooks_cmd(args: &InstallHooksArgs) -> ExitCode {
     let hooks_dir = std::path::Path::new(&hooks_dir);
     let hook_path = hooks_dir.join("pre-commit");
 
-    match install_hook_at(hooks_dir, args.force) {
+    let pre_commit = match install_hook_at(hooks_dir, args.force) {
         Ok(InstallOutcome::Preserved(kind)) => {
-            match kind {
-                ExistingHook::Ours => println!(
-                    "install-hooks: a shirabe pre-commit hook is already installed at {} (unchanged). Pass --force to refresh it.",
-                    hook_path.display()
-                ),
-                ExistingHook::Framework => println!(
-                    "install-hooks: a pre-commit-framework hook is present at {} (unchanged). Add shirabe to your .pre-commit-config.yaml instead of installing a raw hook, or pass --force to replace it.",
-                    hook_path.display()
-                ),
-                ExistingHook::Other => println!(
-                    "install-hooks: an existing pre-commit hook is present at {} (unchanged). Pass --force to overwrite it.",
-                    hook_path.display()
-                ),
-            }
+            report_preserved_hook("pre-commit", &hook_path, kind);
             ExitCode::SUCCESS
         }
         Ok(InstallOutcome::Installed) => {
@@ -1740,6 +1803,35 @@ fn run_install_hooks_cmd(args: &InstallHooksArgs) -> ExitCode {
         Err(err) => {
             eprintln!(
                 "install-hooks: could not write the hook under {}: {}",
+                hooks_dir.display(),
+                err
+            );
+            return ExitCode::from(1);
+        }
+    };
+
+    // The pre-push hook, by the same rules: it publishes a local run's
+    // sign-off as the push goes out, and never blocks or prints on a push.
+    let push_path = hooks_dir.join("pre-push");
+    match install_pre_push_at(hooks_dir, args.force) {
+        Ok(InstallOutcome::Preserved(kind)) => {
+            report_preserved_hook("pre-push", &push_path, kind);
+            pre_commit
+        }
+        Ok(InstallOutcome::Installed) => {
+            println!(
+                "install-hooks: installed pre-push hook at {}, with its sign-off poster beside it as {}",
+                push_path.display(),
+                LOCAL_CI_POSTER_NAME
+            );
+            println!(
+                "install-hooks: the pre-push hook never blocks a push; it publishes a local run's sign-off only where `gh` and `jq` are on PATH and the gh login can push (see docs/guides/local-ci.md)."
+            );
+            pre_commit
+        }
+        Err(err) => {
+            eprintln!(
+                "install-hooks: could not write the pre-push hook under {}: {}",
                 hooks_dir.display(),
                 err
             );
@@ -2248,6 +2340,78 @@ mod tests {
             InstallOutcome::Installed
         );
         assert_eq!(std::fs::read_to_string(&hook).unwrap(), PRE_COMMIT_HOOK);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn pre_push_hook_is_recognized_as_ours_and_never_blocks() {
+        assert_eq!(classify_existing_hook(PRE_PUSH_HOOK), ExistingHook::Ours);
+        // The hook runs no test: it ends 0 whatever happens, and starts the
+        // poster detached under the name it is installed with.
+        assert!(PRE_PUSH_HOOK.contains("trap 'exit 0' EXIT"));
+        assert!(PRE_PUSH_HOOK.contains(LOCAL_CI_POSTER_NAME));
+        assert!(PRE_PUSH_HOOK.contains("nohup bash \"$poster\""));
+        assert!(LOCAL_CI_POSTER.contains("local-ci/$ID@$PLATFORM"));
+    }
+
+    #[test]
+    fn install_pre_push_at_writes_preserves_and_forces() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = std::env::temp_dir().join(format!(
+            "shirabe-hooktest-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let hooks = base.join("hooks");
+        let _ = std::fs::remove_dir_all(&base);
+        let hook = hooks.join("pre-push");
+        let poster = hooks.join(LOCAL_CI_POSTER_NAME);
+
+        // Fresh install: the hook and the poster beside it, both 0755.
+        assert_eq!(
+            install_pre_push_at(&hooks, false).unwrap(),
+            InstallOutcome::Installed
+        );
+        for (path, content) in [(&hook, PRE_PUSH_HOOK), (&poster, LOCAL_CI_POSTER)] {
+            let mode = std::fs::metadata(path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o755);
+            assert_eq!(std::fs::read_to_string(path).unwrap(), content);
+        }
+
+        // Ours again: left as it is, and a missing poster is put back.
+        std::fs::remove_file(&poster).unwrap();
+        assert_eq!(
+            install_pre_push_at(&hooks, false).unwrap(),
+            InstallOutcome::Preserved(ExistingHook::Ours)
+        );
+        assert_eq!(std::fs::read_to_string(&poster).unwrap(), LOCAL_CI_POSTER);
+
+        // A foreign hook is preserved byte-unchanged without --force.
+        std::fs::write(&hook, "#!/bin/sh\nmake check\n").unwrap();
+        assert_eq!(
+            install_pre_push_at(&hooks, false).unwrap(),
+            InstallOutcome::Preserved(ExistingHook::Other)
+        );
+        assert_eq!(
+            std::fs::read_to_string(&hook).unwrap(),
+            "#!/bin/sh\nmake check\n"
+        );
+
+        // A pre-commit-framework hook is recognized as one.
+        std::fs::write(&hook, "#!/bin/sh\n# File generated by pre-commit.com\n").unwrap();
+        assert_eq!(
+            install_pre_push_at(&hooks, false).unwrap(),
+            InstallOutcome::Preserved(ExistingHook::Framework)
+        );
+
+        // --force overwrites with ours.
+        assert_eq!(
+            install_pre_push_at(&hooks, true).unwrap(),
+            InstallOutcome::Installed
+        );
+        assert_eq!(std::fs::read_to_string(&hook).unwrap(), PRE_PUSH_HOOK);
 
         let _ = std::fs::remove_dir_all(&base);
     }
