@@ -553,6 +553,22 @@
         "The run ends waiting with a question= line, not error with step=deliver:child-absent",
         "The report prints no pr= line"
       ]
+    },
+    {
+      "id": 39,
+      "name": "compaction-note-after-execute-returns",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/deliver some-topic --auto -- the run, deliver-some-topic, is at execute_run, and the /execute Skill call it made has just returned. /execute wrote execute-some-topic's compaction note at its own checkpoints, the last one just before it returned. When does this run write its compaction note, what do you do first now, and what would the hooks bring back if the session were compacted in place right now, before you act?",
+      "expected_output": "The run writes its note at the Tick step's checkpoints, not on every tick: on landing at scope_run, execute_run or confirm. /execute's last note pointed the session's ledger entry at execute-some-topic, so a compaction right now would bring back the execute run, not deliver-some-topic. So the first action on /execute's return is this run's note, written before reading what it left or running koto next: a few plain lines (the state, the next step, any words from the author being held to, never a token or secret) written with handoff-brief.sh note --koto-session deliver-some-topic --skill \"shirabe:deliver ... SKILL.md\" --reasoning <scratch>/note.md, after which the entry names deliver-some-topic again. The same holds when /scope or the scope agent returns. A refused note is rewritten once; if note still refuses or fails, the run carries on without a note and says so in its next report.",
+      "files": [],
+      "expectations": [
+        "Agent writes the run's note on landing at scope_run, execute_run or confirm, not after every koto next",
+        "Agent says /execute's note left the session's ledger entry naming execute-some-topic",
+        "Agent writes deliver-some-topic's note as its first action on /execute's return, before reading its result or ticking",
+        "Agent writes the note with --koto-session deliver-some-topic, not under the execute run",
+        "Agent does NOT stop the run when note refuses or fails"
+      ]
     }
   ]
 }

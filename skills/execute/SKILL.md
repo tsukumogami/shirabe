@@ -375,6 +375,39 @@ not it carried the flag, so the per-child record a `needs_attention` batch most
 wants is readable afterwards: `koto status <child>` for where it stopped, and
 `koto context get <child> failure_reason` for why.
 
+**Compaction note: write it at the checkpoints below, not on every tick.**
+A session can be compacted in place at any turn, and the hooks that bring it
+back read the note its ledger entry names; nothing writes the note for
+`execute-<plan-slug>` but this step. Write it on landing at `spawn_and_await`,
+`ci_monitor`, `park_own`, `escalate_parked`, `waiting_record`, `escalate`,
+`escalate_upstream_drift` or `escalate_dirty_merge_state`, the states where
+the run waits on step agents, on CI or on a person, and on landing at
+`paused_for_review` or `ready_awaiting_merge`, where it stops. A tick can
+chain through a state without stopping there, so a state counts only when the
+tick lands at it. Each `/work-on` child writes its own note, and that call
+points this session's ledger entry at the child's run, so after a compaction
+the hooks would bring back the child instead of this run. When a step agent
+returns, your first action is this run's note: write it before you read the
+child's result or run `koto next`, so the entry names `execute-<plan-slug>`
+again. At every checkpoint, put a few plain lines in `note.md` in a private
+scratch directory: the state, the next step, and any words from the person
+you're holding to. Never a token or a secret. Then, from this checkout:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --koto-session execute-<plan-slug> \
+  --skill "shirabe:execute <its arguments> ${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md" \
+  --reasoning <scratch>/note.md
+rm <scratch>/note.md
+```
+
+Under `/deliver`, pass its `--skill` line first, outermost first
+(`references/handoff-brief.md`). `note` runs the same secret scan `write`
+does and refuses a note that trips it (exit 1, naming what matched). A
+refusal doesn't stop the run: rewrite the note without the flagged text and
+run `note` once more. If that's refused too, or `note` fails any other way,
+carry on without a note and say so in your next report.
+`scripts/compaction-note_test.sh` pins this paragraph.
+
 ### The lead shape
 
 A single-pr run takes the lead shape: the owning session, the one ticking

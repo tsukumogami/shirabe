@@ -11,3 +11,4 @@ skills/deliver/scripts/deliver-execute-leg_test.sh
 skills/deliver/scripts/eval-gh-shim_test.sh
 skills/deliver/scripts/deliver-requires_test.sh
 skills/deliver/scripts/lead-shape-text_test.sh
+skills/deliver/scripts/compaction-note_test.sh
