@@ -45,9 +45,54 @@ Each `--skill` path must exist and sit in a plugin's layout,
 A skill named without a plugin is checked for the layout only. The hooks
 apply the same rule, so `note` refuses what they would not use.
 
+The reasoning file goes through the same secret scan `write` runs (token
+prefixes, key and private-key shapes, authorization headers, a password in a
+URL, an env-file run naming a secret). A hit refuses the note with exit 1,
+naming what matched, before anything reaches koto or the ledger. Commit and
+sha256 hashes, pull request URLs and koto session names don't trip it.
+
 Exit 0 means both writes landed, 1 that an argument was refused and nothing
 was written, and 2 that koto or git is missing or a write failed. These are
 the codes every `handoff-brief.sh` subcommand uses.
+
+### When a skill writes it
+
+No hook writes the note: the hooks only read it, so a run that never calls
+`note` comes back from a compaction with nothing to read. `/work-on` writes
+it at checkpoints in its Execution Loop, not on every tick: on landing at
+`analysis`, after the tick that leaves `analysis`, after the tick that leaves
+`implementation`, and on landing at `verification`, `ci_monitor` or
+`deferral_approval`, where the run waits on a suite, on CI or on a person.
+The first of these comes before any code, so its note says the context and
+baseline are stored and nothing is committed yet. The note is a few plain
+lines: the state, the next step, and any words from the person the run is
+holding to. A refused note is rewritten once without the flagged text; if
+`note` still refuses or fails, the run carries on without one and says so.
+
+`/execute` writes its `execute-<plan-slug>` run's note the same way, from
+Step 3 of its SKILL.md: on landing at `spawn_and_await`, `ci_monitor`,
+`park_own`, `escalate_parked`, `waiting_record`, `escalate`,
+`escalate_upstream_drift` or `escalate_dirty_merge_state`, where the run waits
+on step agents, on CI or on a person, and on landing at `paused_for_review` or
+`ready_awaiting_merge`, where it stops. `/deliver` writes its
+`deliver-<topic>` run's note from its Tick step, on landing at `scope_run`,
+`execute_run` or `confirm`. Each passes the `--skill` line of the skill
+around it first, so `/execute` under `/deliver` names both.
+
+Because `note` rewrites the session's one ledger entry, a conversation that
+drives two runs needs no rule for choosing between them: the note written
+last names the run being driven, the entry wins over the anchor lookup, and
+both hooks follow it. The run parked earlier keeps its own note. When the
+agent takes a parked run back, it writes that run's note before its first
+tick on it, so the entry stops naming the run it just left.
+
+A run that starts another run in the same session takes the entry back the
+same way. A `/work-on` child that a step agent drives writes its own note, and
+so does the `/execute` that `/deliver` starts; each points the entry at the
+nested run. So when a nested run returns, the owning
+skill's first action is its own note, written before it reads the result or
+ticks. Until then a compaction would bring back the nested run, so that
+window stays as short as it can be.
 
 ### Cleanup
 

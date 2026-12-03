@@ -50,7 +50,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # a SKIP line would fail that job's run-tests.sh --engine. This exit can't
 # pass the engine job that runs the load case in full: that job fails
 # before any suite on a koto whose init --help lacks --supersede
-# (check-coordinate-scripts.yml, test-coordinate-engine).
+# (check-skill-gate.yml, skill-gate-suites).
 . "$HERE/testdata/takeover-flags.sh"
 needs_takeover "the load case" || {
     echo "coordinate-takeover-load engine: 0 passed, 0 failed (this koto has no init --supersede, so no takeover can run; the outcome suite proves the koto-too-old refusal on it)"

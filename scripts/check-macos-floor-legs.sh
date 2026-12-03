@@ -46,21 +46,58 @@
 #     and shared, and pull request legs queued behind each other and held up
 #     unrelated work, so macOS is checked after merge instead: on the push to
 #     main, and in macos-floor.yml, which runs every floor suite daily and on
-#     the commit a release is cut from. Each such job takes its runner from a
-#     matrix whose `os` matches one of two expressions below exactly:
+#     the commit a release is cut from. A job with a Linux leg takes its
+#     runner from a matrix whose `os` matches one of three expressions below
+#     exactly:
 #       - PUSH_ONLY_MATRIX drops macOS on every pull_request run, draft or
 #         ready, and keeps it on any other event, a push to main among them.
 #         This is the rule. No pull request run has a macOS leg to restart,
 #         so the trigger's types are not checked for it;
+#       - FLOOR_ONLY_MATRIX drops macOS on every pull_request and push run,
+#         so the suite's macOS read is macos-floor.yml's alone, which copies
+#         the job's macOS steps. The types are not checked for it either.
+#         check-macos-floor-setup.sh records which suites take this shape;
 #       - SKILL_GATE_MATRIX is the exception, allowed only in
-#         check-skill-gate.yml, on a job that needs that workflow's
-#         skill-changes job: it keeps macOS on a pull request when
-#         skill-changes says the pull request is ready and changes skills/**,
-#         since the skill-gate slice is the gate a skill change has to pass.
-#         The pull_request trigger must then list the types in PR_TYPES, so
-#         ready_for_review starts the run that adds the macOS legs a draft
-#         skipped.
-#     These are the one copies of the two expressions.
+#         check-skill-gate.yml, on its skill-gate-suites and skill-gate jobs,
+#         and only when they need that workflow's skill-changes job and its
+#         `macos` output is set from one of its steps
+#         (${{ steps.<id>.outputs.macos }}, a step with that id): it keeps
+#         macOS on a pull request when skill-changes says the pull request
+#         is ready and changes skills/**, since the skill-gate slice is the
+#         gate a skill change has to pass. The pull_request trigger must then
+#         list the types in PR_TYPES, so ready_for_review starts the run that
+#         adds the macOS legs a draft skipped.
+#     A job that runs on macOS alone, its suites' Linux run being the skill
+#     gate's or a suite list's, has no Linux leg for a matrix to keep. It
+#     takes `runs-on: macos-latest`, no `os` in its matrix, and a job-level
+#     condition: PUSH_ONLY_IF, which skips it on every pull request run, or
+#     FLOOR_ONLY_IF, which skips it on every pull request and push run. Any
+#     other condition, or none, fails as a fixed macOS runner always has.
+#     These are the one copies of the five expressions.
+#
+# A job counts for the concurrency rule when it runs a floor script, or when
+# a step that can run on macOS makes a floor call that names its suite, so a
+# job left with its floor call alone is still held to the concurrency block.
+# A floor call whose suite is named at run time (macos-floor.yml's, which no
+# pull request starts) does not make it one.
+#
+# The pull request rule holds every job of a workflow that runs on
+# pull_request or pull_request_target, whether or not it runs a floor script:
+# a job in none of the shapes above whose runner can be macOS fails. The
+# runner is read from a literal runs-on or label list; from
+# ${{ matrix.<key> }}, as every value the matrix and its include entries give
+# <key>; and, for a reusable workflow in this repository, from each of the
+# called workflow's jobs, with an input-driven runner taking what the caller
+# passes or the input's default. A reusable workflow in another repository
+# can't be read here, so it passes only when LINUX_ONLY_CALLS lists its whole
+# uses string. A call whose with: names macOS can run on it. A runner reads as
+# off macOS only when a label pins another OS (ubuntu-*, windows-*, linux), so
+# [self-hosted, arm64] fails. Any other expression, a strategy or matrix given
+# as one, and any runner that can't be read, fails: an unread runner is not
+# known to stay off macOS. A matrix shape, and the exception, hold only when
+# no include entry sets os, since such an entry adds a combination of its
+# own. Every shape tests the event against 'pull_request', so in a workflow
+# that runs on pull_request_target none holds and every job's runner is read.
 #
 # Not suite runs, so not checked: `bash -c`, and an installer piped into
 # `| bash`.
@@ -132,10 +169,10 @@ for wf in "$@"; do
         continue
     fi
     rc=0
-    python3 - "${wf#"$REPO_ROOT"/}" "$T/wf.json" "$T/registry.tsv" <<'PY' || rc=$?
-import json, os, re, sys
+    python3 - "${wf#"$REPO_ROOT"/}" "$T/wf.json" "$T/registry.tsv" "$wf" <<'PY' || rc=$?
+import json, os, re, subprocess, sys
 
-label, path, registry_path = sys.argv[1], sys.argv[2], sys.argv[3]
+label, path, registry_path, wf_path = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 with open(path) as fh:
     wf = json.load(fh) or {}
 
@@ -219,17 +256,52 @@ CONCURRENCY = {
 PUSH_ONLY_MATRIX = (
     "${{ fromJSON(github.event_name == 'pull_request'"
     " && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}")
-# The one exception: check-skill-gate.yml's skill-gate slice keeps its macOS
-# leg on a ready pull request that changes skills/**, which the workflow's
-# skill-changes job reports as its `macos` output.
+# A suite whose macOS run is macos-floor.yml's alone, daily and on the commit
+# a release is cut from: no pull request and no push to main starts its macOS
+# leg. The job keeps its macOS steps as the source macos-floor.yml copies.
+# scripts/check-macos-floor-setup.sh records which suites take this shape and
+# holds a copy of it and of FLOOR_ONLY_IF; a change belongs in both files.
+FLOOR_ONLY_MATRIX = (
+    "${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'push')"
+    " && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}")
+# The exception: check-skill-gate.yml's skill-gate slice keeps its
+# macOS leg on a ready pull request that changes skills/**, which the
+# workflow's skill-changes job reports as its `macos` output. Its two jobs,
+# the suites and the gate over them, are the only ones it covers, and the
+# output has to come from one of skill-changes' own steps: a literal there
+# would turn the macOS leg on for every pull request.
 SKILL_GATE_WORKFLOW = "check-skill-gate.yml"
+SKILL_GATE_JOBS = ("skill-gate-suites", "skill-gate")
 SKILL_CHANGES_JOB = "skill-changes"
+STEP_MACOS_OUTPUT = re.compile(r"^\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.macos\s*\}\}$")
 SKILL_GATE_MATRIX = (
     "${{ fromJSON(github.event_name == 'pull_request'"
     " && needs.skill-changes.outputs.macos != 'true'"
     " && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}")
+# A job that runs on macOS alone, its Linux work done elsewhere (the skill
+# gate, a suite list), has no Linux leg for a matrix to keep: its runner is
+# macos-latest, its matrix names no `os`, and a job-level condition does what
+# the matrices above do. PUSH_ONLY_IF skips it on every pull request run,
+# FLOOR_ONLY_IF on every pull request and push run. The condition is the same
+# for every slice of a sliced job, so it skips all of them or none.
+# scripts/check-suite-slices.sh holds a copy of PUSH_ONLY_IF, to let a sliced
+# macOS-only job carry it; a change to the string belongs in both files.
+PUSH_ONLY_IF = "github.event_name != 'pull_request'"
+FLOOR_ONLY_IF = "github.event_name != 'pull_request' && github.event_name != 'push'"
+MACOS_ONLY_RUNNER = "macos-latest"
 # Naming any type replaces GitHub's default three, so they are listed too.
 PR_TYPES = ["opened", "synchronize", "reopened", "ready_for_review"]
+
+
+def macos_only_condition(job):
+    """The job-level condition when the job is in the macOS-only shape
+    (runs-on macos-latest, no os in its matrix), else None."""
+    matrix = matrix_of(job)
+    if not isinstance(matrix, (dict, type(None))) or (isinstance(matrix, dict) and "os" in matrix):
+        return None
+    if job.get("runs-on") != MACOS_ONLY_RUNNER:
+        return None
+    return job.get("if")
 
 
 def needs_of(job):
@@ -237,37 +309,245 @@ def needs_of(job):
     return [needs] if isinstance(needs, str) else list(needs)
 
 
-def skill_gate_exception(job):
-    """Whether this job may take SKILL_GATE_MATRIX: it is in
-    check-skill-gate.yml, needs skill-changes, and that job reports `macos`."""
+def skill_gate_exception(job_name, job):
+    """Whether this job may take SKILL_GATE_MATRIX: it is skill-gate-suites
+    or skill-gate in check-skill-gate.yml, it needs skill-changes, and that
+    job's `macos` output is the output of one of its own steps."""
     changes = (wf.get("jobs") or {}).get(SKILL_CHANGES_JOB)
-    return (os.path.basename(label) == SKILL_GATE_WORKFLOW
+    if not (os.path.basename(label) == SKILL_GATE_WORKFLOW
+            and job_name in SKILL_GATE_JOBS
             and SKILL_CHANGES_JOB in needs_of(job)
-            and isinstance(changes, dict)
-            and "macos" in (changes.get("outputs") or {}))
+            and isinstance(changes, dict)):
+        return False
+    output = STEP_MACOS_OUTPUT.match(str((changes.get("outputs") or {}).get("macos") or "").strip())
+    return bool(output) and any(
+        isinstance(step, dict) and step.get("id") == output.group(1)
+        for step in changes.get("steps") or [])
+
+
+# pull_request_target starts a run for a pull request as pull_request does.
+PR_EVENTS = ("pull_request", "pull_request_target")
 
 
 def pull_request_trigger(wf):
-    """(runs on pull_request, its types or None when it names none)."""
+    """(runs on a pull request event, its types or None when it names none)."""
     on = wf.get("on")
     if isinstance(on, str):
-        return on == "pull_request", None
+        return on in PR_EVENTS, None
     if isinstance(on, list):
-        return "pull_request" in on, None
-    if isinstance(on, dict) and "pull_request" in on:
-        types = (on.get("pull_request") or {}).get("types")
-        return True, [types] if isinstance(types, str) else types
+        return any(event in on for event in PR_EVENTS), None
+    if isinstance(on, dict):
+        for event in PR_EVENTS:
+            if event in on:
+                types = (on.get(event) or {}).get("types")
+                return True, [types] if isinstance(types, str) else types
     return False, None
+
+
+def triggers(wf, event):
+    """Whether the workflow runs on the event, in any form `on:` takes."""
+    on = wf.get("on")
+    if isinstance(on, str):
+        return on == event
+    return isinstance(on, (list, dict)) and event in on
+
+
+# -- which runners a job can take ---------------------------------------------
+# A pull request runs Linux only, so every job of a workflow a pull request
+# starts is read for the runners it can take, whether or not it runs a suite.
+# A runner this can't read fails: a pull request job that might hold a macOS
+# runner is the defect, and an unread one is not known to be safe.
+
+
+class Unresolved(Exception):
+    """The job's runner can't be read here; the message says why."""
+
+
+# Reusable workflows in another repository, which can't be read from here,
+# each matched on its whole uses string, ref included. An entry claims that
+# every job in the called workflow runs on Linux.
+LINUX_ONLY_CALLS = {
+    # Its one job runs on ubuntu-latest (koto's file, read 2026-12-03).
+    "tsukumogami/koto/.github/workflows/check-template-freshness.yml@main",
+}
+LOCAL_CALL = "./.github/workflows/"
+WHOLE_EXPR = re.compile(r"^\s*\$\{\{(.*)\}\}\s*$", re.S)
+MATRIX_REF = re.compile(r"^\s*matrix\.([A-Za-z0-9_-]+)\s*$")
+# A reusable workflow's runner taken from one of its inputs, in the shapes
+# this repository's reusable workflows use: the input alone, or the input
+# read as a JSON label list when it starts with `[`.
+INPUT_RUNNER = re.compile(
+    r"^\s*(?:inputs\.(?P<a>[A-Za-z0-9_-]+)"
+    r"|startsWith\(\s*inputs\.(?P<b>[A-Za-z0-9_-]+)\s*,\s*'\['\s*\)"
+    r"\s*&&\s*fromJSON\(\s*inputs\.(?P=b)\s*\)\s*\|\|\s*inputs\.(?P=b))\s*$")
+
+
+def names_macos(value):
+    return "macos" in json.dumps(value).lower()
+
+
+# A runner reads as off macOS only when one of its labels pins another OS. A
+# label list with none ([self-hosted, arm64]) can land on a macOS runner.
+PINS_OTHER_OS = re.compile(r"^(?:ubuntu-.*|windows-.*|linux)$", re.I)
+
+
+def runner_of(value, where):
+    """One runner: the labels a runs-on value or a matrix value names, all of
+    which the runner must carry. An expression that names macOS can take it;
+    any other is unread."""
+    if isinstance(value, dict) and "labels" in value:
+        return runner_of(value["labels"], where)
+    if isinstance(value, dict):
+        raise Unresolved(f"{where} names a runner group with no labels")
+    labels = value if isinstance(value, list) else [value]
+    if not labels or value is None:
+        raise Unresolved(f"{where} names no runner")
+    for item in labels:
+        if not isinstance(item, (str, int, float)):
+            raise Unresolved(f"{where} has the label {json.dumps(item)}")
+        if "${{" in str(item) and not names_macos(item):
+            raise Unresolved(f"{where} is the expression {item}")
+    return [str(item) for item in labels]
+
+
+def matrix_of(job):
+    """The job's matrix: a dict, None, or the expression that gives it."""
+    strategy = job.get("strategy")
+    if strategy is None:
+        return None
+    if not isinstance(strategy, dict):
+        return strategy
+    return strategy.get("matrix")
+
+
+def include_sets_os(matrix):
+    """Whether the matrix's include can add an os value of its own: an entry
+    that sets os makes a new combination, macOS included."""
+    include = matrix.get("include") if isinstance(matrix, dict) else None
+    if include is None:
+        return False
+    if not isinstance(include, list):
+        return True
+    return any(not isinstance(entry, dict) or "os" in entry for entry in include)
+
+
+def matrix_values(job, key):
+    """Every value matrix.<key> can take, the include entries' among them."""
+    matrix = matrix_of(job)
+    if not isinstance(matrix, dict):
+        raise Unresolved(f"its matrix or strategy is the expression {json.dumps(matrix)}")
+    values = []
+    base = matrix.get(key)
+    if base is not None:
+        values.extend(base if isinstance(base, list) else [base])
+    include = matrix.get("include") or []
+    if not isinstance(include, list):
+        raise Unresolved(f"its matrix include is the expression {include}")
+    for entry in include:
+        if not isinstance(entry, dict):
+            raise Unresolved(f"its matrix include has the entry {entry}")
+        if key in entry:
+            values.append(entry[key])
+    if not values:
+        raise Unresolved(f"matrix.{key} has no values")
+    return values
+
+
+def input_value(name, call):
+    """A reusable workflow input's value: what the caller passes, else its
+    default."""
+    passed, declared = call
+    if name in passed:
+        value = passed[name]
+    else:
+        spec = declared.get(name)
+        if not isinstance(spec, dict) or "default" not in spec:
+            raise Unresolved(f"input {name} has no value and no default")
+        value = spec["default"]
+    if isinstance(value, str) and value.strip().startswith("["):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            raise Unresolved(f"input {name} is {value}, which is not a JSON list")
+    return value
+
+
+def called_runners(job, caller_path, depth):
+    """The runners a reusable workflow call can take."""
+    uses = str(job.get("uses"))
+    passed = job.get("with") or {}
+    if names_macos(passed):
+        return [["macos, named in with:"]]
+    if uses in LINUX_ONLY_CALLS:
+        return [["ubuntu-latest"]]
+    if not uses.startswith(LOCAL_CALL) or "@" in uses:
+        raise Unresolved(
+            f"it calls {uses}, a workflow outside this repository that is not in "
+            "LINUX_ONLY_CALLS in scripts/check-macos-floor-legs.sh; if every job in it "
+            "runs on Linux, add the uses string, ref included, to that list")
+    if depth >= 4:
+        raise Unresolved(f"it calls {uses} through too many reusable workflows to read")
+    # A local call names its file from the repository root, and every
+    # workflow sits in the same directory, so the callee is beside its caller.
+    callee_path = os.path.join(os.path.dirname(caller_path), uses[len(LOCAL_CALL):])
+    read = subprocess.run(["yq", "-o=json", ".", callee_path], capture_output=True, text=True)
+    if read.returncode != 0:
+        raise Unresolved(f"it calls {uses}, which could not be read")
+    callee = json.loads(read.stdout or "null") or {}
+    on = callee.get("on")
+    declared = (on.get("workflow_call") or {}).get("inputs") if isinstance(on, dict) else None
+    call = (passed, declared or {})
+    runners = []
+    for callee_job in (callee.get("jobs") or {}).values():
+        if isinstance(callee_job, dict):
+            runners.extend(job_runners(callee_job, callee_path, call, depth + 1))
+    return runners
+
+
+def job_runners(job, job_path, call=None, depth=0):
+    """Every runner the job can take, each a list of labels; Unresolved when
+    it can't be read."""
+    if "uses" in job:
+        return called_runners(job, job_path, depth)
+    runs_on = job.get("runs-on")
+    whole = WHOLE_EXPR.match(runs_on) if isinstance(runs_on, str) else None
+    if whole:
+        inner = whole.group(1)
+        from_matrix = MATRIX_REF.match(inner)
+        if from_matrix:
+            key = from_matrix.group(1)
+            return [runner_of(value, f"matrix.{key}") for value in matrix_values(job, key)]
+        from_input = INPUT_RUNNER.match(inner)
+        if from_input and call is not None:
+            name = from_input.group("a") or from_input.group("b")
+            return [runner_of(input_value(name, call), f"input {name}")]
+    return [runner_of(runs_on, "runs-on")]
+
+
+def can_take_macos(job, job_path):
+    """Whether one of the job's runners can be macOS; Unresolved when a
+    runner can't be read or pins no OS."""
+    runners = job_runners(job, job_path)
+    if any("macos" in label.lower() for runner in runners for label in runner):
+        return True
+    for runner in runners:
+        if not any(PINS_OTHER_OS.match(label) for label in runner):
+            raise Unresolved(
+                f"its runner [{', '.join(runner)}] pins no OS (ubuntu-*, windows-* or "
+                "linux), so it can land on a macOS runner")
+    return False
 
 violations = []
 suite_jobs = []  # the macOS jobs that run floor scripts
 for job_name, job in (wf.get("jobs") or {}).items():
     if not isinstance(job, dict):
         continue
-    where = json.dumps([job.get("runs-on"), (job.get("strategy") or {}).get("matrix")]).lower()
+    where = json.dumps([job.get("runs-on"), matrix_of(job)]).lower()
     if "macos" not in where:
         continue
     runs_suites = False
+    # The suites its floor calls name, in steps that can run on macOS. A job
+    # with one runs a suite there even when no line names a floor script.
     floor_suites = set()
     linux_suites = []  # (step name, floor script) run by Linux-only steps
     for index, step in enumerate(job.get("steps") or []):
@@ -325,7 +605,7 @@ for job_name, job in (wf.get("jobs") or {}).items():
                     violations.append((job_name, name, script,
                         "a floor script run outside the floor runner gets whatever bash "
                         "runs it, and " + BASH5))
-    if runs_suites:
+    if runs_suites or floor_suites:
         suite_jobs.append(job_name)
     if runs_suites and not floor_suites:
         violations.append((job_name, "(whole job)", "no floor step",
@@ -357,37 +637,72 @@ if suite_jobs and wf.get("concurrency") != CONCURRENCY:
         f"      cancel-in-progress: {CONCURRENCY['cancel-in-progress']}\n"
         "    so a superseded pull request run keeps its place in the macOS queue")
 
+PR_SHAPES = (
+    "take the runner from the matrix (runs-on: ${{ matrix.os }}) with\n"
+    f"      os: {PUSH_ONLY_MATRIX}\n"
+    "    so the macOS leg runs on the push to main and in macos-floor.yml, and "
+    "never on a pull request, or with\n"
+    f"      os: {FLOOR_ONLY_MATRIX}\n"
+    "    so only macos-floor.yml runs it; or, for a job that runs on macOS alone\n"
+    f"    (runs-on: {MACOS_ONLY_RUNNER}, no os in its matrix), give the job\n"
+    f"      if: {PUSH_ONLY_IF}\n"
+    "    or\n"
+    f"      if: {FLOOR_ONLY_IF}\n"
+    "    Only " + SKILL_GATE_WORKFLOW + "'s " + " and ".join(SKILL_GATE_JOBS)
+    + " jobs, which need " + SKILL_CHANGES_JOB + " and read its macos output, set from "
+    "one of its steps, may keep a macOS leg on a pull request, with\n"
+    f"      os: {SKILL_GATE_MATRIX}")
+
 draft_problems = []
 on_pull_request, pr_types = pull_request_trigger(wf)
-if suite_jobs and on_pull_request:
-    skill_gate_jobs = 0
-    for job_name in suite_jobs:
-        job = wf["jobs"][job_name]
-        matrix = (job.get("strategy") or {}).get("matrix")
-        os_expr = matrix.get("os") if isinstance(matrix, dict) else None
-        from_matrix = job.get("runs-on") == "${{ matrix.os }}"
-        if from_matrix and os_expr == PUSH_ONLY_MATRIX:
+if on_pull_request:
+    pr_macos_jobs = 0  # the exception: jobs with a macOS leg on a ready pull request
+    # Every job, not only the ones that run a suite: a pull request runs
+    # Linux only.
+    # Every accepted shape tests github.event_name against 'pull_request', so
+    # on a pull_request_target run each one keeps macOS: there, no shape and
+    # no exception counts, and every job's runner is read.
+    shapes_hold = not triggers(wf, "pull_request_target")
+    for job_name, job in (wf.get("jobs") or {}).items():
+        if not isinstance(job, dict):
             continue
-        if from_matrix and os_expr == SKILL_GATE_MATRIX and skill_gate_exception(job):
-            skill_gate_jobs += 1
-        else:
+        matrix = matrix_of(job)
+        os_expr = matrix.get("os") if isinstance(matrix, dict) else None
+        # An include entry that sets os adds a combination of its own, so a
+        # matrix shape holds only with no such entry.
+        from_matrix = (job.get("runs-on") == "${{ matrix.os }}"
+                       and not include_sets_os(matrix))
+        alone = macos_only_condition(job)
+        if shapes_hold and from_matrix and os_expr in (PUSH_ONLY_MATRIX, FLOOR_ONLY_MATRIX):
+            continue
+        if shapes_hold and alone in (PUSH_ONLY_IF, FLOOR_ONLY_IF):
+            continue
+        if (shapes_hold and from_matrix and os_expr == SKILL_GATE_MATRIX
+                and skill_gate_exception(job_name, job)):
+            pr_macos_jobs += 1
+            continue
+        try:
+            macos = can_take_macos(job, wf_path)
+        except Unresolved as unread:
             draft_problems.append(
-                f"{label}: pull request: job {job_name} can run shell suites on macOS for a "
-                "pull request; take the runner from the matrix (runs-on: ${{ matrix.os }}) "
-                "with\n"
-                f"      os: {PUSH_ONLY_MATRIX}\n"
-                "    so the macOS leg runs on the push to main and in macos-floor.yml, and "
-                "never on a pull request. Only " + SKILL_GATE_WORKFLOW + "'s skill-gate "
-                "slice, on a job that needs " + SKILL_CHANGES_JOB + ", may keep it with\n"
-                f"      os: {SKILL_GATE_MATRIX}")
-    # Only the skill-gate exception has a macOS leg for ready_for_review to
-    # start; a push-only job has none, so its trigger's types are not checked.
+                f"{label}: pull request: job {job_name}: can't tell whether its runner can be "
+                f"macOS: {unread}. A pull request runs Linux only, so give it a runner this "
+                "check can read, or " + PR_SHAPES)
+            continue
+        if macos:
+            what = "run shell suites" if job_name in suite_jobs else "run"
+            draft_problems.append(
+                f"{label}: pull request: job {job_name} can {what} on macOS for a "
+                "pull request; " + PR_SHAPES)
+    # Only the exception has a macOS leg for ready_for_review to start;
+    # a push-only or floor-only job has none, so its trigger's types are not
+    # checked.
     missing = [t for t in PR_TYPES if t not in (pr_types or [])]
-    if missing and skill_gate_jobs:
+    if missing and pr_macos_jobs:
         draft_problems.append(
             f"{label}: pull request: the pull_request trigger lacks {', '.join(missing)}; list\n"
             f"      types: [{', '.join(PR_TYPES)}]\n"
-            "    so marking a draft ready runs the skill-gate macOS legs it skipped")
+            "    so marking a draft ready runs the macOS legs it skipped")
 
 for job_name, name, command, why in violations:
     print(f"{label}: job {job_name}: step \"{name}\": {command}")

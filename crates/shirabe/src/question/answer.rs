@@ -232,6 +232,60 @@ pub fn reply_text(path: &std::path::Path, call: &str, position: usize) -> Option
     reply
 }
 
+/// The turn question-tool call `call` sits in: the `turnPromptId` (or,
+/// without one, `promptId`) of the user entry that holds the call's result,
+/// outside a subagent's sidechain. The harness writes no turn id on the
+/// assistant entry that makes the call, so the result's entry is where the
+/// record places it. `None` when the record holds no such entry, a line is
+/// longer than koto reads, or the record can't be read.
+pub fn call_prompt_id(path: &std::path::Path, call: &str) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let mut reader = BufReader::new(file);
+    let mut found = None;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let n = (&mut reader)
+            .take(MAX_LINE + 1)
+            .read_until(b'\n', &mut line)
+            .ok()?;
+        if n == 0 {
+            break;
+        }
+        if n as u64 > MAX_LINE {
+            return None;
+        }
+        let Ok(entry) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        if entry.get("type").and_then(Value::as_str) != Some("user")
+            || entry.get("isSidechain") == Some(&Value::Bool(true))
+        {
+            continue;
+        }
+        let answers_call = entry
+            .pointer("/message/content")
+            .and_then(Value::as_array)
+            .is_some_and(|parts| {
+                parts.iter().any(|p| {
+                    p.get("type").and_then(Value::as_str) == Some("tool_result")
+                        && p.get("tool_use_id").and_then(Value::as_str) == Some(call)
+                })
+            });
+        if !answers_call {
+            continue;
+        }
+        let pid = entry
+            .get("turnPromptId")
+            .and_then(Value::as_str)
+            .or_else(|| entry.get("promptId").and_then(Value::as_str));
+        if let Some(p) = pid.filter(|p| !p.is_empty()) {
+            found = Some(p.to_string());
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

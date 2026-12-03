@@ -257,6 +257,37 @@ nothing else.
    only sees this machine's store, so a question answered elsewhere and not
    yet imported still reads as open.
 
+   **Compaction note: write it at the checkpoints below, not on every tick.**
+   A session can be compacted in place at any turn, and the hooks that bring
+   it back read the note its ledger entry names; nothing writes the note for
+   `deliver-<topic>` but this step. Write it on landing at `scope_run`,
+   `execute_run` or `confirm`, the states where the run waits on `/scope`, on
+   `/execute` or on the author. `/execute` writes its own run's note, and so
+   does each `/work-on` child under it; each such call points this session's
+   ledger entry at that run, so after a compaction the hooks would bring back
+   the nested run instead of this one. When `/scope`, the scope agent or
+   `/execute` returns, your first action is this run's note: write it before
+   you read what it left or run `koto next`, so the entry names
+   `deliver-<topic>` again. At every checkpoint, put a few plain lines in
+   `note.md` in a private scratch directory: the state, the next step, and
+   any words from the author you're holding to. Never a token or a secret.
+   Then, from this checkout:
+
+   ```bash
+   "${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --koto-session deliver-<topic> \
+     --skill "shirabe:deliver <its arguments> ${CLAUDE_PLUGIN_ROOT}/skills/deliver/SKILL.md" \
+     --reasoning <scratch>/note.md
+   rm <scratch>/note.md
+   ```
+
+   The nested `/execute` passes this `--skill` line first, ahead of its own
+   (`references/handoff-brief.md`). `note` runs the same secret scan `write`
+   does and refuses a note that trips it (exit 1, naming what matched). A
+   refusal doesn't stop the run: rewrite the note without the flagged text
+   and run `note` once more. If that's refused too, or `note` fails any other
+   way, carry on without a note and say so in your next report.
+   `scripts/compaction-note_test.sh` pins this paragraph.
+
 4. **Report.** When `koto next` answers `"action": "done"`, print the report,
    verbatim, and compose no line of your own:
 

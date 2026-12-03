@@ -47,7 +47,7 @@
 #
 # A missing koto exits 0 with a loud SKIP rather than failing, matching
 # retry-clearing_test.sh. The suite runs on three legs and two have koto: the
-# Linux leg of check-work-on-scripts.yml installs the newest koto 0.x through the
+# skill gate's Linux leg (check-skill-gate.yml) installs the newest koto 0.x through the
 # project tool manifest, check-koto-entry-floor.yml installs exactly the
 # minimum, so the assertions genuinely run on both; the macOS leg is the bash
 # 3.2 floor check and exists to test portability of the shell itself. The Linux

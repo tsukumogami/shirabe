@@ -100,3 +100,4 @@ shirabe	question precedent	--in,--label	always
 shirabe	question attempt	--in,--state,--result,--basis	always
 shirabe	question raise	--in,--attempt,--state,--to	always
 shirabe	question withdraw	--in,--reason	always
+#not-a-call-site	skills/scope/scripts/scope-open.sh	koto	--workspace	printed guidance in the no_local_copy refusal naming a read for a person to run; scope-open never calls koto with it

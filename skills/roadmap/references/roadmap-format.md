@@ -151,9 +151,12 @@ Every roadmap has these sections in order:
    is the whole of the strategy's work and what would have to change
    for a second feature to join it.
 5. **Progress** -- current state of the roadmap. Which features are
-   done, in progress, or not started. Updated as work progresses.
-   This is the ledger: it, and the per-feature statuses it mirrors,
-   are the only record of how far along the strategy's execution is.
+   done, in progress, or not started. Updated as work lands or is
+   judged. This is the ledger: it, and the per-feature statuses it
+   mirrors, are the record of how far along the strategy's execution
+   is. It records work that has landed, not work under way: a worker
+   may be on a milestone that still reads Not started (see
+   [Status while work is in flight](#status-while-work-is-in-flight)).
 
 ### Per-Feature Format
 
@@ -305,7 +308,9 @@ the next field line or the next heading. Write the fields in this order:
 - **Status** -- exactly `Not started`, `In progress`, `Done` or `Dropped`
   (`Shipped` and `Closed` read as `Done`). A `roadmap/v4` roadmap has its
   own five; see [roadmap/v4: Completed and
-  Verified](#roadmapv4-completed-and-verified).
+  Verified](#roadmapv4-completed-and-verified). Dispatching work for a
+  milestone doesn't change it; see [Status while work is in
+  flight](#status-while-work-is-in-flight).
 - **Delivered** -- optional; the pull requests that delivered the work,
   added as they merge. It is what landed, never the promise: the Outcome
   stays as written. In a public roadmap it names only public pull requests
@@ -393,7 +398,8 @@ Evidence and against the strategy the roadmap serves, and records one of
 three verdicts:
 
 - **changes needed** -- a clause doesn't hold or the work doesn't fit the
-  strategy; the milestone stays In progress.
+  strategy; the milestone's Status is left as it was (on `roadmap/v4` it
+  moves to In progress).
 - **verified with follow-ups** -- every clause holds, and what the work
   revealed becomes new or amended milestones.
 - **verified** -- every clause holds, with nothing to follow up.
@@ -429,6 +435,42 @@ to In progress, with a Progress line naming the clause and who reported
 it. Once that merges, the milestone is offered for work again, and the
 milestones that depend on it read blocked until a new verdict sets it
 Done.
+
+### Status while work is in flight
+
+A milestone's Status records work that has landed or been judged, not
+work under way. This holds for every schema, `roadmap/v1` to
+`roadmap/v4`. When `/coordinate` dispatches a worker for a milestone, it
+writes nothing to the roadmap: the milestone keeps the Status it had,
+usually Not started, for as long as the worker is on it. So Not started
+means the milestone's work hasn't landed, and a worker may be on it right
+now. The roadmap on its default branch can't tell the two apart.
+
+Live progress comes from the coordinating run, not from this file. The
+run's progress table, which the coordinator ends every report with,
+lists each milestone a worker holds, that worker's session and its pull
+request once one opens. The worker's pull request also shows on its
+repository from the moment it opens.
+
+Only two coordinator edits write In progress, each a roadmap pull request
+that someone other than the coordinator merges:
+
+- a changes-needed verdict on a `roadmap/v4` roadmap (on v1 to v3 it
+  leaves Status as it was);
+- a reopen, when a clause of the Evidence of a milestone that reads Done
+  (Completed or Verified on v4) is found failing.
+
+An author may set In progress by hand. Whatever wrote it, no tool decides
+anything differently for it than for Not started: both are the `open`
+entry in `references/milestone-statuses.json`, taking work and
+satisfying nothing.
+
+The coordinator writes no Status at dispatch on purpose. Doing so would
+cost a roadmap pull request and a reviewer's merge for every dispatch,
+plus a second edit to take it back whenever a dispatch fails or a worker
+is retired with nothing merged. And the In progress would only reach the
+default branch once someone merged it, often after the worker's own pull
+request had opened.
 
 ### What may change while it is Active
 
@@ -582,6 +624,10 @@ The tool that would make any other move refuses it, naming the
 milestone, its status and the trigger. A Verified milestone is never
 dropped, and a Dropped one never moves. Verified doesn't wait on the
 milestone's dependencies.
+
+No move records work starting. A milestone a worker is on keeps its
+Status (usually Not started) until its work lands as Completed; see
+[Status while work is in flight](#status-while-work-is-in-flight).
 
 #### The Progress table
 

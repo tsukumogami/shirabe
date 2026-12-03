@@ -86,8 +86,12 @@
 #      `yq`. With `yq: 'true'` the map pins yq at the version its
 #      action.yml installs (its YQ_VERSION, a leading `v` dropped); a pin
 #      at another version, no pin, and an action file the check can't read
-#      are findings. Given any other input it is a local action like any
-#      other.
+#      are findings. It may also be given `rust`, `cargo-cache` and `koto`,
+#      each only when every unit of the job lists it in its `suites_inputs`;
+#      with `rust` the map pins rustc at the channel rust-toolchain.toml
+#      names, and no such file, a channel that is no version, no pin and a
+#      pin at another version are findings. Given any other input it is a
+#      local action like any other.
 #   3  Every unit's `run` is a step of at least one such job, in a workflow
 #      a pull request itself starts (a `pull_request` or
 #      `pull_request_target` trigger). A workflow only `merge_group` starts
@@ -395,6 +399,28 @@ def uses_held($at; $ctx; $after):
                  "rule 2: \($at): step \($sa.n) uses \($sa.uses), which installs yq \($f.version), and the tools section pins no yq"
                elif $pin.value.version != $f.version then
                  "rule 2: \($at): step \($sa.n) uses \($sa.uses), which installs yq \($f.version), and the tools section pins yq at \($pin.value.version)"
+               else empty end
+           else empty end),
+          # rust, cargo-cache and koto: each for a unit that declares it in
+          # its suites_inputs, and nothing else.
+          (($j | unit_ids)[] as $id
+           | ($map.units[] | select(.id == $id)) as $u
+           | $sa.extra[] | select(. as $in | ($u.suites_inputs | index($in)) == null)
+           | "rule 2: \($at): step \($sa.n) uses \($sa.uses) with \(.), and unit \($id) does not declare \(.) in its suites_inputs: an input of the suites setup action besides jq and yq prepares the hosted runner with what the local run does not have, and a unit takes it only by saying so"),
+          # rust installs the stable toolchain, and rustup switches to the
+          # channel rust-toolchain.toml names once cargo runs in the tree:
+          # that channel is the compiler, and the map pins rustc at it.
+          (if ($sa.extra | index("rust")) != null then
+             ($lists.rust_toolchain // {ok: false, error: "it was not read"}) as $t
+             | (first($map.tools | to_entries[] | select(.key == "rustc")) // null) as $pin
+             | if ($t.ok | not) then
+                 "rule 2: \($at): step \($sa.n) uses \($sa.uses) with rust, which installs the stable toolchain, and \($t.error): the toolchain a build gets then moves with each stable release, and no rustc pin can stand for it"
+               elif ($t.channel | test("^[0-9]+\\.[0-9]+(\\.[0-9]+)?$") | not) then
+                 "rule 2: \($at): step \($sa.n) uses \($sa.uses) with rust, and rust-toolchain.toml names the channel \($t.channel), which is no version: stable, beta and nightly move, and no rustc pin can stand for them"
+               elif $pin == null then
+                 "rule 2: \($at): step \($sa.n) uses \($sa.uses) with rust, which builds with \($t.channel) from rust-toolchain.toml, and the tools section pins no rustc"
+               elif $pin.value.version != $t.channel then
+                 "rule 2: \($at): step \($sa.n) uses \($sa.uses) with rust, which builds with \($t.channel) from rust-toolchain.toml, and the tools section pins rustc at \($pin.value.version)"
                else empty end
            else empty end)),
        # A list-entry unit that names yq gets the pinned yq on the hosted

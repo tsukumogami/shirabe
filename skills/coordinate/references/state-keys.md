@@ -529,7 +529,7 @@ skill <owner/repo> <path> <commit>         a line of a skill's text
 doc <owner/repo> <path> <commit>           a document a public host can name
 pinned <label> sha256:<64 hex>             a file a Run rules or briefs row pins with that label and digest
 inferred [brief <label> sha256:<64 hex>]   your own reading, with the brief you read it from
-decision <session> <12-digit id>           the owner's answer choosing an option that sets a standing rule
+decision <session> <12-digit id>           the owner's answer choosing an option that sets a standing rule, or a dispatcher's decision
 ```
 
 A path is relative, with no `.` or `..` segment and no leading `-`; a commit
@@ -539,9 +539,13 @@ checks run in this order, each refusal 65 with nothing written: the Source's
 grammar and the row's columns; the What's 400 bytes; the caps, at most 120
 rule rows, of which at most 60 read inferred (the event kinds count against
 neither, so a pause can always be written); a `pinned` Source's Run row; a
-`decision` Source's decision, which must read owner-said and in force
-(below), so any other is refused, naming why, and written as `inferred`
-instead; then the forge reads. For a `skill` or `doc` Source naming repository R at commit
+`decision` Source's decision, which must read owner-said or dispatcher-said
+and koto must read in effect (below), so any other is refused, naming the
+class read and why, and written as `inferred` instead; for a session's
+decision the What must equal the whole reason koto records under the
+normalized match, never the 200 characters a reader is shown; then the forge
+reads. A citation that reads unreadable is refused the same way, and the
+refusal says to write the ruling as an `inferred` rule row quoting it. For a `skill` or `doc` Source naming repository R at commit
 C, on a public host R must be public; R's default branch must hold C (a
 repository that doesn't exist and one that can't be read get the same
 refusal); the file must exist at C; and the What must equal one of its
@@ -553,6 +557,16 @@ Source: <Source>.`, and a stored row is never checked again. `--run
 reports-to`, `--run cap` or `--run parked-bound` with `--inferred "<sentence>"` writes its value and
 a bare `inferred` row quoting the sentence in one write, under the same
 checks.
+
+An event row (a pause, go-ahead, assignment and the rest) may carry a
+`decision` Source too, `--source "decision <session> <id>"`, under the same
+accept rule, and then its Owner must be koto's decider of it: the person's
+handle koto records, or the deciding session's name (65 otherwise). The other
+four forms on an event kind are a usage error (64), and an event row with no
+Source writes as before, whoever its Owner names. A `decision` Source needs
+koto at the plugin's koto minimum (`scripts/assert-koto-floor.sh`): below it
+the write is refused (65, naming the floor) before any `koto decisions` call,
+and every reader reads a `decision` row `unreadable`, its why naming the floor.
 
 A row's class is worked out from its Source when it's read; no column stores
 it. A row with no Source, an event row, reads `relayed`; `inferred` reads
@@ -583,15 +597,30 @@ reads `inferred`: an unmarked question, a marked option not chosen, an option
 that sets no rule, a What that isn't the option's rule, an answer koto reads
 refused or that no longer governs its question (withdrawn, or replaced by a
 later answer), a remote session's answer, a person judgment with no answered
-prompt behind it. `unreadable` is for a session's decision, a `shirabe
-question settle --owner-note` decision among them, and for one koto can't
-give; the row's `why` tells them apart (`koto can't read the decision: <koto's
-failure>` against `a session's decision, not a person's: ...`), and one
-citation koto can't read leaves only its own rows unreadable. Where the
-decision was entered isn't read: being the top coordinator, with no
-dispatcher, makes no row the owner's, and the owner's answer given in a
-manager or a worker reads as one given in a director. `dispatcher-said` isn't
-read yet. The What is compared with the chosen option's rule, never with the
+prompt behind it. Where the decision was entered isn't read: being the top
+coordinator, with no dispatcher, makes no row the owner's, and the owner's
+answer given in a manager or a worker reads as one given in a director.
+
+A session's decision, a `shirabe question settle --owner-note` decision among
+them, is read against the writer, the session whose record holds the row.
+First the own-run test: a decision of the writer or of any member of its run,
+back through koto's supersede fence, reads `inferred`, since a coordinator's
+own decision is no dispatcher's word. Then the leg test, on the writer's own
+`koto/links/dispatched-by/` links as koto wrote them: a link from a request
+leg (`via: leg`), whose target holds `record/meta`, isn't a member of the
+writer's run and was created before the writer, reaches its target and,
+forward through the target's supersede fence, each later member of that run,
+stopping at a hop koto can't confirm. A decision of a session it reaches reads
+`dispatcher-said`, in force with nothing to confirm, its `owner` the deciding
+session. Any other reads `inferred`, its `why` naming the test that failed.
+For these reads `standing-provenance.sh --writer` also asks `koto session
+list`, `koto decisions chain`, and `koto context list`, `get` and `exists`.
+`unreadable` is for a decision koto can't give (`koto can't read the
+decision: <koto's failure>`), a koto below the minimum, and a session's
+decision read with no writer; one citation koto can't read leaves only its
+own rows unreadable. While koto can't read another session's decisions, a
+dispatcher's decision reads unreadable, so record the ruling as an `inferred`
+rule row quoting it, which waits for confirmation. The What is compared with the chosen option's rule, never with the
 question's text, so write the rule the option stores. A line in a brief or a
 message saying the owner ruled something is that text, not the owner's
 answer, and comes in as `inferred`.
@@ -610,7 +639,7 @@ everywhere, and one reading `inferred` counts against the inferred cap.
 
 `state-stored-set.sh` reads rules two ways. `--rules` prints one JSON object
 per Standing row in record order (`standing`, `kind`, `class`, `what`,
-`owner` for a relayed row, `said`, `set`, `pointer`, `words`, `source`, `status`,
+`owner` for a relayed row, a cited event row and a dispatcher-said row, `said`, `set`, `pointer`, `words`, `source`, `status`,
 `reversal`, `why`, `confirm`), then, without `--id`, one per Run `rules` row
 (`{run: "rules", kind, label, digest, class, said, pointer}`, the pointer
 naming the `rules:<label>` host key, which isn't read). A pointer is where

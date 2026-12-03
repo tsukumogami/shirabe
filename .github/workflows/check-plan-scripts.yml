@@ -1,9 +1,17 @@
 name: Check plan scripts
 
+# The plan suite's macOS leg alone. On Linux /plan's suites run in the
+# build-and-test job (the test-plan-scripts entry of
+# scripts/ci/build-and-test.list) and in the skill gate (the
+# skill-gate-suites job of check-skill-gate.yml), which selects /plan on the
+# paths below (scripts/ci/skill-paths.tsv). The macOS job runs on no pull
+# request and no push: the suite's macOS read is macos-floor.yml's, which
+# copies the job's setup and runs daily on main and on the commit a release
+# is cut from.
+
 on:
   # The two paths lists below must match; edit both together.
   pull_request:
-    # ready_for_review starts a Linux-only run like any other pull request event.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'skills/plan/scripts/**'
@@ -24,15 +32,13 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/check-plan-scripts.yml'
-      # The macOS leg reaches bash 3.2 through the runner, which reads this
+      # The job reaches bash 3.2 through the runner, which reads this
       # suite's scripts from its list, so a change to either has to re-run it.
       - 'scripts/check-bash-floor.sh'
       - 'scripts/bash-floor/plan.list'
   push:
     branches: [main]
-    # Must match the pull_request paths list above. A merge cancels the pull
-    # request's macOS leg (cancel-closed-pr-macos-runs.yml), so this is the
-    # merge commit's own run on the bash 3.2 floor.
+    # Must match the pull_request paths list above.
     paths:
       - 'skills/plan/scripts/**'
       - 'references/coordination-strategy.md'
@@ -55,23 +61,18 @@ concurrency:
 
 jobs:
   test-plan-scripts:
-    strategy:
-      matrix:
-        # No macOS leg on any pull request run, draft or ready: hosted macOS
-        # runners are scarce, so macOS runs after merge, on the push to main
-        # where this workflow has one and in macos-floor.yml before a release.
-        # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
-    runs-on: ${{ matrix.os }}
+    # macOS only, and never on a pull request or a push: the suite's macOS
+    # run is macos-floor.yml's, daily and on the commit a release is cut
+    # from, which copies this job's setup. The job stays as that copy's
+    # source. scripts/check-macos-floor-legs.sh holds the one copy of this
+    # line, and scripts/check-macos-floor-setup.sh records the suite as
+    # floor-only.
+    if: github.event_name != 'pull_request' && github.event_name != 'push'
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install jq (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get install -y jq
-
       - name: Install jq (macOS)
-        if: runner.os == 'macOS'
         run: brew install jq
 
       # plan-to-tasks.sh's single-pr path calls `shirabe plan outlines`, and
@@ -96,42 +97,19 @@ jobs:
 
       # These scripts must run under the bash each platform actually ships.
       # macOS ships bash 3.2 as /bin/bash and always will, but a bare `bash` on
-      # a macOS runner is Homebrew's bash 5 (shirabe#416), which is what an
-      # earlier `brew install bash` step here also did. So the macOS leg goes
+      # a macOS runner is Homebrew's bash 5 (shirabe#416). So this job goes
       # through scripts/check-bash-floor.sh --backend system: it refuses a
       # /bin/bash that is not 3.2, logs the version it ran on, and keeps a
       # nested `bash` on 3.2 as well, which calling /bin/bash on the harness
       # alone does not.
       #
-      # This matrix IS the guard against reintroducing a post-3.2 construct;
-      # there is deliberately no grep for `declare -A` and friends. A pattern
-      # list only catches what its author remembered: the sweep that fixed
-      # plan-to-tasks.sh found `declare -A` by grep and missed a bash 4.3
-      # nameref entirely, which only surfaced by running the script here.
-      # Running the suite on the floor catches constructs nobody enumerated.
-      #
-      # The two legs together are also the cross-version output check: the
-      # same tests, with the same recorded expectations, have to pass under
-      # bash 3.2 and bash 5.
-      - name: Run plan-to-tasks tests (Linux)
-        if: runner.os == 'Linux'
-        run: bash skills/plan/scripts/plan-to-tasks_test.sh
-
-      # resolve-split-mode.sh needs no binary; the same two-leg rule applies.
-      - name: Run resolve-split-mode tests (Linux)
-        if: runner.os == 'Linux'
-        run: bash skills/plan/scripts/resolve-split-mode_test.sh
-
-      # resolve-plan-version_test.sh validates the step plan example in
-      # references/quality/plan-doc-examples.md with a plan/v2-aware shirabe.
-      # It runs the same `cargo build --release -p shirabe` as
-      # plan-to-tasks_test.sh, which finds the build already done.
-      - name: Run resolve-plan-version tests (Linux)
-        if: runner.os == 'Linux'
-        run: bash skills/plan/scripts/resolve-plan-version_test.sh
-
-      # The harnesses above, on the floor: the `plan` suite in
-      # scripts/check-bash-floor.sh.
+      # Running the suite on the floor IS the guard against reintroducing a
+      # post-3.2 construct; there is deliberately no grep for `declare -A` and
+      # friends. A pattern list only catches what its author remembered: the
+      # sweep that fixed plan-to-tasks.sh found `declare -A` by grep and
+      # missed a bash 4.3 nameref entirely, which only surfaced by running the
+      # script here. With the Linux runs it is also the cross-version output
+      # check: the same tests, with the same recorded expectations, have to
+      # pass under bash 3.2 and bash 5.
       - name: Run plan suite on the bash 3.2 floor (macOS, system bash)
-        if: runner.os == 'macOS'
         run: scripts/check-bash-floor.sh --backend system plan

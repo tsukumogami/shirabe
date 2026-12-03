@@ -13,7 +13,9 @@
 #                         may have many globs. Globs are bash `case` patterns
 #                         matched on the repository-relative path; `*` also
 #                         matches `/`, and a leading `**/` also matches no
-#                         directory at all.
+#                         directory at all. Matching folds case: the path and
+#                         every glob are lowercased first, so globs here are
+#                         written in lower case.
 #   rule <level> <fact>   the floor is at least <level> when <fact> holds.
 #                         <level> is light, standard or full. <fact> is one of
 #                           class:<name>       a changed path is in the class
@@ -58,12 +60,18 @@
 # review-level.sh refuses (exit 64) a file with an unknown record type, level,
 # fact or cap term, a rule or cap naming a class no `class` line defines, or a
 # cap that lists `manifest` or lowers to anything but `light`.
+#
+# A repository adds its own rules in .claude/shirabe-extensions/review-level-rules.tsv,
+# read at the default-branch tip and appended after this file. That file can
+# only tighten: classes, `rule standard` and `rule full` lines, `carry lines
+# <n>` and `light off`. `review-level.sh rules --check <file>` validates it.
 
 class	ci	.github/workflows/**
 class	ci	.github/actions/**
 
 class	security	install.sh
 class	security	skills/work-on/references/review-level-rules.tsv
+class	security	.claude/shirabe-extensions/review-level-rules.tsv
 class	security	**/hooks/**
 class	security	.claude/**
 class	security	**/settings*.json
@@ -231,11 +239,11 @@ class	engine	skills/coordinate/scripts/roadmap-status.sh
 class	engine	skills/coordinate/scripts/owed-answer.sh
 
 # Text an agent follows as instructions.
-class	instruction	**/SKILL.md
+class	instruction	**/skill.md
 class	instruction	**/references/**
-class	instruction	**/CLAUDE.md
-class	instruction	**/CLAUDE.local.md
-class	instruction	**/AGENTS.md
+class	instruction	**/claude.md
+class	instruction	**/claude.local.md
+class	instruction	**/agents.md
 
 class	executable	**/scripts/**
 class	executable	scripts/**
@@ -253,15 +261,15 @@ class	manifest	**/package.json
 class	manifest	**/package-lock.json
 class	manifest	**/yarn.lock
 class	manifest	**/pnpm-lock.yaml
-class	manifest	**/Cargo.toml
-class	manifest	**/Cargo.lock
+class	manifest	**/cargo.toml
+class	manifest	**/cargo.lock
 class	manifest	**/go.mod
 class	manifest	**/go.sum
 class	manifest	**/requirements*.txt
 class	manifest	**/pyproject.toml
 class	manifest	**/poetry.lock
-class	manifest	**/Gemfile
-class	manifest	**/Gemfile.lock
+class	manifest	**/gemfile
+class	manifest	**/gemfile.lock
 class	manifest	**/koto-templates/*.compat.json
 
 # Documentation: no rule names it, so a path here and in no other class
@@ -270,7 +278,7 @@ class	manifest	**/koto-templates/*.compat.json
 class	docs	*.md
 class	docs	docs/**
 class	docs	*.txt
-class	docs	**/LICENSE
+class	docs	**/license
 
 rule	full	class:ci
 rule	full	class:security
