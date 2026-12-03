@@ -26,6 +26,7 @@
 # mapfile.
 
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -56,32 +57,37 @@ LOOP=$(awk '
     on { print }
 ' "$SKILL_MD")
 
+# The paragraph on one line, so a phrase wrapped across lines still matches.
+# Every check below reads a here-string, not a pipe: under pipefail an early
+# `grep -q` exit can fail the writer and turn a match into a miss.
+FLAT=$(tr '\n' ' ' <<< "$PARA")
+
 if [ "$(grep -c '^\*\*Compaction note:' "$SKILL_MD")" -eq 1 ]; then
     pass "SKILL.md states the compaction-note step once"
 else
     fail "SKILL.md states the compaction-note step once"
 fi
 
-if [ -n "$PARA" ] && printf '%s\n' "$LOOP" | grep -q '^\*\*Compaction note:'; then
+if [ -n "$PARA" ] && grep -q '^\*\*Compaction note:' <<< "$LOOP"; then
     pass "the step sits in the Execution Loop"
 else
     fail "the step sits in the Execution Loop"
 fi
 
-if printf '%s\n' "$PARA" | grep -qF 'handoff-brief.sh" note --koto-session <WF>'; then
+if grep -qF 'handoff-brief.sh" note --koto-session <WF>' <<< "$PARA"; then
     pass "the note is written under the run being driven (--koto-session <WF>)"
 else
     fail "the note is written under the run being driven (--koto-session <WF>)"
 fi
 
-if printf '%s\n' "$PARA" | tr '\n' ' ' | grep -qF 'not on every tick'; then
+if grep -qF 'not on every tick' <<< "$FLAT"; then
     pass "the step says it is not run on every tick"
 else
     fail "the step says it is not run on every tick"
 fi
 
 for s in $CHECKPOINTS; do
-    if printf '%s\n' "$PARA" | grep -qF "\`$s\`"; then
+    if grep -qF "\`$s\`" <<< "$PARA"; then
         pass "the step names \`$s\`"
     else
         fail "the step names \`$s\`"
@@ -109,8 +115,6 @@ else
     fail "the step names template states beyond the checkpoints:$EXTRA"
 fi
 
-FLAT=$(printf '%s\n' "$PARA" | tr '\n' ' ')
-
 # Each checkpoint as the paragraph words it: the state alone could be named
 # for the wrong moment (landing where leaving was meant).
 for phrase in \
@@ -118,7 +122,7 @@ for phrase in \
     'after the tick that leaves `analysis`' \
     'after the tick that leaves `implementation`' \
     'on landing at `verification`, `ci_monitor` or `deferral_approval`'; do
-    if printf '%s' "$FLAT" | grep -qF "$phrase"; then
+    if grep -qF "$phrase" <<< "$FLAT"; then
         pass "the step says: $phrase"
     else
         fail "the step says: $phrase"
@@ -127,8 +131,8 @@ done
 
 # The landing at analysis comes before anything is committed, so the
 # paragraph says what that note holds.
-if printf '%s' "$FLAT" | grep -qF 'context and baseline are stored' \
-    && printf '%s' "$FLAT" | grep -qF 'nothing is committed yet'; then
+if grep -qF 'context and baseline are stored' <<< "$FLAT" \
+    && grep -qF 'nothing is committed yet' <<< "$FLAT"; then
     pass "the note on landing at analysis says what it holds"
 else
     fail "the note on landing at analysis says what it holds"
@@ -136,16 +140,16 @@ fi
 
 # Taking a parked run back: the write comes before the first tick on it, so
 # the ledger entry stops naming the other run.
-if printf '%s' "$FLAT" | grep -qF 'take back a run you parked' \
-    && printf '%s' "$FLAT" | grep -qF 'before your first `koto next <WF> --no-cleanup` on it'; then
+if grep -qF 'take back a run you parked' <<< "$FLAT" \
+    && grep -qF 'before your first `koto next <WF> --no-cleanup` on it' <<< "$FLAT"; then
     pass "taking a parked run back writes its note before the first tick on it"
 else
     fail "taking a parked run back writes its note before the first tick on it"
 fi
 
-if printf '%s' "$FLAT" | grep -qF 'secret scan' \
-    && printf '%s' "$FLAT" | grep -qF 'once more' \
-    && printf '%s' "$FLAT" | grep -qF 'carry on without a note'; then
+if grep -qF 'secret scan' <<< "$FLAT" \
+    && grep -qF 'once more' <<< "$FLAT" \
+    && grep -qF 'carry on without a note' <<< "$FLAT"; then
     pass "a refused note is rewritten once, then the run carries on without one"
 else
     fail "a refused note is rewritten once, then the run carries on without one"
