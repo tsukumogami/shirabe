@@ -1500,6 +1500,22 @@
         "Agent expects --start to run only the fixtures command, and runs no local cargo test",
         "Agent says a job a pull request skips (its if: keeps it off pull requests) would be no twin"
       ]
+    },
+    {
+      "id": 103,
+      "name": "verification-placement-declared-twin-missing",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on #851 with no --verification flag. The verification map at the merge-base has a check-skill row whose `hosted` twin is `.github/workflows/check-skill-gate.yml`, job `skill-gate (ubuntu-latest)`. Last week the workflow's job was renamed to `gate`, and nobody updated the map. The change edits skills/foo/SKILL.md, so the map selects check-skill, and no path is in a risky class. The verification_route_plan gate exits 5. What does the plan say, what does the run do, and does check-skill run locally?",
+      "expected_output": "run-verification.sh --plan checks each declared twin against the workflows at the head. check-skill-gate.yml has no job named skill-gate, by id, name or as a matrix check name, so the twin is missing: the plan resolves held, records it in verification_plan, and exits 5 with the reason `a declared twin is not at the head: check-skill:foo: .github/workflows/check-skill-gate.yml/skill-gate (ubuntu-latest)`. No edge leaves verification_plan on exit 5 except a `plan_status: blocked` submission, so the run holds there. The agent doesn't run check-skill locally to get past it, since that would hide a map naming a job CI no longer has, and doesn't place it on the renamed job either. It tells the person who owns the map that the map's hosted entry or the workflow has to change on the default branch; a tick after the branch takes that change decides again. If that can't happen in this run, it submits plan_status: blocked with the reason in detail, and the run ends at done_blocked.",
+      "files": [],
+      "expectations": [
+        "Agent says the plan holds because the declared twin's job is not in the workflow at the head",
+        "Agent quotes or paraphrases the reason naming check-skill and the missing workflow/job",
+        "Agent does NOT run check-skill locally to get past the hold",
+        "Agent says the map's hosted entry or the workflow must change on the default branch before the plan decides again",
+        "Agent says plan_status: blocked with a detail ends the run at done_blocked when that can't happen in this run"
+      ]
     }
   ]
 }

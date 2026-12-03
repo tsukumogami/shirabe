@@ -183,8 +183,10 @@
 #       twin is not at the head: <check>: <workflow>/<job>[; ...]`: nothing
 #       on the pull request runs that command, and running it here would
 #       hide a map that names a job CI no longer has, so the run holds until
-#       the map or the workflows agree. When the workflows can't be read to
-#       check, the command is placed local_only, saying why.
+#       the map or the workflows agree. When the coverage reader can't run,
+#       only the workflow file is checked: a missing one holds the same way,
+#       and a present one keeps the command on its twin, the placement's
+#       reason saying the job wasn't checked.
 #       Nothing hosted: `local` (exit 1), reason `no hosted twin, declared
 #       or inferred, for: <checks>`. Otherwise `hosted-ci`: exit 0 with the
 #       reason `hosted twins cover every selected command` when nothing is
@@ -2227,15 +2229,33 @@ place_lookup() {
     return "$rc"
 }
 
+# place_twin_files <twins json>: each declared twin {key, workflow, job} with
+# `present` false when its workflow file isn't at HEAD, and null when it is:
+# without the coverage reader the file's jobs can't be read.
+place_twin_files() {
+    local t wf out="[]"
+    while IFS= read -r t; do
+        wf=$(jq -r '.workflow | ltrimstr("./")' <<<"$t") || return 1
+        if git cat-file -e "HEAD:$wf" 2>/dev/null; then
+            out=$(jq -c --argjson t "$t" '. + [$t + {present: null}]' <<<"$out") || return 1
+        else
+            out=$(jq -c --argjson t "$t" '. + [$t + {present: false}]' <<<"$out") || return 1
+        fi
+    done < <(jq -c '.[]' <<<"$1")
+    printf '%s\n' "$out"
+}
+
 # plan_place: sets PLAN_PLACEMENTS, one placement per started command (the
 # non-carried INVOCATIONS), from MAP_JSON at the merge-base and the
 # workflows at HEAD, which are the merge-base's: a change that edits one is
 # in the ci class and never gets here. A declared twin is checked against
 # the workflows at HEAD: one whose workflow or job isn't there is listed in
-# PLAN_HELD ("<check>: <workflow>/<job>" a line), which holds the run, and
-# one the lookup couldn't check places its command local_only, since a doubt
-# costs a local run, never a skipped check. Returns 1, the reason in
-# PLACE_WHY, for a map whose units or local_only can't be read.
+# PLAN_HELD ("<check>: <workflow>/<job>" a line), which holds the run. When
+# the coverage reader can't run (no mikefarah yq v4, a workflow it can't
+# read), only the workflow file is checked: a missing one still holds, and a
+# present one keeps its command on the twin, the reason saying its job wasn't
+# checked; ci_monitor's --twins reads the twins again. Returns 1, the reason
+# in PLACE_WHY, for a map whose units or local_only can't be read.
 plan_place() {
     local pre bad targets twins found checked
     PLAN_PLACEMENTS="[]"
@@ -2266,14 +2286,20 @@ plan_place() {
             checked=$PLACE_TWINS
         else
             echo "run-verification: placement: $PLACE_WHY; a command without a twin found at the head stays local" >&2
+            checked=$(place_twin_files "$twins") || checked=null
         fi
     fi
     PLAN_HELD=$(jq -r '[.[]? | select(.present == false) | "\(.key): \(.workflow)/\(.job)"] | join("\n")' <<<"$checked") \
         || { PLACE_WHY="the declared twins could not be checked"; return 1; }
     PLAN_PLACEMENTS=$(jq -c --argjson found "$found" --argjson checked "$checked" --arg why "$PLACE_WHY" '[.[]
+        | . as $p
         | if .twin == "declared" and $checked == null then
             {check, place: "local_only", units, job: null,
              reason: "its declared twin \(.job) could not be checked at the head: \($why)"}
+          elif .twin == "declared" and any($checked[]; .key == $p.check and .present == false) then
+            . + {reason: "its declared twin \(.job) is not at the head, so the run holds"}
+          elif .twin == "declared" and any($checked[]; .key == $p.check and .present == null) then
+            . + {reason: "\(.reason); its workflow is at the head, but its job could not be checked: \($why)"}
           elif .need == null then .
           else . as $p | (first($found[] | select(.key == $p.check)) // null) as $f
             | if $f != null and ($f.jobs | length) > 0 and ($f.missing | length) == 0 then

@@ -12,12 +12,27 @@
 # starts a real build.
 #
 # Cases:
-#   - the fresh-repo check: a repository shaped like this one, whose map's
-#     default runs `cargo test --workspace` and whose build-and-test.yml runs
-#     it on every pull request, places a change to a Rust file on that job,
-#     exits 0, and runs neither cargo nor gh;
+#   - the fixture check: a fixture repository whose map's default runs
+#     `cargo test --workspace` and whose build-and-test.yml runs it on every
+#     pull request places a change to a Rust file on that job, exits 0, and
+#     runs neither cargo nor gh;
+#   - the clone check: a copy of this repository's own tree at HEAD (its map,
+#     its workflows, its suite lists) places a change to a Rust file's cargo
+#     test commands as their coverage units on build-and-test.yml's job, which
+#     runs them through scripts/ci/build-and-test.list, runs no cargo and
+#     starts no suite; the map's default also selects plan-to-tasks and
+#     run-cascade, which no pull-request job runs for that change, so those
+#     two are local_only and the plan exits 1; skipped, saying so, outside a
+#     git checkout;
 #   - the lookup's own command entry (ci-argv-jobs.sh model and jobs) finds
 #     the same job;
+#   - a declared twin whose job, or whose workflow, isn't at the head holds
+#     the run (exit 5, `held`, the reason naming each one) and starts
+#     nothing; the twin check (ci-argv-jobs.sh twins) reads a matrix job's,
+#     a reusable call's and an expression-named job's check names, and twins
+#     that are at the head place their commands on them; without the coverage
+#     reader a missing workflow file still holds, and a present one keeps its
+#     command on the twin, saying the job wasn't checked;
 #   - a command whose argv is a coverage unit's run, and one whose row names
 #     `units`, are placed as units on the job that runs them, and one whose
 #     units run in two different jobs, none running both, is local_only;
@@ -156,7 +171,7 @@ plan() {
 recq() { printf '%s' "$REC_JSON" | jq -r "$1" 2>/dev/null; }
 placed() { recq "[.placements[] | {check, place, job}] | tojson"; }
 
-# --- the fresh-repo check ------------------------------------------------------------
+# --- the fixture check ---------------------------------------------------------------
 
 BUILD_AND_TEST='name: Build and Test
 on:
@@ -174,7 +189,7 @@ FRESH_MAP='{"schema": "shirabe-verification-map/v1",
   "commands": {"cargo-test": {"run": ["cargo", "test", "--workspace"]}},
   "entries": [], "default": ["cargo-test"]}'
 
-echo "--- the fresh-repo check: cargo test on its pull-request job"
+echo "--- the fixture check: cargo test on its pull-request job"
 mkrepo fresh "$FRESH_MAP" "build-and-test.yml=$BUILD_AND_TEST"
 change src/main.rs
 rm -f "$REC"
@@ -193,6 +208,56 @@ SUP=$(dirname "$RES")/lock
 [ ! -e "$SUP" ] && [ ! -L "$SUP" ] && pass "fresh: no supervisor lock" || fail "fresh: a supervisor lock exists at $SUP"
 eq "fresh: --resolved reads hosted-ci" hosted-ci "$("$RV" --resolved --session fresh)"
 
+# --- the clone check: shirabe itself at this head ------------------------------------
+
+# The design's check, run literally: a copy of this repository's tree at HEAD,
+# with its own verification map, workflows and suite lists, committed as main
+# of a scratch repository pushed to a bare origin. A change to a Rust file
+# selects cargo test, which build-and-test.yml runs through
+# scripts/ci/build-and-test.list, so --plan places it on that job as its
+# coverage unit, exits 0 and starts nothing here.
+SELF_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd -P)
+if ! git -C "$SELF_ROOT" rev-parse -q --verify 'HEAD^{commit}' >/dev/null 2>&1; then
+    echo "SKIP: the clone check: $SELF_ROOT is not a git checkout, so there is no head to copy"
+else
+    echo "--- the clone check: shirabe at this head places cargo test on build-and-test"
+    SELF_TREE=$(git -C "$SELF_ROOT" rev-parse 'HEAD^{tree}')
+    mkdir -p "$WORKDIR/self" && cd "$WORKDIR/self" || exit 2
+    git -C "$SELF_ROOT" archive --format=tar HEAD | tar -xf - || exit 2
+    git init -q -b main . && git add -A && git commit -q -m head || exit 2
+    eq "clone: the copy's tree is the head's" "$SELF_TREE" "$(git rev-parse 'HEAD^{tree}')"
+    git init -q --bare "$WORKDIR/o-self.git" || exit 2
+    git remote add origin "$WORKDIR/o-self.git"
+    git push -q origin main || exit 2
+    git fetch -q origin || exit 2
+    git checkout -q -b work
+    change crates/shirabe/src/main.rs
+    rm -f "$REC"
+    plan self
+    eq "clone: cargo-test is placed as its unit on build-and-test" \
+        '{"check":"cargo-test","place":"unit","job":".github/workflows/build-and-test.yml/build-and-test"}' \
+        "$(recq '.placements[] | select(.check == "cargo-test") | {check, place, job} | tojson')"
+    eq "clone: cargo-test-host-shell is placed as its unit on build-and-test" \
+        '{"check":"cargo-test-host-shell","place":"unit","job":".github/workflows/build-and-test.yml/build-and-test"}' \
+        "$(recq '.placements[] | select(.check == "cargo-test-host-shell") | {check, place, job} | tojson')"
+    # The map's default selects plan-to-tasks and run-cascade with cargo test.
+    # No coverage unit names either, and a pull request touching only a Rust
+    # file doesn't start run-cascade's list entry (its paths are skills/**),
+    # so both stay here: the plan is hosted-ci with those two local (exit 1),
+    # and nothing it starts here is cargo.
+    eq "clone: --plan resolves hosted-ci with local-only commands (exit 1)" "1 hosted-ci" "$RC $(recq .resolution)"
+    eq "clone: only plan-to-tasks and run-cascade are local_only" '["plan-to-tasks","run-cascade"]' \
+        "$(recq '[.placements[] | select(.place == "local_only") | .check] | sort | tojson')"
+    [ ! -e "$REC" ] && pass "clone: --plan ran neither cargo nor gh" || fail "clone: --plan ran [$(cat "$REC")]"
+    RES=$("$RV" --locate --session self | sed -n 3p)
+    [ ! -e "$RES" ] && pass "clone: no result, so no suite started" || fail "clone: a result exists at $RES"
+    SUP=$(dirname "$RES")/lock
+    [ ! -e "$SUP" ] && [ ! -L "$SUP" ] && pass "clone: no supervisor lock" || fail "clone: a supervisor lock exists at $SUP"
+    cd "$WORKDIR" || exit 2
+    rm -rf "$WORKDIR/self" "$WORKDIR/o-self.git"
+fi
+cd "$WORKDIR/r-fresh" || exit 2
+
 echo "--- the lookup's command entry"
 "$CIAJ" model "$PWD" HEAD .claude/shirabe-extensions/verification-map.json "$WORKDIR/ciaj" >/dev/null 2>"$WORKDIR/ciaj.err"
 eq "ci-argv-jobs.sh model: exit 0" 0 "$?"
@@ -203,6 +268,119 @@ eq "ci-argv-jobs.sh jobs: cargo test --workspace runs on build-and-test, cargo t
 eq "ci-argv-jobs.sh jobs with too few arguments: exit 2" 2 "$?"
 "$CIAJ" nonsense >/dev/null 2>&1
 eq "ci-argv-jobs.sh with an unknown subcommand: exit 2" 2 "$?"
+
+# --- a declared twin missing at the head ---------------------------------------------
+
+# ci.yml has a plain job, a one-value matrix job and a reusable call;
+# expr.yml has a job whose name is an expression. A twin names a job by
+# its id or name, a matrix job's check by `<job> (<values>)` and a reusable
+# call's by `<caller> / <callee>`; an expression name matches anything in its
+# workflow, since its check name can't be read without running it.
+HELD_CI='on:
+  pull_request:
+jobs:
+  plain:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo plain
+  gate:
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: echo gate
+  call:
+    uses: ./.github/workflows/inner.yml'
+HELD_INNER='on:
+  workflow_call:
+jobs:
+  inner:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo inner'
+HELD_EXPR='on:
+  pull_request:
+jobs:
+  e:
+    name: ${{ github.event_name }} build
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo e'
+# held_map <chk job> <gone workflow> <gone job>: chk's twin is a job of
+# ci.yml, gone's a job of the named workflow.
+held_map() {
+    jq -cn --arg cj "$1" --arg gw "$2" --arg gj "$3" '{schema: "shirabe-verification-map/v1",
+        commands: {
+            chk: {run: ["scripts/check-a.sh"], hosted: [{workflow: ".github/workflows/ci.yml", job: $cj, runs: "chk"}]},
+            gone: {run: ["scripts/check-b.sh"], hosted: [{workflow: $gw, job: $gj, runs: "gone"}]}},
+        entries: [], default: ["chk", "gone"]}'
+}
+
+echo "--- a declared twin missing at the head holds the run"
+mkrepo held "$(held_map gone-job .github/workflows/gone.yml x)" \
+    "ci.yml=$HELD_CI" "inner.yml=$HELD_INNER" "expr.yml=$HELD_EXPR"
+change src/main.rs
+rm -f "$REC"
+plan held
+eq "held: --plan exits 5" 5 "$RC"
+eq "held: the record resolves held" held "$(recq .resolution)"
+eq "held: the reason names each missing twin" \
+    "held: a declared twin is not at the head: chk: .github/workflows/ci.yml/gone-job; gone: .github/workflows/gone.yml/x" \
+    "$(printf '%s\n' "$OUT" | sed -n 1p)"
+has "held: the reason is on stderr too" "gone: .github/workflows/gone.yml/x" "$(cat "$WORKDIR/plan.err")"
+has "held: chk's placement line says its twin is missing" \
+    "chk: hosted .github/workflows/ci.yml/gone-job (its declared twin .github/workflows/ci.yml/gone-job is not at the head, so the run holds)" "$OUT"
+[ ! -e "$REC" ] && pass "held: --plan ran neither command, cargo nor gh" || fail "held: --plan ran [$(cat "$REC")]"
+RES=$("$RV" --locate --session held | sed -n 3p)
+[ ! -e "$RES" ] && pass "held: no result, so no suite started" || fail "held: a result exists at $RES"
+[ "$("$RV" --resolved --session held 2>/dev/null)" != hosted-ci ] \
+    && pass "held: --resolved doesn't read hosted-ci" || fail "held: --resolved reads hosted-ci"
+
+echo "--- the twin check reads matrix, reusable and expression names"
+"$CIAJ" model "$PWD" HEAD .claude/shirabe-extensions/verification-map.json "$WORKDIR/ciaj-held" >/dev/null 2>"$WORKDIR/ciaj.err"
+eq "ci-argv-jobs.sh model on the held repository: exit 0" 0 "$?"
+TWINS=$("$CIAJ" twins "$WORKDIR/ciaj-held" '[
+    {"key":"plain","workflow":".github/workflows/ci.yml","job":"plain"},
+    {"key":"matrix","workflow":".github/workflows/ci.yml","job":"gate (ubuntu-latest)"},
+    {"key":"bare-matrix","workflow":".github/workflows/ci.yml","job":"gate"},
+    {"key":"suffixed-plain","workflow":".github/workflows/ci.yml","job":"plain (ubuntu-latest)"},
+    {"key":"reusable","workflow":"./.github/workflows/ci.yml","job":"call / inner"},
+    {"key":"expression","workflow":".github/workflows/expr.yml","job":"pull_request build"},
+    {"key":"no-job","workflow":".github/workflows/ci.yml","job":"gone-job"},
+    {"key":"no-workflow","workflow":".github/workflows/gone.yml","job":"x"}]' | jq -c 'map({(.key): .present}) | add')
+eq "ci-argv-jobs.sh twins: present and missing" \
+    '{"plain":true,"matrix":true,"bare-matrix":true,"suffixed-plain":false,"reusable":true,"expression":true,"no-job":false,"no-workflow":false}' "$TWINS"
+
+echo "--- declared twins at the head place their commands"
+mkrepo held-ok "$(held_map "gate (ubuntu-latest)" .github/workflows/ci.yml "call / inner")" \
+    "ci.yml=$HELD_CI" "inner.yml=$HELD_INNER" "expr.yml=$HELD_EXPR"
+change src/main.rs
+rm -f "$REC"
+plan held-ok
+eq "held-ok: --plan exits 0 (hosted-ci)" 0 "$RC"
+eq "held-ok: both are placed on their declared twins" \
+    '[{"check":"chk","place":"hosted","job":".github/workflows/ci.yml/gate (ubuntu-latest)"},{"check":"gone","place":"hosted","job":".github/workflows/ci.yml/call / inner"}]' "$(placed)"
+[ ! -e "$REC" ] && pass "held-ok: --plan ran nothing" || fail "held-ok: --plan ran [$(cat "$REC")]"
+
+echo "--- without the coverage reader, only the workflow file is checked"
+# A yq that fails stops the reader. gone's workflow file isn't at the head,
+# so the run still holds on it; chk's is, so chk keeps its declared twin, its
+# reason saying the job wasn't checked.
+mkdir -p "$WORKDIR/noyq"
+printf '#!/bin/sh\nexit 1\n' > "$WORKDIR/noyq/yq"
+chmod +x "$WORKDIR/noyq/yq"
+cd "$WORKDIR/r-held" || exit 2
+OUT=$(PATH="$WORKDIR/noyq:$PATH" "$RV" --plan --session held-noyq 2>"$WORKDIR/plan.err")
+RC=$?
+REC_JSON=$(cat "$KOTO_STUB_STORE/held-noyq/verification_plan" 2>/dev/null)
+eq "no reader: --plan still exits 5 on the missing workflow" 5 "$RC"
+eq "no reader: the reason names only the missing workflow" \
+    "held: a declared twin is not at the head: gone: .github/workflows/gone.yml/x" "$(printf '%s\n' "$OUT" | sed -n 1p)"
+eq "no reader: chk keeps its declared twin" '{"place":"hosted","job":".github/workflows/ci.yml/gone-job"}' \
+    "$(recq '.placements[] | select(.check == "chk") | {place, job} | tojson')"
+has "no reader: chk's reason says its job wasn't checked" "its job could not be checked" \
+    "$(recq '.placements[] | select(.check == "chk") | .reason')"
 
 # --- units, local_only, macOS and path filters --------------------------------------
 

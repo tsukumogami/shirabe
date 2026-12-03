@@ -915,8 +915,28 @@ A command's one run happens in one place. The first rule that holds decides it:
    that has a step running exactly the command's argv.
 4. **`local_only`** otherwise.
 
-An inferred twin is found through the coverage reader (`scripts/ci-coverage-lib.sh`) by
-`skills/work-on/scripts/ci-argv-jobs.sh`, which says in its header which jobs count. In
+A job runs a unit's `run` when a step runs that argv, or when the unit is an entry of a
+suite list (`scripts/run-suites.sh --list <file> --only <entry>`) and a step runs that
+list, `scripts/run-suites.sh --list <file>`, with nothing selecting a slice, and a pull
+request starts the entry: its events name `pr`, its flags don't say `ready-only`, and its
+paths are `*` or match a changed path as the runner matches them. That is how a command
+that the map gives `units` is found on the job that runs its suite list.
+
+A declared twin is checked against the workflows at the head, for a unit and a hosted
+command alike: its workflow must be there, with a job its `job` names, by id or name, or,
+for a matrix job, as `<job> (<values>)`, or, for a reusable call, as `<caller> / <callee>`.
+A job whose `name` is an expression counts as any job of its workflow. When a declared
+twin isn't there, the plan holds (see **Resolution**) rather than placing the command on
+a job that doesn't exist or running it here: either would hide a map that names a job CI
+no longer has. Without the coverage reader (no mikefarah yq v4, or a workflow it can't
+read), only the workflow file is checked: a missing one holds the run the same way, and a
+present one keeps the command on its twin, the placement's reason saying its job wasn't
+checked. `--twins` at `ci_monitor` reads the twins again.
+
+An inferred twin is found through the coverage reader (`scripts/ci-coverage-lib.sh`), run
+over the whole tree at the head so that it reads the suite lists and scripts the
+workflows run, by `skills/work-on/scripts/ci-argv-jobs.sh`, which says in its header which
+jobs count. In
 short: the workflow is started by `pull_request` (or `pull_request_target`) with filters
 that admit the change on every push; the job has no `if` other than
 `github.event_name == 'pull_request'`, calls no reusable workflow, sets no working directory
@@ -964,7 +984,13 @@ malformed resolves the run `local`, naming the row.
   or under the top-level `scripts/`,
   a fix round with nothing left to start, a step on `/execute`'s shared branch, a dirty
   tree, no map or a bad one, a selection of nothing, an attended command, or anything the
-  resolution can't decide.
+  resolution can't decide;
+- to **`held`** (exit 5) when a started command's declared twin, a unit's or a hosted
+  one's, names a workflow or a job the head doesn't have. The reason is `a declared twin
+  is not at the head: <check>: <workflow>/<job>`, one a missing twin, joined by `; `. No
+  edge leaves on it but a `plan_status: blocked` submission, so the run waits at
+  `verification_plan` for the map or the workflows to agree on the default branch;
+  `--resolved` reads it as not hosted.
 
 A hosted resolution writes its own deferral reason, `hosted twins cover every selected
 command`, where a `hosted-ci` run writes its stated one, so the pull request body's record

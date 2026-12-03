@@ -116,7 +116,9 @@ mkrepo() {
     echo base > top.txt
     echo base > skills/a/f.txt
     echo base > skills/b/f.txt
-    printf 'on:\n  pull_request:\njobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo gate\n' > .github/workflows/ci.yml
+    # A one-value matrix, so the twin's check name `gate (ubuntu-latest)` is
+    # the job's: --plan checks a declared twin is at the head.
+    printf 'on:\n  pull_request:\njobs:\n  gate:\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo gate\n' > .github/workflows/ci.yml
     printf '%s\n' "$MAP" > .claude/shirabe-extensions/verification-map.json
     git add -A && git commit -q -m init
     git remote add origin "$WORKDIR/o-$1.git"

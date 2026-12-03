@@ -160,7 +160,11 @@ definition-of-done gate runs, set at init with `--verification=<value>` (see
   (`run-verification.sh --plan`) decides in the same tick. It places each command
   the run would start: on its declared `hosted` twin, on an inferred one (a
   pull-request job that runs exactly its argv), as a coverage unit on the job that
-  runs it, or `local_only` (`references/verification-map.md`, **Placement**). Hosted
+  runs it, directly or through the suite list it is an entry of, or `local_only`
+  (`references/verification-map.md`, **Placement**). A declared twin whose
+  workflow or job isn't at the head holds the run at `verification_plan` (exit 5,
+  the reason naming each missing twin) until the map or the workflows agree;
+  `plan_status: blocked` ends it at `done_blocked`. Hosted
   CI is the build of record when every command is placed on a hosted job and no
   changed path, either
   side of a rename, is in the ci, security, template or engine class of
