@@ -39,8 +39,8 @@ criteria every step is checked against are in
 **The first shippable slice runs on today's koto.** Steps 1 and 2 cover the
 design's Phases 1 and 2: the document, its reference page, the read seam, the
 ledger, the visibility lists and a working `shirabe dashboard --session
-<name>`, which needs none of the unbuilt koto reads. Step 3 is Phase 3, the
-seat reader. Steps 4 to 6 are Phase 4, and only Step 4 lands before koto
+<name>`, which needs none of the unbuilt koto reads. Step 4 is Phase 3, the
+seat reader. Steps 3, 5 and 6 are Phase 4, and only Step 3 lands before koto
 ships its crate walk.
 
 **Steps 5 and 6 wait on a koto release.** The listing, completion and the
@@ -62,13 +62,13 @@ page tests for the session and error kinds. It runs on koto 0.44.1 with the
 crate at its current pin. Step 2 finishes the slice an operator can run and
 share: the human print, `--sources`, the two visibility lists and `--public`.
 
-Step 3 adds the seat rules and `shirabe seat read`, from file reads alone, once the seat design it implements is accepted.
-Step 4 lands Phase 4's surface before the floor, as the design allows: the
+Step 3 lands Phase 4's surface before the floor, as the design allows: the
 listing and the seat view exist, print their usage and error documents, and
 exit 3 `required_read_missing` naming `session names`; the hidden
 `__seat-names` subcommand exits non-zero with nothing on stdout; and
 `shirabe completion bash|zsh` prints its script and exits 0, so Tab offers
-nothing and returns 0. That contract is tested before any walk exists. Step 5 moves the crate pin and turns the listing and
+nothing and returns 0. That contract is tested before any walk exists.
+Step 4 adds the seat rules and `shirabe seat read`, from file reads alone, once the seat design it implements is accepted. Step 5 moves the crate pin and turns the listing and
 completion on. Step 6 turns the seat view on and runs R29's timing.
 
 Each step lands in its own pull request, after the steps it depends on.
@@ -103,7 +103,7 @@ Each step lands in its own pull request, after the steps it depends on.
 
 **Dependencies**: None
 
-**Files**: `crates/shirabe/Cargo.toml` (serde's derive feature, and a library target the compile-fail tests build against), `crates/shirabe/src/koto_store.rs`, `crates/shirabe/src/seat.rs` (the seat-name shape test only; Step 3 adds the seat rules), `crates/shirabe/src/main.rs`, `crates/shirabe/src/dashboard/`, `crates/shirabe/tests/dashboard_session.rs`, `crates/shirabe/tests/fixtures/dashboard/`, `docs/guides/dashboard-document.md`, `README.md`
+**Files**: `crates/shirabe/Cargo.toml` (serde's derive feature, and a library target the compile-fail tests build against), `crates/shirabe/src/koto_store.rs`, `crates/shirabe/src/seat.rs` (the seat-name shape test only; Step 4 adds the seat rules), `crates/shirabe/src/main.rs`, `crates/shirabe/src/dashboard/`, `crates/shirabe/tests/dashboard_session.rs`, `crates/shirabe/tests/fixtures/dashboard/`, `docs/guides/dashboard-document.md`, `README.md`
 
 **Type**: code
 
@@ -298,13 +298,138 @@ with the fixture store, run `shirabe dashboard --session <fixture name>
 
 **Complexity**: critical
 
-### Step 3: `shirabe seat read <session>` prints the seat design's `seat_` fields from file reads, writing nothing to koto
+### Step 3: `shirabe seats` and `shirabe dashboard <seat>` exit 3 `required_read_missing` naming `session names`, and Tab offers nothing, until the crate walk is pinned
+
+**Goal**: The listing, the seat view, the hidden `__seat-names` subcommand
+and `shirabe completion bash|zsh` land on today's koto with their usage exits
+and error documents, and Tab offers nothing while the names read is missing.
+An operator who runs `shirabe seats` or `shirabe dashboard <seat>` learns, from
+exit 3 and a `required_read_missing` document naming `session names`, that the
+installed build can't list seats yet, instead of getting an empty listing; and
+the completion script they source now keeps working, unchanged, once Step 5
+turns the names on. It runs on today's koto: shirabe's pinned
+`koto-session-reader` crate (v0.42.0) only, no koto subprocess, no koto write
+and no network, and the crate pin doesn't move. The production reader's
+`session_names`, `holder_chain` and `reports` return the missing-read error
+until Step 5's pin move. It closes the PRD criteria AC25 (exit 3
+`required_read_missing`), AC27 (for the listing, the seat view and
+completion), AC59 (the `seats`, `dashboard <seat>` and `completion` cases) and
+AC60 (for the listing and the seat view).
+
+**Acceptance Criteria**:
+
+- [ ] On the fixture store, `shirabe seats --json`, `shirabe seats --since 9d
+  --limit 3 --sources --json`, `shirabe dashboard <seat> --json` for a
+  seat-shaped name the store holds and for one it doesn't, and each of those
+  with `--public` added, exit 3 and print exactly one error document on stdout
+  whose `code` is `required_read_missing` and whose message names `session
+  names`; its `visibility` is `public` under `--public` and `full` otherwise.
+  The `full` and `public` documents each match a committed golden written from
+  the reference page byte for byte once `read_at` is masked. The same runs
+  without `--json` exit 3 with nothing on stdout and exactly one stderr line,
+  which names `session names`.
+- [ ] Through the stand-in, neither command opens or lists anything under the
+  sessions directory: the stand-in's call log is empty after each run above,
+  so no command falls back to a walk of its own over the store. The
+  production reader's `session_names`, `holder_chain` and `reports` each
+  return the missing-read error over a copy of the fixture store, naming
+  `session names`, `session chain` and `session reports`; and the
+  `koto-session-reader` dependency in `crates/shirabe/Cargo.toml` still reads
+  `tag = "v0.42.0"`.
+- [ ] With the store root unreadable, and with koto configured for the cloud
+  bucket and no local mirror present, `shirabe seats --json` and `shirabe
+  dashboard <seat> --json` exit 3 with `store_unreadable`, not
+  `required_read_missing`. A seat name koto would refuse as a session name or
+  that falls outside the seat-name character set (ASCII letters, digits, `.`,
+  `_` and `-`, not starting with `-`, and not `.` or `..`), such as `../x`,
+  `a/b`, `/tmp/x`, `.`, `..`, `a b` and, after `--`, `-x`, exits 4 with an
+  `unknown_name` document whose message names the seat, with the stand-in's
+  call log empty and also with the store unreadable; under `--public` that
+  document is byte-identical, once `read_at` is removed, to the `--public`
+  `unknown_name` golden of `--session`, and names nothing.
+- [ ] Each of `shirabe seats --bogus`, `shirabe seats --since 9x`, `shirabe
+  seats --since 0d`, `shirabe seats --since ""`, `shirabe seats --limit 0`,
+  `shirabe seats --limit -1`, `shirabe seats --limit abc`, `shirabe dashboard
+  s --session n`, `shirabe dashboard`, `shirabe dashboard s --since 9d`,
+  `shirabe dashboard s --limit 5`, `shirabe completion bash --public`, `shirabe
+  completion fish` and `shirabe completion` exits 2; each of the first eleven,
+  run with `--json`, prints the `usage` golden byte for byte once `read_at` is
+  masked, and none of the fourteen repeats an argument it was given on stdout
+  or stderr. `shirabe seats --since 9d`, `--since 30m`, `--limit 3` and
+  `--limit 1` parse, and so reach exit 3.
+- [ ] `shirabe completion bash` and `shirabe completion zsh` exit 0 and print
+  their script, byte-identical to the file compiled into the binary, with the
+  store unreadable as on the fixture store; the koto, git and gh stand-ins
+  first on PATH log no call. `shirabe __seat-names` is missing from `shirabe
+  --help`, and `shirabe __seat-names`, `shirabe __seat-names co` and
+  `shirabe __seat-names -- -x` each exit non-zero with nothing on stdout, on
+  the fixture store and with the store unreadable.
+- [ ] In bash 4.4 or later, after sourcing `shirabe completion bash`, `complete
+  -p shirabe` registers `-o nosort -F _shirabe` with neither `-o default` nor
+  `-o bashdefault`; completing the word after `shirabe dashboard `, empty and
+  with a prefix, leaves `COMPREPLY` empty and the function returns 0, both
+  with the real binary on the fixture store and with the store unreadable.
+  With a stand-in `shirabe` first on PATH that prints names and exits 0, the
+  completion offers them in the order printed, with a name such as `$(touch
+  x)` or `*` offered as written and no file created; with the stand-in
+  printing a name and exiting 3, it offers nothing. The stand-in receives the
+  typed prefix after `--`, so a prefix starting with `-` isn't read as a flag;
+  and a shell function named `shirabe` is not what runs. `shirabe da`
+  completes to `dashboard`, `shirabe dashboard --j` to `--json`, and `shirabe
+  completion ` offers `bash` and `zsh`.
+- [ ] In zsh, with `compadd` and `compdef` standing in to record their calls,
+  sourcing `shirabe completion zsh` registers `_shirabe` for `shirabe`; the
+  word after `shirabe dashboard ` adds no match and the function returns 0
+  when the names read fails, with the real binary on the fixture store and
+  with the store unreadable; and with the stand-in `shirabe` printing names
+  and exiting 0, it adds them with `compadd -V seats --` in the order printed.
+- [ ] A snapshot of the fixture store's tree (each file's size, modification
+  time and SHA-256, each directory's modification time) taken before ten runs
+  each of `shirabe seats`, `shirabe dashboard <seat>`, `shirabe __seat-names`,
+  `shirabe completion bash` and `zsh` and the bash completion function equals
+  the one after; the koto, git and gh stand-ins log no call; the same runs
+  with every proxy pointed at a closed port print the same bytes once
+  `read_at` is removed; and `git status` of the shirabe checkout shows no
+  change to skills or templates.
+- [ ] With stdout on `/dev/full`, or on a pipe whose reader has closed where
+  that device doesn't exist, `shirabe seats --json`, `shirabe dashboard
+  <seat> --json` and `shirabe completion bash` each exit 1 and write exactly
+  one stderr line naming the failed write, with no panic.
+- [ ] The reference page gives the forms of `shirabe seats` and `shirabe
+  dashboard <seat>`, says both exit 3 `required_read_missing` naming `session
+  names` until the crate walk is pinned, says the store check comes first and
+  a seat name outside the character set is an `unknown_name`, and documents
+  the completion setup for bash and zsh (how to source it, bash 4.4 or later
+  for the binary's order, and that Tab offers nothing while the names read is
+  missing). Steps 1 and 2 behave as before: every existing dashboard suite
+  passes unchanged, and the `--session` goldens are untouched.
+
+**Check**: With koto's store pointed at the fixture store under
+`crates/shirabe/tests/fixtures/dashboard/` and `KOTO_MACHINE_NAME` set to the
+fixture's machine, run `cargo run -p shirabe -- seats --json; echo $?` and
+see one `required_read_missing` document naming `session names`, then `3`.
+Then run `cargo test -p shirabe --test dashboard_seats`, `--test
+dashboard_page`, and the Step 1 and 2 suites by name (`dashboard_session`
+under `env -u KOTO_SESSION_BACKEND`): every case passes, the store snapshots
+compare equal, and the completion cases leave nothing offered.
+
+**Dependencies**: Step 1
+
+**Files**: `crates/shirabe/src/main.rs`, `crates/shirabe/src/koto_store.rs`,
+`crates/shirabe/src/seat.rs`, `crates/shirabe/src/dashboard/mod.rs`,
+`crates/shirabe/src/dashboard/error.rs`,
+`crates/shirabe/src/dashboard/completion.rs`, the two scripts beside it,
+`crates/shirabe/tests/dashboard_seats.rs`,
+`crates/shirabe/tests/fixtures/dashboard/golden/`,
+`docs/guides/dashboard-document.md`
+
+**Type**: code
+
+**Complexity**: testable
+
+### Step 4: `shirabe seat read <session>` prints the seat design's `seat_` fields from file reads, writing nothing to koto
 
 Once `docs/designs/DESIGN-coordinator-seat-and-role.md` is accepted (the dashboard design's Phase 3 names that wait, and leaves the `seat-read.sh` wrapper to the seat design's plan), the seat rules run in Rust over the read seam and match the seat design's expected `seat_` output on its fixtures, with the holder count reading `required_read_missing` until the crate walk is pinned.
-
-### Step 4: `shirabe seats` and `shirabe dashboard <seat>` exit 3 `required_read_missing` naming `session names`, and Tab offers nothing, until the crate walk is pinned
-
-The listing, the seat view, the hidden `__seat-names` subcommand and `shirabe completion bash|zsh` land on today's koto with their usage exits and error documents, and Tab offers nothing while the names read is missing.
 
 ### Step 5: `shirabe seats` lists this host's active seats and Tab completes every seat name, once the crate pin carries the chain walk
 
@@ -316,15 +441,15 @@ The seat view walks the reports read (tsukumogami/koto#666) from the named seat,
 
 ## Implementation Sequence
 
-The steps run in dependency order. Step 4 needs only Step 1 and can run beside Step 2;
-Step 3 needs Step 1 and the seat design's acceptance; Step 5 needs Steps 2, 3
+The steps run in dependency order. Step 3 needs only Step 1 and can run beside Step 2;
+Step 4 needs Step 1 and the seat design's acceptance; Step 5 needs Steps 2, 3
 and 4 and the koto floor, since its `--public` listing uses Step 2's lists and
-redaction and its pin move turns on Step 3's holder count; Step 6 needs Step 5.
+redaction and its pin move turns on Step 4's holder count; Step 6 needs Step 5.
 Steps 1 and 2, the `--session` slice, depend on neither external gate and
 come first.
 
-**What lands before the koto floor.** Steps 1, 2 and 4 land on koto 0.44.1
-with the crate at its current pin, and Step 3 does too once the seat design
+**What lands before the koto floor.** Steps 1, 2 and 3 land on koto 0.44.1
+with the crate at its current pin, and Step 4 does too once the seat design
 is accepted. After them, `shirabe dashboard --session <name>` works, full and
 `--public`; `shirabe seat read` prints every `seat_` field except the holder
 count, which reads `required_read_missing`; `shirabe seats` and `shirabe dashboard <seat>` exit 3 with
@@ -344,13 +469,13 @@ trusts, checking whether the walks follow symlinks or open without
 Security Considerations until fixed. If that release carries the chain walk
 but not the reports read (tsukumogami/koto#666), Step 5 lands and Step 6
 waits for a second pin move to the release that does. Until a step's read is
-pinned, its commands keep Step 4's exit 3; a koto upgrade alone turns nothing
+pinned, its commands keep Step 3's exit 3; a koto upgrade alone turns nothing
 on.
 
-**Step 3 and the seat design.** Step 3 implements the seat rules of
+**Step 4 and the seat design.** Step 4 implements the seat rules of
 `docs/designs/DESIGN-coordinator-seat-and-role.md` in Rust and proves them by
 a conformance test against that design's fixtures. That design is still
-Proposed, so its rules and fixtures can still change, and Step 3 waits on its
+Proposed, so its rules and fixtures can still change, and Step 4 waits on its
 acceptance as an external dependency, the way Steps 5 and 6 wait on the koto
 floor. `skills/coordinate/scripts/seat-read.sh` isn't in the tree yet either.
 The dashboard design's Phase 3 says `shirabe seat read` waits on the seat
@@ -367,8 +492,8 @@ the floor.
 |------|-----------------------|-------|
 | 1 | AC18, AC20, AC22, AC26, AC27, AC33, AC40, AC44, AC48, AC49, AC52, AC53, AC59 (the `dashboard` and `--session` usage cases), AC60 (the page's six codes), AC62, AC63, AC64 (all but the hand-started dispatcher), AC65, AC66 (`merged`), AC68, AC70, AC71, AC72, AC76 (each for `--session` and the error document where it spans commands) | today's koto |
 | 2 | AC16, AC29, AC45, AC50 (a session's class), AC51, AC60, AC61, AC69, AC78 (each for `--session`) | today's koto |
-| 3 | AC47 (the `seat_` fields equal the seat reader's) | today's koto, and the seat design accepted |
-| 4 | AC25 (exit 3 `required_read_missing`), AC27 (completion), AC59, AC60 (the other commands) | today's koto |
+| 3 | AC25 (exit 3 `required_read_missing`), AC27 (completion), AC59, AC60 (the other commands) | today's koto |
+| 4 | AC47 (the `seat_` fields equal the seat reader's) | today's koto, and the seat design accepted |
 | 5 | AC1, AC2, AC3, AC4, AC5, AC10, AC14 (the dispatcher case), AC15, AC16, AC18, AC20, AC26, AC27, AC29, AC30, AC31, AC32, AC33, AC36, AC40, AC45, AC41, AC44, AC50, AC51, AC52, AC53, AC54, AC55, AC58, AC60, AC62, AC64 (the hand-started dispatcher), AC65, AC66, AC70, AC72, AC73, AC77, AC78 (the listing and completion parts, and `--session`'s dispatcher once the chain walk is pinned) | the koto floor (Phase 4) |
 | 6 | AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14, AC15, AC16, AC17, AC18, AC19, AC20, AC21, AC23, AC24, AC25 (exit 4), AC26, AC27, AC29, AC30, AC32, AC33, AC34, AC35, AC36, AC37, AC38, AC39, AC40, AC41, AC42, AC43, AC44, AC45, AC46, AC47, AC51, AC52, AC53, AC55, AC56, AC57, AC58, AC60, AC61, AC62, AC63, AC66, AC67, AC70, AC72, AC74, AC75, AC76, AC78 (the seat-view parts) | the koto floor (Phase 4), including the reports read |
 | 6, timing run | AC25 (its timing half), AC28 | the floor, and a host with about ten thousand sessions and no other load, not a shared CI runner |
@@ -381,5 +506,5 @@ record. Step 5's pin move switches `--session`'s dispatcher to `holder_chain`,
 so AC64's last clause (the hand-started session's `dispatcher` null with "not
 recorded") and AC14's dispatcher case (`predates the record (unrecorded)`)
 are met there. The same pin move turns on `shirabe seat read`'s holder count,
-which Step 3 reports as `required_read_missing` until then. AC14's reports
+which Step 4 reports as `required_read_missing` until then. AC14's reports
 states need the reports walk and are met in Step 6.

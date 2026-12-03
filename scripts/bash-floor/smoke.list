@@ -1,0 +1,12 @@
+workflow: .github/workflows/macos-floor.yml
+# The skill-session and koto-open suites' scripts, run on macOS in
+# macos-floor.yml's scheduled and release floor with the newest koto
+# installed, so their engine cases run on the floor too, where the per-skill
+# legs, which have no koto, skip them. Keep it in step with those two lists;
+# each list is read by itself, so a script may be named in more than one.
+scripts/skill-session_test.sh
+scripts/koto-open_test.sh
+scripts/lib/koto-legacy-env_test.sh
+scripts/assert-koto-floor_test.sh
+scripts/koto-minimum-consistency_test.sh
+scripts/check-koto-release_test.sh

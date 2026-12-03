@@ -63,14 +63,18 @@ else
     bad "every suite passing passes the run" "exit $RC; $(cat "$T/out")"
 fi
 
-echo "== a suite that printed command not found =="
+# The titles below say "a missing command" and never the two words the shell
+# prints for one: this suite is itself an entry of a suite list
+# (scripts/ci/entry-floor.list), and the runner that runs it there fails any
+# suite whose output holds that phrase, a passing case's title included.
+echo "== a suite that ran a missing command =="
 run first missing-command last
 if [ $RC -ne 1 ]; then
-    bad "command not found fails the run" "expected exit 1, got $RC"
+    bad "a missing command fails the run" "expected exit 1, got $RC"
 elif ! grep -q "^run-suites: $T/suites/missing-command.sh ran a command that isn't on PATH" "$T/out"; then
-    bad "command not found fails the run" "no line naming the suite in: $(cat "$T/out")"
+    bad "a missing command fails the run" "no line naming the suite in: $(cat "$T/out")"
 else
-    ok "command not found fails the run, naming the suite, though it exited 0"
+    ok "a missing command fails the run, naming the suite, though it exited 0"
 fi
 if grep -q '^    .*run-suites-no-such-command: command not found' "$T/out" &&
     grep -q "^run-suites: failed: $T/suites/missing-command.sh$" "$T/out"; then

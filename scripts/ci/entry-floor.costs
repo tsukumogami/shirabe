@@ -1,0 +1,21 @@
+# Seconds each entry of scripts/ci/entry-floor.list takes, for the two slices
+# of the entry-floor job: rows of `cost<TAB><entry><TAB><seconds>`, the form
+# scripts/lib/suite-slice.sh reads (this comment is no row, so it is skipped).
+# The /coordinate quarters are the sum of their suites' cost rows in
+# skills/coordinate/check-skill.tsv; the rest are one local run's seconds.
+# What matters is the order of size: the four quarters are far the costliest,
+# so each slice gets two of them, and the rest fill the slices evenly. An
+# entry with no row here costs the median.
+cost	entry-floor-coordinate@1	741
+cost	entry-floor-coordinate@2	740
+cost	entry-floor-coordinate@3	741
+cost	entry-floor-coordinate@4	740
+cost	entry-floor@work-on	564
+cost	entry-floor@execute	215
+cost	entry-floor@scope	114
+cost	entry-floor@deliver	100
+cost	entry-floor@shared	15
+cost	entry-floor@run-suites-test	1
+cost	entry-floor@check-koto-release	1
+cost	entry-floor@templates	1
+cost	entry-floor@floor-koto	1

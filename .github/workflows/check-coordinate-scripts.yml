@@ -1,19 +1,24 @@
 name: Check coordinate scripts
 
-# This workflow runs on a pull request and again on the push its merge makes
-# to main. A pull request run is Linux only, draft or ready. The macOS leg,
-# the coordinate suite on the bash 3.2 floor, runs on the push to main, the
-# merge commit's own run, so a change to these paths is checked on the floor
-# as it lands (shirabe#1077), and macos-floor.yml runs it on main once a day.
+# The coordinate suite's macOS leg alone: the suite on the bash 3.2 floor, on
+# the push a merge makes to main, so a change to these paths is checked on the
+# floor as it lands (shirabe#1077), and macos-floor.yml runs it on main once a
+# day. No pull request run has had the leg since shirabe#1342, so this
+# workflow has no pull_request trigger.
 #
-# The leg left pull requests in shirabe#1342. A two-week read of its runs
-# (shirabe#1335) found no portability break among its macOS-only failures,
-# nothing that worked on bash 5 with GNU tools and broke on bash 3.2 with BSD
-# tools. The one product bug it caught alone, the dc_with_deadline watcher
-# leak (shirabe#947), got past Linux only because the Linux leg skipped
-# dispatch-common's watcher check, and shirabe#1328 made Linux run it. A bash
-# 3.2 regression now shows up in the merge commit's run instead of on the
-# pull request, so before pushing a change to these paths, run
+# On Linux the suites, offline and engine, run in the skill gate (the
+# skill-gate-suites job of check-skill-gate.yml), which selects /coordinate
+# on the paths below (scripts/ci/skill-paths.tsv) and starts each suite
+# through skills/coordinate/scripts/run-tests.sh --suite, on the restricted
+# PATH with gh and koto shadowed and the tokens unset. The squash-message
+# suite is the test-execute-scripts@squash-message entry of
+# scripts/ci/static-checks.list, and the compat table check the
+# check-template-compat entry of scripts/ci/build-and-test.list.
+#
+# A two-week read of the leg's pull request runs (shirabe#1335) found no
+# portability break among its macOS-only failures. A bash 3.2 regression
+# shows up in the merge commit's run, so before pushing a change to these
+# paths, run
 #
 #   scripts/check-bash-floor.sh coordinate
 #
@@ -22,28 +27,8 @@ name: Check coordinate scripts
 # catches a GNU-only flag that BSD tools refuse.
 
 on:
-  # The two paths lists below must match; edit both together.
-  pull_request:
-    # The other suite workflows' types. Here ready_for_review starts a
-    # Linux-only run like any other pull request event.
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - 'skills/coordinate/**'
-      - 'scripts/koto-open.sh'
-      - 'scripts/skill-preflight.sh'
-      - 'scripts/lib/**'
-      - 'skills/execute/scripts/merge-exec.sh'
-      - 'skills/execute/scripts/merge-verdict.sh'
-      - '.github/workflows/check-coordinate-scripts.yml'
-      - 'scripts/check-bash-floor.sh'
-      - 'scripts/bash-floor/coordinate.list'
-      - '.tsuku.toml'
-      - 'scripts/assert-koto-floor.sh'
-      - 'scripts/check-template-compat.sh'
-      - 'scripts/check-template-compat_test.sh'
   push:
     branches: [main]
-    # Must match the pull_request paths list above.
     paths:
       - 'skills/coordinate/**'
       - 'scripts/koto-open.sh'
@@ -62,145 +47,39 @@ on:
 env:
   GITHUB_TOKEN: ${{ github.token }}
 
-# A newer push to the same pull request supersedes this run, so it is
-# cancelled rather than run to the end. The group is this
-# workflow plus the pull request; any other event groups on its own run
-# and is never cancelled. A push to main has no pull request number, so it
-# groups on its own run and runs to the end whatever a pull request does next.
+# The block every workflow with a macOS suite carries
+# (scripts/check-macos-floor-legs.sh). A push to main has no pull request
+# number, so each run groups on its own run and runs to the end.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The codec, the check scripts and the write scripts need bash, git and jq,
-  # and drive test-local gh and koto stand-ins. run-tests.sh shadows the real
-  # gh and koto and unsets the tokens, so a test that reached either fails.
-  # Both platforms on a push, to keep the bash 3.2 floor honest on macOS.
+  # and drive test-local gh and koto stand-ins.
   #
-  # Each platform runs four slices: run-tests.sh on Linux and the coordinate
-  # floor list on macOS keep slice SUITE_SLICE of their suites, balanced by
-  # check-skill.tsv's cost rows (scripts/lib/suite-slice.sh), and the four
-  # together run every suite once. fail-fast stays off so one failing slice
-  # doesn't cancel the rest; scripts/check-suite-slices.sh holds that shape.
+  # Four slices: the coordinate floor list keeps slice SUITE_SLICE of its
+  # suites, balanced by check-skill.tsv's cost rows
+  # (scripts/lib/suite-slice.sh), and the four together run every suite once.
+  # fail-fast stays off so one failing slice doesn't cancel the rest;
+  # scripts/check-suite-slices.sh holds that shape.
   test-coordinate-scripts:
     strategy:
       fail-fast: false
       matrix:
-        # No macOS leg on any pull request run, draft or ready (shirabe#1342);
-        # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
         slice: [1, 2, 3, 4]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-latest
     env:
       SUITE_SLICE: ${{ matrix.slice }}/4
       SUITE_SLICE_COSTS: skills/coordinate/check-skill.tsv
     steps:
       # Full history: entry-ceiling_test.sh reads SKILL.md's ceiling and CAP
-      # at the merge base with the base branch, and fails a pull request run
-      # that can't.
+      # at the merge base with the base branch.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Install jq (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get install -y jq
-
-      # Linux's own bash 5 runs every offline suite through run-tests.sh. The
-      # macOS leg is the floor check, so it goes through the runner in the next
-      # step: a bare `bash` on a macOS runner is Homebrew's bash 5, and only
-      # /bin/bash is 3.2. A test added here belongs in the `coordinate` suite of
-      # scripts/check-bash-floor.sh too.
-      - name: Run script tests offline (Linux)
-        if: runner.os == 'Linux'
-        run: bash skills/coordinate/scripts/run-tests.sh
-
-      # The squash-message builder the land step calls lives in scripts/lib/,
-      # outside run-tests.sh's directory, so its suite runs on its own, in
-      # slice 1 only. The slice is read from SUITE_SLICE rather than put in
-      # the `if`, which scripts/check-macos-floor-legs.sh reads as Linux-only
-      # only in its plain form.
-      - name: Run squash-message tests (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          case "$SUITE_SLICE" in
-            1/*) bash scripts/lib/squash-message_test.sh ;;
-            *) echo "squash-message tests run in slice 1; this is slice $SUITE_SLICE" ;;
-          esac
 
       # The runner refuses a /bin/bash that is not 3.2 and keeps a nested
       # `bash` on 3.2 as well. It runs slice SUITE_SLICE of the list.
       - name: Run the coordinate suite on the bash 3.2 floor (macOS, system bash)
-        if: runner.os == 'macOS'
         run: scripts/check-bash-floor.sh --backend system coordinate
-
-  # Drives real koto: the session-log helper against a skeleton template, the
-  # compiled coordinate template, and its routes against a stand-in gh.
-  #
-  # The engine suites run as four slices, one job each: run-tests.sh keeps
-  # slice SUITE_SLICE of them, balanced by check-skill.tsv's cost rows
-  # (scripts/lib/suite-slice.sh), and the four together run every suite once.
-  # fail-fast stays off so one failing slice doesn't cancel the rest;
-  # scripts/check-suite-slices.sh holds that shape.
-  test-coordinate-engine:
-    strategy:
-      fail-fast: false
-      matrix:
-        slice: [1, 2, 3, 4]
-    runs-on: ubuntu-latest
-    env:
-      SUITE_SLICE: ${{ matrix.slice }}/4
-      SUITE_SLICE_COSTS: skills/coordinate/check-skill.tsv
-    steps:
-      # Full history: directive-ceiling_engine_test.sh reads the hub's ceiling
-      # at the merge base with the base branch, and fails a pull request run
-      # that can't.
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Install tsuku
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
-
-      - name: Install koto
-        env:
-          TSUKU_TELEMETRY: "0"
-        run: tsuku install -y
-
-      # Every engine suite SKIPS with exit 0 when koto is missing, which would
-      # report green having asserted nothing. Fail here instead, and also when
-      # koto is older than shirabe's floor. The takeover suites run only their
-      # refusal on a koto without init --supersede (the floor job's), so this
-      # job, which runs them in full, fails on such a koto too.
-      - name: Assert koto meets the floor
-        run: |
-          command -v koto
-          bash scripts/assert-koto-floor.sh
-          case "$(koto init --help)" in
-            *--supersede*) ;;
-            *) echo "::error::this koto has no init --supersede, so the takeover suites would run only their refusal"; exit 1 ;;
-          esac
-
-      # The question suites and the escalation paths of the engine suites run
-      # the branch's `shirabe question` (pass-up, settle, seen), which no
-      # released shirabe has, so every slice builds it from the checkout.
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8  # stable
-
-      - name: Build and install shirabe
-        run: |
-          cargo build --release --bin shirabe
-          mkdir -p "$RUNNER_TEMP/coordinate-bin"
-          install -m 0755 target/release/shirabe "$RUNNER_TEMP/coordinate-bin/shirabe"
-          echo "$RUNNER_TEMP/coordinate-bin" >> "$GITHUB_PATH"
-          echo "SHIRABE_BIN=$RUNNER_TEMP/coordinate-bin/shirabe" >> "$GITHUB_ENV"
-
-      - name: Run engine suites
-        run: bash skills/coordinate/scripts/run-tests.sh --engine
-
-  # The compat table check (scripts/check-template-compat_test.sh, then the
-  # coordinate template's table against the base's, through
-  # scripts/ci/template-compat-table.sh) is the check-template-compat entry
-  # of scripts/ci/build-and-test.list, which the build-and-test job runs. The
-  # two check-template-compat paths above are still in this workflow's
-  # filter, so these jobs start on the changes they always started on.

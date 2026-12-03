@@ -14,6 +14,15 @@ roadmap edit lands (`skills/roadmap/references/roadmap-format.md`, When a
 milestone is Done). The completion cascade never edits a milestone roadmap
 either; it records its roadmap step as `skipped`.
 
+A dispatch never sets a milestone's status either, on any schema,
+`roadmap/v4` included. While a worker is on a milestone, the milestone
+keeps the Status it had, usually Not started: don't open a roadmap edit to
+mark it started. Only a changes-needed verdict on v4 and a reopen write In
+progress. When someone asks why a milestone with a worker on it reads Not
+started, point them at your progress table, which is where live work
+shows (`skills/roadmap/references/roadmap-format.md`, Status while work is
+in flight).
+
 Once the milestone's work is finished, its last pull request merged or,
 with nothing to merge, its work reported or seen done, tick `landed` from
 `wait` with its tag. `roadmap_status` runs `roadmap-status.sh --unit`, which

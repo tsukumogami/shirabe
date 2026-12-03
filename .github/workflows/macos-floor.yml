@@ -4,9 +4,16 @@ name: macOS floor
 # macOS floor workflows also run on the push a merge makes to main, but only
 # when the merge touches their own paths, so a suite broken on the bash 3.2
 # floor by a change outside its path filter could stay broken on main unseen.
-# check-execute-scripts.yml and check-rule-registry.yml don't run on push at
-# all, since their macOS legs are the longest and most merges touch their
-# paths, so this run is their suites' only floor read on main (shirabe#1085).
+# check-execute-scripts.yml doesn't run on push at all, since its macOS leg is
+# one of the longest and most merges touch its paths, so this run is its
+# suite's only floor read on main (shirabe#1085). Five suites are floor-only
+# on macOS: rule-registry, plan, deliver, offload-baseline and jev-withhold
+# keep their macOS jobs as the setup copied below, but no pull request or
+# push starts them, so this run is their only macOS read of any commit
+# (scripts/check-macos-floor-setup.sh records them and fails if one leaves
+# the matrix). Two more, hooks and smoke, have no macOS job anywhere else:
+# no pull request starts one, and this run is their macOS read, with koto
+# installed.
 # This runs every macOS floor suite against main once a day, and against any ref
 # when dispatched; the release procedure dispatches it on the commit a release
 # is cut from (.claude/shirabe-extensions/release.md). A run with a failed
@@ -21,17 +28,32 @@ name: macOS floor
 # scripts/check-bash-floor.sh --backend system <suite> call in a job that can
 # run on macOS (scripts/check-macos-floor-setup.sh --suites), so a new floor
 # workflow joins this run without an edit here. Each suite gets the setup its
-# own workflow's macOS leg gives it; the steps below that carry an `if` are
-# copies, and check-macos-floor-setup.sh, run on every pull request that
-# touches a workflow, fails when one no longer matches its original. A copied
-# step's `if` names the suites it is for, as
-# `matrix.suite == 'a' || matrix.suite == 'b'` and in no other form, and the
-# steps for one suite keep the order of its own workflow. They are
-# copies because a job's steps can't be generated at run time, and calling the
-# floor workflows through workflow_call would put all of them in one
-# concurrency group: a called workflow sees the caller's github.workflow and
-# github.run_id, so their groups would collide and GitHub would cancel all but
-# one pending run.
+# own workflow's macOS leg gives it, through .github/actions/setup-suites: an
+# input of that action stands for the tool's steps in the suite's own job
+# (jq, the Rust toolchain, the cargo cache, the shirabe build, tsuku, and
+# koto with its floor assertion), and the steps the action has no input for
+# are copied below with an `if` naming their suites. An input's value, and a
+# copied step's `if`, name the suites as
+# `matrix.suite == 'a' || matrix.suite == 'b'` and in no other form, and a
+# suite's copied steps keep the order of its own workflow.
+# check-macos-floor-setup.sh, run on every pull request that touches a
+# workflow, fails when a suite's setup here no longer matches its own job's.
+# The setup is written here rather than called because a job's steps can't
+# be generated at run time, and calling the floor workflows through
+# workflow_call would put all of them in one concurrency group: a called
+# workflow sees the caller's github.workflow and github.run_id, so their
+# groups would collide and GitHub would cancel all but one pending run.
+#
+# The suites that take under two minutes run together in one job, `folded`,
+# rather than a macOS job each (FLOOR_FOLDED_SUITES below); every other suite
+# keeps its own job in the `floor` matrix. The fold was measured: each folded
+# suite's job took under two minutes in every completed scheduled or
+# dispatched run read for it. The folded job's setup is every tool its suites
+# need, and a suite whose own job has a step setup-suites has no input for
+# stays out of it. Its one floor call runs the suites in turn, its log and
+# its summary name each suite's result, and an error annotation names the
+# failed ones, so scripts/macos-floor-verdict.sh still reads a result per
+# suite.
 
 # The ref is in the run's name so a dispatcher can find its own run. Two
 # scripts find a run by this title: scripts/macos-floor-watchdog.sh takes a
@@ -66,6 +88,15 @@ env:
   # hitting the unauthenticated rate limit. Most floor workflows set it too.
   GITHUB_TOKEN: ${{ github.token }}
   TRACKING_TITLE: 'CI: the macOS floor run is red'
+  # The suites run together in the folded job, space-separated. Each one's job
+  # took under two minutes in every completed scheduled or dispatched run read
+  # for it; plan, at up to 120 seconds, stays in a job of its own.
+  # scripts/check-macos-floor-setup.sh reads this list, so a suite named here
+  # that is no floor suite, or one whose own job needs a step setup-suites
+  # can't give, fails the check.
+  FLOOR_FOLDED_SUITES: >-
+    comp deliver explore jev-withhold koto-open offload-baseline
+    pr-workflow-content release review-packet skill-session
 
 jobs:
   suites:
@@ -78,6 +109,10 @@ jobs:
     outputs:
       sha: ${{ steps.list.outputs.sha }}
       suites: ${{ steps.list.outputs.suites }}
+      # The suites with a job each (a JSON array), and the suites the folded
+      # job runs (space-separated, empty when none is folded).
+      alone: ${{ steps.list.outputs.alone }}
+      folded: ${{ steps.list.outputs.folded }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -100,6 +135,11 @@ jobs:
 
       # The commit is resolved once, here, so every suite runs on the same one
       # even if the branch moves while the run waits for macOS runners.
+      # Each floor suite goes to exactly one job: the folded job when
+      # FLOOR_FOLDED_SUITES names it, its own job in the floor matrix
+      # otherwise. The notice records the folded suites on the run, where
+      # scripts/macos-floor-verdict.sh reads them, so a folded job that never
+      # got a runner still has its suites counted as not run.
       - name: List the floor suites
         id: list
         run: |
@@ -108,6 +148,19 @@ jobs:
           suites=$(scripts/check-macos-floor-setup.sh --suites)
           echo "suites=$suites" >> "$GITHUB_OUTPUT"
           echo "Floor suites at $(git rev-parse HEAD): $suites"
+          folded=$(jq -r --arg fold "$FLOOR_FOLDED_SUITES" \
+            '($fold | split(" ") | map(select(. != ""))) as $f | [.[] | select(. as $s | $f | index($s))] | join(" ")' \
+            <<<"$suites")
+          alone=$(jq -c --arg fold "$FLOOR_FOLDED_SUITES" \
+            '($fold | split(" ") | map(select(. != ""))) as $f | [.[] | select(. as $s | $f | index($s) | not)]' \
+            <<<"$suites")
+          echo "alone=$alone" >> "$GITHUB_OUTPUT"
+          echo "folded=$folded" >> "$GITHUB_OUTPUT"
+          echo "A job each: $alone"
+          echo "Folded into one job: ${folded:-none}"
+          if [ -n "$folded" ]; then
+            echo "::notice title=macOS floor: folded::$folded"
+          fi
 
   floor:
     needs: suites
@@ -118,7 +171,7 @@ jobs:
       # Leave hosted macOS runners free for pull requests while this runs.
       max-parallel: 3
       matrix:
-        suite: ${{ fromJSON(needs.suites.outputs.suites) }}
+        suite: ${{ fromJSON(needs.suites.outputs.alone) }}
     runs-on: macos-latest
     # The slowest suite takes 57 minutes at worst; without this a hung suite
     # would hold a runner for the 360-minute default. A suite stopped here
@@ -132,84 +185,26 @@ jobs:
           ref: ${{ needs.suites.outputs.sha }}
           fetch-depth: 0
 
-      - name: Install jq
-        if: matrix.suite == 'comp' || matrix.suite == 'execute' || matrix.suite == 'explore' || matrix.suite == 'koto-open' || matrix.suite == 'plan' || matrix.suite == 'release' || matrix.suite == 'skill-session'
-        run: brew install jq
-
-      - name: Install Rust toolchain
-        if: matrix.suite == 'plan' || matrix.suite == 'preflight'
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8  # stable
-
-      - name: Cache cargo (plan)
-        if: matrix.suite == 'plan'
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4.2.3
+      # Each input names the suites whose own job installs that tool. koto
+      # stands for tsuku, `tsuku install -y` and the floor assertion together,
+      # as in preflight's, check-skill's and skill-gate's own jobs. hooks and
+      # smoke have no macOS job but this one (check-macos-floor-setup.sh
+      # records them), so the setup here is their own: the shirabe build for
+      # hooks, and the newest koto for both, so smoke's engine cases run.
+      - name: Set up the suite's tools
+        uses: ./.github/actions/setup-suites
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-
-      - name: Cache Cargo (preflight)
-        if: matrix.suite == 'preflight'
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4.2.3
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-
-      - name: Build and install shirabe
-        if: matrix.suite == 'preflight'
-        run: |
-          cargo build --release --bin shirabe
-          mkdir -p "$HOME/.preflight-bin"
-          install -m 0755 target/release/shirabe "$HOME/.preflight-bin/shirabe"
-          echo "$HOME/.preflight-bin" >> "$GITHUB_PATH"
-
-      - name: Install tsuku
-        if: matrix.suite == 'preflight'
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
-
-      - name: Install koto
-        if: matrix.suite == 'preflight'
-        env:
-          TSUKU_TELEMETRY: "0"
-        run: tsuku install -y
+          jq: ${{ matrix.suite == 'execute' || matrix.suite == 'plan' || matrix.suite == 'hooks' || matrix.suite == 'smoke' }}
+          rust: ${{ matrix.suite == 'plan' || matrix.suite == 'preflight' || matrix.suite == 'hooks' || matrix.suite == 'smoke' }}
+          cargo-cache: ${{ matrix.suite == 'plan' || matrix.suite == 'preflight' || matrix.suite == 'hooks' || matrix.suite == 'smoke' }}
+          shirabe: ${{ matrix.suite == 'preflight' || matrix.suite == 'hooks' || matrix.suite == 'smoke' }}
+          koto: ${{ matrix.suite == 'check-skill' || matrix.suite == 'preflight' || matrix.suite == 'skill-gate' || matrix.suite == 'hooks' || matrix.suite == 'smoke' }}
 
       - name: Install niwa
         if: matrix.suite == 'preflight'
         env:
           TSUKU_TELEMETRY: "0"
         run: tsuku install -y tsukumogami/niwa
-
-      - name: Assert koto meets the floor
-        if: matrix.suite == 'preflight'
-        run: scripts/assert-koto-floor.sh
-
-      # check-skill's real-tree copy runs deliver's case 34, which needs koto,
-      # and skill-gate's script cases attach templates with it.
-      - name: Install tsuku (check-skill, skill-gate)
-        if: matrix.suite == 'check-skill' || matrix.suite == 'skill-gate'
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
-
-      - name: Install koto (check-skill, skill-gate)
-        if: matrix.suite == 'check-skill' || matrix.suite == 'skill-gate'
-        env:
-          TSUKU_TELEMETRY: "0"
-          GITHUB_TOKEN: ${{ github.token }}
-        run: tsuku install -y
-
-      - name: Assert koto meets the floor (check-skill, skill-gate)
-        if: matrix.suite == 'check-skill' || matrix.suite == 'skill-gate'
-        run: |
-          command -v koto
-          scripts/assert-koto-floor.sh
 
       # The same step check-skill-gate.yml's skill-gate job runs before its
       # floor call. A scheduled or dispatched run has no pull request or push,
@@ -233,6 +228,43 @@ jobs:
           SUITE: ${{ matrix.suite }}
         run: scripts/check-bash-floor.sh --backend system "$SUITE"
 
+  # The short suites, one after another on one runner. The floor call runs
+  # every suite even after one fails; its log has a result line per suite, its
+  # summary a row per suite, and one error annotation titled
+  # "bash 3.2 floor: failed suites" names the suites that failed, which
+  # scripts/macos-floor-verdict.sh reads. The job's name is the one that
+  # script looks for. It runs beside the floor matrix's three, so the run
+  # holds four macOS runners at most, for the folded job's few minutes,
+  # where it held three for each of these suites' jobs before.
+  folded:
+    needs: suites
+    if: needs.suites.outputs.folded != ''
+    name: 'macOS floor (folded)'
+    runs-on: macos-latest
+    # The same 90 minutes as the floor job's, which
+    # scripts/macos-floor-verdict.sh reads for a job stopped at its timeout.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.suites.outputs.sha }}
+          fetch-depth: 0
+
+      # Every tool a folded suite's own job installs: jq, for comp, explore,
+      # koto-open, release and skill-session.
+      - name: Set up the folded suites' tools
+        uses: ./.github/actions/setup-suites
+        with:
+          jq: true
+
+      - name: Run the folded suites on the bash 3.2 floor (macOS, system bash)
+        env:
+          FOLDED: ${{ needs.suites.outputs.folded }}
+        # FOLDED is split on purpose: one argument per suite.
+        run: |
+          # shellcheck disable=SC2086
+          scripts/check-bash-floor.sh --backend system $FOLDED
+
   # A run with a failed suite files an issue under TRACKING_TITLE, or comments
   # on the open one, with the run, the commit and the suites that failed.
   # Closing it is left to whoever fixes the floor. A job that never got a
@@ -242,11 +274,15 @@ jobs:
   # scripts/macos-floor-verdict.sh's, and scripts/macos-floor-verdict_test.sh
   # pins it and this step.
   report:
-    needs: [suites, floor]
-    if: always() && (needs.suites.result != 'success' || needs.floor.result != 'success')
+    needs: [suites, floor, folded]
+    if: >-
+      always() && (needs.suites.result != 'success' || needs.floor.result != 'success'
+      || (needs.folded.result != 'success' && needs.folded.result != 'skipped'))
     runs-on: ubuntu-latest
+    # checks: read is for the annotations that name the folded job's suites.
     permissions:
       actions: read
+      checks: read
       issues: write
     steps:
       # The workflow's own commit, not the ref the suites ran on, so the
