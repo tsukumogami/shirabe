@@ -9,7 +9,7 @@ name: Check offload baseline
 # scripts/ci/static-checks.list, which the static-checks job runs on the
 # paths below. The check that the committed pin still verifies, and that
 # re-running the count at each recorded commit reproduces the recorded
-# figures exactly, runs in the build-and-test job.
+# figures exactly, runs in the build-and-test-hosted job.
 
 on:
   # The two paths lists below must match; edit both together.
@@ -66,7 +66,7 @@ jobs:
 
   # The check that the committed pin still verifies and the recorded figures
   # reproduce is the check-recorded-baseline entry of
-  # scripts/ci/build-and-test.list, which the build-and-test job runs on
+  # scripts/ci/build-and-test-hosted.list, which the build-and-test-hosted job runs on
   # exactly the koto the pin's hashes were computed under
   # (scripts/ci/pinned-koto.sh): with any other koto, verify-pin skips the
   # hash comparison and would pass having compared nothing.

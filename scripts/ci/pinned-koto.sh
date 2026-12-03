@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # pinned-koto.sh -- run a command with one exact koto release first on PATH.
 #
-# Some suites of scripts/ci/build-and-test.list prove something about one koto
+# Some suites of scripts/ci/build-and-test-hosted.list prove something about one koto
 # release and no other: the ablation harness on shirabe's koto floor, the
 # offload baseline on the release its hashes were computed under. The job
 # that runs the list has the newest koto on PATH, so each such entry runs its
@@ -16,7 +16,7 @@
 #              directory after the release, and the floor's `floor`.
 #   <version>  the release the binary must report, MAJOR.MINOR.PATCH
 #
-# SHIRABE_KOTO_PINS is set by the build-and-test job, which installs the
+# SHIRABE_KOTO_PINS is set by the build-and-test-hosted job, which installs the
 # binaries. Without it, a hosted run (GITHUB_ACTIONS=true) fails: a suite
 # that needs a pinned koto must not pass on another. A local run uses the
 # koto on PATH when it is exactly the release, and otherwise says the
