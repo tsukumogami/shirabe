@@ -70,7 +70,7 @@ env:
 jobs:
   suites:
     runs-on: ubuntu-latest
-    # yq is pinned, as in check-macos-floor-legs.yml, so the image moving to
+    # yq is pinned, as in .github/actions/setup-suites, so the image moving to
     # another yq can't change which suites the list finds.
     env:
       YQ_VERSION: v4.47.1
@@ -174,7 +174,7 @@ jobs:
 
       - name: Install tsuku
         if: matrix.suite == 'preflight'
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
 
       - name: Install koto
         if: matrix.suite == 'preflight'
@@ -196,7 +196,7 @@ jobs:
       # and skill-gate's script cases attach templates with it.
       - name: Install tsuku (check-skill, skill-gate)
         if: matrix.suite == 'check-skill' || matrix.suite == 'skill-gate'
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
 
       - name: Install koto (check-skill, skill-gate)
         if: matrix.suite == 'check-skill' || matrix.suite == 'skill-gate'

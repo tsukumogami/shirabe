@@ -716,11 +716,23 @@ row, and every report carries a free-text "Waiting on the human" section.
 
 - an entry escalated to a person: a "Blocked on you" row, Unit the question, Status `decide`,
   and "recommended: <recommendation>, because <reason>" in the last column; refused when
-  either is empty;
+  either is empty. An entry held by a question keeps its wording in koto, so its cell reads
+  koto's own: "recommended: <first option>, because <its reason>", or "needed (<kind>):
+  <what>" for a question that states a need, and, when koto gives neither, "options and
+  recommendation in question `<identity>`". It is never refused;
 - an entry escalated to a coordinator: an "Ongoing" row reading "with `<topic>` for a
   decision", asking the reader nothing;
 - an entry `proposed` or in `coordinator-verdict`, queued: an "Ongoing" row reading "with me
-  for a verdict"; held: "with me for a verdict, waiting on <reason>".
+  for a verdict"; held: "with me for a verdict, waiting on <reason>";
+- an entry whose question koto shows closed, whatever its state: an "Ongoing" row reading
+  "closed in koto (<answered, withdrawn or settled>)", next "the record settles it at its next
+  decision step", in place of any row above. The pick facts are a snapshot, so
+  `progress-view.sh` reads koto's view of each entry's question when it renders, with the read
+  reconcile makes (`reconcile-check.sh escalated` for an entry escalated to a person: one
+  `koto decisions history` read and, while the question is open, one `koto decisions content
+  read`; `reconcile-check.sh question`, the history read alone, for any other). Each read is
+  bounded by its deadline. A read that fails leaves the row where the record puts it, its
+  status reading "decide; koto not read (<reason>)" on a "Blocked on you" row.
 
 `--blocked <session>=<kind> <argument>` takes one of a closed set of need kinds, and the
 renderer words the cell: `credential <name>`, `reserved-step <merge|release|close|teardown>
@@ -748,7 +760,9 @@ raises an entry for it (`decision_raise`), which reaches a person only through a
 unconfirmed merge stays in "Blocked on you" as the reserved step it is. The escalated entries
 reach the report through the reconcile facts: `reconcile-read.sh` carries them (question,
 recommendation, reason, target), including a handoff's that the record doesn't carry yet, and
-`reconcile-pass.sh` passes them on.
+`reconcile-pass.sh` passes them on, each with its question's koto read when it is held by one
+(the same `escalated` or `question` read, scheduled as a re-check: 16 s for `escalated`, half
+of it per koto read, and 8 s for `question`). Its rows are worded as the progress table's.
 
 The `surface` state's blocker path gets the same rules. `surface` gains a `need` field, which
 takes a need kind, and a third answer, `decision`, which goes to `decision_raise`; `blocker`

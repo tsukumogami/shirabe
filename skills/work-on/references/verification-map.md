@@ -212,7 +212,8 @@ arguments.
 | Field | Type | Default | Meaning |
 |-------|------|---------|---------|
 | `id` | string | required | The unit's name: letters, digits, dots, underscores and dashes, starting with a letter or digit. No two units share one. |
-| `run` | array of strings | required | The argv, started from the repository root with no shell. `run[0]` is a script in the repository. No element holds a control character. |
+| `run` | array of strings | required | The argv, started from the repository root with no shell. `run[0]` is a script in the repository. No element holds a control character. A unit of a suite-list entry is written `["scripts/run-suites.sh", "--list", "<list file>", "--only", "<entry name>"]`; see [A unit of a suite-list entry](#a-unit-of-a-suite-list-entry). |
+| `list_setup` | array of steps | `[]` | Only on a unit of a suite-list entry: the `run:` steps its list's job runs before the list's step to prepare the runner that the unit's `setup` can't stand for, each `{"run": "<the step's run text>", "env": {<the step's own env>}}` as the workflow writes it, `env` optional. The drift check matches each, in order, to a step before the list's; the local runner runs none of them. See [A unit of a suite-list entry](#a-unit-of-a-suite-list-entry). |
 | `setup` | array of argument arrays | `[]` | What the unit's hosted job runs before the unit: each entry one call of a script in the repository, written as a path under its root, with its arguments. The runner starts them in order, in the unit's own clone and under the unit's environment, before the unit. A setup command that fails leaves the unit not run, with the command named. A unit with setup pays for it on every run of the unit, since nothing is shared between clones but the shared build directory. |
 | `class` | string | `linux-bound` | Which platforms a run has to cover; one of the three classes below. |
 | `reason` | string | absent | Why the class is right. A `neutral` unit must give one that isn't empty. |
@@ -366,7 +367,14 @@ hosted jobs as they are; a `hosted_only` entry is how it says a job is accounted
      that takes its version from a file (a `-version-file` key), is a finding, because
      there is nothing to compare with the pin;
    - no step of the job uses a local action (`uses: ./...`), since the steps inside one
-     are not read;
+     are not read. The one exception is `./.github/actions/setup-suites`, before the unit,
+     given no input but `jq` and `yq`. With `yq: 'true'` it installs yq at the `YQ_VERSION`
+     of its `action.yml`, and the check reads that version from the tree under check (a
+     leading `v` dropped) and holds it to the map's `yq` pin: a pin at another version, no
+     pin, and an action file it can't read are findings. jq is not pinned by the action;
+     on the hosted runner it comes from the runner image or apt, as any unpinned tool does.
+     Given any other input (`rust`, `cargo-cache`, `shirabe`, `tsuku`, `koto`) the action is
+     a local action like any other;
    - the job runs one unit. The runner starts each unit from a fresh clone, and a second
      unit in the same job starts from what the first left;
    - the `run:` steps before the unit's step are exactly the unit's `setup`, the same
@@ -387,6 +395,7 @@ hosted jobs as they are; a `hosted_only` entry is how it says a job is accounted
    |--------|-------------|------------------|
    | `actions/checkout` | `fetch-depth`, `persist-credentials`, `show-progress` | The runner's own clone of the merge commit is its equal. The three keys change no file of the tree. Every other key is a finding, because it gives the hosted unit another tree: `ref` and `repository` check out another commit, `submodules` and `lfs` fetch files the local clone never has, `path` and `sparse-checkout` move or trim the tree. |
    | `actions/setup-<tool>` | the key ending `-version` (and `-version-file`, which is a finding of its own) | It installs a tool the map pins, and the bullet above holds its version to the pin. Any other key is a finding: a cache or a registry setting is something the local run doesn't have. |
+   | `actions/cache`, before the unit only | `path`, `key`, `restore-keys` | Every `path` line is under `${{ runner.temp }}`, so the cache holds tools (a pinned download, say) and never content of the tree. A path anywhere else (a cargo `target` directory) is a finding, and so is the action after the unit. |
 
    Any other action in the unit's job is a finding, whatever it does: an installer published
    under another name, one that installs several tools, one that generates code or restores
@@ -395,7 +404,8 @@ hosted jobs as they are; a `hosted_only` entry is how it says a job is accounted
    kept in one place, `uses_listing` in `scripts/ci-coverage-lib.sh`.
 3. Every unit's `run` is a step of at least one such job, in a workflow a pull request
    itself starts (a `pull_request` or `pull_request_target` trigger). A workflow only
-   `merge_group` starts is read by rule 2 and does not count as running a unit.
+   `merge_group` starts is read by rule 2 and does not count as running a unit (a list-entry
+   unit: see below).
 4. A job with a macOS runner runs only `per-platform` units, and a `per-platform` unit has a
    job on Linux and a job on macOS. A job that runs a unit has no matrix dimension other
    than its runner (two tool versions, say), no matrix written as one expression
@@ -405,7 +415,8 @@ hosted jobs as they are; a `hosted_only` entry is how it says a job is accounted
    name no operating system and are set aside, and any other label is a finding.
 5. A `neutral` unit gives a reason, and a `hosted_only` entry gives one of the six.
 6. A unit's `paths` is its workflow's path filter: the `paths` of its `pull_request` trigger,
-   or of `pull_request_target` in a workflow that has no `pull_request` trigger.
+   or of `pull_request_target` in a workflow that has no `pull_request` trigger (a list-entry
+   unit: see below).
 7. With the default branch's map given (`--default-map`): every unit that map declares is
    declared by the map under test. A unit the commit removed is a finding, so its hosted
    job can't be turned into one that is not covered.
@@ -421,7 +432,63 @@ made leaves it incomplete, exit 13. A unit that failed (1) or that the commit ch
 decides the exit code first; neither outcome is a pass.
 
 `scripts/check-ci-coverage.sh --table` prints what it read: one line per step with its job,
-platforms, conditions and the unit it matched.
+platforms, conditions and the unit it matched, and `list` for a step that runs a suite list.
+
+### A unit of a suite-list entry
+
+A hosted check that is an entry of a suite list (`name | events | paths | flags | command`,
+read by `scripts/lib/suite-run.sh`) has a unit whose `run` is exactly
+`["scripts/run-suites.sh", "--list", "<list file>", "--only", "<entry name>"]`, the list
+written as a path from the root. The same command behind `bash` is not one: it is a plain
+unit that no step runs, and rule 3 says how to write it. `run-suites.sh --only` runs the
+named entry and nothing else, whatever its events, its paths, its `ready-only` flag and any
+slice say, after checking the whole list; a name the list doesn't hold exits 2. So the local
+run starts the entry's line from the tested tree, and the drift check compares the line with
+nothing: an edit to it is tested like an edit to a script.
+
+The drift check holds such a unit to the list instead of to a step of its own:
+
+- **Its step** (rule 3) is a `run:` step of a pull-request job that is
+  `scripts/run-suites.sh --list <list file>`, through `bash` or not. The same step with
+  `--report-not-run` runs no entry. A list no such job runs, a list the runner refuses
+  (the finding quotes the runner), an entry the list doesn't hold, an entry whose events
+  leave out `pr`, and a flag other than `alone` and `ready-only` are findings naming the unit.
+- **Its paths** (rule 6) are the entry's globs with each run of `*` written `**`, then the
+  list file, then the runner's own files (`SUITE_RUN_PROTECTED` in `scripts/lib/suite-run.sh`,
+  then `.github/actions/**` and `.github/workflows/**`), each once. The list runner matches a
+  glob with `case`, where `*` crosses `/`, and runs every entry when one of those files
+  changes; a unit's `*` stops at `/`, so these are the globs that select the unit for every
+  change the hosted job runs the entry for. An entry whose paths are `*` always runs, and its
+  unit has no `paths`. A workflow that runs the list with a path filter of its own is a
+  finding: the unit's `paths` can't state both. The finding prints the list the unit has to
+  declare.
+- **Its job** (rule 2) is held as the job of any unit is: the step's env, its shell, the
+  job's container and services, its setup actions, and the actions it may use, before and
+  after the list's step. Two things in the env the step is given are set aside: the
+  runner's own variables (`SUITE_JOBS`, `SUITE_BASE`, `SUITE_EVENT`, `SUITE_READY`,
+  `SUITE_SLICE`, `SUITE_SLICE_COSTS` and `GITHUB_STEP_SUMMARY`), which `run-suites.sh` never
+  passes to an entry, and a variable whose value is a `${{ }}` expression and that the unit
+  doesn't declare. The local run doesn't give such a variable; an entry that reads one runs
+  without it, and the unit's `reason` says what its command does then (falls back to
+  `origin/main`, say, which in the runner's clone is the default branch commit the run
+  merged). A variable the unit declares is still compared. Three of the runner's variables
+  decide whether the entry runs on a pull request at all, so a value written for one, on the
+  step, its job or its workflow, is held: `SUITE_EVENT` may only be `pr`, `SUITE_READY` only
+  `1`, and `SUITE_SLICE` is a finding whatever its value. A unit that names the tool `yq`
+  needs `./.github/actions/setup-suites` with `yq: 'true'` in the job.
+- **The steps before the list's step** are held as the steps before a unit's are: in order,
+  each is one of the unit's `setup` commands (which the local run runs too) or the next step
+  its `list_setup` declares, matched by its run text and its own `env` as written, with no
+  shell and no working directory. A step there that the unit declares neither way, a setup
+  command or a `list_setup` step the job leaves out, and a declared step whose text or env
+  changed are findings naming the unit. `list_setup` is for steps that prepare the runner and
+  can't be a script call, such as a git identity or the base for path skipping; the local
+  run runs none of them, so an entry that needs what one sets fails here, never passes.
+- **The rest of the job** is listed, not held: a `run:` step after the list's, and a
+  pull-request entry of the list that no unit names, are listed as not covered, as a step no
+  unit names is.
+
+Rule 4 reads the list's job as it reads any unit's job.
 
 ### What a run record is evidence of
 

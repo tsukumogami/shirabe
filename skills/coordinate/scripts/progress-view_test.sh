@@ -15,6 +15,29 @@ ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n%s\n' "$1" "${2-}"; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/progress-view-test.XXXXXX") || exit 1
 ktg_on_exit 'rm -rf "$T"'
+# The table reads koto's view of each decision entry's question through
+# reconcile-check.sh (shirabe#2333). A stub koto, first on PATH for the whole
+# suite so no case reaches a real store, answers `decisions history <id>` and
+# `decisions content read <id>` from $QSTUB/<id with / as _>.history and
+# .content, with an optional .rc exit status and .sleep delay; a missing file
+# is koto's refusal (exit 2). Every call is logged to $QSTUB/calls.
+mkdir -p "$T/qbin" "$T/qstub"
+cat > "$T/qbin/koto" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$QSTUB/calls"
+case "$1 ${2-}" in
+    "decisions history") k=${3-}; f=history ;;
+    "decisions content") [ "${3-}" = read ] || exit 9; k=${4-}; f=content ;;
+    *) exit 9 ;;
+esac
+k=$(printf '%s' "$k" | tr / _)
+[ -f "$QSTUB/$k.$f.sleep" ] && sleep "$(cat "$QSTUB/$k.$f.sleep")"
+[ -f "$QSTUB/$k.$f" ] || exit 2
+cat "$QSTUB/$k.$f"
+exit "$(cat "$QSTUB/$k.$f.rc" 2>/dev/null || echo 0)"
+STUB
+chmod +x "$T/qbin/koto"
+export QSTUB="$T/qstub" PATH="$T/qbin:$PATH"
 kinds() { printf '%s\n' "$1" | tail -n +3 | awk -F' \\| ' '{print $1}' | sed 's/^| //' | tr '\n' ','; }
 col() { printf '%s\n' "$1" | tail -n +3 | awk -F' \\| ' -v c="$2" '{print $c}' | tr '\n' ','; }
 
@@ -186,6 +209,9 @@ jq '.decisions[0].recommendation = ""' "$T/dec.json" > "$T/dec-norec.json"
 refused "a decision row without its recommendation is refused" "recommendation and reason" "${MO[@]}" "$T/dec-norec.json"
 # An entry held by a question carries no Recommendation (shirabe#2306): its
 # cell names the question, with no empty option, and its reason when it has one.
+# koto shows the question open, and its content can't be read here.
+QK="$QSTUB/raiser-a_000000000002"
+echo '{"identity":"raiser-a/000000000002","open":true}' > "$QK.history"
 jq '.decisions[0] += {recommendation: "", reason: "", identity: "raiser-a/000000000002"}' "$T/dec.json" > "$T/dec-q.json"
 OUT=$(bash "$V" "${MO[@]}" "$T/dec-q.json" 2> "$T/err")
 grep -qF '| Blocked on you | Ship without the arm64 build? | N/A | N/A | decide | options and recommendation in question `raiser-a/000000000002` |' <<<"$OUT" \
@@ -195,6 +221,85 @@ jq '.decisions[0].reason = "the owner asked"' "$T/dec-q.json" > "$T/dec-q2.json"
 OUT=$(bash "$V" "${MO[@]}" "$T/dec-q2.json" 2> "$T/err")
 grep -qF 'options and recommendation in question `raiser-a/000000000002`, because the owner asked |' <<<"$OUT" \
     && ok "  ... with its reason when it has one" || bad "  ... with its reason when it has one" "$OUT $(cat "$T/err")"
+
+echo "== koto's view of a decision row's question (shirabe#2333) =="
+# pv <facts>: the table, its exit status in $RC, the stub's calls in $CALLS.
+pv() { : > "$QSTUB/calls"; OUT=$(bash "$V" "${MO[@]}" "$1" 2> "$T/err"); RC=$?; CALLS=$(cat "$QSTUB/calls"); }
+QROW='| Ship without the arm64 build? | N/A | N/A |'
+cp "$T/dec-q.json" "$T/dec-q.orig"
+pv "$T/dec-q.json"
+[ "$CALLS" = "$(printf 'decisions history raiser-a/000000000002\ndecisions content read raiser-a/000000000002')" ] \
+    && ok "an open entry escalated to a person costs one history read and one content read" || bad "the reads for an open escalated entry" "$CALLS"
+cmp -s "$T/dec-q.json" "$T/dec-q.orig" \
+    && ok "  ... and the input facts are left as they were" || bad "  ... and the input facts are left as they were" "$(cat "$T/dec-q.json")"
+for o in withdrawn answered; do
+    echo "{\"identity\":\"raiser-a/000000000002\",\"open\":false,\"answer\":{\"session\":\"s\",\"id\":3,\"outcome\":\"$o\",\"text\":\"x\"}}" > "$QK.history"
+    pv "$T/dec-q.json"
+    if [ "$RC" = 0 ] && ! grep -qF "| Blocked on you $QROW" <<<"$OUT" \
+        && grep -qF "| Ongoing $QROW closed in koto ($o) | the record settles it at its next decision step |" <<<"$OUT"; then
+        ok "a question koto shows $o is not Blocked on you, and reads closed under Ongoing"
+    else bad "a question koto shows $o is not Blocked on you" "exit $RC: $OUT $(cat "$T/err")"; fi
+    [ "$CALLS" = "decisions history raiser-a/000000000002" ] \
+        && ok "  ... with no content read for a closed question" || bad "  ... with no content read for a closed question" "$CALLS"
+done
+echo '{"identity":"raiser-a/000000000002","open":true}' > "$QK.history"
+echo '{"context":"c","problem":"p","ask":"a","question":"q","options":[{"label":"wait","reason":"the release requires it"},{"label":"ship","reason":"users asked"}],"ground":"g","waiting":[],"label":"arm64"}' > "$QK.content"
+pv "$T/dec-q.json"
+[ "$RC" = 0 ] && grep -qF "| Blocked on you $QROW decide | recommended: wait, because the release requires it |" <<<"$OUT" \
+    && ok "an open question escalated to a person shows koto's recommendation and its reason" || bad "koto's recommendation and reason" "exit $RC: $OUT $(cat "$T/err")"
+pv "$T/dec-q2.json"
+grep -qF "| decide | recommended: wait, because the release requires it |" <<<"$OUT" \
+    && ok "  ... in place of the pointer and the record's reason" || bad "  ... in place of the pointer and the record's reason" "$OUT $(cat "$T/err")"
+echo '{"context":"c","problem":"p","ask":"a","question":"q","need":"credential","needed":"NPM_TOKEN for the publish job","ground":"g","waiting":[],"label":"npm"}' > "$QK.content"
+pv "$T/dec-q.json"
+[ "$RC" = 0 ] && grep -qF "| Blocked on you $QROW decide | needed (credential): NPM_TOKEN for the publish job |" <<<"$OUT" \
+    && ok "a question that states a need shows the need" || bad "a question that states a need" "exit $RC: $OUT $(cat "$T/err")"
+POINTER="| Blocked on you $QROW decide | options and recommendation in question \`raiser-a/000000000002\` |"
+echo '{"options":[{"label":"rebase onto 0123abcd","reason":"the base moved"},{"label":"merge","reason":"x"}]}' > "$QK.content"
+pv "$T/dec-q.json"
+[ "$RC" = 0 ] && grep -qF "$POINTER" <<<"$OUT" \
+    && ok "hash-shaped content falls back to the pointer, never a refusal" || bad "hash-shaped content falls back to the pointer" "exit $RC: $OUT $(cat "$T/err")"
+echo '{"options":[{"label":"wait","reason":"r"},{"label":"ship","reason":"s"}]}' > "$QK.content"
+echo 4 > "$QK.content.rc"
+pv "$T/dec-q.json"
+[ "$RC" = 0 ] && grep -qF "$POINTER" <<<"$OUT" \
+    && ok "a content read koto fails falls back to the pointer" || bad "a failed content read falls back to the pointer" "exit $RC: $OUT $(cat "$T/err")"
+rm -f "$QK.content" "$QK.content.rc"
+echo 2 > "$QK.history.rc"
+pv "$T/dec-q.json"
+[ "$RC" = 0 ] && grep -qF "| Blocked on you $QROW decide; koto not read (koto could not read the question) | options and recommendation in question" <<<"$OUT" \
+    && ok "an unread history read keeps the row, saying koto was not read" || bad "an unread history read" "exit $RC: $OUT $(cat "$T/err")"
+[ "$CALLS" = "decisions history raiser-a/000000000002" ] && ok "  ... with no content read" || bad "  ... with no content read" "$CALLS"
+rm -f "$QK.history.rc"
+echo 3 > "$QK.history.sleep"
+OUT=$(RECONCILE_READ_DEADLINE=1 bash "$V" "${MO[@]}" "$T/dec-q.json" 2> "$T/err"); RC=$?
+[ "$RC" = 0 ] && grep -qF "| Blocked on you $QROW decide; koto not read (timed out after 1s) |" <<<"$OUT" \
+    && ok "a history read past its deadline reads not read, timed out" || bad "a history read past its deadline" "exit $RC: $OUT $(cat "$T/err")"
+rm -f "$QK.history.sleep"
+# A question raised by a session named after its instance: the identity's
+# suffix reads like a hash, and is left out of the scan as the dispatcher's
+# name is, so the row renders instead of refusing the table.
+HQ=work-1a2b3c4d/000000000007
+echo "{\"identity\":\"$HQ\",\"open\":true}" > "$QSTUB/work-1a2b3c4d_000000000007.history"
+jq --arg q "$HQ" '.decisions[0] += {recommendation: "", reason: "", identity: $q}' "$T/dec.json" > "$T/dec-hq.json"
+pv "$T/dec-hq.json"
+[ "$RC" = 0 ] && grep -qF "options and recommendation in question \`$HQ\` |" <<<"$OUT" \
+    && ok "a question-held entry never refuses the table, even with a hash-like session name" || bad "a question-held entry never refuses the table" "exit $RC: $OUT $(cat "$T/err")"
+jq '.decisions[0].recommendation = "rebase onto 0123abcd"' "$T/dec-hq.json" > "$T/dec-hq2.json"
+refused "  ... while a hash elsewhere in its row is still refused" "a cell holds a commit hash" "${MO[@]}" "$T/dec-hq2.json"
+# An entry escalated to a coordinator reads its history only, and a closed one
+# leaves its row for the closed one.
+echo '{"identity":"raiser-a/000000000002","open":false,"answer":{"outcome":"settled"}}' > "$QK.history"
+jq '.decisions[1] += {identity: "raiser-a/000000000002"} | .decisions = [.decisions[1]]' "$T/dec.json" > "$T/dec-cq.json"
+pv "$T/dec-cq.json"
+[ "$RC" = 0 ] && grep -qF '| Ongoing | Adopt the new schema? | N/A | N/A | closed in koto (settled) | the record settles it at its next decision step |' <<<"$OUT" \
+    && ! grep -qF 'for a decision' <<<"$OUT" \
+    && ok "an entry escalated to a coordinator whose question closed reads closed, once" || bad "a coordinator entry whose question closed" "exit $RC: $OUT $(cat "$T/err")"
+[ "$CALLS" = "decisions history raiser-a/000000000002" ] \
+    && ok "  ... with one history read and no content read" || bad "  ... with one history read and no content read" "$CALLS"
+# Pick facts with no question identity make no koto read.
+pv "$T/dec.json"
+[ -z "$CALLS" ] && ok "entries with no question make no koto read" || bad "entries with no question make no koto read" "$CALLS"
 
 # Pauses: a line above the table, the paused rows saying so, the table unchanged.
 jq '.pauses = [{standing: "s4", kind: "pause", on: "all", until: "time 2026-10-07T14:00Z", what: "x", owner: "the human", relayed_by: "the process owner", set: "2026-10-01T19:37Z", state: "in-force"},

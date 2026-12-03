@@ -138,6 +138,84 @@ fn opening_turns_follow_the_run_mode() {
     }
 }
 
+const MARKED: (&str, &str) = ("NIWA_DISPATCH_MODE", "interactive");
+
+/// The typed-prompt fixture with its entry's position removed: a typed
+/// entry with no recorded position, the third opening case.
+fn unplaced_typed_input(h: &Host) -> String {
+    let rec = h.path("home/.claude/projects/p/unplaced.jsonl");
+    let raw = std::fs::read_to_string(fixtures().join("typed-prompt.record.jsonl")).unwrap();
+    let stripped = raw.replace(r#","turnPosition":{"promptIndex":1,"turnIndex":1}"#, "");
+    assert_ne!(raw, stripped, "typed-prompt: no turnPosition to remove");
+    std::fs::write(&rec, stripped).unwrap();
+    h.input_pointing("typed-prompt", &rec)
+}
+
+#[test]
+fn a_dispatch_brief_asks_only_when_the_dispatch_is_marked_interactive() {
+    let h = Host::new();
+    let input = h.input("dispatch-brief");
+    assert_eq!(h.run(&input, &[UNATT, MARKED]), "", "interactive");
+    for v in ["auto", "Interactive", "1", "", "interactive "] {
+        assert_deny(
+            &h.run(&input, &[UNATT, ("NIWA_DISPATCH_MODE", v)]),
+            &format!("NIWA_DISPATCH_MODE=[{v}]"),
+        );
+    }
+    assert_deny(&h.run(&input, &[UNATT]), "NIWA_DISPATCH_MODE unset");
+}
+
+#[test]
+fn every_typed_opening_turn_asks_in_a_marked_session() {
+    let h = Host::new();
+    for (what, input) in [
+        ("dispatch-brief", h.input("dispatch-brief")),
+        ("resume-copy", h.input("resume-copy")),
+        ("typed entry with no position", unplaced_typed_input(&h)),
+    ] {
+        assert_eq!(h.run(&input, &[UNATT, MARKED]), "", "{what} marked");
+        assert_deny(&h.run(&input, &[UNATT]), &format!("{what} unmarked"));
+    }
+}
+
+#[test]
+fn a_marked_session_changes_nothing_but_the_opening_turn() {
+    let h = Host::new();
+    // A notice whose only typed entry is the opening turn, and notices with
+    // typing too old or unreadable: still denied.
+    for case in [
+        "notify-after-first-typed",
+        "notify-after-typed-old",
+        "notify-no-time",
+        "background-notification",
+        "scheduled-wakeup",
+    ] {
+        assert_deny(&h.run(&h.input(case), &[UNATT, MARKED]), case);
+    }
+    // A subagent's call: still denied, attended or not.
+    for case in ["subagent", "subagent-after-typed"] {
+        let input = h.input(case);
+        assert_deny(&h.run(&input, &[UNATT, MARKED]), case);
+        assert_deny(&h.run(&input, &[ATT, MARKED]), case);
+    }
+    // A turn whose origin can't be read follows the run mode.
+    let input = h.input("sdk-print");
+    assert_deny(&h.run(&input, &[UNATT, MARKED]), "sdk-print");
+    let outside = h.input_at("dispatch-brief", "outside/r.jsonl");
+    assert_deny(&h.run(&outside, &[UNATT, MARKED]), "record not read");
+    // The off switch still wins.
+    for case in ["subagent", "notify-after-first-typed"] {
+        assert_eq!(
+            h.run(
+                &h.input(case),
+                &[UNATT, MARKED, ("SHIRABE_PRE_ACTION_HOOK", "off")]
+            ),
+            "",
+            "{case} off"
+        );
+    }
+}
+
 #[test]
 fn a_persons_later_turn_is_allowed_in_an_unattended_session() {
     let h = Host::new();
@@ -237,9 +315,14 @@ fn deny_reason_names_raise_and_pending() {
     );
     assert_eq!(reason.matches("/shirabe:pending").count(), 1, "{reason}");
     let raise = reason.find("shirabe question raise").unwrap();
+    let end = reason.find("end your turn when none is left").unwrap();
+    let mark = reason.find("(niwa dispatch --interactive)").unwrap();
     let pending = reason.find("/shirabe:pending").unwrap();
     let off = reason.find("SHIRABE_PRE_ACTION_HOOK").unwrap();
-    assert!(raise < pending && pending < off, "{reason}");
+    assert!(
+        raise < end && end < mark && mark < pending && pending < off,
+        "{reason}"
+    );
 }
 
 #[test]
