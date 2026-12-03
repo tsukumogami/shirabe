@@ -459,8 +459,13 @@ still wins. `auto`, no value, or any other value (`Interactive` and `1`
 among them) leave the guard exactly as without the mark. The run mode can't
 carry the mark: Claude Code keeps its own `CLAUDE_CODE_SESSION_ATTENDED`
 for a background session whatever the launch settings say.
-`shirabe question render` reads the same variable, so it prints a prompt
-where the guard lets one open.
+`shirabe question render` reads the same variable outside an unattended
+session. In an unattended one it prints a prompt only in a turn a person
+typed after the opening turn, marked or not, because `shirabe question
+answer` records a pick as the person's only from such a turn. It reads that
+turn from the record `answer` reads, so with `CLAUDE_CONFIG_DIR` set it prints
+none. The guard may still let a prompt open in a turn render doesn't print
+one for.
 
 There are five cases the guard gets wrong on purpose, because the record
 can't tell them apart from the case next to them:

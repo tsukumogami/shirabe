@@ -52,9 +52,13 @@ trap cleanup EXIT
 # The queries. Each is true exactly when the map satisfies the rule.
 Q_SCHEMA='.schema == "shirabe-verification-map/v1"'
 # The default list, resolved to argv strings, is the three commands the
-# Markdown default named, in that order.
+# Markdown default named, in that order, with `cargo test --workspace` split
+# in two: the tests not named host_shell_, then those that are. libtest's
+# filter and --skip both match substrings, so the two halves run every test
+# once.
 Q_DEFAULT='. as $m | [$m.default[] | $m.commands[.].run | join(" ")]
-    == ["cargo test --workspace",
+    == ["cargo test --workspace -- --skip host_shell_",
+        "cargo test --workspace -- host_shell_",
         "skills/plan/scripts/plan-to-tasks_test.sh",
         "skills/work-on/scripts/run-cascade_test.sh"]'
 # A skills/** entry exists, and one of its commands runs
@@ -84,7 +88,7 @@ check() { # check <label> <query>
 }
 
 check "the map declares schema shirabe-verification-map/v1" "$Q_SCHEMA"
-check "the default list names the three Markdown default commands" "$Q_DEFAULT"
+check "the default list names the Markdown default commands, with cargo test split in two" "$Q_DEFAULT"
 check "the skills/** entry runs scripts/check-skill.sh --changed with each: skills/*" "$Q_SKILLS"
 check "every network: true command sets unattended explicitly" "$Q_NETWORK"
 check "every command id an entry or the default names is defined" "$Q_IDS"

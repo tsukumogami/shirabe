@@ -290,13 +290,26 @@ fn harness(s: &Standin, fixture: &str) -> PathBuf {
 }
 
 #[test]
-fn render_and_the_guard_agree_on_a_turn_soon_after_a_person_typed() {
+fn render_asks_an_unattended_session_only_in_a_turn_a_person_typed() {
     // A background session reads as unattended for its whole life, even
-    // while a person types into it. Render applies the guard's rule: a turn
-    // no person typed, soon after a person's later turn, prints the prompt;
-    // the same turn with old or unreadable typing, or after only a first
-    // turn, does not.
-    for (fixture, ok) in [
+    // while a person types into it. Render prints the prompt only where
+    // `answer` would record the pick as the person's: a later turn the person
+    // typed, in the record `answer` reads. A turn no person typed doesn't, even
+    // soon after the person typed and though the guard would let a prompt open
+    // there (`guard_ok`), since no answer given in it is the person's.
+    //
+    // Here the record sits under CLAUDE_CONFIG_DIR, where the guard finds it
+    // but `answer` doesn't look, so `answer` records nothing in any of these
+    // turns and render asks in none of them, a typed later turn included. The
+    // session module's tests apply both commands' rule to each turn of a
+    // record `answer` can read.
+    //
+    // The same record read in an attended session, where render reads it under
+    // CLAUDE_CONFIG_DIR and applies the guard's rule, shows render reads the
+    // turn rather than refusing every one: it prints the prompt exactly where
+    // the attended guard would let it open, and in a typed later turn it does.
+    let mut printed = Vec::new();
+    for (fixture, guard_ok) in [
         ("notify-after-typed", true),
         ("peer-after-typed", true),
         ("hook-after-typed", true),
@@ -308,27 +321,57 @@ fn render_and_the_guard_agree_on_a_turn_soon_after_a_person_typed() {
         let s = Standin::new();
         owner_question(&s);
         let dir = harness(&s, fixture);
+        assert_eq!(
+            guard_denies(&dir, fixture, None),
+            !guard_ok,
+            "guard: {fixture}"
+        );
         let mut c = s.cmd(&["render", "--person", "owner"]);
         c.env("CLAUDE_CODE_SESSION_ID", HID)
             .env("CLAUDE_CONFIG_DIR", &dir)
             .env("CLAUDE_CODE_SESSION_ATTENDED", "0")
             .env("SHIRABE_PRE_ACTION_HOOK", "off");
-        if ok {
-            let out = c.assert().success().get_output().clone();
+        let out = c.output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(9),
+            "{fixture}: render --person owner printed a prompt whose pick answer won't \
+             record as the person's, rather than exit 9"
+        );
+        assert_eq!(
+            json(&out.stdout)["error"]["code"],
+            json!("no_person_turn"),
+            "{fixture}"
+        );
+
+        let attended_ok = !guard_denies_attended(&dir, fixture);
+        let mut c = s.cmd(&["render", "--person", "owner"]);
+        c.env("CLAUDE_CODE_SESSION_ID", HID)
+            .env("CLAUDE_CONFIG_DIR", &dir)
+            .env("CLAUDE_CODE_SESSION_ATTENDED", "1")
+            .env("SHIRABE_PRE_ACTION_HOOK", "off");
+        let out = c.output().unwrap();
+        if attended_ok {
+            assert_eq!(out.status.code(), Some(0), "{fixture}, attended");
             assert_eq!(
                 json(&out.stdout)["prompts"].as_array().unwrap().len(),
                 1,
-                "{fixture}"
+                "{fixture}, attended"
             );
+            printed.push(fixture);
         } else {
-            let out = c.assert().code(9).get_output().clone();
+            assert_eq!(out.status.code(), Some(9), "{fixture}, attended");
             assert_eq!(
                 json(&out.stdout)["error"]["code"],
                 json!("no_person_turn"),
-                "{fixture}"
+                "{fixture}, attended"
             );
         }
     }
+    assert!(
+        printed.contains(&"typed-later-turn"),
+        "attended render printed in {printed:?}, not in the typed later turn"
+    );
 }
 
 /// The guard's answer for `fixture`'s hook input, its record at the place
@@ -361,13 +404,17 @@ fn guard_denies(dir: &Path, fixture: &str, mode: Option<&str>) -> bool {
 }
 
 #[test]
-fn render_and_the_guard_agree_on_the_dispatch_mark() {
+fn render_and_the_guard_on_the_dispatch_mark() {
     // niwa writes NIWA_DISPATCH_MODE into every session it dispatches.
-    // Exactly `interactive` lets a typed opening turn, a dispatch brief
-    // among them, ask in an unattended session; any other value leaves it
-    // refused, and the mark reaches no other turn. Render and the guard read
-    // the same variable and give the same answer on the same record.
-    for (fixture, mode, ok) in [
+    // Exactly `interactive` lets the guard open a prompt in a typed opening
+    // turn, a dispatch brief among them, in an unattended session; any other
+    // value leaves it refused, and the mark reaches no other turn. Render
+    // doesn't print the prompt in the brief's turn even with the mark: no
+    // person typed it, so `answer` wouldn't record a pick made there as the
+    // person's. The mark doesn't make render ask anywhere: with the record
+    // under CLAUDE_CONFIG_DIR, where `answer` doesn't read, render asks in no
+    // turn here, a typed later one included.
+    for (fixture, mode, guard_ok) in [
         ("dispatch-brief", Some("interactive"), true),
         ("dispatch-brief", Some("auto"), false),
         ("dispatch-brief", Some("Interactive"), false),
@@ -382,7 +429,11 @@ fn render_and_the_guard_agree_on_the_dispatch_mark() {
         owner_question(&s);
         let dir = harness(&s, fixture);
         let what = format!("{fixture} NIWA_DISPATCH_MODE={mode:?}");
-        assert_eq!(guard_denies(&dir, fixture, mode), !ok, "guard: {what}");
+        assert_eq!(
+            guard_denies(&dir, fixture, mode),
+            !guard_ok,
+            "guard: {what}"
+        );
         let mut c = s.cmd(&["render", "--person", "owner"]);
         c.env("CLAUDE_CODE_SESSION_ID", HID)
             .env("CLAUDE_CONFIG_DIR", &dir)
@@ -391,30 +442,24 @@ fn render_and_the_guard_agree_on_the_dispatch_mark() {
         if let Some(m) = mode {
             c.env("NIWA_DISPATCH_MODE", m);
         }
-        if ok {
-            let out = c.assert().success().get_output().clone();
-            assert_eq!(
-                json(&out.stdout)["prompts"].as_array().unwrap().len(),
-                1,
-                "render: {what}"
-            );
-        } else {
-            let out = c.assert().code(9).get_output().clone();
-            assert_eq!(
-                json(&out.stdout)["error"]["code"],
-                json!("no_person_turn"),
-                "render: {what}"
-            );
-        }
+        let out = c.assert().code(9).get_output().clone();
+        assert_eq!(
+            json(&out.stdout)["error"]["code"],
+            json!("no_person_turn"),
+            "render: {what}"
+        );
     }
 }
 
 #[test]
-fn render_and_the_guard_agree_on_a_message_typed_mid_turn() {
+fn render_and_the_guard_on_a_message_typed_mid_turn() {
     // A message a person typed while a turn was running is recorded as a
     // queued command, not a user entry. A human one counts as a person typing
     // at its time, for render as for the guard; any other origin, or none,
-    // starts no clock. The turn is one another session's message started.
+    // starts no clock. The turn is one another session's message started, so
+    // in an unattended session render never prints the prompt in it: the
+    // guard may let a prompt open there, but a pick made in a turn no person
+    // typed isn't recorded as the person's.
     let now = guard_records::stamp(guard_records::now_ms());
     let old = guard_records::stamp(guard_records::now_ms() - 31 * 60_000);
     for (what, attachment, at, ok) in [
@@ -462,7 +507,7 @@ fn render_and_the_guard_agree_on_a_message_typed_mid_turn() {
                 .env("CLAUDE_CONFIG_DIR", &dir)
                 .env("CLAUDE_CODE_SESSION_ATTENDED", mode)
                 .env("SHIRABE_PRE_ACTION_HOOK", "off");
-            if ok {
+            if ok && attended {
                 let out = c.assert().success().get_output().clone();
                 assert_eq!(
                     json(&out.stdout)["prompts"].as_array().unwrap().len(),

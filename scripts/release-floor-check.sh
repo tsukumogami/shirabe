@@ -38,8 +38,20 @@
 # The watchdog neither counts nor re-runs this run, since its title is never
 # "macOS floor on main"; the one re-run here is this check's own.
 #
-# The wait has no cap: each suite job is bounded by its own timeout in
-# macos-floor.yml, and a person watching a release can stop the check.
+# Each wait for a run is capped at RELEASE_FLOOR_MAX_WAIT_SECONDS, five hours
+# by default. A suite job's own timeout in macos-floor.yml starts only once the
+# job has a runner, so a run left queued behind pull request macOS jobs is
+# bounded by nothing else; a release's floor once waited more than seven hours
+# that way. A normal floor run's first attempt takes up to about four hours,
+# queue included. Each wait has its own budget, since each is a fresh trip
+# through the macOS queue: the wait for another commit's run, the wait for the
+# run it dispatched (counted from the dispatch, so the wait for GitHub to list
+# that run is in it) and the wait after the re-run of failed jobs. While it
+# waits it prints the run's status every 10 minutes. At the cap it exits 1,
+# naming the run, its status and how long it waited: running the check again
+# finds the same run and waits for it again, and a larger
+# RELEASE_FLOOR_MAX_WAIT_SECONDS gives it longer. A person watching a release
+# can still stop the check.
 #
 # A release's floor competes for the same hosted macOS runners as every open
 # pull request, and pull request jobs, even ones queued after it, can take them
@@ -113,6 +125,9 @@
 #   GITHUB_REPOSITORY           owner/repo; default `gh repo view`'s
 #   RELEASE_FLOOR_POLL_SECONDS  seconds between two reads while waiting;
 #                               default 60
+#   RELEASE_FLOOR_MAX_WAIT_SECONDS
+#                               the longest each wait for a run lasts before
+#                               the check fails; default 18000 (five hours)
 #   RELEASE_FLOOR_WORKFLOWS     the floor workflows as a JSON list of file
 #                               names, for the tests; default
 #                               scripts/check-macos-floor-setup.sh --workflows
@@ -125,8 +140,9 @@
 # Exit codes:
 #   0 -- every suite passed on the commit; or a dry run
 #   1 -- a suite failed, suites were still not run after the one re-run, the
-#        suites could not be listed, or the floor could not be read: a failed
-#        fetch, a refused gh call, the verdict script's exit 2
+#        suites could not be listed, a wait for a run reached its cap, or the
+#        floor could not be read: a failed fetch, a refused gh call, the
+#        verdict script's exit 2
 #   2 -- the environment is incomplete
 #
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
@@ -144,9 +160,14 @@ FLOOR_WORKFLOW=macos-floor.yml
 TITLE_PREFIX="macOS floor on "
 DRY_RUN=${RELEASE_DRY_RUN:-0}
 POLL=${RELEASE_FLOOR_POLL_SECONDS:-60}
+MAX_WAIT=${RELEASE_FLOOR_MAX_WAIT_SECONDS:-18000}
+STATUS_EVERY=600 # seconds between two status lines while a run is waited for
 
 case "$DRY_RUN" in 0|1) ;; *) die "RELEASE_DRY_RUN is not 0 or 1: $DRY_RUN" ;; esac
 case "$POLL" in ''|*[!0-9]*) die "RELEASE_FLOOR_POLL_SECONDS is not a number: $POLL" ;; esac
+case "$MAX_WAIT" in ''|*[!0-9]*) die "RELEASE_FLOOR_MAX_WAIT_SECONDS is not a number: $MAX_WAIT" ;; esac
+# Base 10, so a leading zero is not read as octal: 0900 is 900 seconds.
+MAX_WAIT=$((10#$MAX_WAIT))
 command -v git >/dev/null 2>&1 || die "git is required"
 command -v gh >/dev/null 2>&1 || die "gh is required"
 command -v jq >/dev/null 2>&1 || die "jq is required"
@@ -375,12 +396,39 @@ floor_queued() {
     [ "${n:-0}" -gt 0 ] 2>/dev/null
 }
 
-# wait_for <attempt>: poll the run until it is completed on that attempt or a
-# later one. The attempt matters after a re-run is asked for: until GitHub
-# starts it the run still reads completed, on the attempt that lost its jobs.
-# While the run waits for a runner, each poll makes room for it.
+# clock: the time now, in seconds since the epoch, into NOW_S.
+NOW_S=""
+clock() {
+    NOW_S=$(date +%s) || fail "could not read the clock"
+    case "$NOW_S" in ''|*[!0-9]*) fail "the clock is not a number: $NOW_S" ;; esac
+}
+
+# span <seconds>: the seconds as hours and minutes, 1h05m.
+span() {
+    printf '%dh%02dm' $(($1 / 3600)) $(($1 % 3600 / 60))
+}
+
+# cap_hint: how to go on past the cap, printed under each cap message.
+cap_hint() {
+    local more=$((MAX_WAIT * 2))
+    [ "$more" -gt 0 ] || more=18000
+    echo "Or raise the cap, for example RELEASE_FLOOR_MAX_WAIT_SECONDS=$more, and run the check again." >&2
+}
+
+# wait_for <attempt> [<start> [other]]: poll the run until it is completed on
+# that attempt or a later one. The attempt matters after a re-run is asked
+# for: until GitHub starts it the run still reads completed, on the attempt
+# that lost its jobs. While the run waits for a runner, each poll makes room
+# for it. The wait is counted from <start>, the clock when it was called when
+# that is empty, prints the run's status every STATUS_EVERY seconds, and fails
+# once it has lasted MAX_WAIT seconds; "other" says the run is another
+# commit's, titled OTHER_TITLE, for that failure's message.
 wait_for() {
-    local min=$1 state status attempt said=""
+    local min=$1 start=${2:-} whose=${3:-} state status attempt said="" waited told=0
+    if [ -z "$start" ]; then
+        clock
+        start=$NOW_S
+    fi
     while :; do
         state=$(gh api -X GET "repos/$R/actions/runs/$RUN" --jq '"\(.status) \(.run_attempt)"') \
             || fail "could not read floor run $RUN"
@@ -390,9 +438,31 @@ wait_for() {
         if [ "$status" = completed ] && [ "$attempt" -ge "$min" ]; then
             return 0
         fi
+        clock
+        waited=$((NOW_S - start))
         if [ -z "$said" ]; then
             echo "Waiting for floor run $RUN ($RUN_URL): $status, attempt $attempt"
             said=1
+            told=$waited
+        fi
+        if [ "$waited" -ge "$MAX_WAIT" ]; then
+            if [ "$whose" = other ]; then
+                echo "release-floor-check: floor run $RUN ($RUN_URL), \"$OTHER_TITLE\", is for another commit and is still $status on attempt $attempt after waiting $(span "$waited"), the cap set by RELEASE_FLOOR_MAX_WAIT_SECONDS ($MAX_WAIT seconds). The check waits for it before it dispatches a floor run on $SHA." >&2
+            else
+                echo "release-floor-check: floor run $RUN ($RUN_URL) is still $status on attempt $attempt after waiting $(span "$waited"), the cap set by RELEASE_FLOOR_MAX_WAIT_SECONDS ($MAX_WAIT seconds)." >&2
+            fi
+            echo "A floor job's own timeout starts only once it has a runner, so a run waiting for macOS runners is bounded by this cap alone." >&2
+            if [ "$whose" = other ]; then
+                echo "To go on, run the check again: it waits for that run again, and dispatches on $SHA once it has finished." >&2
+            else
+                echo "To go on, run the check again: it finds this run and waits for it again, without dispatching another." >&2
+            fi
+            cap_hint
+            exit 1
+        fi
+        if [ $((waited - told)) -ge "$STATUS_EVERY" ]; then
+            echo "Still waiting for floor run $RUN ($RUN_URL): $status, attempt $attempt; waited $(span "$waited") of the $(span "$MAX_WAIT") cap"
+            told=$waited
         fi
         if floor_queued "$status"; then
             cancel_pr_runs
@@ -468,7 +538,7 @@ while [ -z "$RUN" ]; do
     other_run
     [ -n "$RUN" ] || break
     echo "Floor run $RUN_URL (\"$OTHER_TITLE\") is still $RUN_STATUS; waiting for it to finish before dispatching on $SHA."
-    wait_for 1
+    wait_for 1 "" other
     WAITED="$WAITED $RUN"
     find_run
 done
@@ -480,17 +550,28 @@ if [ -z "$RUN" ]; then
     gh api -X POST "repos/$R/actions/workflows/$FLOOR_WORKFLOW/dispatches" \
         -f ref=main -f "inputs[ref]=$SHA" >/dev/null \
         || fail "could not dispatch $FLOOR_WORKFLOW on $SHA"
+    # The wait for the run it dispatched is counted from here, so the wait
+    # for GitHub to list it is under the same cap.
+    clock
+    dispatched_at=$NOW_S
     echo "Dispatched a floor run on $SHA; waiting for GitHub to list it."
     while :; do
         find_run
         [ -n "$RUN" ] && break
+        clock
+        if [ $((NOW_S - dispatched_at)) -ge "$MAX_WAIT" ]; then
+            echo "release-floor-check: no floor run titled \"$TITLE\" is listed $(span $((NOW_S - dispatched_at))) after the dispatch, the cap set by RELEASE_FLOOR_MAX_WAIT_SECONDS ($MAX_WAIT seconds)." >&2
+            echo "To go on, look for the run on the $FLOOR_WORKFLOW page and run the check again: it waits for that run once it is listed, and dispatches again only when none is." >&2
+            cap_hint
+            exit 1
+        fi
         sleep "$POLL"
     done
+    wait_for 1 "$dispatched_at"
 else
     echo "Found floor run $RUN_URL for the commit; not dispatching."
+    wait_for 1
 fi
-
-wait_for 1
 
 # The one re-run is asked only on attempt 1, and only once in this pass.
 reran=""

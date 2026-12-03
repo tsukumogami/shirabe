@@ -6,9 +6,12 @@
 # A template's compatibility file (`<template>.compat.json`) records a digest
 # of the scripts its gates and actions reach (check-template-compat.sh). A
 # change to one of those scripts can change what a run does, so it belongs in
-# the `engine` class of skills/work-on/references/review-level-rules.tsv and
-# floors a review at `full` on its own, whether or not the compatibility file
-# is in the same diff. This suite checks that, for every template that ships a
+# the `engine` class and floors a review at `full` on its own, whether or not
+# the compatibility file is in the same diff. The engine rows are shirabe's
+# own, held in its repository rules file,
+# .claude/shirabe-extensions/review-level-rules.tsv, so the suite classifies
+# with a copy of the shipped rules that has no engine row and that file on
+# top (`classify --local`). It checks that, for every template that ships a
 # compatibility file:
 #
 #   - the files `check-template-compat.sh --list` prints (the set the digest
@@ -16,8 +19,8 @@
 #     repository-root files those reach through `$HERE/../../../<path>`, which
 #     the digest's own closure doesn't follow, are each matched by an `engine`
 #     row;
-#   - a rules copy with one covered row removed fails the same check, naming
-#     that path, so the check can't pass by matching nothing.
+#   - a copy of the local file with one covered row removed fails the same
+#     check, naming that path, so the check can't pass by matching nothing.
 #
 # Limit: the scan is static. A path built at run time, or a data file a gate
 # reads without naming it through `$HERE`, is outside what it can follow; a
@@ -38,6 +41,7 @@ ROOT=$(cd "$HERE/../../.." && pwd)
 REVIEW_LEVEL="$HERE/review-level.sh"
 COMPAT="$ROOT/scripts/check-template-compat.sh"
 RULES="$HERE/../references/review-level-rules.tsv"
+LOCAL="$ROOT/.claude/shirabe-extensions/review-level-rules.tsv"
 
 PASS=0
 FAIL=0
@@ -70,11 +74,18 @@ covered() {
     done < "$WORK/list" | LC_ALL=C sort -u
 }
 
-# missing <rules-file> <paths-file>: the paths no engine row of the rules
-# file matches, one per line.
+# The shipped rules with every engine row and the engine rule taken out.
+grep -v '^class	engine	\|^rule	full	class:engine$' "$RULES" > "$WORK/shipped-no-engine.tsv"
+if grep -q '^class	engine	' "$WORK/shipped-no-engine.tsv"; then
+    fail "the stripped copy of the shipped rules still has an engine row"
+fi
+
+# missing <local-file> <paths-file>: the paths no engine row matches when the
+# shipped rules without their engine rows are read with <local-file> on top,
+# one per line.
 missing() {
     # shellcheck disable=SC2046
-    REVIEW_LEVEL_RULES="$1" bash "$REVIEW_LEVEL" classify $(cat "$2") \
+    REVIEW_LEVEL_RULES="$WORK/shipped-no-engine.tsv" bash "$REVIEW_LEVEL" classify --local "$1" $(cat "$2") \
         | awk -F'\t' '{ n = split($2, c, ","); e = 0; for (i = 1; i <= n; i++) if (c[i] == "engine") e = 1; if (!e) print $1 }'
 }
 
@@ -89,25 +100,25 @@ for t in $TEMPLATES; do
         continue
     fi
     n=$(wc -l < "$WORK/$name.paths" | tr -d ' ')
-    out=$(cd "$ROOT" && missing "$RULES" "$WORK/$name.paths")
+    out=$(cd "$ROOT" && missing "$LOCAL" "$WORK/$name.paths")
     if [ -z "$out" ]; then
         pass "$name: all $n files its gate digest covers are in the engine class"
     else
-        fail "$name: not in the engine class of review-level-rules.tsv: $(printf '%s' "$out" | paste -sd' ' -)"
+        fail "$name: not in the engine class of shirabe's local rules: $(printf '%s' "$out" | paste -sd' ' -)"
     fi
 
     # The check fails when a covered row goes away. The first covered path
-    # with its own exact engine row is dropped from a copy of the rules.
+    # with its own exact engine row is dropped from a copy of the local file.
     drop=
     while IFS= read -r p; do
-        if grep -qxF "class	engine	$p" "$RULES"; then drop=$p; break; fi
+        if grep -qxF "class	engine	$p" "$LOCAL"; then drop=$p; break; fi
     done < "$WORK/$name.paths"
     if [ -z "$drop" ]; then
         fail "$name: no covered path has its own engine row to remove for the negative case"
         continue
     fi
-    grep -vxF "class	engine	$drop" "$RULES" > "$WORK/rules-minus.tsv"
-    base=$(cd "$ROOT" && missing "$RULES" "$WORK/$name.paths")
+    grep -vxF "class	engine	$drop" "$LOCAL" > "$WORK/rules-minus.tsv"
+    base=$(cd "$ROOT" && missing "$LOCAL" "$WORK/$name.paths")
     out=$(cd "$ROOT" && missing "$WORK/rules-minus.tsv" "$WORK/$name.paths")
     added=$(comm -13 <(printf '%s\n' "$base" | LC_ALL=C sort) <(printf '%s\n' "$out" | LC_ALL=C sort) | grep -v '^$')
     [ "$added" = "$drop" ] \

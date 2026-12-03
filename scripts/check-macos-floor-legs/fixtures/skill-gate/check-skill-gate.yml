@@ -1,8 +1,9 @@
 # Passes: the one exception to the no-macOS-on-a-pull-request rule. The file
-# is named check-skill-gate.yml, the test job needs skill-changes, which
-# reports a `macos` output, and its matrix keeps macOS on a pull request only
-# when that output is true. The pull_request trigger lists ready_for_review,
-# so marking a draft ready starts the macOS leg it skipped.
+# is named check-skill-gate.yml, the job is skill-gate-suites, one of the two
+# the exception covers, and it needs skill-changes, which reports a `macos`
+# output taken from its pick step. The matrix keeps macOS on a pull request
+# only when that output is true. The pull_request trigger lists
+# ready_for_review, so marking a draft ready starts the macOS leg it skipped.
 name: skill-gate
 on:
   pull_request:
@@ -24,7 +25,7 @@ jobs:
       - name: Pick the platforms
         id: pick
         run: echo "macos=true" >> "$GITHUB_OUTPUT"
-  test:
+  skill-gate-suites:
     needs: skill-changes
     strategy:
       matrix:

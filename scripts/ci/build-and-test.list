@@ -69,11 +69,17 @@
 # keeps the hand-off check that only it ran.
 #
 # `alone`, each run one at a time after the others:
-#   build-and-test@cargo-test  compiles the workspace on every core, which
-#                would stretch the timed cases of a suite running beside it
+#   build-and-test@cargo-test and build-and-test@cargo-test-host-shell
+#                compile the workspace on every core, which would stretch the
+#                timed cases of a suite running beside them
 #   koto-contract  starts MinIO on 127.0.0.1:9000 and 9001, and bounds every
 #                koto call at 90 seconds
 #   ablation-tests  its stub runs assert a wall-clock limit
+#
+# The two cargo entries split `cargo test --workspace` by name: the tests
+# that depend on the host's shell are named host_shell_, and the first entry
+# skips them while the second runs only them. libtest's filter and --skip
+# both match substrings, so together the two run every test exactly once.
 #
 # A command leaves the work tree as it found it: a python entry that imports
 # a module from the tree sets PYTHONDONTWRITEBYTECODE.
@@ -90,7 +96,8 @@ build-and-test@context-size | pr,push | * | - | bash scripts/context-size_test.s
 build-and-test@secret-shapes | pr,push | * | - | bash scripts/secret-shapes-consistency_test.sh
 build-and-test@question-commands | pr,push | * | - | PATH="$PWD/target/release:$PATH" bash scripts/question-commands_test.sh
 build-and-test@pending | pr,push | * | - | SHIRABE_BIN="$PWD/target/release/shirabe" bash skills/pending/scripts/pending_test.sh && bash skills/pending/scripts/thin-skill_test.sh
-build-and-test@cargo-test | pr,push | * | alone | cargo test --workspace
+build-and-test@cargo-test | pr,push | * | alone | cargo test --workspace -- --skip host_shell_
+build-and-test@cargo-test-host-shell | pr,push | * | alone | cargo test --workspace -- host_shell_
 
 # -- the format check, PLAN documents and the tsuku recipe --------------------
 check-rustfmt | pr,push | * | - | cargo fmt --all --check

@@ -279,7 +279,12 @@ and the unit's own setup:
   `action.yml` names, and the map has to pin yq at that version; the check
   reads it from the tree under test. jq is not pinned by that action: on the
   hosted runner it comes from the runner image or apt, as any unpinned tool
-  does, and a unit that needs it names the map's `jq` pin.
+  does, and a unit that needs it names the map's `jq` pin. The action may
+  also be given `rust`, `cargo-cache` and `koto`, each only for a unit that
+  lists it in its `suites_inputs`. With `rust` the build uses the channel
+  `rust-toolchain.toml` names, so the map pins `rustc` at that channel, and
+  the unit names `rustc`. Any other input (`shirabe`, `tsuku`) makes it a
+  local action like any other.
 
 A commit that changes a unit's `paths` is selected by either side's globs. The
 hosted path filter is read from the commit, so a commit that widens `paths` to
@@ -331,9 +336,21 @@ uses, and holds the unit to it:
 - the job's steps after the list's step are listed as not covered, as is
   each pull-request entry no unit names.
 
-shirabe's ten units each declare the static-checks job's three preparation
+shirabe's ten static-checks units each declare that job's three preparation
 steps, the look for local sign-offs (see "How a sign-off is used in hosted
-CI"), the git identity and the base for path skipping, in `list_setup`.
+CI"), the git identity and the base for path skipping, in `list_setup`. The
+Rust tests are two units of `scripts/ci/build-and-test.list`, split by test
+name so that together they run every test of the workspace once. The
+`cargo-test` unit, the `build-and-test@cargo-test` entry, runs every test
+whose name does not contain `host_shell_` and is `neutral`: those tests pass
+on Linux and macOS alike. The `cargo-test-host-shell` unit, the
+`build-and-test@cargo-test-host-shell` entry, runs the five whose names do,
+the tests that depend on the host's shell, and is `linux-bound`. Each
+declares the build-and-test job's eight steps: the look for local sign-offs,
+the release build, the installs of niwa, the pinned koto releases, the floor
+koto and the latest released shirabe, then the same two. Their ids are the
+ids of `/work-on`'s `cargo-test` and `cargo-test-host-shell` commands, so
+those commands run through this runner.
 
 ### Which repository
 
