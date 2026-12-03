@@ -901,6 +901,16 @@ The check fetches `base` if the checkout doesn't have it. Both jobs check out
 the whole history, so it normally does, and a base that can't be fetched
 means the entry runs.
 
+A pull request that itself changes a file that decides or performs the skip
+skips nothing at all, at the start of the job and in the runner alike: the
+sign-off scripts, the verification map, the local runner with its poster and
+pre-push hook, the drift check, every suite list, and everything the suite
+runner already protects for path skipping (its library and runners,
+`.github/workflows/` and `.github/actions/`). The changed paths are the
+files of the diff from the merged-with commit's merge base with the head to
+the head (`<merged-with commit>...<head>`), and each entry's line names the
+file. When that diff can't be computed, nothing is skipped either.
+
 Two kinds of entry are never skipped: the drift check's own entry
 (`check-ci-coverage`), and any entry no unit names. So today only the
 entries of `static-checks.list` that shirabe's units stand for can be
@@ -946,6 +956,7 @@ signoff: skip check-sentinel: signed off locally (local-ci/check-sentinel@linux)
 signoff: run check-cost-rows: scripts/check-cost-rows.sh changed on the default branch since 3f1c...
 signoff: run check-ci-coverage: the drift check is never skipped
 signoff: run check-evals: no unit names this entry
+signoff: run check-sentinel: the pull request changes scripts/signoff-check.sh, which decides or performs the skip
 ```
 
 The runner then marks each skipped entry `skipped` in its table and prints

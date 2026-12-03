@@ -132,8 +132,23 @@ g commit -q -m side
 SIDE=$(g rev-parse HEAD)
 g checkout -q main
 
-# The pull request's head: any commit id will do as the key of the statuses.
-SHA=1234567890123456789012345678901234567890
+# Pull request heads, each one commit on B: one changing an unrelated file
+# (the head every case uses unless it says otherwise), one changing the
+# check itself and one changing the map. The head is also the key of the
+# statuses.
+pr_head() {
+    # pr_head <branch> <path>: a commit on B changing <path>; prints its id.
+    g checkout -q -b "$1" "$B"
+    mkdir -p "$R/$(dirname "$2")"
+    echo "pr change" >>"$R/$2"
+    g add -A
+    g commit -q -m "pr: $2"
+    g rev-parse HEAD
+    g checkout -q main
+}
+SHA=$(pr_head pr-plain docs/pr-notes.txt)
+SHA_CHECK=$(pr_head pr-check scripts/signoff-check.sh)
+SHA_MAP=$(pr_head pr-map "$MAP")
 
 # reset_main: main back at B, the work tree clean.
 reset_main() {
@@ -175,7 +190,7 @@ check() {
         --list scripts/ci/demo.list --platform "$plat" -- "$@" 2>"$T/stderr")
     RC=$?
 }
-decision() { printf '%s\n' "$OUT" | grep "^signoff: [a-z]* $1:" | head -1; }
+decision() { grep -m1 "^signoff: [a-z]* $1:" <<<"$OUT"; }
 is_skip() { case "$(decision "$1")" in "signoff: skip $1: signed off locally ("*")") return 0 ;; esac; return 1; }
 is_run() { case "$(decision "$1")" in "signoff: run $1: "*) return 0 ;; esac; return 1; }
 
@@ -394,6 +409,42 @@ new_statuses
 check loose
 expect_run loose "an entry no unit names is never skipped" "no unit"
 
+# --- A pull request that changes what decides or performs the skip -------------
+reset_main
+new_statuses
+good local-ci/u-alpha@linux
+good local-ci/u-beta@linux
+PLAIN=$SHA
+SHA=$SHA_CHECK
+check alpha beta
+if is_run alpha && is_run beta && grep -q 'pull request changes scripts/signoff-check.sh' <<<"$OUT"; then
+    pass "a pull request touching signoff-check.sh skips nothing, naming the file"
+else
+    fail "pr touches the check: rc=$RC out=[$OUT]"
+fi
+SHA=$SHA_MAP
+check alpha beta
+if is_run alpha && is_run beta && grep -q "pull request changes $MAP" <<<"$OUT"; then
+    pass "a pull request touching the verification map skips nothing, naming the file"
+else
+    fail "pr touches the map: rc=$RC out=[$OUT]"
+fi
+SHA=$PLAIN
+check alpha beta
+if [ "$RC" = 0 ] && is_skip alpha && is_skip beta; then
+    pass "a pull request touching an unrelated file still skips"
+else
+    fail "pr touches other: rc=$RC out=[$OUT]"
+fi
+SHA=abcdef0123456789abcdef0123456789abcdef01
+check alpha
+if [ "$RC" != 0 ] && is_run alpha && grep -q "pull request's changed paths" <<<"$OUT"; then
+    pass "a head commit the clone doesn't have skips nothing"
+else
+    fail "pr head missing: rc=$RC out=[$OUT]"
+fi
+SHA=$PLAIN
+
 # --- Failures ------------------------------------------------------------------------
 new_statuses
 good local-ci/u-alpha@linux
@@ -531,7 +582,7 @@ good local-ci/u-c2@linux
 decide scripts/ci/clean.list SUITE_SIGNOFF_TOKEN=t
 if [ "$RC" = 0 ] && [ "$(output all_signed_off)" = true ] && [ "$(output skip)" = "c1 c2" ] \
     && grep -qx "SUITE_SIGNOFF_BASE=$M" "$T/gh_env" \
-    && printf '%s\n' "$OUT" | grep -q 'every entry this job would run is signed off locally'; then
+    && grep -q 'every entry this job would run is signed off locally' <<<"$OUT"; then
     pass "every entry signed off: the job is told to skip its setup and suites"
 else
     fail "decide all: rc=$RC out=[$OUT] output=[$(cat "$T/gh_output")] env=[$(cat "$T/gh_env")]"

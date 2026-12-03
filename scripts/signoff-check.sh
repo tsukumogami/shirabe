@@ -50,6 +50,14 @@
 #      reader.
 # Two kinds of entry are never skipped: the drift check's (an entry whose
 # command names scripts/check-ci-coverage.sh) and an entry no unit names.
+# And nothing is skipped at all when the pull request itself changes a file
+# that decides or performs the skip, read from
+# `git diff --name-only <--base>...<--sha>`: the runner's protected files
+# (_sr_protected in scripts/lib/suite-run.sh: SUITE_RUN_PROTECTED, the list,
+# .github/actions/, .github/workflows/), every scripts/ci/*.list, the map,
+# the local runner and its poster and pre-push hook, the drift check, and
+# this check, its reader and the start-of-job step. A diff that can't be
+# computed (a head commit the clone doesn't have) skips nothing either.
 #
 # Output, on stdout, one line per entry in the order given:
 #   signoff: skip <entry>: signed off locally (<context>[, <context>...])
@@ -132,20 +140,46 @@ jq -e '.coverage | type == "array"' "$MAP" >/dev/null 2>&1 \
 SUITE_RUN_LABEL=signoff
 suite_run_load_list "$LIST" 2>"$TMP/err" || none_skipped "$LIST can't be read: $(head -c 200 "$TMP/err")"
 
-PROTECTED="$MAP
-$LIST
+# The files that decide or perform the skip, besides what the runner's
+# library already protects (_sr_protected: SUITE_RUN_PROTECTED, the list,
+# .github/actions/, .github/workflows/).
+SIGNOFF_PROTECTED="$MAP
 scripts/local-ci.sh
+scripts/local-ci-post.sh
+scripts/local-ci-pre-push.sh
 scripts/check-ci-coverage.sh
 scripts/ci-coverage-lib.sh
 skills/work-on/scripts/verification-lib.sh
 scripts/signoff-check.sh
 scripts/signoff-read.sh
 scripts/signoff-decide.sh"
-for p in $SUITE_RUN_PROTECTED; do
-    PROTECTED="$PROTECTED
-$p"
-done
-PROTECTED_DIRS="scripts/local-ci/ .github/actions/ .github/workflows/"
+
+# decides_skip <path>: a change to the path has to run every entry.
+decides_skip() {
+    _sr_protected "$1" "$LIST" && return 0
+    grep -Fqx -- "$1" <<<"$SIGNOFF_PROTECTED" && return 0
+    case "$1" in
+        scripts/local-ci/*|scripts/ci/*.list) return 0 ;;
+    esac
+    return 1
+}
+
+# A pull request that changes one of them skips nothing: the check and its
+# rules would otherwise be the pull request's own.
+if ! PR_CHANGED=$(git diff --name-only --no-renames "$MBASE...$SHA" 2>/dev/null); then
+    none_skipped "the pull request's changed paths ($MBASE...$SHA) can't be computed"
+fi
+while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    if decides_skip "$p"; then
+        for e in "${ENTRIES[@]}"; do
+            echo "signoff: run $e: the pull request changes $p, which decides or performs the skip"
+        done
+        exit 0
+    fi
+done <<EOF
+$PR_CHANGED
+EOF
 
 # entry_index <name>: its index in the loaded list, or nothing.
 entry_index() {
@@ -275,13 +309,10 @@ context_verdict() {
     fi
     while IFS= read -r p; do
         [ -n "$p" ] || continue
-        if printf '%s\n' "$PROTECTED" | grep -Fqx -- "$p"; then
+        if decides_skip "$p"; then
             echo "$p changed on the default branch since $base"
             return
         fi
-        for hit in $PROTECTED_DIRS; do
-            case "$p" in "$hit"*) echo "$p changed on the default branch since $base"; return ;; esac
-        done
     done <"$TMP/changed"
     if printf '%s' "$unit" | jq -e 'has("paths")' >/dev/null 2>&1; then
         mode=unit
@@ -290,7 +321,7 @@ context_verdict() {
         mode=entry
         globs=$(printf '%s\n' "${SR_PATHS[$i]}" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
     fi
-    if [ "$mode" = entry ] && printf '%s\n' "$globs" | grep -qx '\*'; then
+    if [ "$mode" = entry ] && grep -qx '\*' <<<"$globs"; then
         p=$(grep -m1 . "$TMP/changed" || true)
         if [ -n "$p" ]; then
             echo "the entry's paths are *, and $p changed on the default branch since $base"
