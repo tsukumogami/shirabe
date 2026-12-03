@@ -9,7 +9,8 @@
 # runs a case writes, each run's status and attempt, and its jobs, and records
 # every dispatch and every re-run asked for. A dispatch makes the run the case
 # prepared show up in the listing, and a re-run swaps in the next attempt's
-# jobs, so the check's waits are exercised; the poll interval is 0. It also
+# jobs, so the check's waits are exercised; the poll interval is 0, and a stub
+# date lets a case move the clock on at each read to reach the wait's cap. It also
 # serves the pull request runs a case writes, with their attempts and jobs; a
 # cancel finishes one, and a re-run of one queues it again on its next
 # attempt, as GitHub does.
@@ -174,6 +175,23 @@ esac
 exit 0
 EOF
 chmod +x "$T/bin/gh" || exit 1
+
+# The stub date. When a case wrote $STUB_DIR/clock-step, `date +%s` reads a
+# clock that starts at 1792670400 and moves on by clock-step seconds at each
+# read, so a case can run the check's cap on the wait in no time. Every other
+# call, and every call in a case without clock-step, is the real date's.
+cat >"$T/bin/date" <<'EOF'
+#!/usr/bin/env bash
+if [ "$*" = "+%s" ] && [ -n "${STUB_DIR:-}" ] && [ -f "$STUB_DIR/clock-step" ]; then
+    now=$(cat "$STUB_DIR/clock" 2>/dev/null || echo 1792670400)
+    echo $((now + $(cat "$STUB_DIR/clock-step"))) >"$STUB_DIR/clock"
+    echo "$now"
+    exit 0
+fi
+# This stub is first on PATH: the real date is on the rest of it.
+PATH=${PATH#*:} exec date "$@"
+EOF
+chmod +x "$T/bin/date" || exit 1
 
 # -- the repository: an origin whose main has one commit, and a clone of it ------
 
@@ -979,6 +997,99 @@ if [ "$RC" -eq 0 ] && ! posted && has "runs/6" && has "would wait for that run, 
     pass "RELEASE_DRY_RUN=1 with an unfinished floor run for another commit says it would wait for it first"
 else
     fail "dry run, other floor (rc=$RC): $OUT"
+fi
+
+# --- The cap on the wait -----------------------------------------------------
+
+# Each case below moves the stub clock on 10 minutes at every read, and caps
+# the wait at an hour.
+CAP=RELEASE_FLOOR_MAX_WAIT_SECONDS=3600
+
+fresh
+run RELEASE_FLOOR_MAX_WAIT_SECONDS=5h
+if [ "$RC" -eq 2 ] && [ ! -s "$CASE/calls" ] \
+    && has "RELEASE_FLOOR_MAX_WAIT_SECONDS is not a number: 5h"; then
+    pass "a RELEASE_FLOOR_MAX_WAIT_SECONDS that isn't a number exits 2 before any call"
+else
+    fail "non-number cap (rc=$RC): $OUT"
+fi
+
+# A dispatched run still queued at the cap; then the same stub state, run
+# again, once the run has finished.
+fresh
+add 7 0 into="$CASE/on-dispatch" statuses=queued
+echo 600 >"$CASE/clock-step"
+run "$CAP"
+if [ "$RC" -eq 1 ] && [ "$(count dispatched)" = 1 ] \
+    && has "Waiting for floor run 7 (https://github.com/owner/repo/actions/runs/7): queued, attempt 1" \
+    && [ "$(grep -c "^Still waiting for floor run 7 (https://github.com/owner/repo/actions/runs/7): queued, attempt 1; waited .h..m of the 1h00m cap$" <<<"$OUT")" -ge 2 ] \
+    && has "release-floor-check: floor run 7 (https://github.com/owner/repo/actions/runs/7) is still queued on attempt 1 after waiting 1h00m, the cap set by RELEASE_FLOOR_MAX_WAIT_SECONDS (3600 seconds)." \
+    && has "To go on, run the check again: it finds this run and waits for it again, without dispatching another." \
+    && has "Or raise the cap, for example RELEASE_FLOOR_MAX_WAIT_SECONDS=7200, and run the check again." \
+    && ! has "The macOS floor is"; then
+    pass "a run still queued at the cap exits 1, naming the run, its status, the time waited and how to go on, with a status line every 10 minutes"
+else
+    fail "queued at the cap (rc=$RC): $OUT"
+fi
+printf 'in_progress\ncompleted\n' >"$CASE/status-7"
+run "$CAP"
+if [ "$RC" -eq 0 ] && [ "$(count dispatched)" = 1 ] \
+    && has "Found floor run https://github.com/owner/repo/actions/runs/7 for the commit; not dispatching." \
+    && has "The macOS floor is green on $SHA"; then
+    pass "after the cap, the check run again finds the run it dispatched, dispatches nothing and reads it"
+else
+    fail "run again after the cap (rc=$RC, dispatched: $(count dispatched)): $OUT"
+fi
+
+fresh
+add 7 3 statuses=queued,in_progress,completed
+echo 600 >"$CASE/clock-step"
+run "$CAP"
+if [ "$RC" -eq 0 ] && none dispatched reran && has "Still waiting for floor run 7" \
+    && has "The macOS floor is green on $SHA" && ! has "the cap set by"; then
+    pass "a run that completes before the cap is read as before and exits 0"
+else
+    fail "completes before the cap (rc=$RC): $OUT"
+fi
+
+# Each wait has its own budget: 40 minutes for the first attempt and 40 for
+# the re-run's are past a 50-minute cap together, not one at a time.
+fresh
+add 7 3 statuses=queued,queued,queued,in_progress,completed -- plan=passed scope=lost
+after_rerun 7 plan=passed scope=passed
+printf 'queued 2\nqueued 2\nqueued 2\nin_progress 2\ncompleted 2\n' >"$CASE/after-rerun-7/status-7"
+echo 600 >"$CASE/clock-step"
+run RELEASE_FLOOR_MAX_WAIT_SECONDS=3000
+if [ "$RC" -eq 0 ] && reran_once 7 && has "verdict green, attempt 2" && ! has "the cap set by"; then
+    pass "the wait after the re-run of failed jobs has its own cap, not what is left of the first wait's"
+else
+    fail "re-run wait budget (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 0 into="$CASE/on-dispatch" statuses=completed
+echo 1000 >"$CASE/list-lag"
+echo 600 >"$CASE/clock-step"
+run "$CAP"
+if [ "$RC" -eq 1 ] && [ "$(count dispatched)" = 1 ] \
+    && has "release-floor-check: no floor run titled \"macOS floor on $SHA\" is listed 1h00m after the dispatch, the cap set by RELEASE_FLOOR_MAX_WAIT_SECONDS (3600 seconds)." \
+    && has "dispatches again only when none is"; then
+    pass "a dispatched run GitHub never lists fails at the cap, counted from the dispatch"
+else
+    fail "never listed (rc=$RC): $OUT"
+fi
+
+# The runs cancelled to make room are re-run on the exit at the cap too.
+fresh
+pr 50 queued
+add 7 3 statuses=queued
+echo 600 >"$CASE/clock-step"
+run "$CAP"
+if [ "$RC" -eq 1 ] && [ "$(ids cancelled)" = 50 ] && [ "$(ids pr-reran)" = 50 ] \
+    && has "the cap set by RELEASE_FLOOR_MAX_WAIT_SECONDS"; then
+    pass "the pull request runs cancelled for a floor run that reaches the cap are re-run on that exit"
+else
+    fail "restore at the cap (rc=$RC, cancelled: $(ids cancelled), re-ran: $(ids pr-reran)): $OUT"
 fi
 
 # --- The commit is origin/main's head after a fetch --------------------------
