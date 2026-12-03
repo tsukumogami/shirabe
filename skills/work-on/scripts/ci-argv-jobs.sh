@@ -41,12 +41,19 @@
 #   - one of its `run:` steps has no `if`, or an `if` that is exactly
 #     `runner.os == 'Linux'` or `runner.os == 'macOS'` naming an OS the job
 #     runs on for a pull request, has no `continue-on-error` other than
-#     `false`, sets no working directory, and is exactly the argv: the reader's argv
-#     for a single command, or, for a step the reader keeps as text because
-#     its first word is not a script under the root it read (always the case
-#     here: the root holds the workflows alone), the text split on blanks
-#     when it holds only the characters a path or flag is written with. A
-#     leading `./` is set aside on both sides, as the reader does.
+#     `false`, sets no working directory, and either is exactly the argv: the
+#     reader's argv for a single command whose first word is a script in the
+#     tree, or, for a step the reader keeps as text because its first word is
+#     not one, the text split on blanks when it holds only the characters a
+#     path or flag is written with. A leading `./` is set aside on both sides,
+#     as the reader does.
+#   - or one such step runs a suite list (`scripts/run-suites.sh --list
+#     <file>`, the reader's list step) and the argv is the `run` of a coverage
+#     unit the reader joins to an entry of that list, and a pull request
+#     starts that entry: its events name `pr`, its flags don't say
+#     `ready-only`, the step's env sets no `SUITE_SLICE`, and its paths are
+#     `*` or a changed path matches one of them as the runner's `case` does
+#     (`*` crossing `/`; a pattern with `[` is read as matching nothing).
 # Anything else is no twin. The lookup only ever finds fewer jobs than run:
 # a command it finds no job for runs locally, so a doubt costs a local run,
 # never a skipped check.
@@ -54,14 +61,18 @@
 # Usage, sourced (the functions) or run (the subcommands, the same arguments):
 #   ci-argv-jobs.sh model <repo root> <ref> <map file> <out dir>
 #   ci-argv-jobs.sh jobs <out dir> <targets json> <changed json> <default branch>
+#   ci-argv-jobs.sh twins <out dir> <twins json>
 #
 #   ciaj_model <repo root> <ref> <map file> <out dir>
 #       Writes <out dir>/wfs.jsonl (the ref's workflows, as
 #       ccov_workflows_load writes them) and <out dir>/model.json
-#       (ccov_model's join, with the map's coverage units). The workflows are
-#       every .yml or .yaml directly under .github/workflows/ at <ref>,
-#       written into <out dir>/root. Returns 2, the reason on stderr, when the
-#       reader's tools are missing or it can't read the map or a workflow.
+#       (ccov_model's join, with the map's coverage units). The reader reads
+#       the whole tree at <ref>, written into <out dir>/root: the workflows
+#       (every .yml or .yaml directly under .github/workflows/), the suite
+#       lists their steps run and the scripts their steps name, so a unit run
+#       through a list is joined to the job that runs the list. Returns 2,
+#       the reason on stderr, when the reader's tools are missing or it can't
+#       read the tree, the map or a workflow.
 #   ciaj_jobs <out dir> <targets json> <changed json> <default branch>
 #       Prints one JSON array, an entry per target: {key, jobs:
 #       [{workflow, job}...], missing: [<argv no job runs>...]}.
@@ -71,6 +82,15 @@
 #       one of the argvs: a placement records one job, the one its checks
 #       are waited on and re-read by, so argvs spread over several jobs
 #       place nothing. Returns 2 when jq fails.
+#   ciaj_twins <out dir> <twins json>
+#       Prints one JSON array, an entry per declared twin {key, workflow,
+#       job}: the twin with `present` true or false. A twin is present when
+#       its workflow (a path from the root, `./` set aside) is one of the
+#       ref's workflows and one of its jobs is the job: its id or its `name`
+#       equal to it, or, for a job with a matrix, to the part before a
+#       trailing ` (<values>)`, or, for a job that calls a reusable workflow,
+#       to the part before ` / `. A job whose `name` is an expression can't be
+#       read and counts as present. Returns 2 when jq fails.
 #
 # Bash 3.2: no associative arrays, no mapfile. Each function runs in a
 # subshell, so sourcing the coverage reader leaves the caller's shell as it
@@ -140,8 +160,30 @@ def step_argv:
        and (.text | test("^[A-Za-z0-9_./=:,+@%-]+([ \\t]+[A-Za-z0-9_./=:,+@%-]+)*$"))
     then [.text | splits("[ \\t]+") | select(length > 0)] | norm
   else null end;
+# A changed path a pattern of a list entry matches, as the runner`s `case`
+# does: `*` crosses `/`, `?` is one character; a pattern with `[` matches
+# nothing here, so it never reads as reached when the runner might skip it.
+def case_re: "^" + (gsub("(?<c>[.(){}|^$+\\\\])"; "\\\(.c)") | gsub("\\*"; ".*") | gsub("\\?"; ".")) + "$";
+def case_hits($changed):
+  split(",") | map(sub("^\\s+"; "") | sub("\\s+$"; "")) | map(select(length > 0))
+  | any(.[]; . as $g | ($g | test("\\[") | not) and any($changed[]; test($g | case_re)));
+# A list entry a pull request starts, as the runner reads it.
+def entry_runs($changed):
+  (.events | index(["pr"])) != null
+  and ((.flags | split(",") | map(sub("^\\s+"; "") | sub("\\s+$"; ""))) | index(["ready-only"])) == null
+  and ((.paths | sub("^\\s+"; "") | sub("\\s+$"; "")) == "*" or (.paths | case_hits($changed)));
+# The units argvs a list step runs: each unit the reader joined to an entry
+# of the list, when a pull request starts that entry and the step sets no
+# slice.
+def list_argvs($j; $runs; $changed):
+  if .kind == "list" and (.list.report | not) and all(.env[]?; .name != "SUITE_SLICE") then
+    . as $s
+    | $j.list_units[]? | select(.n == $s.n and (.entry | entry_runs($changed)))
+    | $runs[.unit] // empty
+  else empty end;
 
 ($wfs | map({key: .workflow, value: .doc}) | from_entries) as $docs
+| ($model[0].map.units // [] | map({key: .id, value: (.run | norm)}) | from_entries) as $runs
 | [$model[0].jobs[]
    | . as $j
    | $docs[$j.workflow] as $doc
@@ -153,7 +195,8 @@ def step_argv:
    | select($os | length > 0)
    | {workflow: $j.workflow, job: $j.job,
       argvs: [$j.steps[] | select((.if | step_on($os)) and (.workdir | not)
-                             and ($doc.jobs[$j.job].steps[.n - 1]["continue-on-error"] | fails_check)) | step_argv | select(. != null)]}] as $jobs
+                             and ($doc.jobs[$j.job].steps[.n - 1]["continue-on-error"] | fails_check))
+                      | ((step_argv | select(. != null)), list_argvs($j; $runs; $changed))]}] as $jobs
 | [$targets[]
    | . as $t
    | [$t.argvs[] | norm] as $want
@@ -162,12 +205,45 @@ def step_argv:
       missing: [$want[] | . as $a | select(all($jobs[]; .argvs | index([$a]) == null))]}]
 '
 
+# shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
+CIAJ_TWINS_JQ='
+def bare: ltrimstr("./");
+# The job a check of this workflow is named by: its id or its name, a
+# matrix job`s name with its values in parentheses, a reusable call`s with
+# the called job after ` / `.
+def names_job($job):
+  .key as $id | .value as $def
+  | (($def.name // null) | if type == "string" then . else null end) as $name
+  | ($name != null and ($name | test("\\$\\{\\{")))
+    or $job == $id or $job == $name
+    or ((($def.strategy.matrix? // null) != null)
+        and (($job | capture("^(?<b>.*) \\(.*\\)$")? // null) as $m
+             | $m != null and ($m.b == $id or $m.b == $name)))
+    or ((($def.uses? // null) | type) == "string"
+        and (($job | capture("^(?<b>.*?) / ")? // null) as $m
+             | $m != null and ($m.b == $id or $m.b == $name)));
+($wfs | map({key: (.workflow | bare), value: .doc}) | from_entries) as $docs
+| [$twins[]
+   | . as $t
+   | ($docs[$t.workflow | bare] // null) as $doc
+   | $t + {present: ($doc != null and (($doc.jobs // {}) | type) == "object"
+                     and any($doc.jobs | to_entries[]; names_job($t.job)))}]
+'
+
 ciaj_model() (
     root=$1 ref=$2 map=$3 out=$4
     # shellcheck source=../../../scripts/ci-coverage-lib.sh
     . "$CIAJ_LIB" || { echo "ci-argv-jobs: could not load the coverage reader" >&2; exit 2; }
     ccov_tools_ok || exit 2
-    mkdir -p "$out/root/.github/workflows" || { echo "ci-argv-jobs: could not create $out/root" >&2; exit 2; }
+    mkdir -p "$out/root" || { echo "ci-argv-jobs: could not create $out/root" >&2; exit 2; }
+    # The whole tree at the ref, as the reader reads a checkout: it finds a
+    # step's script in it and joins a step that runs a suite list to the
+    # list's units through the list file.
+    git -C "$root" archive --format=tar -o "$out/tree.tar" "$ref" \
+        || { echo "ci-argv-jobs: could not read the tree at $ref" >&2; exit 2; }
+    tar -xf "$out/tree.tar" -C "$out/root" \
+        || { echo "ci-argv-jobs: could not write the tree at $ref" >&2; exit 2; }
+    rm -f "$out/tree.tar"
     names=$(git -C "$root" ls-tree --name-only "$ref" -- .github/workflows/) \
         || { echo "ci-argv-jobs: could not list the workflows at $ref" >&2; exit 2; }
     files=""
@@ -177,8 +253,7 @@ ciaj_model() (
             *) continue ;;
         esac
         case "${wf#.github/workflows/}" in */*) continue ;; esac
-        git -C "$root" show "$ref:$wf" > "$out/root/$wf" \
-            || { echo "ci-argv-jobs: could not read $wf at $ref" >&2; exit 2; }
+        [ -f "$out/root/$wf" ] || { echo "ci-argv-jobs: $wf at $ref is not a file" >&2; exit 2; }
         files="$files$out/root/$wf"$'\n'
     done <<EOF
 $names
@@ -199,7 +274,12 @@ ciaj_jobs() (
         || { echo "ci-argv-jobs: the job lookup failed" >&2; exit 2; }
 )
 
-# Run as a command rather than sourced, the same two functions are its
+ciaj_twins() (
+    jq -cn --slurpfile wfs "$1/wfs.jsonl" --argjson twins "$2" "$CIAJ_TWINS_JQ" \
+        || { echo "ci-argv-jobs: the twin check failed" >&2; exit 2; }
+)
+
+# Run as a command rather than sourced, the same functions are its
 # subcommands, so an agent or a script can ask the question in one command.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     set -u
@@ -208,6 +288,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
                ciaj_model "$2" "$3" "$4" "$5"; exit $? ;;
         jobs) [ $# -eq 5 ] || { echo "usage: ci-argv-jobs.sh jobs <out dir> <targets json> <changed json> <default branch>" >&2; exit 2; }
               ciaj_jobs "$2" "$3" "$4" "$5"; exit $? ;;
-        *) echo "usage: ci-argv-jobs.sh model|jobs ..." >&2; exit 2 ;;
+        twins) [ $# -eq 3 ] || { echo "usage: ci-argv-jobs.sh twins <out dir> <twins json>" >&2; exit 2; }
+               ciaj_twins "$2" "$3"; exit $? ;;
+        *) echo "usage: ci-argv-jobs.sh model|jobs|twins ..." >&2; exit 2 ;;
     esac
 fi

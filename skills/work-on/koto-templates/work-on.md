@@ -2290,6 +2290,9 @@ states:
     #        says it                        verification_deferred
     #     2  it could not decide (usage, no HEAD or merge-base, a koto read or
     #        write that failed)             verification_deferred
+    #     5  held: a declared twin's workflow or job is not at the head, so
+    #        nothing on the pull request runs that command; the reason names
+    #        it                             holds (blocked ends it)
     #    -1  koto could not run it          verification_deferred
     # A plan that could not decide defers like any other doubt:
     # verification_deferred's deferral_reason gate records it as hosted CI,
@@ -2303,6 +2306,17 @@ states:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --plan --session "{{SESSION_NAME}}" --shared-branch "{{SHARED_BRANCH}}"'
         timeout: 120
+    accepts:
+      plan_status:
+        type: enum
+        values: [blocked]
+        description: >-
+          Absent on every decided path: koto routes on the plan. Submit
+          `blocked` only at exit 5, when a declared twin is not at the head
+          and the map or the workflows can't be brought to agree in this run.
+      detail:
+        type: string
+        description: Why the missing twin can't be put right in this run.
     transitions:
       - target: verification_deferred
         when:
@@ -2319,6 +2333,12 @@ states:
       - target: verification_deferred
         when:
           gates.verification_route_plan.exit_code: -1
+      - target: done_blocked
+        when:
+          gates.verification_route_plan.exit_code: 5
+          plan_status: blocked
+        context_assignments:
+          failure_reason: "verification_plan blocked: ${evidence.detail}"
 
   verification:
     # The definition-of-done gate, run by koto rather than reported by the
@@ -5335,7 +5355,8 @@ Retry cap: retries from this panel share the run's blocking retries with scrutin
 
 ## verification_plan
 
-koto passes through this state without stopping, and you submit nothing here. The
+koto passes through this state without stopping, and you submit nothing here
+unless the plan holds (exit 5, below). The
 run has `VERIFICATION=auto`, the default, and the `verification_route_plan` gate
 (`run-verification.sh --plan`) decides where it verifies, once per way in:
 
@@ -5364,6 +5385,15 @@ run has `VERIFICATION=auto`, the default, and the `verification_route_plan` gate
   `verification_deferred`, which records it as hosted CI. If the pull request
   then gets no hosted checks, `ci_monitor` brings the run back here with
   `zero_checks` written, and the plan resolves local or none.
+- **Held** (exit 5): a command's declared twin, its map row's `hosted` entry, names
+  a workflow or a job the head doesn't have, so nothing on the pull request runs
+  that command. The reason names each one as `<check>: <workflow>/<job>`. The run
+  holds here rather than running the command locally, which would hide a map that
+  names a job CI no longer has. Tell the person who owns the map: the map's
+  `hosted` entry or the workflow has to change on the default branch, and a tick
+  after this branch takes that change decides again. If that can't happen in this
+  run, submit `plan_status: blocked` with the reason in `detail`, and the run ends
+  at `done_blocked`.
 
 The gate's output names the cause, and so does
 `koto context get {{SESSION_NAME}} verification_plan`. A run that comes back

@@ -171,11 +171,20 @@
 #           a coverage unit's `run`; placed on its declared twin, else on a
 #           pull-request job that runs every one of its units' `run` argvs;
 #         - `hosted`: on its declared twin (the row's `hosted`), else on an
-#           inferred one, a pull-request job of the workflows at HEAD that
-#           runs exactly its argv (ci-argv-jobs.sh says which jobs count:
-#           Linux or macOS on a pull request, no `if` but the pull_request event,
-#           no reusable workflow);
+#           inferred one, a pull-request job of the tree at HEAD that runs
+#           exactly its argv, or runs the suite list a unit is an entry of
+#           (ci-argv-jobs.sh says which jobs count: Linux or macOS on a pull
+#           request, no `if` but the pull_request event, no reusable
+#           workflow);
 #         - `local_only` otherwise: nothing hosted runs it.
+#       A declared twin, a unit's or a hosted command's, is checked against
+#       the workflows at HEAD (ci-argv-jobs.sh twins). When one's workflow or
+#       job isn't there the plan resolves `held` (exit 5), reason `a declared
+#       twin is not at the head: <check>: <workflow>/<job>[; ...]`: nothing
+#       on the pull request runs that command, and running it here would
+#       hide a map that names a job CI no longer has, so the run holds until
+#       the map or the workflows agree. When the workflows can't be read to
+#       check, the command is placed local_only, saying why.
 #       Nothing hosted: `local` (exit 1), reason `no hosted twin, declared
 #       or inferred, for: <checks>`. Otherwise `hosted-ci`: exit 0 with the
 #       reason `hosted twins cover every selected command` when nothing is
@@ -213,7 +222,7 @@
 #       either way, writes the koto key `verification_plan`:
 #
 #         {"schema": "shirabe-verification-plan/v1", "head", "merge_base",
-#          "resolution": "hosted-ci|local|none", "reason", "started":
+#          "resolution": "hosted-ci|local|none|held", "reason", "started":
 #          [{"check", "id", "hosted"}], "carried": [{"check",
 #          "carried_from"}], "decided_at"}
 #
@@ -230,6 +239,9 @@
 #       local and records nothing. Exit 2: usage, a koto read or write that
 #       failed, or no HEAD or merge-base; the template sends that, like exit
 #       3, to verification_deferred, whose --deferral records it as hosted.
+#       Exit 5: `held`, the reason also on stderr; no edge leaves on it but a
+#       `plan_status: blocked` submission, so the run holds, and a tick at a
+#       head whose map and workflows agree decides again.
 #   --resolved --session <s> [--base-ref <ref>]
 #       Print `hosted-ci` when the session's `verification_plan` resolved to
 #       hosted-ci, placed no command local_only (one placed so ran here, so
@@ -2178,14 +2190,17 @@ def place_pre:
       end
   end;'
 
-# place_lookup <ref> <map json> <targets json> <changed json>: the jobs a pull
-# request against the default branch runs each target's argvs in, as the
-# workflows at <ref> say (ci-argv-jobs.sh). Sets PLACE_FOUND, one
-# {key, jobs, missing} per target. Returns 1, the reason in PLACE_WHY, when
-# the lookup can't be made.
+# place_lookup <ref> <map json> <targets json> <changed json> [<twins json>]:
+# the jobs a pull request against the default branch runs each target's
+# argvs in, as the tree at <ref> says (ci-argv-jobs.sh). Sets PLACE_FOUND,
+# one {key, jobs, missing} per target, and PLACE_TWINS, each declared twin
+# {key, workflow, job} with `present` saying whether its workflow and job
+# are at <ref>. Returns 1, the reason in PLACE_WHY, when the lookup can't be
+# made.
 place_lookup() {
     local dir rc=0 err
     PLACE_FOUND="[]"
+    PLACE_TWINS="[]"
     PLACE_WHY=""
     if [ "$CIAJ_OK" -ne 1 ]; then
         PLACE_WHY="the job lookup (ci-argv-jobs.sh) is not beside this script"
@@ -2200,6 +2215,10 @@ place_lookup() {
             PLACE_FOUND=$(ciaj_jobs "$dir/m" "$3" "$4" "${BASE_RESOLVED#origin/}" 2>"$dir/err") \
                 || { rc=1; err=$(head -n 1 "$dir/err"); }
         fi
+        if [ "$rc" -eq 0 ] && [ -n "${5-}" ]; then
+            PLACE_TWINS=$(ciaj_twins "$dir/m" "$5" 2>"$dir/err") \
+                || { rc=1; err=$(head -n 1 "$dir/err"); }
+        fi
         [ "$rc" -eq 0 ] || PLACE_WHY="the coverage reader could not read the workflows at $1: $(head -n 1 <<<"$err")"
     else
         PLACE_WHY="could not write the map for the coverage reader"
@@ -2211,11 +2230,16 @@ place_lookup() {
 # plan_place: sets PLAN_PLACEMENTS, one placement per started command (the
 # non-carried INVOCATIONS), from MAP_JSON at the merge-base and the
 # workflows at HEAD, which are the merge-base's: a change that edits one is
-# in the ci class and never gets here. Returns 1, the reason in PLACE_WHY,
-# for a map whose units or local_only can't be read.
+# in the ci class and never gets here. A declared twin is checked against
+# the workflows at HEAD: one whose workflow or job isn't there is listed in
+# PLAN_HELD ("<check>: <workflow>/<job>" a line), which holds the run, and
+# one the lookup couldn't check places its command local_only, since a doubt
+# costs a local run, never a skipped check. Returns 1, the reason in
+# PLACE_WHY, for a map whose units or local_only can't be read.
 plan_place() {
-    local pre bad targets found
+    local pre bad targets twins found checked
     PLAN_PLACEMENTS="[]"
+    PLAN_HELD=""
     PLACE_WHY=""
     pre=$(jq -c --argjson map "$MAP_JSON" '[.[] | select(.carried == null)
             | {inv: ., cmd: ($map.commands[.id] // {}), cov: ($map.coverage // [])}]' <<<"$INVOCATIONS") \
@@ -2228,16 +2252,29 @@ plan_place() {
         return 1
     fi
     targets=$(jq -c '[.[] | select(.need != null) | {key: .check, argvs: .need}]' <<<"$pre")
+    # The declared twin of each command placed on one: its row's first
+    # `hosted` entry, the one place_pre named.
+    twins=$(jq -c --argjson pre "$pre" '[.[] | select(.carried == null) | . as $i
+            | select(any($pre[]; .check == $i.check and .twin == "declared"))
+            | {key: .check, workflow: .hosted[0].workflow, job: .hosted[0].job}] | unique_by(.key)' <<<"$INVOCATIONS") \
+        || { PLACE_WHY="the declared twins could not be read"; return 1; }
     found="[]"
-    if [ "$(jq 'length' <<<"$targets")" -gt 0 ]; then
-        if place_lookup HEAD "$MAP_JSON" "$targets" "$CHANGED"; then
+    checked=null
+    if [ "$(jq 'length' <<<"$targets")" -gt 0 ] || [ "$(jq 'length' <<<"$twins")" -gt 0 ]; then
+        if place_lookup HEAD "$MAP_JSON" "$targets" "$CHANGED" "$twins"; then
             found=$PLACE_FOUND
+            checked=$PLACE_TWINS
         else
-            echo "run-verification: placement: $PLACE_WHY; a command without a declared twin stays local" >&2
+            echo "run-verification: placement: $PLACE_WHY; a command without a twin found at the head stays local" >&2
         fi
     fi
-    PLAN_PLACEMENTS=$(jq -c --argjson found "$found" --arg why "$PLACE_WHY" '[.[]
-        | if .need == null then .
+    PLAN_HELD=$(jq -r '[.[]? | select(.present == false) | "\(.key): \(.workflow)/\(.job)"] | join("\n")' <<<"$checked") \
+        || { PLACE_WHY="the declared twins could not be checked"; return 1; }
+    PLAN_PLACEMENTS=$(jq -c --argjson found "$found" --argjson checked "$checked" --arg why "$PLACE_WHY" '[.[]
+        | if .twin == "declared" and $checked == null then
+            {check, place: "local_only", units, job: null,
+             reason: "its declared twin \(.job) could not be checked at the head: \($why)"}
+          elif .need == null then .
           else . as $p | (first($found[] | select(.key == $p.check)) // null) as $f
             | if $f != null and ($f.jobs | length) > 0 and ($f.missing | length) == 0 then
                 ("\($f.jobs[0].workflow)/\($f.jobs[0].job)") as $job
@@ -2368,6 +2405,14 @@ plan_decide() {
         plan_local "$PLACE_WHY"
         return 0
     fi
+    # A declared twin the head doesn't have runs nothing on the pull request,
+    # and running the command here instead would hide a map that names a job
+    # CI no longer has: the run holds until the map or the workflows agree.
+    if [ -n "$PLAN_HELD" ]; then
+        PLAN_RES=held
+        PLAN_REASON="a declared twin is not at the head: $(printf '%s' "$PLAN_HELD" | paste -s -d ';' - | sed 's/;/; /g')"
+        return 0
+    fi
     untwinned=$(jq -r '[.[] | select(.place == "local_only") | .check] | join(", ")' <<<"$PLAN_PLACEMENTS")
     if [ "$(jq '[.[] | select(.place != "local_only")] | length' <<<"$PLAN_PLACEMENTS")" -eq 0 ]; then
         plan_local "no hosted twin, declared or inferred, for: $untwinned"
@@ -2437,6 +2482,11 @@ if [ "$MODE" = --plan ]; then
             printf '%s\n' "$PLAN_NOTICE"
             printf '%s\n' "$PLAN_NOTICE" >&2
             exit 3
+            ;;
+        held)
+            # No edge routes 5 but a blocked submission: the run holds here.
+            printf '%s\n' "$PLAN_REASON" >&2
+            exit 5
             ;;
     esac
     exit 1
