@@ -66,10 +66,11 @@ concurrency:
 jobs:
   # Each platform runs four slices: the Linux step and the macOS floor run
   # keep slice SUITE_SLICE of scripts/bash-floor/rule-registry.list's suites,
-  # balanced by the list's cost lines (scripts/lib/suite-slice.sh), so each
-  # slice gets one part of check-rule-registry's suite and the four together
-  # run every suite once. fail-fast stays off so one failing slice doesn't
-  # cancel the rest; scripts/check-suite-slices.sh holds that shape.
+  # balanced by the list's cost lines (scripts/lib/suite-slice.sh), and the
+  # four together run every suite once; a slice can be empty. The check's own
+  # suite isn't on the list: it runs on Linux only, in static-checks.list.
+  # fail-fast stays off so one failing slice doesn't cancel the rest;
+  # scripts/check-suite-slices.sh holds that shape.
   test-rule-registry:
     strategy:
       fail-fast: false
