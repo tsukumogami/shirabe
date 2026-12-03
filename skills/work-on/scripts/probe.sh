@@ -326,6 +326,7 @@ with_limit() {
     "$@" </dev/null >"$out" 2>/dev/null &
     pid=$!
     (
+        # Order matters: the trap goes before the mark, since the mark is what lets the TERM through.
         trap - EXIT
         : >"$mark.ready"
         i=0
