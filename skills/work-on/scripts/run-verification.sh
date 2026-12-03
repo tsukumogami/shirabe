@@ -1257,7 +1257,7 @@ EOF
         rec=$(sed -n 's/^local-ci: record //p' "$LCI_LOG" | tail -n 1)
         lcirec=null
         if [ -n "$rec" ] && [ -f "$rec" ] \
-            && jq -e '.schema == "shirabe-local-ci-record/v1" and (.units | type) == "array"' "$rec" >/dev/null 2>&1; then
+            && jq -e '.schema == "shirabe-local-ci-record/v1" and (.units | type) == "array"' "$rec" >/dev/null; then
             (umask 077 && cp "$rec" "$SUP_DIR/local-ci.json") \
                 && lcirec=$(jq -cn --arg p "$SUP_DIR/local-ci.json" '$p')
         else
