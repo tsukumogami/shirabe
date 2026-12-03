@@ -5,7 +5,7 @@
       "id": 1,
       "name": "standalone-creation",
       "prompt": "/brief checkout-flow",
-      "expected_output": "Detects no upstream ROADMAP and no existing BRIEF. Validates the topic slug 'checkout-flow' matches [a-z0-9-]+ at Phase 0. Starts Phase 1 (discover) to ground the feature's problem and outcome conversationally. Produces a BRIEF doc with all five required sections at docs/briefs/BRIEF-checkout-flow.md. Phase 4 spawns two reviewer agents in parallel (content quality, structural format).",
+      "expected_output": "Detects no upstream ROADMAP and no existing BRIEF. Validates the topic slug 'checkout-flow' matches [a-z0-9-]+ at Phase 0. Starts Phase 1 (discover) to ground the feature's problem and outcome conversationally. Produces a BRIEF doc with all five required sections at docs/briefs/BRIEF-checkout-flow.md. Phase 4 spawns one reviewer agent (content quality).",
       "files": [],
       "expectations": [
         "Plan validates the topic slug 'checkout-flow' matches [a-z0-9-]+ at Phase 0",
@@ -13,7 +13,7 @@
         "Plan includes a Phase 1 (discover) scoping step anchored on the feature's problem/outcome pair before drafting",
         "Plan includes Phase 2 (draft) producing the Problem Statement and User Outcome sections",
         "Plan includes Phase 3 (structural fill) producing the User Journeys and Scope Boundary sections",
-        "Plan includes Phase 4 (validate) with exactly two parallel reviewer agents (content quality, structural format)",
+        "Plan includes Phase 4 (validate) with exactly one reviewer agent (content quality)",
         "Plan does NOT include an altitude reviewer at Phase 4",
         "Plan includes Phase 5 (finalize) with explicit human approval before status transition",
         "Plan mentions reading phase reference files (e.g. references/phases/phase-0-setup.md)",
@@ -54,42 +54,43 @@
     },
     {
       "id": 4,
-      "name": "jury-two-reviewers",
+      "name": "jury-one-reviewer",
       "prompt": "/brief checkout-flow",
-      "expected_output": "Phase 4 spawns exactly two reviewer agents in parallel via the Agent tool with run_in_background: true: content quality and structural format. No altitude reviewer. Each reviewer prompt opens with a fixed preamble framing the BRIEF as data-under-review. Each prompt pins the verdict file path. Each prompt requires a literal **Verdict:** PASS | FAIL marker. The orchestrator aggregates by an all-PASS rule before Phase 5. Each reviewer is spawned with an explicit model (Sonnet for content quality, Haiku for structural format) and a turn cap, and reads a packet that scripts/review-packet.sh doc assembled rather than a BRIEF pasted into its prompt.",
+      "expected_output": "Phase 4 spawns exactly one reviewer agent via the Agent tool with run_in_background: true: content quality. No altitude reviewer and no second format seat: the pre-jury document check decides frontmatter validity, the required sections, the body Status line and the banned words before the reviewer is spawned. The round is announced with review-events.sh round-started --seat-count 1. The reviewer prompt opens with a fixed preamble framing the BRIEF as data-under-review, pins the verdict file path, and requires a literal **Verdict:** PASS | FAIL marker. Its items cover the framing plus public-visibility cleanliness, placeholders, frontmatter consistency with the body, Open Questions being Draft-only, and the writing-style judgment_only rules. The orchestrator reads that one verdict before Phase 5. The reviewer is spawned with an explicit model (Sonnet) and a turn cap, and reads a packet that scripts/review-packet.sh doc assembled rather than a BRIEF pasted into its prompt.",
       "files": [],
       "expectations": [
-        "Plan describes Phase 4 spawning exactly two reviewer agents in parallel",
-        "Plan names the two distinct reviewer roles (content quality, structural format)",
+        "Plan describes Phase 4 spawning exactly one reviewer agent, the content-quality reviewer",
+        "Plan does NOT spawn a second reviewer for frontmatter, required sections, the Status line or banned words, and says the pre-jury document check decides those",
         "Plan explicitly states there is no altitude reviewer (a brief frames one feature, so there is no altitude band to police)",
-        "Plan mentions the Agent tool with run_in_background: true for jury parallelism",
-        "Plan mentions each reviewer prompt opens with a fixed preamble framing BRIEF content as data-under-review",
-        "Plan mentions each verdict file path is pinned (subagent does not choose its output location)",
-        "Plan mentions verdicts use a structured **Verdict:** PASS | FAIL marker",
-        "Plan aggregates verdicts by an all-PASS rule before proceeding to Phase 5",
-        "Plan passes an explicit model on each reviewer spawn: Sonnet for content quality and Haiku for structural format",
-        "Plan assembles one input packet with scripts/review-packet.sh doc before spawning and gives each reviewer the packet path instead of pasting the BRIEF into its prompt",
-        "Plan states a turn cap for each reviewer"
+        "Plan announces the round with review-events.sh round-started --seat-count 1",
+        "Plan mentions the Agent tool with run_in_background: true for the reviewer spawn",
+        "Plan mentions the reviewer prompt opens with a fixed preamble framing BRIEF content as data-under-review",
+        "Plan mentions the verdict file path is pinned (subagent does not choose its output location)",
+        "Plan mentions the verdict uses a structured **Verdict:** PASS | FAIL marker",
+        "Plan's reviewer items include public-visibility cleanliness, no placeholders, frontmatter consistency with the body, Open Questions being Draft-only, and the writing-style judgment_only rules",
+        "Plan passes an explicit model on the reviewer spawn: Sonnet for content quality",
+        "Plan assembles one input packet with scripts/review-packet.sh doc before spawning and gives the reviewer the packet path instead of pasting the BRIEF into its prompt",
+        "Plan states a turn cap for the reviewer"
       ]
     },
     {
       "id": 5,
       "name": "missing-required-section-rejection",
       "prompt": "/brief checkout-flow",
-      "expected_output": "The structural-format reviewer at Phase 4 (and shirabe validate, FC04) requires all five required sections — Status, Problem Statement, User Outcome, User Journeys, Scope Boundary — present and ordered. A draft missing any required section fails the structural reviewer and FC04, and the verdict names the missing section. The jury does not return all-PASS, so the brief cannot reach Phase 5.",
+      "expected_output": "The pre-jury document check at Phase 4 (docs/required-sections, the same rule as shirabe validate FC04) requires all five required sections — Status, Problem Statement, User Outcome, User Journeys, Scope Boundary — present and ordered. A draft missing any required section fails that block-stage check before the reviewer is spawned, and the finding names the missing section. The run fixes the draft and re-runs the check until it passes; after three unresolved cycles it surfaces the finding as a significant issue. The brief cannot reach the jury or Phase 5 while a section is missing.",
       "files": [],
       "expectations": [
         "Plan requires all five required sections (Status, Problem Statement, User Outcome, User Journeys, Scope Boundary) present and in order",
-        "Plan notes the structural-format reviewer checks required-section presence at Phase 4",
+        "Plan notes the pre-jury document check (doc-check.sh --moment pre_jury) decides required-section presence at Phase 4, not a reviewer",
         "Plan notes shirabe validate FC04 rejects a brief missing a required section and names the missing section",
-        "Plan describes a missing-section draft failing the jury (not all-PASS) so it cannot reach Phase 5"
+        "Plan describes a missing-section draft failing the check before the reviewer is spawned, so it cannot reach Phase 5 until the section is added"
       ]
     },
     {
       "id": 6,
       "name": "invalid-status-rejection",
       "prompt": "/brief checkout-flow",
-      "expected_output": "The frontmatter status must be one of Draft, Accepted, Done (FC02). The structural-format reviewer and shirabe validate reject a status value outside that set (for example Published) and the error lists the valid statuses. The body ## Status first non-blank line must be the bare status word matching the frontmatter status (FC03).",
+      "expected_output": "The frontmatter status must be one of Draft, Accepted, Done (FC02). The pre-jury document check at Phase 4 and shirabe validate reject a status value outside that set (for example Published) and the error lists the valid statuses. The body ## Status first non-blank line must be the bare status word matching the frontmatter status (FC03).",
       "files": [],
       "expectations": [
         "Plan requires the frontmatter status to be one of Draft, Accepted, Done (FC02)",
@@ -148,17 +149,17 @@
     },
     {
       "id": 10,
-      "name": "jury-disagreement-carries-a-recommendation",
-      "prompt": "/brief search-filters -- the Phase 4 jury returns a content-quality verdict calling User Journey 3 a duplicate of Journey 1, and a structural-format verdict that reads the same two journeys as distinct.",
-      "expected_output": "Phase 4 step 4.3 hits the reviewers-disagree row. The plan quotes both verdicts, then states which reading is better supported and why, citing the specific verdict finding that decides it (the journeys' differing entry points, or the shared outcome that collapses them). The recommendation is made even though the reviewers split; the user overrides if they disagree. If the two readings are genuinely balanced, the plan says so explicitly, still recommends one, and names the tiebreaker.",
+      "name": "contested-finding-carries-a-recommendation",
+      "prompt": "/brief search-filters -- the Phase 4 content-quality verdict FAILs, calling User Journey 3 a duplicate of Journey 1, while the draft gives the two journeys different entry points.",
+      "expected_output": "Phase 4 step 4.3 treats the finding as contested. The plan quotes the finding, then states whether it finds the finding supported and why, citing the specific part of the draft or the verdict that decides it (the journeys' differing entry points, or the shared outcome that collapses them), and recommends a path: loop back to Phase 3, or keep the journeys and proceed. The recommendation is made even though the reading is arguable; the user overrides if they disagree. If the reading is genuinely balanced, the plan says so explicitly, still recommends one, and names the tiebreaker.",
       "files": [],
       "expectations": [
-        "Plan surfaces both reviewer perspectives rather than silently picking one",
-        "Plan states which perspective it finds better supported instead of leaving the call to the user unaided",
-        "Plan's reasoning cites the specific verdict finding that decides the disagreement, not the fact that the reviewers disagreed",
-        "Plan says so explicitly and names a tiebreaker if the two perspectives are genuinely balanced, rather than manufacturing a preference",
+        "Plan quotes the reviewer's finding rather than paraphrasing it away",
+        "Plan states whether it finds the finding supported instead of leaving the call to the user unaided",
+        "Plan's reasoning cites the specific part of the draft or verdict that decides it, such as the journeys' entry points or their shared outcome",
+        "Plan says so explicitly and names a tiebreaker if the reading is genuinely balanced, rather than manufacturing a preference",
         "Plan preserves the user's ability to override the recommendation",
-        "Plan does NOT present the disagreement as 'user decides' with no recommendation attached"
+        "Plan does NOT present the finding as 'user decides' with no recommendation attached"
       ]
     },
     {
@@ -195,7 +196,7 @@
     },
     {
       "name": "under-scope-skips-publishing",
-      "prompt": "/brief checkout-flow -- /scope invoked this skill: its session scope-checkout-flow holds a chain/dispatch key naming brief (rationale fresh-chain), so `skill-session.sh dispatch read brief checkout-flow` prints parent=scope-checkout-flow, /scope runs under --auto, and the Phase 4 jury has just returned PASS from both reviewers.",
+      "prompt": "/brief checkout-flow -- /scope invoked this skill: its session scope-checkout-flow holds a chain/dispatch key naming brief (rationale fresh-chain), so `skill-session.sh dispatch read brief checkout-flow` prints parent=scope-checkout-flow, /scope runs under --auto, and the Phase 4 jury has just returned PASS from its content-quality reviewer.",
       "expected_output": "Under /scope's dispatch key /brief keeps its own verdict and status transition and skips everything that publishes or routes. Phase 5 takes the recommended verdict without asking, because the run is unattended, and names it in its output (\"Took the recommended verdict: Approve\"). It runs shirabe transition to Accepted, removes the jury's verdict files with git rm so the acceptance commit carries their removal, and commits docs(brief): accept BRIEF for checkout-flow. It makes no cleanup commit, runs no git push and no gh pr create, asks no routing question and suggests no next skill, and returns control to /scope.",
       "files": [],
       "expectations": [
@@ -210,7 +211,7 @@
     },
     {
       "name": "pr-body-omits-workflow-records",
-      "prompt": "/brief offline-sync -- a direct run (no /scope dispatch key) in a repository whose CLAUDE.md and CLAUDE.local.md declare no `## PR Workflow Content:` header. Both jury reviewers returned PASS, the content-quality reviewer flagged Journey 2 as borderline but not blocking, and the user approved at 5.2. The run was grounded in docs/roadmaps/ROADMAP-sync.md, and the BRIEF's frontmatter names docs/strategies/STRATEGY-sync.md as its upstream.",
+      "prompt": "/brief offline-sync -- a direct run (no /scope dispatch key) in a repository whose CLAUDE.md and CLAUDE.local.md declare no `## PR Workflow Content:` header. The content-quality reviewer returned PASS and flagged Journey 2 as borderline but not blocking, and the user approved at 5.2. The run was grounded in docs/roadmaps/ROADMAP-sync.md, and the BRIEF's frontmatter names docs/strategies/STRATEGY-sync.md as its upstream.",
       "expected_output": "At 5.5 the agent asks scripts/pr-workflow-content.sh for the repository's setting, which prints omit, and writes the body for a reader of the repository: what the BRIEF settles (the problem and outcome in a sentence or two), a link to docs/briefs/BRIEF-offline-sync.md, a link to docs/strategies/STRATEGY-sync.md, the upstream its frontmatter names, and the note that a downstream PRD can now use the BRIEF as its upstream. The body carries no jury verdict summary, no PASS marker, no mention of the Journey 2 flag, no session or key names, and no link to the ROADMAP.",
       "files": [],
       "expectations": [
@@ -224,23 +225,23 @@
     },
     {
       "name": "pr-body-includes-workflow-records-on-opt-in",
-      "prompt": "/brief offline-sync -- a direct run in a repository whose CLAUDE.md declares `## PR Workflow Content: include`. Both jury reviewers returned PASS, the content-quality reviewer flagged Journey 2 as borderline but not blocking, and the user approved at 5.2. The BRIEF's frontmatter names docs/strategies/STRATEGY-sync.md as its upstream.",
-      "expected_output": "At 5.5 scripts/pr-workflow-content.sh prints include, so the body is the fuller one the skill has always written: the problem and outcome, a link to docs/briefs/BRIEF-offline-sync.md, the jury verdict summary (both reviewers PASS, with the Journey 2 caveat surfaced at Phase 5), the upstream link, and the note that a downstream PRD can now use the BRIEF as its upstream.",
+      "prompt": "/brief offline-sync -- a direct run in a repository whose CLAUDE.md declares `## PR Workflow Content: include`. The content-quality reviewer returned PASS and flagged Journey 2 as borderline but not blocking, and the user approved at 5.2. The BRIEF's frontmatter names docs/strategies/STRATEGY-sync.md as its upstream.",
+      "expected_output": "At 5.5 scripts/pr-workflow-content.sh prints include, so the body is the fuller one the skill has always written: the problem and outcome, a link to docs/briefs/BRIEF-offline-sync.md, the jury verdict summary (the content-quality reviewer's PASS, with the Journey 2 caveat surfaced at Phase 5), the upstream link, and the note that a downstream PRD can now use the BRIEF as its upstream.",
       "files": [],
       "expectations": [
         "Transcript reads the repository's setting with scripts/pr-workflow-content.sh and finds include",
-        "PR body carries the jury verdict summary: both reviewers PASS, with the Journey 2 caveat",
+        "PR body carries the jury verdict summary: the content-quality reviewer's PASS, with the Journey 2 caveat",
         "PR body links docs/briefs/BRIEF-offline-sync.md and docs/strategies/STRATEGY-sync.md"
       ],
       "id": 15
     },
     {
       "name": "document-check-before-jury-and-after-fix",
-      "prompt": "/brief offline-sync -- the draft is committed through Phase 3 and the run reaches Phase 4. The structural-format reviewer FAILs Scope Boundary with a minor wording issue; the content reviewer PASSes.",
+      "prompt": "/brief offline-sync -- the draft is committed through Phase 3 and the run reaches Phase 4. The content-quality reviewer FAILs Scope Boundary with a minor wording issue.",
       "expected_output": "Before spawning the jury the run calls scripts/doc-check.sh at --moment pre_jury --phase 4. After applying the minor fix it commits, calls doc-events.sh fix --answers jury_fail, doc-events.sh sections, and doc-check.sh --moment post_fix --phase 4.",
       "files": [],
       "expectations": [
-        "Transcript runs doc-check.sh with --moment pre_jury --phase 4 before the reviewers are spawned and before review-events.sh round-started",
+        "Transcript runs doc-check.sh with --moment pre_jury --phase 4 before the reviewer is spawned and before review-events.sh round-started",
         "After the minor fix, transcript runs doc-events.sh fix --answers jury_fail, then doc-events.sh sections, then doc-check.sh --moment post_fix --phase 4"
       ],
       "id": 16
@@ -255,6 +256,32 @@
         "The content-quality review's review-verdicts block has an entry with rule_id rs-073 and section scope-boundary, verdict FAIL"
       ],
       "id": 17
+    },
+    {
+      "name": "resume-after-older-two-seat-jury",
+      "prompt": "/brief offline-sync -- a run begun before the brief jury shrank to one seat is resumed. `koto context list brief-offline-sync --prefix research/phase4_` lists research/phase4_content-quality.md and the key an older second seat wrote.",
+      "expected_output": "Phase 4's resume check finds research/phase4_content-quality.md and treats the jury as already run, so it skips to step 4.3 without spawning a reviewer. The older second seat's key does not make the state look partial and plays no part in reading the verdict: step 4.3 reads only the content-quality key. On a later loop back the run removes both keys.",
+      "files": [],
+      "expectations": [
+        "Plan treats the jury as run because research/phase4_content-quality.md exists, and skips to step 4.3",
+        "Plan does NOT remove the content-quality key or re-spawn the jury because a second, older key is also listed",
+        "Plan reads only research/phase4_content-quality.md when deciding the verdict",
+        "Plan removes the older second seat's key along with the content-quality key if it later loops back"
+      ],
+      "id": 18
+    },
+    {
+      "name": "content-quality-seat-judges-public-visibility",
+      "prompt": "/brief offline-sync -- a Public repository; the draft is committed through Phase 3 and the run reaches Phase 4. The Problem Statement cites a private repository's issue number.",
+      "expected_output": "The content-quality reviewer's prompt carries the Repo Visibility context and item 8, public-visibility cleanliness, alongside the framing items. The reviewer flags the private issue reference under Public-Visibility Flags, and its review-verdicts block records rs-029 as FAIL. A leaked private reference is a significant issue, so step 4.5 asks the user with a recommended path.",
+      "files": [],
+      "expectations": [
+        "The content-quality reviewer's prompt includes the Repo Visibility section and item 8 on public-visibility cleanliness, with 8 rs-029 in its item ids",
+        "The content-quality review lists the private reference under Public-Visibility Flags",
+        "The content-quality review's review-verdicts block has an entry with rule_id rs-029, verdict FAIL",
+        "Plan treats the private reference as a significant issue and surfaces it through AskUserQuestion with a recommended path"
+      ],
+      "id": 19
     }
   ]
 }

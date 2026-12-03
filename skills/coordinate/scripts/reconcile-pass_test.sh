@@ -170,6 +170,7 @@ case "$sub" in
     deferral) echo '{"kind":"deferral","status":"ok","disposed":false,"how":"no disposition","read_at":"t"}' ;;
     files) echo '{"kind":"files","status":"ok","paths":["docs/a.md"],"truncated":false,"read_at":"t"}' ;;
     question) echo '{"kind":"question","status":"ok","open":true,"outcome":"","read_at":"t"}' ;;
+    escalated) echo '{"kind":"question","status":"ok","open":true,"outcome":"","read_at":"t","wording":null}' ;;
 esac
 STUB
 
@@ -710,7 +711,7 @@ new_case owed-still
 owed_record
 pass
 case "$LINE" in "reconciled "*) ok "a visit with an owed answer seals in one pass" ;; *) bad "a visit with an owed answer seals in one pass" "$LINE $(cat "$CASE/stderr")" ;; esac
-[ "$(grep -c ' question --identity ' "$CASE/checks")" = 2 ]; check "  ... each question gets one koto read" $? "$(cat "$CASE/checks")"
+[ "$(grep -c ' escalated --identity ' "$CASE/checks")" = 2 ]; check "  ... each question escalated to a person gets one escalated read" $? "$(cat "$CASE/checks")"
 [ "$(cat "$CASE/oweds" 2>/dev/null)" = "--session $SESSION --retry --identity $QB --holder coordinate-holder-a --json --read-deadline 4 --retry-deadline 10" ]
 check "  ... the owed answer is retried once, by the session holding it" $? "$(cat "$CASE/oweds" 2>/dev/null)"
 rep=$(ctx reconcile/report.json)
@@ -723,13 +724,63 @@ check "  ... while a question koto shows open and nobody answered stays Blocked 
 new_case owed-recorded
 owed_record
 echo '{"kind":"owed","status":"ok","state":"recorded","tries":2,"cause":"koto_timeout","reason":"","read_at":"t"}' > "$CASE/owed.out"
-echo '{"kind":"question","status":"ok","open":false,"outcome":"answered","read_at":"t"}' > "$CASE/check.question.raiser-a_000000000003.1"
+echo '{"kind":"question","status":"ok","open":false,"outcome":"answered","read_at":"t","wording":null}' > "$CASE/check.escalated.raiser-a_000000000003.1"
 pass
 case "$LINE" in "reconciled "*) ok "a later pass whose retry is recorded seals" ;; *) bad "a later pass whose retry is recorded seals" "$LINE $(cat "$CASE/stderr")" ;; esac
 md=$(ctx reconcile/report.md)
 grep -q "answer to \`$QB\`: recorded in koto by this pass; its Work row left" <<<"$md"
 check "  ... and the report names it under Owner answers" $? "$md"
 grep -q 'owner answered; not recorded in koto' <<<"$md" && bad "  ... with no owed row left" "$md" || ok "  ... with no owed row left"
+
+echo "== koto's view of escalated questions (shirabe#2333) =="
+# An entry escalated to a person gets reconcile-check.sh escalated, with twice
+# the question read's budget and half of it per koto read; any other entry
+# with a question gets the question read. What koto says reaches the table.
+QC=raiser-a/000000000004
+esc_record() {
+    record "[]"
+    jq -c --arg a "$QA" --arg b "$QB" --arg c "$QC" '
+        .decisions = [{decision: "1", question: "Keep the old flag?", target: "a person", state: "escalated",
+                       recommendation: "", reason: "", source: "question \($a)", identity: $a},
+                      {decision: "2", question: "Rename the module?", target: "a person", state: "escalated",
+                       recommendation: "", reason: "", source: "question \($b)", identity: $b},
+                      {decision: "3", question: "Adopt the new schema?", target: "coordinator schema-rr", state: "escalated",
+                       recommendation: "", reason: "", source: "question \($c)", identity: $c}]
+        | .owed_answers = [] | .answers = []' "$CASE/read.out" > "$CASE/read.tmp" && mv "$CASE/read.tmp" "$CASE/read.out"
+}
+new_case escalated-closed
+esc_record
+echo '{"kind":"question","status":"ok","open":false,"outcome":"withdrawn","read_at":"t","wording":null}' > "$CASE/check.escalated.raiser-a_000000000002.1"
+echo '{"kind":"question","status":"ok","open":false,"outcome":"answered","read_at":"t","wording":null}' > "$CASE/check.escalated.raiser-a_000000000003.1"
+pass
+case "$LINE" in "reconciled "*) ok "a visit with escalated questions seals in one pass" ;; *) bad "a visit with escalated questions seals in one pass" "$LINE $(cat "$CASE/stderr")" ;; esac
+[ "$(grep -c " escalated --identity $QA D=8 " "$CASE/checks")" = 1 ] && [ "$(grep -c " escalated --identity $QB D=8 " "$CASE/checks")" = 1 ]
+check "  ... each entry escalated to a person gets one escalated read, 8 s per koto read" $? "$(cat "$CASE/checks")"
+[ "$(grep -c " question --identity $QC D=8 " "$CASE/checks")" = 1 ] && ! grep -q " escalated --identity $QC " "$CASE/checks"
+check "  ... and one escalated to a coordinator gets the question read" $? "$(cat "$CASE/checks")"
+grep -q 'launch q[01] at +[0-9]*s with 16s' "$CASE/stderr" && grep -q 'launch q2 at +[0-9]*s with 8s' "$CASE/stderr"
+check "  ... with twice the question read's budget" $? "$(grep 'launch q' "$CASE/stderr")"
+rep=$(ctx reconcile/report.json)
+[ "$(jq '[.table[] | select(.kind == "Blocked on you")] | length' <<<"$rep")" = 0 ]
+check "  ... a withdrawn or answered question is not Blocked on you after reconcile" $? "$(jq -c .table <<<"$rep")"
+[ "$(jq -r '[.table[] | select(.unit == "Keep the old flag?" or .unit == "Rename the module?") | .kind + "|" + .status] | join(",")' <<<"$rep")" = "Ongoing|closed in koto (withdrawn),Ongoing|closed in koto (answered)" ]
+check "  ... each reads closed in koto under Ongoing" $? "$(jq -c .table <<<"$rep")"
+new_case escalated-wording
+esc_record
+echo '{"kind":"question","status":"ok","open":true,"outcome":"","read_at":"t","wording":{"recommendation":"keep","reason":"it is cheap"}}' > "$CASE/check.escalated.raiser-a_000000000002.1"
+echo '{"kind":"question","status":"ok","open":true,"outcome":"","read_at":"t","wording":{"need":"credential","needed":"NPM_TOKEN"}}' > "$CASE/check.escalated.raiser-a_000000000003.1"
+pass
+md=$(ctx reconcile/report.md)
+grep -qF '| Blocked on you | Keep the old flag? | N/A | N/A | decide | recommended: keep, because it is cheap |' <<<"$md" \
+    && grep -qF '| Blocked on you | Rename the module? | N/A | N/A | decide | needed (credential): NPM_TOKEN |' <<<"$md"
+check "an open escalated question's row shows koto's recommendation, or its need" $? "$md"
+new_case escalated-unread
+esc_record
+echo '{"kind":"question","status":"not_verified","reason":"timed out after 8s","read_at":"t"}' > "$CASE/check.escalated.raiser-a_000000000002.1"
+pass
+md=$(ctx reconcile/report.md)
+grep -qF "| Blocked on you | Keep the old flag? | N/A | N/A | decide; koto not read (timed out after 8s) | options and recommendation in question \`$QA\` |" <<<"$md"
+check "an unread escalated read keeps the row, saying koto was not read" $? "$md"
 
 echo "== a pending Run successor row =="
 # The record read's successor (the Run successor row) is settled by

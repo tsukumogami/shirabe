@@ -959,6 +959,40 @@ settle s-nothing
 expect_rc "a map that selects nothing" 3
 expect_rule "a map that selects nothing" verification/no-map
 
+echo "--- no map, and the repository's own test entry point runs in its place"
+mkrepo entry NONE
+mkdir -p scripts
+printf '#!/bin/sh\nprintf "%%s\\n" "entry $*" >> "%s"\n' "$WORKDIR/entry.rec" > scripts/test.sh
+chmod +x scripts/test.sh
+git add -A && git commit -q -m "a test entry point" && git branch -f main HEAD
+change top.txt
+start s-entry
+settle s-entry
+expect_rc "no map, scripts/test.sh at the merge-base" 0
+expect_record "no map, scripts/test.sh" s-entry entry-point '.outcome == "passed" and .argv == ["scripts/test.sh"]'
+[ "$(cat "$WORKDIR/entry.rec" 2>/dev/null)" = "entry " ] && pass "no map: scripts/test.sh ran once" \
+    || fail "no map: scripts/test.sh ran [$(cat "$WORKDIR/entry.rec" 2>/dev/null)]"
+
+mkrepo entryfail NONE
+printf 'test:\n\t@exit 3\n' > Makefile
+git add -A && git commit -q -m "a failing make test" && git branch -f main HEAD
+change top.txt
+start s-entryfail
+settle s-entryfail
+expect_rc "no map, a Makefile test target that fails" 1
+expect_record "no map, a failing make test" s-entryfail entry-point '.outcome == "failed" and .argv == ["make", "test"]'
+
+mkrepo entrynothing "$(map "{\"d\": $(rec "$WORKDIR/entrynothing.rec" d)}" '[{"paths": ["docs/**"], "commands": ["d"]}]')"
+printf 'test:\n\t@true\n' > Makefile
+git add -A && git commit -q -m "make test" && git branch -f main HEAD
+change top.txt
+start s-entrynothing
+settle s-entrynothing
+expect_rc "a map that selects nothing, and a Makefile test target" 0
+expect_record "a map that selects nothing, make test" s-entrynothing entry-point '.outcome == "passed"'
+[ ! -e "$WORKDIR/entrynothing.rec" ] && pass "a map that selects nothing: the map's own command never ran" \
+    || fail "a map that selects nothing: the map's command ran"
+
 echo "--- a map edited only on the branch"
 mkrepo edited "$(map '{"bad": {"run": ["bin/fail.sh"]}}' '[]' '["bad"]')"
 printf '%s\n' "$(map "{\"bad\": $(rec "$WORKDIR/edited.rec" ok)}" '[]' '["bad"]')" > .claude/shirabe-extensions/verification-map.json

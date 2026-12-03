@@ -13,12 +13,20 @@
 #       naming which map is being read:
 #
 #       side_units(<side>)    input a whole map, or null. Output its units,
-#                             an array of {id, run, class, paths, tools, env,
-#                             container, reason, tree_only, sliced_by} and,
-#                             where declared, timeout_secs and max_procs.
+#                             an array of {id, run, class, paths, setup, tools,
+#                             env, container, reason, tree_only, sliced_by} and,
+#                             where declared, timeout_secs, max_procs and
+#                             every other key the unit holds, as written: a
+#                             key the runner does not know is kept so that
+#                             unit_changes compares it. A unit may not set
+#                             changed, tested_paths or tool_pins, which the
+#                             runner adds.
 #                             An absent class is "linux-bound", absent paths
 #                             null, an absent reason "", an absent tree_only
-#                             true. [] for null or a map with no `coverage`.
+#                             true, an absent setup []. `setup` is the
+#                             commands run before the unit in its clone, each
+#                             an argument array whose program is a script of
+#                             the tree. [] for null or a map with no `coverage`.
 #                             A `paths` glob holding ?, [, ] or ! is refused:
 #                             the runner's matcher reads those characters as
 #                             themselves and a hosted path filter does not.
@@ -39,7 +47,10 @@
 #                             field added later is compared without being
 #                             named here. [] when the two agree.
 #       side_tools(<side>)    input a whole map, or null. Output its pins,
-#                             an object of name to {version, probe}.
+#                             an object of name to {version, probe} and,
+#                             where declared, sha256. A probe whose program
+#                             is a path inside the tree (written with a
+#                             slash and not from the root) is refused.
 #       tools_pinned(<units>; <tools>)
 #                             passes its input through when every tool a
 #                             unit names is pinned.
@@ -76,6 +87,14 @@ def unit_ok($side; $n):
          "\($side): unit \($id): run holds a control character; each element is one line of text")
   | need((has("class") | not) or .class == "neutral" or .class == "per-platform" or .class == "linux-bound";
          "\($side): unit \($id): class is not neutral, per-platform or linux-bound")
+  # Setup: what the hosted job runs before the unit, each entry one call of a
+  # script of the tree, written as a path under the root: with a slash, not
+  # from the file system root, and never climbing out with `..`.
+  | need((has("setup") | not)
+         or ((.setup | type) == "array"
+             and (.setup | all(type == "array" and length > 0 and all(plain)
+                               and (.[0] | (test("/") and (startswith("/") | not) and (test("(^|/)\\.\\.(/|$)") | not))))));
+         "\($side): unit \($id): setup is not an array of argument arrays, each a script of the repository written as a path under its root with its arguments")
   | need((has("paths") | not) or ((.paths | type) == "array" and (.paths | length) > 0 and (.paths | all(type == "string")));
          "\($side): unit \($id): paths is not a non-empty array of globs")
   | need((has("paths") | not) or (.paths | all(test("[?!\\[\\]]") | not));
@@ -99,12 +118,19 @@ def unit_ok($side; $n):
          "\($side): unit \($id): tree_only is not true or false")
   | need((has("sliced_by") | not) or (.sliced_by | type) == "string";
          "\($side): unit \($id): sliced_by is not a variable name")
-  | {id, run, class: (.class // "linux-bound"), paths: (.paths // null),
+  # The three names the runner adds to a unit of its own; a map that set one
+  # would have it replaced, and so never compared.
+  | need((has("changed") or has("tested_paths") or has("tool_pins")) | not;
+         "\($side): unit \($id): sets changed, tested_paths or tool_pins, names the runner keeps for what it works out about a unit")
+  # Every key the unit holds is kept. The ones read above are given their
+  # defaults; one this runner does not know (a key of a later schema, or a
+  # misspelt one) goes through as written, so unit_changes compares it and a
+  # commit that adds, edits or removes it has changed the unit.
+  | . + {id, run, class: (.class // "linux-bound"), paths: (.paths // null),
+     setup: (.setup // []),
      tools: (.tools // []), env: (.env // {}), container: (.container // null),
      reason: (.reason // ""), tree_only: (if has("tree_only") then .tree_only else true end),
-     sliced_by: (.sliced_by // null)}
-    + (if has("timeout_secs") then {timeout_secs} else {} end)
-    + (if has("max_procs") then {max_procs} else {} end);
+     sliced_by: (.sliced_by // null)};
 def side_units($side):
   if . == null or (has("coverage") | not) then []
   else need((.coverage | type) == "array"; "\($side): coverage is not an array")
@@ -146,9 +172,16 @@ def side_tools($side):
                  "\($side): tool \($k): probe is not a non-empty array of strings")
           | need(.probe | all(plain);
                  "\($side): tool \($k): probe holds a control character; each element is one line of text")
+          # The program is found on the search path, or named by an absolute
+          # path. A path inside the tree would be a script of the tested
+          # commit, which could print any version.
+          | need((.probe[0] | startswith("/")) or (.probe[0] | test("/") | not);
+                 "\($side): tool \($k): probe names its program as \(.probe[0] | tojson), a path inside the tested tree, so a script of the commit would answer for the tool; name a program on the search path, or an absolute path")
           | need((has("sha256") | not) or ((.sha256 | type) == "string" and (.sha256 | test("^[0-9a-f]{64}$")));
                  "\($side): tool \($k): sha256 is not 64 hex digits")
-          | {key: $k, value: {version, probe}})
+          # sha256 is kept beside the pin and the probe, so a commit that
+          # adds or edits it changes every unit that names the tool.
+          | {key: $k, value: ({version, probe} + (if has("sha256") then {sha256} else {} end))})
     | from_entries
   end;
 # tools_pinned($units; $tools): every tool a unit names is one the tools
@@ -164,5 +197,9 @@ def local_ci_ok($side):
          "\($side): local_ci.env is not an object of variable names to one-line strings")
   | need((has("min_free_gb") | not)
          or ((.min_free_gb | is_int) and .min_free_gb >= 0 and .min_free_gb <= 100000);
-         "\($side): local_ci.min_free_gb is not a whole number of gigabytes from 0 to 100000");
+         "\($side): local_ci.min_free_gb is not a whole number of gigabytes from 0 to 100000")
+  # Setup belongs to a unit, which runs it in its own clone. A run-wide list
+  # would repeat for every unit or leak from one into the next.
+  | need(has("setup") | not;
+         "\($side): local_ci.setup is not read: a unit declares its own setup, the commands run in its clone before it");
 '

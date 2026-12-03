@@ -3,7 +3,7 @@ name: Check scope scripts
 on:
   # The two paths lists below must match; edit both together.
   pull_request:
-    # ready_for_review runs the macOS leg a draft skipped.
+    # ready_for_review starts a Linux-only run like any other pull request event.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'skills/scope/scripts/**'
@@ -183,9 +183,11 @@ jobs:
   test-scope-scripts:
     strategy:
       matrix:
-        # No macOS leg while the pull request is a draft (shirabe#1300);
+        # No macOS leg on any pull request run, draft or ready: hosted macOS
+        # runners are scarce, so macOS runs after merge, on the push to main
+        # where this workflow has one and in macos-floor.yml before a release.
         # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -274,77 +276,19 @@ jobs:
 
   # The hop-completion predicate decides whether a chain hop landed, and it is
   # the only site that can stop a document being deleted as absorbed. Seven
-  # defeats have been found in it; each one is a fixture in this suite, so the
-  # suite regressing is the defeat returning.
+  # defeats have been found in it; each one is a fixture in its suite, so the
+  # suite regressing is the defeat returning. That suite runs on Linux only,
+  # against the real binary rather than a stub: the predicate reimplements
+  # the validator's frontmatter splitter, so the fixtures ask "do these two
+  # parsers still agree" against whatever the validator does today.
   #
-  # It runs on Linux only, and it needs the real binary rather than a stub. That
-  # is deliberate, and it is what makes this job a pin as well as a test: the
-  # predicate reimplements the validator's frontmatter splitter, so the fixtures
-  # ask "do these two parsers still agree" against whatever the validator does
-  # today. A stub would pin the copy to itself and agree forever.
-  test-hop-complete:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8  # stable
-
-      - name: Cache Cargo
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4.2.3
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-
-      - name: Build and install shirabe
-        run: |
-          cargo build --release --bin shirabe
-          mkdir -p "$HOME/.scope-bin"
-          install -m 0755 target/release/shirabe "$HOME/.scope-bin/shirabe"
-          echo "$HOME/.scope-bin" >> "$GITHUB_PATH"
-
-      # The predicate refuses when the validator is absent, so a missing binary
-      # surfaces as 37 refusals rather than a silent pass. Assert it is here
-      # anyway, so that failure reads as an environment problem rather than as
-      # the predicate having changed its mind.
-      - name: Assert the validator is on PATH
-        run: command -v shirabe
-
-      - name: Run hop-complete fixtures
-        run: bash skills/scope/scripts/hop-complete_test.sh
-
-      # The document gate's real-validator cases need the binary built above.
-      # SCOPE_GATE_REQUIRE_SHIRABE=1 makes a missing validator a failure here
-      # rather than a skip; the macOS bash-floor leg, which has no validator,
-      # runs the suite's stub cases through the `scope` suite.
-      - name: Run check-hop-document tests
-        env:
-          SCOPE_GATE_REQUIRE_SHIRABE: "1"
-        run: bash skills/scope/scripts/check-hop-document_test.sh
-
-      # The document check and its event recorder, which share the gate's
-      # validator library. Their cases run against a stub validator and a stub
-      # koto; the macOS leg runs them on the bash 3.2 floor in the `scope`
-      # suite.
-      - name: Run doc-check and doc-events tests
-        run: |
-          bash scripts/doc-check_test.sh
-          bash scripts/doc-events_test.sh
-          bash scripts/doc-corpus-check_test.sh
-      # The jury and publish-time telemetry recorders, on the same stand-ins.
-      - name: Run review-events and doc-shadow-check tests
-        run: |
-          bash scripts/review-events_test.sh
-          bash scripts/doc-shadow-check_test.sh
-      # The document skills' call sites, each with its fixed phase, and runs
-      # that follow their phase files, read for the order of their telemetry.
-      - name: Run doc-check wiring tests
-        run: bash scripts/doc-check-wiring_test.sh
+  # It is the test-hop-complete entry of scripts/ci/build-and-test.list, which
+  # the build-and-test job runs against the binary it builds, together with
+  # the document gate's real-validator cases (SCOPE_GATE_REQUIRE_SHIRABE=1),
+  # the document check and its event recorder, the review-events and
+  # doc-shadow-check recorders, and the doc-check wiring suite. The macOS leg
+  # above runs the stub cases of those suites on the bash 3.2 floor, in the
+  # `scope` suite.
 
   # Drives real koto sessions against the shipped template. This is the job that
   # asserts the thing the whole feature is for: a run cannot reach the full-run
@@ -378,7 +322,7 @@ jobs:
           echo "$HOME/.scope-bin" >> "$GITHUB_PATH"
 
       - name: Install tsuku
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
 
       - name: Install koto
         env:

@@ -3,7 +3,8 @@
 # properties Security Considerations in
 # docs/designs/current/DESIGN-skill-regression-detection.md gives them.
 #
-# The two gates that run a pull request's script cases, check-evals.yml and
+# The two gates that run a pull request's eval checks, ci-static.yml (whose
+# static-checks job runs the entries of scripts/ci/static-checks.list) and
 # check-skill-gate.yml, must:
 #   - trigger on pull_request and never on pull_request_target, so a fork's
 #     pull request runs with the fork's read-only token;
@@ -13,20 +14,22 @@
 #   - run every job on GitHub-hosted runners: `runs-on` is ubuntu-latest,
 #     macos-latest or `${{ matrix.os }}`, and every label in a matrix.os is
 #     ubuntu-latest or macos-latest.
-# check-evals.yml must still run scripts/check-evals-exist.sh on pull_request
-# paths skills/**. check-skill-gate.yml's skill-gate job must take its base
+# ci-static.yml must run the list, and the list's check-evals entry must
+# still run scripts/check-evals-exist.sh on pull requests that touch
+# skills/**. check-skill-gate.yml's skill-gate job must take its base
 # from a step before both run steps that writes SKILL_GATE_BASE to
 # $GITHUB_ENV, from `git rev-parse HEAD^1` on pull_request; neither run step
 # may set SKILL_GATE_BASE, and no step may read pull_request.base.sha.
 # run-evals.yml must trigger on workflow_dispatch and nothing
-# else. check-run-evals.yml must run this test after installing the yq that
-# check-macos-floor-legs.yml pins, and start on a change to any of the files
-# it reads.
+# else. The list must run this test, in an entry that starts on a change to
+# any of the files it reads, and ci-static.yml must install the pinned yq
+# through .github/actions/setup-suites before it runs the list, so the runner
+# image moving to another yq can't change what the test reads.
 #
-# The real workflows are checked first, one PASS line per property. Then each
-# way a gate could lose a property is applied to a copy in a temporary
-# directory, and the check must fail on the copy naming the file and the
-# property.
+# The real workflows and the real list are checked first, one PASS line per
+# property. Then each way a gate could lose a property is applied to a copy
+# in a temporary directory, and the check must fail on the copy naming the
+# file and the property.
 #
 # Usage: bash scripts/eval-workflows_test.sh
 #
@@ -38,6 +41,9 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 WF_DIR="$ROOT/.github/workflows"
+LIST="$ROOT/scripts/ci/static-checks.list"
+LIST_PATH=scripts/ci/static-checks.list
+SETUP_ACTION="$ROOT/.github/actions/setup-suites/action.yml"
 
 if ! command -v yq >/dev/null 2>&1; then
     echo "eval-workflows_test: yq (mikefarah v4) is required on PATH" >&2
@@ -172,17 +178,61 @@ prop_hosted_runners() {
     return "$bad"
 }
 
-prop_evals_exist() {
-    local f=$1 name bad=0
+# list_field <list> <entry name> <n>: field n of the entry (2 events, 3
+# paths, 5 the command, which may hold ` | ` itself); nothing when the list
+# has no such entry.
+list_field() {
+    awk -v name="$2" -v n="$3" -F ' [|] ' '
+        $1 == name {
+            if (n < 5) { print $n; exit }
+            s = $5
+            for (i = 6; i <= NF; i++) s = s " | " $i
+            print s
+            exit
+        }' "$1"
+}
+
+# in_list <comma list> <item>
+in_list() {
+    case ",$1," in *",$2,"*) return 0 ;; esac
+    return 1
+}
+
+# prop_runs_list <workflow>: its static-checks job runs the suite list.
+RUN_LIST="bash scripts/run-suites.sh --list $LIST_PATH"
+prop_runs_list() {
+    local f=$1 name
     name=$(basename "$f")
-    if [ "$(yq -r '.on.pull_request.paths // [] | any_c(. == "skills/**")' "$f")" != true ]; then
-        echo "$name: pull_request paths do not include skills/**"
+    if [ "$(R=$RUN_LIST yq -r '[.jobs."static-checks".steps[]?.run // ""] | any_c(. == strenv(R))' "$f")" != true ]; then
+        echo "$name: job static-checks has no step running '$RUN_LIST'"
+        return 1
+    fi
+}
+
+# prop_evals_exist <list>: the check-evals entry runs
+# scripts/check-evals-exist.sh on pull requests that touch skills/**.
+prop_evals_exist() {
+    local f=$1 name events paths cmd bad=0
+    name=$(basename "$f")
+    events=$(list_field "$f" check-evals 2)
+    paths=$(list_field "$f" check-evals 3)
+    cmd=$(list_field "$f" check-evals 5)
+    if [ -z "$cmd" ]; then
+        echo "$name: has no check-evals entry"
+        return 1
+    fi
+    if ! in_list "$events" pr; then
+        echo "$name: entry check-evals is not listed for pr"
         bad=1
     fi
-    if [ "$(yq -r '[.jobs[].steps[]?.run // ""] | any_c(test("(^|\s)scripts/check-evals-exist\.sh(\s|$)"))' "$f")" != true ]; then
-        echo "$name: no step runs scripts/check-evals-exist.sh"
+    if ! in_list "$paths" 'skills/**' && [ "$paths" != '*' ]; then
+        echo "$name: entry check-evals paths do not include skills/**"
         bad=1
     fi
+    case " $cmd " in
+        *" scripts/check-evals-exist.sh "*) ;;
+        *) echo "$name: entry check-evals does not run scripts/check-evals-exist.sh"; bad=1 ;;
+    esac
     return "$bad"
 }
 
@@ -204,55 +254,85 @@ prop_dispatch_only() {
     return "$bad"
 }
 
-# check-run-evals.yml runs this test, after the yq install
-# check-macos-floor-legs.yml pins, with the same version and digest.
+# prop_runs_this_test <list>: an entry runs this test on pull requests, and
+# starts on a change to any of the files the test reads.
+THIS_TEST='bash scripts/eval-workflows_test.sh'
 prop_runs_this_test() {
-    local f=$1 name ref_install ref_version ref_sha j n i run at install_at p bad=0
+    local f=$1 name events paths cmd p bad=0
     name=$(basename "$f")
-    ref_install=$(yq -r '.jobs."check-macos-floor-legs".steps[] | select(.name == "Install pinned mikefarah yq") | .run' "$WF_DIR/check-macos-floor-legs.yml")
-    ref_version=$(yq -r '.jobs."check-macos-floor-legs".env.YQ_VERSION' "$WF_DIR/check-macos-floor-legs.yml")
-    ref_sha=$(yq -r '.jobs."check-macos-floor-legs".env.YQ_SHA256' "$WF_DIR/check-macos-floor-legs.yml")
-    if [ -z "$ref_install" ] || [ "$ref_version" = null ] || [ "$ref_sha" = null ]; then
-        echo "$name: could not read the pinned yq install from check-macos-floor-legs.yml"
+    cmd=$(list_field "$f" test-eval-workflows 5)
+    if [ "$cmd" != "$THIS_TEST" ]; then
+        echo "$name: no test-eval-workflows entry runs $THIS_TEST"
         return 1
     fi
-    j=$(yq -r '.jobs | to_entries | .[] | select([.value.steps[]?.run // ""] | any_c(. == "bash scripts/eval-workflows_test.sh")) | .key' "$f" | head -n 1)
-    if [ -z "$j" ]; then
-        echo "$name: no job runs bash scripts/eval-workflows_test.sh"
-        return 1
-    fi
-    # Each step's run, as read through the same command substitution as the
-    # reference, so a block's trailing newline counts the same on both sides.
-    n=$(J=$j yq -r '.jobs[strenv(J)].steps | length' "$f")
-    at=""
-    install_at=""
-    i=0
-    while [ "$i" -lt "$n" ]; do
-        run=$(J=$j I=$i yq -r '.jobs[strenv(J)].steps[env(I)].run // ""' "$f")
-        if [ -z "$at" ] && [ "$run" = "bash scripts/eval-workflows_test.sh" ]; then
-            at=$i
-        fi
-        if [ -z "$install_at" ] && [ "$run" = "$ref_install" ]; then
-            install_at=$i
-        fi
-        i=$((i + 1))
-    done
-    if [ -z "$install_at" ] || [ "$install_at" -ge "$at" ]; then
-        echo "$name: job $j does not install the pinned yq as check-macos-floor-legs.yml does before the test"
+    events=$(list_field "$f" test-eval-workflows 2)
+    paths=$(list_field "$f" test-eval-workflows 3)
+    if ! in_list "$events" pr; then
+        echo "$name: entry test-eval-workflows is not listed for pr"
         bad=1
     fi
-    if [ "$(J=$j yq -r '.jobs[strenv(J)].env.YQ_VERSION' "$f")" != "$ref_version" ] \
-        || [ "$(J=$j yq -r '.jobs[strenv(J)].env.YQ_SHA256' "$f")" != "$ref_sha" ]; then
-        echo "$name: job $j does not pin yq $ref_version with check-macos-floor-legs.yml's SHA-256"
-        bad=1
-    fi
-    for p in .github/workflows/run-evals.yml .github/workflows/check-evals.yml \
-        .github/workflows/check-skill-gate.yml scripts/eval-workflows_test.sh; do
-        if [ "$(P=$p yq -r '.on.pull_request.paths // [] | any_c(. == strenv(P))' "$f")" != true ]; then
-            echo "$name: pull_request paths do not include $p"
+    [ "$paths" = '*' ] && return "$bad"
+    for p in .github/workflows/run-evals.yml .github/workflows/ci-static.yml \
+        .github/workflows/check-skill-gate.yml .github/actions/setup-suites/action.yml \
+        "$LIST_PATH" scripts/eval-workflows_test.sh; do
+        if ! in_list "$paths" "$p"; then
+            echo "$name: entry test-eval-workflows paths do not include $p"
             bad=1
         fi
     done
+    return "$bad"
+}
+
+# prop_pinned_yq <workflow>: the static-checks job asks
+# .github/actions/setup-suites for the pinned yq in a step before the one
+# that runs the list.
+prop_pinned_yq() {
+    local f=$1 name n i run uses want at="" setup_at=""
+    name=$(basename "$f")
+    n=$(yq -r '.jobs."static-checks".steps // [] | length' "$f")
+    i=0
+    while [ "$i" -lt "$n" ]; do
+        run=$(I=$i yq -r '.jobs."static-checks".steps[env(I)].run // ""' "$f")
+        uses=$(I=$i yq -r '.jobs."static-checks".steps[env(I)].uses // ""' "$f")
+        want=$(I=$i yq -r '.jobs."static-checks".steps[env(I)].with.yq // ""' "$f")
+        if [ -z "$at" ] && [ "$run" = "$RUN_LIST" ]; then
+            at=$i
+        fi
+        if [ -z "$setup_at" ] && [ "$uses" = ./.github/actions/setup-suites ] && [ "$want" = true ]; then
+            setup_at=$i
+        fi
+        i=$((i + 1))
+    done
+    if [ -z "$at" ]; then
+        echo "$name: job static-checks has no step running '$RUN_LIST'"
+        return 1
+    fi
+    if [ -z "$setup_at" ] || [ "$setup_at" -ge "$at" ]; then
+        echo "$name: job static-checks does not install the pinned yq through .github/actions/setup-suites before it runs the list"
+        return 1
+    fi
+}
+
+# prop_action_pins_yq <action>: the action's yq step names one v4 release and
+# its SHA-256, and checks the download against it.
+prop_action_pins_yq() {
+    local f=$1 name version sha run bad=0
+    name=$(basename "$f")
+    version=$(yq -r '.runs.steps[] | select(.name == "Install pinned mikefarah yq") | .env.YQ_VERSION // ""' "$f")
+    sha=$(yq -r '.runs.steps[] | select(.name == "Install pinned mikefarah yq") | .env.YQ_SHA256 // ""' "$f")
+    run=$(yq -r '.runs.steps[] | select(.name == "Install pinned mikefarah yq") | .run // ""' "$f")
+    case "$version" in
+        v4.[0-9]*.[0-9]*) ;;
+        *) echo "$name: the yq step pins no v4 release (YQ_VERSION is '$version')"; bad=1 ;;
+    esac
+    if [ "${#sha}" -ne 64 ] || [ -n "$(printf '%s' "$sha" | tr -d '0-9a-f')" ]; then
+        echo "$name: the yq step's YQ_SHA256 is not a SHA-256"
+        bad=1
+    fi
+    case "$run" in
+        *'sha256sum -c'*) ;;
+        *) echo "$name: the yq step does not check the download with sha256sum -c"; bad=1 ;;
+    esac
     return "$bad"
 }
 
@@ -320,18 +400,29 @@ prop_gate_base() {
 
 GATE_PROPS="prop_pull_request prop_permissions prop_job_permissions prop_no_secrets prop_hosted_runners"
 
-# check_gate <file>: every gate property, plus the check-evals-exist one for
-# check-evals.yml and the base selection for check-skill-gate.yml; prints each
-# problem and returns 1 when there is any.
+# check_gate <file>: every gate property, plus the list run and the pinned yq
+# for ci-static.yml and the base selection for check-skill-gate.yml; prints
+# each problem and returns 1 when there is any.
 check_gate() {
     local f=$1 p bad=0
     for p in $GATE_PROPS; do
         "$p" "$f" || bad=1
     done
     case "$(basename "$f")" in
-        check-evals.yml) prop_evals_exist "$f" || bad=1 ;;
+        ci-static.yml)
+            prop_runs_list "$f" || bad=1
+            prop_pinned_yq "$f" || bad=1
+            ;;
         check-skill-gate.yml) prop_gate_base "$f" || bad=1 ;;
     esac
+    return "$bad"
+}
+
+# check_list <list>: the two properties the suite list holds.
+check_list() {
+    local bad=0
+    prop_evals_exist "$1" || bad=1
+    prop_runs_this_test "$1" || bad=1
     return "$bad"
 }
 
@@ -347,7 +438,7 @@ real() {
     fi
 }
 
-for wf in check-evals.yml check-skill-gate.yml; do
+for wf in ci-static.yml check-skill-gate.yml; do
     if [ ! -f "$WF_DIR/$wf" ]; then
         fail "$wf exists" "no $WF_DIR/$wf"
         continue
@@ -358,12 +449,25 @@ for wf in check-evals.yml check-skill-gate.yml; do
     real "no secrets outside a comment" prop_no_secrets "$wf"
     real "every job runs on a GitHub-hosted runner" prop_hosted_runners "$wf"
 done
-real "runs scripts/check-evals-exist.sh on pull_request paths skills/**" prop_evals_exist check-evals.yml
+real "static-checks runs the suite list" prop_runs_list ci-static.yml
+real "static-checks installs the pinned yq before it runs the list" prop_pinned_yq ci-static.yml
 real "skill-gate's base is the merge commit's first parent, set before the run steps" \
     prop_gate_base check-skill-gate.yml
 real "triggers on workflow_dispatch only" prop_dispatch_only run-evals.yml
-real "runs this test after the pinned yq install, on changes to the files it reads" \
-    prop_runs_this_test check-run-evals.yml
+
+# real_file <label> <prop> <file>: the same, for a file outside the workflows.
+real_file() {
+    local out
+    if out=$("$2" "$3" 2>&1); then
+        pass "$(basename "$3"): $1"
+    else
+        fail "$(basename "$3"): $1" "$out"
+    fi
+}
+real_file "check-evals runs scripts/check-evals-exist.sh on pull requests touching skills/**" \
+    prop_evals_exist "$LIST"
+real_file "an entry runs this test, on changes to the files it reads" prop_runs_this_test "$LIST"
+real_file "the yq step pins one v4 release by SHA-256" prop_action_pins_yq "$SETUP_ACTION"
 
 # -- mutations ----------------------------------------------------------------
 
@@ -400,11 +504,11 @@ mutate() {
 }
 
 # An unchanged copy passes, so the mutations below fail for their own reason.
-for wf in check-evals.yml check-skill-gate.yml run-evals.yml; do
+for wf in ci-static.yml check-skill-gate.yml run-evals.yml; do
     mkdir -p "$T/same" || exit 1
     cp "$WF_DIR/$wf" "$T/same/$wf" || exit 1
 done
-for wf in check-evals.yml check-skill-gate.yml; do
+for wf in ci-static.yml check-skill-gate.yml; do
     if out=$(check_gate "$T/same/$wf" 2>&1); then
         pass "$wf: an unchanged copy passes"
     else
@@ -417,7 +521,7 @@ else
     fail "run-evals.yml: an unchanged copy passes" "$out"
 fi
 
-for wf in check-evals.yml check-skill-gate.yml; do
+for wf in ci-static.yml check-skill-gate.yml; do
     # The job a job-level mutation lands on: skill-gate where there is one.
     if [ "$(yq -r '.jobs | has("skill-gate")' "$WF_DIR/$wf")" = true ]; then
         job=skill-gate
@@ -451,6 +555,65 @@ mutate "the event's base.sha back as the Linux run step's SKILL_GATE_BASE" check
 mutate "the base step dropped" check-skill-gate.yml check_gate \
     "no step before the run steps that writes SKILL_GATE_BASE" \
     yq 'del(.jobs."skill-gate".steps[] | select(.run // "" | test("SKILL_GATE_BASE=.*GITHUB_ENV")))'
+
+mutate "the step that runs the list dropped" ci-static.yml check_gate "has no step running" \
+    yq "del(.jobs.\"static-checks\".steps[] | select(.run // \"\" | test(\"--list $LIST_PATH\$\")))"
+mutate "the pinned yq no longer asked for" ci-static.yml check_gate "does not install the pinned yq" \
+    yq '(.jobs."static-checks".steps[] | select(.uses == "./.github/actions/setup-suites")).with.yq = "false"'
+mutate "the setup step moved after the list run" ci-static.yml check_gate "does not install the pinned yq" \
+    yq '.jobs."static-checks".steps |= ([.[] | select(.uses != "./.github/actions/setup-suites")] + [.[] | select(.uses == "./.github/actions/setup-suites")])'
+
+# mutate_file <label> <file> <checker> <want text> <sed expression>: the same
+# for a file outside the workflows, changed with sed.
+mutate_file() {
+    local label=$1 file=$2 checker=$3 want=$4 arg=$5 dir copy out base
+    N=$((N + 1))
+    dir="$T/m$N"
+    base=$(basename "$file")
+    mkdir -p "$dir" || { fail "$label" "mkdir $dir"; return; }
+    copy="$dir/$base"
+    sed "$arg" "$file" >"$copy" 2>"$dir/err" || { fail "$label" "sed: $(cat "$dir/err")"; return; }
+    if cmp -s "$file" "$copy"; then
+        fail "$label" "the mutation left $base unchanged"
+        return
+    fi
+    if out=$("$checker" "$copy" 2>&1); then
+        fail "$label" "the check passed on the mutated copy"
+        return
+    fi
+    case "$out" in
+        *"$base: "*"$want"*) pass "$base: $label" ;;
+        *) fail "$base: $label" "the check failed without naming [$base] and [$want]: $out" ;;
+    esac
+}
+
+mkdir -p "$T/same-list" || exit 1
+cp "$LIST" "$T/same-list/static-checks.list" || exit 1
+if out=$(check_list "$T/same-list/static-checks.list" 2>&1); then
+    pass "static-checks.list: an unchanged copy passes"
+else
+    fail "static-checks.list: an unchanged copy passes" "$out"
+fi
+mutate_file "the check-evals entry removed" "$LIST" check_list "has no check-evals entry" \
+    '/^check-evals | /d'
+mutate_file "check-evals narrowed to one skill" "$LIST" check_list "paths do not include skills/**" \
+    's#^check-evals | pr | skills/\*\* |#check-evals | pr | skills/plan/** |#'
+mutate_file "check-evals moved off pull requests" "$LIST" check_list "entry check-evals is not listed for pr" \
+    's#^check-evals | pr |#check-evals | push |#'
+mutate_file "check-evals running another script" "$LIST" check_list "does not run scripts/check-evals-exist.sh" \
+    's#^\(check-evals | .*| \)scripts/check-evals-exist\.sh$#\1true#'
+mutate_file "the entry that runs this test removed" "$LIST" check_list "no test-eval-workflows entry runs" \
+    '/^test-eval-workflows | /d'
+mutate_file "this test's entry no longer starting on the list" "$LIST" check_list \
+    "paths do not include $LIST_PATH" \
+    "/^test-eval-workflows | /s#,$LIST_PATH,#,#"
+mutate_file "this test's entry no longer starting on ci-static.yml" "$LIST" check_list \
+    "paths do not include .github/workflows/ci-static.yml" \
+    '/^test-eval-workflows | /s#,\.github/workflows/ci-static\.yml,#,#'
+mutate_file "the yq step's checksum check dropped" "$SETUP_ACTION" prop_action_pins_yq \
+    "does not check the download" 's/ | sha256sum -c -//'
+mutate_file "the yq step's version unpinned" "$SETUP_ACTION" prop_action_pins_yq \
+    "pins no v4 release" 's/YQ_VERSION: v4\.[0-9.]*$/YQ_VERSION: latest/'
 
 for t in schedule push pull_request pull_request_target workflow_run workflow_call repository_dispatch; do
     case "$t" in

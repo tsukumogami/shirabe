@@ -19,7 +19,14 @@
 # report's; a failing, malformed or too-small one is unready; with no round,
 # no bound child or a request this host doesn't hold, the report's round is
 # read, and a table in the body is still no-evidence; a request or holdings
-# read that fails is exit 2. The reviewed head:
+# read that fails is exit 2. The round's level: a code round (light,
+# standard, full or none) still needs three seats; a document jury's round
+# needs its jury's size (design 2, brief 1, PRD 3), lands only on documents
+# of its kind (case-folded, added or modified, a regular file at the head),
+# and is level-mismatch for a code path, another kind, a symlink, a rename, a
+# mode change, a removal or a nested path; an unknown jury is
+# malformed:level; a file list or listing that fails or can't settle a file
+# is exit 2. The reviewed head:
 # fresh one main merge-in behind; stale for a file main didn't touch, a
 # non-merge commit, a second parent not on main, more than ten merge-ins, a
 # comparison at the 300-file limit; a failed read (exit 2). The body: failing
@@ -234,6 +241,108 @@ bash "$CL" check --session "$S" --state land --sealed "$OUT" >/dev/null 2>&1 \
         "$("$KOTO_BIN" context get "$S" coord/land.json | jq -r .message)" \
     || bad "  ... the sealed deny token checks"
 eq "  ... and the changed files" '["skills/x.sh"]' "$("$KOTO_BIN" context get "$S" coord/land.json | jq -c .files)"
+
+echo "== the round's level: code rounds keep three seats =="
+# leveled <level|""> <seats>: a passing round of the first <seats> seats at
+# the head, with that level (none for "").
+leveled() { bt_round | jq -c --arg l "$1" --argjson n "$2" '.seats |= .[0:$n] | if $l == "" then . else .level = $l end'; }
+evlevel() { "$KOTO_BIN" context get "$S" coord/land.json | jq -r '.evidence.level // ""'; }
+for c in light:1 standard:2 full:2 :2; do
+    scenario "$PERMIT" "$PERMIT"
+    reported "$(leveled "${c%:*}" "${c#*:}")"
+    eq "a ${c#*:}-seat round at level [${c%:*}] is unready" "unready 12 $H" "$(token)"
+    eq "  ... for too-few-seats" too-few-seats "$(reason)"
+done
+scenario "$PERMIT" "$PERMIT"
+reported "$(leveled light 3)"
+eq "a three-seat all-pass light round gets past step 4" "permit 12 $H" "$(token)"
+eq "  ... and coord/land.json's evidence carries its level" light "$(evlevel)"
+
+echo "== the round's level: document juries =="
+# prfiles <path:status>...: pull request #12's file list, as the REST read
+# returns it.
+prfiles() {
+    printf '%s\n' "$@" | jq -Rsc '[split("\n")[] | select(. != "") | split(":")
+        | {filename: .[0], status: .[1], additions: 1, deletions: 0}]' > "$GH_BOARD_DIR/files.out"
+}
+# listing <dir> <path:type>...: the head's listing of <dir>.
+listing() {
+    local d=$1
+    shift
+    printf '%s\n' "$@" | jq -Rsc '[split("\n")[] | select(. != "") | split(":")
+        | {name: (.[0] | split("/") | last), path: .[0], type: .[1]}]' \
+        > "$GH_BOARD_DIR/contents-$H-$(printf '%s' "$d" | sed 's#/#__#g').out"
+}
+# jury <level> <seats>: a fresh run whose worker reported a passing jury round.
+jury() { scenario "$PERMIT" "$PERMIT"; reported "$(leveled "$1" "$2")"; }
+jury jury:design 2
+prfiles docs/designs/DESIGN-foo.md:modified
+listing docs/designs docs/designs/DESIGN-bar.md:file docs/designs/DESIGN-foo.md:file
+eq "a two-seat jury:design round on a design document reaches freshness and lands" "permit 12 $H" "$(token)"
+eq "  ... matching DESIGN-foo.md case-folded, with freshness checked" fresh "$("$KOTO_BIN" context get "$S" coord/land.json | jq -r .freshness)"
+eq "  ... and coord/land.json's evidence carries jury:design" jury:design "$(evlevel)"
+jury jury:brief 1
+prfiles docs/briefs/BRIEF-foo.md:added
+listing docs/briefs docs/briefs/BRIEF-foo.md:file
+eq "a one-seat jury:brief round on a new brief passes step 4" "permit 12 $H" "$(token)"
+jury jury:prd 3
+prfiles docs/prds/PRD-foo.md:modified
+listing docs/prds docs/prds/PRD-foo.md:file
+eq "a three-seat jury:prd round on a PRD passes step 4" "permit 12 $H" "$(token)"
+jury jury:prd 2
+prfiles docs/prds/PRD-foo.md:modified
+eq "a two-seat jury:prd round is too-few-seats" too-few-seats "$(token >/dev/null; reason)"
+jury jury:design 1
+prfiles docs/designs/DESIGN-foo.md:modified
+eq "a one-seat jury:design round is too-few-seats" too-few-seats "$(token >/dev/null; reason)"
+jury jury:plan 2
+prfiles docs/plans/PLAN-foo.md:modified
+eq "a two-seat jury the table doesn't name (jury:plan) is unready" "unready 12 $H" "$(token)"
+eq "  ... for malformed:level, before any seat count" malformed:level "$(reason)"
+
+echo "== the round's level: level-mismatch =="
+# mismatch <label> <level> <seats> <listing-dir|-> <listing-entry> <path:status>...
+mismatch() {
+    local label=$1 lv=$2 n=$3 d=$4 e=$5
+    shift 5
+    jury "$lv" "$n"
+    prfiles "$@"
+    [ "$d" = - ] || listing "$d" "$e"
+    eq "$label is unready" "unready 12 $H" "$(token)"
+    eq "  ... for level-mismatch" level-mismatch "$(reason)"
+}
+mismatch "a jury:design round that also changes scripts/foo.sh" jury:design 2 docs/designs docs/designs/DESIGN-foo.md:file \
+    docs/designs/DESIGN-foo.md:modified scripts/foo.sh:modified
+eq "  ... naming the file in coord/land.json" "scripts/foo.sh (modified)" "$("$KOTO_BIN" context get "$S" coord/land.json | jq -r .level_mismatch)"
+mismatch "a jury:brief round changing a design document" jury:brief 1 - - docs/designs/DESIGN-foo.md:modified
+mismatch "a jury:brief round whose BRIEF-foo.md is a symlink (mode 120000)" jury:brief 1 docs/briefs docs/briefs/BRIEF-foo.md:symlink \
+    docs/briefs/BRIEF-foo.md:added
+mismatch "a jury:design round renaming DESIGN-a.md to DESIGN-b.md" jury:design 2 - - docs/designs/DESIGN-b.md:renamed
+mismatch "a jury:design round whose design document only changes mode" jury:design 2 - - docs/designs/DESIGN-foo.md:changed
+mismatch "a jury:design round removing a design document" jury:design 2 - - docs/designs/DESIGN-foo.md:removed
+mismatch "a jury:design round on a design one directory down" jury:design 2 - - docs/designs/current/DESIGN-foo.md:modified
+
+echo "== the round's level: reads that can't settle the documents =="
+# lcexit: land-check's exit status, its token discarded.
+lcexit() { bash "$LC" --session "$S" --repo acme/widgets >/dev/null 2>"$T/err"; echo $?; }
+jury jury:design 2
+prfiles docs/designs/DESIGN-foo.md:modified
+echo 'HTTP 502: Bad Gateway' > "$GH_BOARD_DIR/files.err"; echo 1 > "$GH_BOARD_DIR/files.rc"
+eq "a file list read that fails exits 2" 2 "$(lcexit)"
+rm -f "$GH_BOARD_DIR/files.err" "$GH_BOARD_DIR/files.rc"
+jury jury:design 2
+prfiles docs/designs/DESIGN-foo.md:modified
+echo 'HTTP 502: Bad Gateway' > "$GH_BOARD_DIR/contents-$H-docs__designs.err"; echo 1 > "$GH_BOARD_DIR/contents-$H-docs__designs.rc"
+eq "a directory listing that fails exits 2" 2 "$(lcexit)"
+rm -f "$GH_BOARD_DIR/contents-$H-docs__designs.err" "$GH_BOARD_DIR/contents-$H-docs__designs.rc"
+jury jury:design 2
+prfiles docs/designs/DESIGN-foo.md:modified
+listing docs/designs docs/designs/DESIGN-bar.md:file
+eq "a listing that doesn't hold the file exits 2" 2 "$(lcexit)"
+jury jury:design 2
+prfiles docs/designs/DESIGN-foo.md:modified
+echo '{"message":"not a list"}' > "$GH_BOARD_DIR/files.out"
+eq "a file list that isn't a list exits 2" 2 "$(lcexit)"
 
 echo "== the round a message-path worker's report carried =="
 NOROUND=1 scenario "$PERMIT" "$PERMIT"

@@ -13,6 +13,11 @@
 #    "seats": [{"seat": "architect", "model": "sonnet",
 #               "run": "<the seat's run id>", "verdict": "pass"}, ...]}
 #
+# with an optional top-level "level": a document jury's round carries
+# `jury:<skill>` (`jury:design`, `jury:brief` or `jury:prd`), which the land
+# step holds to that jury's size and to a pull request of that skill's
+# documents. It is stored with the round.
+#
 # It is judged by panel-evidence.sh --round before anything is written, so a
 # round the land step would call malformed is refused here, with the rule it
 # breaks, rather than stored. A well-formed round is stored as the session's

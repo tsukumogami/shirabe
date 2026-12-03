@@ -963,7 +963,6 @@ skills/work-on/references/phases/phase-4d-light.md
 skills/work-on/references/phases/phase-4-implementation.md
 skills/brief/references/phases/phase-4-validate.md
 skills/prd/references/phases/phase-4-validate.md
-skills/design/references/phases/phase-5-security.md
 skills/design/references/phases/phase-6-final-review.md
 skills/vision/references/phases/phase-4-validate.md
 skills/strategy/references/phases/phase-4-validate.md

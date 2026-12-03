@@ -5,6 +5,7 @@
 # that can't store it is exit 2.
 #
 # Covers: a round stored and replaced; a failing seat still stored; a
+# document jury's round stored with its level, and an unknown jury refused; a
 # malformed round refused; stdin; an unreadable file; a failed add; usage.
 #
 # Usage: bash skills/coordinate/scripts/review-round_test.sh
@@ -54,6 +55,16 @@ ERR=$(bash "$RR" record --session issue_7 "$T/dup" 2>&1 >/dev/null); RC=$?
 eq "a repeated Run: exit 1" 1 "$RC"
 eq "  ... naming the rule" "review-round: malformed run-repeated row 0" "$ERR"
 eq "  ... and nothing is written" "$BEFORE" "$(stored)"
+
+jq -nc --arg h "$H" '{reviewed_head: $h, level: "jury:design", seats: [
+    {seat: "architecture", model: "opus", run: "agent-j1", verdict: "pass"},
+    {seat: "security", model: "opus", run: "agent-j2", verdict: "pass"}]}' > "$T/jury"
+OUT=$(bash "$RR" record --session issue_7 "$T/jury" 2>&1); RC=$?
+eq "a two-seat jury:design round: stored" "0 recorded 2 seats at $H" "$RC $OUT"
+eq "  ... with its level in review_round.json" jury:design "$(stored | jq -r '.level // ""')"
+BEFORE=$(stored)
+jq -c '.level = "jury:plan"' "$T/jury" | bash "$RR" record --session issue_7 - >/dev/null 2>&1
+eq "a round naming a jury the table doesn't: exit 1, nothing written" "1 $BEFORE" "$? $(stored)"
 
 printf 'not json' | bash "$RR" record --session issue_7 - >/dev/null 2>&1
 eq "not JSON: exit 1 (shape)" 1 $?

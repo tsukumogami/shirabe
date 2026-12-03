@@ -1,7 +1,8 @@
 # Fails: a suite run by path gets `#!/usr/bin/env bash`, which on a macOS
 # runner is Homebrew's bash 5. The chained form is caught too, after `cd` and
 # an environment prefix, and so is a registered non-test script however it is
-# reached. It runs on push, so its fixed macOS runner has no draft to wait for.
+# reached. It runs on push only, so its fixed macOS runner starts on no pull
+# request.
 name: by-path
 on: push
 concurrency:
