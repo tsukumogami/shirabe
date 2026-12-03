@@ -929,8 +929,9 @@ if [ "$RC" -eq 2 ] && ! has_line "$OUT" ' covered '; then
 else fail "--list with an unreadable selection: rc $RC [$OUT] [$ERR]"; fi
 # A read that succeeds on a selection holding no such entry answers null too,
 # and that null says nothing about the unit: here the same read is given a
-# selection of one entry with no fields, in place of the one the runner
-# passes as the value of \$s.
+# selection of one entry with no fields on its standard input, in place of
+# the one the runner writes there. The runner's selection is read to the end
+# first, so the runner's writer is never cut off.
 mkdir -p "$WORKDIR/jq-empties"
 cat > "$WORKDIR/jq-empties/jq" <<EOF
 #!/bin/sh
@@ -939,19 +940,8 @@ for a in "\$@"; do
     case "\$a" in *'.[\$i].changed'*) hit=1 ;; esac
 done
 [ "\$hit" -eq 1 ] || exec "$REAL_JQ" "\$@"
-n=\$#
-prev=""
-prev2=""
-while [ "\$n" -gt 0 ]; do
-    a=\$1
-    shift
-    if [ "\$prev2" = --argjson ] && [ "\$prev" = s ]; then a='[{}]'; fi
-    set -- "\$@" "\$a"
-    prev2=\$prev
-    prev=\$a
-    n=\$((n - 1))
-done
-exec "$REAL_JQ" "\$@"
+cat > /dev/null
+printf '[{}]\n' | "$REAL_JQ" "\$@"
 EOF
 chmod +x "$WORKDIR/jq-empties/jq"
 rm -rf "$RECORDS"
@@ -1680,6 +1670,35 @@ if [ "$RC" -eq 16 ] && ! ran one && ran two \
     && has_line "$OUT" '^unit one +neutral +not-run +0s +definition changed by the tested commit: shard: default branch absent, tested commit 2$'; then
     pass "an unknown key on a unit is compared, not dropped: the unit is reported as changed"
 else fail "a commit that adds an unknown key to a unit changed nothing: rc $RC [$OUT] [$ERR]"; fi
+
+echo "--- a map larger than one command-line argument may be"
+# Linux caps a single argument at 128 KiB. Forty units, each with a 4000-byte
+# reason and a setup argument as long, make the units well past that, and the
+# selected units too, so a run that handed either to jq as an argument would
+# fail with "Argument list too long". The map is written by jq from a pad
+# given as an argument, since the coverage itself is too large to pass.
+new_fixture bigmap "$TWO_UNITS"
+PAD=$(printf '%4000s' '' | tr ' ' x)
+jq -n --arg pad "$PAD" '{
+    schema: "shirabe-verification-map/v1",
+    commands: {"noop": {"run": ["true"]}},
+    entries: [],
+    default: ["noop"],
+    coverage: [range(40) | {id: "big\(.)", run: ["ci/one.sh"], class: "neutral",
+                            reason: $pad, setup: [["ci/two.sh", $pad]]}],
+    local_ci: {repository: "acme/widget"}
+}' > "$WORK/$MAP"
+commit_all "$WORK" "a large map"
+q "$WORK" push origin main
+MAP_BYTES=$(wc -c < "$WORK/$MAP" | tr -d ' ')
+rm -rf "$RECORDS"
+run_ci "$WORK"
+REC=$(record_of "$OUT")
+if [ "$MAP_BYTES" -gt 262144 ] && [ "$RC" -eq 0 ] && ! has_line "$ERR" 'Argument list too long' \
+    && [ "$(count_lines "$OUT" '^unit big[0-9]+ +neutral +passed ')" -eq 40 ] \
+    && [ "$(jq '.units | length' "$REC" 2>/dev/null)" = 40 ]; then
+    pass "a map of forty units past the argument limit runs every unit and writes the record"
+else fail "a map of $MAP_BYTES bytes: rc $RC [$(tail -n 3 <<<"$OUT")] [$(tail -n 5 <<<"$ERR")]"; fi
 
 echo "--- the runner's own shape"
 HELP=$("$RUNNER" --help 2>&1)
