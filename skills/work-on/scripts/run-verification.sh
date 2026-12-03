@@ -395,9 +395,9 @@
 #     unit has one per leg). A failed line: outcome failed, exit_status the
 #     runner's exit. Passed lines, the rest not covered: passed. Otherwise
 #     (not run because of this host, such as a tool off its pin, a platform
-#     the unit doesn't cover, no container runtime): outcome not-run-here,
-#     exit_status 0, the runner's reasons in local_ci.reason. No failure:
-#     hosted CI runs it;
+#     the unit doesn't cover, no container runtime): the unit runs here as
+#     any command does, as it did before units went through the runner, and
+#     its record gets `local_ci: {fallback: <the runner's reasons>}`;
 #   - exit 12 (a conflict with the default branch), 16 (the commit changes a
 #     unit's definition) or 17 (the drift check found the workflows and the
 #     map disagree): every unit of the call failed, exit_status the runner's
@@ -418,10 +418,8 @@
 # `finished_at` is when the result was written; the hosted-of-record record's
 # taken_at may not be earlier.
 #
-# Each command's `outcome` says how it ended, as one of six values:
+# Each command's `outcome` says how it ended, as one of five values:
 #   passed            exit 0 inside its limit;
-#   not-run-here      a coverage unit the local runner did not run on this
-#                     host (above); the verdict counts it as no failure;
 #   carried           not run: a fix round's parent passed it at the carry
 #                     base and the round's diff doesn't select it (above);
 #                     the verdict counts it as passed;
@@ -1305,7 +1303,7 @@ EOF
         id=$(jq -r --argjson i "$i" '.invocations[$i].id' "$RUN")
         # A per-platform unit has a line per leg: one failed leg fails it, a
         # passed one with the rest not covered passes it, and a unit with no
-        # leg passed is not run here.
+        # leg passed was not run by the runner on this host.
         unit=$(jq -c --arg id "$id" '[.units[] | objects | select(.id == $id)] as $u
             | if ($u | length) == 0 then null
               elif any($u[]; .outcome == "failed") then {o: "failed", r: ([$u[] | select(.outcome == "failed") | .reason // empty] | join("; "))}
@@ -1320,6 +1318,14 @@ EOF
                 ;;
         esac
         outcome=$(printf '%s' "$unit" | jq -r .o)
+        # A unit the runner could not run on this host runs here as it did
+        # before units went through the runner, so the agent keeps that check;
+        # the runner's reason goes in local_ci.fallback.
+        if [ "$outcome" = not-run-here ]; then
+            printf 'the local runner did not run it on this host: %s\n' "$(printf '%s' "$unit" | jq -r .r)" \
+                > "$SUP_DIR/.unit-$i.fallback"
+            continue
+        fi
         ustatus=0
         [ "$outcome" = failed ] && ustatus=$rc
         unit_record "$i" "$outcome" "$ustatus" "$(printf '%s' "$unit" | jq -c --argjson e "$rc" --argjson r "$lcirec" \

@@ -38,9 +38,7 @@
 #       the launcher is failing, so the state holds for
 #       verification_status: blocked instead of trying again
 #   0   every selected command ran and passed, or was carried from the run a
-#       fix round follows (outcome carried, which counts as passed), or is a
-#       coverage unit the local runner did not run on this host (outcome
-#       not-run-here, which is no failure: hosted CI runs it), or every
+#       fix round follows (outcome carried, which counts as passed), or every
 #       cause found is of a rule below the `block` stage
 #   1   a check failed (outcome failed,        verification/command-failed
 #       including a stop at its limit with a
@@ -414,7 +412,7 @@ LINES=$(jq -r '
         (.commands[]
          | if .not_started then "4\tnot-started\tcommand \(.id) did not start: [\(.argv[0])] is not an executable program\(logpart)"
            elif .runaway then "4\trunaway\tcommand \(.id) [\(argv)] grew past its max_procs and was killed\(logpart)"
-           elif .outcome == "passed" or .outcome == "carried" or .outcome == "not-run-here" then empty
+           elif .outcome == "passed" or .outcome == "carried" then empty
            elif (has("outcome") | not) then
                (if .timed_out then "T\ttimed-out\t\(stopped)"
                 elif .exit_status != 0 then "1\tcommand-failed\tcommand \(.id) [\(argv)] exited \(.exit_status)\(logpart)"

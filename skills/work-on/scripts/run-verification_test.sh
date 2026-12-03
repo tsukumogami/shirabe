@@ -3197,16 +3197,20 @@ grep -q "the stand-in exits 1" "$LCI_LOG" 2>/dev/null \
 [ ! -e "$WORKDIR/cov.rec" ] && pass "lci fail: the unit did not also run in the working tree" \
     || fail "lci fail: the unit ran in the working tree too"
 
-echo "--- coverage units: not run here because of this host"
+echo "--- coverage units: not run by the runner because of this host"
+# The runner can't run the unit here, so it runs in the working tree as it
+# did before units went through the runner, and the agent keeps that check.
 lci_case s-lci-pin 13 '[{"id":"cov","outcome":"not-run","reason":"jq: pinned 1.7, found 1.6"}]'
 expect_rc "lci pin" 0
 expect_no_finding "lci pin"
-expect_record "lci pin" s-lci-pin cov '.outcome == "not-run-here" and (.local_ci.reason | contains("pinned 1.7"))'
-[ ! -e "$WORKDIR/cov.rec" ] && pass "lci pin: a unit not run here is not run in the working tree either" \
-    || fail "lci pin: the unit ran in the working tree"
+expect_record "lci pin" s-lci-pin cov '.outcome == "passed" and (.local_ci.fallback | contains("pinned 1.7"))'
+[ -e "$WORKDIR/cov.rec" ] && pass "lci pin: a unit the runner did not run here runs in the working tree" \
+    || fail "lci pin: the unit did not run in the working tree"
 lci_case s-lci-plat 0 '[{"id":"cov","outcome":"not-covered","reason":"linux-bound: this run is on macos"}]'
 expect_rc "lci not covered" 0
-expect_record "lci not covered" s-lci-plat cov '.outcome == "not-run-here" and (.local_ci.reason | contains("macos"))'
+expect_record "lci not covered" s-lci-plat cov '.outcome == "passed" and (.local_ci.fallback | contains("macos"))'
+[ -e "$WORKDIR/cov.rec" ] && pass "lci not covered: the unit runs in the working tree" \
+    || fail "lci not covered: the unit did not run in the working tree"
 
 echo "--- coverage units: a runner failure about the change"
 for lci_code in 12 16 17; do
