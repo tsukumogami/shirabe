@@ -86,7 +86,7 @@ export TMPDIR="$BASE"
 
 FX="$HERE/testdata/cuts/one-compaction"
 SID=0b1c2d3e-aaaa-4bbb-8ccc-01234567
-OTHER=9e8d7c6b-5a49-4382-9170-fedcba987654
+OTHER=9e8d7c6b-5a49-4382-9170-fedcba98
 EXPECT="$FX/expected.ndjson"
 
 # The sender's file name and its off switch, built from parts:

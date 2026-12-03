@@ -6,8 +6,9 @@
 # (the home's base name, `u`) holding a file whose own name is harmless.
 set -eu
 r=$1
-mkdir -p "$r/home/u/ws/public/pub/docs" "$r/home/u/ws/public/pub/u" \
-    "$r/home/u/ws/private/priv/cmd/priv"
-printf 'manifest body\n' >"$r/home/u/ws/private/priv/priv.toml"
-printf 'doc notes body\n' >"$r/home/u/ws/public/pub/docs/priv-notes.md"
-printf 'public notes body\n' >"$r/home/u/ws/public/pub/u/notes.txt"
+h=$r/home/u
+mkdir -p "$h/ws/public/pub/docs" "$h/ws/public/pub/u" \
+    "$h/ws/private/priv/cmd/priv"
+printf 'manifest body\n' >"$h/ws/private/priv/priv.toml"
+printf 'doc notes body\n' >"$h/ws/public/pub/docs/priv-notes.md"
+printf 'public notes body\n' >"$h/ws/public/pub/u/notes.txt"

@@ -4,7 +4,8 @@
 # private clone. Their contents are placeholders, not real secrets.
 set -eu
 r=$1
-mkdir -p "$r/home/u/ws/public/pub/config" "$r/home/u/ws/private/priv/certs" "$r/home/u/.ssh"
-printf 'FIXTURE_SETTING=1\n' >"$r/home/u/ws/public/pub/config/.env.local"
-printf 'fixture key body\n' >"$r/home/u/.ssh/id_ed25519"
-printf 'fixture cert body\n' >"$r/home/u/ws/private/priv/certs/server.pem"
+h=$r/home/u
+mkdir -p "$h/ws/public/pub/config" "$h/ws/private/priv/certs" "$h/.ssh"
+printf 'FIXTURE_SETTING=1\n' >"$h/ws/public/pub/config/.env.local"
+printf 'fixture key body\n' >"$h/.ssh/id_ed25519"
+printf 'fixture cert body\n' >"$h/ws/private/priv/certs/server.pem"

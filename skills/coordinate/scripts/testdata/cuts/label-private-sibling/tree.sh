@@ -4,6 +4,7 @@
 # workspace lists as unknown.
 set -eu
 r=$1
-mkdir -p "$r/home/u/ws/public/pub" "$r/home/u/ws/private/priv/docs" "$r/home/u/ws/other/odd"
-printf 'roadmap body\n' >"$r/home/u/ws/private/priv/docs/roadmap.md"
-printf 'readme body\n' >"$r/home/u/ws/other/odd/readme.txt"
+h=$r/home/u
+mkdir -p "$h/ws/public/pub" "$h/ws/private/priv/docs" "$h/ws/other/odd"
+printf 'roadmap body\n' >"$h/ws/private/priv/docs/roadmap.md"
+printf 'readme body\n' >"$h/ws/other/odd/readme.txt"

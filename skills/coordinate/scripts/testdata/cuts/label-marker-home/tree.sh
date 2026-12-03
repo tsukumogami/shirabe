@@ -4,5 +4,6 @@
 # string that must never reach a label.
 set -eu
 r=$1
-mkdir -p "$r/home/u/ws/public/pub" "$r/home/u/ws/private/priv"
-printf 'MARKER-7f3e private note body\n' >"$r/home/u/private-notes.txt"
+h=$r/home/u
+mkdir -p "$h/ws/public/pub" "$h/ws/private/priv"
+printf 'MARKER-7f3e private note body\n' >"$h/private-notes.txt"

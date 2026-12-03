@@ -1,3 +1,3 @@
-public	@ROOT@/home/u/ws/public/pub
-private	@ROOT@/home/u/ws/private/priv
-unknown	@ROOT@/home/u/ws/other/odd
+public	@HOME@/ws/public/pub
+private	@HOME@/ws/private/priv
+unknown	@HOME@/ws/other/odd

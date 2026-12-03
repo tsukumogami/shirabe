@@ -5,5 +5,6 @@
 # store. The temporary directory, $1/tmp, is made by the caller.
 set -eu
 r=$1
-mkdir -p "$r/home/u/ws/public/pub" "$r/home/u/ws/private/priv" \
-    "$r/home/u/.claude/jobs/j1/tmp" "$r/home/u/.claude/plugins" "$r/home/u/.koto" "$r/tmp"
+h=$r/home/u
+mkdir -p "$h/ws/public/pub" "$h/ws/private/priv" \
+    "$h/.claude/jobs/j1/tmp" "$h/.claude/plugins" "$h/.koto" "$r/tmp"

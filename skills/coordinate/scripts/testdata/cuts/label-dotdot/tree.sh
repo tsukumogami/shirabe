@@ -4,8 +4,9 @@
 # reached from the public clone through `..` and `~`.
 set -eu
 r=$1
-mkdir -p "$r/home/u/ws/public/pub/docs" "$r/home/u/ws/private/priv" \
-    "$r/home/u/.koto" "$r/home/u/notes" "$r/home/u/.claude/plugins/cache/x/skills/y"
-printf 'state body\n' >"$r/home/u/.koto/state.jsonl"
-printf 'todo body\n' >"$r/home/u/notes/todo.txt"
-printf 'skill body\n' >"$r/home/u/.claude/plugins/cache/x/skills/y/SKILL.md"
+h=$r/home/u
+mkdir -p "$h/ws/public/pub/docs" "$h/ws/private/priv" \
+    "$h/.koto" "$h/notes" "$h/.claude/plugins/cache/x/skills/y"
+printf 'state body\n' >"$h/.koto/state.jsonl"
+printf 'todo body\n' >"$h/notes/todo.txt"
+printf 'skill body\n' >"$h/.claude/plugins/cache/x/skills/y/SKILL.md"

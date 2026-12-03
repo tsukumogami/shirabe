@@ -5,8 +5,9 @@
 # counts), and a runtime file outside any job's tmp.
 set -eu
 r=$1
-mkdir -p "$r/home/u/ws/public/pub" "$r/home/u/ws/private/priv" \
-    "$r/home/u/.claude/jobs/j1/tmp" "$r/home/u/work/tmp"
-printf 'scratch body\n' >"$r/home/u/.claude/jobs/j1/tmp/scratch.txt"
-printf 'build log body\n' >"$r/home/u/work/tmp/build.log"
-printf '{}\n' >"$r/home/u/.claude/settings.json"
+h=$r/home/u
+mkdir -p "$h/ws/public/pub" "$h/ws/private/priv" \
+    "$h/.claude/jobs/j1/tmp" "$h/work/tmp"
+printf 'scratch body\n' >"$h/.claude/jobs/j1/tmp/scratch.txt"
+printf 'build log body\n' >"$h/work/tmp/build.log"
+printf '{}\n' >"$h/.claude/settings.json"

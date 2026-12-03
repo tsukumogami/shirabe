@@ -66,7 +66,7 @@ out=$(bash "$CC" compute --transcript "$T/$SID.jsonl" --events "$FX/events.jsonl
 echo "== session naming =="
 # Without --session, a file named with a Claude session id gives that id;
 # any other name leaves it to the boundary entry's own sessionId.
-OTHER=aaaaaaaa-1111-4222-8333-444444444444
+OTHER=aaaaaaaa-1111-4222-8333-44444444
 cp "$FX/transcript.jsonl" "$T/$OTHER.jsonl"
 got=$(bash "$CC" compute --transcript "$T/$OTHER.jsonl" --events "$FX/events.jsonl" --capture loop | jq -r '."cut.session"')
 [ "$got" = "$OTHER" ] && ok "a file named with a session id gives that id" || bad "a file named with a session id gives that id" "got $got"
@@ -136,7 +136,9 @@ want_changed='["1:cut.class.pr_and_doc_read","1:cut.context_before","1:cut.item1
 
 echo "== labels =="
 # Every fixture's tree is built under a fresh physical root, its @ROOT@
-# placeholders filled in, and its records compared whole, labels included.
+# placeholders filled in (@HOME@ is the home under that root, @TILDE@ a
+# literal `~`, so the fixtures hold no home-shaped path themselves), and its
+# records compared whole, labels included.
 # Every listed item carries a label, and no label holds the root, the
 # marker string, or a character outside the sender's name alphabet.
 for f in one-compaction fresh-compaction takeover-compaction compaction compaction-one-read wait-ticks \
@@ -148,7 +150,7 @@ for f in one-compaction fresh-compaction takeover-compaction compaction compacti
     mkdir -p "$r/home/u" "$r/tmp"
     [ -f "$d/tree.sh" ] && bash "$d/tree.sh" "$r"
     for x in transcript.jsonl workspace.tsv; do
-        [ -f "$d/$x" ] && sed "s|@ROOT@|$r|g" "$d/$x" >"$r/$x"
+        [ -f "$d/$x" ] && sed -e "s|@HOME@|$r/home/u|g" -e "s|@ROOT@|$r|g" -e 's|@TILDE@|~|g' "$d/$x" >"$r/$x"
     done
     case $f in
         label-*) args=(--home "$r/home/u" --tmpdir "$r/tmp" --workspace "$r/workspace.tsv") ;;

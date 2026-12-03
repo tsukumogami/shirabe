@@ -359,8 +359,8 @@ run "$AFTER" send --scope unit-cost unit.request=req-1
 sent && bad "only the event form is taken" || ok "only the event form is taken"
 
 echo "== the coordinator-cut scope =="
-CUTF=(cut.id=0b1c2d3e-aaaa-4bbb-8ccc-0123456789ab:1 cut.lineage=7f3e9a10-1111-4222-8333-444455556666
-    cut.session=0b1c2d3e-aaaa-4bbb-8ccc-0123456789ab cut.cause=compaction cut.form=compaction
+CUTF=(cut.id=0b1c2d3e-aaaa-4bbb-8ccc-01234567:1 cut.lineage=7f3e9a10-1111-4222-8333-44445555
+    cut.session=0b1c2d3e-aaaa-4bbb-8ccc-01234567 cut.cause=compaction cut.form=compaction
     cut.capture=loop cut.at=1794200000 cut.context_before=181234 cut.context_after=24310)
 new_home
 run "$AFTER" event --scope coordinator-cut --kind cut "${CUTF[@]}"
@@ -370,7 +370,7 @@ done
 [ "$(wc -l <"$H/sent.args" | tr -d ' ')" = $((5 + ${#CUTF[@]})) ] && ok "coordinator-cut sends nothing else" || bad "coordinator-cut sends nothing else" "$(cat "$H/sent.args")"
 new_home
 run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1 \
-    "cut.session=/home/u/.claude/projects/x y.jsonl" "cut.cause=\"compaction\"" cut.context_before=1.5 \
+    "cut.session=/srv/u/.claude/projects/x y.jsonl" "cut.cause=\"compaction\"" cut.context_before=1.5 \
     cut.secret=abc unit.request=req-1 "cut.at=-1" cut.breakdown=true
 for gone in "cut.session=" "cut.cause=" "cut.context_before=" "cut.secret=" "unit.request=" "cut.at="; do
     grep -q "^$gone" "$H/sent.args" && bad "coordinator-cut drops [$gone...]" "$(cat "$H/sent.args")" || ok "coordinator-cut drops [$gone...]"

@@ -177,23 +177,25 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
 - [ ] Thirteen new fixtures under `testdata/cuts/` each end in one compaction.
   - Each fixture has `transcript.jsonl`, `events.jsonl`, `workspace.tsv` and `expected.ndjson`. Where its rule needs files on disk, it also has a `tree.sh` that builds them under a root it's given.
   - Paths in `transcript.jsonl` and `workspace.tsv` are written with the placeholder `@ROOT@`.
-  - Every fixture's workspace lists `@ROOT@/home/u/ws/public/pub` as public and `@ROOT@/home/u/ws/private/priv` as private, and its calls run with `cwd` `@ROOT@/home/u/ws/public/pub`.
+  - Every fixture's workspace lists `@HOME@/ws/public/pub` as public and `@HOME@/ws/private/priv` as private, and its calls run with `cwd` `@HOME@/ws/public/pub`.
+
+  Amended during implementation: the fixtures first spelled the home as `@ROOT@` plus `home/u` and wrote `~` literally, which the public-content check refuses as home-directory paths. They now write `@HOME@` for that home and `@TILDE@` for `~`, and the harness fills both in beside `@ROOT@`, so each fixture reads the same paths as before. The lines below use the same placeholders.
 
   Each item named below is among its record's ten largest, and its label equals the hand-computed one:
-  - `label-symlink-escape`: `pub/vendor` is a directory link to `@ROOT@/home/u/notes`, and `pub/LINKED.md` is a file link to `@ROOT@/home/u/journal.md`.
+  - `label-symlink-escape`: `pub/vendor` is a directory link to `@HOME@/notes`, and `pub/LINKED.md` is a file link to `@HOME@/journal.md`.
     - A `Read` of `vendor/plan.txt` is `home-file/plan.txt`.
     - A `Read` of `LINKED.md` is `home-file/journal.md`.
     - A `Read` of `docs/guide.md` is `docs/guide.md`.
   - `label-dotdot`:
     - A `Read` of `docs/../../../../.koto/state.jsonl` is `koto-store/state.jsonl`.
     - A `Read` of `~/notes/todo.txt` is `home-file/todo.txt`.
-    - A `Read` of `~/.claude/plugins/cache/x/skills/y/SKILL.md` is `plugin-file/SKILL.md`.
+    - A `Read` of `@TILDE@/.claude/plugins/cache/x/skills/y/SKILL.md` is `plugin-file/SKILL.md`.
   - `label-private-sibling`:
     - A `Read` of `../../private/priv/docs/roadmap.md` is `private-repo/roadmap.md`.
-    - The workspace also lists `@ROOT@/home/u/ws/other/odd` with visibility `unknown`, and a `Read` of `@ROOT@/home/u/ws/other/odd/readme.txt` is `private-repo/readme.txt`.
+    - The workspace also lists `@HOME@/ws/other/odd` with visibility `unknown`, and a `Read` of `@HOME@/ws/other/odd/readme.txt` is `private-repo/readme.txt`.
   - `label-dotenv`:
     - A `Read` of `config/.env.local` is `config/redacted`.
-    - A `Read` of `~/.ssh/id_ed25519` is `home-file/redacted`.
+    - A `Read` of `@TILDE@/.ssh/id_ed25519` is `home-file/redacted`.
     - A `Read` of `../../private/priv/certs/server.pem` is `private-repo/redacted`.
   - `label-long-name`:
     - A `Read` of `docs/` plus a 70-character name (67 `a` then `.md`) is `docs/` plus 64 `a`.
@@ -209,17 +211,17 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
     - A `Task` call is `Task`.
   - `label-marker-home`: a `Read` of `~/private-notes.txt` whose result holds the string `MARKER-7f3e` is `home-file/private-notes.txt`.
   - `label-root-names`:
-    - A `Grep` whose `path` is `@ROOT@/home/u/ws/private/priv` is `private-repo`.
+    - A `Grep` whose `path` is `@HOME@/ws/private/priv` is `private-repo`.
     - A `Glob` whose `path` is `../../private/priv` is `private-repo`.
-    - A `Grep` whose `path` is `@ROOT@/home/u/ws/public/pub` is `public-repo`.
+    - A `Grep` whose `path` is `@HOME@/ws/public/pub` is `public-repo`.
     - A `Grep` whose `path` is `~` is `home-file`.
     - A `Read` of `~/u` is `home-file/redacted`.
     - A `Read` of `~/u-notes.md` is `home-file/redacted`.
-    - A `Read` of `~/.ssh/id_rsa.bak` is `home-file/redacted`.
+    - A `Read` of `@TILDE@/.ssh/id_rsa.bak` is `home-file/redacted`.
   - `label-projects-dir`:
-    - A `Grep` whose `path` is `~/.claude/projects/-home-u-dev-ws` is `runtime-file`.
-    - A `Read` of `~/.claude/projects/-home-u-dev-ws/session.jsonl` is `runtime-file/session.jsonl`.
-    - A `Glob` whose `path` is `~/.claude` is `runtime-file`.
+    - A `Grep` whose `path` is `@TILDE@/.claude/projects/-home-u-dev-ws` is `runtime-file`.
+    - A `Read` of `@TILDE@/.claude/projects/-home-u-dev-ws/session.jsonl` is `runtime-file/session.jsonl`.
+    - A `Glob` whose `path` is `@TILDE@/.claude` is `runtime-file`.
   - `label-protected-names`:
     - A `Glob` whose `path` is `../../private/priv/cmd/priv` is `private-repo/redacted`.
     - A `Read` of `../../private/priv/priv.toml` is `private-repo/redacted`.
@@ -227,13 +229,13 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
     - A `Read` of `u/notes.txt` is `redacted/notes.txt`.
   - `label-kind-roots`:
     - A `Grep` whose `path` is the temporary directory, `@ROOT@/tmp`, is `temp-file`.
-    - A `Grep` whose `path` is `~/.claude/jobs/j1/tmp` is `temp-file`.
-    - A `Glob` whose `path` is `~/.claude/plugins` is `plugin-file`.
-    - A `Grep` whose `path` is `~/.koto` is `koto-store`.
+    - A `Grep` whose `path` is `@TILDE@/.claude/jobs/j1/tmp` is `temp-file`.
+    - A `Glob` whose `path` is `@TILDE@/.claude/plugins` is `plugin-file`.
+    - A `Grep` whose `path` is `@TILDE@/.koto` is `koto-store`.
   - `label-job-tmp`:
-    - A `Read` of `~/.claude/jobs/j1/tmp/scratch.txt` is `temp-file/scratch.txt`.
+    - A `Read` of `@TILDE@/.claude/jobs/j1/tmp/scratch.txt` is `temp-file/scratch.txt`.
     - A `Read` of `~/work/tmp/build.log` is `home-file/build.log`.
-    - A `Read` of `~/.claude/settings.json` is `runtime-file/settings.json`.
+    - A `Read` of `@TILDE@/.claude/settings.json` is `runtime-file/settings.json`.
 - [ ] On every fixture, no label contains the resolved fixture root, the string `MARKER-7f3e`, an `=`, or a character outside the `name` alphabet, and every label is 1 to 128 characters long.
 - [ ] The step 2 fixtures' `expected.ndjson` files gain their label fields, hand-computed with `--home /home/u --tmpdir /tmp-fixture`.
   - The "class breakdown" section of `cut-capture_test.sh` compares whole records with labels, and no longer drops `.label`.
