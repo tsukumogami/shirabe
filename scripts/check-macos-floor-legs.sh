@@ -90,9 +90,14 @@
 # called workflow's jobs, with an input-driven runner taking what the caller
 # passes or the input's default. A reusable workflow in another repository
 # can't be read here, so it passes only when LINUX_ONLY_CALLS lists its whole
-# uses string. A call whose with: names macOS can run on it. Any other
-# expression, and any runner that can't be read, fails: an unread runner is
-# not known to stay off macOS.
+# uses string. A call whose with: names macOS can run on it. A runner reads as
+# off macOS only when a label pins another OS (ubuntu-*, windows-*, linux), so
+# [self-hosted, arm64] fails. Any other expression, a strategy or matrix given
+# as one, and any runner that can't be read, fails: an unread runner is not
+# known to stay off macOS. A matrix shape, and the exception, hold only when
+# no include entry sets os, since such an entry adds a combination of its
+# own. Every shape tests the event against 'pull_request', so in a workflow
+# that runs on pull_request_target none holds and every job's runner is read.
 #
 # Not suite runs, so not checked: `bash -c`, and an installer piped into
 # `| bash`.
@@ -291,8 +296,8 @@ PR_TYPES = ["opened", "synchronize", "reopened", "ready_for_review"]
 def macos_only_condition(job):
     """The job-level condition when the job is in the macOS-only shape
     (runs-on macos-latest, no os in its matrix), else None."""
-    matrix = (job.get("strategy") or {}).get("matrix")
-    if isinstance(matrix, dict) and "os" in matrix:
+    matrix = matrix_of(job)
+    if not isinstance(matrix, (dict, type(None))) or (isinstance(matrix, dict) and "os" in matrix):
         return None
     if job.get("runs-on") != MACOS_ONLY_RUNNER:
         return None
@@ -339,6 +344,14 @@ def pull_request_trigger(wf):
     return False, None
 
 
+def triggers(wf, event):
+    """Whether the workflow runs on the event, in any form `on:` takes."""
+    on = wf.get("on")
+    if isinstance(on, str):
+        return on == event
+    return isinstance(on, (list, dict)) and event in on
+
+
 # -- which runners a job can take ---------------------------------------------
 # A pull request runs Linux only, so every job of a workflow a pull request
 # starts is read for the runners it can take, whether or not it runs a suite.
@@ -373,27 +386,56 @@ def names_macos(value):
     return "macos" in json.dumps(value).lower()
 
 
-def labels_of(value, where):
-    """The runner labels a runs-on value or matrix entry names. An
-    expression that names macOS can take it; any other is unread."""
-    if isinstance(value, str):
-        if "${{" in value and not names_macos(value):
-            raise Unresolved(f"{where} is the expression {value}")
-        return [value]
-    if isinstance(value, list) and value:
-        return [label for item in value for label in labels_of(item, where)]
+# A runner reads as off macOS only when one of its labels pins another OS. A
+# label list with none ([self-hosted, arm64]) can land on a macOS runner.
+PINS_OTHER_OS = re.compile(r"^(?:ubuntu-.*|windows-.*|linux)$", re.I)
+
+
+def runner_of(value, where):
+    """One runner: the labels a runs-on value or a matrix value names, all of
+    which the runner must carry. An expression that names macOS can take it;
+    any other is unread."""
     if isinstance(value, dict) and "labels" in value:
-        return labels_of(value["labels"], where)
+        return runner_of(value["labels"], where)
     if isinstance(value, dict):
         raise Unresolved(f"{where} names a runner group with no labels")
-    raise Unresolved(f"{where} names no runner")
+    labels = value if isinstance(value, list) else [value]
+    if not labels or value is None:
+        raise Unresolved(f"{where} names no runner")
+    for item in labels:
+        if not isinstance(item, (str, int, float)):
+            raise Unresolved(f"{where} has the label {json.dumps(item)}")
+        if "${{" in str(item) and not names_macos(item):
+            raise Unresolved(f"{where} is the expression {item}")
+    return [str(item) for item in labels]
+
+
+def matrix_of(job):
+    """The job's matrix: a dict, None, or the expression that gives it."""
+    strategy = job.get("strategy")
+    if strategy is None:
+        return None
+    if not isinstance(strategy, dict):
+        return strategy
+    return strategy.get("matrix")
+
+
+def include_sets_os(matrix):
+    """Whether the matrix's include can add an os value of its own: an entry
+    that sets os makes a new combination, macOS included."""
+    include = matrix.get("include") if isinstance(matrix, dict) else None
+    if include is None:
+        return False
+    if not isinstance(include, list):
+        return True
+    return any(not isinstance(entry, dict) or "os" in entry for entry in include)
 
 
 def matrix_values(job, key):
     """Every value matrix.<key> can take, the include entries' among them."""
-    matrix = (job.get("strategy") or {}).get("matrix")
+    matrix = matrix_of(job)
     if not isinstance(matrix, dict):
-        raise Unresolved(f"its matrix is the expression {matrix}")
+        raise Unresolved(f"its matrix or strategy is the expression {json.dumps(matrix)}")
     values = []
     base = matrix.get(key)
     if base is not None:
@@ -430,14 +472,14 @@ def input_value(name, call):
     return value
 
 
-def called_labels(job, caller_path, depth):
+def called_runners(job, caller_path, depth):
     """The runners a reusable workflow call can take."""
     uses = str(job.get("uses"))
     passed = job.get("with") or {}
     if names_macos(passed):
-        return ["macos, named in with:"]
+        return [["macos, named in with:"]]
     if uses in LINUX_ONLY_CALLS:
-        return ["ubuntu-latest"]
+        return [["ubuntu-latest"]]
     if not uses.startswith(LOCAL_CALL) or "@" in uses:
         raise Unresolved(
             f"it calls {uses}, a workflow outside this repository that is not in "
@@ -455,17 +497,18 @@ def called_labels(job, caller_path, depth):
     on = callee.get("on")
     declared = (on.get("workflow_call") or {}).get("inputs") if isinstance(on, dict) else None
     call = (passed, declared or {})
-    labels = []
+    runners = []
     for callee_job in (callee.get("jobs") or {}).values():
         if isinstance(callee_job, dict):
-            labels.extend(runner_labels(callee_job, callee_path, call, depth + 1))
-    return labels
+            runners.extend(job_runners(callee_job, callee_path, call, depth + 1))
+    return runners
 
 
-def runner_labels(job, job_path, call=None, depth=0):
-    """Every runner label the job can take; Unresolved when it can't be read."""
+def job_runners(job, job_path, call=None, depth=0):
+    """Every runner the job can take, each a list of labels; Unresolved when
+    it can't be read."""
     if "uses" in job:
-        return called_labels(job, job_path, depth)
+        return called_runners(job, job_path, depth)
     runs_on = job.get("runs-on")
     whole = WHOLE_EXPR.match(runs_on) if isinstance(runs_on, str) else None
     if whole:
@@ -473,19 +516,33 @@ def runner_labels(job, job_path, call=None, depth=0):
         from_matrix = MATRIX_REF.match(inner)
         if from_matrix:
             key = from_matrix.group(1)
-            return labels_of(matrix_values(job, key), f"matrix.{key}")
+            return [runner_of(value, f"matrix.{key}") for value in matrix_values(job, key)]
         from_input = INPUT_RUNNER.match(inner)
         if from_input and call is not None:
             name = from_input.group("a") or from_input.group("b")
-            return labels_of(input_value(name, call), f"input {name}")
-    return labels_of(runs_on, "runs-on")
+            return [runner_of(input_value(name, call), f"input {name}")]
+    return [runner_of(runs_on, "runs-on")]
+
+
+def can_take_macos(job, job_path):
+    """Whether one of the job's runners can be macOS; Unresolved when a
+    runner can't be read or pins no OS."""
+    runners = job_runners(job, job_path)
+    if any("macos" in label.lower() for runner in runners for label in runner):
+        return True
+    for runner in runners:
+        if not any(PINS_OTHER_OS.match(label) for label in runner):
+            raise Unresolved(
+                f"its runner [{', '.join(runner)}] pins no OS (ubuntu-*, windows-* or "
+                "linux), so it can land on a macOS runner")
+    return False
 
 violations = []
 suite_jobs = []  # the macOS jobs that run floor scripts
 for job_name, job in (wf.get("jobs") or {}).items():
     if not isinstance(job, dict):
         continue
-    where = json.dumps([job.get("runs-on"), (job.get("strategy") or {}).get("matrix")]).lower()
+    where = json.dumps([job.get("runs-on"), matrix_of(job)]).lower()
     if "macos" not in where:
         continue
     runs_suites = False
@@ -602,22 +659,30 @@ if on_pull_request:
     pr_macos_jobs = 0  # the exception: jobs with a macOS leg on a ready pull request
     # Every job, not only the ones that run a suite: a pull request runs
     # Linux only.
+    # Every accepted shape tests github.event_name against 'pull_request', so
+    # on a pull_request_target run each one keeps macOS: there, no shape and
+    # no exception counts, and every job's runner is read.
+    shapes_hold = not triggers(wf, "pull_request_target")
     for job_name, job in (wf.get("jobs") or {}).items():
         if not isinstance(job, dict):
             continue
-        matrix = (job.get("strategy") or {}).get("matrix")
+        matrix = matrix_of(job)
         os_expr = matrix.get("os") if isinstance(matrix, dict) else None
-        from_matrix = job.get("runs-on") == "${{ matrix.os }}"
+        # An include entry that sets os adds a combination of its own, so a
+        # matrix shape holds only with no such entry.
+        from_matrix = (job.get("runs-on") == "${{ matrix.os }}"
+                       and not include_sets_os(matrix))
         alone = macos_only_condition(job)
-        if from_matrix and os_expr in (PUSH_ONLY_MATRIX, FLOOR_ONLY_MATRIX):
+        if shapes_hold and from_matrix and os_expr in (PUSH_ONLY_MATRIX, FLOOR_ONLY_MATRIX):
             continue
-        if alone in (PUSH_ONLY_IF, FLOOR_ONLY_IF):
+        if shapes_hold and alone in (PUSH_ONLY_IF, FLOOR_ONLY_IF):
             continue
-        if from_matrix and os_expr == SKILL_GATE_MATRIX and skill_gate_exception(job_name, job):
+        if (shapes_hold and from_matrix and os_expr == SKILL_GATE_MATRIX
+                and skill_gate_exception(job_name, job)):
             pr_macos_jobs += 1
             continue
         try:
-            macos = any("macos" in str(runner).lower() for runner in runner_labels(job, wf_path))
+            macos = can_take_macos(job, wf_path)
         except Unresolved as unread:
             draft_problems.append(
                 f"{label}: pull request: job {job_name}: can't tell whether its runner can be "

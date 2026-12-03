@@ -568,6 +568,94 @@ else
     fi
 fi
 
+# Every accepted shape tests the event against 'pull_request', so on a
+# pull_request_target run none of them drops macOS.
+sed 's/^  pull_request:$/  pull_request_target:/' "$MO" >"$T/target-macos-only.yml"
+if ! grep -qx '  pull_request_target:' "$T/target-macos-only.yml"; then
+    fail "target-macos-only workflow: the sed did not change the trigger"
+else
+    lint "$T/target-macos-only.yml"
+    if [ "$RC" -eq 1 ] && has "target-macos-only.yml: pull request: job test can run shell suites on macOS"; then
+        pass "the push-only condition on a pull_request_target workflow fails"
+    else
+        fail "target-macos-only workflow (rc=$RC): $OUT"
+    fi
+fi
+
+sed 's/^  pull_request:$/  pull_request_target:/' "$FIXTURES/push-only.yml" >"$T/target-push-only.yml"
+if ! grep -qx '  pull_request_target:' "$T/target-push-only.yml"; then
+    fail "target-push-only workflow: the sed did not change the trigger"
+else
+    lint "$T/target-push-only.yml"
+    if [ "$RC" -eq 1 ] && has "target-push-only.yml: pull request: job test can run shell suites on macOS"; then
+        pass "the push-only matrix on a pull_request_target workflow fails"
+    else
+        fail "target-push-only workflow (rc=$RC): $OUT"
+    fi
+fi
+
+# An include entry that sets os adds a macOS combination to an accepted
+# matrix, on every pull request.
+awk '{ print } /^        os: / { print "        include:"; print "          - os: macos-latest" }' \
+    "$FIXTURES/push-only.yml" >"$T/push-only-include.yml"
+if ! grep -qF -- "- os: macos-latest" "$T/push-only-include.yml"; then
+    fail "push-only-include workflow: the awk did not add the include"
+else
+    lint "$T/push-only-include.yml"
+    if [ "$RC" -eq 1 ] && has "push-only-include.yml: pull request: job test can run shell suites on macOS"; then
+        pass "the push-only matrix with an include that sets os to macOS fails"
+    else
+        fail "push-only-include workflow (rc=$RC): $OUT"
+    fi
+fi
+
+mkdir -p "$T/include-gate"
+awk '{ print } /^        os: / { print "        include:"; print "          - os: macos-latest" }' \
+    "$SKILL_GATE" >"$T/include-gate/check-skill-gate.yml"
+if ! grep -qF -- "- os: macos-latest" "$T/include-gate/check-skill-gate.yml"; then
+    fail "include-gate workflow: the awk did not add the include"
+else
+    lint "$T/include-gate/check-skill-gate.yml"
+    if [ "$RC" -eq 1 ] && has "pull request: job skill-gate-suites can run shell suites on macOS"; then
+        pass "the skill-gate exception with an include that sets os to macOS fails"
+    else
+        fail "include-gate workflow (rc=$RC): $OUT"
+    fi
+fi
+
+# A label list that pins no OS can land on a macOS runner; one that pins
+# Linux can't.
+sed 's/^    runs-on: macos-latest$/    runs-on: [self-hosted, arm64]/' "$FIXTURES/pr-macos-no-suite.yml" >"$T/pr-no-os-label.yml"
+if ! grep -qF "[self-hosted, arm64]" "$T/pr-no-os-label.yml"; then
+    fail "pr-no-os-label workflow: the sed did not set the labels"
+else
+    lint "$T/pr-no-os-label.yml"
+    if [ "$RC" -eq 1 ] \
+        && has "pr-no-os-label.yml: pull request: job build: can't tell whether its runner can be macOS" \
+        && has "pins no OS"; then
+        pass "a pull request job on a label list that pins no OS fails"
+    else
+        fail "pr-no-os-label workflow (rc=$RC): $OUT"
+    fi
+fi
+
+sed 's/^    runs-on: macos-latest$/    runs-on: [self-hosted, linux, x64]/' "$FIXTURES/pr-macos-no-suite.yml" >"$T/pr-linux-label.yml"
+lint "$T/pr-linux-label.yml"
+if grep -qF "[self-hosted, linux, x64]" "$T/pr-linux-label.yml" && [ "$RC" -eq 0 ]; then
+    pass "a pull request job on a label list that pins Linux passes"
+else
+    fail "pr-linux-label workflow (rc=$RC): $OUT"
+fi
+
+lint "$FIXTURES/pr-strategy-expression.yml"
+if [ "$RC" -eq 1 ] \
+    && has "pr-strategy-expression.yml: pull request: job build: can't tell whether its runner can be macOS" \
+    && ! has "Traceback"; then
+    pass "a pull request job whose strategy is an expression fails with a message, not a crash"
+else
+    fail "pr-strategy-expression fixture (rc=$RC): $OUT"
+fi
+
 lint "$FIXTURES/clean.yml" "$FIXTURES/plain-bash.yml"
 if [ "$RC" -eq 1 ] && has "plain-bash.yml" && ! has "clean.yml:"; then
     pass "several workflows at once: only the failing one is named"
