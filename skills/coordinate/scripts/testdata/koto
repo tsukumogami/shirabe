@@ -10,9 +10,12 @@
 # makes it a request this host's store doesn't hold (koto's exit 2). Every
 # call is appended to $KOTO_STORE/calls.
 #
-# Served: `session dir S`, `session list` (a JSON array of {id,
+# Served: `version` (`koto <v>`, v the plugin's koto minimum as
+# scripts/assert-koto-floor.sh --print-floor prints it, or KOTO_STUB_VERSION
+# when set), `session dir S`, `session list` (a JSON array of {id,
 # parent_workflow} for every session directory; parent_workflow is null unless
-# the directory holds a .parent file), `status S` ({name, is_terminal}; the
+# the directory holds a .parent file, and created_at and session_id are added
+# from a .created_at or .session_id file there), `status S` ({name, is_terminal}; the
 # session is terminal when its directory holds a .terminal file; exit 1 for a
 # session that doesn't exist), `context add S K [--from-file F]` (stdin
 # without --from-file), `context get S K`, `context exists S K` (exit 1 when
@@ -59,6 +62,11 @@ case "${1:-} ${2:-}" in
         done ;;
 esac
 case "${1:-} ${2:-}" in
+    "version ")
+        v=${KOTO_STUB_VERSION:-}
+        [ -n "$v" ] || v=$(env -u KOTO_FLOOR bash "$(dirname "$0")/../../../../scripts/assert-koto-floor.sh" --print-floor) || exit 1
+        printf 'koto %s (stand-in)\n' "$v"
+        ;;
     "session dir")
         # A session real koto holds context for always has its directory;
         # one the stand-in holds context for gets it here, so the record's
@@ -72,7 +80,10 @@ case "${1:-} ${2:-}" in
             id=$(basename "$d")
             parent=null
             [ -f "$d/.parent" ] && parent=$(jq -Rs 'rtrimstr("\n")' < "$d/.parent")
-            jq -nc --arg id "$id" --argjson p "$parent" '{id: $id, parent_workflow: $p}'
+            extra='{}'
+            [ -f "$d/.created_at" ] && extra=$(jq -Rsc --argjson x "$extra" '$x + {created_at: rtrimstr("\n")}' < "$d/.created_at")
+            [ -f "$d/.session_id" ] && extra=$(jq -Rsc --argjson x "$extra" '$x + {session_id: rtrimstr("\n")}' < "$d/.session_id")
+            jq -nc --arg id "$id" --argjson p "$parent" --argjson x "$extra" '{id: $id, parent_workflow: $p} + $x'
         done | jq -s -c '.'
         ;;
     "status "*)

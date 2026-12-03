@@ -891,8 +891,11 @@ echo "== a decision Source: the owner's verified standing answer, read through t
 # 000000000010 Yes a later answer replaced, 000000000012 Yes an asserted
 # reversal names, and manager-a 000000000014 Yes given in a manager;
 # director-a 000000000011 Yes to a standing question stored before options
-# carried a rule; and director-a 000000000013, a session's settle.
+# carried a rule; and director-a 000000000013, a session's settle, which the
+# writer ($SR, a session the stand-in lists, with no dispatched-by link and
+# no continues link) reaches by no request leg.
 mkdir -p "$KOTO_STORE/decisions" && cp -R "$SD/cited/." "$KOTO_STORE/decisions/"
+mkdir -p "$KOTO_STORE/sessions/$SR"
 RULE_YES="Merge nothing after Friday noon."
 rule_case "a decision citing the owner's verified answer to an unmarked question is refused, 65, as inferred" 65 \
     "refused: standing.s4: the Source cites a decision that reads inferred, not owner-said" \
@@ -905,7 +908,7 @@ rule_case "  ... naming koto's own why for it" 65 "(koto can't read the decision
 # Only the chosen option's rule is the owner's word, and only while koto
 # reads the answer in effect and governing.
 rule_case "the owner's No to the marked question is refused, 65: the option sets no rule" 65 \
-    "reads inferred, not owner-said; only the owner's verified answer to a question marked standing, choosing an option whose rule the What says, is cited, so write the row as inferred (the option the owner chose sets no rule)" \
+    "reads inferred, not owner-said or dispatcher-said (the option the owner chose sets no rule); only the owner's verified answer to a question marked standing, choosing an option whose rule the What says, or a session's decision a request leg of this run reaches, is cited, so write the row as inferred" \
     --standing rule --what "$RULE_YES" --source "decision director-a 000000000006"
 rule_case "  ... and so is the owner's Yes to a standing question whose option stores no rule" 65 "(the option the owner chose sets no rule)" \
     --standing rule --what "From now on, the lane that lands a change writes its release note." --source "decision director-a 000000000011"
@@ -918,12 +921,12 @@ rule_case "  ... one koto no longer counts" 65 "(the answer no longer governs it
 rule_case "  ... one a later answer replaced" 65 "(the answer no longer governs its question" \
     --standing rule --what "$RULE_YES" --source "decision director-a 000000000010"
 rule_case "  ... one a verified reversal reversed, as no longer in effect" 65 \
-    "the Source cites the owner's answer koto reads reversed, no longer in effect" \
+    "the Source cites a decision that reads owner-said, but koto reads it reversed, not in effect" \
     --standing rule --what "$RULE_YES" --source "decision director-a 000000000007"
-rule_case "  ... and one an asserted reversal names" 65 "the Source cites the owner's answer koto reads reversed, no longer in effect" \
+rule_case "  ... and one an asserted reversal names" 65 "the Source cites a decision that reads owner-said, but koto reads it reversed, not in effect" \
     --standing rule --what "$RULE_YES" --source "decision director-a 000000000012"
-rule_case "a session's settle noting the owner is refused, 65, as a session's decision" 65 \
-    "reads unreadable, not owner-said; only the owner's verified answer to a question marked standing, choosing an option whose rule the What says, is cited, so write the row as inferred (a session's decision, not a person's" \
+rule_case "a session's settle noting the owner is refused, 65, as a session's decision no leg reaches" 65 \
+    "reads inferred, not owner-said or dispatcher-said (no request leg of the writer reaches director-a:" \
     --standing rule --what "Use SQLite for the build cache." --source "decision director-a 000000000013"
 bash "$RS" "${W[@]}" --standing rule --what "$RULE_YES" --source "decision director-a 000000000004" >/dev/null 2>"$T/err"
 eq "a decision citing the owner's verified Yes to a question marked standing, its What the option's rule, is written" "0 s4 decision director-a 000000000004" \
@@ -947,7 +950,7 @@ echo "== decision rows read one way everywhere: --rules, --counts, the caps and 
 # Rows citing what the writer refuses, put in the record as a record written
 # before these checks could hold them: s6 the owner's No (inferred), s7 the
 # reversed Yes (owner-said, superseded), s8 the Yes an asserted reversal
-# names, s9 a session's settle (unreadable), s10 a decision koto doesn't hold
+# names, s9 a session's settle (inferred: no leg reaches it), s10 a decision koto doesn't hold
 # (unreadable), beside s4 and s5, the owner's Yes in director and in manager.
 jq -c --arg w "$RULE_YES" '. + [
     ("director-a 000000000006", "director-a 000000000007", "director-a 000000000012", "director-a 000000000013", "manager-a 000000000099")
@@ -960,13 +963,13 @@ eq "--rules reads each cited decision once, across two sessions" \
     "0 decisions show director-a 000000000004|decisions show director-a 000000000006|decisions show director-a 000000000007|decisions show director-a 000000000012|decisions show director-a 000000000013|decisions show manager-a 000000000014|decisions show manager-a 000000000099" \
     "$? $(grep '^decisions show' "$KOTO_STORE/calls" | LC_ALL=C sort | tr '\n' '|' | sed 's/|$//')"
 eq "  ... each row's class, status and confirm" \
-    "s4 owner-said in-force false|s5 owner-said in-force false|s6 inferred unconfirmed true|s7 owner-said superseded false|s8 owner-said in-force false|s9 unreadable unreadable false|s10 unreadable unreadable false" \
+    "s4 owner-said in-force false|s5 owner-said in-force false|s6 inferred unconfirmed true|s7 owner-said superseded false|s8 owner-said in-force false|s9 inferred unconfirmed true|s10 unreadable unreadable false" \
     "$(jq -r '"\(.standing) \(.class) \(.status) \(.confirm)"' "$T/cited-all.out" | tr '\n' '|' | sed 's/|$//')"
 eq "  ... the superseded and the asserted rows their reversal, the others none" \
     "s4 null|s5 null|s6 null|s7 verified Friday merges are fine again.|s8 asserted A relayed note says Friday merges are fine.|s9 null|s10 null" \
     "$(jq -r '"\(.standing) \(if .reversal == null then "null" else "\(.reversal.standing) \(.reversal.reason)" end)"' "$T/cited-all.out" | tr '\n' '|' | sed 's/|$//')"
-eq "  ... and why tells the session's decision from the one koto can't read" \
-    "s6 the option the owner chose sets no rule|s9 a session's decision, not a person's: no session's decision is the owner's word|s10 koto can't read the decision: koto exited 2 (decisions show)" \
+eq "  ... and why tells the session's decision no leg reaches from the one koto can't read" \
+    "s6 the option the owner chose sets no rule|s9 no request leg of the writer reaches director-a: it is neither a leg's target nor a later member of one's run through koto's supersede fence|s10 koto can't read the decision: koto exited 2 (decisions show)" \
     "$(jq -r 'select(.why != null) | "\(.standing) \(.why)"' "$T/cited-all.out" | tr '\n' '|' | sed 's/|$//')"
 printf '%s\n' '{"schema":"niwa.authority.check/v1","state":"bound","grant":[{"authority":"merge-pr","sources":["dispatch"]}],"level":"supervised"}' > "$T/niwa.answer"
 (cd "$T/inst/repo" && CLAUDE_CODE_SESSION_ID=$GSID bash "$RS" "${RM[@]}" --rules --id s4 --id s5 --id s6 --id s7 --id s8 --id s9 --id s10) > "$T/cited-bound.out" 2>"$T/err"
@@ -977,22 +980,23 @@ printf '%s\n' '{"schema":"niwa.authority.check/v1","state":"not-dispatched","rea
 rm -f "$T/niwa.calls"
 bash "$RS" "${RM[@]}" --rules --counts > "$T/cited-counts.out" 2>"$T/err"
 eq "--rules --counts counts each decision row in the class --rules gives it" \
-    "0 relayed 0|owner-said 4|dispatcher-said 0|inferred 4|skill-says 0|charter 1|unreadable 2" \
+    "0 relayed 0|owner-said 4|dispatcher-said 0|inferred 5|skill-says 0|charter 1|unreadable 1" \
     "$? $(tr '\n' '|' < "$T/cited-counts.out" | sed 's/|$//')"
 : > "$KOTO_STORE/calls"
 H=$(bash "$RH" "${RM[@]}" 2>"$T/err")
 eq "the handover reads the cited decisions as --rules does, once each" 7 "$(grep -c '^decisions show' "$KOTO_STORE/calls")"
 eq "  ... and lists the inferred rows awaiting confirmation, the superseded row and the asserted one, each with its reversal" \
-    "awaiting-confirmation:s1,s3,s6 superseded:s7=verified asserted-reversal:s8=asserted authorized-by:" \
+    "awaiting-confirmation:s1,s3,s6,s9 superseded:s7=verified asserted-reversal:s8=asserted authorized-by:" \
     "$(printf '%s' "$H" | jq -r '[.rule_lists[] | "\(.list):\([.rows[] | .standing + (if .reversal then "=\(.reversal.standing)" else "" end)] | join(","))"] | join(" ")')"
-# The inferred cap counts a decision row its facts read inferred: 57 bare
-# inferred rows beside s1 and s3 make 59, and the No row (s6) makes the 60th
-# only when its decision is read, which every write now does.
-jq -c '. + [range(57) | {standing: "s\(. + 11)", kind: "rule", on: "", until: "", what: "Keep lane \(.) apart.", owner: "", relayed_by: "",
+# The inferred cap counts a decision row its facts read inferred: 56 bare
+# inferred rows beside s1 and s3 make 58, and the No row (s6) and the
+# session's settle (s9) make the 60th only when their decisions are read,
+# which every write now does.
+jq -c '. + [range(56) | {standing: "s\(. + 11)", kind: "rule", on: "", until: "", what: "Keep lane \(.) apart.", owner: "", relayed_by: "",
     set: "2026-11-21T11:00Z", source: "inferred"}]' "$T/cited-rows.json" > "$T/cited-cap.json"
 put_standing "$T/cited-cap.json"
 bash "$RS" "${RM[@]}" --rules --counts > "$T/cap-counts.out" 2>"$T/err"
-eq "with 57 more inferred rows the Standing section reads 60 inferred, the No row among them, 61 with the Run rules row" "inferred 61" "$(grep '^inferred ' "$T/cap-counts.out")"
+eq "with 56 more inferred rows the Standing section reads 60 inferred, the No row and the settle among them, 61 with the Run rules row" "inferred 61" "$(grep '^inferred ' "$T/cap-counts.out")"
 rule_case "  ... and a new inferred row is refused at the inferred cap, 65" 65 \
     "the record holds 60 inferred rule rows, the most it keeps; confirm or end one first" \
     --standing rule --what "Keep one more lane apart." --source inferred

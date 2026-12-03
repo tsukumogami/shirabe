@@ -14,6 +14,8 @@
 #                              kept to those tied to --question when given;
 #                              none: no attempts
 #   show/<session>_<id>.json   `decisions show <session> <id>`; none: exit 2
+#   chain/<session>.json       `decisions chain <session>`; none: a chain
+#                              with no marker and no links
 # Anything else exits 9. Every call is already in $KOTO_STORE/calls.
 set -uo pipefail
 D="$KOTO_STORE/decisions"
@@ -56,6 +58,11 @@ case "${1:-}" in
         f="$D/show/${2:-}_${3:-}.json"
         [ -f "$f" ] || { echo "koto stub: no decision ${2:-} ${3:-}" >&2; exit 2; }
         cat "$f"
+        ;;
+    chain)
+        f="$D/chain/${2:-}.json"
+        if [ -f "$f" ]; then cat "$f"
+        else jq -nc --arg s "${2:-}" '{v: 1, session: $s, marker: null, links: [], incomplete: false}'; fi
         ;;
     *) echo "koto stub: unexpected: decisions $*" >&2; exit 9 ;;
 esac
