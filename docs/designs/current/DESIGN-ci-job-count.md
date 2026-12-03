@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   shirabe's 59 pull-request workflows start a median of 69 jobs per push and
   koto's start 33, against an account-wide limit of 20 concurrent hosted jobs.
@@ -37,7 +37,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 
