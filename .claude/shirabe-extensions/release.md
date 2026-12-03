@@ -8,6 +8,7 @@ shirabe's declarations for `/shirabe:release`, imported by
 - `scripts/release-eval-check.sh`
 - `scripts/release-koto-reader.sh`
 - `scripts/release-floor-check.sh`
+- `scripts/release-review-rules.sh`
 
 ## Release assets
 
@@ -120,6 +121,40 @@ The release notes carry that line, so a shirabe release says which koto
 release its reader comes from. Moving the pin is a change to
 `crates/shirabe/Cargo.toml` and `Cargo.lock` in a pull request, never a step
 of the release.
+
+## The review-level rules
+
+The shipped review-level rules, `skills/work-on/references/review-level-rules.tsv`,
+name no engine class. The scripts shirabe's own koto templates run are listed
+in shirabe's local file, `.claude/shirabe-extensions/review-level-rules.tsv`,
+which `review-level.sh` reads at the default-branch tip and appends to the
+shipped file, and the local file's `rule full class:engine` keeps the full
+panel set on a change to any of them. A release cut from a tree that lost the
+local file, or lost lines from it, would let such a change take a light
+review.
+
+The `scripts/release-review-rules.sh` check reads both files as committed at
+`HEAD`, never the working tree. It fails unless the local file is committed,
+`review-level.sh rules --check` accepts it, it holds `rule full class:engine`
+and at least one `class engine` line, and it holds every `class engine` line,
+and the `class template` line for `skills/execute/references/step-agent-handoff.md`,
+that the shipped file had at `RELEASE_LAST_TAG` and no longer has. Each missing
+line is named on stderr. On success it prints one line:
+
+```text
+review-level rules: <n> engine lines in .claude/shirabe-extensions/review-level-rules.tsv
+```
+
+It writes nothing, so it runs the same under `RELEASE_DRY_RUN=1`. A line that
+moves from the shipped file to the local file is a pull request's change,
+never a step of the release.
+
+The release that first carries the widened light cap (`docs`, `test`,
+`executable` and the `other` fallback class) also carries
+`review-level.sh report --summary`, which reads the light share and the
+blocking rate the widened cap is judged by. Don't cut a release whose range
+holds the cap's change without the report's: the first tag that contains one
+contains the other.
 
 ## About the eval check
 
