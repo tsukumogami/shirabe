@@ -93,12 +93,21 @@ the owner had decided it.
 - **Raised by.** The session where a question was first raised. A question that
   is passed up keeps the session that first raised it; passing it up adds where
   it waits now and does not change who raised it.
-- **Dispatcher.** The session recorded as having started a session. A session's
-  dispatcher is the session that owns it: a manager owns the workers it
-  dispatches, and the coordinator owns the managers it dispatches.
-- **Verified answer.** An answer the decision record attributes to the owner,
-  checked against the prompt the owner answered, as the decision ladder already
-  defines it for answers given on the machine that raised the question.
+- **Dispatcher.** The session recorded as having started a session, or the
+  session it was adopted under when the owner placed an already running session
+  in a lane. A session's dispatcher is the session that owns it: a manager owns
+  the workers it dispatches or adopts, and the coordinator owns the managers it
+  dispatches or adopts.
+- **Verified answer.** An answer the decision record attributes to the owner
+  because the owner picked it in the prompt rendered for that question, with the
+  stored question's exact text and labels. A reply relayed by another session,
+  typed in chat, or given in a prompt worded by hand is never a verified answer.
+- **Settlement kind.** How a question was closed: by a verified owner answer, by
+  a session settling it from the owner's stated intent, by withdrawal, or as
+  moot. The record keeps the kind, and nothing reads one kind as another.
+- **Moot.** A question whose matter was decided elsewhere or whose work shipped
+  or stopped, closed with the reason and, when there is one, the question or
+  change that superseded it.
 - **Read bound.** The per-read time limit the person-facing listing uses today,
   10 seconds per read within a 20-second budget for the whole listing.
 
@@ -109,8 +118,8 @@ the owner had decided it.
 - **R1.** The pending list at a session includes an open owner question if and
   only if the session that raised it is that session or is below it in the
   fleet's tree.
-- **R2.** "Below" follows dispatch: a session is below its dispatcher, and below
-  everything its dispatcher is below, to any depth.
+- **R2.** "Below" follows dispatch and adoption: a session is below its
+  dispatcher, and below everything its dispatcher is below, to any depth.
 - **R3.** "Below" crosses machines: a session started on one machine and
   dispatched by a session on another is below its dispatcher, and the list at the
   dispatcher includes its questions.
@@ -119,7 +128,7 @@ the owner had decided it.
 - **R5.** At the root of a tree, the list holds every open owner question in
   that tree on every machine.
 - **R6.** Each item in the list keeps today's fields and adds the machine that
-  raised it.
+  raised it, its age, and the session waiting on it.
 
 ### Handovers
 
@@ -149,6 +158,31 @@ the owner had decided it.
 - **R13.** After the answer is recorded, the session that raised the question
   reads the answer on its next read of its own questions, and the question
   leaves every list it appeared in.
+- **R18.** A prompt the owner answers in a background session they are attached
+  to records a verified answer, the same as in a foreground session.
+- **R19.** The record of a closed question keeps its settlement kind, and every
+  session that reads the question afterwards, on any machine, sees that kind and
+  who closed it, so no session asks the owner again for a question the owner
+  already answered.
+
+### Question lifecycle
+
+- **R20.** An open owner question stays open, listed and answerable when the
+  session that raised it finishes, stops on a usage limit, is archived, or is
+  replaced, until it is answered, settled, withdrawn or closed as moot.
+- **R21.** A run that replaces a finished run, for the same work, takes over the
+  finished run's open owner questions, which stay open and listed under the new
+  run; a finished run holding an open owner question never blocks its
+  replacement from starting.
+- **R22.** A restart that starts a copy in place of the original session gives
+  the copy the original's dispatcher; when it can't, the list names the copy's
+  questions as having no known place in the tree rather than dropping them.
+- **R23.** A question can be closed as moot, with its reason and what superseded
+  it, by the session that raised it or a session above it; the closed question
+  leaves every list.
+- **R24.** The same question raised again by a successor, or raised for the same
+  matter on another machine, appears once in a list, with the other raisings
+  linked to it.
 
 ### Partial reads
 
@@ -159,6 +193,8 @@ the owner had decided it.
   read, under R14, rather than skipped silently.
 - **R16.** The list at the root of a tree returns within the read bound's
   20-second budget, with every part not read named.
+- **R25.** Nothing that reads the list, a gate, a coordinator's report or a
+  count, treats a part not read as having no open questions.
 
 ### Proof
 
@@ -211,13 +247,39 @@ depth three (coordinator, manager, worker) and a second tree on the same machine
   coordinator names machine 2 as not read.
 - [ ] With a store read that takes longer than 10 seconds, that part is named as
   not read, and the list at the root returns within 20 seconds.
-- [ ] Live proof. Before the check, seed one open owner question at a worker on
-  machine 2, one at a different lane's worker on machine 1, and one passed up from
-  a worker on machine 2 to its manager, and write down each session's expected
-  list. The owner then asks for pending questions at the top coordinator (expected:
-  all three), at the machine 2 lane's manager (expected: the two from its lane) and
-  at the machine 2 worker (expected: its own two), and each list matches its
-  expected list exactly.
+- [ ] Each item in a list shows the machine that raised it, its age, and the
+  session waiting on it.
+- [ ] The owner answers, in a background session they are attached to, a prompt
+  rendered for an open question; the record attributes the answer to the owner,
+  verified. A reply relayed by another session, or a pick in a prompt whose
+  wording differs from the stored question, is refused as an owner answer.
+- [ ] A question closed by a session from the owner's stated intent shows that
+  settlement kind, and who closed it, when read from a session on the other
+  machine; a question answered by the owner shows the owner and verified.
+- [ ] A worker that raised an open owner question is archived; the question is
+  still listed at its manager and at the coordinator, and an answer picked there
+  is recorded and closes it.
+- [ ] A finished run holds an open owner question, and a new run for the same
+  work starts; the start succeeds, and the question is listed under the new run,
+  still open.
+- [ ] A restart starts a copy with a new session id in place of a worker; the
+  copy's recorded dispatcher is the worker's, or, where it can't be, its questions
+  are listed as having no known place in the tree.
+- [ ] The raiser closes an open question as moot, naming the change that
+  superseded it; the question leaves every list, and its record shows moot and the
+  reason.
+- [ ] A successor raises the same question its predecessor raised and left open;
+  the list at the manager shows it once, with both raisings linked.
+- [ ] With machine 2 not read, a coordinator's report and any gate that counts
+  open owner questions report machine 2 as unknown, not as zero.
+- [ ] Live proof. Before the check, seed: one open owner question at a worker on
+  machine 2; one at a different lane's worker on machine 1; one passed up from a
+  worker on machine 2 to its manager; one raised by a worker on machine 1 that is
+  then archived; and one raised by a lane on machine 2 that then hands over to a
+  successor. Write down each session's expected list. The owner then asks for
+  pending questions at the top coordinator (expected: all five), at the machine 2
+  lane's manager (expected: the three from its lane), and at the machine 2 worker
+  (expected: its own two), and each list matches its expected list exactly.
 
 ## Out of Scope
 
@@ -252,6 +314,16 @@ depth three (coordinator, manager, worker) and a second tree on the same machine
 - **The listing is scoped to the tree, not to the machine (R1, R4).** Today a
   worker's list holds every owner question on its machine; keeping that would
   satisfy no story above.
+- **The coordinators' review shaped the question lifecycle (R18 to R25).** The
+  coordinators running the fleet reported answers refused in background sessions,
+  a finished run's open question blocking its replacement, questions lost or left
+  stale when their session finished, the same question raised twice, answers
+  re-asked because a relayed answer carried no proof, and a part not read counted
+  as zero by a gate. Each became a requirement here; a dashboard and finer than
+  per-machine reporting of unread parts were judged not worth doing.
+- **Adopted sessions count as dispatched (R2).** Sessions placed in a lane by the
+  owner's word, after starting elsewhere, are below the lane that adopted them;
+  how adoption is recorded is separate work this PRD depends on.
 - **A passed-up question stays attributed to the session that raised it.**
   Attributing it to where it waits now would drop it from the raising worker's
   list, which the worker story needs.
@@ -264,3 +336,11 @@ depth three (coordinator, manager, worker) and a second tree on the same machine
   restart or hand over, and those with no launcher record keep it after that.
 - During rollout, machines still on the earlier versions are reported as not
   read until they update.
+
+## Open Questions
+
+- May a session settle a question reserved for the owner from a ruling the
+  merge seat relays as the owner's stated intent, recorded under its own
+  settlement kind (R19), or must every owner-reserved question wait for a
+  verified owner answer or be withdrawn? The coordinators asked for a clear rule;
+  it is the owner's to make before this PRD is accepted.
