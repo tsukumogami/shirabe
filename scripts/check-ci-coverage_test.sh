@@ -96,6 +96,7 @@
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
 
 set -uo pipefail
+. "$(dirname "$0")/../scripts/lib/koto-test-guard.sh" || exit 1
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 CHECK="$SCRIPT_DIR/check-ci-coverage.sh"
@@ -124,7 +125,7 @@ case "$(yq --version 2>&1)" in
 esac
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/check-ci-coverage-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+ktg_on_exit 'rm -rf "$T"'
 
 # build <case>: the scratch root of a fixture, printed.
 build() {
