@@ -8,8 +8,10 @@
 # check-skill-gate.yml, must:
 #   - trigger on pull_request and never on pull_request_target, so a fork's
 #     pull request runs with the fork's read-only token;
-#   - declare `permissions: contents: read` at the workflow level, with no job
-#     carrying a permissions key that differs from it;
+#   - declare `permissions: contents: read` at the workflow level, to which
+#     they may add only `statuses: read` and `checks: read` (read to find the
+#     local sign-offs on a pull request's head commit), and no job may carry
+#     permissions outside that set: no write scope and no other scope;
 #   - name no repository secret (`secrets` on a line outside a comment);
 #   - run every job on GitHub-hosted runners: `runs-on` is ubuntu-latest,
 #     macos-latest or `${{ matrix.os }}`, and every label in a matrix.os is
@@ -93,14 +95,21 @@ prop_pull_request() {
     return "$bad"
 }
 
-READ_ONLY='{"contents":"read"}'
+# read_only <permissions as JSON>: `contents: read`, plus at most
+# `statuses: read` and `checks: read`, which a job reads to find the local
+# sign-offs on a pull request's head commit. No write scope, no other scope.
+read_only() {
+    printf '%s' "$1" | jq -e 'type == "object" and .contents == "read"
+        and (to_entries | all(.key == "contents"
+            or ((.key == "statuses" or .key == "checks") and .value == "read")))' >/dev/null
+}
 
 prop_permissions() {
     local f=$1 name got
     name=$(basename "$f")
     got=$(yq -o=json -I=0 '.permissions' "$f")
-    if [ "$got" != "$READ_ONLY" ]; then
-        echo "$name: workflow permissions are $got, not contents: read"
+    if ! read_only "$got"; then
+        echo "$name: workflow permissions are $got, not contents: read (with at most statuses: read and checks: read)"
         return 1
     fi
 }
@@ -111,8 +120,8 @@ prop_job_permissions() {
     for j in $(yq -r '.jobs | keys | .[]' "$f"); do
         [ "$(J=$j yq -r '.jobs[strenv(J)] | has("permissions")' "$f")" = true ] || continue
         got=$(J=$j yq -o=json -I=0 '.jobs[strenv(J)].permissions' "$f")
-        if [ "$got" != "$READ_ONLY" ]; then
-            echo "$name: job $j permissions are $got, not contents: read"
+        if ! read_only "$got"; then
+            echo "$name: job $j permissions are $got, not contents: read (with at most statuses: read and checks: read)"
             bad=1
         fi
     done
@@ -444,8 +453,8 @@ for wf in ci-static.yml check-skill-gate.yml; do
         continue
     fi
     real "triggers on pull_request, not pull_request_target" prop_pull_request "$wf"
-    real "workflow permissions are exactly contents: read" prop_permissions "$wf"
-    real "no job permissions differ from contents: read" prop_job_permissions "$wf"
+    real "workflow permissions are contents: read, plus at most statuses and checks at read" prop_permissions "$wf"
+    real "no job permissions go beyond those" prop_job_permissions "$wf"
     real "no secrets outside a comment" prop_no_secrets "$wf"
     real "every job runs on a GitHub-hosted runner" prop_hosted_runners "$wf"
 done
@@ -540,6 +549,10 @@ for wf in ci-static.yml check-skill-gate.yml; do
         yq '.permissions."id-token" = "write"'
     mutate "permissions removed" "$wf" check_gate "workflow permissions" \
         yq 'del(.permissions)'
+    mutate "statuses: write added to permissions" "$wf" check_gate "workflow permissions" \
+        yq '.permissions.statuses = "write"'
+    mutate "actions: read added to permissions" "$wf" check_gate "workflow permissions" \
+        yq '.permissions.actions = "read"'
     mutate "job $job given permissions contents: write" "$wf" check_gate "job $job permissions" \
         yq ".jobs.\"$job\".permissions = {\"contents\": \"write\"}"
     mutate "job $job runs-on self-hosted" "$wf" check_gate "job $job runs-on" \
