@@ -448,7 +448,19 @@
 #     (not run because of this host, such as a tool off its pin, a platform
 #     the unit doesn't cover, no container runtime): the unit runs here as
 #     any command does, as it did before units went through the runner, and
-#     its record gets `local_ci: {fallback: <the runner's reasons>}`;
+#     its record gets `local_ci: {fallback: <the runner's reasons>}`. The
+#     one exception is a sign-off-only command (`signoff_only: true` on its
+#     map row): it exists only so its unit can be signed off locally, and
+#     this host can't sign it off, so it does not run here. Its record gets
+#     outcome skipped-no-signoff, exit_status null and `local_ci` {exit,
+#     outcome "not-run-here", reason (the runner's reasons), record}, and the
+#     supervisor's log gets one line, `<id> skipped: sign-off only, and this
+#     host can't sign it off (<reasons>)`. So the rule is: runner exit 0, 1
+#     or 13, a readable record with lines for the unit, none of them failed
+#     and not a pass (a not-run line, such as a tool off its pin or no
+#     container runtime, or every line not-covered, a platform the unit's
+#     class doesn't cover) means skip for a sign-off-only command and
+#     fallback for any other;
 #   - exit 12 (a conflict with the default branch), 16 (the commit changes a
 #     unit's definition) or 17 (the drift check found the workflows and the
 #     map disagree): every unit of the call failed, exit_status the runner's
@@ -459,7 +471,8 @@
 #     the default branch, 10, 11, 14, 15, a signal, no readable record, or no
 #     line for the unit): the runner refused for a reason outside the change,
 #     so each such unit runs here as any command does, and its record gets
-#     `local_ci: {fallback: <reason>}`.
+#     `local_ci: {fallback: <reason>}`. A sign-off-only command falls back
+#     here too: nobody knows whether this host could have signed it off.
 # A unit is never run both ways. The result for the head is reused as any
 # result is (step 2), so the runner runs once per head and merge-base.
 #
@@ -469,11 +482,16 @@
 # `finished_at` is when the result was written; the hosted-of-record record's
 # taken_at may not be earlier.
 #
-# Each command's `outcome` says how it ended, as one of five values:
+# Each command's `outcome` says how it ended, as one of six values:
 #   passed            exit 0 inside its limit;
 #   carried           not run: a fix round's parent passed it at the carry
 #                     base and the round's diff doesn't select it (above);
 #                     the verdict counts it as passed;
+#   skipped-no-signoff
+#                     not run: a sign-off-only coverage unit the local runner
+#                     could not run on this host (above); the verdict counts
+#                     it neither as a failure nor as a pass, and a fix round
+#                     never carries it;
 #   timed-out-limit   stopped at its timeout_secs (or the run's budget), unless
 #                     its suite summary lists a finished-failed suite;
 #   timed-out-inside  a nonzero exit from a row that declares `timeout_form`,
@@ -1377,6 +1395,16 @@ EOF
                 ;;
         esac
         outcome=$(printf '%s' "$unit" | jq -r .o)
+        # A sign-off-only unit the runner could not run on this host is
+        # skipped: it exists only to be signed off, and this host can't sign
+        # it off, so running it here would spend local time for nothing.
+        if [ "$outcome" = not-run-here ] \
+            && [ "$(jq -r --argjson i "$i" '.invocations[$i].signoff_only == true' "$RUN")" = true ]; then
+            echo "run-verification: $id skipped: sign-off only, and this host can't sign it off ($(printf '%s' "$unit" | jq -r .r))" >&2
+            unit_record "$i" skipped-no-signoff null "$(printf '%s' "$unit" | jq -c --argjson e "$rc" --argjson r "$lcirec" \
+                '{exit: $e, outcome: .o, reason: .r, record: $r}')"
+            continue
+        fi
         # A unit the runner could not run on this host runs here as it did
         # before units went through the runner, so the agent keeps that check;
         # the runner's reason goes in local_ci.fallback.

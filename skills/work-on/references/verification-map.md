@@ -88,6 +88,7 @@ Each value under `commands` is an object with these fields:
 | `unattended` | boolean | `true` when `network` is `false`; none when `network` is `true` | Whether the command may be started with no person present. A command marked `network: true` must set `unattended` explicitly; a map that omits it there does not parse. A command marked `unattended: false` is never started by the gate on its own; the run stops for a person instead. |
 | `max_procs` | integer | `256` | The most processes the command's process group may hold at once. A command that grows past it is killed and counts as not passed. |
 | `timeout_form` | string (regular expression) | absent | How a timeout inside the command reads, for a command that can time out inside itself (a test that gives up waiting under load) rather than at `timeout_secs`. A nonzero exit is recorded as `timed-out-inside` only when the command's log reports at least one failure line and every failure line matches this expression; otherwise it is `failed`. See [Command records](#command-records). |
+| `signoff_only` | boolean | `false` | The command exists only so its coverage unit can be signed off on this machine: the hosted pull-request job already runs it, so a local run is worth its time only when it saves that hosted run. It is read only for a command whose id is a unit of [`coverage`](#coverage), which the gate runs through `scripts/local-ci.sh`. When the runner reports such a unit not run here, for any reason about this host (a platform the unit's class doesn't cover, a tool off its pin, no container runtime), a command without the flag falls back to running in the working tree, and a `signoff_only` command is skipped instead: it runs nothing, its record's `outcome` is `skipped-no-signoff`, and the supervisor's log gets one line naming the runner's reason. A runner that is missing, refuses the call or leaves no readable record still falls back, flag or not, since then nobody knows whether this host could sign the unit off. See [Command records](#command-records). |
 | `hosted` | array of objects | absent | The hosted CI jobs that run this command's suites, for a command whose run can be settled by hosted CI instead. Each entry has three non-empty strings: `workflow`, the workflow file, a path under `.github/workflows/`; `job`, the job's name as GitHub reports it, matrix leg included (`skill-gate (ubuntu-latest)`, not `skill-gate`); and `runs`, the line of the job's plan that runs this command, with `{skill}` standing for the last component of the `each` directory the invocation runs for. Each invocation carries the row's validated `hosted` (`[]` when the row declares none). The hosted-of-record route reads it: when this row's check times out, `verification-route.sh` reads the declaration from the merge-base's map and settles the check on these jobs (see [The hosted-of-record route](#the-hosted-of-record-route)). A row without `hosted` keeps the route closed for its check. Under `VERIFICATION=auto` the entry is also the command's twin: a run whose every started command has one verifies on hosted CI instead of here (see [Hosted CI as the build of record](#hosted-ci-as-the-build-of-record)). |
 | `units` | array of strings | absent | The [`coverage`](#coverage) units this command runs, by `id`. Placement reads it: the command is placed as those units, on its declared twin, or else on a pull-request job that runs every one of the units' `run` argvs. Without it, a command whose `run` is exactly a unit's `run` is that unit. Every id must name a unit of `coverage`. |
 | `local_only` | boolean | `false` | `true` keeps the command on the host whatever hosted CI runs: placement puts it `local_only` before looking for a twin. For a command whose result a hosted job can't stand for. |
@@ -96,7 +97,7 @@ A map does not parse when it isn't valid JSON, when `schema` is missing or diffe
 required field is missing or has the wrong type, when an entry or `default` names an id that
 `commands` doesn't define, when `timeout_secs` exceeds `3600`, when a `network: true`
 command omits `unattended`, when `timeout_form` is not a non-empty string that compiles as
-a regular expression, or when `hosted` is malformed: not an array, an empty array, an entry
+a regular expression, when `signoff_only` is not a boolean, or when `hosted` is malformed: not an array, an empty array, an entry
 that isn't an object, an entry whose `workflow`, `job` or `runs` is missing, empty or not a
 string, or a `workflow` outside `.github/workflows/`. The refusal names the command.
 
@@ -749,12 +750,13 @@ record is: the row id for a plain row, and `<row id>:<last argv>` for an `each` 
 `finished_at`, the UTC time it was written; a hosted-of-record record can't be taken
 before it.
 
-- `outcome` — one of five values:
+- `outcome` — one of six values:
 
   | `outcome` | When |
   |-----------|------|
   | `passed` | The command exited 0 inside its limit. |
   | `carried` | It didn't run: the session is a fix round, the run it follows passed this check (same `check`, same `argv`) at the carry base, the round's own diff doesn't select it, and that diff touches no shared code. See **A fix round's carry**. |
+  | `skipped-no-signoff` | It didn't run: the row is `signoff_only`, its id is a coverage unit, and the local runner reported the unit not run here (exit 0, 1 or 13, a readable record whose lines for the unit hold no failure and no pass). `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` holds the runner's reasons. |
   | `timed-out-limit` | The supervisor stopped it at its `timeout_secs` (or at the run's budget), and its suite summary lists no finished-failed suite, or it wrote no summary. `timed_out` is `true`. |
   | `timed-out-inside` | It exited nonzero inside its limit, its row declares `timeout_form`, its log reports at least one failure line, and every failure line matches the form. `timed_out` is `false`. |
   | `failed` | Anything else: a nonzero exit that isn't `timed-out-inside`, a stop at the limit whose summary lists a finished-failed suite, a runaway, or a command that never started. The `runaway` and `not_started` flags still say which of the last two it was, and neither is ever a timeout. |
@@ -781,7 +783,7 @@ before it.
   `check` and `argv`, with `exit_status` 0, `duration_secs` 0, `not_started`, `timed_out`
   and `runaway` false, and `pgid`, `log` and `suites` null.
 
-The verdict reads `outcome`. A `carried` record counts as `passed`. A `failed` record exits 1, a stop at the limit with a
+The verdict reads `outcome`. A `carried` record counts as `passed`. A `skipped-no-signoff` record is neither a failure nor a pass: it adds no finding, and a fix round never carries it, since nothing tested the change. A `failed` record exits 1, a stop at the limit with a
 finished-failed suite included, since that suite says the change broke something. A
 `timed-out-limit` or `timed-out-inside` record exits 5 when the hosted-of-record route is
 open and 4 when it isn't. A record without `outcome` (a result written before outcomes
@@ -799,7 +801,7 @@ for the current head. A settled result is also recorded in koto context as
 | 75 | no result for this head yet, and its run is in flight; the gate waits | none |
 | 6 | no result for this head and no run in flight; the state re-enters itself and starts one | none |
 | 7 | as 6, but the third try in a row launched no supervisor; the state holds for `verification_status: blocked` | none |
-| 0 | every selected command ran and passed, or was carried | none |
+| 0 | every selected command ran and passed, or was carried, or was skipped as `skipped-no-signoff` | none |
 | 1 | a check failed (`outcome: failed`), including a stop at its limit with a finished-failed suite | `verification/command-failed` |
 | 3 | no map at the merge-base, or a map that selects nothing | `verification/no-map` |
 | 3 | a map that does not parse | `verification/bad-map` |

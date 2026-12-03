@@ -154,6 +154,12 @@ scripts/local-ci-pre-push_test.sh
 # The sign-off poster against a stub gh that records its calls: jq and
 # nothing on the network, so every case runs on the floor.
 scripts/local-ci-post_test.sh
+# The hosted side of a sign-off: the status reader and the check that decides
+# which suite-list entries a job may skip, with run-suites.sh and the
+# start-of-job decision, against a stub gh and scratch git repositories, so
+# every case runs on the floor.
+scripts/signoff-read_test.sh
+scripts/signoff-check_test.sh
 # The supervisor's map parse, launcher and verdict on a map with the
 # local runner's sections and on the same map without them: git fixtures
 # and a koto stand-in, so every case runs on the floor.
@@ -294,4 +300,6 @@ cost: scripts/check-ci-coverage_test.sh 4
 cost: scripts/local-ci-guide_test.sh 1
 cost: scripts/local-ci-pre-push_test.sh 29
 cost: scripts/local-ci-post_test.sh 6
+cost: scripts/signoff-read_test.sh 1
+cost: scripts/signoff-check_test.sh 4
 cost: skills/work-on/scripts/compaction-note_test.sh 1
