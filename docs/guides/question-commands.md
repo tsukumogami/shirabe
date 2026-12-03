@@ -813,11 +813,10 @@ question with a reason naming the row, who relayed the word and the record.
 For the owner reading `/shirabe:pending`, the question leaves the list once
 the session has acted, and its history shows why.
 
-There is no separate record kind for a relayed owner decision. The Standing
-row already says whose word it was and who carried it, and the withdrawal's
-reason points at that row. A kind of its own would be one more thing an agent
-could fill in to make the record claim the owner said something, with nothing
-gained over the row and the citation.
+Until the relayed-intent settlement kind from the fleet pending-scope work
+lands, a relayed owner decision is recorded as the Standing row, and the
+withdrawal's reason cites it. The row says whose word it was and who carried
+it. A later answer from the owner still decides the matter.
 
 ## `shirabe question provisional`
 
