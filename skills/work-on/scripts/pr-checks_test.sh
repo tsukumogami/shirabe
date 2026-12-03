@@ -8,6 +8,9 @@
 #
 #   allowed   the check read answers: gh's stdout, stderr and exit status pass
 #             through unchanged, and nothing else is read
+#   sign-offs every local-ci/* row (a local run's sign-off) is left out, in
+#             gh's text and JSON forms, the fallback's and the relevant
+#             filter's
 #   refused   the check read answers 403: the list built from the runs, jobs
 #             and statuses, its buckets, the required checks nothing answers,
 #             the adversarial shapes (a run for another head, a later run of
@@ -281,7 +284,7 @@ expect_exit "allowed: gh's answer passes through" 0
 expect_out "allowed: stdout is gh's, --jq applied by gh" "$(printf 'test\nlint')"
 if [ "$(calls 'api ')" = 0 ] && [ "$(calls 'pr view')" = 0 ]; then pass "allowed: nothing but the check read"
 else fail "allowed: other reads were made: $(cat "$FIX/gh.log")"; fi
-if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --json bucket,name --jq .[] | .name" ]; then pass "allowed: gh pr checks gets the arguments as given"
+if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --json bucket,name" ]; then pass "allowed: gh pr checks gets the arguments as given, the --jq kept back for after the sign-off filter"
 else fail "allowed: gh pr checks was called as [$(head -n 1 "$FIX/gh.log")]"; fi
 
 fixture
@@ -302,7 +305,7 @@ fixture
 echo '[{"bucket":"pass","name":"test"}]' > "$FIX/checks.json"
 pc 7 --required --json bucket
 expect_exit "allowed: a flag the fallback can't serve still reaches gh" 0
-if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --required --json bucket" ]; then pass "allowed: gh gets the flag as given"
+if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --required --json bucket,name" ]; then pass "allowed: gh gets the flag as given, with the names asked for"
 else fail "allowed: gh was called as [$(head -n 1 "$FIX/gh.log")]"; fi
 
 fixture
@@ -325,6 +328,48 @@ pc 7 --json bucket
 expect_exit "allowed: a failure that isn't a refusal is not a fallback" 1
 if [ "$(calls 'api ')" = 0 ]; then pass "allowed: a 404 reads nothing more"
 else fail "allowed: a 404 fell back: $(cat "$FIX/gh.log")"; fi
+
+# ---------------------------------------------------------------------------
+# Local sign-offs: every local-ci/* row is left out, in every form
+# ---------------------------------------------------------------------------
+
+SIGNOFF="local-ci/lint@linux"
+fixture
+printf 'test\tpass\t1m\thttps://ci.example.com/test\t\n%s\tpass\t0\t\tdef=1 base=2\nlint\tpass\t1m\thttps://ci.example.com/lint\t\n' "$SIGNOFF" > "$FIX/checks.json"
+pc 7
+expect_exit "sign-offs: the text form still passes gh's exit" 0
+expect_out "sign-offs: the text form leaves out local-ci rows" \
+    "$(printf 'test\tpass\t1m\thttps://ci.example.com/test\t\nlint\tpass\t1m\thttps://ci.example.com/lint\t')"
+
+fixture
+jq -n --arg s "$SIGNOFF" '[{bucket: "pass", name: "test"}, {bucket: "pass", name: $s}, {bucket: "fail", name: "lint"}]' > "$FIX/checks.json"
+pc 7 --json bucket --jq 'length'
+expect_exit "sign-offs: --json with --jq passes gh's exit" 0
+expect_out "sign-offs: --jq sees the list without local-ci rows" 2
+if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --json bucket,name" ]; then pass "sign-offs: gh is asked for the names, and the --jq is applied here"
+else fail "sign-offs: gh pr checks was called as [$(head -n 1 "$FIX/gh.log")]"; fi
+pc 7 --json bucket
+expect_list "sign-offs: fields not asked for are not added" 'length == 2 and all(.[]; keys == ["bucket"])'
+pc 7 --json name,bucket
+expect_list "sign-offs: --json alone leaves out local-ci rows" \
+    '([.[].name] | sort) == ["lint", "test"]'
+echo 8 > "$FIX/checks.rc"
+pc 7 --json name,bucket
+expect_exit "sign-offs: gh's pending exit still passes through" 8
+
+fixture; refuse; green
+status_ "$SIGNOFF" success
+pc 7 --json name,bucket
+expect_list "sign-offs: the fallback's list leaves out local-ci statuses" \
+    'all(.[]; .name | startswith("local-ci/") | not) and length == 4'
+pc 7
+case "$OUT" in *local-ci/*) fail "sign-offs: the fallback's text form shows [$OUT]" ;; *) pass "sign-offs: the fallback's text form leaves them out" ;; esac
+
+fixture
+jq -n --arg s "$SIGNOFF" '[{name: "test", workflow: "CI", bucket: "pass"}, {name: $s, workflow: "", bucket: "pass"}, {name: "ci/legacy", workflow: "", bucket: "pass"}]' > "$FIX/checks.json"
+printf 'ci.yml\ttest\tCI\n' > "$T/rel.txt"
+pc 7 --outside "$T/rel.txt" --json name
+expect_list "sign-offs: --outside leaves them out too" '[.[].name] == ["ci/legacy"]'
 
 # ---------------------------------------------------------------------------
 # Refused: the fallback

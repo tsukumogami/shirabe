@@ -83,9 +83,14 @@ unfinished, as when main moved since an earlier pass: it waits for that run
 first.
 
 A call that fails stops the release with exit 1: a failed `git fetch`, a
-refused `gh` call for the floor run, or a run the verdict script can't read. The wait has no
-limit of its own, since each suite job stops after 90 minutes, and a person
-watching the release can stop the check. With `RELEASE_DRY_RUN=1` the check
+refused `gh` call for the floor run, or a run the verdict script can't read.
+Each wait for a run stops after five hours (`RELEASE_FLOOR_MAX_WAIT_SECONDS`,
+18000 by default), since a suite job's 90-minute timeout starts only once it
+has a runner, and a run queued behind pull request macOS jobs would otherwise
+hold the release without end. The check prints the run's status every 10
+minutes while it waits. At the cap it exits 1 and names the run: run the check
+again to keep waiting for the same run, or raise the cap. A person watching
+the release can still stop the check. With `RELEASE_DRY_RUN=1` the check
 starts nothing: it prints the commit and the run it found with its verdict,
 or that it found none, and exits 0.
 
