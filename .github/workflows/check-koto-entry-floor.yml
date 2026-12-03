@@ -120,7 +120,7 @@ jobs:
         run: sudo apt-get install -y jq
 
       - name: Install tsuku
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
 
       # Exactly the floor release, not the newest 0.x .tsuku.toml resolves to.
       - name: Install koto at the floor
@@ -291,7 +291,7 @@ jobs:
         run: sudo apt-get install -y jq
 
       - name: Install tsuku
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
 
       - name: Install koto at the floor
         env:
