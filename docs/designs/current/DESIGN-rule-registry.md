@@ -483,7 +483,7 @@ it without making codes into ids.
 | `skills/work-on/scripts/gate-rules.tsv`, `gate-rule-refs_test.sh` | removed | Replaced by the registry and its check. |
 | `skills/execute/scripts/adopt-or-create-pr.sh` | changed | Calls `rule-registry.sh release execute/pr-takeover-needs-signal </dev/null >&2 || true` in its exit-6 branch, after its existing line. |
 | `adopt-or-create-pr_test.sh` | changed | Asserts the released text, unchanged stdout and exit codes, no text on other exits, and the failure line. |
-| `.github/workflows/check-rule-registry.yml` | new | `pull_request`, read-only, full history (`fetch-depth: 0`, for the pinned commit and the merge base). Runs both suites, the check with `--base`, and the adoption script on Linux, and the suites on the macOS bash floor. |
+| `.github/workflows/check-rule-registry.yml` | new | `pull_request`, read-only, full history (`fetch-depth: 0`, for the pinned commit and the merge base). Runs both suites, the check with `--base`, and the adoption script on Linux. Its macOS steps, the suites on the bash 3.2 floor, run on no pull request; `macos-floor.yml` runs them daily and on the commit a release is cut from. |
 | `.github/workflows/check-work-on-scripts.yml`, `check-execute-scripts.yml` | changed | Path filters gain the registry and helper; the removed test leaves the work-on suite list. |
 | `scripts/check-bash-floor.sh` | changed | A `rule-registry` suite running both new test files. |
 | `DESIGN-output-gates.md` | changed | Every mention of `gate-rules.tsv` names the registry instead, and Decision 9 defines a registered rule as one with a registry entry. |

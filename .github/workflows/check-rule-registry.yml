@@ -19,21 +19,21 @@ name: Check rule registry
 # The Linux leg's work also runs in the static-checks job of ci-static.yml,
 # as the test-rule-registry entries of scripts/ci/static-checks.list, so for
 # now the same suites run twice on Linux. That is on purpose and temporary.
-# This job has a macOS leg, and scripts/check-macos-floor-legs.sh and
-# scripts/check-suite-slices.sh pin the shape of its matrix, so its Linux
-# leg can't be taken out alone. The change that moves the macOS legs into a
-# workflow of their own ends the duplicate, and the list entries are then
-# the one Linux copy. Until then a suite added to
-# scripts/bash-floor/rule-registry.list needs an entry in that list too.
+# This job keeps its macOS steps, which macos-floor.yml copies, and
+# scripts/check-macos-floor-legs.sh and scripts/check-suite-slices.sh pin
+# the shape of its matrix, so its Linux leg can't be taken out alone. The
+# change that moves the macOS steps into a workflow of their own ends the
+# duplicate, and the list entries are then the one Linux copy. Until then a
+# suite added to scripts/bash-floor/rule-registry.list needs an entry in
+# that list too.
 
 on:
-  # No push trigger, unlike the other macOS floor workflows: its macOS work
-  # is one of the longest and nearly every merge touches its paths, so a run
-  # per merge would crowd pull requests' macOS legs in the runner queue. Its
-  # suite's floor read on main is macos-floor.yml's daily run, which files an
-  # issue when it fails (shirabe#1085).
+  # No push trigger, and no macOS leg on a pull request either: the macOS
+  # work is one of the longest and nearly every merge touches its paths. The
+  # suite's only macOS read is macos-floor.yml's, the daily run on main, which
+  # files an issue when it fails (shirabe#1085), and the run dispatched on
+  # the commit a release is cut from.
   pull_request:
-    # ready_for_review starts a Linux-only run like any other pull request event.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'references/**'
@@ -74,11 +74,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # No macOS leg on any pull request run, draft or ready: hosted macOS
-        # runners are scarce, so macOS runs after merge, on the push to main
-        # where this workflow has one and in macos-floor.yml before a release.
-        # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        # No macOS leg on a pull request or a push: the suites' macOS run is
+        # macos-floor.yml's, daily and on the commit a release is cut from,
+        # which copies this job's macOS steps.
+        # scripts/check-macos-floor-legs.sh holds the one copy of this line,
+        # and scripts/check-macos-floor-setup.sh records the suite as
+        # floor-only.
+        os: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'push') && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
         slice: [1, 2, 3, 4]
     runs-on: ${{ matrix.os }}
     env:
@@ -136,7 +138,8 @@ jobs:
           scripts/check-rule-registry-adoption.sh "$base"
 
       # A bare `bash` on a macOS runner is Homebrew's bash 5; only /bin/bash
-      # is 3.2 (shirabe#416), and the runner is the one way onto it.
+      # is 3.2 (shirabe#416), and the runner is the one way onto it. No pull
+      # request or push reaches this step; macos-floor.yml runs its copy.
       - name: Run the suites on the bash 3.2 floor (macOS, system bash)
         if: runner.os == 'macOS'
         run: scripts/check-bash-floor.sh --backend system rule-registry

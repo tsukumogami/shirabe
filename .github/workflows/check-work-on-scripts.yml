@@ -3,7 +3,6 @@ name: Check work-on scripts
 on:
   # The two paths: lists below must match; edit both together.
   pull_request:
-    # ready_for_review starts a Linux-only run like any other pull request event.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       # Every file under the skill, not just its scripts: retry-clearing_test.sh
@@ -141,131 +140,41 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The suites run as two slices per platform, one job each: each slice runs
-  # its share of the `work-on` list, balanced by the list's cost lines
-  # (scripts/lib/suite-slice.sh), and the two together run every suite once.
-  # fail-fast stays off so one failing slice doesn't cancel the other;
+  # The work-on suite's macOS leg alone, in two slices, one job each: each
+  # slice runs its share of the `work-on` list, balanced by the list's cost
+  # lines (scripts/lib/suite-slice.sh), and the two together run every suite
+  # once. fail-fast stays off so one failing slice doesn't cancel the other;
   # scripts/check-suite-slices.sh holds that shape.
+  #
+  # On Linux /work-on's suites run in the skill gate (the skill-gate-suites
+  # job of check-skill-gate.yml), which selects /work-on on the paths above
+  # (scripts/ci/skill-paths.tsv) and starts each suite through
+  # scripts/run-suites.sh, with koto, jq and the checkout's shirabe on PATH.
+  # The PR output gate's suite with the real validator required, and the step
+  # detail check's with the checkout's binary, are the
+  # test-work-on-scripts@check-pr-output and @step-detail-check entries of
+  # scripts/ci/build-and-test.list; the libraries' suites are
+  # test-work-on-scripts@lib in scripts/ci/static-checks.list.
   test-work-on-scripts:
+    # macOS only, and never on a pull request: hosted macOS runners are
+    # scarce, so macOS runs after merge, on the push to main and in
+    # macos-floor.yml before a release.
+    # scripts/check-macos-floor-legs.sh holds the one copy of this line.
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
-        # No macOS leg on any pull request run, draft or ready: hosted macOS
-        # runners are scarce, so macOS runs after merge, on the push to main
-        # where this workflow has one and in macos-floor.yml before a release.
-        # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
         slice: [1, 2]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-latest
     env:
       SUITE_SLICE: ${{ matrix.slice }}/2
     steps:
       - uses: actions/checkout@v4
 
-      # The suite asserts that a cleared context key holds its phase, which
-      # cannot be checked without the engine that evaluates the gate. koto
-      # arrives through the project tool manifest, the same way
-      # check-execute-scripts.yml and build-and-test.yml get it.
-      # terminal-retention_test.sh and ci-monitor-role_test.sh need jq to read
-      # koto's responses and its parentage field. Without this the suite skips its engine-backed cases
-      # with exit 0, so a runner that stopped shipping jq would go green having
-      # tested almost nothing.
-      - name: Install jq (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get install -y jq
-
-      - name: Install tsuku (Linux)
-        if: runner.os == 'Linux'
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
-
-      - name: Install project tools (Linux)
-        if: runner.os == 'Linux'
-        env:
-          TSUKU_TELEMETRY: "0"
-        run: tsuku install -y
-
-      # The harnesses skip with exit 0 when koto is absent. This fails the job
-      # instead, and also when koto is older than shirabe's floor, so a silent
-      # skip or a stale koto cannot pass as green.
-      - name: Assert koto meets the floor (Linux)
-        if: runner.os == 'Linux'
-        run: bash scripts/assert-koto-floor.sh
-
-      # The branch output gate test runs the real validator for its
-      # --docs-visibility cases and skips them without one, so this leg builds
-      # it from the checkout, the way check-scope-scripts.yml does. It builds
-      # in every slice, so every suite runs with the same tools on PATH
-      # whichever slice the selector puts it in.
-      - name: Install Rust toolchain (Linux)
-        if: runner.os == 'Linux'
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8  # stable
-
-      - name: Build and install shirabe (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          cargo build --release --bin shirabe
-          mkdir -p "$RUNNER_TEMP/work-on-bin"
-          install -m 0755 target/release/shirabe "$RUNNER_TEMP/work-on-bin/shirabe"
-          echo "$RUNNER_TEMP/work-on-bin" >> "$GITHUB_PATH"
-
-      # Every suite in the `work-on` list that needs nothing of its own runs
-      # here, under Linux's own bash 5, through run-suites.sh: this job's
-      # slice of them, balanced by the list's cost lines. Each suite's header
-      # says what it covers. Most drive the shipped work-on.md through the koto
-      # installed above, and their engine cases skip without it, which is why
-      # the floor assertion comes first. The two suites that need their own
-      # environment are dropped from the list here and run in the steps after
-      # this one. A suite added to the list runs here with no workflow edit.
-      - name: Run the suites (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          awk '$1 == "cost:" { n = split($2, p, "/"); printf "cost\t%s\t%s\n", p[n], $3 }' \
-            scripts/bash-floor/work-on.list > "$RUNNER_TEMP/work-on-costs.tsv"
-          suites=$(scripts/check-bash-floor.sh --scripts work-on \
-            | grep -vxF -e skills/work-on/scripts/check-pr-output_test.sh \
-                        -e skills/work-on/scripts/step-detail-check_test.sh)
-          # One path per line, none with a space, so the word split is safe.
-          # shellcheck disable=SC2086
-          SUITE_SLICE_COSTS="$RUNNER_TEMP/work-on-costs.tsv" bash scripts/run-suites.sh $suites
-
-      # The two suites with their own environment run once, in slice 1. The
-      # slice is read from SUITE_SLICE rather than put in the `if`, which
-      # scripts/check-macos-floor-legs.sh reads as Linux-only only in its
-      # plain form. The macOS leg runs both on the floor through the work-on
-      # suite.
-      #
-      # The PR output gate checks against stand-in gh, shirabe and
-      # owned-pr.sh; its PB5 cases run against the validator built above, and
-      # fail rather than skip without it.
-      - name: Run PR output gate tests (Linux)
-        if: runner.os == 'Linux'
-        env:
-          CHECK_PR_OUTPUT_REQUIRE_SHIRABE: '1'
-        run: |
-          case "$SUITE_SLICE" in
-            1/*) skills/work-on/scripts/check-pr-output_test.sh ;;
-            *) echo "the PR output gate tests run in slice 1; this is slice $SUITE_SLICE" ;;
-          esac
-
-      # step-detail-check.sh against git fixtures, with the shirabe built above
-      # (an installed one may predate plan/v2), then the shipped template's
-      # plan_validation gate on an outline step, before and after the step is
-      # detailed, through a real koto.
-      - name: Run step detail check tests (Linux)
-        if: runner.os == 'Linux'
-        env:
-          SHIRABE_BIN: ${{ runner.temp }}/work-on-bin/shirabe
-        run: |
-          case "$SUITE_SLICE" in
-            1/*) skills/work-on/scripts/step-detail-check_test.sh ;;
-            *) echo "the step detail check tests run in slice 1; this is slice $SUITE_SLICE" ;;
-          esac
-
-      # The macOS leg is the floor check. It goes through the runner rather than
-      # calling /bin/bash directly so the whole process tree stays on 3.2, and so
-      # it is the same command a developer runs locally. It runs slice
-      # SUITE_SLICE of the list.
+      # The floor check. It goes through the runner rather than calling
+      # /bin/bash directly so the whole process tree stays on 3.2, and so it
+      # is the same command a developer runs locally. It runs slice
+      # SUITE_SLICE of the list. koto is absent here, so the suites' engine
+      # cases skip; they run on Linux, in the skill gate.
       - name: Run work-on suite on the bash 3.2 floor (macOS, system bash)
-        if: runner.os == 'macOS'
         run: scripts/check-bash-floor.sh --backend system work-on

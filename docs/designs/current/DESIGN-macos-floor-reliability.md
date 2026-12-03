@@ -246,7 +246,14 @@ unfinished `pull_request` runs of the floor workflows. The selection is
 `scripts/cancel-closed-pr-runs.sh`'s without the parts that name one pull
 request: event `pull_request` only, head branch not main, head repository
 this one, a floor workflow from `scripts/check-macos-floor-setup.sh
---workflows`, and never `macos-floor.yml`. When the floor run finishes, and on
+--workflows`, and never `macos-floor.yml`. Of those it cancels only a run
+on its first attempt with a job that holds a macOS runner or waits for one:
+a job with a macOS runner label that hasn't completed. A Linux-only run frees
+no macOS runner and is left alone. GitHub has no job-level cancel, so the
+run is cancelled whole. The first-attempt rule keeps a restored run from
+being cancelled again: the restore's re-run is attempt 2, which GitHub keeps
+on the run, so a later pass or a second invocation of the check reads it.
+When the floor run finishes, and on
 any other exit, it re-runs each run it cancelled. It skips one whose
 workflow has a newer run on the same branch, since re-running the older
 run would cancel the newer one through its cancel-in-progress group. Cancelling and

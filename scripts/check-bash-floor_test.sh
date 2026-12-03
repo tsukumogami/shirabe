@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+. "$(dirname "$0")/lib/koto-test-guard.sh" || exit 1
 
 # Tests for check-bash-floor.sh.
 #
@@ -284,7 +285,7 @@ cleanup_stub() {
     [ -n "$STUB_ROOT" ] && rm -rf "$STUB_ROOT"
     return 0
 }
-trap cleanup_stub EXIT
+ktg_on_exit cleanup_stub
 
 STUB_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/check-bash-floor-test.XXXXXX")
 STUB_ROOT=$(cd "$STUB_ROOT" && pwd)
@@ -721,20 +722,71 @@ test_every_list_names_a_workflow_and_scripts() {
 
 # A list edit re-runs its suite's floor only through the workflow's path
 # filter, so every workflow that runs a suite on the macOS floor has to name
-# that suite's list in its paths.
-test_every_macos_workflow_names_its_list() {
-    local name="every workflow that runs a suite on the macOS floor filters on its list"
-    local wf suite missing=""
-
-    for wf in "$SCRIPT_DIR"/../.github/workflows/*.yml; do
-        for suite in $(sed -n 's/.*check-bash-floor\.sh --backend system \([a-z0-9-]*\).*/\1/p' "$wf"); do
-            grep -qF "'scripts/bash-floor/$suite.list'" "$wf" || missing="$missing $(basename "$wf"):$suite"
+# that suite's list in its paths; a workflow with no path filter names none,
+# so each of its suites is reported. macos-floor.yml names its suites at run
+# time, so no call of its is read. Every suite of a floor call that names
+# several is read.
+#
+# lists_missing_from_filters <workflow>...: prints `<file>:<suite>` for each
+# suite a floor call hands the system backend whose list the workflow's
+# paths leave out.
+lists_missing_from_filters() {
+    local wf suite
+    for wf in "$@"; do
+        for suite in $(grep -o 'check-bash-floor\.sh --backend system [a-z0-9 -]*' "$wf" \
+                | sed 's/^check-bash-floor\.sh --backend system //'); do
+            grep -qF "'scripts/bash-floor/$suite.list'" "$wf" || printf '%s:%s\n' "$(basename "$wf")" "$suite"
         done
     done
+}
+test_every_macos_workflow_names_its_list() {
+    local name="every workflow that runs a suite on the macOS floor filters on its list"
+    local missing
+
+    missing=$(lists_missing_from_filters "$SCRIPT_DIR"/../.github/workflows/*.yml | tr '\n' ' ')
     if [ -n "$missing" ]; then
-        fail "$name" "no list in the paths filter:$missing"
+        fail "$name" "no list in the paths filter: $missing"
     else
         pass "$name"
+    fi
+}
+
+# The rule above, on fixtures: a workflow with a path filter must name every
+# suite's list, the second suite of a call included; one with no filter names
+# none, and fails for each.
+test_list_filter_rule_on_fixtures() {
+    local name="a floor workflow must name each floor suite's list in its path filter"
+    local dir got
+
+    dir=$(mktemp -d) || { fail "$name" "mktemp failed"; return; }
+    printf '%s\n' 'on:' '  pull_request:' '    paths:' "      - 'scripts/bash-floor/one.list'" \
+        'jobs:' '  t:' '    steps:' '      - run: scripts/check-bash-floor.sh --backend system one two' \
+        > "$dir/filtered.yml"
+    printf '%s\n' 'on:' '  pull_request:' '    types: [opened]' \
+        'jobs:' '  t:' '    steps:' '      - run: scripts/check-bash-floor.sh --backend system one two' \
+        > "$dir/unfiltered.yml"
+    got=$(lists_missing_from_filters "$dir/filtered.yml" "$dir/unfiltered.yml" | tr '\n' ' ')
+    rm -rf "$dir"
+    if [ "$got" = "filtered.yml:two unfiltered.yml:one unfiltered.yml:two " ]; then
+        pass "$name"
+    else
+        fail "$name" "reported [$got], expected [filtered.yml:two unfiltered.yml:one unfiltered.yml:two ]"
+    fi
+}
+
+# The smoke suite (run in macos-floor.yml's floor matrix) runs the scripts of
+# the skill-session and koto-open suites with koto installed, so its list
+# names exactly theirs.
+test_smoke_list_is_skill_session_and_koto_open() {
+    local name="the smoke list names exactly the skill-session and koto-open lists' scripts"
+    local want got
+
+    want=$({ $RUNNER --scripts skill-session; $RUNNER --scripts koto-open; } | LC_ALL=C sort -u | tr '\n' ' ')
+    got=$($RUNNER --scripts smoke | LC_ALL=C sort | tr '\n' ' ')
+    if [ -n "$want" ] && [ "$got" = "$want" ]; then
+        pass "$name"
+    else
+        fail "$name" "smoke: [$got]; skill-session and koto-open: [$want]"
     fi
 }
 
@@ -835,6 +887,7 @@ EOF
 chmod +x "$FLOOR_STANDIN"
 mkdir -p "$STDIN_REPO/scripts/lib"
 cp "$SCRIPT_DIR/lib/suite-slice.sh" "$STDIN_REPO/scripts/lib/suite-slice.sh"
+cp "$SCRIPT_DIR/lib/suite-run.sh" "$STDIN_REPO/scripts/lib/suite-run.sh"
 cp "$RUNNER" "$STDIN_REPO/scripts/check-bash-floor.sh"
 sed "s#/bin/bash#$FLOOR_STANDIN#g" "$RUNNER" >"$STDIN_REPO/scripts/check-bash-floor-system.sh"
 chmod +x "$STDIN_REPO/scripts/check-bash-floor-system.sh"
@@ -851,6 +904,13 @@ echo reader >>"$FLOOR_STDIN_MARKS"
 EOF
 echo 'echo second >>"$FLOOR_STDIN_MARKS"' >"$STDIN_REPO/scripts/stdin-second.sh"
 echo 'echo third >>"$FLOOR_STDIN_MARKS"' >"$STDIN_REPO/scripts/stdin-third.sh"
+# Two suites whose one harness fails, for a run of several suites.
+printf '%s\n' 'workflow: .github/workflows/none.yml' scripts/failing-one.sh \
+    >"$STDIN_REPO/scripts/bash-floor/failing.list"
+echo 'echo failing >>"$FLOOR_STDIN_MARKS"; exit 1' >"$STDIN_REPO/scripts/failing-one.sh"
+printf '%s\n' 'workflow: .github/workflows/none.yml' scripts/failing-two.sh \
+    >"$STDIN_REPO/scripts/bash-floor/failing-too.list"
+echo 'echo failing-too >>"$FLOOR_STDIN_MARKS"; exit 1' >"$STDIN_REPO/scripts/failing-two.sh"
 
 # The slice fixtures: four harnesses that record their name and the slice they
 # see. `slice` is sliced, `slice-pass` passes its slice through, and
@@ -955,6 +1015,64 @@ test_a_suite_that_runs_short_fails() {
     esac
 }
 
+# -- a run of several suites names each one's result ---------------------------
+#
+# macos-floor.yml's folded job runs several suites in one floor call. Every
+# suite still runs after one fails, the log has one result line per suite,
+# the step summary gets a table of the suites, and under GitHub Actions one
+# error annotation names the failed suites, and only those, which
+# scripts/macos-floor-verdict.sh reads. One annotation, however many fail:
+# GitHub keeps ten error annotations per step.
+test_a_run_of_several_suites_names_each_result() {
+    local name="a run of several suites names each suite's result in the log, the summary and one annotation naming the failed suites"
+    local summary="$STUB_ROOT/several-summary.md"
+    rm -f "$STDIN_MARKS" "$summary"
+    STDIN_RC=0
+    STDIN_OUT=$(env -u SHIRABE_FLOOR_REQUIRE_ROOTLESS -u SUITE_SLICE -u SUITE_SLICE_COSTS \
+        GITHUB_ACTIONS=true GITHUB_STEP_SUMMARY="$summary" FLOOR_STDIN_MARKS="$STDIN_MARKS" \
+        "$STDIN_REPO/scripts/check-bash-floor-system.sh" --backend system failing stdin failing-too </dev/null 2>&1) \
+        || STDIN_RC=$?
+    if [ "$STDIN_RC" -ne 1 ] || [ "$(stdin_marks)" != "failing reader second third failing-too " ]; then
+        fail "$name" "marks: $(stdin_marks) (exit $STDIN_RC): $STDIN_OUT"
+        return
+    fi
+    case "$STDIN_OUT" in
+        *"check-bash-floor: suite failing: failed"*"check-bash-floor: suite stdin: passed"*"check-bash-floor: suite failing-too: failed"*) ;;
+        *) fail "$name" "no result line per suite: $STDIN_OUT"; return ;;
+    esac
+    if [ "$(grep -c '^::error' <<<"$STDIN_OUT")" -ne 1 ] \
+        || ! grep -qxF "::error title=bash 3.2 floor: failed suites::failing failing-too" <<<"$STDIN_OUT"; then
+        fail "$name" "not one annotation naming the failed suites alone: $STDIN_OUT"
+        return
+    fi
+    if ! grep -q '^| failing | failed | [0-9]* |$' "$summary" 2>/dev/null \
+        || ! grep -q '^| failing-too | failed | [0-9]* |$' "$summary" \
+        || ! grep -q '^| stdin | passed | [0-9]* |$' "$summary"; then
+        fail "$name" "the summary has no row per suite: $(cat "$summary" 2>/dev/null)"
+        return
+    fi
+    pass "$name"
+}
+
+# A single suite outside GitHub Actions: its result line, no annotation, and
+# no table of suites under the harnesses'.
+test_one_suite_has_no_suite_table_or_annotation_outside_actions() {
+    local name="one failed suite outside GitHub Actions: a result line, no annotation, no suite table"
+    local summary="$STUB_ROOT/one-summary.md"
+    rm -f "$STDIN_MARKS" "$summary"
+    STDIN_RC=0
+    STDIN_OUT=$(env -u SHIRABE_FLOOR_REQUIRE_ROOTLESS -u SUITE_SLICE -u SUITE_SLICE_COSTS -u GITHUB_ACTIONS \
+        GITHUB_STEP_SUMMARY="$summary" FLOOR_STDIN_MARKS="$STDIN_MARKS" \
+        "$STDIN_REPO/scripts/check-bash-floor-system.sh" --backend system failing </dev/null 2>&1) \
+        || STDIN_RC=$?
+    if [ "$STDIN_RC" -eq 1 ] && grep -qF "check-bash-floor: suite failing: failed" <<<"$STDIN_OUT" \
+        && ! grep -qF "::error" <<<"$STDIN_OUT" && ! grep -qF "| Suite |" "$summary" 2>/dev/null; then
+        pass "$name"
+    else
+        fail "$name" "exit $STDIN_RC: $STDIN_OUT; summary: $(cat "$summary" 2>/dev/null)"
+    fi
+}
+
 # -- slicing a suite's harness list ---------------------------------------------
 #
 # Four harnesses of no stated cost go one to a slice in name order, so slice 2
@@ -1055,6 +1173,8 @@ test_registry_scripts_exist
 test_machine_readable_registry
 test_every_list_names_a_workflow_and_scripts
 test_every_macos_workflow_names_its_list
+test_list_filter_rule_on_fixtures
+test_smoke_list_is_skill_session_and_koto_open
 test_every_floor_call_names_a_list
 test_floor_calls_reads_every_suite
 test_suite_name_is_not_a_path
@@ -1078,6 +1198,8 @@ test_image_recipe
 test_system_backend_runs_every_harness_after_a_stdin_reader
 test_docker_backend_runs_every_harness_after_a_stdin_reader
 test_a_suite_that_runs_short_fails
+test_a_run_of_several_suites_names_each_result
+test_one_suite_has_no_suite_table_or_annotation_outside_actions
 test_a_sliced_suite_runs_its_slice_only
 test_the_slices_together_run_every_harness_once
 test_slice_pass_runs_every_harness_with_the_slice

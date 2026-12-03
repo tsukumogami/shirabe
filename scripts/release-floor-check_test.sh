@@ -9,7 +9,10 @@
 # runs a case writes, each run's status and attempt, and its jobs, and records
 # every dispatch and every re-run asked for. A dispatch makes the run the case
 # prepared show up in the listing, and a re-run swaps in the next attempt's
-# jobs, so the check's waits are exercised; the poll interval is 0.
+# jobs, so the check's waits are exercised; the poll interval is 0. It also
+# serves the pull request runs a case writes, with their attempts and jobs; a
+# cancel finishes one, and a re-run of one queues it again on its next
+# attempt, as GitHub does.
 #
 # The check runs the real scripts/macos-floor-verdict.sh behind the stub, so
 # the job records a case writes are what decides each verdict here. This
@@ -85,7 +88,12 @@ case "$*" in
             "$STUB_DIR/pr-runs" >"$STUB_DIR/pr-runs.next" && mv "$STUB_DIR/pr-runs.next" "$STUB_DIR/pr-runs" ;;
     *"/actions/runs/"*"/rerun")
         fails prrerun
-        echo "$rid" >>"$STUB_DIR/pr-reran" ;;
+        echo "$rid" >>"$STUB_DIR/pr-reran"
+        # GitHub starts the run again as its next attempt, queued, with its
+        # jobs back where they started.
+        jq -c --argjson id "$rid" \
+            'if .id == $id then .status = "queued" | .run_attempt = ((.run_attempt // 1) + 1) else . end' \
+            "$STUB_DIR/pr-runs" >"$STUB_DIR/pr-runs.next" && mv "$STUB_DIR/pr-runs.next" "$STUB_DIR/pr-runs" ;;
     *"/actions/runs -f event=pull_request"*)
         # The pull request runs in one status, from pr-runs. The second pass
         # (its queued listing) brings in the runs a case put in pr-later.
@@ -101,6 +109,7 @@ case "$*" in
         jq -s --arg s "$st" '{workflow_runs: map(select(.status == $s))}' "$STUB_DIR/pr-runs" | out ;;
     *"/actions/runs/"*"/jobs"*)
         fails jobs
+        fails "jobs-$rid"
         # jobs-status-<id>, one status per line, read like status-<id>: what
         # each read gives every job's status.
         js=""
@@ -207,11 +216,17 @@ fresh() { # a new stub directory in $CASE, with no runs
 }
 
 # pr <id> <status> [key=value...]: one pull request run as the API lists it,
-# by default a run of floor-a.yml on feature/x from this repository. into=pr-later
-# makes it arrive on the second cancelling pass.
+# by default a run of floor-a.yml on feature/x from this repository, on
+# attempt 1. into=pr-later makes it arrive on the second cancelling pass.
+# attempt=<n> sets its run_attempt. jobs=<kind> writes its jobs, as
+# jobs-<id>:
+#   mac          a Linux job running and a macOS job queued (the default)
+#   mac-running  a Linux job finished and a macOS-14 job running
+#   mac-done     a Linux job queued and a macOS job finished
+#   linux        a Linux job running and a macOS job the matrix skipped
 pr() {
     local id=$1 status=$2 event=pull_request branch=feature/x path=.github/workflows/floor-a.yml
-    local repo=owner/repo into="$CASE/pr-runs" kv
+    local repo=owner/repo into="$CASE/pr-runs" attempt=1 jobs=mac linux mac kv
     shift 2
     for kv in "$@"; do
         case "$kv" in
@@ -220,12 +235,29 @@ pr() {
             path=*) path=${kv#path=} ;;
             repo=*) repo=${kv#repo=} ;;
             into=*) into="$CASE/${kv#into=}" ;;
+            attempt=*) attempt=${kv#attempt=} ;;
+            jobs=*) jobs=${kv#jobs=} ;;
         esac
     done
     jq -n -c --argjson id "$id" --arg s "$status" --arg e "$event" --arg b "$branch" \
-        --arg p "$path" --arg r "$repo" \
-        '{id: $id, status: $s, event: $e, head_branch: $b, path: $p,
+        --arg p "$path" --arg r "$repo" --argjson a "$attempt" \
+        '{id: $id, status: $s, event: $e, head_branch: $b, path: $p, run_attempt: $a,
           head_repository: {full_name: $r}, html_url: "https://github.com/owner/repo/actions/runs/\($id)"}' >>"$into"
+    case "$jobs" in
+        mac) linux="in_progress null ubuntu-latest" mac="queued null macos-latest" ;;
+        mac-running) linux="completed success ubuntu-latest" mac="in_progress null macOS-14" ;;
+        mac-done) linux="queued null ubuntu-latest" mac="completed success macos-latest" ;;
+        linux) linux="in_progress null ubuntu-latest" mac="completed skipped macos-latest" ;;
+        *) echo "pr: unknown jobs kind: $jobs" >&2; exit 1 ;;
+    esac
+    : >"$CASE/jobs-$id"
+    for kv in "linux $linux" "mac $mac"; do
+        # shellcheck disable=SC2086
+        set -- $kv
+        jq -n -c --argjson id "$id" --arg n "$1" --arg s "$2" --arg c "$3" --arg l "$4" \
+            '{id: ($id * 10 + (if $n == "mac" then 2 else 1 end)), name: $n, status: $s,
+              conclusion: (if $c == "null" then null else $c end), labels: [$l]}' >>"$CASE/jobs-$id"
+    done
 }
 
 # The cancels and re-runs a case expects, each a sorted space-separated list.
@@ -823,6 +855,71 @@ else
     fail "refused re-run (rc=$RC): $OUT"
 fi
 
+# --- Only runs that hold or wait for a macOS runner, and never twice ---------
+
+fresh
+add 7 0 into="$CASE/on-dispatch" statuses=queued,completed
+pr 51 queued branch=feature/a jobs=linux
+pr 52 in_progress branch=feature/b jobs=mac-done
+pr 53 queued branch=feature/c jobs=mac-running
+run
+if [ "$RC" -eq 0 ] && [ "$(ids cancelled)" = 53 ] && [ "$(ids pr-reran)" = 53 ] \
+    && has "Not cancelling pull request run 51, floor-a.yml on feature/a: it holds no macOS job and can start none." \
+    && has "Not cancelling pull request run 52" \
+    && [ "$(grep -c "Not cancelling pull request run 51" <<<"$OUT")" = 1 ]; then
+    pass "a Linux-only pull request run, or one whose macOS job finished, is not cancelled; a run with a macOS job running is"
+else
+    fail "Linux-only run (rc=$RC, cancelled: $(ids cancelled), re-ran: $(ids pr-reran)): $OUT"
+fi
+
+fresh
+add 7 1 statuses=queued,completed
+pr 51 in_progress branch=feature/a jobs=mac
+run
+restored=$(jq -r 'select(.id == 51) | "\(.status) \(.run_attempt)"' "$CASE/pr-runs")
+if [ "$RC" -eq 0 ] && [ "$(ids cancelled)" = 51 ] && [ "$(ids pr-reran)" = 51 ] \
+    && [ "$restored" = "queued 2" ] && has "Re-ran pull request run 51"; then
+    pass "a pull request run with a queued macOS job is cancelled, and restored once the floor is done"
+else
+    fail "queued macOS job (rc=$RC, cancelled: $(ids cancelled), re-ran: $(ids pr-reran), run 51: $restored): $OUT"
+fi
+# A second invocation in the same release, while the floor waits again: the
+# run its first invocation restored is on attempt 2 now, and stays running.
+printf 'queued\ncompleted\n' >"$CASE/status-7"
+run
+if [ "$RC" -eq 0 ] && [ "$(count cancelled)" = 1 ] && [ "$(count pr-reran)" = 1 ] && [ "$(count pr-passes)" = 2 ] \
+    && has "Not cancelling pull request run 51, floor-a.yml on feature/a: it is on attempt 2, re-run since it started."; then
+    pass "a second invocation doesn't cancel the run the first one restored"
+else
+    fail "second invocation (rc=$RC, cancelled: $(count cancelled), re-ran: $(count pr-reran)): $OUT"
+fi
+
+fresh
+add 7 1 statuses=queued,queued,queued,in_progress,completed
+echo completed >"$CASE/jobs-status-7"
+pr 51 queued branch=feature/a attempt=2
+pr 52 queued branch=feature/b
+run
+if [ "$RC" -eq 0 ] && [ "$(ids cancelled)" = 52 ] && [ "$(ids pr-reran)" = 52 ] && [ "$(count pr-passes)" = 3 ] \
+    && [ "$(grep -c "Not cancelling pull request run 51" <<<"$OUT")" = 1 ]; then
+    pass "a restored run, on attempt 2 with a macOS job queued, is not cancelled on any later pass, and is named once"
+else
+    fail "restored run, later passes (rc=$RC, passes: $(count pr-passes), cancelled: $(ids cancelled)): $OUT"
+fi
+
+fresh
+add 7 0 into="$CASE/on-dispatch"
+pr 51 queued branch=feature/a
+pr 52 queued branch=feature/b
+: >"$CASE/fail-jobs-51"
+run
+if [ "$RC" -eq 0 ] && [ "$(ids cancelled)" = 52 ] && [ "$(ids pr-reran)" = 52 ] \
+    && has "could not read the jobs of pull request run 51, so it is not cancelled"; then
+    pass "a pull request run whose jobs can't be read is left alone, with a warning, and the check passes"
+else
+    fail "unreadable jobs (rc=$RC, cancelled: $(ids cancelled)): $OUT"
+fi
+
 fresh
 add 7 0 into="$CASE/on-dispatch"
 pr 51 queued branch=feature/a
@@ -941,12 +1038,20 @@ else
     fail "check-release-scripts.yml's paths lists differ or miss a path"
 fi
 
-step=$(grep -B 2 -xF '        run: bash scripts/release-floor-check_test.sh' "$WORKFLOW")
-if grep -qxF "        if: runner.os == 'Linux'" <<<"$step" \
-    && [ "$(grep -cF 'release-floor-check_test.sh' <<<"$(grep -F 'run:' "$WORKFLOW")")" = 1 ]; then
-    pass "the Linux leg of check-release-scripts.yml has one step that runs this harness"
+# On Linux the harness is an entry of the static-checks list; the workflow is
+# the macOS leg alone and runs it only through the bash 3.2 floor.
+STATIC_LIST="$REPO_ROOT/scripts/ci/static-checks.list"
+entry=$(grep -E '^test-release-scripts@release-floor-check \|' "$STATIC_LIST")
+ok=1
+for p in scripts/release-floor-check.sh scripts/release-floor-check_test.sh scripts/macos-floor-verdict.sh; do
+    grep -qF ",$p," <<<"$entry" || ok=""
+done
+if [ -n "$ok" ] && [ "$(grep -c . <<<"$entry")" = 1 ] \
+    && grep -qE '\| bash scripts/release-floor-check_test\.sh$' <<<"$entry" \
+    && ! grep -F 'run:' "$WORKFLOW" | grep -qF 'release-floor-check_test.sh'; then
+    pass "scripts/ci/static-checks.list has one entry that runs this harness on Linux, on the check, its test and the verdict script"
 else
-    fail "check-release-scripts.yml has no Linux step running this harness, or more than one"
+    fail "static-checks.list has no entry running this harness on those paths, or check-release-scripts.yml runs it directly"
 fi
 
 events=$(sed -n '/^on:$/,/^env:$/p' "$WORKFLOW" | grep -E '^  [a-z_]+:' | tr -d ' \n')
