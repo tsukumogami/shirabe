@@ -270,8 +270,13 @@ eq "ci-argv-jobs.sh jobs with too few arguments: exit 2" 2 "$?"
 eq "ci-argv-jobs.sh with an unknown subcommand: exit 2" 2 "$?"
 
 echo "--- a unit run through a suite list, and the entries a pull request doesn't start"
-# Each unit is an entry of scripts/ci/t.list. Only `plain` counts as running
-# the list: `sliced` sets SUITE_SLICE at job level and `report` only reports.
+# Each unit is an entry of scripts/ci/t.list. `plain` and `signed` count as
+# running the list: `signed` carries the sign-off `if`, naming its step that
+# runs signoff-decide.sh on t.list. `sliced` sets SUITE_SLICE at job level,
+# `report` only reports, and the sign-off `if` doesn't count in `otherlist`
+# (its decide step reads another list) or `notdecide` (its step isn't
+# signoff-decide.sh). check-b runs plainly in `cmdplain` and behind the
+# sign-off `if` in `cmdgate`, which gets no leave since it isn't a list step.
 # Of the entries, a pull request changing src/main.rs starts on-pr (paths
 # `*`) and crosses (`sr*.rs`, whose `*` crosses `/` as the runner's case
 # does); push-only names no `pr` event, ready is ready-only, far's paths miss
@@ -283,6 +288,38 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: scripts/run-suites.sh --list scripts/ci/t.list
+  signed:
+    runs-on: ubuntu-latest
+    steps:
+      - id: signoff
+        run: bash scripts/signoff-decide.sh scripts/ci/t.list
+      - if: steps.signoff.outputs.all_signed_off != '\''true'\''
+        run: scripts/run-suites.sh --list scripts/ci/t.list
+  otherlist:
+    runs-on: ubuntu-latest
+    steps:
+      - id: signoff
+        run: bash scripts/signoff-decide.sh scripts/ci/u.list
+      - if: steps.signoff.outputs.all_signed_off != '\''true'\''
+        run: scripts/run-suites.sh --list scripts/ci/t.list
+  notdecide:
+    runs-on: ubuntu-latest
+    steps:
+      - id: signoff
+        run: bash scripts/check-s.sh scripts/ci/t.list
+      - if: ${{ steps.signoff.outputs.all_signed_off != '\''true'\'' }}
+        run: scripts/run-suites.sh --list scripts/ci/t.list
+  cmdplain:
+    runs-on: ubuntu-latest
+    steps:
+      - run: scripts/check-b.sh
+  cmdgate:
+    runs-on: ubuntu-latest
+    steps:
+      - id: signoff
+        run: bash scripts/signoff-decide.sh scripts/ci/t.list
+      - if: steps.signoff.outputs.all_signed_off != '\''true'\''
+        run: scripts/check-b.sh
   sliced:
     runs-on: ubuntu-latest
     env:
@@ -314,10 +351,13 @@ git add -A && git commit -q -m list
 eq "lists: ci-argv-jobs.sh model: exit 0" 0 "$?"
 LIST_TARGETS=$(jq -cn --arg e "$LIST_ENTRIES" '[$e | split(" ")[]
     | {key: ., argvs: [["scripts/run-suites.sh", "--list", "scripts/ci/t.list", "--only", .]]}]')
-eq "lists: only plain runs the entries a pull request starts" \
-    '{"on-pr":["plain"],"push-only":[],"ready":[],"far":[],"bracket":[],"crosses":["plain"]}' \
+eq "lists: only plain and signed run the entries a pull request starts" \
+    '{"on-pr":["plain","signed"],"push-only":[],"ready":[],"far":[],"bracket":[],"crosses":["plain","signed"]}' \
     "$("$CIAJ" jobs "$WORKDIR/ciaj-lists" "$LIST_TARGETS" '["src/main.rs"]' main | jq -c 'map({(.key): [.jobs[].job]}) | add')"
-eq "lists: a change far's paths match starts far too" '["plain"]' \
+eq "lists: the sign-off if gives a step that isn't a list step no leave" \
+    '[{"key":"b","jobs":[{"workflow":".github/workflows/lists.yml","job":"cmdplain"}],"missing":[]}]' \
+    "$("$CIAJ" jobs "$WORKDIR/ciaj-lists" '[{"key":"b","argvs":[["scripts/check-b.sh"]]}]' '["src/main.rs"]' main)"
+eq "lists: a change far's paths match starts far too" '["plain","signed"]' \
     "$("$CIAJ" jobs "$WORKDIR/ciaj-lists" "$LIST_TARGETS" '["docs/a/b.md"]' main | jq -c '.[] | select(.key == "far") | [.jobs[].job]')"
 
 # --- a declared twin missing at the head ---------------------------------------------

@@ -61,6 +61,13 @@
 #     SUITE_SLICE is the only env guard here: a step that pins SUITE_EVENT
 #     to anything but `pr` isn't read, and the map's drift check is what
 #     holds the SUITE_EVENT a list step of a unit sets to `pr` (references/verification-map.md, the coverage drift check).
+#     SUITE_SIGNOFF is no guard either: the runner skips only an entry a
+#     local run signed off at this head, which ran it. For the same reason
+#     a list step may also carry the sign-off `if`, exactly
+#     `steps.<id>.outputs.all_signed_off != 'true'` where the job's step
+#     `<id>` runs `scripts/signoff-decide.sh` on the same list: it skips the
+#     step only when every entry the runner would start is signed off. A
+#     step that isn't a list step gets no such leave.
 # Anything else is no twin. The lookup only ever finds fewer jobs than run:
 # a command it finds no job for runs locally, so a doubt costs a local run,
 # never a skipped check.
@@ -150,6 +157,20 @@ def step_on($os):
   if . == null then true
   else (capture("^\\s*(\\$\\{\\{\\s*)?runner\\.os\\s*==\\s*\u0027(?<os>Linux|macOS)\u0027\\s*(\\}\\}\\s*)?$")? // null) as $m
     | $m != null and ($os | index([$m.os | ascii_downcase])) != null end;
+# A list step`s if that skips it only when a local run signed off, at this
+# head, every entry of its list the runner would start: exactly
+# steps.<id>.outputs.all_signed_off != true (quoted), where the job`s step
+# <id> runs scripts/signoff-decide.sh on that same list. A signed-off entry
+# ran and passed locally at the head, so the skip leaves no check unrun.
+def signoff_if($dsteps; $file):
+  type == "string"
+  and ((capture("^\\s*(\\$\\{\\{\\s*)?steps\\.(?<id>[A-Za-z0-9_-]+)\\.outputs\\.all_signed_off\\s*!=\\s*\u0027true\u0027\\s*(\\}\\}\\s*)?$")? // null) as $m
+       | $m != null
+         and any(($dsteps | if type == "array" then .[] else empty end);
+                 type == "object" and .id == $m.id and (.run | type) == "string"
+                 and ([.run | splits("\\s+") | select(length > 0) | ltrimstr("./")] as $w
+                      | $w == ["bash", "scripts/signoff-decide.sh", $file]
+                        or $w == ["scripts/signoff-decide.sh", $file])));
 # A job a pull request runs, by its if: none, or exactly
 # the comparison of github.event_name with the pull_request string (either
 # order, inside an expression or not).
@@ -204,9 +225,15 @@ def list_argvs($j; $runs; $changed):
    | pr_oses($j; $doc) as $os
    | select($os | length > 0)
    | {workflow: $j.workflow, job: $j.job,
-      argvs: [$j.steps[] | select((.if | step_on($os)) and (.workdir | not)
+      argvs: [$j.steps[] | select((.workdir | not)
                              and ($doc.jobs[$j.job].steps[.n - 1]["continue-on-error"] | fails_check))
-                      | ((step_argv | select(. != null)), list_argvs($j; $runs; $changed))]}] as $jobs
+                      | . as $s
+                      | if ($s.if | step_on($os)) then
+                          ((step_argv | select(. != null)), list_argvs($j; $runs; $changed))
+                        elif $s.kind == "list"
+                             and ($s.if | signoff_if($doc.jobs[$j.job].steps; $s.list.file)) then
+                          list_argvs($j; $runs; $changed)
+                        else empty end]}] as $jobs
 | [$targets[]
    | . as $t
    | [$t.argvs[] | norm] as $want

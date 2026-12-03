@@ -950,7 +950,12 @@ that admit the change on every push; the job has no `if` other than
 `github.event_name == 'pull_request'`, calls no reusable workflow, sets no working directory
 and runs on a Linux or macOS runner for a pull request; and the step has no `if` other
 than `runner.os == 'Linux'` or `runner.os == 'macOS'` naming one of those runners, sets no
-working directory, and runs the argv word for word. A macOS job counts as a Linux one does:
+working directory, and runs the argv word for word. A step that runs a suite list may also
+carry the sign-off `if`, `steps.<id>.outputs.all_signed_off != 'true'`, when the job's
+step `<id>` runs `scripts/signoff-decide.sh` on that same list: that step skips the list
+only when a local run signed off, at the head, every entry the runner would start, so
+each skipped entry ran and passed there. A step that runs a command rather than a list
+gets no such leave. A macOS job counts as a Linux one does:
 hosted CI is what the merge rests on, so a job covers a command, or a unit, on whichever OS
 the pull request runs it. A job a pull request skips does not, whatever it
 runs on the default branch: a job whose `if` is anything else, `always()` included, is no
