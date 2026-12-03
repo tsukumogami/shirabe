@@ -2237,8 +2237,10 @@ place_twin_files() {
     while IFS= read -r t; do
         wf=$(jq -r '.workflow | ltrimstr("./")' <<<"$t") || return 1
         # ls-tree prints nothing for a path HEAD doesn't have; a git that
-        # fails says why on stderr and fails the check.
-        hit=$(git ls-tree --name-only HEAD -- "$wf") || return 1
+        # fails says why on stderr and fails the check. -C "$ROOT": ls-tree
+        # reads the path from the current directory, and the workflow path
+        # is the root's.
+        hit=$(git -C "$ROOT" ls-tree --name-only HEAD -- "$wf") || return 1
         if [ "$hit" = "$wf" ]; then
             out=$(jq -c --argjson t "$t" '. + [$t + {present: null}]' <<<"$out") || return 1
         else
@@ -2253,11 +2255,12 @@ place_twin_files() {
 # workflows at HEAD, which are the merge-base's: a change that edits one is
 # in the ci class and never gets here. A declared twin is checked against
 # the workflows at HEAD: one whose workflow or job isn't there is listed in
-# PLAN_HELD ("<check>: <workflow>/<job>" a line), which holds the run. When
+# PLAN_HELD ("<check>: <workflow>/<job>" items joined by "; "), which holds the run. When
 # the coverage reader can't run (no mikefarah yq v4, a workflow it can't
 # read), only the workflow file is checked: a missing one still holds, and a
 # present one keeps its command on the twin, the reason saying its job wasn't
-# checked; ci_monitor's --twins reads the twins again. Returns 1, the reason
+# checked. Nothing checks that job later: ci_monitor's --twins re-reads only
+# the map row and the workflow file. Returns 1, the reason
 # in PLACE_WHY, for a map whose units or local_only can't be read.
 plan_place() {
     local pre bad targets twins found checked
@@ -2289,10 +2292,11 @@ plan_place() {
             checked=$PLACE_TWINS
         else
             echo "run-verification: placement: $PLACE_WHY; a command without a twin found at the head stays local" >&2
-            checked=$(place_twin_files "$twins") || checked=null
+            checked=$(place_twin_files "$twins") \
+                || { checked=null; PLACE_WHY="the workflow files at the head could not be listed"; }
         fi
     fi
-    PLAN_HELD=$(jq -r '[.[]? | select(.present == false) | "\(.key): \(.workflow)/\(.job)"] | join("\n")' <<<"$checked") \
+    PLAN_HELD=$(jq -r '[.[]? | select(.present == false) | "\(.key): \(.workflow)/\(.job)"] | join("; ")' <<<"$checked") \
         || { PLACE_WHY="the declared twins could not be checked"; return 1; }
     PLAN_PLACEMENTS=$(jq -c --argjson found "$found" --argjson checked "$checked" --arg why "$PLACE_WHY" '[.[]
         | . as $p
@@ -2439,7 +2443,7 @@ plan_decide() {
     # CI no longer has: the run holds until the map or the workflows agree.
     if [ -n "$PLAN_HELD" ]; then
         PLAN_RES=held
-        PLAN_REASON="a declared twin is not at the head: $(printf '%s' "$PLAN_HELD" | paste -s -d ';' - | sed 's/;/; /g')"
+        PLAN_REASON="a declared twin is not at the head: $PLAN_HELD"
         return 0
     fi
     untwinned=$(jq -r '[.[] | select(.place == "local_only") | .check] | join(", ")' <<<"$PLAN_PLACEMENTS")

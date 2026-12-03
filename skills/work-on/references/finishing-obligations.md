@@ -38,7 +38,7 @@ this table exists.
 
 `is_root`, `staleness_fresh`, `verification_route` and
 `verification_route_plan` (`verification_plan`: `run-verification.sh --plan`, 0
-hosted CI, 1 local) decide a route rather than judge output, so their non-zero
+hosted CI, 1 something runs here, 2 could not decide, 3 nothing verifies, 5 held) decide a route rather than judge output, so their non-zero
 exits are answers, and none prints a `::koto-finding::` line.
 The evidence values that used to restate them (`staleness_signal: fresh`,
 `stale_requires_introspection` and `unavailable`, and the root-or-child field

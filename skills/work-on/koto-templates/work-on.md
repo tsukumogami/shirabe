@@ -2260,7 +2260,8 @@ states:
     # A variable rebound in a tick isn't seen until the next one, so the
     # decision is a gate, not a variable, and koto routes on it in the tick
     # that arrives: the run reaches verification_deferred, or starts local
-    # verification, without stopping here. The state has no action, so
+    # verification, without stopping here, except on exit 5 (a declared twin
+    # not at the head), which holds the run here. The state has no action, so
     # nothing is started before the gate decides; verification's own action
     # starts the map only once the run is there.
     #

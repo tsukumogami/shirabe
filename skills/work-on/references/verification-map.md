@@ -924,14 +924,18 @@ that the map gives `units` is found on the job that runs its suite list.
 
 A declared twin is checked against the workflows at the head, for a unit and a hosted
 command alike: its workflow must be there, with a job its `job` names, by id or name, or,
-for a matrix job, as `<job> (<values>)`, or, for a reusable call, as `<caller> / <callee>`.
-A job whose `name` is an expression counts as any job of its workflow. When a declared
+for a matrix job, as `<job> (<values>)`, or, for a reusable call, as `<caller> / <callee>`
+(the caller with its matrix values when it has a matrix). A job whose `name` is an
+expression counts as any job of its workflow. The check is looser than the check names
+GitHub reports, which `job` should still be written as: it accepts a bare id or matrix job
+too, since it only has to tell a twin that is gone from one that is there. When a declared
 twin isn't there, the plan holds (see **Resolution**) rather than placing the command on
 a job that doesn't exist or running it here: either would hide a map that names a job CI
 no longer has. Without the coverage reader (no mikefarah yq v4, or a workflow it can't
 read), only the workflow file is checked: a missing one holds the run the same way, and a
 present one keeps the command on its twin, the placement's reason saying its job wasn't
-checked. `--twins` at `ci_monitor` reads the twins again.
+checked. Nothing checks that job later: `--twins` at `ci_monitor` re-reads only the map
+row and the workflow file.
 
 An inferred twin is found through the coverage reader (`scripts/ci-coverage-lib.sh`), run
 over the whole tree at the head so that it reads the suite lists and scripts the

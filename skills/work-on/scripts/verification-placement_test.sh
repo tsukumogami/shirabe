@@ -269,6 +269,57 @@ eq "ci-argv-jobs.sh jobs with too few arguments: exit 2" 2 "$?"
 "$CIAJ" nonsense >/dev/null 2>&1
 eq "ci-argv-jobs.sh with an unknown subcommand: exit 2" 2 "$?"
 
+echo "--- a unit run through a suite list, and the entries a pull request doesn't start"
+# Each unit is an entry of scripts/ci/t.list. Only `plain` counts as running
+# the list: `sliced` sets SUITE_SLICE at job level and `report` only reports.
+# Of the entries, a pull request changing src/main.rs starts on-pr (paths
+# `*`) and crosses (`sr*.rs`, whose `*` crosses `/` as the runner's case
+# does); push-only names no `pr` event, ready is ready-only, far's paths miss
+# the change, and bracket's `[` pattern is read as matching nothing.
+LISTS_YML='on:
+  pull_request:
+jobs:
+  plain:
+    runs-on: ubuntu-latest
+    steps:
+      - run: scripts/run-suites.sh --list scripts/ci/t.list
+  sliced:
+    runs-on: ubuntu-latest
+    env:
+      SUITE_SLICE: "1"
+    steps:
+      - run: scripts/run-suites.sh --list scripts/ci/t.list
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - run: scripts/run-suites.sh --list scripts/ci/t.list --report-not-run'
+LIST_ENTRIES="on-pr push-only ready far bracket crosses"
+LISTS_MAP=$(jq -cn --arg e "$LIST_ENTRIES" '{schema: "shirabe-verification-map/v1",
+    commands: {x: {run: ["scripts/check-a.sh"]}}, entries: [], default: ["x"],
+    coverage: [$e | split(" ")[] | {id: ., class: "neutral",
+        run: ["scripts/run-suites.sh", "--list", "scripts/ci/t.list", "--only", .]}]}')
+mkrepo lists "$LISTS_MAP" "lists.yml=$LISTS_YML"
+mkdir -p scripts/ci
+printf '#!/bin/sh\nexit 0\n' > scripts/run-suites.sh
+chmod +x scripts/run-suites.sh
+printf '%s\n' \
+    'on-pr | pr | * | - | scripts/check-a.sh' \
+    'push-only | push | * | - | scripts/check-a.sh' \
+    'ready | pr | * | ready-only | scripts/check-a.sh' \
+    'far | pr | docs/** | - | scripts/check-a.sh' \
+    'bracket | pr | sr[c]/main.rs | - | scripts/check-a.sh' \
+    'crosses | pr | sr*.rs | - | scripts/check-a.sh' > scripts/ci/t.list
+git add -A && git commit -q -m list
+"$CIAJ" model "$PWD" HEAD .claude/shirabe-extensions/verification-map.json "$WORKDIR/ciaj-lists" >/dev/null 2>"$WORKDIR/ciaj.err"
+eq "lists: ci-argv-jobs.sh model: exit 0" 0 "$?"
+LIST_TARGETS=$(jq -cn --arg e "$LIST_ENTRIES" '[$e | split(" ")[]
+    | {key: ., argvs: [["scripts/run-suites.sh", "--list", "scripts/ci/t.list", "--only", .]]}]')
+eq "lists: only plain runs the entries a pull request starts" \
+    '{"on-pr":["plain"],"push-only":[],"ready":[],"far":[],"bracket":[],"crosses":["plain"]}' \
+    "$("$CIAJ" jobs "$WORKDIR/ciaj-lists" "$LIST_TARGETS" '["src/main.rs"]' main | jq -c 'map({(.key): [.jobs[].job]}) | add')"
+eq "lists: a change far's paths match starts far too" '["plain"]' \
+    "$("$CIAJ" jobs "$WORKDIR/ciaj-lists" "$LIST_TARGETS" '["docs/a/b.md"]' main | jq -c '.[] | select(.key == "far") | [.jobs[].job]')"
+
 # --- a declared twin missing at the head ---------------------------------------------
 
 # ci.yml has a plain job, a one-value matrix job and a reusable call;
@@ -291,6 +342,11 @@ jobs:
     steps:
       - run: echo gate
   call:
+    uses: ./.github/workflows/inner.yml
+  mcall:
+    strategy:
+      matrix:
+        v: [a]
     uses: ./.github/workflows/inner.yml'
 HELD_INNER='on:
   workflow_call:
@@ -346,11 +402,13 @@ TWINS=$("$CIAJ" twins "$WORKDIR/ciaj-held" '[
     {"key":"bare-matrix","workflow":".github/workflows/ci.yml","job":"gate"},
     {"key":"suffixed-plain","workflow":".github/workflows/ci.yml","job":"plain (ubuntu-latest)"},
     {"key":"reusable","workflow":"./.github/workflows/ci.yml","job":"call / inner"},
+    {"key":"matrix-reusable","workflow":".github/workflows/ci.yml","job":"mcall (a) / inner"},
+    {"key":"suffixed-reusable","workflow":".github/workflows/ci.yml","job":"call (a) / inner"},
     {"key":"expression","workflow":".github/workflows/expr.yml","job":"pull_request build"},
     {"key":"no-job","workflow":".github/workflows/ci.yml","job":"gone-job"},
     {"key":"no-workflow","workflow":".github/workflows/gone.yml","job":"x"}]' | jq -c 'map({(.key): .present}) | add')
 eq "ci-argv-jobs.sh twins: present and missing" \
-    '{"plain":true,"matrix":true,"bare-matrix":true,"suffixed-plain":false,"reusable":true,"expression":true,"no-job":false,"no-workflow":false}' "$TWINS"
+    '{"plain":true,"matrix":true,"bare-matrix":true,"suffixed-plain":false,"reusable":true,"matrix-reusable":true,"suffixed-reusable":false,"expression":true,"no-job":false,"no-workflow":false}' "$TWINS"
 
 echo "--- declared twins at the head place their commands"
 mkrepo held-ok "$(held_map "gate (ubuntu-latest)" .github/workflows/ci.yml "call / inner")" \
@@ -381,6 +439,17 @@ eq "no reader: chk keeps its declared twin" '{"place":"hosted","job":".github/wo
     "$(recq '.placements[] | select(.check == "chk") | {place, job} | tojson')"
 has "no reader: chk's reason says its job wasn't checked" "its job could not be checked" \
     "$(recq '.placements[] | select(.check == "chk") | .reason')"
+# The workflow path is the root's, so a plan run from a subdirectory finds the
+# same file.
+cd "$WORKDIR/r-held/src" || exit 2
+OUT=$(PATH="$WORKDIR/noyq:$PATH" "$RV" --plan --session held-noyq-sub 2>"$WORKDIR/plan.err")
+RC=$?
+REC_JSON=$(cat "$KOTO_STUB_STORE/held-noyq-sub/verification_plan" 2>/dev/null)
+eq "no reader, from a subdirectory: the reason still names only the missing workflow" \
+    "5 held: a declared twin is not at the head: gone: .github/workflows/gone.yml/x" "$RC $(printf '%s\n' "$OUT" | sed -n 1p)"
+eq "no reader, from a subdirectory: chk keeps its declared twin" '{"place":"hosted","job":".github/workflows/ci.yml/gone-job"}' \
+    "$(recq '.placements[] | select(.check == "chk") | {place, job} | tojson')"
+cd "$WORKDIR/r-held" || exit 2
 
 # --- units, local_only, macOS and path filters --------------------------------------
 

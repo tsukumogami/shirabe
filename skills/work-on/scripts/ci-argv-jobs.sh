@@ -51,7 +51,9 @@
 #     <file>`, the reader's list step) and the argv is the `run` of a coverage
 #     unit the reader joins to an entry of that list, and a pull request
 #     starts that entry: its events name `pr`, its flags don't say
-#     `ready-only`, the step's env sets no `SUITE_SLICE`, and its paths are
+#     `ready-only`, no `SUITE_SLICE` is set in the step's env, its job's or
+#     its workflow's (one a step writes to $GITHUB_ENV can't be seen), and
+#     its paths are
 #     `*` or a changed path matches one of them as the runner's `case` does
 #     (`*` crossing `/`; a pattern with `[` is read as matching nothing).
 # Anything else is no twin. The lookup only ever finds fewer jobs than run:
@@ -89,7 +91,10 @@
 #       ref's workflows and one of its jobs is the job: its id or its `name`
 #       equal to it, or, for a job with a matrix, to the part before a
 #       trailing ` (<values>)`, or, for a job that calls a reusable workflow,
-#       to the part before ` / `. A job whose `name` is an expression can't be
+#       to the part before ` / `, with its ` (<values>)` set aside when the
+#       calling job has a matrix. This is looser than the check names GitHub
+#       reports (a bare id or matrix job passes too): it only has to tell a
+#       twin that is gone from one that is there. A job whose `name` is an expression can't be
 #       read and counts as present. Returns 2 when jq fails.
 #
 # Bash 3.2: no associative arrays, no mapfile. Each function runs in a
@@ -210,18 +215,22 @@ CIAJ_TWINS_JQ='
 def bare: ltrimstr("./");
 # The job a check of this workflow is named by: its id or its name, a
 # matrix job`s name with its values in parentheses, a reusable call`s with
-# the called job after ` / `.
+# the called job after ` / ` (and the caller`s values, when it has a matrix).
+# Looser than GitHub`s check names on purpose: a bare id or matrix job
+# passes, since a twin is only held when it is plainly gone.
+def is_job($b; $id; $name; $def):
+  $b == $id or $b == $name
+  or ((($def.strategy.matrix? // null) != null)
+      and (($b | capture("^(?<c>.*) \\(.*\\)$")? // null) as $m
+           | $m != null and ($m.c == $id or $m.c == $name)));
 def names_job($job):
   .key as $id | .value as $def
   | (($def.name // null) | if type == "string" then . else null end) as $name
   | ($name != null and ($name | test("\\$\\{\\{")))
-    or $job == $id or $job == $name
-    or ((($def.strategy.matrix? // null) != null)
-        and (($job | capture("^(?<b>.*) \\(.*\\)$")? // null) as $m
-             | $m != null and ($m.b == $id or $m.b == $name)))
+    or is_job($job; $id; $name; $def)
     or ((($def.uses? // null) | type) == "string"
         and (($job | capture("^(?<b>.*?) / ")? // null) as $m
-             | $m != null and ($m.b == $id or $m.b == $name)));
+             | $m != null and is_job($m.b; $id; $name; $def)));
 ($wfs | map({key: (.workflow | bare), value: .doc}) | from_entries) as $docs
 | [$twins[]
    | . as $t
