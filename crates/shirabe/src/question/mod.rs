@@ -2821,12 +2821,9 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
     }
     let mode = run_mode();
     let sid = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
-    // The record koto reads the prompt from, where this command can find it.
-    let record = if sid.is_empty() || std::env::var_os("CLAUDE_CONFIG_DIR").is_some() {
-        None
-    } else {
-        answer::account_home().and_then(|home| answer::record_path(&home, &sid))
-    };
+    // The record koto reads the prompt from, where this command can find it;
+    // `render` reads the same one in an unattended session.
+    let record = session::answer_record();
     // In a session that reads as unattended, an answer is a person's only
     // when the record places its call in a turn they typed (below). With no
     // record to read, nothing can be placed, so nothing past koto's version

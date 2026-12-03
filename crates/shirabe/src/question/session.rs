@@ -479,20 +479,54 @@ pub fn answer_verdict(
     Ok(())
 }
 
-/// Why no prompt may be opened here, or `None` when one may. It applies
-/// [`person_can_answer`] to the latest turn of this session's record, with
-/// the run mode as `answer` reads it and the dispatch mode as the guard reads
-/// it (`NIWA_DISPATCH_MODE`), so render and answer agree on every turn. With
-/// no record to read the turn is unknown, which an unattended session
-/// refuses and any other session allows, leaving the guard as the check at
-/// the prompt itself.
-pub fn no_person_turn() -> Option<&'static str> {
-    let turn = own_record()
-        .map(|p| latest_turn_in(&p))
+/// The record `answer` reads: this harness session's record under the
+/// account's home directory, found from the user database rather than from
+/// any variable a process can set, where koto reads the prompt from. `None`
+/// with no harness session id, or with `CLAUDE_CONFIG_DIR` set, since the
+/// harness then keeps its record where koto doesn't read it.
+pub fn answer_record() -> Option<PathBuf> {
+    let sid = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
+    if sid.is_empty() || std::env::var_os("CLAUDE_CONFIG_DIR").is_some() {
+        return None;
+    }
+    answer::account_home().and_then(|home| answer::record_path(&home, &sid))
+}
+
+/// Whether `render` may print a prompt, from `record` (`None` when it can't
+/// be found): [`person_can_answer`] applied to the record's latest turn, the
+/// turn a prompt opened now would be answered in. With no record the turn is
+/// unknown, which an unattended session refuses and any other allows.
+pub fn render_verdict(
+    record: Option<&Path>,
+    mode: RunMode,
+    dispatch_mode: question_guard::DispatchMode,
+    now_ms: Option<i64>,
+) -> bool {
+    let turn = record
+        .map(latest_turn_in)
         .unwrap_or_else(question_guard::Turn::unknown);
-    (!person_can_answer(
-        &turn,
-        run_mode(),
+    person_can_answer(&turn, mode, dispatch_mode, now_ms)
+}
+
+/// Why no prompt may be opened here, or `None` when one may: the negation of
+/// [`render_verdict`], with the run mode as `answer` reads it and the
+/// dispatch mode as the guard reads it (`NIWA_DISPATCH_MODE`). In a session
+/// that reads as unattended it reads the record `answer` reads
+/// ([`answer_record`]), so the two commands judge the same turn of the same
+/// record, and where `answer` can't find one neither prints nor records.
+/// In any other session it reads the record where the guard finds it, and
+/// with none it doesn't refuse, leaving the guard as the check at the prompt
+/// itself.
+pub fn no_person_turn() -> Option<&'static str> {
+    let mode = run_mode();
+    let record = if mode == RunMode::Unattended {
+        answer_record()
+    } else {
+        own_record()
+    };
+    (!render_verdict(
+        record.as_deref(),
+        mode,
         question_guard::DispatchMode::from_process(),
         question_guard::wall_clock_ms(),
     ))
@@ -660,7 +694,7 @@ mod tests {
         dispatch: DispatchMode,
     ) -> (bool, bool) {
         let path = scratch(rows);
-        let render = person_can_answer(&latest_turn_in(&path), mode, dispatch, now());
+        let render = render_verdict(Some(&path), mode, dispatch, now());
         let answer = answer_verdict(Some(&path), call, mode, dispatch, now()).is_ok();
         let _ = std::fs::remove_file(&path);
         (render, answer)
@@ -798,11 +832,25 @@ mod tests {
             ),
             Err(NotAnswered::NoPerson)
         );
-        // Outside an unattended session, no record leaves it to koto.
+        // Render, finding no record `answer` reads, asks nothing either.
+        assert!(!render_verdict(
+            None,
+            RunMode::Unattended,
+            DispatchMode::Interactive,
+            now()
+        ));
+        // Outside an unattended session, no record leaves it to koto, and
+        // render to the guard.
         assert_eq!(
             answer_verdict(None, "c", RunMode::Attended, DispatchMode::Unmarked, now()),
             Ok(())
         );
+        assert!(render_verdict(
+            None,
+            RunMode::Attended,
+            DispatchMode::Unmarked,
+            now()
+        ));
     }
 
     #[test]

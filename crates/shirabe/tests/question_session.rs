@@ -294,17 +294,23 @@ fn render_asks_an_unattended_session_only_in_a_turn_a_person_typed() {
     // A background session reads as unattended for its whole life, even
     // while a person types into it. Render prints the prompt only where
     // `answer` would record the pick as the person's: a later turn the person
-    // typed. A turn no person typed doesn't, even soon after the person typed
-    // and though the guard would let a prompt open there (`guard_ok`), since
-    // no answer given in it is the person's.
-    for (fixture, guard_ok, ok) in [
-        ("notify-after-typed", true, false),
-        ("peer-after-typed", true, false),
-        ("hook-after-typed", true, false),
-        ("typed-later-turn", true, true),
-        ("notify-after-typed-old", false, false),
-        ("notify-no-time", false, false),
-        ("notify-after-first-typed", false, false),
+    // typed, in the record `answer` reads. A turn no person typed doesn't, even
+    // soon after the person typed and though the guard would let a prompt open
+    // there (`guard_ok`), since no answer given in it is the person's.
+    //
+    // Here the record sits under CLAUDE_CONFIG_DIR, where the guard finds it
+    // but `answer` doesn't look, so `answer` records nothing in any of these
+    // turns and render asks in none of them, a typed later turn included. The
+    // session module's tests apply both commands' rule to each turn of a
+    // record `answer` can read.
+    for (fixture, guard_ok) in [
+        ("notify-after-typed", true),
+        ("peer-after-typed", true),
+        ("hook-after-typed", true),
+        ("typed-later-turn", true),
+        ("notify-after-typed-old", false),
+        ("notify-no-time", false),
+        ("notify-after-first-typed", false),
     ] {
         let s = Standin::new();
         owner_question(&s);
@@ -319,27 +325,18 @@ fn render_asks_an_unattended_session_only_in_a_turn_a_person_typed() {
             .env("CLAUDE_CONFIG_DIR", &dir)
             .env("CLAUDE_CODE_SESSION_ATTENDED", "0")
             .env("SHIRABE_PRE_ACTION_HOOK", "off");
-        if ok {
-            let out = c.assert().success().get_output().clone();
-            assert_eq!(
-                json(&out.stdout)["prompts"].as_array().unwrap().len(),
-                1,
-                "{fixture}"
-            );
-        } else {
-            let out = c.output().unwrap();
-            assert_eq!(
-                out.status.code(),
-                Some(9),
-                "{fixture}: render --person owner printed a prompt whose pick answer won't \
-                 record as the person's, rather than exit 9"
-            );
-            assert_eq!(
-                json(&out.stdout)["error"]["code"],
-                json!("no_person_turn"),
-                "{fixture}"
-            );
-        }
+        let out = c.output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(9),
+            "{fixture}: render --person owner printed a prompt whose pick answer won't \
+             record as the person's, rather than exit 9"
+        );
+        assert_eq!(
+            json(&out.stdout)["error"]["code"],
+            json!("no_person_turn"),
+            "{fixture}"
+        );
     }
 }
 
@@ -380,22 +377,19 @@ fn render_and_the_guard_on_the_dispatch_mark() {
     // value leaves it refused, and the mark reaches no other turn. Render
     // doesn't print the prompt in the brief's turn even with the mark: no
     // person typed it, so `answer` wouldn't record a pick made there as the
-    // person's. A later turn the person typed asks with or without it.
-    for (fixture, mode, guard_ok, ok) in [
-        ("dispatch-brief", Some("interactive"), true, false),
-        ("dispatch-brief", Some("auto"), false, false),
-        ("dispatch-brief", Some("Interactive"), false, false),
-        ("dispatch-brief", Some("1"), false, false),
-        ("dispatch-brief", None, false, false),
-        (
-            "notify-after-first-typed",
-            Some("interactive"),
-            false,
-            false,
-        ),
-        ("sdk-print", Some("interactive"), false, false),
-        ("typed-later-turn", Some("interactive"), true, true),
-        ("typed-later-turn", None, true, true),
+    // person's. The mark doesn't make render ask anywhere: with the record
+    // under CLAUDE_CONFIG_DIR, where `answer` doesn't read, render asks in no
+    // turn here, a typed later one included.
+    for (fixture, mode, guard_ok) in [
+        ("dispatch-brief", Some("interactive"), true),
+        ("dispatch-brief", Some("auto"), false),
+        ("dispatch-brief", Some("Interactive"), false),
+        ("dispatch-brief", Some("1"), false),
+        ("dispatch-brief", None, false),
+        ("notify-after-first-typed", Some("interactive"), false),
+        ("sdk-print", Some("interactive"), false),
+        ("typed-later-turn", Some("interactive"), true),
+        ("typed-later-turn", None, true),
     ] {
         let s = Standin::new();
         owner_question(&s);
@@ -414,21 +408,12 @@ fn render_and_the_guard_on_the_dispatch_mark() {
         if let Some(m) = mode {
             c.env("NIWA_DISPATCH_MODE", m);
         }
-        if ok {
-            let out = c.assert().success().get_output().clone();
-            assert_eq!(
-                json(&out.stdout)["prompts"].as_array().unwrap().len(),
-                1,
-                "render: {what}"
-            );
-        } else {
-            let out = c.assert().code(9).get_output().clone();
-            assert_eq!(
-                json(&out.stdout)["error"]["code"],
-                json!("no_person_turn"),
-                "render: {what}"
-            );
-        }
+        let out = c.assert().code(9).get_output().clone();
+        assert_eq!(
+            json(&out.stdout)["error"]["code"],
+            json!("no_person_turn"),
+            "render: {what}"
+        );
     }
 }
 

@@ -386,11 +386,14 @@ guard, which lets a prompt open in a turn no person typed soon after a person
 did. In any other session they apply the guard's own rule, reading
 `NIWA_DISPATCH_MODE` as the guard does. Where the rule refuses they exit 9
 with a message saying the questions wait on the record, and print no
-`questions`. The check reads the harness session's record under the
-`projects` folder of the Claude configuration directory (`CLAUDE_CONFIG_DIR`,
-else `.claude` in the home directory); in a session that doesn't read as
-unattended, when there's no harness session or no record to read, it doesn't
-refuse, and the question guard stays the check at the prompt itself. The
+`questions`. In a session that reads as unattended the check reads the record
+`answer` reads, under `.claude/projects` in the account's home directory, so
+with no harness session id, or with `CLAUDE_CONFIG_DIR` set, it refuses, as
+`answer` does. In any other session it reads the harness session's record under
+the `projects` folder of the Claude configuration directory
+(`CLAUDE_CONFIG_DIR`, else `.claude` in the home directory), and when there's
+no harness session or no record to read it doesn't refuse, leaving the
+question guard as the check at the prompt itself. The
 limit: the check reads only those variables and that record, so a session
 that unsets or changes them gets past it. It keeps an agent from opening a
 prompt by mistake; the guard, which reads the record at the prompt, is the
