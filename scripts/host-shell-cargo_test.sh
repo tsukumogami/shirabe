@@ -17,7 +17,9 @@
 # Usage: bash scripts/host-shell-cargo_test.sh
 #
 # Needs cargo and the toolchain rust-toolchain.toml pins. Exits non-zero when
-# cargo fails, when a test fails, or when the count of passing tests differs.
+# cargo is missing or fails, when a test fails, or when the count of passing
+# tests differs. In check-bash-floor.sh's docker container, which has only a
+# stub cargo, it prints SKIP and exits 0.
 
 set -uo pipefail
 
@@ -26,7 +28,25 @@ EXPECTED=5
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-if ! command -v cargo >/dev/null 2>&1; then
+# scripts/check-bash-floor.sh's docker backend mounts its own files under
+# /floor: the shirabe it built at /floor/shirabe (exported as SHIRABE_BIN) and
+# a stub cargo at /floor/bin/cargo that answers only `cargo build`. The
+# container has no Rust toolchain, so these tests can't run there; that
+# backend's run skips, and every other run without a real cargo fails.
+FLOOR_STUB_CARGO=/floor/bin/cargo
+FLOOR_STUB_MARK='# Stub written by scripts/check-bash-floor.sh. See write_cargo_stub there.'
+
+cargo_path=$(command -v cargo 2>/dev/null) || cargo_path=""
+if [ "$cargo_path" = "$FLOOR_STUB_CARGO" ] && [ -f "$cargo_path" ] \
+    && grep -qxF "$FLOOR_STUB_MARK" "$cargo_path"; then
+    echo "SKIP: cargo is check-bash-floor.sh's docker stub, and the floor container has no Rust toolchain; the macOS floor runs these tests on the system backend"
+    exit 0
+fi
+if [ -z "$cargo_path" ]; then
+    if [ "${SHIRABE_BIN:-}" = /floor/shirabe ] && [ -d /floor/bin ]; then
+        echo "SKIP: no cargo in check-bash-floor.sh's docker container, which has no Rust toolchain"
+        exit 0
+    fi
     echo "FAIL: cargo is not on PATH; this suite needs the Rust toolchain" >&2
     exit 1
 fi

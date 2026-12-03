@@ -19,7 +19,6 @@ scripts/shirabe-pre-commit_test.sh
 # The Rust tests named host_shell_, which commit through the
 # installed pre-commit hook or run the rule registry's shell
 # reader. Hosted CI runs them on Linux only; here they reach
-# macOS's bash 3.2. The suite needs cargo, so on the docker
-# backend, whose cargo is a stub, it fails; its floor run is
-# macOS, on the system backend.
+# macOS's bash 3.2. The docker backend's container has only a
+# stub cargo, so there the suite skips.
 scripts/host-shell-cargo_test.sh
