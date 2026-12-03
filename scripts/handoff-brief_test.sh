@@ -8,7 +8,9 @@
 # (no reasoning, no koto session, a bad session id, a skill path that is
 # relative, missing, holds `..` or sits outside a plugin's skills/ layout, two
 # roots for one plugin, a skill argument with shell characters, a linked
-# entry), each writing nothing; the 30-day cleanup of old entries; and, when a
+# entry, a note holding a secret shape), each writing nothing, while a note of
+# hashes, a pull request URL and session names passes the scan; the 30-day
+# cleanup of old entries; and, when a
 # `shirabe` binary is on PATH, both hooks reading the entry back: pre-compact
 # names the koto session, branch, pull request, note key and SKILL.md path;
 # re-anchor's JSON lists the SKILL.md read, then koto status, then the note,
@@ -19,7 +21,9 @@
 # line naming `read --note`, and neither prints the entry's text. The hooks
 # run with only stand-ins and git on PATH. Later, against the file-backed koto
 # stand-in: the stale flag (a later key, a rewrite, a newer commit), no gh
-# call, freshness unknown without koto, and read --note.
+# call, freshness unknown without koto, and read --note; then one session
+# noting a parked run and then a driven one, where the entry, read --note and
+# pre-compact all follow the run noted last and each run keeps its own note.
 #
 # Then write and read, in a test instance whose repository worktree is pushed
 # to a local bare remote, with a job's scratch holding a named and an unnamed
@@ -172,6 +176,26 @@ check "linked entry refused, link target untouched" '[ "$rc" -eq 1 ] && [ ! -e "
 rm -f "$ENTRY"
 OUT=$(KOTO_STUB_RC=1 run_note --reasoning "$T/reasoning.md" --koto-session k 2>&1); rc=$?
 check "a failed koto write exits 2 and writes no entry" '[ "$rc" -eq 2 ] && [ ! -e "$ENTRY" ]'
+
+echo "== note runs write's secret scan =="
+# Built at run time so this file holds no token shape.
+NOTE_TOK="gh""p_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+printf 'at ci_monitor\nleaked %s here\n' "$NOTE_TOK" >"$T/leaky-note.md"
+refused "a token in the note is refused before koto or the ledger" \
+    run_note --reasoning "$T/leaky-note.md" --koto-session k
+check "  names the kind" 'grep -q "GitHub token" <<<"$OUT"'
+# What a note normally holds: commit and sha256 hashes, a pull request URL,
+# koto session names.
+printf '%s\n' \
+    "state: ci_monitor on issue_2264; issue_2242 is parked." \
+    "head 0123456789abcdef0123456789abcdef01234567" \
+    "brief sha256 88a75e44d9911de5634f474c1f205fa41ef71c7c253bb7a954aa7dcc56b9712d" \
+    "pr https://github.com/acme/widgets/pull/42" \
+    "next: wait for CI, then the READY report." >"$T/plain-note.md"
+rm -f "$ENTRY" "$T/koto.log"
+OUT=$(run_note --reasoning "$T/plain-note.md" --koto-session issue_2264 2>&1); rc=$?
+check "a note of hashes, a pull request URL and session names passes the scan" \
+    '[ "$rc" -eq 0 ] && grep -qx "koto_session: issue_2264" "$ENTRY" && grep -q "^context add issue_2264 compaction/note.md " "$T/koto.log"'
 
 # Entry size: 8 skills of 4 arguments of 200 characters stay within 8 KiB; 5
 # arguments each go over it and are refused before anything is written.
@@ -1247,6 +1271,39 @@ OUT=$(rd --note 2>&1); rc=$?
 check "read --note with no session named: exit 1" '[ "$rc" -eq 1 ]'
 OUT=$(cd "$B/rcwd" && PATH="$B/bin-g:$B/tools" bash "$SCRIPT" read --note --session run-stale 2>&1); rc=$?
 check "read --note with koto absent: exit 2" '[ "$rc" -eq 2 ]'
+
+echo "== two runs in one session: the note written last names the run being driven =="
+# One session parks a run, then drives another, writing a note under each.
+TWO_SID=7a2b3c4d-2265-4aaa-8bbb-0c0d0e0f1a2b
+TWO_ENTRY="$B/state/shirabe/compaction/$TWO_SID"
+mk_session run-parked || exit 1
+mk_session run-driven || exit 1
+printf 'PARKED-MARKER-41: waiting at ci_monitor.\n' >"$B/note-parked.md"
+printf 'DRIVEN-MARKER-42: analysis done, implementing next.\n' >"$B/note-driven.md"
+# tn <koto session> <note file> -- note under that run, from the repository.
+tn() {
+    (cd "$SR" && PATH="$B/bin-k:$B/tools" KOTO_STUB_STORE="$B/kstore" XDG_STATE_HOME="$B/state" \
+        CLAUDE_CODE_SESSION_ID="$TWO_SID" KOTO_SESSION= \
+        bash "$SCRIPT" note --koto-session "$1" --reasoning "$2" --skill "shirabe:deliver $DELIVER")
+}
+OUT=$(tn run-parked "$B/note-parked.md" 2>&1); rc=$?
+check "the parked run's note: exit 0" '[ "$rc" -eq 0 ] && grep -qx "koto_session: run-parked" "$TWO_ENTRY"'
+OUT=$(tn run-driven "$B/note-driven.md" 2>&1); rc=$?
+check "the driven run's note: exit 0" '[ "$rc" -eq 0 ]'
+check "the ledger entry now names the driven run" 'grep -qx "koto_session: run-driven" "$TWO_ENTRY"'
+N5=$(rd --note --session run-driven 2>&1); rc=$?
+check "read --note on the driven run prints its own note" \
+    '[ "$rc" -eq 0 ] && grep -q DRIVEN-MARKER-42 <<<"$N5" && ! grep -q PARKED-MARKER <<<"$N5"'
+N6=$(rd --note --session run-parked 2>&1); rc=$?
+check "the parked run keeps its own note" \
+    '[ "$rc" -eq 0 ] && grep -q PARKED-MARKER-41 <<<"$N6" && ! grep -q DRIVEN-MARKER <<<"$N6"'
+if [ -n "$SHIRABE" ]; then
+    PC=$(printf '{"session_id":"%s"}' "$TWO_SID" | (cd "$SR" && PATH="$B/bin-k:$B/bin-g:$B/tools" \
+        KOTO_STUB_STORE="$B/kstore" KOTO_SESSIONS_BASE="$B/kstore" XDG_STATE_HOME="$B/state" GH_STUB_LOG="$B/gh-two.log" KOTO_SESSION= \
+        "$SHIRABE" compaction pre-compact)); rc=$?
+    check "pre-compact names the driven run and not the parked one" \
+        '[ "$rc" -eq 0 ] && grep -qF run-driven <<<"$PC" && ! grep -qF run-parked <<<"$PC"'
+fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

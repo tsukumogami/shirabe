@@ -2083,6 +2083,277 @@ else
     fail "--list, slice 1/2 (rc=$RC) listed [$LISTED]: $OUT"
 fi
 
+# -- What a suite starts with, and the runner it starts through -------------------
+# A suite is a background job of the check, and a bash without job control
+# starts one with SIGINT and SIGQUIT ignored; bash 3.2 and 5.3 hand the
+# ignores on to what the job starts. The check starts each suite through the
+# suite runner library's suite_run_direct, which gives both back. The suite
+# signals a `sleep` it started under `set -m` (which hands the child the
+# suite's own dispositions) and records how it ended: 130 and 131 are a child
+# killed by SIGINT and by SIGQUIT, `ignored` one the signal left running.
+SIGNAL_MARKS="$WORK/signal-marks"
+export SIGNAL_MARKS
+signal_tree() {
+    new_tree
+    mkdir -p "$ROOT/skills/demo/scripts"
+    cat > "$ROOT/skills/demo/scripts/starts_test.sh" <<'EOF'
+ulimit -c 0 2>/dev/null
+sent() {
+    local p i=0
+    set -m
+    sleep 30 &
+    p=$!
+    set +m
+    while [ $i -lt 50 ]; do
+        case "$(ps -o comm= -p "$p" 2>/dev/null)" in *sleep*) break ;; esac
+        sleep 0.1
+        i=$((i + 1))
+    done
+    kill -"$1" "$p"
+    i=0
+    while kill -0 "$p" 2>/dev/null && [ $i -lt 15 ]; do sleep 0.1; i=$((i + 1)); done
+    if kill -0 "$p" 2>/dev/null; then
+        kill -KILL "$p"
+        wait "$p" 2>/dev/null
+        echo "$2=ignored" >> "$SIGNAL_MARKS"
+    else
+        wait "$p" 2>/dev/null
+        echo "$2=$?" >> "$SIGNAL_MARKS"
+    fi
+}
+sent INT int
+sent QUIT quit
+echo "args=$*" >> "$SIGNAL_MARKS"
+EOF
+    : > "$SIGNAL_MARKS"
+}
+signal_tree
+run_check
+GOT=$(tr '\n' ' ' < "$SIGNAL_MARKS" | sed 's/ $//')
+if [ "$RC" = 0 ] && [ "$GOT" = "int=130 quit=131 args=" ]; then
+    pass "a suite starts with SIGINT and SIGQUIT at their defaults (a child sent each exits 130 and 131)"
+else
+    fail "a suite's signals (rc=$RC): got [$GOT], want [int=130 quit=131 args=]"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+# The same suite started the way the check started suites before, from a
+# plain background subshell, where this bash hands the ignores on: the case
+# above is what fails without suite_run_direct. A bash that does not hand
+# them on (5.2) shows nothing here, and the case says so.
+: > "$SIGNAL_MARKS"
+( "$BASH_BIN" "$ROOT/skills/demo/scripts/starts_test.sh" </dev/null >/dev/null 2>&1 ) &
+wait "$!"
+GOT=$(tr '\n' ' ' < "$SIGNAL_MARKS" | sed 's/ $//')
+case "$GOT" in
+    "int=ignored quit=ignored args=")
+        pass "  ... and started from a plain background subshell the same suite has both ignored, on this bash" ;;
+    "int=130 quit=131 args=")
+        pass "  ... (this bash does not hand a background job's ignores on, so the plain start shows no difference here)" ;;
+    *) fail "the plain background start: got [$GOT]" ;;
+esac
+
+# On such a bash the run above can't tell the two starts apart, so the launch
+# itself is read too: the one line that starts a suite goes through
+# suite_run_direct, and no line starts one with a bare `bash "${suites[...`.
+if grep -Eq '^[[:space:]]*suite_run_direct bash .*"\$\{suites\[\$i\]\}"' "$CHECK_SH" \
+    && ! grep -Eq '^[[:space:]]*bash "\$\{suites\[' "$CHECK_SH"; then
+    pass "check-skill.sh starts a suite through suite_run_direct, and nowhere with a bare bash"
+else
+    fail "check-skill.sh's launch line does not go through suite_run_direct"
+fi
+
+# A skill's row of scripts/ci/skill-paths.tsv may name the runner its suites
+# start through. The stand-in runner records its arguments and runs the suite.
+runner_table() { # runner_table <runner field>
+    signal_tree
+    mkdir -p "$ROOT/scripts/ci"
+    cat > "$ROOT/scripts/wrap.sh" <<'EOF'
+echo "wrap $*" >> "$SIGNAL_MARKS"
+for last in "$@"; do :; done
+exec bash "$last" via-wrap
+EOF
+    printf '# skill\trunner\tjobs\tpaths\nother\tscripts/nope.sh\tw/j\tskills/other/**\ndemo\t%s\tw/j\tskills/demo/**\n' "$1" \
+        > "$ROOT/scripts/ci/skill-paths.tsv"
+}
+runner_table "scripts/wrap.sh --suite"
+run_check
+if [ "$RC" = 0 ] && grep -qxF "wrap --suite skills/demo/scripts/starts_test.sh" "$SIGNAL_MARKS" \
+    && grep -qxF "args=via-wrap" "$SIGNAL_MARKS" && grep -qxF "int=130" "$SIGNAL_MARKS" \
+    && out_has "check-skill: each suite starts through bash scripts/wrap.sh --suite" \
+    && out_has "ok: bash skills/demo/scripts/starts_test.sh"; then
+    pass "a runner on the skill's row: each suite starts as bash <runner> <suite>, signals at their defaults"
+else
+    fail "a runner on the skill's row (rc=$RC): $(tr '\n' ' ' < "$SIGNAL_MARKS")"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+runner_table "-"
+run_check
+if [ "$RC" = 0 ] && grep -qxF "args=" "$SIGNAL_MARKS" && ! grep -q '^wrap' "$SIGNAL_MARKS" \
+    && ! out_has "each suite starts through"; then
+    pass "a row whose runner is - starts each suite with bash"
+else
+    fail "a - runner (rc=$RC): $(tr '\n' ' ' < "$SIGNAL_MARKS")"
+fi
+runner_table "scripts/missing.sh"
+run_check
+expect "a runner that is not a file is refused before any suite starts" 2 \
+    "the runner of demo, scripts/missing.sh, is not a file"
+[ ! -s "$SIGNAL_MARKS" ] || fail "  ... but a suite ran"
+for bad in '/bin/echo' '../wrap.sh' 'scripts/wrap.sh;id' '-c id'; do
+    runner_table "$bad"
+    run_check
+    if [ "$RC" = 2 ] && [ ! -s "$SIGNAL_MARKS" ] && out_has "the runner of demo"; then
+        pass "a runner [$bad] is refused before any suite starts"
+    else
+        fail "a runner [$bad] (rc=$RC): $OUT"
+    fi
+done
+runner_table "scripts/missing.sh"
+OUT=$(cd "$WORK" && SKILL_GATE_PART=checks CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" "$BASH_BIN" "$CHECK_SH" demo 2>&1)
+RC=$?
+expect "the checks part starts no suite, so it reads no runner" 0 "check-skill: demo passed"
+
+# -- coordinate's runner, one suite at a time (run-tests.sh --suite) ---------------
+# The coordinate row names skills/coordinate/scripts/run-tests.sh --suite, so
+# the check starts each coordinate suite in the environment that runner gives
+# a whole run: a PATH of declared tools with gh and koto shadowed and the
+# GitHub tokens unset, the real koto for an *_engine_test.sh, and a suite
+# that skips or prints "command not found" failed. A copy of the runner in a
+# throwaway tree runs stand-in suites that record what they were handed.
+RT="$WORK/run-tests-tree"
+RT_DIR="$RT/skills/coordinate/scripts"
+RT_MARKS="$WORK/run-tests-marks"
+export RT_MARKS
+mkdir -p "$RT_DIR" "$RT/scripts/lib" "$WORK/rt-koto"
+cp "$SCRIPT_DIR/../skills/coordinate/scripts/run-tests.sh" "$RT_DIR/run-tests.sh"
+cp "$SCRIPT_DIR/lib/suite-run.sh" "$SCRIPT_DIR/lib/suite-slice.sh" "$RT/scripts/lib/"
+printf '#schema\tskill-requires/v1\nkoto\tnext\t-\talways\ngh\t-\t-\talways\n' > "$RT/skills/coordinate/requires.tsv"
+printf '#!/bin/sh\necho real-koto\n' > "$WORK/rt-koto/koto"
+chmod +x "$WORK/rt-koto/koto"
+rt_suite() { # rt_suite <name> <last lines>
+    {
+        printf 'gh >/dev/null 2>&1; g=$?\nk=$(koto 2>/dev/null); kr=$?\n'
+        printf 'echo "%s tokens=${GH_TOKEN-unset}/${GITHUB_TOKEN-unset}/${GH_ENTERPRISE_TOKEN-unset} gh=$g koto=$kr:$k slice=${SUITE_SLICE-unset}" >> "$RT_MARKS"\n' "$1"
+        printf '%s\n' "$2"
+    } > "$RT_DIR/$1"
+}
+rt_suite env_test.sh 'echo "env: 1 passed, 0 failed"'
+rt_suite env_engine_test.sh 'echo "engine: 1 passed, 0 failed"'
+rt_suite skips_test.sh 'echo "SKIP: jq is not installed"'
+rt_suite missing_test.sh 'echo "line 3: nosuchtool: command not found"'
+rt_suite fails_test.sh 'exit 3'
+# run_rt <args...>: the copied runner, with tokens set, a koto on PATH and a
+# slice in the environment, all of which a suite must not see.
+# RT_CI is the run's CI variable: `true` as a hosted run has it, empty for a
+# developer's host.
+RT_CI=true
+run_rt() {
+    : > "$RT_MARKS"
+    OUT=$(cd "$RT" && GH_TOKEN=t1 GITHUB_TOKEN=t2 GH_ENTERPRISE_TOKEN=t3 SUITE_SLICE=2/2 CI="$RT_CI" \
+        PATH="$WORK/rt-koto:$PATH" "$BASH_BIN" skills/coordinate/scripts/run-tests.sh "$@" 2>&1)
+    RC=$?
+}
+run_rt --suite skills/coordinate/scripts/env_test.sh
+if [ "$RC" = 0 ] && [ "$(cat "$RT_MARKS")" = "env_test.sh tokens=unset/unset/unset gh=97 koto=97: slice=unset" ] \
+    && out_has "run-tests: 1 suites"; then
+    pass "run-tests.sh --suite: an offline suite runs alone, tokens unset, gh and koto shadowed, unsliced"
+else
+    fail "run-tests.sh --suite, offline (rc=$RC): $(cat "$RT_MARKS")"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+run_rt --suite "$RT_DIR/env_engine_test.sh"
+if [ "$RC" = 0 ] && [ "$(cat "$RT_MARKS")" = "env_engine_test.sh tokens=unset/unset/unset gh=97 koto=0:real-koto slice=unset" ]; then
+    pass "run-tests.sh --suite: an engine suite gets the real koto, by its name, and gh still shadowed"
+else
+    fail "run-tests.sh --suite, engine (rc=$RC): $(cat "$RT_MARKS")"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+run_rt --suite skills/coordinate/scripts/skips_test.sh
+if [ "$RC" = 1 ] && out_has "run-tests: skips_test.sh skipped" && out_has "::error title=skips_test.sh::"; then
+    pass "run-tests.sh --suite: in CI, a suite that skips fails"
+else
+    fail "run-tests.sh --suite, a skip in CI (rc=$RC): $OUT"
+fi
+# Outside CI the same skip is reported and not failed: check-skill.sh starts
+# suites this way on a developer's host too, where a suite may skip by design
+# (one that runs on CI only). A whole run still fails it, as it always has.
+RT_CI=""
+run_rt --suite skills/coordinate/scripts/skips_test.sh
+if [ "$RC" = 0 ] && out_has "run-tests: skips_test.sh skipped (reported, not failed: CI is unset" \
+    && ! out_has "::error title=skips_test.sh::"; then
+    pass "run-tests.sh --suite: outside CI, a suite that skips is reported and not failed"
+else
+    fail "run-tests.sh --suite, a skip outside CI (rc=$RC): $OUT"
+fi
+run_rt --suite skills/coordinate/scripts/missing_test.sh
+if [ "$RC" = 1 ] && out_has "::error title=missing_test.sh::"; then
+    pass "  ... while a suite whose output holds the shell's missing-command phrase still fails there"
+else
+    fail "run-tests.sh --suite, the shell's missing-command phrase outside CI (rc=$RC): $OUT"
+fi
+mkdir -p "$WORK/rt-whole/skills/coordinate/scripts" "$WORK/rt-whole/scripts"
+cp "$RT_DIR/run-tests.sh" "$RT_DIR/skips_test.sh" "$WORK/rt-whole/skills/coordinate/scripts/"
+cp "$RT/skills/coordinate/requires.tsv" "$WORK/rt-whole/skills/coordinate/"
+cp -R "$RT/scripts/lib" "$WORK/rt-whole/scripts/"
+OUT=$(cd "$WORK/rt-whole" && CI="" PATH="$WORK/rt-koto:$PATH" "$BASH_BIN" skills/coordinate/scripts/run-tests.sh 2>&1)
+RC=$?
+if [ "$RC" = 1 ] && out_has "run-tests: skips_test.sh skipped" && out_has "::error title=skips_test.sh::"; then
+    pass "  ... and a whole run outside CI still fails a suite that skips"
+else
+    fail "run-tests.sh, a whole run outside CI with a skip (rc=$RC): $OUT"
+fi
+RT_CI=true
+# getent is on the restricted PATH where the host has one: unit-removed.sh
+# reads a group-writable file as writable by others without it, which fails
+# its suite on a host whose umask is 0002.
+if command -v getent >/dev/null 2>&1; then
+    rt_suite getent_test.sh 'command -v getent >/dev/null && echo "getent=found" >> "$RT_MARKS"'
+    run_rt --suite skills/coordinate/scripts/getent_test.sh
+    if [ "$RC" = 0 ] && grep -qxF "getent=found" "$RT_MARKS"; then
+        pass "run-tests.sh --suite: the restricted PATH holds getent on a host that has it"
+    else
+        fail "run-tests.sh --suite, getent (rc=$RC): $(cat "$RT_MARKS")"
+    fi
+    rm -f "$RT_DIR/getent_test.sh"
+else
+    pass "run-tests.sh --suite: (this host has no getent, so there is none to put on the restricted PATH)"
+fi
+run_rt --suite skills/coordinate/scripts/missing_test.sh
+if [ "$RC" = 1 ] && out_has "::error title=missing_test.sh::"; then
+    pass "run-tests.sh --suite: a suite whose output holds the shell's missing-command phrase fails"
+else
+    fail "run-tests.sh --suite, the shell's missing-command phrase (rc=$RC): $OUT"
+fi
+run_rt --suite skills/coordinate/scripts/fails_test.sh
+if [ "$RC" = 1 ] && out_has "run-tests: failed: fails_test.sh"; then
+    pass "run-tests.sh --suite: a failing suite exits 1, named"
+else
+    fail "run-tests.sh --suite, a failure (rc=$RC): $OUT"
+fi
+printf 'echo "elsewhere" >> "$RT_MARKS"\n' > "$RT/scripts/lib/other_test.sh"
+printf 'echo "not a suite" >> "$RT_MARKS"\n' > "$RT_DIR/helper.sh"
+for args in "--suite scripts/lib/other_test.sh" "--suite skills/coordinate/scripts/helper.sh" \
+    "--suite skills/coordinate/scripts/gone_test.sh" "--suite" \
+    "--engine --suite skills/coordinate/scripts/env_test.sh" "--suite skills/coordinate/scripts/env_test.sh --list"; do
+    # Word splitting is the point: each entry is an argument list.
+    # shellcheck disable=SC2086
+    run_rt $args
+    if [ "$RC" = 2 ] && [ ! -s "$RT_MARKS" ]; then
+        pass "run-tests.sh [$args] is refused (exit 2) and runs nothing"
+    else
+        fail "run-tests.sh [$args] (rc=$RC): $OUT; ran: $(cat "$RT_MARKS")"
+    fi
+done
+# The real table's coordinate row names that runner, and work-on's the list
+# runner, so the cases above are what the gate runs those skills' suites by.
+TABLE="$SCRIPT_DIR/ci/skill-paths.tsv"
+if [ "$(awk -F'\t' '$1 == "coordinate" { print $2 }' "$TABLE")" = "skills/coordinate/scripts/run-tests.sh --suite" ] \
+    && [ "$(awk -F'\t' '$1 == "work-on" { print $2 }' "$TABLE")" = "scripts/run-suites.sh" ]; then
+    pass "scripts/ci/skill-paths.tsv starts coordinate's suites through run-tests.sh --suite and work-on's through run-suites.sh"
+else
+    fail "scripts/ci/skill-paths.tsv does not name the two runners"
+fi
+
 echo ""
 echo "check-skill_test: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

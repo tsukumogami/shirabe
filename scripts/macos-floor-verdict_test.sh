@@ -70,6 +70,14 @@ case "$1 $method $path" in
         id=${path%/jobs}; id=${id##*/}
         [ -f "$STUB_DIR/runs/$id/jobs" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
         jq -s '{total_count: length, jobs: .}' "$STUB_DIR/runs/$id/jobs" | out ;;
+    "api GET repos/"*"/check-runs/"*"/annotations")
+        fails annotations
+        id=${path%/annotations}; id=${id##*/}
+        if [ -f "$STUB_DIR/annotations/$id" ]; then
+            jq -s '.' "$STUB_DIR/annotations/$id" | out
+        else
+            echo '[]' | out
+        fi ;;
     "api GET repos/"*"/actions/runs/"*)
         fails run
         id=${path##*/}
@@ -121,11 +129,15 @@ build() { # build <run id> [attempt] [suites conclusion]: a run with its
     record suites "${3:-success}" "GitHub Actions 1" 1
 }
 
+JOB_N=0
 record() { # record <job name> <conclusion> <runner> <minutes>: one job as
-    # the API lists it. A conclusion of null is a job that hasn't finished.
-    jq -n -c --arg name "$1" --arg conclusion "$2" --arg runner "$3" --argjson minutes "$4" '
+    # the API lists it, with the next job id. A conclusion of null is a job
+    # that hasn't finished.
+    JOB_N=$((JOB_N + 1))
+    jq -n -c --arg name "$1" --arg conclusion "$2" --arg runner "$3" --argjson minutes "$4" \
+        --argjson id "$JOB_N" '
         1793786400 as $start
-        | {name: $name, runner_name: $runner, run_attempt: 1,
+        | {id: $id, name: $name, runner_name: $runner, run_attempt: 1,
            started_at: ($start | todate)}
         + (if $conclusion == "null"
            then {status: "in_progress", conclusion: null, completed_at: null}
@@ -138,6 +150,25 @@ suite() { # suite <name> <conclusion> [runner] [minutes]: one floor job of
     local runner="GitHub Actions 2"
     [ "$#" -ge 3 ] && runner=$3
     record "macOS floor: $1" "$2" "$runner" "${4:-5}"
+}
+
+folded() { # folded <conclusion> [runner] [minutes]: the run's folded job
+    local runner="GitHub Actions 3"
+    [ "$#" -ge 2 ] && runner=$2
+    record "macOS floor (folded)" "$1" "$runner" "${3:-5}"
+}
+
+annotate() { # annotate <job name> <level> <title> [message]: an annotation
+    # on the last job of the run being built with that name
+    local id
+    id=$(jq -r -s --arg n "$1" '[.[] | select(.name == $n)] | last | .id' "$CASE/runs/$RUN_ID/jobs")
+    mkdir -p "$CASE/annotations"
+    jq -n -c --arg l "$2" --arg t "$3" --arg m "${4:-}" \
+        '{annotation_level: $l, title: $t, message: $m}' >>"$CASE/annotations/$id"
+}
+
+fold_list() { # fold_list <suites>: the suites job's notice naming the folded suites
+    annotate suites notice "macOS floor: folded" "$1"
 }
 
 issue() { # issue <number> [title]: an open issue the listing returns
@@ -176,8 +207,8 @@ count() { # count <file>: how many lines the write recorded
 before() { # before <file> <first> <second>: the line holding <first> comes
     # before the line holding <second>, and both are there
     local a b
-    a=$(grep -nF -- "$2" "$1" | head -n 1 | cut -d: -f1)
-    b=$(grep -nF -- "$3" "$1" | head -n 1 | cut -d: -f1)
+    a=$(grep -m1 -nF -- "$2" "$1" | cut -d: -f1)
+    b=$(grep -m1 -nF -- "$3" "$1" | cut -d: -f1)
     [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]
 }
 show() { # show <label>: print what the script printed, indented
@@ -374,6 +405,161 @@ else
     fail "no suite (rc=$RC): $OUT $ERR"
 fi
 
+# --- The folded job ---
+# The suites that take under two minutes run in one job. The suites job's
+# notice lists them; the folded job's one failed-suites error annotation
+# names the ones that failed.
+
+fresh
+build 40
+suite plan success
+folded success
+fold_list "comp explore"
+verdict 40
+if [ "$RC" -eq 0 ] && is "verdict=green
+failed=
+not_run=
+attempt=1" && [ "$(grep -c '/annotations' "$CASE/calls")" -eq 1 ]; then
+    pass "a passed folded job passes every suite the suites job's notice lists, reading no annotation of its own"
+else
+    fail "folded passed (rc=$RC): $OUT $ERR $(cat "$CASE/calls")"
+fi
+
+fresh
+build 41
+suite plan success
+folded failure
+fold_list "comp explore release skill-session"
+annotate "macOS floor (folded)" failure "bash 3.2 floor: failed suites" "explore skill-session"
+annotate "macOS floor (folded)" warning "bash 3.2 floor: failed suites" "comp"
+annotate "macOS floor (folded)" failure "Process completed with exit code 1." "release"
+verdict 41
+show "a folded job with two failed suites, verdict:"
+if [ "$RC" -eq 0 ] && is "verdict=red
+failed=explore skill-session
+not_run=
+attempt=1"; then
+    pass "a failed folded job fails the suites its failed-suites error annotation names, and passes the others"
+else
+    fail "folded, two failed (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 42
+suite plan success
+folded failure
+fold_list "comp explore"
+annotate "macOS floor (folded)" failure "some other error"
+verdict 42
+if [ "$RC" -eq 0 ] && is "verdict=red
+failed=comp explore
+not_run=
+attempt=1"; then
+    pass "a failed folded job with no annotation naming one of its suites (its setup failed) fails them all"
+else
+    fail "folded, setup failed (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 43
+suite plan success
+folded timed_out "GitHub Actions 3" 90
+fold_list "comp explore"
+verdict 43
+if [ "$RC" -eq 0 ] && is "verdict=red
+failed=comp explore
+not_run=
+attempt=1"; then
+    pass "a folded job that timed out fails all its suites"
+else
+    fail "folded, timed out (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 44
+suite plan failure
+folded cancelled ""
+fold_list "comp explore"
+verdict 44
+if [ "$RC" -eq 0 ] && is "verdict=none
+failed=plan
+not_run=comp explore
+attempt=1"; then
+    pass "a folded job that never got a runner leaves all its suites not run"
+else
+    fail "folded, no runner (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 45
+suite plan success
+folded success
+verdict 45
+if [ "$RC" -eq 0 ] && is "verdict=green
+failed=
+not_run=
+attempt=1"; then
+    pass "with no list from the suites job, a passed folded job counts as one passed suite"
+else
+    fail "folded, no list (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 46
+suite plan success
+folded failure
+verdict 46
+if [ "$RC" -eq 0 ] && is "verdict=red
+failed=folded
+not_run=
+attempt=1"; then
+    pass "  ... and a failed one as one failed suite named folded"
+else
+    fail "folded failed, no list (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 47
+suite plan success
+folded skipped ""
+verdict 47
+if [ "$RC" -eq 0 ] && is "verdict=green
+failed=
+not_run=
+attempt=1"; then
+    pass "a folded job skipped with no list folds nothing and doesn't hold the verdict"
+else
+    fail "folded skipped (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 48
+suite plan success
+folded failure
+fold_list "comp"
+: >"$CASE/fail-annotations"
+verdict 48
+if [ "$RC" -eq 2 ] && [ -z "$OUT" ] && grep -qF "could not read the annotations" <<<"$ERR"; then
+    pass "a refused annotations read exits 2 and prints no verdict"
+else
+    fail "refused annotations (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 49
+suite plan success
+folded failure
+fold_list "comp explore"
+annotate "macOS floor (folded)" failure "bash 3.2 floor: failed suites" "comp"
+issue 7
+report 49
+if [ "$RC" -eq 0 ] && [ "$(count commented-on)" -eq 1 ] \
+    && grep -qF -- '- `comp`' "$CASE/commented" && ! grep -qF -- '- `explore`' "$CASE/commented"; then
+    pass "the report names a failed folded suite, and not the folded suites that passed"
+else
+    fail "report, folded failed (rc=$RC): $OUT $(cat "$CASE/commented" 2>/dev/null)"
+fi
+
 fresh
 load "lost-runners-$LOST" "$LOST"
 : >"$CASE/fail-jobs"
@@ -567,23 +753,40 @@ job_block() { # job_block <workflow> <job>: the job's lines, up to the next job
 FLOOR_YML="$WORKFLOWS/macos-floor.yml"
 LEGS_LIST="$SCRIPT_DIR/ci/static-checks.list"
 
-if job_block "$FLOOR_YML" floor | grep -qx "    timeout-minutes: 90"; then
-    pass "macos-floor.yml's floor job declares timeout-minutes: 90 at job level, the rule's 90 minutes"
+# Each block is captured before it's matched: piped into grep -q, the job_block
+# writer can take SIGPIPE once grep has its match, and pipefail would read a
+# match as no match (shirabe#2459).
+floor_block=$(job_block "$FLOOR_YML" floor)
+folded_block=$(job_block "$FLOOR_YML" folded)
+if grep -qx "    timeout-minutes: 90" <<<"$floor_block" \
+    && grep -qx "    timeout-minutes: 90" <<<"$folded_block"; then
+    pass "macos-floor.yml's floor and folded jobs declare timeout-minutes: 90 at job level, the rule's 90 minutes"
 else
-    fail "macos-floor.yml's floor job has no job-level timeout-minutes: 90"
+    fail "macos-floor.yml's floor or folded job has no job-level timeout-minutes: 90"
+fi
+
+# The names the rule reads: the folded job's, the suites job's notice and
+# check-bash-floor.sh's annotation title.
+if grep -qxF "    name: 'macOS floor (folded)'" <<<"$folded_block" \
+    && grep -qF 'echo "::notice title=macOS floor: folded::$folded"' "$FLOOR_YML" \
+    && grep -qF '::error title=bash 3.2 floor: failed suites::' "$SCRIPT_DIR/check-bash-floor.sh"; then
+    pass "the folded job's name, the suites job's notice and the failed-suite annotation are the ones the rule reads"
+else
+    fail "macos-floor.yml's folded job name, its notice, or check-bash-floor.sh's annotation title changed without the rule"
 fi
 
 report_block=$(job_block "$FLOOR_YML" report)
-report_perms=$(printf '%s\n' "$report_block" | awk '
+report_perms=$(awk '
     /^    permissions:/ { on = 1; next }
     on && /^      [^ ]/ { sub(/^ +/, ""); print; next }
-    on { exit }')
+    on { exit }' <<<"$report_block")
 if grep -qx "        run: scripts/macos-floor-report.sh" <<<"$report_block" \
     && grep -qx "          persist-credentials: false" <<<"$report_block" \
     && [ "$report_perms" = "actions: read
+checks: read
 issues: write" ] \
     && [ "$(grep -c "^        run:" <<<"$report_block")" -eq 1 ]; then
-    pass "the report job's one run step is scripts/macos-floor-report.sh, with actions: read and issues: write as before"
+    pass "the report job's one run step is scripts/macos-floor-report.sh, with actions: read, checks: read (the folded job's annotations) and issues: write"
 else
     fail "macos-floor.yml's report job: $report_block"
 fi
@@ -614,8 +817,11 @@ else
     fail "macos-floor.yml's run-name, the watchdog's title or the release check's TITLE_PREFIX changed without the others"
 fi
 
-if job_block "$FLOOR_YML" suites | grep -q . \
-    && ! job_block "$FLOOR_YML" suites | grep -q "^    name:"; then
+# The name check is a pattern match rather than a grep: behind the !, any
+# grep failure, not only a lost match, would turn into a pass.
+suites_block=$(job_block "$FLOOR_YML" suites)
+if [ -n "$suites_block" ] \
+    && [[ $'\n'$suites_block != *$'\n    name:'* ]]; then
     pass "macos-floor.yml's suites job keeps its id as its name, the name the rule reads"
 else
     fail "macos-floor.yml has no suites job, or it has a name: of its own"

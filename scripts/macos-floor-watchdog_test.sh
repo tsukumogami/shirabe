@@ -764,11 +764,11 @@ fi
 events=$(sed -n '/^on:$/,/^[a-z]/p' "$WORKFLOW" | grep -E '^  [a-z_]+:' | tr -d ' \n')
 perms=$(sed -n '/^    permissions:$/,/^    steps:$/p' "$WORKFLOW" | grep -E '^      [a-z-]+: ' | tr -d ' \n')
 if [ "$events" = "schedule:push:workflow_dispatch:pull_request:" ] \
-    && [ "$perms" = "actions:writeissues:write" ] \
+    && [ "$perms" = "actions:writechecks:readissues:write" ] \
     && grep -qxF "permissions: {}" "$WORKFLOW" \
     && grep -qxF "  group: \${{ github.workflow }}-\${{ github.event_name == 'pull_request' && github.ref || 'main' }}" "$WORKFLOW" \
     && grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" "$WORKFLOW"; then
-    pass "the workflow keeps its four events, its job permissions and its concurrency block"
+    pass "the workflow keeps its four events, its job permissions (checks: read for the folded job's annotations) and its concurrency block"
 else
     fail "the workflow's events ($events), permissions ($perms) or concurrency block changed"
 fi

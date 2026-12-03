@@ -959,8 +959,8 @@ leg, since one leg answers one session.
 - `scripts/retry-clearing_test.sh`, `scripts/terminal-retention_test.sh`,
   `scripts/ci-monitor-role_test.sh`, `scripts/record-changed-paths_test.sh`,
   `scripts/work-on-open_test.sh`, `scripts/panel-retry-budget_test.sh`,
-  `scripts/output-gates-routing_test.sh` — the harnesses; see each file's
-  header.
+  `scripts/output-gates-routing_test.sh`, `scripts/compaction-note_test.sh` —
+  the harnesses; see each file's header.
 
 ### Execution Loop
 
@@ -998,6 +998,40 @@ whether this run is a root or a child that `/execute` materialized from
 the session and takes `plan.md` and the run's other context keys with it. koto
 keeps a session that reaches a failure terminal either way, and on a child the flag only keeps the session: the child's result still
 reaches its parent on that tick. `scripts/terminal-retention_test.sh` pins the behaviour.
+
+**Compaction note: write it at the checkpoints below, not on every tick.**
+A session can be compacted in place at any turn, and the hooks that bring it
+back read the run's `compaction/note.md`; nothing writes that note but this
+step. Write it on landing at `analysis`, after the tick that leaves
+`analysis`, after the tick that leaves `implementation`, and on landing at
+`verification`, `ci_monitor` or `deferral_approval`, the states that wait on a
+suite, on CI and on a person. The note on landing at `analysis` comes before
+any code: it names the issue and the branch, says the context and baseline are
+stored and nothing is committed yet, and gives the analysis as the next step.
+At every checkpoint, put a few plain lines in `note.md` in the run's scratch
+directory: the state, the next step, and any words from the person you're
+holding to. Never a token or a secret. Then, from the run's worktree:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --koto-session <WF> \
+  --skill "shirabe:work-on <its arguments> ${CLAUDE_PLUGIN_ROOT}/skills/work-on/SKILL.md" \
+  --reasoning <scratch>/note.md
+rm <scratch>/note.md
+```
+
+Under `/execute`, pass its `--skill` line first, outermost first
+(`references/handoff-brief.md`). `note` also points the session's ledger entry
+at `<WF>`, so when one conversation drives two runs, the note written last
+names the run being driven and the hooks follow it. That holds only while the
+last note is the driven run's: when you take back a run you parked earlier in
+this conversation (CI finished on a run waiting at `ci_monitor`, say, while
+you worked on another), write its note, with the state it's at and what you're
+about to do, before your first `koto next <WF> --no-cleanup` on it. `note`
+runs the same secret scan `write` does and refuses a note that trips it (exit
+1, naming what matched). A refusal doesn't stop the run: rewrite the note without the flagged
+text and run `note` once more. If that's refused too, or `note` fails any
+other way, carry on without a note and say so in your next report.
+`scripts/compaction-note_test.sh` pins this paragraph.
 
 **Errors:** exit 1 = gate failed (fix and retry), exit 2 = bad evidence (check `expects`).
 Use `koto rewind <WF>` to step back. A rewind doesn't reopen a round at `done`;

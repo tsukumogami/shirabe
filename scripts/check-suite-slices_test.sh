@@ -126,6 +126,52 @@ for key in "if: false" "continue-on-error: true"; do
     expect "a job-level ${key%%:*}: on a sliced job fails" 1 "$T/joblevel.yml" "job sliced: the job has a job-level ${key%%:*}:"
 done
 
+# --- a job that runs on macOS alone may carry the push-only condition -----------
+
+# macos_only <file> <if line, or empty> <runner> [<extra matrix line>]: a
+# sliced job with that job-level condition and runner.
+macos_only() {
+    {
+        printf 'name: fixture\non: pull_request\njobs:\n  sliced:\n'
+        [ -z "$2" ] || printf '    if: %s\n' "$2"
+        printf '    strategy:\n%s\n' "$GOOD_STRATEGY"
+        [ -z "${4-}" ] || printf '%s\n' "$4"
+        printf '    runs-on: %s\n    env:\n%s\n    steps:\n      - run: scripts/check-bash-floor.sh --backend system demo\n' "$3" "$GOOD_ENV"
+    } > "$1"
+}
+PUSH_ONLY_IF="github.event_name != 'pull_request'"
+
+macos_only "$T/mo-push.yml" "$PUSH_ONLY_IF" macos-latest
+expect "a macOS-only sliced job skipped on every pull request run passes" 0 "$T/mo-push.yml"
+macos_only "$T/mo-linux.yml" "$PUSH_ONLY_IF" ubuntu-latest
+expect "the same condition on a Linux job fails: it would skip slices nothing else runs" 1 "$T/mo-linux.yml" \
+    "job sliced: the job has a job-level if:"
+macos_only "$T/mo-matrix-runner.yml" "$PUSH_ONLY_IF" '${{ matrix.os }}' '        os: [ubuntu-latest, macos-latest]'
+expect "the same condition on a job that takes its runner from an os matrix fails" 1 "$T/mo-matrix-runner.yml" \
+    "job sliced: the job has a job-level if:"
+macos_only "$T/mo-os.yml" "$PUSH_ONLY_IF" macos-latest '        os: [macos-latest]'
+expect "the same condition on a macOS job whose matrix names os fails" 1 "$T/mo-os.yml" \
+    "job sliced: the job has a job-level if:"
+for cond in "false" "always()" "github.event_name != 'pull_request' || github.event.pull_request.draft" \
+    "github.event_name != 'pull_request' || !github.event.pull_request.draft" \
+    "\${{ github.event_name != 'pull_request' }} && false"; do
+    macos_only "$T/mo-other.yml" "$cond" macos-latest
+    expect "any other condition on a macOS-only sliced job fails [$cond]" 1 "$T/mo-other.yml" \
+        "job sliced: the job has a job-level if:"
+done
+# The old defects still fail in the new shape.
+macos_only "$T/mo-gap.yml" "$PUSH_ONLY_IF" macos-latest
+sed 's/slice: \[1, 2, 3, 4\]/slice: [1, 2, 4]/' "$T/mo-gap.yml" > "$T/mo-gap2.yml"
+expect "a macOS-only sliced job with a slice missing fails" 1 "$T/mo-gap2.yml" "job sliced: matrix.slice is [1,2,4]"
+sed 's/fail-fast: false/fail-fast: true/' "$T/mo-gap.yml" > "$T/mo-ff.yml"
+expect "a macOS-only sliced job with fail-fast true fails" 1 "$T/mo-ff.yml" "job sliced: strategy.fail-fast is true"
+{
+    cat "$T/mo-gap.yml"
+    printf '    continue-on-error: true\n'
+} > "$T/mo-coe.yml"
+expect "a macOS-only sliced job with continue-on-error fails" 1 "$T/mo-coe.yml" \
+    "job sliced: the job has a job-level continue-on-error:"
+
 {
     printf 'name: fixture\non: pull_request\njobs:\n  sliced:\n    strategy:\n%s\n    runs-on: ubuntu-latest\n' "$GOOD_STRATEGY"
     printf '    steps:\n      - run: bash run-tests.sh\n        env:\n          SUITE_SLICE: ${{ matrix.slice }}/4\n'
@@ -177,6 +223,14 @@ for key in "if: always()" "continue-on-error: true"; do
         "job skill-gate-suites: the job has a job-level ${key%%:*}:"
 done
 
+# The condition a macOS-only sliced job may carry is not the skill gate's to
+# take: skill-gate reads a skipped slice job as not passed only because
+# nothing skips one.
+gate_workflow "$T/gate-macos-if.yml" '    needs: skill-gate-suites' "    if: $PUSH_ONLY_IF"
+sed 's/runs-on: ubuntu-latest/runs-on: macos-latest/' "$T/gate-macos-if.yml" > "$T/gate-macos-if2.yml"
+expect "skill-gate-suites on macOS with the push-only condition still fails" 1 "$T/gate-macos-if2.yml" \
+    "job skill-gate-suites: the job has a job-level if:"
+
 printf 'not: [valid\n' > "$T/broken.yml"
 expect "an unreadable workflow exits 2" 2 "$T/broken.yml"
 
@@ -190,7 +244,7 @@ mkdir -p "$T/tree/.github/workflows"
 workflow "$T/tree/.github/workflows/check-coordinate-scripts.yml" "" "" 'bash run-tests.sh --engine'
 out=$(CHECK_SUITE_SLICES_ROOT="$T/tree" bash "$CHECK" 2>&1)
 st=$?
-if [ "$st" -eq 1 ] && grep -qF "check-coordinate-scripts.yml: job test-coordinate-engine: missing or not sliced" <<< "$out"; then
+if [ "$st" -eq 1 ] && grep -qF "check-coordinate-scripts.yml: job test-coordinate-scripts: missing or not sliced" <<< "$out"; then
     pass "a required sliced job that is gone fails and is named"
 else
     fail "missing required job: exit $st: $out"

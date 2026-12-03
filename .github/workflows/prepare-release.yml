@@ -12,10 +12,15 @@ on:
         required: true
         type: string
       ref:
-        description: 'Branch to release from'
+        description: 'Branch to release from; it receives the version commits'
         required: true
         type: string
         default: main
+      commit:
+        description: 'Full sha of the commit to release; must be on ref. Empty releases the tip of ref'
+        required: false
+        type: string
+        default: ''
 
 jobs:
   release:
@@ -24,6 +29,7 @@ jobs:
       version: ${{ inputs.version }}
       tag: ${{ inputs.tag }}
       ref: ${{ inputs.ref }}
+      commit: ${{ inputs.commit }}
     secrets:
       token: ${{ secrets.RELEASE_PAT }}
 

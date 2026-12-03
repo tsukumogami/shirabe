@@ -152,6 +152,18 @@
 #                                  in glob order
 # .claude/shirabe-extensions/README.md has the rule for keeping it current.
 #
+# The suite runner (step 4). A skill's row of scripts/ci/skill-paths.tsv may
+# name a runner, a script of this tree with its arguments. Each of the
+# skill's suites then starts as `bash <runner> <suite>` instead of
+# `bash <suite>`: coordinate's through skills/coordinate/scripts/run-tests.sh
+# --suite (a PATH of declared tools only, `gh` and `koto` shadowed, the
+# GitHub tokens unset), work-on's through scripts/run-suites.sh (a suite
+# whose output says "command not found" fails). Those are the runners the
+# skills' own workflows used, so a suite runs here as it ran there. A skill
+# with no row, a row whose runner is `-`, and a tree with no table start each
+# suite with `bash`. Either way the suite starts through the suite runner
+# library's suite_run_direct, with SIGINT and SIGQUIT at their defaults.
+#
 # Environment:
 #   CHECK_SKILL_JOBS   How many of the skill's suites run at once, 1 to 99,
 #                      default 4. 1 runs them one after another. Anything else
@@ -1070,6 +1082,42 @@ write_summary
 
 echo "check-skill: $SKILL_DIR"
 
+# The runner the skill's suites start through, from the skill's row of
+# scripts/ci/skill-paths.tsv (see "The suite runner" in the header): empty
+# for `-`, for a skill with no row and for a tree with no table. A runner
+# that is not a script of this tree is refused before any suite starts, since
+# every suite would fail on it.
+SUITE_RUNNER=()
+read_suite_runner() {
+    local table="scripts/ci/skill-paths.tsv" field word
+    [ -f "$table" ] || return 0
+    field=$(awk -F'\t' -v s="$SKILL" '!/^#/ && $1 == s { print $2; exit }' "$table")
+    case "$field" in
+        ''|-) return 0 ;;
+        *[!A-Za-z0-9._/\ -]*)
+            echo "check-skill: $table: the runner of $SKILL holds a character outside letters, digits, spaces and . _ / -" >&2
+            exit 2
+            ;;
+    esac
+    for word in $field; do
+        SUITE_RUNNER+=("$word")
+    done
+    case "${SUITE_RUNNER[0]}" in
+        /*|-*|*..*)
+            echo "check-skill: $table: the runner of $SKILL must be a script path from the repository root" >&2
+            exit 2
+            ;;
+    esac
+    if [ ! -f "${SUITE_RUNNER[0]}" ]; then
+        echo "check-skill: $table: the runner of $SKILL, ${SUITE_RUNNER[0]}, is not a file" >&2
+        exit 2
+    fi
+    echo "check-skill: each suite starts through bash $field"
+}
+if run_part suites && [ "${#suites[@]}" -gt 0 ]; then
+    read_suite_runner
+fi
+
 # The shirabe that validates (shirabe#860): the branch's own wherever the
 # tree can give one, so a format newer than the installed release (a PLAN
 # schema, say) is judged by the code that ships with it rather than failing
@@ -1199,8 +1247,12 @@ for i in "${ORDER[@]+"${ORDER[@]}"}"; do
     : > "$RUNS/$i.log"
     # SECONDS, not `date`, times the suite for the step summary's table: the
     # wrapper then needs no command at all.
+    # This subshell is a background command, which bash starts with SIGINT
+    # and SIGQUIT ignored; suite_run_direct gives the suite both back, so it
+    # starts as a direct run does (scripts/lib/suite-run.sh, "What a suite
+    # starts with").
     ( started=$SECONDS
-      bash "${suites[$i]}" </dev/null >"$RUNS/$i.log" 2>&1
+      suite_run_direct bash ${SUITE_RUNNER[@]+"${SUITE_RUNNER[@]}"} "${suites[$i]}" </dev/null >"$RUNS/$i.log" 2>&1
       rc=$?
       echo $((SECONDS - started)) > "$RUNS/$i.secs"
       [ "$rc" = 0 ] || load1 > "$RUNS/$i.load"

@@ -345,6 +345,7 @@ set_inputs() {
                         tag) printf 'v1.2.3' > "$IN/$name" ;;
                         version) printf '1.2.3' > "$IN/$name" ;;
                         ref) printf 'main' > "$IN/$name" ;;
+                        commit) : > "$IN/$name" ;;
                         dev-suffix) printf -- '-dev' > "$IN/$name" ;;
                         *) echo "  no clean value for string input $name"; return 2 ;;
                     esac

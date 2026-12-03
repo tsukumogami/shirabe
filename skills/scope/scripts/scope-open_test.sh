@@ -750,7 +750,10 @@ if [ -e "$T/garbage.json" ]; then bad "a malformed args file is removed too"; el
 #
 # A stub koto, set as KOTO_BIN, answers `koto status scope-wait` with a session
 # at done_waiting until a `koto rewind` is logged (KOTO_STUB_STATUS names
-# another answer: `missing` is koto's not-found, `broken` a failed read), and
+# another answer: `missing` is koto's not-found, `broken` a failed read,
+# `unlocated` koto's session_unlocated with reason no_local_copy (a copy held
+# under another directory), `unlocated_other` the same code with another
+# reason, `lookalike` another code whose message names both), and
 # with the session at decide_first after it; `koto decisions history` answers
 # the question open when KOTO_STUB_OPEN is set; `koto rewind` exits
 # KOTO_STUB_REWIND_RC on its first call and KOTO_STUB_REWIND2_RC on its second.
@@ -767,6 +770,9 @@ case "${1-} ${2-}" in
     case "${KOTO_STUB_STATUS-}" in
         missing) echo '{"command":"status","error":"workflow '"'"'scope-wait'"'"' not found"}'; exit 2 ;;
         broken) echo '{"command":"status","error":"io error"}'; exit 1 ;;
+        unlocated) echo '{"error":"session_unlocated: session '"'"'scope-wait'"'"' has no copy on this host and the bucket holds none under this directory'"'"'s prefix 0123456789abcdef, so nothing was read; run the command from the directory the session was started in","command":"status","code":"session_unlocated","session":"scope-wait","reason":"no_local_copy","locations":["0123456789abcdef"]}'; exit 2 ;;
+        unlocated_other) echo '{"error":"session_unlocated: session '"'"'scope-wait'"'"' records its copy under prefix 0123456789abcdef, but the bucket holds another session there","command":"status","code":"session_unlocated","session":"scope-wait","reason":"recorded_copy_mismatch","locations":["0123456789abcdef"]}'; exit 2 ;;
+        lookalike) echo '{"error":"session_lookup_failed: the lookup for no_local_copy and session_unlocated did not finish","command":"status","code":"session_lookup_failed","reason":"timed_out"}'; exit 3 ;;
         noquestion) echo '{"name":"scope-wait","current_state":"done_waiting","is_terminal":true,"result":{"status":"failure","payload":{"outcome":"waiting"}}}'; exit 0 ;;
     esac
     if grep -q '^rewind ' "$KOTO_STUB_LOG"; then
@@ -831,6 +837,59 @@ wait_scope KOTO_STUB_STATUS=missing
 hasnt "no session: nothing about waiting is printed" "waiting" "$STDOUT"
 eq "no session: no rewind" "0" "$(rewinds)"
 has "no session: the open goes on to koto init" "init " "$(cat "$T/wait.log")"
+
+# koto's no_local_copy means another directory holds a copy, which may be
+# waiting on a question: the open refuses, and says so.
+wait_scope KOTO_STUB_STATUS=unlocated
+eq "a copy held under another directory: exit 70" "70" "$RC"
+eq "a copy held under another directory: failed=waiting" "failed=waiting" "$STDOUT"
+hasnt "a copy held under another directory: no koto init" "init " "$(cat "$T/wait.log")"
+eq "a copy held under another directory: no rewind" "0" "$(rewinds)"
+has "a copy held under another directory: stderr says where the copy is" "under another directory" "$STDERR"
+has "a copy held under another directory: stderr says it may be waiting" "may be waiting on a question" "$STDERR"
+has "a copy held under another directory: stderr names the read-only read" "koto --workspace <the directory scope-wait was started in> status scope-wait" "$STDERR"
+has "a copy held under another directory: stderr leaves moving the run to a person" "a person's decision" "$STDERR"
+# The refusal is text an agent acts on, so it offers one command, the read
+# that changes nothing, and no other: every backticked span is that read (and
+# there is at least one), nothing says import, `koto` appears only inside the
+# read, and no word names a command that moves, copies, removes or rewinds.
+ALLOWED_READ='`koto --workspace <the directory scope-wait was started in> status scope-wait`'
+SPANS=$(grep -o '`[^`]*`' <<<"$STDERR")
+if [ -z "$SPANS" ]; then
+    bad "a copy held under another directory: stderr's only command is the read" "no backticked command in [$STDERR]"
+elif grep -qvxF -- "$ALLOWED_READ" <<<"$SPANS"; then
+    bad "a copy held under another directory: stderr's only command is the read" "$SPANS"
+else
+    ok "a copy held under another directory: stderr's only command is the read"
+fi
+if grep -qi 'import' <<<"$STDERR"; then
+    bad "a copy held under another directory: stderr never says import" "$STDERR"
+else
+    ok "a copy held under another directory: stderr never says import"
+fi
+OUTSIDE_READ=${STDERR//"$ALLOWED_READ"/}
+if grep -qi 'koto' <<<"$OUTSIDE_READ"; then
+    bad "a copy held under another directory: koto appears only inside the read" "$OUTSIDE_READ"
+else
+    ok "a copy held under another directory: koto appears only inside the read"
+fi
+if grep -Eqiw 'mv|cp|rm|copy-to|rebind|resolve|rewind|cleanup|cancel|init|session' <<<"$OUTSIDE_READ"; then
+    bad "a copy held under another directory: no command word outside the read" "$OUTSIDE_READ"
+else
+    ok "a copy held under another directory: no command word outside the read"
+fi
+
+wait_scope KOTO_STUB_STATUS=unlocated_other
+eq "an unlocated session for another reason: exit 70" "70" "$RC"
+eq "an unlocated session for another reason: failed=waiting" "failed=waiting" "$STDOUT"
+hasnt "an unlocated session for another reason: no koto init" "init " "$(cat "$T/wait.log")"
+has "an unlocated session for another reason: the failed-read message" "koto status scope-wait failed (exit 2)" "$STDERR"
+hasnt "an unlocated session for another reason: not the other-directory message" "under another directory" "$STDERR"
+
+wait_scope KOTO_STUB_STATUS=lookalike
+eq "another code whose message names no_local_copy: exit 70" "70" "$RC"
+has "another code whose message names no_local_copy: the failed-read message" "koto status scope-wait failed (exit 3)" "$STDERR"
+hasnt "another code whose message names no_local_copy: read from the fields, not the text" "under another directory" "$STDERR"
 
 EVAL_HITS=$(grep -n 'eval' "$OPEN" | grep -v '^[0-9]*:[[:space:]]*#')
 if grep -q . <<<"$EVAL_HITS"; then

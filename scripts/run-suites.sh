@@ -13,9 +13,9 @@
 # same rules through the same library.
 #
 # run-suites.sh <suite>...
-#   Runs each named suite with `bash`, from the caller's directory. The plain
-#   steps of .github/workflows/check-koto-entry-floor.yml call this with
-#   their suite lists. With SUITE_SLICE=i/n set (a CI matrix job), only slice
+#   Runs each named suite with `bash`, from the caller's directory. The
+#   entries of scripts/ci/entry-floor.list call this with their skill's
+#   suites. With SUITE_SLICE=i/n set (a CI matrix job), only slice
 #   i of the named suites runs, chosen by scripts/lib/suite-slice.sh and
 #   balanced by the cost table SUITE_SLICE_COSTS names, if any; the n slices
 #   together run every suite once, and the closing count line names the

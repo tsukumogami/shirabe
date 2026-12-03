@@ -7,7 +7,8 @@
 # release's own read of it, declared as a release check in
 # .claude/shirabe-extensions/release.md.
 #
-# The commit is origin/main's head after a fetch, by its full sha. The run is
+# The commit is RELEASE_COMMIT when /release was given --commit, else
+# origin/main's head after a fetch, by its full sha. The run is
 # the newest run of macos-floor.yml whose event is workflow_dispatch and whose
 # title is "macOS floor on <full sha>", the run-name macos-floor.yml gives a
 # dispatch with that ref. A run titled "macOS floor on main", a run titled for
@@ -45,14 +46,37 @@
 # first. So
 # right before it dispatches, and on each poll while the floor run is queued
 # or has a queued job, the check cancels the unfinished pull_request runs of
-# the floor workflows, with the selection scripts/cancel-closed-pr-runs.sh
-# applies, less the parts that name one pull request:
+# the floor workflows that hold a macOS runner or wait for one. A run is
+# cancelled only when all of these hold; the first four are the selection
+# scripts/cancel-closed-pr-runs.sh applies, less the parts that name one pull
+# request:
 #
 #   - its event is pull_request (never a push, schedule or workflow_dispatch);
 #   - its head branch is not main;
 #   - its head repository is this repository;
 #   - its workflow is a floor workflow (scripts/check-macos-floor-setup.sh
-#     --workflows), and not macos-floor.yml.
+#     --workflows), and not macos-floor.yml;
+#   - it is on its first attempt (run_attempt 1), see below;
+#   - one of its jobs has a runner label naming macOS (any label containing
+#     "macos", in any case) and a status other than completed: that job holds
+#     a macOS runner or waits for one. A run whose jobs are all on other
+#     runners, or whose macOS jobs finished or were skipped, frees no macOS
+#     runner and is left alone. When its jobs can't be read it is left alone
+#     too, with a warning.
+#
+# GitHub has no endpoint that cancels one job, only a whole run
+# (actions/runs/<id>/cancel and force-cancel), so a run that passes the
+# selection is cancelled whole, its Linux jobs with it, and re-run whole.
+#
+# Why the first attempt. A release can run this check more than once, and a
+# pass can run while an earlier pass's restore is landing, so the check needs a
+# record of what it restored that every invocation can read. A file here is
+# lost when the process exits, and a second invocation has its own. GitHub
+# keeps one: the restore re-runs a run from the start, and GitHub numbers that
+# re-run attempt 2 or later on the run itself (run_attempt). So a run past its
+# first attempt is never cancelled, by a later pass or a later invocation. The
+# rule also leaves alone a run a person re-ran, which errs toward keeping pull
+# request checks running.
 #
 # When the floor run is done, the check asks GitHub to re-run each run it
 # cancelled, from the start, unless a newer run of that workflow on that
@@ -80,6 +104,10 @@
 # git reads the repository of the current directory.
 #
 # Environment:
+#   RELEASE_COMMIT              the full 40-hex sha of the commit the release is
+#                               cut from, when /release got --commit; used in
+#                               place of origin/main's head. Empty or unset:
+#                               origin/main's head. Anything else is refused
 #   RELEASE_DRY_RUN             1 to read and print without starting anything;
 #                               default 0
 #   GITHUB_REPOSITORY           owner/repo; default `gh repo view`'s
@@ -134,13 +162,23 @@ trap '[ ! -s "$T/cancelled" ] || restore_runs; rm -rf "$T"' EXIT
 
 # -- the commit -----------------------------------------------------------------
 
-git fetch --quiet origin main || fail "could not fetch origin/main"
-SHA=$(git rev-parse --verify --quiet 'origin/main^{commit}') \
-    || fail "could not read origin/main's head"
-case "$SHA" in *[!0-9a-f]*|"") fail "origin/main's head is not a full sha: $SHA" ;; esac
-[ "${#SHA}" -eq 40 ] || fail "origin/main's head is not a full sha: $SHA"
+if [ -n "${RELEASE_COMMIT:-}" ]; then
+    # A release cut from a named commit: /shirabe:release checked that it is on
+    # origin/main and passes its full sha here.
+    SHA=$RELEASE_COMMIT
+    case "$SHA" in *[!0-9a-f]*|"") fail "RELEASE_COMMIT is not a full sha: $SHA" ;; esac
+    [ "${#SHA}" -eq 40 ] || fail "RELEASE_COMMIT is not a full sha: $SHA"
+    SHA_FROM="RELEASE_COMMIT"
+else
+    git fetch --quiet origin main || fail "could not fetch origin/main"
+    SHA=$(git rev-parse --verify --quiet 'origin/main^{commit}') \
+        || fail "could not read origin/main's head"
+    case "$SHA" in *[!0-9a-f]*|"") fail "origin/main's head is not a full sha: $SHA" ;; esac
+    [ "${#SHA}" -eq 40 ] || fail "origin/main's head is not a full sha: $SHA"
+    SHA_FROM="origin/main"
+fi
 TITLE="$TITLE_PREFIX$SHA"
-echo "Release commit: $SHA (origin/main)"
+echo "Release commit: $SHA ($SHA_FROM)"
 
 R=${GITHUB_REPOSITORY:-}
 if [ -z "$R" ]; then
@@ -197,10 +235,33 @@ api() {
     return 1
 }
 
-# cancel_pr_runs: cancel the unfinished pull_request runs of the floor
-# workflows, recording each one cancelled in $T/cancelled. Nothing here exits.
+# holds_macos <id>: whether pull request run <id> has a job that holds a macOS
+# runner or waits for one: a runner label containing "macos", in any case, and
+# a status other than completed. 0 it has, 1 it hasn't, 2 its jobs could not be
+# read.
+holds_macos() {
+    local n
+    api "$T/mac-jobs" --paginate -X GET "repos/$R/actions/runs/$1/jobs" -f per_page=100 \
+        --jq '.jobs[] | select(.status != "completed")
+              | select(any((.labels // [])[]; ascii_downcase | contains("macos"))) | .id' \
+        || return 2
+    n=$(grep -c . "$T/mac-jobs")
+    [ "${n:-0}" -gt 0 ] 2>/dev/null
+}
+
+# left_alone <id> <line>: print why a run is not cancelled, once per run and
+# reason, however many passes see it.
+left_alone() {
+    grep -qxF -- "$1 $2" "$T/left-alone" 2>/dev/null && return 0
+    printf '%s %s\n' "$1" "$2" >>"$T/left-alone"
+    echo "$2"
+}
+
+# cancel_pr_runs: cancel the unfinished first-attempt pull_request runs of the
+# floor workflows that hold a macOS runner or wait for one, recording each one
+# cancelled in $T/cancelled. Nothing here exits.
 cancel_pr_runs() {
-    local status rc id wf branch url
+    local status rc id wf branch url attempt
     [ -z "$NO_CANCEL" ] || return 0
     if [ -z "$WORKFLOWS" ]; then
         if [ -n "${RELEASE_FLOOR_WORKFLOWS:-}" ]; then
@@ -235,13 +296,29 @@ cancel_pr_runs() {
         | select(.head_repository.full_name == $repo)
         | select(.path as $p | any($workflows[]; ".github/workflows/" + . == $p))
         | select(.path != ".github/workflows/macos-floor.yml")
-        | [.id, (.path | ltrimstr(".github/workflows/")), .head_branch, .html_url] | @tsv' \
+        | [.id, (.path | ltrimstr(".github/workflows/")), .head_branch, .html_url,
+           (.run_attempt // 1)] | @tsv' \
         "$T/pr-runs" >"$T/to-cancel"; then
         warn "could not read the pull request runs listed; none cancelled on this pass"
         return 0
     fi
-    while IFS=$'\t' read -r id wf branch url; do
+    while IFS=$'\t' read -r id wf branch url attempt; do
         case "$id" in ''|*[!0-9]*) continue ;; esac
+        # Past its first attempt the run was re-run, by this check's restore
+        # (in this invocation or another) or by a person: never cancelled.
+        if [ "$attempt" != 1 ]; then
+            left_alone "$id" "Not cancelling pull request run $id, $wf on $branch: it is on attempt $attempt, re-run since it started."
+            continue
+        fi
+        rc=0
+        holds_macos "$id" || rc=$?
+        if [ "$rc" -eq 2 ]; then
+            warn "could not read the jobs of pull request run $id, so it is not cancelled, $wf on $branch: $url"
+            continue
+        elif [ "$rc" -ne 0 ]; then
+            left_alone "$id" "Not cancelling pull request run $id, $wf on $branch: it holds no macOS job and can start none."
+            continue
+        fi
         rc=0
         api "$T/out" -X POST "repos/$R/actions/runs/$id/cancel" || rc=$?
         if [ "$rc" -eq 0 ]; then

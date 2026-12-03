@@ -28,7 +28,19 @@
 #     push replaced isn't in it; those runs are left alone, which is the safe
 #     side, and the cancel-in-progress groups cancel a replaced head's runs on
 #     the push that replaces it;
+#   - it was created before the PR closed (PR_CLOSED_AT, the event's
+#     closed_at). A PR closed and then reopened starts new runs on the same
+#     branch and commits, and those belong to the reopened PR: a run created at
+#     the close's second or later is left alone, even when the PR has been
+#     closed again since. So is a run the API lists with no creation time, or
+#     with one that isn't a YYYY-MM-DDTHH:MM:SS[.fff]Z time, the safe side;
 #   - it is not this run.
+#
+# This job can start long after the close when the hosted queue is backed up,
+# and the PR may have been reopened by then. So before listing anything it
+# reads the PR's state now: a PR that is open again cancels nothing, with a
+# log line saying the close is stale (shirabe#2433). Each run left alone for
+# its creation time gets a log line, and the summary counts them.
 #
 # A fork PR's token is read-only, so for a head repository other than this one
 # it logs that it skips and exits 0. A cancel answered 409 (the run finished
@@ -49,6 +61,8 @@
 #   PR_NUMBER           the closed PR's number
 #   PR_HEAD_REF         its head branch
 #   PR_HEAD_SHA         its head commit when it closed
+#   PR_CLOSED_AT        when it closed, as the event gives it
+#                       (YYYY-MM-DDTHH:MM:SSZ)
 #   PR_HEAD_REPO        its head repository, owner/repo; empty when the fork
 #                       it came from was deleted
 #   DEFAULT_BRANCH      the repository's default branch
@@ -61,8 +75,11 @@
 #
 # Exit codes:
 #   0 -- every matching run was cancelled, or there was nothing to cancel, or
-#        the PR is from a fork, or the token may not list or cancel runs
-#   1 -- an API call failed for another reason
+#        the PR is open again, or the PR is from a fork, or the token may not
+#        read the PR or list or cancel runs
+#   1 -- an API call failed for another reason, or the PR's state is neither
+#        open nor closed, or the runs listed could not be read; nothing is
+#        cancelled in the last two cases
 #   2 -- the environment is incomplete, or the floor workflows could not be
 #        listed
 
@@ -74,9 +91,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 die() { echo "cancel-closed-pr-runs: $*" >&2; exit 2; }
 
-for var in GITHUB_REPOSITORY GITHUB_RUN_ID PR_NUMBER PR_HEAD_REF PR_HEAD_SHA DEFAULT_BRANCH; do
+for var in GITHUB_REPOSITORY GITHUB_RUN_ID PR_NUMBER PR_HEAD_REF PR_HEAD_SHA PR_CLOSED_AT DEFAULT_BRANCH; do
     [ -n "${!var:-}" ] || die "$var is not set"
 done
+[[ "$PR_CLOSED_AT" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
+    || die "PR_CLOSED_AT is not a UTC time (YYYY-MM-DDTHH:MM:SSZ): $PR_CLOSED_AT"
 case "$PR_NUMBER" in ''|*[!0-9]*) die "PR_NUMBER is not a number: $PR_NUMBER" ;; esac
 case "$GITHUB_RUN_ID" in ''|*[!0-9]*) die "GITHUB_RUN_ID is not a number: $GITHUB_RUN_ID" ;; esac
 case "$PR_HEAD_SHA" in *[!0-9a-f]*) die "PR_HEAD_SHA is not a commit: $PR_HEAD_SHA" ;; esac
@@ -114,6 +133,30 @@ api() {
     return 1
 }
 
+# The PR's state now, not when it closed: this job may start long after the
+# close, and a PR reopened since has runs of its own that must keep going.
+# A reopen between this read and the cancels below can still lose an older run
+# from before the close, but never its own runs: those are created after the
+# close, and the created_at check leaves them alone.
+rc=0
+api "$T/state" "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.state' || rc=$?
+case $rc in
+    0) ;;
+    3) echo "::warning::could not read PR #$PR_NUMBER's state (refused); nothing cancelled"; exit 0 ;;
+    *) echo "cancel-closed-pr-runs: could not read PR #$PR_NUMBER's state" >&2; exit 1 ;;
+esac
+state=$(cat "$T/state")
+case "$state" in
+    closed)
+        echo "PR #$PR_NUMBER is still closed; cancelling its floor runs created before the close at $PR_CLOSED_AT." ;;
+    open)
+        echo "PR #$PR_NUMBER is open again: it was reopened after the close at $PR_CLOSED_AT this run is for, so that close is stale; nothing cancelled."
+        exit 0 ;;
+    *)
+        echo "cancel-closed-pr-runs: PR #$PR_NUMBER's state is '$state', neither open nor closed; nothing cancelled" >&2
+        exit 1 ;;
+esac
+
 rc=0
 api "$T/shas" --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/commits" --jq '.[].sha' || rc=$?
 case $rc in
@@ -138,9 +181,16 @@ done
 if ! jq -s -c \
     --arg ref "$PR_HEAD_REF" --arg repo "$GITHUB_REPOSITORY" --arg default "$DEFAULT_BRANCH" \
     --argjson pr "$PR_NUMBER" --argjson self "$GITHUB_RUN_ID" \
-    --argjson workflows "$workflows" \
+    --argjson workflows "$workflows" --arg closed "$PR_CLOSED_AT" \
     --rawfile shas "$T/shas" '
-    ($shas | split("\n") | map(select(. != ""))) as $commits
+    # The regex $ also matches before a final newline, so endswith pins the
+    # last character.
+    def stamp: type == "string"
+        and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$")
+        and endswith("Z");
+    def ts: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
+    ($closed | ts) as $closed_at
+    | ($shas | split("\n") | map(select(. != ""))) as $commits
     | unique_by(.id)[]
     | select(.status != "completed")
     | select(.event == "pull_request")
@@ -151,7 +201,21 @@ if ! jq -s -c \
     | select([.pull_requests[]?.number] | all(. == $pr))
     | select(.head_sha as $s | any($commits[]; . == $s))
     | select(.id != $self)
-    | {id, path, status, head_sha, html_url}' "$T/runs" >"$T/cancel"; then
+    # $t: when the run was created, or null when that cannot be read: a created_at
+    # is parsed only once it has the shape ts reads, and a value of that shape
+    # ts still rejects (month 13, say) is null too, so one bad run is left
+    # alone rather than failing the whole read.
+    | (if (.created_at | stamp) then (try (.created_at | ts) catch null) else null end) as $t
+    # action: "cancel" only for a run provably created before the close; the
+    # loop below cancels on that exact word alone. why: the reason a run is
+    # left alone.
+    | .action = (if $t != null and $t < $closed_at then "cancel" else "keep" end)
+    | .why = (if $t == null then
+                  "its created_at (\(.created_at // "none")) is not a time it can compare with the close at \($closed)"
+              elif $t >= $closed_at then
+                  "created at \(.created_at), at or after the close at \($closed)"
+              else "" end)
+    | {id, path, status, head_sha, html_url, action, why}' "$T/runs" >"$T/cancel"; then
     echo "cancel-closed-pr-runs: could not read the runs listed" >&2
     exit 1
 fi
@@ -159,9 +223,19 @@ fi
 cancelled=0
 skipped=0
 failed=0
+left=0
 while IFS= read -r run; do
     id=$(jq -r .id <<<"$run")
     what=$(jq -r '"\(.path | ltrimstr(".github/workflows/")) \(.status) at \(.head_sha[0:7]): \(.html_url)"' <<<"$run")
+    # Cancel only on the exact word: a failed or empty read leaves the run
+    # alone.
+    action=$(jq -er .action <<<"$run") || action=""
+    if [ "$action" != cancel ]; then
+        why=$(jq -r '.why // empty' <<<"$run") || why=""
+        echo "Left run $id alone: ${why:-its record could not be read}; $what"
+        left=$((left + 1))
+        continue
+    fi
     rc=0
     api "$T/out" -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" || rc=$?
     case $rc in
@@ -171,6 +245,6 @@ while IFS= read -r run; do
     esac
 done <"$T/cancel"
 
-echo "PR #$PR_NUMBER: cancelled $cancelled run(s), $skipped not cancelled, $failed failed."
+echo "PR #$PR_NUMBER: cancelled $cancelled run(s), $skipped not cancelled, $failed failed, $left left alone (created at or after the close, or no usable created_at or record)."
 [ "$failed" -eq 0 ] || exit 1
 exit 0

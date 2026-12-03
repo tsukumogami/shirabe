@@ -1,0 +1,20 @@
+# Passes: a job that runs on macOS alone. Its suites' Linux run is elsewhere,
+# so it has no matrix to drop the macOS leg from: its runner is macos-latest
+# and the job-level condition skips it on every pull request run.
+name: macos-only
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests on the floor (macOS)
+        run: scripts/check-bash-floor.sh --backend system demo

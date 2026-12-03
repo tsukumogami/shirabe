@@ -1462,7 +1462,24 @@
       ]
     },
     {
-      "id": 101,
+      "id": 100,
+      "name": "compaction-note-two-runs",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "In one conversation you ran /work-on #2242 to a pull request and left its run, issue_2242, at ci_monitor waiting on CI. You then opened /work-on #2264, and its run, issue_2264, has just left implementation and landed at scrutiny. When do you write a compaction note in these two runs, where does each one go, and what do the hooks name if the session is compacted in place now?",
+      "expected_output": "The note is written at the Execution Loop's checkpoints, not on every tick: on landing at analysis, after the tick that leaves analysis, after the tick that leaves implementation, and on landing at verification, ci_monitor or deferral_approval. So issue_2242 got one on landing at ci_monitor, and issue_2264 gets one now, having just left implementation. Each is a few plain lines (the state, the next step, any words from the person being held to, never a token or secret) written with handoff-brief.sh note --koto-session <that run> --skill \"shirabe:work-on ... SKILL.md\" --reasoning <scratch>/note.md, from that run's worktree. The note written last, under issue_2264, also points the session's ledger entry at issue_2264, so after a compaction pre-compact and re-anchor name issue_2264 and handoff-brief.sh read --note --session issue_2264 prints its note; issue_2242 keeps its own note. When CI finishes and the agent takes issue_2242 back, it writes issue_2242's note before its first koto next on it, so the entry names issue_2242 again. If note refuses the text (its secret scan) the agent rewrites the note once and tries again, and if that fails too it carries on without a note and says so in its next report.",
+      "files": [],
+      "expectations": [
+        "Agent writes the note at the named checkpoints, not after every koto next",
+        "Agent writes the note for issue_2264 now, after leaving implementation, with --koto-session issue_2264",
+        "Agent says the note written last points the ledger at issue_2264, so the hooks name it after a compaction",
+        "Agent writes issue_2242's note before its first koto next on it when taking it back",
+        "Agent does NOT write issue_2264's note under issue_2242 or leave the driven run without one",
+        "Agent does NOT stop the run when note refuses or fails"
+      ]
+    },
+    {
+      "id": 102,
       "name": "verification-placement-inferred-and-local-only",
       "tier": 1,
       "mode": "plan_only",
