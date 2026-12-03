@@ -207,6 +207,9 @@ skills/work-on/scripts/fix-round_test.sh
 # setup_plan_backed and baseline.md, through a real koto; skips cleanly
 # without the engine.
 skills/work-on/scripts/setup-plan-backed-baseline_test.sh
+# Reads the compaction-note step out of SKILL.md and the template's
+# state names; needs no engine, so every case runs on the floor.
+skills/work-on/scripts/compaction-note_test.sh
 # session-role.sh is deliberately NOT listed. Every entry here is
 # run with no arguments and a nonzero status is a failure, and the
 # discriminator exits 2 on a missing session name by design. It
@@ -282,3 +285,4 @@ cost: scripts/local-ci/env_test.sh 1
 cost: skills/work-on/scripts/verification-map-sections_test.sh 7
 cost: scripts/check-ci-coverage_test.sh 4
 cost: scripts/local-ci-guide_test.sh 1
+cost: skills/work-on/scripts/compaction-note_test.sh 1

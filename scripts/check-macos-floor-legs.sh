@@ -46,12 +46,17 @@
 #     and shared, and pull request legs queued behind each other and held up
 #     unrelated work, so macOS is checked after merge instead: on the push to
 #     main, and in macos-floor.yml, which runs every floor suite daily and on
-#     the commit a release is cut from. Each such job takes its runner from a
-#     matrix whose `os` matches one of two expressions below exactly:
+#     the commit a release is cut from. A job with a Linux leg takes its
+#     runner from a matrix whose `os` matches one of three expressions below
+#     exactly:
 #       - PUSH_ONLY_MATRIX drops macOS on every pull_request run, draft or
 #         ready, and keeps it on any other event, a push to main among them.
 #         This is the rule. No pull request run has a macOS leg to restart,
 #         so the trigger's types are not checked for it;
+#       - FLOOR_ONLY_MATRIX drops macOS on every pull_request and push run,
+#         so the suite's macOS read is macos-floor.yml's alone, which copies
+#         the job's macOS steps. The types are not checked for it either.
+#         check-macos-floor-setup.sh records which suites take this shape;
 #       - SKILL_GATE_MATRIX is the exception, allowed only in
 #         check-skill-gate.yml, on a job that needs that workflow's
 #         skill-changes job: it keeps macOS on a pull request when
@@ -60,7 +65,19 @@
 #         The pull_request trigger must then list the types in PR_TYPES, so
 #         ready_for_review starts the run that adds the macOS legs a draft
 #         skipped.
-#     These are the one copies of the two expressions.
+#     A job that runs on macOS alone, its suites' Linux run being the skill
+#     gate's or a suite list's, has no Linux leg for a matrix to keep. It
+#     takes `runs-on: macos-latest`, no `os` in its matrix, and a job-level
+#     condition: PUSH_ONLY_IF, which skips it on every pull request run, or
+#     FLOOR_ONLY_IF, which skips it on every pull request and push run. Any
+#     other condition, or none, fails as a fixed macOS runner always has.
+#     These are the one copies of the five expressions.
+#
+# A job counts for the last two rules when it runs a floor script, or when a
+# step that can run on macOS makes a floor call that names its suite, so a
+# job left with its floor call alone is still held to the concurrency block
+# and the pull request rule. A floor call whose suite is named at run time
+# (macos-floor.yml's, which no pull request starts) does not make it one.
 #
 # Not suite runs, so not checked: `bash -c`, and an installer piped into
 # `| bash`.
@@ -219,17 +236,47 @@ CONCURRENCY = {
 PUSH_ONLY_MATRIX = (
     "${{ fromJSON(github.event_name == 'pull_request'"
     " && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}")
-# The one exception: check-skill-gate.yml's skill-gate slice keeps its macOS
-# leg on a ready pull request that changes skills/**, which the workflow's
-# skill-changes job reports as its `macos` output.
+# A suite whose macOS run is macos-floor.yml's alone, daily and on the commit
+# a release is cut from: no pull request and no push to main starts its macOS
+# leg. The job keeps its macOS steps as the source macos-floor.yml copies.
+# scripts/check-macos-floor-setup.sh records which suites take this shape and
+# holds a copy of it and of FLOOR_ONLY_IF; a change belongs in both files.
+FLOOR_ONLY_MATRIX = (
+    "${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'push')"
+    " && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}")
+# The exception: check-skill-gate.yml's skill-gate slice keeps its
+# macOS leg on a ready pull request that changes skills/**, which the
+# workflow's skill-changes job reports as its `macos` output.
 SKILL_GATE_WORKFLOW = "check-skill-gate.yml"
 SKILL_CHANGES_JOB = "skill-changes"
 SKILL_GATE_MATRIX = (
     "${{ fromJSON(github.event_name == 'pull_request'"
     " && needs.skill-changes.outputs.macos != 'true'"
     " && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}")
+# A job that runs on macOS alone, its Linux work done elsewhere (the skill
+# gate, a suite list), has no Linux leg for a matrix to keep: its runner is
+# macos-latest, its matrix names no `os`, and a job-level condition does what
+# the matrices above do. PUSH_ONLY_IF skips it on every pull request run,
+# FLOOR_ONLY_IF on every pull request and push run. The condition is the same
+# for every slice of a sliced job, so it skips all of them or none.
+# scripts/check-suite-slices.sh holds a copy of PUSH_ONLY_IF, to let a sliced
+# macOS-only job carry it; a change to the string belongs in both files.
+PUSH_ONLY_IF = "github.event_name != 'pull_request'"
+FLOOR_ONLY_IF = "github.event_name != 'pull_request' && github.event_name != 'push'"
+MACOS_ONLY_RUNNER = "macos-latest"
 # Naming any type replaces GitHub's default three, so they are listed too.
 PR_TYPES = ["opened", "synchronize", "reopened", "ready_for_review"]
+
+
+def macos_only_condition(job):
+    """The job-level condition when the job is in the macOS-only shape
+    (runs-on macos-latest, no os in its matrix), else None."""
+    matrix = (job.get("strategy") or {}).get("matrix")
+    if isinstance(matrix, dict) and "os" in matrix:
+        return None
+    if job.get("runs-on") != MACOS_ONLY_RUNNER:
+        return None
+    return job.get("if")
 
 
 def needs_of(job):
@@ -268,6 +315,8 @@ for job_name, job in (wf.get("jobs") or {}).items():
     if "macos" not in where:
         continue
     runs_suites = False
+    # The suites its floor calls name, in steps that can run on macOS. A job
+    # with one runs a suite there even when no line names a floor script.
     floor_suites = set()
     linux_suites = []  # (step name, floor script) run by Linux-only steps
     for index, step in enumerate(job.get("steps") or []):
@@ -325,7 +374,7 @@ for job_name, job in (wf.get("jobs") or {}).items():
                     violations.append((job_name, name, script,
                         "a floor script run outside the floor runner gets whatever bash "
                         "runs it, and " + BASH5))
-    if runs_suites:
+    if runs_suites or floor_suites:
         suite_jobs.append(job_name)
     if runs_suites and not floor_suites:
         violations.append((job_name, "(whole job)", "no floor step",
@@ -360,16 +409,19 @@ if suite_jobs and wf.get("concurrency") != CONCURRENCY:
 draft_problems = []
 on_pull_request, pr_types = pull_request_trigger(wf)
 if suite_jobs and on_pull_request:
-    skill_gate_jobs = 0
+    pr_macos_jobs = 0  # the exception: jobs with a macOS leg on a ready pull request
     for job_name in suite_jobs:
         job = wf["jobs"][job_name]
         matrix = (job.get("strategy") or {}).get("matrix")
         os_expr = matrix.get("os") if isinstance(matrix, dict) else None
         from_matrix = job.get("runs-on") == "${{ matrix.os }}"
-        if from_matrix and os_expr == PUSH_ONLY_MATRIX:
+        alone = macos_only_condition(job)
+        if from_matrix and os_expr in (PUSH_ONLY_MATRIX, FLOOR_ONLY_MATRIX):
+            continue
+        if alone in (PUSH_ONLY_IF, FLOOR_ONLY_IF):
             continue
         if from_matrix and os_expr == SKILL_GATE_MATRIX and skill_gate_exception(job):
-            skill_gate_jobs += 1
+            pr_macos_jobs += 1
         else:
             draft_problems.append(
                 f"{label}: pull request: job {job_name} can run shell suites on macOS for a "
@@ -377,17 +429,25 @@ if suite_jobs and on_pull_request:
                 "with\n"
                 f"      os: {PUSH_ONLY_MATRIX}\n"
                 "    so the macOS leg runs on the push to main and in macos-floor.yml, and "
-                "never on a pull request. Only " + SKILL_GATE_WORKFLOW + "'s skill-gate "
-                "slice, on a job that needs " + SKILL_CHANGES_JOB + ", may keep it with\n"
+                "never on a pull request, or with\n"
+                f"      os: {FLOOR_ONLY_MATRIX}\n"
+                "    so only macos-floor.yml runs it; or, for a job that runs on macOS alone\n"
+                f"    (runs-on: {MACOS_ONLY_RUNNER}, no os in its matrix), give the job\n"
+                f"      if: {PUSH_ONLY_IF}\n"
+                "    or\n"
+                f"      if: {FLOOR_ONLY_IF}\n"
+                "    Only " + SKILL_GATE_WORKFLOW + "'s skill-gate slice, on a job that needs "
+                + SKILL_CHANGES_JOB + ", may keep a macOS leg on a pull request, with\n"
                 f"      os: {SKILL_GATE_MATRIX}")
-    # Only the skill-gate exception has a macOS leg for ready_for_review to
-    # start; a push-only job has none, so its trigger's types are not checked.
+    # Only the exception has a macOS leg for ready_for_review to start;
+    # a push-only or floor-only job has none, so its trigger's types are not
+    # checked.
     missing = [t for t in PR_TYPES if t not in (pr_types or [])]
-    if missing and skill_gate_jobs:
+    if missing and pr_macos_jobs:
         draft_problems.append(
             f"{label}: pull request: the pull_request trigger lacks {', '.join(missing)}; list\n"
             f"      types: [{', '.join(PR_TYPES)}]\n"
-            "    so marking a draft ready runs the skill-gate macOS legs it skipped")
+            "    so marking a draft ready runs the macOS legs it skipped")
 
 for job_name, name, command, why in violations:
     print(f"{label}: job {job_name}: step \"{name}\": {command}")

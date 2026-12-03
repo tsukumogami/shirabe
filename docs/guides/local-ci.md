@@ -261,19 +261,76 @@ and the unit's own setup:
 - a job runs one unit. A second unit in the same job starts from what the
   first left, and here each starts fresh;
 - in the unit's job, a `uses:` step is `actions/checkout` or
-  `actions/setup-<tool>`, with a short list of `with` keys. A checkout given
-  `ref`, `submodules` or `lfs`, an action that installs a tool under another
-  name, and one that generates code are findings. A `uses:` step after the
-  unit's is held to the same list: it changes nothing the unit sees, and
-  when it fails, the hosted job fails where the local run passed.
+  `actions/setup-<tool>`, with a short list of `with` keys, or, before the
+  unit only, `actions/cache` of paths under `${{ runner.temp }}`, which hold
+  tools and never content of the tree. A checkout given `ref`, `submodules`
+  or `lfs`, an action that installs a tool under another name, one that
+  generates code, and a cache of any other path (a cargo `target` directory,
+  say) are findings. A `uses:` step after the unit's is held to the same
+  list: it changes nothing the unit sees, and when it fails, the hosted job
+  fails where the local run passed.
   `skills/work-on/references/verification-map.md` has the list and the
-  reason for each entry.
+  reason for each entry;
+- a local action is a finding, since the check doesn't read its steps, with
+  one exception: `./.github/actions/setup-suites` before the unit, given no
+  input but `jq` and `yq`. With `yq` it installs yq at the version its
+  `action.yml` names, and the map has to pin yq at that version; the check
+  reads it from the tree under test. jq is not pinned by that action: on the
+  hosted runner it comes from the runner image or apt, as any unpinned tool
+  does, and a unit that needs it names the map's `jq` pin.
 
 A commit that changes a unit's `paths` is selected by either side's globs. The
 hosted path filter is read from the commit, so a commit that widens `paths` to
 reach its own change starts the hosted job; the runner selects the unit for
 the same change and reports it as changed, where the default branch's
 narrower globs alone would have left it out of a green run.
+
+### A unit of a suite-list entry
+
+Many hosted checks are entries of a suite list (`scripts/ci/*.list`), which
+one job runs with `bash scripts/run-suites.sh --list <file>`. A unit can stand
+for one such entry: its `run` is `scripts/run-suites.sh` given the list and
+the entry's name in its one-entry form, written without `bash`.
+`skills/work-on/references/verification-map.md` has the exact array. Here the
+runner starts that command in the unit's clone, so the entry's line is read
+from the tested tree and runs whatever its events and paths say, and an edit
+to the line is tested like an edit to any script.
+
+The drift check finds the entry's hosted step as the step of a pull-request
+job that runs the list, reads the list with the same library the runner
+uses, and holds the unit to it:
+
+- the list is run by such a job, the runner reads it, it holds the entry, and
+  the entry runs on pull requests (`pr` among its events);
+- the unit's `paths` are the entry's: its globs with each `*` written `**`,
+  because the list runner's `*` crosses `/` and a unit's does not, then the
+  list itself and the runner's own files, a change to which makes the hosted
+  job run every entry. An entry whose paths are `*` always runs, and its unit
+  has no `paths`. The workflow that runs the list has no path filter of its
+  own. A finding prints the list the unit has to declare;
+- the list's job is held to the same rules as any unit's job: its env, its
+  shell, its container and services, its setup actions and the list of
+  actions above. Two things in the list step's env are set aside: the
+  runner's own variables (`SUITE_JOBS` and the rest), which never reach an
+  entry, and a value written as a `${{ }}` expression, which a local run has
+  no value for. An entry that reads one of those runs here without it, and
+  its unit's `reason` says what the command does then. A value written for
+  `SUITE_EVENT` other than `pr`, for `SUITE_READY` other than `1`, and any
+  `SUITE_SLICE` are findings, since each would keep the entry from running
+  on a pull request. A unit that names `yq` needs the suites setup action
+  with `yq` on in the job;
+- the `run:` steps before the list's step are held as the steps before a
+  unit's are: in order, each is one of the unit's `setup` commands or a step
+  its `list_setup` declares, the step's run text and its own env as the
+  workflow writes them. `list_setup` is for steps that prepare the runner
+  and can't be a script call, such as a git identity or the base for path
+  skipping. This runner runs none of them, so an entry that needs what one
+  sets fails here rather than passing;
+- the job's steps after the list's step are listed as not covered, as is
+  each pull-request entry no unit names.
+
+shirabe's ten units each declare the static-checks job's two preparation
+steps, the git identity and the base for path skipping, in `list_setup`.
 
 ### Which repository
 
@@ -699,19 +756,28 @@ It holds no unit output. Records are not pruned, and `--list` writes none.
 
 ## shirabe's seed units
 
-shirabe's map declares two units, for hosted checks whose step is one call
-of a script, written as the unit's `run` is:
+shirabe's map declares ten units, each an entry of
+`scripts/ci/static-checks.list`, the list the `static-checks` job runs. All
+are `neutral`:
 
-| Unit | Runs | Class |
-|------|------|-------|
-| `check-sentinel` | `scripts/check-sentinel.sh` | `neutral` |
-| `check-no-duplicate-rule-list` | `scripts/check-no-duplicate-rule-list.sh` | `neutral` |
+| Unit | Tools |
+|------|-------|
+| `check-sentinel` | `jq` |
+| `check-no-duplicate-rule-list` | `python3` |
+| `check-cost-rows` | none |
+| `shipped-paths` | `python3` |
+| `interpolation` | none |
+| `directives` | none |
+| `init-sites` | `python3` |
+| `decider-declarations` | `jq`, `yq` |
+| `check-tool-diagnostic-discards` | none |
+| `check-status-words` | none |
 
-It pins `jq` at 1.7 and `python3` at 3.12.3, the versions the hosted Linux
-runner has. The other hosted checks have no unit yet, so a green local run
-says these two pass and nothing about the rest. A check whose hosted step
-starts its script through `bash` has no unit until the step calls the script
-directly, since a unit has to be the same command as its step.
+It pins `jq` at 1.7, `python3` at 3.12.3 and `yq` at 4.47.1, the versions the
+hosted job has. `shipped-paths` is the diff half of that entry; the half that
+reads the pull request's description, `shipped-paths@body`, needs the
+description and has no unit. The other hosted checks have no unit yet, so a
+green local run says these pass and nothing about the rest.
 
 `scripts/check-ci-coverage.sh` compares the units with the workflows and lists
 every place they disagree. Its rules are in

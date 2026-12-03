@@ -389,7 +389,9 @@ always has. So is a prompt opened in a turn no person typed shortly after a
 person typed in the same session. The exception is a background session's
 first turn, which the record can't tell from a dispatched brief, so a person
 who starts a background session with their own typed prompt is denied a
-prompt in that first turn (later turns are allowed); it is described below.
+prompt in that first turn (later turns are allowed); it is described below,
+along with the mark niwa sets on a session it dispatches for a person to
+talk to, which lets that first turn ask.
 
 The guard reads where the turn came from, and when a person last typed, in
 the session record the harness names in the hook's input, and only from its
@@ -433,6 +435,28 @@ turn. The run mode is
 unattended, `1` attended); with any other value, or none, the session isn't
 known to be unattended.
 
+A session niwa dispatched for a person to talk to is the one exception to
+that fallback. niwa writes `NIWA_DISPATCH_MODE` into the env block of the
+launch settings of every session it dispatches, and into the worker's
+environment: `interactive` for a dispatch made with
+`niwa dispatch --interactive`, `auto` for every other (niwa's
+`docs/guides/dispatch-interactive-mode.md` states the contract). When the
+guard reads exactly `interactive`, a turn labelled as typed that it places
+as the session's opening turn is allowed even in an unattended session, so
+the brief of a session dispatched to talk to someone can open its question
+and wait there for the person. The opening turn is any of three: an entry at
+a `turnIndex` below 2 (the dispatch brief), the prompt that opened a copy of
+another session, and a typed entry with no recorded position. Nothing else
+changes. A subagent's call is still denied, a turn no person typed still
+needs a typed entry after the opening turn within 30 minutes, a turn whose
+origin can't be read still follows the run mode, and the off switch below
+still wins. `auto`, no value, or any other value (`Interactive` and `1`
+among them) leave the guard exactly as without the mark. The run mode can't
+carry the mark: Claude Code keeps its own `CLAUDE_CODE_SESSION_ATTENDED`
+for a background session whatever the launch settings say.
+`shirabe question render` reads the same variable, so it prints a prompt
+where the guard lets one open.
+
 There are five cases the guard gets wrong on purpose, because the record
 can't tell them apart from the case next to them:
 
@@ -440,8 +464,8 @@ can't tell them apart from the case next to them:
   first prompt would be.
 - A person who starts a background session by hand with their own typed
   prompt (`claude --bg "<prompt>"`) is denied a question prompt in that first
-  turn, as a dispatched brief would be. Every later turn they type into the
-  session is allowed.
+  turn, as a dispatched brief would be without niwa's interactive mark. Every
+  later turn they type into the session is allowed.
 - A prompt given on the command line to an existing background session
   (`claude --bg --resume <id> "<prompt>"`) carries the same fields as a turn
   a person typed after attaching, so it is allowed, even though nobody may be
@@ -470,7 +494,12 @@ the session as the denied question call, with this reason, and searching a
 session's record for the reason's first sentence finds every denial. The
 reason, in full:
 
-> A question prompt was denied because nobody may be there to answer it: no person is known to have typed in this session in the last 30 minutes, or a subagent made the call. Do not open a question prompt again in this turn. Say in plain text what is waiting on the person and let them type; a question prompt opens in the next turn they type. Record the question with shirabe question raise after recording your attempt to decide it, then continue with work that does not depend on the answer. The person resolves what is waiting by typing /shirabe:pending in any session. The person running this host can turn this guard off by setting SHIRABE_PRE_ACTION_HOOK to off in the env block of their Claude Code settings.
+> A question prompt was denied because nobody may be there to answer it: no person is known to have typed in this session in the last 30 minutes, or a subagent made the call. Do not open a question prompt again in this turn. Say in plain text what is waiting on the person and let them type; a question prompt opens in the next turn they type. Record the question with shirabe question raise after recording your attempt to decide it, then continue with work that does not depend on the answer, and end your turn when none is left. In a background session, a first turn may open a question prompt only when its dispatch marked the session interactive (niwa dispatch --interactive); if this is your first turn and you were dispatched to talk to a person, say in your text that the dispatch may have lacked that mark. The person resolves what is waiting by typing /shirabe:pending in any session. The person running this host can turn this guard off by setting SHIRABE_PRE_ACTION_HOOK to off in the env block of their Claude Code settings.
+
+The sentence about a first turn is the same in every denial: it states what a
+first turn needs, not why this call was denied, since a marked session's first
+turn is still refused when a subagent makes the call or the record can't be
+read.
 
 `hooks/question-guard_test.sh` runs the guard against fixtures copied from the
 harness's own hook inputs and session records. Each fixture's

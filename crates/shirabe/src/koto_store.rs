@@ -637,9 +637,43 @@ pub enum ManifestRead {
     Unreadable,
 }
 
+/// A koto read the pinned `koto-session-reader` crate doesn't have yet.
+///
+/// The listing, the seat view and completion need the crate's walks over
+/// the store: the session names with a prefix, a seat holder's chain and a
+/// holder's reports. koto's crate at shirabe's pin carries none of them, so
+/// each read returns this until the pin moves to a release that does. No
+/// walk of shirabe's own over the store stands in for one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissingRead {
+    /// The session names with a prefix (the crate's `names_with_prefix`).
+    SessionNames,
+    /// A seat holder's chain of holders (the crate's `holder_chain`).
+    SessionChain,
+    /// The sessions a holder dispatched (the crate's `reports`).
+    SessionReports,
+}
+
+impl MissingRead {
+    /// The read's name, as error messages give it.
+    pub fn name(self) -> &'static str {
+        match self {
+            MissingRead::SessionNames => "session names",
+            MissingRead::SessionChain => "session chain",
+            MissingRead::SessionReports => "session reports",
+        }
+    }
+}
+
 /// The dashboard's reads of koto's store. Every method takes `&self` and
 /// records what it consumed in the reader's ledger.
 pub trait StoreReader {
+    /// The names of this store's sessions that start with `prefix`.
+    fn session_names(&self, prefix: &str) -> Result<Vec<SessionName>, MissingRead>;
+    /// The holders of the seat `holder` holds, newest first.
+    fn holder_chain(&self, holder: &SessionName) -> Result<Vec<SessionName>, MissingRead>;
+    /// The sessions `holder` dispatched.
+    fn reports(&self, holder: &SessionName) -> Result<Vec<SessionName>, MissingRead>;
     /// The session's log, cut at its last newline (an unfinished last line
     /// isn't consumed) and parsed.
     fn session_log(&self, session: &SessionName) -> LogRead;
@@ -720,6 +754,20 @@ fn lines_within_cap(bytes: &[u8]) -> bool {
 }
 
 impl<A: FileAccess> StoreReader for KotoReader<A> {
+    // The crate at shirabe's pin has none of the three walks, so each read
+    // is missing. They open nothing and add nothing to the ledger.
+    fn session_names(&self, _prefix: &str) -> Result<Vec<SessionName>, MissingRead> {
+        Err(MissingRead::SessionNames)
+    }
+
+    fn holder_chain(&self, _holder: &SessionName) -> Result<Vec<SessionName>, MissingRead> {
+        Err(MissingRead::SessionChain)
+    }
+
+    fn reports(&self, _holder: &SessionName) -> Result<Vec<SessionName>, MissingRead> {
+        Err(MissingRead::SessionReports)
+    }
+
     fn session_log(&self, session: &SessionName) -> LogRead {
         let rel = session.log_path();
         let cap = DASHBOARD_LOG_CAP;

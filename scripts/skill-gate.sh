@@ -21,6 +21,17 @@
 #     since any skill's cases can depend on those. The suites part leaves
 #     this out.
 #
+# The suites part (SKILL_GATE_PART=suites) selects more widely, because it is
+# the one place a skill's script suites run on Linux: a skill is also selected
+# when a changed path matches a glob of its row in scripts/ci/skill-paths.tsv,
+# which holds the path filter of the workflow that used to run the skill's
+# suites (shared libraries, the entry scripts, the crates and so on), and
+# every row's skill is selected when the table itself changed. The checks
+# part and a run with no part keep the skills/<skill>/ rule alone. With
+# GITHUB_STEP_SUMMARY set, the suites part ends by listing this job's slice of
+# every unselected skill's suites as `skipped` in the step summary, so the
+# summary names every skill suite, run or not.
+#
 # Before `script-cases --all` it finds the tree's shirabe, building it when it
 # has to, and hands it to the cases as SHIRABE_BIN (resolve_tree_shirabe,
 # below), since the cases that run `shirabe question` need the tree's build
@@ -38,7 +49,11 @@
 #
 # Usage: scripts/skill-gate.sh [--list]
 #   --list   print the checks the run would make, one per line in run order
-#            (`check-skill <skill>` or `script-cases --all`), and run nothing
+#            (`check-skill <skill>` or `script-cases --all`), and run nothing.
+#            In the suites part each `check-skill <skill>` line is followed
+#            by the suites it would start, this job's slice of the skill's,
+#            one repository-relative path per line, as
+#            `check-skill.sh --list <skill>` prints them
 #
 # Environment:
 #   SKILL_GATE_BASE   the commit to compare HEAD against: on a pull request,
@@ -108,6 +123,23 @@ BASE="${SKILL_GATE_BASE:-}"
 
 # The plan: one check per line, `check-skill <skill>` or `script-cases --all`.
 PLAN=""
+# The skills the plan checks, space-separated.
+SELECTED=""
+# The path table the suites part also selects by, from the root.
+TABLE="scripts/ci/skill-paths.tsv"
+
+# skill_suites <skill>: the suites this run's part and slice would start for
+# the skill, one path per line, from the tree's own check-skill.sh --list.
+# Exits 2 when that can't list them.
+skill_suites() {
+    local out rc=0
+    out=$(bash scripts/check-skill.sh --list "$1" </dev/null) || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "skill-gate: check-skill.sh --list $1 exited $rc, so its suites can't be listed" >&2
+        exit 2
+    fi
+    printf '%s\n' "$out" | grep -E "^skills/$1/scripts/[^/]+_test\.sh\$" || true
+}
 
 if [ -z "$BASE" ]; then
     echo "skill-gate: no base commit; running every skill's script cases" >&2
@@ -139,6 +171,53 @@ else
         [ -r "$T/$1" ] || scratch_lost "read back $1"
     }
 
+    # table_selects: for the suites part, add to $T/skills every skill of
+    # scripts/ci/skill-paths.tsv whose row has a glob matching a changed
+    # path, and every row's skill when the table itself changed. A glob is a
+    # case pattern, so `*` crosses `/`, as in a suite list. A row this can't
+    # read ends the run: a row skipped in silence is a skill's suites not run.
+    table_selects() {
+        local skill runner jobs globs rest glob path hit all=0 line=0 old
+        [ -f "$TABLE" ] || return 0
+        local changed=()
+        while IFS= read -r -d '' path; do
+            changed+=("$path")
+            [ "$path" = "$TABLE" ] && all=1
+        done <"$T/changed"
+        # `|| [ -n "$skill" ]`: a last row with no newline is still a row.
+        while IFS=$'\t' read -r skill runner jobs globs rest || [ -n "$skill" ]; do
+            line=$((line + 1))
+            case "$skill" in ''|'#'*) continue ;; esac
+            case "$skill" in
+                *[!a-z0-9-]*|-*) skill="" ;;
+            esac
+            if [ -z "$skill" ] || [ -z "${globs:-}" ] || [ -n "${rest:-}" ]; then
+                echo "skill-gate: $TABLE:$line is not a row of skill, runner, jobs and paths" >&2
+                exit 2
+            fi
+            hit=$all
+            if [ "$hit" -eq 0 ]; then
+                old=$IFS
+                IFS=,
+                set -f
+                for glob in $globs; do
+                    for path in ${changed[@]+"${changed[@]}"}; do
+                        # Unquoted on purpose: the glob is the pattern.
+                        # shellcheck disable=SC2254
+                        case "$path" in $glob) hit=1; break 2 ;; esac
+                    done
+                done
+                IFS=$old
+                set +f
+            fi
+            [ "$hit" -eq 1 ] || continue
+            # Only a directory that HEAD still has is a skill to check.
+            if [ "$(git cat-file -t "HEAD:skills/$skill" 2>/dev/null)" = "tree" ]; then
+                printf '%s\n' "$skill" >>"$T/skills" || scratch_lost "write skills"
+            fi
+        done <"$TABLE"
+    }
+
     if ! git diff --name-only --no-renames -z "$BASE" HEAD >"$T/changed" 2>"$T/diff.err"; then
         echo "skill-gate: git diff $BASE HEAD failed: $(cat "$T/diff.err")" >&2
         exit 2
@@ -166,12 +245,18 @@ else
         esac
     done <"$T/changed"
 
+    # The suites part also selects by the path table (see the header).
+    if [ "${SKILL_GATE_PART:-}" = suites ]; then
+        table_selects
+    fi
+
     need_scratch skills
     LC_ALL=C sort -u "$T/skills" >"$T/selected" || scratch_lost "write selected"
     need_scratch selected
     while IFS= read -r name; do
         PLAN="${PLAN}check-skill $name
 "
+        SELECTED="$SELECTED $name"
     done <"$T/selected"
     if [ "$SHARED" -eq 1 ] && [ "$CASES_ALL" -eq 1 ]; then
         PLAN="${PLAN}script-cases --all"
@@ -182,12 +267,53 @@ fi
 PLAN=$(printf '%s' "$PLAN")
 
 if [ "$LIST" -eq 1 ]; then
-    [ -n "$PLAN" ] && printf '%s\n' "$PLAN"
+    if [ "${SKILL_GATE_PART:-}" = suites ]; then
+        # The suites part lists what it would start: under each skill's line,
+        # the suites of this job's slice of it.
+        for name in $SELECTED; do
+            printf 'check-skill %s\n' "$name"
+            skill_suites "$name"
+        done
+    elif [ -n "$PLAN" ]; then
+        printf '%s\n' "$PLAN"
+    fi
     exit 0
 fi
 
+# skipped_table: in the suites part, with a step summary to write to, one
+# `skipped` row for each suite of this job's slice of every skill the change
+# did not select, so the summary accounts for every skill's suites and none
+# is left out without a word. The table is the one every suite runner writes
+# (scripts/lib/suite-run.sh); each selected skill's rows are check-skill.sh's.
+skipped_table() {
+    local dir name rows suite listed
+    [ "${SKILL_GATE_PART:-}" = suites ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ] || return 0
+    [ -f scripts/lib/suite-run.sh ] || return 0
+    rows=$(mktemp "${TMPDIR:-/tmp}/skill-gate-rows.XXXXXX") || return 0
+    for dir in skills/*/; do
+        name=${dir#skills/}
+        name=${name%/}
+        case " $SELECTED " in *" $name "*) continue ;; esac
+        ls "$dir"scripts/*_test.sh >/dev/null 2>&1 || continue
+        # A listing that fails ends the run, as it does for --list: a summary
+        # short of a skill's suites would read as complete.
+        listed=$(skill_suites "$name") || { rm -f "$rows"; exit 2; }
+        for suite in $listed; do
+            printf '%s\tskipped\t\n' "$suite" >>"$rows"
+        done
+    done
+    if [ -s "$rows" ]; then
+        # shellcheck source=scripts/lib/suite-run.sh
+        . scripts/lib/suite-run.sh
+        SUITE_RUN_SUMMARY_FILE="$GITHUB_STEP_SUMMARY" suite_run_write_table "$rows"
+        echo "skill-gate: $(wc -l <"$rows" | tr -d ' ') suites of skills the change does not reach are listed as skipped"
+    fi
+    rm -f "$rows"
+}
+
 if [ -z "$PLAN" ]; then
     echo "skill-gate: nothing to check"
+    skipped_table
     exit 0
 fi
 
@@ -267,6 +393,8 @@ while IFS= read -r check <&3; do
 done 3<<EOF
 $PLAN
 EOF
+
+skipped_table
 
 if [ -n "$FAILED" ]; then
     echo "skill-gate: failed: $FAILED"

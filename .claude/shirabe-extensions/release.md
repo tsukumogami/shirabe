@@ -39,8 +39,9 @@ own macOS result is often never reported. The `macos-floor.yml` run is the
 only macOS check after merge.
 
 The `scripts/release-floor-check.sh` check runs every floor suite on the
-commit the release is cut from. It fetches `origin/main` and takes its head's
-full sha, then reads the newest dispatched run of `macos-floor.yml` titled
+commit the release is cut from. When `/release` got `--commit`, that is the
+full sha in `RELEASE_COMMIT`; otherwise the check fetches `origin/main` and
+takes its head's full sha. It then reads the newest dispatched run of `macos-floor.yml` titled
 `macOS floor on <full sha>`. When the commit has no such run it dispatches
 one with `ref=<full sha>`; it never dispatches a second run for a commit that
 has one. It waits for the run and reads it by the rule the floor's own report
@@ -64,9 +65,16 @@ pull request jobs, even ones queued after it, can take them first. So just
 before it
 dispatches, and on each poll while the floor run or one of its jobs is
 queued, the check cancels the unfinished `pull_request` runs of the floor
-workflows, picked the way `scripts/cancel-closed-pr-runs.sh` picks them: never
-a push, schedule or dispatch run, never a run on main, never a fork's, and
-never `macos-floor.yml`. When the floor is done it re-runs each run it
+workflows that hold a macOS runner or wait for one, picked the way
+`scripts/cancel-closed-pr-runs.sh` picks them: never a push, schedule or
+dispatch run, never a run on main, never a fork's, and never
+`macos-floor.yml`. It reads each run's jobs and cancels the run only when one
+of them has a macOS runner label and hasn't completed; a Linux-only run, or
+one whose macOS jobs finished or were skipped, keeps running. GitHub can't
+cancel a single job, so a run that holds one is cancelled whole. A run past
+its first attempt is never cancelled: the check's own re-run makes it attempt
+2, which GitHub keeps on the run, so a later pass or a second invocation of
+the check in the same release leaves a restored run alone. When the floor is done it re-runs each run it
 cancelled, unless a newer run of that workflow on that branch exists, and it
 does so on any exit, a failed one or a person stopping the check included. A
 refused cancel or re-run is a warning and never changes the check's exit. It

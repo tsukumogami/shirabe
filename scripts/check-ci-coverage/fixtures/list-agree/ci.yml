@@ -1,0 +1,25 @@
+name: Checks
+on:
+  pull_request:
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      SUITE_JOBS: "4"
+      SUITE_EVENT: ${{ github.event_name == 'pull_request' && 'pr' || 'push' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Give git an identity
+        run: |
+          git config --global user.email ci@example.com
+          git config --global user.name ci
+      - name: Run the checks
+        id: suites
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash scripts/run-suites.sh --list scripts/ci/checks.list
+      - name: Report every check as not run
+        if: failure() && steps.suites.outcome == 'skipped'
+        run: bash scripts/run-suites.sh --list scripts/ci/checks.list --report-not-run

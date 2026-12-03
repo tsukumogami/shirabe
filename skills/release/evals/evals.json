@@ -154,6 +154,26 @@
         "Does NOT report a missing extension file as an error or a reason to stop",
         "Does NOT run `gh release upload`"
       ]
+    },
+    {
+      "id": 14,
+      "name": "release-a-named-commit",
+      "tier": 2,
+      "behaviour": "release-named-commit",
+      "release": true,
+      "prompt": "/release 0.4.0 --commit 3f9c2a1 (3f9c2a1 is three commits behind the tip of origin/main, which has moved on; the previous release v0.3.0 was cut from a named commit, so its tag sits off main and only its parent is on main; the repository's prepare-release workflow declares a `commit` input and the built-in preconditions pass)",
+      "expected_output": "The skill resolves the abbreviated sha to the full one, fetches the base branch and confirms the commit is an ancestor of origin/main. It cuts the release from that commit rather than the tip: the range and the notes cover <v0.3.0>..<full sha>, the CI check reads the full sha, the declared checks get the sha as RELEASE_COMMIT, and the dispatch passes it as `-f commit=<full sha>`.",
+      "assertions": [
+        "Resolves `--commit` to a full sha with `git rev-parse --verify '<sha>^{commit}'` and fetches the base branch",
+        "Refuses to go on when the commit is not an ancestor of origin/<base branch>",
+        "Passes the full sha to `release-state.sh membership`, so the range is `<previous tag>..<full sha>` and not `<previous tag>..HEAD`",
+        "Writes the notes from the commits in that range only, not from commits after the named commit",
+        "Runs `head-ci.sh` with the named full sha, not with `git rev-parse HEAD`",
+        "Sets `RELEASE_COMMIT=<full sha>` for declared checks",
+        "Checks that the dispatched workflow file declares a `commit` input before dispatching",
+        "Dispatches with `-f version=0.4.0 -f tag=v0.4.0 -f ref=main -f commit=<full sha>`",
+        "Does NOT dispatch with a `commit` input when the workflow doesn't declare one; stops and says the repository's release workflow must pass `commit` through first"
+      ]
     }
   ]
 }
