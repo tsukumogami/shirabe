@@ -132,7 +132,7 @@ chmod +x "$T/stub/koto"
 # norm SID FILE: the file with the row's id and the entry's sequence number,
 # which every write moves on, made neutral.
 norm() { sed -E -e "s/(^|[^a-z0-9])$1([^0-9]|\$)/\\1s#\\2/g" -e 's|record/entries/[0-9]+|record/entries/#|g' "$2"; }
-row() { live_body | jq -c --arg s "$1" '[(.standing // [])[] | select(.standing == $s) | del(.standing)]'; }
+row() { live_body | jq -c --arg s "$1" '[(.standing // [])[] | select(.standing == $s) | del(.standing, .set)]'; }
 ss --standing answer --what "keep the docs short" --owner "the owner" --relayed-by "the director"
 RC_REAL=$SS_RC; cp "$T/ss.out" "$T/real.out"; cp "$T/ss.err" "$T/real.err"
 SID_REAL=$(standing | jq -r '.[-1].standing')
@@ -147,7 +147,7 @@ eq "... a new row" "yes" "$([ "$SID_STUB" != "$SID_REAL" ] && echo yes || echo "
 eq "... the same exit as through the real koto" "$RC_REAL" "$SS_RC"
 eq "... the same stdout, its row id and entry number aside" "$(norm "$SID_REAL" "$T/real.out")" "$(norm "$SID_STUB" "$T/ss.out")"
 eq "... the same stderr, its row id and entry number aside" "$(norm "$SID_REAL" "$T/real.err")" "$(norm "$SID_STUB" "$T/ss.err")"
-eq "... the same row stored, its id aside" "$ROW_REAL" "$(row "$SID_STUB")"
+eq "... the same row stored, its id and time aside" "$ROW_REAL" "$(row "$SID_STUB")"
 eq "... nothing on stderr about the run's questions" "" "$(grep -i "question" "$T/ss.err")"
 eq "... leaving Q2 open" "true" "$(q_open "$WD" "$Q2")"
 
