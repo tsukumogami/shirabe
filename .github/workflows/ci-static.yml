@@ -44,8 +44,12 @@ on:
   push:
     branches: [main]
 
+# statuses and checks are read to find the local sign-offs on a pull
+# request's head commit (scripts/signoff-check.sh); nothing is written.
 permissions:
   contents: read
+  statuses: read
+  checks: read
 
 # A newer push to the same pull request supersedes this run, so it is
 # cancelled. The group is this workflow plus the pull request; any other
