@@ -41,7 +41,6 @@ T=$(cd -P "$T" && pwd -P) || exit 1
 ktg_on_exit 'rm -rf "$T"'
 unset KOTO_BIN KOTO_STORE
 RR="$HERE/review-round.sh"
-RL="$REPO_ROOT/skills/work-on/scripts/review-level.sh"
 TPL="$REPO_ROOT/skills/work-on/koto-templates/work-on.md"
 
 PASS=0 FAIL=0
@@ -55,11 +54,25 @@ case "$d" in
     *) echo "FAIL: koto's session directory is not under the guard's directory: [$d]; no case ran"; exit 1 ;;
 esac
 
+# The rules_commit every session's bound records. The audit pick hashes the
+# session name with it, so a name's answer is known before its session exists.
+RC=fedcba9876543210fedcba9876543210fedcba98
+
+# picked <name>: exits 0 when review-level.sh audit picks <name> once its bound
+# records $RC: the SHA-256 of the name, a newline and $RC is 0 mod 5.
+picked() {
+    printf '%s\n%s' "$1" "$RC" | shasum -a 256 | awk '{
+        r = 0
+        for (i = 1; i <= 64; i++) r = (r * 16 + index("0123456789abcdef", substr($1, i, 1)) - 1) % 5
+        exit (r == 0 ? 0 : 1)
+    }'
+}
+
 # audited_name <prefix> <want>: the first <prefix>-<n> whose audit exits <want>.
 audited_name() {
     local n=0
     while [ "$n" -lt 400 ]; do
-        bash "$RL" audit "$1-$n" >/dev/null 2>&1
+        picked "$1-$n"
         [ $? -eq "$2" ] && { printf '%s-%s\n' "$1" "$n"; return 0; }
         n=$((n + 1))
     done
@@ -70,13 +83,15 @@ H=0123456789abcdef0123456789abcdef01234567
 G=89abcdef0123456789abcdef0123456789abcdef
 
 # open <session> <level>: a live work-on session whose review-level ledger's
-# last level is <level>.
+# last level is <level>, with a bound that records $RC.
 open() {
     (cd "$T" && koto init "$1" --template "$TPL" --var ARTIFACT_PREFIX="$1" \
         --var PLUGIN_ROOT="$REPO_ROOT" > "$T/init.out" 2>&1) \
         || { bad "koto init $1" "$(grep -v -E '^(warning|  remedy)' "$T/init.out" | head -5)"; return 1; }
     printf '{"ts":"2026-01-01T00:00:00Z","event":"bound","floor":null,"ceiling":null}\n{"ts":"2026-01-01T00:00:01Z","event":"from_facts","from":"","to":"%s","source":"facts"}\n' "$2" \
-        | (cd "$T" && koto context add "$1" review_level.jsonl >/dev/null)
+        | (cd "$T" && koto context add "$1" review_level.jsonl >/dev/null) || return 1
+    printf '{"floor":null,"ceiling":null,"rules_commit":"%s"}\n' "$RC" \
+        | (cd "$T" && koto context add "$1" review_level_bound.json >/dev/null)
 }
 # ledger <session> <jq program>: writes the verdict ledger the program builds.
 ledger() {

@@ -429,7 +429,8 @@ EOF
     expect_state "with a red" implementation
     mkdir -p scripts
     printf '#!/bin/sh\n[ -n "$1" ] || { echo "error: name required"; exit 1; }\necho "Hello, $1!"\n' > greet.sh
-    seq 1 5 > scripts/tool.sh
+    # 201 lines: past the light cap's 200, so the script floors standard.
+    seq 1 201 > scripts/tool.sh
     git add -A
     git commit -q -m "fix: refuse an empty name"
     tick "$S" '{"implementation_status":"complete"}'

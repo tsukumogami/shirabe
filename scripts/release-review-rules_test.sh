@@ -60,7 +60,7 @@ gitc() { git -C "$T/root" -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
 # fixture: a repository whose tag v1.0.0 has the engine lines in the shipped
 # file, and whose next commit moves them out, leaving this tree's shipped file.
 fixture() {
-    rm -rf "$T/root"
+    rm -rf "${T:?}/root"
     mkdir -p "$T/root/skills/work-on/scripts" "$T/root/skills/work-on/references" \
         "$T/root/scripts/lib" "$T/root/.claude/shirabe-extensions" || exit 1
     cp "$SRC/skills/work-on/scripts/review-level.sh" "$T/root/skills/work-on/scripts/" || exit 1

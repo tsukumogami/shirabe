@@ -1719,8 +1719,9 @@ while [ "$i" -le 100 ]; do
     printf 'issue_%s %s\n' "$i" "$r" >> "$AUD/shasum"
     i=$((i + 1))
 done
-head -n 100 "$AUD/first" | cmp -s - "$AUD/shasum" && pass "the first 100 answers match shasum -a 256 of name, newline, rules_commit, mod 5" \
-    || fail "audit differs from shasum: $(head -n 100 "$AUD/first" | diff - "$AUD/shasum" | head -n 4)"
+head -n 100 "$AUD/first" > "$AUD/first100"
+cmp -s "$AUD/first100" "$AUD/shasum" && pass "the first 100 answers match shasum -a 256 of name, newline, rules_commit, mod 5" \
+    || fail "audit differs from shasum: $(diff "$AUD/first100" "$AUD/shasum" | sed -n 1,4p)"
 if command -v python3 >/dev/null 2>&1; then
     python3 -c 'import hashlib, sys
 c = sys.argv[1]

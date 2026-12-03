@@ -1041,12 +1041,14 @@ whether tests or acceptance criteria changed), within the coordinator's bound,
 and routes on it in the same tick, without stopping:
 
 - `light` — one panel, `light_review`, of one reviewer seat. A small change
-  to documentation and tests (at most 200 lines and 5 files, nothing in another
-  class) reaches it through the light cap. The seat can return `escalate`:
+  to documentation, tests, scripts or files in no named class (at most 200
+  lines and 5 files, nothing in another class) reaches it through the light
+  cap. The seat can return `escalate`:
   raise with `scripts/review-level.sh raise <session> standard --reason
   escalate`, then submit `light_outcome: escalate`, and the run goes back to
-  the level check and on to scrutiny. About one run in ten is audited
-  (`review-level.sh audit`): its passed light panel goes on to `scrutiny`,
+  the level check and on to scrutiny. About one light run in five is audited
+  (`review-level.sh audit`, keyed on the session name and the `rules_commit`
+  `init` recorded): its passed light panel goes on to `scrutiny`,
   `review` and `qa_validation`, and a blocking finding they raise is recorded
   as a miss.
 - `standard` — `scrutiny` then `review`, no QA.
