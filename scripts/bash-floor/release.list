@@ -18,3 +18,8 @@ skills/release/scripts/head-ci_test.sh
 # to, against throwaway manifests and locks; needs only bash, grep, sed
 # and awk.
 scripts/release-koto-reader_test.sh
+# The release check that runs the macOS floor on the release commit,
+# against a stubbed gh and a throwaway git origin. It runs the real
+# scripts/macos-floor-verdict.sh behind the stub, which is what covers
+# that script on this floor; needs only bash, git and jq.
+scripts/release-floor-check_test.sh

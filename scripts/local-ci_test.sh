@@ -57,6 +57,13 @@ export GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid
 export GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
 mkdir -p "$HOME"
+# Most fixtures here hold no hosted workflow, so the drift check a run makes
+# is answered by a stand-in that agrees. The cases about the drift check
+# itself take the stand-in away and run the real one.
+DRIFT_STUB="$WORKDIR/drift-agrees"
+printf '#!/bin/sh\nexit 0\n' > "$DRIFT_STUB"
+chmod +x "$DRIFT_STUB"
+export LOCAL_CI_DRIFT_CHECK="$DRIFT_STUB"
 
 HUB="$WORKDIR/hub"
 export LOCAL_CI_GITHUB_URL="$HUB"
@@ -508,8 +515,11 @@ commit_all "$WORK" "delete guard, reclass code, add fresh"
 q "$WORK" push -u origin topic
 rm -rf "$RECORDS"
 run_ci "$WORK"
-if has_line "$OUT" '^unit guard +linux-bound +passed ' && [ "$(cat "$RECORDS/one/argv" 2>/dev/null)" = "[guard]" ]; then
-    pass "a commit that deletes a unit's map entry still has that unit run"
+# The deleted unit stays declared: the commit can't take it out of the run's
+# units. It is not run as the default branch has it either, since the hosted
+# run of the commit starts no such unit; its line says it was removed.
+if has_line "$OUT" '^unit guard +linux-bound +not-run +0s +removed by the tested commit: ' && ! ran one; then
+    pass "a commit that deletes a unit's map entry still has that unit in the run, reported as removed and not run"
 else fail "deleted unit: rc $RC [$OUT]"; fi
 if has_line "$OUT" '^unit fresh +neutral +passed ' && ran fresh; then pass "a commit that adds a unit has the added unit run"
 else fail "added unit: [$OUT]"; fi
@@ -761,8 +771,8 @@ chmod +x "$WORKDIR/jq-fails/jq"
 rm -rf "$RECORDS"
 PATH="$WORKDIR/jq-fails:$PATH" run_ci "$WORK"
 if [ "$RC" -eq 13 ] && ! ran one && ! ran two \
-    && has_line "$OUT" '^unit one +neutral +not-run +0s +the definition of the unit could not be read' \
-    && has_line "$OUT" '^unit two +linux-bound +not-run +0s +the definition of the unit could not be read'; then
+    && has_line "$OUT" '^unit selected-unit-1 +unknown +not-run +0s +the fields of the unit could not be read' \
+    && has_line "$OUT" '^unit selected-unit-2 +unknown +not-run +0s +the fields of the unit could not be read'; then
     pass "a unit whose changed fields can't be read is not run, exit 13, with the reason"
 else fail "a failed read of the changed fields let the unit run under the default branch's definition: rc $RC [$OUT] [$ERR]"; fi
 PATH="$WORKDIR/jq-fails:$PATH" run_ci "$WORK" --list
@@ -771,12 +781,27 @@ if [ "$RC" -eq 2 ] && ! has_line "$OUT" ' covered '; then
 else fail "--list with an unreadable selection: rc $RC [$OUT] [$ERR]"; fi
 # A read that succeeds on a selection holding no such entry answers null too,
 # and that null says nothing about the unit: here the same read is given a
-# selection of one entry with no fields.
+# selection of one entry with no fields, in place of the one the runner
+# passes as the value of \$s.
 mkdir -p "$WORKDIR/jq-empties"
 cat > "$WORKDIR/jq-empties/jq" <<EOF
 #!/bin/sh
+hit=0
 for a in "\$@"; do
-    case "\$a" in *'.[\$i].changed'*) echo '[{}]' | "$REAL_JQ" "\$@"; exit \$? ;; esac
+    case "\$a" in *'.[\$i].changed'*) hit=1 ;; esac
+done
+[ "\$hit" -eq 1 ] || exec "$REAL_JQ" "\$@"
+n=\$#
+prev=""
+prev2=""
+while [ "\$n" -gt 0 ]; do
+    a=\$1
+    shift
+    if [ "\$prev2" = --argjson ] && [ "\$prev" = s ]; then a='[{}]'; fi
+    set -- "\$@" "\$a"
+    prev2=\$prev
+    prev=\$a
+    n=\$((n - 1))
 done
 exec "$REAL_JQ" "\$@"
 EOF
@@ -784,7 +809,7 @@ chmod +x "$WORKDIR/jq-empties/jq"
 rm -rf "$RECORDS"
 PATH="$WORKDIR/jq-empties:$PATH" run_ci "$WORK"
 if [ "$RC" -eq 13 ] && ! ran one && ! ran two \
-    && [ "$(count_lines "$OUT" ' not-run +0s +the definition of the unit could not be read')" -eq 2 ]; then
+    && [ "$(count_lines "$OUT" ' not-run +0s +the fields of the unit could not be read')" -eq 2 ]; then
     pass "a unit whose entry holds no changed fields at all, null or otherwise, is not run"
 else fail "a selection entry with no changed key let the unit run: rc $RC [$OUT] [$ERR]"; fi
 
@@ -854,7 +879,7 @@ if [ -n "$RUNNER_ROOT" ]; then
     WANT_COMMIT=$(git -C "$RUNNER_ROOT" rev-parse HEAD)
     # Only the runner's own files count: an edit elsewhere in its checkout
     # changes nothing the runner does.
-    if [ -n "$(git -C "$RUNNER_ROOT" status --porcelain -- scripts/local-ci.sh scripts/local-ci skills/work-on/scripts/verification-lib.sh 2>/dev/null)" ]; then WANT_DIRTY=true; else WANT_DIRTY=false; fi
+    if [ -n "$(git -C "$RUNNER_ROOT" status --porcelain -- scripts/local-ci.sh scripts/local-ci scripts/check-ci-coverage.sh scripts/ci-coverage-lib.sh skills/work-on/scripts/verification-lib.sh 2>/dev/null)" ]; then WANT_DIRTY=true; else WANT_DIRTY=false; fi
     if [ "$(jq -c '.runner' "$REC")" = "{\"commit\":\"$WANT_COMMIT\",\"uncommitted_changes\":$WANT_DIRTY}" ] \
         && has_line "$OUT" "^local-ci: runner $WANT_COMMIT"; then
         pass "the report and the record name the runner's own commit and whether the runner's own files have uncommitted changes"
@@ -1110,6 +1135,404 @@ else
     fail "the slow unit never started: [$(cat "$WORKDIR/int.err")]"
 fi
 
+echo "--- the drift check is part of a run"
+# A run in which a unit is declared runs scripts/check-ci-coverage.sh on the merged
+# tree before a pass counts, so a commit that edits a hosted step and leaves
+# the map alone is not a pass.
+case "$(yq --version 2>&1)" in
+    *mikefarah/yq*' version v4.'* | *mikefarah/yq*' version 4.'*) HAVE_YQ=1 ;;
+    *) HAVE_YQ=0 ;;
+esac
+new_fixture drift '[{"id": "one", "run": ["ci/one.sh"], "class": "neutral", "reason": "reads text"}]'
+mkdir -p "$WORK/.github/workflows"
+cat > "$WORK/.github/workflows/ci.yml" <<'EOF'
+name: CI
+on:
+  pull_request:
+jobs:
+  one:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ci/one.sh
+  other:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo a job that runs no unit
+EOF
+commit_all "$WORK" "a hosted workflow that runs the unit"
+q "$WORK" push origin main
+run_ci "$WORK"
+if [ "$RC" -eq 0 ] && has_line "$OUT" '^local-ci: LOCAL_CI_DRIFT_CHECK is set' \
+    && [ "$(jq -c '.drift_check.program_overridden' "$(record_of "$OUT")" 2>/dev/null)" = true ]; then
+    pass "a run whose drift check is a stand-in says so, in the report and in the record"
+else fail "a stand-in drift check is not reported: rc $RC [$OUT] [$ERR]"; fi
+run_ci "$WORK" --list
+if [ "$RC" -eq 0 ] && ! has_line "$OUT" 'drift check'; then pass "--list runs no drift check"
+else fail "--list and the drift check: rc $RC [$OUT]"; fi
+unset LOCAL_CI_DRIFT_CHECK
+if [ "$HAVE_YQ" -eq 1 ]; then
+    run_ci "$WORK"
+    REC=$(record_of "$OUT")
+    if [ "$RC" -eq 0 ] && has_line "$OUT" '^local-ci: drift check: the hosted workflows and the map agree$' \
+        && [ "$(jq -c '[.drift_check.outcome, .drift_check.program_overridden]' "$REC" 2>/dev/null)" = '["agree",false]' ]; then
+        pass "a run whose workflows agree with the map says the drift check agreed, and the record holds it"
+    else fail "the drift check of an agreeing tree: rc $RC [$OUT] [$ERR]"; fi
+    if [ "$RC" -eq 0 ] && has_line "$OUT" '^local-ci: drift check: 1 not covered'; then
+        pass "a hosted job that runs no unit is counted as not covered and the run exits 0"
+    else fail "a hosted step with no unit fails the run or is not counted: rc $RC [$OUT] [$ERR]"; fi
+    q "$WORK" checkout -b topic
+    sed -i.bak 's|run: ci/one.sh|run: ci/one.sh --fast|' "$WORK/.github/workflows/ci.yml"
+    rm -f "$WORK/.github/workflows/ci.yml.bak"
+    commit_all "$WORK" "edit the hosted step only"
+    q "$WORK" push -u origin topic
+    rm -rf "$RECORDS"
+    run_ci "$WORK"
+    REC=$(record_of "$OUT")
+    if [ "$RC" -eq 17 ]; then pass "a commit that edits only a hosted step makes the run exit 17"
+    else fail "a workflow-only edit exits $RC here, want 17; the hosted run starts the edited step: [$OUT] [$ERR]"; fi
+    if has_line "$OUT" '^local-ci: drift check: [0-9]+ finding' && has_line "$ERR" 'rule 2: .*ci/one\.sh --fast'; then
+        pass "the run names the finding"
+    else fail "the finding of a workflow-only edit is not named: [$OUT] [$ERR]"; fi
+    if [ "$(jq -c '[.exit_code, .outcome, .drift_check.outcome]' "$REC" 2>/dev/null)" = '[17,"workflows-disagree","findings"]' ] \
+        && [ "$(jq -r '.drift_check.findings | length > 0' "$REC")" = true ]; then
+        pass "the record holds exit code 17, an outcome word of its own and the findings"
+    else fail "record of a workflow-only edit: [$(jq -c '{exit_code, outcome, drift_check}' "$REC" 2>/dev/null)]"; fi
+    q "$WORK" checkout main
+else
+    echo "SKIP: mikefarah yq v4 not on PATH -- the real drift check cannot run"
+fi
+# A drift check that can't answer is not an agreement.
+printf '#!/bin/sh\necho "cannot read" >&2\nexit 2\n' > "$WORKDIR/drift-broken"
+chmod +x "$WORKDIR/drift-broken"
+export LOCAL_CI_DRIFT_CHECK="$WORKDIR/drift-broken"
+run_ci "$WORK"
+if [ "$RC" -eq 13 ] && has_line "$OUT" '^local-ci: drift check: not run'; then
+    pass "a drift check that could not run leaves the run incomplete, exit 13"
+else fail "a drift check that could not run: rc $RC [$OUT] [$ERR]"; fi
+# The real check needs mikefarah yq v4. Without it, or with another yq in its
+# place, the check is not made: the run says why, the unit still runs, and
+# the run is incomplete, not a pass. Neither case needs a yq on this host.
+unset LOCAL_CI_DRIFT_CHECK
+# A search path with every program of this one but yq: each directory that
+# holds a yq is replaced by one of links to everything else in it.
+NO_YQ_PATH=""
+NO_YQ_N=0
+OLD_IFS=$IFS
+IFS=:
+for d in $PATH; do
+    IFS=$OLD_IFS
+    [ -n "$d" ] || continue
+    if [ -e "$d/yq" ]; then
+        NO_YQ_N=$((NO_YQ_N + 1))
+        mkdir -p "$WORKDIR/no-yq/$NO_YQ_N"
+        for f in "$d"/*; do
+            [ "${f##*/}" = yq ] || ln -s "$f" "$WORKDIR/no-yq/$NO_YQ_N/" 2>/dev/null
+        done
+        d="$WORKDIR/no-yq/$NO_YQ_N"
+    fi
+    NO_YQ_PATH="${NO_YQ_PATH:+$NO_YQ_PATH:}$d"
+done
+IFS=$OLD_IFS
+# with_path <search path> <checkout>: a run under that search path.
+with_path() {
+    local was=$PATH
+    PATH=$1
+    run_ci "$2"
+    PATH=$was
+}
+rm -rf "$RECORDS"
+with_path "$NO_YQ_PATH" "$WORK"
+REC=$(record_of "$OUT")
+if [ "$RC" -eq 13 ] && has_line "$OUT" '^local-ci: drift check: not run: .*yq \(mikefarah v4\) is not on PATH'; then
+    pass "with no yq on the search path the drift check is not run, the run says why and exits 13"
+else fail "a run with no yq: rc $RC [$OUT] [$ERR]"; fi
+if [ "$(jq -c '[.exit_code, .outcome, .drift_check.outcome]' "$REC" 2>/dev/null)" = '[13,"incomplete","not-run"]' ] \
+    && [ "$(jq -r '.drift_check.reason | test("yq")' "$REC" 2>/dev/null)" = true ]; then
+    pass "the record of a run with no yq is incomplete and holds the reason"
+else fail "record of a run with no yq: [$(jq -c '{exit_code, outcome, drift_check}' "$REC" 2>/dev/null)]"; fi
+# Another program named yq: the Python wrapper of jq answers --version so.
+mkdir -p "$WORKDIR/other-yq"
+printf '#!/bin/sh\necho "yq 3.4.3"\n' > "$WORKDIR/other-yq/yq"
+chmod +x "$WORKDIR/other-yq/yq"
+rm -rf "$RECORDS"
+with_path "$WORKDIR/other-yq:$NO_YQ_PATH" "$WORK"
+REC=$(record_of "$OUT")
+if [ "$RC" -eq 13 ] && has_line "$OUT" '^local-ci: drift check: not run: .*not mikefarah yq v4 \(yq 3\.4\.3\)' \
+    && [ "$(jq -c '[.outcome, .drift_check.outcome]' "$REC" 2>/dev/null)" = '["incomplete","not-run"]' ]; then
+    pass "with a yq that is not mikefarah yq v4 the drift check is not run, and the run names the yq it found"
+else fail "a run with another yq: rc $RC [$OUT] [$ERR]"; fi
+export LOCAL_CI_DRIFT_CHECK="$DRIFT_STUB"
+
+echo "--- the drift check when the change selects no unit"
+# The unit has `paths`, and its workflow the same path filter. The commit
+# edits the unit's hosted step and widens the workflow's filter to reach its
+# own change, and touches nothing the unit's paths match: no unit is selected
+# here, and the hosted run starts the edited step. The drift check still runs,
+# since the merged map declares a unit.
+if [ "$HAVE_YQ" -eq 1 ]; then
+    unset LOCAL_CI_DRIFT_CHECK
+    new_fixture scoped '[{"id": "one", "run": ["ci/one.sh"], "class": "neutral", "reason": "reads text", "paths": ["src/**"]}]'
+    mkdir -p "$WORK/.github/workflows"
+    cat > "$WORK/.github/workflows/ci.yml" <<'EOF'
+name: CI
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+jobs:
+  one:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ci/one.sh
+EOF
+    commit_all "$WORK" "a hosted workflow that runs the path-scoped unit"
+    q "$WORK" push origin main
+    q "$WORK" checkout -b topic
+    cat > "$WORK/.github/workflows/ci.yml" <<'EOF'
+name: CI
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - '.github/workflows/ci.yml'
+jobs:
+  one:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ci/one.sh --fast
+EOF
+    commit_all "$WORK" "edit the hosted step and widen the workflow's path filter"
+    q "$WORK" push -u origin topic
+    rm -rf "$RECORDS"
+    run_ci "$WORK"
+    REC=$(record_of "$OUT")
+    if [ "$RC" -eq 17 ] && has_line "$OUT" '^local-ci: no unit is selected for this change$' \
+        && has_line "$ERR" '^local-ci: drift check: rule [0-9]+: .*unit one( |$)' && ! ran one; then
+        pass "a workflow-only edit that selects no unit still exits 17, naming the declared unit"
+    else fail "the drift check is skipped when no unit is selected: rc $RC, want 17 naming unit one: [$OUT] [$ERR]"; fi
+    if [ "$(jq -c '[.exit_code, .outcome, .drift_check.outcome, (.units | length)]' "$REC" 2>/dev/null)" = '[17,"workflows-disagree","findings",0]' ]; then
+        pass "the record of that run holds exit code 17 and the findings, with no unit line"
+    else fail "record of a workflow-only edit that selects no unit: [$(jq -c '{exit_code, outcome, drift_check}' "$REC" 2>/dev/null)]"; fi
+    run_ci "$WORK" --list
+    if [ "$RC" -eq 0 ] && ! has_line "$OUT" 'drift check'; then pass "--list of that commit still runs no drift check"
+    else fail "--list of a commit that selects no unit: rc $RC [$OUT] [$ERR]"; fi
+    # The commit takes the unit out of the map and edits its hosted step. The
+    # unit's paths don't match the change, so it is not selected, and the
+    # merged tree's map declares no unit: the check is still made, with the
+    # default branch's units as what is declared.
+    new_fixture scopedgone '[{"id": "one", "run": ["ci/one.sh"], "class": "neutral", "reason": "reads text", "paths": ["src/**"]}]'
+    mkdir -p "$WORK/.github/workflows"
+    cat > "$WORK/.github/workflows/ci.yml" <<'EOF'
+name: CI
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+jobs:
+  one:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ci/one.sh
+EOF
+    commit_all "$WORK" "a hosted workflow that runs the path-scoped unit"
+    q "$WORK" push origin main
+    q "$WORK" checkout -b topic
+    write_map "$WORK" '[]'
+    sed -i.bak 's|run: ci/one.sh|run: ci/one.sh --strict|' "$WORK/.github/workflows/ci.yml"
+    rm -f "$WORK/.github/workflows/ci.yml.bak"
+    commit_all "$WORK" "remove the unit and edit its hosted step"
+    q "$WORK" push -u origin topic
+    rm -rf "$RECORDS"
+    run_ci "$WORK"
+    REC=$(record_of "$OUT")
+    if [ "$RC" -eq 17 ] && has_line "$ERR" '^local-ci: drift check: rule 7: unit one is declared by the default branch' \
+        && [ "$(jq -c '[.exit_code, .outcome, .drift_check.outcome]' "$REC" 2>/dev/null)" = '[17,"workflows-disagree","findings"]' ]; then
+        pass "a commit that removes an unselected unit from the map and edits its hosted step exits 17, naming the unit"
+    else fail "a unit the commit removed is not covered and the run passes: rc $RC, want 17 naming unit one: [$OUT] [$ERR]"; fi
+    export LOCAL_CI_DRIFT_CHECK="$DRIFT_STUB"
+else
+    echo "SKIP: mikefarah yq v4 not on PATH -- the real drift check cannot run"
+fi
+
+echo "--- a commit that removes a unit the default branch declares"
+# The default branch's unit would otherwise run and stand for a hosted job
+# the commit no longer declares: removal is a change of the unit's
+# definition, and the unit is not run.
+new_fixture removed "$TWO_UNITS"
+q "$WORK" checkout -b topic
+write_map "$WORK" '[{"id": "two", "run": ["ci/two.sh", "--flag", "two words"], "class": "linux-bound"}]'
+commit_all "$WORK" "remove a unit"
+q "$WORK" push -u origin topic
+rm -rf "$RECORDS"
+run_ci "$WORK"
+REC=$(record_of "$OUT")
+if [ "$RC" -eq 16 ] && ! ran one && ran two \
+    && has_line "$OUT" '^unit one +neutral +not-run +0s +removed by the tested commit: '; then
+    pass "a unit the tested commit removes is not run and the run exits 16, naming it as removed"
+else fail "a commit that removes a unit: rc $RC, want 16 with unit one removed: [$OUT] [$ERR]"; fi
+if [ "$(jq -c '[.outcome, (.units[] | select(.id == "one") | .definition_changed != null)]' "$REC" 2>/dev/null)" = '["definition-changed",true]' ]; then
+    pass "the record holds the removal as a changed definition"
+else fail "record of a removed unit: [$(jq -c '{outcome, units}' "$REC" 2>/dev/null)]"; fi
+run_ci "$WORK" --list
+if [ "$RC" -eq 0 ] && has_line "$OUT" '^unit one +neutral +changed +- +removed by the tested commit: '; then
+    pass "--list shows a removed unit as changed"
+else fail "--list of a removed unit: rc $RC [$OUT] [$ERR]"; fi
+
+echo "--- a probe that names a script of the tree in an argument"
+# The probe's program is on the search path and its argument is a script of
+# the tested tree, which the commit could edit to print the pinned version.
+# A probe starts outside the tree, so the argument reaches no file of it.
+new_fixture probearg "$TWO_UNITS"
+jq '.tools = {"lint": {"version": "1.0.0", "probe": ["bash", "ci/ver.sh"]}} | .coverage[0].tools = ["lint"]' \
+    "$WORK/$MAP" > "$WORK/$MAP.new" && mv "$WORK/$MAP.new" "$WORK/$MAP"
+printf '#!/bin/sh\necho "lint 1.0.0"\n' > "$WORK/ci/ver.sh"
+chmod +x "$WORK/ci/ver.sh"
+commit_all "$WORK" "a probe that runs a script of the tree through bash"
+q "$WORK" push origin main
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 13 ] && ! ran one && ran two && has_line "$OUT" '^unit one +neutral +not-run +0s +tool lint: pinned 1\.0\.0, found none'; then
+    pass "a probe whose argument is a script of the tree is not answered by that script, and the unit is not run"
+else fail "a script of the tested tree answered for a tool: rc $RC, want 13 with unit one not run: [$OUT] [$ERR]"; fi
+
+echo "--- a probe answer that can't be read"
+# The pin is 2.0.0 and the tool answers 1.0.0. A jq that prints nothing for
+# the read of that answer and exits 0 leaves no line saying the pin is met,
+# which is a failed read and never a met pin.
+new_fixture noanswer "$TWO_UNITS"
+jq '.tools = {"lint": {"version": "2.0.0", "probe": ["lint-tool", "--version"]}} | .coverage[0].tools = ["lint"]' \
+    "$WORK/$MAP" > "$WORK/$MAP.new" && mv "$WORK/$MAP.new" "$WORK/$MAP"
+commit_all "$WORK" "pin a tool"
+q "$WORK" push origin main
+mkdir -p "$WORKDIR/lint-bin" "$WORKDIR/quiet-jq"
+printf '#!/bin/sh\necho "lint 1.0.0"\n' > "$WORKDIR/lint-bin/lint-tool"
+chmod +x "$WORKDIR/lint-bin/lint-tool"
+REAL_JQ=$(command -v jq)
+cat > "$WORKDIR/quiet-jq/jq" <<EOF
+#!/bin/sh
+for a in "\$@"; do
+    case "\$a" in *'not a probe answer'*) exit 0 ;; esac
+done
+exec "$REAL_JQ" "\$@"
+EOF
+chmod +x "$WORKDIR/quiet-jq/jq"
+rm -rf "$RECORDS"
+with_path "$WORKDIR/lint-bin:$PATH" "$WORK"
+if [ "$RC" -eq 13 ] && ! ran one && has_line "$OUT" '^unit one +neutral +not-run +0s +tool lint: pinned 2\.0\.0, found 1\.0\.0$'; then
+    pass "a tool at another version than its pin leaves the unit not run"
+else fail "a tool at another version: rc $RC [$OUT] [$ERR]"; fi
+rm -rf "$RECORDS"
+with_path "$WORKDIR/quiet-jq:$WORKDIR/lint-bin:$PATH" "$WORK"
+if [ "$RC" -eq 13 ] && ! ran one && has_line "$OUT" '^unit one +neutral +not-run +0s +tool lint: its probe answer could not be read'; then
+    pass "an empty read of a probe answer leaves the unit not run, exit 13"
+else fail "an empty read of a probe answer started the unit: rc $RC, want 13 with unit one not run: [$OUT] [$ERR]"; fi
+
+echo "--- a URL rewrite that answers for the default branch"
+# The caller's configuration can rewrite the URL the default branch is read
+# from. The run says so and the record holds the URL that answered.
+new_fixture rewritten "$TWO_UNITS"
+ASKED=https://rewritten.invalid
+printf '[url "%s/"]\n\tinsteadOf = %s/\n' "$HUB" "$ASKED" > "$WORKDIR/rewrite-gitconfig"
+export LOCAL_CI_GITHUB_URL="$ASKED"
+export GIT_CONFIG_GLOBAL="$WORKDIR/rewrite-gitconfig"
+run_ci "$WORK"
+export GIT_CONFIG_GLOBAL=/dev/null
+export LOCAL_CI_GITHUB_URL="$HUB"
+REC=$(record_of "$OUT")
+if [ "$RC" -eq 0 ] && has_line "$OUT" "^local-ci: a URL rewrite in your git configuration answered for $ASKED/acme/widget.git: the default branch was read from $BARE\$" \
+    && [ "$(jq -c '[.default_url, .default_url_effective, .default_url_rewritten]' "$REC" 2>/dev/null)" = "[\"$ASKED/acme/widget.git\",\"$BARE\",true]" ]; then
+    pass "a run whose default branch a URL rewrite answered for says so, and the record holds the URL that answered"
+else fail "a URL rewrite is not reported: rc $RC [$OUT] [$ERR] [$(jq -c '{default_url, default_url_effective, default_url_rewritten}' "$REC" 2>/dev/null)]"; fi
+run_ci "$WORK"
+REC=$(record_of "$OUT")
+if [ "$RC" -eq 0 ] && ! has_line "$OUT" 'URL rewrite' \
+    && [ "$(jq -c '[.default_url_effective, .default_url_rewritten]' "$REC" 2>/dev/null)" = "[\"$BARE\",false]" ]; then
+    pass "a run with no rewrite records the URL it asked for as the one that answered"
+else fail "a run with no rewrite: rc $RC [$(jq -c '{default_url, default_url_effective, default_url_rewritten}' "$REC" 2>/dev/null)]"; fi
+
+echo "--- uncommitted changes to the drift check are the runner's own"
+# The drift check and its reader decide exit 17, so an uncommitted edit to
+# either is an edit to the runner. A copy of the runner in a checkout of its
+# own, with one of the two edited.
+RUNNER_COPY="$WORKDIR/runner-copy"
+mkdir -p "$RUNNER_COPY/scripts" "$RUNNER_COPY/skills/work-on/scripts"
+cp "$SCRIPT_DIR/local-ci.sh" "$SCRIPT_DIR/check-ci-coverage.sh" "$SCRIPT_DIR/ci-coverage-lib.sh" "$RUNNER_COPY/scripts/"
+cp -R "$SCRIPT_DIR/local-ci" "$RUNNER_COPY/scripts/local-ci"
+cp "$SCRIPT_DIR/../skills/work-on/scripts/verification-lib.sh" "$RUNNER_COPY/skills/work-on/scripts/"
+git init -q -b main "$RUNNER_COPY" || exit 2
+commit_all "$RUNNER_COPY" "the runner"
+new_fixture runnerdirty "$TWO_UNITS"
+# runner_copy_run: a run by the copy, leaving OUT, RC and DIRTY, what the
+# record says about the copy's own files.
+runner_copy_run() {
+    OUT=$(cd "$WORK" && "$RUNNER_COPY/scripts/local-ci.sh" 2>"$WORKDIR/stderr")
+    RC=$?
+    DIRTY=$(jq -c '.runner.uncommitted_changes' "$(record_of "$OUT")" 2>/dev/null)
+}
+runner_copy_run
+if [ "$DIRTY" = false ] && ! has_line "$OUT" 'with uncommitted changes'; then
+    pass "a committed copy of the runner records no uncommitted change"
+else fail "a committed copy of the runner: rc $RC [$OUT] [$(cat "$WORKDIR/stderr")]"; fi
+for own in check-ci-coverage.sh ci-coverage-lib.sh; do
+    echo "# edited" >> "$RUNNER_COPY/scripts/$own"
+    runner_copy_run
+    if [ "$DIRTY" = true ] && has_line "$OUT" "with uncommitted changes to the runner's own files\$"; then
+        pass "an uncommitted edit to $own is recorded as a change to the runner's own files"
+    else fail "an uncommitted edit to $own is not counted as the runner's: rc $RC [$(jq -c '.runner' "$(record_of "$OUT")" 2>/dev/null)]"; fi
+    q "$RUNNER_COPY" checkout -- "scripts/$own"
+done
+
+echo "--- a tool probe that is a script of the tree"
+# A probe written as a path inside the tree is the tested commit's own script
+# answering for a tool, so the map is refused, on either side.
+# with_probe <checkout> <probe json>: pins the tool `lint` with that probe and
+# has the first unit name it.
+with_probe() {
+    jq --argjson probe "$2" '.tools = {"lint": {"version": "1.0.0", "probe": $probe}} | .coverage[0].tools = ["lint"]' \
+        "$1/$MAP" > "$1/$MAP.new" && mv "$1/$MAP.new" "$1/$MAP"
+    printf '#!/bin/sh\necho "lint 1.0.0"\n' > "$1/ci/probe.sh"
+    chmod +x "$1/ci/probe.sh"
+}
+new_fixture treeprobe "$TWO_UNITS"
+with_probe "$WORK" '["ci/probe.sh", "--version"]'
+commit_all "$WORK" "a probe in the tree"
+q "$WORK" push origin main
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 2 ] && ! ran one && has_line "$ERR" 'the default branch map: tool lint: probe .*ci/probe\.sh.*path inside the tested tree'; then
+    pass "a default branch whose tool probe is a tree-relative path is refused, and no unit runs"
+else fail "a tree-relative probe on the default branch: rc $RC [$OUT] [$ERR]"; fi
+new_fixture treeprobe2 "$TWO_UNITS"
+q "$WORK" checkout -b topic
+with_probe "$WORK" '["./ci/probe.sh"]'
+commit_all "$WORK" "a probe in the tree"
+q "$WORK" push -u origin topic
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 2 ] && ! ran one && has_line "$ERR" 'the tested commit map: tool lint: probe .*ci/probe\.sh.*path inside the tested tree'; then
+    pass "a tested commit whose tool probe is a tree-relative path is refused too"
+else fail "a tree-relative probe in the tested commit: rc $RC [$OUT] [$ERR]"; fi
+
+echo "--- a commit that adds a key the runner does not know to a unit"
+new_fixture unknownkey "$TWO_UNITS"
+q "$WORK" checkout -b topic
+write_map "$WORK" '[
+  {"id": "one", "run": ["ci/one.sh"], "class": "neutral", "reason": "reads text", "shard": 2},
+  {"id": "two", "run": ["ci/two.sh", "--flag", "two words"], "class": "linux-bound"}
+]'
+commit_all "$WORK" "a key of a later schema"
+q "$WORK" push -u origin topic
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 16 ] && ! ran one && ran two \
+    && has_line "$OUT" '^unit one +neutral +not-run +0s +definition changed by the tested commit: shard: default branch absent, tested commit 2$'; then
+    pass "an unknown key on a unit is compared, not dropped: the unit is reported as changed"
+else fail "a commit that adds an unknown key to a unit changed nothing: rc $RC [$OUT] [$ERR]"; fi
+
 echo "--- the runner's own shape"
 HELP=$("$RUNNER" --help 2>&1)
 RC=$?
@@ -1118,7 +1541,7 @@ if [ "$RC" -eq 0 ] && has_line "$HELP" '^Exit codes:$' && has_line "$HELP" '^ +-
 else fail "--help: rc $RC"; fi
 # The header's list is the statuses the runner exits with by its own choice.
 LISTED=$(sed -n '/^Exit codes:$/,/^$/s/^ *\([0-9][0-9]*\) *- .*/\1/p' <<<"$HELP" | sort -n | tr '\n' ' ')
-if [ "$LISTED" = "0 1 2 10 11 12 13 14 15 16 " ]; then pass "--help lists the exit codes 0, 1, 2 and 10 to 16"
+if [ "$LISTED" = "0 1 2 10 11 12 13 14 15 16 17 " ]; then pass "--help lists the exit codes 0, 1, 2 and 10 to 17"
 else fail "--help lists the exit codes [$LISTED]"; fi
 if has_line "$HELP" '^Signals:$' && has_line "$HELP" '130 or 143'; then
     pass "--help says what an interrupted run exits with"

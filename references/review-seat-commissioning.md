@@ -126,8 +126,8 @@ The sessions that drive shirabe's workflows usually run on the largest model,
 so an unnamed seat runs there too, at several times the price, to check a diff
 against acceptance criteria or a document against its format reference.
 `sonnet` is the default. `haiku` is for seats whose criteria are a closed
-checklist: the structural-format reviewers, which check named sections and
-fields against a format reference. A seat that needs the parent's model says
+checklist: the structural-format reviewers of the /strategy and /comp
+juries, which check named sections and fields against a format reference. A seat that needs the parent's model says
 why on its commissioning line, and the same change adds that model to the
 allowed list in `scripts/review-packet_test.sh`, which otherwise rejects it.
 

@@ -125,6 +125,9 @@ scripts/local-ci_test.sh
 # Which repository the runner merges a commit with, against the same kind
 # of fixtures: the checkout's push remote decides, never the commit's map.
 scripts/local-ci-repository_test.sh
+# A unit's setup commands, run before the unit in its own clone, against
+# the same kind of fixtures.
+scripts/local-ci-setup_test.sh
 # The runner's tree preparation alone, against git fixtures.
 scripts/local-ci/tree_test.sh
 # The runner's environment, tool pins, container units and workstation
@@ -272,6 +275,7 @@ cost: skills/work-on/scripts/cascade-chaining_test.sh 1
 cost: scripts/lib/claude-md-header_test.sh 1
 cost: scripts/local-ci/slots_test.sh 3
 cost: scripts/local-ci-repository_test.sh 3
+cost: scripts/local-ci-setup_test.sh 3
 cost: scripts/local-ci/tools_test.sh 3
 cost: scripts/local-ci/tree_test.sh 1
 cost: scripts/local-ci/env_test.sh 1

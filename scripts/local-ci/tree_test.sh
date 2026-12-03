@@ -386,6 +386,111 @@ case "$RC:$ERR" in
     *) fail "no remote: rc $RC [$ERR]" ;;
 esac
 
+echo "--- the caller's git configuration"
+# A caller whose global configuration converts line endings: a hosted checkout
+# has no such setting, so a script of the tested tree keeps the line endings
+# it was committed with.
+CRLF_HUB="$WORKDIR/crlf-hub.git"
+CRLF_SRC="$WORKDIR/crlf-src"
+git init -q --bare -b trunk "$CRLF_HUB" || exit 2
+git init -q -b trunk "$CRLF_SRC" || exit 2
+printf '#!/bin/sh\necho ok\n' > "$CRLF_SRC/run.sh"
+chmod +x "$CRLF_SRC/run.sh"
+q "$CRLF_SRC" add -A
+q "$CRLF_SRC" commit -m base
+q "$CRLF_SRC" remote add origin "$CRLF_HUB"
+q "$CRLF_SRC" push -u origin trunk
+printf '[core]\n\tautocrlf = true\n\teol = crlf\n' > "$WORKDIR/crlf-gitconfig"
+export GIT_CONFIG_GLOBAL="$WORKDIR/crlf-gitconfig"
+lci_tree_resolve "$CRLF_SRC" head 2>/dev/null
+lci_tree_prepare "$CRLF_SRC" "$CRLF_HUB" "$WORKDIR/crlf-pristine.git" 2>"$WORKDIR/stderr" \
+    && lci_tree_unit "$WORKDIR/crlf-pristine.git" "$WORKDIR/crlf-tree" 2>>"$WORKDIR/stderr"
+RC=$?
+export GIT_CONFIG_GLOBAL=/dev/null
+if [ "$RC" -eq 0 ] && [ -f "$WORKDIR/crlf-tree/run.sh" ] && cmp -s "$CRLF_SRC/run.sh" "$WORKDIR/crlf-tree/run.sh"; then
+    pass "with core.autocrlf in the caller's global configuration a script of the tree keeps its line endings"
+else
+    fail "the caller's core.autocrlf reached the tested tree: rc $RC, first line [$(sed -n 1p "$WORKDIR/crlf-tree/run.sh" 2>/dev/null | od -c | sed -n 1p)] [$(cat "$WORKDIR/stderr")]"
+fi
+if [ -z "$(git -C "$WORKDIR/crlf-tree" status --porcelain 2>/dev/null)" ] && [ "$RC" -eq 0 ]; then
+    pass "that tree is clean"
+else fail "the tree made under the caller's configuration has changes"; fi
+# The reads of a remote keep the caller's configuration: a URL rewrite there
+# (as a credential helper would be) is what reaches the remote, and the same
+# configuration's core.autocrlf still changes no file of the tree.
+REWRITTEN=https://rewritten.invalid/acme/widget.git
+printf '[core]\n\tautocrlf = true\n\teol = crlf\n[url "%s"]\n\tinsteadOf = %s\n' "$CRLF_HUB" "$REWRITTEN" > "$WORKDIR/crlf-gitconfig"
+export GIT_CONFIG_GLOBAL="$WORKDIR/crlf-gitconfig"
+lci_tree_resolve "$CRLF_SRC" head 2>/dev/null
+lci_tree_prepare "$CRLF_SRC" "$REWRITTEN" "$WORKDIR/rewritten-pristine.git" 2>"$WORKDIR/stderr" \
+    && lci_tree_unit "$WORKDIR/rewritten-pristine.git" "$WORKDIR/rewritten-tree" 2>>"$WORKDIR/stderr"
+RC=$?
+export GIT_CONFIG_GLOBAL=/dev/null
+if [ "$RC" -eq 0 ] && [ "$LCI_DEFAULT_COMMIT" = "$(git -C "$CRLF_SRC" rev-parse HEAD)" ]; then
+    pass "a read of the remote follows a URL rewrite of the caller's configuration"
+else fail "the remote read did not use the caller's configuration: rc $RC [$(cat "$WORKDIR/stderr")]"; fi
+if [ "$RC" -eq 0 ] && cmp -s "$CRLF_SRC/run.sh" "$WORKDIR/rewritten-tree/run.sh"; then
+    pass "and the tree made after it still holds the committed line endings"
+else fail "the configuration the remote read kept reached the tree: rc $RC"; fi
+# git also takes settings from outside its configuration files: the user's
+# attributes file, which it reads from $XDG_CONFIG_HOME/git/attributes when
+# no setting names another, and configuration handed over in the
+# environment. None of them reaches the tree either.
+# crlf_tree <name>: prepares and clones a tree of the fixture under whatever
+# the caller has set, leaving RC.
+crlf_tree() {
+    lci_tree_resolve "$CRLF_SRC" head 2>/dev/null
+    lci_tree_prepare "$CRLF_SRC" "$CRLF_HUB" "$WORKDIR/$1-pristine.git" 2>"$WORKDIR/stderr" \
+        && lci_tree_unit "$WORKDIR/$1-pristine.git" "$WORKDIR/$1-tree" 2>>"$WORKDIR/stderr"
+    RC=$?
+}
+# crlf_kept <name> <what was set>
+crlf_kept() {
+    if [ "$RC" -eq 0 ] && cmp -s "$CRLF_SRC/run.sh" "$WORKDIR/$1-tree/run.sh"; then
+        pass "with $2 a script of the tree keeps its line endings"
+    else
+        fail "$2 reached the tested tree: rc $RC, first line [$(sed -n 1p "$WORKDIR/$1-tree/run.sh" 2>/dev/null | od -c | sed -n 1p)] [$(cat "$WORKDIR/stderr")]"
+    fi
+}
+HAD_XDG=${XDG_CONFIG_HOME+set}
+WAS_XDG=${XDG_CONFIG_HOME:-}
+mkdir -p "$WORKDIR/xdg/git"
+printf '* text eol=crlf\n' > "$WORKDIR/xdg/git/attributes"
+export XDG_CONFIG_HOME="$WORKDIR/xdg"
+crlf_tree attr
+if [ -n "$HAD_XDG" ]; then export XDG_CONFIG_HOME="$WAS_XDG"; else unset XDG_CONFIG_HOME; fi
+crlf_kept attr "an attributes file of the caller's in XDG_CONFIG_HOME"
+# A caller may have these set already; they are put back after the case.
+HAD_COUNT=${GIT_CONFIG_COUNT+set}
+WAS_COUNT=${GIT_CONFIG_COUNT:-}
+WAS_KEY=${GIT_CONFIG_KEY_0:-}
+WAS_VALUE=${GIT_CONFIG_VALUE_0:-}
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=true
+crlf_tree envcount
+if [ -n "$HAD_COUNT" ]; then
+    export GIT_CONFIG_COUNT="$WAS_COUNT" GIT_CONFIG_KEY_0="$WAS_KEY" GIT_CONFIG_VALUE_0="$WAS_VALUE"
+else
+    unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+fi
+crlf_kept envcount "core.autocrlf in the caller's GIT_CONFIG_COUNT variables"
+export GIT_CONFIG_PARAMETERS="'core.autocrlf=true'"
+crlf_tree envparams
+unset GIT_CONFIG_PARAMETERS
+crlf_kept envparams "core.autocrlf in the caller's GIT_CONFIG_PARAMETERS"
+# GIT_ATTR_SOURCE names a tree whose attributes git uses in place of the
+# checkout's own: here a commit of the fixture that sets `eol=crlf`.
+ATTR_SRC="$WORKDIR/attr-src"
+git clone -q "$CRLF_HUB" "$ATTR_SRC" || exit 2
+printf '* text eol=crlf\n' > "$ATTR_SRC/.gitattributes"
+q "$ATTR_SRC" add -A
+q "$ATTR_SRC" commit -m "attributes"
+q "$CRLF_SRC" fetch "$ATTR_SRC" HEAD
+GIT_ATTR_SOURCE=$(git -C "$ATTR_SRC" rev-parse HEAD)
+export GIT_ATTR_SOURCE
+crlf_tree attrsource
+unset GIT_ATTR_SOURCE
+crlf_kept attrsource "a tree of attributes named by the caller's GIT_ATTR_SOURCE"
+
 echo
 echo "tree_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" = 0 ]

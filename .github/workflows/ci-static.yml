@@ -1,0 +1,138 @@
+name: Static checks
+
+# One job, `static-checks`, runs every check that needs only a checkout, jq,
+# yq, python3 or docker. The checks are the entries of
+# scripts/ci/static-checks.list, each under the name of the job a pull
+# request used to start for it, and
+#
+#   bash scripts/run-suites.sh --list scripts/ci/static-checks.list
+#
+# runs the same list from a checkout. scripts/lib/suite-run.sh has the rules:
+# up to SUITE_JOBS suites at once, each suite's output whole in its own log
+# group, one `::error title=<suite>::` annotation per failed suite, every
+# suite run whatever the ones before it did, and a table of suite, result and
+# seconds in the job's summary.
+#
+# No `paths:` filter. Some entries guard the repository on every pull
+# request (shipped-paths, check-status-words, the layout guard), so the
+# workflow always starts, and the runner skips an entry none of whose paths
+# changed, reporting it `skipped`. A change to the list, the runner, a
+# composite action or a workflow file skips nothing.
+#
+# `edited` is among the pull_request types because shipped-paths reads the
+# pull request's description, and an edit to it has to be checked. The run
+# an edit starts is a whole run: the check reports one result per head
+# commit, so a run of the description check alone would replace the result
+# of the last full run.
+#
+# A push to main runs the entries listed for `push`, against the commit the
+# push replaced.
+#
+# Setup goes through .github/actions/setup-suites. When a setup step fails,
+# the runner step never starts; the last step then writes the summary with
+# every suite as `not run`, so a broken setup can't be read as a suite's
+# failure or as a pass.
+#
+# scripts/check-ci-layout.sh, itself an entry, holds this file and the list
+# to the layout rules: the concurrency block below, `contents: read` and
+# nothing more, an entry's events and paths no narrower than the record of
+# the job it came from, and a trigger here for every event an entry names.
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request supersedes this run, so it is
+# cancelled. The group is this workflow plus the pull request; any other
+# event groups on its own run and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  static-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # Four suites at once: the runner has four cores.
+      SUITE_JOBS: "4"
+      SUITE_EVENT: ${{ github.event_name == 'pull_request' && 'pr' || 'push' }}
+      SUITE_READY: ${{ github.event.pull_request.draft && '0' || '1' }}
+    steps:
+      # Full history: the entries that compare with the base need the merge
+      # base, the runner's path skipping needs the diff, and
+      # check-former-filters.sh reads the workflow files of the commit the
+      # record names.
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      # This job runs on every pull request, so the pinned yq is kept in the
+      # Actions cache and downloaded from its release only when the cache has
+      # no copy. The key is the file that names the version and the checksum;
+      # setup-suites verifies the checksum either way, a restored copy
+      # included.
+      - name: Restore the pinned yq from the cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4.2.3
+        with:
+          path: ${{ runner.temp }}/yq-bin
+          key: yq-linux-amd64-${{ hashFiles('.github/actions/setup-suites/action.yml') }}
+
+      # jq for the rule registry's suites; yq at the pinned version for the
+      # guards that read the workflow files, so the runner image moving to
+      # another yq can't change what they parse.
+      - name: Set up jq and the pinned yq
+        uses: ./.github/actions/setup-suites
+        with:
+          jq: 'true'
+          yq: 'true'
+
+      # Some suites commit in scratch repositories.
+      - name: Give git an identity
+        run: |
+          git config --global user.email ci@example.com
+          git config --global user.name ci
+
+      # What the runner diffs against to skip an entry no changed path
+      # reaches. On a pull request the checkout is the merge commit, and its
+      # first parent is the commit the pull request merges into;
+      # pull_request.base.sha can be older than that. On a push it is the
+      # commit the push replaced. A base the clone doesn't have skips nothing.
+      - name: Choose the base for path skipping
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = pull_request ]; then
+            base=$(git rev-parse HEAD^1)
+          else
+            base=$PUSH_BEFORE
+          fi
+          echo "SUITE_BASE=$base" >> "$GITHUB_ENV"
+          echo "path skipping compares with ${base:-nothing}"
+
+      - name: Run the static checks
+        id: suites
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: bash scripts/run-suites.sh --list scripts/ci/static-checks.list
+
+      # A setup step failed, so the runner step was skipped and no suite
+      # started. A failure of the runner step itself is a suite's, and its
+      # own summary and annotations already say which.
+      - name: Report every check as not run
+        if: failure() && steps.suites.outcome == 'skipped'
+        run: bash scripts/run-suites.sh --list scripts/ci/static-checks.list --report-not-run

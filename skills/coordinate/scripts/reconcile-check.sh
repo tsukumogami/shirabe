@@ -16,7 +16,7 @@
 # the gh login (github-refs.sh), and, inside a
 # worker's instance, with reads that neither take the index lock nor run
 # anything the clone's config names (rd_git); `niwa` only with `list`; `koto`
-# only with `request get` and `decisions history`.
+# only with `request get`, `decisions history` and `decisions content read`.
 #
 # Usage:
 #   reconcile-check.sh pr       --repo R --number N
@@ -32,6 +32,7 @@
 #   reconcile-check.sh leg       --return-path "leg <request>:<leg>"
 #   reconcile-check.sh inventory --path <instance directory>
 #   reconcile-check.sh question  --identity <session>/<12 digits>
+#   reconcile-check.sh escalated --identity <session>/<12 digits>
 #
 # Exit codes: 0 a fact printed; 64 usage error.
 #
@@ -45,7 +46,8 @@
 # inventory walks every tip instead of settling the ones at the remote's live
 # ids by lookup, so a test can show the lookup changes nothing it lists.
 #
-# Requires: bash 3.2+, jq, gh, git, niwa (host, teardown), koto (leg).
+# Requires: bash 3.2+, jq, gh, git, niwa (host, teardown), koto (leg, question,
+# escalated).
 set -uo pipefail
 
 PROG=reconcile-check
@@ -890,26 +892,63 @@ leg)
         || refuse leg "the request has no readable leg by that name"
     ;;
 
-question)
+question | escalated)
     # koto's view of an owner question the record shows waiting, or answered
     # here (shirabe#2306): one `koto decisions history` read under the
     # deadline. Closed only when the read succeeds and says so; a read that
     # fails or times out, whatever koto's exit, is not verified, so the row
-    # stays as the record has it.
+    # stays as the record has it. Both subcommands print a question fact.
+    #
+    # escalated is the read for an entry escalated to a person (shirabe#2333):
+    # the same history read and, only while the question is open, one
+    # `koto decisions content read` under its own deadline, for the wording
+    # the person is shown. Its fact adds `wording`: {recommendation, reason},
+    # the first option and its reason, for a question with options;
+    # {need, needed} for a question that states a need; else null, each text
+    # on one line (a line break or tab read as a space). A content
+    # read that fails or times out, content that isn't a question's, or text
+    # holding a hash-shaped word (progress-view.sh's rule: 7 to 40 hex
+    # characters with a digit and a letter) gives null, never a refusal: the
+    # history read already said where the question stands.
     [[ $IDENTITY =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}$ ]] || refuse question "invalid question identity in the record row"
     OUT=$(rd_deadline "$DEADLINE" koto decisions history "$IDENTITY" </dev/null 2>/dev/null)
     rc=$?
     [ "$rc" -eq 124 ] && refuse question "timed out after ${DEADLINE}s"
     [ "$rc" -ne 0 ] && refuse question "koto could not read the question"
-    printf '%s' "$OUT" | jq -ce --arg t "$(rd_now)" '
+    FACT=$(printf '%s' "$OUT" | jq -ce --arg t "$(rd_now)" '
         select((.open | type) == "boolean")
         | {kind: "question", status: "ok", open,
            outcome: (if .open then ""
                      elif (.answer.outcome // "") == "withdrawn" then "withdrawn"
                      elif (.answer.outcome // "") == "settled" then "settled"
                      else "answered" end),
-           read_at: $t}' 2>/dev/null \
+           read_at: $t}' 2>/dev/null) \
         || refuse question "koto's answer could not be read"
+    if [ "$SUB" = escalated ]; then
+        WORDING=null
+        if [ "$(printf '%s' "$FACT" | jq -r .open)" = true ] \
+            && OUT=$(rd_deadline "$DEADLINE" koto decisions content read "$IDENTITY" </dev/null 2>/dev/null); then
+            WORDING=$(printf '%s' "$OUT" | jq -cs '
+                def text: type == "string" and (test("^\\s*$") | not);
+                def hashy: [scan("(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])")]
+                    | any(.[]; test("[0-9]") and test("[a-f]"));
+                if length != 1 or (.[0] | type) != "object" then null
+                else .[0] end
+                | if . == null then null
+                elif (.options | type) == "array" and (.options | length) > 0
+                     and (.options[0] | type) == "object"
+                     and (.options[0].label | text) and (.options[0].reason | text)
+                then {recommendation: .options[0].label, reason: .options[0].reason}
+                elif (.need | text) and (.needed | text) then {need, needed}
+                else null end
+                | if . == null then null else map_values(gsub("[\\r\\n\\t]+"; " ")) end
+                | if . != null and any(.[]; hashy) then null else . end' 2>/dev/null) || WORDING=null
+            [ -n "$WORDING" ] || WORDING=null
+        fi
+        FACT=$(printf '%s' "$FACT" | jq -c --argjson w "$WORDING" '. + {wording: $w}') \
+            || refuse question "koto's answer could not be read"
+    fi
+    printf '%s\n' "$FACT"
     ;;
 
 inventory)

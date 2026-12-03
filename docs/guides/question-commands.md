@@ -378,7 +378,11 @@ reads as unattended (`KOTO_RUN_MODE` or `CLAUDE_CODE_SESSION_ATTENDED`), or
 when the harness session's own record shows that the turn's latest message
 wasn't typed by a person (a background notification, a message from another
 session, a scheduled wake, a dispatch brief), they exit 9 with a message
-saying the questions wait on the record, and print no `questions`. The check
+saying the questions wait on the record, and print no `questions`. They read
+`NIWA_DISPATCH_MODE` as the guard does: when niwa dispatched the session with
+`niwa dispatch --interactive`, the value is exactly `interactive`, and a
+typed opening turn, a dispatch brief among them, prints the prompt even
+though the session reads as unattended. The check
 reads the harness session's record under the `projects` folder of the Claude
 configuration directory (`CLAUDE_CONFIG_DIR`, else `.claude` in the home
 directory); when there's no harness session or no record to read, it doesn't

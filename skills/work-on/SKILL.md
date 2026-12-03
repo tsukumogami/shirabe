@@ -119,12 +119,13 @@ Outcomes:
   and `pr_creation`'s `verification_rerun_recorded` gate
   (`check-pr-output.sh --rerun-record`) refuses a body without it (see **Pull
   Request Text**).
-- **Cannot-verify** — no map entry matched and no usable default exists, or a selected
-  command could not run. This **fails closed**: it must never read as "verified" and
+- **Cannot-verify** — no map entry matched and neither a usable default nor the
+  repository's own test entry point exists, or a selected command could not run. This **fails closed**: it must never read as "verified" and
   never silently advances. It halts as a blocking condition that surfaces to the human.
 
-The verdict's exit status carries the outcome: 0 passed, 1 failed, 3 no map (or a map
-that does not parse, or selects nothing) and 4 a command that needs a person, timed
+The verdict's exit status carries the outcome: 0 passed, 1 failed, 3 no map, or a map
+that selects nothing, with no test entry point to run in its place (or a map that does
+not parse) and 4 a command that needs a person, timed
 out with the hosted-of-record route closed, grew past its process bound, could not
 start, or a dirty tree — both of the last two cannot-verify, ending at `done_blocked`.
 Exit 6 is a head with no result and no run in flight, as after the head moved while
@@ -167,14 +168,29 @@ definition-of-done gate runs, set at init with `--verification=<value>` (see
   carried result stays as recorded. Then the run goes to `verification_deferred`
   with its own reason, `hosted twins cover every selected command`, and everything
   below applies to it. Otherwise it goes to `verification` and runs the map here,
-  and so does a step on `/execute`'s shared branch, a run whose resolution
-  can't be decided, and a fix round with nothing left to start. The decision and its
+  and so does a step on `/execute`'s shared branch and a fix round with nothing
+  left to start. A repository with no map at the merge-base, or a map that selects
+  nothing for the change, is one of three cases. A pull-request workflow that
+  reaches the change makes hosted CI the build of record, with the reason
+  `no verification map: hosted CI is the build of record`. Otherwise the
+  repository's own test entry point (a Makefile `test` target, `scripts/test.sh`,
+  `go.mod`, `Cargo.toml` or a `package.json` test script) runs here in the map's
+  place. With neither, the plan resolves `none`: the run goes on through
+  `verification_deferred` with a reason saying nothing verifies the change, rather
+  than ending at `done_blocked`. A plan that can't be decided goes to
+  `verification_deferred` too, recorded as hosted with the reason `the verification
+  plan could not decide: hosted CI is the build of record`. The decision and its
   reason are in context as `verification_plan`. At `ci_monitor`, before the green
   edge, `hosted_twins` (`run-verification.sh --twins`) fetches the default branch
   and re-reads the twins from its current map: a twin that is gone sends the run
   back to local verification and keeps it local from then on
   (`verification_twin_gone`). A failing twin is a failing check, fixed at
-  `ci_monitor` like any other.
+  `ci_monitor` like any other. A hosted resolution whose pull request still has no
+  checks ten minutes after `ci_monitor` first read none at the head
+  (`SHIRABE_ZERO_CHECKS_WINDOW`, in seconds) goes back to `verification_plan`,
+  which records `zero_checks` and never resolves hosted again. A run that
+  resolved `none`, or verified here after that return or through an entry point,
+  goes on past `ci_monitor` with no checks.
 - **`local`, the opt-out.** `--verification=local` always runs the gate described
   above, here, and never asks where.
 - **`hosted-ci`, an explicit deferral.** Some hosts must not run a repository's
@@ -202,7 +218,8 @@ silent skip:
   start again.
 - **The map never launches.** For `hosted-ci`, every edge that would enter
   `verification` goes to `verification_deferred` instead; for `auto`, every such
-  edge goes to `verification_plan`, which sends a hosted resolution there. koto runs a state's entry action before anything
+  edge goes to `verification_plan`, which sends a hosted, `none` or undecided
+  resolution there. koto runs a state's entry action before anything
   else in it, so the deferral is decided on the way in: `run-verification.sh` never
   runs and no supervisor starts. The reason is recorded in context as
   `verification_deferral`. A deferral with no reason ends at `done_blocked`; it
@@ -216,10 +233,12 @@ silent skip:
   Request Text** below) gets the deferral in the body too: there
   `pr_creation`'s `verification_deferral_recorded` gate holds `pr_status: created`
   until the body says local verification did not run, has the line
-  `Reason: <reason>` (for `auto`, `Reason: hosted twins cover every selected
-  command`), and says hosted CI is the build of record
-  (`references/phases/phase-6-pr.md` has the section). `ci_monitor` then requires
-  that CI green, as it does for every run.
+  `Reason: <reason>` (for `auto`, the reason in `verification_deferral`, such as
+  `Reason: hosted twins cover every selected command`), and says hosted CI is the
+  build of record (`references/phases/phase-6-pr.md` has the section). `ci_monitor`
+  then requires that CI green, as it does for every run. An `auto` run that resolved
+  `none` says so instead: under either setting, the same gate holds until the body
+  has a whole line `No verification: <why>`.
 
 ### Waiting Only on Relevant Checks
 

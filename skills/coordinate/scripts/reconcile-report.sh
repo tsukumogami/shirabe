@@ -155,11 +155,17 @@
 #                  recommendation, reason, target, identity, koto}. identity
 #                  is the question an entry held by one names (Source
 #                  `question <identity>`), else null; koto is the pass's
-#                  bounded read of it (reconcile-check.sh question):
+#                  bounded read of it (reconcile-check.sh question, or
+#                  escalated for an entry escalated to a person):
 #                  {kind: question, status: ok|not_verified, open (bool),
-#                  outcome, reason, read_at}, or null when not read. A read
-#                  that says closed moves the row out of Blocked on you; one
-#                  that failed leaves it there, marked, and not verified
+#                  outcome, reason, read_at, wording}, or null when not
+#                  read. A read that says closed moves the row out of
+#                  Blocked on you; one that failed leaves it there, marked,
+#                  and not verified. wording, escalated's only, is koto's
+#                  for an open question: {recommendation, reason} or {need,
+#                  needed}, rendered "recommended: <option>, because
+#                  <reason>" or "needed (<kind>): <what>"; null or absent,
+#                  the cell names the question
 #   owed_answers[] optional: the record's owed-answer Work rows,
 #                  {identity, row: {item, kind, who, next, updated}, fact}.
 #                  fact is the pass's retry (owed-answer.sh --retry --json):
@@ -642,10 +648,17 @@ def changes_of($written):
   def qunread: .identity != null and .koto != null and (kok | not);
   def unread_note($f): "koto not read (" + ($f.reason // "read failed") + ")";
   # An entry held by a question has no Recommendation in the record: its
-  # options and recommendation are koto'"'"'s, so the cell names the question
-  # rather than print an empty option.
+  # options and recommendation are koto'"'"'s. The cell gives koto'"'"'s own
+  # wording when the read brought it (reconcile-check.sh escalated,
+  # shirabe#2333), and otherwise names the question rather than print an
+  # empty option.
   def rec_cell: (if .reason != "" then ", because " + .reason else "" end) as $why
-    | if ((.recommendation // "") | test("^\\s*$") | not) then "recommended: " + .recommendation + $why
+    | (if kok then (.koto.wording // null) else null end) as $w
+    | if ($w | type) == "object" and ($w.recommendation | type) == "string" and ($w.reason | type) == "string" then
+        "recommended: " + $w.recommendation + ", because " + $w.reason
+      elif ($w | type) == "object" and ($w.need | type) == "string" and ($w.needed | type) == "string" then
+        "needed (" + $w.need + "): " + $w.needed
+      elif ((.recommendation // "") | test("^\\s*$") | not) then "recommended: " + .recommendation + $why
       elif .identity != null then "options and recommendation in question `" + .identity + "`" + $why
       else "no recommendation recorded" + $why end;
   def answer_unit: "answer to `" + .identity + "`";

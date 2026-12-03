@@ -10,6 +10,10 @@
 # run is written by its age in hours, so the cases read as the gap they test.
 # Requires jq, like the script.
 #
+# The stub also records each re-run asked for, and serves each failure run's
+# jobs and attempt to scripts/macos-floor-verdict.sh, which the watchdog runs
+# for real. The last two cases read macos-floor-watchdog.yml back.
+#
 # Exit codes:
 #   0 -- all cases pass
 #   1 -- one or more cases failed
@@ -44,11 +48,25 @@ for a in "$@"; do
     case "$a" in body=@*) body=${a#body=@} ;; esac
     prev=$a
 done
+rid="" # the run a call names, in repos/<owner>/<repo>/actions/runs/<id>[/...]
+for a in "$@"; do
+    case "$a" in repos/*/actions/runs/*) rid=${a#*/actions/runs/}; rid=${rid%%/*} ;; esac
+done
 out() { if [ -n "$jqf" ]; then jq -r "$jqf"; else cat; fi; }
 fails() { # fails <key>: refuse the call when the case asked for it
     if [ -f "$STUB_DIR/fail-$1" ]; then echo "gh: stub refusal (HTTP 500)" >&2; exit 1; fi
 }
 case "$*" in
+    *"/actions/runs/"*"/rerun-failed-jobs"*)
+        fails rerun
+        echo "$rid" >>"$STUB_DIR/reran" ;;
+    *"/actions/runs/"*"/jobs"*)
+        # What macos-floor-verdict.sh reads: one run's jobs, then its attempt.
+        fails jobs
+        jq -s '{jobs: .}' "$STUB_DIR/jobs-$rid" | out ;;
+    *"/actions/runs/"*)
+        fails run
+        jq -n --argjson a "$(cat "$STUB_DIR/attempt-$rid")" '{run_attempt: $a}' | out ;;
     *"/actions/workflows/macos-floor.yml/runs"*)
         fails list
         jq -s '{workflow_runs: .}' "$STUB_DIR/runs" | out ;;
@@ -94,9 +112,34 @@ fresh() { # a new stub directory in $CASE, with no runs and no issues
     mkdir "$CASE" && : >"$CASE/runs" && : >"$CASE/issues" && : >"$CASE/comments"
 }
 
+# suites <id> [attempt=<n>] <suite>=<passed|failed|lost>...: the jobs of one
+# run as scripts/macos-floor-verdict.sh reads them, and the run's attempt
+# (1 unless given). A lost suite is a job GitHub never gave a runner:
+# cancelled, with an empty runner_name. The watchdog runs the real verdict
+# script, so these records are what decides a failure run's verdict here.
+suites() {
+    local id=$1 attempt=1 kv conclusion runner; shift
+    jq -n -c '{name: "suites", conclusion: "success", runner_name: "GitHub Actions 1"}' >"$CASE/jobs-$id"
+    for kv in "$@"; do
+        case "$kv" in attempt=*) attempt=${kv#attempt=}; continue ;; esac
+        runner="GitHub Actions 2"
+        case "${kv#*=}" in
+            passed) conclusion=success ;;
+            failed) conclusion=failure ;;
+            lost) conclusion=cancelled; runner="" ;;
+            *) echo "suites: unknown result: $kv" >&2; exit 1 ;;
+        esac
+        jq -n -c --arg n "macOS floor: ${kv%%=*}" --arg c "$conclusion" --arg r "$runner" \
+            '{name: $n, conclusion: $c, runner_name: $r, started_at: null, completed_at: null}' >>"$CASE/jobs-$id"
+    done
+    echo "$attempt" >"$CASE/attempt-$id"
+}
+
 # add <id> <created hours ago> [key=value...]: one floor run as the API lists
 # it, by default a scheduled run on main that succeeded an hour after it was
 # created. finished=<hours ago> sets when it finished.
+# A run that ended failure gets one failed suite and no suite not run, a red
+# verdict; a case that wants another verdict calls suites after adding it.
 add() {
     local id=$1 created=$2; shift 2
     local status=completed conclusion=success title="macOS floor on main"
@@ -116,6 +159,9 @@ add() {
         '{id: $id, status: $status, conclusion: (if $conclusion == "null" then null else $conclusion end),
           display_title: $title, created_at: $created, updated_at: $updated,
           html_url: "https://github.com/owner/repo/actions/runs/\($id)"}' >>"$CASE/runs"
+    if [ "$conclusion" = failure ]; then
+        suites "$id" plan=failed scope=passed
+    fi
 }
 
 issue() { # issue <number> [title] [pr]: an open issue the listing returns;
@@ -435,6 +481,296 @@ if [ "$RC" -eq 2 ] && [ ! -f "$CASE/calls" ]; then
     pass "a STALE_HOURS that isn't a number exits 2 before any API call"
 else
     fail "bad STALE_HOURS (rc=$RC): $OUT"
+fi
+
+# --- A failure run is a verdict only when every suite ran --------------------
+
+last_line() { sed -n 's/^Last completed floor run on main: //p' <<<"$OUT"; }
+posted() { grep -q -- "-X POST" "$CASE/calls"; }
+reran_only() { # reran_only <id>: one re-run was asked for, of that run
+    [ -f "$CASE/reran" ] && [ "$(cat "$CASE/reran")" = "$1" ] \
+        && grep -q -- "-X POST repos/owner/repo/actions/runs/$1/rerun-failed-jobs" "$CASE/calls"
+}
+
+fresh
+add 1 20
+add 2 6 conclusion=failure
+suites 2 plan=passed scope=lost
+run
+case "$(last_line)" in *"/runs/1 (success,"*) named=1 ;; *) named="" ;; esac
+if [ "$RC" -eq 0 ] && [ -n "$named" ] && has "The floor is current" \
+    && has "Not a verdict on main: https://github.com/owner/repo/actions/runs/2"; then
+    pass "a failure run with a not-run suite is skipped as main's current run: the older verdict run is named"
+else
+    fail "not-run skipped (rc=$RC): $OUT"
+fi
+
+fresh
+add 2 6 conclusion=failure
+suites 2 plan=passed scope=lost
+run
+if [ "$RC" -eq 0 ] && [ "$(last_line)" = "none found" ] && ! has "The floor is current"; then
+    pass "a failure run with a not-run suite and no older verdict: none found"
+else
+    fail "not-run, none found (rc=$RC): $OUT"
+fi
+
+fresh
+add 1 20
+add 2 6 conclusion=failure
+suites 2 plan=failed scope=passed
+run
+case "$(last_line)" in *"/runs/2 (failure, finished"*", 5h ago)") named=1 ;; *) named="" ;; esac
+if [ "$RC" -eq 0 ] && [ -n "$named" ] && has "The floor is current" && none reran dispatched created; then
+    pass "the same failure run with a red verdict is named as main's current run"
+else
+    fail "red named (rc=$RC): $OUT"
+fi
+
+fresh
+add 1 11
+run
+if [ "$RC" -eq 0 ] && has "The floor is current" && ! grep -q "/actions/runs/" "$CASE/calls"; then
+    pass "a success run still counts as before, without a verdict read"
+else
+    fail "success, no verdict read (rc=$RC, calls: $(cat "$CASE/calls")): $OUT"
+fi
+
+fresh
+add 1 20
+add 2 6 conclusion=failure
+suites 2 plan=failed scope=lost
+run
+case "$(last_line)" in *"/runs/1 (success,"*) named=1 ;; *) named="" ;; esac
+if [ "$RC" -eq 0 ] && [ -n "$named" ] && none reran && has "failed: plan; not run: scope"; then
+    pass "a failed suite beside a not-run one: not main's current run, and no re-run"
+else
+    fail "failed beside lost (rc=$RC): $OUT"
+fi
+
+# --- One re-run of the failed jobs, for a run that only lost jobs ------------
+
+fresh
+add 1 20
+add 2 6 conclusion=failure
+suites 2 plan=passed scope=lost review=lost
+run
+if [ "$RC" -eq 0 ] && reran_only 2 && none dispatched created commented \
+    && has "Asked for a re-run of the failed jobs of floor run 2" && has "not run: review scope"; then
+    pass "the lost-runner run gets one rerun-failed-jobs call, with the floor still current"
+else
+    fail "re-run (rc=$RC, reran: $(cat "$CASE/reran" 2>/dev/null)): $OUT"
+fi
+
+fresh
+add 2 60 finished=59 conclusion=failure
+suites 2 plan=passed scope=lost
+run
+if [ "$RC" -eq 0 ] && reran_only 2 && none dispatched && did created \
+    && grep -qF "Not dispatching: asked for a re-run of the failed jobs of https://github.com/owner/repo/actions/runs/2" "$CASE/created" \
+    && grep -qF "last-completed=none -->" "$CASE/created"; then
+    pass "a lost-runner run 59h old is still re-run, and nothing is dispatched in that pass"
+else
+    fail "re-run, old run (rc=$RC, reran: $(cat "$CASE/reran" 2>/dev/null)): $OUT"
+fi
+
+fresh
+add 1 80 finished=79 conclusion=failure
+suites 1 plan=passed scope=lost
+add 2 60 finished=59 conclusion=failure
+suites 2 plan=passed scope=lost
+run
+if [ "$RC" -eq 0 ] && reran_only 2 && none dispatched; then
+    pass "only the newest completed run is re-run: an older lost-runner run gets no call"
+else
+    fail "re-run, newest only (rc=$RC, reran: $(cat "$CASE/reran" 2>/dev/null)): $OUT"
+fi
+
+fresh
+add 1 80 finished=79 conclusion=failure
+suites 1 plan=passed scope=lost
+add 2 60 finished=59 conclusion=cancelled
+run
+if [ "$RC" -eq 0 ] && none reran && did dispatched; then
+    pass "a lost-runner run behind a newer cancelled run is not the newest completed run: no re-run"
+else
+    fail "re-run, behind a cancelled run (rc=$RC): $OUT"
+fi
+
+fresh
+add 2 60 finished=59 conclusion=failure
+suites 2 plan=failed scope=lost
+run
+if [ "$RC" -eq 0 ] && none reran && did dispatched; then
+    pass "a run with a failed suite gets no re-run, with suites not run beside it"
+else
+    fail "no re-run, failed suite (rc=$RC): $OUT"
+fi
+
+fresh
+add 2 60 finished=59 conclusion=failure
+run
+if [ "$RC" -eq 0 ] && none reran; then
+    pass "a red run gets no re-run"
+else
+    fail "no re-run, red (rc=$RC): $OUT"
+fi
+
+fresh
+add 2 60 finished=59 conclusion=failure
+suites 2 attempt=2 plan=passed scope=lost
+run
+if [ "$RC" -eq 0 ] && none reran && did dispatched && [ "$(last_line)" = "none found" ]; then
+    pass "a run already on attempt 2 gets no re-run and stays uncounted"
+else
+    fail "no re-run, attempt 2 (rc=$RC): $OUT"
+fi
+
+fresh
+add 2 60 finished=59 conclusion=failure
+suites 2 attempt=3 plan=passed scope=lost
+run
+if [ "$RC" -eq 0 ] && none reran; then
+    pass "a run on a later attempt gets no re-run"
+else
+    fail "no re-run, attempt 3 (rc=$RC): $OUT"
+fi
+
+fresh
+add 2 60 finished=59 conclusion=failure
+suites 2 plan=passed scope=lost
+issue 12
+run WATCHDOG_DRY_RUN=1
+if [ "$RC" -eq 0 ] && ! posted && none reran dispatched created commented closed \
+    && has "Dry run: would ask for a re-run of the failed jobs of floor run 2 (https://github.com/owner/repo/actions/runs/2)" \
+    && ! has "would dispatch a floor run"; then
+    pass "a dry run names the lost-runner run and the re-run it would ask for, and posts nothing"
+else
+    fail "dry run, re-run (rc=$RC, calls: $(cat "$CASE/calls")): $OUT"
+fi
+
+fresh
+add 2 60 finished=59 conclusion=failure
+suites 2 plan=passed scope=lost
+: >"$CASE/fail-rerun"
+run
+if [ "$RC" -eq 0 ] && none reran && has "was refused" && has "gh: stub refusal" \
+    && [ "$(last_line)" = "none found" ] && did dispatched && did created \
+    && grep -qF "last-completed=none -->" "$CASE/created"; then
+    pass "a refused re-run is printed, the run stays uncounted, and the existing rules dispatch and file"
+else
+    fail "refused re-run, stale (rc=$RC): $OUT"
+fi
+
+fresh
+add 1 20
+add 2 6 conclusion=failure
+suites 2 plan=passed scope=lost
+: >"$CASE/fail-rerun"
+run
+case "$(last_line)" in *"/runs/1 (success,"*) named=1 ;; *) named="" ;; esac
+if [ "$RC" -eq 0 ] && has "was refused" && [ -n "$named" ] && has "The floor is current" && none dispatched created; then
+    pass "a refused re-run with an older verdict under 36h: the floor is current, exit 0"
+else
+    fail "refused re-run, current (rc=$RC): $OUT"
+fi
+
+fresh
+add 2 60 finished=59 conclusion=failure
+suites 2 plan=passed scope=lost
+: >"$CASE/fail-rerun"
+: >"$CASE/fail-dispatch"
+run
+if [ "$RC" -eq 1 ] && has "was refused" && has "could not dispatch"; then
+    pass "after a refused re-run the exit status is the existing rules' own"
+else
+    fail "refused re-run, failed dispatch (rc=$RC): $OUT"
+fi
+
+fresh
+add 2 6 conclusion=failure
+: >"$CASE/fail-jobs"
+run
+if [ "$RC" -eq 1 ] && has "could not read the verdict of floor run 2" && ! posted \
+    && ! has "Last completed floor run on main"; then
+    pass "a failure run whose jobs can't be read exits 1: it is neither counted nor re-run"
+else
+    fail "verdict read failure (rc=$RC): $OUT"
+fi
+
+fresh
+add 2 60 finished=59 conclusion=failure
+suites 2 plan=passed scope=lost
+: >"$CASE/fail-issues"
+run
+if [ "$RC" -eq 1 ] && ! posted; then
+    pass "a failed issue listing exits 1 before the re-run is asked for"
+else
+    fail "issue listing before re-run (rc=$RC): $OUT"
+fi
+
+# A run being re-run is unfinished, so the completed run before it is the
+# newest completed one on the next pass. It must not be re-run as well.
+fresh
+add 1 80 finished=79 conclusion=failure
+suites 1 plan=passed scope=lost
+add 2 60 status=in_progress
+run
+if [ "$RC" -eq 0 ] && none reran dispatched && did created \
+    && has "Not asking for a re-run of floor run 1: a floor run on main is queued or running."; then
+    pass "no re-run while a floor run on main is in progress: the run before the one being re-run is left alone"
+else
+    fail "no re-run while in progress (rc=$RC, calls: $(cat "$CASE/calls")): $OUT"
+fi
+
+fresh
+add 1 20
+add 2 6 conclusion=failure
+suites 2 plan=passed scope=lost
+add 3 1 status=queued
+run
+if [ "$RC" -eq 0 ] && none reran dispatched created && has "The floor is current" \
+    && has "Not asking for a re-run of floor run 2"; then
+    pass "no re-run while a floor run on main is queued"
+else
+    fail "no re-run while queued (rc=$RC): $OUT"
+fi
+
+fresh
+add 1 20
+add 2 6 conclusion=failure
+suites 2 plan=passed scope=passed
+run
+case "$(last_line)" in *"/runs/1 (success,"*) named=1 ;; *) named="" ;; esac
+if [ "$RC" -eq 0 ] && [ -n "$named" ] && none reran dispatched created \
+    && has "Not a verdict on main: https://github.com/owner/repo/actions/runs/2"; then
+    pass "a failure run with no failed suite and none not run is neither counted nor re-run"
+else
+    fail "failure run, nothing failed or lost (rc=$RC): $OUT"
+fi
+
+# --- The workflow that runs it -------------------------------------------
+
+WORKFLOW="$SCRIPT_DIR/../.github/workflows/macos-floor-watchdog.yml"
+
+if grep -qxF "      - 'scripts/macos-floor-verdict.sh'" "$WORKFLOW" \
+    && grep -qxF "      - 'scripts/macos-floor-watchdog.sh'" "$WORKFLOW" \
+    && grep -qxF "      - '.github/workflows/macos-floor-watchdog.yml'" "$WORKFLOW"; then
+    pass "a pull request that changes only the verdict script starts the watchdog's dry run"
+else
+    fail "the workflow's pull-request paths don't list the verdict script"
+fi
+
+events=$(sed -n '/^on:$/,/^[a-z]/p' "$WORKFLOW" | grep -E '^  [a-z_]+:' | tr -d ' \n')
+perms=$(sed -n '/^    permissions:$/,/^    steps:$/p' "$WORKFLOW" | grep -E '^      [a-z-]+: ' | tr -d ' \n')
+if [ "$events" = "schedule:push:workflow_dispatch:pull_request:" ] \
+    && [ "$perms" = "actions:writeissues:write" ] \
+    && grep -qxF "permissions: {}" "$WORKFLOW" \
+    && grep -qxF "  group: \${{ github.workflow }}-\${{ github.event_name == 'pull_request' && github.ref || 'main' }}" "$WORKFLOW" \
+    && grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" "$WORKFLOW"; then
+    pass "the workflow keeps its four events, its job permissions and its concurrency block"
+else
+    fail "the workflow's events ($events), permissions ($perms) or concurrency block changed"
 fi
 
 echo ""

@@ -9,8 +9,10 @@ name: macOS floor
 # paths, so this run is their suites' only floor read on main (shirabe#1085).
 # This runs every macOS floor suite against main once a day, and against any ref
 # when dispatched; the release procedure dispatches it on the commit a release
-# is cut from (.claude/shirabe-extensions/release.md). A red run files an
-# issue, or comments on the open one, so nobody has to watch Actions to see it.
+# is cut from (.claude/shirabe-extensions/release.md). A run with a failed
+# suite files an issue, or comments on the open one, so nobody has to watch
+# Actions to see it; a run that only lost jobs to missing runners writes
+# nothing.
 # GitHub fires the schedule late and can drop it, so macos-floor-watchdog.yml
 # files an issue for a day with no completed run and dispatches one in its
 # place (shirabe#993).
@@ -31,9 +33,12 @@ name: macOS floor
 # github.run_id, so their groups would collide and GitHub would cancel all but
 # one pending run.
 
-# The ref is in the run's name so a dispatcher can find its own run, and
-# scripts/macos-floor-watchdog.sh takes a run named "macOS floor on main" as
-# the floor's verdict on main; change the two together.
+# The ref is in the run's name so a dispatcher can find its own run. Two
+# scripts find a run by this title: scripts/macos-floor-watchdog.sh takes a
+# run named "macOS floor on main" as the floor's verdict on main, and
+# scripts/release-floor-check.sh takes "macOS floor on <full sha>" as the
+# floor's run on a release commit. Change all three together;
+# scripts/macos-floor-verdict_test.sh fails when they differ.
 run-name: macOS floor on ${{ inputs.ref || github.ref_name }}
 
 on:
@@ -65,7 +70,7 @@ env:
 jobs:
   suites:
     runs-on: ubuntu-latest
-    # yq is pinned, as in check-macos-floor-legs.yml, so the image moving to
+    # yq is pinned, as in .github/actions/setup-suites, so the image moving to
     # another yq can't change which suites the list finds.
     env:
       YQ_VERSION: v4.47.1
@@ -106,7 +111,7 @@ jobs:
 
   floor:
     needs: suites
-    # The report job finds the suites that failed by this prefix.
+    # scripts/macos-floor-verdict.sh finds the suite jobs by this prefix.
     name: 'macOS floor: ${{ matrix.suite }}'
     strategy:
       fail-fast: false
@@ -115,6 +120,11 @@ jobs:
       matrix:
         suite: ${{ fromJSON(needs.suites.outputs.suites) }}
     runs-on: macos-latest
+    # The slowest suite takes 57 minutes at worst; without this a hung suite
+    # would hold a runner for the 360-minute default. A suite stopped here
+    # counts as failed: scripts/macos-floor-verdict.sh reads the same 90
+    # minutes, so change the two together.
+    timeout-minutes: 90
     steps:
       # Full history for every suite: rule-registry's own checkout asks for it.
       - uses: actions/checkout@v4
@@ -164,7 +174,7 @@ jobs:
 
       - name: Install tsuku
         if: matrix.suite == 'preflight'
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
 
       - name: Install koto
         if: matrix.suite == 'preflight'
@@ -186,7 +196,7 @@ jobs:
       # and skill-gate's script cases attach templates with it.
       - name: Install tsuku (check-skill, skill-gate)
         if: matrix.suite == 'check-skill' || matrix.suite == 'skill-gate'
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@cca2c040f9b40705df23e9f9f1f0fae557a6113e  # installs tsuku 0.15.2
+        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
 
       - name: Install koto (check-skill, skill-gate)
         if: matrix.suite == 'check-skill' || matrix.suite == 'skill-gate'
@@ -223,9 +233,14 @@ jobs:
           SUITE: ${{ matrix.suite }}
         run: scripts/check-bash-floor.sh --backend system "$SUITE"
 
-  # A red run files an issue under TRACKING_TITLE, or comments on the open one,
-  # with the run, the commit and the suites that failed. Closing it is left to
-  # whoever fixes the floor.
+  # A run with a failed suite files an issue under TRACKING_TITLE, or comments
+  # on the open one, with the run, the commit and the suites that failed.
+  # Closing it is left to whoever fixes the floor. A job that never got a
+  # runner is not a failed suite: scripts/macos-floor-report.sh writes nothing
+  # for a run whose only fault is suites that were not run, and lists them
+  # apart when a suite did fail. The rule for a suite's result is
+  # scripts/macos-floor-verdict.sh's, and scripts/macos-floor-verdict_test.sh
+  # pins it and this step.
   report:
     needs: [suites, floor]
     if: always() && (needs.suites.result != 'success' || needs.floor.result != 'success')
@@ -234,38 +249,18 @@ jobs:
       actions: read
       issues: write
     steps:
+      # The workflow's own commit, not the ref the suites ran on, so the
+      # report script is the one this workflow was written with. The checkout
+      # needs no contents permission because the repository is public; a
+      # private copy would need contents: read.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
       - name: File or update the tracking issue
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_REF: ${{ inputs.ref || github.ref_name }}
           RUN_SHA: ${{ needs.suites.outputs.sha }}
           SUITES_RESULT: ${{ needs.suites.result }}
-        run: |
-          set -euo pipefail
-          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          failed=$(gh api --paginate \
-            "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
-            --jq '.jobs[] | select(.name | startswith("macOS floor: ")) | select(.conclusion != "success")
-              | "- `" + (.name | ltrimstr("macOS floor: ")) + "`: " + (.conclusion // "unfinished")')
-          if [ -z "$failed" ]; then
-            # A ref older than scripts/check-macos-floor-setup.sh lands here too.
-            failed="- no suite ran: listing the suites ended $SUITES_RESULT (see the suites job's log)"
-          fi
-          body="$RUNNER_TEMP/body.md"
-          {
-            printf 'The macOS floor run on `%s` (%s, %s) is red: %s\n\n' \
-              "$RUN_REF" "${RUN_SHA:-commit unresolved}" "$GITHUB_EVENT_NAME" "$run_url"
-            printf 'Suites that did not pass:\n\n%s\n\n' "$failed"
-            printf 'Pull requests merge without waiting for their macOS legs, so this run is where a break on the bash 3.2 floor shows up. '
-            printf 'Rerun a suite locally with `scripts/check-bash-floor.sh <suite>`.\n'
-          } >"$body"
-          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
-            --search "\"$TRACKING_TITLE\" in:title" --json number,title \
-            | jq -r --arg t "$TRACKING_TITLE" '[.[] | select(.title == $t)][0].number // empty')
-          if [ -n "$number" ]; then
-            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body-file "$body"
-            echo "Commented on #$number"
-          else
-            printf '\nLater red runs comment here while this issue is open.\n' >>"$body"
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TRACKING_TITLE" --body-file "$body"
-          fi
+        run: scripts/macos-floor-report.sh

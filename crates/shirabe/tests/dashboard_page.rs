@@ -92,7 +92,31 @@ fn documents() -> Vec<(String, Vec<u8>)> {
         .output()
         .unwrap();
     out.push(("store_unreadable".into(), o.stdout));
+    out.extend(public_documents());
     out
+}
+
+/// `--public --json` through the binary.
+fn public(store: &Store, name: &str) -> Vec<u8> {
+    store
+        .run(&["dashboard", "--session", name, "--json", "--public"])
+        .stdout
+}
+
+/// The `--public` documents: a session shown whole, a session with its
+/// dispatcher and verified head withheld, and the `unknown_name` a session
+/// that isn't public reads as.
+fn public_documents() -> Vec<(String, Vec<u8>)> {
+    let store = Store::new(Variant::Local);
+    public_fixture(&store);
+    vec![
+        ("public execute-demo".into(), public(&store, WORKER)),
+        ("public withheld".into(), public(&store, WITHHELD)),
+        (
+            "public unknown_name".into(),
+            public(&store, "execute-private"),
+        ),
+    ]
 }
 
 #[test]
@@ -336,6 +360,9 @@ fn emitted_keys_follow_the_page_tables_at_every_level_and_every_key_path_is_on_t
         "execute-demo.session.pull_requests.value[].merged.absent",
         "execute-malformed.session.template.unreadable",
         "usage.message",
+        "public withheld.session.dispatcher.recorded_at",
+        "public withheld.session.pull_requests.value[].verified_head.source",
+        "public unknown_name.visibility",
     ] {
         assert!(walk.paths.contains(path), "the walk missed {path}");
     }
@@ -366,6 +393,28 @@ fn each_kind_matches_its_golden_once_read_at_and_change_token_are_masked() {
         .unwrap();
     let unreadable = String::from_utf8(o.stdout).unwrap();
     assert_eq!(masked(&unreadable), golden("error-store_unreadable.json"));
+}
+
+#[test]
+fn each_public_document_matches_its_golden_once_read_at_and_change_token_are_masked() {
+    let store = Store::new(Variant::Local);
+    public_fixture(&store);
+    let text = |name: &str| String::from_utf8(public(&store, name)).unwrap();
+    assert_eq!(
+        masked(&text(WORKER)),
+        golden("session-public-execute-demo.json")
+    );
+    assert_eq!(
+        masked(&text(WITHHELD)),
+        golden("session-public-withheld.json")
+    );
+    for name in ["execute-private", "execute-other", MISSING] {
+        assert_eq!(
+            masked(&text(name)),
+            golden("error-public-unknown_name.json"),
+            "{name}"
+        );
+    }
 }
 
 #[test]

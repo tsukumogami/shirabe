@@ -770,6 +770,92 @@ else
 fi
 g checkout -q -B work "$BASE"
 
+echo "== --only: one entry of the list =="
+# The change is committed before the list is rewritten, so the list itself is
+# not a changed path and path skipping stays on.
+change other.txt
+cat > "$LIST" <<EOF
+docs | pr | docs/** | - | touch "$MARKS/docs"
+src | push | src/*.sh | - | touch "$MARKS/src"
+late | pr | docs/** | ready-only | touch "$MARKS/late"
+any | pr | * | - | touch "$MARKS/any"
+EOF
+# only <name> [VAR=value]...: the runner on $LIST with --only <name>.
+only() {
+    local name=$1
+    shift
+    rm -f "$MARKS"/*
+    env "$@" bash "$RUNNER" --list "$LIST" --only "$name" >"$T/out" 2>&1
+    RC=$?
+}
+run_list SUITE_BASE="$BASE" SUITE_EVENT=pr
+if [ $RC -eq 0 ] && [ "$(result docs)" = skipped ]; then
+    ok "without --only the docs entry is skipped on this change"
+else
+    bad "without --only the docs entry is skipped on this change" "exit $RC; ran: $(marks); $(cat "$T/out")"
+fi
+only docs SUITE_BASE="$BASE" SUITE_EVENT=pr
+if [ $RC -eq 0 ] && [ "$(marks)" = "docs " ] && [ "$(result docs)" = passed ] && [ "$(rows "$T/out" | wc -l | tr -d ' ')" = 1 ]; then
+    ok "--only runs exactly the named entry, though no changed path reaches it"
+else
+    bad "--only runs exactly the named entry, though no changed path reaches it" "exit $RC; ran: $(marks); $(cat "$T/out")"
+fi
+only src SUITE_EVENT=pr
+if [ $RC -eq 0 ] && [ "$(marks)" = "src " ]; then
+    ok "--only runs the named entry whatever its events"
+else
+    bad "--only runs the named entry whatever its events" "exit $RC; ran: $(marks); $(cat "$T/out")"
+fi
+only late SUITE_SLICE=2/2
+if [ $RC -eq 0 ] && [ "$(marks)" = "late " ]; then
+    ok "--only runs a ready-only entry, and takes no slice"
+else
+    bad "--only runs a ready-only entry, and takes no slice" "exit $RC; ran: $(marks); $(cat "$T/out")"
+fi
+only nope
+if [ $RC -eq 2 ] && [ -z "$(marks)" ] && grep -q "t.list has no entry named nope" "$T/out"; then
+    ok "--only with an unknown name exits 2, naming the list and the name, and runs nothing"
+else
+    bad "--only with an unknown name exits 2, naming the list and the name, and runs nothing" "exit $RC; ran: $(marks); $(cat "$T/out")"
+fi
+rm -f "$MARKS"/*
+env bash "$RUNNER" --list "$LIST" --only docs --report-not-run >"$T/out" 2>&1
+RC=$?
+if [ $RC -eq 1 ] && [ -z "$(marks)" ] && [ "$(rows "$T/out" | cut -f1,2 | tr '\t\n' '= ')" = "docs=not run " ]; then
+    ok "--only with --report-not-run reports just that entry as not run"
+else
+    bad "--only with --report-not-run reports just that entry as not run" "exit $RC; ran: $(marks); $(cat "$T/out")"
+fi
+printf 'docs | pr | * | - | touch "%s/docs"\nbroken line\n' "$MARKS" > "$LIST"
+only docs
+if [ $RC -eq 2 ] && [ -z "$(marks)" ] && grep -q "t.list:2: " "$T/out"; then
+    ok "--only still refuses a malformed line elsewhere in the list"
+else
+    bad "--only still refuses a malformed line elsewhere in the list" "exit $RC; ran: $(marks); $(cat "$T/out")"
+fi
+printf 'docs | pr | * | - | touch "%s/docs"\nx | pr | * | - | true\nx | push | * | - | true\n' "$MARKS" > "$LIST"
+only docs
+if [ $RC -eq 2 ] && [ -z "$(marks)" ]; then
+    ok "--only still refuses a repeated name elsewhere in the list"
+else
+    bad "--only still refuses a repeated name elsewhere in the list" "exit $RC; ran: $(marks); $(cat "$T/out")"
+fi
+printf 'docs | pr | * | - | touch "%s/docs"\n' "$MARKS" > "$LIST"
+rm -f "$MARKS"/*
+env bash "$RUNNER" --list "$LIST" --only >"$T/out" 2>&1
+RC=$?
+[ $RC -eq 2 ] && [ -z "$(marks)" ] && ok "--only with no name exits 2" || bad "--only with no name exits 2" "exit $RC; $(cat "$T/out")"
+env bash "$RUNNER" --list "$LIST" --only docs --only docs >"$T/out" 2>&1
+RC=$?
+[ $RC -eq 2 ] && [ -z "$(marks)" ] && ok "--only given twice exits 2" || bad "--only given twice exits 2" "exit $RC; $(cat "$T/out")"
+env bash "$RUNNER" --only docs >"$T/out" 2>&1
+RC=$?
+[ $RC -eq 2 ] && [ -z "$(marks)" ] && grep -q '^usage:' "$T/out" && ok "--only without --list is a usage error" || bad "--only without --list is a usage error" "exit $RC; $(cat "$T/out")"
+env bash "$RUNNER" "$T/no-such-suite.sh" --only docs >"$T/out" 2>&1
+RC=$?
+[ $RC -eq 2 ] && grep -q '^usage:' "$T/out" && ok "--only after named suites is a usage error" || bad "--only after named suites is a usage error" "exit $RC; $(cat "$T/out")"
+g checkout -q -f -B work "$BASE"
+
 echo "== the positional form =="
 mkdir -p "$T/suites"
 printf '#!/usr/bin/env bash\necho "one ran"\n' > "$T/suites/one.sh"
