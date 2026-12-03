@@ -18,9 +18,9 @@ name: Cancel a closed pull request's macOS runs
 # --workflows lists, the same parse that gives macos-floor.yml its suites, so
 # a new floor workflow is covered without an edit here. The guards (only
 # pull_request runs of this PR's branch and commits created before it closed,
-# never main, never macos-floor.yml, never another PR's run, never this run)
-# are in
-# scripts/cancel-closed-pr-runs.sh, and its harness pins each one.
+# never main, never macos-floor.yml, never another PR's run, never this run,
+# and nothing at all when the PR is open again by the time the job starts)
+# are in scripts/cancel-closed-pr-runs.sh, and its harness pins each one.
 #
 # pull_request, not pull_request_target: a fork PR's token is read-only, so
 # its runs can't be cancelled from here, and the script skips a fork with a
@@ -60,7 +60,9 @@ jobs:
     permissions:
       actions: write
       contents: read
-      # The PR's commits, which the script matches each run's head against.
+      # The PR's commits, which the script matches each run's head against,
+      # and the PR's state when the job starts, so a PR reopened since the
+      # close has nothing cancelled.
       pull-requests: read
     # yq is pinned, as in macos-floor.yml, so the image moving to another yq
     # can't change which workflows the list finds.
@@ -94,7 +96,8 @@ jobs:
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           # Only runs created before this moment are the closed PR's; a PR
-          # reopened at once starts runs of its own after it.
+          # reopened at once starts runs of its own after it, and they are
+          # never cancelled, even if the PR has been closed again since.
           PR_CLOSED_AT: ${{ github.event.pull_request.closed_at }}
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
