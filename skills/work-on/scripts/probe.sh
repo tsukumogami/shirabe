@@ -326,18 +326,31 @@ with_limit() {
     "$@" </dev/null >"$out" 2>/dev/null &
     pid=$!
     (
-        # Order matters: the trap goes before the mark, since the mark is what lets the TERM through.
+        # Order matters: both traps go in before the mark, since the mark is what lets the TERM through.
+        # The watchdog's own TERM trap stops its sleep, which runs in the background so the trap can
+        # run at once: a foreground sleep would outlive the TERM, one stray sleep per call. A TERM that
+        # lands before `sp` is set only records the stop, and wd_nap acts on it after the fork. The
+        # sleep gets KILL, since until it execs it would run this TERM trap and drop a TERM.
         trap - EXIT
+        sp="" stop=""
+        trap 'trap "" TERM; stop=1; if [ -n "$sp" ]; then kill -KILL "$sp" 2>/dev/null; wait "$sp" 2>/dev/null; exit 0; fi' TERM
+        wd_nap() {
+            sleep 1 &
+            sp=$!
+            if [ -n "$stop" ]; then kill -KILL "$sp" 2>/dev/null; wait "$sp" 2>/dev/null; exit 0; fi
+            wait "$sp" 2>/dev/null
+            sp=""
+        }
         : >"$mark.ready"
         i=0
         while [ $i -lt "$secs" ]; do
-            sleep 1
+            wd_nap
             kill -0 "$pid" 2>/dev/null || exit 0
             i=$((i + 1))
         done
         : >"$mark"
         kill -TERM "$pid" 2>/dev/null
-        sleep 1
+        wd_nap
         kill -KILL "$pid" 2>/dev/null
         exit 0
     ) </dev/null >/dev/null 2>&1 &

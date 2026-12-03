@@ -742,6 +742,17 @@ wait $WLP
 check "with_limit, $((WL_CALLERS * WL_CALLS)) calls from $WL_CALLERS callers at once: no caller's directory removed by a child" \
     "$(cat "$WL"/lost.* | awk '{ s += $1 } END { print s + 0 }')/$(ls "$WL"/lost.* | wc -l | tr -d ' ')" "0/$WL_CALLERS"
 
+# Stopping the watchdog stops its sleep too. A sleep left behind outlives the
+# call by up to a second, so a burst of quick calls piles up hundreds of them.
+# A sleep on PATH records each pid; none may still run once the call is back.
+WS="$T/sl"; mkdir -p "$WS/bin"
+printf '#!/bin/sh\necho $$ >> "%s/pids"\nexec %s "$@"\n' "$WS" "$(command -v sleep)" > "$WS/bin/sleep"
+chmod +x "$WS/bin/sleep"
+( PATH="$WS/bin:$PATH"; . "$SUT"; i=0; while [ $i -lt 20 ]; do with_limit 5 "$WS/out" true; i=$((i + 1)); done ) 2>/dev/null
+left=0
+for p in $(cat "$WS/pids" 2>/dev/null); do kill -0 "$p" 2>/dev/null && left=$((left + 1)); done
+check "with_limit, 20 quick calls: no watchdog sleep still running after the call returns" "$left" "0"
+
 # The matching and the stderr discipline, read from the source.
 grep -q 'grep -F -i -q -e "$LEAK_VALUE"' "$SUT" && pass "the leak gates match with grep -F -i -e" \
     || fail "the leak gates don't match as a case-insensitive fixed string"
