@@ -833,7 +833,10 @@ working directory, and runs the argv word for word. A macOS job counts as a Linu
 hosted CI is what the merge rests on, so a job covers a command, or a unit, on whichever OS
 the pull request runs it. A job a pull request skips does not, whatever it
 runs on the default branch: a job whose `if` is anything else, `always()` included, is no
-twin, so its command runs here as well as there. Nor does a job or step marked
+twin, so its command runs here as well as there. The same holds for every job it `needs:`,
+followed through their own `needs:`: GitHub skips a job whose needed job was skipped, so a
+need behind any other `if` (a label, an actor or a draft check), or one the workflow
+doesn't define, makes the job no twin. Nor does a job or step marked
 `continue-on-error` (anything but `false`): its failure fails no check. A command with no
 inferred twin at the head runs here rather than holding the run. The lookup only ever finds fewer
 jobs than run, so a doubt costs a local run, never a skipped check. Without mikefarah yq v4
@@ -950,9 +953,9 @@ judged on those checks alone.
 An inferred twin (see [Placement](#placement)) adds the same kind of `*` line for its
 workflow: the plan knows the job's id, not the name GitHub reports its check under (a job's
 `name:` or matrix changes it), so every check of that workflow is waited on. The job has no
-`if:` but the pull-request event comparison, and its workflow's filters admit the change, so
-it runs; a job it `needs:`
-that fails is a failed check of the same workflow and holds the run.
+`if:` but the pull-request event comparison, nor does any job it `needs:`, and its
+workflow's filters admit the change, so it runs; a job it `needs:` that fails is a failed
+check of the same workflow and holds the run.
 
 A reusable workflow reports under its caller: its jobs are the caller's checks and its runs
 carry the caller's path. An edited reusable file has no run or check of its own, so it is

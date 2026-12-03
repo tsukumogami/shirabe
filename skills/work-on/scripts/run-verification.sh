@@ -50,6 +50,9 @@
 #          without one. A selected `unattended: false` command: `attended`,
 #          and nothing is started.
 #       5b. In a fix round, carry what the run it follows passed (below).
+#       5c. Under this head's hosted-ci plan with placements, start only the
+#          commands placed local_only; the hosted ones run on their twins
+#          (start_placed).
 #       6. A lock naming a live supervisor for this head: exit 0. A lock
 #          whose process is gone is removed.
 #       7. Start the supervisor held, in its own process group (job control,
@@ -221,7 +224,9 @@
 #       "job": "<workflow file>/<job>" or null, "reason"}, with "twin":
 #       "declared|inferred" on a hosted or unit one and the "argvs" an
 #       inferred one was found by. A twins resolution's reason is `hosted twins
-#       cover every selected command`. Without koto on PATH it resolves to
+#       cover every selected command` when nothing is left here, and `hosted
+#       jobs run <n> of <m> started commands; the local-only ones run here:
+#       <ids>` when some are placed local_only. Without koto on PATH it resolves to
 #       local and records nothing. Exit 2: usage, a koto read or write that
 #       failed, or no HEAD or merge-base; the template sends that, like exit
 #       3, to verification_deferred, whose --deferral records it as hosted.

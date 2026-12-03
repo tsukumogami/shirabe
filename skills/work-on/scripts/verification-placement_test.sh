@@ -243,7 +243,36 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: scripts/twin.sh
-        continue-on-error: true'
+        continue-on-error: true
+  not-draft:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ready
+  gated:
+    needs: not-draft
+    runs-on: ubuntu-latest
+    steps:
+      - run: scripts/gated.sh
+  deep:
+    needs: [gated]
+    runs-on: ubuntu-latest
+    steps:
+      - run: scripts/deep.sh
+  orphan:
+    needs: [nowhere]
+    runs-on: ubuntu-latest
+    steps:
+      - run: scripts/orphan.sh
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo setup
+  after:
+    needs: [setup]
+    runs-on: ubuntu-latest
+    steps:
+      - run: scripts/after.sh'
 FILTERED_YML='name: Filtered
 on:
   pull_request:
@@ -265,14 +294,19 @@ PL_MAP=$(jq -cn '{schema: "shirabe-verification-map/v1",
         lo: {run: ["scripts/lo.sh"], local_only: true},
         mac: {run: ["scripts/mac.sh"]},
         twin: {run: ["scripts/twin.sh"]},
-        filtered: {run: ["scripts/filtered.sh"]}},
+        filtered: {run: ["scripts/filtered.sh"]},
+        gated: {run: ["scripts/gated.sh"]},
+        deep: {run: ["scripts/deep.sh"]},
+        orphan: {run: ["scripts/orphan.sh"]},
+        after: {run: ["scripts/after.sh"]}},
     entries: [{paths: ["a/**"], commands: ["unit-a"]},
               {paths: ["b/**"], commands: ["named-b"]},
               {paths: ["s/**"], commands: ["spread"]},
               {paths: ["lo/**"], commands: ["lo"]},
               {paths: ["mac/**"], commands: ["mac"]},
               {paths: ["twin/**"], commands: ["twin"]},
-              {paths: ["f/**"], commands: ["filtered"]}]}')
+              {paths: ["f/**"], commands: ["filtered"]},
+              {paths: ["needs/**"], commands: ["gated", "deep", "orphan", "after"]}]}')
 
 echo "--- coverage units"
 mkrepo pl "$PL_MAP" "ci.yml=$CI_YML" "filtered.yml=$FILTERED_YML"
@@ -338,16 +372,29 @@ eq "mac and filtered: mac is hosted on the macOS job, filtered local_only" \
 
 echo "--- jobs a pull request skips or may skip, then a Linux one it runs"
 # Four jobs run scripts/twin.sh: a macOS job whose if: keeps it off pull
-# requests, an ubuntu job under if: always(), an if the lookup does not
-# read, and two whose job or step is continue-on-error, so a failure there
-# fails no check. None is a twin, so twin stays here. Once main gains an ubuntu job
-# whose if: is the pull_request event, that job is its twin.
+# requests; an ubuntu job under if: always(), an if the lookup reads as no
+# twin; and two whose job or step is continue-on-error, so a failure there
+# fails no check. None is a twin, so twin stays here. Once main gains an
+# ubuntu job whose if: is the pull_request event, that job is its twin.
 git checkout -q -B mac-if main
 change twin/x.txt
 plan mac-if
-eq "macOS job skipped on a pull request: --plan exits 1 (local)" 1 "$RC"
-eq "macOS job skipped on a pull request: twin is local_only" '[{"check":"twin","place":"local_only","job":null}]' "$(placed)"
-has "macOS job skipped on a pull request: the reason names it" "no hosted twin, declared or inferred, for: twin" "$OUT"
+eq "four jobs a pull request skips or may skip: --plan exits 1 (local)" 1 "$RC"
+eq "four jobs a pull request skips or may skip: twin is local_only" '[{"check":"twin","place":"local_only","job":null}]' "$(placed)"
+has "four jobs a pull request skips or may skip: the reason names it" "no hosted twin, declared or inferred, for: twin" "$OUT"
+
+echo "--- jobs behind needs:"
+# gated needs not-draft, whose if: is not the plain pull_request comparison,
+# and GitHub skips a job whose needed job was skipped, so gated is no twin;
+# deep needs gated, so it is none either; orphan needs a job the workflow
+# doesn't define. after needs setup, which has no if:, so after is a twin.
+git checkout -q -B needs main
+change needs/x.txt
+plan needs
+eq "needs: --plan exits 1 (three run here)" 1 "$RC"
+eq "needs: only after, whose need a pull request runs, is hosted" \
+    '[{"check":"after","place":"hosted","job":".github/workflows/ci.yml/after"},{"check":"deep","place":"local_only","job":null},{"check":"gated","place":"local_only","job":null},{"check":"orphan","place":"local_only","job":null}]' \
+    "$(recq '[.placements[] | {check, place, job}] | sort_by(.check) | tojson')"
 git checkout -q -B linux-twin main
 printf "  linux:\n    if: github.event_name == 'pull_request'\n    runs-on: ubuntu-latest\n    steps:\n      - run: scripts/twin.sh\n" >> .github/workflows/ci.yml
 git commit -q -am "an ubuntu job runs twin.sh"

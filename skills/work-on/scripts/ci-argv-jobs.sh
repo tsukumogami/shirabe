@@ -23,7 +23,11 @@
 #   - the job has no `if`, or one that is exactly
 #     `github.event_name == 'pull_request'` (any other `if`, even one a pull
 #     request passes, such as `always()`, is read as no twin: a later reading
-#     can admit more), has no `continue-on-error` other than `false` (a
+#     can admit more), and every job it `needs`, followed through their own
+#     `needs`, has such an `if` too (GitHub skips a job whose needed job was
+#     skipped, so a need gated on a label, an actor or a draft keeps the job
+#     off the pull request; a need the workflow doesn't define is read the
+#     same way), has no `continue-on-error` other than `false` (a
 #     job whose failure doesn't fail the check covers nothing), calls no
 #     reusable workflow, sets no working
 #     directory, and a pull request runs it on Linux or macOS: the reader's
@@ -120,6 +124,14 @@ def step_on($os):
 # the comparison of github.event_name with the pull_request string (either
 # order, inside an expression or not).
 def job_pr_if: . == null or (type == "string" and test("^\\s*(\\$\\{\\{\\s*)?(github\\.event_name\\s*==\\s*\u0027pull_request\u0027|\u0027pull_request\u0027\\s*==\\s*github\\.event_name)\\s*(\\}\\}\\s*)?$"));
+# Every job the named one needs, followed through their own needs, is one a
+# pull request runs by its if: GitHub skips a job whose needed job was
+# skipped, so a need behind any other if keeps the job off the pull request.
+# A need the workflow does not define, or a cycle, is read the same way.
+def needs_run($doc; $name; $seen):
+  ($doc.jobs[$name].needs | list) | all(.[]; . as $n
+    | ($seen | index([$n])) == null and ($doc.jobs[$n] | type) == "object"
+      and ($doc.jobs[$n].if | job_pr_if) and needs_run($doc; $n; $seen + [$n]));
 # A failure that fails the check: no continue-on-error, or one that is false.
 def fails_check: . == null or . == false;
 def step_argv:
@@ -136,6 +148,7 @@ def step_argv:
    | select($j.pr_started == true and $j.uses == null and ($j.if | job_pr_if) and ($j.workdir | not))
    | select($doc | reaches($changed; $base))
    | select($doc.jobs[$j.job]["continue-on-error"] | fails_check)
+   | select(needs_run($doc; $j.job; [$j.job]))
    | pr_oses($j; $doc) as $os
    | select($os | length > 0)
    | {workflow: $j.workflow, job: $j.job,
