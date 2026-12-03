@@ -1258,7 +1258,7 @@ The run's setup
 
 - [ ] The versions in use are released ones: `koto --version` and the installed shirabe plugin version on every host in the run are at or above the releases that carry steps 1 to 6 and steps 7 to 13, and the record states both versions.
 - [ ] The chain is three sessions deep on real work: `koto session origin` for the worker names the manager, and for the manager names the director, and the work each does is a unit the organization would have run anyway, named in the record by its pull request or issue.
-- [ ] The solo worker is unattended and has no coordinator: `koto session origin` for it reports none, and it was started by a brief and not by a typed prompt.
+- [ ] The solo worker is unattended and has no coordinator above it for its questions: `koto session origin` for it names the session that launched it (a session started from another session's environment always records that session as its dispatcher, so it never reads none), no question it raises is addressed to that session, and it was started by a brief and not by a typed prompt.
 
 The five events, each shown from the record and not from a session's account of it
 
