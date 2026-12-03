@@ -11,6 +11,12 @@
 //! `tests/fixtures/`. The hook must skip it under a `tests/fixtures/`
 //! directory, as CI's document validation does, and still refuse the same
 //! file anywhere else.
+//!
+//! The hook is a bash script that git runs with the host's bash, so these
+//! tests check it on the platform they run on. Their names start with
+//! `host_shell_`, which `cargo test -- host_shell_` selects and
+//! `cargo test -- --skip host_shell_` leaves out; every other test's result
+//! doesn't depend on whether it runs on Linux or macOS.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -193,7 +199,7 @@ fn text(out: &Output) -> String {
 }
 
 #[test]
-fn a_staged_test_fixture_commits() {
+fn host_shell_a_staged_test_fixture_commits() {
     let repo = Repo::new();
     repo.install_hook();
     repo.write(FIXTURE_REPO_PATH, INVALID_ROADMAP);
@@ -208,7 +214,7 @@ fn a_staged_test_fixture_commits() {
 }
 
 #[test]
-fn a_merge_bringing_in_a_test_fixture_commits() {
+fn host_shell_a_merge_bringing_in_a_test_fixture_commits() {
     let repo = Repo::new();
     repo.ok(&["checkout", "-q", "-b", "feature"]);
     repo.write("notes.txt", "feature work\n");
@@ -236,7 +242,7 @@ fn a_merge_bringing_in_a_test_fixture_commits() {
 }
 
 #[test]
-fn the_same_roadmap_outside_test_fixtures_is_refused() {
+fn host_shell_the_same_roadmap_outside_test_fixtures_is_refused() {
     let repo = Repo::new();
     repo.install_hook();
     let rel = "docs/roadmaps/ROADMAP-invalid-status.md";
@@ -257,7 +263,7 @@ fn the_same_roadmap_outside_test_fixtures_is_refused() {
 }
 
 #[test]
-fn a_fixture_directory_that_is_not_under_tests_is_still_validated() {
+fn host_shell_a_fixture_directory_that_is_not_under_tests_is_still_validated() {
     let repo = Repo::new();
     repo.install_hook();
     let rel = "docs/fixtures/ROADMAP-invalid-status.md";

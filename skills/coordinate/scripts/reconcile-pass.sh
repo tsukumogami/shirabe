@@ -482,9 +482,14 @@ plan() {
             | {id: $p, sub: "deferral", args: ["--repo", $rec.scope.repo, "--row-file", "\($w)/\($p).row.json", "--run-start", $work.run_start, "--chain-start", $work.chain_start], natural: 8}),
           # koto'"'"'s view of each owner question the record cites: a Decisions
           # entry raised as a question, and a standing answer not owed
-          # (shirabe#2306). One bounded history read each.
+          # (shirabe#2306). One bounded history read each. An entry escalated
+          # to a person also reads, while its question is open, the wording
+          # koto keeps for it (reconcile-check.sh escalated, shirabe#2333):
+          # two reads in turn, so twice the budget, each under half of it.
           (($rec.decisions // []) | to_entries[] | select((.value.identity // null) != null)
-            | {id: "q\(.key)", sub: "question", args: ["--identity", .value.identity], natural: 8}),
+            | if (.value.target // "") == "a person" then
+                {id: "q\(.key)", sub: "escalated", args: ["--identity", .value.identity], natural: 16}
+              else {id: "q\(.key)", sub: "question", args: ["--identity", .value.identity], natural: 8} end),
           (($rec.answers // []) | to_entries[] | select(.value.owed != true)
             | {id: "a\(.key)", sub: "question", args: ["--identity", .value.identity], natural: 8}),
           # An owner answer koto has not recorded is retried, one of the
@@ -599,6 +604,8 @@ launch() {
     budget=$nat
     [ "$left" -lt "$budget" ] && { budget=$left; clipped=1; }
     d=8; [ "$budget" -lt "$d" ] && d=$budget
+    # An escalated read is two koto reads in turn: each gets half the budget.
+    if [ "$sub" = escalated ]; then d=$((budget / 2)); [ "$d" -gt 8 ] && d=8; [ "$d" -lt 1 ] && d=1; fi
     bd=26; [ "$budget" -lt "$bd" ] && bd=$budget
     echo "reconcile-pass: launch $id at +$((READS_END - left))s with ${budget}s" >&2
     # Nothing left from an earlier launch of this read.
