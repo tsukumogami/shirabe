@@ -673,7 +673,7 @@ FORKEOF
     lost=$(cat "$FR/out"/* | grep -c .)
     [ "$lost" -eq 0 ] \
         && pass "60 runs whose ticks were TERMed right after their fork each stopped and counted all three: no tick ran the step's cleanup" \
-        || fail "$lost of 60 runs lost the step's scratch directory to a tick that ran the step's cleanup; first: $(cat "$FR/out"/* | head -n 1)"
+        || fail "$lost of 60 runs lost the step's scratch directory to a tick that ran the step's cleanup; first: $(sed -n 1p "$FR"/out/*)"
 fi
 
 echo

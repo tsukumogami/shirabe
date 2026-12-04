@@ -70,6 +70,7 @@ chmod +x "$T/bin/sleep"
 export CU_FIX="$FIX"
 koto() {
     local f="$CU_FIX/${4##*/}" l
+    [ -z "${CU_DELAY:-}" ] || "$CU_SLEEP" "$CU_DELAY"
     case "$1 $2" in
         "context exists") [ -f "$f" ] ;;
         "context get") while IFS= read -r l || [ -n "$l" ]; do printf '%s\n' "$l"; done < "$f" ;;
@@ -78,6 +79,7 @@ koto() {
     esac
 }
 export -f koto
+export CU_SLEEP="$REAL_SLEEP"
 
 PATH="$T/bin" "$BASH_BIN" -c 'command -v timeout' >/dev/null 2>&1 \
     && { echo "the test PATH still has timeout(1)" >&2; exit 2; }
@@ -86,7 +88,7 @@ caller() {
     local i=0 out
     while [ "$i" -lt "$CALLS" ]; do
         out=$(PATH="$T/bin" "$BASH_BIN" "$CHECK" s work/report.md 2>&1)
-        [ "$out" = "undecided: ok" ] || printf '%s\n' "$out" | head -n 1
+        [ "$out" = "undecided: ok" ] || printf '%s\n' "${out%%$'\n'*}"
         i=$((i + 1))
     done
 }
@@ -102,8 +104,18 @@ lost=$(cat "$T/out"/* | grep -c .)
 if [ "$lost" -eq 0 ]; then
     pass "every one of $((CALLERS * CALLS)) concurrent calls kept its scratch directory and printed undecided: ok"
 else
-    fail "$lost of $((CALLERS * CALLS)) calls lost their scratch directory to a killed watcher running the caller's EXIT trap; first: $(cat "$T/out"/* | head -n 1)"
+    fail "$lost of $((CALLERS * CALLS)) calls lost their scratch directory to a killed watcher running the caller's EXIT trap; first: $(sed -n 1p "$T"/out/*)"
 fi
+
+# The calls above stop most watchers before they fork their sleep. A koto that
+# takes 0.05s lets each watcher reach its sleep first, so these calls show the
+# sleep is stopped with the watcher.
+c=0
+while [ "$c" -lt 2 ]; do
+    CALLS=10 CU_DELAY=0.05 caller > "$T/out/slow.$c" &
+    c=$((c + 1))
+done
+wait
 
 # A stray sleep is one still running once every call has returned; the
 # watcher's sleep is $DEADLINE (10s) long, so a short pause tells a stray from
@@ -114,7 +126,9 @@ alive=0
 while read -r p; do
     kill -0 "$p" 2>/dev/null && alive=$((alive + 1))
 done < "$T/sleeps"
-if [ "$alive" -eq 0 ]; then
+if [ "$started" -lt 10 ]; then
+    fail "only $started watcher sleeps started, too few to tell whether a killed watcher stops its sleep"
+elif [ "$alive" -eq 0 ]; then
     pass "no watcher's sleep outlived it ($started sleeps started)"
 else
     fail "a killed watcher left $alive orphaned sleeps behind, of $started started"
