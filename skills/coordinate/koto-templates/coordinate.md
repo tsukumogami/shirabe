@@ -4499,7 +4499,9 @@ the pass; later passes go to the same agent. Record it as a Work row
 session to tear down, and never run the pass's commands yourself: the agent
 runs `teardown-pass.sh run --session "{{SESSION_NAME}}" --keyseal <keyseal>`,
 which reads its target from this session's sealed verdict, re-reads every
-fact, re-inventories, copies the transcript, the job's files and the
+fact, re-inventories, withdraws each open question the worker's koto sessions
+raised (in the session that raised it, the reason naming the retirement),
+copies the transcript, the job's files and the
 worker's koto sessions into the archive, runs `niwa destroy --force` on the
 one instance and `claude rm` on the one job, and confirms both are gone.
 Where your harness has no subagent tool, run that one command yourself. The
@@ -4507,6 +4509,14 @@ pass writes the unit's `cost` entry before the destroy
 (`references/unit-cost.md`), which can add up to two minutes, so when you run
 it yourself ask your shell tool for the longest timeout it allows. The
 teardown agent acts only on a verdict it is handed.
+
+A question the pass can't withdraw refuses it before anything is removed, with
+a `left <identity> ...` line per question: one whose raiser a later session
+replaced, which koto fences, or one raised outside the unit. One waiting on a
+person stays theirs to answer. One waiting on a session, this one included,
+closes only as moot, and only on the person's ruling:
+`shirabe question settle <identity> --in <session> --moot --owner-note "<their ruling>" --reason <why>`
+(`references/question-procedure.md`). Then hand the pass to the agent again.
 
 A verdict that says `removed yes` is a removed pass: the unit was torn down
 outside the pass. The agent runs the same command; the pass checks the pull
