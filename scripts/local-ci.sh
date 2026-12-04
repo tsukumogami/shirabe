@@ -111,7 +111,8 @@
 #   the runner does not know, which is kept as written and compared), its
 #   effective `env` (the map's `local_ci.env` with the unit's own over it)
 #   and `tool_pins`, the pin, the probe and, where declared, the `sha256` of
-#   each tool it names. So a commit that changes a pin or `local_ci.env`
+#   each tool it names (not its `provision` route, which changes how this
+#   run obtains the pin and nothing a hosted run starts). So a commit that changes a pin or `local_ci.env`
 #   changes every unit that uses it, a unit the commit adds included. A unit
 #   the commit removes from the map is changed too: its line says it was
 #   removed, it is not run, and the run exits 16. The
@@ -140,7 +141,9 @@
 #
 #   The map's `local_ci`, `tools` and units are read from the default
 #   branch's side of the merge. What that side doesn't have yet (a new unit,
-#   a new tool, the `local_ci` section itself) comes from the tested commit.
+#   a new tool, the `local_ci` section itself) comes from the tested commit,
+#   with one exception: a tool's `provision` route is read from the default
+#   branch's side only, and never from the tested commit's.
 #
 # Drift check:
 #   Every run in which a unit is declared first runs
@@ -170,7 +173,8 @@
 # A unit's environment:
 #   Each unit starts through `env -i` with the set local-ci/env.sh declares:
 #   CI=true; HOME, TMPDIR, XDG_CONFIG_HOME and GH_CONFIG_DIR inside the
-#   unit's own directory; a PATH of the directories of the tools the default
+#   unit's own directory; a PATH of the directories of the tools this run
+#   provisioned that the unit names, then those of the tools the default
 #   branch pins and the system directories (a tool only the tested commit
 #   adds puts no directory there, so it changes no other unit's programs; its
 #   own unit finds it only in a directory already on that path); the
@@ -196,11 +200,13 @@
 #   repository holds no hook, setting, index flag or initialised submodule
 #   of a unit outside the group.
 #
-#   The run's directory has two parts. `unit` is what a unit is given: its
+#   The run's directory has three parts. `unit` is what a unit is given: its
 #   tree, HOME and TMPDIR. `runner` is the runner's own: the repository the
 #   trees are cloned from, kept read-only, the units' logs and the tool
 #   probes' output. No unit's variables point into `runner` and no container
-#   mounts it. What the runner decides from (each unit's line for the
+#   mounts it. `provisioned` holds the tools this run provisioned, each
+#   unpacked from a copy of its download hashed for this run; a unit that
+#   names one has that tool's directory there first on its search path. What the runner decides from (each unit's line for the
 #   record, each tool's probe answer) is held in its own memory, so a file a
 #   unit writes there changes no result.
 #
@@ -217,9 +223,36 @@
 #   unit runs, and its answer is kept in the runner's memory, never in a
 #   file. A probe starts in the file system's root and not in the tree, so
 #   an argument written as a relative path names no script of the tested
-#   commit. A unit whose tool is missing or at another version is not run;
-#   nothing is installed or put in its place. The version the probe prints
-#   has to equal the pin exactly. A unit with a `container` (an image named
+#   commit. The version the probe prints has to equal the pin exactly.
+#
+#   A tool that is missing or at another version is provisioned when its
+#   pin gives a route for this machine in `provision`: a download for
+#   linux-x86_64, darwin-arm64 or darwin-x86_64 (the key is read from
+#   uname, never from LOCAL_CI_PLATFORM), or for rustc `rustup toolchain
+#   install <version> --profile minimal`, run with the rustup on the unit's
+#   search path or in CARGO_HOME/bin. A download is fetched once, over
+#   https only, into
+#   ${XDG_CACHE_HOME:-$HOME/.cache}/shirabe/local-ci/tools/<tool>-<version>-<platform>,
+#   and kept there only when its sha256 is the one the route pins, so a
+#   later run downloads nothing. Every run copies it into the throwaway
+#   directory, hashes the copy again and unpacks or installs that copy; a
+#   cached file that no longer matches is refused, not downloaded over. The
+#   provisioned copy is then probed with its directory first on the search
+#   path, and has to print exactly the pin. That directory goes first on the
+#   search path of every unit that names the tool, ahead of the host's copy,
+#   which never stands in for the pin. When the tool can't be provisioned
+#   (no route for this machine, a download that fails, a digest that
+#   differs, a provisioned copy whose probe prints another version, no
+#   rustup) the unit is not run, and its line says why. A tool with no
+#   `provision` at all is not run as it always was. Routes are read from the
+#   default branch's map only, as its units, pins and `local_ci` are: a
+#   route picks the binary that answers for a pinned tool, so one the tested
+#   commit adds or edits is not used, and until it is on the default branch
+#   the tool is not provisioned (the hosted run covers the unit). A route is
+#   not part of a unit's definition: it changes how the pin is obtained, not
+#   the pin, so a commit that changes one changes no unit.
+#
+#   A unit with a `container` (an image named
 #   by digest) runs in a disposable container from docker or podman, with the
 #   unit's own directory mounted and nothing else, not privileged, with no
 #   runtime socket, and as your user and group (--user, and under podman
@@ -240,7 +273,9 @@
 #   which figure held and where it came from.
 #   Those defaults are defined in local-ci/slots.sh. Slots and records are
 #   kept under ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/local-ci and the
-#   throwaway directory under ${XDG_CACHE_HOME:-$HOME/.cache}/shirabe/local-ci/runs,
+#   throwaway directory under ${XDG_CACHE_HOME:-$HOME/.cache}/shirabe/local-ci/runs
+#   and provisioned tools' downloads under
+#   ${XDG_CACHE_HOME:-$HOME/.cache}/shirabe/local-ci/tools,
 #   all mode 0700; a directory there that is a symbolic
 #   link or another user's is refused, and no other place is used instead.
 #   What a killed run left is removed at the next start.
@@ -251,7 +286,10 @@
 #   files there have uncommitted changes) and the free-disk threshold; the
 #   tested commit, the repository, the default branch's commit and the URL it
 #   was fetched from, the merge commit and the
-#   platform; what the drift check found; then one line per unit with its id, class, outcome (passed,
+#   platform; what the drift check found; one line per pinned tool a unit
+#   about to start names, saying whether the pin was found on the host or
+#   provisioned, from which URL (or rustup command), from a cached download
+#   or not, or why it could not be; then one line per unit with its id, class, outcome (passed,
 #   failed, not-run, not-covered), duration and, for failed, not-run and
 #   not-covered, the reason (a failed unit's is its exit status, or that it
 #   timed out or was stopped); then whether shared build output was used,
@@ -284,8 +322,13 @@
 #   `env_names` and `locale`; `min_free_gb` (the threshold, and `from`, one
 #   of default-branch, tested-commit, runner-default, working-copy);
 #   `host_tools`, the bash and git versions, null for one not on the unit's
-#   search path; `tools`, for each probed tool the pinned version, the one
-#   found and, when none was, why; `drift_check`, its `outcome` (agree,
+#   search path; `tools`, for each probed tool: `pinned`; `source`, `host`
+#   or `provisioned` when the pin was met and null when it was not; `found`,
+#   the version the units ran with (the host's when the pin was not met);
+#   `why`, why the host's probe found none; `host_found`, the version on the
+#   host; `provisioned_from`, the URL or rustup command a provisioning used,
+#   null when none was tried; `provision_cached`, true when a cached
+#   download was used; and `provision_why`, why provisioning failed; `drift_check`, its `outcome` (agree,
 #   findings, not-run, or not-needed for a run in which no unit is
 #   declared), its
 #   `findings`, the `reason` it was not run and `program_overridden`, true
@@ -325,9 +368,17 @@
 #                         the runner's scripts/check-ci-coverage.sh; it is
 #                         for tests, and the report and the record say when
 #                         it is set
+#   LOCAL_CI_PROVISION_FILE_URLS
+#                         1: a tool's provision route may be a file:// URL
+#                         as well as an https one; it is for tests
+#   LOCAL_CI_RUSTUP       the program to run as rustup for a rustup route,
+#                         in place of the one on the unit's search path or
+#                         in CARGO_HOME/bin; it is for tests
 #   XDG_CACHE_HOME        the throwaway directory is made under
 #                         $XDG_CACHE_HOME/shirabe/local-ci/runs (default
-#                         $HOME/.cache) and removed when the run ends
+#                         $HOME/.cache) and removed when the run ends;
+#                         provisioned tools' downloads are kept under
+#                         $XDG_CACHE_HOME/shirabe/local-ci/tools
 #   XDG_STATE_HOME        slots and records are kept under
 #                         $XDG_STATE_HOME/shirabe/local-ci (default
 #                         $HOME/.local/state)
@@ -347,7 +398,7 @@
 #   11 - the local head differs from the pushed head
 #   12 - the commit conflicts with the default branch
 #   13 - a unit was not run (a pinned tool is missing or at another
-#        version, a container unit has no runtime, its program can't be
+#        version and could not be provisioned, a container unit has no runtime, its program can't be
 #        started, a setup command of its own failed or could not start, its
 #        own tree, HOME and TMPDIR could not be made, or its fields or its
 #        env could not be read); also when the drift check could not be
@@ -613,11 +664,15 @@ lci_run_mark "$RUN" || { echo "local-ci: could not mark $RUN as this run's" >&2;
 # the last unit of a group, for a group's units). What the
 # runner decides from (each unit's line, each tool's probe answer) is held in
 # this shell's variables and never read back from a file a unit ran beside.
+# $RUN/provisioned holds the tools this run provisioned, each unpacked or
+# installed from a copy of its download hashed again for this run; a unit
+# that names one has its directory first on its search path.
 RUNNER_DIR="$RUN/runner"
 UNIT_DIR="$RUN/unit"
+PROVISIONED_DIR="$RUN/provisioned"
 PRISTINE="$RUNNER_DIR/pristine.git"
 TREE="$UNIT_DIR/tree"
-mkdir "$RUNNER_DIR" "$RUNNER_DIR/logs" "$RUNNER_DIR/tools" \
+mkdir "$RUNNER_DIR" "$RUNNER_DIR/logs" "$RUNNER_DIR/tools" "$PROVISIONED_DIR" \
     || { echo "local-ci: could not make the run's directories under $RUN" >&2; exit 2; }
 # One JSON line per unit, in the order the units were taken (run).
 UNIT_LINES=""
@@ -733,7 +788,14 @@ UNITS_JQ="$LCI_UNITS_DEFS_JQ"'
   # The default branch pins a tool; the tested commit adds only new names.
   | ($d | side_tools("the default branch map")) as $dtools
   | ($m | side_tools("the tested commit map")) as $mtools
-  | ($mtools + $dtools) as $tools
+  # Provision routes come from the default branch map alone: a route picks
+  # the binary that answers for a pinned tool, and a route the tested commit
+  # chose would let the commit pick what judges it. Every route of the
+  # tested commit map is dropped, for a tool the default branch pins and for
+  # one only the commit adds; with no map on the default branch there is no
+  # route at all.
+  | ($mtools | map_values(del(.provision))) as $mtools_unrouted
+  | ($mtools_unrouted + $dtools) as $tools
   # The tools whose directories go on every unit search path: the default
   # branch pins alone. A tool only the tested commit adds would put its
   # directory, and every other program in it, ahead of the system path of a
@@ -774,7 +836,8 @@ UNITS_JQ="$LCI_UNITS_DEFS_JQ"'
   | tools_pinned($units; $tools)
   | {declared: (($d != null and ($d | has("coverage"))) or ($m != null and ($m | has("coverage")))),
      schema: (if $d != null then $d.schema else $m.schema end),
-     units: $units, tools: $tools, path_tools: $path_tools, env: $env, min_free_gb: ($lc.min_free_gb // null),
+     units: $units, tools: $tools,
+     path_tools: $path_tools, env: $env, min_free_gb: ($lc.min_free_gb // null),
      min_free_from: (if ($lc.min_free_gb // null) != null then $ltoken else "runner-default" end)}
 ) catch {error: (if type == "string" then . else tostring end)}
 '
@@ -990,6 +1053,8 @@ NOT_SELECTED=$(json_in "$UNITS" "$SELECTED" | jq -cn '[inputs] as [$u, $s] | [$u
 
 TOOLS=$(json_in "$UNITS" | jq -cn '[inputs] as [$u] | $u.tools | if type == "object" then . else error("no tools") end') \
     || { echo "local-ci: could not read the tool pins" >&2; exit 2; }
+# The key of this machine's downloads in a provision route.
+TOOLS_PLATFORM=$(lci_tools_platform)
 # The tools whose directories go on a unit's search path: the default
 # branch's (see path_tools above).
 PATH_TOOLS=$(json_in "$UNITS" | jq -cn '[inputs] as [$u] | $u.path_tools | if type == "object" then . else error("no tools") end') \
@@ -1312,10 +1377,23 @@ tool_unmet() {
         $found[$t] as $a
         | if $a == null then "tool \($t): its probe was not run"
           elif ($a | type) != "object" or ($a.pinned | type) != "string" then error("not a probe answer")
-          elif $a.found == null then "tool \($t): pinned \($a.pinned), found none (\($a.why // "no reason given"))"
-          elif $a.found != $a.pinned then "tool \($t): pinned \($a.pinned), found \($a.found)"
-          else "met" end' 2>/dev/null \
+          elif ($a.source == "host" or $a.source == "provisioned") and $a.found == $a.pinned then "met"
+          else (if $a.host_found == null then "tool \($t): pinned \($a.pinned), found none (\($a.why // "no reason given"))"
+                else "tool \($t): pinned \($a.pinned), found \($a.host_found)" end)
+               + (if $a.provision_why == null then ""
+                  else ", and it could not be provisioned: \($a.provision_why)" end) end' 2>/dev/null \
         || echo "tool $1: its probe answer could not be read"
+}
+
+# tool_dir <tool>: prints the directory the tool was provisioned into, which
+# goes first on the search path of a unit that names it, or nothing for a
+# tool found on the host.
+tool_dir() {
+    # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
+    jq -rn --argjson found "$TOOLS_FOUND" --arg t "$1" '
+        $found[$t] as $a
+        | if ($a | type) == "object" and $a.source == "provisioned" and ($a.dir | type) == "string" then $a.dir
+          else "" end' 2>/dev/null
 }
 
 # probe_tools: probes every tool a unit this run would start names, once,
@@ -1325,10 +1403,15 @@ tool_unmet() {
 # environment, with a HOME and TMPDIR of their own, and start in the file
 # system's root and not in the tree: a probe's argument written as a relative
 # path (`bash ci/version.sh`) then names no script of the tested commit,
-# which could print any version.
+# which could print any version. A tool that is missing or at another
+# version is provisioned by its route for this machine (lci_tools_provision)
+# and probed again with the provisioned directory first on the search path;
+# each answer says whether the pin was found on the host or provisioned, and
+# from where, and the report prints one line per tool saying so.
 TOOLS_FOUND='{}'
 probe_tools() {
-    local names tool
+    local names tool pinned host_found host_why source found from cached pwhy dir e how
+    local penv
     # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
     names=$(json_in "$SELECTED" | jq -rn --arg platform "$PLATFORM" '
         [inputs] as [$s]
@@ -1350,10 +1433,66 @@ probe_tools() {
         lci_tools_probe "$TOOLS" "$tool" "$RUNNER_DIR/tools" / "$LCI_ENV_PATH" "${RUN_ENV[@]}"
         # The answer is taken from the probe's own variables, here, and kept
         # in this shell: no file stands between a probe and its answer.
+        pinned=$LCI_TOOL_PINNED
+        host_found=$LCI_TOOL_FOUND
+        host_why=$LCI_TOOL_WHY
+        source=""; found=$host_found; from=""; cached=""; pwhy=""; dir=""
+        if [ -n "$host_found" ] && [ "$host_found" = "$pinned" ]; then
+            source=host
+            echo "local-ci: tool $tool $pinned: found on the host"
+        elif [ -n "$pinned" ]; then
+            # Missing or at another version: the pinned version is obtained
+            # by the tool's route for this machine, and the copy obtained is
+            # probed in its turn, with its directory first on the search
+            # path, as a unit naming the tool will have it. Only an answer
+            # equal to the pin counts; the host's copy never stands in.
+            if lci_tools_provision "$TOOLS" "$tool" "$TOOLS_PLATFORM" "$CACHE" "$PROVISIONED_DIR" \
+                    "$RUNNER_DIR/tools/$tool.provision.log" "$LCI_ENV_PATH" "${RUN_ENV[@]}"; then
+                penv=()
+                for e in "${RUN_ENV[@]}"; do
+                    case "$e" in
+                        PATH=*) penv[${#penv[@]}]="PATH=$LCI_PROV_DIR:$LCI_ENV_PATH" ;;
+                        *) penv[${#penv[@]}]=$e ;;
+                    esac
+                done
+                lci_tools_probe "$TOOLS" "$tool" "$RUNNER_DIR/tools" / "$LCI_PROV_DIR:$LCI_ENV_PATH" "${penv[@]}"
+                if [ -n "$LCI_TOOL_FOUND" ] && [ "$LCI_TOOL_FOUND" = "$pinned" ]; then
+                    source=provisioned
+                    found=$LCI_TOOL_FOUND
+                    dir=$LCI_PROV_DIR
+                elif [ -n "$LCI_TOOL_FOUND" ]; then
+                    pwhy="the copy provisioned from $LCI_PROV_FROM answers $LCI_TOOL_FOUND"
+                else
+                    pwhy="the copy provisioned from $LCI_PROV_FROM gave no version: $LCI_TOOL_WHY"
+                fi
+            elif [ "$LCI_PROV_NONE" != true ]; then
+                pwhy=$LCI_PROV_WHY
+            fi
+            from=$LCI_PROV_FROM
+            cached=$LCI_PROV_CACHED
+            if [ "$source" = provisioned ]; then
+                case "$cached" in
+                    true) how="a cached download" ;;
+                    false) how="downloaded by this run" ;;
+                    *) how="installed by rustup" ;;
+                esac
+                echo "local-ci: tool $tool $pinned: provisioned from $from ($how; the host has ${host_found:-none})"
+            elif [ -n "$pwhy" ]; then
+                echo "local-ci: tool $tool $pinned: the host has ${host_found:-none}, and it could not be provisioned: $pwhy"
+            else
+                echo "local-ci: tool $tool $pinned: the host has ${host_found:-none}, and the map gives it no provision route"
+            fi
+        fi
         TOOLS_FOUND=$(jq -cn --argjson found "$TOOLS_FOUND" --arg n "$tool" \
-                --arg p "$LCI_TOOL_PINNED" --arg v "$LCI_TOOL_FOUND" --arg w "$LCI_TOOL_WHY" \
-                '$found + {($n): {pinned: $p, found: (if $v == "" then null else $v end),
-                                  why: (if $w == "" then null else $w end)}}') \
+                --arg p "$pinned" --arg v "$found" --arg w "$host_why" --arg s "$source" \
+                --arg hf "$host_found" --arg from "$from" --arg cached "$cached" --arg pwhy "$pwhy" \
+                --arg dir "$dir" '
+                def orNull: if . == "" then null else . end;
+                $found + {($n): {pinned: $p, found: ($v | orNull), why: ($w | orNull),
+                                 source: ($s | orNull), host_found: ($hf | orNull),
+                                 provisioned_from: ($from | orNull),
+                                 provision_cached: (if $cached == "" then null else $cached == "true" end),
+                                 provision_why: ($pwhy | orNull), dir: ($dir | orNull)}}') \
             || { echo "local-ci: could not keep what the probe of $tool found" >&2; return 2; }
     done
     unit_dir_remove
@@ -1384,7 +1523,7 @@ unit_exec() {
 # commands, and prints its line.
 run_unit() {
     local i=$1 shown=$2 class=$3 limit=$U_LIMIT maxp=$U_MAXP log reason image=$U_IMAGE tool e unmet n
-    local argv cmd setup setup_shown setup_log len word k
+    local argv cmd setup setup_shown setup_log len word k unit_path prov_dirs dir
     # Every field is the one unit_read left, read and checked together.
     argv=("${U_ARGV[@]}")
     log="$RUNNER_DIR/logs/$i.log"
@@ -1462,6 +1601,11 @@ run_unit() {
         cmd+=("$image")
     else
         # By index: an empty array can't be expanded under `set -u` on bash 3.2.
+        # A tool that was provisioned puts its directory first on the unit's
+        # search path, ahead of the host's copy, in the order the unit names
+        # its tools.
+        unit_path=$LCI_ENV_PATH
+        prov_dirs=""
         n=0
         while [ "$n" -lt "${#U_TOOLS[@]}" ]; do
             tool=${U_TOOLS[$n]}
@@ -1471,7 +1615,14 @@ run_unit() {
                 not_run "$shown" "$class" "${unmet:-tool $(printf '%s' "$tool" | lci_tree_printable): its probe answer could not be read}"
                 return
             fi
+            dir=$(tool_dir "$tool")
+            [ -z "$dir" ] || prov_dirs="$prov_dirs$dir:"
         done
+        if [ -n "$prov_dirs" ]; then
+            unit_path="$prov_dirs$LCI_ENV_PATH"
+            lci_env_set PATH "$unit_path"
+            echo "local-ci: $shown runs with PATH=$unit_path, its provisioned tools first" >&2
+        fi
         # `env` reads a first word with an equals sign as a variable and one
         # with a leading dash as an option; neither is a program it can start.
         case "${argv[0]}" in
@@ -1479,7 +1630,7 @@ run_unit() {
                 not_run "$shown" "$class" "could not start: $(printf '%s' "${argv[0]}" | lci_tree_printable) is not a program name the runner can pass through env"
                 return ;;
         esac
-        if ! (PATH=$LCI_ENV_PATH; verification_exec_resolve "$TREE" "${argv[0]}") >/dev/null; then
+        if ! (PATH=$unit_path; verification_exec_resolve "$TREE" "${argv[0]}") >/dev/null; then
             not_run "$shown" "$class" "could not start: $(printf '%s' "${argv[0]}" | lci_tree_printable) is not an executable program in the tested tree or on the unit's search path"
             return
         fi
@@ -1874,7 +2025,7 @@ if ! UNITS_RECORD=$(printf '%s' "$UNIT_LINES" | jq -cs '.') \
           min_free_gb: {gb: $min_free_gb, from: $min_free_from},
           host_tools: {bash: (if $host_bash == "" then null else $host_bash end),
                        git: (if $host_git == "" then null else $host_git end)},
-          tools: $tools,
+          tools: ($tools | map_values(del(.dir))),
           drift_check: {outcome: $drift_outcome,
                         findings: ($drift_findings | split("\n") | map(select(length > 0))),
                         reason: (if $drift_why == "" then null else $drift_why end),

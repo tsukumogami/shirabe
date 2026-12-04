@@ -102,7 +102,7 @@ jobs:
       - uses: actions/setup-python@v5
         if: steps.signoff.outputs.all_signed_off != 'true'
         with:
-          python-version: '3.x'
+          python-version: '3.12.3'
 
       # jq and the pinned yq for the suites, the Rust toolchain
       # (rust-toolchain.toml names the channel) and the cargo cache for the
@@ -218,7 +218,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.x'
+          python-version: '3.12.3'
 
       # As in build-and-test.
       - name: Set up the tools, the toolchain and the newest koto

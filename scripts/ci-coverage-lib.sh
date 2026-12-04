@@ -77,7 +77,8 @@
 #     input but `jq`, `yq`, `rust`, `cargo-cache` and `koto` is not counted
 #     as one: it is a job's `suites_actions` entry, with `extra` the inputs
 #     besides jq and yq it is given (one written `false` left out). With
-#     `yq` the version its action.yml installs (YQ_VERSION) is read from the
+#     `yq` the version its action.yml installs (YQ_VERSION) and the checksum
+#     it verifies the download with (YQ_SHA256) are read from the
 #     tree for the check to hold to the map's yq pin, and the channel of
 #     rust-toolchain.toml for the check to hold to the rustc pin.
 #   - A step runs a suite list when it is `scripts/run-suites.sh --list
@@ -129,10 +130,12 @@
 #   ccov_model <root> <map json file> <workflows file>
 #       Prints the join as one JSON object, {"map": ..., "jobs": [...],
 #       "lists": {"files": {<path>: {"ok", "entries" or "error"}},
-#       "protected": [<path>...], "setup_suites": {"ok", "version" or
-#       "error"}, "rust_toolchain": {"ok", "channel" or "error"}}},
-#       `protected` being the runner's SUITE_RUN_PROTECTED, `setup_suites`
-#       the yq version the suites setup action installs and `rust_toolchain`
+#       "protected": [<path>...], "setup_suites": {"ok", "version" and
+#       "sha256", or "error"}, "rust_toolchain": {"ok", "channel" or
+#       "error"}}}, `protected` being the runner's SUITE_RUN_PROTECTED,
+#       `setup_suites` the yq version the suites setup action installs and
+#       the sha256 it checks the download with (null when it has no
+#       YQ_SHA256 line), and `rust_toolchain`
 #       the channel rust-toolchain.toml names.
 #       <map json file> holds what ccov_map_load printed. Each job of a
 #       pull-request workflow is
@@ -802,7 +805,7 @@ ccov_list_read() {
 # named, read as the runner reads them, and the paths a change to which makes
 # the runner skip no entry, written to <out file> as one JSON object.
 ccov_lists() {
-    local root=$1 first=$2 out=$3 file lib protected rows rest suites yqv suites_err toolchain channel channel_err
+    local root=$1 first=$2 out=$3 file lib protected rows rest suites yqv yqsha suites_err toolchain channel channel_err
     lib="$(CDPATH='' cd "$CCOV_LIB_DIR" && pwd)/lib/suite-run.sh" || return 2
     # shellcheck disable=SC2016 # the script is bash -c's, run with its own $1
     protected=$(bash -c '. "$1" || exit 3; printf "%s\n" $SUITE_RUN_PROTECTED' _ "$lib") || {
@@ -828,6 +831,7 @@ ccov_lists() {
     # YQ_VERSION line in the tree under check, without a leading v.
     suites="$root/.github/actions/setup-suites/action.yml"
     yqv=""
+    yqsha=""
     suites_err=""
     if [ -f "$suites" ] && [ -r "$suites" ]; then
         yqv=$(sed -n 's/^[[:space:]]*YQ_VERSION:[[:space:]]*//p' "$suites" | sed -n '1p')
@@ -836,6 +840,12 @@ ccov_lists() {
         yqv=${yqv%[\"\']}
         yqv=${yqv#v}
         [ -n "$yqv" ] || suites_err="it has no YQ_VERSION line"
+        # The checksum the action verifies its download with, from its
+        # YQ_SHA256 line, held to the map's linux-x86_64 download of yq.
+        yqsha=$(sed -n 's/^[[:space:]]*YQ_SHA256:[[:space:]]*//p' "$suites" | sed -n '1p')
+        yqsha=${yqsha%%[[:space:]#]*}
+        yqsha=${yqsha#[\"\']}
+        yqsha=${yqsha%[\"\']}
     else
         suites_err="the file is not there or can't be read"
     fi
@@ -855,10 +865,10 @@ ccov_lists() {
     else
         channel_err="the tree has no rust-toolchain.toml"
     fi
-    printf '%s' "$rows" | jq -sc --arg p "$protected" --arg v "$yqv" --arg e "$suites_err" \
+    printf '%s' "$rows" | jq -sc --arg p "$protected" --arg v "$yqv" --arg sha "$yqsha" --arg e "$suites_err" \
         --arg c "$channel" --arg ce "$channel_err" \
         '{files: (map({(.file): .}) | add // {}), protected: ($p | split("\n") | map(select(length > 0))),
-          setup_suites: (if $e == "" then {ok: true, version: $v} else {ok: false, error: $e} end),
+          setup_suites: (if $e == "" then {ok: true, version: $v, sha256: (if $sha == "" then null else $sha end)} else {ok: false, error: $e} end),
           rust_toolchain: (if $ce == "" then {ok: true, channel: $c} else {ok: false, error: $ce} end)}' > "$out" || {
         echo "ci-coverage: could not write the suite lists" >&2
         return 2

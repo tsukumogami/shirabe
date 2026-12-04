@@ -217,7 +217,7 @@ arguments.
 | `setup` | array of argument arrays | `[]` | What the unit's hosted job runs before the unit: each entry one call of a script in the repository, written as a path under its root, with its arguments. The runner starts them in order, in the unit's own clone and under the unit's environment, before the unit. A setup command that fails leaves the unit not run, with the command named. A unit with setup pays for it on every run of the unit, since nothing is shared between clones but the shared build directory. |
 | `class` | string | `linux-bound` | Which platforms a run has to cover; one of the three classes below. |
 | `reason` | string | absent | Why the class is right. A `neutral` unit must give one that isn't empty. |
-| `tools` | array of names | `[]` | The entries of the map's `tools` section the unit needs. Each name must be pinned there. A unit whose tool is missing or at another version is not run. |
+| `tools` | array of names | `[]` | The entries of the map's `tools` section the unit needs. Each name must be pinned there. A tool that is missing or at another version is provisioned when its pin gives a route for the machine (see [`tools`](#tools)); a unit whose tool can't be provisioned is not run. |
 | `tree_only` | boolean | `true` | Reserved: validated, not yet read by the runner, which gives every unit the same tree and git repository whatever this says. Whether the unit's result depends on the tested tree alone. `false` marks a unit that also reads something outside it, an advisory database for example, so the same commit can give another result later. |
 | `paths` | array of globs | absent | The unit runs only when the change touches a matching path; absent, it always runs. It is the hosted workflow's pull-request path filter, the same globs in the same order, and absent where the workflow has none. A glob is written with `*` and `**`; one holding `?`, `[`, `]` or `!` is refused, because the runner reads those as themselves and a hosted filter reads a wildcard, a set and an exclusion. |
 | `sliced_by` | string | absent | Reserved: validated, not yet read by the runner, which runs the unit whole. The environment variable hosted jobs set to split this unit across several jobs. |
@@ -289,14 +289,37 @@ one tool:
 | `version` | string | yes | The version a unit that names the tool runs with. |
 | `probe` | array of strings | yes | The argv that prints the installed version, for example `["cargo", "nextest", "--version"]`. No element holds a control character. Its first element is a program name found on the unit's search path, or an absolute path. A path inside the tree (`ci/version.sh`, `./ci/version.sh`) is refused, in the default branch's map and in the tested commit's: it would be the commit's own script answering for the tool. A probe starts in the file system's root and not in the tree, so a later element written as a relative path (`["bash", "ci/version.sh"]`) reaches no script of the commit: the probe fails and the unit is not run. |
 | `sha256` | string | no | Reserved: validated and compared between the two sides, not otherwise used by the runner. The digest of the downloaded archive, 64 hex digits, for a tool an install script downloads. |
+| `provision` | object | no | How the local runner obtains the pinned version when the machine lacks it. Keyed by platform, `linux-x86_64`, `darwin-arm64` or `darwin-x86_64`, each value a download: `url`, an https URL; `sha256`, the file's digest, 64 lowercase hex digits; and, for a tar archive, `bin`, the directory inside the unpacked archive that goes on the search path, a relative path with no `.` or `..` part. A download without `bin` is the program itself, installed under the probe's program name, so a tool with a download names its probe's program alone, not by a path, and its `version` is letters, digits, dots, plus signs, underscores and dashes, since it names the cache directory. Or keyed `rustup`, `{"toolchain": "<version>"}` with the pinned version, for a toolchain rustup installs. Any other key, a URL that isn't https, and a digest of another shape are refused. |
 
-The runner installs nothing. Before the first unit runs it starts the probe of each tool a
-unit it is about to start names, reads the first version-shaped word of what it prints
-(digits and dots, with any suffix written against them), and requires that word to equal
-`version` exactly: `1.7` is not met by `1.7.1`. A tool that is missing or at another version
-leaves the unit not run. The answer is kept in the runner's memory and never in a file, so
+Before the first unit runs the runner starts the probe of each tool a unit it is about to
+start names, reads the first version-shaped word of what it prints (digits and dots, with
+any suffix written against them), and requires that word to equal `version` exactly: `1.7`
+is not met by `1.7.1`. The answer is kept in the runner's memory and never in a file, so
 nothing a probe or a unit writes answers for a tool. The pins a run uses are the default
 branch's; a unit whose pin the tested commit changes is reported as changed and not run.
+
+A tool that is missing or at another version is provisioned when `provision` has a route for
+the machine: the download keyed by its platform (read from `uname`), or else `rustup`, which
+runs `rustup toolchain install <version>` with the minimal profile. A download is fetched
+once into `${XDG_CACHE_HOME:-$HOME/.cache}/shirabe/local-ci/tools/<tool>-<version>-<platform>`,
+a directory of mode 0700 held to the rules of the runner's other directories, and kept only
+when its digest is `sha256`. Every run copies it into its throwaway directory, hashes the
+copy again and unpacks or installs that copy, so a cached file that no longer matches is
+refused. The provisioned copy is probed in its turn with its directory first on the search
+path and has to print exactly `version`; that directory then goes first on the search path
+of every unit that names the tool, and the machine's own copy never stands in for the pin.
+A tool that can't be provisioned (no route for the platform, a failed download, another
+digest, a provisioned copy that prints another version, no rustup) leaves the unit not run,
+and its line says why; a tool with no `provision` leaves it not run as before. The run's
+report and record say, for each tool, whether the pin was found on the machine or
+provisioned, and from which URL or rustup command.
+
+`provision` is not compared between the two sides: it changes how a local run obtains the
+pin, never the pin, and a hosted run doesn't read it. Routes are read from the default
+branch's map only, as its units, pins and `local_ci` are, so a commit can't pick the binary
+that answers for a pinned tool: a route the tested commit adds or edits is not used, and
+until it is on the default branch the tool is provisioned by the default branch's route or
+not at all.
 
 A unit's search path is the directories of the tools the default branch pins, then the
 system directories. A tool only the tested commit adds puts no directory there, since the
@@ -360,18 +383,23 @@ hosted jobs as they are; a `hosted_only` entry is how it says a job is accounted
      that has none, since the local run starts it in the image and the job does not;
    - a setup action in the job (`uses: <owner>/setup-<tool>`) has a pin in `tools` named
      for the tool, or for the tool with a version suffix (`python3` for `python`), and the
-     version the action asks for is the pin's or a leading part of it. The version is
-     normalised before the comparison: a leading `v` and a trailing `.x` are dropped, and
-     what is left matches the pin when it is the pin or a prefix of it that ends at a dot
-     (`3.12` matches a pin at `3.12.3`). A setup action with no `-version` key, or one
+     version the action asks for is the pin's. The version is normalised before the
+     comparison: a leading `v` and a trailing `.x` are dropped, and in a job that runs a
+     unit what is left has to be the pin itself, since `3.12` installs whichever 3.12
+     release is newest while the local run provisions exactly the pin. In a job that runs
+     no unit it may also be a prefix of the pin that ends at a dot (`3.12` for `3.12.3`). A setup action with no `-version` key, or one
      that takes its version from a file (a `-version-file` key), is a finding, because
      there is nothing to compare with the pin;
    - no step of the job uses a local action (`uses: ./...`), since the steps inside one
      are not read. The one exception is `./.github/actions/setup-suites`, before the unit,
      given no input but `jq` and `yq`. With `yq: 'true'` it installs yq at the `YQ_VERSION`
      of its `action.yml`, and the check reads that version from the tree under check (a
-     leading `v` dropped) and holds it to the map's `yq` pin: a pin at another version, no
-     pin, and an action file it can't read are findings. jq is not pinned by the action;
+     leading `v` dropped) and holds it to the map's `yq` pin. It also reads the action's
+     `YQ_SHA256`, the digest it checks its Linux x86-64 download with, and holds it to the
+     `sha256` of the pin's `linux-x86_64` download in `provision`, so the hosted job and a
+     local run that provisions yq use the same file. A pin at another version, no pin, no
+     `linux-x86_64` download, another digest (or no `YQ_SHA256` line), and an action file it
+     can't read are findings. jq is not pinned by the action;
      on the hosted runner it comes from the runner image or apt, as any unpinned tool does.
      Three more inputs are allowed, each only when every unit the job runs lists it in its
      `suites_inputs`; an input a unit doesn't list is a finding naming the unit:

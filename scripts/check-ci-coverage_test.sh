@@ -46,6 +46,9 @@
 #   matrix-windows         a runner the classes do not know
 #   setup-unpinned         a setup action for a tool the map does not pin
 #   setup-version-differs  a setup action at another version than the pin
+#   setup-version-prefix   a setup action in a unit's job that asks for a
+#                          leading part of the pin (3.12 for 3.12.3), which
+#                          installs whichever release of it is newest
 #   env-unit-only, env-local-ci-only
 #                          a variable the unit's env, or local_ci.env, declares
 #                          and the matched step never sets
@@ -338,6 +341,7 @@ expect_finding matrix-extra-dimension "rule 4" "job lint" "unit lint" "matrix" "
 expect_finding matrix-windows "rule 4" "job suite" "unit suite" "windows-latest"
 expect_finding setup-unpinned "rule 2" "job lint" "actions/setup-python@v5" "python" "pins no"
 expect_finding setup-version-differs "rule 2" "job lint" "actions/setup-python@v5" "3.11" "python3" "3.12.3"
+expect_finding setup-version-prefix "rule 2" "job lint" "actions/setup-python@v5" "3.12," "python3 at 3.12.3" "exactly the pin"
 expect_pass setup-pinned
 # The other direction: what the unit declares, the hosted step has to set.
 expect_finding env-unit-only "rule 2" "job lint" "unit lint" "STRICT=1" "its env" "sets STRICT"
@@ -457,7 +461,7 @@ for name in uncovered-script unit-not-run neutral-macos per-platform-no-macos \
     per-platform-no-linux neutral-no-reason hosted-only-bad-reason inline-multiline \
     inline-not-script paths-differ env-workflow env-job env-step env-value-differs \
     shell-override matrix-extra-dimension matrix-windows setup-unpinned \
-    setup-version-differs uses-only-job no-unit-job trigger-pull-request-target \
+    setup-version-differs setup-version-prefix uses-only-job no-unit-job trigger-pull-request-target \
     trigger-merge-group env-unit-only env-local-ci-only shell-job-default \
     shell-workflow-default shell-step-over-default container-job container-differs \
     container-unit-only services-job local-action setup-no-version setup-version-file \
@@ -742,17 +746,24 @@ bound "a cache after the unit is a finding: it is allowed before a unit only" "r
 
 # The suites setup action, given jq and yq alone, may come before a unit;
 # the yq it installs is the map's pin, read from the action in the tree.
-# suites_action <root> <version line>: the action file, with that YQ_VERSION.
+# suites_action <root> <version line> [<checksum line>]: the action file,
+# with that YQ_VERSION and that YQ_SHA256 (by default the checksum of the
+# Linux x86-64 download the map's yq pin provisions from, $YQ_SHA).
+YQ_SHA=0fb28c6680193c41b364193d0c0fc4a03177aecde51cfc04d506b1517158c2fb
 suites_action() {
     mkdir -p "$1/.github/actions/setup-suites"
-    printf 'name: Set up suites\nruns:\n  using: composite\n  steps:\n    - shell: bash\n      env:\n%s\n      run: echo\n' "$2" \
+    printf 'name: Set up suites\nruns:\n  using: composite\n  steps:\n    - shell: bash\n      env:\n%s\n%s\n      run: echo\n' "$2" \
+        "${3-        YQ_SHA256: $YQ_SHA}" \
         > "$1/.github/actions/setup-suites/action.yml"
 }
 SUITES_STEP="      - uses: ./.github/actions/setup-suites
         with:
           jq: 'true'
           yq: 'true'"
-YQ_PIN='.tools = {"yq": {"version": "4.47.1", "probe": ["yq", "--version"]}}'
+# The yq pin, with the linux-x86_64 download the local run provisions it from:
+# the same file the suites setup action checks with YQ_SHA256.
+YQ_TOOL='{"version": "4.47.1", "probe": ["yq", "--version"], "provision": {"linux-x86_64": {"url": "https://github.com/mikefarah/yq/releases/download/v4.47.1/yq_linux_amd64", "sha256": "'"$YQ_SHA"'"}}}'
+YQ_PIN='.tools = {"yq": '"$YQ_TOOL"'}'
 ROOT=$(build list-agree)
 list_map "$YQ_PIN"
 suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
@@ -763,6 +774,23 @@ list_map '.tools = {"yq": {"version": "4.40.0", "probe": ["yq", "--version"]}}'
 suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
 list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
 bound "the suites setup action's yq at another version than the pin is a finding" "rule 2" "job checks" "setup-suites" "4.47.1" "pins yq at 4.40.0"
+# The action checks its download with YQ_SHA256, and the local run
+# provisions yq from the pin's linux-x86_64 download: the two are one file.
+ROOT=$(build list-agree)
+list_map "$YQ_PIN"
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1" "        YQ_SHA256: $(printf '%064d' 0)"
+list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
+bound "the suites setup action's YQ_SHA256 other than the pin's linux-x86_64 download sha256 is a finding" "rule 2" "job checks" "setup-suites" "$(printf '%064d' 0)" "$YQ_SHA"
+ROOT=$(build list-agree)
+list_map '.tools = {"yq": {"version": "4.47.1", "probe": ["yq", "--version"]}}'
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
+list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
+bound "the suites setup action's yq, with no linux-x86_64 download in the pin's provision, is a finding" "rule 2" "job checks" "setup-suites" "no linux-x86_64 download"
+ROOT=$(build list-agree)
+list_map "$YQ_PIN"
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1" ""
+list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
+bound "the suites setup action with no YQ_SHA256 line is a finding" "rule 2" "job checks" "setup-suites" "no YQ_SHA256 line"
 ROOT=$(build list-agree)
 suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
 list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
@@ -809,7 +837,7 @@ bound "the suites setup action given another input is a finding" "rule 2" "job c
 #                depend on koto.
 # `shirabe` and `tsuku` stay off the list: each puts a program on PATH that a
 # unit could run in place of the tree's own.
-RUST_PIN='.tools = {"yq": {"version": "4.47.1", "probe": ["yq", "--version"]}, "rustc": {"version": "1.95.0", "probe": ["rustc", "+1.95.0", "--version"]}}
+RUST_PIN='.tools = {"yq": '"$YQ_TOOL"', "rustc": {"version": "1.95.0", "probe": ["rustc", "+1.95.0", "--version"]}}
   | .coverage |= map(.suites_inputs = ["rust", "cargo-cache", "koto"] | .tools = ["rustc"])'
 RUST_STEP="      - uses: ./.github/actions/setup-suites
         with:
