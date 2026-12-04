@@ -300,6 +300,12 @@ record_round() {
 tick_bare() {
     NEXT_RESPONSE=$(koto next "$1" 2>/dev/null)
     NEXT_STATE=$(printf '%s' "$NEXT_RESPONSE" | sed -n 's/.*"state":"\([^"]*\)".*/\1/p')
+    # verification_ready starts nothing until the go (shirabe#2485): give it,
+    # so the tick enters verification as it did before the go point.
+    if [ "$NEXT_STATE" = verification_ready ]; then
+        NEXT_RESPONSE=$(koto next "$1" --with-data '{"verification_go":"go"}' 2>/dev/null)
+        NEXT_STATE=$(printf '%s' "$NEXT_RESPONSE" | sed -n 's/.*"state":"\([^"]*\)".*/\1/p')
+    fi
 }
 
 # fix_commit <label> [<path>]: a fix commit on a throwaway branch off the

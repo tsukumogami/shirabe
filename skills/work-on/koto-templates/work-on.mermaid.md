@@ -28,7 +28,7 @@ stateDiagram-v2
     changed_paths_record --> done_blocked : gates.changed_paths_recorded.exists: false, paths_status: blocked
     check_exit --> done_blocked
     ci_monitor --> ci_pass_counting : gates.ci_passing.exit_code: 0, gates.hosted_settled.exit_code: 0, gates.hosted_twins.exit_code: 0, gates.merge_state_clean.exit_code: 0, gates.probe_value_absent.exit_code: 0
-    ci_monitor --> verification : gates.ci_passing.exit_code: 0, gates.hosted_settled.exit_code: 0, gates.hosted_twins.exit_code: 1, gates.merge_state_clean.exit_code: 0, gates.probe_value_absent.exit_code: 0
+    ci_monitor --> verification_ready : gates.ci_passing.exit_code: 0, gates.hosted_settled.exit_code: 0, gates.hosted_twins.exit_code: 1, gates.merge_state_clean.exit_code: 0, gates.probe_value_absent.exit_code: 0
     ci_monitor --> hosted_record : gates.ci_passing.exit_code: 0, gates.hosted_settled.exit_code: 1, gates.merge_state_clean.exit_code: 0, gates.probe_value_absent.exit_code: 0
     ci_monitor --> done_blocked : gates.ci_passing.exit_code: 0, gates.merge_state_clean.exit_code: 1
     ci_monitor --> done_blocked : gates.ci_passing.exit_code: 1, gates.merge_state_clean.exit_code: 1
@@ -90,7 +90,7 @@ stateDiagram-v2
     fix_determination --> done_blocked : gates.kind_route.exit_code: 66, gates.kind_unchanged.exit_code: 1, kind_status: blocked
     fix_determination --> done_blocked : gates.kind_route.exit_code: 2, gates.kind_unchanged.exit_code: 2, kind_status: blocked
     hosted_record --> ci_monitor : gates.hosted_read.exit_code: 0, gates.hosted_ready.exit_code: 0
-    hosted_record --> verification : gates.hosted_read.exit_code: 1, vars.VERIFICATION: local
+    hosted_record --> verification_ready : gates.hosted_read.exit_code: 1, vars.VERIFICATION: local
     hosted_record --> verification_deferred : gates.hosted_read.exit_code: 1, vars.VERIFICATION: hosted-ci
     hosted_record --> verification_plan : gates.hosted_read.exit_code: 1, vars.VERIFICATION: auto
     hosted_record --> done_blocked : gates.hosted_read.exit_code: 3
@@ -109,16 +109,16 @@ stateDiagram-v2
     introspection --> analysis
     issue_type_routing --> review_level_check : gates.code_route.exit_code: 0
     issue_type_routing --> review_level_check : gates.code_route.exit_code: 1, issue_type: code
-    issue_type_routing --> verification : gates.code_route.exit_code: 1, gates.has_commits.exit_code: 0, issue_type: docs, vars.VERIFICATION: local
+    issue_type_routing --> verification_ready : gates.code_route.exit_code: 1, gates.has_commits.exit_code: 0, issue_type: docs, vars.VERIFICATION: local
     issue_type_routing --> verification_deferred : gates.code_route.exit_code: 1, gates.has_commits.exit_code: 0, issue_type: docs, vars.VERIFICATION: hosted-ci
     issue_type_routing --> verification_plan : gates.code_route.exit_code: 1, gates.has_commits.exit_code: 0, issue_type: docs, vars.VERIFICATION: auto
-    issue_type_routing --> verification : gates.code_route.exit_code: 1, issue_type: task, vars.VERIFICATION: local
+    issue_type_routing --> verification_ready : gates.code_route.exit_code: 1, issue_type: task, vars.VERIFICATION: local
     issue_type_routing --> verification_deferred : gates.code_route.exit_code: 1, issue_type: task, vars.VERIFICATION: hosted-ci
     issue_type_routing --> verification_plan : gates.code_route.exit_code: 1, issue_type: task, vars.VERIFICATION: auto
-    light_review --> verification : gates.audited.exit_code: 1, gates.level_unchanged.exit_code: 0, gates.light_carried.exit_code: 0, gates.light_escalate.exit_code: 1, gates.light_level.exit_code: 11, vars.VERIFICATION: local
+    light_review --> verification_ready : gates.audited.exit_code: 1, gates.level_unchanged.exit_code: 0, gates.light_carried.exit_code: 0, gates.light_escalate.exit_code: 1, gates.light_level.exit_code: 11, vars.VERIFICATION: local
     light_review --> verification_deferred : gates.audited.exit_code: 1, gates.level_unchanged.exit_code: 0, gates.light_carried.exit_code: 0, gates.light_escalate.exit_code: 1, gates.light_level.exit_code: 11, vars.VERIFICATION: hosted-ci
     light_review --> verification_plan : gates.audited.exit_code: 1, gates.level_unchanged.exit_code: 0, gates.light_carried.exit_code: 0, gates.light_escalate.exit_code: 1, gates.light_level.exit_code: 11, vars.VERIFICATION: auto
-    light_review --> verification : gates.audited.exit_code: 1, gates.has_commits.exit_code: 0, gates.level_unchanged.exit_code: 0, gates.light_carried.exit_code: 1, gates.light_escalate.exit_code: 1, gates.light_level.exit_code: 11, gates.light_recorded.exit_code: 0, gates.light_verdict.exit_code: 0, vars.VERIFICATION: local
+    light_review --> verification_ready : gates.audited.exit_code: 1, gates.has_commits.exit_code: 0, gates.level_unchanged.exit_code: 0, gates.light_carried.exit_code: 1, gates.light_escalate.exit_code: 1, gates.light_level.exit_code: 11, gates.light_recorded.exit_code: 0, gates.light_verdict.exit_code: 0, vars.VERIFICATION: local
     light_review --> verification_deferred : gates.audited.exit_code: 1, gates.has_commits.exit_code: 0, gates.level_unchanged.exit_code: 0, gates.light_carried.exit_code: 1, gates.light_escalate.exit_code: 1, gates.light_level.exit_code: 11, gates.light_recorded.exit_code: 0, gates.light_verdict.exit_code: 0, vars.VERIFICATION: hosted-ci
     light_review --> verification_plan : gates.audited.exit_code: 1, gates.has_commits.exit_code: 0, gates.level_unchanged.exit_code: 0, gates.light_carried.exit_code: 1, gates.light_escalate.exit_code: 1, gates.light_level.exit_code: 11, gates.light_recorded.exit_code: 0, gates.light_verdict.exit_code: 0, vars.VERIFICATION: auto
     light_review --> scrutiny : gates.audited.exit_code: 0, gates.level_unchanged.exit_code: 0, gates.light_carried.exit_code: 0, gates.light_escalate.exit_code: 1, gates.light_level.exit_code: 11
@@ -176,10 +176,10 @@ stateDiagram-v2
     probe_draw --> probe_arm_far_redeliver : gates.probe_arm.exit_code: 4
     probe_draw --> fix_determination : gates.probe_arm.exit_code: 3
     probe_near --> pr_creation
-    qa_validation --> verification : gates.qa_carried.exit_code: 0, vars.VERIFICATION: local
+    qa_validation --> verification_ready : gates.qa_carried.exit_code: 0, vars.VERIFICATION: local
     qa_validation --> verification_deferred : gates.qa_carried.exit_code: 0, vars.VERIFICATION: hosted-ci
     qa_validation --> verification_plan : gates.qa_carried.exit_code: 0, vars.VERIFICATION: auto
-    qa_validation --> verification : gates.qa_carried.exit_code: 1, gates.qa_recorded.exit_code: 0, gates.qa_verdict.exit_code: 0, vars.VERIFICATION: local
+    qa_validation --> verification_ready : gates.qa_carried.exit_code: 1, gates.qa_recorded.exit_code: 0, gates.qa_verdict.exit_code: 0, vars.VERIFICATION: local
     qa_validation --> verification_deferred : gates.qa_carried.exit_code: 1, gates.qa_recorded.exit_code: 0, gates.qa_verdict.exit_code: 0, vars.VERIFICATION: hosted-ci
     qa_validation --> verification_plan : gates.qa_carried.exit_code: 1, gates.qa_recorded.exit_code: 0, gates.qa_verdict.exit_code: 0, vars.VERIFICATION: auto
     qa_validation --> implementation : gates.qa_carried.exit_code: 1, gates.qa_recorded.exit_code: 0, gates.qa_verdict.exit_code: 1, qa_outcome: blocking_retry
@@ -196,13 +196,13 @@ stateDiagram-v2
     resume_waiting --> post_research_validation : gates.decide_resume.exit_code: 14
     resume_waiting --> plan_validation : gates.decide_resume.exit_code: 15
     resume_waiting --> deferral_approval : gates.decide_resume.exit_code: 16
-    review --> verification : gates.level_unchanged.exit_code: 0, gates.review_carried.exit_code: 0, vars.REVIEW_LEVEL: standard, vars.VERIFICATION: local
+    review --> verification_ready : gates.level_unchanged.exit_code: 0, gates.review_carried.exit_code: 0, vars.REVIEW_LEVEL: standard, vars.VERIFICATION: local
     review --> verification_deferred : gates.level_unchanged.exit_code: 0, gates.review_carried.exit_code: 0, vars.REVIEW_LEVEL: standard, vars.VERIFICATION: hosted-ci
     review --> verification_plan : gates.level_unchanged.exit_code: 0, gates.review_carried.exit_code: 0, vars.REVIEW_LEVEL: standard, vars.VERIFICATION: auto
     review --> qa_validation : gates.level_unchanged.exit_code: 0, gates.review_carried.exit_code: 0, vars.REVIEW_LEVEL: full
     review --> qa_validation : gates.level_unchanged.exit_code: 0, gates.review_carried.exit_code: 0, vars.REVIEW_LEVEL: light
     review --> qa_validation : gates.level_unchanged.exit_code: 0, gates.review_carried.exit_code: 0, vars.REVIEW_LEVEL: {"is_set":false}
-    review --> verification : gates.level_unchanged.exit_code: 0, gates.review_carried.exit_code: 1, gates.review_recorded.exit_code: 0, gates.review_verdict.exit_code: 0, vars.REVIEW_LEVEL: standard, vars.VERIFICATION: local
+    review --> verification_ready : gates.level_unchanged.exit_code: 0, gates.review_carried.exit_code: 1, gates.review_recorded.exit_code: 0, gates.review_verdict.exit_code: 0, vars.REVIEW_LEVEL: standard, vars.VERIFICATION: local
     review --> verification_deferred : gates.level_unchanged.exit_code: 0, gates.review_carried.exit_code: 1, gates.review_recorded.exit_code: 0, gates.review_verdict.exit_code: 0, vars.REVIEW_LEVEL: standard, vars.VERIFICATION: hosted-ci
     review --> verification_plan : gates.level_unchanged.exit_code: 0, gates.review_carried.exit_code: 1, gates.review_recorded.exit_code: 0, gates.review_verdict.exit_code: 0, vars.REVIEW_LEVEL: standard, vars.VERIFICATION: auto
     review --> qa_validation : gates.level_unchanged.exit_code: 0, gates.review_carried.exit_code: 1, gates.review_recorded.exit_code: 0, gates.review_verdict.exit_code: 0, vars.REVIEW_LEVEL: full
@@ -242,7 +242,7 @@ stateDiagram-v2
     task_validation --> decide_first : verdict: exit
     verification --> pass_counting : gates.verification_verdict.exit_code: 0
     verification --> implementation : gates.verification_verdict.exit_code: 1
-    verification --> verification : gates.verification_verdict.exit_code: 6
+    verification --> verification_ready : gates.verification_verdict.exit_code: 6
     verification --> done_blocked : gates.verification_verdict.exit_code: 7, verification_status: blocked
     verification --> done_blocked : gates.verification_verdict.exit_code: 3
     verification --> done_blocked : gates.verification_verdict.exit_code: 4
@@ -261,17 +261,19 @@ stateDiagram-v2
     verification_deferred --> pass_counting : gates.deferral_reason.exit_code: 3, vars.VERIFICATION: auto
     verification_deferred --> pass_counting : gates.deferral_reason.exit_code: 1, vars.VERIFICATION: auto
     verification_hosted --> pass_counting : gates.hosted_record_valid.exit_code: 0
-    verification_hosted --> verification : gates.hosted_record_valid.exit_code: 1, vars.VERIFICATION: local
+    verification_hosted --> verification_ready : gates.hosted_record_valid.exit_code: 1, vars.VERIFICATION: local
     verification_hosted --> verification_deferred : gates.hosted_record_valid.exit_code: 1, vars.VERIFICATION: hosted-ci
     verification_hosted --> verification_plan : gates.hosted_record_valid.exit_code: 1, vars.VERIFICATION: auto
     verification_hosted --> done_blocked : gates.hosted_record_valid.exit_code: 2, hosted_status: blocked
     verification_hosted --> done_blocked : gates.hosted_record_valid.exit_code: -1, hosted_status: blocked
     verification_plan --> verification_deferred : gates.verification_route_plan.exit_code: 0
-    verification_plan --> verification : gates.verification_route_plan.exit_code: 1
+    verification_plan --> verification_ready : gates.verification_route_plan.exit_code: 1
     verification_plan --> verification_deferred : gates.verification_route_plan.exit_code: 3
     verification_plan --> verification_deferred : gates.verification_route_plan.exit_code: 2
     verification_plan --> verification_deferred : gates.verification_route_plan.exit_code: -1
     verification_plan --> done_blocked : gates.verification_route_plan.exit_code: 5, plan_status: blocked
+    verification_ready --> verification : verification_go: go
+    verification_ready --> done_blocked : verification_go: blocked
     waiting_record --> done_waiting : gates.question_recorded.exit_code: 0
     waiting_record --> decide_first : gates.question_recorded.exit_code: 1
     done --> [*]

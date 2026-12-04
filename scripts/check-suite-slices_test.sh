@@ -140,9 +140,15 @@ macos_only() {
     } > "$1"
 }
 PUSH_ONLY_IF="github.event_name != 'pull_request'"
+READY_PR_IF="github.event_name != 'pull_request' || github.event.pull_request.draft == false"
 
 macos_only "$T/mo-push.yml" "$PUSH_ONLY_IF" macos-latest
 expect "a macOS-only sliced job skipped on every pull request run passes" 0 "$T/mo-push.yml"
+macos_only "$T/mo-ready.yml" "$READY_PR_IF" macos-latest
+expect "a macOS-only sliced job skipped only on a draft pull request passes" 0 "$T/mo-ready.yml"
+macos_only "$T/mo-ready-linux.yml" "$READY_PR_IF" ubuntu-latest
+expect "the ready condition on a Linux job fails: it would skip slices nothing else runs" 1 "$T/mo-ready-linux.yml" \
+    "job sliced: the job has a job-level if:"
 macos_only "$T/mo-linux.yml" "$PUSH_ONLY_IF" ubuntu-latest
 expect "the same condition on a Linux job fails: it would skip slices nothing else runs" 1 "$T/mo-linux.yml" \
     "job sliced: the job has a job-level if:"

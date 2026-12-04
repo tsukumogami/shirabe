@@ -162,7 +162,9 @@
 #       VERIFICATION=auto's resolution, the routing gate of the work-on
 #       template's verification_plan state. Starts nothing and writes no
 #       result. When no changed path (both sides of a rename) is in the ci,
-#       security, template or engine class of review-level.sh classify, nor
+#       security, template or engine class of review-level.sh classify
+#       (with --local and the repository's own rules file at the
+#       merge-base, when it has one), nor
 #       under the top-level scripts/ the hosted gate runs from the branch
 #       (PLAN_PLANNER_PREFIX), it places each command the run would start,
 #       the first rule that holds deciding:
@@ -431,6 +433,20 @@
 # `carried_from` ({session, head}) is on a carried record only. `local_ci` is
 # on a coverage unit's record only (below).
 #
+# The plan log. The koto session ends and takes verification_plan with it, so
+# each record --plan writes is also appended, as one JSON line, to a file per
+# UTC day: ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/verification-plans/
+# <YYYY-MM-DD>.jsonl (the directory mode 0700, the file 0600). A plan line is
+# {"kind": "plan", "logged_at", "repository", "session", "record"}, the record
+# exactly as written to koto; each result.json written for a head adds
+# {"kind": "result", "logged_at", "repository", "session", "head",
+# "merge_base", "status", "finished_at", "commands": [{"id", "check",
+# "exit_status", "timed_out", "outcome", "local_ci"}]}. `repository` is
+# <owner>/<name> read from the checkout's origin URL on github.com, else null.
+# scripts/verified-once.sh reads the log to tell a head verified here
+# (`once: local-only`) or by nothing (`none`). The log stays on this machine;
+# a write to it that fails says so on stderr and changes no exit.
+#
 # Coverage units. A selected plain row (not an `each` row, not carried) whose
 # id is the id of a unit in the map's `coverage` section is a coverage unit:
 # --start marks it `unit: true` in run.json, and the supervisor runs it
@@ -596,6 +612,9 @@ REL_KEY=relevant_checks.txt
 # The job of a relevant line that stands for every check of its workflow.
 REL_EVERY_JOB='*'
 PLAN_RISKY_CLASSES="ci security template engine"
+# The repository's own review-level rules, read at the merge-base and passed to
+# `review-level.sh classify --local`, so its classes count toward the risky ones.
+PLAN_LOCAL_RULES=.claude/shirabe-extensions/review-level-rules.tsv
 # The top-level directory a hosted twin's job runs from the branch itself: the
 # skill gate plans and runs its suites with scripts/skill-gate.sh,
 # scripts/check-skill.sh and scripts/lib/. A change there could make the twin
@@ -769,13 +788,69 @@ resolve() {
     SESSION_DIR="$state/shirabe/verification/$SESSION"
     HEAD_DIR="$SESSION_DIR/$HEAD_SHA"
     RESULT="$HEAD_DIR/result.json"
+    PLAN_LOG_DIR="$state/shirabe/verification-plans"
+}
+
+# plan_log_repository: <owner>/<name> of the checkout's origin on github.com,
+# or nothing.
+plan_log_repository() {
+    local url
+    # The URL as configured, before any insteadOf rewrite git would apply.
+    url=$(git -C "$ROOT" config --get remote.origin.url) || return 0
+    url=${url%.git}
+    case "$url" in
+        https://github.com/*/*) url=${url#https://github.com/} ;;
+        git@github.com:*/*) url=${url#git@github.com:} ;;
+        ssh://git@github.com/*/*) url=${url#ssh://git@github.com/} ;;
+        *) return 0 ;;
+    esac
+    case "$url" in
+        */*/*|*[!A-Za-z0-9._/-]*) return 0 ;;
+    esac
+    printf '%s' "$url"
+}
+
+# plan_log_append <kind> <json>: append one line to today's plan log (see the
+# header). The log is a record for later reading, never an input of this run:
+# any failure is said on stderr and returns 0.
+plan_log_append() {
+    local day file line
+    [ -n "${PLAN_LOG_DIR:-}" ] || return 0
+    day=$(date -u +%Y-%m-%d)
+    file="$PLAN_LOG_DIR/$day.jsonl"
+    if ! line=$(jq -cn --arg kind "$1" --arg at "$(now_iso)" --arg repo "$(plan_log_repository)" \
+        --arg session "$SESSION" --argjson body "$2" \
+        '{kind: $kind, logged_at: $at, repository: (if $repo == "" then null else $repo end), session: $session}
+         + (if $kind == "plan" then {record: $body}
+            else ($body | {head, merge_base, status, finished_at,
+                           commands: [(.commands // [])[] | {id, check, exit_status, timed_out, outcome, local_ci}]})
+            end)' 2>/dev/null); then
+        echo "run-verification: the plan log line could not be built; nothing was logged" >&2
+        return 0
+    fi
+    if [ -L "$PLAN_LOG_DIR" ] || [ -L "$file" ]; then
+        echo "run-verification: $PLAN_LOG_DIR or its file is a symbolic link; nothing was logged" >&2
+        return 0
+    fi
+    if ! (umask 077 && mkdir -p "$PLAN_LOG_DIR" && printf '%s\n' "$line" >> "$file") 2>/dev/null; then
+        echo "run-verification: could not append to the plan log $file" >&2
+    fi
+    return 0
 }
 
 # write_result <file> <json>: atomically, through a temporary file beside it.
+# A head's result also goes to the plan log, before the file is moved into
+# place.
 write_result() {
     local tmp
     tmp=$(mktemp "$(dirname "$1")/.result.XXXXXX") || return 1
-    printf '%s\n' "$2" > "$tmp" && mv -f "$tmp" "$1"
+    printf '%s\n' "$2" > "$tmp" || { rm -f "$tmp"; return 1; }
+    # The log line goes first: a reader that waits for result.json and then
+    # reads the plan log must find the result line already there. A failed
+    # append only says so on stderr and never changes the outcome.
+    [ "$1" != "${RESULT:-}" ] || plan_log_append result "$2"
+    mv -f "$tmp" "$1" || return 1
+    return 0
 }
 
 # now_iso: the current UTC time, as a result's finished_at.
@@ -1444,6 +1519,12 @@ supervise() {
     [ -r "$RUN" ] || { echo "no run.json in $dir" >&2; exit 2; }
     ROOT=$(jq -r .root "$RUN"); HEAD_SHA=$(jq -r .head "$RUN"); MB=$(jq -r .merge_base "$RUN")
     RESULT="$dir/result.json"
+    # resolve didn't run in this process: the plan log and the session name
+    # come from where the head directory sits, <state>/shirabe/verification/
+    # <session>/<head>.
+    SESSION=${dir%/*}
+    SESSION=${SESSION##*/}
+    PLAN_LOG_DIR="${dir%/*/*/*}/verification-plans"
     # Globals, not locals: the EXIT trap reads them after the function is gone.
     SUP_LOCK="$dir/lock"
     SUP_DIR=$dir
@@ -2439,9 +2520,27 @@ plan_decide() {
 
     # The path classes, both sides of a rename: a path in the ci, security,
     # template or engine class can change what CI itself runs, or what decides
-    # this run's route.
-    classes=$(set -o pipefail; git -C "$ROOT" diff --name-only --no-renames -z "$MB..HEAD" | xargs -0 "$HERE/review-level.sh" classify) \
-        || { plan_local "review-level.sh classify could not classify the changed paths"; return 0; }
+    # this run's route. The repository's own rules file, as committed at the
+    # merge-base, adds its classes (shirabe's engine class lives there), so a
+    # branch that edits it is still routed by the rules it started from. One
+    # that can't be read, or that review-level.sh refuses, resolves local.
+    local rules="" present
+    present=$(git -C "$ROOT" ls-tree --name-only "$MB" -- "$PLAN_LOCAL_RULES") \
+        || { plan_local "could not list $PLAN_LOCAL_RULES at the merge-base $MB"; return 0; }
+    if [ -n "$present" ]; then
+        rules=$(mktemp "${TMPDIR:-/tmp}/run-verification-rules.XXXXXX") \
+            || { plan_local "could not create a temporary file for $PLAN_LOCAL_RULES"; return 0; }
+        if ! git -C "$ROOT" show "$MB:$PLAN_LOCAL_RULES" > "$rules"; then
+            rm -f "$rules"
+            plan_local "could not read $PLAN_LOCAL_RULES at the merge-base $MB"
+            return 0
+        fi
+    fi
+    classes=$(set -o pipefail; git -C "$ROOT" diff --name-only --no-renames -z "$MB..HEAD" \
+        | xargs -0 "$HERE/review-level.sh" classify ${rules:+--local "$rules"})
+    rc=$?
+    [ -z "$rules" ] || rm -f "$rules"
+    [ "$rc" -eq 0 ] || { plan_local "review-level.sh classify could not classify the changed paths"; return 0; }
     risky=$(printf '%s\n' "$classes" | awk -F'\t' -v risk="$PLAN_RISKY_CLASSES" '
         BEGIN { n = split(risk, r, " "); for (i = 1; i <= n; i++) want[r[i]] = 1 }
         NF >= 2 {
@@ -2542,6 +2641,7 @@ if [ "$MODE" = --plan ]; then
         || die "could not build the $PLAN_KEY record"
     koto context add "$SESSION" "$PLAN_KEY" --from-file "$PLAN_TMP" >/dev/null \
         || die "could not write $PLAN_KEY for session $SESSION"
+    plan_log_append plan "$(cat "$PLAN_TMP")"
     printf '%s: %s\n' "$PLAN_RES" "$PLAN_REASON"
     # The placement list, one line a command, after the resolution line.
     jq -r '.[] | "  \(.check): \(.place)\(if .job != null then " \(.job)" else "" end) (\(.reason))"' <<<"$PLAN_PLACEMENTS"
@@ -2655,6 +2755,7 @@ if [ "$MODE" = --deferral ]; then
         || die "could not build the $PLAN_KEY record"
     koto context add "$SESSION" "$PLAN_KEY" --from-file "$DEF_TMP" >/dev/null \
         || die "could not write $PLAN_KEY for session $SESSION"
+    plan_log_append plan "$(cat "$DEF_TMP")"
     echo "hosted-ci: $UNDECIDED_REASON"
     exit 1
 fi

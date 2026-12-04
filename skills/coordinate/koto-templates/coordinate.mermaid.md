@@ -171,8 +171,20 @@ stateDiagram-v2
     roadmap_close --> roadmap_blocked : gates.roadmap_close_verdict.exit_code: 134
     roadmap_close --> roadmap_blocked : gates.roadmap_close_verdict.exit_code: 136
     roadmap_close --> done : gates.roadmap_close_verdict.exit_code: 135
-    roadmap_close_step --> done : step: closed
-    roadmap_close_step --> done_handed_over : step: handed_over
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 0, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: -1, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 1, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 126, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 127, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 137, step: closed
+    roadmap_close_step --> done : gates.cut_capture_close.exit_code: 143, step: closed
+    roadmap_close_step --> done_handed_over : gates.cut_capture_close.exit_code: 0, step: handed_over
+    roadmap_close_step --> done_handed_over : gates.cut_capture_close.exit_code: -1, step: handed_over
+    roadmap_close_step --> done_handed_over : gates.cut_capture_close.exit_code: 1, step: handed_over
+    roadmap_close_step --> done_handed_over : gates.cut_capture_close.exit_code: 126, step: handed_over
+    roadmap_close_step --> done_handed_over : gates.cut_capture_close.exit_code: 127, step: handed_over
+    roadmap_close_step --> done_handed_over : gates.cut_capture_close.exit_code: 137, step: handed_over
+    roadmap_close_step --> done_handed_over : gates.cut_capture_close.exit_code: 143, step: handed_over
     roadmap_status --> record : evidence.unit: present, status: opened
     roadmap_status --> milestone_verdict : evidence.unit: present, status: verdict_owed
     roadmap_status --> wait : status: failed
@@ -294,6 +306,9 @@ stateDiagram-v2
         gate: merged_facts_verdict
     end note
     note left of pick_facts
+        gate: cut_capture_loop
+    end note
+    note left of pick_facts
         gate: pick_facts_verdict
     end note
     note left of pick_facts
@@ -316,6 +331,9 @@ stateDiagram-v2
     end note
     note left of reconcile
         gate: reconcile_report
+    end note
+    note left of reconcile_pass
+        gate: cut_capture_takeover
     end note
     note left of reconcile_pass
         gate: reconcile_pass_verdict
@@ -341,6 +359,12 @@ stateDiagram-v2
     note left of roadmap_close
         gate: roadmap_close_verdict
     end note
+    note left of roadmap_close_step
+        gate: cut_capture_close
+    end note
+    note left of rotation_end
+        gate: cut_capture_close
+    end note
     note left of rotation_end
         gate: reasoning_written
     end note
@@ -352,6 +376,9 @@ stateDiagram-v2
     end note
     note left of surface_check
         gate: need_verdict
+    end note
+    note left of take_report
+        gate: cut_capture_loop
     end note
     note left of take_report
         gate: report_present

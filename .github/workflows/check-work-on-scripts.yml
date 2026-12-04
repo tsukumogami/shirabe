@@ -70,6 +70,9 @@ on:
       # extension file that points at it.
       - '.claude/shirabe-extensions/verification-map.json'
       - '.claude/shirabe-extensions/work-on.md'
+      # review-level_test.sh and verification-plan_test.sh read shirabe's
+      # local review-level rules, where the engine class lives.
+      - '.claude/shirabe-extensions/review-level-rules.tsv'
       # The hosted coverage test proves the map's hosted declaration against
       # the gate's plan, check-skill.sh's suite lists, the gate's workflow and
       # each skill's selection rows, so a change to any of them re-runs it.
@@ -120,6 +123,9 @@ on:
       - 'scripts/lib/dispatch-link.sh'
       - '.claude/shirabe-extensions/verification-map.json'
       - '.claude/shirabe-extensions/work-on.md'
+      # review-level_test.sh and verification-plan_test.sh read shirabe's
+      # local review-level rules, where the engine class lives.
+      - '.claude/shirabe-extensions/review-level-rules.tsv'
       - 'scripts/skill-gate.sh'
       - 'scripts/check-skill.sh'
       - '.github/workflows/check-skill-gate.yml'

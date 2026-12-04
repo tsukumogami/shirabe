@@ -278,6 +278,8 @@ walk() {
 
 settle_verification() {
     local i=0
+    # A local run holds at verification_ready until the go (shirabe#2485).
+    [ "$STATE" = verification_ready ] && tick "$1" '{"verification_go":"go"}'
     while [ "$STATE" = verification ] && [ "$i" -lt 12 ]; do
         tick "$1"
         i=$((i + 1))
@@ -429,7 +431,8 @@ EOF
     expect_state "with a red" implementation
     mkdir -p scripts
     printf '#!/bin/sh\n[ -n "$1" ] || { echo "error: name required"; exit 1; }\necho "Hello, $1!"\n' > greet.sh
-    seq 1 5 > scripts/tool.sh
+    # 201 lines: past the light cap's 200, so the script floors standard.
+    seq 1 201 > scripts/tool.sh
     git add -A
     git commit -q -m "fix: refuse an empty name"
     tick "$S" '{"implementation_status":"complete"}'
@@ -789,7 +792,7 @@ echo "--- ci_pass_counting: a test edited while fixing CI is held after CI passe
 
 CI_BLOCKS="$(stub_block "$(extract_state ci_monitor)" ci_passing=0 merge_state_clean=0 zero_checks_route=0)
 $(extract_state ci_pass_counting)"
-fixture "$WORKDIR/ci.md" ci_monitor "$CI_BLOCKS" hosted_record implementation verification verification_plan
+fixture "$WORKDIR/ci.md" ci_monitor "$CI_BLOCKS" hosted_record implementation verification_ready verification_plan
 git checkout -q main
 git checkout -q -b case-ci
 S=tc_ci
@@ -830,7 +833,7 @@ GAP_BLOCKS="$(stub_block "$(extract_state ci_monitor)" ci_passing=0 merge_state_
 $(extract_state ci_pass_counting)
 $(extract_state scrutiny)
 $GAP_STUBS"
-fixture "$WORKDIR/ci-gap.md" ci_monitor "$GAP_BLOCKS" hosted_record verification verification_plan
+fixture "$WORKDIR/ci-gap.md" ci_monitor "$GAP_BLOCKS" hosted_record verification_ready verification_plan
 FULL_SCRUTINY="[{\"seat\":\"completeness\",\"findings\":[],$JUDGED},{\"seat\":\"justification\",\"findings\":[],$JUDGED},{\"seat\":\"intent\",\"findings\":[],$JUDGED}]"
 
 # ci_gap_hold <session>: a panel round judges the edited test, a CI fix edits it

@@ -48,7 +48,7 @@ trap '[ -n "$BACKGROUND" ] && kill -KILL "$BACKGROUND" 2>/dev/null; rm -rf "$WOR
 # Nothing of the caller's git, home or runner settings reaches a case.
 unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_TEMPLATE_DIR
-unset LOCAL_CI_SLOTS LOCAL_CI_UID LOCAL_CI_FREE_GB RUSTUP_HOME CARGO_HOME
+unset LOCAL_CI_SLOTS LOCAL_CI_UID LOCAL_CI_FREE_GB RUSTUP_HOME CARGO_HOME CARGO_BUILD_JOBS
 export HOME="$WORKDIR/home"
 export XDG_CACHE_HOME="$WORKDIR/cache"
 export XDG_STATE_HOME="$WORKDIR/state"
@@ -271,6 +271,24 @@ else fail "env entries did not reach the right units"; fi
 SYSTEM_PATH=$(sed -n 's/^PATH=//p' "$RECORDS/one/env")
 if [ "$SYSTEM_PATH" = "$LCI_ENV_SYSTEM_PATH_LINUX" ]; then pass "with no pinned tool the search path is the system directories"
 else fail "unit PATH [$SYSTEM_PATH]"; fi
+
+echo "--- the build job limit"
+# A host's job limit, given to the runner, reaches each unit's build: the
+# verification supervisor runs coverage units such as run-cascade through
+# this runner, and its release build reads CARGO_BUILD_JOBS (shirabe#2485).
+push_map '.'
+export CARGO_BUILD_JOBS=3
+run_ci "$WORK"
+unset CARGO_BUILD_JOBS
+if has_line "$OUT" '^local-ci: env CARGO_BUILD_JOBS=3$' && saw one CARGO_BUILD_JOBS=3 && saw two CARGO_BUILD_JOBS=3; then
+    pass "a whole-number CARGO_BUILD_JOBS given to the runner is printed and reaches every unit"
+else fail "job limit: rc $RC, printed [$(grep CARGO_BUILD_JOBS <<<"$OUT")], [$ERR]"; fi
+export CARGO_BUILD_JOBS=many
+run_ci "$WORK"
+unset CARGO_BUILD_JOBS
+if ! grep -q '^CARGO_BUILD_JOBS=' "$RECORDS/one/env" && has_line "$ERR" 'CARGO_BUILD_JOBS is not a whole number'; then
+    pass "a CARGO_BUILD_JOBS that isn't a whole number reaches no unit, and stderr says so"
+else fail "bad job limit: rc $RC, [$ERR]"; fi
 
 echo "--- reserved names"
 for n in PATH HOME TMPDIR BASH_ENV ENV LD_PRELOAD DYLD_INSERT_LIBRARIES; do

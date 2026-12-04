@@ -270,6 +270,150 @@ fn pending_with_no_in_reads_from_the_driven_session() {
     assert!(s.writes().is_empty());
 }
 
+/// A harness session that drove a workflow, with one question open at that
+/// workflow and one addressed to the harness session's own anchor.
+fn driven_with_anchor_question(s: &Standin) -> (String, String) {
+    listed_anchor(s);
+    holds(s, &["worker"]);
+    let anchor = format!("anchor-{HID}");
+    let below = s.serve("intern", "000000000003", &stored_of(&good()), "");
+    let mine = s.serve("director", "000000000004", &stored_of(&good()), "");
+    let at_worker = open_at(
+        &below,
+        "intern",
+        "000000000003",
+        "worker",
+        "2026-11-27T09:01:00Z",
+    );
+    s.write(
+        "open-at/worker",
+        json!({"v": 1, "at": "worker", "questions": [at_worker.clone()]}).to_string(),
+    );
+    let mut to_anchor = open_at(
+        &mine,
+        "director",
+        "000000000004",
+        &anchor,
+        "2026-11-27T09:02:00Z",
+    );
+    to_anchor["relation"] = json!("addressee");
+    to_anchor["addressee"] = json!({"kind": "anchor", "name": anchor});
+    let mut held_below = at_worker;
+    held_below["relation"] = json!("below");
+    s.write(
+        &format!("open-at/{anchor}"),
+        json!({"v": 1, "at": anchor, "questions": [held_below, to_anchor]}).to_string(),
+    );
+    (below, mine)
+}
+
+#[test]
+fn pending_from_a_driven_session_also_lists_the_questions_on_its_own_anchor() {
+    let s = Standin::new();
+    let (below, mine) = driven_with_anchor_question(&s);
+    let out = s
+        .cmd(&["pending"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let p = json(&out.stdout);
+    assert_eq!(p["in"], json!("worker"));
+    assert_eq!(p["resolved"], json!("driven"));
+    let listed: Vec<&str> = p["questions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| q["identity"].as_str().unwrap())
+        .collect();
+    assert!(
+        listed.contains(&mine.as_str()),
+        "the question addressed to the session's own anchor is not listed: {p}"
+    );
+    assert!(listed.contains(&below.as_str()), "{p}");
+    assert_eq!(listed.len(), 2, "each question once: {p}");
+    assert_eq!(p["anchor"], json!(format!("anchor-{HID}")), "{p}");
+    let q = |id: &str| {
+        p["questions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| q["identity"] == json!(id))
+            .unwrap()
+            .clone()
+    };
+    // The workflow's question keeps the relation the workflow's read gave it.
+    assert_eq!(q(&below)["relation"], json!("raised"), "{p}");
+    assert_eq!(q(&below)["from_anchor"], json!(false), "{p}");
+    assert_eq!(q(&mine)["from_anchor"], json!(true), "{p}");
+    assert_eq!(q(&mine)["relation"], json!("addressee"), "{p}");
+    assert_eq!(p["listing"], json!("complete"), "{p}");
+    let log = s.log();
+    assert!(
+        log.iter().any(|l| l == "decisions open --at worker"),
+        "{log:?}"
+    );
+    assert!(
+        log.iter()
+            .any(|l| l == &format!("decisions open --at anchor-{HID}")),
+        "{log:?}"
+    );
+    assert!(s.writes().is_empty());
+}
+
+#[test]
+fn pending_names_the_anchor_and_its_at_when_the_anchor_read_fails() {
+    let s = Standin::new();
+    let (below, _) = driven_with_anchor_question(&s);
+    s.write("fail", format!("decisions open --at anchor-{HID}\n"));
+    let out = s
+        .cmd(&["pending"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let p = json(&out.stdout);
+    assert_eq!(p["listing"], json!("partial"), "{p}");
+    assert_eq!(p["unread"], json!(["anchor"]), "{p}");
+    let msg = p["anchor_error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        msg.contains(&format!("--at anchor-{HID}")),
+        "the error names the --at that lists the anchor's questions: {p}"
+    );
+    let listed: Vec<&str> = p["questions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| q["identity"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, vec![below.as_str()], "{p}");
+}
+
+#[test]
+fn pending_from_the_anchor_itself_reads_it_once() {
+    let s = Standin::new();
+    listed_anchor(&s);
+    holds(&s, &[]);
+    let out = s
+        .cmd(&["pending"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let p = json(&out.stdout);
+    assert_eq!(p["resolved"], json!("anchor"));
+    assert_eq!(p["anchor"], json!(null), "{p}");
+    let reads = s
+        .log()
+        .iter()
+        .filter(|l| l.starts_with("decisions open --at"))
+        .count();
+    assert_eq!(reads, 1, "{:?}", s.log());
+}
+
 // ---------------------------------------------------------------------------
 // The turn and the run mode
 
