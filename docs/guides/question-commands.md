@@ -191,7 +191,13 @@ shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--a
   taken. Without it the recipient comes from `koto session origin`: the
   dispatching session or anchor, `person:owner` for a session nothing
   dispatched, and `person:owner` with `unlinked: true` for a session whose
-  origin reads unrecorded. A need always goes to `person:owner`.
+  origin reads unrecorded. A need always goes to `person:owner`. A `session:`
+  or `anchor:` recipient, given or from the origin, must be a name koto holds:
+  one `koto session origin` read checks it, and a name koto says does not
+  exist (an instance or harness name, say) is refused with exit 1, field `to`,
+  the recipient named in the message and in `recipient`, and nothing recorded.
+  Nothing would ever read as that question's addressee, so it would stay open
+  for good.
 - `--attempt`: the undecided attempt the question rests on, `<id>` or
   `<session>:<id>`. A decision question is refused without one, with one that
   names no attempt in the session's run, and with one whose `result` isn't
@@ -254,13 +260,25 @@ at the position. When that read fails, the listing still comes back:
 null. Each question
 carries `identity`, `session` (the raiser), `id`, `question`, `label`, `need`,
 `waiting` (the count of waiting work items), `raised` and `age_seconds`,
-`recipient` (as raised), `addressee` (who it waits on now), `relation`,
+`recipient` (as raised), `addressee` (who it waits on now),
+`addressee_standing`, `relation`,
 `below` (it was raised in a session below the position),
 `for_owner`, `other_person` (waits on a person other than `owner`), `standing`,
 `unlinked`, `depends_on`, `held`, `passed_up` (the session given with `--at`,
 or `--in` with neither flag, recorded a pass-up of it) and `stored`. The order is most waiting work
 items first, then oldest, then identity compared as bytes. A question whose
 `depends_on` names an open question is under `held`.
+
+`addressee_standing` says whether the session or anchor a question waits on
+can still answer it: `live`; `stopped`, an anchor that has closed (koto holds
+its `<anchor>-closed` record) or a koto session at a terminal state; or
+`missing`, a name koto holds nothing for. A question whose addressee is
+`stopped` or `missing` has nobody left to answer it where it waits, so pass it
+up or withdraw it rather than wait. It is null for a person addressee, and
+when its read did not finish: each addressee is read once (`koto session
+origin`, then the closed record or `koto status`), under the deadline the
+optional reads share, and a failed read leaves only that question's standing
+null.
 
 `incomplete` lists a question whose `escalate` carries a `packet` with no
 content behind it, or content that doesn't hash to it, with the `koto` command
@@ -423,6 +441,11 @@ missing, or content that doesn't hash to its `packet`), with its `identity`
 and `reason`, as `pending` lists them. It always has `listing`, `unread`,
 `unread_questions`, `derived_headers`, `in_error`, `below_error` and
 `questions_error`, the last three null when their part was read.
+It has `addressee_stopped` too: each presented question whose addressee
+`pending` would mark `stopped` or `missing` (a question this session sent up
+to an anchor that has since closed, say), with its `identity`, `addressee`
+and `standing`. Such a question is still presented, so a person can pass it
+up or withdraw it.
 
 The output depends on the stored bytes and the header only, so it's the same
 across runs, sessions, directories and environments, and after the raising
@@ -645,7 +668,8 @@ Refusals:
   an attempt not in effect, or a `decided` or `provisional` attempt ("a
   decided question is settled, not passed up"); an `--attempt` for a need; a missing or unknown `--ground`;
   `outside-scope` toward `person:owner`; a `--to` other than the dispatcher
-  and `person:owner`; a question no longer open;
+  and `person:owner`; a dispatcher koto holds no session or anchor for, named
+  as `raise` names it; a question no longer open;
 - exit 2 on an identity not in `<raiser session id>/<decision id>` form;
 - exit 4 when koto refuses: `decision_not_found` for an identity koto doesn't
   hold, a session that is neither the question's addressee nor its raiser,
