@@ -279,16 +279,32 @@ api() {
     return 1
 }
 
+# gh_retry <out> <err> <gh args...>: gh into <out>, its stderr into <err>.
+# GitHub's jobs listings fail with a 5xx now and then, on every form of the
+# call, so a 5xx is tried again after 2, 5 and 10 seconds (GH_RETRY_DELAYS
+# overrides the waits). Any other failure, a 4xx included, returns at once.
+gh_retry() {
+    local out=$1 err=$2 d; shift 2
+    for d in ${GH_RETRY_DELAYS:-2 5 10} last; do
+        gh "$@" >"$out" 2>"$err" && return 0
+        if [ "$d" = last ] || ! grep -qE 'HTTP 5[0-9][0-9]' "$err"; then return 1; fi
+        sleep "$d"
+    done
+}
+
 # holds_macos <id>: whether pull request run <id> has a job that holds a macOS
 # runner or waits for one: a runner label containing "macos", in any case, and
 # a status other than completed. 0 it has, 1 it hasn't, 2 its jobs could not be
-# read.
+# read. The jobs are read with filter=all, since GitHub answers the default
+# latest-attempt view with HTTP 502 often, and through gh_retry; an earlier
+# attempt's jobs have all completed, so the status filter still sees only the
+# latest attempt's.
 holds_macos() {
     local n
-    api "$T/mac-jobs" --paginate -X GET "repos/$R/actions/runs/$1/jobs" -f per_page=100 \
+    gh_retry "$T/mac-jobs" "$T/err" api --paginate -X GET "repos/$R/actions/runs/$1/jobs" -f filter=all -f per_page=100 \
         --jq '.jobs[] | select(.status != "completed")
               | select(any((.labels // [])[]; ascii_downcase | contains("macos"))) | .id' \
-        || return 2
+        || { cat "$T/err" >&2; return 2; }
     n=$(grep -c . "$T/mac-jobs")
     [ "${n:-0}" -gt 0 ] 2>/dev/null
 }
@@ -408,13 +424,14 @@ restore_runs() {
 }
 
 # floor_queued: whether the floor run, read as <status>, waits for a runner:
-# the run itself is queued, or one of its jobs is.
+# the run itself is queued, or one of its jobs is. filter=all for the reason
+# holds_macos gives; only the latest attempt has jobs still waiting.
 floor_queued() {
     local n
     case "$1" in queued|waiting|pending|requested) return 0 ;; in_progress) ;; *) return 1 ;; esac
-    gh api --paginate -X GET "repos/$R/actions/runs/$RUN/jobs" -f per_page=100 \
+    gh_retry "$T/queued-jobs" "$T/err" api --paginate -X GET "repos/$R/actions/runs/$RUN/jobs" -f filter=all -f per_page=100 \
         --jq '.jobs[] | select(.status == "queued" or .status == "waiting" or .status == "pending") | .id' \
-        >"$T/queued-jobs" 2>/dev/null || return 1
+        || return 1
     n=$(grep -c . "$T/queued-jobs")
     [ "${n:-0}" -gt 0 ] 2>/dev/null
 }
@@ -565,10 +582,13 @@ CONFIRM_OUT=""
 # green check run, 1 when one isn't; a read that fails stops the check.
 confirm() {
     local names rc
-    names=$(gh api --paginate -X GET "repos/$R/actions/runs/$RUN/jobs" -f filter=latest -f per_page=100 \
-            --jq '.jobs[].name') \
-        || fail "could not list the jobs of floor run $RUN"
-    names=$(printf '%s\n' "$names" | grep '^macOS floor' || true)
+    # filter=all for the reason holds_macos gives. Every attempt lists the
+    # run's job names, so each name is kept once; the gate reads each one's
+    # newest result itself.
+    gh_retry "$T/names" "$T/err" api --paginate -X GET "repos/$R/actions/runs/$RUN/jobs" -f filter=all -f per_page=100 \
+            --jq '.jobs[].name' \
+        || { cat "$T/err" >&2; fail "could not list the jobs of floor run $RUN"; }
+    names=$(grep '^macOS floor' "$T/names" | awk '!seen[$0]++' || true)
     [ -n "$names" ] || fail "floor run $RUN has no floor jobs to confirm"
     [ -f "$GATE" ] || die "skills/release/scripts/required-checks.sh is not in this repository"
     CONFIRM_OUT=$(printf '%s\n' "$names" | bash "$GATE" "$R" "$SHA" 2>&1)

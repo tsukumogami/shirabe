@@ -312,8 +312,11 @@ macos-floor-watchdog.sh  ---->  macos-floor-verdict.sh  <----  release-floor-che
 ### Components
 
 **`scripts/macos-floor-verdict.sh <run-id>` (new).** Read-only. It lists the
-run's jobs with the jobs endpoint's `filter=latest`, every page, so a job
-that passed in an earlier attempt is still listed after a re-run, and gives
+run's jobs with the jobs endpoint's `filter=all`, every page, and keeps each
+job name's entry from its highest `run_attempt` (what `filter=latest` lists,
+a view GitHub answers with HTTP 502 often; a 5xx on any listing is retried
+after 2, 5 and 10 seconds), so a job that
+passed in an earlier attempt is still listed after a re-run, and gives
 each job named `macOS floor: <suite>` one result:
 
 | Result | Job record |
