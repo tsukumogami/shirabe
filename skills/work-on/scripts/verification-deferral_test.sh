@@ -171,31 +171,32 @@ edges() {
 echo "--- the shipped template"
 
 EDGES=$(edges)
-# A loop inside verification (its re-run at the timed-out hold) isn't a way in,
-# and a hosted-ci run never reaches that hold, so only edges from other states
-# count and need a twin. verification_plan is where an auto run's twins go, and
+# verification's own edge into verification_ready (exit 6, a head with nothing
+# running) isn't a way in from another state, and a hosted-ci run never enters
+# verification, so only edges from other states count and need a twin.
+# verification_plan is where an auto run's twins go, and
 # its own edges route on its gate; ci_monitor's edges in are the twin re-check
 # and the zero-checks edge, which only an auto run takes. Both are checked
 # below.
-INTO=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 != "verification" && $1 != "verification_plan" && $1 != "ci_monitor" && $2 == "verification"')
+INTO=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 != "verification" && $1 != "verification_plan" && $1 != "ci_monitor" && $2 == "verification_ready"')
 TWINS=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 != "verification_plan" && $2 == "verification_deferred"')
 AUTOS=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 != "ci_monitor" && $2 == "verification_plan"')
 N_INTO=$(printf '%s\n' "$INTO" | grep -c .)
 N_TWINS=$(printf '%s\n' "$TWINS" | grep -c .)
 N_AUTOS=$(printf '%s\n' "$AUTOS" | grep -c .)
 if [ "$N_INTO" -ge 8 ]; then
-    pass "found $N_INTO edges into verification"
+    pass "found $N_INTO edges into verification_ready"
 else
-    fail "expected at least 8 edges into verification (docs, task, two each from light_review, review and qa_validation), found $N_INTO"
+    fail "expected at least 8 edges into verification_ready (docs, task, two each from light_review, review and qa_validation), found $N_INTO"
 fi
-eq "every edge into verification has one twin into verification_deferred" "$N_INTO" "$N_TWINS"
-eq "every edge into verification has one twin into verification_plan" "$N_INTO" "$N_AUTOS"
+eq "every edge into verification_ready has one twin into verification_deferred" "$N_INTO" "$N_TWINS"
+eq "every edge into verification_ready has one twin into verification_plan" "$N_INTO" "$N_AUTOS"
 
 BAD=$(printf '%s\n' "$INTO" | grep -v 'vars.VERIFICATION: local;' || true)
 if [ -z "$BAD" ]; then
-    pass "every edge into verification requires vars.VERIFICATION: local"
+    pass "every edge into verification_ready requires vars.VERIFICATION: local"
 else
-    fail "edges into verification without vars.VERIFICATION: local: [$BAD]"
+    fail "edges into verification_ready without vars.VERIFICATION: local: [$BAD]"
 fi
 BAD=$(printf '%s\n' "$TWINS" | grep -v 'vars.VERIFICATION: hosted-ci;' || true)
 if [ -z "$BAD" ]; then
@@ -205,7 +206,7 @@ else
 fi
 
 # Each twin is its edge with only the target and the VERIFICATION value changed.
-WANT=$(printf '%s\n' "$INTO" | sed -e 's/|verification|/|verification_deferred|/' \
+WANT=$(printf '%s\n' "$INTO" | sed -e 's/|verification_ready|/|verification_deferred|/' \
     -e 's/vars\.VERIFICATION: local;/vars.VERIFICATION: hosted-ci;/' | sort)
 GOT=$(printf '%s\n' "$TWINS" | sort)
 if [ "$WANT" = "$GOT" ]; then
@@ -213,7 +214,7 @@ if [ "$WANT" = "$GOT" ]; then
 else
     fail "twins differ from their edges: want [$WANT], got [$GOT]"
 fi
-WANT=$(printf '%s\n' "$INTO" | sed -e 's/|verification|/|verification_plan|/' \
+WANT=$(printf '%s\n' "$INTO" | sed -e 's/|verification_ready|/|verification_plan|/' \
     -e 's/vars\.VERIFICATION: local;/vars.VERIFICATION: auto;/' | sort)
 GOT=$(printf '%s\n' "$AUTOS" | sort)
 if [ "$WANT" = "$GOT" ]; then
@@ -227,19 +228,19 @@ for src in issue_type_routing light_review review qa_validation; do
 done
 
 # verification_plan routes on its gate alone, in the tick that arrives: 1
-# (local) to verification, and 0 (hosted CI), 3 (none) and 2 and -1 (anything
+# (something runs here) to verification_ready, and 0 (hosted CI), 3 (none) and 2 and -1 (anything
 # it could not decide) to verification_deferred. 5 (held: a declared twin
 # isn't at the head) has no gate-only edge, so the run holds there; its one
 # way out is `plan_status: blocked`, to done_blocked.
 PLAN_EDGES=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "verification_plan" { print $2 "|" $3 }' | sort)
 WANT_PLAN=$(printf '%s\n' \
     "verification_deferred|gates.verification_route_plan.exit_code: 0;" \
-    "verification|gates.verification_route_plan.exit_code: 1;" \
+    "verification_ready|gates.verification_route_plan.exit_code: 1;" \
     "verification_deferred|gates.verification_route_plan.exit_code: 3;" \
     "verification_deferred|gates.verification_route_plan.exit_code: 2;" \
     "verification_deferred|gates.verification_route_plan.exit_code: -1;" \
     "done_blocked|gates.verification_route_plan.exit_code: 5;plan_status: blocked;" | sort)
-eq "verification_plan routes 1 to verification, 0, 3, 2, -1 to verification_deferred, and 5 only with plan_status blocked" "$WANT_PLAN" "$PLAN_EDGES"
+eq "verification_plan routes 1 to verification_ready, 0, 3, 2, -1 to verification_deferred, and 5 only with plan_status blocked" "$WANT_PLAN" "$PLAN_EDGES"
 PLAN_BLOCK=$(extract_state verification_plan)
 if grep -qE '^    default_action:' <<<"$PLAN_BLOCK"; then
     fail "verification_plan declares an action; it must only route"
@@ -260,10 +261,10 @@ case "$GREEN" in
     *"gates.hosted_twins.exit_code: 0;"*) pass "ci_monitor's green edge needs hosted_twins" ;;
     *) fail "ci_monitor's green edge does not need hosted_twins: [$GREEN]" ;;
 esac
-BACK=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "ci_monitor" && $2 == "verification"')
+BACK=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "ci_monitor" && $2 == "verification_ready"')
 case "$BACK" in
-    *"gates.ci_passing.exit_code: 0;"*"gates.hosted_twins.exit_code: 1;"*) pass "ci_monitor's twin edge goes to verification on green CI with a twin gone" ;;
-    *) fail "ci_monitor's edge into verification: [$BACK]" ;;
+    *"gates.ci_passing.exit_code: 0;"*"gates.hosted_twins.exit_code: 1;"*) pass "ci_monitor's twin edge goes to verification_ready on green CI with a twin gone" ;;
+    *) fail "ci_monitor's edge into verification_ready: [$BACK]" ;;
 esac
 MONITOR=$(extract_state ci_monitor)
 case "$MONITOR" in
@@ -673,14 +674,22 @@ run_entry() {
     S="vd-$N"
     mkdir -p "$dir"
     build "$dir/fixture.md" verification-deferral-fixture "$src" \
-        "$src verification_plan verification verification_deferred pass_counting done_blocked"
+        "$src verification_plan verification_ready verification verification_deferred pass_counting done_blocked"
     : > "$LOG"
+    HELD=""
     if ! (cd "$REPO" && koto init "$S" --template "$dir/fixture.md" --var PLUGIN_ROOT="$FAKE_ROOT" "$@") \
         >"$dir/init.out" 2>&1; then
         STATE="init-failed: $(head -c 300 "$dir/init.out")"; RESP=""; return
     fi
     RESP=$(cd "$REPO" && koto next "$S" --no-cleanup 2>&1)
     STATE=$( (cd "$REPO" && koto status "$S" 2>/dev/null) | jq -r '.current_state // "none"')
+    # A local route holds at verification_ready, having started nothing, until
+    # the go (shirabe#2485). HELD keeps how many starts the fakes saw there.
+    if [ "$STATE" = verification_ready ]; then
+        HELD=$(calls "run-verification.sh --start")
+        RESP=$(cd "$REPO" && koto next "$S" --no-cleanup --with-data '{"verification_go":"go"}' 2>&1)
+        STATE=$( (cd "$REPO" && koto status "$S" 2>/dev/null) | jq -r '.current_state // "none"')
+    fi
 }
 ctx() { (cd "$REPO" && koto context get "$S" "$1" 2>/dev/null); }
 
@@ -703,6 +712,7 @@ for src in qa_validation light_review review; do
     # shellcheck disable=SC2086
     run_entry "$src" $extra --var VERIFICATION=local
     eq "$src, local: reaches finalization through verification" finalization "$STATE"
+    eq "$src, local: holds at verification_ready with nothing started before the go" 0 "$HELD"
     n=$(calls "run-verification.sh --start")
     if [ "$n" -ge 1 ]; then
         pass "$src, local: verification's action starts the map"
@@ -733,6 +743,7 @@ for src in qa_validation light_review review; do
     # shellcheck disable=SC2086
     run_entry "$src" $extra --var VERIFICATION=auto
     eq "$src, auto, --plan exit 1: reaches finalization through verification" finalization "$STATE"
+    eq "$src, auto, --plan exit 1: holds at verification_ready with nothing started before the go" 0 "$HELD"
     if [ "$(calls "run-verification.sh --start")" -ge 1 ]; then
         pass "$src, auto, --plan exit 1: verification's action starts the map"
     else
@@ -815,8 +826,9 @@ run_routing() {
     S="vd-route-$N"
     mkdir -p "$dir"
     build "$dir/fixture.md" verification-deferral-fixture issue_type_routing \
-        "issue_type_routing verification_plan verification verification_deferred pass_counting done_blocked"
+        "issue_type_routing verification_plan verification_ready verification verification_deferred pass_counting done_blocked"
     : > "$LOG"
+    HELD=""
     if ! (cd "$REPO" && koto init "$S" --template "$dir/fixture.md" --var PLUGIN_ROOT="$FAKE_ROOT" "$@") \
         >"$dir/init.out" 2>&1; then
         ROUTED=""; STATE="init-failed: $(head -c 300 "$dir/init.out")"; return
@@ -827,6 +839,11 @@ run_routing() {
     ROUTED=$( (cd "$REPO" && koto status "$S" 2>/dev/null) | jq -r '.current_state // "none"')
     (cd "$REPO" && koto next "$S" --no-cleanup --with-data "{\"issue_type\":\"$type\"}") >"$dir/tick2.out" 2>&1
     STATE=$( (cd "$REPO" && koto status "$S" 2>/dev/null) | jq -r '.current_state // "none"')
+    if [ "$STATE" = verification_ready ]; then
+        HELD=$(calls "run-verification.sh --start")
+        (cd "$REPO" && koto next "$S" --no-cleanup --with-data '{"verification_go":"go"}') >"$dir/tick3.out" 2>&1
+        STATE=$( (cd "$REPO" && koto status "$S" 2>/dev/null) | jq -r '.current_state // "none"')
+    fi
 }
 
 # The docs and task edges out of issue_type_routing, driven through koto like
@@ -844,6 +861,7 @@ for type in docs task; do
 
     run_routing "$type" --var VERIFICATION=local
     eq "$type, local: reaches finalization through verification" finalization "$STATE"
+    eq "$type, local: holds at verification_ready with nothing started before the go" 0 "$HELD"
     n=$(calls "run-verification.sh --start")
     if [ "$n" -ge 1 ]; then
         pass "$type, local: verification's action starts the map"
@@ -962,21 +980,28 @@ run_monitor() {
     S="vd-mon-$N"
     mkdir -p "$dir"
     build "$dir/fixture.md" verification-deferral-fixture ci_monitor \
-        "ci_monitor verification_plan verification verification_deferred pass_counting done_blocked" \
+        "ci_monitor verification_plan verification_ready verification verification_deferred pass_counting done_blocked" \
         "ci_passing=${MON_CI:-0}" merge_state_clean=0
     : > "$LOG"
+    HELD=""
     if ! (cd "$REPO" && koto init "$S" --template "$dir/fixture.md" --var PLUGIN_ROOT="$FAKE_ROOT" "$@") \
         >"$dir/init.out" 2>&1; then
         STATE="init-failed: $(head -c 300 "$dir/init.out")"; return
     fi
     (cd "$REPO" && koto next "$S" --no-cleanup) >"$dir/tick.out" 2>&1
     STATE=$( (cd "$REPO" && koto status "$S" 2>/dev/null) | jq -r '.current_state // "none"')
+    if [ "$STATE" = verification_ready ]; then
+        HELD=$(calls "run-verification.sh --start")
+        (cd "$REPO" && koto next "$S" --no-cleanup --with-data '{"verification_go":"go"}') >"$dir/tick2.out" 2>&1
+        STATE=$( (cd "$REPO" && koto status "$S" 2>/dev/null) | jq -r '.current_state // "none"')
+    fi
 }
 
 reset_rc
 set_rc run-verification.sh--twins 1
 run_monitor
-eq "auto, a twin gone at ci_monitor: back through local verification to finalization in one tick" finalization "$STATE"
+eq "auto, a twin gone at ci_monitor: back through local verification to finalization on the go" finalization "$STATE"
+eq "auto, a twin gone: holds at verification_ready with nothing started before the go" 0 "$HELD"
 eq "auto, a twin gone: --twins ran" 1 "$(calls "run-verification.sh --twins")"
 if [ "$(calls "run-verification.sh --start")" -ge 1 ]; then
     pass "auto, a twin gone: verification's action starts the map"
@@ -1020,7 +1045,8 @@ reset_rc
 set_rc run-verification.sh--zero-checks 3
 set_rc run-verification.sh--plan 1
 run_monitor
-eq "auto, no checks past the window: back through verification_plan to local verification in one tick" finalization "$STATE"
+eq "auto, no checks past the window: back through verification_plan to local verification on the go" finalization "$STATE"
+eq "auto, no checks: holds at verification_ready with nothing started before the go" 0 "$HELD"
 eq "auto, no checks: --zero-checks ran" 1 "$(calls "run-verification.sh --zero-checks --session $S")"
 eq "auto, no checks: verification_plan ran --plan" 1 "$(calls "run-verification.sh --plan")"
 case "$(ctx zero_checks)" in

@@ -167,7 +167,7 @@ koto	init	--template,--vars-file,--attach-live,--koto-leg	mode:koto-leg
 # the shared scripts/lib/dispatch-link.sh, so the parity scan cannot see it here
 # either. It is reached only under --koto-leg, which the opener requires.
 koto	session link	--dispatched-by	mode:koto-leg
-koto	next	--with-data,--no-cleanup	always
+koto	next	--with-data,--no-cleanup,--tick-env	always
 koto	workflows	--children	always
 koto	session list	-	always
 koto	status	-	always

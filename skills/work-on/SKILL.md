@@ -62,6 +62,32 @@ Done is verified by execution, not by the presence of a verification artifact. A
 verification command that exists but was not run does not count — the gate runs the
 command and requires a passing result.
 
+**Starting the suite.** A run never starts the local suite just by arriving at
+it. Every way into `verification` passes through `verification_ready` first. That
+state starts nothing and holds until the agent submits `verification_go`. It's the
+agent's point to take, or wait for, this host's turn to run a suite. On a host
+where one suite runs at a time and a coordinator or a person hands out the turn,
+the agent asks for it, waits, and then submits `go` on a tick that carries the
+host's job limit, with `{"verification_go": "go"}` written to
+`<scratch>/evidence.json`:
+`koto next <session> --no-cleanup --tick-env CARGO_BUILD_JOBS=<n> --with-data @<scratch>/evidence.json`.
+The limit reaches every check, the units `scripts/local-ci.sh` runs included.
+koto applies `--tick-env` only to the tick it's given on, so every later tick
+that can start the suite carries it too: a tick after the `suite` pool queued
+it, the tick after a launch failed, and a `rerun`. On a host with no such rule
+the agent submits `go` at once, which costs one tick.
+`blocked`, with the reason in `detail`, ends the run at `done_blocked`. A run that
+never submits either stays at `verification_ready`. Nothing verifies the change
+there, and nothing passes. The run comes back to `verification_ready` for each new
+suite: after a fix round, after a review or QA round, and when the head moved with
+nothing running for it. A re-run asked for at `verification` itself
+(`verification_status: rerun`) is its own go, so the agent takes the host's turn
+before submitting it, as before the go.
+
+A run told that hosted CI is the build of record has no exit of its own at
+`verification_ready` yet; that exit belongs with the hold a stopped supervisor
+leaves (shirabe#2500).
+
 koto runs the gate itself; the agent neither runs the commands nor reports their
 outcome. On entry, the state's default action, `scripts/run-verification.sh --start`,
 starts the selected commands in a bounded, detached supervisor and returns at once,
@@ -75,7 +101,12 @@ cap how many suites run on it at once. A host sets the cap in its own koto
 that has it, a run whose suite must wait answers a `__pool__` condition with status
 `queued` and stays in `verification`, and a later tick starts the suite. While the
 suite runs, a tick answers an `__action__` condition with status `running`. Both are
-waits, never failures; the state's directive says how to wait on each.
+waits, never failures; the state's directive says how to wait on each. The pool
+admits a suite only after the agent's go: a host can use the go, the pool's size,
+or both, and a host with neither runs each suite as soon as its run gives the go.
+The action's `timeout_secs` is 7200, koto's default `[background] max_timeout_secs`,
+so a host needs no other setting for it; a host that lowers `max_timeout_secs` cuts
+the suite short.
 
 The gate reads the project's **verification map**, committed as
 `.claude/shirabe-extensions/verification-map.json` and read at the merge-base with the
@@ -129,9 +160,9 @@ not parse) and 4 a command that needs a person, timed
 out with the hosted-of-record route closed, grew past its process bound, could not
 start, or a dirty tree — both of the last two cannot-verify, ending at `done_blocked`.
 Exit 6 is a head with no result and no run in flight, as after the head moved while
-an older head's finished run sat unread: the state re-enters itself and that tick
-starts the run for the current head, so the gate never waits on a head nothing is
-verifying. Exit 7 is the same with a launcher that keeps failing: the third try in a
+an older head's finished run sat unread: the run goes back to `verification_ready`,
+and the go there starts the run for the current head, so the gate never waits on a
+head nothing is verifying. Exit 7 is the same with a launcher that keeps failing: the third try in a
 row launched no supervisor, so the state holds instead of trying again, and
 `verification_status: blocked` ends the run at `done_blocked`.
 Exit 5 is the timed-out hold: a check timed out, none failed, and the route is open, so
@@ -1012,17 +1043,19 @@ step. Write it on landing at `analysis`, after the tick that leaves
 suite, on CI and on a person. The note on landing at `analysis` comes before
 any code: it names the issue and the branch, says the context and baseline are
 stored and nothing is committed yet, and gives the analysis as the next step.
-At every checkpoint, put a few plain lines in `note.md` in the run's scratch
-directory: the state, the next step, and any words from the person you're
-holding to. Never a token or a secret. Then, from the run's worktree:
+At every checkpoint, write a few plain lines to `note.md` in the run's scratch
+directory with the Write tool, not a shell heredoc or an `echo` redirect: the
+state, the next step, and any words from the person you're holding to. Never a
+token or a secret. Then register it from the run's worktree, as a command of
+its own with nothing chained before or after it:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --koto-session <WF> \
   --skill "shirabe:work-on <its arguments> ${CLAUDE_PLUGIN_ROOT}/skills/work-on/SKILL.md" \
   --reasoning <scratch>/note.md
-rm <scratch>/note.md
 ```
 
+Once it has run, remove `<scratch>/note.md` as a separate step.
 Under `/execute`, pass its `--skill` line first, outermost first
 (`references/handoff-brief.md`). `note` also points the session's ledger entry
 at `<WF>`, so when one conversation drives two runs, the note written last

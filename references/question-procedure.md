@@ -120,6 +120,25 @@ recorded ground is found. A ground nobody wrote down, or one recorded only
 above the settling session, doesn't stop the settle, so the sorting in step 3
 still rests on the session applying it.
 
+A ground reserves the choice for the owner, not the question's closing. When
+the person rules a question moot (the work it was about closed, or the
+answer no longer matters) and the question waits on this session, close it
+without choosing any of its options:
+
+```bash
+shirabe question settle <identity> --in <session> --moot \
+    --owner-note "<the person's ruling, as they gave it>" --reason <why>
+```
+
+It records an `answered` entry by the session whose text starts
+`moot: no option chosen` and carries the ruling marked as relayed, so it
+never reads as the owner's answer and adds no precedent for the question's
+label. A ground doesn't stop it, and the ground refusal above names it. It
+takes `--basis` as `settle` does, for a ruling the owner gave as an answer.
+It refuses `--chosen`, a question waiting on a person (only that person's
+answer closes it, or a withdrawal by its raiser), and the raiser itself,
+which withdraws its own question instead (step 5).
+
 ### 3. Sort the question by who it belongs to
 
 A session settles a question itself when its evidence, an answer the owner
@@ -200,7 +219,10 @@ this step, with the listing and the provisional review, as one pass.
 A question whose answer is no longer needed is closed, not left open:
 `shirabe question withdraw <identity> --in <session> --reason <why>`. koto
 keeps a session that holds an open question past cleanup, so a waiting run
-that will never be continued is withdrawn first.
+that will never be continued is withdrawn first. A withdrawal is recorded in
+the raiser or a session continuing it. When neither can record one any more
+and the question waits on a session, that session closes it as moot on the
+person's ruling (`settle --moot`, step 2).
 
 ### 6. Record the owner's answer through `answer`, and a relayed claim as the session's own
 

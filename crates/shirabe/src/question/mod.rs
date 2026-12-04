@@ -162,7 +162,9 @@ enum QuestionCommands {
     PassUp(PassUpArgs),
     /// Answer a question the session holds, as the session: answered by its
     /// addressee, settled by its raiser. With --owner-note, a relayed claim
-    /// is recorded as the session's own decision, never the owner's.
+    /// is recorded as the session's own decision, never the owner's. With
+    /// --moot, the session the question waits on closes it on the person's
+    /// ruling, choosing none of its options.
     Settle(SettleArgs),
     /// Mark an owner's answer given at or below the session as seen: one
     /// judgment citing it. The answer itself is not changed.
@@ -249,6 +251,13 @@ struct SettleArgs {
     /// decision, never as the owner's answer.
     #[arg(long = "owner-note", value_name = "TEXT")]
     owner_note: Option<String>,
+    /// Close the question as moot on the person's ruling, choosing none of
+    /// its options. For the session the question waits on, with the ruling
+    /// in --owner-note. A ground that reserves the question for the owner
+    /// does not stop it, since nothing is chosen; it never reads as the
+    /// owner's answer.
+    #[arg(long, requires = "identity", conflicts_with_all = ["chosen", "what"])]
+    moot: bool,
 }
 
 #[derive(Args)]
@@ -686,6 +695,7 @@ fn settle_cmd(a: &SettleArgs) -> Result<Value, Failure> {
             reason: a.reason.as_deref(),
             basis: &a.basis,
             owner_note: a.owner_note.as_deref(),
+            moot: a.moot,
         })
     };
     koto::take_write_started();
@@ -720,6 +730,9 @@ fn settle_owed(a: &SettleArgs, in_: Option<String>, cause: &Failure) -> Failure 
     if let Some(s) = &in_ {
         retry.extend(["--in".to_string(), s.clone()]);
     }
+    if a.moot {
+        retry.push("--moot".to_string());
+    }
     let mut add = |flag: &str, v: &Option<String>| {
         if let Some(v) = v {
             retry.extend([flag.to_string(), v.clone()]);
@@ -744,11 +757,23 @@ fn settle_owed(a: &SettleArgs, in_: Option<String>, cause: &Failure) -> Failure 
     fields.insert("basis".into(), json!(a.basis));
     fields.insert("owner_note".into(), json!(a.owner_note));
     fields.insert("what".into(), json!(a.what));
+    fields.insert("moot".into(), json!(a.moot));
     let what = match &a.identity {
         Some(i) => format!("The settle of {i}"),
         None => "The relayed claim".to_string(),
     };
-    not_recorded(&what, a.identity.as_deref(), cause, retry, from, fields)
+    // A stop inside the addressee walk is not a slow koto: the retry walks
+    // the same chains and stops the same way while they are unchanged.
+    let walk = cause.extra.get("walk").cloned();
+    if let Some(w) = &walk {
+        fields.insert("walk".into(), w.clone());
+    }
+    fields.insert("retry_likely_to_help".into(), json!(walk.is_none()));
+    let mut f = not_recorded(&what, a.identity.as_deref(), cause, retry, from, fields);
+    if walk.is_some() {
+        f.message.push_str(" The stop was in the addressee walk, so the retry walks the same chains and is unlikely to finish unless the chain changes.");
+    }
+    f
 }
 
 fn annotate(mut v: Value, r: &session::Resolved) -> Value {
@@ -879,6 +904,81 @@ fn default_recipient(session: &str) -> Result<(String, bool), Failure> {
         _ => Ok((format!("person:{OWNER}"), true)),
     }
 }
+
+/// The koto name a `session:` or `anchor:` recipient names, with whether it
+/// is an anchor; `None` for a person, or a name koto never takes.
+fn recipient_name(recipient: &str) -> Option<(&str, bool)> {
+    let (name, anchor) = match recipient.split_once(':')? {
+        ("session", n) => (n, false),
+        ("anchor", n) => (n, true),
+        _ => return None,
+    };
+    name_ok(name).then_some((name, anchor))
+}
+
+/// Refuse a `session:` or `anchor:` recipient that koto holds no session or
+/// anchor for. Nothing would ever read as that question's addressee, so no
+/// session's answer could count for it and it would stay open for good. A
+/// person, or a name koto holds, passes; a koto that does not answer is an
+/// error, so nothing is recorded on a guess.
+fn check_recipient_resolves(recipient: &str) -> Result<(), Failure> {
+    let Some((name, _)) = recipient_name(recipient) else {
+        return Ok(());
+    };
+    match koto::run(&["session", "origin", "--", name]) {
+        Ok(_) => Ok(()),
+        Err(r) if r.not_found() => Err(Failure::refused(
+            "to",
+            format!(
+                "the recipient {recipient} resolves to no koto session or anchor: koto holds none named {name}, so no session could answer the question; nothing was recorded. Give the koto session or anchor name, not an instance or harness name"
+            ),
+        )
+        .with("recipient", json!(recipient))),
+        Err(r) => Err(r.into()),
+    }
+}
+
+/// Whether the session or anchor a question waits on can still answer it:
+/// `live`; `stopped`, an anchor that has closed (koto holds its `-closed`
+/// record) or a koto session at a terminal state; or `missing`, a name koto
+/// holds nothing for. `None` for a person addressee. Each name is read once
+/// per command.
+fn addressee_standing(
+    addressee: &str,
+    cache: &mut BTreeMap<String, &'static str>,
+) -> Result<Option<&'static str>, Refused> {
+    let Some((name, anchor)) = recipient_name(addressee) else {
+        return Ok(None);
+    };
+    if let Some(s) = cache.get(addressee) {
+        return Ok(Some(s));
+    }
+    let standing = match koto::run(&["session", "origin", "--", name]) {
+        Err(r) if r.not_found() => "missing",
+        Err(r) => return Err(r),
+        Ok(_) if anchor => {
+            let closed = format!("{name}{ANCHOR_CLOSED}");
+            match koto::run(&["session", "origin", "--", &closed]) {
+                Ok(_) => "stopped",
+                Err(r) if r.not_found() => "live",
+                Err(r) => return Err(r),
+            }
+        }
+        Ok(_) => {
+            let st = koto::run(&["status", name])?;
+            if st.get("is_terminal").and_then(Value::as_bool) == Some(true) {
+                "stopped"
+            } else {
+                "live"
+            }
+        }
+    };
+    cache.insert(addressee.to_string(), standing);
+    Ok(Some(standing))
+}
+
+/// The suffix of the session koto records when an anchor closes.
+const ANCHOR_CLOSED: &str = "-closed";
 
 /// Whether koto reads `session`'s origin as unrecorded. A session koto says
 /// does not exist reads as recorded (nothing to link); a koto that did not
@@ -1141,6 +1241,7 @@ fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
         None if is_need => (owner.clone(), false),
         None => default_recipient(in_)?,
     };
+    check_recipient_resolves(&recipient)?;
     let basis = if is_need {
         if a.attempt.is_some() {
             return Err(Failure::refused(
@@ -1420,6 +1521,9 @@ struct Entry {
     held: bool,
     waiting: usize,
     unlinked: bool,
+    /// `addressee_standing`'s answer for the addressee: null until
+    /// `read_standings` reads it, and when that read did not finish.
+    standing: Value,
 }
 
 /// A listed question once its reads are done: listed, or open but unable to
@@ -1528,11 +1632,12 @@ struct Below {
 }
 
 /// What is open at and below `at` (`decisions open --at`), with the reads of
-/// each question `g` does not hold yet. It reads only, so it can run beside
-/// the other reads; `merge_below` adds what it found.
+/// each question neither `g` nor `skip` holds yet. It reads only, so it can
+/// run beside the other reads; `merge_below` adds what it found.
 fn read_below(
     at: &str,
     g: &Gathered,
+    skip: &BTreeSet<String>,
     mut origins: BTreeMap<String, bool>,
 ) -> Result<Below, Failure> {
     let at_arg = format!("--at={at}");
@@ -1541,7 +1646,7 @@ fn read_below(
         added: Vec::new(),
     };
     for (id, q, relation) in open_read(&at_arg)? {
-        if g.knows(&id) {
+        if g.knows(&id) || skip.contains(&id) {
             b.relations.push((id, relation));
             continue;
         }
@@ -1560,6 +1665,42 @@ fn merge_below(g: &mut Gathered, b: Below) {
     for (id, r) in b.added {
         g.add(id, r);
     }
+}
+
+impl Below {
+    /// Every question this read listed, known before it or added by it.
+    fn identities(&self) -> BTreeSet<String> {
+        self.relations
+            .iter()
+            .map(|(id, _)| id.clone())
+            .chain(self.added.iter().map(|(id, _)| id.clone()))
+            .collect()
+    }
+}
+
+/// Add what the harness anchor's read found to a listing already merged with
+/// the driven workflow's: a question the workflow's read placed keeps its
+/// relation, one known only from the owner's list takes the anchor's, and a
+/// question only the anchor's read lists is added. Returns the identities the
+/// anchor's read placed, which the listing marks `from_anchor`.
+fn merge_anchor(g: &mut Gathered, b: Below, placed: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut from_anchor = BTreeSet::new();
+    for (id, relation) in b.relations {
+        if placed.contains(&id) {
+            continue;
+        }
+        if let Some(e) = g.entries.get_mut(&id) {
+            if e.relation.is_none() {
+                e.relation = relation;
+            }
+            from_anchor.insert(id);
+        }
+    }
+    for (id, r) in b.added {
+        from_anchor.insert(id.clone());
+        g.add(id, r);
+    }
+    from_anchor
 }
 
 /// The reads for one listed question.
@@ -1619,7 +1760,27 @@ fn enrich(
         held,
         waiting,
         unlinked,
+        standing: Value::Null,
     })))
+}
+
+/// Read whether each listed question's addressee can still answer it
+/// (`addressee_standing`), under the listing's deadline. Optional: a read
+/// that fails leaves that question's standing null, and once one stops on
+/// time the rest are left null too.
+fn read_standings(g: &mut Gathered, deadline: Instant) {
+    let mut cache = BTreeMap::new();
+    for e in g.entries.values_mut() {
+        let addressee = recipient_string(e.q.get("addressee").unwrap_or(&Value::Null));
+        let Some(a) = addressee.as_str() else {
+            continue;
+        };
+        match koto::by(deadline, || addressee_standing(a, &mut cache)) {
+            Ok(s) => e.standing = s.map_or(Value::Null, Value::from),
+            Err(r) if r.timed_out() => break,
+            Err(_) => {}
+        }
+    }
 }
 
 /// The listed questions, ordered: most waiting work items first, then
@@ -1645,6 +1806,7 @@ fn finish(g: Gathered, below: BelowState, passed_at: Option<Option<&str>>) -> Pe
             held,
             waiting,
             unlinked,
+            standing,
         } = en;
         let addressee = q.get("addressee").cloned().unwrap_or(Value::Null);
         let addressee_s = recipient_string(&addressee);
@@ -1683,6 +1845,9 @@ fn finish(g: Gathered, below: BelowState, passed_at: Option<Option<&str>>) -> Pe
             recipient_string(q.get("recipient").unwrap_or(&Value::Null)),
         );
         e.insert("addressee".into(), addressee_s.clone());
+        // `stopped` or `missing` means nobody left can answer it where it
+        // waits: it is passed up or withdrawn, not waited on.
+        e.insert("addressee_standing".into(), standing);
         // Whether the question comes from below the position read: koto's
         // relation for one raised by a session the position dispatched, at
         // any depth. One listed only for the owner has no relation. When what
@@ -1938,7 +2103,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
         gather_owner(&mut g, &mut origins)?;
     }
     if let Some(at) = &a.at {
-        let b = read_below(at, &g, origins.clone())?;
+        let b = read_below(at, &g, &BTreeSet::new(), origins.clone())?;
         merge_below(&mut g, b);
     }
 
@@ -1953,6 +2118,14 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
         Err(f) => (None, Some(f)),
     };
     let here = resolved.as_ref().map(|r| r.name.clone());
+    // A position driven through the harness anchor leaves the anchor's own
+    // questions out of what is open at and below it, so with neither flag
+    // the anchor is read too.
+    let anchor = resolved
+        .as_ref()
+        .and_then(|r| r.anchor.clone())
+        .filter(|_| below_from_here);
+    let mut from_anchor = BTreeSet::new();
     let mut errors = Parts::default();
     let mut below = if a.at.is_some() {
         BelowState::Read
@@ -1962,6 +2135,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     let mut out = Map::new();
     out.insert("v".into(), json!(1));
     out.insert("in".into(), json!(here));
+    out.insert("anchor".into(), json!(anchor));
     match (&here, &in_error) {
         (None, None) => {
             out.insert("provisional".into(), json!([]));
@@ -1991,10 +2165,19 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
             }
         }
         (Some(here), _) => {
-            let optional = read_optional(here, below_from_here, &g, &origins, deadline);
+            let optional = read_optional(
+                here,
+                below_from_here,
+                anchor.as_deref(),
+                &g,
+                &origins,
+                deadline,
+            );
+            let mut placed = BTreeSet::new();
             if let Some(b) = optional.below {
                 match b {
                     Ok(b) => {
+                        placed = b.identities();
                         merge_below(&mut g, b);
                         below = BelowState::Read;
                     }
@@ -2004,6 +2187,22 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
                             &f.code,
                             format!(
                                 "what is open at and below {here} was not read: {}",
+                                f.message
+                            ),
+                        ));
+                    }
+                }
+            }
+            // The questions addressed to the harness session's own anchor,
+            // which are not at or below the workflow it drives.
+            if let (Some(b), Some(at)) = (optional.anchor, anchor.as_deref()) {
+                match b {
+                    Ok(b) => from_anchor = merge_anchor(&mut g, b, &placed),
+                    Err(f) => {
+                        errors.anchor = Some(part_error(
+                            &f.code,
+                            format!(
+                                "the questions open at this session's own anchor {at} were not read: {}; list them with shirabe question pending --at {at}",
                                 f.message
                             ),
                         ));
@@ -2065,6 +2264,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
         (None, true, None) if in_error.is_some() => None,
         _ => Some(None),
     };
+    read_standings(&mut g, deadline);
     let p = finish(g, below, passed_at);
     let (held, rest): (Vec<_>, Vec<_>) = p.questions.into_iter().partition(|q| q.held);
     // A need addressed to the owner is a request, listed apart from the
@@ -2076,9 +2276,17 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
                 .and_then(Value::as_str)
                 .is_some_and(|n| n != "decision")
     });
+    // `from_anchor`: only the read of the harness session's own anchor
+    // placed the question, so its `relation` is to the anchor.
     let elements = |v: Vec<Listed>| {
         v.into_iter()
-            .map(|q| Value::Object(q.element))
+            .map(|mut q| {
+                q.element.insert(
+                    "from_anchor".into(),
+                    json!(from_anchor.contains(&q.identity)),
+                );
+                Value::Object(q.element)
+            })
             .collect::<Vec<_>>()
     };
     out.insert("questions".into(), json!(elements(ready)));
@@ -2087,7 +2295,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     out.insert("incomplete".into(), json!(p.incomplete));
     errors.insert_into(
         &mut out,
-        &["in", "below", "provisional", "answered", "unseen"],
+        &["in", "below", "anchor", "provisional", "answered", "unseen"],
     );
     let out = Value::Object(out);
     Ok(match &resolved {
@@ -2102,6 +2310,9 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
 struct Parts {
     in_: Option<Value>,
     below: Option<Value>,
+    /// `pending` only: what is open at the harness session's own anchor,
+    /// read beside a workflow it drives.
+    anchor: Option<Value>,
     provisional: Option<Value>,
     answered: Option<Value>,
     unseen: Option<Value>,
@@ -2111,10 +2322,11 @@ struct Parts {
 }
 
 impl Parts {
-    fn named(&self) -> [(&'static str, &Option<Value>); 6] {
+    fn named(&self) -> [(&'static str, &Option<Value>); 7] {
         [
             ("in", &self.in_),
             ("below", &self.below),
+            ("anchor", &self.anchor),
             ("provisional", &self.provisional),
             ("answered", &self.answered),
             ("unseen", &self.unseen),
@@ -2168,6 +2380,9 @@ fn no_position(part: &str, cause: &Failure) -> Value {
 struct Optional {
     /// What is open at and below the position, when the listing asks for it.
     below: Option<Result<Below, Failure>>,
+    /// What is open at and below the harness anchor a driven position went
+    /// through, skipping what `below` read, when the listing asks for both.
+    anchor: Option<Result<Below, Failure>>,
     provisional: Result<Value, Failure>,
     /// The owner's answers that reached the position and its `unseen`
     /// list, or the error both `answered` and `unseen` carry.
@@ -2183,6 +2398,7 @@ struct Optional {
 fn read_optional(
     here: &str,
     below: bool,
+    anchor: Option<&str>,
     g: &Gathered,
     origins: &BTreeMap<String, bool>,
     deadline: Instant,
@@ -2191,15 +2407,31 @@ fn read_optional(
         h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
     }
     std::thread::scope(|s| {
+        // The anchor's read follows the position's on the same thread, so a
+        // question both list is read once.
         let below = below.then(|| {
             let origins = origins.clone();
-            s.spawn(move || koto::by(deadline, || read_below(here, g, origins)))
+            s.spawn(move || {
+                koto::by(deadline, || {
+                    let first = read_below(here, g, &BTreeSet::new(), origins.clone());
+                    let second = anchor.map(|at| {
+                        let skip = first.as_ref().map(Below::identities).unwrap_or_default();
+                        read_below(at, g, &skip, origins)
+                    });
+                    (first, second)
+                })
+            })
         });
         let provisional = s.spawn(move || koto::by(deadline, || provisional::list(here, true)));
         let reached = s.spawn(move || koto::by(deadline, || read_reached(here)));
         let listed = s.spawn(move || koto::by(deadline, || answered_listed(here)));
+        let (below, anchor) = match below.map(join) {
+            Some((first, second)) => (Some(first), second),
+            None => (None, None),
+        };
         Optional {
-            below: below.map(join),
+            below,
+            anchor,
             provisional: join(provisional),
             reached: join(reached),
             listed: join(listed),
@@ -2342,7 +2574,9 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
             }
         };
         if let Some(h) = &here {
-            match koto::by(deadline, || read_below(h, &g, origins.clone())) {
+            match koto::by(deadline, || {
+                read_below(h, &g, &BTreeSet::new(), origins.clone())
+            }) {
                 Ok(b) => {
                     merge_below(&mut g, b);
                     below = BelowState::Read;
@@ -2364,10 +2598,14 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         } else {
             Some(here.as_deref())
         };
+        read_standings(&mut g, deadline);
         let p = finish(g, below, passed_at);
         let mut items = Vec::new();
         let mut held = Vec::new();
         let mut derived: Vec<String> = Vec::new();
+        // Presented questions whose addressee is a session or anchor that can
+        // no longer answer: each is passed up or withdrawn, not waited on.
+        let mut stopped: Vec<Value> = Vec::new();
         // Once one `decisions show` stops on time the store is taken to be
         // slow for it, and the rest of the headers are derived unread.
         let mut show_slow = false;
@@ -2381,6 +2619,15 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
             let for_owner = q.element.get("for_owner") == Some(&Value::Bool(true));
             if !for_owner && !here.as_deref().is_some_and(|h| sent_up_from(&q.element, h)) {
                 continue;
+            }
+            if let Some(s @ ("stopped" | "missing")) =
+                q.element.get("addressee_standing").and_then(Value::as_str)
+            {
+                stopped.push(json!({
+                    "identity": q.identity,
+                    "addressee": q.element.get("addressee").cloned().unwrap_or(Value::Null),
+                    "standing": s,
+                }));
             }
             if q.held {
                 held.push(q.identity);
@@ -2456,6 +2703,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         out["incomplete"] = Value::Array(incomplete);
         out["unread_questions"] = Value::Array(unread);
         out["derived_headers"] = json!(derived);
+        out["addressee_stopped"] = Value::Array(stopped);
         if let Value::Object(m) = &mut out {
             errors.insert_into(m, &["in", "below", "questions"]);
         }

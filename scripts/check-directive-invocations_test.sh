@@ -342,6 +342,157 @@ test_skill_dir_outside_skills_fails() {
     teardown
 }
 
+# -- chained-note -------------------------------------------------------------
+#
+# The fixtures use MD as the heredoc delimiter, since one of them quotes an
+# `<<'EOF'` heredoc inside the directive.
+
+test_note_alone_passes() {
+    setup
+    add_script scripts/handoff-brief.sh 755
+    skill_md <<'MD'
+Write a few plain lines to `note.md` with the Write tool. Then register it, as
+a command of its own:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --pr <url> \
+  --skill "shirabe:demo <its arguments> ${CLAUDE_PLUGIN_ROOT}/skills/demo/SKILL.md" \
+  --reasoning <scratch>/note.md
+```
+
+Once it has run, remove `<scratch>/note.md` as a separate step.
+
+```bash
+jq . <scratch>/evidence.json
+rm <scratch>/evidence.json
+```
+MD
+    commit
+    assert_passes "the note registration alone in its block passes"
+    teardown
+}
+
+test_note_then_rm_fails() {
+    setup
+    add_script scripts/handoff-brief.sh 755
+    skill_md <<'MD'
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --pr <url> \
+  --skill "shirabe:demo <its arguments> ${CLAUDE_PLUGIN_ROOT}/skills/demo/SKILL.md" \
+  --reasoning <scratch>/note.md
+rm <scratch>/note.md
+```
+MD
+    commit
+    assert_fails "the note registration and an rm in one block fail" \
+        "skills/demo/SKILL.md:2 [chained-note] handoff-brief.sh note"
+    teardown
+}
+
+test_note_indented_block_fails() {
+    setup
+    add_script scripts/handoff-brief.sh 755
+    skill_md <<'MD'
+3. **Note.** Then, from this checkout:
+
+   ```bash
+   "${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --pr <url> \
+     --reasoning <scratch>/note.md
+   rm <scratch>/note.md
+   ```
+MD
+    commit
+    assert_fails "an indented block in a list item is read too" \
+        "[chained-note] handoff-brief.sh note"
+    teardown
+}
+
+test_note_heredoc_chain_fails() {
+    setup
+    add_script scripts/handoff-brief.sh 755
+    skill_md <<'MD'
+```
+cat >> <scratch>/note.md <<'EOF'
+State: implementation.
+EOF
+"$P/scripts/handoff-brief.sh" note --pr <url> --skill "..." --reasoning <scratch>/note.md 2>&1 | tail -1
+```
+MD
+    commit
+    assert_fails "a heredoc chained to the registration fails" \
+        "holds another command too"
+    teardown
+}
+
+test_note_and_list_fails() {
+    setup
+    add_script scripts/handoff-brief.sh 755
+    skill_md <<'MD'
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --reasoning <scratch>/note.md && rm <scratch>/note.md
+```
+MD
+    commit
+    assert_fails "an && on the registration's own line fails" \
+        "chains another command onto it"
+    teardown
+}
+
+test_note_pipe_fails() {
+    setup
+    add_script scripts/handoff-brief.sh 755
+    skill_md <<'MD'
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note \
+  --reasoning <scratch>/note.md 2>&1 | tail -1
+```
+MD
+    commit
+    assert_fails "a pipe on a continued registration fails" \
+        "chains another command onto it"
+    teardown
+}
+
+test_note_quoted_operator_passes() {
+    setup
+    add_script scripts/handoff-brief.sh 755
+    skill_md <<'MD'
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --pr <url> \
+  --skill "shirabe:demo a;b|c ${CLAUDE_PLUGIN_ROOT}/skills/demo/SKILL.md" \
+  --reasoning <scratch>/note.md
+```
+MD
+    commit
+    assert_passes "an operator inside a quoted argument is not a chain"
+    teardown
+}
+
+test_note_synopsis_passes() {
+    setup
+    skill_md <<'MD'
+```
+scripts/handoff-brief.sh note --reasoning <file> \
+    --skill "<name> [<args>] <plugin root>/skills/<dir>/SKILL.md" [--skill ...] \
+    [--pr <url>]
+```
+MD
+    commit
+    assert_passes "a usage synopsis of the note writer passes"
+    teardown
+}
+
+test_note_in_prose_passes() {
+    setup
+    skill_md <<'MD'
+Run `handoff-brief.sh note --reasoning <file> && rm <file>` only inside a
+script; prose outside a fenced block is not read by this rule.
+MD
+    commit
+    assert_passes "a note command in prose outside a block is not this rule's"
+    teardown
+}
+
 # -- allowlist ----------------------------------------------------------------
 
 test_allowlist_defers_finding() {
@@ -472,6 +623,16 @@ test_shebang_lf_passes
 
 test_unresolved_fails
 test_skill_dir_outside_skills_fails
+
+test_note_alone_passes
+test_note_then_rm_fails
+test_note_indented_block_fails
+test_note_heredoc_chain_fails
+test_note_and_list_fails
+test_note_pipe_fails
+test_note_quoted_operator_passes
+test_note_synopsis_passes
+test_note_in_prose_passes
 
 test_allowlist_defers_finding
 test_allowlist_record_without_issue_fails

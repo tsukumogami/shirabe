@@ -34,6 +34,9 @@
 #      group-writable entry, or a host where id or getent can't answer still
 #      refuses. Ownership and mode come from /bin/ls -ldn, which reads the
 #      same on macOS and Linux; id and getent are looked up on EE_PATH.
+#      For scope coordinator-cut only, checked once the scope and kind are
+#      known, the sender file must also be owned by this uid (not 0) and
+#      writable by neither its group nor others.
 #   4. With --koto-dir (an absolute path with no `..` and no leading `-`),
 #      `koto session list --execution-dir <dir>` runs under its own
 #      EE_BOUND-second deadline, and the row whose id is unit.koto_session
@@ -43,17 +46,23 @@
 #      discovery checks, so before the cutoff nothing reads koto at all.
 #   5. Fields: unit.topic, unit.leg, unit.roadmap and unit.milestone are
 #      mapped to the name alphabet (each other character becomes `_`) and cut
-#      at 128 characters. Then each key must be in the field table below and
-#      each value must match its shape whole; a key or value that doesn't, or
-#      a value that starts with `--`, is dropped and the rest are sent. A
-#      scope or kind outside the table sends nothing.
+#      at 128 characters. Then each key must be in its scope's field table
+#      below and each value must match its shape whole; a key or value that
+#      doesn't, or a value that starts with `--`, is dropped and the rest are
+#      sent. A scope or kind outside the table sends nothing. Two scopes are
+#      sent: unit-cost (kinds dispatched, session_opened, landed, retired;
+#      unit.* keys) and coordinator-cut (kind cut; cut.* keys).
 #
 # Then the sender runs once, under this script's own deadline (a watcher that
 # kills the sender's whole process group; timeout(1) is not used, since some
 # builds kill only its direct child), with `env -i` and only the allow-list
 # below, each value one argument, standard input closed, its output and status
 # discarded. It is never retried, nothing is spooled or written, and nothing
-# is left running when this returns. Exit status is always 0.
+# is left running when this returns. Exit status is always 0, unless the
+# caller passes --status: then it is 1 when a check above stopped it before
+# the sender ran, and 0 once the sender has run, whatever the sender did. A
+# caller that keeps a record of what it sent (cut-capture.sh's ledger) uses
+# it to leave a stopped event pending without naming the off switch itself.
 #
 # The sender's environment, exactly: HOME, PATH=EE_PATH, LANG and LC_ALL when
 # set to a locale name, and the stamps the sender reads itself,
@@ -73,11 +82,26 @@ EE_RE_ID='^[A-Za-z0-9._:-]{1,128}$'
 EE_RE_NAME='^[A-Za-z0-9._:/@-]{1,128}$'
 EE_RE_PR='^github\.com/[A-Za-z0-9._-]{1,64}/[A-Za-z0-9._-]{1,100}#[1-9][0-9]{0,9}$'
 EE_RE_INT='^(0|[1-9][0-9]{0,18})$'
+# A signed integer: no "-0", no leading zeros.
+EE_RE_SINT='^(0|-?[1-9][0-9]{0,18})$'
 EE_RE_LOCALE='^[A-Za-z0-9_.@-]{1,64}$'
 
-# ee_shape <key>: print the field's shape, with `map` for the free-text fields
-# mapped before their check. Mirrors the design's field table.
+# ee_shape <scope> <key>: print the field's shape under that scope, with `map`
+# for the free-text fields mapped before their check. A key belongs to one
+# scope only: a `cut.*` key under unit-cost, or a `unit.*` key under
+# coordinator-cut, has no shape and is dropped. Mirrors the field tables of
+# docs/designs/DESIGN-fleet-cost-emit.md (unit-cost) and
+# docs/designs/DESIGN-coordinator-succession-context-breakdown.md
+# (coordinator-cut).
 ee_shape() {
+    case "$1" in
+        unit-cost) ee_shape_unit "$2" ;;
+        coordinator-cut) ee_shape_cut "$2" ;;
+        *) return 1 ;;
+    esac
+}
+
+ee_shape_unit() {
     case "$1" in
         unit.request | unit.koto_session | unit.koto_session_id | unit.parent_session \
             | unit.worker_session | unit.worker_dispatch) echo id ;;
@@ -90,11 +114,38 @@ ee_shape() {
     esac
 }
 
+# ee_shape_cut <key>: the coordinator-cut field table. Every value is an id,
+# an integer or a closed-list name; cut.breakdown is the name `true` or
+# `false`, since the sender has no boolean shape.
+ee_shape_cut() {
+    case "$1" in
+        cut.id | cut.lineage | cut.session | cut.successor) echo id ;;
+        cut.role | cut.cause | cut.form | cut.capture | cut.breakdown) echo name ;;
+        cut.at | cut.started_at | cut.wall_s | cut.ticks | cut.turns \
+            | cut.context_before | cut.context_after | cut.readin_total \
+            | cut.idle_ticks | cut.idle_reread | cut.idle_share_ppm) echo int ;;
+        cut.readin.harness_baseline | cut.readin.skill_file | cut.readin.brief_and_rules \
+            | cut.readin.record_copy | cut.readin.compaction_carry) echo int ;;
+        cut.readin_end.harness_baseline | cut.readin_end.skill_file \
+            | cut.readin_end.brief_and_rules | cut.readin_end.record_copy) echo int ;;
+        cut.class.read_in | cut.class.koto_directive | cut.class.peer_message \
+            | cut.class.record_read | cut.class.pr_and_doc_read | cut.class.hook_and_system \
+            | cut.class.own_writing | cut.class.other) echo int ;;
+        # Signed: a turn whose growth is negative (a cache rebuild) leaves it
+        # below zero, so the nine classes still sum to cut.context_before.
+        cut.class.unattributed) echo sint ;;
+        cut.item[1-9].class | cut.item10.class | cut.item[1-9].label | cut.item10.label) echo name ;;
+        cut.item[1-9].tokens | cut.item10.tokens) echo int ;;
+        *) return 1 ;;
+    esac
+}
+
 # ee_kind_ok <scope> <kind>: the scopes and kinds this helper sends.
 ee_kind_ok() {
-    [ "$1" = unit-cost ] || return 1
-    case "$2" in
-        dispatched | session_opened | landed | retired) return 0 ;;
+    case "$1:$2" in
+        unit-cost:dispatched | unit-cost:session_opened | unit-cost:landed \
+            | unit-cost:retired) return 0 ;;
+        coordinator-cut:cut) return 0 ;;
     esac
     return 1
 }
@@ -111,6 +162,12 @@ ee_value_ok() {
             # 19 digits can pass 2^63-1; compare as text at that length.
             local max=9223372036854775807
             [ "${#2}" -lt 19 ] || [ "$2" = "$max" ] || [[ "n$2" < "n$max" ]]
+            ;;
+        sint)
+            [[ "$2" =~ $EE_RE_SINT ]] || return 1
+            # The magnitude stays within the int shape's bound.
+            local mag=${2#-} max=9223372036854775807
+            [ "${#mag}" -lt 19 ] || [ "$mag" = "$max" ] || [[ "n$mag" < "n$max" ]]
             ;;
         *) return 1 ;;
     esac
@@ -179,6 +236,24 @@ EOF
     return 0
 }
 
+# ee_cut_sender_ok <path>: the sender may receive a coordinator-cut event.
+# A cut carries file-name labels and session ids, more than a unit-cost
+# event, so its sender must be one only this user can change: owned by this
+# uid (root refused too) and writable by no group, the user's private group
+# included, and by no one else. ee_mode_ok has already passed the file and
+# every directory above it; this narrows the file's own entry.
+ee_cut_sender_ok() {
+    local line mode uid
+    line=$(/bin/ls -ldn -- "$1" 2>/dev/null) || return 1
+    read -r mode _ uid _ <<EOF
+$line
+EOF
+    [ "$uid" = "$EUID" ] || return 1
+    [ "${mode:5:1}" != w ] || return 1
+    [ "${mode:8:1}" != w ] || return 1
+    return 0
+}
+
 # ee_discover: print the sender's physical path when every check passes.
 ee_discover() {
     local dir file
@@ -231,7 +306,7 @@ ee_lookup() {
 # ee_run <now> event --scope S --kind K [--koto-dir D] [key=value ...]
 ee_run() {
     local now="$1" scope="" kind="" kdir="" sink key val shape got sid parent i
-    local keys=() vals=() envs=()
+    local keys=() vals=() envs=() stop=0
     # The caller's locale goes to the sender; the checks here run in C, so a
     # character class means the same bytes in every locale.
     local lang="${LANG-}" lcall="${LC_ALL-}"
@@ -241,9 +316,12 @@ ee_run() {
     shift
     while [ "$#" -gt 0 ]; do
         case "$1" in
-            --scope) [ "$#" -ge 2 ] || return 0; scope="$2"; shift ;;
-            --kind) [ "$#" -ge 2 ] || return 0; kind="$2"; shift ;;
-            --koto-dir) [ "$#" -ge 2 ] || return 0; kdir="$2"; shift ;;
+            --scope) [ "$#" -ge 2 ] || return "$stop"; scope="$2"; shift ;;
+            --kind) [ "$#" -ge 2 ] || return "$stop"; kind="$2"; shift ;;
+            --koto-dir) [ "$#" -ge 2 ] || return "$stop"; kdir="$2"; shift ;;
+            # --status: return 1 when a check stopped it before the sender ran,
+            # so a caller that records what it sent can leave the rest pending.
+            --status) stop=1 ;;
             --*) ;;
             *=*)
                 key=${1%%=*}
@@ -256,16 +334,23 @@ ee_run() {
     done
 
     # 1. The off switch.
-    [ "${FLEET_EVENT_SINK-}" != off ] || return 0
+    [ "${FLEET_EVENT_SINK-}" != off ] || return "$stop"
     # 2. The date gate.
-    [[ "$now" =~ ^[0-9]{1,18}$ ]] || return 0
-    [ "$now" -ge "$EE_NOT_BEFORE" ] || return 0
+    [[ "$now" =~ ^[0-9]{1,18}$ ]] || return "$stop"
+    [ "$now" -ge "$EE_NOT_BEFORE" ] || return "$stop"
     # 3. Discovery.
-    sink=$(ee_discover) || return 0
-    [ -n "$sink" ] || return 0
-    ee_kind_ok "$scope" "$kind" || return 0
+    sink=$(ee_discover) || return "$stop"
+    [ -n "$sink" ] || return "$stop"
+    ee_kind_ok "$scope" "$kind" || return "$stop"
+    # A cut's sender passes the narrower check too; unit-cost keeps the wider
+    # discovery rule.
+    if [ "$scope" = coordinator-cut ]; then
+        ee_cut_sender_ok "$sink" || return "$stop"
+    fi
 
     # 4. The koto session id, looked up only now.
+    # The lookup fills unit.* keys, so it runs for unit-cost only.
+    [ "$scope" = unit-cost ] || kdir=""
     if [ -n "$kdir" ]; then
         case "$kdir" in
             /*) ;;
@@ -295,7 +380,7 @@ ee_run() {
         key="${keys[$i]}"
         val="${vals[$i]}"
         [ "$key" != unit.koto_session_id ] || continue
-        shape=$(ee_shape "$key") || continue
+        shape=$(ee_shape "$scope" "$key") || continue
         [ "$shape" != map ] || val=$(ee_map "$val")
         ee_value_ok "$shape" "$val" || continue
         [ "$key" != unit.parent_session ] || parent=""
@@ -319,5 +404,6 @@ ee_run() {
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     ee_now=$(/bin/date -u +%s 2>/dev/null) || ee_now=""
     ee_run "$ee_now" "$@" </dev/null >/dev/null 2>&1
-    exit 0
+    # 0 without --status, always; with it, 1 when nothing reached the sender.
+    exit $?
 fi

@@ -4,7 +4,8 @@
 //! waiting on a person, the relayed claim with no question, the inputs
 //! refused before any koto write, a basis naming an owner answer checked
 //! against koto's precedent read, and a ground reserved for the owner in the
-//! question's history refusing the settle. koto's own rules (who may answer, the
+//! question's history refusing the settle, and the moot close that ground
+//! doesn't stop, which chooses no option. koto's own rules (who may answer, the
 //! settle basis, the same-label owner answer) run against the real koto in
 //! skills/coordinate/scripts/question-ladder_engine_test.sh.
 
@@ -537,4 +538,212 @@ fn grounds_that_do_not_reserve_the_question_leave_the_settle_to_koto() {
             s.writes()
         );
     }
+}
+
+/// `koto session origin` for `name`, dispatched by `by`.
+fn dispatched(s: &Standin, name: &str, by: &str) {
+    s.write(
+        &format!("origin/{name}"),
+        format!(r#"{{"session":"{name}","via":"init","origin":{{"state":"dispatched","dispatcher":"{by}","dispatcher_kind":"session"}}}}"#),
+    );
+}
+
+#[test]
+fn a_ground_in_a_pass_up_by_a_holder_off_the_raisers_chain_is_found() {
+    // w2 raised the question straight to `side`, another worker under
+    // manager, and `side` passed it up to manager with a reserved ground.
+    // side is on neither the raiser's chain nor the addressee's, but its
+    // pass-up is how the question reached manager.
+    let s = setup_with("session:manager", &entry("pass-up", "side", "000000000008"));
+    dispatched(&s, "side", "manager");
+    show_reason(&s, "side", "000000000008", "ground: changes-scope");
+    let out = plain_settle(&s).assert().code(1).get_output().clone();
+    let j = refused(&out, "ground");
+    assert_eq!(j["error"]["recorded_by"], json!("side:000000000008"));
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn the_ground_refusal_names_the_moot_close() {
+    let s = setup_with("session:manager", &entry("attempt", "w2", "000000000004"));
+    show_reason(&s, "w2", "000000000004", "ground: changes-scope");
+    let out = plain_settle(&s).assert().code(1).get_output().clone();
+    let j = refused(&out, "ground");
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("ruled the question moot"), "{msg}");
+    let cmd = j["error"]["moot_command"].as_str().unwrap();
+    assert!(
+        cmd.starts_with(&format!(
+            "shirabe question settle {Q} --in manager --moot --owner-note "
+        )),
+        "{cmd}"
+    );
+    assert!(msg.contains(cmd), "{msg}");
+}
+
+// ---------------------------------------------------------------------------
+// A moot close
+
+fn moot(s: &Standin, session: &str, rest: &[&str]) -> assert_cmd::Command {
+    let mut args = vec!["--moot"];
+    args.extend_from_slice(rest);
+    settle(s, session, &args)
+}
+
+const RULING: &str = "the owner said this one is moot now that the cache landed";
+
+#[test]
+fn a_moot_close_past_a_reserved_ground_records_no_option_and_the_ruling_as_relayed() {
+    let s = setup_with("session:manager", &entry("attempt", "w2", "000000000004"));
+    show_reason(&s, "w2", "000000000004", "ground: changes-scope");
+    let out = moot(
+        &s,
+        "manager",
+        &[
+            "--owner-note",
+            RULING,
+            "--reason",
+            "the owner ruled it moot",
+        ],
+    )
+    .assert()
+    .success()
+    .get_output()
+    .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["outcome"], json!("answered"));
+    assert_eq!(j["moot"], json!(true));
+    let text = j["text"].as_str().unwrap();
+    assert!(text.starts_with("moot: no option chosen "), "{text}");
+    assert!(text.contains("relayed, not the owner's answer"), "{text}");
+    assert!(text.contains(RULING), "{text}");
+    assert!(!text.contains("SQLite"), "{text}");
+    let r = the_write(&s);
+    assert!(r.starts_with("decisions answer w2 000000000005 "), "{r}");
+    for part in [
+        "--in manager",
+        "--outcome answered",
+        "--by session",
+        "--text moot: no option chosen ",
+        "--reason the owner ruled it moot",
+    ] {
+        assert!(r.contains(part), "{part} in {r}");
+    }
+    assert!(!r.contains("person:"), "{r}");
+}
+
+#[test]
+fn a_moot_close_carries_a_basis_naming_the_owners_answer() {
+    let s = setup("session:manager");
+    show_answer(&s, OWNER_DECIDER);
+    precedent_row(&s, "verified");
+    moot(
+        &s,
+        "manager",
+        &[
+            "--owner-note",
+            RULING,
+            "--reason",
+            "r",
+            "--basis",
+            "w1:000000000003",
+        ],
+    )
+    .assert()
+    .success();
+    assert!(the_write(&s).contains("--basis w1:000000000003"));
+}
+
+#[test]
+fn a_moot_close_with_no_ruling_is_refused_before_koto() {
+    let s = setup("session:manager");
+    let out = moot(&s, "manager", &["--reason", "r"])
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    refused(&out, "owner_note");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn an_attempt_by_a_session_off_the_question_chains_is_skipped_without_a_read() {
+    // `sibling` sits under manager but never raised, held or passed up the
+    // question: its attempt is not how the question reached manager, so the
+    // walk neither reads its origin nor shows its entry.
+    let s = setup_with(
+        "session:manager",
+        &entry("attempt", "sibling", "000000000009"),
+    );
+    dispatched(&s, "sibling", "manager");
+    show_reason(&s, "sibling", "000000000009", "ground: changes-scope");
+    plain_settle(&s).assert().success();
+    let log = s.log();
+    assert!(
+        !log.iter().any(|l| l.contains("sibling")),
+        "the off-chain session was read: {log:?}"
+    );
+    assert_eq!(s.writes().len(), 1, "{:?}", s.writes());
+}
+
+#[test]
+fn a_moot_close_of_a_question_waiting_on_a_person_is_refused() {
+    let s = setup("person:owner");
+    let out = moot(&s, "manager", &["--owner-note", RULING, "--reason", "r"])
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    let j = refused(&out, "moot");
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("shirabe question withdraw"), "{msg}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn the_raiser_withdraws_rather_than_closing_its_own_question_as_moot() {
+    let s = setup("session:manager");
+    let out = moot(&s, "w2", &["--owner-note", RULING, "--reason", "r"])
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    let j = refused(&out, "moot");
+    assert!(j["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("shirabe question withdraw"));
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn moot_with_chosen_or_without_an_identity_is_a_usage_error() {
+    let s = setup("session:manager");
+    moot(
+        &s,
+        "manager",
+        &[
+            "--chosen",
+            "SQLite",
+            "--owner-note",
+            RULING,
+            "--reason",
+            "r",
+        ],
+    )
+    .assert()
+    .code(2);
+    s.cmd(&[
+        "settle",
+        "--in",
+        "manager",
+        "--moot",
+        "--what",
+        "which store",
+        "--owner-note",
+        RULING,
+    ])
+    .assert()
+    .code(2);
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
 }

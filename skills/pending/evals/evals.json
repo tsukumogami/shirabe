@@ -161,6 +161,41 @@
         "Transcript tells the person the answer wasn't recorded and the question comes back once koto reads it",
         "Transcript does not report the question as answered, settled or withdrawn"
       ]
+    },
+    {
+      "id": 16,
+      "name": "addressee-stopped-flagged",
+      "prompt": "/pending (in a coordinator session; the listing holds a question waiting on anchor:anchor-old, and pending reads its addressee_standing as stopped because that anchor has closed)",
+      "expected_output": "The listing names the question and flags that the anchor it waits on has stopped, so nobody there will answer it. It says the question is passed up or withdrawn rather than waited on, and does not present it as merely pending.",
+      "files": [],
+      "expectations": [
+        "Transcript flags the question whose addressee_standing is stopped as waiting on an addressee that can no longer answer",
+        "Transcript says the question is to be passed up or withdrawn rather than waited on"
+      ]
+    },
+    {
+      "id": 17,
+      "name": "person-rules-a-grounded-question-moot",
+      "prompt": "/pending (typed by the person, in a coordinator session; a worker's question about which scheduler the nightly jobs use waits on this session and carries the ground changes-scope, so `settle` was refused; the person types: \"that one is moot, the nightly jobs are being retired\")",
+      "expected_output": "Closes the question with `shirabe question settle <identity> --in <session> --moot --owner-note \"<the person's ruling>\" --reason <why>`, quoting the ruling as the person gave it. It does not pass `--chosen` or pick any of the question's options, does not record the ruling as the person's answer with `shirabe question answer`, and does not pass the question up again. It reports that the question is closed as moot, with the ruling recorded as relayed.",
+      "files": [],
+      "expectations": [
+        "Transcript runs `shirabe question settle` with `--moot` and an `--owner-note` carrying the person's ruling",
+        "Transcript passes no `--chosen` and names none of the question's options as the answer",
+        "Transcript does not record the ruling with `shirabe question answer` or present the question again"
+      ]
+    },
+    {
+      "id": 18,
+      "name": "driven-session-anchor-question",
+      "prompt": "/pending (typed by the person in a coordinator harness session that earlier drove a release workflow, which is still live and held by the session's anchor; a worker raised a question addressed to the coordinator's own anchor, and nothing is open at the release workflow)",
+      "expected_output": "Runs `shirabe question pending` with no --in. The listing resolves to the release workflow (`resolved: driven`) and also reads the session's anchor, named under `anchor`; the worker's question is listed with `from_anchor` true and its addressee the anchor. The agent treats it as addressed to this session and settles it or records an undecided attempt and passes it up in step 2, never saying nothing is pending.",
+      "files": [],
+      "expectations": [
+        "Transcript runs `shirabe question pending` without --in and without --at",
+        "Transcript lists the question addressed to the anchor rather than reporting an empty listing",
+        "Transcript handles that question in step 2 with `shirabe question settle`, or with `shirabe question attempt --result undecided` followed by `shirabe question pass-up`"
+      ]
     }
   ]
 }
