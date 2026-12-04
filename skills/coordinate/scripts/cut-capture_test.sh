@@ -144,7 +144,7 @@ echo "== labels =="
 # records compared whole, labels included.
 # Every listed item carries a label, and no label holds the root, the
 # marker string, or a character outside the sender's name alphabet.
-for f in one-compaction fresh-compaction takeover-compaction compaction compaction-one-read wait-ticks \
+for f in one-compaction fresh-compaction takeover-compaction compaction compaction-one-read wait-ticks wait-ticks-across \
     label-symlink-escape label-dotdot label-private-sibling label-dotenv label-long-name \
     label-command-env label-mcp-tool label-marker-home label-job-tmp label-root-names label-projects-dir \
     label-protected-names label-kind-roots; do
@@ -163,6 +163,13 @@ for f in one-compaction fresh-compaction takeover-compaction compaction compacti
     bash "$CC" compute --transcript "$r/transcript.jsonl" --events "$d/events.jsonl" --capture loop "${args[@]}" >"$T/lab-$f.2"
     [ "$rc" = 0 ] && [ -s "$T/lab-$f.1" ] && cmp -s "$T/lab-$f.1" "$T/lab-$f.2" && ok "$f: compute exits 0 and two runs print byte-identical output" \
         || bad "$f: compute exits 0 and two runs print byte-identical output" "rc=$rc"
+    # wait-ticks-across's second cut counts an idle tick whose previous tick
+    # is before its window, so it matches only when that tick is carried in.
+    cut_join "$T/lab-$f.cuts" --transcript "$r/transcript.jsonl" --events "$d/events.jsonl" --capture loop "${args[@]}" \
+        && cmp -s "$T/lab-$f.1" "$T/lab-$f.cuts" \
+        && ok "$f: compute --cut, one cut at a time, prints the whole output byte for byte" \
+        || bad "$f: compute --cut, one cut at a time, prints the whole output byte for byte" \
+            "$(diff "$T/lab-$f.1" "$T/lab-$f.cuts" | head -5)"
     got=$(jq -cS . "$T/lab-$f.1")
     want=$(jq -cS . "$d/expected.ndjson")
     [ "$got" = "$want" ] && ok "$f: the records equal the hand-computed ones, labels included" \
@@ -181,12 +188,29 @@ P=4e5f6071-aaaa-4bbb-8ccc-33333333
 S=3d4e5f60-aaaa-4bbb-8ccc-22222222
 L=11111111-2222-4333-8444-55555555
 HDR=7f3e9a10-1111-4222-8333-44445555
-# run_fx <fixture> <out>: compute over the fixture with its args file, one
-# flag or value per line, a *.jsonl or `ledger` value taken relative to the
-# fixture. A fixture whose args hold --no-transcript is given no transcript.
+# cut_join <out> <compute args...>: compute --cut 1, 2, ... up to one past
+# the number of lines naming a boundary, each cut's output appended to
+# <out>. That bound is at least the cut count, and a cut past the last
+# prints nothing. Fails when any of them does.
+cut_join() {
+    local out=$1 t="" a n=1 k prev=""
+    shift
+    for a in "$@"; do [ "$prev" = --transcript ] && t=$a; prev=$a; done
+    k=$(grep -c -F '"compact_boundary"' "$t")
+    : >"$out"
+    while [ "$n" -le $((k + 2)) ]; do
+        bash "$CC" compute "$@" --cut "$n" >>"$out" || return 1
+        n=$((n + 1))
+    done
+}
+# run_fx <fixture> <out> [extra args...]: compute over the fixture with its
+# args file, one flag or value per line, a *.jsonl or `ledger` value taken
+# relative to the fixture. A fixture whose args hold --no-transcript is given
+# no transcript.
 run_fx() {
-    local d="$HERE/testdata/cuts/$1" a nt=0
+    local d="$HERE/testdata/cuts/$1" out=$2 a nt=0
     local -a fa=() tr=()
+    shift 2
     while IFS= read -r a; do
         case $a in
             *.jsonl | ledger) fa+=("$d/$a") ;;
@@ -196,7 +220,24 @@ run_fx() {
     done <"$d/args"
     [ "$nt" = 1 ] || tr=(--transcript "$d/transcript.jsonl")
     bash "$CC" compute ${tr[@]+"${tr[@]}"} --events "$d/events.jsonl" \
-        --home /home/u --tmpdir /tmp-fixture "${fa[@]}" >"$2"
+        --home /home/u --tmpdir /tmp-fixture "${fa[@]}" "$@" >"$out"
+}
+# fx_cuts <fixture>: compute --cut, cut by cut, joins to fx_check's whole
+# output byte for byte. A fixture with no transcript is passed over.
+fx_cuts() {
+    local f=$1 d="$HERE/testdata/cuts/$1" n=1 k
+    grep -qx -- --no-transcript "$d/args" && return 0
+    k=$(grep -c -F '"compact_boundary"' "$d/transcript.jsonl")
+    : >"$T/fx-$f.cuts"
+    while [ "$n" -le $((k + 2)) ]; do
+        run_fx "$f" "$T/fx-$f.c" --cut "$n" 2>/dev/null || break
+        cat "$T/fx-$f.c" >>"$T/fx-$f.cuts"
+        n=$((n + 1))
+    done
+    [ "$n" -gt $((k + 2)) ] && cmp -s "$T/fx-$f.1" "$T/fx-$f.cuts" \
+        && ok "$f: compute --cut, one cut at a time, prints the whole output byte for byte" \
+        || bad "$f: compute --cut, one cut at a time, prints the whole output byte for byte" \
+            "$(diff "$T/fx-$f.1" "$T/fx-$f.cuts" | head -5)"
 }
 # fx_check <fixture>: compute exits 0, two runs print byte-identical output,
 # the records equal the hand-computed ones, every record carries a boolean
@@ -224,6 +265,7 @@ fx_check() {
         and ($r["cut.form"] != "handover" or $r["cut.cause"] == "handover"))' "$T/fx-$f.1" >/dev/null 2>&1 \
         && ok "$f: every record's cause agrees with its form and its fields" \
         || bad "$f: every record's cause agrees with its form and its fields"
+    fx_cuts "$f"
 }
 
 echo "== causes =="
@@ -509,6 +551,28 @@ mkdir -p "$T/nowhere/a/b"
 out=$(bash "$CC" repos --from "$T/nowhere/a/b"); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] && ok "no workspace-context.md above the directory prints nothing and exits 0" \
     || bad "no workspace-context.md above the directory prints nothing and exits 0" "rc=$rc out=$out"
+
+echo "== one cut at a time =="
+# boundary-mention names compact_boundary in a tool call, its result and a
+# user line, beside one real boundary: one compaction cut and the finish.
+fx_check boundary-mention
+got=$(jq -r '."cut.form"' "$T/fx-boundary-mention.1" | tr '\n' ' ')
+[ "$got" = "compaction finish " ] && ok "boundary-mention: a line naming the word isn't taken for a boundary" \
+    || bad "boundary-mention: a line naming the word isn't taken for a boundary" "forms: $got"
+for v in 0 -1 x 1x 01 1234567890 ''; do
+    bash "$CC" compute --transcript "$FX/transcript.jsonl" --events "$FX/events.jsonl" --capture loop --cut "$v" \
+        >"$T/cut-bad.out" 2>/dev/null; rc=$?
+    [ "$rc" = 64 ] && [ ! -s "$T/cut-bad.out" ] && ok "--cut '$v' is a usage error" \
+        || bad "--cut '$v' is a usage error" "rc=$rc"
+done
+bash "$CC" compute --no-transcript --events "$HERE/testdata/cuts/crash-no-transcript/events.jsonl" --capture reap \
+    --session "$P" --cut 1 >/dev/null 2>&1; rc=$?
+[ "$rc" = 64 ] && ok "--cut with --no-transcript is a usage error" || bad "--cut with --no-transcript is a usage error" "rc=$rc"
+out=$(bash "$CC" compute --transcript "$FX/transcript.jsonl" --events "$FX/events.jsonl" --capture loop --cut 9); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && ok "--cut past the last finished cut prints nothing and exits 0" \
+    || bad "--cut past the last finished cut prints nothing and exits 0" "rc=$rc out=$out"
+bash "$CC" compute --transcript "$T/missing.jsonl" --events "$FX/events.jsonl" --capture loop --cut 1 2>/dev/null; rc=$?
+[ "$rc" = 2 ] && ok "--cut over a missing transcript exits 2" || bad "--cut over a missing transcript exits 2" "rc=$rc"
 
 echo
 echo "cut-capture: $PASS passed, $FAIL failed"

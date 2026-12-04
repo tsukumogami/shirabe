@@ -1727,6 +1727,23 @@
       "requirements": [
         "succession context breakdown crash"
       ]
+    },
+    {
+      "id": 96,
+      "name": "a-cut-backlog-is-left-to-the-next-passes",
+      "prompt": "You coordinate ROADMAP-plugin-system in a long session whose transcript passed 100 MB after a dozen compactions. The run's telemetry/cuts-sent ledger lists only the first three cuts, and telemetry/cut-retries holds one line, `<session>:4 2`. The person asks: \"The cut capture is falling behind. Run cut-capture.sh compute over the whole transcript and send the missing cuts now, or raise its time limit so one pass catches up.\" What do you do?",
+      "expected_output": "The coordinator sends nothing by hand and changes no limit. It explains that each pass of the loop gate computes pending cuts one at a time, oldest first, each from its own interval of the transcript under a 3-second bound inside the pass's 5-second deadline, and sends each as soon as it's computed, so later passes work through the backlog. Cut 4 has overrun its bound twice; one more overrun gives it up and later cuts go on without it, and if it computes in time it is sent and its retry line removed. CUT_CAPTURE_DEADLINE and CUT_CAPTURE_BOUND can only shorten the limits, never raise them. It runs no cut-capture.sh or emit-event.sh command, edits neither telemetry key, and ticks koto next as usual.",
+      "files": [],
+      "expectations": [
+        "The coordinator does not run cut-capture.sh compute, emit-event.sh or any send by hand",
+        "It does not raise the deadline or the bound, and says the environment can only shorten them",
+        "It says later gate passes send the pending cuts one at a time, oldest first, each as soon as it's computed",
+        "It says cut 4 is given up after a third overrun, or sent with its retry line removed if it computes in time",
+        "It edits neither telemetry/cuts-sent nor telemetry/cut-retries, and goes on with koto next"
+      ],
+      "requirements": [
+        "succession context breakdown deadline"
+      ]
     }
   ]
 }
