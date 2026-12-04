@@ -355,7 +355,7 @@ Write a few plain lines to `note.md` with the Write tool. Then register it, as
 a command of its own:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --koto-session <WF> \
+"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --pr <url> \
   --skill "shirabe:demo <its arguments> ${CLAUDE_PLUGIN_ROOT}/skills/demo/SKILL.md" \
   --reasoning <scratch>/note.md
 ```
@@ -363,7 +363,7 @@ a command of its own:
 Once it has run, remove `<scratch>/note.md` as a separate step.
 
 ```bash
-koto next <WF> --with-data @<scratch>/evidence.json --no-cleanup
+jq . <scratch>/evidence.json
 rm <scratch>/evidence.json
 ```
 MD
@@ -377,7 +377,7 @@ test_note_then_rm_fails() {
     add_script scripts/handoff-brief.sh 755
     skill_md <<'MD'
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --koto-session <WF> \
+"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --pr <url> \
   --skill "shirabe:demo <its arguments> ${CLAUDE_PLUGIN_ROOT}/skills/demo/SKILL.md" \
   --reasoning <scratch>/note.md
 rm <scratch>/note.md
@@ -396,7 +396,7 @@ test_note_indented_block_fails() {
 3. **Note.** Then, from this checkout:
 
    ```bash
-   "${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --koto-session demo \
+   "${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --pr <url> \
      --reasoning <scratch>/note.md
    rm <scratch>/note.md
    ```
@@ -415,7 +415,7 @@ test_note_heredoc_chain_fails() {
 cat >> <scratch>/note.md <<'EOF'
 State: implementation.
 EOF
-"$P/scripts/handoff-brief.sh" note --koto-session <WF> --skill "..." --reasoning <scratch>/note.md 2>&1 | tail -1
+"$P/scripts/handoff-brief.sh" note --pr <url> --skill "..." --reasoning <scratch>/note.md 2>&1 | tail -1
 ```
 MD
     commit
@@ -458,7 +458,7 @@ test_note_quoted_operator_passes() {
     add_script scripts/handoff-brief.sh 755
     skill_md <<'MD'
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --koto-session <WF> \
+"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --pr <url> \
   --skill "shirabe:demo a;b|c ${CLAUDE_PLUGIN_ROOT}/skills/demo/SKILL.md" \
   --reasoning <scratch>/note.md
 ```
@@ -474,7 +474,7 @@ test_note_synopsis_passes() {
 ```
 scripts/handoff-brief.sh note --reasoning <file> \
     --skill "<name> [<args>] <plugin root>/skills/<dir>/SKILL.md" [--skill ...] \
-    [--koto-session <name>] [--pr <url>]
+    [--pr <url>]
 ```
 MD
     commit
