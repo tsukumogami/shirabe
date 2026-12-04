@@ -98,6 +98,21 @@ fresh; bt_board checks-refused-statuses-refused
 eq "a required status the token can't read: check-unreadable too" "check-unreadable 12 none" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
 fresh; bt_board rules-unreadable
 eq "a board that also failed a read is board-unreadable, never check-unreadable" "board-unreadable 12 none" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
+# A run whose jobs listing was left unread (jobs-unread) is a read the board
+# couldn't make, so beside a required check the token can't see it is still
+# board-unreadable. A stand-in board-verdict.sh prints that board, so the case
+# holds board-record.sh's mapping alone.
+fresh; bt_board complete-board
+jq -nc --arg h "$H" '{verdict: "error:board-read", head: $h, source: "actions", pr_state: "OPEN", merge_state: "CLEAN",
+    reasons: [{code: "jobs-unread", run: 101, name: "wf-101", detail: "the jobs listing failed after its retries"},
+              {code: "required-unreadable", name: "codecov", detail: "no Actions job and no commit status reports it"}],
+    skipped: [], superseded: [], required: [{name: "codecov", source: ["classic"], result: "UNREADABLE"}],
+    counts: {runs: 2, jobs: 1, jobs_ran: 1, required: 1}, notes: []}' > "$T/bv-unread.json"
+mv "$PS/board-verdict.sh" "$T/board-verdict.real"
+printf '#!/usr/bin/env bash\ncat %q\n' "$T/bv-unread.json" > "$PS/board-verdict.sh"
+eq "a run left unread (jobs-unread) beside a required check unreadable is board-unreadable, never check-unreadable (shirabe#2526)" \
+    "board-unreadable 12 none" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
+mv "$T/board-verdict.real" "$PS/board-verdict.sh"
 fresh; bt_board checks-refused-job-red
 eq "a refused check rollup with a red job: unverified, as from the checks" "unverified 12 none" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
 fresh; bt_board checks-refused-run-pending
