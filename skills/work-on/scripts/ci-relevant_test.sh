@@ -669,7 +669,7 @@ $STUBBED
     terminal: true
   hosted_record:
     terminal: true
-  verification:
+  verification_ready:
     terminal: true
   verification_plan:
     terminal: true
@@ -693,7 +693,7 @@ Stand-in terminal: green CI reached it.
 ## hosted_record
 Stand-in terminal.
 
-## verification
+## verification_ready
 Stand-in terminal.
 
 ## verification_plan
