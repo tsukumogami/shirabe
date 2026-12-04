@@ -136,8 +136,9 @@ ACC=$(printf '%s' "$LIST" | jq -c '[(.decisions // [])[]
     || { printf '%s: the decisions of %s are not JSON\n' "$PROG" "$SESSION" >&2; exit 2; }
 ACCOUNTS=""
 if [ -n "$ACC" ]; then
+    if command -v sha256sum >/dev/null 2>&1; then SHA=(sha256sum); else SHA=(shasum -a 256); fi
     while IFS= read -r a; do
-        d=$(printf '%s' "$a" | jq -j .r | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -d' ' -f1)
+        d=$(printf '%s' "$a" | jq -j .r | "${SHA[@]}" | cut -d' ' -f1)
         [[ $d =~ ^[0-9a-f]{64}$ ]] || { printf '%s: could not digest an account in %s\n' "$PROG" "$SESSION" >&2; exit 2; }
         ACCOUNTS="$ACCOUNTS$(printf '%s' "$a" | jq -r '"source_account=\(.f) \(.id)"') sha256:$d
 "

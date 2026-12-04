@@ -245,7 +245,8 @@ case "$KIND" in
             CREF=$(jq -r --arg a "$ASKD" '[(.finding.asks // [])[] | select($a != "" and .ask == $a) | .to_ref // empty] | last // ""' "$T/read.json")
             [ -n "$CREF" ] || CREF=$FREF
             [ -n "$CREF" ] || CREF=$(jq -r '.finding.subject.ref // ""' "$T/read.json")
-            MARK=$(bash "$MB" check --session "$SESSION" --block "$T/block" --ref "$CREF" </dev/null 2>"$T/check.err" | sed -n 's/^mark=//p' | head -1)
+            CHK=$(bash "$MB" check --session "$SESSION" --block "$T/block" --ref "$CREF" </dev/null 2>"$T/check.err")
+            MARK=$(sed -n '/^mark=/{s///p;q;}' <<<"$CHK")
             MARK=${MARK:-unchecked the check printed no mark}
             VERDICT=account-in WHY="a SOURCE ACCOUNT block for #$FINDING not yet recorded"
             emit
