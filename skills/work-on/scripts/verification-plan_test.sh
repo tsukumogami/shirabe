@@ -44,6 +44,9 @@ set -u
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 RV="$SCRIPT_DIR/run-verification.sh"
+# shirabe's own review-level rules: the engine class lives there, not in
+# the shipped rules, and --plan reads it at the merge-base.
+LOCAL_RULES="$SCRIPT_DIR/../../../.claude/shirabe-extensions/review-level-rules.tsv"
 HOSTED_REASON="hosted twins cover every selected command"
 
 PASS_COUNT=0
@@ -103,8 +106,9 @@ MAP=$(jq -cn --arg f "$REC" --argjson t "$TWIN" '{
               {paths: ["top.txt"], commands: ["plain"]}]}')
 
 # mkrepo <name>: a repository whose main carries the map, the workflow the
-# twin names and a recording command, pushed to a bare origin; HEAD is a
-# `work` branch at main. Leaves the shell in the repository.
+# twin names, shirabe's local review-level rules and a recording command,
+# pushed to a bare origin; HEAD is a `work` branch at main. Leaves the shell
+# in the repository.
 mkrepo() {
     local dir="$WORKDIR/r-$1"
     git init -q --bare "$WORKDIR/o-$1.git" || exit 2
@@ -120,6 +124,7 @@ mkrepo() {
     # the job's: --plan checks a declared twin is at the head.
     printf 'on:\n  pull_request:\njobs:\n  gate:\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo gate\n' > .github/workflows/ci.yml
     printf '%s\n' "$MAP" > .claude/shirabe-extensions/verification-map.json
+    cp "$LOCAL_RULES" .claude/shirabe-extensions/review-level-rules.tsv || exit 2
     git add -A && git commit -q -m init
     git remote add origin "$WORKDIR/o-$1.git"
     git push -q origin main || exit 2
@@ -215,6 +220,17 @@ for case in "template|skills/a/koto-templates/x.md" "ci|.github/workflows/ci.yml
         *) fail "$cls path: printed [$OUT]" ;;
     esac
 done
+
+# The engine class comes from the local rules at the merge-base: with them
+# gone from main, the same path is only executable, which skills/** twins.
+git checkout -q -B no-local main
+git rm -q .claude/shirabe-extensions/review-level-rules.tsv
+git commit -q -m "drop the local rules"
+git checkout -q -B risky-engine-shipped no-local
+change skills/a/f.txt skills/work-on/scripts/run-verification.sh
+plan p-engine-shipped --base-ref no-local
+eq "engine path with no local rules at the merge-base: --plan exits 0 (hosted-ci)" "0 hosted-ci" "$RC $(recq .resolution)"
+git checkout -q work
 
 echo "--- the hosted gate's own scripts"
 # The map gives scripts/** a twinned command, so only the planner rule keeps

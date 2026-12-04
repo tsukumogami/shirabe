@@ -10,8 +10,9 @@
 #   - the exit codes of the `Exit codes:` section of `--help` with the rows of
 #     the guide's `## Exit codes` table;
 #   - every `--option` the `Usage:` and `Options:` sections of `--help` name
-#     with every `--option` written anywhere in the guide, and each is in a
-#     section heading of the guide;
+#     with every `--option` written in the guide outside its section on
+#     scripts/verified-once.sh, whose options are that script's, and each is
+#     in a section heading of the guide;
 #   - the warning that the runner is not a sandbox comes before the guide's
 #     first code block.
 #
@@ -93,7 +94,19 @@ echo "--- options"
 # dashes. `--` alone and a table rule (`---`) are not options.
 options() { grep -oE '(^|[^-A-Za-z0-9])--[a-z][a-z0-9]*(-[a-z0-9]+)*' | grep -oE -- '--[a-z][a-z0-9-]*' | sort -u; }
 RUNNER_OPTS=$( { help_section "Usage"; help_section "Options"; } | options)
-GUIDE_OPTS=$(options < "$GUIDE")
+# The guide also documents scripts/verified-once.sh, in a section of its own,
+# and the options written there are that script's. Every other section is
+# about the runner, so only that one section is left out, by its exact
+# heading: a renamed heading puts its options back in the comparison, where
+# they fail it.
+OTHER_SCRIPT_SECTION='## Seeing a change verified once'
+OTHER_TEXT=$(awk -v h="$OTHER_SCRIPT_SECTION" '/^## / { on = ($0 == h) } on' "$GUIDE")
+if grep -q 'scripts/verified-once\.sh' <<<"$OTHER_TEXT"; then
+    pass "the section left out of the comparison documents scripts/verified-once.sh"
+else
+    fail "the guide has no \"$OTHER_SCRIPT_SECTION\" section about scripts/verified-once.sh to leave out"
+fi
+GUIDE_OPTS=$(awk -v h="$OTHER_SCRIPT_SECTION" '/^## / { off = ($0 == h) } !off' "$GUIDE" | options)
 if [ -n "$RUNNER_OPTS" ]; then pass "the runner's help lists options"
 else fail "no option was read from the runner's help"; fi
 same "option" "$RUNNER_OPTS" "$GUIDE_OPTS"

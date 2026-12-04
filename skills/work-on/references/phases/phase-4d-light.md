@@ -1,6 +1,6 @@
 # Phase 4d: Light Review
 
-The one panel of the `light` review level (`../review-levels.md`): a single reviewer seat in place of scrutiny, review and QA. A run reaches it from the review-level check only when its level is `light`: the facts of the change didn't raise it, or the light cap lowered a small documentation and test change to it. The seat must pass for the workflow to advance to verification, and it can send the run to the full panels instead with `escalate`. On an audited run (`review-level.sh audit`, about one session in ten) a passed light panel goes on to scrutiny, review and QA anyway, and their verdicts are checked against this seat's.
+The one panel of the `light` review level (`../review-levels.md`): a single reviewer seat in place of scrutiny, review and QA. A run reaches it from the review-level check only when its level is `light`: the facts of the change didn't raise it, or the light cap lowered a small change to it, one whose every changed path is documentation, a test, a script, or in no named class (the `other` fallback). The seat must pass for the workflow to advance to verification, and it can send the run to the full panels instead with `escalate`. On an audited run (`review-level.sh audit`, about one light run in five, picked from the SHA-256 of the session name and the `rules_commit` `init` recorded) a passed light panel goes on to scrutiny, review and QA anyway, and their verdicts are checked against this seat's.
 
 ## Reviewer
 
@@ -142,3 +142,7 @@ Koto enforces the order. Once the round is recorded with the flag, the `light_es
 ## Escalation
 
 If a blocking finding cannot be resolved, or the retry budget in the state's directive refuses the retry, submit `light_outcome: blocking_escalate` with `failure_reason`. The workflow routes to `done_blocked`.
+
+## Landing
+
+A passed light panel finishes the run at `light`, but until the land step recomputes the level from the recorded facts, it keeps its three-seat minimum for code rounds: a light run's one-seat round doesn't land on the worker's own facts alone, and the run needs a round of three seats before it merges. `../review-levels.md` ("The light cap") has the rule.

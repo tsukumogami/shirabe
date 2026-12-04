@@ -105,7 +105,8 @@
 #           (null otherwise; a merge that conflicts keeps impl_base).
 #           Classifies every path (both sides of a rename)
 #           with the stored rules copy; a binary file, a rename or copy, a
-#           mode or type change and a submodule bump count as `unclassified`
+#           mode or type change, a submodule bump and a symlink (mode 120000
+#           on either side) count as `unclassified`
 #           (and in `unsized`), since their line counts say nothing about
 #           their size. Records `red_test_edited` when a fix's reproducing
 #           test or harness file (named in `red_first.json`) changed after the
@@ -168,11 +169,17 @@
 #           line too, as `set` does). set-from-facts never settles below the
 #           highest such raise and `set` never lowers below it. A level at or
 #           below the current one changes nothing (exit 0).
-#   audit   exit 0 when the session's name is audited (its SHA-256, read as a
-#           number, is 0 mod 10), 1 when it isn't. Read-only, and the same
+#   audit   exit 0 when the session is audited, 1 when it isn't. The pick is
+#           the SHA-256 of the session name, one newline byte (0x0a), then the
+#           `rules_commit` recorded in `review_level_bound.json`, with no
+#           newline after it (`printf '%s\n%s' <session> <rules_commit>`),
+#           read as a number: 0 mod 5 is audited, about one run in five. A
+#           rules_commit that is missing, unreadable or `none` is audited
+#           (exit 0), never picked by the name alone. Read-only, and the same
 #           answer on every call. light_review's `audited` gate runs it.
 #   classify  one tab-separated row per path: the path as given, then the
-#           classes the shipped rules file puts it in, comma-separated, or `-`
+#           classes the shipped rules file puts it in, comma-separated, the
+#           fallback class when no class line matches it, or `-`
 #           for none. With --local <file>, the shipped rules plus <file>,
 #           checked as a repository's local file is (64 when it is refused).
 #           Read-only; no session.
@@ -206,8 +213,16 @@
 # file defines, exits 64 with `local rules <path> at <commit>, line <n>:
 # <reason>`, the line counted in the local file. A symlink or directory at the
 # path exits 64 too. The full loader then checks the merged whole. Globs are
-# matched as text, never evaluated. `carry lines` and `light off` load and
-# change no level yet.
+# matched as text, never evaluated. `carry lines` loads and changes no level
+# yet. `light off` stops light review: no cap applies and a floor no rule
+# raised past light is `standard` (rule `light_off`), so no change in that
+# repository becomes light, and the decider slice renders no cap row.
+#
+# The fallback class. The shipped file's `fallback <class>` record (one only;
+# a local file can't add one) names the class a path no class line matches
+# goes into, so with a fallback declared `unclassified` means only an unsized
+# change. A second `fallback` record, or a `class` line reusing its name,
+# exits 64. `facts` lists the fallback last in `classes`.
 #
 # Matching folds case: path_classes lowercases each path once and the loader
 # lowercases every glob, so a branch can't rename a file out of a class.
@@ -420,13 +435,21 @@ has_event() {
 NCLASS=0
 NRULE=0
 NCAP=0
+# FALLBACK: the class a `fallback <name>` record names, the one a path no
+# class line matches goes into, or empty when the rules declare none.
+# LIGHT_OFF: 1 when a `light off` record is loaded; no cap then applies and
+# no floor is light (decide_floor).
+FALLBACK=""
+LIGHT_OFF=0
 # CLASS_NAME[i] CLASS_GLOB[i]; RULE_LEVEL[i] RULE_FACT[i]; CAP_LEVEL[i]
 # CAP_LINES[i] CAP_FILES[i] CAP_CLASSES[i] (space-separated) CAP_SPEC[i] (the
 # row's terms, normalized to "lines<=N files<=M classes=a,b").
 
-# class_defined <name>: 0 when a loaded `class` line defines it.
+# class_defined <name>: 0 when a loaded `class` line defines it, or when it
+# is the fallback class.
 class_defined() {
     local j=0
+    [ -n "$FALLBACK" ] && [ "$FALLBACK" = "$1" ] && return 0
     while [ "$j" -lt "$NCLASS" ]; do
         [ "${CLASS_NAME[$j]}" = "$1" ] && return 0
         j=$((j + 1))
@@ -493,14 +516,19 @@ lower() { printf '%s\n' "$1" | LC_ALL=C tr 'A-Z' 'a-z'; }
 # Every glob is folded to lower case as it loads, as path_classes folds each
 # path, so a stored copy written before the shipped globs were lower case
 # still matches. `carry lines <n>` and `light off` are the two records a
-# repository's local file may add beyond classes and rules (rules_effective);
-# they are checked here and change no level yet.
+# repository's local file may add beyond classes and rules (rules_effective).
+# `carry lines` is checked here and changes no level; `light off` sets
+# LIGHT_OFF, under which no cap applies and no floor is light. One `fallback <name>` record names
+# the class a path no class line matches goes into; a second one, or a class
+# line reusing its name, dies 64.
 load_rules() {
-    local file="$1" n=0 type a b rest i j found name c why g
+    local file="$1" n=0 type a b rest i name c why g
     [ -f "$file" ] || die 64 "rules file [$file] is not a file"
     NCLASS=0
     NRULE=0
     NCAP=0
+    FALLBACK=""
+    LIGHT_OFF=0
     while IFS=$'\t' read -r type a b rest || [ -n "$type" ]; do
         n=$((n + 1))
         case "$type" in
@@ -529,10 +557,25 @@ load_rules() {
                 ;;
             light)
                 [ "$a" = off ] && [ -z "$b" ] && [ -z "$rest" ] || die 64 "rules line $n: a light record is light off"
+                LIGHT_OFF=1
+                ;;
+            fallback)
+                case "$a" in ""|*[!abcdefghijklmnopqrstuvwxyz0123456789_]*) die 64 "rules line $n: bad fallback class name [$a]" ;; esac
+                [ -z "$b" ] && [ -z "$rest" ] || die 64 "rules line $n: a fallback record is fallback <class>"
+                [ -z "$FALLBACK" ] || die 64 "rules line $n: a second fallback [$a]; the rules already name [$FALLBACK]"
+                FALLBACK="$a"
                 ;;
             *) die 64 "rules line $n: unknown record type [$type]" ;;
         esac
     done < "$file"
+    if [ -n "$FALLBACK" ]; then
+        i=0
+        while [ "$i" -lt "$NCLASS" ]; do
+            [ "${CLASS_NAME[$i]}" != "$FALLBACK" ] \
+                || die 64 "rules: a class line names [$FALLBACK], the fallback class, which takes no glob"
+            i=$((i + 1))
+        done
+    fi
     if [ "$NCLASS" -gt 0 ]; then
         i=0
         while IFS= read -r g; do
@@ -552,13 +595,7 @@ load_rules() {
         case "${RULE_FACT[$i]}" in
             class:*)
                 name="${RULE_FACT[$i]#class:}"
-                found=0
-                j=0
-                while [ "$j" -lt "$NCLASS" ]; do
-                    [ "${CLASS_NAME[$j]}" = "$name" ] && found=1
-                    j=$((j + 1))
-                done
-                [ "$found" -eq 1 ] || die 64 "rules: rule [${RULE_FACT[$i]}] names a class no class line defines"
+                class_defined "$name" || die 64 "rules: rule [${RULE_FACT[$i]}] names a class no class line defines"
                 ;;
         esac
         i=$((i + 1))
@@ -597,6 +634,7 @@ local_die() {
 # collated by locale and can admit capitals.
 check_local() {
     local file="$1" where="$2" n=0 type a b rest why names=" " refs="" r c i=0
+    [ -z "$FALLBACK" ] || names=" $FALLBACK "
     while [ "$i" -lt "$NCLASS" ]; do
         names="$names${CLASS_NAME[$i]} "
         i=$((i + 1))
@@ -1008,12 +1046,25 @@ stored_base() {
 #
 # M_UNSIZED counts the changes whose line count says nothing about their size:
 # a binary file (numstat's "-"), and from `git diff --raw` a rename or copy, a
-# type change, a mode change on a file that exists on both sides, and a
-# submodule (mode 160000 on either side). facts counts any of them as
-# `unclassified`, so they keep `standard` and never reach a cap.
+# type change, a mode change on a file that exists on both sides, a submodule
+# (mode 160000 on either side) and a symlink (mode 120000 on either side),
+# whose target isn't in the diff. facts counts any of them as `unclassified`,
+# so they keep `standard` and never reach a cap.
 M_LINES=0
 M_FILES=0
 M_UNSIZED=0
+
+# raw_unsized <old mode> <new mode> <status>: 0 when one `git diff --raw`
+# record is a change with no meaningful line count (above). A caller with a
+# file list in place of a diff (a recompute from a pull request's files) asks
+# the same question with the modes and status it has.
+raw_unsized() {
+    case "$3" in R*|C*|T*) return 0 ;; esac
+    case "$1" in 160000|120000) return 0 ;; esac
+    case "$2" in 160000|120000) return 0 ;; esac
+    [ "$1" != 000000 ] && [ "$2" != 000000 ] && [ "$1" != "$2" ]
+}
+
 measure() {
     local rec add del p p2 omode nmode st
     M_LINES=0
@@ -1032,14 +1083,7 @@ measure() {
         st="$rec"
         IFS= read -r -d '' p || break
         case "$st" in R*|C*) IFS= read -r -d '' p2 || break ;; esac
-        case "$st" in
-            R*|C*|T*) M_UNSIZED=$((M_UNSIZED + 1)); continue ;;
-        esac
-        if [ "$omode" = 160000 ] || [ "$nmode" = 160000 ]; then
-            M_UNSIZED=$((M_UNSIZED + 1))
-        elif [ "$omode" != 000000 ] && [ "$nmode" != 000000 ] && [ "$omode" != "$nmode" ]; then
-            M_UNSIZED=$((M_UNSIZED + 1))
-        fi
+        if raw_unsized "$omode" "$nmode" "$st"; then M_UNSIZED=$((M_UNSIZED + 1)); fi
     done < "$WORK/raw.$2"
     : > "$WORK/paths.$2"
     while IFS= read -r -d '' rec; do
@@ -1067,10 +1111,22 @@ measure() {
 # path_classes <path>: the classes the path is in, one per line, in the rules
 # file's order, each once. The path is folded to lower case once, before any
 # glob sees it, and load_rules folds every glob, so a branch can't rename a
-# file out of a class by changing its case.
+# file out of a class by changing its case. A path no class line matches is in
+# the fallback class when the rules declare one, and in none otherwise.
 path_classes() {
-    local i=0 seen=" " p
+    local p
     p=$(lower "$1")
+    path_classes_matched "$p" > "$WORK/pc.one"
+    if [ -s "$WORK/pc.one" ]; then
+        cat "$WORK/pc.one"
+    elif [ -n "$FALLBACK" ]; then
+        echo "$FALLBACK"
+    fi
+}
+
+# path_classes_matched <folded path>: the classes whose class lines match it.
+path_classes_matched() {
+    local i=0 seen=" " p="$1"
     while [ "$i" -lt "$NCLASS" ]; do
         case "$seen" in
             *" ${CLASS_NAME[$i]} "*) ;;
@@ -1083,6 +1139,116 @@ path_classes() {
         esac
         i=$((i + 1))
     done
+}
+
+# classes_hit <file>: the classes named in <file>, one per line (path_classes'
+# output for every path), printed space-separated in the rules file's order,
+# each once, with the fallback class last.
+classes_hit() {
+    local i=0 hit=""
+    while [ "$i" -lt "$NCLASS" ]; do
+        case " $hit " in
+            *" ${CLASS_NAME[$i]} "*) ;;
+            *) grep -qxF "${CLASS_NAME[$i]}" "$1" && hit="$hit ${CLASS_NAME[$i]}" ;;
+        esac
+        i=$((i + 1))
+    done
+    if [ -n "$FALLBACK" ] && grep -qxF "$FALLBACK" "$1"; then hit="$hit $FALLBACK"; fi
+    printf '%s' "${hit# }"
+}
+
+# decide_floor <lines> <files> <classes hit> <unclassified> <criteria_changed>
+#              <tests_changed> <tests_edited> <red_test_edited>
+# The floor the loaded rules give these facts: the highest level any rule
+# yields, then the first cap that lowers it. Sets FLOOR, FRANK (its rank),
+# FLOOR_RULE (the first rule that yielded it, or the cap), CAP_AT (the index
+# of the cap recorded, -1 with none) and CAP_APPLIED (true or false), and
+# writes every rule that fired, "<level>:<fact>", to $WORK/fired. It reads no
+# session and no diff, so a recompute from a supplied file list gets the same
+# floor, cap and `light off` from the same call. The booleans are true or
+# false; <classes hit> is classes_hit's output.
+FLOOR=light
+FRANK=1
+FLOOR_RULE=""
+CAP_AT=-1
+CAP_APPLIED=false
+decide_floor() {
+    local lines="$1" files="$2" hit="$3" unclassified="$4" criteria_changed="$5"
+    local tests_changed="$6" tests_edited="$7" red_test_edited="$8"
+    local floor=light frank=1 rule="" fired=0 fact n r i c ok
+    : > "$WORK/fired"
+    i=0
+    while [ "$i" -lt "$NRULE" ]; do
+        fact="${RULE_FACT[$i]}"
+        fired=0
+        case "$fact" in
+            class:*) case " $hit " in *" ${fact#class:} "*) fired=1 ;; esac ;;
+            lines\>*) n="${fact#*>}"; [ "$lines" -gt "$n" ] && fired=1 ;;
+            files\>*) n="${fact#*>}"; [ "$files" -gt "$n" ] && fired=1 ;;
+            tests_changed) [ "$tests_changed" = true ] && fired=1 ;;
+            tests_edited) [ "$tests_edited" = true ] && fired=1 ;;
+            red_test_edited) [ "$red_test_edited" = true ] && fired=1 ;;
+            criteria_changed) [ "$criteria_changed" = true ] && fired=1 ;;
+            unclassified) [ "$unclassified" = true ] && fired=1 ;;
+        esac
+        if [ "$fired" -eq 1 ]; then
+            echo "${RULE_LEVEL[$i]}:$fact" >> "$WORK/fired"
+            r=$(rank "${RULE_LEVEL[$i]}")
+            if [ "$r" -gt "$frank" ]; then
+                frank="$r"
+                floor="${RULE_LEVEL[$i]}"
+                rule="$fact"
+            fi
+        fi
+        i=$((i + 1))
+    done
+
+    # The caps, after the floor rules and before the fix round's parent floor
+    # (which can only raise). A cap lowers a `standard` floor to its level,
+    # `light`, when no `full` rule fired (the floor would be full), neither
+    # criteria_changed nor unclassified holds, the lines and files are within
+    # its bounds, and every class a path is in is one of its classes. The
+    # union of the classes hit is the same test as each path's, path by path.
+    # A path in a class the cap doesn't list (manifest, which load_rules keeps
+    # out of every cap, or instruction and the rest) keeps `standard`. The
+    # first cap that applies is the one recorded. Under `light off` no cap
+    # applies, and the first cap row is recorded as not applied.
+    CAP_AT=-1
+    CAP_APPLIED=false
+    if [ "$NCAP" -gt 0 ]; then CAP_AT=0; fi
+    i=0
+    while [ "$LIGHT_OFF" -eq 0 ] && [ "$i" -lt "$NCAP" ]; do
+        ok=0
+        if [ "$floor" = standard ] && [ "$criteria_changed" = false ] && [ "$unclassified" = false ] \
+            && [ "$lines" -le "${CAP_LINES[$i]}" ] && [ "$files" -le "${CAP_FILES[$i]}" ]; then
+            ok=1
+            for c in $hit; do
+                case " ${CAP_CLASSES[$i]} " in *" $c "*) ;; *) ok=0 ;; esac
+            done
+        fi
+        if [ "$ok" -eq 1 ]; then
+            CAP_AT="$i"
+            CAP_APPLIED=true
+            floor="${CAP_LEVEL[$i]}"
+            frank=$(rank "$floor")
+            rule="cap:${CAP_SPEC[$i]}"
+            echo "$floor:$rule" >> "$WORK/fired"
+            break
+        fi
+        i=$((i + 1))
+    done
+    # `light off` stops light review in the repository: no cap applied above,
+    # and a floor no rule raised past light is standard, recorded as the rule
+    # `light_off`.
+    if [ "$LIGHT_OFF" -eq 1 ] && [ "$floor" = light ]; then
+        floor=standard
+        frank=$(rank standard)
+        rule=light_off
+        echo "standard:light_off" >> "$WORK/fired"
+    fi
+    FLOOR="$floor"
+    FRANK="$frank"
+    FLOOR_RULE="$rule"
 }
 
 cmd_facts() {
@@ -1168,9 +1334,10 @@ cmd_facts() {
         fi
     fi
 
-    # Every path's classes. A path in no class at all is `unclassified`, and
-    # so is a change measure() couldn't size (a binary file, a rename, a mode
-    # change, a submodule): its line count says nothing about its size.
+    # Every path's classes. A path in no class at all is `unclassified`, which
+    # can't happen when the rules declare a fallback class, and so is a change
+    # measure() couldn't size (a binary file, a rename, a mode change, a
+    # submodule, a symlink): its line count says nothing about its size.
     local p unclassified=false
     [ "$unsized" -eq 0 ] || unclassified=true
     : > "$WORK/pathclasses"
@@ -1179,22 +1346,11 @@ cmd_facts() {
         [ -s "$WORK/one" ] || unclassified=true
         cat "$WORK/one" >> "$WORK/pathclasses"
     done < "$WORK/paths"
-    # The classes hit, in the rules file's order, each once.
-    local i hit=""
-    : > "$WORK/classes"
-    i=0
-    while [ "$i" -lt "$NCLASS" ]; do
-        case " $hit " in
-            *" ${CLASS_NAME[$i]} "*) ;;
-            *)
-                if grep -qxF "${CLASS_NAME[$i]}" "$WORK/pathclasses"; then
-                    hit="$hit ${CLASS_NAME[$i]}"
-                    echo "${CLASS_NAME[$i]}" >> "$WORK/classes"
-                fi
-                ;;
-        esac
-        i=$((i + 1))
-    done
+    # The classes hit, in the rules file's order, each once, the fallback last.
+    local i hit
+    hit=$(classes_hit "$WORK/pathclasses")
+    # shellcheck disable=SC2086 # one class name per line; names are [a-z0-9_]
+    printf '%s\n' $hit > "$WORK/classes"
 
     local tests_changed=false tests_edited=false red_test_edited=false criteria_changed=false
     case " $hit " in *" test "*) tests_changed=true ;; esac
@@ -1241,68 +1397,9 @@ cmd_facts() {
         fi
     fi
 
-    # The floor: the highest level any rule yields. rule names the first rule
-    # that yielded it.
-    local floor=light frank=1 rule="" fired=0 fact n r
-    : > "$WORK/fired"
-    i=0
-    while [ "$i" -lt "$NRULE" ]; do
-        fact="${RULE_FACT[$i]}"
-        fired=0
-        case "$fact" in
-            class:*) case " $hit " in *" ${fact#class:} "*) fired=1 ;; esac ;;
-            lines\>*) n="${fact#*>}"; [ "$lines" -gt "$n" ] && fired=1 ;;
-            files\>*) n="${fact#*>}"; [ "$files" -gt "$n" ] && fired=1 ;;
-            tests_changed) [ "$tests_changed" = true ] && fired=1 ;;
-            tests_edited) [ "$tests_edited" = true ] && fired=1 ;;
-            red_test_edited) [ "$red_test_edited" = true ] && fired=1 ;;
-            criteria_changed) [ "$criteria_changed" = true ] && fired=1 ;;
-            unclassified) [ "$unclassified" = true ] && fired=1 ;;
-        esac
-        if [ "$fired" -eq 1 ]; then
-            echo "${RULE_LEVEL[$i]}:$fact" >> "$WORK/fired"
-            r=$(rank "${RULE_LEVEL[$i]}")
-            if [ "$r" -gt "$frank" ]; then
-                frank="$r"
-                floor="${RULE_LEVEL[$i]}"
-                rule="$fact"
-            fi
-        fi
-        i=$((i + 1))
-    done
-
-    # The caps, after the floor rules and before the fix round's parent floor
-    # (which can only raise). A cap lowers a `standard` floor to its level,
-    # `light`, when no `full` rule fired (the floor would be full), neither
-    # criteria_changed nor unclassified holds, the lines and files are within
-    # its bounds, and every class a path is in is one of its classes. The
-    # union of the classes hit is the same test as each path's, path by path.
-    # A path in a class the cap doesn't list (manifest, which load_rules keeps
-    # out of every cap, or executable, instruction and the rest) keeps
-    # `standard`. The first cap that applies is the one recorded.
-    local c cap_i=-1 cap_applied=false ok
-    if [ "$NCAP" -gt 0 ]; then cap_i=0; fi
-    i=0
-    while [ "$i" -lt "$NCAP" ]; do
-        ok=0
-        if [ "$floor" = standard ] && [ "$criteria_changed" = false ] && [ "$unclassified" = false ] \
-            && [ "$lines" -le "${CAP_LINES[$i]}" ] && [ "$files" -le "${CAP_FILES[$i]}" ]; then
-            ok=1
-            for c in $hit; do
-                case " ${CAP_CLASSES[$i]} " in *" $c "*) ;; *) ok=0 ;; esac
-            done
-        fi
-        if [ "$ok" -eq 1 ]; then
-            cap_i="$i"
-            cap_applied=true
-            floor="${CAP_LEVEL[$i]}"
-            frank=$(rank "$floor")
-            rule="cap:${CAP_SPEC[$i]}"
-            echo "$floor:$rule" >> "$WORK/fired"
-            break
-        fi
-        i=$((i + 1))
-    done
+    decide_floor "$lines" "$files" "$hit" "$unclassified" "$criteria_changed" \
+        "$tests_changed" "$tests_edited" "$red_test_edited"
+    local floor="$FLOOR" frank="$FRANK" rule="$FLOOR_RULE" cap_i="$CAP_AT" cap_applied="$CAP_APPLIED" r
     local cap_json=null
     if [ "$cap_i" -ge 0 ]; then
         cap_json=$(jq -nc --arg level "${CAP_LEVEL[$cap_i]}" --arg spec "${CAP_SPEC[$cap_i]}" \
@@ -1525,22 +1622,43 @@ sha256_hex() {
 }
 
 # audit <session>: whether this run is one of the light runs the full panel
-# checks. Exit 0 when the SHA-256 of the session name, read as a number, is 0
-# mod 10, 1 otherwise: about a tenth of names, and always the same answer for
-# the same name, with no state read or written. light_review's `audited` gate
-# runs it; an audited run's passed light panel goes on to scrutiny, review and
-# qa_validation as a full run would.
+# checks. Exit 0 when the SHA-256 of the session name and the session's
+# recorded `rules_commit` (audit_hash has the exact bytes), read as a number,
+# is 0 mod 5, 1 otherwise: about one light run in five, and always the same
+# answer for the same session. rules_commit is the default-branch tip init
+# recorded, a value the worker doesn't choose, so a name that never audits
+# can't be found by trying names. A session whose rules_commit is missing,
+# unreadable or `none` is audited (exit 0), never picked by its name alone.
+# Read-only. light_review's `audited` gate runs it, and the land step
+# recomputes the pick with the same call; an audited run's passed light
+# panel goes on to scrutiny, review and qa_validation as a full run would.
 cmd_audit() {
     [ $# -eq 1 ] || usage "audit takes <session>"
     valid_session "$1" || usage "bad session name [$1]"
-    local hex
-    hex=$(printf '%s' "$1" | sha256_hex) || die 66 "could not hash the session name"
-    case "$hex" in ""|*[!0-9a-f]*) die 66 "the session name's hash [$hex] is not hex" ;; esac
+    local hex commit=""
+    # A bound that is missing or can't be read, or a rules_commit that isn't
+    # lowercase hex (none, empty, anything else), leaves the pick nothing the
+    # worker didn't choose, so the run is audited rather than picked by name
+    # alone. jq's error on a bound that isn't JSON is left on stderr.
+    if ctx_get "$1" "$BOUND_KEY" "$WORK/audit_bound" 2>/dev/null && [ -s "$WORK/audit_bound" ]; then
+        commit=$(jq -r '.rules_commit // "" | strings' "$WORK/audit_bound") || commit=""
+    fi
+    case "$commit" in ""|none|*[!0-9a-f]*) exit 0 ;; esac
+    hex=$(audit_hash "$1" "$commit") || die 66 "could not hash the session name and rules_commit"
+    case "$hex" in ""|*[!0-9a-f]*) die 66 "the audit hash [$hex] is not hex" ;; esac
     printf '%s\n' "$hex" | awk '{
         r = 0
-        for (i = 1; i <= length($0); i++) r = (r * 16 + index("0123456789abcdef", substr($0, i, 1)) - 1) % 10
+        for (i = 1; i <= length($0); i++) r = (r * 16 + index("0123456789abcdef", substr($0, i, 1)) - 1) % 5
         exit (r == 0 ? 0 : 1)
     }'
+}
+
+# audit_hash <session> <rules_commit>: the SHA-256, in hex, of the bytes the
+# audit pick hashes: the session name, one newline (0x0a), then rules_commit,
+# with no newline after it. `printf '%s\n%s' <session> <commit> | shasum -a
+# 256` gives the same digest.
+audit_hash() {
+    printf '%s\n%s' "$1" "$2" | sha256_hex
 }
 
 # ---------------------------------------------------------------- check -------
@@ -1741,6 +1859,7 @@ join_or() {
 # highest level any rule yields" (references/jev-criteria.md has the run).
 render_rules() {
     local lvl i fact parts classes
+    [ -z "$FALLBACK" ] || echo "a path no class names is in $FALLBACK"
     for lvl in full standard; do
         parts=""
         classes=""
@@ -1761,13 +1880,19 @@ render_rules() {
         [ -z "$classes" ] || parts="; or classes has $(join_or $classes)$parts"
         [ -z "$parts" ] || echo "the facts call for $lvl when ${parts#; or }"
     done
+    # Under `light off` no cap applies, so none is rendered.
     i=0
-    while [ "$i" -lt "$NCAP" ]; do
+    while [ "$LIGHT_OFF" -eq 0 ] && [ "$i" -lt "$NCAP" ]; do
         # shellcheck disable=SC2086
         echo "the facts call for ${CAP_LEVEL[$i]} instead of standard when nothing calls for full, criteria_changed and unclassified are false, lines <= ${CAP_LINES[$i]}, files <= ${CAP_FILES[$i]} and every class is $(join_or ${CAP_CLASSES[$i]})"
         i=$((i + 1))
     done
-    echo "the facts call for light otherwise"
+    # Under `light off` nothing is light: what would be light is standard.
+    if [ "$LIGHT_OFF" -eq 1 ]; then
+        echo "the facts call for standard otherwise"
+    else
+        echo "the facts call for light otherwise"
+    fi
 }
 
 # project_slice <facts-file> <level> <rules-file>: the decider check's slice.

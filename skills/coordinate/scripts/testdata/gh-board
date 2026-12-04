@@ -14,6 +14,9 @@
 #                                                 any rollup.* file)
 #   api --method GET repos/R/actions/runs?head_sha=...      runs
 #   api --method GET repos/R/actions/runs/<id>/jobs...      jobs-<id>
+#   api --method GET repos/R/actions/jobs/<id>/logs         joblog-<id> (so a
+#                                                 test can see a log read
+#                                                 that should never happen)
 #   api --method GET repos/R/branches/<b>                   branch
 #   api --method GET repos/R/rules/branches/<b>             rules
 #   api --method GET repos/R/git/ref/heads/<b>              ref
@@ -71,6 +74,7 @@ case "${1-} ${2-}" in
         case "$path_noq" in
             repos/*/*/actions/runs) key=runs ;;
             repos/*/*/actions/runs/*/jobs) id=${path_noq%/jobs}; key="jobs-${id##*/}" ;;
+            repos/*/*/actions/jobs/*/logs) id=${path_noq%/logs}; key="joblog-${id##*/}" ;;
             repos/*/*/rules/branches/*) key=rules ;;
             repos/*/*/branches/*) key=branch ;;
             repos/*/*/git/ref/heads/*) key=ref ;;

@@ -175,7 +175,7 @@ if [ -z "$TOKEN" ]; then
         # A board whose only error is a required check the token can't see
         # read fine otherwise: nothing to retry, so it is a person's to settle.
         error:board-read)
-            if jq -e '[.reasons[] | select(.code | IN("read-failed", "required-set-unreadable", "deadline", "required-unreadable"))]
+            if jq -e '[.reasons[] | select(.code | IN("read-failed", "required-set-unreadable", "deadline", "jobs-unread", "required-unreadable"))]
                       | length > 0 and all(.code == "required-unreadable")' "$T" >/dev/null 2>&1; then
                 TOKEN="check-unreadable $PR none"
             else

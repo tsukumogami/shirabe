@@ -3,7 +3,7 @@ name: Check skill gate
 # The pull request gate, in two jobs that both run scripts/skill-gate.sh,
 # which runs scripts/check-skill.sh on each skill the pull request (or the
 # push to main) changes files of. skill-gate-suites (SKILL_GATE_PART=suites)
-# runs the skill's own script suites, in four slices per platform;
+# runs the skill's own script suites, in eight slices per platform;
 # skill-gate (SKILL_GATE_PART=checks), the job of record, waits for every
 # slice and runs the rest: shirabe validate, koto template compile, the
 # evals.json shape check and the script cases that check its hand-offs, and,
@@ -146,11 +146,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Whether this run's skill-gate jobs get their macOS legs. Hosted macOS
-  # runners are scarce, so a pull request starts no macOS job but one: the
-  # skill-gate slice, on a ready pull request that changes skills/**, since
-  # that is the gate a skill change has to pass. Every other macOS leg runs
-  # on the push to main and in macos-floor.yml before a release. The output
+  # Whether this run's skill-gate jobs get their macOS legs. On a pull
+  # request they run only when it is ready and changes skills/**, since
+  # that is the gate a skill change has to pass; test-check-skill below
+  # runs on any ready pull request. Both run on the push to main and in
+  # macos-floor.yml before a release. The output
   # is true only for such a pull request; skill-gate-suites and skill-gate
   # read it in their os line, and a push gets both legs whatever it says.
   # On a pull request the checkout is the merge commit of the pull request
@@ -188,11 +188,11 @@ jobs:
   # macOS only: on Linux the two suites are the test-check-skill entry of
   # scripts/ci/build-and-test.list.
   test-check-skill:
-    # macOS only, and never on a pull request: hosted macOS runners are
-    # scarce, so macOS runs after merge, on the push to main and in
-    # macos-floor.yml before a release.
+    # macOS only. A ready pull request runs it and a draft doesn't; a newer
+    # push cancels the run. The push to main and macos-floor.yml before a
+    # release run it too.
     # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -223,11 +223,13 @@ jobs:
         run: scripts/check-bash-floor.sh --backend system check-skill
 
   # The pull request gate's script suites: check-skill.sh's step 4 for each
-  # skill with changed files under skills/<name>/, spread over four slices per
+  # skill with changed files under skills/<name>/, spread over eight slices per
   # platform. A change under skills/coordinate/ runs tens of minutes of
-  # suites, so each slice runs a cost-balanced quarter of each selected
+  # suites, so each slice runs a cost-balanced eighth of each selected
   # skill's suites (scripts/lib/suite-slice.sh, on the skill's
-  # check-skill.tsv) and the four together run every suite exactly once. On
+  # check-skill.tsv) and the eight together run every suite exactly once.
+  # Eight rather than four so a ready pull request's macOS legs, about
+  # twice as slow as Linux, finish near its Linux time. On
   # macOS the skill-gate floor list passes the slice through (`slice: pass`),
   # so check-skill.sh slices there too. scripts/check-suite-slices.sh holds
   # this job's matrix and fail-fast shape. Its steps are skill-gate's, copied:
@@ -242,9 +244,9 @@ jobs:
         # ready pull request that changes skills/**); always on a push.
         # scripts/check-macos-floor-legs.sh holds the one copy of this line.
         os: ${{ fromJSON(github.event_name == 'pull_request' && needs.skill-changes.outputs.macos != 'true' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
-        slice: [1, 2, 3, 4]
+        slice: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
-      SUITE_SLICE: ${{ matrix.slice }}/4
+      SUITE_SLICE: ${{ matrix.slice }}/8
       SKILL_GATE_PART: suites
     runs-on: ${{ matrix.os }}
     steps:
