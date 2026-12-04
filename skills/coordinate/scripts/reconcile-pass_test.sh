@@ -33,6 +33,7 @@ FAIL=0
 ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n%s\n' "$1" "${2-}"; }
 check() { if [ "$2" = 0 ]; then ok "$1"; else bad "$1" "${3-}"; fi; }
+eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "want [$2], got [$3]"; fi; }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/reconcile-pass-test.XXXXXX") || exit 1
 ktg_on_exit 'rm -rf "$T"'
