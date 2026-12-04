@@ -601,6 +601,154 @@ fn raise_passes_every_positional_after_a_double_dash() {
 }
 
 #[test]
+fn raise_to_a_name_koto_holds_nothing_for_is_refused_and_records_nothing() {
+    for to in ["session:ghost", "anchor:ghost"] {
+        let s = Standin::new();
+        undecided_attempt(&s, "solo");
+        s.write(
+            "fail",
+            "session origin ghost|decision_not_found|session 'ghost' does not exist\n",
+        );
+        let file = s.file("c.json", good().to_string());
+        let out = s
+            .cmd(&[
+                "raise",
+                "--in",
+                "solo",
+                "--content",
+                &file,
+                "--attempt",
+                "000000000001",
+                "--to",
+                to,
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "raising to {to}, a name that resolves to no koto session or anchor, must exit non-zero; koto saw: {:?}",
+            s.writes()
+        );
+        let j = json(&out.stdout);
+        assert_eq!(j["error"]["field"], json!("to"), "{to}: {j}");
+        assert_eq!(j["error"]["recipient"], json!(to), "{to}: {j}");
+        let msg = j["error"]["message"].as_str().unwrap();
+        assert!(msg.contains(to), "{msg}");
+        assert!(msg.contains("no koto session or anchor"), "{msg}");
+        assert!(msg.contains("nothing was recorded"), "{msg}");
+        assert!(s.writes().is_empty(), "{to}: {:?}", s.writes());
+    }
+}
+
+#[test]
+fn raise_to_a_session_koto_holds_records_it() {
+    let s = Standin::new();
+    undecided_attempt(&s, "solo");
+    let file = s.file("c.json", good().to_string());
+    s.cmd(&[
+        "raise",
+        "--in",
+        "solo",
+        "--content",
+        &file,
+        "--attempt",
+        "000000000001",
+        "--to",
+        "session:coord",
+    ])
+    .assert()
+    .success();
+    assert!(s.log().iter().any(|l| l == "session origin coord"));
+    assert!(s
+        .writes()
+        .iter()
+        .any(|w| w.starts_with("decisions record") && w.contains("recipient=session:coord")));
+}
+
+#[test]
+fn pending_marks_a_question_waiting_on_a_closed_anchor_as_stopped() {
+    let s = Standin::new();
+    for (id, label) in [
+        ("000000000001", "a"),
+        ("000000000002", "b"),
+        ("000000000003", "c"),
+        ("000000000004", "d"),
+    ] {
+        s.write(
+            &format!("history/sid-x_{id}"),
+            format!(r#"{{"v":1,"raiser":{{"name":"x","id":"sid-x"}},"question":{{"id":"{id}","label":"{label}"}},"open":true,"answer":null,"entries":[]}}"#),
+        );
+    }
+    // anchor-gone has closed; anchor-up has not; ghost is held by nobody;
+    // done is a koto session at its terminal state.
+    s.write(
+        "origin/anchor-gone-closed",
+        r#"{"session":"anchor-gone-closed","via":null,"origin":{"state":"none"}}"#,
+    );
+    s.write(
+        "fail",
+        "session origin ghost|decision_not_found|session 'ghost' does not exist\n",
+    );
+    s.write(
+        "status/done",
+        r#"{"name":"done","current_state":"done","is_terminal":true}"#,
+    );
+    let mut e = vec![
+        element(
+            "sid-x/000000000001",
+            "x",
+            "anchor:anchor-gone",
+            Some("below"),
+        ),
+        element("sid-x/000000000002", "x", "anchor:anchor-up", Some("below")),
+        element("sid-x/000000000003", "x", "session:ghost", Some("below")),
+        element("sid-x/000000000004", "x", "session:done", Some("below")),
+    ];
+    for (i, x) in e.iter_mut().enumerate() {
+        x["id"] = json!(format!("00000000000{}", i + 1));
+    }
+    s.write("open-at.json", json!({"v": 1, "questions": e}).to_string());
+    let out = s
+        .cmd(&["pending", "--in", "x", "--at", "x"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let p = json(&out.stdout);
+    let standing = |id: &str| {
+        p["questions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| q["identity"] == json!(id))
+            .unwrap_or_else(|| panic!("{id} not listed: {p}"))["addressee_standing"]
+            .clone()
+    };
+    assert_eq!(standing("sid-x/000000000001"), json!("stopped"));
+    assert_eq!(standing("sid-x/000000000002"), json!("live"));
+    assert_eq!(standing("sid-x/000000000003"), json!("missing"));
+    assert_eq!(standing("sid-x/000000000004"), json!("stopped"));
+    assert!(s.writes().is_empty(), "pending wrote: {:?}", s.writes());
+}
+
+#[test]
+fn pending_gives_a_person_addressee_no_standing() {
+    let s = Standin::new();
+    s.write("history/sid-x_000000000001", r#"{"v":1,"raiser":{"name":"x","id":"sid-x"},"question":{"id":"000000000001","label":"o"},"open":true,"answer":null,"entries":[]}"#);
+    s.write("open-at.json", json!({"v": 1, "questions": [element("sid-x/000000000001", "x", "person:owner", Some("raised"))]}).to_string());
+    let out = s
+        .cmd(&["pending", "--in", "x", "--at", "x"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let q = &json(&out.stdout)["questions"][0];
+    assert_eq!(q["addressee_standing"], Value::Null);
+    assert!(!s.log().iter().any(|l| l.starts_with("status ")));
+}
+
+#[test]
 fn a_koto_call_that_hangs_is_stopped_and_exits_6() {
     let s = Standin::new();
     s.write("sleep", "decisions open\n");
