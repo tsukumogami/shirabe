@@ -206,6 +206,25 @@
 # names a local path; the snapshot's path goes to stderr only. koto's refusal
 # wording goes to stderr, from execute-open-wording.tsv.
 #
+# A stalled batch is retired only when asked. `--retire-stalled`, on a
+# single-pr PLAN, never reaches koto: when the live session is stalled (not
+# terminal, no step running or waiting to be scheduled, at least one step
+# ended failed, blocked or waiting, all read from the one status read),
+# retire-batch.sh retire snapshots the open owner questions its steps hold
+# into `<carry root>/<session>.retire.json`, withdraws them, pins the batch
+# and cancels it, printing `retired=<session>`. The open then replaces it, and
+# koto moves it aside with its steps (moved_to=). After any open that replaced
+# it or opened fresh, a snapshot left there is carried: retire-batch.sh carry
+# raises each question again in the new batch, parks its steps on it, records
+# retired_batch.json and prints `carried_questions=<n>`. An attach to a session
+# whose snapshot names no moved_to (the batch was never replaced) carries
+# nothing and says so on stderr. The flag on a coordinated PLAN is
+# error=usage; on a live session that isn't stalled it is `error=not-stalled`,
+# exit 64, nothing changed; with no live session it changes nothing. A
+# retirement or a carry that fails is `failed=retire`, exit 70, the snapshot
+# kept for the next open (`retire=pending` first when the new batch is open).
+# Without the flag, a stalled live session gets one stderr line naming it.
+#
 # A finished session koto keeps for its hierarchy is moved aside rather than
 # replaced: koto-open.sh's moved_to= and moved_reason= lines follow
 # opened=replaced, the old run stays readable under that name, and the
@@ -219,8 +238,8 @@
 # Exit codes: koto-open.sh's (0 opened, 2 refused, 74 replace_failed, 75
 # replace_held_live, 127 no koto or jq, koto's
 # own code otherwise), 64 for this script's own refusals (usage, multi-pr,
-# flag-needs-setup, session-busy), or 70 for a run record it could not
-# snapshot or carry.
+# flag-needs-setup, session-busy, not-stalled), or 70 for a run record it
+# could not snapshot or carry, or a stalled batch it could not retire.
 #
 # Requires: bash 3.2+, jq, koto.
 set -uo pipefail
@@ -312,6 +331,9 @@ fi
 # setup_flags_given -- the flags that take effect only at coord_setup, as one
 # space-separated list (empty when none was given).
 SETUP_FLAGS_GIVEN=$(printf '%s' "$FLAGS" | jq -r '[to_entries[] | select(.key != "--remove" and (.value | length) > 0) | .key] | join(" ")')
+# --retire-stalled: see the header. It takes no value and reaches no pair.
+RETIRE=0
+[ "$(printf '%s' "$TOKENS" | jq 'index("--retire-stalled") != null')" = true ] && RETIRE=1
 
 # The PLAN: the first non-flag token ending in .md that is not a flag's
 # separate value.
@@ -406,6 +428,8 @@ case "$MODE" in
         exit 64
         ;;
 esac
+[ "$RETIRE" -eq 1 ] && [ "$COORDINATED" -eq 1 ] \
+    && own_refusal "--retire-stalled applies to a single-pr PLAN only; $PLAN is coordinated"
 
 # The run's lock, before the session is read: one opener at a time reads,
 # replaces, and carries a session's record (a coordinated run's run/ keys, or
@@ -535,6 +559,40 @@ if [ "$FINISHED" -eq 1 ] && printf '%s' "$STATUS" | jq -e '.current_state == "do
     }
     printf 'continued=waiting\n'
     FINISHED=0
+fi
+
+# A stalled single-pr batch (see the header): live, with nothing running or
+# waiting to be scheduled, and at least one step that ended failed, blocked
+# or waiting. Retired here under the lock when the flag asks for it, before
+# the snapshots below, which then read it as the finished session it is.
+RETIRE_FILE="$CR/$SESSION.retire.json"
+STALLED=0
+if [ "$COORDINATED" -eq 0 ] && [ "$NAMED" -eq 1 ] && [ -n "$STATUS" ] && printf '%s' "$STATUS" | jq -e '
+    .removed != true and .is_terminal != true and (.batch | type) == "object"
+    and (.batch.summary.pending // 0) == 0 and (.batch.summary.blocked // 0) == 0
+    and ((.batch.ready // []) | length) == 0
+    and ((.batch.summary.failed // 0) + (.batch.summary.spawn_failed // 0)) > 0' >/dev/null; then
+    STALLED=1
+fi
+if [ "$RETIRE" -eq 1 ] && [ "$NAMED" -eq 1 ]; then
+    if [ -n "$STATUS" ] && printf '%s' "$STATUS" | jq -e '.removed != true and .is_terminal != true' >/dev/null; then
+        if [ "$STALLED" -eq 0 ]; then
+            printf 'error=not-stalled\n'
+            echo "$PROG: $SESSION is not stalled: a step is still running or waiting to be scheduled, or none has failed, blocked or is waiting; --retire-stalled retires only a batch with nothing left to run. Nothing was changed." >&2
+            exit 64
+        fi
+        RETIRE_OUT=$(bash "$SELF_DIR/retire-batch.sh" retire "$SESSION" "$RETIRE_FILE" </dev/null) || {
+            printf 'failed=retire\n'
+            echo "$PROG: could not retire $SESSION; what was done is kept in $RETIRE_FILE, and /execute with --retire-stalled again picks it up" >&2
+            exit 70
+        }
+        printf '%s\n' "$RETIRE_OUT"
+        FINISHED=1
+    else
+        echo "$PROG: --retire-stalled: no live session $SESSION to retire" >&2
+    fi
+elif [ "$STALLED" -eq 1 ]; then
+    echo "$PROG: $SESSION is stalled: nothing in it is running and a step ended failed, blocked or waiting. To retire it, keeping its record, and start a new batch, run /execute $PLAN --retire-stalled" >&2
 fi
 
 if [ "$COORDINATED" -eq 1 ] && [ "$NAMED" -eq 1 ]; then
@@ -862,6 +920,21 @@ case "$OUT" in
                         ;;
                     *) echo "$PROG: could not check run/cleanup/single in $SESSION; the snapshot is kept at $CR/$SESSION for the next open" >&2 ;;
                 esac
+            fi
+            # A retired batch's questions, carried into the batch that
+            # replaced it (see the header).
+            if [ -f "$RETIRE_FILE" ]; then
+                MOVED_TO=$(printf '%s\n' "$OUT" | sed -n 's/^moved_to=//p' | head -1)
+                if [ "${OUT%%$'\n'*}" = opened=attached ] && [ -z "$MOVED_TO" ] \
+                    && [ -z "$(jq -r '.moved_to // ""' "$RETIRE_FILE" 2>/dev/null)" ]; then
+                    echo "$PROG: a retirement of $SESSION was started and the batch was never replaced; run /execute $PLAN --retire-stalled again to finish it" >&2
+                elif CARRY_OUT=$(bash "$SELF_DIR/retire-batch.sh" carry "$SESSION" "$RETIRE_FILE" "$MOVED_TO" </dev/null); then
+                    printf '%s\n' "$CARRY_OUT"
+                else
+                    printf 'retire=pending\nfailed=retire\n'
+                    echo "$PROG: could not carry the retired batch's questions into $SESSION; they are kept in $RETIRE_FILE, and invoking /execute again retries the carry" >&2
+                    exit 70
+                fi
             fi
         fi
         printf 'session=%s\n' "$SESSION"

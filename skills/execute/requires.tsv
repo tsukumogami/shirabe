@@ -174,6 +174,15 @@ koto	decisions list	--format	always
 koto	session origin	-	always
 koto	decisions show	-	always
 koto	session hierarchy	--json	always
+# `/execute <PLAN> --retire-stalled` (execute-open.sh, through retire-batch.sh):
+# the owner's open questions are listed with `koto decisions open --person`,
+# each withdrawn with `shirabe question withdraw` and raised again in the new
+# batch with `shirabe question attempt --what` and `raise --to`, and the
+# stalled batch is pinned (`koto session pin --reason`) and cancelled
+# (`koto cancel`) so the replace moves it aside with its steps.
+koto	decisions open	--person	always
+koto	session pin	--reason	always
+koto	cancel	-	always
 shirabe	question precedent	--in,--label	always
 shirabe	question attempt	--in,--state,--result,--basis	always
 shirabe	question raise	--in,--attempt,--state,--to	always

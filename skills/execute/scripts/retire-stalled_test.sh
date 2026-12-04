@@ -1,0 +1,408 @@
+#!/usr/bin/env bash
+# retire-stalled_test.sh -- a stalled live batch retired by `/execute <PLAN>
+# --retire-stalled` and replaced by a newer run, through real koto.
+#
+# execute-open.sh runs from a plugin tree whose scripts are the branch's and
+# whose execute.md is a stand-in: one batch state that materializes the
+# PLAN's steps (skip_dependents) and never leaves on its own, so a batch whose
+# steps are all at terminals stands live, as a stalled run does. Its steps run
+# a small child template: work, then done or done_blocked.
+#
+# Cases:
+#   the stalled batch   execute-t's steps a, b (waiting on a) and c. a raises
+#                       a question to the owner and ends at done_blocked; the
+#                       batch itself raises one and parks b on it; b is
+#                       skipped.
+#   still running       while c is at work, --retire-stalled is
+#                       error=not-stalled, exit 64: the batch is still live,
+#                       at the same state, and both questions still open
+#   the hint            once c is done, an open without the flag attaches the
+#                       batch and names --retire-stalled on stderr
+#   retired             with the flag: retired=, opened=replaced,
+#                       moved_to=execute-t_r1, carried_questions=2 and
+#                       session=, exit 0. The old batch is kept under
+#                       execute-t_r1 with its three steps at their states.
+#                       The new batch has no steps yet; it holds two
+#                       open owner questions with the old content, park.sh
+#                       list shows a and b parked on them, open, and
+#                       retired_batch.json names the old batch and maps each
+#                       old identity to its new one. The owner's open list
+#                       holds the new two and neither old one. No snapshot is
+#                       left in the carry directory.
+#   a coordinated PLAN  --retire-stalled is error=usage, exit 64
+#   an interrupted carry execute-u, stalled the same way, retired with a
+#                       shirabe whose `question raise` fails: retired=,
+#                       opened=replaced, moved_to=, retire=pending,
+#                       failed=retire, exit 70, the snapshot kept. The next
+#                       open, without the flag, attaches the new batch and
+#                       carries: carried_questions=2, exit 0, parked keys
+#                       written, the snapshot gone.
+#   nothing to retire   --retire-stalled with no session opens a new one
+#
+# Usage: bash skills/execute/scripts/retire-stalled_test.sh
+#   shirabe from SHIRABE_BIN, else the tree's target/release/shirabe, else
+#   PATH. koto and jq on PATH.
+#
+# Exit codes: 0 all pass, or koto or jq is absent and every case skipped;
+# 1 a case failed, or no shirabe with `question withdraw`.
+#
+# bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
+
+set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+unset KOTO_RUN_MODE CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CONFIG_DIR CLAUDE_CODE_SESSION_ID
+unset KOTO_DECIDER KOTO_DECIDER_API_KEY KOTO_DECIDER_ENDPOINT
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
+REPO=$(cd "$SCRIPT_DIR/../../.." && pwd -P)
+
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
+fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+finish() {
+    echo
+    echo "retire-stalled_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
+    [ "$FAIL_COUNT" -eq 0 ]
+    exit $?
+}
+eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1: want [$2], got [$3]"; fi; }
+has_line() { # has_line <label> <line> <text>
+    if printf '%s\n' "$3" | grep -qxF -- "$2"; then pass "$1"; else fail "$1: no line [$2] in [$3]"; fi
+}
+
+for tool in koto jq; do
+    command -v "$tool" > /dev/null || { echo "SKIP: $tool is not on PATH -- no case ran"; exit 0; }
+done
+SHIRABE=""
+if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then
+    SHIRABE=$SHIRABE_BIN
+elif [ -x "$REPO/target/release/shirabe" ]; then
+    SHIRABE="$REPO/target/release/shirabe"
+else
+    SHIRABE=$(command -v shirabe)
+fi
+case "$SHIRABE" in /*) ;; *) SHIRABE="" ;; esac
+if [ -z "$SHIRABE" ] || ! "$SHIRABE" question withdraw --help > /dev/null; then
+    fail "no shirabe with \`question withdraw\` (SHIRABE_BIN, target/release/shirabe or PATH); build the branch's (cargo build --release -p shirabe)"
+    finish
+fi
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/retire-stalled-test.XXXXXX") || { fail "mktemp failed"; finish; }
+ktg_on_exit 'rm -rf "$T"'
+export SHIRABE_STATE_DIR="$T/state"
+
+# shirabe, first on PATH; `question raise` fails while $T/raise-fails exists.
+mkdir -p "$T/bin"
+printf '%s\n' '#!/usr/bin/env bash' \
+    "if [ \"\${1:-}\" = question ] && [ \"\${2:-}\" = raise ] && [ -e \"$T/raise-fails\" ]; then echo 'raise refused by the test' >&2; exit 1; fi" \
+    "exec \"$SHIRABE\" \"\$@\"" > "$T/bin/shirabe"
+chmod +x "$T/bin/shirabe"
+export PATH="$T/bin:$PATH"
+
+# --- the plugin tree: the branch's scripts, a stand-in execute.md ----------------
+
+P="$T/plugin"
+mkdir -p "$P/skills/execute/koto-templates"
+ln -s "$REPO/skills/execute/scripts" "$P/skills/execute/scripts"
+ln -s "$REPO/scripts" "$P/scripts"
+export CLAUDE_PLUGIN_ROOT="$P"
+cat > "$P/skills/execute/koto-templates/execute.md" <<'EOF'
+---
+name: execute
+version: "1.0"
+initial_state: spawn_and_await
+variables:
+  PLAN_DOC:
+    required: false
+  PLAN_SLUG:
+    required: false
+  PLUGIN_ROOT:
+    required: false
+  MERGE:
+    required: false
+    rebind: true
+  PAUSE_BEFORE_FINALIZE:
+    required: false
+    rebind: true
+states:
+  spawn_and_await:
+    gates:
+      batch_done:
+        type: children-complete
+      held:
+        type: command
+        command: 'exit 2'
+    accepts:
+      tasks:
+        type: tasks
+        required: true
+    materialize_children:
+      from_field: tasks
+      failure_policy: skip_dependents
+      default_template: child.md
+    transitions:
+      - target: pr_finalization
+        when:
+          gates.batch_done.all_complete: true
+          gates.held.exit_code: 0
+  pr_finalization:
+    terminal: true
+---
+
+## spawn_and_await
+
+The batch.
+
+## pr_finalization
+
+The end.
+EOF
+cat > "$P/skills/execute/koto-templates/child.md" <<'EOF'
+---
+name: child
+version: "1.0"
+initial_state: work
+states:
+  work:
+    accepts:
+      r:
+        type: enum
+        values: [ok, bad]
+        required: true
+    transitions:
+      - target: done
+        when:
+          r: ok
+      - target: done_blocked
+        when:
+          r: bad
+        context_assignments:
+          failure_reason: blocked
+  done:
+    terminal: true
+  done_blocked:
+    terminal: true
+    failure: true
+  skipped_due_to_dep_failure:
+    terminal: true
+    failure: true
+    skipped_marker: true
+---
+
+## work
+
+The step.
+
+## done
+
+Done.
+
+## done_blocked
+
+Blocked.
+
+## skipped_due_to_dep_failure
+
+Skipped.
+EOF
+
+FIXREPO="$T/repo"
+mkdir -p "$FIXREPO/docs/plans"
+(cd "$FIXREPO" && git init -q . && git config user.email t@example.com && git config user.name t \
+    && git commit -q --allow-empty -m init) > /dev/null 2>&1
+for s in t u fresh; do
+    printf -- '---\nschema: plan/v1\nstatus: Active\nexecution_mode: single-pr\n---\n\n# PLAN: %s\n' "$s" \
+        > "$FIXREPO/docs/plans/PLAN-$s.md"
+done
+printf -- '---\nschema: plan/v1\nstatus: Active\nexecution_mode: coordinated\n---\n\n# PLAN: c\n' \
+    > "$FIXREPO/docs/plans/PLAN-c.md"
+# koto binds each session to the directory it was opened from: every tick runs
+# from the fixture repository too.
+cd "$FIXREPO" || { fail "cd $FIXREPO"; finish; }
+
+# --- helpers ----------------------------------------------------------------------
+
+# open <json tokens>: execute-open.sh from the fixture repository; OUT, ERR, RC.
+open() {
+    local d
+    d=$(cd "$FIXREPO" && bash "$REPO/scripts/koto-open.sh" --alloc-dir) || { fail "koto-open.sh --alloc-dir"; return 1; }
+    printf '%s' "$1" > "$d/tokens.json"
+    OUT=$(cd "$FIXREPO" && bash "$P/skills/execute/scripts/execute-open.sh" "$d/tokens.json" 2> "$T/open.err")
+    RC=$?
+    ERR=$(cat "$T/open.err")
+}
+state() { koto status "$1" 2> /dev/null | jq -r '.current_state // empty'; }
+submit() {
+    printf '%s\n' "$2" > "$T/ev.json"
+    koto next "$1" --no-cleanup --with-data "@$T/ev.json" > "$T/tick.out" 2> "$T/tick.err" \
+        || fail "koto next $1 with $2: $(cat "$T/tick.out" "$T/tick.err")"
+}
+content() {
+    jq -n --arg label "$2" '{
+        context: "The build cache is lost on every runner restart.",
+        problem: "Two stores fit, and they differ in what an operator has to run.",
+        question: "Which store should the build cache use?",
+        options: [
+            {label: "SQLite", reason: "One file beside the runner, no server to run."},
+            {label: "Postgres", reason: "Shared across runners, but a server to keep up."}
+        ],
+        ground: "Picking a server changes what the team operates.",
+        waiting: ["the step that needs the store"],
+        label: $label
+    }' > "$1"
+}
+# ask <session> <label>: an undecided attempt and a question to the owner
+# raised in <session>; its identity in $Q.
+ask() {
+    content "$T/q.json" "$2"
+    "$SHIRABE" question attempt --in "$1" --what "$2" --result undecided > "$T/att.out" 2>&1 \
+        || { fail "attempt in $1: $(cat "$T/att.out")"; return 1; }
+    "$SHIRABE" question raise --in "$1" --content "$T/q.json" --attempt "$(jq -r '.id' "$T/att.out")" --to person:owner \
+        > "$T/raise.out" 2>&1 || { fail "raise in $1: $(cat "$T/raise.out")"; return 1; }
+    Q=$(jq -r '.identity // empty' "$T/raise.out")
+}
+owner_open() { koto decisions open --person owner | jq -r '[.questions[].identity] | sort | join(" ")'; }
+question_open() { koto decisions history -- "$1" 2> /dev/null | jq -r '.open'; }
+
+# stall <slug>: execute-<slug> opened through execute-open.sh, its steps a, b
+# (waiting on a) and c materialized; a raises a question and is blocked, the
+# batch raises one and parks b on it. c is left at work: finish it with
+# `submit execute-<slug>.c '{"r":"ok"}'` and a tick of the batch. QA and QB
+# are the two questions.
+stall() {
+    local s="execute-$1"
+    open "[\"docs/plans/PLAN-$1.md\"]"
+    has_line "$s opens" "opened=new" "$OUT"
+    submit "$s" '{"tasks":[{"name":"a","waits_on":[]},{"name":"b","waits_on":["a"]},{"name":"c","waits_on":[]}]}'
+    ask "$s.a" "step a store" || return 1
+    QA=$Q
+    ask "$s" "step b store" || return 1
+    QB=$Q
+    printf '%s' "$QB" | koto context add "$s" parked/b > /dev/null
+    printf 'yes' | koto context add "$s" parked_ever > /dev/null
+    submit "$s.a" '{"r":"bad"}'
+    koto next "$s" --no-cleanup > /dev/null 2>&1
+}
+
+# --- the stalled batch ----------------------------------------------------------------
+
+stall t || finish
+
+open '["docs/plans/PLAN-t.md","--retire-stalled"]'
+eq "a step still running: --retire-stalled exits 64" 64 "$RC"
+eq "a step still running: error=not-stalled" "error=not-stalled" "$OUT"
+eq "a step still running: the batch is still live at spawn_and_await" spawn_and_await "$(state execute-t)"
+eq "a step still running: a's question is still open" true "$(question_open "$QA")"
+eq "a step still running: the batch's question is still open" true "$(question_open "$QB")"
+if [ ! -e "$SHIRABE_STATE_DIR/execute-carry/execute-t.retire.json" ]; then
+    pass "a step still running: no snapshot is written"
+else
+    fail "a step still running: a snapshot was written"
+fi
+
+submit execute-t.c '{"r":"ok"}'
+koto next execute-t --no-cleanup > /dev/null 2>&1
+
+open '["docs/plans/PLAN-t.md"]'
+has_line "stalled, no flag: the open attaches the batch" "opened=attached" "$OUT"
+case "$ERR" in
+    *"--retire-stalled"*) pass "stalled, no flag: stderr names --retire-stalled" ;;
+    *) fail "stalled, no flag: stderr does not name --retire-stalled: [$ERR]" ;;
+esac
+
+# --- retired ----------------------------------------------------------------------------
+
+OLD_A=$(state execute-t.a)
+open '["docs/plans/PLAN-t.md","--retire-stalled"]'
+eq "retired: exit 0" 0 "$RC"
+has_line "retired: retired=execute-t" "retired=execute-t" "$OUT"
+has_line "retired: the open replaces the batch" "opened=replaced" "$OUT"
+has_line "retired: the old batch is moved to execute-t_r1" "moved_to=execute-t_r1" "$OUT"
+has_line "retired: two questions carried" "carried_questions=2" "$OUT"
+has_line "retired: session=execute-t" "session=execute-t" "$OUT"
+
+eq "the record: execute-t_r1 keeps step a at its state" "$OLD_A" "$(state execute-t_r1.a)"
+eq "the record: execute-t_r1 keeps step b skipped" skipped_due_to_dep_failure "$(state execute-t_r1.b)"
+eq "the record: execute-t_r1 keeps step c done" done "$(state execute-t_r1.c)"
+eq "the record: execute-t_r1 has three steps" 3 "$(koto workflows --children execute-t_r1 | jq 'length')"
+eq "the new batch has no steps yet" 0 "$(koto workflows --children execute-t | jq 'length')"
+eq "the new batch is at spawn_and_await" spawn_and_await "$(state execute-t)"
+
+bash "$P/skills/execute/scripts/park.sh" list execute-t > "$T/park.out" 2>&1
+NEW_A=$(awk '$1 == "a" { print $2 }' "$T/park.out")
+NEW_B=$(awk '$1 == "b" { print $2 }' "$T/park.out")
+eq "parked: a and b are parked, open" "a open b open" "$(awk '{ printf "%s%s %s", (NR > 1 ? " " : ""), $1, $3 }' "$T/park.out")"
+if [ -n "$NEW_A" ] && [ "$NEW_A" != "$QA" ] && [ -n "$NEW_B" ] && [ "$NEW_B" != "$QB" ]; then
+    pass "parked: each on a new identity"
+else
+    fail "parked: identities [$NEW_A] [$NEW_B], old [$QA] [$QB]"
+fi
+eq "listed: the owner's open questions are the two carried ones" "$(printf '%s\n' "$NEW_A" "$NEW_B" | sort | tr '\n' ' ' | sed 's/ $//')" "$(owner_open)"
+eq "listed: the new batch lists both at its position" 2 "$(koto decisions open --at execute-t | jq '[.questions[] | select(.session == "execute-t")] | length')"
+eq "the content: a's question carries its label" "step a store" "$(koto decisions content read "$NEW_A" | jq -r '.label')"
+eq "the content: the asked question is the same" "Which store should the build cache use?" "$(koto decisions content read "$NEW_A" | jq -r '.ask')"
+
+RB=$(koto context get execute-t retired_batch.json)
+eq "retired_batch.json: the batch it retired" execute-t "$(jq -r '.retired' <<<"$RB")"
+eq "retired_batch.json: where it went" execute-t_r1 "$(jq -r '.moved_to' <<<"$RB")"
+eq "retired_batch.json: a's question, old to new" "$NEW_A" "$(jq -r --arg q "$QA" '.questions[] | select(.from == $q) | .to' <<<"$RB")"
+eq "retired_batch.json: the batch's question, old to new, parking b" "$NEW_B b" \
+    "$(jq -r --arg q "$QB" '.questions[] | select(.from == $q) | "\(.to) \(.steps | join(","))"' <<<"$RB")"
+if [ ! -e "$SHIRABE_STATE_DIR/execute-carry/execute-t.retire.json" ]; then
+    pass "retired: no snapshot is left"
+else
+    fail "retired: the snapshot is left behind"
+fi
+if koto session list --state 2> /dev/null | jq -e '.[] | select(.id == "execute-t_r1")' > /dev/null; then
+    pass "the record: execute-t_r1 is listed as a session"
+else
+    fail "the record: execute-t_r1 is not listed"
+fi
+
+# --- a coordinated PLAN ---------------------------------------------------------------------
+
+open '["docs/plans/PLAN-c.md","--retire-stalled"]'
+eq "a coordinated PLAN: exit 64" 64 "$RC"
+eq "a coordinated PLAN: error=usage" "error=usage" "$OUT"
+
+# --- an interrupted carry -----------------------------------------------------------------------
+
+stall u || finish
+submit execute-u.c '{"r":"ok"}'
+koto next execute-u --no-cleanup > /dev/null 2>&1
+: > "$T/raise-fails"
+open '["docs/plans/PLAN-u.md","--retire-stalled"]'
+rm -f "$T/raise-fails"
+eq "interrupted: exit 70" 70 "$RC"
+has_line "interrupted: retired=execute-u" "retired=execute-u" "$OUT"
+has_line "interrupted: the batch is replaced" "opened=replaced" "$OUT"
+has_line "interrupted: moved to execute-u_r1" "moved_to=execute-u_r1" "$OUT"
+has_line "interrupted: retire=pending" "retire=pending" "$OUT"
+has_line "interrupted: failed=retire" "failed=retire" "$OUT"
+if [ -f "$SHIRABE_STATE_DIR/execute-carry/execute-u.retire.json" ]; then
+    pass "interrupted: the snapshot is kept"
+else
+    fail "interrupted: no snapshot kept"
+fi
+open '["docs/plans/PLAN-u.md"]'
+eq "resumed: exit 0" 0 "$RC"
+has_line "resumed: the new batch is attached" "opened=attached" "$OUT"
+has_line "resumed: two questions carried" "carried_questions=2" "$OUT"
+eq "resumed: a and b are parked, open" "a open b open" \
+    "$(bash "$P/skills/execute/scripts/park.sh" list execute-u 2>&1 | awk '{ printf "%s%s %s", (NR > 1 ? " " : ""), $1, $3 }')"
+eq "resumed: retired_batch.json names execute-u_r1" execute-u_r1 "$(koto context get execute-u retired_batch.json | jq -r '.moved_to')"
+if [ ! -e "$SHIRABE_STATE_DIR/execute-carry/execute-u.retire.json" ]; then
+    pass "resumed: the snapshot is gone"
+else
+    fail "resumed: the snapshot is left behind"
+fi
+
+# --- nothing to retire ----------------------------------------------------------------------------
+
+open '["docs/plans/PLAN-fresh.md","--retire-stalled"]'
+eq "no session: exit 0" 0 "$RC"
+has_line "no session: a new batch opens" "opened=new" "$OUT"
+case "$OUT" in *retired=*) fail "no session: something was retired: [$OUT]" ;; *) pass "no session: nothing is retired" ;; esac
+
+finish
