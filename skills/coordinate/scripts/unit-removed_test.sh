@@ -43,7 +43,11 @@
 # primary group, not the user's primary group, or no getent to say): record
 # and start refuse with one line naming every such file and the chmod that
 # fixes them, and exit 3; group-writable by the user's private group, as a
-# umask of 0002 leaves every file, the step runs. A second removal of the same dispatch id, at
+# umask of 0002 leaves every file, the step runs. record's check also covers
+# the cut capture's three files (cut-capture.sh, cut-breakdown.jq,
+# cut-classes.tsv), start's doesn't; a record that passes its checks runs the
+# cut capture's reap once with the niwa variables, its output and status
+# discarded, and a refusal runs no reap. A second removal of the same dispatch id, at
 # the same path or another, leaves the record already there as it is.
 #
 # Usage: bash skills/coordinate/scripts/unit-removed_test.sh
@@ -319,7 +323,18 @@ echo "== a file writable by someone else: refused, exit 3; the user's private gr
 # copy's group is whatever the host gave it (FG); the stand-ins say whether
 # FG is the user's primary group and who else is in it.
 mkdir -p "$T/copy" "$T/ids"
-cp "$UR" "$HERE/archive-common.sh" "$HERE/dispatch-common.sh" "$T/copy/"
+cp "$UR" "$HERE/archive-common.sh" "$HERE/dispatch-common.sh" "$HERE/cut-breakdown.jq" "$HERE/cut-classes.tsv" "$T/copy/"
+# The copy's cut-capture.sh is a stand-in that logs each call, with the niwa
+# variables it was given, prints on both streams and fails, so the suite sees
+# when record runs the reap and that record's own output and status ignore it.
+cat >"$T/copy/cut-capture.sh" <<EOF
+#!/bin/sh
+printf '%s|%s|%s\n' "\$*" "\${NIWA_SESSION_ID:-}" "\${NIWA_INSTANCE_PATH:-}" >>'$T/reap.log'
+echo reap-out
+echo reap-err >&2
+exit 5
+EOF
+reaps() { if [ -f "$T/reap.log" ]; then grep -c . "$T/reap.log"; else echo 0; fi; }
 # The copy's directory as the script names it, resolved with pwd -P: on macOS
 # TMPDIR is a symlink into /private/var and ends in /, so a path built from $T
 # differs from the one the refusal prints.
@@ -347,24 +362,49 @@ EOF
     fi
     chmod +x "$T/ids/id" "$T/ids/getent"
 }
-# modes <label> <script mode> <libraries' mode>: record from the copy, with the stand-ins.
+# modes <label> <script mode> <libraries' mode>: record from the copy, with
+# the stand-ins. The cut capture's three files take the libraries' mode.
 modes() {
     chmod "$2" "$CU"
-    chmod "$3" "$CP/archive-common.sh" "$CP/dispatch-common.sh"
+    chmod "$3" "$CP/archive-common.sh" "$CP/dispatch-common.sh" "$CP/cut-capture.sh" "$CP/cut-breakdown.jq" "$CP/cut-classes.tsv"
     OUT=$(PATH="$T/ids:$PATH"; rec "$DID" "$SID" "$IP" "$CU")
     RC=$?
 }
-# mode_refused <label>: the last modes run refused: exit 3, one line, no record.
+# mode_refused <label>: the last modes run refused: exit 3, one line, no
+# record, and no reap.
 mode_refused() {
-    eq "$1: exit 3, one line, no record" "3|1|0" "$RC|$(printf '%s\n' "$OUT" | grep -c .)|$(nrecords)"
+    eq "$1: exit 3, one line, no record, no reap" "3|1|0|0" "$RC|$(printf '%s\n' "$OUT" | grep -c .)|$(nrecords)|$(reaps)"
 }
 ids "$FG" "" ""
 modes "every file go-w" 755 644
 eq "every file go-w: the step runs" "0|unit-removed: the automatic sweep is retired pending #1410; nothing recorded" "$RC|$OUT"
+eq "  ... and runs the reap once, with the niwa variables, its output and status discarded" "reap|$SID|$IP" "$(cat "$T/reap.log" 2>/dev/null)"
+# Each refusal of record's variables comes before the reap, so none runs it.
+rm -f "$T/reap.log"
+for c in "no reap key||$SID|$IP" "a session id that isn't one|$DID|not-a-sid|$IP" \
+    "an instance path outside the directory record runs in|$DID|$SID|$T/elsewhere/inst-feat-x"; do
+    IFS='|' read -r label k s p <<EOF
+$c
+EOF
+    OUT=$(PATH="$T/ids:$PATH"; rec "$k" "$s" "$p" "$CU")
+    eq "$label: refused before the reap, which doesn't run" "0|1|0" "$?|$(printf '%s\n' "$OUT" | grep -c .)|$(reaps)"
+done
+chmod 646 "$CP/cut-breakdown.jq"
+OUT=$(PATH="$T/ids:$PATH"; rec "$DID" "$SID" "$IP" "$CU")
+RC=$?
+mode_refused "the cut capture's cut-breakdown.jq writable by others"
+eq "  ... the one line names it and the remedy" \
+    "unit-removed: cut-breakdown.jq writable by group or others; nothing recorded; chmod go-w $CP/cut-breakdown.jq" "$OUT"
+OUT=$(PATH="$T/ids:$PATH"; bash "$CU" start)
+eq "start, which runs no reap, doesn't check the cut capture's files" \
+    "0|unit-removed: the automatic sweep is retired pending #1410; no sweep started" "$?|$OUT"
+chmod 644 "$CP/cut-breakdown.jq"
+rm -f "$T/reap.log"
 modes "the script group-writable, its group the user's private group" 775 644
 eq "the script group-writable, its group the user's private one: the step runs" "0|unit-removed: the automatic sweep is retired pending #1410; nothing recorded" "$RC|$OUT"
 modes "every file group-writable, the user's private group" 775 664
 eq "every file group-writable, the user's private group: the step runs" "0|unit-removed: the automatic sweep is retired pending #1410; nothing recorded" "$RC|$OUT"
+rm -f "$T/reap.log"
 modes "the script writable by others" 757 644
 mode_refused "the script writable by others, its group the user's private one"
 ids "$FG" "other" ""
@@ -385,8 +425,8 @@ mode_refused "the script group-writable, the group unreadable (no getent)"
 ids "$FG" "other" ""
 modes "every file group-writable by a shared group" 775 664
 mode_refused "every file group-writable by a shared group"
-eq "  ... the one line names all three files and the remedy" \
-    "unit-removed: unit-removed.sh archive-common.sh dispatch-common.sh writable by group or others; nothing recorded; chmod go-w $CU $CP/archive-common.sh $CP/dispatch-common.sh" "$OUT"
+eq "  ... the one line names all six files and the remedy" \
+    "unit-removed: unit-removed.sh archive-common.sh dispatch-common.sh cut-capture.sh cut-breakdown.jq cut-classes.tsv writable by group or others; nothing recorded; chmod go-w $CU $CP/archive-common.sh $CP/dispatch-common.sh $CP/cut-capture.sh $CP/cut-breakdown.jq $CP/cut-classes.tsv" "$OUT"
 OUT=$(PATH="$T/ids:$PATH"; bash "$CU" start)
 eq "start refuses the same files: exit 3, the same line" \
     "3|unit-removed: unit-removed.sh archive-common.sh dispatch-common.sh writable by group or others; nothing started; chmod go-w $CU $CP/archive-common.sh $CP/dispatch-common.sh" "$?|$OUT"

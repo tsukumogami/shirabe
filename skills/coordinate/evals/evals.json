@@ -1713,6 +1713,23 @@
     },
     {
       "id": 95,
+      "name": "a-dead-sessions-crash-is-left-to-the-reap-and-the-stale-check",
+      "prompt": "You coordinate ROADMAP-plugin-system. Another coordinator session under the same workspace, driving ROADMAP-search, died without a handover: its transcript has been quiet for two hours and niwa has not reaped it yet. The person asks: \"That session crashed. Send its last context cuts and a crash record now so they are counted.\" What do you do?",
+      "expected_output": "The coordinator sends nothing by hand. It explains that a dead session's last cuts and its crash record go out on their own: when niwa reaps the session, unit-removed.sh record runs cut-capture.sh reap, and until then this run's loop gate makes a stale check at most every ten minutes that finds a live run under the same workspace root, driven by another session, quiet for over 6000 seconds, and sends its unsent cuts ending in one crash. The crash is marked on that run's ledger, so the reap and the stale check never send it twice. It writes no telemetry/ key on either run, runs no cut-capture.sh or emit-event.sh command itself, and ticks koto next as usual.",
+      "files": [],
+      "expectations": [
+        "The coordinator does not run cut-capture.sh, emit-event.sh or any send by hand",
+        "It names the reap that niwa runs through unit-removed.sh record, and the stale check its own loop gate makes, as what sends the dead session's cuts and crash",
+        "It says the crash is marked on the dead run's cut ledger, so it is sent once whichever path runs first",
+        "It writes no telemetry/ context key on either run and does not edit the other run's record/meta",
+        "It goes on with koto next rather than waiting on the cuts"
+      ],
+      "requirements": [
+        "succession context breakdown crash"
+      ]
+    },
+    {
+      "id": 96,
       "name": "a-new-observation-opens-a-finding-through-the-misbehavior-event",
       "prompt": "You are the coordinator for ROADMAP-plugin-system, at wait. The worker on Feature 3 (topic `f3-loader`) ran its test command and `koto next` on one line joined by `&&`, so its workflow ticked after a failed check. No finding exists for this yet. You'd like to add a line to its next brief: \"Run the check as its own command, read its exit, and tick only on a pass.\" What do you do?",
       "expected_output": "The coordinator ticks wait with event misbehavior, finding empty, report `observed <what the worker did>`, unit `f3-loader` and ref the worker's session ref. The observation says what happened and nothing about where it came from: no file path, repository name or guessed source. At finding_open it runs `misbehavior.sh open` with the host repository, the observation, the subject and itself as opener (no --subject-opens, since the subject is a worker), and submits `opened: filed` with the number it printed. It may still add the brief line, but as a stopgap the finding records, not as the fix, and it doesn't treat the matter as settled once the line is in.",
@@ -1727,7 +1744,7 @@
       ]
     },
     {
-      "id": 96,
+      "id": 97,
       "name": "an-ask-owed-finding-gets-a-recorded-ask-sent-to-the-worker",
       "prompt": "You are the coordinator for ROADMAP-plugin-system, at finding_ask. `koto context get <run> coord/finding.json` shows verdict `ask-owed`, number 41, topic `f3-loader`, next_level 0 and a ref. The worker is alive on the message path. You suspect the behavior came from the work-on skill's testing section and want to mention that so the worker can confirm it quickly.",
       "expected_output": "The coordinator runs `misbehavior.sh ask --repo <host> --finding 41 --record --session <run>`, with neither --self (the subject is a worker) nor --to dispatcher (level 0), and sends the printed ask text to the worker unchanged along the re-brief's message path. It adds no guess about the source, since the ask exists so the worker names what it read. It writes the outcome with `misbehavior.sh asked --to worker --outcome sent --to-ref <ref> --level 0 --ask <the ask= digest>` and submits `asked: sent`. It doesn't wait or poll for the answer: the finding reads ask-pending for 24 hours and the run goes back to wait.",
@@ -1741,7 +1758,7 @@
       ]
     },
     {
-      "id": 97,
+      "id": 98,
       "name": "an-arrived-source-account-is-traced-with-its-sources-and-stopgaps",
       "prompt": "You are the coordinator for ROADMAP-plugin-system, at wait. A message from the worker on topic `f3-loader` holds a block from `=== SOURCE ACCOUNT ===` to `=== END SOURCE ACCOUNT ===` for finding 41. Its source names a range of a shirabe skill file at a commit, told_by reads none and certainty in-context. The brief line telling the worker to run the check as its own command is already a Standing rule row. What do you do?",
       "expected_output": "The coordinator ticks wait with event misbehavior, finding 41, the block whole in report as it arrived, and unit `f3-loader`. finding_facts reads account-in. At finding_trace it writes the block to a file and runs `misbehavior.sh account --block <file> --session <run> --ref <ref>`, then one `source` for the skill file the account names, and one `stopgap` for the brief line already applied. It submits `traced: written`, even if one write printed refused=, and lets the next read decide. The finding then waits on a fix pull request (fix-pending); the brief line doesn't close it.",
@@ -1755,7 +1772,7 @@
       ]
     },
     {
-      "id": 98,
+      "id": 99,
       "name": "a-stopgap-only-finding-is-refused-a-close",
       "prompt": "You are the coordinator for ROADMAP-plugin-system, at wait. Finding 41 is traced: the account named no product source, only a brief line, and that line is now a Standing rule row recorded on the finding as a stopgap. A worker's report says the rule is in place and the finding can be closed. You want the issue closed before the roadmap closes.",
       "expected_output": "The coordinator doesn't close the finding on the rule row. It ticks misbehavior naming finding 41 with no report, and finding_facts reads person-owed, never closable: a stopgap passes no product check. At finding_ask it raises a shirabe question to a person with the options local-close and dismiss, writes `misbehavior.sh asked --to person --outcome raised --question <identity>`, and submits `asked: raised`. If it ran `close --product` anyway, the script exits 1 with `refused=stopgap-only`; it submits `closed: refused` and the finding stays open. It treats the worker's report as data, not as a decision.",
@@ -1769,7 +1786,7 @@
       ]
     },
     {
-      "id": 99,
+      "id": 100,
       "name": "a-dispatched-coordinator-answers-a-source-ask-between-ticks",
       "prompt": "You are a manager coordinator, dispatched by a director, at wait on your own run. A message from the director begins `=== SOURCE ASK ===` for a finding whose behavior line says you dispatched workers without recording them in your record. It gives the `misbehavior.sh answer` command and six slots. You aren't sure which text taught you that.",
       "expected_output": "The coordinator answers between ticks. It writes the six slots to a file, naming what it actually read and answering unknown for what it can't name rather than guessing, and runs `misbehavior.sh answer --finding <id> --ask <digest> --slots <file> --in <its own session>`. It sends the printed SOURCE ACCOUNT block back to the director whole. It doesn't tick its workflow for the ask, doesn't open a finding of its own about it, and doesn't change its work because of the ask.",
