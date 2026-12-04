@@ -43,6 +43,40 @@
 #      nothing: unlike loop and close, takeover requires the recorded
 #      driver. With the driver put back, the same gate sends P:2 and P:3.
 #
+# The dead session's crash (cases 13 to 19), each starting with every live
+# run cancelled:
+#
+#  13. reap, for a run A whose driver P has a transcript and whose ledger
+#      holds P:1: P:2 and the crash P:3 are sent under capture reap, the
+#      ledger gains both, the crash's line ending in ` crash`; a second reap
+#      sends nothing and leaves the ledger byte-identical.
+#  14. reap with P's transcript gone: one crash, P:2, breakdown false, and
+#      the ledger gains `P:2 <cut.at> crash`.
+#  14b. Then a second reap, and a stale check from another run once P's old
+#      transcript is back, send nothing and leave A's ledger byte-identical:
+#      the compaction cut P:2 the transcript gives is the three-field line's
+#      id, so it counts as sent, and the crash marker stops a second crash.
+#  15. reap that matches nothing: another session id, an instance path A
+#      isn't under, one that is a prefix of A's directory but not at a
+#      component boundary, two live runs with the same driver, a cancelled
+#      run and a taken-over run each send nothing and write nothing.
+#  16. unit-removed.sh record runs the reap: case 13's records are sent, and
+#      record's output and exit code are what they are with no run to reap.
+#      A record refused for its reap key sends nothing.
+#  17. The stale check in a loop gate pass of run C sends B's crash under
+#      capture stale, writes B's ledger and C's telemetry/stale-check, and
+#      nothing on C's ledger; a pass within ten minutes sends nothing, nor
+#      does one after the check is moved back.
+#  18. Not stale: B's last turn 5000 seconds old, B outside the root, under a
+#      root that is only a prefix of its directory, with no driver, or with
+#      the caller as its driver each send nothing for B.
+#  18b. With B's driver transcript gone, the stale check reads B's log: a
+#      log whose newest event is fresh sends nothing; with the clock the check
+#      reads moved 7000 seconds on, the log is stale and B's transcript-less
+#      crash Q:1 goes out under capture stale, its ledger line ending in crash.
+#  19. A reap and a stale check on the same run, in either order: the second
+#      sends nothing and the ledger holds each id once.
+#
 # Then scripts/check-event-sender-names.sh still exits 0 on the tree.
 #
 # One HOME serves every case, since the koto store under it holds the runs;
@@ -122,10 +156,13 @@ put_transcript() { # put_transcript [lines]: the fixture, whole or its first <li
 cuts_sent() { if [ -f "$SENT" ]; then grep -F -- '--scope coordinator-cut ' "$SENT"; fi; }
 sent_count() { cuts_sent | wc -l | tr -d ' '; }
 # sent_record <n>: the n-th received cut's fields as one object, keys sorted.
+# A number is read back as a number and true or false as a boolean, so the
+# record compares with the fixture's.
 sent_record() {
     cuts_sent | sed -n "${1}p" | tr ' ' '\n' | grep '=' \
         | jq -R -s -c -S 'split("\n") | map(select(length > 0) | capture("^(?<k>[^=]+)=(?<v>.*)$"))
-            | map({(.k): (if (.v | test("^-?[0-9]+$")) then (.v | tonumber) else .v end)}) | add'
+            | map({(.k): (if (.v | test("^-?[0-9]+$")) then (.v | tonumber)
+                elif .v == "true" then true elif .v == "false" then false else .v end)}) | add'
 }
 sent_head() { cuts_sent | sed -n "${1}p" | cut -d' ' -f1-5; }
 ledger() { (cd "$WD" && koto context get "$S" telemetry/cuts-sent 2>/dev/null); }
@@ -688,6 +725,338 @@ if needs_takeover "12: a takeover gate on a run with no driver recorded"; then
     fi
     unset CLAUDE_CODE_SESSION_ID
 fi
+
+# ---- the dead session's crash (cases 13 to 19) -------------------------------
+FXC="$HERE/testdata/cuts/compaction"
+FXR="$HERE/testdata/cuts/crash-reap"
+# cancel_live: every live coordinate run cancelled, so no earlier case's run
+# is a second match for a driver or a candidate for a stale check.
+cancel_live() {
+    local r
+    for r in $(bash "$HERE/coord-log.sh" live-runs 2>/dev/null); do
+        (cd "$WD" && koto cancel "$r" </dev/null >/dev/null 2>&1)
+    done
+}
+exec_dir_of() { head -n 1 "$(koto session dir "$1")/koto-$1.state.jsonl" | jq -r '.execution_dir // empty'; }
+# reap_as <session id> <instance path>: the reap as niwa runs it.
+reap_as() {
+    (cd "$WD" && NIWA_SESSION_ID=$1 NIWA_INSTANCE_PATH=$2 bash "$HERE/cut-capture.sh" reap >"$T/reap.out" 2>&1)
+}
+# dead_open <name> <driver> [ledger]: a live run at reconcile, its driver
+# <driver>, its sessions [<driver>], no stored lineage, and the ledger given.
+dead_open() {
+    open_to_reconcile "$1" || return 1
+    set_driver "$2" || { echo "set_driver failed on $S" >>"$T/open.err"; return 1; }
+    meta_edit "$S" --arg p "$2" '.sessions = [$p] | del(.lineage)' || { echo "record/meta edit failed on $S" >>"$T/open.err"; return 1; }
+    [ -z "${3-}" ] || put_key "$S" telemetry/cuts-sent "$3" || { echo "the ledger write failed on $S" >>"$T/open.err"; return 1; }
+}
+# aged <secs> <out>: the compaction transcript, its stamps moved so its newest
+# turn is <secs> seconds old.
+aged() {
+    jq -c -s --argjson now "$(date +%s)" --argjson age "$1" '
+        def secs: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
+        ([.[] | select(.type == "user" or .type == "assistant") | .timestamp | strings | secs] | max) as $m
+        | ($now - $age - $m) as $d
+        | .[] | if (.timestamp | type) == "string" then .timestamp |= (secs + $d | todateiso8601) else . end' \
+        "$FXC/transcript.jsonl" >"$2"
+}
+# gate_from <dir> <caller> <session>: one loop gate pass, as pick_facts runs it.
+gate_from() {
+    (cd "$1" && CLAUDE_CODE_SESSION_ID=$2 bash "$HERE/cut-capture.sh" gate --session "$3" >"$T/gate.out" 2>&1)
+}
+stale_back() { put_key "$1" telemetry/stale-check "$(($(date +%s) - 700))"; } # stale_back <session>: the last check 700 s ago
+stale_sent() { cuts_sent | grep -c -- ' cut.capture=stale' || :; }               # how many records went out under capture stale
+
+echo "== 13. a reap sends a dead session's last cuts and its crash =="
+reset_case
+cancel_live
+cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+if dead_open cut-reap "$P_ID" "$P_ID:1 1795946403"$'\n'; then
+    A=$S
+    A_LINE=$(hdr_of "$A")
+    EX=$(exec_dir_of "$A")
+    INST=${EX%/*}
+    reap_as "$P_ID" "$INST"
+    eq "13: reap exits 0" 0 "$?"
+    eq "13: reap prints nothing" "" "$(cat "$T/reap.out")"
+    eq "13: the sender received P:2 and the crash P:3" "$P_ID:2 $P_ID:3" "$(sent_ids)"
+    eq "13: P:2 is crash-reap's second record" "$(fx_line "$FXR" 2)" "$(sent_by_id "$P_ID:2" | jq -c -S 'del(."cut.lineage")')"
+    eq "13: P:3 is crash-reap's crash" "$(fx_line "$FXR" 3)" "$(sent_by_id "$P_ID:3" | jq -c -S 'del(."cut.lineage")')"
+    eq "13: both records' lineage is A's header id" "${A_LINE:-A has none} ${A_LINE:-A has none}" \
+        "$(sent_by_id "$P_ID:2" | jq -r '."cut.lineage"') $(sent_by_id "$P_ID:3" | jq -r '."cut.lineage"')"
+    eq "13: A's ledger holds P:1, P:2 and P:3, the crash's line ending in crash" \
+        "$P_ID:1 1795946403|$P_ID:2 1795946409|$P_ID:3 1795946412 crash" "$(ledger_of "$A" | tr '\n' '|' | sed 's/|$//')"
+    ledger_of "$A" >"$T/ledger-13"
+    reap_as "$P_ID" "$INST"
+    eq "13: a second reap sends nothing" "$P_ID:2 $P_ID:3" "$(sent_ids)"
+    ledger_of "$A" >"$T/ledger-13b"
+    cmp -s "$T/ledger-13" "$T/ledger-13b" && ok "13: and leaves A's ledger byte-identical" \
+        || bad "13: and leaves A's ledger byte-identical" "[$(cat "$T/ledger-13b")]"
+    eq "13: A holds no telemetry/ key but its ledger" telemetry/cuts-sent "$(tele_keys "$A")"
+else
+    bad "13: run A reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 14. a reap with the transcript gone =="
+reset_case
+cancel_live
+if dead_open cut-reap-gone "$P_ID" "$P_ID:1 1795946403"$'\n'; then
+    A=$S
+    EX=$(exec_dir_of "$A")
+    INST=${EX%/*}
+    reap_as "$P_ID" "$INST"
+    eq "14: reap exits 0 and prints nothing" "0 " "$? $(cat "$T/reap.out")"
+    eq "14: the sender received one record, P:2" "$P_ID:2" "$(sent_ids)"
+    R14=$(sent_by_id "$P_ID:2")
+    eq "14: it is a crash at the end, captured at reap, breakdown false" "crash end reap false" \
+        "$(jq -r '"\(."cut.cause") \(."cut.form") \(."cut.capture") \(."cut.breakdown")"' <<<"$R14")"
+    eq "14: it carries no field but the transcript-less crash's" \
+        '["cut.at","cut.breakdown","cut.capture","cut.cause","cut.form","cut.id","cut.lineage","cut.session"]' "$(jq -c keys <<<"$R14")"
+    AT14=$(jq -r '."cut.at"' <<<"$R14")
+    NOW=$(date +%s)
+    [[ "$AT14" =~ ^[0-9]+$ ]] && [ $((NOW - AT14)) -ge 0 ] && [ $((NOW - AT14)) -lt 3600 ] \
+        && ok "14: its cut.at is A's last logged event, within the hour" || bad "14: its cut.at is A's last logged event, within the hour" "$AT14"
+    eq "14: the ledger gains the one line P:2 <cut.at> crash" "$P_ID:1 1795946403|$P_ID:2 $AT14 crash" \
+        "$(ledger_of "$A" | tr '\n' '|' | sed 's/|$//')"
+
+    echo "== 14b. the crash is never sent again =="
+    ledger_of "$A" >"$T/ledger-14"
+    reap_as "$P_ID" "$INST"
+    eq "14b: a second reap sends nothing" "$P_ID:2" "$(sent_ids)"
+    ledger_of "$A" >"$T/ledger-14b"
+    cmp -s "$T/ledger-14" "$T/ledger-14b" && ok "14b: and leaves A's ledger byte-identical" \
+        || bad "14b: and leaves A's ledger byte-identical" "[$(cat "$T/ledger-14b")]"
+    # A stale check from run C, its last check 700 s ago, with P's transcript
+    # back and days old: A is stale, and the transcript gives the compaction
+    # cut P:2 and a crash P:3. The ledger's P:2 line has three fields; its id
+    # still counts as sent, and its crash marker stops the second crash.
+    cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+    if dead_open cut-reap-check "$F_ID"; then
+        C=$S
+        : >"$WD/workspace-context.md"
+        stale_back "$C"
+        gate_from "$WD" "$F_ID" "$C"
+        eq "14b: the stale check's gate exits 0 and prints nothing" "0 " "$? $(cat "$T/gate.out")"
+        eq "14b: the stale check sends nothing" "$P_ID:2" "$(sent_ids)"
+        ledger_of "$A" >"$T/ledger-14c"
+        cmp -s "$T/ledger-14" "$T/ledger-14c" && ok "14b: and leaves A's ledger byte-identical" \
+            || bad "14b: and leaves A's ledger byte-identical" "[$(cat "$T/ledger-14c")]"
+        LAST=$(key_of "$C" telemetry/stale-check)
+        [[ "$LAST" =~ ^[0-9]+$ ]] && [ $(($(date +%s) - LAST)) -ge 0 ] && [ $(($(date +%s) - LAST)) -lt 120 ] \
+            && ok "14b: the check ran: C's telemetry/stale-check is now" || bad "14b: the check ran: C's telemetry/stale-check is now" "[$LAST]"
+        rm -f "$WD/workspace-context.md"
+    else
+        bad "14b: run C reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+    fi
+else
+    bad "14: run A reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 15. a reap that matches nothing =="
+reset_case
+cancel_live
+cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+if dead_open cut-reap-none "$P_ID" "$P_ID:1 1795946403"$'\n'; then
+    A=$S
+    EX=$(exec_dir_of "$A")
+    INST=${EX%/*}
+    ledger_of "$A" >"$T/ledger-15"
+    no_reap() { # no_reap <label> <session id> <instance path>
+        reap_as "$2" "$3"
+        ledger_of "$A" >"$T/ledger-15b"
+        [ "$(sent_count)" = 0 ] && cmp -s "$T/ledger-15" "$T/ledger-15b" && [ "$(tele_keys "$A")" = telemetry/cuts-sent ] \
+            && ok "15: $1 sends nothing and writes nothing" \
+            || bad "15: $1 sends nothing and writes nothing" "sent $(sent_ids); ledger [$(cat "$T/ledger-15b")]; keys [$(tele_keys "$A")]"
+    }
+    no_reap "a session id no run records as driver" "$Q_ID" "$INST"
+    no_reap "an instance path A's directory isn't under" "$P_ID" "$INST/elsewhere"
+    no_reap "an instance path that is a prefix of A's directory but not a component" "$P_ID" "${EX%?}"
+    if open_to_reconcile cut-reap-twin && set_driver "$P_ID"; then
+        D=$S
+        no_reap "two live runs with the same driver" "$P_ID" "$INST"
+        (cd "$WD" && koto cancel "$D" </dev/null >/dev/null 2>&1)
+    else
+        bad "15: a second run with driver P reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+    fi
+    (cd "$WD" && koto cancel "$A" </dev/null >/dev/null 2>&1)
+    no_reap "a cancelled run" "$P_ID" "$INST"
+else
+    bad "15: run A reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+if needs_takeover "15: a taken-over run"; then
+    reset_case
+    cancel_live
+    cp "$FXH/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+    if chain_open cut-reap-taken; then
+        put_key "$S" telemetry/cuts-sent "$P_ID:1 1795946403"$'\n'
+        if take_over cut-reap-taken; then
+            # The takeover itself sends P:2 and P:3 at B's next pass, not
+            # here; the reap is asked about A alone.
+            ledger_of "$A" >"$T/ledger-15t"
+            EX=$(exec_dir_of "$A")
+            reap_as "$P_ID" "${EX%/*}"
+            ledger_of "$A" >"$T/ledger-15tb"
+            [ "$(sent_count)" = 0 ] && cmp -s "$T/ledger-15t" "$T/ledger-15tb" \
+                && ok "15: a taken-over run sends nothing and writes nothing" \
+                || bad "15: a taken-over run sends nothing and writes nothing" "sent $(sent_ids); ledger [$(cat "$T/ledger-15tb")]"
+        else
+            bad "15: the opener takes A over into B" "$(tail -5 "$T/open.err" 2>/dev/null)"
+        fi
+    else
+        bad "15: the taken-over run A reaches wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+    fi
+    unset CLAUDE_CODE_SESSION_ID
+fi
+
+echo "== 16. unit-removed.sh record runs the reap =="
+reset_case
+cancel_live
+cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+# record_as <out> <session id> [reap key]: the on-reap step as niwa runs it,
+# from the directory above the instance; stdout and stderr in <out>, its exit
+# code after them. No reap key leaves NIWA_REAP_KEY unset.
+record_as() {
+    (cd "${INST%/*}" && env -u NIWA_REAP_KEY ${3:+NIWA_REAP_KEY=$3} NIWA_SESSION_ID=$2 NIWA_INSTANCE_PATH=$INST \
+        XDG_STATE_HOME="$T/state16" bash "$HERE/unit-removed.sh" record >"$1" 2>&1
+        echo "rc=$?" >>"$1")
+}
+if dead_open cut-reap-record "$P_ID" "$P_ID:1 1795946403"$'\n'; then
+    A=$S
+    EX=$(exec_dir_of "$A")
+    INST=${EX%/*}
+    record_as "$T/record-none" "$P_ID"
+    eq "16: a record refused for its reap key sends nothing" 0 "$(sent_count)"
+    record_as "$T/record-q" "$Q_ID" r_dispatch_16
+    eq "16: a record for a session with no run sends nothing" 0 "$(sent_count)"
+    record_as "$T/record-p" "$P_ID" r_dispatch_16
+    eq "16: record's output and exit code are what they are with no run to reap" "$(cat "$T/record-q")" "$(cat "$T/record-p")"
+    eq "16: the sender received case 13's records, P:2 and the crash P:3" "$P_ID:2 $P_ID:3" "$(sent_ids)"
+    eq "16: P:3 is crash-reap's crash" "$(fx_line "$FXR" 3)" "$(sent_by_id "$P_ID:3" | jq -c -S 'del(."cut.lineage")')"
+    [ ! -e "$T/state16" ] && ok "16: record makes no removals directory" || bad "16: record makes no removals directory"
+else
+    bad "16: run A reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 17. the stale check sends a quiet run's crash =="
+reset_case
+cancel_live
+aged 7000 "$HOME/.claude/projects/$Q_ID.jsonl"
+if dead_open cut-stale-b "$Q_ID" && B=$S && dead_open cut-stale-c "$F_ID"; then
+    C=$S
+    : >"$WD/workspace-context.md"
+    gate_from "$WD" "$F_ID" "$C"
+    eq "17: the gate exits 0 and prints nothing" "0 " "$? $(cat "$T/gate.out")"
+    eq "17: the sender received B's Q:1, Q:2 and the crash Q:3" "$Q_ID:1 $Q_ID:2 $Q_ID:3" "$(sent_ids)"
+    eq "17: each under capture stale, Q:3 a crash" "stale stale stale crash" \
+        "$(for i in 1 2 3; do sent_by_id "$Q_ID:$i" | jq -r '."cut.capture"'; done | tr '\n' ' ' | sed 's/ $//') $(sent_by_id "$Q_ID:3" | jq -r '."cut.cause"')"
+    eq "17: B's ledger holds Q:1, Q:2 and Q:3" "$Q_ID:1 $Q_ID:2 $Q_ID:3" "$(ledger_of "$B" | ledger_ids)"
+    eq "17: C holds its telemetry/stale-check and no ledger" telemetry/stale-check "$(tele_keys "$C")"
+    ledger_of "$B" >"$T/ledger-17"
+    gate_from "$WD" "$F_ID" "$C"
+    eq "17: a second pass within ten minutes sends nothing" "$Q_ID:1 $Q_ID:2 $Q_ID:3" "$(sent_ids)"
+    stale_back "$C"
+    gate_from "$WD" "$F_ID" "$C"
+    eq "17: a pass after the check is moved back sends nothing new" "$Q_ID:1 $Q_ID:2 $Q_ID:3" "$(sent_ids)"
+    ledger_of "$B" >"$T/ledger-17b"
+    cmp -s "$T/ledger-17" "$T/ledger-17b" && ok "17: and B's ledger is byte-identical" \
+        || bad "17: and B's ledger is byte-identical" "[$(cat "$T/ledger-17b")]"
+    rm -f "$WD/workspace-context.md"
+else
+    bad "17: runs B and C reach reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 18. a run that isn't stale =="
+reset_case
+cancel_live
+if dead_open cut-fresh-b "$Q_ID" && B=$S && dead_open cut-fresh-c "$F_ID"; then
+    C=$S
+    : >"$WD/workspace-context.md"
+    # not_stale <label> <dir> <caller>: one pass from <dir>, the check due,
+    # sends nothing under capture stale and leaves B with no ledger.
+    not_stale() {
+        rm -f "$SENT"
+        stale_back "$C"
+        gate_from "$2" "$3" "$C"
+        [ "$(stale_sent)" = 0 ] && [ -z "$(ledger_of "$B")" ] \
+            && ok "18: $1 sends nothing for B" || bad "18: $1 sends nothing for B" "sent $(sent_ids); B's ledger [$(ledger_of "$B")]"
+    }
+    aged 5000 "$HOME/.claude/projects/$Q_ID.jsonl"
+    not_stale "B's last turn 5000 seconds old" "$WD" "$F_ID"
+    aged 7000 "$HOME/.claude/projects/$Q_ID.jsonl"
+    mkdir -p "$T/other-root" "${WD%?}"
+    : >"$T/other-root/workspace-context.md"
+    not_stale "B outside the root" "$T/other-root" "$F_ID"
+    : >"${WD%?}/workspace-context.md"
+    not_stale "a root that is a prefix of B's directory but not a component" "${WD%?}" "$F_ID"
+    meta_edit "$C" 'del(.driver)'
+    not_stale "B whose driver is the caller" "$WD" "$Q_ID"
+    set_driver "$F_ID"
+    meta_edit "$B" 'del(.driver)'
+    not_stale "B with no driver" "$WD" "$F_ID"
+    rm -f "$WD/workspace-context.md" "$T/other-root/workspace-context.md" "${WD%?}/workspace-context.md"
+else
+    bad "18: runs B and C reach reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 18b. the stale check with the driver's transcript gone =="
+reset_case
+cancel_live
+# A date stand-in whose `date +%s` is 7000 s ahead: only cc_stale reads the
+# clock that way, so B's log, just written, reads as over 6000 s old to it.
+mkdir -p "$T/later"
+printf '#!/bin/sh\nif [ "$1" = "+%%s" ]; then echo $(( $(%s +%%s) + 7000 )); else exec %s "$@"; fi\n' \
+    "$(command -v date)" "$(command -v date)" >"$T/later/date"
+chmod 755 "$T/later/date"
+if dead_open cut-gone-b "$Q_ID" && B=$S && dead_open cut-gone-c "$F_ID"; then
+    C=$S
+    : >"$WD/workspace-context.md"
+    stale_back "$C"
+    gate_from "$WD" "$F_ID" "$C"
+    eq "18b: a fresh log: the gate exits 0 and prints nothing" "0 " "$? $(cat "$T/gate.out")"
+    eq "18b: a fresh log sends nothing for B" "0 []" "$(stale_sent) [$(ledger_of "$B")]"
+    stale_back "$C"
+    PATH="$T/later:$PATH" gate_from "$WD" "$F_ID" "$C"
+    eq "18b: a stale log: the gate exits 0 and prints nothing" "0 " "$? $(cat "$T/gate.out")"
+    eq "18b: the sender received B's crash Q:1 alone" "$Q_ID:1" "$(sent_ids)"
+    eq "18b: it is a crash at the end, captured stale, breakdown false" "crash end stale false" \
+        "$(sent_by_id "$Q_ID:1" | jq -r '"\(."cut.cause") \(."cut.form") \(."cut.capture") \(."cut.breakdown")"')"
+    eq "18b: B's ledger holds Q:1, its line ending in crash" "$Q_ID:1 crash" \
+        "$(ledger_of "$B" | awk '{print $1, $3}')"
+    rm -f "$WD/workspace-context.md"
+else
+    bad "18b: runs B and C reach reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 19. a reap and a stale check on the same run =="
+for order in reap-first stale-first; do
+    reset_case
+    cancel_live
+    aged 7000 "$HOME/.claude/projects/$Q_ID.jsonl"
+    if dead_open "cut-both-$order-b" "$Q_ID" && B=$S && dead_open "cut-both-$order-c" "$F_ID"; then
+        C=$S
+        EX=$(exec_dir_of "$B")
+        : >"$WD/workspace-context.md"
+        if [ "$order" = reap-first ]; then
+            reap_as "$Q_ID" "${EX%/*}"
+            ledger_of "$B" >"$T/ledger-19"
+            gate_from "$WD" "$F_ID" "$C"
+        else
+            gate_from "$WD" "$F_ID" "$C"
+            ledger_of "$B" >"$T/ledger-19"
+            reap_as "$Q_ID" "${EX%/*}"
+        fi
+        eq "19 ($order): Q:1, Q:2 and the crash Q:3 are sent once each" "$Q_ID:1 $Q_ID:2 $Q_ID:3" "$(sent_ids)"
+        ledger_of "$B" >"$T/ledger-19b"
+        cmp -s "$T/ledger-19" "$T/ledger-19b" && ok "19 ($order): the second leaves B's ledger byte-identical" \
+            || bad "19 ($order): the second leaves B's ledger byte-identical" "[$(cat "$T/ledger-19b")]"
+        eq "19 ($order): B's ledger holds each id once" "$Q_ID:1 $Q_ID:2 $Q_ID:3" "$(ledger_of "$B" | ledger_ids)"
+        rm -f "$WD/workspace-context.md"
+    else
+        bad "19 ($order): runs B and C reach reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+    fi
+done
+cancel_live
+unset CLAUDE_CODE_SESSION_ID
 
 echo "== the sender is named only by the helper =="
 bash "$SRC/scripts/check-event-sender-names.sh" "$SRC" >"$T/names.out" 2>&1
