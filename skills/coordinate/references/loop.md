@@ -297,6 +297,22 @@ question settle --owner-note` as this session's own decision. A reply the
 owner types instead of answering a prompt isn't an answer either; the owner
 started that turn, so present the question in it.
 
+A question the owner decided outside the prompt. When the owner's word
+arrives some other way (relayed by another session, or typed in a turn where
+the question can't be presented) and the run acts on it, the question this
+run raised to the owner is still open in koto, and `/shirabe:pending` keeps
+listing it as waiting on them. `settle --owner-note` can't close it: a
+question waiting on the owner refuses one. Write the word as a Standing row
+and close the question in the same call with `state-stored-set.sh --standing
+<kind> ... --covers <identity>`. The script checks the question is open and
+this run's, writes the row, then withdraws the question with a reason it
+builds from the row: whose word, who relayed it, the row's id and this
+record's session, and that it is not the owner's answer. The withdrawal
+chooses no option, so nothing counts it as the owner's precedent. A
+Decisions entry the question held settles `withdrawn` on its next
+`decision_next` pass. Only the raiser can withdraw: for a question a worker
+raised and passed up, tell the worker instead.
+
 An answer koto didn't record. When `shirabe question answer` or `settle`
 exits 10 (`not_recorded`), koto couldn't read the question in time and
 nothing was written. The owner's answer is owed, not lost: tell the owner it

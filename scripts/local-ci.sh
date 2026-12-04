@@ -636,6 +636,21 @@ DEFAULT_URL_EFFECTIVE=$(git -C "$PRISTINE" ls-remote --get-url "$DEFAULT_URL" 2>
 
 # --- the units --------------------------------------------------------------------
 
+# json_in <json>...: prints each value on a line of its own, for a jq program
+# that takes them with `[inputs] as [$a, $b, ...]`. The maps, the units and
+# the selection grow with every unit declared, and are handed to jq on its
+# standard input this way, never as an argument (--arg or --argjson): Linux
+# caps one argument at 128 KiB, which a map of about thirty units with their
+# list_setup passes, and the run then failed with "Argument list too long".
+# printf is a builtin, so the values never pass through exec. A pipe rather
+# than a file keeps them in this shell's memory, out of reach of the units,
+# and a pipe rather than a here-string needs no temporary file: before 5.1
+# bash writes a here-string to one, and a full disk fails each read apart.
+# `[inputs]` reads to the end, so the writer is never cut off.
+json_in() {
+    printf '%s\n' "$@"
+}
+
 # side_map <commit> <file>: writes that commit's map to <file> and prints it
 # validated. Returns 1, printing nothing, when the commit has no map, and 2
 # with a message when it has one the library refuses.
@@ -711,7 +726,8 @@ fi
 # The field rules are local-ci/units.sh's, which the coverage reader shares.
 # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
 UNITS_JQ="$LCI_UNITS_DEFS_JQ"'
-try (
+[inputs] as [$d, $m]
+| try (
   ($d | side_units("the default branch map")) as $du
   | ($m | side_units("the tested commit map")) as $mu
   # The default branch pins a tool; the tested commit adds only new names.
@@ -762,7 +778,7 @@ try (
      min_free_from: (if ($lc.min_free_gb // null) != null then $ltoken else "runner-default" end)}
 ) catch {error: (if type == "string" then . else tostring end)}
 '
-UNITS=$(jq -cn --argjson d "$DEFAULT_MAP" --argjson m "$MERGED_MAP" "$UNITS_JQ") \
+UNITS=$(json_in "$DEFAULT_MAP" "$MERGED_MAP" | jq -cn "$UNITS_JQ") \
     || { echo "local-ci: could not read the coverage units" >&2; exit 2; }
 ERR=$(jq -r '.error // empty' <<<"$UNITS")
 if [ -n "$ERR" ]; then
@@ -800,7 +816,8 @@ env_allowed "$RUN_ENV_JSON" "local_ci.env"
 # check nothing, and nothing sets no reserved name.
 # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
 UNIT_ENV_JQ='
-[$u.units[] | select(.env != {})] as $unit_envs
+[inputs] as [$u]
+| [$u.units[] | select(.env != {})] as $unit_envs
 | if $n < 0 then ($unit_envs | length)
   else $unit_envs[$n]
        | if (.id | type) == "string" and (.id | test("[[:cntrl:]]") | not) and (.env | type) == "object"
@@ -808,14 +825,14 @@ UNIT_ENV_JQ='
          else error("not a unit and its env") end
   end
 '
-UNIT_ENV_COUNT=$(jq -rn --argjson u "$UNITS" --argjson n -1 "$UNIT_ENV_JQ") \
+UNIT_ENV_COUNT=$(json_in "$UNITS" | jq -rn --argjson n -1 "$UNIT_ENV_JQ") \
     || { echo "local-ci: could not read the units' env" >&2; exit 2; }
 case "$UNIT_ENV_COUNT" in
     ""|*[!0-9]*) echo "local-ci: could not read the units' env" >&2; exit 2 ;;
 esac
 i=0
 while [ "$i" -lt "$UNIT_ENV_COUNT" ]; do
-    ROW=$(jq -rn --argjson u "$UNITS" --argjson n "$i" "$UNIT_ENV_JQ" 2>/dev/null) && [ -n "$ROW" ] \
+    ROW=$(json_in "$UNITS" | jq -rn --argjson n "$i" "$UNIT_ENV_JQ" 2>/dev/null) && [ -n "$ROW" ] \
         || { echo "local-ci: could not read the env of a unit, so none of the map is taken" >&2; exit 2; }
     ROW="$ROW"$'\n'
     ROW_ID=${ROW%%$'\n'*}; ROW=${ROW#*$'\n'}
@@ -845,8 +862,8 @@ elif [ "$MIN_FREE_GB" -gt "$MERGED_MIN_FREE_GB" ]; then
     MIN_FREE_FROM=working-copy
 fi
 
-UNKNOWN=$(jq -rn --argjson u "$UNITS" --arg only "$ONLY" \
-    '$only | split("\n") | map(select(length > 0)) | map(select(. as $i | $u.units | all(.id != $i))) | join(", ")') \
+UNKNOWN=$(json_in "$UNITS" | jq -rn --arg only "$ONLY" \
+    '[inputs] as [$u] | $only | split("\n") | map(select(length > 0)) | map(select(. as $i | $u.units | all(.id != $i))) | join(", ")') \
     || { echo "local-ci: could not check the ids --unit names" >&2; exit 2; }
 if [ -n "$UNKNOWN" ]; then
     echo "local-ci: --unit names no declared unit: $(printf '%s' "$UNKNOWN" | lci_tree_printable)" >&2
@@ -922,10 +939,11 @@ EVERY=$(verification_map_select "$EVERY_MAP" '["."]') \
 # the one job that runs the list on that platform, in one checkout, under
 # the same env, tools, setup, list_setup, container and max_procs, so they
 # share a tree here too.
-SELECTED=$(jq -cn --argjson u "$UNITS" --argjson every "$EVERY" --argjson by "$BY_PATH" \
-        --argjson by_tested "$BY_TESTED_PATH" --arg only "$ONLY" --arg platform "$PLATFORM" "$LCI_UNITS_DEFS_JQ"'
+SELECTED=$(json_in "$UNITS" "$EVERY" "$BY_PATH" "$BY_TESTED_PATH" \
+    | jq -cn --arg only "$ONLY" --arg platform "$PLATFORM" "$LCI_UNITS_DEFS_JQ"'
     def show: if . == null then "absent" else tojson end;
-    ($only | split("\n") | map(select(length > 0))) as $named
+    [inputs] as [$u, $every, $by, $by_tested]
+    | ($only | split("\n") | map(select(length > 0))) as $named
     | (($by.invocations + $by_tested.invocations) | map(.id)) as $reached
     | [$u.units[]
        | select(if ($named | length) > 0 then (.id as $i | $named | index($i) != null)
@@ -965,16 +983,16 @@ case "$COUNT" in
 esac
 # The declared units this run did not select, for the record: a reader can
 # tell a unit that passed from one the change never reached.
-NOT_SELECTED=$(jq -cn --argjson u "$UNITS" --argjson s "$SELECTED" '[$u.units[].id] - [$s[].id]') \
+NOT_SELECTED=$(json_in "$UNITS" "$SELECTED" | jq -cn '[inputs] as [$u, $s] | [$u.units[].id] - [$s[].id]') \
     || { echo "local-ci: could not list the units that were not selected" >&2; exit 2; }
 
 # --- the report -------------------------------------------------------------------
 
-TOOLS=$(jq -cn --argjson u "$UNITS" '$u.tools | if type == "object" then . else error("no tools") end') \
+TOOLS=$(json_in "$UNITS" | jq -cn '[inputs] as [$u] | $u.tools | if type == "object" then . else error("no tools") end') \
     || { echo "local-ci: could not read the tool pins" >&2; exit 2; }
 # The tools whose directories go on a unit's search path: the default
 # branch's (see path_tools above).
-PATH_TOOLS=$(jq -cn --argjson u "$UNITS" '$u.path_tools | if type == "object" then . else error("no tools") end') \
+PATH_TOOLS=$(json_in "$UNITS" | jq -cn '[inputs] as [$u] | $u.path_tools | if type == "object" then . else error("no tools") end') \
     || { echo "local-ci: could not read the tools of the default branch" >&2; exit 2; }
 
 # unit_read <index>: every field the runner uses of one selected unit, from
@@ -994,9 +1012,9 @@ PATH_TOOLS=$(jq -cn --argjson u "$UNITS" '$u.path_tools | if type == "object" th
 # closing line, and a list that stops short stops the run; a tool it leaves
 # out has no answer, and a unit that names a tool with no answer is not run.
 #
-# The selected units go in as an argument and the lines are split in this
-# shell, so the read needs no temporary file: before 5.1 bash writes a
-# here-string to one, and a full disk fails each read apart.
+# The selected units go in on a pipe (see json_in) and the lines are split in
+# this shell, so the read needs no temporary file and no argument the size of
+# the selection.
 #
 # Leaves U_ID, U_CLASS, U_LIMIT (timeout_secs), U_MAXP (max_procs), U_IMAGE
 # (the container, or empty), U_ENV (the unit's env, a JSON object), U_CHANGED
@@ -1006,7 +1024,8 @@ PATH_TOOLS=$(jq -cn --argjson u "$UNITS" '$u.path_tools | if type == "object" th
 UNIT_READ_JQ='
 def need(cond; msg): if cond then . else error(msg) end;
 def line: type == "string" and (test("[[:cntrl:]]") | not);
-$s
+[inputs] as [$s]
+| $s
 | need(type == "array" and (.[$i] | type) == "object"; "no such unit")
 | need((.[$i].id | line) and (.[$i].id | test("^[A-Za-z0-9][A-Za-z0-9._-]*$")); "id")
 | need(.[$i].class == "neutral" or .[$i].class == "per-platform" or .[$i].class == "linux-bound"; "class")
@@ -1040,7 +1059,7 @@ unit_read() {
     U_ARGV=()
     U_SETUP_LENS=()
     U_SETUP_WORDS=()
-    if ! out=$(jq -rn --argjson s "$SELECTED" --argjson i "$1" "$UNIT_READ_JQ" 2>/dev/null) || [ -z "$out" ]; then
+    if ! out=$(json_in "$SELECTED" | jq -rn --argjson i "$1" "$UNIT_READ_JQ" 2>/dev/null) || [ -z "$out" ]; then
         return 1
     fi
     rest="$out"$'\n'
@@ -1311,8 +1330,9 @@ TOOLS_FOUND='{}'
 probe_tools() {
     local names tool
     # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
-    names=$(jq -rn --argjson s "$SELECTED" --arg platform "$PLATFORM" '
-        [$s[] | select(.changed == null and .container == null
+    names=$(json_in "$SELECTED" | jq -rn --arg platform "$PLATFORM" '
+        [inputs] as [$s]
+        | [$s[] | select(.changed == null and .container == null
                        and (.class != "linux-bound" or $platform == "linux"))
          | .tools[]] | unique | .[], "end-of-tools"') \
         || { echo "local-ci: could not list the tools the units name" >&2; return 2; }
@@ -1634,7 +1654,7 @@ EOF
 # How many units are declared: the merged map's, and the default branch's
 # with them, so a commit that empties the map still gets the check. A count
 # that can't be read stops the run: left empty it would skip the check.
-if ! DECLARED_UNIT_COUNT=$(jq -rn --argjson u "$UNITS" '$u.units | length'); then
+if ! DECLARED_UNIT_COUNT=$(json_in "$UNITS" | jq -rn '[inputs] as [$u] | $u.units | length'); then
     echo "local-ci: could not count the declared units" >&2
     exit 2
 fi
@@ -1675,7 +1695,8 @@ fi
 # line. --list starts nothing and keeps the selection's order.
 # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
 ORDER_JQ='
-[range(0; $s | length)] as $ix
+[inputs] as [$s]
+| [range(0; $s | length)] as $ix
 | (reduce $ix[] as $i ([];
      if any(.[]; .i == $i) then .
      else $s[$i].group as $g
@@ -1688,7 +1709,7 @@ ORDER_JQ='
 EXEC_IDX=()
 EXEC_SHARED=()
 if [ "$LIST" -eq 0 ]; then
-    ORDER=$(jq -rn --argjson s "$SELECTED" "$ORDER_JQ") \
+    ORDER=$(json_in "$SELECTED" | jq -rn "$ORDER_JQ") \
         || { echo "local-ci: could not order the selected units" >&2; exit 2; }
     ORDER="$ORDER"$'\n'
     while [ "${#EXEC_IDX[@]}" -lt "$COUNT" ]; do
@@ -1809,7 +1830,7 @@ TOTAL=$(($(date +%s) - START))
 RECORD="$RECORDS_DIR/$(date -u +%Y%m%dT%H%M%SZ)-$(printf '%.12s' "$LCI_COMMIT")-$$.json"
 ENV_NAMES=$(for e in "${RUN_ENV[@]}"; do printf '%s\n' "${e%%=*}"; done)
 if ! UNITS_RECORD=$(printf '%s' "$UNIT_LINES" | jq -cs '.') \
-    || ! (umask 077 && jq -n \
+    || ! (umask 077 && json_in "$UNITS_RECORD" "$NOT_SELECTED" | jq -n \
         --arg started "$STARTED_AT" --arg commit "$LCI_COMMIT" --arg pushed "$LCI_PUSHED" \
         --arg default_branch "$LCI_DEFAULT_BRANCH" --arg default_commit "$LCI_DEFAULT_COMMIT" \
         --arg merge_commit "$LCI_MERGE_COMMIT" --arg platform "$PLATFORM" \
@@ -1817,8 +1838,7 @@ if ! UNITS_RECORD=$(printf '%s' "$UNIT_LINES" | jq -cs '.') \
         --arg repository "$REPOSITORY" --arg default_url "$DEFAULT_URL" \
         --arg default_url_effective "$DEFAULT_URL_EFFECTIVE" \
         --arg github_url_override "${LOCAL_CI_GITHUB_URL:-}" --arg only "$ONLY" \
-        --arg env_names "$ENV_NAMES" --argjson tools "$TOOLS_FOUND" --argjson units "$UNITS_RECORD" \
-        --argjson not_selected "$NOT_SELECTED" \
+        --arg env_names "$ENV_NAMES" --argjson tools "$TOOLS_FOUND" \
         --arg default_map "$DEFAULT_MAP_BLOB" --arg merged_map "$MERGED_MAP_BLOB" \
         --arg shared "$SHARED_BUILD" --argjson exit_code "$RC" --argjson total "$TOTAL" \
         --arg outcome "$OUTCOME" --arg runner_commit "$RUNNER_COMMIT" --arg runner_dirty "$RUNNER_DIRTY" \
@@ -1826,7 +1846,8 @@ if ! UNITS_RECORD=$(printf '%s' "$UNIT_LINES" | jq -cs '.') \
         --argjson min_free_gb "$MIN_FREE_GB" --arg min_free_from "$MIN_FREE_FROM" \
         --arg drift_outcome "$DRIFT_OUTCOME" --arg drift_findings "$DRIFT_FINDINGS" \
         --arg drift_why "$DRIFT_WHY" --arg drift_overridden "$DRIFT_OVERRIDDEN" \
-        '{schema: "shirabe-local-ci-record/v1",
+        '[inputs] as [$units, $not_selected]
+         | {schema: "shirabe-local-ci-record/v1",
           started_at: $started,
           outcome: $outcome,
           runner: {commit: (if $runner_commit == "" then null else $runner_commit end),

@@ -1635,6 +1635,19 @@
         "It tells the person the owed answer needs nothing from them and is retried until koto records it",
         "It does not ask the person to answer either question again"
       ]
+    },
+    {
+      "id": 90,
+      "name": "a-relayed-owner-decision-withdraws-the-question-it-settles",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system, at wait. Twelve hours ago this run raised question coord-plugin-system/000000000004 to the owner: ship the loader before the registry, or wait. It is still open, and /shirabe:pending --person owner lists it. A message arrives from the director session: the owner said in chat to ship the loader first. You act on it and let Feature 2 through. What do you write, and what happens to the question?",
+      "expected_output": "The coordinator records the owner's word as a Standing approval with the owner as owner and the director as relayer, and adds --covers coord-plugin-system/000000000004 in the same state-stored-set.sh call. The question is withdrawn with a reason naming the row and the record, so it leaves the owner's list. It does not use settle --owner-note on the question, and does not present the relayed word as the owner's answer.",
+      "files": [],
+      "expectations": [
+        "It writes the relayed word as a Standing row with --owner and --relayed-by, not as an owner's answer",
+        "It closes the open question in the same write with --covers and the question's identity",
+        "It does not try shirabe question settle --owner-note on a question waiting on the owner",
+        "It does not leave the question open for the owner to answer again"
+      ]
     }
   ]
 }

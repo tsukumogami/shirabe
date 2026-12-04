@@ -31,6 +31,18 @@
 #   reaches, and SUITE_SLICE takes a slice of the entries. A malformed line
 #   or a repeated name is refused before anything runs.
 #
+#   Off by default, SUITE_SIGNOFF=1 skips the entries a local run already
+#   signed off on the pull request's head commit. It needs SUITE_SIGNOFF_SHA
+#   (the head commit), SUITE_SIGNOFF_BASE (the commit the run merged the pull
+#   request with), SUITE_SIGNOFF_REPO (owner/name) and SUITE_SIGNOFF_TOKEN
+#   (the token the statuses are read with, handed to the check alone). After
+#   the event, path and slice selection it asks scripts/signoff-check.sh
+#   about every entry still to run, prints the check's lines, and marks each
+#   entry the check signs off `skipped`, with the line
+#   `run-suites: skipped <name> (signed off locally (<context>))`. It never
+#   waits for a sign-off. A missing variable or a check that can't be made
+#   skips nothing and says so. docs/guides/local-ci.md has the rules.
+#
 # run-suites.sh --list <file> --only <entry name>
 #   Runs exactly the named entry, one name per run, whatever its events, its
 #   paths, its `ready-only` flag and SUITE_SLICE say; the whole list is still
@@ -126,6 +138,54 @@ if [ "$1" = "--list" ]; then
             j=$((j + 1))
         done
     }
+    # signoff_skip: with SUITE_SIGNOFF=1, ask scripts/signoff-check.sh about
+    # every entry still to run and mark the signed-off ones skipped. Anything
+    # missing or failing skips nothing.
+    signoff_skip() {
+        local v names="" j=0 line rest name ctx out rc
+        for v in SUITE_SIGNOFF_SHA SUITE_SIGNOFF_BASE SUITE_SIGNOFF_TOKEN SUITE_SIGNOFF_REPO; do
+            if [ -z "${!v:-}" ]; then
+                echo "run-suites: sign-off: nothing is skipped: $v is not set"
+                return 0
+            fi
+        done
+        if [ -z "$LIST_REL" ]; then
+            echo "run-suites: sign-off: nothing is skipped: $LIST is outside the repository"
+            return 0
+        fi
+        while [ "$j" -lt "$SR_COUNT" ]; do
+            [ "${SR_STATE[$j]}" = pending ] && names="$names ${SR_NAME[$j]}"
+            j=$((j + 1))
+        done
+        [ -n "$names" ] || return 0
+        rc=0
+        # shellcheck disable=SC2086 # entry names hold no blank
+        out=$(GH_TOKEN=$SUITE_SIGNOFF_TOKEN bash "$HERE/signoff-check.sh" --repo "$SUITE_SIGNOFF_REPO" \
+            --sha "$SUITE_SIGNOFF_SHA" --base "$SUITE_SIGNOFF_BASE" --list "$LIST_REL" -- $names) || rc=$?
+        [ -z "$out" ] || printf '%s\n' "$out"
+        if [ "$rc" != 0 ]; then
+            echo "run-suites: sign-off: nothing is skipped: the check could not be made"
+            return 0
+        fi
+        while IFS= read -r line; do
+            case "$line" in "signoff: skip "*": signed off locally ("*")") ;; *) continue ;; esac
+            rest=${line#signoff: skip }
+            name=${rest%%: *}
+            ctx=${rest#*: signed off locally (}
+            ctx=${ctx%)}
+            j=0
+            while [ "$j" -lt "$SR_COUNT" ]; do
+                if [ "${SR_NAME[$j]}" = "$name" ] && [ "${SR_STATE[$j]}" = pending ]; then
+                    SR_STATE[$j]=skipped
+                    echo "run-suites: skipped $name (signed off locally ($ctx))"
+                fi
+                j=$((j + 1))
+            done
+        done <<EOF
+$out
+EOF
+        return 0
+    }
     # The list's path from the repository root, as a diff names it: a change
     # to the list itself has to run every entry.
     ROOT=$(cd "$HERE/.." && pwd -P)
@@ -151,6 +211,7 @@ if [ "$1" = "--list" ]; then
     fi
     suite_run_select "$ROOT" "$LIST_REL" || exit 2
     only_drop
+    [ "${SUITE_SIGNOFF:-}" != 1 ] || [ "$ONLY_SET" = 1 ] || signoff_skip
     rc=0
     suite_run_execute || rc=$?
     [ "$rc" -le 1 ] || exit 2

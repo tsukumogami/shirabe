@@ -950,6 +950,39 @@ else
     fail "list-running job with contents: read (rc=$RC): $OUT"
 fi
 
+# A merged job may also read commit statuses and check runs, to find the local
+# sign-offs that let it skip entries; nothing else, and never write.
+tree "$T/tree-perm-list-signoff"
+merged "$T/tree-perm-list-signoff" ci-static.yml '' '    permissions:
+      contents: read
+      statuses: read
+      checks: read' "$LIST_STEP"
+merged "$T/tree-perm-list-signoff" ci-statuses.yml 'permissions:
+  contents: read
+  statuses: read' '' "$LIST_AND_MORE"
+tree_guard "$T/tree-perm-list-signoff"
+if [ "$RC" -eq 0 ]; then
+    pass "a job that runs a suite list may add statuses: read and checks: read to contents: read"
+else
+    fail "the layout guard refuses statuses: read and checks: read on a list-running job (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-perm-list-signoff-write"
+merged "$T/tree-perm-list-signoff-write" ci-static.yml '' '    permissions:
+      contents: read
+      statuses: write' "$LIST_STEP"
+merged "$T/tree-perm-list-signoff-write" ci-nocontents.yml '' '    permissions:
+      statuses: read
+      checks: read' "$LIST_STEP"
+tree_guard "$T/tree-perm-list-signoff-write"
+if [ "$RC" -eq 1 ] && has "ci-static.yml: permissions: job static-checks runs on a pull request and the job declares" \
+    && has "ci-nocontents.yml: permissions: job static-checks runs on a pull request and the job declares" \
+    && has 'a merged job gets exactly `contents: read`' && [ "$(count ': permissions: ')" -eq 2 ]; then
+    pass "a list-running job with statuses: write, or without contents: read, fails as a merged job"
+else
+    fail "the layout guard lets a list-running job write statuses or drop contents: read (rc=$RC): $OUT"
+fi
+
 tree "$T/tree-perm-list-none"
 merged "$T/tree-perm-list-none" ci-static.yml '' '' "$LIST_STEP"
 tree_guard "$T/tree-perm-list-none"

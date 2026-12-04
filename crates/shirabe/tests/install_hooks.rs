@@ -262,6 +262,117 @@ fn host_shell_the_same_roadmap_outside_test_fixtures_is_refused() {
     );
 }
 
+fn install_hooks_cmd(repo: &Repo, args: &[&str]) -> Output {
+    repo.command(env!("CARGO_BIN_EXE_shirabe"))
+        .arg("install-hooks")
+        .args(args)
+        .output()
+        .expect("shirabe runs")
+}
+
+#[test]
+fn install_hooks_writes_the_pre_push_hook_and_its_poster() {
+    let repo = Repo::new();
+    let out = install_hooks_cmd(&repo, &[]);
+    assert!(
+        out.status.success(),
+        "install-hooks failed:\n{}",
+        text(&out)
+    );
+    let hooks = repo.root.join(".git/hooks");
+    let pre_push = std::fs::read_to_string(hooks.join("pre-push")).expect("a pre-push hook");
+    assert!(
+        pre_push.contains("shirabe install-hooks"),
+        "not our pre-push hook"
+    );
+    assert!(
+        hooks.join("shirabe-local-ci-post").is_file(),
+        "no poster beside the pre-push hook"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("installed pre-push hook"),
+        "the install was not reported:\n{}",
+        text(&out)
+    );
+
+    // A second run changes nothing and says so, as for pre-commit.
+    let again = install_hooks_cmd(&repo, &[]);
+    assert!(again.status.success());
+    assert!(
+        String::from_utf8_lossy(&again.stdout)
+            .contains("a shirabe pre-push hook is already installed"),
+        "the second run didn't report the hook as ours:\n{}",
+        text(&again)
+    );
+    assert_eq!(
+        std::fs::read_to_string(hooks.join("pre-push")).unwrap(),
+        pre_push
+    );
+}
+
+#[test]
+fn install_hooks_leaves_a_foreign_pre_push_hook_unless_forced() {
+    let repo = Repo::new();
+    let hooks = repo.root.join(".git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    std::fs::write(hooks.join("pre-push"), "#!/bin/sh\nmake check\n").unwrap();
+
+    let out = install_hooks_cmd(&repo, &[]);
+    assert!(
+        out.status.success(),
+        "install-hooks failed:\n{}",
+        text(&out)
+    );
+    assert_eq!(
+        std::fs::read_to_string(hooks.join("pre-push")).unwrap(),
+        "#!/bin/sh\nmake check\n"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("an existing pre-push hook is present"),
+        "the collision was not reported:\n{}",
+        text(&out)
+    );
+    // The pre-commit hook still goes in beside it.
+    assert!(hooks.join("pre-commit").is_file());
+
+    let forced = install_hooks_cmd(&repo, &["--force"]);
+    assert!(forced.status.success());
+    assert!(std::fs::read_to_string(hooks.join("pre-push"))
+        .unwrap()
+        .contains("shirabe install-hooks"));
+    assert!(hooks.join("shirabe-local-ci-post").is_file());
+}
+
+#[test]
+fn host_shell_a_push_with_no_run_record_is_quiet_and_goes_through() {
+    let repo = Repo::new();
+    repo.install_hook();
+    let remote = repo.root.with_extension("remote.git");
+    let _ = std::fs::remove_dir_all(&remote);
+    repo.ok(&["init", "-q", "--bare", remote.to_str().unwrap()]);
+    repo.ok(&["remote", "add", "origin", remote.to_str().unwrap()]);
+
+    let state = repo.root.with_extension("state");
+    let out = repo
+        .command("git")
+        .env("XDG_STATE_HOME", &state)
+        .args(["push", "-q", "origin", "main"])
+        .output()
+        .expect("git runs");
+    let _ = std::fs::remove_dir_all(&remote);
+    let _ = std::fs::remove_dir_all(&state);
+    assert!(out.status.success(), "the push failed:\n{}", text(&out));
+    assert!(
+        out.stdout.is_empty() && out.stderr.is_empty(),
+        "the pre-push hook printed:\n{}",
+        text(&out)
+    );
+    assert!(
+        repo.root.join(".git/shirabe/local-ci-post.log").is_file(),
+        "the hook kept no log"
+    );
+}
+
 #[test]
 fn host_shell_a_fixture_directory_that_is_not_under_tests_is_still_validated() {
     let repo = Repo::new();

@@ -39,19 +39,35 @@ macOS floor runs that are still queued or running, so a merged change's
 own macOS result is often never reported. The `macos-floor.yml` run is the
 only macOS check after merge.
 
-The `scripts/release-floor-check.sh` check runs every floor suite on the
-commit the release is cut from. When `/release` got `--commit`, that is the
-full sha in `RELEASE_COMMIT`; otherwise the check fetches `origin/main` and
-takes its head's full sha. It then reads the newest dispatched run of `macos-floor.yml` titled
-`macOS floor on <full sha>`. When the commit has no such run it dispatches
-one with `ref=<full sha>`; it never dispatches a second run for a commit that
-has one. It waits for the run and reads it by the rule the floor's own report
-uses, `scripts/macos-floor-verdict.sh`: each suite passed, failed, or was not
-run because its job never got a runner.
+The `scripts/release-floor-check.sh` check puts a green floor on the commit
+the release is cut from, where the release workflow's required-checks gate
+reads it. When `/release` got `--commit`, that is the full sha in
+`RELEASE_COMMIT`; otherwise it is `HEAD`. The check reads the newest run of
+`macos-floor.yml` recorded on that commit (its `head_sha`) that tested it: a
+scheduled run, or a dispatch titled `macOS floor on <full sha>`. A dispatch
+titled for `main` or for another sha never counts, whatever commit it is
+recorded on. When the commit has no such run, the check dispatches one with
+`ref=<full sha>`, but only while the commit is `origin/main`'s head after a
+fetch: a dispatch records its jobs on main's head at that moment, so for any
+other commit its results would never reach the release commit. On a commit
+behind main's head with no run, the check exits 1 and dispatches nothing;
+release main's head, or wait for a scheduled run on the commit. It never
+dispatches a second run for a commit that has one. It waits for the run and
+reads it by the rule the floor's own report uses,
+`scripts/macos-floor-verdict.sh`: each suite passed, failed, or was not run
+because its job never got a runner.
+
+A green verdict is then confirmed the way the release workflow will read it:
+the run's `macOS floor*` job names go through
+`skills/release/scripts/required-checks.sh` on the commit, which reads each
+one's newest result through `scripts/signoff-read.sh`. A newer result on the
+commit that isn't green, such as a later run that failed, replaces the run's
+own, and the check exits 1 naming the job.
 
 | The run | The check |
 |---------|-----------|
-| Every suite passed | exits 0; a green run already on record for the commit passes without a new one |
+| Every suite passed, and every floor job's newest result on the commit is green | exits 0; a green run already on record for the commit passes without a new one |
+| Every suite passed, but a floor job's newest result on the commit isn't green | exits 1 and names the job |
 | A suite failed | exits 1 and names each failed suite; no variable changes this |
 | The suites could not be listed, so no suite ran | exits 1 |
 | Suites not run, none failed, on the run's first attempt | asks GitHub once to re-run the run's failed jobs, waits, and reads the run again |
@@ -83,10 +99,16 @@ also never dispatches while any dispatched floor run for another commit is
 unfinished, as when main moved since an earlier pass: it waits for that run
 first.
 
-A call that fails stops the release with exit 1: a failed `git fetch`, a
-refused `gh` call for the floor run, or a run the verdict script can't read. The wait has no
-limit of its own, since each suite job stops after 90 minutes, and a person
-watching the release can stop the check. With `RELEASE_DRY_RUN=1` the check
+A call that fails stops the release with exit 1: a failed `git fetch` when
+the check would dispatch, a refused `gh` call for the floor run or the
+commit's results, or a run the verdict script can't read.
+Each wait for a run stops after five hours (`RELEASE_FLOOR_MAX_WAIT_SECONDS`,
+18000 by default), since a suite job's 90-minute timeout starts only once it
+has a runner, and a run queued behind pull request macOS jobs would otherwise
+hold the release without end. The check prints the run's status every 10
+minutes while it waits. At the cap it exits 1 and names the run: run the check
+again to keep waiting for the same run, or raise the cap. A person watching
+the release can still stop the check. With `RELEASE_DRY_RUN=1` the check
 starts nothing: it prints the commit and the run it found with its verdict,
 or that it found none, and exits 0.
 

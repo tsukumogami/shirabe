@@ -70,6 +70,9 @@ on:
       - '.claude/shirabe-extensions/review-level-rules.tsv'
       - 'scripts/lib/test-classify.sh'
       - 'scripts/lib/default-merge.sh'
+      # The release gate, skills/release/scripts/required-checks.sh, and the
+      # floor check through it, read the commit's results with this.
+      - 'scripts/signoff-read.sh'
       - '.tsuku.toml'
       - '.github/workflows/check-release-scripts.yml'
   push:
@@ -101,6 +104,7 @@ on:
       - '.claude/shirabe-extensions/review-level-rules.tsv'
       - 'scripts/lib/test-classify.sh'
       - 'scripts/lib/default-merge.sh'
+      - 'scripts/signoff-read.sh'
       - '.tsuku.toml'
       - '.github/workflows/check-release-scripts.yml'
 
