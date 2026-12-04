@@ -47,6 +47,14 @@
 #    (board-lib.sh's bl_holds_eval, over the same read): any not met, or whose condition can't be
 #    read, is `held <pr> <sha>`. A hold is reported held because this check
 #    read it, never because someone remembers it.
+# 7a. The alignment call, only when the Run `role` row reads `director`
+#    (docs/plans/PLAN-director-alignment-review.md Step 5): the latest
+#    `alignment` entry on the pull request for <sha> must read `fits` or
+#    `fits with follow-ups`; otherwise `uncalled <pr> <sha>`, the calls read
+#    in the detail's `alignment`. A record with no `role` row, or one reading
+#    `manager`, gets no gate; a row that can't be read, or reads anything
+#    else, is `unready` with reason `role-unreadable`. It comes after the
+#    holds, so a director's own `diverges` hold reads `held`, not `uncalled`.
 # 8. The merge posture: the start's POSTURE capture narrowed by a fresh
 #    posture-read.sh (board-lib.sh's bl_merge_posture): `permit <pr> <sha>`,
 #    `deny <pr> <sha>` or `confirm <pr> <sha>`.
@@ -70,6 +78,7 @@
 # pull request it is about; the pauses as read (pause-read.sh's JSON, with
 # the unit and the pause that holds it); for `unready`, the reason (no-evidence,
 # malformed:<rule>, too-few-seats, not-unanimous, level-mismatch, stale:<why>,
+# role-unreadable,
 # body-checks or message); the changed files, the evidence as parsed, the freshness result, the body checks' findings, the
 # built message and the holds with their states, as far as the check got;
 # and from step 9, `milestone` ({tag, evidence}) when the milestone's
@@ -339,6 +348,52 @@ if [ "$(printf '%s' "$HOLDS" | jq 'any(.[]; .state != "met")')" = true ]; then
     echo "$PROG: held: $(printf '%s' "$HOLDS" | jq -r '[.[] | select(.state != "met") | "\(.hold) (\(.until), \(.state))"] | join(", ")')" >&2
     finish "held $PR $SHA"
 fi
+
+# run_role: the Run `role` row's value, the one read of the row this check
+# makes (coordinate-template-structure_engine_test.sh allows it here alone),
+# through state-read.sh --run, which reads record/run only when the session
+# holds it. Prints the latest row's value, empty when there is none; fails
+# (pipefail) when the section can't be read.
+run_role() {
+    bash "$HERE/state-read.sh" --session "$SESSION" --run 2> /dev/null \
+        | jq -r '[.[] | select(.key == "role") | .value] | last // ""' 2> /dev/null
+}
+# 7a. The alignment call (docs/plans/PLAN-director-alignment-review.md Step
+# 5): when the Run `role` row reads `director`, the pinned head needs a
+# standing call, the latest `alignment` entry on the pull request for that
+# head, that reads `fits` or `fits with follow-ups`. None, a `diverges` call,
+# or a call only for another head is `uncalled <pr> <sha>`. No row, or one
+# reading `manager`, adds no gate; a row that can't be read, or reads
+# anything else, is `unready` with reason `role-unreadable`. Read-only: the
+# director records the refusal at align_call.
+if ! ROLE=$(run_role); then
+    detail '.role = $r' --arg r unreadable
+    unready role-unreadable
+fi
+case "$ROLE" in
+    ""|manager) ;;
+    director)
+        detail '.role = $r' --arg r director
+        bash "$HERE/state-entry.sh" --session "$SESSION" --list > "$MS.entries" 2> "$MS.entries.err" \
+            || { echo "$PROG: the record's entries couldn't be listed for its alignment calls: $(head -1 "$MS.entries.err")" >&2; exit 2; }
+        CALL=$(jq -c --arg on "$(printf '%s#%s' "$REPO" "$PR" | tr 'A-Z' 'a-z')" --arg h "$SHA" '
+            [.[] | select(.kind == "alignment") | .id as $n
+             | (.text | split("\n")[0] | capture("^Alignment: (?<pr>[^ ]+) at (?<head>[0-9a-f]{40}) -- (?<call>.+)$")?)
+             | select((.pr | ascii_downcase) == $on) | {n: $n, head, call}]
+            | {on: $on, calls: length, standing: ([.[] | select(.head == $h)] | max_by(.n))}' "$MS.entries") \
+            || { echo "$PROG: the record's entries are not JSON" >&2; exit 2; }
+        detail '.alignment = $a' --argjson a "$CALL"
+        case "$(printf '%s' "$CALL" | jq -r '.standing.call // ""')" in
+            fits|"fits with follow-ups") ;;
+            *)
+                echo "$PROG: uncalled: no standing fits call on $REPO#$PR at $SHA ($(printf '%s' "$CALL" | jq -r 'if .standing == null then "\(.calls) call(s), none for this head" else "the standing call is \(.standing.call), entry \(.standing.n)" end'))" >&2
+                finish "uncalled $PR $SHA" ;;
+        esac ;;
+    *)
+        detail '.role = $r' --arg r unreadable
+        echo "$PROG: the Run role row reads [$ROLE], neither manager nor director" >&2
+        unready role-unreadable ;;
+esac
 
 P=$(bl_merge_posture "$SESSION") || exit 2
 

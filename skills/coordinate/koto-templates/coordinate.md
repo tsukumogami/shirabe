@@ -1696,6 +1696,35 @@ states:
       - target: rebrief
         when:
           gates.land_verdict.exit_code: 48  # paused
+      # A director's pull request whose pinned head has no standing fits
+      # call: the director records the refusal and the call at align_call,
+      # never a re-brief (docs/plans/PLAN-director-alignment-review.md Step 5).
+      - target: align_call
+        when:
+          gates.land_verdict.exit_code: 86  # uncalled
+
+  align_call:
+    # A director's land check stopped a head with no standing fits call. The
+    # director writes the refusal once per pull request and head, reads the
+    # plan sources and records its call, then lands again; a source it
+    # can't read records no call and goes back to wait, named in its report.
+    accepts:
+      call:
+        type: enum
+        values: [recorded, unreadable]
+        required: true
+        description: recorded once alignment-call.sh wrote the call for the stopped head; unreadable when alignment-sources.sh couldn't read a source, so no call was recorded.
+      rationale:
+        type: string
+        required: true
+        description: The call and its reason; for unreadable, the source alignment-sources.sh named and why it couldn't be read.
+    transitions:
+      - target: land
+        when:
+          call: recorded
+      - target: wait
+        when:
+          call: unreadable
 
   goal_fit:
     # The coordinator's judgment against the unit's brief; the land check's
@@ -4042,7 +4071,10 @@ re-reads the posture for the merge. `unready` sends you to `rebrief` with the
 reason in `coord/land.json`; `held` sends you to `surface`, the holds and
 their states there too. `paused`, read before the evidence, sends you to
 `rebrief`: a pause in the record holds the unit, and its worker is asked to
-report again at the resume.
+report again at the resume. When your record's Run `role` row reads
+`director`, the check also needs your standing `fits` or `fits with
+follow-ups` call for the pinned head, read after the holds: `uncalled` sends
+you to `align_call` to record it.
 
 <!-- details -->
 
@@ -4107,6 +4139,29 @@ worker's review round and goal fit are the manager's checks,
 which the director confirms happened rather than repeats.
 Whether your reading holds a land isn't set by your role: the merge grant
 and the workspace's authority configuration say who merges.
+
+## align_call
+
+Your land check stopped a head with no standing call. `coord/land.json`'s
+`alignment` names the pull request (`on`) and the calls it read, and the
+token `{{LAND}}` names the head. Record the refusal, then the call:
+
+1. `alignment-call.sh --session {{SESSION_NAME}} --refuse --on <on> --head <head>`
+   writes the `Refused: no-alignment-call` entry once per pull request and
+   head; a later visit for the same head writes nothing.
+2. `alignment-sources.sh --session {{SESSION_NAME}} --on <on>` reads the plan
+   sources. When it exits 3 naming a repository or file it can't read, record
+   no call: submit `call: unreadable` with the source in `rationale`, and name
+   that source in your next report.
+3. Read the change against those sources and write the seven-line
+   `alignment` text (`references/state-keys.md`, The alignment entry), then
+   run `alignment-call.sh --session {{SESSION_NAME}} --on <on> --text-file <file>`.
+   A call is an alignment reading: you don't review for correctness, launch
+   reviewers or repeat the worker's review. A `diverges` call places a hold
+   and prints its message: send it to the manager. Submit `call: recorded`.
+
+`land` runs again: a `fits` call goes on to the posture, a `diverges` call
+reads `held`.
 
 ## goal_fit
 
