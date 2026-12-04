@@ -65,7 +65,7 @@ check-evals | pr | skills/** | - | scripts/check-evals-exist.sh
 # The finding reader's suite, on fixture issues a stubbed gh serves: it needs
 # jq and no network. No workflow ran it before this entry (shirabe#2358), so
 # the record has no row for it; the paths are what the reader loads.
-misbehavior | pr | scripts/misbehavior.sh,scripts/misbehavior_test.sh,scripts/lib/misbehavior.jq,skills/coordinate/scripts/state-stored-set.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior_test.sh
+misbehavior | pr | scripts/misbehavior.sh,scripts/misbehavior_test.sh,scripts/lib/misbehavior.jq,scripts/lib/koto-test-guard.sh,skills/coordinate/scripts/state-stored-set.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior_test.sh
 # Where a finding may be written from: the suite reads every script and
 # workflow file in the tree, so any path can change its result. It starts no
 # koto. The writer and session suites do, and are entries of
