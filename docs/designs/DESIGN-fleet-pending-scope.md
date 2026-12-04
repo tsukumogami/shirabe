@@ -593,8 +593,8 @@ read that machine's signing key and can already forge today's single-machine
 verification by writing the harness record it is checked against. For lifecycle
 events, writer rules guard against honest mistakes only; a hostile session with
 bucket write access can write a `moot`, `carried` or `settled-on-intent` that
-names an allowed writer. Both residual risks are the owner's to accept, and are
-named again under Consequences.
+names an allowed writer. The owner accepted both residual risks on 2026-12-04,
+and they are named again under Consequences.
 
 The shared bucket is the trust boundary. Every session on every machine holds
 credentials that can write under other sessions' prefixes, and some of those
