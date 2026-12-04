@@ -25,7 +25,13 @@
 #      record and the lock as they were;
 #   4. a write landing in the same second as the version it was edited from
 #      gets a later written time, so a writer that read that version is still
-#      refused.
+#      refused;
+#   5. a writer that takes the lock in a ( ) subshell (coordinate-open.sh
+#      meta_set, state-open.sh chain_meta) leaves its parent's EXIT trap and
+#      scratch directory alone: inside a subshell trap -p still prints the
+#      parent's trap, and chaining it ran the parent's cleanup when the
+#      subshell exited (shirabe#2345). The lock taken in the top shell still
+#      chains that shell's trap, which runs once, at its exit.
 #
 # Usage: bash skills/coordinate/scripts/state-write-race_test.sh
 set -uo pipefail
@@ -143,5 +149,30 @@ W2=$(koto context get "$SR" record/meta | jq -r .written)
 [ "$W2" != "$NOW" ] && ok "  ... with a written time after its version's" || bad "  ... with a written time after its version's" "$W2"
 bash "$WR" "${RM[@]}" --skip-session-checks --state-file "$T/same.json" >/dev/null 2>"$T/err"; rc=$?
 eq "a second writer edited from that version is refused record-changed" 12 "$rc"
+
+echo "== a writer that takes the lock in a subshell =="
+db_init; seed_session "$SR" "$TWO"
+mkdir -p "$T/sub"
+# The parent sets its own cleanup trap, takes and lets go of the lock in a
+# subshell as meta_set does, then takes it itself and exits holding it.
+# shellcheck disable=SC2016
+bash -c '
+    HERE=$1 D=$3
+    PROG=race-sub SESSION=$2 SKIP_CHECKS=0 REPO=
+    . "$HERE/state-common.sh" && . "$HERE/state-write-core.sh" || exit 9
+    P=$(mktemp -d "$D/parent.XXXXXX") || exit 9
+    trap "rm -rf \"\$P\"; echo parent >> \"$D/ran\"" EXIT
+    ( core_lock "$SESSION" && echo held > "$D/held" )
+    [ -d "$P" ] && echo alive > "$D/alive"
+    [ -e "$4" ] && echo locked > "$D/locked"
+    core_lock "$SESSION"
+' race-sub "$HERE" "$SR" "$T/sub" "$LOCK" 2> "$T/err"; rc=$?
+eq "a parent that took the lock in a subshell exits cleanly" 0 "$rc"
+eq "  ... the subshell held the lock" held "$(cat "$T/sub/held" 2> /dev/null)"
+eq "  ... and left the parent's scratch directory in place" alive "$(cat "$T/sub/alive" 2> /dev/null)"
+eq "  ... and let the lock go when it exited" no "$([ -e "$T/sub/locked" ] && echo yes || echo no)"
+eq "the parent's own trap ran once, at its exit" parent "$(cat "$T/sub/ran" 2> /dev/null)"
+eq "  ... removing its scratch directory" 0 "$(find "$T/sub" -maxdepth 1 -name 'parent.*' | wc -l | tr -d ' ')"
+eq "  ... and letting the lock it took go" no "$([ -e "$LOCK" ] && echo yes || echo no)"
 
 done_tests state-write-race

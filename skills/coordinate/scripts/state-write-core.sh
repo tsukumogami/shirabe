@@ -147,9 +147,18 @@ core_lock() {
     while :; do
         if (set -C && printf '%s %s\n' "$$" "$(date +%s)" > "$p") 2> /dev/null; then
             CORE_LOCK=$p
-            prev=$(trap -p EXIT)
-            prev=${prev#"trap -- "} prev=${prev%" EXIT"}
-            [ -n "$prev" ] && eval "prev=$prev"
+            # A prior EXIT trap is chained only when this shell set it: the
+            # top shell, or the subshell the core set its own trap in
+            # (CORE_TRAP_DEPTH). Inside a ( ) subshell, trap -p still prints
+            # the parent's trap, which bash reset there; chaining that text
+            # would run the parent's cleanup when the subshell exits and
+            # remove the parent's scratch directory under it.
+            prev=
+            if [ "$BASH_SUBSHELL" = 0 ] || [ "${CORE_TRAP_DEPTH:-}" = "$BASH_SUBSHELL" ]; then
+                prev=$(trap -p EXIT)
+                prev=${prev#"trap -- "} prev=${prev%" EXIT"}
+                [ -n "$prev" ] && eval "prev=$prev"
+            fi
             # shellcheck disable=SC2064
             trap "core_unlock; ${prev:-:}" EXIT
             return 0
@@ -434,11 +443,14 @@ EOF
 
 # core_write_meta <session> <jq filter> [jq args...]: rewrite the run's
 # record/meta with <filter> applied, for the fields a takeover keeps there
-# (driver, takeover, takeover_done; DESIGN-coordinate-successor-continues.md).
+# (driver, takeover, takeover_done; DESIGN-coordinate-successor-continues.md),
+# and the run chain (sessions, lineage;
+# DESIGN-coordinator-succession-context-breakdown.md).
 # Every other write keeps them, since core_write_session changes only written,
 # pending and standing_used, and the filter keeps standing_used as it is. One
 # key replaced whole, and never while a write holds it
-# pending. Only coordinate-open.sh calls it. Exits 10 the session holds no
+# pending. Only coordinate-open.sh calls it, and state-open.sh for the run
+# chain after a seed it made. Exits 10 the session holds no
 # record; 12 its record is being written; 65 the filter failed; 11 the write
 # failed; 2 a read failed.
 core_write_meta() {
@@ -578,10 +590,12 @@ core_flush_window() {
     done
 }
 
-# core_carry <from> <to> [<carrier>]: copy a record, its state and its
+# core_carry <from> <to> [<carrier>] [<chain>]: copy a record, its state and its
 # account, from run <from> into the new run <to> on this host: every record/
 # and legs/ key (PRD R12; Decision 6), but two. record/meta is written fresh
-# (below). And given <carrier>, the name of the Claude session carrying it,
+# (below), with <chain>'s `sessions` and `lineage` (a JSON object, the run
+# chain the opener reads from the source) when given, so the chain lands in
+# that one write. And given <carrier>, the name of the Claude session carrying it,
 # record/run is copied with the carrier's own coordinator row when the
 # source's names anyone else (lib_carrier_row: the row a `--run coordinator`
 # write makes, `told` and `pending` rows dropped), so the row lands with the
@@ -616,7 +630,8 @@ core_flush_window() {
 # source holds no record; 12 it was being written; 65 refused (the reason on
 # stderr); 11 a write failed; 2 a read failed.
 core_carry() {
-    local from=$1 to=$2 carrier=${3:-} d k n rc secs help win= crow=
+    local from=$1 to=$2 carrier=${3:-} chain=${4:-'{}'} d k n rc secs help win= crow=
+    jq -e 'type == "object"' <<< "$chain" > /dev/null 2>&1 || chain='{}'
     d=$(mktemp -d "${TMPDIR:-/tmp}/state-carry.XXXXXX") || lib_die2 "mktemp failed"
     rs_session_read "$d/rec" "$from" "$SCOPE" "$NAME"; rc=$?
     case $rc in
@@ -696,11 +711,12 @@ core_carry() {
     # and the Standing rows': the next id in the new run is above all of them.
     # The new run's own template compat, never the source's: the two may run
     # different templates. Before standing_used, in the order a seed leaves.
-    jq -c --rawfile e "$d/used" --slurpfile m "$d/rec.meta" --argjson tc "$(core_compat_meta "$to")" '
+    jq -c --rawfile e "$d/used" --slurpfile m "$d/rec.meta" --argjson tc "$(core_compat_meta "$to")" --argjson ch "$chain" '
         {scope, store: "session", written, pending: false} + $tc
         + {standing_used: ([($m[0].standing_used | if type == "number" then . else 0 end),
                             ($e | split("\n")[] | select(. != "") | tonumber),
-                            ((.standing // [])[] | .standing[1:] | tonumber)] | max)}' \
+                            ((.standing // [])[] | .standing[1:] | tonumber)] | max)}
+        + ($ch | {sessions, lineage} | with_entries(select(.value != null)))' \
         "$d/rec.state" > "$d/meta" || { rm -rf "$d"; lib_die2 "jq failed"; }
     "$KOTO" context add "$to" record/meta --from-file "$d/meta" < /dev/null > /dev/null 2> "$d/k.err" \
         || { echo "$PROG: the carry into $to failed at record/meta: $(lib_scrub < "$d/k.err")" >&2; rm -rf "$d"; exit 11; }
@@ -803,6 +819,7 @@ core_import_open() {
     [ -n "$1" ] || lib_die2 "the import needs the run's session"
     T=$(mktemp -d "${TMPDIR:-/tmp}/state-import.XXXXXX") || lib_die2 "cannot make a temporary directory"
     trap 'rm -rf "$T" ${CORE_CLEANUP:+"$CORE_CLEANUP"}' EXIT
+    CORE_TRAP_DEPTH=$BASH_SUBSHELL
     rs_key "$1" record/meta "$T/meta.now"
     case $? in
         1) ;;
@@ -827,6 +844,7 @@ core_write() {
 
     T=$(mktemp -d "${TMPDIR:-/tmp}/state-write.XXXXXX") || lib_die2 "cannot make a temporary directory"
     trap 'rm -rf "$T" ${CORE_CLEANUP:+"$CORE_CLEANUP"}' EXIT
+    CORE_TRAP_DEPTH=$BASH_SUBSHELL
 
     # The next state, as the writer built it from the version it read (its
     # written time that version's), checked whole by state-schema.jq before the
