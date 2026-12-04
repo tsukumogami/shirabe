@@ -1,8 +1,9 @@
 name: Main job watch
 
-# A run has no conclusion while any of its jobs waits for a runner, and this
-# org shares two macOS runners. So when a Linux leg fails in a push run on
-# main whose macOS legs are still queued, the run stays queued, and anything
+# A run has no conclusion while any of its jobs is waiting for a runner or
+# still running, and a macOS leg often outlasts every Linux job. So when a
+# Linux leg fails in a push run on main whose macOS legs are still going, the
+# run stays open, and anything
 # that reads a run's status or the commit's combined status doesn't show main
 # as red, sometimes for hours (shirabe#2366).
 #

@@ -675,11 +675,19 @@ fi
 
 # ---- 11 ---------------------------------------------------------------------
 BASE=$(git -C "$REPO_ROOT" rev-parse --verify -q origin/main 2>/dev/null) || BASE=$(git -C "$REPO_ROOT" rev-parse --verify -q main 2>/dev/null) || BASE=
-TAB=$REPO_ROOT/skills/coordinate/koto-templates/coordinate.compat.json
 if [ -n "$BASE" ]; then
     git -C "$REPO_ROOT" show "$BASE:skills/coordinate/koto-templates/coordinate.compat.json" > "$T/base.compat.json" 2> "$T/base.err" \
         || needf "the base's coordinate.compat.json can't be read: $(cat "$T/base.err")"
-    need "compat is the base's" "$(jq -c .compat "$T/base.compat.json" 2>&1)" "$(jq -c .compat "$TAB" 2>&1)"
+    # compat stays the base's only while the template keeps the structure the
+    # base lists at its compat; a structure the base doesn't list there is a
+    # change's own raise, and check-template-compat.sh decides whether it holds
+    # (the same guard as standing-provenance_engine_test.sh's).
+    FP=$(cd "$REPO_ROOT" && bash scripts/check-template-compat.sh --template skills/coordinate/koto-templates/coordinate.md --print 2>/dev/null | jq -r '.fingerprint // empty')
+    [ -n "$FP" ] || needf "check-template-compat.sh printed no fingerprint"
+    if jq -e --arg f "$FP" '.fingerprints[$f] == .compat' "$T/base.compat.json" >/dev/null; then
+        need "compat is the base's over the base's own structure" "$(jq -c .compat "$T/base.compat.json" 2>/dev/null)" \
+            "$(jq -c .compat "$REPO_ROOT/skills/coordinate/koto-templates/coordinate.compat.json")"
+    fi
     (cd "$REPO_ROOT" && bash scripts/check-template-compat.sh --template skills/coordinate/koto-templates/coordinate.md \
         --base-table "$T/base.compat.json") > "$T/compat.out" 2>&1 || needf "scripts/check-template-compat.sh: $(cat "$T/compat.out")"
 else
@@ -687,7 +695,7 @@ else
     (cd "$REPO_ROOT" && bash scripts/check-template-compat.sh --template skills/coordinate/koto-templates/coordinate.md) > "$T/compat.out" 2>&1 \
         || needf "scripts/check-template-compat.sh: $(cat "$T/compat.out")"
 fi
-crit "11. scripts/check-template-compat.sh passes against the base branch's coordinate.compat.json, compat unchanged"
+crit "11. scripts/check-template-compat.sh passes against the base branch's coordinate.compat.json, compat unchanged while the template keeps the base's structure"
 
 report
 done_tests standing-cite-engine

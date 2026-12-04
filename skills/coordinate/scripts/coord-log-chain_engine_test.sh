@@ -519,6 +519,34 @@ if needs_takeover "--back-to stops early and at zero hops; --deadline 0 and --fr
     eq "  ... and the resume printing it" "0 2026-11-08T00:00:00.000Z" "$RC $OUT"
 fi
 
+echo "== chain-start --id: the first run's header session_id =="
+# --id prints the header session_id of the run the walk ends at in place of
+# its created_at; the walk is the same, and the other flags work with it.
+sid() { head -1 "$(koto session dir "$1")/koto-$1.state.jsonl" | jq -r '.session_id // empty'; }
+idwalk() { bash "$CL" chain-start --session "$@" --id 2>"$T/chain.err"; }
+HEAD_ID=$(sid head-run)
+[ -n "$HEAD_ID" ] && pass "koto writes a session_id in the run's header" || fail "koto writes a session_id in the run's header" "head-run's header has none"
+OUT=$(idwalk mid-run); RC=$?
+eq "--id from a carried restart prints the carried run's header session_id" "0 $HEAD_ID" "$RC $OUT"
+OUT=$(idwalk mid-run --back-to 2026-06-01T00:00Z); RC=$?
+eq "  ... and with --back-to before the chain, the same" "0 $HEAD_ID" "$RC $OUT"
+OUT=$(idwalk rot-new); RC=$?
+eq "--id from a run that is its own chain start prints its own header session_id" "0 $(sid rot-new)" "$RC $OUT"
+if needs_takeover "--id from a successor prints the first run's header session_id, and from the first run its own"; then
+    open id-a && takeover id-b id-a
+    stamp id-a 2026-12-01T00:00:00.000Z
+    stamp id-b 2026-12-02T00:00:00.000Z
+    A_SID=$(sid id-a)
+    [ -n "$A_SID" ] && [ "$A_SID" != "$(sid id-b)" ] && pass "the two runs carry distinct header session_ids" \
+        || fail "the two runs carry distinct header session_ids" "[$A_SID] [$(sid id-b)]"
+    OUT=$(idwalk id-b); RC=$?
+    eq "--id from the successor prints the first run's header session_id" "0 $A_SID" "$RC $OUT"
+    OUT=$(idwalk id-a); RC=$?
+    eq "--id from the first run prints its own" "0 $A_SID" "$RC $OUT"
+    OUT=$(bash "$CL" chain-start --session id-b 2>"$T/chain.err"); RC=$?
+    eq "without --id the walk still prints the first run's created_at" "0 2026-12-01T00:00:00.000Z" "$RC $OUT"
+fi
+
 echo "== reads that fail =="
 bash "$CL" chain-start --session no-such-run >/dev/null 2>&1; eq "an unreadable S exits 2" 2 $?
 
