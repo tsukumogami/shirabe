@@ -785,7 +785,7 @@ if dead_open cut-reap "$P_ID" "$P_ID:1 1795946403"$'\n'; then
     eq "13: both records' lineage is A's header id" "${A_LINE:-A has none} ${A_LINE:-A has none}" \
         "$(sent_by_id "$P_ID:2" | jq -r '."cut.lineage"') $(sent_by_id "$P_ID:3" | jq -r '."cut.lineage"')"
     eq "13: A's ledger holds P:1, P:2 and P:3, the crash's line ending in crash" \
-        "$P_ID:1 1795946403|$P_ID:2 1795946409|$P_ID:3 1795946412 crash" "$(ledger_of "$A" | paste -s -d '|' -)"
+        "$P_ID:1 1795946403|$P_ID:2 1795946409|$P_ID:3 1795946412 crash" "$(ledger_of "$A" | tr '\n' '|' | sed 's/|$//')"
     ledger_of "$A" >"$T/ledger-13"
     reap_as "$P_ID" "$INST"
     eq "13: a second reap sends nothing" "$P_ID:2 $P_ID:3" "$(sent_ids)"
@@ -817,7 +817,7 @@ if dead_open cut-reap-gone "$P_ID" "$P_ID:1 1795946403"$'\n'; then
     [[ "$AT14" =~ ^[0-9]+$ ]] && [ $((NOW - AT14)) -ge 0 ] && [ $((NOW - AT14)) -lt 3600 ] \
         && ok "14: its cut.at is A's last logged event, within the hour" || bad "14: its cut.at is A's last logged event, within the hour" "$AT14"
     eq "14: the ledger gains the one line P:2 <cut.at> crash" "$P_ID:1 1795946403|$P_ID:2 $AT14 crash" \
-        "$(ledger_of "$A" | paste -s -d '|' -)"
+        "$(ledger_of "$A" | tr '\n' '|' | sed 's/|$//')"
 
     echo "== 14b. the crash is never sent again =="
     ledger_of "$A" >"$T/ledger-14"
@@ -948,7 +948,7 @@ if dead_open cut-stale-b "$Q_ID" && B=$S && dead_open cut-stale-c "$F_ID"; then
     eq "17: the gate exits 0 and prints nothing" "0 " "$? $(cat "$T/gate.out")"
     eq "17: the sender received B's Q:1, Q:2 and the crash Q:3" "$Q_ID:1 $Q_ID:2 $Q_ID:3" "$(sent_ids)"
     eq "17: each under capture stale, Q:3 a crash" "stale stale stale crash" \
-        "$(for i in 1 2 3; do sent_by_id "$Q_ID:$i" | jq -r '."cut.capture"'; done | paste -s -d ' ' -) $(sent_by_id "$Q_ID:3" | jq -r '."cut.cause"')"
+        "$(for i in 1 2 3; do sent_by_id "$Q_ID:$i" | jq -r '."cut.capture"'; done | tr '\n' ' ' | sed 's/ $//') $(sent_by_id "$Q_ID:3" | jq -r '."cut.cause"')"
     eq "17: B's ledger holds Q:1, Q:2 and Q:3" "$Q_ID:1 $Q_ID:2 $Q_ID:3" "$(ledger_of "$B" | ledger_ids)"
     eq "17: C holds its telemetry/stale-check and no ledger" telemetry/stale-check "$(tele_keys "$C")"
     ledger_of "$B" >"$T/ledger-17"
