@@ -200,7 +200,7 @@ $(bt_result "$(bt_round)")" '{event: "report", unit: "feat-1", report: $r}')")"
         "held 12 $H "*) ok "4: LAND is the sealed held" ;; *) bad "4: LAND is the sealed held" "$(land_cap)" ;;
     esac
 else
-    bad "4: reach the manager's run with a director's hold message" "at $(now_at): $(tick | jq -c '{state, blocking_conditions}' | head -c 1500) $(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
+    bad "4: reach the manager's run with a director's hold message" "at $(now_at): $(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
 fi
 
 if [ -s "$T/lift-message.txt" ] && snap_load mgr-held-wait; then
@@ -468,7 +468,7 @@ if mv_run mvdir; then
         bad "7: a landed tick brings the run back to milestone_verdict" "at $(now_at): $(cat "$T/tick.err" "$T/w.err" 2>/dev/null)"
     fi
 else
-    bad "7: reach milestone_verdict as a director" "at $(now_at): $(cat "$T/open.err" "$T/tick.err" "$T/w.err" 2>/dev/null | head -20)"
+    bad "7: reach milestone_verdict as a director" "at $(now_at): $(cat "$T/open.err" "$T/tick.err" "$T/w.err" 2>/dev/null)"
 fi
 mv_move() { db '(.prs[] | select(.number == ($n | tonumber))).headRefOid = $h' --arg n "${MVPR#*#}" --arg h "$1"; }
 # The call recorded at the hub, before the landed tick.
@@ -524,6 +524,62 @@ if snap_load mv-verdict; then
     fi
 else
     bad "7 diverges: load the verdict visit"
+fi
+
+# ---- 8. a roadmap edit ------------------------------------------------------------
+echo "== 8. a director's roadmap edit: --require in its one roadmap_status visit =="
+# rm_run <name>: a director's feature run whose Feature 1 landed, at
+# roadmap_status with its Done pull request open; sets RMPR.
+rm_run() {
+    rm -rf "$GH_BOARD_DIR" && mkdir -p "$GH_BOARD_DIR"
+    seed_roadmap "$1"
+    seed_record "$1" "$(record_json roadmap "$1" | jq -c --argjson h "$(holding feat-1 "$(jq -nc --arg h "$SHA_HEAD" '{unit: "Feature 1", dispatch_status: "dispatched", branch: "feat/first", verified_head: $h, pull_request: ""}')")" '.holdings = [$h]')"
+    as_role "$1" director
+    OPEN_ROLE=director open_run "$1" || return 1
+    [ "$(at)" = reconcile ] || return 1
+    [ "$(at --with-data '{"reconciled":"reported"}')" = pick ] || return 1
+    [ "$(at --with-data '{"choice":"hold"}')" = wait ] || return 1
+    [ "$(at --with-data '{"event":"landed","unit":"Feature 1"}')" = roadmap_status ] || return 1
+    write_as_agent roadmap-status.sh --unit "Feature 1" --outcome "acme/widgets#12, the loader" || return 1
+    local n
+    n=$(jq -r '[.prs[] | select(.title | test("record Feature 1"))][0].number // empty' "$GH_DB")
+    [ -n "$n" ] || return 1
+    RMPR="acme/widgets#$n"
+}
+rm_call() { # rm_call <call>
+    printf 'Alignment: %s at %s -- %s\nRead: full\nSources: %s\nReason: %s\nEvidence: none\nFollow-ups: none\nAction: %s\n' \
+        "$RMPR" "$(jq -r --arg n "${RMPR#*#}" '.prs[] | select(.number == ($n | tonumber)) | .headRefOid' "$GH_DB")" "$1" \
+        "roadmap docs/roadmaps/ROADMAP-rmdir.md at $SHA_MAIN Feature 1 clause 1" "the edit records what the roadmap's order delivered" \
+        "$( [ "$1" = diverges ] && echo hold || echo recommend)" > "$T/call.txt"
+    write_as_agent alignment-call.sh --on "$RMPR" --text-file "$T/call.txt" --receiver feat-1
+}
+if rm_run rmdir; then
+    snap_save rm-status
+    write_as_agent alignment-call.sh --require --on "$RMPR"
+    eq "8: --require in the visit that opened the edit: uncalled" 3 $?
+    eq "8: one refusal entry" 1 "$(refusals)"
+    rm_call fits
+    eq "8: the call is recorded in place" 0 $?
+    write_as_agent alignment-call.sh --require --on "$RMPR"
+    eq "8: --require passes in the same visit" 0 $?
+    eq "8: still one refusal entry" 1 "$(refusals)"
+    eq "8: opened and handed: the record step confirms the row, on to pick" pick "$(at --with-data '{"status":"opened","unit":"Feature 1"}')"
+    from_to record pick_facts && ok "8: the run went on through pick_facts" || bad "8: the run went on through pick_facts" "now at $(now_at)"
+else
+    bad "8: reach roadmap_status as a director" "at $(now_at): $(cat "$T/open.err" "$T/tick.err" "$T/w.err" 2>/dev/null)"
+fi
+if snap_load rm-status; then
+    write_as_agent alignment-call.sh --require --on "$RMPR"
+    rm_call diverges
+    eq "8 diverges: the call places its hold" 0 $?
+    write_as_agent alignment-call.sh --require --on "$RMPR"
+    eq "8 diverges: --require stops on the hold" 4 $?
+    eq "8 diverges: one refusal entry, from the uncalled check" 1 "$(refusals)"
+    eq "8 diverges: opened with the edit not handed, the row confirmed, on to pick" pick "$(at --with-data '{"status":"opened","unit":"Feature 1"}')"
+    from_to record pick_facts && ok "8 diverges: the run went on through pick_facts" || bad "8 diverges: the run went on through pick_facts" "now at $(now_at)"
+    eq "8 diverges: land is never entered" 0 "$(entered land)"
+else
+    bad "8 diverges: load the roadmap_status visit"
 fi
 
 echo
