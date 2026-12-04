@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The pending listing scopes by koto's dispatch record, and that record is
   per-machine, follows a successor's launch environment to its finished
@@ -8,6 +8,23 @@ problem: |
   owner question on the machine. Scope, routing and question lifecycle have to
   follow one tree that spans machines, handovers and restarts, with every rule
   enforced by koto, niwa and shirabe rather than by agents.
+decision: |
+  Each session writes a pointer under its dispatcher in the shared bucket, and
+  one bounded koto walk down those pointers serves the listing, routing, reports
+  and gates across machines, naming by machine whatever it can't read. Launchers
+  set each session's dispatcher at start, from the lane's owner on handover and
+  from niwa's launch record on restart, with an explicit owner-typed adoption.
+  Question lifecycle changes (carried, moot, settled on intent, acknowledged)
+  are signed, append-only events on koto's decision record, and an owner answer
+  carries an attestation signed on a machine the owner trusts.
+rationale: |
+  Children pointers are the only shape whose cost grows with the subtree rather
+  than the store, and they extend mechanisms koto already ships; snapshots need a
+  daemon and lose moved subtrees, and peer queries need a listener. Fixing
+  placement at launch uses the one input koto already reads. Keeping the
+  lifecycle on the decision record gives every machine one source of truth, and
+  a signed attestation is the only way another machine can trust a pick it can't
+  see.
 upstream: docs/prds/PRD-fleet-pending-scope.md
 decision_provenance: inline-resolved
 ---
@@ -16,7 +33,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
