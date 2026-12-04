@@ -187,9 +187,8 @@ documents.
 **Step 3 -- Implement.** If `/plan` created a GitHub milestone, you run
 `/work-on M3`. shirabe picks the first unblocked issue, creates a branch,
 analyzes the code, implements the change, runs it through a three-panel review
-(completeness/justification/intent, then pragmatic/architect/maintainer, then
-QA), and opens a PR. When that one merges, you run it again for the next
-issue.
+(completeness/justification/intent, then architect/maintainer, then QA), and
+opens a PR. When that one merges, you run it again for the next issue.
 
 If `/plan` produced a self-contained PLAN doc instead, you hand the whole thing
 to `/execute docs/plans/PLAN-plugin-system.md`. That mode runs the plan as a

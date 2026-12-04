@@ -219,35 +219,35 @@ Docs coverage for the user-visible surface rides with the issues that change it.
 
 *Seat list*
 
-- [ ] `seats_of review` in `skills/work-on/scripts/panel-scope.sh` returns `architect maintainer`; `scrutiny`, `qa` and `light` are unchanged.
-- [ ] On a fresh session, `panel-scope.sh --plan review` writes a `review_scope.json` whose minted runs are exactly `review-r1-architect,review-r1-maintainer`, both decision `full`, none naming `pragmatic` (a `panel-scope_test.sh` case).
-- [ ] `panel-scope.sh --record review` refuses a round with a `pragmatic` entry with exit 65 and `seat [pragmatic] is not a review seat`. A ledger whose `architect` and `maintainer` passed with no `pragmatic` verdict makes `--verdict review` exit 0.
-- [ ] A ledger recorded before this change with an open blocking finding raised by `pragmatic` doesn't stall: `--verdict review` exits 1, `--plan review` hands a run that finding's id, and once that run answers it `reverified`, `--verdict review` exits 0.
-- [ ] Worked check (e) as a test: first-round plans add up to 1 seat at `light`, 5 at `standard` (scrutiny, review) and 6 at `full` (scrutiny, review, qa).
+- [x] `seats_of review` in `skills/work-on/scripts/panel-scope.sh` returns `architect maintainer`; `scrutiny`, `qa` and `light` are unchanged.
+- [x] On a fresh session, `panel-scope.sh --plan review` writes a `review_scope.json` whose minted runs are exactly `review-r1-architect,review-r1-maintainer`, both decision `full`, none naming `pragmatic` (a `panel-scope_test.sh` case).
+- [x] `panel-scope.sh --record review` refuses a round with a `pragmatic` entry with exit 65 and `seat [pragmatic] is not a review seat`. A ledger whose `architect` and `maintainer` passed with no `pragmatic` verdict makes `--verdict review` exit 0.
+- [x] A ledger recorded before this change with an open blocking finding raised by `pragmatic` doesn't stall: `--verdict review` exits 1, `--plan review` hands a run that finding's id, and once that run answers it `reverified`, `--verdict review` exits 0.
+- [x] Worked check (e) as a test: first-round plans add up to 1 seat at `light`, 5 at `standard` (scrutiny, review) and 6 at `full` (scrutiny, review, qa).
 
 *Vocabulary*
 
-- [ ] `pragmatic` stays in `review_vocabulary.seats` in `skills/work-on/koto-templates/work-on.md`, and the comment above the list says a seat a panel no longer runs stays listed so older rounds still record it by name. `koto template compile skills/work-on/koto-templates/work-on.md` succeeds.
+- [x] `pragmatic` stays in `review_vocabulary.seats` in `skills/work-on/koto-templates/work-on.md`, and the comment above the list says a seat a panel no longer runs stays listed so older rounds still record it by name. `koto template compile skills/work-on/koto-templates/work-on.md` succeeds.
 
 *Folded criteria*
 
-- [ ] The `review` directive in `work-on.md` names two parallel reviewers, architect and maintainer. `phase-4b-review.md` commissions those two, says both must pass, has no pragmatic bullet, and its evidence example uses a seat that runs.
-- [ ] The Maintainer bullet in `phase-4b-review.md` makes dead code blocking and judges speculative generality blocking when it adds a code path no test exercises, advisory otherwise. The Justification bullet in `phase-4a-scrutiny.md` judges unrequested scope as an unexplained deviation.
-- [ ] The light seat's prompt in `phase-4d-light.md` covers dead code and speculative generality and judges unrequested scope, and the cap and audit text <<ISSUE:2>> wrote there is unchanged.
+- [x] The `review` directive in `work-on.md` names two parallel reviewers, architect and maintainer. `phase-4b-review.md` commissions those two, says both must pass, has no pragmatic bullet, and its evidence example uses a seat that runs.
+- [x] The Maintainer bullet in `phase-4b-review.md` makes dead code blocking and judges speculative generality blocking when it adds a code path no test exercises, advisory otherwise. The Justification bullet in `phase-4a-scrutiny.md` judges unrequested scope as an unexplained deviation.
+- [x] The light seat's prompt in `phase-4d-light.md` covers dead code and speculative generality and judges unrequested scope, and the cap and audit text <<ISSUE:2>> wrote there is unchanged.
 
 *Seat counts and docs*
 
-- [ ] `review-levels.md` reads `standard`: scrutiny (3 seats) then review (2 seats), 5 per round, and `full` 6. `review-panel-orchestration.md` reads 5 for `standard`, 6 for `full` and for an unset level, and names two reviewers. `README.md` describes the panel as architect/maintainer.
-- [ ] `grep -n -i pragmatic` over `phase-4b-review.md`, `review-panel-orchestration.md` and `README.md` prints nothing, and in `work-on.md` matches only the `review_vocabulary` list and its comment.
+- [x] `review-levels.md` reads `standard`: scrutiny (3 seats) then review (2 seats), 5 per round, and `full` 6. `review-panel-orchestration.md` reads 5 for `standard`, 6 for `full` and for an unset level, and names two reviewers. `README.md` describes the panel as architect/maintainer.
+- [x] `grep -n -i pragmatic` over `phase-4b-review.md`, `review-panel-orchestration.md` and `README.md` prints nothing, and in `work-on.md` matches only the `review_vocabulary` list and its comment.
 
 *Tests and evals*
 
-- [ ] Every suite recording a round that names `pragmatic` is moved to the two-seat panel and passes: `panel-scope_test.sh`, `finalization-shape_test.sh`, `record-changed-paths_test.sh`, `retry-clearing_test.sh`, `review-level-routes_test.sh`, `scrutiny-decider-routes_test.sh`, `test-change-routes_test.sh` and `panel-retry-budget_test.sh` under `skills/work-on/scripts/`.
-- [ ] `skills/work-on/evals/evals.json` gains a `review`-state case expecting the architect and maintainer reviewers, the round recorded with `panel-scope.sh --record review`, and no pragmatic reviewer; `scripts/lib/check-evals-shape.py` accepts it and `scripts/check-skill.sh work-on` exits 0.
+- [x] Every suite recording a round that names `pragmatic` is moved to the two-seat panel and passes: `panel-scope_test.sh`, `finalization-shape_test.sh`, `record-changed-paths_test.sh`, `retry-clearing_test.sh`, `review-level-routes_test.sh`, `scrutiny-decider-routes_test.sh`, `test-change-routes_test.sh` and `panel-retry-budget_test.sh` under `skills/work-on/scripts/`.
+- [x] `skills/work-on/evals/evals.json` gains a `review`-state case expecting the architect and maintainer reviewers, the round recorded with `panel-scope.sh --record review`, and no pragmatic reviewer; `scripts/lib/check-evals-shape.py` accepts it and `scripts/check-skill.sh work-on` exits 0.
 
 *Downstream deliverables*
 
-- [ ] Must deliver: `seats_of review` in `skills/work-on/scripts/panel-scope.sh` returning `architect maintainer`, so carry plans over those two seats, and `pragmatic` kept in `review_vocabulary` in `skills/work-on/koto-templates/work-on.md` (required by <<ISSUE:6>>)
+- [x] Must deliver: `seats_of review` in `skills/work-on/scripts/panel-scope.sh` returning `architect maintainer`, so carry plans over those two seats, and `pragmatic` kept in `review_vocabulary` in `skills/work-on/koto-templates/work-on.md` (required by <<ISSUE:6>>)
 
 **Dependencies**: Blocked by <<ISSUE:2>>
 

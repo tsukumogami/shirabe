@@ -9,7 +9,7 @@ Run three parallel scrutiny reviewers before code review. Each reviewer checks t
 Spawn all three simultaneously using the Task tool:
 
 - **Completeness reviewer**: Does every acceptance criterion have a corresponding implementation? Are evidence claims verifiable from the diff?
-- **Justification reviewer**: Are deviations genuinely explained? Do reasons reflect real trade-offs, not shortcuts?
+- **Justification reviewer**: Are deviations genuinely explained? Do reasons reflect real trade-offs, not shortcuts? Unrequested scope (a behaviour, option or change the acceptance criteria and plan don't ask for) is a deviation: judge it as one, blocking unless the plan or the change explains why it's needed.
 - **Intent reviewer**: Does the implementation match the design doc's described behavior, not just the literal AC text? Does it provide a sufficient foundation for downstream issues?
 
 Tell each seat to give every blocking finding a `category` of `security`, `correctness` or `other`, as the Evidence Format below defines.

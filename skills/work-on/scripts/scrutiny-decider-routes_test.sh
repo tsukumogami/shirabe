@@ -261,7 +261,7 @@ if to_scrutiny "$S" "$DECISION"; then
     expect_state "a passed, answered first round" review
     # A blocking review round sends the run back with no new commit, so the
     # next scrutiny round has nothing to run.
-    record_round "$S" review '[{"seat":"pragmatic","findings":[{"severity":"blocking","summary":"rename x"}]},{"seat":"architect","findings":[]},{"seat":"maintainer","findings":[]}]'
+    record_round "$S" review '[{"seat":"architect","findings":[{"severity":"blocking","summary":"rename x"}]},{"seat":"maintainer","findings":[]}]'
     tick "$S"
     tick "$S" '{"review_outcome":"blocking_retry"}'
     expect_state "a review retry" implementation
