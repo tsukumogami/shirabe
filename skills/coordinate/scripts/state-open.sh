@@ -47,7 +47,7 @@
 # coord/predecessor (or, opened before that join, koto/links/dispatched-by/)
 # holds the run in the row's Set by: this rotation is
 # that successor, started after the predecessor's window with --dispatched-by
-# naming it. With no such link, or one naming only other runs, the row stays
+# naming it. With no such key or link, or one naming only other runs, the row stays
 # for the new rotation's reconcile to settle. A carry run again after it landed
 # clears it the same way, and a clear that fails exits with
 # state-stored-set.sh's code, the carry standing.
@@ -281,7 +281,7 @@ carry_role_settle() {
 # coord/predecessor (or, opened before that join, koto/links/dispatched-by/)
 # names the run in its Set by: this rotation is that
 # successor, started after the predecessor's window with --dispatched-by
-# naming it. A run with no such link, or one naming another run (a next
+# naming it. A run with no such key or link, or one naming another run (a next
 # rotation started by hand, or by another dispatcher), keeps the row for the
 # new rotation's reconcile to settle. The clear writes nothing when the row is
 # gone, so a carry run again settles the same way. A read that fails exits 2,

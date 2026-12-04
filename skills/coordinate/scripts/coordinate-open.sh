@@ -274,7 +274,10 @@
 # same two facts in the run's key session/link-warning, and leaves the exit
 # code as it was: the run goes on, only outside the dispatcher's hierarchy.
 # The retry, warning and record are scripts/lib/dispatch-link.sh's. Without the
-# flag no link is written for a dispatcher. On a takeover, a --dispatched-by
+# flag a fresh run gets no link, and a carried or taken-over one takes the
+# earlier run's route, if it has one. Two links are never kept: koto's
+# session origin reads the earliest and decisions readdress the first by
+# name, so with two they can disagree on where a question goes. On a takeover, a --dispatched-by
 # naming the run in the carried record's Run `successor` row's Set by (the
 # successor that run dispatched with dispatch-worker.sh --successor) also
 # clears that row, in the step that writes the coordinator and role rows; any
@@ -424,7 +427,10 @@ own_run() { [[ $1 =~ ^coordinate-${SLUG}-[0-9]{8}T[0-9]{6}Z$ ]]; }
 # route_of <run>: the route <run> holds, "" for none: its first dispatched-by
 # link naming no run of this scope. A run with none is read through the run
 # before it (a run opened before routes were kept apart held its
-# predecessor as a dispatched-by link), at most 32 runs back.
+# predecessor as a dispatched-by link, so that link is followed first, then
+# coord/predecessor, then koto's continues relation (pred_of)), at most 32
+# runs back. The cap only bounds a cycle in a damaged record; a walk that
+# reaches it finds no route, and the run passes up to the owner.
 route_of() {
     local run=$1 hops=0 n next names
     while [ -n "$run" ] && [ "$hops" -lt 32 ]; do
@@ -447,8 +453,10 @@ route_of() {
 # the predecessor's hierarchy is alive; coord/predecessor names the same run
 # for this skill's readers (state-read.sh --predecessors, coord-log.sh
 # chain-start, state-open.sh's successor settle). Both are written whole,
-# with no newline. A write that fails is said on stderr and the run stands,
-# outside the predecessor's hierarchy.
+# with no newline, chain/parent first: retention matters more than the
+# readers' key, and the opener's engine test arms its failure shim on the
+# second write. A write that fails is said on stderr and the run stands,
+# outside the predecessor's hierarchy. Every caller then runs link_route.
 join_pred() {
     local k
     for k in chain/parent coord/predecessor; do
@@ -472,8 +480,9 @@ link_route() {
     if [ "$HAVE_DISPATCHER" -eq 1 ] && ! own_run "$DISPATCHER"; then
         to=$DISPATCHER
     else
-        [ -n "$pred" ] || [ "$HAVE_DISPATCHER" -eq 0 ] || pred=$DISPATCHER
-        [ -z "$pred" ] || to=$(route_of "$pred")
+        # A --dispatched-by naming a run of this scope stands for the predecessor.
+        if [ -z "$pred" ] && [ "$HAVE_DISPATCHER" -eq 1 ]; then pred=$DISPATCHER; fi
+        if [ -n "$pred" ]; then to=$(route_of "$pred"); fi
     fi
     [ -n "$to" ] || return 0
     held=$("$KOTO" context list "$run" --prefix koto/links/dispatched-by/ < /dev/null 2> /dev/null \
