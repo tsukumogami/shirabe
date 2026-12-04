@@ -270,7 +270,7 @@ isn't listed, wherever it waits. With no position at all, `pending` fails
 `owner`, and changes nothing: the combined read always lists what waits on the
 owner in the tree.
 
-The combined read needs koto 0.48.0 or later. With an older koto, `pending`
+The combined read shipped in koto 0.48.0. With an older koto, `pending`
 exits 3 naming the version it needs, and calls nothing past the version read.
 
 Output: `in` (the session the listing is for, or null with `--at` and no

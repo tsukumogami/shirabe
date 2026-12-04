@@ -41,7 +41,7 @@
 #   a twenty-first question for the owner is refused by koto
 #
 # Usage: bash scripts/question-commands_test.sh
-#   shirabe from SHIRABE_BIN, or PATH; koto 0.48.0 or later on PATH; jq.
+#   shirabe from SHIRABE_BIN, or PATH; a koto on PATH with the combined read, which shipped in 0.48.0; jq.
 #
 # Exit codes:
 #   0 -- all cases pass
