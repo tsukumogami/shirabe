@@ -305,9 +305,11 @@ as the owner's (R12, R18).
 
 Each attestation carries the answer's sequence on the question, and the latest
 verified answer wins; a replayed attestation for another question or option
-fails its binding. Removing a machine from the trusted list makes its later
-answers unverified; answers it signed before removal keep their status and are
-shown with the machine, so the owner can re-answer them. A reader on a version
+fails its binding. Removing a machine from the trusted list makes every answer
+it signed read as unverified, earlier ones included, because the signing time is
+the machine's own claim and a compromised machine can backdate it. Those answers
+are shown with the machine as signed by a removed machine, so the owner can
+re-answer the ones still in effect. A reader on a version
 without this change never counts any answer as the owner's for a gate, and gates
 run on the current version.
 
@@ -635,10 +637,10 @@ key or bucket location.
 
 **Rollout and revocation.** A reader on a version without this change never
 counts an answer as the owner's for a gate, and a gate refuses to run on a koto
-version without it. Removing a machine from the trust lists makes its later
-answers unverified; answers it signed earlier are shown with the machine, and
-since a compromised machine can claim any signing time, the owner re-answers
-that machine's open answers rather than relying on their dates.
+version without it. Removing a machine from the trust lists makes every answer
+it signed read as unverified, whatever signing time it claims, since a
+compromised machine can claim any. Those answers are shown with the machine, and
+the owner re-answers the ones still in effect.
 
 The design adds no downloads, executes nothing it fetches, and adds no
 dependency beyond an Ed25519 signing primitive in koto.
