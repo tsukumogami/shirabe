@@ -53,9 +53,12 @@
 #
 # Each wait for a run is capped at RELEASE_FLOOR_MAX_WAIT_SECONDS, five hours
 # by default. A suite job's own timeout in macos-floor.yml starts only once the
-# job has a runner, so a run left queued behind pull request macOS jobs is
-# bounded by nothing else; a release's floor once waited more than seven hours
-# that way. A normal floor run's first attempt takes up to about four hours,
+# job has a runner, so a run that stays queued, whatever holds it (a GitHub
+# outage, every macOS runner the account may use in parallel busy), is bounded
+# by nothing else; a release's floor once waited more than seven hours that
+# way. The check doesn't cancel other runs to make room: the cap is what keeps
+# a stuck queue from holding a release without end, so it stays. A normal
+# floor run's first attempt takes up to about four hours,
 # queue included. Each wait has its own budget, since each is a fresh trip
 # through the macOS queue: the wait for another commit's run, the wait for the
 # run it dispatched (counted from the dispatch, so the wait for GitHub to list
@@ -65,53 +68,6 @@
 # finds the same run and waits for it again, and a larger
 # RELEASE_FLOOR_MAX_WAIT_SECONDS gives it longer. A person watching a release
 # can still stop the check.
-#
-# A release's floor competes for the same hosted macOS runners as every open
-# pull request, and pull request jobs, even ones queued after it, can take them
-# first. So
-# right before it dispatches, and on each poll while the floor run is queued
-# or has a queued job, the check cancels the unfinished pull_request runs of
-# the floor workflows that hold a macOS runner or wait for one. A run is
-# cancelled only when all of these hold; the first four are the selection
-# scripts/cancel-closed-pr-runs.sh applies, less the parts that name one pull
-# request:
-#
-#   - its event is pull_request (never a push, schedule or workflow_dispatch);
-#   - its head branch is not main;
-#   - its head repository is this repository;
-#   - its workflow is a floor workflow (scripts/check-macos-floor-setup.sh
-#     --workflows), and not macos-floor.yml;
-#   - it is on its first attempt (run_attempt 1), see below;
-#   - one of its jobs has a runner label naming macOS (any label containing
-#     "macos", in any case) and a status other than completed: that job holds
-#     a macOS runner or waits for one. A run whose jobs are all on other
-#     runners, or whose macOS jobs finished or were skipped, frees no macOS
-#     runner and is left alone. When its jobs can't be read it is left alone
-#     too, with a warning.
-#
-# GitHub has no endpoint that cancels one job, only a whole run
-# (actions/runs/<id>/cancel and force-cancel), so a run that passes the
-# selection is cancelled whole, its Linux jobs with it, and re-run whole.
-#
-# Why the first attempt. A release can run this check more than once, and a
-# pass can run while an earlier pass's restore is landing, so the check needs a
-# record of what it restored that every invocation can read. A file here is
-# lost when the process exits, and a second invocation has its own. GitHub
-# keeps one: the restore re-runs a run from the start, and GitHub numbers that
-# re-run attempt 2 or later on the run itself (run_attempt). So a run past its
-# first attempt is never cancelled, by a later pass or a later invocation. The
-# rule also leaves alone a run a person re-ran, which errs toward keeping pull
-# request checks running.
-#
-# When the floor run is done, the check asks GitHub to re-run each run it
-# cancelled, from the start, unless a newer run of that workflow on that
-# branch exists: re-running the older one would put it back in the newer
-# one's cancel-in-progress group. It re-runs them on every exit after a
-# cancel, a failed read included. Cancelling and re-running only make room:
-# a call refused there is a warning, and never changes the check's exit.
-#
-# Stopping the check by hand exits through the same path, so the runs it
-# cancelled are re-run then too.
 #
 # It never dispatches while any dispatched floor run for another commit (a
 # run titled "macOS floor on <another full sha>", the title this check's own
@@ -142,14 +98,9 @@
 #   RELEASE_FLOOR_MAX_WAIT_SECONDS
 #                               the longest each wait for a run lasts before
 #                               the check fails; default 18000 (five hours)
-#   RELEASE_FLOOR_WORKFLOWS     the floor workflows as a JSON list of file
-#                               names, for the tests; default
-#                               scripts/check-macos-floor-setup.sh --workflows
 #
-# Requires git, gh (logged in: the dispatch, the re-runs and the cancels are
-# the releaser's own), jq, and scripts/macos-floor-verdict.sh beside this
-# script; cancelling also needs what check-macos-floor-setup.sh needs, mikefarah
-# yq v4 and python3, and without them the check warns and cancels nothing.
+# Requires git, gh (logged in: the dispatch and the re-run are the releaser's
+# own), jq, and scripts/macos-floor-verdict.sh beside this script.
 #
 # Exit codes:
 #   0 -- every suite passed on the commit; or a dry run
@@ -191,9 +142,7 @@ VERDICT="$HERE/macos-floor-verdict.sh"
 [ -f "$VERDICT" ] || die "macos-floor-verdict.sh is not beside this script"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/release-floor-check.XXXXXX") || die "mktemp failed"
-: >"$T/cancelled"
-# Runs cancelled to make room are re-run on every exit; restore_runs is below.
-trap '[ ! -s "$T/cancelled" ] || restore_runs; rm -rf "$T"' EXIT
+trap 'rm -rf "$T"' EXIT
 
 # -- the commit -----------------------------------------------------------------
 
@@ -259,26 +208,6 @@ find_run() {
     case "$RUN" in ''|*[!0-9]*) fail "a listed run has no id: $line" ;; esac
 }
 
-# -- making room: the pull request runs it cancels and re-runs -------------------
-
-WORKFLOWS=""     # the floor workflows, a JSON list, read on the first cancel
-NO_CANCEL=""     # set once the floor workflows could not be read
-RESTORED=""
-
-warn() { echo "release-floor-check: warning: $*" >&2; }
-
-# api <out> <args...>: gh api into <out>; on failure the error goes to stderr
-# and it returns 1. Every failure here is a warning, a refusal (403), a run
-# already finished (409) or anything else alike.
-api() {
-    local out=$1; shift
-    if gh api "$@" >"$out" 2>"$T/err"; then
-        return 0
-    fi
-    cat "$T/err" >&2
-    return 1
-}
-
 # gh_retry <out> <err> <gh args...>: gh into <out>, its stderr into <err>.
 # GitHub's jobs listings fail with a 5xx now and then, on every form of the
 # call, so a 5xx is tried again after 2, 5 and 10 seconds (GH_RETRY_DELAYS
@@ -290,150 +219,6 @@ gh_retry() {
         if [ "$d" = last ] || ! grep -qE 'HTTP 5[0-9][0-9]' "$err"; then return 1; fi
         sleep "$d"
     done
-}
-
-# holds_macos <id>: whether pull request run <id> has a job that holds a macOS
-# runner or waits for one: a runner label containing "macos", in any case, and
-# a status other than completed. 0 it has, 1 it hasn't, 2 its jobs could not be
-# read. The jobs are read with filter=all, since GitHub answers the default
-# latest-attempt view with HTTP 502 often, and through gh_retry; an earlier
-# attempt's jobs have all completed, so the status filter still sees only the
-# latest attempt's.
-holds_macos() {
-    local n
-    gh_retry "$T/mac-jobs" "$T/err" api --paginate -X GET "repos/$R/actions/runs/$1/jobs" -f filter=all -f per_page=100 \
-        --jq '.jobs[] | select(.status != "completed")
-              | select(any((.labels // [])[]; ascii_downcase | contains("macos"))) | .id' \
-        || { cat "$T/err" >&2; return 2; }
-    n=$(grep -c . "$T/mac-jobs")
-    [ "${n:-0}" -gt 0 ] 2>/dev/null
-}
-
-# left_alone <id> <line>: print why a run is not cancelled, once per run and
-# reason, however many passes see it.
-left_alone() {
-    grep -qxF -- "$1 $2" "$T/left-alone" 2>/dev/null && return 0
-    printf '%s %s\n' "$1" "$2" >>"$T/left-alone"
-    echo "$2"
-}
-
-# cancel_pr_runs: cancel the unfinished first-attempt pull_request runs of the
-# floor workflows that hold a macOS runner or wait for one, recording each one
-# cancelled in $T/cancelled. Nothing here exits.
-cancel_pr_runs() {
-    local status rc id wf branch url attempt
-    [ -z "$NO_CANCEL" ] || return 0
-    if [ -z "$WORKFLOWS" ]; then
-        if [ -n "${RELEASE_FLOOR_WORKFLOWS:-}" ]; then
-            WORKFLOWS=$RELEASE_FLOOR_WORKFLOWS
-        else
-            WORKFLOWS=$("$HERE/check-macos-floor-setup.sh" --workflows) || WORKFLOWS=""
-        fi
-        if ! jq -e 'type == "array" and length > 0' >/dev/null 2>&1 <<<"$WORKFLOWS"; then
-            warn "could not list the floor workflows, so no pull request run is cancelled to make room for the floor"
-            NO_CANCEL=1
-            return 0
-        fi
-        echo "Floor workflows: $WORKFLOWS"
-    fi
-    : >"$T/pr-runs"
-    for status in queued in_progress waiting pending requested; do
-        rc=0
-        api "$T/page" --paginate -X GET "repos/$R/actions/runs" \
-            -f event=pull_request -f status="$status" -f per_page=100 \
-            --jq '.workflow_runs[]' || rc=$?
-        if [ "$rc" -ne 0 ]; then
-            warn "could not list the $status pull request runs; none cancelled on this pass"
-            return 0
-        fi
-        cat "$T/page" >>"$T/pr-runs"
-    done
-    if ! jq -r -s --arg repo "$R" --argjson workflows "$WORKFLOWS" '
-        unique_by(.id)[]
-        | select(.status != "completed")
-        | select(.event == "pull_request")
-        | select(.head_branch != "main")
-        | select(.head_repository.full_name == $repo)
-        | select(.path as $p | any($workflows[]; ".github/workflows/" + . == $p))
-        | select(.path != ".github/workflows/macos-floor.yml")
-        | [.id, (.path | ltrimstr(".github/workflows/")), .head_branch, .html_url,
-           (.run_attempt // 1)] | @tsv' \
-        "$T/pr-runs" >"$T/to-cancel"; then
-        warn "could not read the pull request runs listed; none cancelled on this pass"
-        return 0
-    fi
-    while IFS=$'\t' read -r id wf branch url attempt; do
-        case "$id" in ''|*[!0-9]*) continue ;; esac
-        # Past its first attempt the run was re-run, by this check's restore
-        # (in this invocation or another) or by a person: never cancelled.
-        if [ "$attempt" != 1 ]; then
-            left_alone "$id" "Not cancelling pull request run $id, $wf on $branch: it is on attempt $attempt, re-run since it started."
-            continue
-        fi
-        rc=0
-        holds_macos "$id" || rc=$?
-        if [ "$rc" -eq 2 ]; then
-            warn "could not read the jobs of pull request run $id, so it is not cancelled, $wf on $branch: $url"
-            continue
-        elif [ "$rc" -ne 0 ]; then
-            left_alone "$id" "Not cancelling pull request run $id, $wf on $branch: it holds no macOS job and can start none."
-            continue
-        fi
-        rc=0
-        api "$T/out" -X POST "repos/$R/actions/runs/$id/cancel" || rc=$?
-        if [ "$rc" -eq 0 ]; then
-            printf '%s\t%s\t%s\t%s\n' "$id" "$wf" "$branch" "$url" >>"$T/cancelled"
-            echo "Cancelled pull request run $id, $wf on $branch, to make room for the floor: $url"
-        else
-            warn "pull request run $id was not cancelled, $wf on $branch: $url"
-        fi
-    done <"$T/to-cancel"
-}
-
-# restore_runs: re-run each pull request run cancel_pr_runs cancelled, once,
-# unless a newer run of its workflow on its branch exists.
-restore_runs() {
-    local id wf branch url newest rc
-    [ -z "$RESTORED" ] || return 0
-    RESTORED=1
-    [ -s "$T/cancelled" ] || return 0
-    while IFS=$'\t' read -r id wf branch url; do
-        case "$wf" in ''|*[!A-Za-z0-9._-]*) warn "run $id has an unexpected workflow name, not re-run: $url"; continue ;; esac
-        rc=0
-        api "$T/newest" --paginate -X GET "repos/$R/actions/workflows/$wf/runs" \
-            -f event=pull_request -f branch="$branch" -f per_page=100 \
-            --jq '.workflow_runs[] | [.id, .head_repository.full_name] | @tsv' || rc=$?
-        if [ "$rc" -ne 0 ]; then
-            warn "could not tell whether run $id was superseded, so it is not re-run; re-run it by hand if it is still wanted: $url"
-            continue
-        fi
-        # Only this repository's runs: a fork's branch can share the name.
-        newest=$(awk -F '\t' -v r="$R" '$2 == r && $1 ~ /^[0-9]+$/ { print $1 }' "$T/newest" | sort -n | tail -n 1)
-        if [ -n "$newest" ] && [ "$newest" -gt "$id" ]; then
-            echo "Not re-running pull request run $id: run $newest of $wf on $branch is newer."
-            continue
-        fi
-        rc=0
-        api "$T/out" -X POST "repos/$R/actions/runs/$id/rerun" || rc=$?
-        if [ "$rc" -eq 0 ]; then
-            echo "Re-ran pull request run $id, $wf on $branch: $url"
-        else
-            warn "the re-run of pull request run $id was refused; re-run it by hand: $url"
-        fi
-    done < <(sort -u -n "$T/cancelled")
-}
-
-# floor_queued: whether the floor run, read as <status>, waits for a runner:
-# the run itself is queued, or one of its jobs is. filter=all for the reason
-# holds_macos gives; only the latest attempt has jobs still waiting.
-floor_queued() {
-    local n
-    case "$1" in queued|waiting|pending|requested) return 0 ;; in_progress) ;; *) return 1 ;; esac
-    gh_retry "$T/queued-jobs" "$T/err" api --paginate -X GET "repos/$R/actions/runs/$RUN/jobs" -f filter=all -f per_page=100 \
-        --jq '.jobs[] | select(.status == "queued" or .status == "waiting" or .status == "pending") | .id' \
-        || return 1
-    n=$(grep -c . "$T/queued-jobs")
-    [ "${n:-0}" -gt 0 ] 2>/dev/null
 }
 
 # clock: the time now, in seconds since the epoch, into NOW_S.
@@ -458,8 +243,7 @@ cap_hint() {
 # wait_for <attempt> [<start> [other]]: poll the run until it is completed on
 # that attempt or a later one. The attempt matters after a re-run is asked
 # for: until GitHub starts it the run still reads completed, on the attempt
-# that lost its jobs. While the run waits for a runner, each poll makes room
-# for it. The wait is counted from <start>, the clock when it was called when
+# that lost its jobs. The wait is counted from <start>, the clock when it was called when
 # that is empty, prints the run's status every STATUS_EVERY seconds, and fails
 # once it has lasted MAX_WAIT seconds; "other" says the run is another
 # commit's, titled OTHER_TITLE, for that failure's message.
@@ -491,7 +275,7 @@ wait_for() {
             else
                 echo "release-floor-check: floor run $RUN ($RUN_URL) is still $status on attempt $attempt after waiting $(span "$waited"), the cap set by RELEASE_FLOOR_MAX_WAIT_SECONDS ($MAX_WAIT seconds)." >&2
             fi
-            echo "A floor job's own timeout starts only once it has a runner, so a run waiting for macOS runners is bounded by this cap alone." >&2
+            echo "A floor job's own timeout starts only once it has a runner, so a run waiting for a macOS runner is bounded by this cap alone." >&2
             if [ "$whose" = other ]; then
                 echo "To go on, run the check again: it waits for that run again, and dispatches on $SHA once it has finished." >&2
             else
@@ -503,9 +287,6 @@ wait_for() {
         if [ $((waited - told)) -ge "$STATUS_EVERY" ]; then
             echo "Still waiting for floor run $RUN ($RUN_URL): $status, attempt $attempt; waited $(span "$waited") of the $(span "$MAX_WAIT") cap"
             told=$waited
-        fi
-        if floor_queued "$status"; then
-            cancel_pr_runs
         fi
         sleep "$POLL"
     done
@@ -582,7 +363,8 @@ CONFIRM_OUT=""
 # green check run, 1 when one isn't; a read that fails stops the check.
 confirm() {
     local names rc
-    # filter=all for the reason holds_macos gives. Every attempt lists the
+    # filter=all, since GitHub answers the default latest-attempt view with
+    # HTTP 502 often, and through gh_retry. Every attempt lists the
     # run's job names, so each name is kept once; the gate reads each one's
     # newest result itself.
     gh_retry "$T/names" "$T/err" api --paginate -X GET "repos/$R/actions/runs/$RUN/jobs" -f filter=all -f per_page=100 \
@@ -650,7 +432,6 @@ if [ -z "$RUN" ]; then
     # Read right before the dispatch, so the window in which main can move
     # under it is the dispatch call itself.
     main_tip || not_tip_stop
-    cancel_pr_runs
     # The workflow file is main's; the commit is the run's `ref` input, which
     # macos-floor.yml checks out and names the run after.
     gh api -X POST "repos/$R/actions/workflows/$FLOOR_WORKFLOW/dispatches" \
@@ -703,10 +484,6 @@ while :; do
     fi
     break
 done
-
-# The floor is done with its runners: give the pull request runs back before
-# the outcome, so the outcome stays the last thing printed.
-restore_runs
 
 case "$outcome" in
     failed)
