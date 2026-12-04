@@ -190,10 +190,13 @@ variables:
     description: >-
       Where the definition-of-done gate runs. `auto` (the default) decides at
       each way into verification, in verification_plan: hosted CI is the
-      build of record when every command the run would start has a hosted
-      twin in the merge-base's verification map and no changed path is in the
-      ci, security, template or engine class, and the run verifies locally
-      otherwise (run-verification.sh --plan). `local` enters the verification
+      build of record when every command the run would start is placed on a
+      job a pull request runs (a hosted twin declared in the merge-base's
+      verification map, or one inferred from the merge-base's workflows) and
+      no changed path is in the ci, security, template or engine class.
+      Otherwise the run verifies here: all of the map's selection when the
+      plan resolves local, or only the commands placed local_only when it
+      resolves hosted-ci with some left over (run-verification.sh --plan). `local` enters the verification
       state, which runs the repository's verification map on this host.
       `hosted-ci` defers verification to the pull request's hosted CI:
       every edge into verification from another state goes to
@@ -2257,7 +2260,8 @@ states:
     # A variable rebound in a tick isn't seen until the next one, so the
     # decision is a gate, not a variable, and koto routes on it in the tick
     # that arrives: the run reaches verification_deferred, or starts local
-    # verification, without stopping here. The state has no action, so
+    # verification, without stopping here, except on exit 5 (a declared twin
+    # not at the head), which holds the run here. The state has no action, so
     # nothing is started before the gate decides; verification's own action
     # starts the map only once the run is there.
     #
@@ -2267,15 +2271,19 @@ states:
     #                   so it needs no twin), classifies the changed paths with
     #                   review-level.sh classify, and writes the koto key
     #                   verification_plan.
-    #     0  hosted-ci: every started command has a hosted twin, and no path
-    #        is in the ci, security, template or engine class; or there is
-    #        no map (or one that selects nothing) and a pull-request
-    #        workflow at the merge-base reaches the change
+    #     0  hosted-ci, nothing here: every started command is placed on a
+    #        pull-request job (a declared or an inferred twin, or a unit's
+    #        job), and no path is in the ci, security, template or engine
+    #        class; or there is no map (or one that selects nothing) and a
+    #        pull-request workflow at the merge-base reaches the change
     #                                       verification_deferred
-    #     1  local: anything else, each cause named on stdout, a repository
-    #        with no map and no such workflow among them, which runs its own
-    #        test entry point (a Makefile test target, scripts/test.sh,
-    #        go.mod, Cargo.toml, a package.json test script)
+    #     1  something runs here: the plan resolves local, each cause named
+    #        on stdout, a repository with no map and no such workflow among
+    #        them, which runs its own test entry point (a Makefile test
+    #        target, scripts/test.sh, go.mod, Cargo.toml, a package.json
+    #        test script); or it resolves hosted-ci with some commands
+    #        placed local_only, and verification starts only those, the
+    #        hosted ones left to their twins
     #                                       verification
     #     3  none: no map, no such workflow and no test entry point. Nothing
     #        verifies the change, and the plan prints a notice saying so
@@ -2283,6 +2291,9 @@ states:
     #        says it                        verification_deferred
     #     2  it could not decide (usage, no HEAD or merge-base, a koto read or
     #        write that failed)             verification_deferred
+    #     5  held: a declared twin's workflow or job is not at the head, so
+    #        nothing on the pull request runs that command; the reason names
+    #        it                             holds (blocked ends it)
     #    -1  koto could not run it          verification_deferred
     # A plan that could not decide defers like any other doubt:
     # verification_deferred's deferral_reason gate records it as hosted CI,
@@ -2296,6 +2307,17 @@ states:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --plan --session "{{SESSION_NAME}}" --shared-branch "{{SHARED_BRANCH}}"'
         timeout: 120
+    accepts:
+      plan_status:
+        type: enum
+        values: [blocked]
+        description: >-
+          Absent on every decided path: koto routes on the plan. Submit
+          `blocked` only at exit 5, when a declared twin is not at the head
+          and the map or the workflows can't be brought to agree in this run.
+      detail:
+        type: string
+        description: Why the missing twin can't be put right in this run.
     transitions:
       - target: verification_deferred
         when:
@@ -2312,6 +2334,12 @@ states:
       - target: verification_deferred
         when:
           gates.verification_route_plan.exit_code: -1
+      - target: done_blocked
+        when:
+          gates.verification_route_plan.exit_code: 5
+          plan_status: blocked
+        context_assignments:
+          failure_reason: "verification_plan blocked: ${evidence.detail}"
 
   verification:
     # The definition-of-done gate, run by koto rather than reported by the
@@ -4051,7 +4079,7 @@ states:
           gates.hosted_settled.exit_code: 0
           gates.hosted_twins.exit_code: 1
         context_assignments:
-          verification_twin_gone: "a hosted twin this run resolved with is gone from the default branch's verification map; it verifies locally"
+          verification_twin_gone: "a hosted twin this run resolved with is gone from the default branch's verification map or workflows; it verifies locally"
       # Green CI with a hosted-of-record record that isn't settled goes to the
       # read. It returns here once the pull request is ready, so the legs that
       # run only on a ready pull request are waited for like any other check.
@@ -5330,20 +5358,26 @@ Retry cap: retries from this panel share the run's blocking retries with scrutin
 
 ## verification_plan
 
-koto passes through this state without stopping, and you submit nothing here. The
+koto passes through this state without stopping, and you submit nothing here
+unless the plan holds (exit 5, below). The
 run has `VERIFICATION=auto`, the default, and the `verification_route_plan` gate
 (`run-verification.sh --plan`) decides where it verifies, once per way in:
 
-- **Hosted CI** (exit 0) when every command the run would start has a `hosted` twin
-  in the merge-base's verification map and no changed path is in the ci, security,
-  template or engine class (`review-level.sh classify`). In a fix round a check the
+- **Hosted CI** (exit 0) when every command the run would start is placed on a job a
+  pull request runs: a `hosted` twin in the merge-base's verification map, or a twin
+  inferred from the merge-base's workflows (`references/verification-map.md`,
+  Placement), and no changed path is in the ci, security, template or engine class
+  (`review-level.sh classify`). In a fix round a check the
   carry marks `carried` starts nothing, so it needs no twin. The run goes to
   `verification_deferred` with the reason `hosted twins cover every selected
   command`, and the pull request's hosted CI is its build of record. A repository
   with no verification map, or one that selects nothing for the change, resolves
   here too when a pull-request workflow at the merge-base reaches the change.
-- **Local** (exit 1) otherwise: the run goes to `verification`, which runs the map
-  here. A repository with no map and no such workflow runs its own test entry
+- **Something runs here** (exit 1) otherwise: the run goes to `verification`. When
+  the plan resolves local, it runs the map's selection here. When it resolves
+  hosted-ci with some commands placed `local_only`, it starts only those, and the
+  hosted ones are left to their twins, which `ci_monitor` still re-reads. A
+  repository with no map and no such workflow runs its own test entry
   point instead: a Makefile `test` target, `scripts/test.sh`, `go.mod`,
   `Cargo.toml` or a `package.json` test script, the first one found.
 - **None** (exit 3): no map, no such workflow and no test entry point, so nothing
@@ -5354,6 +5388,15 @@ run has `VERIFICATION=auto`, the default, and the `verification_route_plan` gate
   `verification_deferred`, which records it as hosted CI. If the pull request
   then gets no hosted checks, `ci_monitor` brings the run back here with
   `zero_checks` written, and the plan resolves local or none.
+- **Held** (exit 5): a command's declared twin, its map row's `hosted` entry, names
+  a workflow or a job the head doesn't have, so nothing on the pull request runs
+  that command. The reason names each one as `<check>: <workflow>/<job>`. The run
+  holds here rather than running the command locally, which would hide a map that
+  names a job CI no longer has. Tell the person who owns the map: the map's
+  `hosted` entry or the workflow has to change on the default branch, and a tick
+  after this branch takes that change decides again. If that can't happen in this
+  run, submit `plan_status: blocked` with the reason in `detail`, and the run ends
+  at `done_blocked`.
 
 The gate's output names the cause, and so does
 `koto context get {{SESSION_NAME}} verification_plan`. A run that comes back

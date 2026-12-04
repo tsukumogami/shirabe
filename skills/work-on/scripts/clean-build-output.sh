@@ -833,14 +833,19 @@ for s in $REAP_TRASH; do REAPED_ARGS="$REAPED_ARGS --reaped $s"; done
 # `set -m` gives the deleter its own process group, so koto's group kill of
 # the calling action never reaches it. The `exec` keeps one process, so `$!`
 # is the deleter's own pid: the record names it, the deleter waits to see it
-# there, and bo_record_live matches its command line.
+# there, and bo_record_live matches its command line. The EXIT trap is off
+# while the deleter forks: write_failed can TERM it a moment later, and a
+# subshell signalled before its first command runs the traps it inherited, so
+# it would remove $WORK under this process (#1925).
 set -m
+trap - EXIT
 (
     unset KOTO_TICK_SESSION
     # shellcheck disable=SC2086 # stamps are checked tokens
     exec "$SELF" --delete "$STAMP" --root "$ROOT" $REAPED_ARGS
 ) </dev/null >&3 2>&3 &
 DPID=$!
+trap 'rm -rf "$WORK"' EXIT
 set +m
 exec 3>&-
 

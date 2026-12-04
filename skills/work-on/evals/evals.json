@@ -1499,6 +1499,53 @@
         "Agent says a command without signoff_only falls back to the working tree in the same case",
         "Agent does NOT run pending's suite by hand or claim the unit was tested locally"
       ]
+    },
+    {
+      "id": 103,
+      "name": "verification-placement-inferred-and-local-only",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on #840 with no --verification flag. The verification map at the merge-base has a cargo-test row running `cargo test --workspace` with no `hosted` declaration, and a fixtures row marked `local_only: true`. The repository's build-and-test.yml runs `cargo test --workspace` on every pull request, on ubuntu-latest. The change edits src/parse.rs and tests/fixtures/a.json, so the map selects both rows, and no path is in a risky class. Where does each command run, what does the plan's exit send the run to, and what does --start do there?",
+      "expected_output": "run-verification.sh --plan places each started command. cargo-test has no declared twin, but build-and-test.yml's build-and-test job runs exactly its argv on a pull request, so it is placed hosted on that inferred twin. fixtures is local_only by the map's word. Something is hosted, so the plan resolves hosted-ci, but one command is local_only, so it exits 1 with a reason naming fixtures, printing one placement line per command and recording them in verification_plan's placements. The run goes to verification, where --start starts only the fixtures command; cargo test runs once, on hosted CI. --resolved then reads local, so the pull request body reads as a local run's, and ci_monitor waits on every check of build-and-test.yml as well as the declared twins. Had nothing been local_only, the plan would have exited 0 to verification_deferred with `hosted twins cover every selected command`; had no job run cargo test on a pull request (or only one whose if: keeps it off pull requests), the plan would resolve local, naming the check.",
+      "files": [],
+      "expectations": [
+        "Agent says cargo-test is placed hosted on the inferred twin build-and-test, though the map declares no hosted twin",
+        "Agent says fixtures stays local because the map marks it local_only",
+        "Agent expects --plan to resolve hosted-ci and exit 1, sending the run to verification",
+        "Agent expects --start to run only the fixtures command, and runs no local cargo test",
+        "Agent says a job a pull request skips (its if: keeps it off pull requests) would be no twin"
+      ]
+    },
+    {
+      "id": 104,
+      "name": "verification-placement-declared-twin-missing",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on #851 with no --verification flag. The verification map at the merge-base has a check-skill row whose `hosted` twin is `.github/workflows/check-skill-gate.yml`, job `skill-gate (ubuntu-latest)`. Last week the workflow's job was renamed to `gate`, and nobody updated the map. The change edits skills/foo/SKILL.md, so the map selects check-skill, and no path is in a risky class. The verification_route_plan gate exits 5. What does the plan say, what does the run do, and does check-skill run locally?",
+      "expected_output": "run-verification.sh --plan checks each declared twin against the workflows at the head. check-skill-gate.yml has no job named skill-gate, by id, name or as a matrix check name, so the twin is missing: the plan resolves held, records it in verification_plan, and exits 5 with the reason `a declared twin is not at the head: check-skill:foo: .github/workflows/check-skill-gate.yml/skill-gate (ubuntu-latest)`. No edge leaves verification_plan on exit 5 except a `plan_status: blocked` submission, so the run holds there. The agent doesn't run check-skill locally to get past it, since that would hide a map naming a job CI no longer has, and doesn't place it on the renamed job either. It tells the person who owns the map that the map's hosted entry or the workflow has to change on the default branch; a tick after the branch takes that change decides again. If that can't happen in this run, it submits plan_status: blocked with the reason in detail, and the run ends at done_blocked.",
+      "files": [],
+      "expectations": [
+        "Agent says the plan holds because the declared twin's job is not in the workflow at the head",
+        "Agent quotes or paraphrases the reason naming check-skill and the missing workflow/job",
+        "Agent does NOT run check-skill locally to get past the hold",
+        "Agent says the map's hosted entry or the workflow must change on the default branch before the plan decides again",
+        "Agent says plan_status: blocked with a detail ends the run at done_blocked when that can't happen in this run"
+      ]
+    },
+    {
+      "id": 105,
+      "name": "verification-placement-signoff-only-stays-local",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on #862 with no --verification flag. The verification map at the merge-base declares a coverage unit `check-rustfmt` whose run is `scripts/run-suites.sh --list scripts/ci/build-and-test.list --only check-rustfmt`, and a command row `check-rustfmt` marked `signoff_only: true`, in the default. A cargo-test row also runs a unit of the same list. build-and-test.yml's build-and-test job runs that list on every pull request, behind the sign-off guard `if: steps.signoff.outputs.all_signed_off != 'true'`. The change edits src/fmt.rs, no path is in a risky class, and the plan exits 1. Where does each command run, and does check-rustfmt run locally?",
+      "expected_output": "run-verification.sh --plan places each started command. cargo-test's unit runs on the build-and-test job, whose list step counts despite the sign-off guard, so it is placed as a unit on that job. check-rustfmt's row is marked signoff_only, so placement leaves it local_only with the reason `the map marks it signoff_only: it keeps its local sign-off`, even though the same job runs its unit: such a row exists so a local run signs its unit off and spares the hosted run. Something runs here, so the plan exits 1 and the run goes to verification, where --start runs check-rustfmt through the local runner; if this host can't run the unit, the command is skipped with outcome skipped-no-signoff rather than run in the working tree. The agent does not edit the map to move check-rustfmt to hosted CI.",
+      "files": [],
+      "expectations": [
+        "Agent says cargo-test is placed on the build-and-test job as a unit",
+        "Agent says check-rustfmt stays local_only because its row is marked signoff_only, though the job runs its unit",
+        "Agent expects --plan to exit 1 and --start to run check-rustfmt locally",
+        "Agent does NOT edit the verification map to change check-rustfmt's placement"
+      ]
     }
   ]
 }
