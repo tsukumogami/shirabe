@@ -34,8 +34,12 @@
 #                             input a unit. Output the unit as it runs under
 #                             one map: `env` is that map's local_ci.env
 #                             (<env>) with the unit's own entries over it,
-#                             and `tool_pins` is the {version, probe} of
-#                             each tool it names, from <tools>.
+#                             and `tool_pins` is the {version, probe} (and
+#                             sha256 where declared) of each tool it names,
+#                             from <tools>. A tool's `provision` is left
+#                             out: it is how the local run obtains the pin,
+#                             the hosted run never reads it, and the probe
+#                             holds the provisioned copy to the pin.
 #       unit_changes(<other>) input one side's unit, <other> the other
 #                             side's unit of the same id. Output an array of
 #                             {field, default_branch, tested_commit}, one
@@ -48,9 +52,20 @@
 #                             named here. [] when the two agree.
 #       side_tools(<side>)    input a whole map, or null. Output its pins,
 #                             an object of name to {version, probe} and,
-#                             where declared, sha256. A probe whose program
-#                             is a path inside the tree (written with a
-#                             slash and not from the root) is refused.
+#                             where declared, sha256 and provision. A probe
+#                             whose program is a path inside the tree
+#                             (written with a slash and not from the root)
+#                             is refused. `provision` (provision_ok) is an
+#                             object of routes: per platform key
+#                             (linux-x86_64, darwin-arm64, darwin-x86_64) a
+#                             download {url, sha256, bin?}, the URL https
+#                             (file:// too when LOCAL_CI_PROVISION_FILE_URLS
+#                             is 1, for tests), the sha256 64 hex digits and
+#                             bin a relative path inside the archive; or
+#                             rustup, {"toolchain": <the pinned version>}.
+#                             A tool with a download names its probe's
+#                             program alone, and its version is fit to name
+#                             a directory.
 #       tools_pinned(<units>; <tools>)
 #                             passes its input through when every tool a
 #                             unit names is pinned.
@@ -159,7 +174,7 @@ def side_units($side):
 def effective($env; $tools):
   . as $u
   | .env = ($env + $u.env)
-  | .tool_pins = (reduce $u.tools[] as $t ({}; .[$t] = ($tools[$t] // null)));
+  | .tool_pins = (reduce $u.tools[] as $t ({}; .[$t] = ($tools[$t] // null | if . == null then null else del(.provision) end)));
 # unit_changes($other): input the unit of one side, $other the unit of the
 # same id on the other side. Output every field whose values differ. Every
 # key either unit holds is compared but `reason`, which changes nothing a
@@ -172,6 +187,40 @@ def unit_changes($other):
      | select(. != "reason") as $f
      | select($mine[$f] != $other[$f])
      | {field: $f, default_branch: $mine[$f], tested_commit: $other[$f]}];
+# provision_ok($side; $k): input one tool pin. Passes it through when its
+# `provision`, if any, is an object of routes: a download per platform key
+# ({url, sha256} and, for an archive, bin) or {"rustup": {"toolchain"}}.
+def provision_ok($side; $k):
+  if has("provision") | not then .
+  else .version as $ver | .probe as $probe
+    | need((.provision | type) == "object" and (.provision | length) > 0;
+           "\($side): tool \($k): provision is not an object of routes keyed by linux-x86_64, darwin-arm64, darwin-x86_64 or rustup")
+    | need(.provision | keys | all(. == "linux-x86_64" or . == "darwin-arm64" or . == "darwin-x86_64" or . == "rustup");
+           "\($side): tool \($k): provision has the key \(first(.provision | keys[] | select(. != "linux-x86_64" and . != "darwin-arm64" and . != "darwin-x86_64" and . != "rustup")) | tojson), and a route is keyed by linux-x86_64, darwin-arm64, darwin-x86_64 or rustup")
+    | need($ver | test("^[A-Za-z0-9][A-Za-z0-9._+-]*$");
+           "\($side): tool \($k): version \($ver | tojson) can not name the directory a provisioned copy is kept in; write it with letters, digits, dots, plus signs, underscores and dashes")
+    | reduce (.provision | to_entries[] | select(.key != "rustup")) as $e (.;
+        need(($e.value | type) == "object" and (($e.value | keys) - ["url", "sha256", "bin"] | length) == 0;
+             "\($side): tool \($k): provision.\($e.key) is not an object of url, sha256 and, for an archive, bin")
+        | need(($e.value.url | plain)
+               and (($e.value.url | test("^https://[^[:space:]]+$"))
+                    or (($ENV.LOCAL_CI_PROVISION_FILE_URLS // "") == "1" and ($e.value.url | test("^file:///[^[:space:]]+$"))));
+               "\($side): tool \($k): provision.\($e.key).url is not an https URL")
+        | need(($e.value.sha256 | type) == "string" and ($e.value.sha256 | test("^[0-9a-f]{64}$"));
+               "\($side): tool \($k): provision.\($e.key).sha256 is not 64 hex digits")
+        | need(($e.value | has("bin") | not)
+               or (($e.value.bin | type) == "string" and ($e.value.bin | test("^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$"))
+                   and ($e.value.bin | split("/") | all(. != "." and . != "..")));
+               "\($side): tool \($k): provision.\($e.key).bin is not a relative path inside the archive")
+        # The download goes first on the search path, so the probe has to
+        # find its program by name there.
+        | need($probe[0] | test("/") | not;
+               "\($side): tool \($k): provision.\($e.key) puts a directory first on the search path, and the probe names its program as \($probe[0] | tojson), a path no search path changes; name the program alone"))
+    | need((.provision | has("rustup") | not)
+           or ((.provision.rustup | type) == "object" and (.provision.rustup | keys) == ["toolchain"]
+               and .provision.rustup.toolchain == $ver);
+           "\($side): tool \($k): provision.rustup is not {\"toolchain\": \($ver | tojson)}, the pinned version")
+  end;
 def side_tools($side):
   if . == null or (has("tools") | not) then {}
   else need((.tools | type) == "object"; "\($side): tools is not an object")
@@ -192,9 +241,13 @@ def side_tools($side):
                  "\($side): tool \($k): probe names its program as \(.probe[0] | tojson), a path inside the tested tree, so a script of the commit would answer for the tool; name a program on the search path, or an absolute path")
           | need((has("sha256") | not) or ((.sha256 | type) == "string" and (.sha256 | test("^[0-9a-f]{64}$")));
                  "\($side): tool \($k): sha256 is not 64 hex digits")
+          | provision_ok($side; $k)
           # sha256 is kept beside the pin and the probe, so a commit that
           # adds or edits it changes every unit that names the tool.
-          | {key: $k, value: ({version, probe} + (if has("sha256") then {sha256} else {} end))})
+          # provision is kept too, for the runner to obtain the pin with;
+          # effective leaves it out of what a unit is compared by.
+          | {key: $k, value: ({version, probe} + (if has("sha256") then {sha256} else {} end)
+                              + (if has("provision") then {provision} else {} end))})
     | from_entries
   end;
 # tools_pinned($units; $tools): every tool a unit names is one the tools

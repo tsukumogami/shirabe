@@ -54,7 +54,11 @@
 #      declares in its own `container`; a unit that declares one has no job
 #      that runs it without. A setup action
 #      (`uses: <owner>/setup-<tool>`) has a pin for that tool in the map's
-#      `tools`, at the version it asks for; one with no `-version` key, or
+#      `tools`, at the version it asks for: in a job that runs a unit
+#      exactly the pin (a leading `v` and a trailing `.x` dropped), since
+#      `3.12` installs whichever 3.12 release is newest and the local run
+#      provisions the pin itself; in any other job the pin or a leading part
+#      of it ending at a dot. One with no `-version` key, or
 #      one that reads the version from a file (a `-version-file` key), is a
 #      finding, since there is nothing to compare with the pin. A step that
 #      uses a local action (`uses: ./...`) is a finding, but for the suites
@@ -84,9 +88,11 @@
 #      where the local run passed. One local action is allowed, before the
 #      unit: `./.github/actions/setup-suites` given no input but `jq` and
 #      `yq`. With `yq: 'true'` the map pins yq at the version its
-#      action.yml installs (its YQ_VERSION, a leading `v` dropped); a pin
-#      at another version, no pin, and an action file the check can't read
-#      are findings. It may also be given `rust`, `cargo-cache` and `koto`,
+#      action.yml installs (its YQ_VERSION, a leading `v` dropped), and the
+#      pin's linux-x86_64 `provision` download has the sha256 the action
+#      checks its download with (its YQ_SHA256); a pin at another version,
+#      no pin, no such download, another digest, and an action file the
+#      check can't read are findings. It may also be given `rust`, `cargo-cache` and `koto`,
 #      each only when every unit of the job lists it in its `suites_inputs`;
 #      with `rust` the map pins rustc at the channel rust-toolchain.toml
 #      names, and no such file, a channel that is no version, no pin and a
@@ -300,16 +306,21 @@ def uses_held($at; $ctx; $after):
        # A setup action installs a tool on the hosted runner. The local run
        # has it only through a pin, so the action needs one of its name: the
        # tool, or the tool with a version suffix (python3 for python).
-       (.setup_actions[] | . as $a
+       # A job runs a unit when a step of it runs one or it runs a list a
+       # unit is an entry of.
+       ((([.steps[] | select(.unit != null)] | length) > 0 or (.list_units | length) > 0) as $runs_unit
+        | .setup_actions[] | . as $a
         | (first($map.tools | to_entries[] | select(.key == $a.tool or (.key | sub("[0-9.]+$"; "")) == $a.tool)) // null) as $pin
         # The version an action asks for is brought to the form a pin is
         # written in before the two are compared. A leading v is dropped,
         # because an action accepts v1.2 and a pin is written 1.2. A trailing
-        # .x is dropped, because 3.x asks for any release of 3. What is left
-        # matches the pin when it is the pin or a leading part of it ending
-        # at a dot: an action that asks for 3.12 gets the newest 3.12
-        # release, so a pin at 3.12.3 agrees with it and a pin at 3.120.0
-        # does not.
+        # .x is dropped, because 3.x asks for any release of 3. In a job
+        # that runs a unit what is left has to be the pin itself: an action
+        # that asks for 3.12 gets the newest 3.12 release, which moves, and
+        # the local run provisions exactly the pin. In any other job it may
+        # also be a leading part of the pin ending at a dot, so a pin at
+        # 3.12.3 agrees with 3.12 and a pin at 3.120.0 does not; what that
+        # job runs is listed as not covered whatever it asks for.
         | ($a.version | if . == null then null else sub("^v"; "") | sub("\\.x$"; "") end) as $v
         | if $pin == null then
             "rule 2: \($at): step \($a.n) uses \($a.uses), which installs \($a.tool)\(if $v != null then " " + $v else "" end), and the tools section pins no \($a.tool)"
@@ -319,9 +330,9 @@ def uses_held($at; $ctx; $after):
             "rule 2: \($at): step \($a.n) uses \($a.uses) with no -version key, so the version of \($a.tool) it installs can not be compared with the pin of \($pin.key) at \($pin.value.version)"
           # A version written as an expression has no value in the file to
           # compare.
-          elif ($v | test("\\$\\{\\{") | not)
-               and $pin.value.version != $v and ($pin.value.version | startswith($v + ".") | not) then
-            "rule 2: \($at): step \($a.n) uses \($a.uses), which installs \($a.tool) \($v), and the tools section pins \($pin.key) at \($pin.value.version)"
+          elif ($v | test("\\$\\{\\{") | not) and $pin.value.version != $v
+               and ($runs_unit or ($pin.value.version | startswith($v + ".") | not)) then
+            "rule 2: \($at): step \($a.n) uses \($a.uses), which installs \($a.tool) \($v), and the tools section pins \($pin.key) at \($pin.value.version)\(if $runs_unit and ($pin.value.version | startswith($v + ".")) then ": a job that runs a unit asks for exactly the pin, since \($v) installs whichever release of it is newest" else "" end)"
           else empty end),
        # A local action holds steps of its own, which the reader does not
        # open: what it runs is in no unit.
@@ -399,6 +410,13 @@ def uses_held($at; $ctx; $after):
                  "rule 2: \($at): step \($sa.n) uses \($sa.uses), which installs yq \($f.version), and the tools section pins no yq"
                elif $pin.value.version != $f.version then
                  "rule 2: \($at): step \($sa.n) uses \($sa.uses), which installs yq \($f.version), and the tools section pins yq at \($pin.value.version)"
+               # The action checks its Linux x86-64 download with YQ_SHA256,
+               # and the local run provisions the same file by the pin`s
+               # linux-x86_64 route: the two digests are one.
+               elif ($pin.value.provision["linux-x86_64"].sha256 // null) == null then
+                 "rule 2: \($at): step \($sa.n) uses \($sa.uses), which installs yq checked against the sha256 \($f.sha256 // "it does not name"), and the tools section gives yq no linux-x86_64 download in provision to hold it to"
+               elif $f.sha256 != $pin.value.provision["linux-x86_64"].sha256 then
+                 "rule 2: \($at): step \($sa.n) uses \($sa.uses), which installs the yq download whose sha256 is \($f.sha256 // "not named (no YQ_SHA256 line)"), and the tools section provisions yq on linux-x86_64 from the download whose sha256 is \($pin.value.provision["linux-x86_64"].sha256)"
                else empty end
            else empty end),
           # rust, cargo-cache and koto: each for a unit that declares it in

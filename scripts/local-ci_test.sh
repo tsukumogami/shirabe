@@ -1700,6 +1700,245 @@ if [ "$MAP_BYTES" -gt 262144 ] && [ "$RC" -eq 0 ] && ! has_line "$ERR" 'Argument
     pass "a map of forty units past the argument limit runs every unit and writes the record"
 else fail "a map of $MAP_BYTES bytes: rc $RC [$(tail -n 3 <<<"$OUT")] [$(tail -n 5 <<<"$ERR")]"; fi
 
+echo "--- a pinned tool the host lacks is provisioned"
+# A tool missing on the host, or at another version, is obtained by the
+# pin's route for this machine: here a file:// download of a tar.gz built
+# below, which LOCAL_CI_PROVISION_FILE_URLS lets a test use in place of an
+# https URL. Nothing here touches the network.
+# host_key: the key of this machine's downloads, from uname, as the runner
+# reads it.
+host_key() {
+    local os arch
+    case "$(uname -s)" in Linux) os=linux ;; Darwin) os=darwin ;; *) os=other ;; esac
+    case "$(uname -m)" in x86_64|amd64) arch=x86_64 ;; arm64|aarch64) arch=arm64 ;; *) arch=other ;; esac
+    printf '%s-%s\n' "$os" "$arch"
+}
+HOST_KEY=$(host_key)
+# other_key: a platform key the map can name that is not this machine's.
+if [ "$HOST_KEY" = darwin-x86_64 ]; then OTHER_KEY=linux-x86_64; else OTHER_KEY=darwin-x86_64; fi
+# sha_of <file>
+sha_of() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1" | awk '{ print $1 }'
+    else shasum -a 256 < "$1" | awk '{ print $1 }'; fi
+}
+case "$HOST_KEY" in
+    linux-x86_64|darwin-arm64|darwin-x86_64) PROV_OK=1 ;;
+    *) PROV_OK=0 ;;
+esac
+if [ "$PROV_OK" -eq 0 ]; then
+    echo "SKIP: this machine ($HOST_KEY) has no platform key a provision route can name"
+else
+# The fixture tool: a script printing its version, packed as pkg/bin/faketool
+# in a tar.gz, and the same script on its own for a single-file download.
+PROV_SRC="$WORKDIR/prov-src"
+mkdir -p "$PROV_SRC/pkg/bin" "$PROV_SRC/old/bin" "$PROV_SRC/wrong/pkg/bin"
+printf '#!/bin/sh\necho "faketool 2.0.0"\n' > "$PROV_SRC/pkg/bin/faketool"
+printf '#!/bin/sh\necho "faketool 1.0.0"\n' > "$PROV_SRC/old/bin/faketool"
+printf '#!/bin/sh\necho "faketool 1.5.0"\n' > "$PROV_SRC/wrong/pkg/bin/faketool"
+chmod +x "$PROV_SRC/pkg/bin/faketool" "$PROV_SRC/old/bin/faketool" "$PROV_SRC/wrong/pkg/bin/faketool"
+mkdir -p "$WORKDIR/prov-dl"
+tar -czf "$WORKDIR/prov-dl/faketool.tar.gz" -C "$PROV_SRC" pkg
+tar -czf "$WORKDIR/prov-dl/wrong.tar.gz" -C "$PROV_SRC/wrong" pkg
+PROV_URL="file://$WORKDIR/prov-dl/faketool.tar.gz"
+PROV_SHA=$(sha_of "$WORKDIR/prov-dl/faketool.tar.gz")
+WRONG_SHA=$(sha_of "$WORKDIR/prov-dl/wrong.tar.gz")
+PROV_CACHE="$XDG_CACHE_HOME/shirabe/local-ci/tools/fake-2.0.0-$HOST_KEY"
+
+# prov_fixture <name> <tools json>: a fixture whose unit `one` names the tool
+# `fake` and records which faketool it found and what it printed.
+prov_fixture() {
+    new_fixture "$1" "$TWO_UNITS"
+    jq --argjson tools "$2" '.tools = $tools | .coverage[0].tools = [($tools | keys[0])]' \
+        "$WORK/$MAP" > "$WORK/$MAP.new" && mv "$WORK/$MAP.new" "$WORK/$MAP"
+    cat > "$WORK/ci/one.sh" <<EOF
+#!/usr/bin/env bash
+d="$RECORDS/one"
+mkdir -p "\$d"
+echo 0 > "\$d/argc"
+command -v faketool > "\$d/which"
+faketool --version > "\$d/version"
+printf '%s\n' "\$PATH" > "\$d/path"
+EOF
+    chmod +x "$WORK/ci/one.sh"
+    commit_all "$WORK" "pin a provisioned tool"
+    q "$WORK" push origin main
+}
+# fake_tools <url> <sha256> [<platform key>]: the pin of `fake` at 2.0.0 with
+# a download of the archive for that platform (this machine's by default).
+fake_tools() {
+    jq -n --arg url "$1" --arg sha "$2" --arg key "${3:-$HOST_KEY}" \
+        '{fake: {version: "2.0.0", probe: ["faketool", "--version"],
+                 provision: {($key): {url: $url, sha256: $sha, bin: "pkg/bin"}}}}'
+}
+
+rm -rf "$PROV_CACHE"
+prov_fixture provision "$(fake_tools "$PROV_URL" "$PROV_SHA")"
+rm -rf "$RECORDS"
+# The host carries faketool 1.0.0, off the pin.
+export LOCAL_CI_PROVISION_FILE_URLS=1
+with_path "$PROV_SRC/old/bin:$PATH" "$WORK"
+REC=$(record_of "$OUT")
+if [ "$RC" -eq 0 ] && has_line "$OUT" '^unit one +neutral +passed ' \
+        && [ "$(cat "$RECORDS/one/version" 2>/dev/null)" = "faketool 2.0.0" ]; then
+    pass "a tool at another version on the host is provisioned from its route, and the unit runs with the pinned version"
+else fail "provisioning a tool the host has at another version: rc $RC [$OUT] [$ERR] [$(cat "$RECORDS/one/version" 2>/dev/null)]"; fi
+case "$(cat "$RECORDS/one/which" 2>/dev/null)" in
+    "$PROV_SRC"/*|"") fail "the unit found faketool at [$(cat "$RECORDS/one/which" 2>/dev/null)], not the provisioned copy" ;;
+    *) case "$(cat "$RECORDS/one/path" 2>/dev/null)" in
+           "$(dirname "$(cat "$RECORDS/one/which")")":*) pass "the provisioned tool's directory is first on the unit's search path, ahead of the host's copy" ;;
+           *) fail "the provisioned directory is not first on the unit's PATH: [$(cat "$RECORDS/one/path" 2>/dev/null)]" ;;
+       esac ;;
+esac
+if has_line "$OUT" "^local-ci: tool fake 2\\.0\\.0: provisioned from file://.*faketool\\.tar\\.gz \\(downloaded by this run; .*the host has 1\\.0\\.0\\)$"; then
+    pass "the report says the tool was provisioned, from which URL, and what the host has"
+else fail "the report's tool line: [$OUT]"; fi
+if [ "$(jq -c '.tools.fake | [.source, .found, .host_found, .provisioned_from, .provision_cached]' "$REC" 2>/dev/null)" \
+        = "[\"provisioned\",\"2.0.0\",\"1.0.0\",\"$PROV_URL\",false]" ]; then
+    pass "the record says the tool was provisioned, from which URL, by a download of this run"
+else fail "the record's tools: [$(jq -c '.tools' "$REC" 2>/dev/null)]"; fi
+# shellcheck disable=SC2012 # one named directory, read for its mode
+PROV_MODE=$(LC_ALL=C ls -ld "$PROV_CACHE" 2>/dev/null | cut -c1-10)
+if [ -f "$PROV_CACHE/download" ] && [ "$(sha_of "$PROV_CACHE/download")" = "$PROV_SHA" ] \
+        && [ "$PROV_MODE" = drwx------ ]; then
+    pass "the download is kept in the cache, per tool, version and platform, in a directory of mode 0700"
+else fail "the cache at $PROV_CACHE: [$(ls -la "$PROV_CACHE" 2>&1)]"; fi
+
+echo "--- a second run uses the cached download"
+# The source is gone, so a run that downloaded again would fail.
+mv "$WORKDIR/prov-dl/faketool.tar.gz" "$WORKDIR/prov-dl/faketool.tar.gz.away"
+rm -rf "$RECORDS"
+with_path "$PROV_SRC/old/bin:$PATH" "$WORK"
+REC=$(record_of "$OUT")
+if [ "$RC" -eq 0 ] && has_line "$OUT" '^unit one +neutral +passed ' \
+        && [ "$(cat "$RECORDS/one/version" 2>/dev/null)" = "faketool 2.0.0" ] \
+        && has_line "$OUT" '^local-ci: tool fake 2\.0\.0: provisioned from .*\(a cached download;' \
+        && [ "$(jq -c '.tools.fake.provision_cached' "$REC" 2>/dev/null)" = true ]; then
+    pass "a second run provisions from the cache and downloads nothing"
+else fail "a second run with the source gone: rc $RC [$OUT] [$ERR]"; fi
+
+echo "--- a tampered cached download is refused"
+printf 'x' >> "$PROV_CACHE/download"
+rm -rf "$RECORDS"
+with_path "$PROV_SRC/old/bin:$PATH" "$WORK"
+if [ "$RC" -eq 13 ] && ! ran one \
+        && has_line "$OUT" '^unit one +neutral +not-run +0s +tool fake: pinned 2\.0\.0, found 1\.0\.0, and it could not be provisioned: the cached download .* has the sha256 digest [0-9a-f]{64}, and the map pins [0-9a-f]{64}: it is refused'; then
+    pass "a cached download that no longer matches its sha256 is refused, and the unit is not run"
+else fail "a tampered cache: rc $RC [$OUT] [$ERR]"; fi
+mv "$WORKDIR/prov-dl/faketool.tar.gz.away" "$WORKDIR/prov-dl/faketool.tar.gz"
+rm -rf "$PROV_CACHE"
+
+echo "--- a download whose digest differs from the pin"
+prov_fixture provbad "$(fake_tools "$PROV_URL" "$(printf '%064d' 0)")"
+rm -rf "$RECORDS"
+with_path "$PROV_SRC/old/bin:$PATH" "$WORK"
+if [ "$RC" -eq 13 ] && ! ran one \
+        && has_line "$OUT" "^unit one +neutral +not-run +0s +tool fake: pinned 2\\.0\\.0, found 1\\.0\\.0, and it could not be provisioned: the download of file://.* has the sha256 digest $PROV_SHA, and the map pins $(printf '%064d' 0)\$" \
+        && [ ! -e "$PROV_CACHE/download" ]; then
+    pass "a download whose sha256 differs from the pin leaves the unit not run, names both digests, and is not kept"
+else fail "a bad digest: rc $RC [$OUT] [$ERR]"; fi
+
+echo "--- a provisioned copy that prints another version"
+rm -rf "$PROV_CACHE"
+prov_fixture provwrong "$(fake_tools "file://$WORKDIR/prov-dl/wrong.tar.gz" "$WRONG_SHA")"
+rm -rf "$RECORDS"
+with_path "$PROV_SRC/old/bin:$PATH" "$WORK"
+if [ "$RC" -eq 13 ] && ! ran one \
+        && has_line "$OUT" '^unit one +neutral +not-run +0s +tool fake: pinned 2\.0\.0, found 1\.0\.0, and it could not be provisioned: the copy provisioned from file://.*wrong\.tar\.gz answers 1\.5\.0$'; then
+    pass "a provisioned copy whose probe prints another version than the pin leaves the unit not run"
+else fail "a provisioned copy off the pin: rc $RC [$OUT] [$ERR]"; fi
+rm -rf "$PROV_CACHE"
+
+echo "--- no download for this platform"
+prov_fixture provother "$(fake_tools "$PROV_URL" "$PROV_SHA" "$OTHER_KEY")"
+rm -rf "$RECORDS"
+with_path "$PROV_SRC/old/bin:$PATH" "$WORK"
+if [ "$RC" -eq 13 ] && ! ran one \
+        && has_line "$OUT" "^unit one +neutral +not-run +0s +tool fake: pinned 2\\.0\\.0, found 1\\.0\\.0, and it could not be provisioned: the map gives it no download for $HOST_KEY\$" \
+        && [ ! -e "$PROV_CACHE" ]; then
+    pass "a tool whose route has no download for this platform leaves the unit not run, saying so"
+else fail "no download for this platform: rc $RC [$OUT] [$ERR]"; fi
+
+echo "--- an https route is required outside tests"
+unset LOCAL_CI_PROVISION_FILE_URLS
+rm -rf "$RECORDS"
+with_path "$PROV_SRC/old/bin:$PATH" "$WORK"
+if [ "$RC" -eq 2 ] && ! ran one && has_line "$ERR" 'tool fake: provision\.[a-z0-9_-]+\.url is not an https URL'; then
+    pass "a file:// route is refused when LOCAL_CI_PROVISION_FILE_URLS is not set"
+else fail "a file:// route without the test override: rc $RC [$OUT] [$ERR]"; fi
+export LOCAL_CI_PROVISION_FILE_URLS=1
+
+echo "--- a route the tested commit adds is not used"
+# The default branch pins fake with no route; the tested commit adds one. A
+# route picks the binary that answers for the pin, so it is read from the
+# default branch alone: the unit is not run, as before routes, and nothing is
+# downloaded.
+rm -rf "$PROV_CACHE"
+new_fixture provcommit "$TWO_UNITS"
+jq '.tools = {fake: {version: "2.0.0", probe: ["faketool", "--version"]}} | .coverage[0].tools = ["fake"]' \
+    "$WORK/$MAP" > "$WORK/$MAP.new" && mv "$WORK/$MAP.new" "$WORK/$MAP"
+commit_all "$WORK" "pin fake with no route"
+q "$WORK" push origin main
+jq --argjson tools "$(fake_tools "$PROV_URL" "$PROV_SHA")" '.tools = $tools' \
+    "$WORK/$MAP" > "$WORK/$MAP.new" && mv "$WORK/$MAP.new" "$WORK/$MAP"
+commit_all "$WORK" "add a provision route for fake"
+COMMIT_ID=$(git -C "$WORK" rev-parse HEAD)
+rm -rf "$RECORDS"
+WAS_PATH=$PATH
+PATH="$PROV_SRC/old/bin:$PATH"
+run_ci "$WORK" --commit "$COMMIT_ID" --unpushed
+PATH=$WAS_PATH
+REC=$(record_of "$OUT")
+if [ "$RC" -eq 13 ] && ! ran one \
+        && has_line "$OUT" '^unit one +neutral +not-run +0s +tool fake: pinned 2\.0\.0, found 1\.0\.0$' \
+        && has_line "$OUT" '^local-ci: tool fake 2\.0\.0: the host has 1\.0\.0, and the map gives it no provision route$' \
+        && [ ! -e "$PROV_CACHE" ] \
+        && [ "$(jq -c '.tools.fake | [.source, .provisioned_from]' "$REC" 2>/dev/null)" = '[null,null]' ]; then
+    pass "a provision route only the tested commit adds is not used: the unit is not run and nothing is downloaded"
+else fail "a route the tested commit adds: rc $RC [$OUT] [$ERR]"; fi
+
+echo "--- a rustup route"
+# rustc is provisioned by `rustup toolchain install <version> --profile
+# minimal`. LOCAL_CI_RUSTUP stands in for the rustup the runner would look
+# for, so no real rustup, and no network, is reached.
+RUSTUP_DIR="$WORKDIR/fake-rustup"
+mkdir -p "$RUSTUP_DIR"
+cat > "$RUSTUP_DIR/rustup" <<EOF
+#!/bin/sh
+[ "\$*" = "toolchain install 9.9.9 --profile minimal" ] || exit 3
+touch "$RUSTUP_DIR/installed"
+EOF
+cat > "$RUSTUP_DIR/fakerustc" <<EOF
+#!/bin/sh
+[ -f "$RUSTUP_DIR/installed" ] || { echo "error: toolchain '9.9.9' is not installed" >&2; exit 1; }
+echo "rustc 9.9.9 (fake)"
+EOF
+chmod +x "$RUSTUP_DIR/rustup" "$RUSTUP_DIR/fakerustc"
+RUSTC_TOOLS='{"rustc": {"version": "9.9.9", "probe": ["fakerustc", "+9.9.9", "--version"], "provision": {"rustup": {"toolchain": "9.9.9"}}}}'
+new_fixture rustup "$TWO_UNITS"
+jq --argjson tools "$RUSTC_TOOLS" '.tools = $tools | .coverage[0].tools = ["rustc"]' \
+    "$WORK/$MAP" > "$WORK/$MAP.new" && mv "$WORK/$MAP.new" "$WORK/$MAP"
+commit_all "$WORK" "pin rustc with a rustup route"
+q "$WORK" push origin main
+rm -rf "$RECORDS"
+LOCAL_CI_RUSTUP=/nonexistent/rustup
+export LOCAL_CI_RUSTUP
+run_ci "$WORK"
+if [ "$RC" -eq 13 ] && ! ran one \
+        && has_line "$OUT" '^unit one +neutral +not-run +0s +tool rustc: pinned 9\.9\.9, found none \(.*\), and it could not be provisioned: its route is rustup, and no rustup is on the unit.s search path or in CARGO_HOME/bin$'; then
+    pass "a rustc unit whose toolchain is missing is not run when there is no rustup"
+else fail "a rustup route with no rustup: rc $RC [$OUT] [$ERR]"; fi
+rm -rf "$RECORDS"
+LOCAL_CI_RUSTUP="$RUSTUP_DIR/rustup"
+run_ci "$WORK"
+REC=$(record_of "$OUT")
+if [ "$RC" -eq 0 ] && has_line "$OUT" '^unit one +neutral +passed ' && [ -f "$RUSTUP_DIR/installed" ] \
+        && [ "$(jq -c '.tools.rustc | [.source, .provisioned_from]' "$REC" 2>/dev/null)" = "[\"provisioned\",\"$RUSTUP_DIR/rustup toolchain install 9.9.9 --profile minimal\"]" ]; then
+    pass "a rustc unit runs once rustup installs the pinned toolchain, and the record says so"
+else fail "a rustup route with rustup: rc $RC [$OUT] [$ERR]"; fi
+unset LOCAL_CI_RUSTUP
+unset LOCAL_CI_PROVISION_FILE_URLS
+fi
+
 echo "--- the runner's own shape"
 HELP=$("$RUNNER" --help 2>&1)
 RC=$?
