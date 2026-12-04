@@ -305,8 +305,8 @@ fi
 
 # --- the contract job's releases ------------------------------------------------
 
-# The build-and-test job runs the koto contract suite against real koto
-# releases (the koto-contract entry of scripts/ci/build-and-test.list), and
+# The build-and-test-hosted job runs the koto contract suite against real koto
+# releases (the koto-contract entry of scripts/ci/build-and-test-hosted.list), and
 # the suite opens a session with every release in the job's KOTO_RELEASES
 # through `skill-session.sh open`, which refuses a koto below the minimum
 # (failed=koto_below_floor) before any case runs. That entry runs only when

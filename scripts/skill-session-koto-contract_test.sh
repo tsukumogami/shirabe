@@ -7,7 +7,7 @@
 #
 # Usage: bash scripts/skill-session-koto-contract_test.sh
 #
-# The build-and-test job provisions the releases, and scripts/ci/koto-contract.sh
+# The build-and-test-hosted job provisions the releases, and scripts/ci/koto-contract.sh
 # starts a MinIO bucket on 127.0.0.1 and runs this. Run by hand, it skips
 # unless every input below is set.
 #

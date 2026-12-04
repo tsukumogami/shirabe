@@ -795,6 +795,29 @@ then be cleaned up, which koto refuses while it is open.
 Output: `{"v":1,"identity","in","outcome":"withdrawn","entry","reason"}`,
 `entry` being `<session>:<id>` of the withdrawal.
 
+### When the owner decides outside the prompt
+
+The owner sometimes settles a question in a message rather than at its
+prompt, and the session that raised it acts on what they said. The question
+is still open in koto, so `shirabe question pending --person owner` keeps
+listing it as waiting on them. `settle --owner-note` can't close it, since a
+question waiting on a person refuses one, and that's deliberate: a relayed
+claim must never read as the owner's answer.
+
+Withdraw the question in the same turn the session acts, with a reason that
+cites where the claim is recorded. The withdrawal is decided by the session
+and chooses no option, so `precedent` never counts it. A coordinator does
+this in one call: `state-stored-set.sh --standing <kind> ... --covers
+<identity>` writes the claim as a Standing row and then withdraws the
+question with a reason naming the row, who relayed the word and the record.
+For the owner reading `/shirabe:pending`, the question leaves the list once
+the session has acted, and its history shows why.
+
+Until the relayed-intent settlement kind from the fleet pending-scope work
+lands, a relayed owner decision is recorded as the Standing row, and the
+withdrawal's reason cites it. The row says whose word it was and who carried
+it. A later answer from the owner still decides the matter.
+
 ## `shirabe question provisional`
 
 ```text
