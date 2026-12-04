@@ -19,7 +19,8 @@
 //!   question. A `--basis` naming an owner answer must be one koto's
 //!   precedent read lists in the session's chain, verified; any other basis
 //!   is only shape-checked. A question whose history holds a ground reserved
-//!   for the owner, recorded by the session or one below it, is refused: it
+//!   for the owner, recorded by the session or one below it on the
+//!   raiser's or addressee's dispatch chain, is refused: it
 //!   is passed up, not settled. A ground nobody recorded can't be checked.
 //! - `seen` marks an owner's answer given at or below the session as read:
 //!   one `judgment` whose basis names the answer. The answer is not changed,
@@ -344,42 +345,85 @@ pub fn relayed_text(chosen: &str, note: &str) -> String {
 /// gives up; a real chain is a handful deep, and a loop never ends otherwise.
 const MAX_CHAIN: usize = 64;
 
+/// Where a dispatch walk stood: how many origins it read, and the session
+/// whose origin it was reading when a koto call failed.
+#[derive(Default)]
+struct Walked {
+    reads: usize,
+    at: String,
+}
+
 /// Whether `s` is `session` or a session dispatched under it, by following
 /// `koto session origin` up from `s`. A session koto does not hold is not
-/// below anything; any other koto failure is an error.
+/// below anything; any other koto failure is an error. Every session the
+/// walk passes is cached with the verdict, so a later walk that meets one
+/// stops there instead of reading the rest of the chain again.
 fn at_or_below(
     s: &str,
     session: &str,
     cache: &mut BTreeMap<String, bool>,
 ) -> Result<bool, Failure> {
-    if let Some(v) = cache.get(s) {
-        return Ok(*v);
-    }
+    walk_up(s, session, cache, &mut Walked::default()).map_err(Failure::from)
+}
+
+fn walk_up(
+    s: &str,
+    session: &str,
+    cache: &mut BTreeMap<String, bool>,
+    walked: &mut Walked,
+) -> Result<bool, koto::Refused> {
+    let mut path: Vec<String> = Vec::new();
     let mut cur = s.to_string();
-    let mut found = false;
+    let mut verdict: Option<bool> = None;
     for _ in 0..MAX_CHAIN {
+        if let Some(v) = cache.get(&cur) {
+            verdict = Some(*v);
+            break;
+        }
+        path.push(cur.clone());
         if cur == session {
-            found = true;
+            verdict = Some(true);
             break;
         }
         if !name_ok(&cur) {
+            verdict = Some(false);
             break;
         }
+        walked.at = cur.clone();
         let o = match koto::run(&["session", "origin", "--", &cur]) {
             Ok(o) => o,
-            Err(r) if r.not_found() => break,
-            Err(r) => return Err(r.into()),
+            Err(r) if r.not_found() => {
+                verdict = Some(false);
+                break;
+            }
+            Err(r) => return Err(r),
         };
+        walked.reads += 1;
         if o.pointer("/origin/state").and_then(Value::as_str) != Some("dispatched") {
+            verdict = Some(false);
             break;
         }
         match o.pointer("/origin/dispatcher").and_then(Value::as_str) {
             Some(d) if !d.is_empty() => cur = d.to_string(),
-            _ => break,
+            _ => {
+                verdict = Some(false);
+                break;
+            }
         }
     }
-    cache.insert(s.to_string(), found);
-    Ok(found)
+    match verdict {
+        Some(v) => {
+            for p in path {
+                cache.insert(p, v);
+            }
+            Ok(v)
+        }
+        // Cut off at MAX_CHAIN: only the session asked about is known.
+        None => {
+            cache.insert(s.to_string(), false);
+            Ok(false)
+        }
+    }
 }
 
 /// Whether an owner answer koto's precedent read lists for `session`'s chain
@@ -412,14 +456,71 @@ pub(crate) fn reached_from_below(
     at_or_below(&raiser, session, cache)
 }
 
+/// The sessions at or below `session` that may have recorded something
+/// about `h`'s question: the session itself and those on the dispatch
+/// chains of the question's raiser and its addressee, read up to `session`.
+/// Those are the only sessions a question passes through on its way up to
+/// `session`, so the walk reads only their chains, never the chain of every
+/// session that left an entry in the history; a long-running run holds many
+/// of those, and one walk per entry did not finish within the read budget.
+///
+/// A koto call that fails stops the walk, and a timeout comes back carrying
+/// where: the session it was reading, how many origins it had read, and how
+/// many chains were still to walk.
+fn on_question_chains(h: &History, session: &str) -> Result<BTreeMap<String, bool>, Failure> {
+    let raiser = h.raiser();
+    let addressee = addressee_of(h);
+    let addressee = addressee
+        .strip_prefix("session:")
+        .or_else(|| addressee.strip_prefix("anchor:"))
+        .unwrap_or("");
+    let mut starts: Vec<&str> = Vec::new();
+    for s in [raiser.as_str(), addressee] {
+        if !s.is_empty() && s != session && !starts.contains(&s) {
+            starts.push(s);
+        }
+    }
+    let mut cache = BTreeMap::new();
+    cache.insert(session.to_string(), true);
+    let mut walked = Walked::default();
+    for (n, s) in starts.iter().enumerate() {
+        if let Err(r) = walk_up(s, session, &mut cache, &mut walked) {
+            if !r.timed_out() {
+                return Err(r.into());
+            }
+            let left = starts.len() - n;
+            let mut f = Failure::from(r);
+            f.message = format!(
+                "{} The addressee check walks only the dispatch chains of the question's raiser and addressee up to {session}; it read {} origins and stopped on {}, with {left} of its {} chains still to walk.",
+                f.message.trim_end_matches('.').to_string() + ".",
+                walked.reads,
+                walked.at,
+                starts.len()
+            );
+            return Err(f.with(
+                "walk",
+                json!({
+                    "stopped_on": walked.at,
+                    "walked": walked.reads,
+                    "left": left,
+                    "chains": starts.len(),
+                }),
+            ));
+        }
+    }
+    Ok(cache)
+}
+
 /// A ground that reserves `h`'s question for the owner, recorded by
-/// `session` or a session below it: the `ground: <g>` part of the reason of
-/// an attempt tied to the question or of a pass-up of it, read with
+/// `session` or a session below it on the question's chains
+/// (`on_question_chains`): the `ground: <g>` part of the reason of an
+/// attempt tied to the question or of a pass-up of it, read with
 /// `koto decisions show`. Returns the ground and the entry (`<s>:<id>`). An
 /// attempt koto lists as reversed or refused, and a pass-up it does not
-/// count, are skipped; one whose standing koto does not print counts.
+/// count, are skipped; one whose standing koto does not print counts. An
+/// entry by a session off those chains is skipped without a koto read.
 fn reserved_ground(h: &History, session: &str) -> Result<Option<(String, String)>, Failure> {
-    let mut cache = BTreeMap::new();
+    let chains = on_question_chains(h, session)?;
     for e in h.entries() {
         let entry = e.get("entry").and_then(Value::as_str);
         let counts = match entry {
@@ -439,7 +540,7 @@ fn reserved_ground(h: &History, session: &str) -> Result<Option<(String, String)
         ) else {
             continue;
         };
-        if !name_ok(es) || !decision_id_ok(id) || !at_or_below(es, session, &mut cache)? {
+        if !name_ok(es) || !decision_id_ok(id) || chains.get(es) != Some(&true) {
             continue;
         }
         let shown = koto::run(&["decisions", "show", "--", es, id])?;
