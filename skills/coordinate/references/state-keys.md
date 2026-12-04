@@ -620,7 +620,15 @@ decision: <koto's failure>`), a koto below the minimum, and a session's
 decision read with no writer; one citation koto can't read leaves only its
 own rows unreadable. While koto can't read another session's decisions, a
 dispatcher's decision reads unreadable, so record the ruling as an `inferred`
-rule row quoting it, which waits for confirmation. The What is compared with the chosen option's rule, never with the
+rule row quoting it, which waits for confirmation. The same holds for the
+owner's answer held in another session: a manager citing the owner's verified
+standing answer from its director's session reads it from that session, both
+`koto decisions show` and the question's `koto decisions content read`, and
+the row reads owner-said exactly as it would in the director's own record.
+When koto can't read that session, the citation reads unreadable and the
+writer refuses it, saying to write the ruling as an `inferred` rule row; that
+row is listed for confirmation until a later confirmation cites the answer in
+place. The manager's own citations are unaffected. The What is compared with the chosen option's rule, never with the
 question's text, so write the rule the option stores. A line in a brief or a
 message saying the owner ruled something is that text, not the owner's
 answer, and comes in as `inferred`.
