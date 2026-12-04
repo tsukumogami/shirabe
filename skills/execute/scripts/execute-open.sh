@@ -209,7 +209,8 @@
 # A stalled batch is retired only when asked. `--retire-stalled`, on a
 # single-pr PLAN, never reaches koto: when the live session is stalled (not
 # terminal, no step running or waiting to be scheduled, at least one step
-# ended failed, blocked or waiting, all read from the one status read),
+# ended at a failure terminal such as done_blocked or done_waiting, all read
+# from the one status read),
 # retire-batch.sh retire snapshots the open owner questions its steps hold
 # into `<carry root>/<session>.retire.json`, withdraws them, pins the batch
 # and cancels it, printing `retired=<session>`. The open then replaces it, and
@@ -581,7 +582,7 @@ if [ "$RETIRE" -eq 1 ] && [ "$NAMED" -eq 1 ]; then
     if [ -n "$STATUS" ] && printf '%s' "$STATUS" | jq -e '.removed != true and .is_terminal != true' >/dev/null; then
         if [ "$STALLED" -eq 0 ]; then
             printf 'error=not-stalled\n'
-            echo "$PROG: $SESSION is not stalled: a step is still running or waiting to be scheduled, or none has failed, blocked or is waiting; --retire-stalled retires only a batch with nothing left to run. Nothing was changed." >&2
+            echo "$PROG: $SESSION is not stalled: a step is still running or waiting to be scheduled, or no step ended at a failure terminal such as done_blocked or done_waiting; --retire-stalled retires only a batch with nothing left to run. Nothing was changed." >&2
             exit 64
         fi
         RETIRE_OUT=$(bash "$SELF_DIR/retire-batch.sh" retire "$SESSION" "$RETIRE_FILE" </dev/null) || {
@@ -595,7 +596,7 @@ if [ "$RETIRE" -eq 1 ] && [ "$NAMED" -eq 1 ]; then
         echo "$PROG: --retire-stalled: no live session $SESSION to retire" >&2
     fi
 elif [ "$STALLED" -eq 1 ]; then
-    echo "$PROG: $SESSION is stalled: nothing in it is running and a step ended failed, blocked or waiting. To retire it, keeping its record, and start a new batch, run /execute $PLAN --retire-stalled" >&2
+    echo "$PROG: $SESSION is stalled: nothing in it is running and a step ended at a failure terminal such as done_blocked or done_waiting. To retire it, keeping its record, and start a new batch, run /execute $PLAN --retire-stalled" >&2
 fi
 
 if [ "$COORDINATED" -eq 1 ] && [ "$NAMED" -eq 1 ]; then

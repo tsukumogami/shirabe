@@ -82,7 +82,7 @@ write_file() {
 # snapshot <session> <file>: the open owner questions of the batch and its
 # steps, merged into <file>.
 snapshot() {
-    local run="$1" file="$2" open parked prior ids q raiser need steps content entry out
+    local run="$1" file="$2" open parked prior ids q raiser need steps content entry out s
     open=$(koto decisions open --person owner) || fail "could not list the owner's open questions"
     parked=$(pk_parked "$run") || fail "could not read $run's parked steps"
     prior='{"questions": []}'
@@ -137,7 +137,7 @@ do_retire() {
 }
 
 do_carry() {
-    local run="$1" file="$2" moved="${3:-}" dir q need content_file att aid raised new s n
+    local run="$1" file="$2" moved="${3:-}" dir q need content_file att aid raised new s n rc
     [ -f "$file" ] || fail "no snapshot to carry into $run"
     jq -e '.questions | type == "array"' "$file" > /dev/null || fail "the snapshot for $run is not readable"
     if [ -n "$moved" ]; then

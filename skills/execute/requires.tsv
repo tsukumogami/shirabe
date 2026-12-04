@@ -184,8 +184,8 @@ koto	decisions open	--person	always
 koto	session pin	--reason	always
 koto	cancel	-	always
 shirabe	question precedent	--in,--label	always
-shirabe	question attempt	--in,--state,--result,--basis	always
-shirabe	question raise	--in,--attempt,--state,--to	always
+shirabe	question attempt	--in,--state,--result,--basis,--what	always
+shirabe	question raise	--in,--attempt,--state,--to,--content	always
 shirabe	question withdraw	--in,--reason	always
 shirabe	validate	--lifecycle-chain,--format,--mode,--allow-untracked-acs,--pr-body,--pr-title,--writing-style,--visibility	always
 shirabe	finalize-chain	-	always
