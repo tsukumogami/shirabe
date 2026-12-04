@@ -2297,7 +2297,7 @@ runs() {
     done
 }
 # line_of <label>: the summary line that starts with the label and a space.
-line_of() { printf '%s\n' "$OUT" | awk -v l="$1" '$1 == l' | head -n 1; }
+line_of() { awk -v l="$1" '$1 == l { print; exit }' <<<"$OUT"; }
 summ() {
     # shellcheck disable=SC2086
     rq --summary $NAMES "$@"
