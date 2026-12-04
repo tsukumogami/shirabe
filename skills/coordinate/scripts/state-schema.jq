@@ -630,7 +630,7 @@ def check_srow($sec; $private):
           else . end)
        elif .on != "" or .until != "" then refuse("standing.\(.standing): only a pause, a go-ahead or an assignment has an On, and only a pause an Until")
        else . end)
-      # The Source, on any kind that has one, in one of its five forms and
+      # The Source, on any kind that has one, in one of its six forms and
       # naming no repository the host can't show; a blank one is left out of
       # the normal form, so a row written before the column reads as written.
       | (if .source == "" then del(.source)

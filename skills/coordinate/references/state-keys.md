@@ -532,6 +532,10 @@ inferred [brief <label> sha256:<64 hex>]   your own reading, with the brief you 
 decision <session> <12-digit id>           the owner's answer choosing an option that sets a standing rule, or a dispatcher's decision
 ```
 
+The schema reads a sixth form, `imported <owner/repo>#<n>`, which only the
+legacy importer writes, on a rule row it moved from that GitHub record; it
+reads as inferred and unconfirmed, and `--source` refuses it (64).
+
 A path is relative, with no `.` or `..` segment and no leading `-`; a commit
 is 40 hex. A rule takes no `--on` or `--until` (64), and `--owner` or
 `--relayed-by` on one is refused (65), since its Source says who said it. The
@@ -1026,7 +1030,9 @@ checks it;
 `rs_record_api` is the land check's and the merge's read under their deadline;
 `rs_facts` gives one holding's repository, pull request, branch, verified head,
 holds and pauses. The find writes `coord/source.json` reading `session`, which
-a later start's resume reads.
+a later start's resume reads. The legacy import writes it too, with
+`imported: true`, just before `record/meta`, so a start before the imported
+run's first find carries it; that find overwrites it.
 
 The record's sections live in the run's own session, under `record/`:
 `record/meta` (the scope, the written time, a pending mark a write sets
