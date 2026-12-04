@@ -127,7 +127,7 @@ jobs:
         if: steps.signoff.outputs.all_signed_off != 'true'
         run: |
           set -euo pipefail
-          cargo build --release --locked
+          cargo build --release
           dir="$RUNNER_TEMP/shirabe-bin"
           mkdir -p "$dir"
           install -m 0755 target/release/shirabe "$dir/shirabe"
