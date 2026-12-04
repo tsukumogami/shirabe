@@ -89,7 +89,7 @@ guide.role-refused	--role-change-by <name> with --role-change-source dispatcher|
 guide.role-refused	Without them a continuation keeps its recorded role.
 guide.role-changed	role_changed_from=: an intervention from above replaced the recorded role. Keep the role= line: record_open, predecessor_carry and the reconcile's no-role gap read it from there.
 guide.role-unwritten	warning=role-change-unwritten: the carry stands under the role role= names, and the run goes on as it until the same start runs again.
-guide.dispatched-self	A successor's brief names its predecessor in --dispatched-by, which is accepted only when the start takes that run over. A carry links the new run to the run it carried itself.
+guide.dispatched-self	A successor's brief names its predecessor in --dispatched-by, which is accepted only when the start takes that run over. A carry joins the new run to the run it carried itself.
 guide.store-unsupported	Nothing was opened. The record lives in the run's koto session, so no start goes on without these features, and no local file stands in for them.
 guide.rules-unrecorded	warning=rules-unrecorded: the start goes on, and nothing is written by hand: only the opener and state-open.sh write the rules rows.
 guide.brief	--brief names the brief this start was dispatched with. A refused one was not read past its checks, and nothing was opened: start again with the absolute path of the brief file itself, as its opener line gives it.

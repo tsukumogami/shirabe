@@ -612,11 +612,41 @@ if role_run tk-s "[$(trow role director),$(trow reports-to "the human"),$(trow c
     TSB=$(line session)
     eq "10: a successor's brief (--dispatched-by naming the predecessor) takes it over" "0 continued $TS director" "$ORC $(line outcome) $(line predecessor) $(line role)"
     eq "10:   ... the successor's Run role row reading director" director "$(koto context get "$TSB" record/run | jq -r '.[] | select(.key == "role") | .value')"
-    eq "10:   ... and its dispatched-by link naming the predecessor" "koto/links/dispatched-by/$TS" "$(koto context list "$TSB" --prefix koto/links/dispatched-by/ | jq -r '.[]')"
+    eq "10:   ... holding no dispatched-by link: its predecessor isn't its route, and it had none" "" "$(koto context list "$TSB" --prefix koto/links/dispatched-by/ | jq -r '.[]')"
+    eq "10:   ... joined to the predecessor through chain/parent" "$TS" "$(koto context get "$TSB" chain/parent)"
+    eq "10:   ... and coord/predecessor" "$TS" "$(koto context get "$TSB" coord/predecessor)"
+    eq "10:   ... so koto's session origin names no dispatcher, and a question passes up to the owner" "" "$(koto session origin "$TSB" 2>/dev/null | jq -r '.origin.dispatcher // empty')"
     topen tk-s "$B_ID" '["--role","director"]' --dispatched-by "$TSB"
     eq "10: a resume whose --dispatched-by names the resumed run still exits 64" 64 "$ORC"
     topen tk-s "$B_ID" '["--role","director"]' --dispatched-by "$TS"
     eq "10: ... and one naming the predecessor, which the start resumes past, is a plain resume" "0 resumed $TSB" "$ORC $(line outcome) $(line session)"
+fi
+# The route after a succession: a run dispatched by a reviewer outside its
+# chain (lane-reviewer, linked as its opener's --dispatched-by links it), taken
+# over by a successor's brief and that successor taken over in turn. Each
+# successor holds one dispatched-by link, the reviewer, so koto's origin, the
+# default addressee of `shirabe question raise` and koto's readdress all
+# reach the reviewer, not a predecessor; each is joined to the run before it
+# through chain/parent, so koto keeps it while that run's hierarchy is alive.
+if role_run tk-r "[$(trow role director),$(trow reports-to "the human"),$(trow coordinator coord-test)]"; then
+    TR=$R
+    koto session link "$TR" --dispatched-by lane-reviewer > /dev/null 2>&1
+    topen tk-r "$B_ID" '["--role","director"]' --dispatched-by "$TR"
+    TRB=$(line session)
+    eq "10: a successor's brief takes over a reviewer-dispatched run" "0 continued $TR" "$ORC $(line outcome) $(line predecessor)"
+    eq "10:   ... the successor's one dispatched-by link is the reviewer" "koto/links/dispatched-by/lane-reviewer" "$(koto context list "$TRB" --prefix koto/links/dispatched-by/ | jq -r '.[]')"
+    eq "10:   ... koto's origin names the reviewer" lane-reviewer "$(koto session origin "$TRB" 2>/dev/null | jq -r '.origin.dispatcher // empty')"
+    eq "10:   ... joined to the run it took over" "$TR" "$(koto context get "$TRB" chain/parent)"
+    topen tk-r "$C_ID" '["--role","director"]' --dispatched-by "$TRB"
+    TRC=$(line session)
+    eq "10: a takeover of the takeover" "0 continued $TRB" "$ORC $(line outcome) $(line predecessor)"
+    eq "10:   ... still holds one dispatched-by link, the reviewer" "koto/links/dispatched-by/lane-reviewer" "$(koto context list "$TRC" --prefix koto/links/dispatched-by/ | jq -r '.[]')"
+    eq "10:   ... koto's origin and a raise with no --to address the run's current reviewer, not the predecessor or the owner" lane-reviewer "$(koto session origin "$TRC" 2>/dev/null | jq -r '.origin.dispatcher // empty')"
+    eq "10:   ... joined to the run it took over" "$TRB" "$(koto context get "$TRC" chain/parent)"
+    (cd "$WD" && koto session hierarchy "$TRC") > "$T/hier" 2>&1
+    grep -q "chain/parent names $TRB" "$T/hier" && ok "10:   ... koto's hierarchy keeps it joined through chain/parent" \
+        || bad "10:   ... koto's hierarchy keeps it joined through chain/parent" "$(head -c 600 "$T/hier")"
+    eq "10:   ... state-read.sh --predecessors names the run it took over" "$TRB" "$(cd "$WD" && bash "$PS/state-read.sh" --predecessors --session "$TRC" 2>/dev/null)"
 fi
 
 # ---- 11. a coordinator's brief, rendered and opened end to end ---------------

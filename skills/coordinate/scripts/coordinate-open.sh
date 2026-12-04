@@ -267,25 +267,34 @@
 # opener runs
 # `koto session link <run> --dispatched-by <name>`, which writes the link into
 # the run's own session, so koto keeps the run while its dispatcher's
-# hierarchy is alive. A failed link is run once more; a second failure prints
+# hierarchy is alive. That link is the run's route, the session a question it
+# passes up goes to, and a run holds at most one (link_route, below): a <name>
+# that is a run of this scope (a successor's brief names the run it
+# continues) is not linked, the run being joined to it instead, and a run
+# taking over or carrying another with no route of its own given takes the
+# earlier run's route. A resumed run already routed elsewhere keeps its route,
+# said on stderr. A failed link is run once more; a second failure prints
 # `warning=link-failed dispatched_by=<name>` after session=<name>, records the
 # same two facts in the run's key session/link-warning, and leaves the exit
 # code as it was: the run goes on, only outside the dispatcher's hierarchy.
 # The retry, warning and record are scripts/lib/dispatch-link.sh's. Without the
-# flag no link is written for a dispatcher. On a takeover, a --dispatched-by
+# flag a fresh run gets no link, and a carried or taken-over one takes the
+# earlier run's route, if it has one. Two links are never kept: koto's
+# session origin reads the earliest and decisions readdress the first by
+# name, so with two they can disagree on where a question goes. On a takeover, a --dispatched-by
 # naming the run in the carried record's Run `successor` row's Set by (the
 # successor that run dispatched with dispatch-worker.sh --successor) also
 # clears that row, in the step that writes the coordinator and role rows; any
 # other takeover keeps it.
 #
 # A carried run (a recycled coordinator: a new run holding an earlier run's
-# record) is linked the same way to the run it carried, with
-# `--dispatched-by <the earlier run>` written in the new run's session, with
-# the same retry and warning. That link is written as soon as the carry lands,
-# so its warning (`warning=link-failed dispatched_by=<the earlier run>`)
-# prints right after carried=, before session= and any --dispatched-by link.
-# The order matters only for reading the output; the session/link-warning key
-# keeps one line per dispatcher either way (dispatch-link.sh).
+# record), a takeover's new run, and a new run whose --dispatched-by names a
+# run of this scope are joined to the earlier run, not linked to it: the new
+# run's chain/parent names it, which koto's retention counts as a hierarchy
+# join, and coord/predecessor names it for this skill's readers. A carry
+# writes both as soon as it lands; a write that fails twice is said on stderr
+# and the run goes on. Runs opened before the join held the earlier run as a
+# dispatched-by link, and the readers still accept that link.
 #
 # --brief <path> names the brief file a dispatched start was given
 # (render-brief.sh puts it on the brief's opener line). It is checked before
@@ -409,10 +418,86 @@ not_self() {
     [ "$HAVE_DISPATCHER" -eq 0 ] || [ "$DISPATCHER" != "$1" ] \
         || usage "--dispatched-by names $1 itself; a run is not its own dispatcher"
 }
-# link_dispatcher <run>: record the dispatcher in the run's own session. A
-# failed link has printed its warning and recorded it; the run stands.
-link_dispatcher() {
-    [ "$HAVE_DISPATCHER" -eq 0 ] || dl_link "$KOTO" "$1" "$DISPATCHER" || true
+# The route and the join. A run holds at most one dispatched-by link, its
+# route: the session a question it passes up goes to (`koto session origin`,
+# `shirabe question raise` with no --to, and koto's readdress all read it).
+# The run it continues or carried, a run of its own scope, is never its
+# route; that run is joined to it another way (join_pred), so koto keeps
+# the run while the earlier one's hierarchy is alive.
+#
+# own_run <name>: whether <name> is a run of this scope,
+# coordinate-<slug>-<stamp>.
+own_run() { [[ $1 =~ ^coordinate-${SLUG}-[0-9]{8}T[0-9]{6}Z$ ]]; }
+# route_of <run>: the route <run> holds, "" for none: its first dispatched-by
+# link naming no run of this scope. A run with none is read through the run
+# before it (a run opened before routes were kept apart held its
+# predecessor as a dispatched-by link, so that link is followed first, then
+# coord/predecessor, then koto's continues relation (pred_of)), at most 32
+# runs back. The cap only bounds a cycle in a damaged record; a walk that
+# reaches it finds no route, and the run passes up to the owner.
+route_of() {
+    local run=$1 hops=0 n next names
+    while [ -n "$run" ] && [ "$hops" -lt 32 ]; do
+        names=$("$KOTO" context list "$run" --prefix koto/links/dispatched-by/ < /dev/null 2> /dev/null \
+            | jq -r '.[]? | strings | ltrimstr("koto/links/dispatched-by/")' 2> /dev/null)
+        next=
+        for n in $names; do
+            if own_run "$n"; then [ -n "$next" ] || next=$n
+            else printf '%s\n' "$n"; return 0
+            fi
+        done
+        [ -n "$next" ] || next=$("$KOTO" context get "$run" coord/predecessor < /dev/null 2> /dev/null)
+        [ -n "$next" ] || next=$(pred_of "$run")
+        own_run "$next" || return 0
+        run=$next hops=$((hops + 1))
+    done
+}
+# join_pred <run> <predecessor>: join <run> to the run it continues or
+# carried. chain/parent is koto's hierarchy join, so koto keeps <run> while
+# the predecessor's hierarchy is alive; coord/predecessor names the same run
+# for this skill's readers (state-read.sh --predecessors, coord-log.sh
+# chain-start, state-open.sh's successor settle). Both are written whole,
+# with no newline, chain/parent first: retention matters more than the
+# readers' key, and the opener's engine test arms its failure shim on the
+# second write. A write that fails is said on stderr and the run stands,
+# outside the predecessor's hierarchy. Every caller then runs link_route.
+join_pred() {
+    local k
+    for k in chain/parent coord/predecessor; do
+        printf '%s' "$2" | "$KOTO" context add "$1" "$k" > /dev/null 2>&1 \
+            || printf '%s' "$2" | "$KOTO" context add "$1" "$k" > /dev/null 2>&1 \
+            || echo "coordinate-open: $1's $k naming $2 wasn't written (two attempts); $1 is open but outside $2's hierarchy, so koto may reclaim it on its own schedule" >&2
+    done
+}
+# link_route <run> [<predecessor>]: write the run's route. A --dispatched-by
+# naming a session outside this scope is the route; one naming a run of
+# this scope (a successor's brief names the run it continues) isn't, and
+# stands for the predecessor when none is given. With no route of its own
+# the run takes its predecessor's (route_of), so a takeover of a takeover
+# still passes up to the session that dispatched the first run; with neither,
+# it holds none, and a question passes up to the owner. A run already routed
+# elsewhere (a resume named by another dispatcher) keeps its route, since a
+# link is never rewritten, and the start says so. A failed link has printed
+# its warning and recorded it; the run stands.
+link_route() {
+    local run=$1 pred=${2:-} to= held n
+    if [ "$HAVE_DISPATCHER" -eq 1 ] && ! own_run "$DISPATCHER"; then
+        to=$DISPATCHER
+    else
+        # A --dispatched-by naming a run of this scope stands for the predecessor.
+        if [ -z "$pred" ] && [ "$HAVE_DISPATCHER" -eq 1 ]; then pred=$DISPATCHER; fi
+        if [ -n "$pred" ]; then to=$(route_of "$pred"); fi
+    fi
+    [ -n "$to" ] || return 0
+    held=$("$KOTO" context list "$run" --prefix koto/links/dispatched-by/ < /dev/null 2> /dev/null \
+        | jq -r '.[]? | strings | ltrimstr("koto/links/dispatched-by/")' 2> /dev/null)
+    for n in $held; do
+        own_run "$n" && continue
+        [ "$n" = "$to" ] && return 0
+        echo "coordinate-open: $run passes questions up to $n, the route it was opened with; $to isn't linked, since a run holds one route" >&2
+        return 0
+    done
+    dl_link "$KOTO" "$run" "$to" || true
 }
 # rules_record <run>: the Run rules digests of the files this session loaded
 # as rules, written into <run>, which holds a record. rule-files.sh names a
@@ -1222,7 +1307,8 @@ finish_takeover() {
         "$pred" "$succ" "$stopped" "$(watcher_result "$pred")" "$(leg_wake)"
     guide takeover "$succ"
     role_lines
-    link_dispatcher "$succ"
+    join_pred "$succ" "$pred"
+    link_route "$succ" "$pred"
     brief_record "$succ"
     rules_record "$succ"
     exit 0
@@ -1685,7 +1771,7 @@ if [ -n "$IMPORT" ]; then
                     printf 'outcome=resumed\nresumed=1\nsession=%s\n' "$IMPORT_SUCC"
                     compat_guide "$IMPORT_SUCC"
                     role_lines
-                    link_dispatcher "$IMPORT_SUCC"
+                    link_route "$IMPORT_SUCC" "$IMPORT"
                     brief_record "$IMPORT_SUCC"
                     rules_record "$IMPORT_SUCC"
                     exit 0
@@ -1878,7 +1964,7 @@ EOF
     printf 'resumed=1\nsession=%s\n' "$IMPORT"
     compat_guide "$IMPORT"
     role_lines
-    link_dispatcher "$IMPORT"
+    link_route "$IMPORT"
     # The run reconciles again on this host.
     moved_lines "$IMPORT"
     brief_record "$IMPORT"
@@ -1941,7 +2027,7 @@ if [ "$SCOPE" = roadmap ] || [ "$SCOPE" = discipline ]; then
     if [ -n "$OLD" ] && [ "$ACTION" != none ] && [ "$HAVE_DISPATCHER" -gt 0 ] && [ "$DISPATCHER" = "$OLD" ] \
         && ! takes_over "$OLD" "$ACTION"; then
         guide dispatched-self
-        usage "--dispatched-by names $OLD, which this start resumes or carries rather than takes over, so the run would be its own dispatcher; start again without --dispatched-by (a carry links the new run to $OLD itself)"
+        usage "--dispatched-by names $OLD, which this start resumes or carries rather than takes over, so the run would be its own dispatcher; start again without --dispatched-by (a carry joins the new run to $OLD itself)"
     fi
     # The role (Decision 1), after the candidate's refusals and before
     # takeover_check, the rebind, koto init or a carry: the role of the run
@@ -1988,7 +2074,7 @@ if [ "$SCOPE" = roadmap ] || [ "$SCOPE" = discipline ]; then
             printf 'outcome=resumed\nresumed=1\nsession=%s\n' "$OLD"
             compat_guide "$OLD"
             role_lines
-            link_dispatcher "$OLD"
+            link_route "$OLD"
             brief_record "$OLD"
             rules_record "$OLD"
             exit 0 ;;
@@ -2116,11 +2202,13 @@ if [ -n "$CARRY_FROM" ]; then
     fi
     echo "carried=$CARRY_FROM"
     guide carry
-    # The recycled coordinator: the new run is joined to the run it carried,
-    # a dispatched-by link in the new run's own session, so the earlier run
-    # and the workers it dispatched stay in one hierarchy with it. A failed
-    # link has printed its warning and recorded it; the carry stands.
-    dl_link "$KOTO" "$SESSION" "$CARRY_FROM" || true
+    # The recycled coordinator: the new run is joined to the run it carried
+    # (join_pred: chain/parent and coord/predecessor in the new run's own
+    # session), so the earlier run and the workers it dispatched stay in one
+    # hierarchy with it. The earlier run is never its route: the new run's
+    # route is written after session=. A failed join is said on stderr; the
+    # carry stands.
+    join_pred "$SESSION" "$CARRY_FROM"
     cancel_others
     # The run chain, once the source is cancelled so chain-start follows the
     # link to it. The carry's record/meta already holds it, so this writes
@@ -2212,7 +2300,13 @@ if [ "$ROLE_WARN" != 0 ]; then
     guide role-unwritten
 fi
 printf 'session=%s\n' "$SESSION"
-link_dispatcher "$SESSION"
+# A new run whose brief names a run of this scope (a discipline's next
+# rotation, dispatched by the rotation it follows) is joined to that run, not
+# routed to it.
+if [ -z "$CARRY_FROM" ] && [ "$HAVE_DISPATCHER" -eq 1 ] && own_run "$DISPATCHER"; then
+    join_pred "$SESSION" "$DISPATCHER"
+fi
+link_route "$SESSION" "$CARRY_FROM"
 # A run that holds a record takes its brief's row now; a fresh one's record
 # is seeded at record_open, after this start, so the brief is stored for
 # state-open.sh to record then.
