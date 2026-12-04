@@ -104,6 +104,9 @@ suite runs, a tick answers an `__action__` condition with status `running`. Both
 waits, never failures; the state's directive says how to wait on each. The pool
 admits a suite only after the agent's go: a host can use the go, the pool's size,
 or both, and a host with neither runs each suite as soon as its run gives the go.
+The action's `timeout_secs` is 7200, koto's default `[background] max_timeout_secs`,
+so a host needs no other setting for it; a host that lowers `max_timeout_secs` cuts
+the suite short.
 
 The gate reads the project's **verification map**, committed as
 `.claude/shirabe-extensions/verification-map.json` and read at the merge-base with the

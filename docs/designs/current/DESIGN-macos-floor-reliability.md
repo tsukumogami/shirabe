@@ -238,6 +238,14 @@ starts nothing, prints the commit and what it found, and exits 0. The wait
 has no cap of its own: each suite job is bounded by its timeout, and a
 person watching a release can stop the check.
 
+**Superseded (#2487): the amendment below no longer holds.** Hosted macOS
+capacity stopped being the constraint, so cancelling pull request runs cost
+those runs and bought nothing, and the check no longer cancels or re-runs
+them. It still waits for another commit's unfinished floor run before it
+dispatches, and each wait keeps its five-hour cap, since a suite job's timeout
+starts only once the job has a runner. The amendment stays as the record of
+what was done and why.
+
 **Amendment: making room on the runners.** A release floor once waited more
 than seven hours behind pull request macOS jobs queued after it, so the check
 also frees runners for its own run. Right before it dispatches, and on each
@@ -312,8 +320,11 @@ macos-floor-watchdog.sh  ---->  macos-floor-verdict.sh  <----  release-floor-che
 ### Components
 
 **`scripts/macos-floor-verdict.sh <run-id>` (new).** Read-only. It lists the
-run's jobs with the jobs endpoint's `filter=latest`, every page, so a job
-that passed in an earlier attempt is still listed after a re-run, and gives
+run's jobs with the jobs endpoint's `filter=all`, every page, and keeps each
+job name's entry from its highest `run_attempt` (what `filter=latest` lists,
+a view GitHub answers with HTTP 502 often; a 5xx on any listing is retried
+after 2, 5 and 10 seconds), so a job that
+passed in an earlier attempt is still listed after a re-run, and gives
 each job named `macOS floor: <suite>` one result:
 
 | Result | Job record |

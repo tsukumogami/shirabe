@@ -14,8 +14,9 @@
 #
 #   1. Static, no engine, from the shipped template's source: every state
 #      whose default_action starts the launcher names `pool: suite`,
-#      `background: true` and a `timeout_secs` no shorter than the launcher's
-#      own budget, and runs --hold after --start; no other state names a
+#      `background: true` and a `timeout_secs` longer than the launcher's
+#      own budget and no longer than koto's default [background]
+#      max_timeout_secs, and runs --hold after --start; no other state names a
 #      pool; no state carries a key that would size the pool; and the
 #      verification directive says what `queued` and `running` mean.
 #   2. run-verification.sh --hold, no engine, against a git fixture and a
@@ -130,10 +131,12 @@ for st in $STARTERS; do
     case "$T" in
         ''|*[!0-9]*) fail "$st: timeout_secs is [$T], want a whole number" ;;
         *)
-            if [ "$T" -ge "$BUDGET" ] && [ "$T" -le 86400 ]; then
-                pass "$st: timeout_secs $T covers the launcher's $BUDGET-second budget"
+            # koto caps a background action at [background] max_timeout_secs,
+            # 7200 by default, so a larger value never applies on a default host.
+            if [ "$T" -gt "$BUDGET" ] && [ "$T" -le 7200 ]; then
+                pass "$st: timeout_secs $T covers the launcher's $BUDGET-second budget within koto's default max_timeout_secs"
             else
-                fail "$st: timeout_secs $T is outside [$BUDGET, 86400]"
+                fail "$st: timeout_secs $T is outside ($BUDGET, 7200], koto's default max_timeout_secs"
             fi ;;
     esac
     CMD=$(action_field "$st" command)
