@@ -25,8 +25,9 @@
 #      not completed with success, skipped or neutral. A run that concluded
 #      success has no failed job to find, so its jobs aren't read. Each job
 #      name keeps only its entry from the highest run_attempt, which is what
-#      filter=latest lists; GitHub answers filter=latest for some runs with
-#      HTTP 502 every time while filter=all reads them fine.
+#      filter=latest lists; GitHub answers filter=latest with HTTP 502 often.
+#      Any jobs listing can 502 now and then, so a 5xx is tried again after
+#      2, 5 and 10 seconds before the read counts as failed.
 #   3. repos/R/commits/<sha>/status, the latest status of each context.
 #
 # What counts:
@@ -88,6 +89,19 @@ DEADLINE=10200
 SHA=""
 
 is_uint() { case "$1" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
+
+# gh_retry <out> <err> <gh args...>: gh into <out>, its stderr into <err>.
+# GitHub's jobs listings fail with a 5xx now and then, on every form of the
+# call, so a 5xx is tried again after 2, 5 and 10 seconds (GH_RETRY_DELAYS
+# overrides the waits). Any other failure, a 4xx included, returns at once.
+gh_retry() {
+    local out=$1 err=$2 d; shift 2
+    for d in ${GH_RETRY_DELAYS:-2 5 10} last; do
+        gh "$@" >"$out" 2>"$err" && return 0
+        if [ "$d" = last ] || ! grep -qE 'HTTP 5[0-9][0-9]' "$err"; then return 1; fi
+        sleep "$d"
+    done
+}
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -165,8 +179,8 @@ read_head() {
     echo '[]' >"$TMPD/jobs.json"
     ids=$(jq -r '.[] | select(.status != "completed" or ((.conclusion // "") | IN("success", "skipped", "neutral") | not)) | .id' "$TMPD/runs.json")
     for id in $ids; do
-        if ! gh api --method GET "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" \
-                --paginate >"$TMPD/jobs.raw" 2>"$TMPD/err"; then
+        if ! gh_retry "$TMPD/jobs.raw" "$TMPD/err" api --method GET \
+                "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" --paginate; then
             echo "head-ci: reading the jobs of run $id failed: $(head -c 300 "$TMPD/err")" >&2
             return 2
         fi

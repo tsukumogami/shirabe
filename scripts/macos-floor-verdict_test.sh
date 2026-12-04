@@ -40,6 +40,9 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/macos-floor-verdict-test.XXXXXX") || exit 1
 cleanup() { [ -n "${T:-}" ] && rm -rf "$T"; return 0; }
 trap cleanup EXIT
 
+# The scripts wait 2, 5 and 10 seconds between retries of a 5xx; not here.
+export GH_RETRY_DELAYS="0 0 0"
+
 mkdir "$T/bin" || exit 1
 cat >"$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -72,6 +75,11 @@ case "$1 $method $path" in
         # GitHub's latest-attempt view of some runs answers 502 every time;
         # the stored jobs are the filter=all view, every attempt's.
         if [ "$filter" = latest ] && [ -f "$STUB_DIR/fail-latest" ]; then
+            echo "gh: Server Error (HTTP 502)" >&2; exit 1
+        fi
+        # jobs-502 holds how many more reads answer 502 before one answers.
+        if [ -f "$STUB_DIR/jobs-502" ] && [ "$(cat "$STUB_DIR/jobs-502")" -gt 0 ]; then
+            echo $(( $(cat "$STUB_DIR/jobs-502") - 1 )) >"$STUB_DIR/jobs-502"
             echo "gh: Server Error (HTTP 502)" >&2; exit 1
         fi
         id=${path%/jobs}; id=${id##*/}
@@ -267,6 +275,45 @@ attempt=2"; then
     pass "two attempts read through filter=all: a suite that failed in attempt 1 and passed in attempt 2 counts as passed"
 else
     fail "run 610 (rc=$RC): $OUT $ERR"
+fi
+
+# GitHub's jobs listings answer 502 now and then: two 502s and then an
+# answer is a read; a 502 on every try is a failed read.
+fresh
+build 611
+suite alpha success
+echo 2 >"$CASE/jobs-502"
+verdict 611
+if [ "$RC" -eq 0 ] && is "verdict=green
+failed=
+not_run=
+attempt=1" && [ "$(grep -c 'actions/runs/611/jobs' "$CASE/calls")" = 3 ]; then
+    pass "a jobs read that answers 502 twice and then answers is read on the third try"
+else
+    fail "run 611 (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 612
+suite alpha success
+echo 99 >"$CASE/jobs-502"
+verdict 612
+if [ "$RC" -eq 2 ] && grep -qF "could not list the jobs of run 612" <<<"$ERR" \
+    && [ "$(grep -c 'actions/runs/612/jobs' "$CASE/calls")" = 4 ]; then
+    pass "a jobs read that answers 502 on every try fails after three retries"
+else
+    fail "run 612 (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 613
+suite alpha success
+rm -rf "$CASE/runs/613/jobs"
+verdict 613
+if [ "$RC" -eq 2 ] && [ "$(grep -c 'actions/runs/613/jobs' "$CASE/calls")" = 1 ]; then
+    pass "a jobs read that answers 404 is not retried"
+else
+    fail "run 613 (rc=$RC): $OUT $ERR"
 fi
 
 fresh

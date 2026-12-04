@@ -135,9 +135,9 @@ jq -r '.completed[] | [.id, .conclusion, .html_url, .finished, .age_h] | @tsv' "
 # four lines, verdict=, failed=, not_run= and attempt=. A read that fails is
 # tried once more, and a run still unreadable after that is skipped with a
 # warning naming it: it neither counts nor can be the run a re-run is asked
-# for, and the walk goes on to the next older run. GitHub can fail to list a
-# run's jobs for good (HTTP 502 on every try), and one such run must not
-# stop every later pass. Skipping only ever looks further back, so at worst
+# for, and the walk goes on to the next older run. GitHub's jobs listings
+# fail with a 5xx now and then; the verdict script already retries those, and
+# a run it still can't read must not stop every later pass. Skipping only ever looks further back, so at worst
 # the last verdict looks older than it is. The newest completed run, and no other, is the one
 # a re-run can be asked for; a cancelled run after it means the floor has
 # moved on from it, and the dispatch rules below cover that case.

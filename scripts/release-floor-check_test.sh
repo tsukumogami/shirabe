@@ -48,6 +48,9 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/release-floor-check-test.XXXXXX") || exit 1
 cleanup() { [ -n "${T:-}" ] && rm -rf "$T"; return 0; }
 trap cleanup EXIT
 
+# The scripts wait 2, 5 and 10 seconds between retries of a 5xx; not here.
+export GH_RETRY_DELAYS="0 0 0"
+
 mkdir "$T/bin" || exit 1
 cat >"$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -121,9 +124,14 @@ case "$*" in
     *"/actions/runs/"*"/jobs"*)
         fails jobs
         fails "jobs-$rid"
-        # GitHub answers the latest-attempt view of some runs' jobs with 502
-        # every time, so every case here proves the check never asks for it:
-        # the jobs below are the filter=all view.
+        # jobs-502 holds how many more jobs reads answer 502 before one answers.
+        if [ -f "$STUB_DIR/jobs-502" ] && [ "$(cat "$STUB_DIR/jobs-502")" -gt 0 ]; then
+            echo $(( $(cat "$STUB_DIR/jobs-502") - 1 )) >"$STUB_DIR/jobs-502"
+            echo "gh: Server Error (HTTP 502)" >&2; exit 1
+        fi
+        # GitHub answers the latest-attempt view of the jobs with 502 often,
+        # so every case here proves the check never asks for it: the jobs
+        # below are the filter=all view.
         case " $* " in
             *" filter=all "*) ;;
             *) echo "gh: Server Error (HTTP 502)" >&2; exit 1 ;;
@@ -699,6 +707,29 @@ if [ "$RC" -eq 1 ] && ! posted && has "macos-floor-verdict: could not list the j
     pass "the verdict script's exit 2 exits 1"
 else
     fail "verdict exit 2 (rc=$RC): $OUT"
+fi
+
+# Any jobs listing can answer 502 now and then: two 502s and then an answer
+# is a read; a 502 on every try refuses.
+fresh
+add 7 3
+echo 2 >"$CASE/jobs-502"
+run
+if [ "$RC" -eq 0 ] && ! posted && has "The macOS floor is green on $SHA"; then
+    pass "a jobs read that answers 502 twice and then answers is read"
+else
+    fail "jobs 502 twice (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 3
+echo 99 >"$CASE/jobs-502"
+run
+if [ "$RC" -eq 1 ] && ! posted && has "could not read the verdict of floor run 7" \
+    && [ "$(grep -c 'actions/runs/7/jobs' "$CASE/calls")" = 4 ]; then
+    pass "a jobs read that answers 502 on every try exits 1 after three retries"
+else
+    fail "jobs 502 always (rc=$RC, jobs reads: $(grep -c 'actions/runs/7/jobs' "$CASE/calls")): $OUT"
 fi
 
 fresh

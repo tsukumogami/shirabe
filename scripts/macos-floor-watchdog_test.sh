@@ -32,6 +32,9 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/macos-floor-watchdog-test.XXXXXX") || exit 1
 cleanup() { [ -n "${T:-}" ] && rm -rf "$T"; return 0; }
 trap cleanup EXIT
 
+# The scripts wait 2, 5 and 10 seconds between retries of a 5xx; not here.
+export GH_RETRY_DELAYS="0 0 0"
+
 mkdir "$T/bin" || exit 1
 cat >"$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -65,13 +68,14 @@ case "$*" in
     *"/actions/runs/"*"/jobs"*)
         # What macos-floor-verdict.sh reads: one run's jobs, then its attempt.
         # fail-latest refuses the latest-attempt view with a 502, as GitHub
-        # does for some runs; fail-jobs-once refuses only the first read.
+        # does often; jobs-502 holds how many more reads answer 502 before
+        # one answers.
         fails jobs
         if [ "$filter" = latest ] && [ -f "$STUB_DIR/fail-latest" ]; then
             echo "gh: Server Error (HTTP 502)" >&2; exit 1
         fi
-        if [ -f "$STUB_DIR/fail-jobs-once" ]; then
-            rm -f "$STUB_DIR/fail-jobs-once"
+        if [ -f "$STUB_DIR/jobs-502" ] && [ "$(cat "$STUB_DIR/jobs-502")" -gt 0 ]; then
+            echo $(( $(cat "$STUB_DIR/jobs-502") - 1 )) >"$STUB_DIR/jobs-502"
             echo "gh: Server Error (HTTP 502)" >&2; exit 1
         fi
         jq -s '{jobs: .}' "$STUB_DIR/jobs-$rid" | out ;;
@@ -704,7 +708,7 @@ add 3 10
 : >"$CASE/fail-jobs"
 run
 if [ "$RC" -eq 0 ] && has "::warning::could not read the verdict of floor run 2 after one retry; skipping it" \
-    && [ "$(grep -c 'actions/runs/2/jobs' "$CASE/calls")" = 2 ] \
+    && [ "$(grep -c 'actions/runs/2/jobs' "$CASE/calls")" = 8 ] \
     && grep -q 'runs/3 (success' <<<"$(last_line)" && ! posted; then
     pass "a failure run whose jobs can't be read after one retry is skipped with a warning: the older run is the last verdict, nothing re-run"
 else
@@ -714,10 +718,10 @@ fi
 fresh
 add 2 6 conclusion=failure
 add 3 10
-: >"$CASE/fail-jobs-once"
+echo 2 >"$CASE/jobs-502"
 run
 if [ "$RC" -eq 0 ] && ! has "::warning::" && grep -q 'runs/2 (failure' <<<"$(last_line)"; then
-    pass "a verdict read that fails once and then reads counts the run"
+    pass "a jobs read that answers 502 twice and then answers counts the run, with no warning"
 else
     fail "verdict read retry (rc=$RC): $OUT"
 fi
