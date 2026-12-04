@@ -48,8 +48,8 @@ MTOTAL=20
 # S39), the one gap it leaves for the first report, a carried rotation's
 # go-ahead (Decision 6, S44), and the Glossary's roles, SKILL.md's Roles
 # lists, the allowance paragraph and the own-reading sentence (Decision 4,
-# from S45): S1..S$STOTAL.
-STOTAL=77
+# from S45), and the Glossary's Coordinator entry (S78): S1..S$STOTAL.
+STOTAL=78
 PASS=0 FAIL=0
 ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; [ -n "${2-}" ] && printf '     %s\n' "$2"; return 0; }

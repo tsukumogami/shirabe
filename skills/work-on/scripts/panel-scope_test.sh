@@ -1735,10 +1735,16 @@ echo "--- script: the ledger --record writes, read by review-level.sh report"
 fixture rlreport
 run --plan scrutiny "$SESSION"
 record scrutiny "$ALL_PASS"
-RL=$(cd "$FX/repo" && PATH="$SHIM_BIN:$PATH" "$SCRIPT_DIR/review-level.sh" report "$SESSION" 2>"$WORKDIR/rl.err" | sed -n 2p)
-[ "$(printf '%s' "$RL" | awk -F'\t' '{ print $1 "=" $NF }')" = "rlreport=3" ] \
+RL=$(cd "$FX/repo" && PATH="$SHIM_BIN:$PATH" "$SCRIPT_DIR/review-level.sh" report "$SESSION" 2>"$WORKDIR/rl.err")
+# The report appends columns over time, so the count is read from the column
+# the header names `seats`, not from a position.
+RL_SEATS=$(awk -F'\t' '
+    NR == 1 { for (i = 1; i <= NF; i++) if ($i == "seats") c = i; next }
+    NR == 2 { print $1 "=" (c ? $c : "no-seats-column") }
+' <<<"$RL")
+[ "$RL_SEATS" = "rlreport=3" ] \
     && pass "review-level.sh report counts the three runs a recorded round spawned" \
-    || fail "report row [$RL] err [$(cat "$WORKDIR/rl.err")]"
+    || fail "report seats [$RL_SEATS] row [$(sed -n 2p <<<"$RL")] err [$(cat "$WORKDIR/rl.err")]"
 
 echo "--- script: decider entries, bound to koto's own log"
 

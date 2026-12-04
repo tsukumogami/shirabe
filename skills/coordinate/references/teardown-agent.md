@@ -21,7 +21,10 @@ allows:
 
 The script reads its target from the coordinator's session itself and only
 compares the key seal you pass, so the message can't point it anywhere else.
-It re-reads every fact, re-inventories the instance, copies the transcript,
+It re-reads every fact, re-inventories the instance, withdraws every open
+question the worker's koto sessions raised (each in the session that raised
+it, the reason naming the retirement, so the person isn't asked it again and
+koto stops keeping the session for it), copies the transcript,
 the job's files and the worker's koto sessions into the archive with a
 checksummed manifest, destroys the one instance, removes the one job and
 confirms both are gone. It leaves the build trees a worker left in its job's
@@ -36,6 +39,13 @@ run up to two minutes longer and never changes its exit code or last line.
 Report back to the coordinator the script's exit code and its last line,
 verbatim: `teardown-pass: done <archive>`, `teardown-pass: refused: <why>` or
 `teardown-pass: incomplete at <step>: <why>`. Then wait for the next pass.
+
+A question the script can't withdraw refuses the pass before anything is
+removed: one raised from outside the unit, or one whose raiser a later
+session replaced, which koto fences. Its `left <identity> ...` line names the
+question and, for one waiting on a session, that session's moot close. Report
+those lines with the last one. Closing the question is the coordinator's call,
+not yours: a moot close needs the person's ruling.
 
 ## A removed pass
 
