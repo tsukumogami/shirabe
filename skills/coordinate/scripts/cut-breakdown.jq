@@ -23,6 +23,10 @@
 #   lineage     the run chain's first session id, or empty; when it is a
 #               Claude session id it is every cut's cut.lineage, else the
 #               event log header's session_id is
+#   no_transcript  true for the transcript-less crash below, which reads no
+#               transcript; absent otherwise
+#   ledger      the run's telemetry/cuts-sent text, read only for the
+#               transcript-less crash; empty or absent otherwise
 #
 # A turn is an assistant entry that isn't a sidechain and carries usage,
 # counted once per message id (the first entry of the id). A turn's context
@@ -42,6 +46,25 @@
 # context_after the successor's first turn, its successor --successor or that
 # turn's session) or a finish (no context_after, no successor). With no turn
 # in that interval, or a handover with no successor turn, it prints nothing.
+# Capture reap and capture stale print the same cut as a crash: cause
+# `crash`, form `end`, no context_after and no successor. The compaction cuts
+# they print keep compaction or context-limit, so the cause order is finish,
+# crash, context-limit, compaction, handover, with crash only ever the
+# session-end cut of a reap or a stale check.
+#
+# The transcript-less crash. With no_transcript true (reap or stale, when the
+# dead session's transcript is gone) the output is one crash record built
+# from the event log and the ledger alone: `<session>:<n+1>`, n the largest
+# index among the ledger's lines for that session that have the ledger line
+# shape (`<id> <cut.at>`, or `<id> <cut.at> crash`), or 0; cut.at the epoch
+# second of the log's last event that carries a timestamp. It holds cut.id,
+# cut.session, cut.lineage, cut.cause, cut.form, cut.capture, cut.at and
+# cut.breakdown false, and nothing else. A ledger that already holds a crash
+# line for the session, an events file with no timestamp, or a session that
+# isn't an id prints nothing.
+#
+# cut.breakdown is true on every record computed from a transcript and false
+# only on the transcript-less crash.
 #
 # Breakdown. The items between turn k-1 and turn k (every content block of
 # the entries in between, sidechains and boundaries left out) share the
@@ -493,7 +516,8 @@ def message_label($first):
 
 # cut_head($sid; $k; $cause; $form; $before): the fields every cut opens with.
 def cut_head($sid; $k; $cause; $form; $before):
-  {"cut.id": "\($sid):\($k)", "cut.session": $sid, "cut.cause": $cause, "cut.form": $form, "cut.capture": $cap}
+  {"cut.id": "\($sid):\($k)", "cut.session": $sid, "cut.cause": $cause, "cut.form": $form, "cut.capture": $cap,
+   "cut.breakdown": true}
   + (if $lineage != null then {"cut.lineage": $lineage} else {} end)
   + (if $before != null and $before.at != null then {"cut.at": $before.at} else {} end)
   + (if $before != null then {"cut.context_before": $before.ctx} else {} end);
@@ -518,9 +542,10 @@ def cut_head($sid; $k; $cause; $form; $before):
 # The session-end cut, after the last boundary, its interval stopping at the
 # fence. A takeover's is a handover, given the successor's transcript: its
 # first turn's context is context_after, and the successor is --successor or
-# that turn's session. A close's is a finish, with neither. An interval with
-# no turn, a takeover with no successor turn or successor, and every other
-# capture print none.
+# that turn's session. A close's is a finish, with neither; a reap's or a
+# stale check's is a crash, with neither. An interval with no turn, a
+# takeover with no successor turn or successor, and a loop capture print
+# none.
 ( ($bounds | length) as $k
   | (if $k == 0 then -1 else $bounds[$k - 1] end) as $lo
   | [ $turns[] | select(.i > $lo and ($fence == null or (.ms != null and .ms <= $fence))) ] as $iv
@@ -530,6 +555,8 @@ def cut_head($sid; $k; $cause; $form; $before):
   | select($sid | id_ok)
   | if $cap == "close" then
       cut_head($sid; $k + 1; "finish"; "finish"; $before) + body($iv; $k)
+    elif $cap == "reap" or $cap == "stale" then
+      cut_head($sid; $k + 1; "crash"; "end"; $before) + body($iv; $k)
     elif $cap == "takeover" then
       ((.after // []) | turns_of | first) as $a
       | select($a != null)
@@ -539,4 +566,23 @@ def cut_head($sid; $k; $cause; $form; $before):
       | cut_head($sid; $k + 1; "handover"; "handover"; $before)
         + {"cut.context_after": $a.ctx, "cut.successor": $succ}
         + body($iv; $k)
-    else empty end )
+    else empty end ),
+
+# The transcript-less crash, from the event log and the ledger alone. The two
+# outputs above print nothing for it, since its transcript is empty.
+( select(.no_transcript == true and ($cap == "reap" or $cap == "stale"))
+  | select($sess | id_ok)
+  | [ (.ledger // "" | strings) | split("\n")[]
+      | select(test("^[A-Za-z0-9._:-]{1,128} [0-9]+( crash)?$"))
+      | split(" ")
+      | select(.[0] | startswith($sess + ":"))
+      | {n: (.[0][($sess | length) + 1:] | if test("^[0-9]{1,18}$") then tonumber else null end),
+         crash: (length == 3)}
+      | select(.n != null) ] as $led
+  | select(any($led[]; .crash) | not)
+  | ([ (.events // [])[1:][] | select(type == "object") | (.timestamp | epoch) | select(. != null) ] | last) as $at
+  | select($at != null)
+  | {"cut.id": "\($sess):\(([$led[].n] | max // 0) + 1)", "cut.session": $sess,
+     "cut.cause": "crash", "cut.form": "end", "cut.capture": $cap, "cut.at": $at,
+     "cut.breakdown": false}
+    + (if $lineage != null then {"cut.lineage": $lineage} else {} end) )

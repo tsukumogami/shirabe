@@ -18,8 +18,10 @@
 # Usage:
 #   unit-removed.sh record
 #       The on-reap step. Refuses, with one line naming every such file and
-#       the `chmod go-w` that fixes them, and exit 3, when its own script or
-#       a library it sources is writable by someone other than the user:
+#       the `chmod go-w` that fixes them, and exit 3, when its own script, a
+#       library it sources, or a file of the cut capture it runs
+#       (cut-capture.sh, cut-breakdown.jq, cut-classes.tsv) is writable by
+#       someone other than the user:
 #       others can write it, or its group can and that group isn't the
 #       user's private one (the user's primary group, with no other member
 #       or account in getent; a host without getent has none). A umask of
@@ -33,7 +35,9 @@
 #       under the directory the step runs in; or the removals directory R
 #       (${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/removals) exists and
 #       is a symbolic link, isn't the user's or isn't mode 0700. Otherwise
-#       it prints one line saying the automatic sweep is retired pending
+#       it runs `cut-capture.sh reap`, which sends a coordinator session's
+#       last cuts and its crash record, its output and status discarded;
+#       then it prints one line saying the automatic sweep is retired pending
 #       #1410 and exits 0. It writes no removal record, makes no R and
 #       starts no sweep.
 #   unit-removed.sh start
@@ -167,7 +171,10 @@ EOF
 # fault and exits 3, so neither niwa nor a caller takes it for a step that ran.
 if [ "$MODE" != sweep ]; then
     names='' paths=''
-    for f in "$SELF" "$HERE/archive-common.sh" "$HERE/dispatch-common.sh"; do
+    # record also runs the cut capture's reap, so its files are checked too.
+    extra=()
+    [ "$MODE" = record ] && extra=("$HERE/cut-capture.sh" "$HERE/cut-breakdown.jq" "$HERE/cut-classes.tsv")
+    for f in "$SELF" "$HERE/archive-common.sh" "$HERE/dispatch-common.sh" ${extra[@]+"${extra[@]}"}; do
         writable_by_others "$f" && { names="$names ${f##*/}"; paths="$paths $f"; }
     done
     if [ -n "$names" ]; then
@@ -214,6 +221,11 @@ if [ "$MODE" = record ]; then
     # Nothing is written to R, so a missing one isn't made; one that is there
     # is still checked, as when the step wrote to it.
     ac_removals_dir || { [ ! -e "$AC_R" ] && [ ! -L "$AC_R" ]; } || skip "$AC_WHY"
+    # A coordinator session's last record: cut-capture.sh reap sends the dead
+    # session's crash and any cut it hadn't sent. It reads the same niwa
+    # variables, and its output and status are discarded, so record says and
+    # returns what it did before.
+    bash "$HERE/cut-capture.sh" reap </dev/null >/dev/null 2>&1 || :
     skip "$RETIRED"
 fi
 
