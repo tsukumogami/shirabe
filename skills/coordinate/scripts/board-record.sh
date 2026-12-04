@@ -12,6 +12,12 @@
 # none <topic>` (no pull request yet), or a missing, stale, unsealed or
 # other-shaped one, gives `no-pr none none`; only a capture the log can't read
 # exits 2. --pr overrides it (tests, or a caller that names the pull request).
+# When the run's latest arrival came after that entry into report_facts (an
+# arrival that carried no report, such as a director's lift message at the
+# manager's director_hold; state-common.sh lib_unreported_arrival), the pull
+# request is instead the one the Holdings row of that arrival's unit links,
+# and its repository that link's; a unit with no such row, or a row with no
+# pull request, gives `no-pr none none`.
 #
 # It refuses (exit 2, nothing read from GitHub) unless the session log shows
 # the prediction: an evidence_submitted in state `verify` after the latest
@@ -135,7 +141,25 @@ TOKEN=
 # verdict rather than failing its action on every tick, since what it read
 # (report_facts' sealed capture) can't change while the run stays here.
 no_pr() { stopped no-pr "$1" "$2" none; }
-if [ -z "$PR" ]; then
+# An arrival that carried no report (state-common.sh lib_unreported_arrival):
+# the pull request and its repository are the ones its unit's holding links,
+# since report_facts' capture is an older report's.
+if [ -z "$PR" ] && lib_unreported_arrival; then
+    if ! bl_topic_ok "$ARRIVAL_UNIT"; then
+        no_pr no-unit "the latest arrival names no unit, and no report since it names a pull request"
+    else
+        ROWS=$(bash "$HERE/state-holding.sh" --session "$SESSION" --list) || { echo "$PROG: the record's holdings could not be read" >&2; exit 2; }
+        LINK=$(printf '%s' "$ROWS" | jq -r --arg t "$ARRIVAL_UNIT" '[.[]? | select(.worker == $t) | .pull_request // ""] | if length == 1 then .[0] else "" end') \
+            || { echo "$PROG: the holdings list is not JSON" >&2; exit 2; }
+        if lib_pr_link "$LINK" && bl_pr_ok "$LINK_NUM" && bl_repo_ok "$LINK_REPO"; then
+            PR=$LINK_NUM
+            [ -n "$REPO" ] || REPO=$LINK_REPO
+        else
+            no_pr no-pull-request "the holding for $ARRIVAL_UNIT links no pull request to verify"
+        fi
+    fi
+fi
+if [ -z "$PR" ] && [ -z "$TOKEN" ]; then
     REP=$(bl_capture "$SESSION" REPORT report_facts)
     case $? in
         0) set -f; set -- $REP; set +f

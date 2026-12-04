@@ -693,7 +693,7 @@ states:
     accepts:
       event:
         type: enum
-        values: [report, progress, leg, quiet, decision, deferral, merged, retire, end, answer, evidence, raise, landed, failure, resume, redispatch, moved]
+        values: [report, progress, leg, quiet, decision, deferral, merged, retire, end, answer, evidence, raise, landed, failure, resume, redispatch, moved, director-hold]
         required: true
         description: What arrived, or what is due.
       unit:
@@ -711,7 +711,23 @@ states:
       round:
         type: string
         description: Required with an answer event, which does not leave wait without it; the round it names, as a plain number.
+      message:
+        type: string
+        description: With a director-hold event (your director's hold, lift or address message), the message's whole text as it arrived. Its unit is the Worker topic of the holding that links the message's pull request, empty when none does.
+      from:
+        type: string
+        description: With a director-hold event, the sender's messaging address as the arriving message names it.
     transitions:
+      # A director's hold, lift or address message, on a manager's run: the
+      # copy is recorded at director_hold. Its unit is the Worker topic of the
+      # holding that links the pull request, empty when none does, written
+      # to report_topic as a report's is.
+      - target: director_hold
+        when:
+          event: director-hold
+        context_assignments:
+          worker_report: ""
+          report_topic: "${evidence.unit}"
       # A message report: its text and topic are written on this edge, fresh
       # each time, and take_report checks both before report_facts reads on.
       - target: take_report
@@ -1725,6 +1741,36 @@ states:
       - target: wait
         when:
           call: unreadable
+
+  director_hold:
+    # A manager's copy of its director's message: alignment-call.sh --copy
+    # records a hold, applies a lift against the holding's verified head
+    # (never deferred to the land step) or takes a new director address.
+    # A hold on a pull request with a holding sends the work back to its
+    # worker; a lift on one runs its land check again with no fresh report.
+    accepts:
+      copied:
+        type: enum
+        values: [rework, reverify, wait]
+        required: true
+        description: rework after a hold copied on a pull request a holding links; reverify after a lift copied on one, its Phase held rewritten first; wait otherwise (an address message, a pull request no holding links, a copy refused).
+      rationale:
+        type: string
+        required: true
+        description: What the message was, what the copy wrote or why it refused it.
+    transitions:
+      - target: rebrief
+        when:
+          copied: rework
+      - target: verify
+        when:
+          copied: reverify
+      - target: wait
+        when:
+          copied: wait
+        context_assignments:
+          worker_report: ""
+          report_topic: ""
 
   goal_fit:
     # The coordinator's judgment against the unit's brief; the land check's
@@ -3235,7 +3281,7 @@ or its condition may be met, so pick reads the pauses again; `redispatch`, with
 the unit, to take up again a re-dispatch a pause held; `end` when the
 rotation or the scope ends; `moved` when the check above exits 3 (the opener
 prints `tick=moved` when an import finds the run here), so a full reconcile
-reads this host before anything acts.
+reads this host before anything acts; `director-hold` for your director's message.
 
 Two writes come before acting, whatever event follows. When a person's word
 arrives, on the record's thread or anywhere else (a pause or a resume, a cap, a
@@ -3335,14 +3381,14 @@ again, a person saying so, or a worker's next message), message each live
 worker to continue from its last checkpoint and re-run whatever executed
 nothing.
 
-Arriving here from `report_questions` with a checkpoint report whose questions
+From `report_questions` with a checkpoint report whose questions
 were over the bound (`overflow`), message the worker to raise them as its
-brief says; nothing else asks it to.
+brief says.
 
 Arriving here straight after `surface` with a blocker means `surface_check`
 accepted the need (its worded cell is in `coord/need.json`): before anything
 else, report it up with the progress table and `--blocked <session>=<the
-need>`, since no other step shows it to the person who holds what the worker
+need>`: no other step shows it to whoever holds what the worker
 needs.
 
 <!-- details -->
@@ -3911,6 +3957,10 @@ moves a leg-bound worker to the message path, so its report can come back by
 message. A re-brief for a fix while its unit is paused is sent the same way,
 with its message saying the fix starts at the resume.
 
+Arriving from `director_hold` on a hold, the brief input's what-was-learned
+names the hold, its Reason as the director wrote it, and that a new head the
+director calls `fits` releases it.
+
 A role change for the manager whose report the director is handling goes in
 the brief input as `role_change` (`manager` or `director`): the script
 renders `--role <new> --role-change-by <this run's address>
@@ -4162,6 +4212,42 @@ token `{{LAND}}` names the head. Record the refusal, then the call:
 
 `land` runs again: a `fits` call goes on to the posture, a `diverges` call
 reads `held`.
+
+## director_hold
+
+Your director sent a hold, a lift or its new address. Record your copy with
+`alignment-call.sh`, the message in a file, the event's log sequence from
+`coord-log.sh evidence --session {{SESSION_NAME}} --state wait --where
+event=director-hold` (its `seq`), and the sender as the event's `from`:
+
+```bash
+"{{PLUGIN_ROOT}}/skills/coordinate/scripts/alignment-call.sh" --session {{SESSION_NAME}} --copy <--add|--lift|--reports-to> \
+  --message-file <file> --event <seq> --from <from>
+```
+
+`--add` takes a hold message, `--lift` a lift message and `--reports-to` a new
+director's address. A copy it refuses (65) changes nothing: say why in your next
+report to the director and submit `copied: wait`.
+
+Then submit one of:
+
+- `copied: rework` after a hold on a pull request a holding links
+  (`report_topic` names it): the re-brief tells its worker what stopped it, the
+  hold's Reason, and that a new head the director calls `fits` releases it.
+- `copied: reverify` after a lift on one. A lift is applied here, never deferred
+  to the land step. First, when the holding's Phase reads `held`, rewrite it
+  with `state-holding.sh --topic <report_topic> --row-file <file>`, the row
+  as `--read` prints it with Phase `scoping` when its entry point is
+  `/shirabe:scope` and `executing` otherwise. `verify` then reads that holding's
+  pull request, with no fresh worker report.
+- `copied: wait` for anything else: an address message, a hold or lift on a
+  pull request you wrote, which no holding links, or a refused copy.
+
+While your copy of a hold stands, your land check reads `held`, the merge step
+refuses it, and you ask no other session to land it. Every report to your
+director from the first after the hold until its lift names the held pull
+request, the hold's reason, your director as the one you wait on, and the
+release.
 
 ## goal_fit
 
