@@ -77,9 +77,9 @@ concurrency:
 
 jobs:
   test-execute-scripts:
-    # macOS only, and never on a pull request: hosted macOS runners are
-    # scarce, so macOS runs after merge, on the push to main and in
-    # macos-floor.yml before a release.
+    # macOS only, and never on a pull request: its macOS leg is one of the
+    # longest, so it stays floor-only and runs in macos-floor.yml, daily and
+    # before a release.
     # scripts/check-macos-floor-legs.sh holds the one copy of this line.
     if: github.event_name != 'pull_request'
     runs-on: macos-latest

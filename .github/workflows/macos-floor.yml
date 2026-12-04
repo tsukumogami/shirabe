@@ -1,6 +1,8 @@
 name: macOS floor
 
-# Pull requests merge without waiting for their macOS legs (shirabe#940). Most
+# Pull requests merge without waiting for their macOS legs (shirabe#940): a
+# ready pull request runs the legs its changed paths reach, but they aren't
+# required checks, and a draft runs none. Most
 # macOS floor workflows also run on the push a merge makes to main, but only
 # when the merge touches their own paths, so a suite broken on the bash 3.2
 # floor by a change outside its path filter could stay broken on main unseen.
@@ -168,8 +170,6 @@ jobs:
     name: 'macOS floor: ${{ matrix.suite }}'
     strategy:
       fail-fast: false
-      # Leave hosted macOS runners free for pull requests while this runs.
-      max-parallel: 3
       matrix:
         suite: ${{ fromJSON(needs.suites.outputs.alone) }}
     runs-on: macos-latest

@@ -180,11 +180,14 @@
 #   the unit's own `env`. The file-creation mask is 022. A map may not set
 #   PATH, HOME, TMPDIR, BASH_ENV, ENV or any name starting LD_ or DYLD_.
 #
-#   Nothing else of your shell reaches a unit, with one exception: RUSTUP_HOME
+#   Nothing else of your shell reaches a unit, with two exceptions. RUSTUP_HOME
 #   and CARGO_HOME carry your own values when you have set them, and
 #   otherwise point at the toolchain manager's default directories under
 #   your home when those exist. Through them a unit reads your cargo
-#   configuration and any registry credentials kept there.
+#   configuration and any registry credentials kept there. CARGO_BUILD_JOBS
+#   carries your value when it is a whole number from 1 to 9999, so a
+#   host's limit on parallel compile jobs holds in every unit's build; any
+#   other value is left out, with a line on stderr.
 #
 #   The tested tree is a git repository whose `origin` is the URL the default
 #   branch was fetched from and whose one ref is origin/<default branch>, at

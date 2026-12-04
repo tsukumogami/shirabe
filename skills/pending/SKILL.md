@@ -41,6 +41,13 @@ shirabe question pending [--in <session>]
 A non-zero exit is a failed listing, not an empty one: report its error and
 stop the pass. Never say nothing is pending.
 
+Left without `--in` in a session that drives a workflow, the listing also
+holds what is open at this session's own anchor (`anchor` names it). A
+question marked `from_anchor` came from that read, and one addressed to the
+anchor is this session's own, handled in step 2 like any other. When `unread`
+names `anchor`, say that the anchor's questions weren't read and give the
+command `anchor_error` names for listing them.
+
 When `listing` is `partial`, say so first, in plain words, before any part:
 the listing is incomplete, and it names each part in `unread` with the
 message from its `<part>_error`. For example: "This listing is partial: the
@@ -57,7 +64,10 @@ questions (`questions`, each with its age, who it waits on, the session that
 raised it, its label, its waiting work items, its standing mark and whether
 it comes from below), then `held`, `provisional`, `answered`, `unseen` and
 `incomplete`. Flag any question whose `other_person` is true: it waits on a
-person other than `owner`.
+person other than `owner`. Flag any question whose `addressee_standing` is
+`stopped` or `missing` too: the session or anchor it waits on has stopped or
+doesn't exist, so nobody there will answer it, and it is passed up or withdrawn
+rather than waited on.
 
 A partial listing doesn't stop the pass: go on with what it lists.
 
@@ -75,6 +85,19 @@ shirabe question settle <identity> --in <session> --chosen <choice> --reason <wh
 shirabe question attempt --in <session> --what <question> --result undecided --basis <raiser>:<question id>
 shirabe question pass-up <identity> --in <session> --ground <ground> --attempt <attempt id>
 ```
+
+When the person has ruled one of them moot, close it choosing no option,
+quoting their ruling as they gave it. This holds even where `settle` was
+refused for a ground that reserves the question for the owner, and that
+refusal's `moot_command` names it:
+
+```bash
+shirabe question settle <identity> --in <session> --moot --owner-note "<the person's ruling>" --reason <why>
+```
+
+It records the session's answer with the ruling marked as relayed, never an
+option as the person's answer. A question waiting on a person is never closed
+this way.
 
 This step opens no prompt.
 

@@ -101,6 +101,12 @@
 # Written again, the rows read the same. With the test override flags it
 # writes none.
 #
+# Last, after each seed it makes, it writes the run chain into record/meta
+# (chain_meta): sessions holding the caller's Claude session id, and lineage,
+# the session_id in the header of the chain's first run, which the cuts of
+# every run in the chain are sent under. A write that fails says so on stderr
+# and never fails the seed; the next start writes it.
+#
 # Usage:
 #   state-open.sh --session S --role manager|director [--start YYYY-MM-DD --end YYYY-MM-DD]
 #   state-open.sh --session S --carry [--role manager|director
@@ -238,6 +244,33 @@ brief_record() {
     echo "$PROG: $SESSION's brief${label:+ $label} wasn't recorded: $why; the reconcile reports brief-unrecorded until it is" >&2
 }
 
+# chain_meta <session>: the run chain in record/meta once a seed has given the
+# session a record. sessions gets the caller's Claude session id
+# (CLAUDE_CODE_SESSION_ID) when its last entry isn't already that id, and
+# lineage, when record/meta holds none, is the session_id in the header of the
+# chain's first run, as `coord-log.sh chain-start --id` reads it: the run's own
+# header for a fresh run or a rotation, since the walk follows no rotation. A
+# caller with no id lists none, and a lineage that can't be read is left for
+# the next start to fill. The write goes through the write core's
+# core_write_meta, in a subshell since the core exits on a refusal, and a
+# failure is said on stderr and never fails the seed. With the test override
+# flags it writes nothing.
+chain_meta() {
+    local c lin
+    [ "$OVERRIDE" = 1 ] && return 0
+    c=${CLAUDE_CODE_SESSION_ID:-}
+    [[ $c =~ ^[0-9a-f][0-9a-f-]{7,63}$ ]] || c=
+    lin=$(bash "$HERE/coord-log.sh" chain-start --id --session "$1" < /dev/null 2> /dev/null) || lin=
+    [[ $lin =~ ^[0-9a-f][0-9a-f-]{7,63}$ ]] || lin=
+    [ -n "$c$lin" ] || return 0
+    ( . "$HERE/state-write-core.sh" && core_write_meta "$1" '
+        (if $c == "" or ((.sessions // []) | last) == $c then .
+         else .sessions = ((.sessions // []) + [$c]) end)
+        | (if $l == "" or (.lineage // "") != "" then . else .lineage = $l end)' \
+        --arg c "$c" --arg l "$lin" ) < /dev/null > /dev/null 2> /dev/null \
+        || echo "$PROG: $1's record/meta doesn't list its run chain (sessions, lineage) yet; the next start writes it" >&2
+}
+
 # carry_role <state-file>: the carried state given the Run `role` row when the
 # predecessor's copy holds none: ROLE, set by ROLE_BY at NOW. A copy
 # holding a role keeps it, and with no --role nothing is added.
@@ -341,7 +374,7 @@ if [ "$CARRY" = 1 ]; then
         cat "$T/report.json"
         if [ "$1" = carried ]; then
             echo "carried=$PRED"
-            [ "${SEEDED:-0}" = 0 ] || { rules_record; brief_record; }
+            [ "${SEEDED:-0}" = 0 ] || { rules_record; brief_record; chain_meta "$SESSION"; }
             exit 0
         fi
         echo "refused"
@@ -469,4 +502,5 @@ fi
 echo "record=$OPEN_S"
 rules_record
 brief_record
+chain_meta "$OPEN_S"
 exit 0

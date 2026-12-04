@@ -51,7 +51,7 @@
 #       environment gave none). Exit 0 fenced; 1 not fenced; 2 read failure.
 #   coord-log.sh run-start --session S       Prints the header's created_at.
 #   coord-log.sh chain-start --session S [--back-to TIME] [--deadline SECS]
-#                            [--from CURSOR]
+#                            [--from CURSOR] [--id]
 #       Prints the created_at of the earliest run in S's chain: the runs that
 #       led to S, as koto's links give them, whatever the runs are named. The
 #       walk goes back from S one member at a time. A member's continues
@@ -107,6 +107,10 @@
 #       last seen, a start that isn't the member's own created_at, an
 #       earliest start after it, or with no hop made other than it) is a
 #       usage error.
+#       --id prints, in place of a time, the session_id in the header of the
+#       run the walk ended at: the chain's first run, the lineage its cuts are
+#       sent under. Exit 1 when that header holds none. A partial line is
+#       printed as without it.
 #   coord-log.sh predecessor --session S
 #       Prints the run S took over: the one its continues relation names,
 #       read as chain-start reads it. A restart's dispatched-by link is not
@@ -399,7 +403,7 @@ default_template() { printf '%s/skills/coordinate/koto-templates/coordinate.md' 
 SESSION= STATE= TOKEN= FILE= KEY= SEALED= NAME= FOR= FROM= TEMPLATE= SLUG= AFTER= BEFORE=
 SCOPE= EVENT= HAS= AFTER_TIME= STATES= UNIT= LINE= BACK_TO= DEADLINE= FINGERPRINT=
 WHERE='[]'
-ANY=0 ALL=0 WITH_TIME=0
+ANY=0 ALL=0 WITH_TIME=0 WANT_ID=0
 CMD=${1-}
 [ -n "$CMD" ] || usage
 shift
@@ -435,6 +439,7 @@ while [ $# -gt 0 ]; do
         --any-visit) ANY=1; shift ;;
         --all) ALL=1; shift ;;
         --with-time) WITH_TIME=1; shift ;;
+        --id) WANT_ID=1; shift ;;
         *) usage ;;
     esac
 done
@@ -628,6 +633,11 @@ chain-start)
         CUR=$PREV CUR_LOG=$PREV_LOG SEEN="$SEEN$PREV " HOPS=$((HOPS + 1)) MOVED=1
         if [[ ${START:0:16} < ${LEAST:0:16} ]]; then LEAST=$START; fi
     done
+    # --id: the header session_id of the member the walk ended at.
+    if [ "$WANT_ID" = 1 ]; then
+        head -1 "$CUR_LOG" | jq -er '.session_id | strings | select(length > 0)' || exit 1
+        exit 0
+    fi
     # With no bound the start printed is the last member's, as it always was.
     if [ -n "$BACK_TO" ]; then printf '%s\n' "$LEAST"; else printf '%s\n' "$START"; fi
     ;;

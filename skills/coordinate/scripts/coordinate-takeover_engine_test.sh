@@ -83,6 +83,12 @@
 #      again from the fencing session, its koto init failing again after the
 #      fence, does the same; and run again with the real koto, it prints
 #      outcome=continued naming the fenced successor, with one takeover entry.
+# And the run chain a takeover carries: B holds A's telemetry/cuts-sent byte
+# for byte, record/meta.sessions [A's, B's] with B's once, and the lineage A
+# lacked filled with A's header session_id; a resume, and a start with no
+# caller id, change neither; a predecessor with no telemetry/ key gives a
+# successor with none (7); the fenced successor's list ends with the caller
+# once (12); and a lineage the predecessor holds is kept (13).
 #
 # Every koto call runs under koto-test-guard.sh: a scratch HOME, every
 # KOTO_SESSION_* name, KOTO_SESSIONS_BASE and KOTO_HOME unset, and the store
@@ -199,6 +205,19 @@ needs_takeover "1-7: B takes the run over, and every case after it" || {
 # (shirabe#1333, case 5).
 STALE_FP=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 put "$A" record/meta "$( (cd "$WD" && koto context get "$A" record/meta) | jq -c --arg f "$STALE_FP" '. + {template_compat: 1, template_fingerprint: $f}')"
+# The run chain: A's record/meta lists A's Claude session and holds no
+# lineage (a run opened before the stored lineage), and A's cut ledger holds
+# one cut, so the fence's carry of telemetry/ and the opener's sessions append
+# and lineage fill show in B.
+meta() { # meta <session> <workdir> [jq args...] <jq>: the run's record/meta through jq, compact, strings raw
+    local s=$1 w=$2
+    shift 2
+    (cd "$w" && koto context get "$s" record/meta 2>/dev/null) | jq -cr "$@"
+}
+put "$A" record/meta "$( (cd "$WD" && koto context get "$A" record/meta) | jq -c --arg a "$A_ID" '.sessions = [$a] | del(.lineage)')"
+A_HDR=$(head -1 "$(koto session dir "$A")/koto-$A.state.jsonl" | jq -r '.session_id // empty')
+put "$A" telemetry/cuts-sent "$A_ID:1 1795946700"
+(cd "$WD" && koto context get "$A" telemetry/cuts-sent) > "$T/ledger-a" 2>/dev/null
 
 # ---- 1. B takes it over --------------------------------------------------------
 export CLAUDE_CODE_SESSION_ID=$B_ID
@@ -281,12 +300,23 @@ eq "5: exactly one takeover entry" 1 "$(printf '%s' "$TK" | jq length)"
 TKT=$(jq -r '.[0].text' <<< "$TK")
 grep -q "$A" <<< "$TKT" && grep -q "$B" <<< "$TKT" \
     && ok "5:   ... naming A and B" || bad "5:   ... naming A and B" "$TK"
+# The run chain the takeover carries: A's cut ledger byte for byte, A's
+# session list with B's Claude session after it, once, and the lineage A held
+# none of filled with A's header session_id, the chain start.
+(cd "$WD" && koto context get "$B" telemetry/cuts-sent) > "$T/ledger-b" 2>/dev/null
+[ -s "$T/ledger-a" ] && cmp -s "$T/ledger-a" "$T/ledger-b" && ok "5: B holds A's telemetry/cuts-sent byte for byte" \
+    || bad "5: B holds A's telemetry/cuts-sent byte for byte" "A: [$(cat "$T/ledger-a")] B: [$(cat "$T/ledger-b")]"
+eq "5: B's record/meta.sessions is A's list with B's Claude session after it, once" "[\"$A_ID\",\"$B_ID\"]" "$(meta "$B" "$WD" '.sessions')"
+[ -n "$A_HDR" ] && ok "5: A's log header carries a session_id" || bad "5: A's log header carries a session_id" "none"
+eq "5: B's record/meta.lineage, which A's meta lacked, is A's header session_id" "${A_HDR:-A has none}" "$(meta "$B" "$WD" '.lineage // "none"')"
 
 # ---- 6. a re-run from B resumes ---------------------------------------------------------------
 NE=$(printf '%s' "$ENTRIES" | jq length)
 opener takeover "$T/work2"
 eq "6: the opener again from B's session resumes B" "0 resumed $B" "$ORC $(line outcome) $(line session)"
 eq "6:   ... adding no entry" "$NE" "$( (cd "$WD" && bash "$PS/state-entry.sh" --session "$B" --list 2>/dev/null) | jq length)"
+eq "6:   ... and leaving record/meta.sessions as it was" "[\"$A_ID\",\"$B_ID\"]" "$(meta "$B" "$WD" '.sessions')"
+eq "6:   ... and record/meta.lineage as it was" "${A_HDR:-A has none}" "$(meta "$B" "$WD" '.lineage // "none"')"
 
 # ---- 6. the next brief B renders names B's session as reports_to -------------------------------
 # niwa, for the dispatch: `list --json` names the sessions launched so far,
@@ -321,6 +351,15 @@ BRIEF=$(cat "$WD/.niwa/dispatch-briefs/feat-3.md" 2>/dev/null)
 case "$BRIEF" in *'addressed to `coord-b`, the address its record names'*) ok "6: the brief B renders carries B's session as reports_to" ;;
     *) bad "6: the brief B renders carries B's session as reports_to" "$(printf '%s' "$BRIEF" | grep -i 'report to the coordinator') $(cat "$T/dw.err")" ;; esac
 
+# A start by a caller with no CLAUDE_CODE_SESSION_ID appends nothing, whether
+# it resumes B or takes it over (nothing after this case uses B).
+unset CLAUDE_CODE_SESSION_ID
+opener takeover "$T/work2"
+export CLAUDE_CODE_SESSION_ID=$B_ID
+NC=$(line session)
+[ -n "$NC" ] || NC=$B
+eq "6: a start with no caller id appends nothing to record/meta.sessions" "[\"$A_ID\",\"$B_ID\"]" "$(meta "$NC" "$T/work2" '.sessions')"
+
 # ---- 7. a predecessor quiet for 11 minutes, with no job seen ---------------------------------------
 export CLAUDE_CODE_SESSION_ID=$A_ID
 WD=$T/work
@@ -336,6 +375,9 @@ if PR=$T/pcopy PS=$T/pcopy/skills/coordinate/scripts to_reconciled quiet "$(two_
     eq "7: from another plugin root, A2 is taken over without a rebind" 0 \
         "$(jq -s '[.[] | select(.type == "variables_rebound")] | length' "$(koto session dir "$A2")/koto-$A2.state.jsonl")"
     eq "7:   ... and B2 runs from this plugin's root" "$PR" "$( (cd "$T/work2" && bash "$PS/coord-log.sh" vars --session "$(line session)") | jq -r .PLUGIN_ROOT)"
+    # A2 holds no telemetry/ key, so B2 holds none, and the takeover succeeds as before.
+    eq "7: a predecessor with no telemetry/ key gives a successor with none" 0 \
+        "$( (cd "$T/work2" && koto context list "$(line session)" --prefix telemetry/ 2>/dev/null) | jq 'length')"
 else
     bad "7: the second run opens and reconciles" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
 fi
@@ -765,6 +807,10 @@ if to_reconciled unfinished "$(two_holdings unfinished)"; then
     opener unfinished "$T/work2"
     eq "12: the same start with the real koto finishes the takeover" "0 continued $U $SUCC" "$ORC $(line outcome) $(line predecessor) $(line session)"
     eq "12:   ... with one takeover entry" 1 "$( (cd "$T/work2" && bash "$PS/state-entry.sh" --session "$SUCC" --list 2>/dev/null) | jq '[.[] | select(.kind == "takeover")] | length')"
+    # Three starts reached the fence's successor; its list ends with the
+    # caller, once.
+    eq "12:   ... its record/meta.sessions ending with the caller, once" "1 $B_ID" \
+        "$(meta "$SUCC" "$T/work2" --arg b "$B_ID" '"\([(.sessions // [])[] | select(. == $b)] | length) \((.sessions // [])[-1] // "none")"')"
 else
     bad "12: the fifth run opens and reconciles" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
 fi
@@ -783,10 +829,14 @@ if to_reconciled rebrief "$(two_holdings rebrief | jq -c '.holdings[0].entry_poi
     put "$RA" leg_consumed yes
     RA_KEYS=$(for k in brief_input.json wait_target leg_consumed; do
         printf '%s %s\n' "$k" "$( (cd "$WD" && koto context get "$RA" "$k") | $SHA256 | cut -d' ' -f1)"; done)
+    # A lineage the predecessor already holds is carried as it is.
+    L_KEPT=$(printf '%s-%s-%s-%s-%s' 1a2b3c4d 5e6f 4a7b 8c9d 000000000013)
+    put "$RA" record/meta "$( (cd "$WD" && koto context get "$RA" record/meta) | jq -c --arg l "$L_KEPT" '.lineage = $l')"
     export CLAUDE_CODE_SESSION_ID=$B_ID
     opener rebrief "$T/work2"
     RB=$(line session)
     eq "13: B takes the run over" "0 continued $RA" "$ORC $(line outcome) $(line predecessor)"
+    eq "13: the lineage RA held is kept as it is" "$L_KEPT" "$(meta "$RB" "$T/work2" '.lineage // "none"')"
     RB_KEYS=$(for k in brief_input.json wait_target leg_consumed; do
         printf '%s %s\n' "$k" "$( (cd "$T/work2" && koto context get "$RB" "$k" 2>/dev/null) | $SHA256 | cut -d' ' -f1)"; done)
     eq "13: B holds A's brief_input.json, wait_target and leg_consumed" "$RA_KEYS" "$RB_KEYS"

@@ -185,6 +185,49 @@ fn open_for_owner(
 }
 
 #[test]
+fn render_names_a_question_sent_up_to_an_anchor_that_has_closed() {
+    let s = Standin::new();
+    let gone = s.serve("solo", "000000000001", &stored_of(&good()), "");
+    let mut v = good();
+    v["label"] = json!("other");
+    let up = s.serve("solo", "000000000002", &stored_of(&v), "");
+    let element = |identity: &str, id: &str, anchor: &str| {
+        json!({
+            "identity": identity, "session": "solo", "id": id,
+            "question": "q", "text": "t", "need": "decision", "time": "2026-11-27T09:00:00Z",
+            "recipient": {"kind": "anchor", "name": anchor, "typed": true},
+            "addressee": {"kind": "anchor", "name": anchor, "typed": true},
+            "addressees": [], "relation": "raised"
+        })
+    };
+    s.write(
+        "open-at.json",
+        json!({"v": 1, "questions": [
+            element(&gone, "000000000001", "anchor-gone"),
+            element(&up, "000000000002", "anchor-up"),
+        ]})
+        .to_string(),
+    );
+    s.write(
+        "origin/anchor-gone-closed",
+        r#"{"session":"anchor-gone-closed","via":null,"origin":{"state":"none"}}"#,
+    );
+    let r = render(&s, &["--person", "owner", "--in", "solo"]);
+    assert_eq!(
+        r["addressee_stopped"],
+        json!([{"identity": gone, "addressee": "anchor:anchor-gone", "standing": "stopped"}])
+    );
+    // Both are still presented: a person can pass either up or withdraw it.
+    let presented: Vec<Value> = r["prompts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|p| p["identities"].as_array().unwrap().clone())
+        .collect();
+    assert_eq!(presented.len(), 2, "{r}");
+}
+
+#[test]
 fn render_person_owner_batches_four_then_two_in_pending_order_with_the_held_one_out() {
     let s = Standin::new();
     let qs = [

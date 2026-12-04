@@ -109,7 +109,9 @@ ln -s "$REAL_ROOT/scripts" "$ROOT/scripts"
 FIX="$WORKDIR/fixture.md"
 VER=$(extract_state verification | short_poll)
 [ -n "$VER" ] || { echo "verification not found in $TEMPLATE" >&2; exit 2; }
-TARGETS=$(printf '%s\n' "$VER" | awk '/^      - target:/ { print $3 }' | sort -u)
+READY=$(extract_state verification_ready)
+[ -n "$READY" ] || { echo "verification_ready not found in $TEMPLATE" >&2; exit 2; }
+TARGETS=$(printf '%s\n%s\n' "$VER" "$READY" | awk '/^      - target:/ { print $3 }' | sort -u)
 {
     printf '%s\n' '---' 'name: verification-stale-run-fixture' 'version: "1.0"' \
         'description: Fixture driving the shipped verification state.' 'initial_state: start' \
@@ -124,16 +126,19 @@ TARGETS=$(printf '%s\n' "$VER" | awk '/^      - target:/ { print $3 }' | sort -u
         '  VERIFICATION_DEFERRAL_REASON:' '    description: deferral reason' '    required: false' \
         'states:' '  start:' '    transitions:' '      - target: verification'
     printf '%s\n' "$VER"
+    # Exit 6 goes to verification_ready, the go point (shirabe#2485).
+    printf '%s\n' "$READY"
     for t in $TARGETS; do
-        [ "$t" = verification ] && continue
+        case "$t" in verification|verification_ready) continue ;; esac
         printf '%s\n' "  $t:" '    terminal: true'
         if [ "$t" = done_blocked ]; then
             printf '%s\n' '    failure: true' '    accepts:' '      failure_reason:' '        type: string'
         fi
     done
-    printf '%s\n' '---' '' '## start' '' 'Start.' '' '## verification' '' 'The state under test.'
+    printf '%s\n' '---' '' '## start' '' 'Start.' '' '## verification' '' 'The state under test.' \
+        '' '## verification_ready' '' 'The go point.'
     for t in $TARGETS; do
-        [ "$t" = verification ] && continue
+        case "$t" in verification|verification_ready) continue ;; esac
         printf '%s\n' '' "## $t" '' 'Stub.'
     done
 } > "$FIX"
@@ -203,6 +208,15 @@ if [ "$OK" -eq 1 ]; then
     (cd "$REPO" && echo b >> src/a.txt && git commit -q -am "feat: head b") >/dev/null 2>&1
     B=$(git -C "$REPO" rev-parse HEAD)
     RESP=$(tick "$S")
+    # Exit 6 takes the run to verification_ready, which starts nothing for B
+    # until the go (shirabe#2485).
+    CUR=$(cd "$REPO" && koto status "$S" 2>/dev/null | jq -r '.current_state // empty' 2>/dev/null)
+    if [ "$CUR" = verification_ready ] && [ ! -e "$STATE_ROOT/$S/$B" ]; then
+        pass "stale: exit 6 holds the run at verification_ready with nothing started for head B"
+    else
+        fail "stale: after the move the run is at [$CUR] and B's folder is [$(ls "$STATE_ROOT/$S/$B" 2>/dev/null | tr '\n' ' ')], want verification_ready and none"
+    fi
+    RESP=$(cd "$REPO" && command koto next "$S" --with-data '{"verification_go":"go"}' --no-cleanup 2>/dev/null)
     n=0
     while [ "$n" -lt 50 ] && [ ! -f "$STATE_ROOT/$S/$B/run.json" ] && [ ! -f "$STATE_ROOT/$S/$B/result.json" ]; do
         sleep 0.2; n=$((n + 1))
