@@ -188,11 +188,13 @@ concurrency:
 
 jobs:
   test-scope-scripts:
-    # macOS only. A ready pull request runs it and a draft doesn't; a newer
-    # push cancels the run. The push to main and macos-floor.yml before a
-    # release run it too.
+    # macOS only, and never on a pull request: it takes about 11 minutes,
+    # longer than a pull request that changes only /scope otherwise waits,
+    # so it would hold the pull request up. It runs on the push to main and
+    # in macos-floor.yml before a release; slicing it to fit is
+    # shirabe#2568.
     # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
