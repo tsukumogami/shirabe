@@ -195,6 +195,42 @@ bash "$O" --session "$S5" --role manager >/dev/null 2>"$T/err"; eq "a session th
 eq "and writes nothing" none "$(session_snapshot "$S5")"
 eq "no session check or write called GitHub to write" "" "$(gh_writes)"
 
+echo "== the run chain in the seed =="
+# A fresh seed writes record/meta.sessions with the caller's Claude session id
+# as its one entry, and record/meta.lineage as the run's own header
+# session_id. The opener keeps the caller's id for the seed in a coord/ key;
+# its name isn't fixed yet, so the case stores it under the proposed
+# coord/start_session.json and also sets CLAUDE_CODE_SESSION_ID to the same
+# id, and either source gives the same list. log_new writes no header
+# session_id, so the case adds one as koto writes it. Each run is its own
+# scope, so it is the scope's one live run.
+db_init
+HID=$(printf '%s-%s-%s-%s-%s' 6a7b8c9d 1111 4222 8333 000000000001)
+CID=$(printf '%s-%s-%s-%s-%s' 5c6d7e8f aaaa 4bbb 8ccc 000000000002)
+HID2=$(printf '%s-%s-%s-%s-%s' 6a7b8c9d 1111 4222 8333 000000000003)
+# header_id <session> <id>: the run's log header carries <id> as session_id.
+header_id() {
+    local f="$KOTO_STORE/sessions/$1/koto-$1.state.jsonl"
+    jq -c --arg h "$2" 'if .type == null then .session_id = $h else . end' "$f" >"$f.new" && mv "$f.new" "$f"
+}
+SL=coordinate-roadmap-lineage-a-20260926T133000Z
+log_new "$SL" "$(roadmap_vars lineage-a)"
+log_to "$SL" record_find record_open
+header_id "$SL" "$HID"
+jq -nc --arg s "$CID" '{session: $s}' | koto context add "$SL" coord/start_session.json
+OUT=$(CLAUDE_CODE_SESSION_ID=$CID bash "$O" --session "$SL" --role manager 2>"$T/err"); rc=$?
+eq "a seed whose start kept the caller's id opens" "0 record=$SL" "$rc ${OUT%%$'\n'*}"
+eq "  ... record/meta.sessions is the caller's id, once" "[\"$CID\"]" "$(key "$SL" record/meta | jq -c '.sessions')"
+eq "  ... record/meta.lineage is the run's own header session_id" "$HID" "$(key "$SL" record/meta | jq -r '.lineage // "none"')"
+SL2=coordinate-roadmap-lineage-b-20260926T134000Z
+log_new "$SL2" "$(roadmap_vars lineage-b)"
+log_to "$SL2" record_find record_open
+header_id "$SL2" "$HID2"
+OUT=$(unset CLAUDE_CODE_SESSION_ID; bash "$O" --session "$SL2" --role manager 2>"$T/err"); rc=$?
+eq "a seed with no caller id opens" "0 record=$SL2" "$rc ${OUT%%$'\n'*}"
+eq "  ... listing no session" "none" "$(key "$SL2" record/meta | jq -r 'if (.sessions // []) == [] then "none" else (.sessions | tostring) end')"
+eq "  ... and still records the lineage" "$HID2" "$(key "$SL2" record/meta | jq -r '.lineage // "none"')"
+
 echo "== the start's brief =="
 # A fresh start given --brief stores the checked brief in the run's
 # coord/start_brief.json (coordinate-open.sh); after each seed state-open.sh
