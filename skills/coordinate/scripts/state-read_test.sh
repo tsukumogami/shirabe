@@ -500,6 +500,15 @@ jq -nc '{start: "2026-10-08", end: "2026-10-14", host_repo: "acme/widgets", pred
     | koto context add "$RP" record/rotation
 OUT=$(bash "$RS" --predecessors --session "$RP" 2>"$T/err"); rc=$?
 eq "  ... a rotation's predecessor" "0 coordinate-discipline-ci-health-20261001T100000Z" "$rc $OUT"
+# A run a carry joined (coordinate-open.sh's join_pred): coord/predecessor
+# names the run it carried, beside chain/parent, and its one dispatched-by
+# link is its route, another scope's run, which isn't a predecessor.
+PJ=coordinate-roadmap-plugin-system-20260926T130000Z
+printf '%s' "$PR1" | koto context add "$PJ" coord/predecessor
+printf '%s' "$PR1" | koto context add "$PJ" chain/parent
+printf '{}' | koto context add "$PJ" koto/links/dispatched-by/coordinate-roadmap-director-20260926T060000Z
+OUT=$(bash "$RS" --predecessors --session "$PJ" 2>"$T/err"); rc=$?
+eq "  ... the run a carry joined it to (coord/predecessor), not its route" "0 $PR1" "$rc $OUT"
 OUT=$(bash "$RS" --predecessors --session "$PR0" 2>"$T/err"); rc=$?
 eq "  ... nothing for a run that continues none, exit 0" "0 " "$rc $OUT"
 OUT=$(WS_MODE=refuse KOTO_BIN="$T/ws/koto" bash "$RS" --predecessors --workspace /srv/source-ws --session "$PR1" 2>"$T/err"); rc=$?
