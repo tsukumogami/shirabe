@@ -99,6 +99,11 @@ for f in dispatch-common.sh archive-common.sh teardown-inventory.sh inventory-co
     coord-verdict.sh teardown-handoff.sh teardown-pass.sh unit-cost.sh; do
     cp "$HERE/$f" "$S/$f"
 done
+# The worker sessions below are hand-written state files koto can't read
+# questions from, so the pass's questions step runs a stand-in that finds
+# none open. teardown-questions_engine_test.sh runs the real helper on real
+# koto sessions, and teardown-pass_test.sh covers the step's refusals.
+printf '#!/usr/bin/env bash\necho "teardown-questions: done 0 withdrawn"\n' >"$S/teardown-questions.sh"
 export ST="$T/state"
 mkdir -p "$ST"
 
