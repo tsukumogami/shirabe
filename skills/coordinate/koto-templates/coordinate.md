@@ -358,6 +358,13 @@ states:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state reconcile_pass --capture "{{RECONCILE_SEAL}}"'
         overridable: false
+      # Informational: on a takeover's successor, sends the predecessor's
+      # last cuts and its handover cut, once. It always exits 0 and prints
+      # nothing, and no transition reads it.
+      cut_capture_takeover:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}" --capture takeover'
+        overridable: false
     transitions:
       - target: reconcile
         when:
@@ -449,6 +456,12 @@ states:
       pick_slice_input:
         type: context-exists
         key: coord/pick_slice.json
+        overridable: false
+      # Informational: sends a context cut the session hasn't sent yet. It
+      # always exits 0 and prints nothing, and no transition reads it.
+      cut_capture_loop:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}"'
         overridable: false
     transitions:
       - target: pick
@@ -940,6 +953,11 @@ states:
       report_source_ok:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/report-source.sh" --session "{{SESSION_NAME}}"'
+        overridable: false
+      # Informational, as on pick_facts: no transition reads it.
+      cut_capture_loop:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}"'
         overridable: false
     accepts:
       withdrawn:
@@ -2232,15 +2250,112 @@ states:
         values: [closed, handed_over]
         required: true
         description: closed where the posture permits closing; handed_over after handing the close to your reviewer.
+    gates:
+      # The same command as rotation_end's: sends the session's last cuts and
+      # its finish cut, once. It is this state's only gate, and koto refuses a
+      # state none of whose gates a transition routes on, unless compiled with
+      # --allow-legacy-gates, which would make it a pass/block gate and let a
+      # failed capture block the close. So the transitions read its exit code,
+      # and each step's transition comes once per code the gate can end with,
+      # all to the same end: the capture never decides where the run goes.
+      # koto 0.44.1 matches a gate's exit_code by exact equality only and has
+      # no catch-all: an unconditional transition is held while a gate fails,
+      # and a step-only transition would match beside these and be ambiguous.
+      # The script itself always exits 0. koto runs it under /bin/sh -c and
+      # records -1 for a gate that timed out, couldn't be waited on or
+      # couldn't be spawned, and 1 when the shell itself was killed by a
+      # signal (no exit code). The shell exits 126 or 127 when the script
+      # can't start, and 128+n when the script is killed by signal n: 137 for
+      # SIGKILL (the OOM killer), 143 for SIGTERM. Any other signal (129 HUP,
+      # 130 INT, 134 ABRT, 139 SEGV) still leaves the close waiting, until
+      # koto has a catch-all match.
+      cut_capture_close:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}" --capture close'
+        overridable: false
     transitions:
       - target: done
         when:
           step: closed
+          gates.cut_capture_close.exit_code: 0
+        context_assignments:
+          outcome: closed
+      - target: done
+        when:
+          step: closed
+          gates.cut_capture_close.exit_code: -1
+        context_assignments:
+          outcome: closed
+      - target: done
+        when:
+          step: closed
+          gates.cut_capture_close.exit_code: 1
+        context_assignments:
+          outcome: closed
+      - target: done
+        when:
+          step: closed
+          gates.cut_capture_close.exit_code: 126
+        context_assignments:
+          outcome: closed
+      - target: done
+        when:
+          step: closed
+          gates.cut_capture_close.exit_code: 127
+        context_assignments:
+          outcome: closed
+      - target: done
+        when:
+          step: closed
+          gates.cut_capture_close.exit_code: 137
+        context_assignments:
+          outcome: closed
+      - target: done
+        when:
+          step: closed
+          gates.cut_capture_close.exit_code: 143
         context_assignments:
           outcome: closed
       - target: done_handed_over
         when:
           step: handed_over
+          gates.cut_capture_close.exit_code: 0
+        context_assignments:
+          outcome: handed-over
+      - target: done_handed_over
+        when:
+          step: handed_over
+          gates.cut_capture_close.exit_code: -1
+        context_assignments:
+          outcome: handed-over
+      - target: done_handed_over
+        when:
+          step: handed_over
+          gates.cut_capture_close.exit_code: 1
+        context_assignments:
+          outcome: handed-over
+      - target: done_handed_over
+        when:
+          step: handed_over
+          gates.cut_capture_close.exit_code: 126
+        context_assignments:
+          outcome: handed-over
+      - target: done_handed_over
+        when:
+          step: handed_over
+          gates.cut_capture_close.exit_code: 127
+        context_assignments:
+          outcome: handed-over
+      - target: done_handed_over
+        when:
+          step: handed_over
+          gates.cut_capture_close.exit_code: 137
+        context_assignments:
+          outcome: handed-over
+      - target: done_handed_over
+        when:
+          step: handed_over
+          gates.cut_capture_close.exit_code: 143
         context_assignments:
           outcome: handed-over
 
@@ -2260,6 +2375,13 @@ states:
       reasoning_written:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-stored-set.sh" --session "{{SESSION_NAME}}" --reasoning-check'
+        overridable: false
+      # Informational: sends the session's last cuts and its finish cut,
+      # once. It always exits 0 and prints nothing, and no transition reads
+      # it; roadmap_close_step carries the same command.
+      cut_capture_close:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}" --capture close'
         overridable: false
     transitions:
       - target: done

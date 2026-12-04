@@ -358,6 +358,154 @@ new_home
 run "$AFTER" send --scope unit-cost unit.request=req-1
 sent && bad "only the event form is taken" || ok "only the event form is taken"
 
+echo "== the coordinator-cut scope =="
+CUTF=(cut.id=0b1c2d3e-aaaa-4bbb-8ccc-01234567:1 cut.lineage=7f3e9a10-1111-4222-8333-44445555
+    cut.session=0b1c2d3e-aaaa-4bbb-8ccc-01234567 cut.cause=compaction cut.form=compaction
+    cut.capture=loop cut.at=1794200000 cut.context_before=181234 cut.context_after=24310)
+new_home
+run "$AFTER" event --scope coordinator-cut --kind cut "${CUTF[@]}"
+for want in event --scope coordinator-cut --kind cut "${CUTF[@]}"; do
+    has_arg "$want" && ok "coordinator-cut sends [$want]" || bad "coordinator-cut sends [$want]" "$(tr '\n' ' ' <"$H/sent.args" 2>/dev/null)"
+done
+[ "$(wc -l <"$H/sent.args" | tr -d ' ')" = $((5 + ${#CUTF[@]})) ] && ok "coordinator-cut sends nothing else" || bad "coordinator-cut sends nothing else" "$(cat "$H/sent.args")"
+new_home
+run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1 \
+    "cut.session=/srv/u/.claude/projects/x y.jsonl" "cut.cause=\"compaction\"" cut.context_before=1.5 \
+    cut.secret=abc unit.request=req-1 "cut.at=-1" cut.breakdown=true
+for gone in "cut.session=" "cut.cause=" "cut.context_before=" "cut.secret=" "unit.request=" "cut.at="; do
+    grep -q "^$gone" "$H/sent.args" && bad "coordinator-cut drops [$gone...]" "$(cat "$H/sent.args")" || ok "coordinator-cut drops [$gone...]"
+done
+has_arg "cut.id=s-1:1" && has_arg "cut.breakdown=true" && ok "coordinator-cut keeps the fields that pass" || bad "coordinator-cut keeps the fields that pass"
+# cut.class.unattributed is signed: a turn whose growth is negative leaves it
+# below zero so the classes still sum to cut.context_before. Only that key.
+new_home
+run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1 cut.class.unattributed=-1000
+has_arg "cut.class.unattributed=-1000" && ok "coordinator-cut keeps a negative cut.class.unattributed" || bad "coordinator-cut keeps a negative cut.class.unattributed" "$(cat "$H/sent.args")"
+for v in -0 -01 1.5 --1; do
+    new_home
+    run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1 "cut.class.unattributed=$v"
+    grep -q "^cut.class.unattributed=" "$H/sent.args" && bad "coordinator-cut drops cut.class.unattributed=[$v]" "$(cat "$H/sent.args")" || ok "coordinator-cut drops cut.class.unattributed=[$v]"
+done
+for k in cut.class.read_in cut.class.other cut.class.own_writing cut.context_before cut.readin.compaction_carry; do
+    new_home
+    run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1 "$k=-1000"
+    grep -q "^$k=" "$H/sent.args" && bad "coordinator-cut drops a negative [$k]" "$(cat "$H/sent.args")" || ok "coordinator-cut drops a negative [$k]"
+done
+new_home
+run "$AFTER" event --scope unit-cost --kind cut cut.id=s-1:1
+sent && bad "kind cut under unit-cost sends nothing" || ok "kind cut under unit-cost sends nothing"
+new_home
+run "$AFTER" event --scope coordinator-cut --kind landed cut.id=s-1:1
+sent && bad "kind landed under coordinator-cut sends nothing" || ok "kind landed under coordinator-cut sends nothing"
+new_home
+run "$AFTER" event --scope unit-cost --kind landed unit.request=req-1 cut.id=s-1:1
+grep -q '^cut.id=' "$H/sent.args" && bad "a cut.* key under unit-cost is dropped" || ok "a cut.* key under unit-cost is dropped"
+new_home
+run "$AFTER" event --scope coordinator-cut --kind cut --koto-dir "$T" cut.id=s-1:1 unit.koto_session=issue_7
+grep -q '^unit\.' "$H/sent.args" && bad "coordinator-cut makes no koto lookup and sends no unit.* key" "$(cat "$H/sent.args")" || ok "coordinator-cut makes no koto lookup and sends no unit.* key"
+
+# A cut carries item labels, so its sender must be one only the user can
+# change: owned by the user, writable by no group, private or not, and by no
+# one else. unit-cost keeps the wider discovery rule. The check is
+# ee_cut_sender_ok <path>; a case that calls it fails while it is undefined
+# rather than reading a missing function's 127 as a refusal.
+cut_check() { declare -F ee_cut_sender_ok >/dev/null || return 2; EE_PG_GID=''; EE_PG_OK=''; ee_cut_sender_ok "$@"; }
+new_home
+chmod 0775 "$SINK"
+run "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
+! sent && [ "$rc" = 1 ] && ok "coordinator-cut refuses a sender writable by the user's private group" \
+    || bad "coordinator-cut refuses a sender writable by the user's private group" "rc=$rc"
+new_home
+chmod 0775 "$SINK"
+run "$AFTER" "${EV[@]}"
+sent && ok "unit-cost still sends to a sender writable by the user's private group" \
+    || bad "unit-cost still sends to a sender writable by the user's private group"
+# Discovery's ee_mode_ok already refuses an other-writable sender, so a 0757
+# sender would be refused whether or not the coordinator-cut check looks at
+# other-write. run_mode_stub runs ee_run exactly as run does, but with
+# ee_mode_ok redefined, inside the subshell, to pass every entry: the sourced
+# ee_discover calls it by name, so the stub reaches discovery and leaves the
+# coordinator-cut check as the only thing that can refuse the sender. The
+# unit-cost send under the same stub shows discovery really passes.
+run_mode_stub() {
+    local now="$1"
+    shift
+    (
+        export HOME="$H"
+        PATH="$BIN"
+        export PATH
+        EE_PG_GID=''
+        EE_PG_OK=''
+        ee_mode_ok() { return 0; }
+        ee_run "$now" "$@"
+    )
+}
+new_home
+chmod 0757 "$SINK"
+run_mode_stub "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
+! sent && [ "$rc" = 1 ] && ok "coordinator-cut refuses an other-writable sender" \
+    || bad "coordinator-cut refuses an other-writable sender" "rc=$rc $(cat "$H/sent.args" 2>/dev/null)"
+new_home
+chmod 0757 "$SINK"
+run_mode_stub "$AFTER" "${EV[@]}"
+sent && ok "unit-cost sends to an other-writable sender once ee_mode_ok is stubbed to pass" \
+    || bad "unit-cost sends to an other-writable sender once ee_mode_ok is stubbed to pass"
+new_home
+chmod 0775 "$SINK"
+cut_check "$SINK"; rc=$?
+[ "$rc" != 0 ] && [ "$rc" != 2 ] && ok "the coordinator-cut check refuses a group-writable file" \
+    || bad "the coordinator-cut check refuses a group-writable file" "rc=$rc"
+new_home
+chmod 0757 "$SINK"
+cut_check "$SINK"; rc=$?
+[ "$rc" != 0 ] && [ "$rc" != 2 ] && ok "the coordinator-cut check refuses an other-writable file" \
+    || bad "the coordinator-cut check refuses an other-writable file" "rc=$rc"
+LS=$(cd "$(dirname "$(readlink -f /bin/ls)")" && pwd -P)/$(basename "$(readlink -f /bin/ls)")
+if [ "$EUID" = 0 ]; then
+    echo "SKIP: the coordinator-cut check refuses a file not owned by the user (running as root)"
+elif [ "$(/bin/ls -ldn "$LS" | awk '{print $3}')" != 0 ]; then
+    echo "SKIP: the coordinator-cut check refuses a file not owned by the user ($LS isn't owned by uid 0)"
+else
+    cut_check "$LS"; rc=$?
+    pg_ok "$LS" file && [ "$rc" != 0 ] && [ "$rc" != 2 ] \
+        && ok "the coordinator-cut check refuses a file not owned by the user" \
+        || bad "the coordinator-cut check refuses a file not owned by the user" "rc=$rc on $LS"
+fi
+new_home
+chmod 0755 "$SINK"
+run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1
+sent && has_arg "cut.id=s-1:1" && ok "coordinator-cut sends to a sender owned by the user with mode 0755" \
+    || bad "coordinator-cut sends to a sender owned by the user with mode 0755"
+
+echo "== --status =="
+new_home
+run "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
+[ "$rc" = 0 ] && sent && ok "--status: 0 once the sender ran" || bad "--status: 0 once the sender ran" "rc=$rc"
+grep -qx -- '--status' "$H/sent.args" && bad "--status is not passed to the sender" || ok "--status is not passed to the sender"
+new_home
+echo fail >"$H/mode"
+run "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
+[ "$rc" = 0 ] && ok "--status: 0 when the sender ran and failed" || bad "--status: 0 when the sender ran and failed" "rc=$rc"
+new_home
+( FLEET_EVENT_SINK=off run "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1 ); rc=$?
+[ "$rc" = 1 ] && ! sent && ok "--status: 1 at the off switch" || bad "--status: 1 at the off switch" "rc=$rc"
+new_home
+rm -f "$SINK"
+run "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
+[ "$rc" = 1 ] && ok "--status: 1 with no sender" || bad "--status: 1 with no sender" "rc=$rc"
+new_home
+run $((CUT - 1)) event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
+[ "$rc" = 1 ] && ok "--status: 1 before the date gate" || bad "--status: 1 before the date gate" "rc=$rc"
+new_home
+( FLEET_EVENT_SINK=off run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1 ); rc=$?
+[ "$rc" = 0 ] && ok "without --status a stop still returns 0" || bad "without --status a stop still returns 0" "rc=$rc"
+new_home
+( export HOME="$H" PATH="$BIN" FLEET_EVENT_SINK=off; "$BASH_BIN" "$HELPER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1 ); rc=$?
+[ "$rc" = 1 ] && ok "--status: the command line exits 1 at a stop" || bad "--status: the command line exits 1 at a stop" "rc=$rc"
+new_home
+( export HOME="$H" PATH="$BIN" FLEET_EVENT_SINK=off; "$BASH_BIN" "$HELPER" event --scope coordinator-cut --kind cut cut.id=s-1:1 ); rc=$?
+[ "$rc" = 0 ] && ok "the command line exits 0 at a stop without --status" || bad "the command line exits 0 at a stop without --status" "rc=$rc"
+
 echo "== the scrubbed environment =="
 new_home
 (
