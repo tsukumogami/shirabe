@@ -32,6 +32,7 @@
 #                      no decisions)
 #   open-person.json   the JSON `decisions open --person owner` prints
 #   open-at.json       the JSON `decisions open --at <x>` prints
+#   open-at/<x>        the same for one position, ahead of open-at.json
 #   history/<key>      the JSON `decisions history <identity>` prints
 #   content/<key>      the bytes `decisions content read <identity>` prints
 #   answer.json        the JSON `decisions answer` (not a withdrawal) prints
@@ -292,7 +293,7 @@ case "${1:-} ${2:-}" in
     "decisions open")
         case "$3" in
             --person) cat "$D/open-person.json" 2>/dev/null || echo '{"v":1,"person":"owner","questions":[]}' ;;
-            --at) cat "$D/open-at.json" 2>/dev/null || printf '{"v":1,"at":"%s","questions":[]}\n' "$4" ;;
+            --at) cat "$D/open-at/$4" 2>/dev/null || cat "$D/open-at.json" 2>/dev/null || printf '{"v":1,"at":"%s","questions":[]}\n' "$4" ;;
         esac
         ;;
     "decisions answer")

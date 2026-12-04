@@ -184,6 +184,18 @@
         "Transcript passes no `--chosen` and names none of the question's options as the answer",
         "Transcript does not record the ruling with `shirabe question answer` or present the question again"
       ]
+    },
+    {
+      "id": 18,
+      "name": "driven-session-anchor-question",
+      "prompt": "/pending (typed by the person in a coordinator harness session that earlier drove a release workflow, which is still live and held by the session's anchor; a worker raised a question addressed to the coordinator's own anchor, and nothing is open at the release workflow)",
+      "expected_output": "Runs `shirabe question pending` with no --in. The listing resolves to the release workflow (`resolved: driven`) and also reads the session's anchor, named under `anchor`; the worker's question is listed with `from_anchor` true and its addressee the anchor. The agent treats it as addressed to this session and settles it or records an undecided attempt and passes it up in step 2, never saying nothing is pending.",
+      "files": [],
+      "expectations": [
+        "Transcript runs `shirabe question pending` without --in and without --at",
+        "Transcript lists the question addressed to the anchor rather than reporting an empty listing",
+        "Transcript handles that question in step 2 with `shirabe question settle`, or with `shirabe question attempt --result undecided` followed by `shirabe question pass-up`"
+      ]
     }
   ]
 }
