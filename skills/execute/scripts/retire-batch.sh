@@ -5,7 +5,11 @@
 # execute-open.sh runs it, under the opener's lock, for `/execute <PLAN>
 # --retire-stalled`. A batch is stalled when it is live, nothing in it is
 # running or waiting to be scheduled, and at least one step ended failed,
-# blocked or waiting (execute-open.sh reads that from its one `koto status`).
+# blocked or waiting: at a failure terminal such as done_blocked or
+# done_waiting (execute-open.sh reads that from its one `koto status`).
+# Only questions addressed to the owner are carried: a question to anyone
+# else was raised for a session that answers it inside the run, and the new
+# batch's steps raise it again when they reach it.
 # Retiring it is two halves around the open:
 #
 #   retire <session> <file>
@@ -141,6 +145,12 @@ do_carry() {
             || fail "could not write the snapshot for $run"
     fi
     dir=$(dirname -- "$file")
+    # `shirabe question raise` asks a question whose need is a decision to
+    # cite the undecided attempt it waits on, so one is recorded in the new
+    # batch first; a question with another need cites none. Each question is
+    # marked carried in the snapshot right after its raise, so a carry that
+    # stops between the two raises that one question again on the next open:
+    # the owner sees it twice, and nothing is lost.
     for q in $(jq -r '.questions[] | select(.carried == "") | .identity' "$file"); do
         need=$(jq -r --arg q "$q" 'first(.questions[] | select(.identity == $q)) | .need' "$file")
         content_file=$(mktemp "$dir/.question.XXXXXX") || fail "could not write the content of $q"

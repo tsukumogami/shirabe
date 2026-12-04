@@ -809,8 +809,8 @@ Step 2's entry (`execute-open.sh`, which calls `koto init ... --attach-live
   `continued=waiting` and attaches. The next tick returns to `spawn_and_await`,
   whose directive (Parked steps) says how each parked step is taken up.
 - a live single-pr session that has **stalled** (nothing in it running or
-  waiting to be scheduled, and at least one step ended failed, blocked or
-  waiting) is attached like any live one, and the opener says on stderr that
+  waiting to be scheduled, and at least one step ended at a failure
+  terminal, such as `done_blocked` or `done_waiting`) is attached like any live one, and the opener says on stderr that
   it is stalled. To start the remaining steps in a new batch instead, on the
   installed shirabe, run `/execute <PLAN> --retire-stalled`; that is the one
   supported way, so never drive the old batch to a terminal by hand. The
@@ -818,7 +818,7 @@ Step 2's entry (`execute-open.sh`, which calls `koto init ... --attach-live
   steps hold, keeping a copy of each, pins and cancels the batch, and prints
   `retired=execute-<plan-slug>`. The open then replaces it: koto moves it
   aside with its steps (`moved_to=execute-<plan-slug>_r<N>`), where its
-  record stays readable. Each question is then raised again in the new batch
+  record stays readable. Only questions to the owner are carried. Each one is then raised again in the new batch
   with the same content, its steps parked on it, and the opener prints
   `carried_questions=<n>`; the new batch's `retired_batch.json` names where
   the old one went and each question's old and new identity. Go on with the

@@ -565,6 +565,9 @@ fi
 # waiting to be scheduled, and at least one step that ended failed, blocked
 # or waiting. Retired here under the lock when the flag asks for it, before
 # the snapshots below, which then read it as the finished session it is.
+# A step at done_blocked or done_waiting is at a failure terminal, so koto
+# counts it in `failed`; koto's own `blocked` counts steps still waiting on a
+# dependency to finish, which is why it must be 0.
 RETIRE_FILE="$CR/$SESSION.retire.json"
 STALLED=0
 if [ "$COORDINATED" -eq 0 ] && [ "$NAMED" -eq 1 ] && [ -n "$STATUS" ] && printf '%s' "$STATUS" | jq -e '
