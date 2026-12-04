@@ -2396,6 +2396,11 @@ states:
       - target: roadmap_blocked
         when:
           gates.roadmap_close_verdict.exit_code: 136  # decisions
+      # A misbehavior finding this run opened owes a step: the roadmap waits
+      # for the step, the finding and its step named.
+      - target: roadmap_blocked
+        when:
+          gates.roadmap_close_verdict.exit_code: 137  # findings
       - target: done
         when:
           gates.roadmap_close_verdict.exit_code: 135  # closed
@@ -5200,7 +5205,9 @@ status and the trigger: submit `failed`.
 Checking whether the roadmap is done. koto runs `closeout-read.sh` itself: no
 milestone with a verdict owed, then every
 feature Done or Dropped, no holdings, nothing in flight, every deferral filed or
-closed, and every decision settled.
+closed, every decision settled, and no misbehavior finding this run opened
+owing a step (`findings`, with the reason `finding-owed #<n> <step>`; a
+finding waiting on its fix doesn't hold the close).
 A verdict-owed row blocks first (`verdict-owed`, the milestone named in the
 reason), even once the milestone reads Done: its verdict's edit is confirmed
 with `roadmap-status.sh --confirm` before the roadmap closes. A pending

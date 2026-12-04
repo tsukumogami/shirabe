@@ -418,7 +418,7 @@ state --run role manager --by "the human"; eq "the fix clears it, and a record w
 
 echo "== the closing lines name the source =="
 eq "coordinate-report.sh prints the import facts" "outcome=stopped|source_workspace=$WS_A|source_session=$SRC|template_hash=$HASH" \
-    "$(printf '{"is_terminal":true,"result":{"payload":{"outcome":"stopped"}}}' | host_on b bash "$PS/coordinate-report.sh" --session "$S" | grep -v '^events=' | tr '\n' '|' | sed 's/|$//')"
+    "$(printf '{"is_terminal":true,"result":{"payload":{"outcome":"stopped"}}}' | host_on b bash "$PS/coordinate-report.sh" --session "$S" | grep -v '^events=\|^findings_open=' | tr '\n' '|' | sed 's/|$//')"
 
 echo "== 6. a run imported at the hub reconciles on its new host =="
 eq "pick holds, and the run waits at the hub" wait "$(at --with-data '{"choice":"hold"}')"

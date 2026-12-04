@@ -130,6 +130,27 @@
 #                                            queued for escalation nor held;
 #                                            its fix opens the entry or names
 #                                            it for the decision flow
+#   finding-owed #<n> <step>                 a misbehavior finding this run
+#                                            opened owes a step its issue
+#                                            alone shows: misbehavior.sh read
+#                                            --owed lists it at ask-owed,
+#                                            ask-expired, person-owed,
+#                                            closable or stopgap-live. Its
+#                                            fix is a misbehavior tick naming
+#                                            the finding. One at ask-pending,
+#                                            fix-pending or settled holds
+#                                            nothing (it waits on an ask's 24
+#                                            hours, a fix or a person); every
+#                                            finding listed, one skipped as
+#                                            unreadable included, is printed
+#                                            under findings, {finding, step}
+#                                            or {finding, skipped}, only when
+#                                            there is one
+#   findings-unread                          that read failed or ran past its
+#                                            deadline (state-common.sh
+#                                            lib_findings_owed), never read
+#                                            as none owed
+#                                            (docs/designs/DESIGN-shirabe-finding-source-fix.md)
 # A live holding is one dispatched and not merged and waiting for its
 # teardown: a row whose Dispatch status is `dispatched`, unless it carries a
 # Verified head with a blank Pull request (state-common.sh lib_row_merged)
@@ -199,8 +220,10 @@
 # the run's own session (RS_SESSION under the test flags). Off koto, it reads
 # each brief file record/host names (briefs:<label>) for its digest and its
 # text, and never edits one, and the Claude job directory (DC_CLAUDE_HOME,
-# default $HOME/.claude) for a merged holding on the message path. It reads
-# nothing on GitHub. Without --check it also runs shirabe question pending
+# default $HOME/.claude) for a merged holding on the message path. On GitHub
+# it makes one bounded read, the host's misbehavior findings through
+# misbehavior.sh read --owed, which reads koto's decisions for a person's
+# answer to a question this run raised. Without --check it also runs shirabe question pending
 # (above), which reads koto itself; with or without it, state-decision.sh
 # --open-questions, which reads koto decisions open --at the session.
 set -uo pipefail
@@ -366,6 +389,17 @@ case $? in
     *) lib_die2 "cannot read the questions open at this run: $(head -n 1 "$WD/oq.err" | lib_scrub)" ;;
 esac
 
+# The misbehavior findings this run opened, with the step each owes, from the
+# host's issues (state-common.sh lib_findings_owed, one bounded read). Read
+# with and without --check: a step the issue alone shows is a gap, and a read
+# that failed is the gap findings-unread, never "none owed".
+FERR=""
+lib_findings_owed "${RS_SESSION:-$SESSION}" "$WD" || FERR=$(cat "$WD/owed.err")
+jq -R -s -c 'split("\n") | map(select(. != "")
+    | if startswith("skipped ") then (ltrimstr("skipped #") | split(" ")) as $p | {finding: ($p[0] | tonumber), skipped: $p[1]}
+      else (ltrimstr("#") | split(" ")) as $p | {finding: ($p[0] | tonumber), step: $p[1]} end)' "$WD/owed.txt" > "$WD/findings.json" \
+    || lib_die2 "jq failed"
+
 # The facts of each decision a Standing row cites, as --rules reads them: for
 # the session holding the record, whose run and request legs a session's
 # decision is tested against, and with no writer when there is no session.
@@ -380,7 +414,8 @@ bash "$HERE/standing-provenance.sh" --record "$WD/parsed.json" ${CITE_WRITER[@]+
 # stays when the name can't be read (shirabe#2227).
 lib_caller
 jq -c -L "$HERE" --slurpfile cited "$WD/cited.json" --slurpfile fin "$WD/finished.json" --slurpfile oq "$WD/oq.json" --slurpfile unseen "$WD/unseen.json" --arg uerr "$UERR" --slurpfile host "$WD/host.json" --slurpfile pushed "$WD/parsed.json.pushed" --slurpfile unc "$WD/unclassified.json" \
-    --slurpfile carry "$WD/carry.json" --slurpfile dby "$WD/dispatched-by.json" --slurpfile briefs "$WD/briefs.json" --arg me "$LIB_CALLER_NAME" '
+    --slurpfile carry "$WD/carry.json" --slurpfile dby "$WD/dispatched-by.json" --slurpfile briefs "$WD/briefs.json" --arg me "$LIB_CALLER_NAME" \
+    --slurpfile findings "$WD/findings.json" --arg ferr "$FERR" '
     include "state-schema";
     def runval($k): [(.run // [])[] | select(.key == $k) | .value][0];
     # names_word($w): does this cell name $w (case-insensitive) as a whole
@@ -483,8 +518,20 @@ jq -c -L "$HERE" --slurpfile cited "$WD/cited.json" --slurpfile fin "$WD/finishe
          | {gap: "question-unhandled \(.identity)",
             fix: (if .decision == null
                   then "open its entry (state-decision.sh --open-from-report; report_questions does it when its raiser'"'"'s report comes in), then settle, escalate or hold it through the decision flow"
-                  else "settle, escalate or hold Decisions entry \(.decision) through the decision flow" end)})
+                  else "settle, escalate or hold Decisions entry \(.decision) through the decision flow" end)}),
+        # A misbehavior finding this run opened that owes a step its issue
+        # alone shows. One waiting on its fix, on a person, or on an ask
+        # still inside its 24 hours owes nothing yet, and a skipped one
+        # (its record unreadable) is listed under findings only.
+        ($findings[0][] | select(.step != null) | .step as $s
+         | select(["ask-owed", "ask-expired", "person-owed", "closable", "stopgap-live"] | index($s) != null)
+         | {gap: "finding-owed #\(.finding) \(.step)",
+            fix: "at wait, tick misbehavior naming the finding with no report: koto next <this run> --with-data '"'"'{\"event\": \"misbehavior\", \"finding\": \"\(.finding)\"}'"'"'; finding_facts reads the step it owes and routes to it"}),
+        (if $ferr != "" then {gap: "findings-unread",
+            fix: "read the findings again once GitHub answers (misbehavior.sh read --owed --opener <the first 16 hex of the sha256 of this run'"'"'s session name> --repo <host> --session <this run>), then check again: \($ferr)"}
+         else empty end)
       ])
+    | if ($findings[0] | length) > 0 then .findings = $findings[0] else . end
     # Every question open and addressed here, with its age; printed only when
     # there is one, so a run with none reads as it did before.
     | if ($oq[0].questions | length) > 0

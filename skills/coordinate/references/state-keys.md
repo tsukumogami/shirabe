@@ -164,6 +164,19 @@ counts; a run that ended at a handover or a finish breaks the chain. A carry
 can name a decide-by, `carried <time> until <time>: <reason>`; once the until
 time passes, the deferral is open again.
 
+A misbehavior finding the run couldn't put in an issue waits here as a
+Deferrals row, written through `state-write.sh` at `finding_open`
+(`references/loop.md`, "A Misbehavior Finding"). Its `deferral` is
+`misbehavior: <observed>`, the observation as the tick gave it, when GitHub
+couldn't take the write: the host's issues are off, or the write failed. A
+security-relevant one is `misbehavior: security`, with no observation text,
+since it's never filed publicly; it's raised to a person as well. The record
+step waits for the row, and close-out reads `deferrals` on it while it's
+undisposed. An `observed` row is disposed of as `filed #<n>` once a later
+`misbehavior` tick files its issue; a `security` row stays undisposed until
+the person has routed it through the repository's security policy, or to
+its maintainers privately where there is none.
+
 The verified head is the sha the workflow verified before you acted or asked.
 After a crash, confirming a merge compares the default branch against that sha,
 not against whatever the branch holds now.
@@ -705,6 +718,24 @@ and those count too. A warning that holds for the rest of the run is a rule;
 a warning about how things stand now isn't. Restate a rule the record
 already holds in its exact words: it costs no room. Holdings, takeover
 steps, positions and history go anywhere else, under any headings or none.
+
+A rule row can be a misbehavior finding's stopgap: a brief line the intake
+wrote, or a row written as a correction. It's an ordinary rule row, and
+nothing in the record marks it; the finding names it by its words, s<n>
+being the row whose normalized What hashes to the stopgap's recorded digest.
+It ends with `--end` like any other, but only when `misbehavior.sh
+stopgaps` prints `end=s<n>` for it: a product close closed the finding, a
+published release of each fix's repository holds the fix's merge commit,
+and the running version is at or past that release. The merge alone ends
+nothing, since workers run released tools; until the release it prints
+`keep=s<n> unreleased <owner/repo>` and the row stays. A locally closed
+finding keeps its stopgap for good (`keep=s<n> local-close`), since it's the
+only correction there is. `finding_close` makes the end, and the first
+reconcile after the release raises the finding (`finding-owed #<n>
+stopgap-live`), so the row needs no tick of its own. When `--end` refuses,
+because the row is gone or changed or the write failed, `misbehavior.sh
+stopgap --end-refused` records why, `stopgaps` prints `keep=s<n>
+end-refused` from then on, and a person ends the row by hand.
 
 `scripts/state-handover.sh` reads the stored set back, with the holds, and
 names its gaps: no arguments, cap or address; a live holding (dispatched, and

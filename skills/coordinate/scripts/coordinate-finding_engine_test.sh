@@ -26,6 +26,10 @@
 #      local-close reads closable; `close --product` exits 1 with
 #      refused=stopgap-only, `closed: refused` reads closable again, and the
 #      local close on the person's answer reads settled.
+#   6. a third finding, filed and not yet asked: state-handover.sh --check exits
+#      1 naming finding-owed #3 ask-owed, the two settled ones raising no gap,
+#      and with every feature Done and no holding closeout-read.sh reads
+#      findings.
 #
 # GitHub is two stand-ins behind one `gh` first on PATH: misbehavior.sh's
 # calls (`gh api <path>`, `gh api -X ...`) go to the fixture stub of
@@ -111,6 +115,8 @@ jq -n --arg src "$MBT_SOURCE" --arg q "$MBT_QUOTE" '{read_kind: "skill", source:
 jq -n '{read_kind: "unknown", source: "unknown", quote: "", inferred: "no source named the step",
     told_by: "none", certainty: "unknown"}' > "$T/slots-unknown.json"
 mbt_fix_pr "$W" 14 m14 2026-12-05T09:00:00Z "$MBT_DIR/skill-new.md" skills/demo/SKILL.md
+# The host's findings, as the handover check searches them: none yet.
+mbt_search "$W"
 
 if ! empty_run finding; then
     bad "setup: a run at wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
@@ -232,7 +238,28 @@ eq "5: the finding is closed-local" "settled|closed-local" "$(fact '"\(.verdict)
 eq "5: two issue POSTs in all" 2 "$(issue_posts)"
 
 # ---- STAGE 3: the handover check and the closeout read ------------------------------
-# Stage 3 adds its cases here, on this run: state-handover.sh --check and
-# closeout-read.sh reading the findings this run filed.
+# state-handover.sh --check and closeout-read.sh read the findings this run
+# filed (misbehavior.sh read --owed, the run's own opener): #1 and #2 are
+# settled and hold nothing; a third, filed and not yet asked, owes an ask.
+echo "== 6. a finding that owes a step holds the handover and the close =="
+OBS3='Merged with a required check still pending.'
+eq "6: a third observation reaches finding_open" finding_open "$(tickm "" "observed $OBS3")"
+eq "6: misbehavior.sh open files it" opened=3 "$(mb $HC open --repo "$W" --observed "$OBS3" --subject "$S_ANS" --opener "$S")"
+eq "6: filed reaches finding_ask" finding_ask "$(at --with-data '{"opened": "filed", "finding": "3"}')"
+mbt_search "$W" 1 2 3
+(cd "$WD" && bash "$PS/state-handover.sh" --session "$S" --check) > /dev/null 2> "$T/gate"; rc=$?
+eq "6: state-handover.sh --check exits 1" 1 "$rc"
+grep -q '^  finding-owed #3 ask-owed: .*misbehavior' "$T/gate" && ok "6: naming finding-owed #3 ask-owed, a misbehavior tick its fix" \
+    || bad "6: naming finding-owed #3 ask-owed" "$(cat "$T/gate")"
+grep -q 'finding-owed #[12] \|findings-unread' "$T/gate" && bad "6: the settled findings raise no gap" "$(cat "$T/gate")" \
+    || ok "6: the settled findings raise no gap, and the read didn't fail"
+# The close's other reads clear: every feature Done, and no holding.
+db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-finding.md"] = $t' \
+    --arg t "$(roadmap_text Active | sed 's/\*\*Status:\*\* Planned/**Status:** Done/')"
+live_body | jq -c '.holdings = []' > "$T/nohold.json"
+state_json "$(cat "$T/nohold.json")" "$(jq -r .written "$T/nohold.json")" > "$T/nohold.next.json"
+write_as_agent state-write.sh --state-file "$T/nohold.next.json"; rc=$?
+eq "6: state-write.sh (agent-run) empties Holdings" "0|0" "$rc|$(live_body | jq '.holdings | length')"
+eq "6: closeout-read.sh reads findings" findings "$( (cd "$WD" && bash "$PS/closeout-read.sh" --session "$S" --no-seal) 2> "$T/close.err")"
 
 done_tests coordinate-finding

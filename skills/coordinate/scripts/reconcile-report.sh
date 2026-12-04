@@ -175,6 +175,12 @@
 #   answers[]      optional: Standing answer rows citing a question,
 #                  {identity, what, owed (an owed-answer row covers it),
 #                  koto: the question read, as for decisions}
+#   findings       optional: the pass's read of the misbehavior findings
+#                  open in the scope's repository (misbehavior.sh read
+#                  --open): {kind: "findings", status: ok|not_verified,
+#                  repo, lines: [<the reader's lines>], reason, read_at}; a
+#                  failed read is reported under not_verified. Absent,
+#                  nothing is reported
 #
 # Output: coordinate-reconcile-report/v1
 #
@@ -233,6 +239,13 @@
 #                  row, give no key and no line: the slot is free. The key
 #                  is optional, so the schema stays
 #                  coordinate-reconcile-report/v1
+#   findings       optional: {repo, lines, grade, reason}, present only when
+#                  the facts hold the findings read. lines are the reader's
+#                  (`#<n> open|traced|fix-named`, `#<n> closed-product
+#                  end=...`, `skipped #<n> <status>`), graded "measured"; a
+#                  read that failed gives no lines, "not verified" and its
+#                  reason, never none open. The text prints them under
+#                  "Misbehavior findings", only when the key is there
 #   chain          the facts' chain, {start, back_to}, as given, present only
 #                  when the facts hold one whose start is a string and whose
 #                  back_to is a string or null. It is not rendered: the pass
@@ -612,8 +625,18 @@ def changes_of($written):
       + [$in.owed_answers[]? | select(.fact != null and (ok(.fact) | not))
           | {what: ("answer to `" + .identity + "`"), reason: ("koto not read: " + (.fact.reason // "read failed")), raw: null}]
       + [$in.answers[]? | select(.owed != true and .koto != null and (ok(.koto) | not))
-          | {what: ("answer to `" + .identity + "`"), reason: ("koto not read: " + (.koto.reason // "read failed")), raw: null}])
+          | {what: ("answer to `" + .identity + "`"), reason: ("koto not read: " + (.koto.reason // "read failed")), raw: null}]
+      # A findings read that failed is unknown, never none open.
+      + [($in.findings // null) | select(type == "object" and (ok(.) | not))
+          | {what: ("the misbehavior findings of " + (.repo // "the scope repository")), reason: (.reason // "read failed"), raw: null}])
   }
+  # The misbehavior findings open in the scope repository, as the pass read
+  # them. No read in the facts, no key, so the report reads as before.
+  + ($in.findings // null
+     | if type == "object" then
+         {findings: {repo: (.repo // ""), lines: (if ok(.) then [(.lines // [])[] | strings] else [] end),
+                     grade: grade_of(.), reason: (if ok(.) then "" else (.reason // "read failed") end)}}
+       else {} end)
   # The chain facts the deferrals were judged against, carried for the later
   # readers of the seal; a facts document without them gets no key, so its
   # report reads as it did before.
@@ -792,6 +815,14 @@ def prcell: if . == null or . == "" then "N/A" elif startswith("[") then . else 
 "| Waiting to be assigned | N/A | N/A | N/A | not read by reconcile | the scope read after this report lists it, in assignment order |",
 "",
 (if ((.owner_answers // []) | length) > 0 then section("Owner answers"; [.owner_answers[] | "- " + . + "."]) else empty end),
+(if (.findings // null) | type == "object" then
+   .findings as $fd
+   | section("Misbehavior findings";
+       if $fd.grade == "measured" then
+         [$fd.lines[] | . as $l | ([$l | capture("^(?<p>skipped )?#(?<n>[0-9]+)(?<r>.*)$")] | first) as $c
+          | "- " + (if $c == null then $l else ($c.p // "") + ("#" + $c.n | refs("issues")) + $c.r end) + " (measured)."]
+       else ["- Not read: " + $fd.reason + " (not verified)."] end)
+ else empty end),
 section("Exists nowhere else"; [.nowhere_else[] | "- \(.topic | code): \(.why); \(.inventory) (\(.grade))."]),
 section("Side effects"; [.side_effects[] | . as $se | "- \(.action) \(.target | refs(if $se.action == "merge" then "pull" else "issues" end)): \(.verdict)" + (if .reason != "" then " (\(.reason))" else "" end) + " (\(.grade))."]),
 section("Undisposed deferrals"; [.deferrals[] | "- \(.deferral) (raised \(.raised)): \(.reason)"

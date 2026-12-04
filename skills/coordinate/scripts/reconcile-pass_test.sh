@@ -274,6 +274,20 @@ case "$cmd" in
 esac
 STUB
 
+# The misbehavior findings reader, at the plugin's scripts/misbehavior.sh:
+# prints <case>/findings.out (nothing when absent) and exits
+# <case>/findings.rc (0 when absent), with <case>/findings.err on stderr;
+# every call logged to <case>/findings.log.
+mkdir -p "$T/tree/scripts"
+cat > "$T/tree/scripts/misbehavior.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "misbehavior $*" >> "$STUB_DIR/findings.log"
+cat "$STUB_DIR/findings.out" 2>/dev/null
+cat "$STUB_DIR/findings.err" >&2 2>/dev/null
+exit "$(cat "$STUB_DIR/findings.rc" 2>/dev/null || echo 0)"
+STUB
+chmod +x "$T/tree/scripts/misbehavior.sh"
+
 # The record line: prints <case>/record-line, exiting with <case>/record-line.rc
 # (0 when absent); every call logged.
 cat > "$SC/coordinate-report.sh" <<'STUB'
@@ -480,8 +494,23 @@ case "$LINE" in
     *) bad "a record read that takes 14 s, past 12, goes on to seal the visit" "$LINE $(ctx reconcile/refusal | tr '\n' ' ')" ;;
 esac
 [ "$(cat "$CASE/read.deadline")" = 24 ]; check "a pass that starts on time gives its record read 24 s" $? "$(cat "$CASE/read.deadline")"
-new_case late-read
+new_case late-read-findings
 record "[]"; echo 20 > "$CASE/read.cost"
+# Every record with a scope repository has one re-check, the misbehavior
+# findings read: a late read leaves it, and the next pass reads it and seals.
+pass
+[[ $LINE =~ ^pending:7:1:[0-9a-f]{64}$ ]]; check "a late read of a record with nothing else leaves the findings read" $? "$LINE $(tail -3 "$CASE/stderr")"
+grep -q 'pending with 1 re-checks left: fo (findings)$' "$CASE/stderr"; check "  ... and names it" $? "$(tail -2 "$CASE/stderr")"
+[ ! -e "$CASE/findings.log" ]; check "  ... launching it on the next pass, not this one" $? "$(cat "$CASE/findings.log" 2>/dev/null)"
+rm -f "$CASE/read.cost"
+pass
+case "$LINE" in "reconciled "*" sealed:7:"*) ok "  ... which seals the visit" ;; *) bad "  ... which seals the visit" "$LINE $(tail -3 "$CASE/stderr")" ;; esac
+eq "  ... with one read of the scope's findings" "misbehavior read --open --repo acme/widgets" "$(cat "$CASE/findings.log" 2>/dev/null)"
+new_case late-read
+# A record whose scope names no repository has no findings read, so a late
+# read leaves nothing to re-check.
+record "[]"; echo 20 > "$CASE/read.cost"
+jq -c '.scope.repo = ""' "$CASE/read.out" > "$CASE/read.x" && mv "$CASE/read.x" "$CASE/read.out"
 # A read that ends at the 20-second cutoff leaves the report and its seal to
 # the next tick: the seal's koto calls might not fit this one's 30 seconds.
 pass
@@ -506,6 +535,34 @@ pass
 [[ $LINE =~ ^pending:7:([1-9][0-9]*):[0-9a-f]{64}$ ]]; check "a late read with a holding ends pending with its re-checks left" $? "$LINE"
 [ ! -s "$CASE/checks" ]; check "and launches none of them past the cutoff" $? "$(cat "$CASE/checks")"
 ctx reconcile/progress | grep -q 're-checks left'; check "and its progress counts them" $? "$(ctx reconcile/progress)"
+
+echo "== the misbehavior findings read =="
+new_case findings
+record "[]"
+printf '#5 open\n#9 fix-named\n' > "$CASE/findings.out"
+pass
+case "$LINE" in "reconciled "*" sealed:7:"*) ok "a pass with the findings read seals" ;; *) bad "a pass with the findings read seals" "$LINE $(tail -3 "$CASE/stderr")" ;; esac
+eq "  ... the sealed report carries the read's lines, graded measured" \
+    '{"repo":"acme/widgets","lines":["#5 open","#9 fix-named"],"grade":"measured","reason":""}' "$(ctx reconcile/report.json | jq -c .findings)"
+ctx reconcile/report.md | grep -qF -- '- [#5](https://github.com/acme/widgets/issues/5) open (measured).'
+check "  ... and the rendered report lists them" $? "$(ctx reconcile/report.md)"
+new_case findings-failed
+record "[]"
+echo 2 > "$CASE/findings.rc"; echo "misbehavior: gh: Server Error (HTTP 502)" > "$CASE/findings.err"
+pass
+case "$LINE" in "reconciled "*" sealed:7:"*) ok "a failed findings read still seals" ;; *) bad "a failed findings read still seals" "$LINE $(tail -3 "$CASE/stderr")" ;; esac
+eq "  ... reported not verified with the reader's reason, never none open" \
+    '{"repo":"acme/widgets","lines":[],"grade":"not verified","reason":"misbehavior.sh read --open exited 2: misbehavior: gh: Server Error (HTTP 502)"}' \
+    "$(ctx reconcile/report.json | jq -c .findings)"
+ctx reconcile/report.json | jq -e '.not_verified | any(.what == "the misbehavior findings of acme/widgets")' > /dev/null
+check "  ... and listed under not verified" $? "$(ctx reconcile/report.json | jq -c .not_verified)"
+new_case findings-shape
+record "[]"
+printf '#5 open\nsomething else\n' > "$CASE/findings.out"
+pass
+eq "a read printing a line of another shape is not verified" \
+    "not verified|misbehavior.sh read --open exited 0: it printed a line of another shape" \
+    "$(ctx reconcile/report.json | jq -r '.findings | "\(.grade)|\(.reason)"')"
 
 echo "== the budget =="
 new_case budget
@@ -1101,7 +1158,7 @@ new_case long-chain-progress
 record "[]" "[]" '[{"deferral":"flaky test","reason":"later","raised":"2026-08-30T10:00Z","disposition":"carried 2026-09-01T00:00Z: long ago"}]'
 long_chain
 pass
-case "$LINE" in pending:7:1:*) ok "a tick that leaves the walk unfinished ends pending, the deferral left" ;; *) bad "a tick that leaves the walk unfinished ends pending, the deferral left" "$LINE $(tail -3 "$CASE/stderr")" ;; esac
+case "$LINE" in pending:7:2:*) ok "a tick that leaves the walk unfinished ends pending, the deferral and the findings read left" ;; *) bad "a tick that leaves the walk unfinished ends pending, the deferral and the findings read left" "$LINE $(tail -3 "$CASE/stderr")" ;; esac
 ctx reconcile/progress | grep -q 'chain start.*still being read'; check "  ... and its progress says the chain start is still being read" $? "$(ctx reconcile/progress)"
 [ ! -s "$CASE/checks" ]; check "  ... launching no deferral re-check" $? "$(cat "$CASE/checks")"
 jq -e '.chain_start == null and .chain_back_to == "2026-09-01T00:00" and (.chain_cursor | test("^[0-9]+ "))' "$SDIR/coordinate-reconcile/visit.json" >/dev/null
@@ -1294,7 +1351,7 @@ eq "  ... in six: the listing, the old report's two keys removed, the new one's 
 new_case calls-late-read
 record "[]"; echo 20 > "$CASE/read.cost"
 : > "$CASE/log"; pass
-case "$LINE" in pending:7:0:*) ok "a visit whose record read ends late ends its first tick pending" ;; *) bad "a visit whose record read ends late ends its first tick pending" "$LINE" ;; esac
+case "$LINE" in pending:7:1:*) ok "a visit whose record read ends late ends its first tick pending, the findings read left" ;; *) bad "a visit whose record read ends late ends its first tick pending, the findings read left" "$LINE" ;; esac
 eq "  ... in two koto calls: the listing and its progress" 2 "$(kcalls)"
 rm -f "$CASE/read.cost"; : > "$CASE/log"; pass
 case "$LINE" in "reconciled "*) ok "the next tick seals" ;; *) bad "the next tick seals" "$LINE" ;; esac
@@ -1383,8 +1440,9 @@ echo "== a full reconcile: the koto calls don't grow with the entries (shirabe#1
 # reconcile-read.sh, reading a session record from the case's context store;
 # coord-log.sh answers run-facts for it and is the stand-in above otherwise.
 TR="$T/tree1315/skills/coordinate/scripts"
-mkdir -p "$TR" "$T/tree1315/skills/execute/scripts"
+mkdir -p "$TR" "$T/tree1315/skills/execute/scripts" "$T/tree1315/scripts"
 cp "$SC"/*.sh "$TR/"
+cp "$T/tree/scripts/misbehavior.sh" "$T/tree1315/scripts/"
 cp "$HERE/reconcile-read.sh" "$HERE/state-schema.jq" "$TR/"
 cp "$HERE/../../execute/scripts/coord-common.sh" "$T/tree1315/skills/execute/scripts/"
 mv "$TR/coord-log.sh" "$TR/coord-log-stand-in.sh"

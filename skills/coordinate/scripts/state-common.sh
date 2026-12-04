@@ -992,6 +992,45 @@ lib_epoch() {
     echo $(( (era * 146097 + doe - 719468) * 86400 + H * 3600 + M * 60 + S ))
 }
 
+# lib_findings_owed <session> <dir>: the step each misbehavior finding the
+# session opened owes, read from the host repository's issues
+# (scripts/misbehavior.sh read --owed, the opener being the first 16 hex of
+# the sha256 of the session's name, as misbehavior.sh open records it). One
+# bounded GitHub read: it is stopped at 20 seconds (reconcile-deps.sh
+# rd_deadline, run in a subshell so its names stay out of the caller's). On 0
+# <dir>/owed.txt holds read --owed's lines as it printed them, `#<n> <step>`
+# and `skipped #<n> <status>`, and nothing else; on 2 the read failed, ran past
+# its deadline or printed a line of another shape, and <dir>/owed.err holds
+# the reason on one line. A failed read is never read as "none owed".
+LIB_FINDINGS_SECS=20
+lib_findings_owed() {
+    local s=$1 d=$2 ref rc
+    rm -f "$d/owed.txt" "$d/owed.err"
+    printf '%s' "$s" > "$d/owed.in"
+    ref=$(lib_sha256 "$d/owed.in" | cut -c1-16)
+    [[ $ref =~ ^[0-9a-f]{16}$ ]] || { echo "the session's name could not be hashed" > "$d/owed.err"; return 2; }
+    mkdir -p "$d/owed.rd" || { echo "no directory for the read" > "$d/owed.err"; return 2; }
+    (
+        # shellcheck source=reconcile-deps.sh
+        . "$HERE/reconcile-deps.sh" || exit 125
+        rd_idle "$d/owed.rd" || exit 125
+        rd_deadline "$LIB_FINDINGS_SECS" bash "$RD_MISBEHAVIOR" read --owed --opener "$ref" --repo "$REPO" --session "$s" < /dev/null
+    ) > "$d/owed.txt" 2> "$d/owed.raw"
+    rc=$?
+    case $rc in
+        0) if grep -Ev '^(#[1-9][0-9]* [a-z-]+|skipped #[1-9][0-9]* [a-z-]+)$' "$d/owed.txt" > /dev/null; then
+               echo "misbehavior.sh read --owed printed a line of another shape" > "$d/owed.err"
+           else
+               return 0
+           fi ;;
+        124) echo "misbehavior.sh read --owed ran past its ${LIB_FINDINGS_SECS}-second deadline" > "$d/owed.err" ;;
+        125) echo "misbehavior.sh read --owed could not be started" > "$d/owed.err" ;;
+        *) printf 'misbehavior.sh read --owed exited %s: %s\n' "$rc" "$(tr '\n' ' ' < "$d/owed.raw" | lib_scrub)" > "$d/owed.err" ;;
+    esac
+    : > "$d/owed.txt"
+    return 2
+}
+
 # The one reader of the record's state, whichever store the run is on
 # (state-read.sh); every script that sources this file gets it.
 [ -n "${RS_LOADED:-}" ] || . "$HERE/state-read.sh"
