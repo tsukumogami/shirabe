@@ -189,7 +189,7 @@ Docs coverage for the user-visible surface rides with the issues that change it.
 - [x] `light_blocking` is `insufficient` under 10 finished light runs, then `within` at 26% or less and `above` past it. The rate trip: 20 runs with 3 blocking prints `trip rate`; 19 with 3, and 20 with 2, print `none`.
 - [x] One audited `miss:security` prints `miss-security`; two `miss:correctness` in the last 30 audited runs print `miss-correctness`, one or one outside the window prints `none`. `next step` reads `remove other`, `remove executable` or `size 40/3` by the installed cap, driven through `REVIEW_LEVEL_RULES`.
 - [x] `widen_gate`: 30 runs with 1 blocking is `met`; 30 with 2, or with one `security` blocking finding, is `not met`. `light_abandoned`: two light sessions for one issue, the earlier unaudited and the later started after it, print `issues_restarted 1`; for different issues, `0`.
-- [ ] The summary is counts only: distinctive session names, branch names and finding text in the fixtures never appear in its output. Exit codes stay 0, or 2 after the whole summary when a ledger can't be read (`SHIM_FAIL_GET=review_level.jsonl`). The code keeps to bash 3.2 and passes the `scripts/bash-floor/work-on.list` leg.
+- [x] The summary is counts only: distinctive session names, branch names and finding text in the fixtures never appear in its output. Exit codes stay 0, or 2 after the whole summary when a ledger can't be read (`SHIM_FAIL_GET=review_level.jsonl`). The code keeps to bash 3.2 and passes the `scripts/bash-floor/work-on.list` leg.
 
 *Docs*
 
@@ -197,7 +197,7 @@ Docs coverage for the user-visible surface rides with the issues that change it.
 
 *The two-week read (this issue's acceptance)*
 
-- [ ] From a scratch directory that isn't a git repository, with the released plugin and no rules file of its own, these three each exit 0 and read only `koto` and `jq` against retained sessions: `bash "$RL" report --since <release date> --summary`, `bash "$RL" report --summary`, and `bash "$RL" report --since <release date> > runs.tsv`, where `RL="$PLUGIN_ROOT/skills/work-on/scripts/review-level.sh"`.
+- [x] From a scratch directory that isn't a git repository, with the released plugin and no rules file of its own, these three each exit 0 and read only `koto` and `jq` against retained sessions: `bash "$RL" report --since <release date> --summary`, `bash "$RL" report --summary`, and `bash "$RL" report --since <release date> > runs.tsv`, where `RL="$PLUGIN_ROOT/skills/work-on/scripts/review-level.sh"`.
 - [ ] This pull request merges before the release carrying <<ISSUE:2>> is cut, and that release carries both.
 - [ ] Fourteen days after that release, the maintainer who cut it runs the three commands on the host where the runs ran, with no prune since the release, and posts the first two outputs as a comment on the milestone's tracking issue; `runs.tsv` stays local. The read repeats every two weeks until a trip or the widening gate settles the cap, and a trip's unwinding pull request (the `next step` the summary names) opens the same day.
 
