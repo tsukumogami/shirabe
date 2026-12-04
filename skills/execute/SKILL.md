@@ -167,6 +167,11 @@ Two more flags, on both paths:
   reason uses only letters, digits, spaces and `. _ / : @ + -` and starts
   with a letter or digit, for example `--verification-reason=host is in a
   measurement window until 02:40Z`.
+- `--retire-stalled` (boolean, default off; single-pr only) — retire this
+  PLAN's stalled live batch and start a new one, carrying the owner questions
+  its steps hold (see **Resume**). It never reaches koto. On a coordinated
+  PLAN it is refused as `error=usage`, and on a live batch that is not
+  stalled as `error=not-stalled`, both with exit 64 and nothing changed.
 - Five more, on a coordinated PLAN only (on a single-pr PLAN each is koto's
   `unknown_var`), each `--flag <value>` or `--flag=<value>`. They become the
   koto variables `STORE`, `COORDINATION_PR`, `FOLLOW_UP`, `FOLLOW_UP_REMOVE` and
@@ -280,7 +285,8 @@ ARGS_DIR=$(${CLAUDE_PLUGIN_ROOT}/scripts/koto-open.sh --alloc-dir)
 # of --auto, --interactive, --merge, --review-floor=<level>,
 # --review-ceiling=<level>, --step-drafts=<on|off>,
 # --max-concurrent-steps=<N>, --verification=<local|hosted-ci>,
-# --verification-reason=<text>, --koto-leg=<request-id>:execute, and on a
+# --verification-reason=<text>, --retire-stalled,
+# --koto-leg=<request-id>:execute, and on a
 # coordinated PLAN --store, --coordination-pr, --follow-up [--remove],
 # --adopt-run with their values.
 jq -n '$ARGS.positional' --args -- <token> <token> ... > "$ARGS_DIR/tokens.json"
@@ -804,6 +810,27 @@ Step 2's entry (`execute-open.sh`, which calls `koto init ... --attach-live
   back to `waiting_record`, the state its last tick chained through, prints
   `continued=waiting` and attaches. The next tick returns to `spawn_and_await`,
   whose directive (Parked steps) says how each parked step is taken up.
+- a live single-pr session that has **stalled** (nothing in it running or
+  waiting to be scheduled, and at least one step ended at a failure
+  terminal, such as `done_blocked` or `done_waiting`) is attached like any live one, and the opener says on stderr that
+  it is stalled. To start the remaining steps in a new batch instead, on the
+  installed shirabe, run `/execute <PLAN> --retire-stalled`; that is the one
+  supported way, so never drive the old batch to a terminal by hand. The
+  opener withdraws every open question to the owner that the batch or its
+  steps hold, keeping a copy of each, pins and cancels the batch, and prints
+  `retired=execute-<plan-slug>`. The open then replaces it: koto moves it
+  aside with its steps (`moved_to=execute-<plan-slug>_r<N>`), where its
+  record stays readable. Only questions to the owner are carried. Each one is then raised again in the new batch
+  with the same content, its steps parked on it, and the opener prints
+  `carried_questions=<n>`; the new batch's `retired_batch.json` names where
+  the old one went and each question's old and new identity. Go on with the
+  new batch from `spawn_and_await` as for any run with parked steps. The flag
+  on a live batch that is not stalled is `error=not-stalled` (exit 64,
+  nothing changed), and on a coordinated PLAN `error=usage`. A retirement or a
+  carry that fails is `failed=retire` (exit 70, after `retire=pending` once
+  the new batch is open): the copy is kept, and `/execute` invoked again
+  finishes it. The old batch stays pinned; once nobody needs its record,
+  `koto session unpin` it and clean it up as any finished session.
 
 So retention buys a record that can be read after the fact, not a session a
 later run resumes in place: the replacement starts at `write_set_record` and
