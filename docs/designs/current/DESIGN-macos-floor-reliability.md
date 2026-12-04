@@ -238,6 +238,14 @@ starts nothing, prints the commit and what it found, and exits 0. The wait
 has no cap of its own: each suite job is bounded by its timeout, and a
 person watching a release can stop the check.
 
+**Superseded (#2487): the amendment below no longer holds.** Hosted macOS
+capacity stopped being the constraint, so cancelling pull request runs cost
+those runs and bought nothing, and the check no longer cancels or re-runs
+them. It still waits for another commit's unfinished floor run before it
+dispatches, and each wait keeps its five-hour cap, since a suite job's timeout
+starts only once the job has a runner. The amendment stays as the record of
+what was done and why.
+
 **Amendment: making room on the runners.** A release floor once waited more
 than seven hours behind pull request macOS jobs queued after it, so the check
 also frees runners for its own run. Right before it dispatches, and on each
