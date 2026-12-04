@@ -203,7 +203,7 @@ $STUBBED
     terminal: true
   hosted_record:
     terminal: true
-  verification:
+  verification_ready:
     terminal: true
   verification_plan:
     terminal: true
@@ -227,7 +227,7 @@ Stand-in terminal: green CI reached it.
 ## hosted_record
 Stand-in terminal for the hosted-of-record read; a run with no record never reaches it.
 
-## verification
+## verification_ready
 Stand-in terminal for the hosted-twin re-check's way back; its gate is stubbed to pass.
 
 ## verification_plan
