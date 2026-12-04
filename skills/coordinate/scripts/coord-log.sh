@@ -616,10 +616,13 @@ chain-start)
             # The run a carry joined this one to (coord/predecessor), and a
             # run opened before the join's dispatched-by link to it.
             JOIN=$("$KOTO" context list "$CUR" --prefix coord/predecessor </dev/null) || die "can't list $CUR's coord/predecessor"
-            if printf '%s' "$JOIN" | jq -e 'index("coord/predecessor") != null' >/dev/null 2>&1; then
+            if printf '%s' "$JOIN" | jq -e 'index("coord/predecessor") != null' >/dev/null; then
                 JOIN=$("$KOTO" context get "$CUR" coord/predecessor </dev/null) || die "can't read $CUR's coord/predecessor"
                 [[ $JOIN =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || JOIN=
             else
+                # jq -e exits 1 when the key is absent; anything else is a
+                # listing it couldn't parse, which jq has said on stderr.
+                [ $? -eq 1 ] || die "can't parse $CUR's coord/predecessor listing"
                 JOIN=
             fi
             WANT=$(scope_key "$CUR_LOG")
