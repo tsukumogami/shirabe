@@ -68,8 +68,9 @@ state starts nothing and holds until the agent submits `verification_go`. It's t
 agent's point to take, or wait for, this host's turn to run a suite. On a host
 where one suite runs at a time and a coordinator or a person hands out the turn,
 the agent asks for it, waits, and then submits `go` on a tick that carries the
-host's job limit:
-`koto next <session> --no-cleanup --tick-env CARGO_BUILD_JOBS=<n> --with-data '{"verification_go": "go"}'`.
+host's job limit, with `{"verification_go": "go"}` written to
+`<scratch>/evidence.json`:
+`koto next <session> --no-cleanup --tick-env CARGO_BUILD_JOBS=<n> --with-data @<scratch>/evidence.json`.
 The limit reaches every check, the units `scripts/local-ci.sh` runs included.
 koto applies `--tick-env` only to the tick it's given on, so every later tick
 that can start the suite carries it too: a tick after the `suite` pool queued

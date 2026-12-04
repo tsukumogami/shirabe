@@ -5471,9 +5471,10 @@ local suite starts only when you submit the go. This is your point to take, or
 wait for, this host's turn to run a suite.
 
 - **A host with a one-suite rule** (a coordinator or a person hands out the turn):
-  ask for your turn and wait for it. Once
-  it's yours, submit the go on a tick that carries the host's job limit:
-  `koto next {{SESSION_NAME}} --no-cleanup --tick-env CARGO_BUILD_JOBS=<n> --with-data '{"verification_go": "go"}'`.
+  ask for your turn and wait for it. Once it's yours, write
+  `{"verification_go": "go"}` to `<scratch>/evidence.json` and submit the go on
+  a tick that carries the host's job limit:
+  `koto next {{SESSION_NAME}} --no-cleanup --tick-env CARGO_BUILD_JOBS=<n> --with-data @<scratch>/evidence.json`.
   The limit reaches every check, the ones `scripts/local-ci.sh` runs included.
 - **A host with no such rule**: submit the go at once, with the job limit if the
   host sets one.
