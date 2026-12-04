@@ -588,7 +588,8 @@ esac
 JOBS_RESERVE=8
 # jobs_unread <id> <why>: the run's listing is given up; the read goes on.
 jobs_unread() {
-    printf '%s\n' "$2" | bl_scrub | head -n 1 | cut -c1-200 > "$TMPD/jobs-$1.unread"
+    local why=${2%%$'\n'*}
+    bl_scrub <<<"$why" | cut -c1-200 > "$TMPD/jobs-$1.unread"
     echo "$PROG: the jobs of run $1 were left unread: $2" | bl_scrub >&2
 }
 # read_jobs <id>: one run's listing into $TMPD/jobs-<id>.raw, or
