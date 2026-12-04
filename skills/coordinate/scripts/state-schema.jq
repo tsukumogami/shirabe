@@ -350,7 +350,7 @@ def re_successor: "^(dispatching|dispatched|dispatch-failed|stranded) [a-z0-9][a
 def run_roles: ["manager", "director"];
 def re_label: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$";
 def standing_kinds: ["pause", "go-ahead", "approval", "answer", "assignment", "rule"];
-# A Standing row's Source, where its words come from, in one of five forms
+# A Standing row's Source, where its words come from, in one of six forms
 # (docs/designs/DESIGN-coordinator-standing-rule-provenance.md):
 #   decision <session> <id>               a koto decision: <session> a session
 #                                         name, <id> 12 digits
@@ -364,6 +364,11 @@ def standing_kinds: ["pause", "go-ahead", "approval", "answer", "assignment", "r
 #   inferred [brief <label> sha256:<64 hex>]
 #                                         the coordinator's own reading, with
 #                                         the brief it read it from
+#   imported <owner/repo>#<n>             a rule row the legacy importer read
+#                                         from the GitHub record <n>, written
+#                                         before rule rows had a Source; only
+#                                         the importer writes it
+#                                         (legacy-import/import.sh)
 # source_problem: null for a Source in one of them, or what is wrong with it.
 # A path never starts with `-`, so nothing a writer types there reads as a flag.
 def re_source_path: "^[A-Za-z0-9._][A-Za-z0-9._-]*(/[A-Za-z0-9._-]+)*$";
@@ -392,7 +397,9 @@ def source_problem:
       (if $n == 1 then null
        elif $n != 4 or $p[1] != "brief" then "is not `inferred` or `inferred brief <label> sha256:<64 hex>`"
        else label_digest($p[2]; $p[3]) end)
-    else "is not one of `decision <session> <id>`, `skill <owner/repo> <path> <commit>`, `doc <owner/repo> <path> <commit>`, `pinned <label> sha256:<64 hex>` or `inferred [brief <label> sha256:<64 hex>]`" end;
+    elif $p[0] == "imported" then
+      (if $n != 2 or ($p[1] | test(re_pr_ref) | not) then "is not `imported <owner/repo>#<n>`" else null end)
+    else "is not one of `decision <session> <id>`, `skill <owner/repo> <path> <commit>`, `doc <owner/repo> <path> <commit>`, `pinned <label> sha256:<64 hex>`, `inferred [brief <label> sha256:<64 hex>]` or `imported <owner/repo>#<n>`" end;
 # The repository a `skill` or `doc` Source names, or nothing.
 def source_repo: (.source // "") | split(" ") | select(.[0] == "skill" or .[0] == "doc") | .[1] // empty;
 # A cited file's candidate sentences, which a `skill` or `doc` row's What must
@@ -606,8 +613,8 @@ def check_srow($sec; $private):
        else . end)
     elif $sec.key == "standing" then
       (if .kind == "rule" then
-         (if .owner != "" then refuse("standing.\(.standing): a rule row's Owner is blank; its Source says who said it")
-          elif .relayed_by != "" then refuse("standing.\(.standing): a rule row's Relayed by is blank; its Source says where it came from")
+         (if .owner != "" then refuse("standing.\(.standing): a rule row's Owner must be blank, but it reads `\(.owner)`; its Source says who said it")
+          elif .relayed_by != "" then refuse("standing.\(.standing): a rule row's Relayed by must be blank, but it reads `\(.relayed_by)`; its Source says where it came from")
           elif .on != "" or .until != "" then refuse("standing.\(.standing): a rule row has no On and no Until; it binds until it is ended")
           elif .source == "" then refuse("standing.\(.standing): a rule row names its Source")
           else . end)
@@ -775,7 +782,7 @@ def session_gap:
 def rule_class:
   ((.source // "") | split(" ")[0] // "") as $f
   | if $f == "" then "relayed"
-    elif $f == "inferred" then "inferred"
+    elif $f == "inferred" or $f == "imported" then "inferred"
     elif $f == "skill" then "skill-says"
     elif $f == "doc" or $f == "pinned" then "charter"
     elif $f == "decision" then
@@ -971,6 +978,7 @@ def rule_view($session; $entries):
                elif $p[0] == "decision" then {decision: "\($p[1]) \($p[2])"}
                elif $p[0] == "skill" or $p[0] == "doc" then {repo: $p[1], path: $p[2], commit: $p[3]}
                elif $c == "charter" then {pinned: $p[1], digest: $p[2]}
+               elif $p[0] == "imported" then {record: $p[1]}
                elif ($p | length) == 4 then {brief: $p[2], digest: $p[3]}
                else $self end),
      words: null,
