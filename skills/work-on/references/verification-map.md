@@ -576,14 +576,16 @@ the reason into the `verification_rerun_request` context key. The hold's edge is
 self-loop, so the same tick starts the launcher, which reads the key (as a background
 action, just after that tick returns). When the agent ran
 `--archive --reason` by hand at the hold first, nothing is in flight, so the gate reads
-6 and its gate-only edge re-enters `verification`, which starts the next attempt; the
+6 and its gate-only edge goes to `verification_ready`, whose go starts the next
+attempt; the
 `75 + rerun` edge stays for a read made while a suite is running, and takes the same
 lap: `--start` finds no result to archive, drops the key and starts the next attempt.
 
 The verdict reads 75 only while a supervisor of this head holds its lock
 (`run-verification.sh --in-flight`). With no result and nothing in flight it reads 6,
-and the state re-enters itself, so a head that moved while an older head's finished
-run sat unread gets its own run in that tick instead of a wait on nothing.
+and the run goes back to `verification_ready`, so a head that moved while an older
+head's finished run sat unread gets its own run on the agent's go instead of a wait
+on nothing.
 
 A launcher that never starts can't loop on this. koto skips a state's gates when its
 action fails and starts the action again on the next tick, with no limit, so the
@@ -799,7 +801,7 @@ for the current head. A settled result is also recorded in koto context as
 | Exit | Meaning | `rule_id` |
 |------|---------|-----------|
 | 75 | no result for this head yet, and its run is in flight; the gate waits | none |
-| 6 | no result for this head and no run in flight; the state re-enters itself and starts one | none |
+| 6 | no result for this head and no run in flight; the run goes back to `verification_ready`, whose go starts one | `verification_go` there |
 | 7 | as 6, but the third try in a row launched no supervisor; the state holds for `verification_status: blocked` | none |
 | 0 | every selected command ran and passed, or was carried, or was skipped as `skipped-no-signoff` | none |
 | 1 | a check failed (`outcome: failed`), including a stop at its limit with a finished-failed suite | `verification/command-failed` |
@@ -841,7 +843,7 @@ gate holds on it exactly as on a stopped supervisor, and the result is never eli
 re-run. `run-verification.sh --await-removals` makes the same check once, and work-on's
 `await_removals` gate runs it before setup, whose baseline builds.
 
-The whole run has a budget too: two hours, the length of the gate's wait. A command still
+The whole run has a budget too: 6900 seconds (115 minutes), inside the gate's two-hour wait. A command still
 running when the budget runs out is killed and reported as `verification/timed-out`, and the
 commands after it are not started.
 
@@ -877,7 +879,7 @@ commit after the route was taken voids it: the record's head no longer matches, 
 refuses and the new head is verified afresh.
 
 The hosted wait is measured from `taken_at` and lasts up to 120 minutes. It isn't charged to
-the run's two-hour budget, which only bounds the local commands.
+the run's 115-minute budget, which only bounds the local commands.
 
 A child of `/execute` takes the route like any run, and still ends with `pr_status: shared`:
 the pull request it would have read is `/execute`'s. `/execute` writes its own record for the

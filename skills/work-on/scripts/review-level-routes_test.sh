@@ -248,8 +248,8 @@ GOT=$(jq -r '[.states.light_review.transitions[] | select(.when.light_outcome ==
     && pass "escalate goes back to the level check, only with the ledger at standard or full" || fail "escalate routes are [$GOT]"
 GOT=$(jq -r '[.states.light_review.transitions[] | select(.when.light_outcome == null)
               | "\(.target):\(.when["gates.audited.exit_code"]):\(.when["gates.light_level.exit_code"])"] | unique | join(",")' "$COMPILED" 2>/dev/null)
-[ "$GOT" = "scrutiny:0:11,verification:1:11,verification_deferred:1:11,verification_plan:1:11" ] \
-    && pass "a passed light panel goes to verification (local, hosted-ci or auto), or to scrutiny when audited, only at light" || fail "light_review's passed routes are [$GOT]"
+[ "$GOT" = "scrutiny:0:11,verification_deferred:1:11,verification_plan:1:11,verification_ready:1:11" ] \
+    && pass "a passed light panel goes to verification_ready (local), verification_deferred (hosted-ci) or verification_plan (auto), or to scrutiny when audited, only at light" || fail "light_review's passed routes are [$GOT]"
 GOT=$(jq -r '[.states.light_review.transitions[] | select(.when.light_outcome == null) | .when["gates.light_escalate.exit_code"]] | unique | map(tostring) | join(",")' "$COMPILED" 2>/dev/null)
 [ "$GOT" = 1 ] && pass "every passed light route needs light_escalate at 1 (the seat didn't escalate)" \
     || fail "light_review's passed routes read light_escalate as [$GOT]"
@@ -329,13 +329,13 @@ setlevel() {
 }
 # entered_verification <session>: the run's last move out of the states
 # before verification went into the verification path (verification_plan,
-# verification or verification_deferred). koto runs those states itself on
-# entry, in the same tick: these fixtures commit no verification map, no
-# pull-request workflow and no test entry point, so an auto run's plan
-# resolves to none and goes on through verification_deferred, and a run that
-# reaches verification fails closed there.
+# verification_ready, verification or verification_deferred). koto runs the
+# plan on entry, in the same tick: these fixtures commit no verification map,
+# no pull-request workflow and no test entry point, so an auto run's plan
+# resolves to none and goes on through verification_deferred, and a local run
+# holds at verification_ready for its go.
 entered_verification() {
-    [ "$(jq -rs '["verification_plan", "verification", "verification_deferred"] as $path
+    [ "$(jq -rs '["verification_plan", "verification_ready", "verification", "verification_deferred"] as $path
                  | [.[] | select(.type == "transitioned")
                         | select(.payload.from as $f
                                  | ($path + ["pass_counting", "finalization", "done_blocked"]) | index($f) | not)]

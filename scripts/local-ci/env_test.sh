@@ -128,7 +128,7 @@ RUN="$WORKDIR/run"
 mkdir "$RUN"
 export HOME="$WORKDIR/home"
 mkdir -p "$HOME"
-unset RUSTUP_HOME CARGO_HOME
+unset RUSTUP_HOME CARGO_HOME CARGO_BUILD_JOBS
 lci_env_start "$RUN" linux "/opt/a" ""
 RC=$?
 EXPECTED=""
@@ -223,6 +223,29 @@ if [ "$(entry CARGO_HOME)" = "$WORKDIR/elsewhere/cargo" ]; then pass "a toolchai
 else fail "CARGO_HOME [$(entry CARGO_HOME)]"; fi
 unset CARGO_HOME
 rmdir "$HOME/.rustup"
+
+echo "--- the build job limit"
+if [ "$(entry CARGO_BUILD_JOBS)" = "(unset)" ]; then pass "with no job limit set, none is passed"
+else fail "CARGO_BUILD_JOBS [$(entry CARGO_BUILD_JOBS)] passed though the caller set none"; fi
+export CARGO_BUILD_JOBS=4
+ERR=$(lci_env_start "$RUN" linux "" "" 2>&1 >/dev/null)
+lci_env_start "$RUN" linux "" "" 2>/dev/null
+if [ "$(entry CARGO_BUILD_JOBS)" = 4 ] && [ -z "$ERR" ]; then pass "a whole-number job limit the caller set is passed as set, saying nothing"
+else fail "CARGO_BUILD_JOBS [$(entry CARGO_BUILD_JOBS)], stderr [$ERR]"; fi
+for bad in four 0 04 -2 2.5 '4 ' 10000 '$(id)'; do
+    export CARGO_BUILD_JOBS="$bad"
+    ERR=$(lci_env_start "$RUN" linux "" "" 2>&1 >/dev/null)
+    lci_env_start "$RUN" linux "" "" 2>/dev/null
+    if [ "$(entry CARGO_BUILD_JOBS)" = "(unset)" ] && grep -q 'CARGO_BUILD_JOBS is not a whole number' <<<"$ERR"; then
+        pass "a job limit of [$bad] is left out, and stderr says so"
+    else fail "job limit [$bad]: entry [$(entry CARGO_BUILD_JOBS)], stderr [$ERR]"; fi
+done
+export CARGO_BUILD_JOBS=""
+ERR=$(lci_env_start "$RUN" linux "" "" 2>&1 >/dev/null)
+lci_env_start "$RUN" linux "" "" 2>/dev/null
+if [ "$(entry CARGO_BUILD_JOBS)" = "(unset)" ] && [ -z "$ERR" ]; then pass "an empty job limit reads as unset, saying nothing"
+else fail "empty job limit: entry [$(entry CARGO_BUILD_JOBS)], stderr [$ERR]"; fi
+unset CARGO_BUILD_JOBS
 
 echo "--- shared build output"
 lci_env_start "$RUN" linux "" "$WORKDIR/shared"

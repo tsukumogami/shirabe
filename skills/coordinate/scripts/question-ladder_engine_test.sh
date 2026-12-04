@@ -33,6 +33,11 @@
 #   relayed: settle --owner-note on a question addressed to manager is
 #     recorded as manager's, and precedent doesn't return it; on a question
 #     waiting on person:owner it is refused and the question stays open
+#   moot: w2's question raised on an attempt with an owner-reserved ground
+#     waits on manager; manager's settle is refused and names the moot close;
+#     settle --moot with the person's ruling closes it as a session's answer
+#     whose text names no option, so no owner answer exists for its label and
+#     pending at manager no longer lists it
 #
 # Not here: a leg whose result payload names a question identity waiting
 # until koto shows that question closed. wait-target_test.sh proves its
@@ -365,6 +370,51 @@ if [ "$RC" -eq 1 ] && [ "$(jq -r '.open' "$T/history.json")" = true ]; then
     pass "settle --owner-note on a question waiting on person:owner is refused (exit 1), the question still open"
 else
     fail "settle --owner-note to the owner's question exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
+# --- a moot close past an owner-reserved ground -------------------------------
+
+content "$T/c.json" scheduler "Which scheduler should the nightly jobs use?"
+run gattempt question attempt --in w2 --what "which scheduler" --result undecided --ground changes-scope
+GA=$(jq -r '.id // empty' "$T/gattempt.out")
+[ "$RC" -eq 0 ] && [ -n "$GA" ] || { fail "w2's attempt with a ground exited $RC: $(cat "$T/gattempt.out" "$T/gattempt.err")"; finish; }
+run graise question raise --in w2 --content "$T/c.json" --attempt "$GA"
+QG=$(jq -r '.identity // empty' "$T/graise.out")
+[ "$RC" -eq 0 ] && [ -n "$QG" ] || { fail "raise in w2 exited $RC: $(cat "$T/graise.out" "$T/graise.err")"; finish; }
+[ "$(addressee "$QG")" = session:manager ] || fail "w2's grounded question waits on $(addressee "$QG")"
+
+run settle question settle "$QG" --in manager --chosen "cron" --reason "the owner said it is moot"
+if [ "$RC" -eq 1 ] && [ "$(jq -r '.error.field' "$T/settle.out")" = ground ] \
+    && jq -e --arg q "$QG" '.error.moot_command | startswith("shirabe question settle \($q) --in manager --moot")' "$T/settle.out" > /dev/null; then
+    pass "a settle of the grounded question is refused (exit 1) and the refusal names the moot close"
+else
+    fail "settle of the grounded question exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
+run moot question settle "$QG" --in manager --moot --owner-note "the owner said the nightly jobs are being retired, so this is moot" --reason "the owner ruled it moot"
+history "$QG"
+koto decisions open --at manager > "$T/open.json" 2> "$T/open.err" || fail "koto decisions open --at manager: $(cat "$T/open.err")"
+if [ "$RC" -eq 0 ] && [ "$(jq -r '.moot' "$T/moot.out")" = true ] && [ "$(jq -r '.open' "$T/history.json")" = false ] \
+    && jq -e --arg q "$QG" 'any(.questions[]; .identity == $q) | not' "$T/open.json" > /dev/null; then
+    pass "settle --moot by manager closes the grounded question, which leaves manager's open list"
+else
+    fail "settle --moot exited $RC: $(cat "$T/moot.out" "$T/moot.err"); history open $(jq -r '.open' "$T/history.json")"
+fi
+ANSWER_ID=$(jq -r '.id // empty' "$T/moot.out")
+koto decisions show manager "$ANSWER_ID" > "$T/moot-show.json" 2> "$T/show.err" || fail "koto decisions show manager $ANSWER_ID: $(cat "$T/show.err")"
+if jq -e '.decision.decider.kind == "session" and (.decision.subject.text | startswith("moot: no option chosen (relayed, not the owner'"'"'s answer: "))' "$T/moot-show.json" > /dev/null; then
+    pass "the moot close is recorded by a session decider, its text naming no option and the ruling as relayed"
+else
+    fail "the moot close as koto shows it: $(jq -c '.decision | {decider, subject}' "$T/moot-show.json")"
+fi
+koto decisions precedent --person owner --chain manager --label scheduler > "$T/precedent.json" 2> "$T/precedent.err" \
+    || fail "koto decisions precedent: $(cat "$T/precedent.err")"
+pending manager
+if [ "$(jq '.answers | length' "$T/precedent.json")" = 0 ] \
+    && jq -e --arg q "$QG" '[.questions[], .held[] | select(.identity == $q)] | length == 0' "$T/pending-manager.json" > /dev/null; then
+    pass "no owner answer is recorded for the label, and pending at manager no longer lists the question"
+else
+    fail "precedent $(cat "$T/precedent.json"), pending $(jq -c '.questions' "$T/pending-manager.json")"
 fi
 
 finish
