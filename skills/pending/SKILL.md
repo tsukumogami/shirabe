@@ -64,7 +64,10 @@ questions (`questions`, each with its age, who it waits on, the session that
 raised it, its label, its waiting work items, its standing mark and whether
 it comes from below), then `held`, `provisional`, `answered`, `unseen` and
 `incomplete`. Flag any question whose `other_person` is true: it waits on a
-person other than `owner`.
+person other than `owner`. Flag any question whose `addressee_standing` is
+`stopped` or `missing` too: the session or anchor it waits on has stopped or
+doesn't exist, so nobody there will answer it, and it is passed up or withdrawn
+rather than waited on.
 
 A partial listing doesn't stop the pass: go on with what it lists.
 
