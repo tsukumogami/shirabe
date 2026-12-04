@@ -528,6 +528,13 @@ This step adds no deadline, no process group and no `telemetry/cut-retries`. Ste
 
 Amended from the DESIGN: the DESIGN puts the stale-run check in `pick_facts`'s gate alone. `pick_facts` and `take_report` run the same `cut_capture_loop` command, so the script can't tell them apart without a template change. The check runs in the loop capture of both, under the same ten-minute limit per run, which keeps its rate and needs no new gate.
 
+Amended from the DESIGN, four more points the DESIGN leaves open or doesn't cover:
+
+- **Staleness without a transcript.** The DESIGN defines a stale run by its driver's transcript alone. A run whose transcript is gone is judged by the age of its log's newest event instead; otherwise a session whose transcript was cleaned up could never be found stale and would never get its crash.
+- **The time of a transcript-less crash.** The DESIGN's `cut.at` is the interval's last turn. With no transcript there is no turn, so the run's last logged event stands in: it's the only clock left, and a record with no time tells a reader nothing about when the session died.
+- **The workspace root.** The DESIGN says the check looks only inside the checking coordinator's own workspace root, without saying how that root is found. It's the directory holding the nearest `workspace-context.md` at or above the caller's `$PWD`, the file niwa writes at every instance's root and the one `cut-capture.sh repos` already finds.
+- **A crash marker on the ledger.** A reap leaves the run live, so it stays a candidate for later reaps and stale checks, and a transcript-less crash takes its number from the ledger. Without a marker, every later pass would send one more crash. A crash's ledger line therefore ends in ` crash`: `<id> <cut.at> crash`. The marker lives inside the ledger key, so the check still writes no key beyond its own and the ledger, as the DESIGN requires. Every other line keeps the `<id> <cut.at>` shape, so every step 1 to 4 ledger stays byte-identical.
+
 **Acceptance Criteria**:
 
 - [ ] Every record `compute` prints carries `cut.breakdown`: `true` when it was computed from a transcript, `false` only on the transcript-less crash below. Each existing `expected.ndjson` gains `"cut.breakdown":true` and changes in nothing else, and so does every test that compares a record with one of them.
@@ -541,6 +548,8 @@ Amended from the DESIGN: the DESIGN puts the stale-run check in `pick_facts`'s g
   - `cut.at` is the Unix seconds of the events file's last event that carries a timestamp. An events file with none prints nothing.
   - It carries `cut.id`, `cut.session`, `cut.lineage` (as in every mode), `cut.cause` `crash`, `cut.form` `end`, `cut.capture`, `cut.at` and `cut.breakdown` `false`, and no other field.
   - `--no-transcript` with `--transcript`, or with a `--capture` other than `reap` or `stale`, is a usage error, exit 64.
+  - It prints nothing when the `--ledger` file holds a line for that session ending in ` crash`.
+- [ ] A crash is sent at most once per session. The send appends a sent crash's ledger line as `<id> <cut.at> crash`, and a crash cut whose session already has a ` crash` line on the ledger isn't sent, whatever its id. So a no-transcript crash already on the ledger is never sent again by a later `reap` or stale check, and neither is a transcript-computed one. A ledger line of any other shape is ignored, as before.
 - [ ] `coord-log.sh live-runs` prints every live coordinate run in the local koto store, one session name per line, sorted. It uses `live-session`'s rules unchanged: a root session named `coordinate-<slug>-<UTC stamp>`, not terminal, no `workflow_cancelled`, no `session_superseded`, and not migrated away. None prints nothing and exits 1. `live-session` keeps its output and exit codes.
 - [ ] `cut-capture.sh reap` reads `NIWA_SESSION_ID` and `NIWA_INSTANCE_PATH` from the environment, always exits 0, and prints nothing on stdout or stderr.
   - It does nothing unless `NIWA_SESSION_ID` matches the Claude session-id shape and `NIWA_INSTANCE_PATH` is an absolute plain path.
@@ -578,11 +587,12 @@ Amended from the DESIGN: the DESIGN puts the stale-run check in `pick_facts`'s g
 **Engine cases** (added to `cut-capture_engine_test.sh`, each on a real koto store under the test's own `HOME`):
 
 13. Reap: run A, driver P, ledger `P:1`, its transcript the `compaction` fixture's, execution directory under the test instance. `NIWA_SESSION_ID=P` with that instance path runs `reap`: the stub sender gets `P:2` and the crash `P:3`, with `cut.capture` `reap`. A's ledger then holds `P:1`, `P:2` and `P:3`. A second `reap` sends nothing and leaves the ledger byte-identical.
-14. Reap with the transcript gone: as 13, with P's transcript removed. The sender gets one record, `P:2`, `cut.breakdown` false, and the ledger gains `P:2` alone.
-15. Reap that matches nothing: a session id no run records as driver, a run whose execution directory is outside the instance path, a terminal run, and a taken-over run each send nothing and write no key.
+14. Reap with the transcript gone: as 13, with P's transcript removed. The sender gets one record, `P:2`, `cut.breakdown` false, and the ledger gains the one line `P:2 <cut.at> crash`.
+14b. After case 14, a second `reap`, and then a stale check from another run with its `telemetry/stale-check` moved back past 600 seconds and A more than 6000 seconds quiet, each send nothing and leave A's ledger byte-identical.
+15. Reap that matches nothing: a session id no run records as driver, a run whose execution directory is outside the instance path, a terminal run, and a taken-over run each send nothing and write no key. So do two live runs that both record P as driver, and a run whose `execution_dir` is `/x/inst2` when the instance path is `/x/inst`: a path matches only at a component boundary.
 16. `unit-removed.sh record`, with valid niwa variables for A's driver, runs the reap: the sender gets case 13's records, and `record`'s own output and exit code equal what they are without a coordinate run. A `record` refused for a bad reap key sends nothing.
 17. Stale check: run B is live with driver Q, B's transcript's last turn 7000 seconds old, under the same root as the caller's run C. A loop gate pass in C sends B's crash with `cut.capture` `stale`, writes B's ledger, writes C's `telemetry/stale-check`, and adds nothing to C's ledger. A second pass within ten minutes sends nothing. Moving `telemetry/stale-check` back past 600 seconds runs the check again, which sends nothing new.
-18. Not stale: B's last turn 5000 seconds old, B outside the root, B with no driver, B whose driver is the caller, and C itself each send nothing for B.
+18. Not stale: B's last turn 5000 seconds old, B outside the root, B with no driver, B whose driver is the caller, and C itself each send nothing for B. So does a B whose `execution_dir` is `<root>2`, a sibling whose name only starts with the root's: a path matches only at a component boundary.
 19. A reap and a stale check on the same run: whichever runs second sends nothing, and the ledger holds each id once.
 
 **Check**: From the repository root:
