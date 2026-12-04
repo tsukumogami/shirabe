@@ -188,6 +188,124 @@ fn the_dispatcher_is_the_links_holder_and_a_hand_started_session_waits_on_later_
     }
 }
 
+/// The session id every session the support module writes carries.
+const SPEC_ID: &str = "00000000-0000-4000-8000-000000000000";
+
+/// `succ` continues `pred`, written the way koto v0.47.0 writes it: the
+/// `continues` link at the successor, the forward pointer at the
+/// predecessor, and the store's successor stamp.
+fn continues(store: &Store, succ: &str, pred: &str, at: &str) {
+    let root = store.sessions();
+    let objects = [
+        (
+            format!("{succ}/ctx/koto/links/continues/{pred}"),
+            json!({"v": 1, "session": pred, "session_id": SPEC_ID, "at": at}),
+        ),
+        (
+            format!("{pred}/ctx/koto/continued-by/0123456789abcdef/{succ}"),
+            json!({"v": 1, "holder_session_id": SPEC_ID, "at": at}),
+        ),
+        (
+            ".continued-by-since".to_string(),
+            json!({"v": 1, "at": "2026-11-01T08:00:00Z"}),
+        ),
+    ];
+    for (rel, body) in objects {
+        let path = root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body.to_string()).unwrap();
+    }
+}
+
+const PRED: &str = "execute-chain-first";
+const SUCC: &str = "execute-chain-second";
+
+/// The dispatcher: a session's own dispatched-by link names it, whatever
+/// an earlier session of its chain was dispatched by.
+#[test]
+fn a_successors_own_link_gives_the_dispatcher() {
+    let store = Store::new(Variant::Local);
+    store.add_session(
+        &Spec::worker(PRED).dispatched_by("coordinate-elsewhere", "2026-11-01T08:59:00Z"),
+    );
+    store.add_session(
+        &Spec::worker(SUCC)
+            .created("2026-11-01T10:00:00Z")
+            .state("implementation", "2026-11-01T10:05:00Z")
+            .dispatched_by(COORD, "2026-11-01T10:00:02Z"),
+    );
+    continues(&store, SUCC, PRED, "2026-11-01T10:00:00Z");
+    let doc = ok_doc(&store, SUCC);
+    let d = fact(&doc, "dispatcher");
+    assert_eq!(d["value"], COORD);
+    assert_eq!(d["recorded_at"], "2026-11-01T10:00:02Z");
+}
+
+/// The dispatcher: a successor whose only dispatched-by link names its
+/// predecessor keeps the predecessor's dispatcher, dated by the
+/// predecessor's log.
+#[test]
+fn a_successor_linked_only_to_its_predecessor_keeps_the_predecessors_dispatcher() {
+    let store = Store::new(Variant::Local);
+    store.add_session(&Spec::worker(PRED).dispatched_by(COORD, "2026-11-01T09:00:02Z"));
+    store.add_session(
+        &Spec::worker(SUCC)
+            .created("2026-11-01T10:00:00Z")
+            .state("implementation", "2026-11-01T10:05:00Z")
+            .dispatched_by(PRED, "2026-11-01T10:00:01Z"),
+    );
+    continues(&store, SUCC, PRED, "2026-11-01T10:00:00Z");
+    let doc = ok_doc(&store, SUCC);
+    let d = fact(&doc, "dispatcher");
+    assert_eq!(d["value"], COORD);
+    assert_eq!(
+        d["recorded_at"], "2026-11-01T09:00:02Z",
+        "the predecessor's link"
+    );
+    assert_eq!(d["source"], "a session context key with its koto writer");
+
+    // The read took the predecessor's link and log, and nothing of the
+    // successor's link to it beyond its listing.
+    let (_, calls) = store.stand_in(SUCC, |_| {});
+    let split = calls.iter().position(|c| c == "recheck").unwrap();
+    let assembly = &calls[..split];
+    for want in [
+        format!("walk {SUCC}/"),
+        format!("read {PRED}/koto-{PRED}.state.jsonl"),
+        format!("read {PRED}/ctx/koto/links/dispatched-by/{COORD}"),
+    ] {
+        assert!(assembly.contains(&want), "{want}: {assembly:?}");
+    }
+    assert!(
+        !assembly.contains(&format!("read {SUCC}/ctx/koto/links/dispatched-by/{PRED}")),
+        "{assembly:?}"
+    );
+}
+
+/// The dispatcher: with no dispatched-by link to a session outside the
+/// chain anywhere in it, the dispatcher is null with `waits on later work`,
+/// never `not recorded` or `predates the record`.
+#[test]
+fn a_chain_with_no_outside_link_waits_on_later_work() {
+    for succ_link in [false, true] {
+        let store = Store::new(Variant::Local);
+        store.add_session(&Spec::worker(PRED));
+        let mut succ = Spec::worker(SUCC)
+            .created("2026-11-01T10:00:00Z")
+            .state("implementation", "2026-11-01T10:05:00Z");
+        if succ_link {
+            succ = succ.dispatched_by(PRED, "2026-11-01T10:00:01Z");
+        }
+        store.add_session(&succ);
+        continues(&store, SUCC, PRED, "2026-11-01T10:00:00Z");
+        let doc = ok_doc(&store, SUCC);
+        let d = fact(&doc, "dispatcher");
+        assert!(d["value"].is_null(), "{succ_link}");
+        assert_eq!(d["absent"], "waits on later work", "{succ_link}");
+        assert!(d["unreadable"].is_null(), "{succ_link}");
+    }
+}
+
 #[test]
 fn no_output_says_dispatched_by_hand_or_started_by_a_person() {
     let store = Store::new(Variant::Local);
@@ -742,7 +860,7 @@ fn the_ledgers_paths_are_the_paths_the_stand_in_looked_up() {
             .calls()
             .iter()
             .filter_map(|c| {
-                ["read ", "absent ", "list "]
+                ["read ", "absent ", "list ", "walk "]
                     .iter()
                     .find_map(|p| c.strip_prefix(p))
                     .map(str::to_string)
