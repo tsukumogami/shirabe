@@ -140,11 +140,17 @@ fn render_with_every_read_working_prints_the_named_render_plus_the_markers() {
     assert_eq!(ids.len(), 2, "{r}");
     assert!(ids.contains(&a) && ids.contains(&b), "{r}");
     // The prompts are the ones a render of the same questions by identity
-    // prints, a path this change leaves as it was.
+    // prints, a path this change leaves as it was, plus the `untrusted` list
+    // the owner's render adds (this text holds nothing to escape).
     let mut args = vec!["render"];
     args.extend(ids.iter().map(String::as_str));
     let out = s.cmd(&args).assert().success().get_output().clone();
-    assert_eq!(r["prompts"], json(&out.stdout)["prompts"], "{r}");
+    let mut prompts = r["prompts"].clone();
+    for p in prompts.as_array_mut().unwrap() {
+        let untrusted = p.as_object_mut().unwrap().remove("untrusted");
+        assert!(untrusted.is_some(), "{r}");
+    }
+    assert_eq!(prompts, json(&out.stdout)["prompts"], "{r}");
 }
 
 // ---------------------------------------------------------------------------
