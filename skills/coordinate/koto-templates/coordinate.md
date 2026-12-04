@@ -5007,7 +5007,8 @@ The steps, with `S` for `"{{PLUGIN_ROOT}}/skills/coordinate/scripts"`:
    recorded`, run `"$S/alignment-call.sh" --session {{SESSION_NAME}} --require --on <owner/repo#n>`
    on it and act on its line as `references/loop.md`, "Alignment Calls
    Between Starts", says. Passing, rewrite the record with `state-write.sh`
-   so its `milestone-verdict` Side effects row carries the head it printed as
+   so that pull request's Side effects row (`milestone-done`, or
+   `milestone-verdict` for changes needed) carries the head it printed as
    `verified_head`: the record step waits for a record write later than the
    latest `wait`, and the call and the refusal are entries, which don't write
    it. Anything else, submit `verdict: deferred` naming what stopped it; a

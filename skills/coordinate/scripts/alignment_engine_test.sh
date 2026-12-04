@@ -358,6 +358,174 @@ else
     bad "6: load the classify_report visit for the unreadable head"
 fi
 
+# ---- 7. a milestone verdict pull request ---------------------------------------
+echo "== 7. a director's milestone verdict pull request: --require at milestone_verdict =="
+MVR=$(cat <<'EOF'
+---
+schema: roadmap/v2
+status: Active
+---
+
+# ROADMAP: milestones
+
+## Features
+
+### MV2: the host serves
+
+**Outcome:** The host answers on its public name.
+
+**Evidence:**
+- An operator curls the host's public name and gets a 200.
+
+**Left open:** None
+
+**Dependencies:** None
+**Status:** In progress
+
+## Progress
+
+- 2026-10-01: MV2 started
+EOF
+)
+# mv_run <name>: a director's milestone run whose one holding, MV2, is a
+# host-state milestone, driven to milestone_verdict with its entry recorded
+# and its roadmap edit open; sets MVPR (the edit's owner/repo#n) and EN.
+mv_run() {
+    local rm="docs/roadmaps/ROADMAP-$1.md"
+    # No board: the gh stand-in answers every read from its own DB.
+    rm -rf "$GH_BOARD_DIR" && mkdir -p "$GH_BOARD_DIR"
+    ROADMAP_TEXT=$MVR seed_roadmap "$1"
+    mkdir -p "$T/work/docs/roadmaps" && printf '%s\n' "$MVR" > "$T/work/$rm"
+    seed_record "$1" "$(record_json roadmap "$1" | jq -c --argjson h "$(holding mv2-worker '{"unit": "MV2", "dispatch_status": "dispatched", "branch": "", "verified_head": "", "pull_request": ""}')" '.holdings = [$h]')"
+    as_role "$1" director
+    OPEN_ROLE=director open_run "$1" || return 1
+    [ "$(at)" = reconcile ] || return 1
+    [ "$(at --with-data '{"reconciled":"reported"}')" = pick ] || return 1
+    [ "$(at --with-data '{"choice":"hold"}')" = wait ] || return 1
+    [ "$(at --with-data '{"event":"report","unit":"mv2-worker","report":"MV2 is done: the host answers on its public name. Nothing to merge."}')" = classify_report ] || return 1
+    [ "$(at --with-data '{"classification":"done"}')" = roadmap_status ] || return 1
+    write_as_agent roadmap-status.sh --unit MV2 || return 1
+    [ "$(at --with-data '{"status":"verdict_owed","unit":"MV2"}')" = milestone_verdict ] || return 1
+    printf 'Verdict: MV2 -- verified\nChecked by: %s\nChecked on: %s\nSource: %s at %s\nWork checked: none\n\nEvidence:\n1. held -- the host answered 200 on its public name\n\nStrategy fit: fits -- it is the hosting bet\nFollow-ups: none\nChanges needed: none\n' \
+        "$S" "$(date -u +%Y-%m-%d)" "$rm" "$SHA_MAIN" > "$T/verdict.txt"
+    write_as_agent state-entry.sh --kind milestone-verdict --on none --text-file "$T/verdict.txt" || return 1
+    EN=$(sed -n 's|^record/entries/0*\([0-9][0-9]*\)$|\1|p' "$T/w.out")
+    write_as_agent roadmap-status.sh --verdict MV2 --entry "$EN" || return 1
+    local n
+    n=$(jq -r '[.prs[] | select(.title | test("record MV2"))][0].number // empty' "$GH_DB")
+    [ -n "$n" ] || return 1
+    MVPR="acme/widgets#$n"
+}
+mv_entries() { (cd "$WD" && bash "$PS/state-entry.sh" --session "$S" --list) | jq '[.[] | select(.kind == "milestone-verdict")] | length'; }
+mv_head() { jq -r --arg n "${MVPR#*#}" '.prs[] | select(.number == ($n | tonumber)) | .headRefOid' "$GH_DB"; }
+mv_call() { # mv_call <call> [head]
+    printf 'Alignment: %s at %s -- %s\nRead: full\nSources: %s\nReason: %s\nEvidence: none\nFollow-ups: none\nAction: %s\n' \
+        "$MVPR" "${2:-$(mv_head)}" "$1" "roadmap docs/roadmaps/ROADMAP-mvdir.md at $SHA_MAIN MV2 clause 1" \
+        "the verdict matches the roadmap's clause" "$( [ "$1" = diverges ] && echo hold || echo recommend)" > "$T/call.txt"
+    # The director's own pull request: no holding links it, so a hold names
+    # its receiver, the lane that delivered the milestone.
+    write_as_agent alignment-call.sh --on "$MVPR" --text-file "$T/call.txt" --receiver mv2-worker
+}
+# mv_record_head <head>: the agent writes the called head into the
+# milestone-verdict Side effects row, through state-write.sh.
+mv_record_head() {
+    live_body > "$T/rec.json"
+    jq -c --arg h "$1" '.side_effects |= map(if .action == "milestone-done" or .action == "milestone-verdict" then .verified_head = $h else . end)' "$T/rec.json" > "$T/rec2.json"
+    write_as_agent state-write.sh --state-file "$T/rec2.json"
+}
+mv_back() { # a landed tick brings the run back to milestone_verdict
+    [ "$(at --with-data '{"event":"landed","unit":"MV2"}')" = roadmap_status ] || return 1
+    write_as_agent roadmap-status.sh --unit MV2 || return 1
+    [ "$(at --with-data '{"status":"verdict_owed","unit":"MV2"}')" = milestone_verdict ]
+}
+if mv_run mvdir; then
+    snap_save mv-verdict
+    write_as_agent alignment-call.sh --require --on "$MVPR"
+    RC=$?
+    eq "7: --require on the open verdict pull request: uncalled" "3 uncalled $(mv_head)" "$RC $(head -1 "$T/w.out")"
+    # A plan source can't be read on this visit: no call, deferred.
+    eq "7: no call yet, deferred, back to wait" wait "$(at --with-data '{"verdict":"deferred"}')"
+    snap_save mv-deferred
+    if mv_back; then
+        ok "7: a landed tick brings the run back to milestone_verdict"
+        write_as_agent roadmap-status.sh --verdict MV2 --entry "$EN"
+        eq "7: the same pull request is found again, no second one" 1 "$(jq '[.prs[] | select(.title | test("record MV2"))] | length' "$GH_DB")"
+        write_as_agent alignment-call.sh --require --on "$MVPR"
+        eq "7: --require on the second visit is uncalled again" 3 $?
+        eq "7: one refusal entry over two visits" 1 "$(refusals)"
+        mv_call fits
+        eq "7: the call is recorded in place" 0 $?
+        write_as_agent alignment-call.sh --require --on "$MVPR"
+        RC=$?
+        eq "7: --require passes at the pull request's head" "0 pass $(mv_head)" "$RC $(head -1 "$T/w.out")"
+        mv_record_head "$(mv_head)"
+        eq "7: the called head is written into the Side effects row" 0 $?
+        eq "7: recorded: the record step confirms the row, to pick" pick "$(at --with-data '{"verdict":"recorded","unit":"MV2"}')"
+        eq "7: no second verdict entry" 1 "$(mv_entries)"
+        eq "7: the row carries the called head" "$(mv_head)" "$(live_body | jq -r '.side_effects[] | select(.action == "milestone-done") | .verified_head')"
+        eq "7: land is never entered" 0 "$(entered land)"
+    else
+        bad "7: a landed tick brings the run back to milestone_verdict" "at $(now_at): $(cat "$T/tick.err" "$T/w.err" 2>/dev/null)"
+    fi
+else
+    bad "7: reach milestone_verdict as a director" "at $(now_at): $(cat "$T/open.err" "$T/tick.err" "$T/w.err" 2>/dev/null | head -20)"
+fi
+mv_move() { db '(.prs[] | select(.number == ($n | tonumber))).headRefOid = $h' --arg n "${MVPR#*#}" --arg h "$1"; }
+# The call recorded at the hub, before the landed tick.
+if snap_load mv-deferred; then
+    mv_call fits
+    eq "7 hub: the call is recorded at wait" 0 $?
+    if mv_back; then
+        write_as_agent alignment-call.sh --require --on "$MVPR"
+        RC=$?
+        eq "7 hub: --require passes on the next visit" "0 pass $(mv_head)" "$RC $(head -1 "$T/w.out")"
+        mv_record_head "$(mv_head)"
+        eq "7 hub: recorded, to pick" pick "$(at --with-data '{"verdict":"recorded","unit":"MV2"}')"
+        eq "7 hub: one refusal entry, from the first visit" 1 "$(refusals)"
+        eq "7 hub: no second verdict entry" 1 "$(mv_entries)"
+        eq "7 hub: the row carries the called head" "$(mv_head)" "$(live_body | jq -r '.side_effects[] | select(.action == "milestone-done") | .verified_head')"
+    else
+        bad "7 hub: back to milestone_verdict" "at $(now_at): $(cat "$T/tick.err" "$T/w.err" 2>/dev/null)"
+    fi
+else
+    bad "7 hub: load the deferred visit"
+fi
+# A diverges call: held and deferred; a fits call at the held head is still
+# refused; a fits call on a new head releases it on the next visit.
+if snap_load mv-verdict; then
+    MVH=$(mv_head)
+    mv_call diverges
+    eq "7 diverges: the call places its hold" 0 $?
+    write_as_agent alignment-call.sh --require --on "$MVPR"
+    eq "7 diverges: --require stops on the hold" 4 $?
+    eq "7 diverges: no refusal entry" 0 "$(refusals)"
+    eq "7 diverges: deferred, back to wait" wait "$(at --with-data '{"verdict":"deferred"}')"
+    mv_call fits "$MVH"
+    write_as_agent alignment-call.sh --require --on "$MVPR"
+    RC=$?
+    case "$RC $(head -1 "$T/w.out")" in
+        "4 stopped hold align-widgets-${MVPR#*#}-$MVH"*) ok "7 held head: a fits call at the held head is refused naming the hold" ;;
+        *) bad "7 held head: a fits call at the held head is refused naming the hold" "$RC $(cat "$T/w.out")" ;;
+    esac
+    eq "7 held head: still no refusal entry" 0 "$(refusals)"
+    mv_move "$MOVED"
+    mv_call fits "$MOVED"
+    eq "7 new head: a fits call on the new head lifts the hold" 0 $?
+    if mv_back; then
+        write_as_agent alignment-call.sh --require --on "$MVPR"
+        RC=$?
+        eq "7 new head: --require passes at the new head" "0 pass $MOVED" "$RC $(head -1 "$T/w.out")"
+        mv_record_head "$MOVED"
+        eq "7 new head: recorded on the next visit, to pick" pick "$(at --with-data '{"verdict":"recorded","unit":"MV2"}')"
+        eq "7 new head: no second verdict entry" 1 "$(mv_entries)"
+        eq "7 new head: the row carries the called head" "$MOVED" "$(live_body | jq -r '.side_effects[] | select(.action == "milestone-done") | .verified_head')"
+    else
+        bad "7 new head: back to milestone_verdict" "at $(now_at): $(cat "$T/tick.err" "$T/w.err" 2>/dev/null)"
+    fi
+else
+    bad "7 diverges: load the verdict visit"
+fi
+
 echo
 echo "alignment_engine: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
