@@ -162,6 +162,9 @@ See `references/loop.md`.
 
 ## Glossary
 
+- **Coordinator**: this skill's session, in either role, manager or director.
+- **Manager**: a coordinator running one lane through its workers.
+- **Director**: a coordinator that dispatches managers and reviews them.
 - **The human**: whoever dispatched you, a coordinator included.
 - **Reviewer**: who reads finished work before it merges: a bound
   coordinator's dispatcher, a root coordinator's person.

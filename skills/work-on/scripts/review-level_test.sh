@@ -85,7 +85,15 @@ git config --global init.defaultBranch main
 #                                             the way koto does. SHIM_FAIL_INIT=1
 #                                             fails it. Every call is logged.
 #   workflows                                 every session directory
-#   status <s>                                template_path: <s>/.tpl.json
+#   status <s>                                template_path: <s>/.tpl.json,
+#                                             and is_terminal true with
+#                                             current_state the content of
+#                                             <s>/.terminal when it exists
+#                                             (false and "x" otherwise)
+#   session dir <s>                           <s>'s store directory, where
+#                                             the state log
+#                                             koto-<s>.state.jsonl sits
+#   decisions list <s> ...                    <s>/.decisions, or none
 #   overrides list <s>                        <s>/.overrides, or none
 
 SHIM_BIN="$WORKDIR/shim-bin"
@@ -147,7 +155,21 @@ case "$1" in
         ls "$SHIM_STORE" | jq -R '{name: .}' | jq -s .
         ;;
     status)
-        printf '{"template_path":"%s"}\n' "$SHIM_STORE/$2/.tpl.json"
+        if [ -f "$SHIM_STORE/$2/.terminal" ]; then
+            jq -nc --arg t "$SHIM_STORE/$2/.tpl.json" --arg s "$(cat "$SHIM_STORE/$2/.terminal")" \
+                '{template_path: $t, current_state: $s, is_terminal: true}'
+        else
+            printf '{"template_path":"%s","current_state":"x","is_terminal":false}\n' "$SHIM_STORE/$2/.tpl.json"
+        fi
+        ;;
+    session)
+        [ "$2" = dir ] || { echo "koto shim: unsupported: $*" >&2; exit 2; }
+        printf '%s\n' "$SHIM_STORE/$3"
+        ;;
+    decisions)
+        [ "$2" = list ] || { echo "koto shim: unsupported: $*" >&2; exit 2; }
+        if [ -f "$SHIM_STORE/$3/.decisions" ]; then cat "$SHIM_STORE/$3/.decisions"
+        else echo '{"decisions":[]}'; fi
         ;;
     overrides)
         if [ -f "$SHIM_STORE/$3/.overrides" ]; then cat "$SHIM_STORE/$3/.overrides"
@@ -1998,7 +2020,7 @@ GOT=$(printf '%s\n' "$OUT" | sed -n 1p | jq -c '[(.classes | length), (.lines > 
 # ==============================================================================
 echo "--- script: report"
 
-REPORT_HEADER="$(printf 'session\tchosen\tfinal\tfloor\tceiling\traises\tlowers\tfloor_raises\tvetoes\tbreaches\toverrides\tseats')"
+REPORT_HEADER="$(printf 'session\tchosen\tfinal\tfloor\tceiling\traises\tlowers\tfloor_raises\tvetoes\tbreaches\toverrides\tseats\tstarted\tissue\trules\tterminal\tfix_round\tlines\tfiles\tblocking\tlight_blocking\tblocking_security\tescalated\taudit')"
 ts='"ts":"2026-01-01T00:00:00Z"'
 fixture rep-full
 cat > "$(store review_level.jsonl)" <<EOF
@@ -2035,8 +2057,8 @@ run report rep-full
 expect_rc "report of a named session" 0
 [ "$(printf '%s\n' "$OUT" | sed -n 1p)" = "$REPORT_HEADER" ] && pass "report prints the header" || fail "header is [$(printf '%s\n' "$OUT" | sed -n 1p)]"
 GOT=$(printf '%s\n' "$OUT" | sed -n 2p)
-EXP="$(printf 'rep-full\tlight\tstandard\tlight\tstandard\t1\t1\t1\t1\t1\t2\t7')"
-[ "$GOT" = "$EXP" ] && pass "a full ledger's row: chosen, final at the last passing check, bound, counts, overrides, seats" \
+EXP="$(printf 'rep-full\tlight\tstandard\tlight\tstandard\t1\t1\t1\t1\t1\t2\t7\t-\t-\t-\t-\t-\t-\t-\t1\t0\t0\t0\t-')"
+[ "$GOT" = "$EXP" ] && pass "a full ledger's row: chosen, final at the last passing check, bound, counts, overrides, seats, then the appended columns" \
     || fail "row is [$GOT], expected [$EXP]"
 [ "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" = 2 ] && pass "a named session prints one row" || fail "report printed [$OUT]"
 
@@ -2060,10 +2082,13 @@ expect_rc "report with a corrupt ledger" 2
     && pass "a corrupt line reads corrupt" || fail "row is [$(printf '%s\n' "$OUT" | sed -n 2p)]"
 [ "$(printf '%s\n' "$OUT" | sed -n 3p | cut -f1)" = rep-full ] && pass "the rows after a corrupt one still print" \
     || fail "report printed [$OUT]"
+NF=$(printf '%s\n' "$OUT" | awk -F'\t' '{ print NF }' | sort -u | tr '\n' ' ')
+[ "$NF" = "24 " ] && pass "the header and every row, the corrupt one included, have 24 fields" \
+    || fail "field counts are [$NF]: $OUT"
 
 run report rep-escape
 GOT=$(printf '%s\n' "$OUT" | sed -n 2p)
-EXP='rep-escape	x\ty	-	a\tb\nc\x01d\\e	-	0	0	0	0	0	0	0'
+EXP='rep-escape	x\ty	-	a\tb\nc\x01d\\e	-	0	0	0	0	0	0	0	-	-	-	-	-	-	-	0	0	0	0	-'
 [ "$GOT" = "$EXP" ] && pass "tabs, newlines, backslashes and control characters are escaped" || fail "row is [$GOT], expected [$EXP]"
 [ "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" = 2 ] && pass "an escaped row is one line" || fail "report printed [$OUT]"
 
@@ -2071,6 +2096,362 @@ run report
 case "$OUT" in *rep-other*) fail "report lists a session whose template isn't work-on" ;; *) pass "report skips other templates" ;; esac
 case "$OUT" in *"rep-full	light	standard"*) pass "report with no session lists work-on sessions" ;; *) fail "report printed [$OUT]" ;; esac
 expect_rc "report of every session, one corrupt" 2
+
+echo "--- script: report flags"
+
+# rq <args...>: report through the stand-in from a scratch directory that
+# isn't a repository; nothing report reads comes from one.
+RQ_DIR="$WORKDIR/report-cwd"
+mkdir -p "$RQ_DIR"
+rq() {
+    OUT=$(cd "$RQ_DIR" && PATH="$SHIM_BIN:$PATH" "$SCRIPT" report "$@" 2>"$WORKDIR/stderr")
+    RC=$?
+    ERR=$(cat "$WORKDIR/stderr")
+}
+
+for args in "--since 2026-13-01" "--since 2026-02-30" "--since 2026-1-01" "--since=26-01-01" "--since" \
+            "--since= --summary" "--bogus" "rep-full --summary --bogus" "--summary --since nope rep-full"; do
+    # shellcheck disable=SC2086
+    rq $args
+    [ "$RC" = 64 ] && [ -z "$OUT" ] && pass "report $args: exit 64, nothing on stdout" \
+        || fail "report $args: exit $RC, stdout [$OUT]"
+done
+rq --since 2026-11-15 rep-full
+expect_rc "a calendar date passes" 0
+rq --since=2026-11-15 --summary rep-full
+expect_rc "--since=<date> with --summary passes" 0
+rq --bogus
+case "$ERR" in *"report [--since <YYYY-MM-DD>] [--summary] [<session>...]"*) pass "the usage text names the report flags" ;;
+    *) fail "usage is [$ERR]" ;; esac
+grep -q '^#   review-level.sh report \[--since <YYYY-MM-DD>\] \[--summary\] \[<session>\.\.\.\]$' "$SCRIPT" \
+    && pass "the header names the report flags" || fail "the header's usage line lacks the report flags"
+
+echo "--- script: report columns"
+
+TS0='"ts":"2026-01-01T00:00:00Z"'
+# mkrun <name> <final> <terminal> <started> <issue>: a /work-on session in the
+# stand-in's store, with no repository: a ledger whose last passing check is
+# at <final> (- for none), the shipped rules stored as init stores them with no
+# local file, the terminal state (- for none), and a state log whose header
+# is <started> (- for no state log) and whose workflow_initialized event
+# carries ISSUE_NUMBER <issue>. The bound's rules_commit is `none`, so a light
+# run is audited. findings <name> <json> and decide <name> <what> <outcome>
+# add a verdict ledger and a light-audit decision.
+mkrun() {
+    local d="$SHIM_STORE/$1"
+    rm -rf "$d"
+    mkdir -p "$d"
+    printf '{"name":"work-on"}\n' > "$d/.tpl.json"
+    {
+        printf '{%s,"event":"bound","floor":null,"ceiling":null}\n' "$TS0"
+        [ "$2" = - ] || printf '{%s,"event":"check","level":"%s","floor":"%s","head":"a"}\n' "$TS0" "$2" "$2"
+    } > "$d/review_level.jsonl"
+    printf '{"floor":null,"ceiling":null,"rules_commit":"none"}\n' > "$d/review_level_bound.json"
+    { cat "$RULES"; printf '# repo-local rules: none\n'; } > "$d/review_level_rules.tsv"
+    [ "$3" = - ] || printf '%s' "$3" > "$d/.terminal"
+    if [ "$4" != - ]; then
+        jq -nc --arg w "$1" --arg c "$4" '{schema_version: 1, workflow: $w, created_at: $c}' > "$d/koto-$1.state.jsonl"
+        jq -nc --arg i "$5" '{seq: 1, type: "workflow_initialized", payload: {variables: {ISSUE_NUMBER: $i}}}' \
+            >> "$d/koto-$1.state.jsonl"
+    fi
+}
+findings() { printf '%s\n' "$2" > "$SHIM_STORE/$1/verdict_ledger.json"; }
+decide() {
+    local f="$SHIM_STORE/$1/.decisions"
+    [ -f "$f" ] || echo '{"decisions":[]}' > "$f"
+    jq -c --arg w "$2" --arg o "$3" '.decisions += [{decision: {kind: "verdict", outcome: $o, subject: {what: $w},
+        decider: {kind: "check", name: {value: "light-audit"}}}}]' "$f" > "$f.next" && mv "$f.next" "$f"
+}
+# A blocking light finding, a blocking scrutiny `security` finding and an
+# advisory one; and a blocking finding with no raised record.
+F_MIXED='{"history":[{"panel":"light","round":1,"spawned":1}],"findings":{
+  "a":{"id":"a","panel":"light","severity":"blocking","summary":"zz-finding-text-light","records":[{"kind":"raised","commit":"c1"}]},
+  "b":{"id":"b","panel":"scrutiny","severity":"blocking","category":"security","summary":"zz-finding-text-sec","records":[{"kind":"raised","commit":"c1"}]},
+  "c":{"id":"c","panel":"review","severity":"advisory","category":"correctness","records":[{"kind":"raised","commit":"c1"}]},
+  "d":{"id":"d","panel":"qa","severity":"blocking","records":[{"kind":"unverified","commit":"c1"}]}}}'
+F_ONE='{"findings":{"a":{"id":"a","panel":"scrutiny","severity":"blocking","category":"correctness","records":[{"kind":"raised"}]}}}'
+F_SEC='{"findings":{"a":{"id":"a","panel":"scrutiny","severity":"blocking","category":"security","records":[{"kind":"raised"}]}}}'
+F_LIGHT='{"findings":{"a":{"id":"a","panel":"light","severity":"blocking","records":[{"kind":"raised"}]}}}'
+col() { printf '%s\n' "$OUT" | awk -F'\t' -v s="$1" -v c="$2" '$1 == s { print $c }'; }
+hash12() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -c1-12; }
+SHIPPED_HASH=$(hash12 < "$RULES")
+
+mkrun rc-cols standard "done" 2026-11-20T10:00:00Z 4242
+findings rc-cols "$F_MIXED"
+printf '{"lines":37,"files":3,"floor":"standard","shared_branch":"zz-branch-name"}\n' > "$SHIM_STORE/rc-cols/review_facts.json"
+printf '{%s,"event":"raise","from":"light","to":"standard","reason":"escalate","source":"raise"}\n{%s,"event":"raise","from":"standard","to":"full","reason":"other"}\n' \
+    "$TS0" "$TS0" >> "$SHIM_STORE/rc-cols/review_level.jsonl"
+printf '{%s,"event":"check","level":"standard","floor":"standard","head":"b"}\n' "$TS0" >> "$SHIM_STORE/rc-cols/review_level.jsonl"
+mkrun rc-fix light - 2026-11-21T10:00:00Z 4242
+printf '{"from":"rc-cols","round":2,"base":"abc"}\n' > "$SHIM_STORE/rc-fix/fix_round.json"
+mkrun rc-prefix full - 2026-11-22T10:00:00Z ""
+jq -c '.payload.variables = {ISSUE_NUMBER: "", ARTIFACT_PREFIX: "zz-prefix"}' "$SHIM_STORE/rc-prefix/koto-rc-prefix.state.jsonl" \
+    > "$WORKDIR/log.next" && mv "$WORKDIR/log.next" "$SHIM_STORE/rc-prefix/koto-rc-prefix.state.jsonl"
+mkrun rc-nolog light - - -
+rm -f "$SHIM_STORE/rc-nolog/review_level_rules.tsv"
+# The stored copy with the shipped part unchanged and local lines after the
+# header, and one with a shipped line altered.
+mkrun rc-local standard "done" 2026-11-23T10:00:00Z 7
+{ cat "$RULES"; printf '# repo-local rules: .claude/shirabe-extensions/review-level-rules.tsv at %s (default-tip)\nclass zz_local zz/**\nrule full class:zz_local\n' \
+    0123456789abcdef0123456789abcdef01234567; } > "$SHIM_STORE/rc-local/review_level_rules.tsv"
+mkrun rc-altered standard "done" 2026-11-23T11:00:00Z 8
+sed 's/lines<=200/lines<=201/' "$RULES" > "$SHIM_STORE/rc-altered/review_level_rules.tsv"
+grep -q 'lines<=201' "$SHIM_STORE/rc-altered/review_level_rules.tsv" || fail "setup: the altered copy changed nothing"
+
+rq rc-cols rc-fix rc-prefix rc-nolog rc-local rc-altered
+expect_rc "report of the column fixtures" 0
+NF=$(printf '%s\n' "$OUT" | awk -F'\t' '{ print NF }' | sort -u | tr '\n' ' ')
+[ "$NF" = "24 " ] && pass "every row of the column fixtures has 24 fields" || fail "field counts are [$NF]"
+[ "$(col rc-cols 13)" = 2026-11-20T10:00:00Z ] && pass "started is the state log header's created_at" || fail "started is [$(col rc-cols 13)]"
+[ "$(col rc-cols 14)" = 4242 ] && pass "issue is the ISSUE_NUMBER the session started with" || fail "issue is [$(col rc-cols 14)]"
+[ "$(col rc-prefix 14)" = zz-prefix ] && pass "with no ISSUE_NUMBER, issue is the ARTIFACT_PREFIX" || fail "issue is [$(col rc-prefix 14)]"
+[ "$(col rc-nolog 13),$(col rc-nolog 14)" = "-,-" ] && pass "no state log: started and issue read -" \
+    || fail "started,issue are [$(col rc-nolog 13),$(col rc-nolog 14)]"
+[ "$(col rc-cols 15)" = "$SHIPPED_HASH" ] && pass "rules is the shipped file's hash for a copy with no local file" \
+    || fail "rules is [$(col rc-cols 15)], shipped is [$SHIPPED_HASH]"
+[ "$(col rc-local 15)" = "$SHIPPED_HASH" ] && pass "a copy with local lines after the header matches the shipped file's hash" \
+    || fail "rules is [$(col rc-local 15)], shipped is [$SHIPPED_HASH]"
+case "$(col rc-altered 15)" in
+    "$SHIPPED_HASH"|-|"") fail "an altered shipped line reads [$(col rc-altered 15)]" ;;
+    [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) pass "an altered shipped line gives another 12-hex hash" ;;
+    *) fail "rules is [$(col rc-altered 15)]" ;;
+esac
+[ "$(col rc-nolog 15)" = - ] && pass "no stored copy: rules reads -" || fail "rules is [$(col rc-nolog 15)]"
+[ "$(col rc-cols 16)" = "done" ] && pass "terminal names the terminal state" || fail "terminal is [$(col rc-cols 16)]"
+[ "$(col rc-fix 16)" = - ] && pass "a run not at a terminal state reads -" || fail "terminal is [$(col rc-fix 16)]"
+[ "$(col rc-fix 17)" = 2 ] && pass "fix_round is the round fix_round.json names" || fail "fix_round is [$(col rc-fix 17)]"
+[ "$(col rc-cols 17)" = - ] && pass "a session that isn't a fix round reads -" || fail "fix_round is [$(col rc-cols 17)]"
+[ "$(col rc-cols 18),$(col rc-cols 19)" = "37,3" ] && pass "lines and files come from review_facts.json" \
+    || fail "lines,files are [$(col rc-cols 18),$(col rc-cols 19)]"
+[ "$(col rc-fix 18),$(col rc-fix 19)" = "-,-" ] && pass "no facts: lines and files read -" \
+    || fail "lines,files are [$(col rc-fix 18),$(col rc-fix 19)]"
+[ "$(col rc-cols 20),$(col rc-cols 21),$(col rc-cols 22)" = "2,1,1" ] \
+    && pass "a blocking light, a blocking scrutiny security and an advisory finding: blocking 2, light_blocking 1, blocking_security 1" \
+    || fail "blocking counts are [$(col rc-cols 20),$(col rc-cols 21),$(col rc-cols 22)]"
+[ "$(col rc-fix 20),$(col rc-fix 21),$(col rc-fix 22)" = "0,0,0" ] && pass "no verdict ledger: the blocking counts are 0" \
+    || fail "blocking counts are [$(col rc-fix 20),$(col rc-fix 21),$(col rc-fix 22)]"
+[ "$(col rc-cols 23)" = 1 ] && pass "escalated counts the raise with reason escalate, not another raise" || fail "escalated is [$(col rc-cols 23)]"
+[ "$(col rc-fix 23)" = 0 ] && pass "a run with no escalate reads 0" || fail "escalated is [$(col rc-fix 23)]"
+
+rq --since 2026-11-22 rc-cols rc-fix rc-prefix rc-nolog
+GOT=$(printf '%s\n' "$OUT" | sed 1d | cut -f1 | tr '\n' ' ')
+[ "$GOT" = "rc-prefix rc-nolog " ] && pass "--since drops the sessions started before the date and keeps an unknown start" \
+    || fail "--since kept [$GOT]"
+
+echo "--- script: report audit"
+
+# unaudited_name <prefix>: a light run's name whose pick under a fixed
+# rules_commit isn't audited.
+AUD_COMMIT=0123456789abcdef0123456789abcdef01234567
+unaudited_name() {
+    local i=1 n
+    while [ "$i" -le 40 ]; do
+        n="$1-$i"
+        mkrun "$n" light - 2026-11-20T10:00:00Z 1
+        printf '{"floor":null,"ceiling":null,"rules_commit":"%s"}\n' "$AUD_COMMIT" > "$SHIM_STORE/$n/review_level_bound.json"
+        if [ "$(PATH="$SHIM_BIN:$PATH" "$SCRIPT" audit "$n" >/dev/null 2>&1; echo $?)" = 1 ]; then
+            echo "$n"
+            return 0
+        fi
+        rm -rf "${SHIM_STORE:?}/$n"
+        i=$((i + 1))
+    done
+    return 1
+}
+UNAUD=$(unaudited_name ra-un) || fail "setup: no unaudited name"
+mkrun ra-std standard "done" 2026-11-20T10:00:00Z 1
+mkrun ra-pending light - 2026-11-20T10:00:00Z 1
+mkrun ra-nomiss light "done" 2026-11-20T10:00:00Z 1
+decide ra-nomiss light-audit/no-miss pass
+mkrun ra-miss light "done" 2026-11-20T10:00:00Z 1
+decide ra-miss light-audit/no-miss pass
+decide ra-miss light-audit/miss/security fail
+mkrun ra-misscor light "done" 2026-11-20T10:00:00Z 1
+decide ra-misscor light-audit/miss/correctness fail
+rq ra-std "$UNAUD" ra-pending ra-nomiss ra-miss ra-misscor
+expect_rc "report of the audit fixtures" 0
+[ "$(col ra-std 24)" = - ] && pass "audit reads - for a run that didn't end light" || fail "audit is [$(col ra-std 24)]"
+[ "$(col "$UNAUD" 24)" = - ] && pass "audit reads - for a light run the pick doesn't mark" || fail "audit is [$(col "$UNAUD" 24)]"
+[ "$(col ra-pending 24)" = pending ] && pass "audit reads pending for a marked run with no check:light-audit decision" \
+    || fail "audit is [$(col ra-pending 24)]"
+[ "$(col ra-nomiss 24)" = no-miss ] && pass "audit reads no-miss from the no-miss decision" || fail "audit is [$(col ra-nomiss 24)]"
+[ "$(col ra-miss 24)" = miss:security ] && pass "a miss decision wins over a no-miss and names its category" \
+    || fail "audit is [$(col ra-miss 24)]"
+[ "$(col ra-misscor 24)" = miss:correctness ] && pass "audit reads miss:correctness" || fail "audit is [$(col ra-misscor 24)]"
+
+echo "--- script: report --summary"
+
+# runs <prefix> <n> <blocking> [<findings>]: <n> finished light runs on the
+# shipped rules, one issue each, started a minute apart, the first
+# <blocking> of them with a blocking finding (F_ONE unless named). Sets NAMES.
+NAMES=""
+runs() {
+    local i=1 n f="${4:-$F_ONE}"
+    NAMES=""
+    while [ "$i" -le "$2" ]; do
+        n="$1-$i"
+        mkrun "$n" light "done" "$(printf '2026-11-20T10:%02d:00Z' "$i")" "$1$i"
+        [ "$i" -gt "$3" ] || findings "$n" "$f"
+        NAMES="$NAMES $n"
+        i=$((i + 1))
+    done
+}
+# line_of <label>: the summary line that starts with the label and a space.
+line_of() { awk -v l="$1" '$1 == l { print; exit }' <<<"$OUT"; }
+summ() {
+    # shellcheck disable=SC2086
+    rq --summary $NAMES "$@"
+}
+
+runs sm-shape 3 1
+NAMES="$NAMES rc-cols rc-fix rc-altered ra-miss"
+summ
+expect_rc "summary of the shape fixtures" 0
+GOT=$(printf '%s\n' "$OUT" | awk '{ print $1 }' | tr '\n' ' ')
+EXP="window rules rules runs light escalated light_finished light_blocking light_per_run light_seat_blocking light_security small_reference audit light_abandoned widen_gate trip "
+[ "$GOT" = "$EXP" ] && pass "the summary prints the design's lines in order" || fail "summary lines are [$GOT], expected [$EXP]"
+[ "$(line_of window)" = "window      -  $(date -u +%Y-%m-%d)" ] && pass "window reads - and today with no --since" \
+    || fail "window is [$(line_of window)]"
+[ "$(line_of small_reference)" = "small_reference  docs,test,executable 1/50 (2%), 2026-10-10 to 2026-11-30" ] \
+    && pass "small_reference is the fixed line" || fail "small_reference is [$(line_of small_reference)]"
+case "$OUT" in *"rules       $SHIPPED_HASH  5  current"*) pass "the current rules line counts every current run" ;;
+    *) fail "summary is [$OUT]" ;; esac
+grep -Eq '^rules       [0-9a-f]{12}  1  other$' <<< "$OUT" && pass "the altered shipped part is on an other line, with its one run" \
+    || fail "summary is [$OUT]"
+[ "$(line_of runs)" = "runs        5" ] && pass "runs counts current runs, not the fix round or the altered copy" || fail "runs is [$(line_of runs)]"
+[ "$(line_of light)" = "light       4  80%" ] && pass "light counts the current light runs and their share" || fail "light is [$(line_of light)]"
+[ "$(line_of escalated)" = "escalated   1" ] && pass "escalated counts the escalated run" || fail "escalated is [$(line_of escalated)]"
+[ "$(line_of light_finished)" = "light_finished  4" ] && pass "light_finished counts light runs at done" || fail "light_finished is [$(line_of light_finished)]"
+[ "$(line_of light_blocking)" = "light_blocking  1  25%  band 11-26%  insufficient" ] \
+    && pass "the fix round's inherited blocking finding doesn't count, and under 10 runs reads insufficient" \
+    || fail "light_blocking is [$(line_of light_blocking)]"
+[ "$(line_of light_per_run)" = "light_per_run   0.25  band 0.13-0.64" ] && pass "light_per_run is blocking findings per finished light run" \
+    || fail "light_per_run is [$(line_of light_per_run)]"
+[ "$(line_of audit)" = "audit       audited 4  miss security 1 correctness 0 other 0 uncategorized 0  no-miss 0  pending 3" ] \
+    && pass "the audit tally" || fail "audit is [$(line_of audit)]"
+[ "$(line_of trip)" = "trip        miss-security  next step remove other" ] \
+    && pass "one audited security miss trips miss-security; the shipped cap's next step is remove other" \
+    || fail "trip is [$(line_of trip)]"
+for secret in sm-shape rc-cols rc-fix ra-miss zz-branch-name zz-finding-text; do
+    case "$OUT" in *"$secret"*) fail "the summary names [$secret]: $OUT" ;; *) pass "the summary doesn't name [$secret]" ;; esac
+done
+
+# The band and the rate trip.
+runs sm-nine 9 3
+summ
+[ "$(line_of light_blocking)" = "light_blocking  3  33%  band 11-26%  insufficient" ] && pass "9 finished light runs: insufficient" \
+    || fail "light_blocking is [$(line_of light_blocking)]"
+runs sm-ten 10 2
+summ
+[ "$(line_of light_blocking)" = "light_blocking  2  20%  band 11-26%  within" ] && pass "10 runs with 2 blocking: within" \
+    || fail "light_blocking is [$(line_of light_blocking)]"
+[ "$(line_of trip)" = "trip        none  next step remove other" ] && pass "under 20 runs the rate trip stays off" \
+    || fail "trip is [$(line_of trip)]"
+runs sm-ten3 10 3
+summ
+[ "$(line_of light_blocking)" = "light_blocking  3  30%  band 11-26%  above" ] && pass "10 runs with 3 blocking: above" \
+    || fail "light_blocking is [$(line_of light_blocking)]"
+[ "$(line_of trip)" = "trip        none  next step remove other" ] && pass "above the band with 10 runs still doesn't trip" \
+    || fail "trip is [$(line_of trip)]"
+runs sm-twenty3 20 3
+summ
+[ "$(line_of trip)" = "trip        rate  next step remove other" ] && pass "20 runs with 3 blocking trip rate" || fail "trip is [$(line_of trip)]"
+[ "$(line_of light_blocking)" = "light_blocking  3  15%  band 11-26%  within" ] && pass "light_blocking can read within while trip reads rate" \
+    || fail "light_blocking is [$(line_of light_blocking)]"
+runs sm-nineteen3 19 3
+summ
+[ "$(line_of trip)" = "trip        none  next step remove other" ] && pass "19 runs with 3 blocking: none" || fail "trip is [$(line_of trip)]"
+runs sm-twenty2 20 2
+summ
+[ "$(line_of trip)" = "trip        none  next step remove other" ] && pass "20 runs with 2 blocking: none" || fail "trip is [$(line_of trip)]"
+
+# The widening gate.
+runs sm-w1 30 1
+summ
+[ "$(line_of widen_gate)" = "widen_gate  met  (>=30 finished light runs, <=5% blocking, 0 security)" ] && pass "30 runs with 1 blocking: met" \
+    || fail "widen_gate is [$(line_of widen_gate)]"
+runs sm-w2 30 2
+summ
+[ "$(line_of widen_gate)" = "widen_gate  not met  (>=30 finished light runs, <=5% blocking, 0 security)" ] && pass "30 runs with 2 blocking: not met" \
+    || fail "widen_gate is [$(line_of widen_gate)]"
+runs sm-ws 30 1 "$F_SEC"
+summ
+[ "$(line_of widen_gate)" = "widen_gate  not met  (>=30 finished light runs, <=5% blocking, 0 security)" ] \
+    && pass "30 runs with one security blocking finding: not met" || fail "widen_gate is [$(line_of widen_gate)]"
+[ "$(line_of light_security)" = "light_security  1" ] && pass "light_security counts it" || fail "light_security is [$(line_of light_security)]"
+runs sm-wl 2 1 "$F_LIGHT"
+summ
+[ "$(line_of light_seat_blocking)" = "light_seat_blocking  1  50%" ] && pass "light_seat_blocking counts runs the light seat blocked" \
+    || fail "light_seat_blocking is [$(line_of light_seat_blocking)]"
+
+# The miss trips: two correctness misses in the last 30 audited runs.
+runs sm-mc 2 0
+decide sm-mc-1 light-audit/miss/correctness fail
+decide sm-mc-2 light-audit/miss/correctness fail
+summ
+[ "$(line_of trip)" = "trip        miss-correctness  next step remove other" ] && pass "two correctness misses trip miss-correctness" \
+    || fail "trip is [$(line_of trip)]"
+runs sm-mc1 2 0
+decide sm-mc1-2 light-audit/miss/correctness fail
+summ
+[ "$(line_of trip)" = "trip        none  next step remove other" ] && pass "one correctness miss: none" || fail "trip is [$(line_of trip)]"
+# 31 audited runs (rules_commit none audits every one), the oldest and the
+# newest with a correctness miss: the oldest is outside the last 30.
+runs sm-mcw 31 0
+decide sm-mcw-1 light-audit/miss/correctness fail
+decide sm-mcw-31 light-audit/miss/correctness fail
+summ
+[ "$(line_of trip)" = "trip        none  next step remove other" ] && pass "a correctness miss outside the last 30 audited runs doesn't count" \
+    || fail "trip is [$(line_of trip)]"
+case "$(line_of audit)" in *"correctness 2 "*) pass "the tally still counts both misses" ;; *) fail "audit is [$(line_of audit)]" ;; esac
+
+# next step follows the installed cap's classes.
+sed 's/classes=docs,test,executable,other$/classes=docs,test,executable/' "$RULES" > "$WORKDIR/rules-noother.tsv"
+sed 's/classes=docs,test,executable,other$/classes=docs,test/' "$RULES" > "$WORKDIR/rules-noexec.tsv"
+runs sm-next 1 0
+# shellcheck disable=SC2086
+OUT=$(cd "$RQ_DIR" && REVIEW_LEVEL_RULES="$WORKDIR/rules-noother.tsv" PATH="$SHIM_BIN:$PATH" "$SCRIPT" report --summary $NAMES 2>/dev/null)
+case "$(line_of trip)" in *"next step remove executable") pass "a cap without other: next step remove executable" ;;
+    *) fail "trip is [$(line_of trip)]" ;; esac
+# shellcheck disable=SC2086
+OUT=$(cd "$RQ_DIR" && REVIEW_LEVEL_RULES="$WORKDIR/rules-noexec.tsv" PATH="$SHIM_BIN:$PATH" "$SCRIPT" report --summary $NAMES 2>/dev/null)
+case "$(line_of trip)" in *"next step size 40/3") pass "a cap without executable: next step size 40/3" ;;
+    *) fail "trip is [$(line_of trip)]" ;; esac
+case "$(line_of rules)" in *"  0  current") pass "a run on the old shipped rules isn't current under the new ones" ;;
+    *) fail "rules is [$(line_of rules)]" ;; esac
+
+# Abandoned light sessions.
+mkrun ab-a1 light - 2026-11-20T10:00:00Z 501
+mkrun ab-a2 light "done" 2026-11-21T10:00:00Z 501
+mkrun ab-b1 light done_blocked 2026-11-20T10:00:00Z 601
+mkrun ab-c1 light - 2026-11-21T10:00:00Z 701
+mkrun ab-d1 light done_already_complete 2026-11-21T10:00:00Z 801
+NAMES="ab-a1 ab-a2"
+summ
+[ "$(line_of light_abandoned)" = "light_abandoned  1  issues 1  issues_restarted 1" ] \
+    && pass "an unaudited light session followed by a later one for its issue: issues_restarted 1" \
+    || fail "light_abandoned is [$(line_of light_abandoned)]"
+NAMES="ab-a1 ab-b1 ab-c1 ab-d1"
+summ
+[ "$(line_of light_abandoned)" = "light_abandoned  3  issues 3  issues_restarted 0" ] \
+    && pass "abandoned sessions on different issues: issues_restarted 0" || fail "light_abandoned is [$(line_of light_abandoned)]"
+decide ab-a1 light-audit/no-miss pass
+NAMES="ab-a1 ab-a2"
+summ
+[ "$(line_of light_abandoned)" = "light_abandoned  0  issues 0  issues_restarted 0" ] \
+    && pass "a session with an audit result isn't abandoned" || fail "light_abandoned is [$(line_of light_abandoned)]"
+
+# --since in the summary, and the exit after an unreadable ledger.
+NAMES="ab-a1 ab-a2 ab-b1"
+summ --since 2026-11-21
+[ "$(line_of window)" = "window      2026-11-21  $(date -u +%Y-%m-%d)" ] && pass "window names the --since date" || fail "window is [$(line_of window)]"
+[ "$(line_of runs)" = "runs        1" ] && pass "--since drops the earlier sessions from the summary" || fail "runs is [$(line_of runs)]"
+# shellcheck disable=SC2086
+OUT=$(cd "$RQ_DIR" && SHIM_FAIL_GET=review_level.jsonl PATH="$SHIM_BIN:$PATH" "$SCRIPT" report --summary $NAMES 2>/dev/null)
+RC=$?
+expect_rc "summary with a ledger it can't read" 2
+[ "$(printf '%s\n' "$OUT" | tail -n 1 | awk '{ print $1 }')" = trip ] && [ "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" = 15 ] \
+    && pass "the whole summary prints before exit 2" || fail "summary is [$OUT]"
 
 # ==============================================================================
 echo "--- script: level"
@@ -2685,6 +3066,18 @@ expect_rc "report on real sessions" 0
     || fail "row is [$(printf '%s\n' "$OUT" | sed -n 3p)]"
 [ "$(printf '%s\n' "$OUT" | sed -n 4p | cut -f1-3)" = "$(printf 'rl-full\tfull\tfull')" ] \
     && pass "the raised run reports its choice and final full" || fail "row is [$(printf '%s\n' "$OUT" | sed -n 4p)]"
+NF=$(printf '%s\n' "$OUT" | awk -F'\t' '{ print NF }' | sort -u | tr '\n' ' ')
+[ "$NF" = "24 " ] && pass "every engine row has 24 fields" || fail "field counts are [$NF]"
+GOT=$(printf '%s\n' "$OUT" | sed -n 2p | cut -f13,15,16)
+case "$GOT" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*"	$(hash12 < "$RULES")	light_panel")
+        pass "the engine run's started comes from its state log, its rules hash matches the shipped rules, and its terminal is the scratch template's light_panel" ;;
+    *) fail "started, rules, terminal are [$GOT]" ;;
+esac
+OUT=$("$RL" report --summary rl-light rl-floor rl-full 2>"$WORKDIR/stderr"); RC=$?
+expect_rc "report --summary on real sessions" 0
+[ "$(printf '%s\n' "$OUT" | tail -n 1 | awk '{ print $1 }')" = trip ] && pass "the engine summary ends at trip" \
+    || fail "summary is [$OUT] ($(cat "$WORKDIR/stderr"))"
 OUT=$("$RL" report 2>/dev/null)
 N=$(printf '%s\n' "$OUT" | grep -c '^rl-')
 [ "$N" = 6 ] && pass "report with no session lists every work-on session koto reports" || fail "report listed $N sessions: $OUT"
