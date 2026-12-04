@@ -440,6 +440,15 @@ expect_rc "--verdict with architect and maintainer passed and no pragmatic verdi
 # open blocking finding it raised. No seat of the panel raised it now, so the
 # re-verifier takes it by id: in a retry round once a fix touches it, and in a
 # full round straight away.
+#
+# --record now refuses a pragmatic entry, so the helper builds that older
+# ledger by hand: it records a two-seat round in which architect raises the
+# finding, then rewrites the ledger with jq so the finding's raiser is
+# pragmatic and the seat entries take the old pragmatic, architect,
+# maintainer shape (each entry moved down one name). It reads the ledger's own
+# fields, .findings[<id>].raiser.name and .seats["review/<seat>"]; if those
+# change, the setup check at the helper's end fails with "setup: no legacy
+# pragmatic finding in the ledger", pointing here rather than at a case.
 legacy_ledger() {
     plan_record scrutiny "$ALL_PASS"
     plan_record review '[{"seat":"architect","findings":[{"severity":"blocking","summary":"an unused helper","path":"docs/c.md"}]},

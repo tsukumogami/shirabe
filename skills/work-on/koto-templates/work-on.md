@@ -25,9 +25,9 @@ initial_state: entry
 # review, qa and light, and the re-verifier), so the code review rounds
 # skills/coordinate/scripts/review-round.sh records on this session keep them
 # by name; koto records any other seat as other. A seat added to a panel there
-# is added here too. A seat a panel no longer runs stays listed, so older
-# rounds that name it still record it by name: pragmatic left the review panel
-# but stays here.
+# is added here too. A seat a panel no longer runs stays listed, as pragmatic
+# does since it left the review panel, so older rounds that name it still
+# record it by name.
 review_vocabulary:
   seats: [completeness, justification, intent, pragmatic, architect, maintainer,
           tester, reviewer, reverifier]
