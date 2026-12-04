@@ -41,7 +41,13 @@
 # 2. On a refusal it reads, with `gh api` on the pull request's own host:
 #      gh pr view [<selector>] [--repo R] --json url,headRefOid,headRefName,baseRefName
 #      repos/R/actions/runs?head_sha=H           every run at the head
-#      repos/R/actions/runs/<id>/jobs            each run's jobs, latest attempt
+#      repos/R/actions/runs/<id>/jobs?filter=all each run's jobs, every attempt,
+#                                                reduced to each job name's
+#                                                latest attempt; a 5xx is
+#                                                tried again after 2, 5 and
+#                                                10 s (GH_RETRY_DELAYS
+#                                                overrides the waits), a 4xx
+#                                                or any other failure isn't
 #      repos/R/commits/H/status                  the combined status
 #      repos/R/branches/<base>                   classic required checks
 #      repos/R/rules/branches/<base>             required checks from rulesets,
@@ -66,7 +72,8 @@
 #    drops only when every one of its jobs is. A run that listed no jobs
 #    drops only behind a later run that finished success. A skipped later
 #    run supersedes nothing. A run for another head is never read, a re-run's earlier
-#    attempts are not either, and a run of another workflow or on another
+#    attempts are listed but only each job name's latest one counts (two
+#    jobs of one name in that attempt both count), and a run of another workflow or on another
 #    event never hides one. A run without a workflow id, event or creation
 #    time can't be keyed, so it fails the read, as it does on the board.
 #
@@ -310,16 +317,37 @@ jq -sc --arg h "$HEAD" '
       else [ $all[] | select(.head_sha == $h) ] end' "$TMP/runs.raw" >"$TMP/runs.json" 2>"$TMP/runs.jqerr" \
     || no "the runs at $HEAD could not be read: $(head -n 1 "$TMP/runs.jqerr")"
 
-# Each run's jobs: the default filter, the latest attempt only.
+# read_api_retry <out> <path> [--paginate]: read_api, but a 5xx is tried
+# again after each of GH_RETRY_DELAYS (2 5 10 by default); GitHub's jobs
+# listings fail that way now and then. A 4xx or any other failure, or a 5xx
+# after the last wait, ends the read as read_api does.
+read_api_retry() {
+    local out=$1 path=$2 d delays=${GH_RETRY_DELAYS:-2 5 10} re='^[0-9]+( [0-9]+)*$'
+    shift 2
+    [[ $delays =~ $re ]] || delays="2 5 10"
+    for d in $delays last; do
+        gh api --method GET "$path" --hostname "$HOST" "$@" </dev/null >"$out" 2>"$out.err" && return 0
+        if [ "$d" = last ] || ! grep -Eq 'HTTP 5[0-9][0-9]' "$out.err"; then
+            no "could not read $path: $(head -n 1 "$out.err")"
+        fi
+        sleep "$d"
+    done
+}
+
+# Each run's jobs: every attempt (filter=all; GitHub's latest-attempt filter
+# answers HTTP 502 often), counted against total_count over every entry, then
+# each job name keeps only its entries from its highest run_attempt.
 echo '[]' >"$TMP/jobs.json"
 for id in $(jq -r '.[].id' "$TMP/runs.json"); do
-    read_api "$TMP/jobs-$id.raw" "repos/$REPO/actions/runs/$id/jobs?per_page=100" --paginate
+    read_api_retry "$TMP/jobs-$id.raw" "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" --paginate
     jq -sc --argjson id "$id" --slurpfile runs "$TMP/runs.json" --slurpfile acc "$TMP/jobs.json" '
         (.[0].total_count) as $t | [ .[].jobs[]? ] as $all
         | ($runs[0][] | select(.id == $id)) as $r
         | if ($t | type) != "number" or ($all | length) != $t then error("\($all | length) jobs of \($t)")
-          elif any($all[]; (.id | type) != "number" or (.status | type) != "string" or (.name | type) != "string") then error("a job outside its pattern")
-          else $acc[0] + [ $all[] | . + {run: $r} ] end' "$TMP/jobs-$id.raw" >"$TMP/jobs.next" 2>"$TMP/jobs.jqerr" \
+          elif any($all[]; (.id | type) != "number" or (.status | type) != "string" or (.name | type) != "string"
+                           or ((.run_attempt // 1) | type) != "number") then error("a job outside its pattern")
+          else (reduce $all[] as $j ({}; .[$j.name] = ([(.[$j.name] // 0), ($j.run_attempt // 1)] | max))) as $top
+            | $acc[0] + [ $all[] | select((.run_attempt // 1) == $top[.name]) | . + {run: $r} ] end' "$TMP/jobs-$id.raw" >"$TMP/jobs.next" 2>"$TMP/jobs.jqerr" \
         || no "the jobs of run $id could not be read: $(head -n 1 "$TMP/jobs.jqerr")"
     mv "$TMP/jobs.next" "$TMP/jobs.json"
 done
