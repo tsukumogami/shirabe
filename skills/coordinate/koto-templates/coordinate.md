@@ -4495,8 +4495,9 @@ cause and tick again with no evidence.
 
 The issue decides, never your memory of it: every write state comes back
 here, so a write that didn't land is owed again. A finding that owes nothing
-now (an ask still inside its 24 hours, a fix not yet merged, or a settled
-finding) goes back to `wait`. So does a refusal (no finding named and no
+now (an ask still inside its 24 hours, a fix not yet merged, a person's
+question not yet answered, or a settled finding) goes back to `wait`. So
+does a refusal (no finding named and no
 observation, an issue that isn't a `misbehavior/1` record or was edited by
 hand, a block for another finding) and a read that failed (`unreadable`).
 Either way `coord/finding.json` says why in `why`, and its `unmatched` names
@@ -4554,16 +4555,27 @@ On `ask-owed`, render and record the ask, at `next_level`:
 "{{PLUGIN_ROOT}}/scripts/misbehavior.sh" ask --repo {{HOST_REPO}} --finding <number> --record --session {{SESSION_NAME}} [--self | --to dispatcher]
 ```
 
-`--self` when `topic` is null (answer it yourself, with `misbehavior.sh
-answer`, and tick the block you get back); `--to dispatcher` when
-`next_level` is above 0 (the session that dispatched the subject, one step up
-the told-by chain); neither for the worker at level 0, to whom you send the
-printed text along the re-brief's message path. Then write the outcome:
-`misbehavior.sh asked --repo {{HOST_REPO}} --finding <number> --to
-worker|self|dispatcher --outcome <outcome> --to-ref <ref> --level
-<next_level> --ask <the ask= digest>`, and submit `asked` with the same
-outcome: `sent`, `self`, `refused` (the renderer refused, or the message was
-refused), or `worker_gone` (the session no longer exists).
+Neither flag for the worker at level 0, to whom you send the printed text
+along the re-brief's message path. `--self` when `topic` is null (the subject
+is this run), and when `next_level` is above 0 and this run wrote the brief
+the account names, the usual case since it dispatched the subject: a step up
+the told-by chain that reaches you is a self-ask. Answer a self-ask yourself,
+with `misbehavior.sh answer`, and tick the block you get back. `--to
+dispatcher` when `next_level` is above 0 and an earlier coordinator in the
+lineage wrote that brief: the handover that carried the brief names that
+predecessor's run. When no author resolves, render nothing and write the step
+as `refused`.
+
+Then write the outcome: `misbehavior.sh asked --repo {{HOST_REPO}} --finding
+<number> --to worker|self|dispatcher --outcome <outcome> --to-ref <ref>
+--level <next_level> --ask <the ask= digest>`, and submit `asked` with the
+same outcome: `sent`, `self`, `refused` (no author resolved, the renderer
+refused, or the message was refused), or `worker_gone` (the session no longer
+exists). `<ref>` is the ref of the session the ask went to, since the
+account's check compares its session with it: `ref` in `coord/finding.json`
+at level 0; above it, this run's ref for a self-ask and the predecessor run's
+for a dispatcher ask, a session's ref being the first 16 hex characters of
+the sha256 of its name.
 
 On `person-owed`, raise a question to a person whose options are
 `local-close` and `dismiss`, each with its reason: `shirabe question raise
@@ -5329,7 +5341,8 @@ milestone with a verdict owed, then every
 feature Done or Dropped, no holdings, nothing in flight, every deferral filed or
 closed, every decision settled, and no misbehavior finding this run opened
 owing a step (`findings`, with the reason `finding-owed #<n> <step>`; a
-finding waiting on its fix doesn't hold the close).
+finding waiting on its fix, or on a person's answer to its question, doesn't
+hold the close).
 A verdict-owed row blocks first (`verdict-owed`, the milestone named in the
 reason), even once the milestone reads Done: its verdict's edit is confirmed
 with `roadmap-status.sh --confirm` before the roadmap closes. A pending
@@ -5385,10 +5398,10 @@ its state, holds, Standing rows and unsettled decisions into the next rotation,
 which reads this reasoning at its reconcile. The state holds until
 `record/reasoning` is there.
 
-Name the open misbehavior findings in the reasoning, each with the step it
-owes: `"{{PLUGIN_ROOT}}/scripts/misbehavior.sh" read --open --repo
-{{HOST_REPO}} --session {{SESSION_NAME}}` lists them. A finding outlives the
-rotation in its issue, and the next rotation picks up its step from there.
+Name the open misbehavior findings in the reasoning, each with its state:
+`"{{PLUGIN_ROOT}}/scripts/misbehavior.sh" read --open --repo {{HOST_REPO}}
+--session {{SESSION_NAME}}` lists them. A finding outlives the rotation in
+its issue, and the next rotation reads the step it owes from there.
 
 A handover also reports the owner's answers given at or below this run that
 you haven't marked seen: the `unseen` field of `state-handover.sh --session

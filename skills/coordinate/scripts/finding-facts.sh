@@ -48,7 +48,8 @@
 # owed, person_answer, stopgaps, product_check, input: {kind, text}, mark,
 # unmatched, topic, ref, subject_opens, levels, next_level, why}: `ref` is
 # finding_ref, or the subject's ref when that is empty (finding_ask's
-# --to-ref), `levels` the told-by levels asked since the latest reopen and
+# --to-ref at level 0; a step up the told-by chain goes to the brief's
+# author instead), `levels` the told-by levels asked since the latest reopen and
 # `next_level` the one an ask-owed step asks. The write states' directives
 # read it. Token: `<verdict> <number>`, or `finding-new` and
 # `refused` alone when no issue is named; sealed to the latest entry into
