@@ -1,0 +1,50 @@
+# The suites of scripts/ci/build-and-test.list's kind that need what only a
+# setup step of .github/workflows/build-and-test.yml provides: the suites of
+# its `build-and-test-hosted` job. A local run (scripts/local-ci.sh) runs none
+# of the workflow's steps, so it can't stand for these, and keeping them out
+# of build-and-test.list lets a pull request whose every entry there is
+# signed off locally skip that job's setup entirely. This job reads no
+# sign-off and runs every entry its paths select.
+#
+#   cargo build --release
+#   bash scripts/run-suites.sh --list scripts/ci/build-and-test-hosted.list
+#
+# runs them from a checkout with the same setup. Format, names, events and
+# paths are build-and-test.list's (scripts/lib/suite-run.sh,
+# scripts/ci/former-filters.tsv, scripts/check-ci-layout.sh).
+#
+# What a command can count on in the job, beyond build-and-test.list's:
+#   tsuku        on PATH: validate-tsuku-recipe/validate runs `tsuku validate`
+#   niwa         on PATH, for the preflight suites' presence probes
+#   SHIRABE_BIN_DIR  a directory outside the checkout holding a copy of
+#                target/release/shirabe. The preflight probe does not run a
+#                binary that resolves under the directory it was invoked from,
+#                so test-preflight-scripts needs it.
+#   SHIRABE_KOTO_PINS  a directory of pinned koto binaries, `<key>/koto`: one
+#                per release of KOTO_RELEASES and KOTO_PREINDEX_RELEASE, the
+#                offload baseline's pinned release, and `floor`.
+#                scripts/ci/pinned-koto.sh runs a command on one of them after
+#                checking its exact version. Without the directory, a hosted
+#                run fails and a local run says the entry was skipped.
+#   MINIO_RELEASE, MINIO_SHA256  the MinIO server koto-contract starts
+#   SHIRABE_LATEST_HOME  the tsuku home the latest released shirabe was
+#                installed into, when that best-effort install worked
+#
+# `alone`, each run one at a time after the others:
+#   koto-contract  starts MinIO on 127.0.0.1:9000 and 9001, and bounds every
+#                koto call at 90 seconds
+#   ablation-tests  its stub runs assert a wall-clock limit
+
+# -- the tsuku recipe and the released binary ----------------------------------
+validate-tsuku-recipe/validate | pr,push | .tsuku-recipes/**,crates/**,Cargo.toml,Cargo.lock,.github/workflows/validate-tsuku-recipe.yml | - | tsuku validate --strict .tsuku-recipes/shirabe.toml && export CARGO_TARGET_DIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/shirabe-recipe-check" && SHIRABE_VERSION=0.0.0-ci-test cargo build --release --bin shirabe && out=$("$CARGO_TARGET_DIR/release/shirabe" --version) && echo "Binary output: $out" && { grep -qE '0\.0\.0-ci-test' <<<"$out" || { echo "::error::shirabe --version did not contain the injected version"; exit 1; }; }
+install-latest | pr,push | .tsuku-recipes/**,crates/**,Cargo.toml,Cargo.lock,.github/workflows/validate-tsuku-recipe.yml | - | bin="${SHIRABE_LATEST_HOME:-}/tools/current/shirabe"; if [ -n "${SHIRABE_LATEST_HOME:-}" ] && [ -x "$bin" ]; then "$bin" --version || echo "::warning title=install-latest::the latest released shirabe did not print its version"; else echo "::warning title=install-latest::no released shirabe was installed for this run (the install is best-effort)"; fi
+
+# -- the preflight suites ------------------------------------------------------
+test-preflight-scripts | pr,push | scripts/skill-preflight.sh,scripts/skill-preflight_test.sh,scripts/lib/preflight-*.sh,scripts/lib/tool-routes.tsv,scripts/check-skill-requires.sh,scripts/check-skill-requires_test.sh,skills/*/requires.tsv,references/tool-declaration-policy.md,skills/inflight/evals/fixtures/preflight-liveness/**,.github/workflows/check-preflight-scripts.yml,.tsuku.toml,scripts/assert-koto-floor.sh,scripts/check-bash-floor.sh,scripts/bash-floor/preflight.list,scripts/check-skill-injection.sh,scripts/check-skill-injection_test.sh,scripts/check-tool-diagnostic-discards.sh,scripts/check-tool-diagnostic-discards_test.sh | - | export PATH="${SHIRABE_BIN_DIR:-$PWD/target/release}:$PATH"; bash scripts/skill-preflight_test.sh && bash scripts/lib/preflight-probe_test.sh && bash scripts/lib/preflight-report_test.sh && bash scripts/lib/preflight-minimum_test.sh && bash scripts/check-skill-requires_test.sh && bash scripts/check-skill-requires.sh
+
+# -- the koto contract suite, on its pinned releases --------------------------
+koto-contract | pr,push | scripts/skill-session.sh,scripts/skill-session-koto-contract_test.sh,scripts/lib/koto-test-guard.sh,.github/workflows/check-skill-session-koto-contract.yml,scripts/ci/koto-contract.sh | alone | KOTO_RELEASES="${KOTO_RELEASES:-}" KOTO_PREINDEX_RELEASE="${KOTO_PREINDEX_RELEASE:-}" bash scripts/ci/koto-contract.sh scripts/skill-session-koto-contract_test.sh
+
+# -- the ablation harness and the recorded offload baseline -------------------
+ablation-tests | pr,push | scripts/ablation/**,scripts/run-evals.sh,scripts/run-evals_test.sh,scripts/offload-baseline.sh,docs/measurement/**,skills/*/koto-templates/**,skills/*/references/**,.github/workflows/offload-ablation.yml,scripts/ci/pinned-koto.sh,scripts/assert-koto-floor.sh | alone | KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-$(scripts/assert-koto-floor.sh --print-floor)}" && PYTHONDONTWRITEBYTECODE=1 bash scripts/ci/pinned-koto.sh floor "$KOTO_FLOOR_RELEASE" python3 -W error::ResourceWarning scripts/ablation/ablation_test.py -v
+check-recorded-baseline | pr,push | scripts/offload-baseline.sh,scripts/offload-baseline_test.sh,docs/measurement/offload-baseline/**,.github/workflows/check-offload-baseline.yml,scripts/check-bash-floor.sh,scripts/bash-floor/offload-baseline.list,scripts/ci/pinned-koto.sh | - | pin=$(jq -r .koto_version docs/measurement/offload-baseline/template-pin.json) && bash scripts/ci/pinned-koto.sh "$pin" "$pin" scripts/offload-baseline.sh verify-pin && bash scripts/ci/pinned-koto.sh "$pin" "$pin" scripts/offload-baseline.sh check-figures

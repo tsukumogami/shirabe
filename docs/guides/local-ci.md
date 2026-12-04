@@ -346,11 +346,17 @@ whose name does not contain `host_shell_` and is `neutral`: those tests pass
 on Linux and macOS alike. The `cargo-test-host-shell` unit, the
 `build-and-test@cargo-test-host-shell` entry, runs the five whose names do,
 the tests that depend on the host's shell, and is `linux-bound`. Each
-declares the build-and-test job's eight steps: the look for local sign-offs,
-the release build, the installs of niwa, the pinned koto releases, the floor
-koto and the latest released shirabe, then the same two. Their ids are the
-ids of `/work-on`'s `cargo-test` and `cargo-test-host-shell` commands, so
-those commands run through this runner.
+declares the build-and-test job's four steps: the look for local sign-offs,
+the release build, then the same two. Their ids are the ids of `/work-on`'s
+`cargo-test` and `cargo-test-host-shell` commands, so those commands run
+through this runner.
+
+The entries that need what only a hosted setup step provides (tsuku, niwa,
+the pinned koto releases, MinIO, the latest released shirabe, a copy of the
+binary outside the checkout) are in `scripts/ci/build-and-test-hosted.list`,
+which the workflow's `build-and-test-hosted` job runs. No unit can stand for
+them, and keeping them out of `build-and-test.list` keeps their setup out of
+the job a local run can skip.
 
 When the runner reports such a unit not run here (a platform its class
 doesn't cover, a tool off its pin, no container runtime), `/work-on` runs
@@ -957,9 +963,10 @@ the head (`<merged-with commit>...<head>`), and each entry's line names the
 file. When that diff can't be computed, nothing is skipped either.
 
 Two kinds of entry are never skipped: the drift check's own entry
-(`check-ci-coverage`), and any entry no unit names. So today only the
-entries of `static-checks.list` that shirabe's units stand for can be
-skipped, and `build-and-test.list` has no unit yet.
+(`check-ci-coverage`), and any entry no unit names. So only the entries of
+`static-checks.list` and `build-and-test.list` that shirabe's units stand
+for can be skipped. `build-and-test-hosted.list` has no unit, and its job
+reads no sign-off.
 
 ### It never waits
 
@@ -1027,7 +1034,12 @@ runner runs everything as it always has.
 
 `scripts/signoff-read.sh` is the reader underneath: given a repository, a
 commit and a list of names, it prints the newest status or check run of each
-name on exactly that commit. Its header has the output format.
+name on exactly that commit. Its header has the output format. The release
+gate reads the same way: `/shirabe:release`'s `release.yml` refuses a release
+unless each check its caller names in `required-checks` has a green check
+run as its newest result on the release commit, read through this script by
+`skills/release/scripts/required-checks.sh`. There a local sign-off status
+doesn't count: only a check run passes.
 
 ## shirabe's seed units
 
