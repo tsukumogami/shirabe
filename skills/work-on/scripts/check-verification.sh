@@ -23,8 +23,8 @@
 # gate with no result and no supervisor (shirabe#2287). Polling 75 then waits
 # on nothing until the poll cap. So with no result, `run-verification.sh
 # --in-flight` decides: a live supervisor of this head is 75, none is 6, and
-# the state re-enters itself on 6, whose new visit starts --start for the
-# current head in the same tick. A launcher that never starts would loop: koto
+# on 6 the run goes back to verification_ready, whose go enters the state
+# again and starts --start for the current head in that tick. A launcher that never starts would loop: koto
 # starts a failed action again on the next tick without reading the gates. So
 # the action counts its attempts per head (run-verification.sh --launch) and,
 # from the third, exits 0 without launching; the gates then run, and this

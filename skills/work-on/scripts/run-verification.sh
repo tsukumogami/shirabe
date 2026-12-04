@@ -158,15 +158,6 @@
 #       The same cap, read only: exit 0 under it, 1 at it, 2 on an error.
 #       The verdict gate asks it to tell a launcher at its cap (7) from a
 #       head whose run hasn't been started yet (6).
-#   --preview --session <s> [--base-ref <ref>]
-#       The checks a go at the work-on template's verification_ready state
-#       would start, read only: the map at the merge-base, selected for the
-#       changed paths as --start selects them, with a fix round's carried
-#       checks marked. One line per check after a head line. It writes
-#       nothing, takes no lock and starts nothing. Exit 0 with the list, 3
-#       when there is no map or it selects nothing for the change (--start
-#       then runs the repository's test entry point, if it has one), 2 when
-#       the map can't be read or doesn't parse.
 #   --plan --session <s> [--shared-branch <branch>] [--base-ref <ref>]
 #       VERIFICATION=auto's resolution, the routing gate of the work-on
 #       template's verification_plan state. Starts nothing and writes no
@@ -622,7 +613,6 @@ Usage: run-verification.sh --start --session <s> [--base-ref <ref>]
        run-verification.sh --in-flight --session <s> [--base-ref <ref>]
        run-verification.sh --launch --session <s> [--base-ref <ref>]
        run-verification.sh --launch-check --session <s> [--base-ref <ref>]
-       run-verification.sh --preview --session <s> [--base-ref <ref>]
        run-verification.sh --plan --session <s> [--shared-branch <branch>] [--base-ref <ref>]
        run-verification.sh --resolved --session <s> [--base-ref <ref>]
        run-verification.sh --deferral --session <s> [--base-ref <ref>]
@@ -1653,7 +1643,7 @@ case "$MODE" in
     --await-removals)
         [ $# -eq 0 ] || { usage; exit 2; }
         await_removals_once ;;
-    --start|--hold|--locate|--in-flight|--launch|--launch-check|--archive|--preview|--plan|--resolved|--deferral|--zero-checks|--twins|--relevant) ;;
+    --start|--hold|--locate|--in-flight|--launch|--launch-check|--archive|--plan|--resolved|--deferral|--zero-checks|--twins|--relevant) ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;
 esac
@@ -2595,59 +2585,6 @@ plan_hosted() {
     esac
 }
 
-# start_placed: under a hosted plan for this head and merge-base, keep only the
-# commands placed local_only (and carried ones); step 5d of --start, and
-# --preview, call it.
-start_placed() {
-    local local_checks kept
-    command -v koto >/dev/null 2>&1 || return 0
-    plan_hosted || return 0
-    local_checks=$(printf '%s' "$CTX_VALUE" | jq -c --arg head "$HEAD_SHA" --arg mb "$MB" '
-        if .head == $head and .merge_base == $mb and (.placements | type) == "array"
-        then [.placements[] | select(.place == "local_only") | .check] else [] end' 2>/dev/null) \
-        || return 0
-    [ "$(jq 'length' <<<"$local_checks")" -gt 0 ] || return 0
-    kept=$(jq -c --argjson local "$local_checks" \
-        '[.[] | select(.carried != null or (.check as $c | $local | index([$c]) != null))]' <<<"$INVOCATIONS") \
-        || die "could not apply the plan's placements"
-    [ "$(jq '[.[] | select(.carried == null)] | length' <<<"$kept")" -gt 0 ] || return 0
-    echo "run-verification: hosted jobs run the rest of the selection; starting only the local-only commands: $(jq -r 'join(", ")' <<<"$local_checks")" >&2
-    INVOCATIONS=$kept
-}
-
-# --- --preview ---------------------------------------------------------------------------
-#
-# What a go at verification_ready would start (see the header). Read only: the
-# selection, carry and placement that --start makes, printed, with nothing
-# written.
-if [ "$MODE" = --preview ]; then
-    printf 'head %s, merge-base %s\n' "$HEAD_SHA" "$MB"
-    map_entry=$(git -C "$ROOT" ls-tree "$MB" -- "$MAP_PATH") \
-        || die "$MAP_PATH could not be listed at the merge-base $MB"
-    if [ -z "$map_entry" ]; then
-        echo "no $MAP_PATH at the merge-base: the go runs the repository's own test entry point, if it has one"
-        exit 3
-    fi
-    MAP_JSON=$(git -C "$ROOT" show "$MB:$MAP_PATH") || die "$MAP_PATH could not be read at $MB"
-    CHANGED=$(set -o pipefail; git -C "$ROOT" diff --name-only -z "$MB..HEAD" | jq -Rs 'split("\u0000") | map(select(length > 0))') \
-        || die "the changed paths could not be listed"
-    printf '%s' "$MAP_JSON" | jq -se 'length == 1' >/dev/null \
-        || die "$MAP_PATH at $MB is not one valid JSON value"
-    SELECTION=$(verification_map_select "$MAP_JSON" "$CHANGED") || die "the selection program failed"
-    err=$(printf '%s' "$SELECTION" | jq -r '.error // empty')
-    [ -z "$err" ] || die "the map at the merge-base does not parse: $err"
-    if [ "$(printf '%s' "$SELECTION" | jq '.invocations | length')" -eq 0 ]; then
-        echo "the map selects nothing for this change: the go runs the repository's own test entry point, if it has one"
-        exit 3
-    fi
-    INVOCATIONS=$(printf '%s' "$SELECTION" | jq -c '.invocations') || die "the selection could not be read"
-    carry
-    start_placed
-    printf '%s' "$INVOCATIONS" | jq -r '.[] | if .carried != null then "\(.id)  carried, starts nothing" else .id end' \
-        || die "the selection could not be printed"
-    exit 0
-fi
-
 if [ "$MODE" = --resolved ]; then
     # plan_hosted read the record in this shell (and died on a koto failure),
     # so CTX_PRESENT and CTX_VALUE are its read when it returns 1.
@@ -3172,7 +3109,22 @@ INVOCATIONS=$(printf '%s' "$INVOCATIONS" | jq -c --argjson units "$COVERAGE_IDS"
 #     hosted job runs there and not here: only the local_only ones start (a
 #     carried one still writes its record). A plan with no local_only command
 #     never sends the run here, so an empty set runs everything, as before.
-#     start_placed is defined beside plan_hosted, so --preview applies it too.
+start_placed() {
+    local local_checks kept
+    command -v koto >/dev/null 2>&1 || return 0
+    plan_hosted || return 0
+    local_checks=$(printf '%s' "$CTX_VALUE" | jq -c --arg head "$HEAD_SHA" --arg mb "$MB" '
+        if .head == $head and .merge_base == $mb and (.placements | type) == "array"
+        then [.placements[] | select(.place == "local_only") | .check] else [] end' 2>/dev/null) \
+        || return 0
+    [ "$(jq 'length' <<<"$local_checks")" -gt 0 ] || return 0
+    kept=$(jq -c --argjson local "$local_checks" \
+        '[.[] | select(.carried != null or (.check as $c | $local | index([$c]) != null))]' <<<"$INVOCATIONS") \
+        || die "could not apply the plan's placements"
+    [ "$(jq '[.[] | select(.carried == null)] | length' <<<"$kept")" -gt 0 ] || return 0
+    echo "run-verification: hosted jobs run the rest of the selection; starting only the local-only commands: $(jq -r 'join(", ")' <<<"$local_checks")" >&2
+    INVOCATIONS=$kept
+}
 start_placed
 
 # 5. One supervisor per head. The lock is a symlink whose target is a pid:

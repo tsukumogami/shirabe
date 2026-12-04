@@ -171,9 +171,10 @@ edges() {
 echo "--- the shipped template"
 
 EDGES=$(edges)
-# A loop inside verification (its re-run at the timed-out hold) isn't a way in,
-# and a hosted-ci run never reaches that hold, so only edges from other states
-# count and need a twin. verification_plan is where an auto run's twins go, and
+# verification's own edge into verification_ready (exit 6, a head with nothing
+# running) isn't a way in from another state, and a hosted-ci run never enters
+# verification, so only edges from other states count and need a twin.
+# verification_plan is where an auto run's twins go, and
 # its own edges route on its gate; ci_monitor's edges in are the twin re-check
 # and the zero-checks edge, which only an auto run takes. Both are checked
 # below.
@@ -184,18 +185,18 @@ N_INTO=$(printf '%s\n' "$INTO" | grep -c .)
 N_TWINS=$(printf '%s\n' "$TWINS" | grep -c .)
 N_AUTOS=$(printf '%s\n' "$AUTOS" | grep -c .)
 if [ "$N_INTO" -ge 8 ]; then
-    pass "found $N_INTO edges into verification"
+    pass "found $N_INTO edges into verification_ready"
 else
-    fail "expected at least 8 edges into verification (docs, task, two each from light_review, review and qa_validation), found $N_INTO"
+    fail "expected at least 8 edges into verification_ready (docs, task, two each from light_review, review and qa_validation), found $N_INTO"
 fi
-eq "every edge into verification has one twin into verification_deferred" "$N_INTO" "$N_TWINS"
-eq "every edge into verification has one twin into verification_plan" "$N_INTO" "$N_AUTOS"
+eq "every edge into verification_ready has one twin into verification_deferred" "$N_INTO" "$N_TWINS"
+eq "every edge into verification_ready has one twin into verification_plan" "$N_INTO" "$N_AUTOS"
 
 BAD=$(printf '%s\n' "$INTO" | grep -v 'vars.VERIFICATION: local;' || true)
 if [ -z "$BAD" ]; then
-    pass "every edge into verification requires vars.VERIFICATION: local"
+    pass "every edge into verification_ready requires vars.VERIFICATION: local"
 else
-    fail "edges into verification without vars.VERIFICATION: local: [$BAD]"
+    fail "edges into verification_ready without vars.VERIFICATION: local: [$BAD]"
 fi
 BAD=$(printf '%s\n' "$TWINS" | grep -v 'vars.VERIFICATION: hosted-ci;' || true)
 if [ -z "$BAD" ]; then
@@ -262,8 +263,8 @@ case "$GREEN" in
 esac
 BACK=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "ci_monitor" && $2 == "verification_ready"')
 case "$BACK" in
-    *"gates.ci_passing.exit_code: 0;"*"gates.hosted_twins.exit_code: 1;"*) pass "ci_monitor's twin edge goes to verification on green CI with a twin gone" ;;
-    *) fail "ci_monitor's edge into verification: [$BACK]" ;;
+    *"gates.ci_passing.exit_code: 0;"*"gates.hosted_twins.exit_code: 1;"*) pass "ci_monitor's twin edge goes to verification_ready on green CI with a twin gone" ;;
+    *) fail "ci_monitor's edge into verification_ready: [$BACK]" ;;
 esac
 MONITOR=$(extract_state ci_monitor)
 case "$MONITOR" in

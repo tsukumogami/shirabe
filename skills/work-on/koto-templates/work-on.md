@@ -196,9 +196,9 @@ variables:
       no changed path is in the ci, security, template or engine class.
       Otherwise the run verifies here: all of the map's selection when the
       plan resolves local, or only the commands placed local_only when it
-      resolves hosted-ci with some left over (run-verification.sh --plan). `local` enters the verification
-      state, through its go point verification_ready, which runs the
-      repository's verification map on this host.
+      resolves hosted-ci with some left over (run-verification.sh --plan).
+      `local` enters the verification state, which runs the repository's
+      verification map on this host, through its go point verification_ready.
       `hosted-ci` defers verification to the pull request's hosted CI:
       every edge into verification_ready from another state goes to
       verification_deferred instead, so
@@ -2256,7 +2256,7 @@ states:
   verification_plan:
     # Where an auto run decides, on each way into verification, whether hosted
     # CI is its build of record (VERIFICATION=auto, the default). Every edge
-    # into verification or verification_deferred from another state has a
+    # into verification_ready or verification_deferred from another state has a
     # twin here on `vars.VERIFICATION: auto`.
     #
     # A variable rebound in a tick isn't seen until the next one, so the
@@ -2370,9 +2370,6 @@ states:
     # don't: a rerun submission is the agent's go. A run told to settle on
     # hosted CI instead has no exit of its own here: that exit belongs with
     # shirabe#2500's, and isn't built.
-    #
-    # run-verification.sh --preview prints the checks the go would start,
-    # reading only; the directive names it.
     accepts:
       verification_go:
         type: enum
@@ -2447,8 +2444,9 @@ states:
     #
     # The one evidence left on a settled path is `verification_status:
     # blocked`, for a run that can't settle: a launcher that can't start (no
-    # supervisor holds the lock, so the gate reads 6 and the state tries again,
-    # until the third try in a row reads 7), a wait past its deadline (75), a
+    # supervisor holds the lock, so the gate reads 6 and the run goes back to
+    # verification_ready, whose go tries again, until the third try in a row
+    # reads 7), a wait past its deadline (75), a
     # result that can't be read (2), or a gate run koto killed or could not
     # start (-1). Each edge names the gate value, which is what lets koto prove
     # it exclusive of the routed ones.
@@ -2520,8 +2518,8 @@ states:
     #
     # The 75 + rerun edge keeps the other order routable: run-verification.sh
     # --archive --reason at the hold first, then rerun. With the archived
-    # result gone and no suite running the gate now reads 6, and the next
-    # tick re-enters and starts the next attempt by itself; the edge stays
+    # result gone and no suite running the gate now reads 6, and the run
+    # goes back to verification_ready, whose go starts the next attempt; the edge stays
     # for a gate read while a suite is still running. --start finds no
     # result to archive, drops the request and starts the next attempt;
     # beside a suite that is already running it drops the request and
@@ -2631,7 +2629,8 @@ states:
           with the reason in `detail`. `rerun` is also accepted while the
           gate waits (exit 75), for a read made while a suite still runs;
           after `run-verification.sh --archive` with none running the gate
-          reads 6 and the state starts the next attempt by itself.
+          reads 6 and the run goes back to verification_ready, whose go
+          starts the next attempt.
       detail:
         type: string
         description: >-
@@ -2706,7 +2705,8 @@ states:
         context_assignments:
           failure_reason: "verification blocked: ${evidence.detail}"
       # A re-run read while a suite still runs (after --archive with none
-      # running the gate reads 6 and the 6 edge re-enters instead): the
+      # running the gate reads 6 and the 6 edge goes to verification_ready
+      # instead): the
       # same lap; --start finds no result, drops the request and starts the
       # next attempt.
       - target: verification
@@ -4225,7 +4225,7 @@ states:
     #                    the pull request's head isn't the record's (a later
     #                    commit voids the route), a cross-repository pull
     #                    request, or an invalid record; one stderr line per
-    #                    refusing job          verification
+    #                    refusing job          verification_ready
     #                 3  a job still pending 120 minutes after taken_at:
     #                    the script wrote failure_reason itself
     #                                          done_blocked
@@ -5469,11 +5469,8 @@ The run is about to verify the change here, and nothing has started yet: the
 local suite starts only when you submit the go. This is your point to take, or
 wait for, this host's turn to run a suite.
 
-To see which checks the go would start, without starting any:
-`"{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --preview --session "{{SESSION_NAME}}"`.
-
 - **A host with a one-suite rule** (a coordinator or a person hands out the turn):
-  ask for your turn, naming the checks the preview printed, and wait for it. Once
+  ask for your turn and wait for it. Once
   it's yours, submit the go on a tick that carries the host's job limit:
   `koto next {{SESSION_NAME}} --no-cleanup --tick-env CARGO_BUILD_JOBS=<n> --with-data '{"verification_go": "go"}'`.
   The limit reaches every check, the ones `scripts/local-ci.sh` runs included.
@@ -5491,7 +5488,7 @@ the run stays here: nothing verifies the change and nothing passes.
 You come back here whenever the run needs a new suite: after a fix round, after a
 review or QA round, and when the head moved with nothing running for it. A re-run
 you ask for at `verification` itself (`verification_status: rerun`) is its own go
-and doesn't come back here.
+and doesn't come back here, so take the host's turn before you submit it.
 
 ## verification
 
@@ -5530,6 +5527,12 @@ and the run stays in this state:
   output for the cause, then tick again: koto starts the action again on that tick.
   It is tried at most three times at a head; after that the action starts nothing
   and the gate reads exit 7 (below).
+
+Where the host sets a job limit, give every tick in this state the go's
+`--tick-env CARGO_BUILD_JOBS=<n>`, as in
+`koto next {{SESSION_NAME}} --no-cleanup --tick-env CARGO_BUILD_JOBS=<n>`. koto
+applies it only to the tick it's given on, and a queued suite, a launch tried again
+and a `rerun` each start on a later tick than the go.
 
 A `__pool__` or `__action__` condition whose status is an error names an
 `error_code` for the host's koto config (`pool_config_invalid`,
@@ -5625,8 +5628,9 @@ archived the attempt yourself (see the end of the first item):
   says the cap is spent, the hold comes back, and the gate's message offers only the
   other three values. A re-run after a whole-budget stop can take up to two more hours.
   If you ran `run-verification.sh --archive --reason <text>` yourself first, nothing
-  is in flight, so the gate reads exit 6 and the next tick starts the next attempt by
-  itself; `rerun` at exit 75 is still accepted and does the same.
+  is in flight, so the gate reads exit 6 and the run goes back to
+  `verification_ready`, where your go starts the next attempt; `rerun` at exit 75 is
+  still accepted and starts it at once.
 
 - `verification_status: hosted_of_record` with the reason in `detail` takes the
   route. It goes on to `verification_hosted` only while the `verification_route`
@@ -5653,7 +5657,7 @@ it reached all passed). Leave out session names, paths on this machine and
 anything you wouldn't post.
 
 A refused route, or a record or a hosted read that fails later, brings the run
-back here. At the same head and merge-base the launcher reuses the stored result
+back here, through `verification_ready` and your go. At the same head and merge-base the launcher reuses the stored result
 and starts nothing, so the verdict holds at 5 again and the same values are
 offered. Any commit after the route is taken voids it: the new head verifies
 afresh.
@@ -6375,8 +6379,8 @@ API, for this pull request's own runs only:
   unreadable, the job name matched zero or two jobs, the pull request's head is no
   longer the record's (a commit after the route voids it), or the record is
   invalid. stderr names each refusing job and the commit. The run returns to
-  `verification`: at the same head the reused result holds at 5 again, and at a
-  new head the run verifies afresh.
+  `verification_ready`, and on your go to `verification`: at the same head the
+  reused result holds at 5 again, and at a new head the run verifies afresh.
 - **exit 2**: the record can't be read or written. The state holds; tick again.
 
 Only `--mark-ready` after a read that exited 0 marks the pull request ready. Don't

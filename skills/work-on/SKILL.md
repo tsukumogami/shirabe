@@ -65,20 +65,23 @@ command and requires a passing result.
 **Starting the suite.** A run never starts the local suite just by arriving at
 it. Every way into `verification` passes through `verification_ready` first. That
 state starts nothing and holds until the agent submits `verification_go`. It's the
-agent's point to take, or wait for, this host's turn to run a suite.
-`run-verification.sh --preview` lists the checks the go would start, and reads
-only. On a host where one suite runs at a time and a coordinator or a person hands
-out the turn, the agent asks for it, waits, and then submits `go` on a tick that
-carries the host's job limit:
+agent's point to take, or wait for, this host's turn to run a suite. On a host
+where one suite runs at a time and a coordinator or a person hands out the turn,
+the agent asks for it, waits, and then submits `go` on a tick that carries the
+host's job limit:
 `koto next <session> --no-cleanup --tick-env CARGO_BUILD_JOBS=<n> --with-data '{"verification_go": "go"}'`.
-The limit reaches every check, the units `scripts/local-ci.sh` runs included. On a
-host with no such rule the agent submits `go` at once, which costs one tick.
+The limit reaches every check, the units `scripts/local-ci.sh` runs included.
+koto applies `--tick-env` only to the tick it's given on, so every later tick
+that can start the suite carries it too: a tick after the `suite` pool queued
+it, the tick after a launch failed, and a `rerun`. On a host with no such rule
+the agent submits `go` at once, which costs one tick.
 `blocked`, with the reason in `detail`, ends the run at `done_blocked`. A run that
 never submits either stays at `verification_ready`. Nothing verifies the change
 there, and nothing passes. The run comes back to `verification_ready` for each new
 suite: after a fix round, after a review or QA round, and when the head moved with
 nothing running for it. A re-run asked for at `verification` itself
-(`verification_status: rerun`) is its own go.
+(`verification_status: rerun`) is its own go, so the agent takes the host's turn
+before submitting it, as before the go.
 
 A run told that hosted CI is the build of record has no exit of its own at
 `verification_ready` yet; that exit belongs with the hold a stopped supervisor
