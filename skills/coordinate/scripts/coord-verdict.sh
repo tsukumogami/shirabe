@@ -100,6 +100,10 @@ case "$WORD" in
     teardown-confirmed) exit 202 ;; teardown-incomplete) exit 203 ;;
     # rebrief_record
     rebrief-told) exit 210 ;; rebrief-pending) exit 211 ;; rebrief-gone) exit 212 ;;
+    # finding_facts (with refused 62, unreadable 172)
+    finding-new) exit 220 ;; ask-owed) exit 221 ;; ask-pending) exit 222 ;; account-in) exit 223 ;;
+    ask-expired) exit 224 ;; fix-pending) exit 225 ;; closable) exit 226 ;; stopgap-live) exit 227 ;;
+    settled) exit 228 ;; fix-in) exit 229 ;; person-owed) exit 230 ;;
     waiting|land-blocked)
         echo "coord-verdict: $WORD: $STATE stays here until your next action changes what it reads" >&2; exit 4 ;;
     *) echo "coord-verdict: unknown verdict word [$WORD] for $STATE" >&2; exit 3 ;;
