@@ -18,7 +18,10 @@
 #     `undecided: ok`. At the base code some calls lost their scratch
 #     directory and printed a koto read error or a missing part instead.
 #   - a `sleep` on PATH records each sleep's pid; once the calls end, none may
-#     still be running.
+#     still be running. With the fix most watchers are stopped before they
+#     reach their sleep, so a second phase makes koto take 0.05s, the
+#     watchers do start their sleeps, and the check requires at least 10 of
+#     them to have started before it counts the survivors.
 #
 # Usage: bash skills/decision/scripts/check-undecided_test.sh
 # Exit codes: 0 all pass, 1 any failed, 2 the harness could not run.
@@ -26,6 +29,7 @@
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
 
 set -u
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
 CHECK="$SCRIPT_DIR/check-undecided.sh"
@@ -50,7 +54,7 @@ cleanup() {
     fi
     case "$T" in */check-undecided-test.*) rm -rf "$T" ;; esac
 }
-trap cleanup EXIT
+ktg_on_exit cleanup
 
 # A PATH holding only what check-undecided.sh runs, and no timeout(1).
 mkdir -p "$T/bin" "$T/out"
