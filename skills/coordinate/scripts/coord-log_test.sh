@@ -239,6 +239,15 @@ event_reads() { # event_reads <label>: entry, evidence, captures, unit, count, s
     eq "$L: live-session --all skips an ended one" "$S" "$(bash "$CL" live-session --scope-slug events --all)"
     log_end "$S"
     bash "$CL" live-session --scope-slug events --all; eq "$L: live-session --all with none live" 1 $?
+    # live-runs with no live run prints nothing and exits 1. Earlier cases
+    # leave other runs live in this store, so it reads a store of its own
+    # holding only the ended run and the session that isn't a run.
+    local none="$T/live-runs-none"
+    rm -rf "$none"; mkdir -p "$none/sessions"
+    cp -R "$KOTO_STORE/sessions/$S" "$KOTO_STORE/sessions/task_not-a-run" "$none/sessions/"
+    [ -d "$KOTO_STORE/cache" ] && cp -R "$KOTO_STORE/cache" "$none/"
+    lr=$(KOTO_STORE="$none" bash "$CL" live-runs 2>&1); eq "$L: live-runs with no live run exits 1" 1 $?
+    eq "$L: live-runs with no live run prints nothing" "" "$lr"
     # A header this reader doesn't know is refused, not misread.
     sed 's/"schema_version":1/"schema_version":2/' "$KOTO_STORE/sessions/$S/koto-$S.state.jsonl" > "$T/v2"
     cp "$T/v2" "$KOTO_STORE/sessions/$S/koto-$S.state.jsonl"

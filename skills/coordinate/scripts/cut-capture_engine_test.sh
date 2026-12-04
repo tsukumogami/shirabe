@@ -70,6 +70,10 @@
 #  18. Not stale: B's last turn 5000 seconds old, B outside the root, under a
 #      root that is only a prefix of its directory, with no driver, or with
 #      the caller as its driver each send nothing for B.
+#  18b. With B's driver transcript gone, the stale check reads B's log: a
+#      log whose newest event is fresh sends nothing; with the clock the check
+#      reads moved 7000 seconds on, the log is stale and B's transcript-less
+#      crash Q:1 goes out under capture stale, its ledger line ending in crash.
 #  19. A reap and a stale check on the same run, in either order: the second
 #      sends nothing and the ledger holds each id once.
 #
@@ -992,6 +996,35 @@ if dead_open cut-fresh-b "$Q_ID" && B=$S && dead_open cut-fresh-c "$F_ID"; then
     rm -f "$WD/workspace-context.md" "$T/other-root/workspace-context.md" "${WD%?}/workspace-context.md"
 else
     bad "18: runs B and C reach reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 18b. the stale check with the driver's transcript gone =="
+reset_case
+cancel_live
+# A date stand-in whose `date +%s` is 7000 s ahead: only cc_stale reads the
+# clock that way, so B's log, just written, reads as over 6000 s old to it.
+mkdir -p "$T/later"
+printf '#!/bin/sh\nif [ "$1" = "+%%s" ]; then echo $(( $(%s +%%s) + 7000 )); else exec %s "$@"; fi\n' \
+    "$(command -v date)" "$(command -v date)" >"$T/later/date"
+chmod 755 "$T/later/date"
+if dead_open cut-gone-b "$Q_ID" && B=$S && dead_open cut-gone-c "$F_ID"; then
+    C=$S
+    : >"$WD/workspace-context.md"
+    stale_back "$C"
+    gate_from "$WD" "$F_ID" "$C"
+    eq "18b: a fresh log: the gate exits 0 and prints nothing" "0 " "$? $(cat "$T/gate.out")"
+    eq "18b: a fresh log sends nothing for B" "0 []" "$(stale_sent) [$(ledger_of "$B")]"
+    stale_back "$C"
+    PATH="$T/later:$PATH" gate_from "$WD" "$F_ID" "$C"
+    eq "18b: a stale log: the gate exits 0 and prints nothing" "0 " "$? $(cat "$T/gate.out")"
+    eq "18b: the sender received B's crash Q:1 alone" "$Q_ID:1" "$(sent_ids)"
+    eq "18b: it is a crash at the end, captured stale, breakdown false" "crash end stale false" \
+        "$(sent_by_id "$Q_ID:1" | jq -r '"\(."cut.cause") \(."cut.form") \(."cut.capture") \(."cut.breakdown")"')"
+    eq "18b: B's ledger holds Q:1, its line ending in crash" "$Q_ID:1 crash" \
+        "$(ledger_of "$B" | awk '{print $1, $3}')"
+    rm -f "$WD/workspace-context.md"
+else
+    bad "18b: runs B and C reach reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
 fi
 
 echo "== 19. a reap and a stale check on the same run =="
