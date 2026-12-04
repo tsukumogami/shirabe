@@ -169,18 +169,48 @@ else
     fail "push-trigger workflow (rc=$RC): $OUT"
 fi
 
-# The old draft form kept macOS on every ready pull request; it fails now.
-sed "s/github.event_name == 'pull_request' && '\[/github.event_name == 'pull_request' \&\& github.event.pull_request.draft \&\& '[/" \
-    "$FIXTURES/push-only.yml" >"$T/draft-form.yml"
-if ! grep -qF "github.event.pull_request.draft &&" "$T/draft-form.yml"; then
-    fail "draft-form workflow: the sed did not add the draft test"
+# The rule: macOS on a ready pull request and on the push to main, never on a
+# draft.
+lint "$FIXTURES/ready-pr.yml"
+if [ "$RC" -eq 0 ]; then
+    pass "a matrix that drops macOS on a draft pull request only passes, with ready_for_review listed"
 else
-    lint "$T/draft-form.yml"
+    fail "ready-pr fixture (rc=$RC): $OUT"
+fi
+
+# It keeps a macOS leg on a ready pull request, so ready_for_review has to
+# start it when a draft is marked ready.
+sed "s/, ready_for_review//" "$FIXTURES/ready-pr.yml" >"$T/ready-pr-no-ready.yml"
+lint "$T/ready-pr-no-ready.yml"
+if grep -qF "types: [opened, synchronize, reopened]" "$T/ready-pr-no-ready.yml" && [ "$RC" -eq 1 ] \
+    && has "ready-pr-no-ready.yml: pull request: the pull_request trigger lacks ready_for_review;"; then
+    pass "the ready-pull-request matrix without ready_for_review in its trigger fails"
+else
+    fail "ready-pr-no-ready workflow (rc=$RC): $OUT"
+fi
+
+# With no types at all, GitHub's default three leave ready_for_review out too.
+sed "/^    types: /d" "$FIXTURES/ready-pr.yml" >"$T/ready-pr-no-types.yml"
+lint "$T/ready-pr-no-types.yml"
+if ! grep -qF "types:" "$T/ready-pr-no-types.yml" && [ "$RC" -eq 1 ] \
+    && has "ready-pr-no-types.yml: pull request: the pull_request trigger lacks opened, synchronize, reopened, ready_for_review;"; then
+    pass "the ready-pull-request matrix with no types in its trigger fails"
+else
+    fail "ready-pr-no-types workflow (rc=$RC): $OUT"
+fi
+
+# A draft test that keeps macOS on a draft instead is in no shape.
+sed "s/github.event.pull_request.draft \&\& '\[/!github.event.pull_request.draft \&\& '[/" \
+    "$FIXTURES/ready-pr.yml" >"$T/ready-pr-inverted.yml"
+if ! grep -qF "!github.event.pull_request.draft &&" "$T/ready-pr-inverted.yml"; then
+    fail "ready-pr-inverted workflow: the sed did not invert the draft test"
+else
+    lint "$T/ready-pr-inverted.yml"
     if [ "$RC" -eq 1 ] \
-        && has "draft-form.yml: pull request: job test can run shell suites on macOS for a pull request"; then
-        pass "the draft-only matrix, which keeps macOS on a ready pull request, fails"
+        && has "ready-pr-inverted.yml: pull request: job test can run shell suites on macOS for a pull request"; then
+        pass "a matrix that keeps macOS on a draft pull request fails"
     else
-        fail "draft-form workflow (rc=$RC): $OUT"
+        fail "ready-pr-inverted workflow (rc=$RC): $OUT"
     fi
 fi
 
@@ -280,15 +310,48 @@ else
     fail "macos-only-weak-if workflow (rc=$RC): $OUT"
 fi
 
-# The draft condition keeps the job on a ready pull request, which no
-# macOS-only job may do.
+# The ready condition holds only as written: the same test spelled another way
+# is not the shape, and the message names the one that is.
 sed "s/^    if: .*/    if: github.event_name != 'pull_request' || !github.event.pull_request.draft/" "$MO" >"$T/macos-only-draft-if.yml"
 lint "$T/macos-only-draft-if.yml"
 if grep -qF "|| !github.event.pull_request.draft" "$T/macos-only-draft-if.yml" && [ "$RC" -eq 1 ] \
-    && has "macos-only-draft-if.yml: pull request: job test can run shell suites on macOS for a pull request"; then
-    pass "a macOS-only job skipped only while the pull request is a draft fails"
+    && has "macos-only-draft-if.yml: pull request: job test can run shell suites on macOS for a pull request" \
+    && has "if: github.event_name != 'pull_request' || github.event.pull_request.draft == false"; then
+    pass "a macOS-only job whose draft test is spelled another way fails, naming the ready condition"
 else
     fail "draft-if workflow (rc=$RC): $OUT"
+fi
+
+# The ready condition: skipped on a draft, run on a ready pull request.
+MOR="$FIXTURES/macos-only-ready-pr.yml"
+lint "$MOR"
+if [ "$RC" -eq 0 ]; then
+    pass "a macOS-only job skipped only on a draft pull request passes, with ready_for_review listed"
+else
+    fail "macos-only-ready-pr fixture (rc=$RC): $OUT"
+fi
+
+# It has a macOS leg for ready_for_review to start, so the types are checked.
+sed "s/, ready_for_review//" "$MOR" >"$T/macos-only-ready-no-ready.yml"
+lint "$T/macos-only-ready-no-ready.yml"
+if grep -qF "types: [opened, synchronize, reopened]" "$T/macos-only-ready-no-ready.yml" && [ "$RC" -eq 1 ] \
+    && has "macos-only-ready-no-ready.yml: pull request: the pull_request trigger lacks ready_for_review;"; then
+    pass "a macOS-only job on the ready condition without ready_for_review in its trigger fails"
+else
+    fail "macos-only-ready-no-ready workflow (rc=$RC): $OUT"
+fi
+
+# On pull_request_target no event test holds, the ready condition included.
+sed 's/^  pull_request:$/  pull_request_target:/' "$MOR" >"$T/target-macos-only-ready.yml"
+if ! grep -qx '  pull_request_target:' "$T/target-macos-only-ready.yml"; then
+    fail "target-macos-only-ready workflow: the sed did not change the trigger"
+else
+    lint "$T/target-macos-only-ready.yml"
+    if [ "$RC" -eq 1 ] && has "target-macos-only-ready.yml: pull request: job test can run shell suites on macOS"; then
+        pass "the ready condition on a pull_request_target workflow fails"
+    else
+        fail "target-macos-only-ready workflow (rc=$RC): $OUT"
+    fi
 fi
 
 # The push-only condition has no leg for ready_for_review to restart.

@@ -101,6 +101,13 @@ answers; the person isn't asked again. What the retry needs is in it:
   `--what` as given, also as fields. With `--in` in it, any process can run it
   (`retry_from: any`).
 
+A `settle` error also carries `retry_likely_to_help`. It is `false` when the
+read stopped inside the walk of the question's chains (see `settle` below):
+the error then carries `walk`, with `stopped_on` (the session whose origin was
+being read), `walked` (the origins read), `left` (the chains still to walk)
+and `chains`, and the message says a retry walks the same chains and is
+unlikely to finish until the chain changes. Any other stop is `true`.
+
 A write that itself runs past its bound still exits 6: whether it landed isn't
 known, so it's never called owed. Read the question's history before trying
 again. A caller treats exit 10 as owed, never as done, and tells the person
@@ -248,7 +255,17 @@ With neither flag it lists both sets, each question once. It reads only, and
 never runs `koto next`. With no position at all (no `--in` and no anchor for
 the harness session yet) it lists what waits on the owner alone.
 
-Output: `in` (the position read, or null), `listing`, `unread`, `questions`,
+With neither flag and no `--in`, when the position resolved to the one
+workflow the harness session drives (`resolved: driven`), it also lists what
+is open at and below the harness session's own anchor. A question addressed
+to the anchor itself is not at or below the workflow, so without this read a
+session that once drove a workflow would never see it. koto's read at the
+anchor covers every session the anchor holds, the driven workflow included;
+each question is still listed once, and one the workflow's read placed keeps
+its `relation`.
+
+Output: `in` (the position read, or null), `anchor` (the harness anchor read
+beside a driven position, else null), `listing`, `unread`, `questions`,
 `needs`, `held`, `incomplete`, `provisional`, `answered` and `unseen`, and an
 error field for each part that can go unread. `needs` holds each
 open need addressed to the owner (a credential, a reserved step), apart from
@@ -265,7 +282,9 @@ carries `identity`, `session` (the raiser), `id`, `question`, `label`, `need`,
 `below` (it was raised in a session below the position),
 `for_owner`, `other_person` (waits on a person other than `owner`), `standing`,
 `unlinked`, `depends_on`, `held`, `passed_up` (the session given with `--at`,
-or `--in` with neither flag, recorded a pass-up of it) and `stored`. The order is most waiting work
+or `--in` with neither flag, recorded a pass-up of it), `stored` and
+`from_anchor` (only the anchor's read placed it, so its `relation` and `below`
+are to the anchor). The order is most waiting work
 items first, then oldest, then identity compared as bytes. A question whose
 `depends_on` names an open question is under `held`.
 
@@ -307,6 +326,7 @@ Every other read is one the listing can do without, and they share one
 |------|------|
 | `in` | the position: `koto session list`, then `koto session hierarchy`; not read when `--in` is given |
 | `below` | `koto decisions open --at <position>`, with neither flag, and the reads of each question only it lists |
+| `anchor` | `koto decisions open --at <anchor>`, with neither flag and a driven position, after `below` and on the same thread, and the reads of each question only it lists |
 | `provisional` | `koto decisions attempts --at <position> --awaiting-review` |
 | `answered`, `unseen` | `koto decisions precedent --person owner --chain <position>`, and the walks it takes to place each answer |
 | `answered` | `koto decisions list --kind=escalate <position>`, and each listed question's history |
@@ -319,9 +339,9 @@ plus at most 20 seconds.
 
 A part that isn't read never shows as an empty list. `listing` is `complete`
 when every part was read and `partial` otherwise, and `unread` names the parts
-not read, in the order `in`, `below`, `provisional`, `answered`, `unseen`.
-Each part has its own error field (`in_error`, `below_error`,
-`provisional_error`, `answered_error`, `unseen_error`): null when the part was
+not read, in the order `in`, `below`, `anchor`, `provisional`, `answered`,
+`unseen`. Each part has its own error field (`in_error`, `below_error`,
+`anchor_error`, `provisional_error`, `answered_error`, `unseen_error`): null when the part was
 read, else koto's `code` and a `message` naming what was not read and why. A
 read stopped at its bound carries `koto_timeout`. When the part failed, the
 command still exits 0 with what it did read:
@@ -333,6 +353,9 @@ command still exits 0 with what it did read:
   that listing is complete.
 - **What is open below isn't read:** the owner's questions are listed with
   `relation` and `below` null, since neither is known.
+- **The anchor's read fails:** the workflow's questions are still listed, and
+  `anchor_error`'s message names the anchor and the
+  `shirabe question pending --at <anchor>` that lists its questions.
 - **The precedent read or one of its walks fails:** `answered` and `unseen`
   are both null with the same error, since an `answered` without the owner's
   answers would read as complete.
@@ -706,16 +729,26 @@ Second, the question's history is read for a ground that reserves it for the
 owner (`contradicts-answer`, `changes-scope`, `outward-facing` or
 `reserved-step`). Each attempt tied to the question that koto lists in effect,
 and each pass-up it counts, recorded by the settling session or by a session
-dispatched below it, is read with `koto decisions show`, and a `ground: <g>`
-part in its reason refuses the settle with field `ground`, the ground and the
-entry that recorded it: the question goes up with `shirabe question pass-up`,
-or, when the person has ruled it moot, the session closes it with the command
-the refusal names in `moot_command` (below).
-`outside-scope` reserves nothing. The limit: only a ground someone recorded
-can be found. A question whose attempt and pass-ups name no ground, or one
-whose ground was recorded only by a session above the settling one, is
-settled as koto allows, and nothing checks that the matter wasn't the
-owner's.
+below it on the question's own chains, is read with `koto decisions show`, and
+a `ground: <g>` part in its reason refuses the settle with field `ground`, the
+ground and the entry that recorded it: the question goes up with `shirabe
+question pass-up`, or, when the person has ruled it moot, the session closes
+it with the command the refusal names in `moot_command` (below).
+`outside-scope` reserves nothing.
+
+The question's chains are the dispatch chains of its raiser, its addressee
+and each session that passed it up, followed up with `koto session origin` as
+far as the settling session. Those are the sessions a question passes through
+on its way up, and an attempt tied to it is the raiser's or a holder's, so
+they are the ones whose attempts and pass-ups can hold a ground. The walk reads only them,
+each session once, and an entry by any other session is skipped without a
+read: a long-running run collects dozens of anchors, and walking each entry's
+chain used to run out of the read budget before the settle could record.
+
+The limit: only a ground someone recorded can be found. A question whose
+attempt and pass-ups name no ground, or one whose ground was recorded only by
+a session above the settling one or off the question's chains, is settled as
+koto allows, and nothing checks that the matter wasn't the owner's.
 
 `--owner-note` records what was relayed as the owner's word inside the
 session's own decision: the text reads `<chosen> (relayed, not the owner's

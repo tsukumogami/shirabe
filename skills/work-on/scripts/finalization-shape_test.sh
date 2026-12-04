@@ -174,6 +174,12 @@ prestart_verification() {
 # afresh, so a gate command cut short under load gets another try.
 settle_verification() {
     local end=$((SECONDS + VERIFY_WAIT_SECS))
+    # verification_ready starts nothing until the go (shirabe#2485): give it,
+    # so the walk enters verification as it did before the go point.
+    if [ "$NEXT_STATE" = verification_ready ]; then
+        NEXT_RESPONSE=$(koto next "$1" --with-data '{"verification_go":"go"}' 2>/dev/null)
+        NEXT_STATE=$(printf '%s' "$NEXT_RESPONSE" | sed -n 's/.*"state":"\([^"]*\)".*/\1/p')
+    fi
     while [ "$NEXT_STATE" = verification ] && [ "$SECONDS" -lt "$end" ]; do
         sleep 1
         NEXT_RESPONSE=$(koto next "$1" 2>/dev/null)
