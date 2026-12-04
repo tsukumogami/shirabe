@@ -38,8 +38,8 @@ use super::attempt::GROUNDS;
 use super::content::holds_secret;
 use super::koto::{self, History};
 use super::{
-    check_identity, check_name, default_recipient, name_ok, parse_recipient, recipient_string,
-    run_mode, Failure, OWNER,
+    check_identity, check_name, check_recipient_resolves, default_recipient, name_ok,
+    parse_recipient, recipient_string, run_mode, Failure, OWNER,
 };
 
 /// The ground a coordinator may give when a question is merely outside the
@@ -259,6 +259,7 @@ pub fn pass_up(i: &PassUp) -> Result<Value, Failure> {
             format!("--ground {OUTSIDE_SCOPE} passes up only to a coordinator: a question merely outside the brief is the coordinator's to settle, not the owner's"),
         ));
     }
+    check_recipient_resolves(&target)?;
     let h = History::read(i.identity)?;
     if !h.open() {
         return Err(Failure::refused(

@@ -894,6 +894,81 @@ fn default_recipient(session: &str) -> Result<(String, bool), Failure> {
     }
 }
 
+/// The koto name a `session:` or `anchor:` recipient names, with whether it
+/// is an anchor; `None` for a person, or a name koto never takes.
+fn recipient_name(recipient: &str) -> Option<(&str, bool)> {
+    let (name, anchor) = match recipient.split_once(':')? {
+        ("session", n) => (n, false),
+        ("anchor", n) => (n, true),
+        _ => return None,
+    };
+    name_ok(name).then_some((name, anchor))
+}
+
+/// Refuse a `session:` or `anchor:` recipient that koto holds no session or
+/// anchor for. Nothing would ever read as that question's addressee, so no
+/// session's answer could count for it and it would stay open for good. A
+/// person, or a name koto holds, passes; a koto that does not answer is an
+/// error, so nothing is recorded on a guess.
+fn check_recipient_resolves(recipient: &str) -> Result<(), Failure> {
+    let Some((name, _)) = recipient_name(recipient) else {
+        return Ok(());
+    };
+    match koto::run(&["session", "origin", "--", name]) {
+        Ok(_) => Ok(()),
+        Err(r) if r.not_found() => Err(Failure::refused(
+            "to",
+            format!(
+                "the recipient {recipient} resolves to no koto session or anchor: koto holds none named {name}, so no session could answer the question; nothing was recorded. Give the koto session or anchor name, not an instance or harness name"
+            ),
+        )
+        .with("recipient", json!(recipient))),
+        Err(r) => Err(r.into()),
+    }
+}
+
+/// Whether the session or anchor a question waits on can still answer it:
+/// `live`; `stopped`, an anchor that has closed (koto holds its `-closed`
+/// record) or a koto session at a terminal state; or `missing`, a name koto
+/// holds nothing for. `None` for a person addressee. Each name is read once
+/// per command.
+fn addressee_standing(
+    addressee: &str,
+    cache: &mut BTreeMap<String, &'static str>,
+) -> Result<Option<&'static str>, Refused> {
+    let Some((name, anchor)) = recipient_name(addressee) else {
+        return Ok(None);
+    };
+    if let Some(s) = cache.get(addressee) {
+        return Ok(Some(s));
+    }
+    let standing = match koto::run(&["session", "origin", "--", name]) {
+        Err(r) if r.not_found() => "missing",
+        Err(r) => return Err(r),
+        Ok(_) if anchor => {
+            let closed = format!("{name}{ANCHOR_CLOSED}");
+            match koto::run(&["session", "origin", "--", &closed]) {
+                Ok(_) => "stopped",
+                Err(r) if r.not_found() => "live",
+                Err(r) => return Err(r),
+            }
+        }
+        Ok(_) => {
+            let st = koto::run(&["status", name])?;
+            if st.get("is_terminal").and_then(Value::as_bool) == Some(true) {
+                "stopped"
+            } else {
+                "live"
+            }
+        }
+    };
+    cache.insert(addressee.to_string(), standing);
+    Ok(Some(standing))
+}
+
+/// The suffix of the session koto records when an anchor closes.
+const ANCHOR_CLOSED: &str = "-closed";
+
 /// Whether koto reads `session`'s origin as unrecorded. A session koto says
 /// does not exist reads as recorded (nothing to link); a koto that did not
 /// answer is an error.
@@ -1155,6 +1230,7 @@ fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
         None if is_need => (owner.clone(), false),
         None => default_recipient(in_)?,
     };
+    check_recipient_resolves(&recipient)?;
     let basis = if is_need {
         if a.attempt.is_some() {
             return Err(Failure::refused(
@@ -1434,6 +1510,9 @@ struct Entry {
     held: bool,
     waiting: usize,
     unlinked: bool,
+    /// `addressee_standing`'s answer for the addressee: null until
+    /// `read_standings` reads it, and when that read did not finish.
+    standing: Value,
 }
 
 /// A listed question once its reads are done: listed, or open but unable to
@@ -1633,7 +1712,27 @@ fn enrich(
         held,
         waiting,
         unlinked,
+        standing: Value::Null,
     })))
+}
+
+/// Read whether each listed question's addressee can still answer it
+/// (`addressee_standing`), under the listing's deadline. Optional: a read
+/// that fails leaves that question's standing null, and once one stops on
+/// time the rest are left null too.
+fn read_standings(g: &mut Gathered, deadline: Instant) {
+    let mut cache = BTreeMap::new();
+    for e in g.entries.values_mut() {
+        let addressee = recipient_string(e.q.get("addressee").unwrap_or(&Value::Null));
+        let Some(a) = addressee.as_str() else {
+            continue;
+        };
+        match koto::by(deadline, || addressee_standing(a, &mut cache)) {
+            Ok(s) => e.standing = s.map_or(Value::Null, Value::from),
+            Err(r) if r.timed_out() => break,
+            Err(_) => {}
+        }
+    }
 }
 
 /// The listed questions, ordered: most waiting work items first, then
@@ -1659,6 +1758,7 @@ fn finish(g: Gathered, below: BelowState, passed_at: Option<Option<&str>>) -> Pe
             held,
             waiting,
             unlinked,
+            standing,
         } = en;
         let addressee = q.get("addressee").cloned().unwrap_or(Value::Null);
         let addressee_s = recipient_string(&addressee);
@@ -1697,6 +1797,9 @@ fn finish(g: Gathered, below: BelowState, passed_at: Option<Option<&str>>) -> Pe
             recipient_string(q.get("recipient").unwrap_or(&Value::Null)),
         );
         e.insert("addressee".into(), addressee_s.clone());
+        // `stopped` or `missing` means nobody left can answer it where it
+        // waits: it is passed up or withdrawn, not waited on.
+        e.insert("addressee_standing".into(), standing);
         // Whether the question comes from below the position read: koto's
         // relation for one raised by a session the position dispatched, at
         // any depth. One listed only for the owner has no relation. When what
@@ -2079,6 +2182,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
         (None, true, None) if in_error.is_some() => None,
         _ => Some(None),
     };
+    read_standings(&mut g, deadline);
     let p = finish(g, below, passed_at);
     let (held, rest): (Vec<_>, Vec<_>) = p.questions.into_iter().partition(|q| q.held);
     // A need addressed to the owner is a request, listed apart from the
@@ -2378,10 +2482,14 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         } else {
             Some(here.as_deref())
         };
+        read_standings(&mut g, deadline);
         let p = finish(g, below, passed_at);
         let mut items = Vec::new();
         let mut held = Vec::new();
         let mut derived: Vec<String> = Vec::new();
+        // Presented questions whose addressee is a session or anchor that can
+        // no longer answer: each is passed up or withdrawn, not waited on.
+        let mut stopped: Vec<Value> = Vec::new();
         // Once one `decisions show` stops on time the store is taken to be
         // slow for it, and the rest of the headers are derived unread.
         let mut show_slow = false;
@@ -2395,6 +2503,15 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
             let for_owner = q.element.get("for_owner") == Some(&Value::Bool(true));
             if !for_owner && !here.as_deref().is_some_and(|h| sent_up_from(&q.element, h)) {
                 continue;
+            }
+            if let Some(s @ ("stopped" | "missing")) =
+                q.element.get("addressee_standing").and_then(Value::as_str)
+            {
+                stopped.push(json!({
+                    "identity": q.identity,
+                    "addressee": q.element.get("addressee").cloned().unwrap_or(Value::Null),
+                    "standing": s,
+                }));
             }
             if q.held {
                 held.push(q.identity);
@@ -2470,6 +2587,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         out["incomplete"] = Value::Array(incomplete);
         out["unread_questions"] = Value::Array(unread);
         out["derived_headers"] = json!(derived);
+        out["addressee_stopped"] = Value::Array(stopped);
         if let Value::Object(m) = &mut out {
             errors.insert_into(m, &["in", "below", "questions"]);
         }
