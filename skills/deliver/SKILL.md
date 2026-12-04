@@ -268,18 +268,20 @@ nothing else.
    the nested run instead of this one. When `/scope`, the scope agent or
    `/execute` returns, your first action is this run's note: write it before
    you read what it left or run `koto next`, so the entry names
-   `deliver-<topic>` again. At every checkpoint, put a few plain lines in
-   `note.md` in a private scratch directory: the state, the next step, and
-   any words from the author you're holding to. Never a token or a secret.
-   Then, from this checkout:
+   `deliver-<topic>` again. At every checkpoint, write a few plain lines to
+   `note.md` in a private scratch directory with the Write tool, not a shell
+   heredoc or an `echo` redirect: the state, the next step, and any words
+   from the author you're holding to. Never a token or a secret. Then
+   register it from this checkout, as a command of its own with nothing
+   chained before or after it:
 
    ```bash
    "${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --koto-session deliver-<topic> \
      --skill "shirabe:deliver <its arguments> ${CLAUDE_PLUGIN_ROOT}/skills/deliver/SKILL.md" \
      --reasoning <scratch>/note.md
-   rm <scratch>/note.md
    ```
 
+   Once it has run, remove `<scratch>/note.md` as a separate step.
    The nested `/execute` passes this `--skill` line first, ahead of its own
    (`references/handoff-brief.md`). `note` runs the same secret scan `write`
    does and refuses a note that trips it (exit 1, naming what matched). A
