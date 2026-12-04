@@ -2446,8 +2446,10 @@ plan_decide() {
     # merge-base, adds its classes (shirabe's engine class lives there), so a
     # branch that edits it is still routed by the rules it started from. One
     # that can't be read, or that review-level.sh refuses, resolves local.
-    local rules=""
-    if git -C "$ROOT" cat-file -e "$MB:$PLAN_LOCAL_RULES" 2>/dev/null; then
+    local rules="" present
+    present=$(git -C "$ROOT" ls-tree --name-only "$MB" -- "$PLAN_LOCAL_RULES") \
+        || { plan_local "could not list $PLAN_LOCAL_RULES at the merge-base $MB"; return 0; }
+    if [ -n "$present" ]; then
         rules=$(mktemp "${TMPDIR:-/tmp}/run-verification-rules.XXXXXX") \
             || { plan_local "could not create a temporary file for $PLAN_LOCAL_RULES"; return 0; }
         if ! git -C "$ROOT" show "$MB:$PLAN_LOCAL_RULES" > "$rules"; then

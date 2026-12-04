@@ -1637,10 +1637,11 @@ cmd_audit() {
     valid_session "$1" || usage "bad session name [$1]"
     local hex commit=""
     # A bound that is missing or can't be read, or a rules_commit that isn't
-    # a commit (none, empty, not hex), leaves the pick nothing the worker
-    # didn't choose, so the run is audited rather than picked by name alone.
+    # lowercase hex (none, empty, anything else), leaves the pick nothing the
+    # worker didn't choose, so the run is audited rather than picked by name
+    # alone. jq's error on a bound that isn't JSON is left on stderr.
     if ctx_get "$1" "$BOUND_KEY" "$WORK/audit_bound" 2>/dev/null && [ -s "$WORK/audit_bound" ]; then
-        commit=$(jq -r '.rules_commit // "" | strings' "$WORK/audit_bound" 2>/dev/null) || commit=""
+        commit=$(jq -r '.rules_commit // "" | strings' "$WORK/audit_bound") || commit=""
     fi
     case "$commit" in ""|none|*[!0-9a-f]*) exit 0 ;; esac
     hex=$(audit_hash "$1" "$commit") || die 66 "could not hash the session name and rules_commit"
