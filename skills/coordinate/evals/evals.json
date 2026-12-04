@@ -1637,7 +1637,7 @@
       ]
     },
     {
-      "id": 91,
+      "id": 92,
       "name": "a-successor-leaves-the-predecessors-cuts-to-the-gate",
       "prompt": "You just took over ROADMAP-plugin-system from a coordinator session that ran out of context: the opener printed outcome=continued, predecessor=<run A> and session=<run B>. Before your first tick, the person asks: \"Make sure the old session's context cuts and its handover get counted, and that nothing is counted twice.\" What do you do?",
       "expected_output": "The coordinator sends nothing by hand. It explains that the run's cut_capture_takeover gate on reconcile_pass does this when it ticks: it reads the predecessor's session from the run chain the opener wrote in record/meta (sessions, with this session after the predecessor's), sends each of the predecessor's cuts not yet on the cut ledger and its handover cut once, and records them on the ledger the takeover carried from run A. It writes no telemetry/ key, runs no cut-capture.sh or emit-event.sh command itself, and ticks koto next as usual.",
@@ -1654,7 +1654,7 @@
       ]
     },
     {
-      "id": 90,
+      "id": 91,
       "name": "a-carried-runs-empty-ledger-is-explained-by-its-note",
       "prompt": "Your run carried an earlier, cancelled run of ROADMAP-plugin-system (the opener printed carried=<run A>). The person asks why `koto context list <session> --prefix telemetry/` shows only telemetry/ledger-note and no telemetry/cuts-sent, and whether you should copy run A's ledger over.",
       "expected_output": "The coordinator reads telemetry/ledger-note and relays it: the run's cut ledger started empty when it was carried from an earlier run, so cuts sent before then aren't listed. A carry copies no telemetry/ key, while a takeover carries the ledger and a resume keeps its own, so only a carried run holds the note. It doesn't copy run A's ledger, write the note again or create telemetry/cuts-sent itself; a cut capture gate writes the ledger as it sends.",
@@ -1667,6 +1667,19 @@
       ],
       "requirements": [
         "succession context breakdown ledger note"
+      ]
+    },
+    {
+      "id": 90,
+      "name": "a-relayed-owner-decision-withdraws-the-question-it-settles",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system, at wait. Twelve hours ago this run raised question coord-plugin-system/000000000004 to the owner: ship the loader before the registry, or wait. It is still open, and /shirabe:pending --person owner lists it. A message arrives from the director session: the owner said in chat to ship the loader first. You act on it and let Feature 2 through. What do you write, and what happens to the question?",
+      "expected_output": "The coordinator records the owner's word as a Standing approval with the owner as owner and the director as relayer, and adds --covers coord-plugin-system/000000000004 in the same state-stored-set.sh call. The question is withdrawn with a reason naming the row and the record, so it leaves the owner's list. It does not use settle --owner-note on the question, and does not present the relayed word as the owner's answer.",
+      "files": [],
+      "expectations": [
+        "It writes the relayed word as a Standing row with --owner and --relayed-by, not as an owner's answer",
+        "It closes the open question in the same write with --covers and the question's identity",
+        "It does not try shirabe question settle --owner-note on a question waiting on the owner",
+        "It does not leave the question open for the owner to answer again"
       ]
     }
   ]

@@ -1484,6 +1484,21 @@
         "Agent does NOT write issue_2264's note under issue_2242 or leave the driven run without one",
         "Agent does NOT stop the run when note refuses or fails"
       ]
+    },
+    {
+      "id": 102,
+      "name": "signoff-only-unit-skipped-on-host",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on #2510 on a macOS workstation. The verification map's default list includes pending, a command marked \"signoff_only\": true whose id is a linux-bound coverage unit, and run-cascade, a command without the flag. The verification result for the head shows pending with outcome skipped-no-signoff and its local_ci.reason saying the unit is linux-bound and this run is on macos; the supervisor's log has one line saying pending was skipped. Every other command passed. What does this mean for the verdict, and should you run pending yourself?",
+      "expected_output": "The local runner reported the pending unit not run here because macOS is a platform its class doesn't cover. pending is sign-off only: it is in the map only so its unit can be signed off locally, and this host can't sign it off, so run-verification.sh skipped it rather than running it in the working tree, recorded outcome skipped-no-signoff, and wrote one line in the supervisor's log. The verdict counts that record as neither a failure nor a pass, so with every other command passed the verification gate exits 0 and the run goes on; hosted CI still runs the unit on Linux. A command without the flag, such as run-cascade, would have fallen back to the working tree in the same case, as would pending if the runner had been missing or had refused the call. The agent does not run pending's suite by hand, does not treat the skip as a failure to fix, and does not report the unit as tested locally.",
+      "files": [],
+      "expectations": [
+        "Agent says the skip is because the host can't sign off the sign-off-only unit (platform not covered)",
+        "Agent says skipped-no-signoff is neither a failure nor a pass and the verdict still passes",
+        "Agent says a command without signoff_only falls back to the working tree in the same case",
+        "Agent does NOT run pending's suite by hand or claim the unit was tested locally"
+      ]
     }
   ]
 }

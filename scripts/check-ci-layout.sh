@@ -149,8 +149,11 @@
 #       - a job that runs a suite list, meaning one with a step whose `run:`
 #         calls `run-suites.sh ... --list`, is a merged job: it stands in for
 #         several former jobs, and it has exactly `contents: read`, so merging
-#         them gains no privilege. Other steps beside the list run change
-#         nothing: the job is still held to exactly that.
+#         them gains no privilege. It may add `statuses: read` and
+#         `checks: read` (MERGED_EXTRA_READ in the Python below), which it
+#         needs to read the local sign-offs that let it skip entries, and
+#         nothing else: no write scope and no other read scope. Other steps
+#         beside the list run change nothing: the job is still held to that.
 #
 #       - any other job is a new workflow's own, and may need to read more
 #         than the tree. Each scope it declares is `read` or `none`, and a
@@ -816,6 +819,20 @@ def scope_faults(scopes):
                    f"READ_SCOPES in scripts/check-ci-layout.sh lists ({', '.join(READ_SCOPES)})")
 
 
+# The scopes a merged job may add to `contents: read`, each only at `read`:
+# reading commit statuses and check runs is how it finds the local sign-offs
+# that let it skip entries (scripts/signoff-check.sh).
+MERGED_EXTRA_READ = ("statuses", "checks")
+
+
+def merged_scopes_ok(scopes):
+    """A merged job's scopes: `contents: read`, plus MERGED_EXTRA_READ at read."""
+    if not isinstance(scopes, dict) or scopes.get("contents") != "read":
+        return False
+    return all(scope == "contents" or (scope in MERGED_EXTRA_READ and level == "read")
+               for scope, level in scopes.items())
+
+
 def check_permissions(workflows, tree):
     recorded = {(row["workflow"], row["job"]) for row in tree["record"]}
     for name, _raw, wf in workflows:
@@ -843,10 +860,11 @@ def check_permissions(workflows, tree):
             declares = (f"job {job_name} runs on a pull request and {where} declares "
                         f"`permissions: {json.dumps(scopes)}`; ")
             if merged:
-                if scopes != {"contents": "read"}:
+                if not merged_scopes_ok(scopes):
                     yield (name, "permissions",
                            declares + "the job runs a suite list, so it is a merged job, and a "
-                           "merged job gets exactly `contents: read`")
+                           "merged job gets exactly `contents: read`, to which it may add only "
+                           "`statuses: read` and `checks: read`")
                 continue
             faults = list(scope_faults(scopes))
             if faults:

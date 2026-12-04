@@ -38,7 +38,9 @@
 #       the launcher is failing, so the state holds for
 #       verification_status: blocked instead of trying again
 #   0   every selected command ran and passed, or was carried from the run a
-#       fix round follows (outcome carried, which counts as passed), or every
+#       fix round follows (outcome carried, which counts as passed), or was
+#       skipped as a sign-off-only command this host can't sign off (outcome
+#       skipped-no-signoff, which counts as neither), or every
 #       cause found is of a rule below the `block` stage
 #   1   a check failed (outcome failed,        verification/command-failed
 #       including a stop at its limit with a
@@ -85,6 +87,9 @@
 # names the record from the result's detail.
 #
 # The ranking reads each record's `outcome` (run-verification.sh's header).
+# A skipped-no-signoff record (a sign-off-only command this host can't sign
+# off, which ran nothing) is no cause: not a failure, and not a pass either,
+# since nothing tested the change there.
 # A not-started command, a runaway, a command that needs a person and a dirty
 # tree outrank everything (4); then no map or a bad one (3); then a failed
 # check (1), so a failed check beside a timed-out one goes back to
@@ -413,6 +418,7 @@ LINES=$(jq -r '
          | if .not_started then "4\tnot-started\tcommand \(.id) did not start: [\(.argv[0])] is not an executable program\(logpart)"
            elif .runaway then "4\trunaway\tcommand \(.id) [\(argv)] grew past its max_procs and was killed\(logpart)"
            elif .outcome == "passed" or .outcome == "carried" then empty
+           elif .outcome == "skipped-no-signoff" then empty
            elif (has("outcome") | not) then
                (if .timed_out then "T\ttimed-out\t\(stopped)"
                 elif .exit_status != 0 then "1\tcommand-failed\tcommand \(.id) [\(argv)] exited \(.exit_status)\(logpart)"

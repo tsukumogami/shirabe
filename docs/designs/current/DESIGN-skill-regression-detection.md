@@ -625,7 +625,9 @@ set of runnable paths keeps that review small.
 `check-skill-gate.yml` trigger on `pull_request`, never
 `pull_request_target`, and declare `permissions: contents: read`, so a pull
 request from a fork runs its script cases with no token that can write and
-no repository secret. Both use GitHub-hosted runners, the macOS bash 3.2 leg
+no repository secret. A gate may add `statuses: read` and `checks: read`,
+which it needs to read the local sign-offs on a pull request's head commit;
+both are read-only, so the guarantee holds. Both use GitHub-hosted runners, the macOS bash 3.2 leg
 included, never a self-hosted one. `check-run-evals.yml` gains a test for
 these properties, next to the one that keeps `run-evals.yml` dispatch-only.
 

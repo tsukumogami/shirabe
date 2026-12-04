@@ -3149,7 +3149,7 @@ mkdir -p "$LCI_STUB_DIR"
 # with the stand-in answering <exit> and <units>, settled.
 lci_case() {
     change top.txt
-    rm -f "$WORKDIR/cov.rec" "$WORKDIR/other.rec"
+    rm -f "$WORKDIR/cov.rec" "$WORKDIR/other.rec" "$WORKDIR/sig.rec"
     export LCI_STUB_CALLS="$WORKDIR/lci-$1.calls" LCI_STUB_EXIT="$2" LCI_STUB_UNITS="$3"
     : > "$LCI_STUB_CALLS"
     SHIRABE_LOCAL_CI_RUNNER=$LCI_STUB start "$1"
@@ -3236,6 +3236,72 @@ expect_rc "lci no runner" 0
 [ -s "$WORKDIR/cov.rec" ] && pass "lci no runner: the unit ran in the working tree" \
     || fail "lci no runner: the unit did not run"
 expect_record "lci no runner" s-lci-none cov '(.local_ci.fallback | type) == "string"'
+
+# A sign-off-only command (`signoff_only: true`) exists only so its unit can
+# be signed off on this host. When the runner says it can't run the unit here,
+# for any host reason, the command is skipped with outcome skipped-no-signoff
+# and one line in the supervisor's log, and never runs in the working tree. A
+# command without the flag in the same run still falls back. A runner that is
+# missing or refuses still falls back, flag or not.
+SIG_MAP=$(jq -cn --arg c "$WORKDIR/cov.rec" --arg s "$WORKDIR/sig.rec" --arg o "$WORKDIR/other.rec" '{
+    schema: "shirabe-verification-map/v1",
+    commands: {sig: {run: ["bin/rec.sh", $s, "sig"], signoff_only: true},
+               cov: {run: ["bin/rec.sh", $c, "cov"]}, other: {run: ["bin/rec.sh", $o, "other"]}},
+    entries: [], default: ["sig", "cov", "other"],
+    coverage: [{id: "sig", run: ["bin/rec.sh", $s, "sig"], class: "linux-bound"},
+               {id: "cov", run: ["bin/rec.sh", $c, "cov"], class: "linux-bound"}]}')
+mkrepo lcisig "$SIG_MAP"
+
+# sig_skipped <label> <session> <reason text>: the sign-off-only command was
+# skipped, never ran here, and said so in one line naming the reason.
+sig_skipped() {
+    local sup
+    sup="$(dirname "$(result_of "$2")")/supervisor.log"
+    expect_record "$1" "$2" sig '.outcome == "skipped-no-signoff" and .exit_status == null and .not_started == false
+        and (.local_ci.fallback == null) and (.local_ci.reason | contains("'"$3"'"))'
+    [ ! -e "$WORKDIR/sig.rec" ] && pass "$1: the sign-off-only command did not run in the working tree" \
+        || fail "$1: the sign-off-only command ran in the working tree"
+    if [ "$(grep -c 'sig skipped: sign-off only' "$sup" 2>/dev/null)" = 1 ] && grep 'sig skipped: sign-off only' "$sup" | grep -q -F "$3"; then
+        pass "$1: one line says the command was skipped and why"
+    else
+        fail "$1: no single skip line naming [$3] in $sup: $(head -c 600 "$sup" 2>&1)"
+    fi
+}
+
+echo "--- coverage units: a sign-off-only command this host can't sign off"
+lci_case s-sig-plat 0 '[{"id":"sig","outcome":"not-covered","reason":"linux-bound: this run is on macos"},{"id":"cov","outcome":"not-covered","reason":"linux-bound: this run is on macos"}]'
+expect_rc "sig platform" 0
+expect_no_finding "sig platform"
+sig_skipped "sig platform" s-sig-plat "this run is on macos"
+expect_record "sig platform: the unflagged unit" s-sig-plat cov '.outcome == "passed" and (.local_ci.fallback | contains("macos"))'
+[ -e "$WORKDIR/cov.rec" ] && pass "sig platform: the unflagged unit falls back to the working tree" \
+    || fail "sig platform: the unflagged unit did not run in the working tree"
+lci_case s-sig-pin 13 '[{"id":"sig","outcome":"not-run","reason":"jq: pinned 1.7, found 1.6"},{"id":"cov","outcome":"not-run","reason":"jq: pinned 1.7, found 1.6"}]'
+expect_rc "sig pin" 0
+expect_no_finding "sig pin"
+sig_skipped "sig pin" s-sig-pin "pinned 1.7"
+[ -e "$WORKDIR/cov.rec" ] && pass "sig pin: the unflagged unit falls back to the working tree" \
+    || fail "sig pin: the unflagged unit did not run in the working tree"
+
+echo "--- coverage units: a sign-off-only command the runner runs, or can't answer for"
+lci_case s-sig-pass 0 '[{"id":"sig","outcome":"passed","reason":null},{"id":"cov","outcome":"passed","reason":null}]'
+expect_rc "sig pass" 0
+expect_record "sig pass" s-sig-pass sig '.outcome == "passed" and .exit_status == 0 and .local_ci.exit == 0'
+[ ! -e "$WORKDIR/sig.rec" ] && pass "sig pass: the unit did not also run in the working tree" \
+    || fail "sig pass: the unit ran in the working tree too"
+lci_case s-sig-refuse 2 ''
+expect_rc "sig refuse" 0
+expect_record "sig refuse" s-sig-refuse sig '.outcome == "passed" and (.local_ci.fallback | contains("exited 2"))'
+[ -s "$WORKDIR/sig.rec" ] && pass "sig refuse: a refused runner still falls back for a sign-off-only command" \
+    || fail "sig refuse: the sign-off-only command did not run after the runner refused"
+change top.txt
+rm -f "$WORKDIR/sig.rec"
+SHIRABE_LOCAL_CI_RUNNER="$WORKDIR/no-such-runner" start s-sig-none
+settle s-sig-none
+expect_rc "sig no runner" 0
+expect_record "sig no runner" s-sig-none sig '.outcome == "passed" and (.local_ci.fallback | type) == "string"'
+[ -s "$WORKDIR/sig.rec" ] && pass "sig no runner: a missing runner still falls back for a sign-off-only command" \
+    || fail "sig no runner: the sign-off-only command did not run"
 unset LCI_STUB_CALLS LCI_STUB_EXIT LCI_STUB_UNITS
 
 # --- a real koto ---------------------------------------------------------------------------

@@ -595,6 +595,22 @@ the session `abandoned`, and say the repository's release workflow must pass
 never dispatch an input the workflow doesn't declare, and never fall back to
 releasing the branch tip.
 
+**The required-checks gate.** A caller workflow that passes `required-checks`
+to the reusable `release.yml` (one check name per line) makes the release
+refuse unless every named check is green on the exact release commit. The
+step runs once the commit resolves and before the version is stamped, in a
+dry run too. It reads each name's newest result on that commit through
+`scripts/signoff-read.sh`, via `skills/release/scripts/required-checks.sh`,
+and re-runs nothing: a check that already passed on the commit is reused as
+it stands. A check passes only when its newest result is a check run that
+concluded `success`. Missing, pending, failed, or a commit status in place of
+a check run refuses, and the run's error lines name each check that refused.
+A result recorded on another commit never counts. With no `required-checks`
+the step warns and skips, so a caller that hasn't added the list yet releases
+as before. List only checks that run on the release commit itself: on a
+squash-merge commit that means push, schedule and dispatch jobs, never a pull
+request's own checks.
+
 Once the dispatch succeeds, record it, so Phase 7 knows this run dispatched
 this version and nothing else can start its installs:
 
@@ -759,6 +775,7 @@ When `--dry-run` is passed:
 | 4 | Draft creation fails | Check `gh auth status`; the notes are still in `work/notes.md`. Close the session `abandoned` and run again |
 | 5 | The workspace gate refuses the workflow dispatch | The run stopped, closed its session `abandoned`, and printed the gate's reason. The draft stands; a person dispatches the workflow, never through the REST endpoint as a way around the gate |
 | 5 | Dispatch fails | Check workflow exists and permissions |
+| 6 | Workflow fails at "Check required checks on the release commit" | A required check isn't green on the release commit; the error lines name each one as `missing`, `pending` or `failed`. Wait for a pending check, re-run a failed one on that commit, or, for a missing job a declared release check puts on the commit (shirabe's macOS floor), run that check again. Then dispatch again. The draft stands and no version commit was made |
 | 6 | Workflow fails | `gh run view <id> --log-failed` |
 | 6 | Timeout | Check URL printed at timeout |
 | 7 | `plan` prints `published=no reason=wait-ran-out` | The release is still a draft after 30 minutes; a later workflow may still publish it. Once it is published, run each command it named from the repository root with `RELEASE_VERSION` set |
