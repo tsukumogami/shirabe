@@ -11,17 +11,21 @@ problem: |
 decision: |
   Each session writes a pointer under its dispatcher in the shared bucket, and
   one bounded koto walk down those pointers serves the listing, routing, reports
-  and gates across machines, naming by machine whatever it can't read. Launchers
-  set each session's dispatcher at start, from the lane's owner on handover and
-  from niwa's launch record on restart, with an explicit owner-typed adoption.
-  Question lifecycle changes (carried, moot, settled on intent, acknowledged)
-  are signed, append-only events on koto's decision record, and an owner answer
-  carries an attestation signed on a machine the owner trusts.
+  and gates across machines, naming by machine whatever it can't read; routing
+  sends a question to the raiser's live owner and refuses a recipient outside its
+  tree. koto and niwa fix each session's dispatcher on every start: koto moves a
+  successor under the lane's owner when it records continues, and niwa restores
+  restarts from its launch record, with an explicit owner-typed adoption.
+  Question lifecycle changes (carried, moot, settled on intent) are events on
+  koto's decision record, and an owner answer carries an attestation signed on a
+  machine the owner trusts. It's the smallest build that meets the PRD; further
+  protections are deferred with named triggers.
 rationale: |
   Children pointers are the only shape whose cost grows with the subtree rather
   than the store, and they extend mechanisms koto already ships; snapshots need a
   daemon and lose moved subtrees, and peer queries need a listener. Fixing
-  placement at launch uses the one input koto already reads. Keeping the
+  placement in koto and niwa code that runs on every start keeps it out of any
+  agent's memory. Keeping the
   lifecycle on the decision record gives every machine one source of truth, and
   a signed attestation is the only way another machine can trust a pick it can't
   see.
@@ -107,7 +111,10 @@ design builds on their merged behaviour.
 
 ### Decision 1: How the tree spans machines
 
-Delegated to /decision.
+Delegated to /decision. Settled there, and final: children pointers.
+
+The choice was weighed with a validator for each alternative; its reasoning
+follows.
 
 koto records a dispatch only on the child, as a `dispatched-by` link in the
 child's own context. Links, anchors and decision records sync to the shared
@@ -125,7 +132,7 @@ Key assumptions:
 - Fleet trees stay about four levels deep; deeper trees reach the walk's
   request cap and the excess is named as not read.
 - The credentials that already write pointers under another session's prefix
-  can write `dispatched/` and `aimed-from/` there too.
+  can write `dispatched/` there too.
 
 #### Chosen: Dispatcher-side children pointers, walked down from the position
 
@@ -137,9 +144,10 @@ routing, and returns what it read plus the parts it couldn't, by machine (R3, R5
 R14, R16, R25, R30). The walk verifies every pointer against the child's own
 dispatcher record before trusting it. Its cost grows with the subtree, not the
 store, and every write happens inside commands sessions already run (R27). The
-pointer shapes, the verification rule, the walk's rounds and deadlines, the
-`expected` pointer for older machines (R15) and the `aimed-from/` answer hint
-are specified in Solution Architecture.
+same tree answers routing: a raise or pass-up with no named recipient goes to
+the raiser's live owner on it (R30), and one naming a recipient outside the
+raiser's tree is refused (R31). The pointer shapes, the verification rule and
+the walk's rounds and deadlines are specified in Solution Architecture.
 
 #### Alternatives Considered
 
@@ -169,21 +177,31 @@ predecessor, and a retask lets the caller's value in.
 
 Key assumptions:
 
-- Every launch the fleet uses goes through niwa or shirabe's launchers, except a
-  hand-run `claude respawn`, which the start hook's correction covers.
+- Every session in a niwa workspace starts with niwa's start hook, which niwa
+  installs in the workspace's settings; a session started elsewhere, or with
+  hooks turned off, is the known limit named under Consequences.
 - niwa's per-dispatch launch record lasts as long as the dispatch.
 
-#### Chosen: Launchers set the dispatcher at launch, plus an explicit adoption link
+#### Chosen: koto and niwa fix the dispatcher at start, plus an explicit adoption link
 
-The successor launch sets `KOTO_DISPATCHER_ANCHOR` to the predecessor's
-recorded dispatcher, read with `koto session origin`, and records `continues` as
-today, so the successor is under the lane's owner (R7). Every restart path
-(resume, retask, a copy in place of a session) restores the dispatcher from
-niwa's launch record, as `niwa resume` already does, and retask stops passing the
-caller's value (R10, R22). For a session started outside niwa, the start hook
-compares the recorded dispatcher with the launch record and writes the correction
-with an old/new entry (R11). An owner-placed adoption writes an `adopted-by`
-link, which koto reads as a dispatch edge (R2).
+No step here is a skill's or an agent's to remember; each is code that runs on
+every start:
+
+- **Handover (R7).** A successor records `continues <predecessor>` when its
+  run opens, as today. koto, on recording that link, sets the successor's
+  dispatcher to the predecessor's current dispatcher and writes a
+  `dispatcher-corrected` entry naming the old and new. So whichever launcher
+  started the successor, and whatever its environment said, it lands under the
+  lane's owner.
+- **Restarts (R10, R22).** niwa's resume, retask and any copy in place of a
+  session restore the dispatcher from niwa's launch record, as `niwa resume`
+  already does; retask stops passing the caller's value.
+- **Starts outside niwa's launchers (R11).** niwa's start hook compares the
+  recorded dispatcher with niwa's launch record on every session start and
+  writes the correction, with an old/new entry, when they differ. With no launch
+  record, the dispatcher is left as it is, as R11 says.
+- **Adoption (R2).** An owner-placed adoption writes an `adopted-by` link, which
+  koto reads as a dispatch edge.
 
 #### Alternatives Considered
 
@@ -220,10 +238,10 @@ R19). The raise event carries a `key` naming the unit and the decision; shirabe'
 it with `links-to` (R24). shirabe's commands write the events, and listings read
 them.
 
-Every event is signed with the writing machine's key (decision 4) and names the
-writing session, and readers honour an event only from a trusted machine and a
-writer the rule for its kind allows; any other is shown as an anomaly on the
-question, which stays open:
+koto writes each event's writing session from its own anchor, never from the
+caller's arguments, and readers honour an event only from a writer the rule for
+its kind allows; any other is shown as an anomaly on the question, which stays
+open:
 
 - `carried` from the raiser, a session on the raiser's dispatcher chain, or the
   replacement run's open step for the same work, and only to a session in the same
@@ -235,11 +253,13 @@ question, which stays open:
   owner's intent, distinct from a verified answer, in every listing; a gate treats
   it as closed and reports its kind; and a later verified answer replaces it.
 
-Because a session on a trusted machine can still write a wrongful `moot`,
-`carried` or `settled-on-intent`, every question closed or moved by one of them
-also appears in the owner's listing under "closed since you last looked", with its
-writer and reason, until the owner acknowledges it, so no question leaves the
-owner's view silently.
+Lifecycle events are not signed in this design. Writer rules stop an honest
+session closing a question it shouldn't; they don't stop a hostile session that
+names itself as an allowed writer. Signing them, an append-only hash chain and a
+"closed since you last looked" view are deferred until use shows a wrongful
+close (see Deferred work). The words in a `settled-on-intent` event are recorded
+as the relaying session gives them; the product can't check that the owner said
+them, which is a known limit named under Consequences.
 
 #### Alternatives Considered
 
@@ -329,9 +349,10 @@ of the raiser, the addressee and the closing session (R33).
 
 The five decisions fit as layers. koto keeps one tree for the whole fleet, built
 from pointers each child writes under its dispatcher in the shared bucket and
-walked down from wherever a session asks (decision 1); the launchers make sure
-every pointer names the right dispatcher in the first place, whether a session is
-dispatched, handed over, restarted, copied or adopted (decision 2). Questions live
+walked down from wherever a session asks, which also decides where a question
+is routed (decision 1); koto and niwa make sure every pointer names the right
+dispatcher in the first place, whether a session is dispatched, handed over,
+restarted, copied or adopted (decision 2). Questions live
 in koto's decision record, which already syncs, and every change to a question,
 carried, moot, settled on intent or linked as a duplicate, is an event on that
 record (decision 3), so a reader on any machine sees the same state; an owner
@@ -351,33 +372,37 @@ can't be named as not read. That limit is stated under Consequences.
 
 ### Overview
 
-koto keeps the fleet's tree in the shared bucket as pointers each child writes
-under its dispatcher, and serves every scoped read from one bounded walk down
-those pointers. The launchers in niwa and shirabe set every session's dispatcher
-correctly when it starts. Questions keep their whole life on koto's decision
-record as events, including carrying, moot, settled-on-intent and verified
-answers from another machine. shirabe's question commands call one koto read and
-render what it returns, with no tree logic of their own.
+koto keeps the fleet's tree in the shared bucket as pointers each session writes
+under its dispatcher, and serves every scoped read and every routing decision
+from one bounded walk over those pointers. koto and niwa fix every session's
+dispatcher when it starts. Questions keep their life on koto's decision record
+as events: carried, moot, settled on intent, and answers verified on any machine
+the owner trusts. shirabe's question commands call one koto read and render what
+it returns, with no tree logic of their own.
 
 ### Components
 
 - **koto: the dispatcher record.** A session's dispatcher is the latest of three
-  records on the session itself: the dispatcher named in its anchor's creation
-  event; a `dispatcher-corrected` entry, written only by the start hook from
-  niwa's launch record and naming the old and new dispatcher (R11); and an
-  `adopted-by` link, written only by the adoption command in a turn the owner
-  typed (R2). A handover creates a new session whose creation event already names
-  the lane's owner (decision 2), so it needs no correction.
-- **koto: children pointers.** Whenever the dispatcher record changes (creation,
-  correction, adoption), the session writes
+  records on the session's anchor: the dispatcher named in the anchor's creation
+  event; a `dispatcher-corrected` entry naming the old and new dispatcher,
+  written by koto when the anchor records `continues` (R7) and by niwa's start
+  hook from niwa's launch record (R11); and an `adopted-by` link, written only
+  by the adoption command in a turn the owner typed (R2).
+- **koto: the anchor is the place (R32).** Pointers are written for anchors,
+  never for workflow sessions. One anchor per harness session holds every
+  workflow it drives through its existing `holds` pointers, so starting,
+  finishing or replacing a workflow run never changes where the session sits.
+  The walk reaches a session's questions through its anchor's `holds`.
+- **koto: children pointers.** Whenever an anchor's dispatcher record changes
+  (creation, correction, adoption), koto writes
   `<dispatcher>/ctx/koto/dispatched/<child>` with `{v, holder_session_id,
   machine, at}`, as a conditional create that never overwrites; an owed mark and
   an ensure step on the session's next command repair a failed write, and raise
   and pass-up refuse while a pointer is owed and the bucket answers. A pointer
-  left under an earlier dispatcher fails verification and is ignored. A
-  dispatcher-side `expected` pointer is written when the dispatcher's machine
-  starts a launch or an adoption; it is superseded once the child's own pointer
-  appears, and until then it names the child's machine as not read (R15).
+  under an earlier dispatcher fails verification and is ignored. On its first
+  run after the upgrade on each machine, koto's store migration writes the
+  pointer for every local anchor that has a dispatcher, so sessions that predate
+  the change are in the tree without running anything.
 - **koto: the walk.** One function replaces the local `origin::below` scan and the
   local enumerations behind `decisions open --at`, `open --person`, `hierarchy`
   and `reports`. From a position it walks down level by level (about six or seven
@@ -387,68 +412,78 @@ render what it returns, with no tree logic of their own.
   at 3 seconds, each subtree at 10 and the listing at 20; when the listing
   deadline fires mid-round, every node not yet read is named unread with its
   machine (or "machine not known" when no pointer for it was read), and a stalled
-  node never holds up its siblings. It returns `{items, unread[]}`. When a session
-  ends, it writes an `ended` summary under itself with its count of open owner
-  questions; the walk skips a subtree whose root has ended with none open and no
-  live descendants, which bounds growth from finished children.
+  node never holds up its siblings. It returns `{items, unread[]}`.
+- **koto: routing (R30, R31).** Raise and pass-up resolve their recipient on the
+  same record. With no named recipient, the recipient is the raiser's current
+  dispatcher; when that session has ended, koto follows its `continued-by`
+  pointer to the live successor, and when there is none, climbs to the next
+  dispatcher, so a question never lands on a finished predecessor. A named
+  recipient is accepted only when climbing its dispatcher chain and the raiser's
+  reaches the same root, or when it is `person:owner`; anything else, including
+  a name no anchor resolves to, is refused with the recipient named. Climbing
+  reads named sessions only, so it is bounded by depth, not by the store.
 - **koto: question events.** New event kinds on the decision record: `carried`,
-  `moot`, `settled-on-intent`, a `key` and `links-to` on raise, and an
-  `acknowledged` event; `answer` carries a signed attestation; answering at a
-  session other than the raiser writes an `aimed-from/` hint under the raiser. The
-  record is append-only: each event names the hash of the one before it, so a
-  deleted or rewritten event shows as a break the walk reports.
-- **koto: trust and signing.** `koto owner trust` (in a turn the owner typed)
-  generates or imports Ed25519 keys and edits the machine's local trust list;
-  koto signs answers and lifecycle events with the machine key and checks
-  signatures, writer rules and the hash chain on every read.
-- **koto: bounded writes.** `answer`, `settle`, `withdraw` and the lifecycle
+  `moot`, `settled-on-intent`, and a `key` and `links-to` on raise; `answer`
+  carries a signed attestation. koto writes each event's writing session from its
+  own anchor, and readers apply the writer rules in decision 3. Answers are
+  written beside the raiser, as koto does today, so the raiser and every listing
+  find them by reading the raiser's record on any machine.
+- **koto: answer trust (R12, R18).** `koto owner trust`, which runs only in a
+  turn the owner typed, generates the machine's Ed25519 key and edits the
+  machine's local list of trusted machine keys. koto signs an answer's
+  attestation with the machine key and checks it on every read.
+- **koto: bounded writes (R33).** `answer`, `settle`, `withdraw` and the lifecycle
   commands read only the question's record and the chains of the raiser, the
   addressee and the closer.
 - **koto: gates.** Gates that count open owner questions call the walk, report
   unread parts as unknown, report a question settled on intent by its kind, and
   refuse to run on a koto version without this change.
-- **niwa: launch.** `niwa dispatch` passes `KOTO_DISPATCHER_PREFIX` beside
-  `KOTO_DISPATCHER_ANCHOR` and checks the child's koto version; `niwa retask`,
-  `niwa resume` and any copy in place of a session restore the dispatcher from
-  the per-dispatch launch record instead of the caller's environment.
-- **shirabe: successor launch and adoption.** The coordinate skill's handover and
-  `dispatch-worker.sh --successor` set the successor's dispatcher to the
-  predecessor's recorded dispatcher; a new adoption command writes `adopted-by`.
+- **niwa: launch and restart.** `niwa dispatch` passes `KOTO_DISPATCHER_PREFIX`
+  beside `KOTO_DISPATCHER_ANCHOR` and refuses to launch onto a machine whose koto
+  lacks the change, naming the version (R15); `niwa retask`, `niwa resume` and
+  any copy in place of a session restore the dispatcher from the per-dispatch
+  launch record instead of the caller's environment (R10, R22); niwa's start hook
+  writes the correction (R11).
+- **shirabe: adoption.** A new adoption command writes `adopted-by`, refused
+  outside a turn the owner typed.
 - **shirabe: question commands.** `pending`, `render --person owner` and the
   coordinate skill's report call koto's combined read and render items and unread
   machines, escaping and capping every field from another session and passing it
-  to agents marked as untrusted data; `pending` shows a "closed since you last
-  looked" section, cleared by an acknowledgement recorded only in a turn the owner
-  typed; `raise` checks the key; `answer` verifies across machines;
-  `withdraw --moot`, `settle --on-intent` and the retire and replacement steps
-  write the lifecycle events.
+  to agents marked as untrusted data. `raise` checks the key (R24); `answer`
+  verifies across machines; `withdraw --moot`, `settle --on-intent` and the
+  retire and replacement steps write the lifecycle events.
+- **shirabe: how the list renders (R29, R26).** `pending` groups by each item's
+  `waiting_on`: first "Waiting on the owner" (`person:owner`), then "Passed up to
+  you" (this session's anchor), then everything else below, each under its own
+  heading and marked empty when it has none. Each item names its raiser; when
+  `raiser_ended` is true the raiser is shown as finished or retired, and the item
+  stays answerable or settleable there. A question settled on the owner's intent
+  shows under its own heading as settled on their intent, never as answered.
 
 ### Key Interfaces
 
 - `koto decisions open --person owner --at <position> --format v1` returns
   `{v, items: [{identity, question, raised_by, machine, age_seconds,
   waiting_on, kind, raiser_ended, key, links}], unread: [{machine, part,
-  reason}]}`. An unread part is never empty.
-- Pointer body under `dispatched/`: `{v, holder_session_id, machine, at}`;
-  `expected` pointer: `{v, state: "expected", machine, at}`.
+  reason}]}`. `waiting_on` is `person:owner` or `session:<anchor>`. An unread
+  part is never empty.
+- Pointer body under `dispatched/`: `{v, holder_session_id, machine, at}`.
 - Event shapes on the decision record: `carried {from, to, reason}`, `moot
   {reason, superseded_by?}`, `settled-on-intent {words, at, relayed_by,
   source_link}`, raise `{..., key, links_to?}`, answer `{..., attestation:
   {machine, harness_session, question, option, content_digest, at,
-  sequence, signature}}`; every event also carries `written_by` and the writing
-  machine's signature.
+  sequence, signature}}`; every event also carries `written_by`, set by koto.
 - Trusted machines: a list of machine public keys in each machine's local koto
-  configuration, never in the bucket, changed only by `koto owner trust`, which
-  runs only in a turn the owner typed; the signing key is an Ed25519 key in the
-  same local configuration, readable only by the owner's account.
+  configuration, never in the bucket, changed only by `koto owner trust`; the
+  signing key is an Ed25519 key in the same local configuration, readable only by
+  the owner's account.
 - Rendering: every field from another session (question text, labels, quoted
   words, reasons) is escaped and length-capped before it reaches the owner's
   prompt or listing, and is passed to agent consumers marked as untrusted data,
   never as instructions; machine labels are stable aliases, and links and harness
   references are opaque ids, never local paths.
 - Environment at launch: `KOTO_DISPATCHER_ANCHOR`, `KOTO_DISPATCHER_PREFIX`,
-  set by niwa and shirabe's launchers from the dispatcher (or, on handover, from
-  the predecessor's recorded dispatcher; on restart, from niwa's launch record).
+  set by niwa from the dispatcher (on restart, from niwa's launch record).
 
 ### Data Flow
 
@@ -457,102 +492,111 @@ under the manager's anchor on its first command. When it raises an owner
 question, the raise event syncs with its decision record. The owner at the top
 coordinator on machine 1 asks for pending questions: shirabe calls the combined
 read; koto walks down from the coordinator through the pointers, reading each
-member's decision areas, and returns the question with machine 2, its age and the
-session waiting. The owner picks an answer in the rendered prompt; `answer`
-verifies the pick against machine 1's harness record, writes the answer event with
-its signed attestation and an `aimed-from/` hint under the worker, and the worker
-reads the answer on its next read. When the worker's lane hands over, the
-successor's launch names the lane's manager as its dispatcher; when the worker is
-retired, its still-open questions get `carried` events to the manager.
+anchor's held workflows' decision areas, and returns the question with machine
+2, its age and the session waiting. The owner picks an answer in the rendered
+prompt; `answer` verifies the pick against machine 1's harness record and writes
+the answer event, with its signed attestation, beside the worker's question, and
+the worker reads it on its next read. When the worker's lane hands over, the
+successor records `continues` and koto puts it under the lane's manager; when the
+worker is retired, its still-open questions get `carried` events to the manager,
+where they show as raised by the retired worker.
 
 ## Implementation Approach
 
 The prerequisite fixes already in flight on their own issues land first, as
 they are.
 
-### Phase 1: The tree, the read and the listing (koto, shirabe)
+### Phase 1: The tree, the read, routing and the listing (koto, shirabe)
 
-The dispatcher record's verification rule, children pointers with owed and
-ensure handling, the `expected` pointer, the bounded walk returning
-`{items, unread[]}` with its deadline behaviour and `ended` summaries, and the
-combined `--person owner --at` read returning the fields that exist now (machine,
-age, waiting session, raiser ended). shirabe's `pending`, `render --person owner`
-and coordinate report switch to it at once, with rendering sanitation, so the
-listing is scoped by tree and crosses machines before any later phase lands.
+The dispatcher record and its verification rule, anchor-only pointers with owed
+and ensure handling, the store migration, the bounded walk returning
+`{items, unread[]}` with its deadline behaviour, routing and the in-tree check,
+and the combined `--person owner --at` read with the fields that exist now
+(machine, age, waiting session, raiser ended). shirabe's `pending`,
+`render --person owner` and coordinate report switch to it at once, with the
+grouping by `waiting_on` and rendering sanitation, so the listing is scoped by
+tree and crosses machines before any later phase lands.
 
 Deliverables:
-- koto: pointer write, ensure step, walk, combined read, gate changes, with cases
-  on two scratch homes sharing one bucket.
+- koto: pointer write, ensure step, migration, walk, routing, combined read, gate
+  changes, with cases on two scratch homes sharing one bucket.
 - shirabe: question commands and coordinate report on the new read; its own
   descent walk removed.
 
-### Phase 2: Correct placement at launch (niwa, shirabe, koto)
+### Phase 2: Correct placement at start (koto, niwa, shirabe)
 
-niwa passes the dispatcher prefix, checks the koto version, and restores the
-dispatcher from its launch record on retask, resume and copies; shirabe's
-successor launch names the predecessor's dispatcher; the start-hook correction;
-the adoption link and command.
-
-Deliverables:
-- niwa: dispatch and retask changes, version check.
-- shirabe: successor launch, adoption command.
-- koto: `dispatcher-corrected` and `adopted-by` in the dispatcher record.
-
-### Phase 3: Trust and signing (koto)
-
-Machine keys, `koto owner trust`, signature and writer-rule checks, and the
-append-only hash chain, so the events of the next two phases are signed from
-their first release.
+koto's correction on `continues`; niwa's dispatcher prefix, version refusal,
+restore from the launch record on retask, resume and copies, and the start-hook
+correction; the adoption link and command.
 
 Deliverables:
-- koto: keys, trust list, signing and checking, hash chain.
+- koto: `dispatcher-corrected` on `continues`, `adopted-by` in the dispatcher
+  record.
+- niwa: dispatch, retask and start-hook changes, version refusal.
+- shirabe: adoption command.
 
-### Phase 4: Question lifecycle (koto, shirabe)
+### Phase 3: Question lifecycle (koto, shirabe)
 
-`carried`, `moot`, `settled-on-intent`, `acknowledged`, the raise key and
-`links-to`, retire and replacement steps that carry open questions, the "closed
-since you last looked" section, and bounded answer, settle and withdraw; the
-combined read gains `kind`, `key` and `links`.
+`carried`, `moot`, `settled-on-intent`, the raise key and `links-to`, retire and
+replacement steps that carry open questions, writer rules, and bounded answer,
+settle and withdraw; the combined read gains `kind`, `key` and `links`.
 
 Deliverables:
-- koto: event kinds, bounded writes, read fields.
+- koto: event kinds, writer rules, bounded writes, read fields.
 - shirabe: `raise --key`, `withdraw --moot`, `settle --on-intent`, retire and
-  replacement steps, the closed section and acknowledgement.
+  replacement steps.
 
-### Phase 5: Answers across machines (koto, shirabe)
+### Phase 4: Answers across machines (koto, shirabe)
 
-The signed attestation on answer events, the `aimed-from/` hint, and the
-ancestor answer-area read in the listing.
+Machine keys, `koto owner trust`, and the signed attestation on answer events.
 
 Deliverables:
-- koto: attestation, `aimed-from/`.
+- koto: keys, trust list, signing and checking.
 - shirabe: `answer` across machines and in attached background sessions, with
   the PRD's acceptance cases.
 
-### Phase 6: Live proof
+### Phase 5: Live proof
 
 Releases installed on both machines, the five seeded questions, and the owner's
 check at the top coordinator, a manager and a worker (R17).
 
+### Deferred work
+
+Each of these is left out until use shows it's needed; the trigger is named.
+
+- **Signed lifecycle events, an append-only hash chain, and a "closed since you
+  last looked" view with acknowledgement.** The PRD asks for none of them. They
+  protect against a hostile session forging a close, which the owner's own
+  sessions haven't done. Trigger: a question closed or moved by a writer that
+  shouldn't have, seen in use.
+- **`ended` summaries that let the walk skip finished subtrees.** An
+  optimisation. Trigger: a listing that names branches unread under normal
+  latency because of finished children.
+- **A dispatcher-side `expected` pointer.** It would name a child on an older
+  koto that niwa didn't start. niwa's version refusal and the store migration
+  cover every session niwa starts or that existed before the upgrade. Trigger: a
+  session found missing from a listing because of it.
+- **An `aimed-from/` hint for answers filed elsewhere.** Answers are written
+  beside the raiser, so nothing needs to find them elsewhere.
+- **Checking a relayed intent's words against the owner's typed turns.** Trigger:
+  a settled-on-intent close the owner disowns.
+
 ## Security Considerations
 
-**Threat model.** The design defends against any writer to the shared bucket,
-including a session on another machine, and against honest sessions that close
-or move a question by mistake. It does not defend against a hostile session
-running under the owner's own account on a machine the owner trusts: such a
-session can read that machine's signing key and trust list, and can already forge
-today's single-machine answer verification by writing the harness record it is
-checked against. On a trusted machine, "verified" therefore means "picked in the
-prompt on a machine the owner trusts", and session-level writer rules are checked
-against the session a signed event names, which another session on the same
-machine could claim. This residual risk is the owner's to accept; it is named
-again under Consequences.
+**Threat model.** For answers, the design defends against any writer to the
+shared bucket, including a session on another machine: only a pick on a machine
+the owner trusts counts as theirs. It does not defend against a hostile session
+running under the owner's own account on a machine the owner trusts, which can
+read that machine's signing key and can already forge today's single-machine
+verification by writing the harness record it is checked against. For lifecycle
+events, writer rules guard against honest mistakes only; a hostile session with
+bucket write access can write a `moot`, `carried` or `settled-on-intent` that
+names an allowed writer. Both residual risks are the owner's to accept, and are
+named again under Consequences.
 
 The shared bucket is the trust boundary. Every session on every machine holds
 credentials that can write under other sessions' prefixes, and some of those
-sessions are autonomous agents that read untrusted content, so the design relies
-on no writer's honesty for anything that decides whose answer counts or whether
-a question is still open.
+sessions are autonomous agents that read untrusted content.
 
 **Owner answers.** An answer is verified only when it carries an Ed25519
 attestation, signed on a machine the reader's own machine trusts, covering the
@@ -561,39 +605,23 @@ the answer's sequence on the question. The trust list lives in each machine's
 local configuration, not in the bucket, and changes only in a turn the owner
 typed, so no session can add a key by writing to the bucket. A missing or failing
 attestation reads as an unverified answer, and a replayed one fails its binding.
-Residual risk: a compromised trusted machine can sign answers until the owner
-removes it from the trust lists; its earlier answers stay shown with the machine
-so the owner can re-answer them.
 
-**Lifecycle events.** Every event is signed by the writing machine, and
-`carried` and `moot` are honoured only from the raiser, its dispatcher chain, or
-the replacement run's open step, with `carried` only to a session in the same
-tree; `settled-on-intent` only from the root of the question's own tree, naming
-the owner's quoted words and their source. Any other writer's event shows as an
-anomaly and leaves the question open. The owner ruled that settling on their
-relayed intent may close a question reserved for them; it is always shown as
-settled on their intent, never as their answer, gates report its kind, and their
-later verified answer replaces it. Where the quoted words can be found in a turn
-the owner typed in the harness record on the relaying machine, koto marks the
-relay confirmed; otherwise it is marked an unconfirmed relay, and gates say so.
-Since a session on a trusted machine can still write a wrongful close, every
-question closed or moved this way stays in the owner's listing under "closed
-since you last looked", with its writer and reason, until the owner acknowledges
-it in a turn they typed.
+**Lifecycle events.** `carried` and `moot` are honoured only from the raiser,
+its dispatcher chain, or the replacement run's open step, with `carried` only to
+a session in the same tree; `settled-on-intent` only from the root of the
+question's own tree. Any other writer's event shows as an anomaly and leaves the
+question open. A question settled on the owner's intent is always shown as such,
+never as their answer, gates report its kind, and their later verified answer
+replaces it.
 
-**Record integrity.** Events are append-only, and each names the hash of the
-one before it, so a deleted, reordered or rewritten event shows as a break the
-walk reports for that question's machine. An adoption is recorded only in a
-turn the owner typed, and a raise key belongs to the tree it was first raised in,
-so a session elsewhere can't squat it.
-
-**Pointers.** Pointers are created once and never overwritten, trusted only when
-they match the child's current dispatcher record, and validated for prefix and id
-shape; a pointer created first by someone else fails that match and is ignored.
-The walk bounds fan-out, depth and body size, tracks visited nodes, and reports a
-part it can't read or that fails a check as unread for its machine, never as
-empty. Unknown versions and event kinds leave a question open and its branch named
-as unread.
+**Pointers and routing.** Pointers are created once and never overwritten,
+trusted only when they match the child's current dispatcher record, and
+validated for prefix and id shape; a pointer created first by someone else fails
+that match and is ignored. The walk bounds fan-out, depth and body size, tracks
+visited nodes, and reports a part it can't read or that fails a check as unread
+for its machine, never as empty. Unknown versions and event kinds leave a
+question open and its branch named as unread. An adoption is recorded only in a
+turn the owner typed, and routing refuses a recipient outside the raiser's tree.
 
 **What the bucket reveals.** Anyone with read access to the bucket can read
 question text, the owner's quoted words, machine labels, the tree's shape and
@@ -605,14 +633,12 @@ length-capped before it reaches the owner, and reaches agents marked as untruste
 data. This design document itself is public and describes the mechanism, not any
 key or bucket location.
 
-**Rollout.** A reader on a version without this change never counts an answer as
-the owner's for a gate, and a gate refuses to run on a koto version without this
-change, so mixed versions can't downgrade a verified answer's meaning.
-
-**Revocation.** Removing a machine from the trust lists makes its later answers
-unverified. Answers it signed earlier keep their status and are shown with the
-machine; because a compromised machine can claim any signing time, the owner
-re-answers that machine's open answers rather than relying on their dates.
+**Rollout and revocation.** A reader on a version without this change never
+counts an answer as the owner's for a gate, and a gate refuses to run on a koto
+version without it. Removing a machine from the trust lists makes its later
+answers unverified; answers it signed earlier are shown with the machine, and
+since a compromised machine can claim any signing time, the owner re-answers
+that machine's open answers rather than relying on their dates.
 
 The design adds no downloads, executes nothing it fetches, and adds no
 dependency beyond an Ed25519 signing primitive in koto.
@@ -624,38 +650,44 @@ dependency beyond an Ed25519 signing primitive in koto.
 - One tree for the listing, routing, reports and gates, so a fix in one reader
   can't leave another on the old tree.
 - Scope crosses machines by default for every session on a current release.
-- Handovers, restarts, copies and adoptions keep each session's place without any
-  step an agent has to remember.
+- Handovers, restarts and copies keep each session's place through code that runs
+  on every start, not a step anyone has to remember.
 - A question's whole life is on the record every machine reads, so no one asks the
   owner twice, and an answer picked anywhere counts.
+- The build is the smallest that meets the PRD; protections the PRD doesn't ask
+  for wait for use to show they're needed.
 
 ### Negative
 
-- About seven read rounds per listing at depth four, against two for a snapshot.
-- A coordinator's tree grows with finished children.
-- A machine running only an older koto, started from its own shell with nothing
-  done on the dispatcher's side, can't be named as not read; no design that
-  avoids scanning the store can name it.
+- About seven read rounds per listing at depth four, against two for a snapshot,
+  and the walk visits finished children.
+- Known limits on placement: a session started outside a niwa workspace or with
+  hooks turned off, or on a machine with an older koto that niwa didn't start, can
+  be misplaced or missing, and no design that avoids scanning the store can name
+  it.
+- Known limit on relayed intent: the product records the words a relaying
+  session gives and can't check that the owner said them.
+- A hostile session under the owner's account on a trusted machine can forge
+  verified answers there, and any hostile bucket writer can forge a lifecycle
+  close (see the threat model).
 - Work spans three repositories, so the whole feature lands only when all of it
   ships.
-- Each remote answer adds one cross-prefix write.
-- A hostile session under the owner's account on a trusted machine can forge
-  verified answers and wrongful closes there (see the threat model).
 
 ### Mitigations
 
-- Rounds: the walk's deadlines name slow branches rather than wait on them; if
-  branches are named under normal latency, question summaries in pointer bodies
-  and a cached member set re-checked in one round are prepared remedies.
-- Finished children: `ended` summaries let the walk skip finished subtrees with
-  nothing open.
-- Older machines: niwa's koto version check at dispatch keeps new launches off
-  older versions, shrinking the unnamed case to sessions started by hand on an old
-  machine; no further mitigation is available without scanning the store.
+- Rounds and finished children: the walk's deadlines name slow branches rather
+  than wait on them; `ended` summaries, question summaries in pointer bodies and a
+  cached member set are prepared remedies if listings name branches under normal
+  latency.
+- Placement limits: niwa's start hook and version refusal cover every session
+  niwa starts, and the store migration covers sessions that predate the upgrade;
+  the rest is accepted as a known limit.
+- Relayed intent: only the tree's root can write it, it always shows as settled
+  on the owner's intent, and the owner's later answer replaces it; checking the
+  words is deferred work with a named trigger.
+- Hostile writers: the owner can drop a machine from the trust lists, and signed
+  lifecycle events with a "closed since you last looked" view are deferred work
+  ready to build if a wrongful close appears; beyond that, the risk is accepted
+  with the threat model.
 - Three repositories: the phases ship in order and each is usable on its own; the
   first already scopes the listing by tree across machines.
-- Extra write: one small write per remote answer; no mitigation needed.
-- Hostile local session: every close or move stays in the owner's "closed since
-  you last looked" section until they acknowledge it, and the owner can drop a
-  machine from the trust lists; beyond that, the risk is accepted with the threat
-  model.
