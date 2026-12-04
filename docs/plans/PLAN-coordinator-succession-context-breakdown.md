@@ -1,8 +1,12 @@
 ---
 schema: plan/v2
 status: Active
-execution_mode: single-pr
-split_mode_source: none
+execution_mode: multi-pr
+split_mode_source: intent
+split_rationale: |
+  Incremental Value. Steps 1 to 4 send a record for every compaction, handover
+  and finish on their own, so they land as one pull request, and steps 5 to 7
+  (the crash record, the time limit and the read-side queries) land after it.
 tracking_level: none
 upstream: docs/designs/DESIGN-coordinator-succession-context-breakdown.md
 milestone: "Coordinator Succession Context Breakdown"
@@ -48,15 +52,15 @@ and write the reads down.
 
 **Acceptance Criteria**:
 
-- [ ] `cut-capture.sh compute --transcript <fixture> --events <fixture> --capture loop`, run on a saved transcript with one `compact_boundary` and its event log, prints exactly one NDJSON line. In that line `cut.id` is `<agent session id>:1`, `cut.cause` and `cut.form` are `compaction`, `cut.capture` is `loop`, `cut.lineage` is the fixture's koto run id, and `cut.at`, `cut.context_before` and `cut.context_after` equal the hand-computed fixture values. Running it twice on the same input prints byte-identical output.
-- [ ] The record holds nothing beyond ids, integers and closed-list names. Every field `compute` prints matches the sender's id, int or name shape. `emit-event.sh event --scope coordinator-cut --kind cut` with those fields reaches the stub sender with exactly those keys. A field outside the scope's table, or a value that fails its shape (a path with spaces, a quoted string, a float), sends nothing.
-- [ ] When a compaction is first reached at `pick_facts`, the stub sender receives exactly one `coordinator-cut` / `cut` record from that pass, and `telemetry/cuts-sent` then holds one line with that cut's id and its `cut.at`.
-- [ ] When the session passes `pick_facts` before the compaction and the compaction is first reached at `take_report`, the stub sender receives exactly one record from the `take_report` pass, with the same `cut.id`, `cut.cause`, `cut.session`, `cut.lineage`, `cut.at`, `cut.context_before` and `cut.context_after` a `pick_facts` send gives for that fixture, and the ledger holds that one cut id.
-- [ ] Once a cut is on the ledger, a later pass through `pick_facts` or `take_report` with no new compaction sends nothing: the stub's file still holds one record and the ledger is byte-identical to what it was after the send.
-- [ ] The gate exits 0 in both `pick_facts` and `take_report`, and prints nothing on stdout that any transition in either state reads. That holds when a cut is sent, when nothing is pending, when the transcript file is missing, and when the sender is absent or fails. In each case the run leaves the state on the same transition it would take without the gate.
-- [ ] When `CLAUDE_CODE_SESSION_ID` doesn't equal the driver koto recorded for the run's latest takeover or creation, the gate in either state exits 0, the stub sender receives nothing, the ledger is byte-identical to before the pass, and the run takes the same transition it would without the gate.
-- [ ] The stub sender is reached only through `scripts/emit-event.sh`: no capture script calls the sender directly, and `scripts/check-event-sender-names.sh` still exits 0 on the tree.
-- [ ] With `FLEET_EVENT_SINK=off`, the gate sends nothing and leaves the ledger unchanged, so the cut is still pending for a later pass.
+- [x] `cut-capture.sh compute --transcript <fixture> --events <fixture> --capture loop`, run on a saved transcript with one `compact_boundary` and its event log, prints exactly one NDJSON line. In that line `cut.id` is `<agent session id>:1`, `cut.cause` and `cut.form` are `compaction`, `cut.capture` is `loop`, `cut.lineage` is the fixture's koto run id, and `cut.at`, `cut.context_before` and `cut.context_after` equal the hand-computed fixture values. Running it twice on the same input prints byte-identical output.
+- [x] The record holds nothing beyond ids, integers and closed-list names. Every field `compute` prints matches the sender's id, int or name shape. `emit-event.sh event --scope coordinator-cut --kind cut` with those fields reaches the stub sender with exactly those keys. A field outside the scope's table, or a value that fails its shape (a path with spaces, a quoted string, a float), sends nothing.
+- [x] When a compaction is first reached at `pick_facts`, the stub sender receives exactly one `coordinator-cut` / `cut` record from that pass, and `telemetry/cuts-sent` then holds one line with that cut's id and its `cut.at`.
+- [x] When the session passes `pick_facts` before the compaction and the compaction is first reached at `take_report`, the stub sender receives exactly one record from the `take_report` pass, with the same `cut.id`, `cut.cause`, `cut.session`, `cut.lineage`, `cut.at`, `cut.context_before` and `cut.context_after` a `pick_facts` send gives for that fixture, and the ledger holds that one cut id.
+- [x] Once a cut is on the ledger, a later pass through `pick_facts` or `take_report` with no new compaction sends nothing: the stub's file still holds one record and the ledger is byte-identical to what it was after the send.
+- [x] The gate exits 0 in both `pick_facts` and `take_report`, and prints nothing on stdout that any transition in either state reads. That holds when a cut is sent, when nothing is pending, when the transcript file is missing, and when the sender is absent or fails. In each case the run leaves the state on the same transition it would take without the gate.
+- [x] When `CLAUDE_CODE_SESSION_ID` doesn't equal the driver koto recorded for the run's latest takeover or creation, the gate in either state exits 0, the stub sender receives nothing, the ledger is byte-identical to before the pass, and the run takes the same transition it would without the gate.
+- [x] The stub sender is reached only through `scripts/emit-event.sh`: no capture script calls the sender directly, and `scripts/check-event-sender-names.sh` still exits 0 on the tree.
+- [x] With `FLEET_EVENT_SINK=off`, the gate sends nothing and leaves the ledger unchanged, so the cut is still pending for a later pass.
 
 **Check**: An engine test, `skills/coordinate/scripts/cut-capture_engine_test.sh`, puts a stub sender on the discovery path the existing `emit-event` tests use. The stub appends each record it receives to a file in the test's temporary directory. The test runs two cases, each under its own temporary `HOME` with `CLAUDE_CODE_SESSION_ID` set to the fixture's session id.
 
@@ -87,15 +91,15 @@ Then it sets `CLAUDE_CODE_SESSION_ID` to a well-formed id that isn't the run's d
 
 **Acceptance Criteria**:
 
-- [ ] On every fixture, each record's nine `cut.class.*` fields sum exactly to its `cut.context_before`. Each turn's rounding remainder goes to that turn's largest item. On a turn whose growth is zero or negative, every item gets 0 and the difference goes to `cut.class.unattributed`, which the in-place compaction fixture's cache-rebuild turn shows as a non-zero `cut.class.unattributed` equal to the hand-computed value.
-- [ ] On the fresh-session, takeover, in-place compaction and wait-tick fixtures, `cut.class.other` plus `cut.class.unattributed` is at most 10% of `cut.context_before`, so at least 90% sits in named classes.
-- [ ] On the fresh-session fixture, the compaction record carries `cut.readin_total` and the four `cut.readin_end.*` parts, with read-in ending at the first turn after the first `pick_facts` or `wait` entry in the event log, and each of those five figures equals the fixture's expected value. `cut.readin_end.harness_baseline` equals the context at the session's first turn.
-- [ ] On the takeover fixture, the record is the takeover session's own compaction cut, and its `cut.readin_total` and four `cut.readin_end.*` parts are that session's read-in, measured from its own first turn to the first turn after its own first `pick_facts` or `wait` entry, each equal to the fixture's expected value. Nothing from the session it took over from counts toward them.
-- [ ] The in-place compaction fixture holds two compactions in one session. Its second record, the interval after the first compaction, has `cut.readin.compaction_carry` equal to the context at that interval's first turn, its other four `cut.readin.*` parts are 0, and it carries no `cut.readin_end.*` fields.
-- [ ] Each record lists up to ten items as `cut.item1` to `cut.item10`, ordered by tokens with the largest first. On every fixture each entry's `.class` and `.tokens` equal the hand-computed ones, and a record with fewer than ten items lists all of them and no empty slots. Labels aren't checked here: every comparison in this step drops the `.label` fields, which step 3 pins.
-- [ ] On the wait-tick fixture, `cut.idle_ticks` counts only the `koto next` calls whose result reports state `wait` both before and after the call, so the fixture's event-bearing tick isn't counted. `cut.idle_reread` equals the summed context of the turns from each idle tick to the next tick, and `cut.idle_share_ppm` equals `idle_reread * 1000000 / (summed context of every turn in the interval)`, rounded down, all three matching the hand-computed values.
-- [ ] A variant of the in-place compaction fixture has one file read's result made larger and its turn's measured growth raised by the same token count. With labels dropped, its records differ from the base records only in that read's class field, that read's item entry (and the item order where its rank changed), `cut.context_before`, and the read-in or total fields that contain that turn. Every other `cut.class.*` field is identical.
-- [ ] Running `compute` twice on the same fixture prints byte-identical output.
+- [x] On every fixture, each record's nine `cut.class.*` fields sum exactly to its `cut.context_before`. Each turn's rounding remainder goes to that turn's largest item. On a turn whose growth is zero or negative, every item gets 0 and the difference goes to `cut.class.unattributed`, which the in-place compaction fixture's cache-rebuild turn shows as a non-zero `cut.class.unattributed` equal to the hand-computed value.
+- [x] On the fresh-session, takeover, in-place compaction and wait-tick fixtures, `cut.class.other` plus `cut.class.unattributed` is at most 10% of `cut.context_before`, so at least 90% sits in named classes.
+- [x] On the fresh-session fixture, the compaction record carries `cut.readin_total` and the four `cut.readin_end.*` parts, with read-in ending at the first turn after the first `pick_facts` or `wait` entry in the event log, and each of those five figures equals the fixture's expected value. `cut.readin_end.harness_baseline` equals the context at the session's first turn.
+- [x] On the takeover fixture, the record is the takeover session's own compaction cut, and its `cut.readin_total` and four `cut.readin_end.*` parts are that session's read-in, measured from its own first turn to the first turn after its own first `pick_facts` or `wait` entry, each equal to the fixture's expected value. Nothing from the session it took over from counts toward them.
+- [x] The in-place compaction fixture holds two compactions in one session. Its second record, the interval after the first compaction, has `cut.readin.compaction_carry` equal to the context at that interval's first turn, its other four `cut.readin.*` parts are 0, and it carries no `cut.readin_end.*` fields.
+- [x] Each record lists up to ten items as `cut.item1` to `cut.item10`, ordered by tokens with the largest first. On every fixture each entry's `.class` and `.tokens` equal the hand-computed ones, and a record with fewer than ten items lists all of them and no empty slots. Labels aren't checked here: every comparison in this step drops the `.label` fields, which step 3 pins.
+- [x] On the wait-tick fixture, `cut.idle_ticks` counts only the `koto next` calls whose result reports state `wait` both before and after the call, so the fixture's event-bearing tick isn't counted. `cut.idle_reread` equals the summed context of the turns from each idle tick to the next tick, and `cut.idle_share_ppm` equals `idle_reread * 1000000 / (summed context of every turn in the interval)`, rounded down, all three matching the hand-computed values.
+- [x] A variant of the in-place compaction fixture has one file read's result made larger and its turn's measured growth raised by the same token count. With labels dropped, its records differ from the base records only in that read's class field, that read's item entry (and the item order where its rank changed), `cut.context_before`, and the read-in or total fields that contain that turn. Every other `cut.class.*` field is identical.
+- [x] Running `compute` twice on the same fixture prints byte-identical output.
 
 **Check**: From `skills/coordinate/scripts`, run each fixture twice with `--capture loop`, compare the output with the fixture's hand-computed records with the label fields dropped on both sides, and test the sum and coverage rules:
 
@@ -128,7 +132,7 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
 
 **Acceptance Criteria**:
 
-- [ ] `cut-classes.tsv` gains two kinds of two-column row that the class rules ignore:
+- [x] `cut-classes.tsv` gains two kinds of two-column row that the class rules ignore:
   - `program<TAB><name>` rows hold the known programs: at least `bash`, `sh`, `git`, `gh`, `koto`, `niwa`, `shirabe`, `jq`, `cat`, `head`, `tail`, `ls`, `grep`, `rg`, `find`, `sed`, `awk`, `wc`, `go` and `make`.
   - `deny<TAB><pattern>` rows hold jq regular expressions over a file name. They cover:
     - `.env` and every `.env*` name;
@@ -137,17 +141,17 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
     - credential and token files: `.netrc`, `.npmrc`, `.pypirc`, and any name containing `credential`, `secret` or `token`, in any case.
 
   Adding these rows changes no `cut.class.*` or `cut.itemN.class` figure on any step 2 fixture.
-- [ ] `cut-capture.sh compute` takes `--workspace <file>`, `--home <dir>` and `--tmpdir <dir>`, defaulting to an empty repository set, `$HOME` and `${TMPDIR:-/tmp}`. The workspace file holds one `<visibility><TAB><absolute clone path>` line per clone.
+- [x] `cut-capture.sh compute` takes `--workspace <file>`, `--home <dir>` and `--tmpdir <dir>`, defaulting to an empty repository set, `$HOME` and `${TMPDIR:-/tmp}`. The workspace file holds one `<visibility><TAB><absolute clone path>` line per clone.
   - `compute` resolves `--home`, `--tmpdir` and each clone path physically. It then resolves every distinct (calling entry's `cwd`, tool path) pair the transcript holds: physically up to the deepest part that exists and lexically after that, following a symbolic link on the last part up to 8 levels.
   - It passes the results, the workspace lines, the home and the temporary directory to `cut-breakdown.jq` only through `--rawfile` and `--arg`.
   - A relative path whose entry has no absolute `cwd` resolves to nothing and is labelled `system-file/<file name>`.
-- [ ] `cut-capture.sh repos --from <dir>` walks up from `<dir>` to the nearest directory holding `workspace-context.md` and prints one workspace line per clone listed there, sorted by path.
+- [x] `cut-capture.sh repos --from <dir>` walks up from `<dir>` to the nearest directory holding `workspace-context.md` and prints one workspace line per clone listed there, sorted by path.
   - A clone is `public` only when it is listed under a heading line that is exactly `### public/` and its `CLAUDE.md`, if readable, doesn't declare `## Repo Visibility: Private`. A clone listed under any other heading, a malformed one such as `### public` included, or whose visibility can't be read, is `private`.
   - An entry holding a control character or `..` is skipped.
   - With no `workspace-context.md` above `<dir>`, it prints nothing and exits 0.
   - The "repos" section of `cut-capture_test.sh` lists a clone under a `### public` heading with no slash, and it prints as `private`.
   - `gate` passes the `repos --from "$PWD"` output to `compute` as `--workspace`.
-- [ ] Every item a record lists has a label: on every fixture, each record has as many `cut.itemN.label` fields as `cut.itemN.tokens` fields. Labels follow the design's rules 1-7, in order:
+- [x] Every item a record lists has a label: on every fixture, each record has as many `cut.itemN.label` fields as `cut.itemN.tokens` fields. Labels follow the design's rules 1-7, in order:
   - **Paths:**
     - A path in a public clone (the longest matching clone path) is its clone-relative path.
     - A path in a private clone is `private-repo/<file name>`.
@@ -174,7 +178,7 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
     - The coordinator's own blocks are `own/<block type>`: `own/text`, `own/tool_use` or `own/thinking`.
     - The session's first user line is `first-user-line`, and any other user text is `user-text`.
   - **Final mapping:** each result is mapped to `[A-Za-z0-9._:/@-]`, with any other character becoming `_`, and cut at 128 characters.
-- [ ] Thirteen new fixtures under `testdata/cuts/` each end in one compaction.
+- [x] Thirteen new fixtures under `testdata/cuts/` each end in one compaction.
   - Each fixture has `transcript.jsonl`, `events.jsonl`, `workspace.tsv` and `expected.ndjson`. Where its rule needs files on disk, it also has a `tree.sh` that builds them under a root it's given.
   - Paths in `transcript.jsonl` and `workspace.tsv` are written with the placeholder `@ROOT@`.
   - Every fixture's workspace lists `@HOME@/ws/public/pub` as public and `@HOME@/ws/private/priv` as private, and its calls run with `cwd` `@HOME@/ws/public/pub`.
@@ -236,21 +240,21 @@ Every `cmp` and every `diff` against `expected.ndjson` prints nothing, and every
     - A `Read` of `@TILDE@/.claude/jobs/j1/tmp/scratch.txt` is `temp-file/scratch.txt`.
     - A `Read` of `~/work/tmp/build.log` is `home-file/build.log`.
     - A `Read` of `@TILDE@/.claude/settings.json` is `runtime-file/settings.json`.
-- [ ] On every fixture, no label contains the resolved fixture root, the string `MARKER-7f3e`, an `=`, or a character outside the `name` alphabet, and every label is 1 to 128 characters long.
-- [ ] The step 2 fixtures' `expected.ndjson` files gain their label fields, hand-computed with `--home /home/u --tmpdir /tmp-fixture`.
+- [x] On every fixture, no label contains the resolved fixture root, the string `MARKER-7f3e`, an `=`, or a character outside the `name` alphabet, and every label is 1 to 128 characters long.
+- [x] The step 2 fixtures' `expected.ndjson` files gain their label fields, hand-computed with `--home /home/u --tmpdir /tmp-fixture`.
   - The "class breakdown" section of `cut-capture_test.sh` compares whole records with labels, and no longer drops `.label`.
   - Its one-read comparison's expected changed-key list gains the label keys of the items whose rank changed, and nothing else.
-- [ ] `ee_run` refuses, for scope `coordinator-cut` only, a discovered sender whose own `/bin/ls -ldn` entry has a uid other than `$EUID` (root included) or a `w` in its group-write or other-write position.
+- [x] `ee_run` refuses, for scope `coordinator-cut` only, a discovered sender whose own `/bin/ls -ldn` entry has a uid other than `$EUID` (root included) or a `w` in its group-write or other-write position.
   - The refusal comes after `ee_kind_ok`. It returns `"$stop"`, which is 1 with `--status`, so the cut stays pending and the ledger is unchanged. It runs nothing.
   - `unit-cost` discovery is unchanged: it still accepts a root-owned sender and one writable by the user's private group.
-- [ ] `scripts/emit-event_test.sh` gains these cases in "the coordinator-cut scope":
+- [x] `scripts/emit-event_test.sh` gains these cases in "the coordinator-cut scope":
   - "coordinator-cut refuses a sender writable by the user's private group": mode 0775, nothing is sent, and `--status` returns 1.
   - "unit-cost still sends to a sender writable by the user's private group": the same home, and the event is sent.
   - "coordinator-cut refuses an other-writable sender": mode 0757, and nothing is sent. Discovery's `ee_mode_ok` already refuses that mode, so the case runs with `ee_mode_ok` stubbed to pass and also shows `unit-cost` sending to the same sender under the same stub; it fails if the coordinator-cut check doesn't refuse other-write.
   - "the coordinator-cut check refuses a group-writable file" and "the coordinator-cut check refuses an other-writable file": the new check function, run on 0775 and 0757 files.
   - "the coordinator-cut check refuses a file not owned by the user": the function, run on the physical path of the root-owned `ls` in `/bin`, which `ee_mode_ok` still passes. It's skipped with a message when `$EUID` is 0 or that file isn't owned by uid 0.
   - "coordinator-cut sends to a sender owned by the user with mode 0755": the event is sent.
-- [ ] Running `compute` twice on each fixture prints byte-identical output.
+- [x] Running `compute` twice on each fixture prints byte-identical output.
 
 **Check**: From the repository root, run both test files, then build each fixture's tree under a fresh root, run every fixture twice, and compare whole records, labels included:
 
@@ -303,23 +307,23 @@ This step adds no crash, no reap, no stale-run check, no deadline and no `cut.br
 
 **Acceptance Criteria**:
 
-- [ ] `coordinate-open.sh`'s takeover `koto init` gains `--carry telemetry/` beside its existing carries. On a re-run after a takeover cut short past the fence, the same init runs with the same flag.
+- [x] `coordinate-open.sh`'s takeover `koto init` gains `--carry telemetry/` beside its existing carries. On a re-run after a takeover cut short past the fence, the same init runs with the same flag.
   - The successor's run holds the predecessor's `telemetry/cuts-sent` byte for byte as it stood at the fence, and its other `telemetry/` keys likewise.
   - A predecessor with no `telemetry/` key gives a successor with none, and the takeover succeeds as before.
-- [ ] `coordinate-open.sh` appends the caller's `CLAUDE_CODE_SESSION_ID` to a `sessions` array in `record/meta` on every start: a fresh start, a resume, a carry and a takeover.
+- [x] `coordinate-open.sh` appends the caller's `CLAUDE_CODE_SESSION_ID` to a `sessions` array in `record/meta` on every start: a fresh start, a resume, a carry and a takeover.
   - The id is appended only when it matches the sender's `id` shape. A caller with no id, or a malformed one, appends nothing and the start goes on as before.
   - It's appended only when the list's last entry isn't already the caller, so the same start run again after a crash, at any step, leaves one entry for it.
   - On a takeover the fence carries the predecessor's `record/meta` whole, so the successor's list is the predecessor's with the caller after it. The append goes in the same `record/meta` write as `driver`.
   - A fresh start leaves the run holding no `record/meta` until its find seeds it. The opener keeps the id in a `coord/` key, as it keeps the start brief, and `state-open.sh`'s seed writes it as the list's first entry.
   - `driver`, and the rule that tells a resume from a takeover, are unchanged.
-- [ ] `coord-log.sh chain-start` gains `--id`, which prints the header `session_id` of the run the walk ends at in place of its `created_at`. Every other flag works with it as before, and the walk itself is unchanged.
-- [ ] The lineage is resolved once, at open, and stored:
+- [x] `coord-log.sh chain-start` gains `--id`, which prints the header `session_id` of the run the walk ends at in place of its `created_at`. Every other flag works with it as before, and the walk itself is unchanged.
+- [x] The lineage is resolved once, at open, and stored:
   - A fresh start's seed (`state-open.sh`) writes `record/meta.lineage` as the run's own header `session_id`.
   - A takeover, and a carry, whose `record/meta` arrives with no `lineage` (a run opened before this change) runs `chain-start --id` once and writes the result in the same `record/meta` write as `driver`. A `lineage` already carried is kept as it is. A walk that fails leaves `lineage` unwritten and the start goes on.
   - A resume writes nothing.
   - `cut-capture.sh gate` reads `record/meta.lineage` and passes it to `compute` as `--lineage` in every mode, `loop` included. With no id-shaped value stored, it passes nothing and the run's own header id stands in. The capture never runs `chain-start`.
-- [ ] A carried run's empty ledger is stated in plain words. The first gate pass, in any mode, that finds no `telemetry/cuts-sent` in a run whose `record/meta.sessions` holds an entry written before the run opened writes `telemetry/ledger-note` once, holding exactly: `This run's cut ledger started empty when it was carried from an earlier run; cuts sent before then are not listed here.` A later pass, or a run with a ledger, a fresh run or a takeover (whose ledger the fence carried), writes no note. The gate still prints nothing.
-- [ ] The template gains three command gates, `cut_capture_takeover` on `reconcile_pass` and `cut_capture_close` on the two end states, each `overridable: false`, and each beside the state's existing gates. Each is read by no transition, except `roadmap_close_step`'s: that state has no other gate, so transitions read it on each exit code the gate can end with (0, -1, 1, 126, 127, 137 and 143) for each step value, fourteen in all, every one to the step's own target, as the DESIGN records:
+- [x] A carried run's empty ledger is stated in plain words. The first gate pass, in any mode, that finds no `telemetry/cuts-sent` in a run whose `record/meta.sessions` holds an entry written before the run opened writes `telemetry/ledger-note` once, holding exactly: `This run's cut ledger started empty when it was carried from an earlier run; cuts sent before then are not listed here.` A later pass, or a run with a ledger, a fresh run or a takeover (whose ledger the fence carried), writes no note. The gate still prints nothing.
+- [x] The template gains three command gates, `cut_capture_takeover` on `reconcile_pass` and `cut_capture_close` on the two end states, each `overridable: false`, and each beside the state's existing gates. Each is read by no transition, except `roadmap_close_step`'s: that state has no other gate, so transitions read it on each exit code the gate can end with (0, -1, 1, 126, 127, 137 and 143) for each step value, fourteen in all, every one to the step's own target, as the DESIGN records:
   - `reconcile_pass`: `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/cut-capture.sh" gate --session "{{SESSION_NAME}}" --capture takeover`
   - `rotation_end` and `roadmap_close_step`: the same command with `--capture close`.
 
@@ -335,29 +339,29 @@ This step adds no crash, no reap, no stale-run check, no deadline and no `cut.br
   In `pick_facts`, `reconcile_pass`, `rotation_end` and `take_report`, another gate is routed, and the cut capture gate compiles there read by no transition.
 
   The codes were first only 0 and -1. koto 0.44.1 matches an exit code by exact equality and has no catch-all, so a capture ending with any unlisted code would leave the close waiting. The script now runs its capture in a subshell and always exits 0; the other codes are koto's (-1 for a timeout, a wait error or a spawn failure; 1 for a process killed by a signal) and `/bin/sh`'s (126 and 127 when the script can't start; 128+n when it is killed by signal n, 137 and 143 listed). Other signals remain a known gap until koto has a catch-all match, tracked in tsukumogami/koto#857.
-- [ ] `cut-capture.sh gate` takes `--capture <loop|takeover|close>`, with `loop` as the default. Any other value, like any other unknown argument, exits 0 and sends nothing.
+- [x] `cut-capture.sh gate` takes `--capture <loop|takeover|close>`, with `loop` as the default. Any other value, like any other unknown argument, exits 0 and sends nothing.
   - In every mode the gate exits 0 and prints nothing.
   - The caller check: `CLAUDE_CODE_SESSION_ID` must equal the run's `record/meta` `driver`. `loop` and `close` also accept a run with no driver recorded; `takeover` requires the recorded driver, since with none nobody is proven the successor, and a takeover gate on such a run sends nothing.
 
   Amended during implementation: this criterion first said the check was the same in every mode. The takeover gate was written to require the recorded driver, and the criterion now says so; engine case 12 pins it.
-- [ ] `compute` takes these new flags. All of them are optional.
+- [x] `compute` takes these new flags. All of them are optional.
   - `--after <file>`: the successor's transcript.
   - `--successor <id>`: defaults to the `--after` file's name when that is a session id, else the `sessionId` of the after file's first turn.
   - `--lineage <id>`: overrides the event-log header's `session_id` as `cut.lineage`. A value that isn't id-shaped is ignored.
 
   `--capture takeover` without `--after` prints no session-end cut, and neither does `--capture loop`. `--capture reap` and `stale` print no session-end cut until step 5. Every Step 2 and Step 3 fixture still prints byte-identical output under `--capture loop`.
-- [ ] A session-end cut is printed only under `--capture takeover` (with `--after`) and `--capture close`:
+- [x] A session-end cut is printed only under `--capture takeover` (with `--after`) and `--capture close`:
   - Its interval runs from the turn after the session's last `compact_boundary` (or from its first turn) to its last turn.
   - Under `takeover`, when the events file holds a `session_superseded` event, the interval's last turn is the last one at or before that event's timestamp. A predecessor turn after the fence is in no record.
   - The cut's id is `<session>:<k+1>`, where `k` is the number of `compact_boundary` entries before that last turn.
   - An interval with no turn prints no session-end cut.
-- [ ] Field rows each record sets:
+- [x] Field rows each record sets:
   - **Compaction:** `cut.form` is `compaction` and `cut.context_after` is the next turn's context, as today, under every `--capture`.
   - **Handover:** `cut.form` is `handover`, `cut.context_after` is the context at the after file's first turn, and `cut.successor` is the successor's id.
   - **Finish:** `cut.form` is `finish`, with no `cut.context_after` and no `cut.successor`.
   - **All:** `cut.capture` is the `--capture` value on every record. `cut.successor` appears on handover records only.
   - **No after turn:** a handover whose after file holds no turn isn't printed.
-- [ ] Cause, per cut, takes the first match in this order:
+- [x] Cause, per cut, takes the first match in this order:
   1. `finish`: the session-end cut under `--capture close`.
   2. `crash`: reserved for step 5.
   3. `context-limit`: a `compact_boundary` whose `compactMetadata.trigger` is the string `auto`, exactly.
@@ -365,26 +369,26 @@ This step adds no crash, no reap, no stale-run check, no deadline and no `cut.br
   5. `handover`: the session-end cut under `--capture takeover`.
 
   A cut matches exactly one cause. A handover is never `context-limit`, whatever compaction came before it. Compaction cuts flushed by a `close` capture keep `compaction` or `context-limit`, never `finish`. The cause reads only the boundary entry's own `compactMetadata`, so the same text inside a tool result, a user line or an assistant block changes no cause, and no `cut.class.*`, `cut.itemN.*` or `cut.readin*` figure on any existing fixture changes.
-- [ ] Takeover gate (`--capture takeover`), run in the successor:
+- [x] Takeover gate (`--capture takeover`), run in the successor:
   1. Its predecessor run is `coord-log.sh predecessor --session <run>`. Exit 1 (a fresh run, a restart, a reconcile reached again through `moved`) sends nothing and writes nothing.
   2. The predecessor's agent session is the last entry of the predecessor run's `record/meta.sessions` (read with `state-read.sh --meta`) that differs from the caller and matches the Claude session-id shape. A predecessor run with no `sessions` list (one opened before this step), or no such entry, sends nothing and writes nothing.
   3. The predecessor's transcript is `<id>.jsonl` under `$HOME/.claude/projects`, and the after file is the caller's own transcript. If either is missing, nothing is sent and nothing is written.
   4. `compute` runs with `--capture takeover --transcript <pred> --events <pred's koto-<pred>.state.jsonl> --after <caller's> --session <pred id> --successor <caller> --lineage <L>`, where `L` is the successor run's `record/meta.lineage`.
   5. A cut whose id is on the successor run's `telemetry/cuts-sent`, which holds the predecessor's ledger carried at the fence, isn't sent.
   6. Each sent id is appended, with its `cut.at`, to that one ledger. The gate writes nothing to the predecessor run, which koto would refuse.
-- [ ] Close gate (`--capture close`): compute runs over the caller's own transcript and the run's log, with `--lineage` from `record/meta.lineage`. It sends the pending compaction cuts and the finish and adds them to the run's ledger. So a compaction or a finish in a successor's session carries the first run's lineage.
-- [ ] Sent once:
+- [x] Close gate (`--capture close`): compute runs over the caller's own transcript and the run's log, with `--lineage` from `record/meta.lineage`. It sends the pending compaction cuts and the finish and adds them to the run's ledger. So a compaction or a finish in a successor's session carries the first run's lineage.
+- [x] Sent once:
   - **`reconcile_pass`:** ticking it again (a pending pass), or coming back through `wait`'s `moved` edge or `reconcile`'s exit-3 edge, sends nothing more and leaves the ledger byte-identical.
   - **`rotation_end`:** a second evaluation there, either a tick with no evidence or the `reasoning: written` submit, sends nothing more.
   - **Both close states:** a finish sent at `rotation_end` or `roadmap_close_step` is never sent again by a later pass of any capture.
-- [ ] On a fresh run, `reconcile_pass`'s gate sends nothing and writes no `telemetry/` key, so cases 1 to 4 of the existing engine test pass unchanged.
-- [ ] The step 1 fixture `one-compaction` is the only existing fixture whose boundary carries a trigger, and it's `auto`. Its `expected.ndjson` changes `cut.cause` from `compaction` to `context-limit` and nothing else, and so does every test that expects it: step 1's engine test case 1, which compares its record with that file, and the `one-compaction` case in `cut-capture_test.sh`. No other fixture's expected cause changes: `compaction`, `compaction-one-read`, `fresh-compaction`, `takeover-compaction`, `wait-ticks` and the thirteen `label-*` fixtures carry no trigger and stay `compaction`.
-- [ ] Step 2's Check asserts `cut.cause == "compaction"` on its five fixtures. None of their boundaries carries a trigger, so the assertion still holds and stays as written. A fixture with an `auto` boundary is never added to that loop; the trigger fixtures below carry their own cause checks.
-- [ ] `coordinate.compat.json`:
+- [x] On a fresh run, `reconcile_pass`'s gate sends nothing and writes no `telemetry/` key, so cases 1 to 4 of the existing engine test pass unchanged.
+- [x] The step 1 fixture `one-compaction` is the only existing fixture whose boundary carries a trigger, and it's `auto`. Its `expected.ndjson` changes `cut.cause` from `compaction` to `context-limit` and nothing else, and so does every test that expects it: step 1's engine test case 1, which compares its record with that file, and the `one-compaction` case in `cut-capture_test.sh`. No other fixture's expected cause changes: `compaction`, `compaction-one-read`, `fresh-compaction`, `takeover-compaction`, `wait-ticks` and the thirteen `label-*` fixtures carry no trigger and stay `compaction`.
+- [x] Step 2's Check asserts `cut.cause == "compaction"` on its five fixtures. None of their boundaries carries a trigger, so the assertion still holds and stays as written. A fixture with an `auto` boundary is never added to that loop; the trigger fixtures below carry their own cause checks.
+- [x] `coordinate.compat.json`:
   - The new gates change the template's structure, so `compat` rises from 4 to 5 and the new fingerprint is listed at 5.
   - The changed `cut-capture.sh`, `cut-breakdown.jq`, `cut-classes.tsv` and `coord-log.sh` give a new `gate_scripts` digest. `coordinate-open.sh` isn't in it.
   - `scripts/check-template-compat.sh` exits 0.
-- [ ] Running `compute` twice on each new fixture prints byte-identical output.
+- [x] Running `compute` twice on each new fixture prints byte-identical output.
 
 **Fixtures** (under `testdata/cuts/`). Each holds `transcript.jsonl`, `events.jsonl`, `expected.ndjson`, an `args` file (one `compute` flag or value per line, with paths relative to the fixture directory), and, where named, `after.jsonl`.
 
@@ -530,7 +534,9 @@ A reference page under skills/coordinate/references/ holds, beside the field tab
 
 ## Implementation Sequence
 
-The steps run in order in one pull request. Step 4 depends on step 3: both
+The steps run in order, in two pull requests. Steps 1 to 4 landed together
+in tsukumogami/shirabe#2276, and steps 5 to 7 are the next unit, built through
+`/work-on`. Step 4 depends on step 3: both
 edit `cut-capture.sh`, `cut-breakdown.jq` and `cut-classes.tsv`, and step
 3's labels are in every record step 4 expects. Step 5 needs step 4's cause
 order, step 6 wraps every capture path step 5 completes, and step 7 checks
