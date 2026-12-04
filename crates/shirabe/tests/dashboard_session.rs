@@ -241,6 +241,19 @@ fn a_successors_own_link_gives_the_dispatcher() {
     assert_eq!(d["recorded_at"], "2026-11-01T10:00:02Z");
 }
 
+/// The dispatcher: a session's dispatched-by link to itself still names it,
+/// as it did before the read walked the chain; only links to other members
+/// of the stretch are set aside.
+#[test]
+fn a_session_linked_to_itself_is_its_own_dispatcher() {
+    let store = Store::new(Variant::Local);
+    store.add_session(&Spec::worker(PRED).dispatched_by(PRED, "2026-11-01T09:00:02Z"));
+    let doc = ok_doc(&store, PRED);
+    let d = fact(&doc, "dispatcher");
+    assert_eq!(d["value"], PRED);
+    assert_eq!(d["recorded_at"], "2026-11-01T09:00:02Z");
+}
+
 /// The dispatcher: a successor whose only dispatched-by link names its
 /// predecessor keeps the predecessor's dispatcher, dated by the
 /// predecessor's log.

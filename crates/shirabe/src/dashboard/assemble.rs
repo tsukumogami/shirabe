@@ -272,13 +272,13 @@ fn pick_link(
 ///
 /// A session that continues another keeps the dispatcher of the work it
 /// continues, and a successor's own dispatched-by link can name its
-/// predecessor rather than a dispatcher (koto's origin read sets such a
-/// link aside the same way). So
-/// the read walks the session's stretch ([`StoreReader::holder_chain`])
-/// from the session back through older members, sets aside every link to a
-/// member of the stretch (the session itself among them), and the first
-/// member with a link left names the dispatcher. That member's log dates
-/// the link and its context holds the body.
+/// predecessor rather than a dispatcher. So the read walks the session's
+/// stretch ([`StoreReader::holder_chain`]) from the session back through
+/// older members, sets aside every link to another member of the stretch,
+/// and the first member with a link left names the dispatcher. That
+/// member's log dates the link and its context holds the body. A session's
+/// link to itself is kept, as before the walk: the document names it its
+/// own dispatcher.
 fn dispatcher_fact<R: StoreReader + ?Sized>(
     reader: &R,
     name: &SessionName,
@@ -287,8 +287,10 @@ fn dispatcher_fact<R: StoreReader + ?Sized>(
     let src = Source::ContextKey;
     let unreadable = |reason| (Fact::unreadable(reason, src), None);
     // Newest first. A chain that can't be read leaves the dispatcher
-    // unread: the walk failed on a member's log, so the closest reason is
-    // the log's. An unknown name (koto doesn't list the session, though its
+    // unread. The walk's error keeps no detail (WalkError carries only its
+    // category), and every chain read is a read of members' logs, so the
+    // reason given is the log's: it may name a log that parsed when the
+    // fault was elsewhere in the walk. An unknown name (koto doesn't list the session, though its
     // log was just read) leaves the session on its own.
     let chain = match reader.holder_chain(name) {
         Ok(chain) => chain,
@@ -307,7 +309,10 @@ fn dispatcher_fact<R: StoreReader + ?Sized>(
         };
         let peers: Vec<String> = peers
             .into_iter()
-            .filter(|p| p != name.as_str() && !chain.iter().any(|m| m.as_str() == p))
+            .filter(|p| {
+                (member == name && p == name.as_str())
+                    || !chain.iter().any(|m| m.as_str() == p)
+            })
             .collect();
         if peers.is_empty() {
             continue;

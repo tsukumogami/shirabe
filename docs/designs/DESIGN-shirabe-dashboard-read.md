@@ -1025,7 +1025,10 @@ a walk opens goes through the crate's in-store opener, which opens with
 file within its size cap, so a FIFO or a device is refused without
 blocking, and then checks that the opened path resolves inside the store
 root. A template is opened only from koto's template cache or the
-session's own content-hashed copy, and a path holding `..` is refused.
+session's own content-hashed copy, through that same in-store opener with
+the cache or the sessions directory as its root, and a path holding `..`
+is refused. The crate's separate template mode, which follows a symlink
+because `--template` may name one, isn't used by any walk.
 Every directory on the way to a listing is checked without following a
 symlink, so a symlinked session directory, area or records directory
 reads as unreadable or as no area, and the name listing skips symlinked
