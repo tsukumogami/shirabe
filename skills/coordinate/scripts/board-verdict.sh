@@ -43,8 +43,9 @@
 #      failed after its retries or failed at once leaves the run unread
 #      (shirabe#2526): the read goes on, the run's jobs are absent, and it
 #      is a jobs-unread reason. Nobody read its jobs, so no later run can
-#      answer for them: an unread run is never superseded, unless it
-#      completed cancelled and a later run replaced it (below). A listing that
+#      answer for them. A run a later run replaced (below) is still named
+#      jobs-unread when its listing went unread, since without the listing
+#      its check runs can't be told apart from the head's. A listing that
 #      answered but doesn't parse is still read-failed. For each job that
 #      never ran (below), at
 #      most ten, its check run's annotations (repos/R/check-runs/<job>/
@@ -142,7 +143,9 @@
 # every job of it, whatever names the later run's jobs have, `by` the latest
 # such run (shirabe#2526). A run whose listing was left unread is not one
 # with no job read: its jobs are unknown, so it is superseded only by that
-# cancelled-run rule, and otherwise stays, its jobs-unread reason with it.
+# cancelled-run rule, and otherwise stays. Replaced or not, it keeps its
+# jobs-unread reason: without the listing, its check runs can't be told
+# apart from the head's.
 # A superseded job's check run (its id is the job's) drops from the required
 # set's contexts too, and a run whose only red jobs are superseded or never
 # ran isn't a run-conclusion. Different workflows, or the same workflow on
@@ -160,7 +163,7 @@
 # skipped included); read-failed, required-set-unreadable, deadline,
 # jobs-unread (error); required-unreadable (error, after unverified and
 # pending). board-empty's "every job at the head was skipped" is said only
-# when no run is unread (a replaced cancelled run aside).
+# when no run is unread.
 # `notes` never changes the verdict: a change under .github/workflows/ or
 # .github/actions/ is named there, because holding such a pull request would
 # be a permission rule of the skill's own; so is a steps-unlisted job.
@@ -205,8 +208,8 @@ TMPD=$(mktemp -d "${TMPDIR:-/tmp}/board-verdict.XXXXXX") || exit 1
 trap 'rm -rf "$TMPD"' EXIT
 : > "$TMPD/reasons.jsonl"
 # The runs whose jobs listing was left unread: {code: "jobs-unread", run,
-# name, detail}, one per line, judged (and dropped only when a later run
-# replaced the cancelled run) below.
+# name, detail}, one per line, each an error, replaced run or not, judged
+# below.
 : > "$TMPD/unread.jsonl"
 STOPPED=
 
@@ -277,10 +280,9 @@ slurp1($snap) as $s | slurp1($runs) as $runs0 | slurp1($jobs) as $jobs0
 | (if $runs0 == null then null else [ $runs0[] | select(.id as $i | $sruns | index($i) | not) ] end) as $runs
 | (if $jobs0 == null then null else ($jobs0 | with_entries(select((.key | tonumber) as $k | $sruns | index($k) | not)
      | .value |= map(select(.id as $i | $sjobs | index($i) | not)))) end) as $jobs
-# the runs left unread, less the cancelled ones a later run replaced (their
-# read doesn't matter); every other unread run stays an error
-| ($sup.replaced // []) as $replaced
-| [ $unread[] | select(.run as $i | $replaced | index($i) | not) ] as $UR
+# every run left unread is an error, a replaced cancelled run too: without its
+# listing its check runs can't be told from the head's
+| [ $unread[] ] as $UR
 # jobs that never ran, and the runs whose every red job is one of them or was
 # superseded: no run-conclusion for those
 | [ ($jobs // {}) | to_entries[] | .key as $rid | .value[] | . + {run: ($rid | tonumber)} | select(not_run) ] as $NR
@@ -675,9 +677,9 @@ done
 mv "$TMPD/jobs.acc" "$TMPD/jobs.json"
 # Supersession, worked out once from the runs and the jobs read (the header
 # has the rule): {runs: [whole runs], jobs: [every superseded job, those of
-# whole runs included], list: [the superseded entries], replaced: [the
-# cancelled runs a later run replaced]}, read by the judgement and by the
-# Actions jobs as checks. Its third input is the ids of the runs left unread.
+# whole runs included], list: [the superseded entries]}, read by the
+# judgement and by the Actions jobs as checks. Its third input is the ids of
+# the runs left unread.
 read -r -d '' SUPERSEDE <<'JQ'
 def ran: .status == "completed" and .conclusion != "skipped" and (not_run | not);
 .[0] as $R | .[1] as $J | .[2] as $U
@@ -692,7 +694,7 @@ def ran: .status == "completed" and .conclusion != "skipped" and (not_run | not)
     # every job of it goes, by the latest such run.
     | if $r.conclusion == "cancelled" and ($done | length) > 0 then
         ($done | max_by([.created_at, .id]) | .id) as $b
-        | {run: $r.id, name: $r.name, by: $b, jobs: [ $mine[] | {job: .id, name, by: $b} ], whole: true, replaced: true}
+        | {run: $r.id, name: $r.name, by: $b, jobs: [ $mine[] | {job: .id, name, by: $b} ], whole: true}
       # An unread run has jobs nobody read: no later job answers for them.
       elif ($U | index($r.id)) != null then empty
       else
@@ -705,8 +707,7 @@ def ran: .status == "completed" and .conclusion != "skipped" and (not_run | not)
       end ] as $s
 | {runs: [ $s[] | select(.whole) | .run ],
    jobs: [ $s[] | .jobs[].job ],
-   list: [ $s[] | if .whole then {run, name, by} else (.run as $r | .jobs[] | {run: $r, job, name, by}) end ],
-   replaced: [ $s[] | select(.replaced == true) | .run ]}
+   list: [ $s[] | if .whole then {run, name, by} else (.run as $r | .jobs[] | {run: $r, job, name, by}) end ]}
 JQ
 jq -sc '[ .[].run ]' "$TMPD/unread.jsonl" > "$TMPD/unread.ids" || { reason read-failed "the runs left unread"; emit; }
 if ! jq -sc "$NOT_RUN_DEF
