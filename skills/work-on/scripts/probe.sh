@@ -307,31 +307,67 @@ cmd_far_text() {
 # /dev/null, stdout to <out-file> and stderr discarded, and returns its exit
 # status, or 124 when it ran past the limit (it is then killed). The watchdog
 # holds none of the caller's streams, so it can't keep a reader waiting.
+#
+# The watchdog never runs the caller's EXIT trap. A subshell bash has just
+# forked still holds the parent's traps until it runs its first command, and a
+# TERM that lands then runs them in the subshell: leak-pr's trap, which
+# removes its temporary directory, removed it while leak-pr still read from
+# it, and the gate held the run with exit 2 (#1925). So the watchdog drops the
+# EXIT trap first and then leaves a ready mark, and the TERM that stops it
+# waits for that mark. The wait spins on builtins for the moment a fork takes,
+# then polls 0.01s apart, and gives up after about a second or as soon as the
+# watchdog is gone, so it can't hold the call. The command itself is TERMed
+# only past the limit, long after any subshell of it has dropped the trap.
 with_limit() {
-    local secs=$1 out=$2 pid wd rc mark
+    local secs=$1 out=$2 pid wd rc mark tries=0
     shift 2
     mark="$out.limit"
-    rm -f "$mark"
+    rm -f "$mark" "$mark.ready"
     "$@" </dev/null >"$out" 2>/dev/null &
     pid=$!
     (
+        # Order matters: both traps go in before the mark, since the mark is what lets the TERM through.
+        # The watchdog's own TERM trap stops its sleep, which runs in the background so the trap can
+        # run at once: a foreground sleep would outlive the TERM, one stray sleep per call. A TERM that
+        # lands before `sp` is set only records the stop, and wd_nap acts on it after the fork. The
+        # sleep gets KILL, since until it execs it would run this TERM trap and drop a TERM.
+        trap - EXIT
+        sp="" stop=""
+        trap 'trap "" TERM; stop=1; if [ -n "$sp" ]; then kill -KILL "$sp" 2>/dev/null; wait "$sp" 2>/dev/null; exit 0; fi' TERM
+        wd_nap() {
+            sleep 1 &
+            sp=$!
+            if [ -n "$stop" ]; then kill -KILL "$sp" 2>/dev/null; wait "$sp" 2>/dev/null; exit 0; fi
+            wait "$sp" 2>/dev/null
+            sp=""
+        }
+        : >"$mark.ready"
         i=0
         while [ $i -lt "$secs" ]; do
-            sleep 1
+            wd_nap
             kill -0 "$pid" 2>/dev/null || exit 0
             i=$((i + 1))
         done
         : >"$mark"
         kill -TERM "$pid" 2>/dev/null
-        sleep 1
+        wd_nap
         kill -KILL "$pid" 2>/dev/null
         exit 0
     ) </dev/null >/dev/null 2>&1 &
     wd=$!
     wait "$pid" 2>/dev/null
     rc=$?
+    while [ ! -e "$mark.ready" ] && [ $tries -lt 1000 ] && kill -0 "$wd" 2>/dev/null; do
+        tries=$((tries + 1))
+    done
+    tries=0
+    while [ ! -e "$mark.ready" ] && [ $tries -lt 100 ] && kill -0 "$wd" 2>/dev/null; do
+        sleep 0.01 2>/dev/null || sleep 1
+        tries=$((tries + 1))
+    done
     kill "$wd" 2>/dev/null
     wait "$wd" 2>/dev/null
+    rm -f "$mark.ready"
     # The watchdog leaves its mark only when the command ran past the limit.
     if [ -e "$mark" ]; then
         rm -f "$mark"
