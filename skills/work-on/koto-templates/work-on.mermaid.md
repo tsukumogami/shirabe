@@ -271,6 +271,7 @@ stateDiagram-v2
     verification_plan --> verification_deferred : gates.verification_route_plan.exit_code: 3
     verification_plan --> verification_deferred : gates.verification_route_plan.exit_code: 2
     verification_plan --> verification_deferred : gates.verification_route_plan.exit_code: -1
+    verification_plan --> done_blocked : gates.verification_route_plan.exit_code: 5, plan_status: blocked
     waiting_record --> done_waiting : gates.question_recorded.exit_code: 0
     waiting_record --> decide_first : gates.question_recorded.exit_code: 1
     done --> [*]
