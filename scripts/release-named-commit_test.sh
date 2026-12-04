@@ -147,6 +147,11 @@ eval_expr() {
         inputs.commit) RESULT="$IN_COMMIT" ;;
         inputs.dry-run) RESULT="$IN_DRY" ;;
         inputs.dev-suffix) RESULT="$IN_SUFFIX" ;;
+        # An empty list: the required-checks gate warns and skips, so these
+        # cases run the release steps around it as before.
+        inputs.required-checks) RESULT="" ;;
+        job.workflow_repository) RESULT="tsukumogami/shirabe" ;;
+        job.workflow_sha) RESULT="0000000000000000000000000000000000000000" ;;
         github.repository) RESULT="$REPO" ;;
         github.token) RESULT="fake-github-token" ;;
         secrets.token) RESULT="" ;;
