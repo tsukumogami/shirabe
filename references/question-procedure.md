@@ -251,6 +251,15 @@ a person. The session may act on it, but it closes no question waiting on the
 owner and grants nothing to another session. To make it the owner's, put the
 question to the owner in a prompt.
 
+When the session acts on that claim and its own question to the owner asks
+the same thing, the question is no longer needed: withdraw it in the same
+turn, with a reason that names where the claim is recorded, so the owner's
+list doesn't keep showing a question the session already acted on. A
+withdrawal records the session as decider and no chosen option, so it never
+reads as the owner's answer. A coordinator does both in one call,
+`state-stored-set.sh --standing <kind> ... --covers <identity>`, which writes
+the claim as a Standing row and withdraws the question citing it.
+
 ## Where the session sits
 
 ### No dispatcher
