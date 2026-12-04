@@ -315,11 +315,143 @@ can't be named as not read. That limit is stated under Consequences.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+koto keeps the fleet's tree in the shared bucket as pointers each child writes
+under its dispatcher, and serves every scoped read from one bounded walk down
+those pointers. The launchers in niwa and shirabe set every session's dispatcher
+correctly when it starts. Questions keep their whole life on koto's decision
+record as events, including carrying, moot, settled-on-intent and verified
+answers from another machine. shirabe's question commands call one koto read and
+render what it returns, with no tree logic of their own.
+
+### Components
+
+- **koto: children pointers.** On anchor creation and on adopt, handover and
+  correction, the child writes `<dispatcher>/ctx/koto/dispatched/<child>` with
+  `{v, holder_session_id, machine, at}`; an owed mark and an ensure step on the
+  child's next command repair a failed write. A dispatcher-side `expected`
+  pointer is written when the dispatcher's machine takes part in a launch or
+  adoption.
+- **koto: the walk.** One function replaces the local `origin::below` scan and the
+  local enumerations behind `decisions open --at`, `open --person`, `hierarchy`
+  and `reports`. It walks down from a position, verifies each pointer against the
+  child's own `dispatched-by` link, reads held workflows' decision areas and answer
+  entries, and returns `{items, unread[]}` within a 3-second request timeout, a
+  10-second subtree deadline and a 20-second listing deadline.
+- **koto: question events.** New event kinds on the decision record: `carried`,
+  `moot`, `settled-on-intent`, and a `key` and `links-to` on raise; `answer`
+  gains a verification block; answering at a session other than the raiser
+  writes an `aimed-from/` hint under the raiser.
+- **koto: bounded writes.** `answer`, `settle`, `withdraw` and the lifecycle
+  commands read only the question's record and the chains of the raiser, the
+  addressee and the closer.
+- **niwa: launch.** `niwa dispatch` passes `KOTO_DISPATCHER_PREFIX` beside
+  `KOTO_DISPATCHER_ANCHOR` and checks the child's koto version; `niwa retask`,
+  `niwa resume` and any copy in place of a session restore the dispatcher from
+  the per-dispatch launch record instead of the caller's environment.
+- **shirabe: successor launch and adoption.** The coordinate skill's handover and
+  `dispatch-worker.sh --successor` set the successor's dispatcher to the
+  predecessor's recorded dispatcher; a new adoption command writes `adopted-by`.
+- **shirabe: question commands.** `pending`, `render --person owner` and the
+  coordinate skill's report call koto's combined read and render items and unread
+  machines; `raise` checks the key; `answer` verifies across machines;
+  `withdraw --moot`, `settle --on-intent` and the retire and replacement steps
+  write the lifecycle events.
+
+### Key Interfaces
+
+- `koto decisions open --person owner --at <position> --format v1` returns
+  `{v, items: [{identity, question, raised_by, machine, age_seconds,
+  waiting_on, kind, raiser_ended, key, links}], unread: [{machine, part,
+  reason}]}`. An unread part is never empty.
+- Pointer body under `dispatched/`: `{v, holder_session_id, machine, at}`;
+  `expected` pointer: `{v, state: "expected", machine, at}`.
+- Event shapes on the decision record: `carried {from, to, reason}`, `moot
+  {reason, superseded_by?}`, `settled-on-intent {words, at, relayed_by,
+  source_link}`, raise `{..., key, links_to?}`, answer `{..., verification:
+  {machine, harness_session, call, content_digest}}`.
+- Environment at launch: `KOTO_DISPATCHER_ANCHOR`, `KOTO_DISPATCHER_PREFIX`,
+  set by niwa and shirabe's launchers from the dispatcher (or, on handover, from
+  the predecessor's recorded dispatcher; on restart, from niwa's launch record).
+
+### Data Flow
+
+A worker started by a manager on machine 2 writes its `dispatched/` pointer
+under the manager's anchor on its first command. When it raises an owner
+question, the raise event syncs with its decision record. The owner at the top
+coordinator on machine 1 asks for pending questions: shirabe calls the combined
+read; koto walks down from the coordinator through the pointers, reading each
+member's decision areas, and returns the question with machine 2, its age and the
+session waiting. The owner picks an answer in the rendered prompt; `answer`
+verifies the pick against machine 1's harness record, writes the answer event with
+its verification block and an `aimed-from/` hint under the worker, and the worker
+reads the answer on its next read. When the worker's lane hands over, the
+successor's launch names the lane's manager as its dispatcher; when the worker is
+retired, its still-open questions get `carried` events to the manager.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+The prerequisite fixes already in flight on their own issues land first, as
+they are.
+
+### Phase 1: The tree in the bucket (koto)
+
+Children pointers with owed and ensure handling, the `expected` pointer, the
+bounded walk returning `{items, unread[]}`, and the combined
+`--person owner --at` read on it. The local scans are replaced. Raise and pass-up
+refuse while a pointer is owed.
+
+Deliverables:
+- koto: pointer write, ensure step, walk, combined read, with cases on two
+  scratch homes sharing one bucket.
+
+### Phase 2: Correct placement at launch (niwa, shirabe)
+
+niwa passes the dispatcher prefix, checks the koto version, and restores the
+dispatcher from its launch record on retask, resume and copies; shirabe's
+successor launch names the predecessor's dispatcher; the start-hook correction
+writes an old/new entry; the adoption link and command.
+
+Deliverables:
+- niwa: dispatch and retask changes, version check.
+- shirabe: successor launch, adoption command.
+- koto: `adopted-by` read as a dispatch edge, correction entry.
+
+### Phase 3: Question lifecycle events (koto, shirabe)
+
+`carried`, `moot`, `settled-on-intent`, the raise key and `links-to`, retire and
+replacement steps that carry open questions, and bounded answer, settle and
+withdraw.
+
+Deliverables:
+- koto: event kinds and bounded writes.
+- shirabe: `raise --key`, `withdraw --moot`, `settle --on-intent`, retire and
+  replacement steps.
+
+### Phase 4: Answers across machines (koto, shirabe)
+
+The verification block on answer events, the `aimed-from/` hint, and the
+ancestor answer-area read in the listing.
+
+Deliverables:
+- koto: verification block, `aimed-from/`.
+- shirabe: `answer` across machines and in attached background sessions.
+
+### Phase 5: shirabe on the new read
+
+`pending`, `render --person owner` and the coordinate report call the combined
+read and render items and unread machines; shirabe's own descent walk is
+removed.
+
+Deliverables:
+- shirabe: question commands and coordinate report, with the PRD's acceptance
+  cases.
+
+### Phase 6: Live proof
+
+Releases installed on both machines, the five seeded questions, and the owner's
+check at the top coordinator, a manager and a worker (R17).
 
 ## Security Considerations
 
@@ -327,4 +459,34 @@ Not written yet: a later /design phase replaces this line.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- One tree for the listing, routing, reports and gates, so a fix in one reader
+  can't leave another on the old tree.
+- Scope crosses machines by default for every session on a current release.
+- Handovers, restarts, copies and adoptions keep each session's place without any
+  step an agent has to remember.
+- A question's whole life is on the record every machine reads, so no one asks the
+  owner twice, and an answer picked anywhere counts.
+
+### Negative
+
+- About seven read rounds per listing at depth four, against two for a snapshot.
+- A coordinator's tree grows with finished children, which the walk must visit
+  because their questions stay open.
+- A machine running only an older koto, started from its own shell with nothing
+  done on the dispatcher's side, can't be named as not read; no design that
+  avoids scanning the store can name it.
+- Work spans three repositories with a strict order, so the feature lands only
+  when all of it ships.
+- Each remote answer adds one cross-prefix write.
+
+### Mitigations
+
+- The walk's deadlines name slow branches rather than wait on them; if branches
+  are named under normal latency, question summaries in pointer bodies and a
+  cached member set re-checked in one round are prepared remedies.
+- niwa's koto version check at dispatch keeps new launches off older versions,
+  shrinking the unnamed case to sessions started by hand on an old machine.
+- The phases ship in order, each usable on its own: the tree and the read first,
+  so the listing improves before the lifecycle work lands.
