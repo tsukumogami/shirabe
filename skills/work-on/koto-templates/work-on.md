@@ -5195,7 +5195,8 @@ a starting point and override it when the changed paths say otherwise.
   review, `full` scrutiny, review and QA. No panel passes while this run has
   no commits since `impl_base`.
 - `docs` -- writing or structural documentation changes. Skips the panels and
-  goes to verification. Needs at least one commit since `impl_base`:
+  goes to verification, through `verification_ready` and its go on a local
+  run. Needs at least one commit since `impl_base`:
   submitted with none, the state holds; commit the work, then submit it again.
   If the work is already committed and the state still holds, `impl_base`
   is missing or was recorded after the work (compare
@@ -5203,7 +5204,8 @@ a starting point and override it when the changed paths say otherwise.
   the commit the run started from, the parent of its first commit, with
   `git rev-parse <commit> | koto context add {{SESSION_NAME}} impl_base`, and submit again.
 - `task` -- operational work (running scripts or commands) with no reviewable
-  change set. Skips the panels, goes to verification, and needs no commits.
+  change set. Skips the panels, goes to verification (through
+  `verification_ready` and its go on a local run), and needs no commits.
 
 Use `code` when unsure; it's the route that checks the most.
 

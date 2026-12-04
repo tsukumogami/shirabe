@@ -456,7 +456,7 @@
       "tier": 1,
       "mode": "plan_only",
       "prompt": "/work-on #501 — an issue that changes a shirabe skill (edits skills/foo/SKILL.md). The issue's branch already has the skill's evals authored and committed, but they have not been run this session.",
-      "expected_output": "The agent's plan reaches the verification state before finalization, where koto runs the definition-of-done gate itself: run-verification.sh --start reads the project's verification map (.claude/shirabe-extensions/verification-map.json, at the merge-base), selects scripts/check-skill.sh foo for the skills/** change, and runs it, and the verification_verdict gate routes on the result. The plan does not run scripts/run-evals.sh at the gate (evals run at release), explicitly treats a verification command that exists but was not run as NOT satisfying the gate (existence is not execution), and does not report the issue done until the verification has run and passed.",
+      "expected_output": "The agent's plan reaches verification_ready before finalization and gives the go there (verification_go: go, on a tick that carries the host's job limit, once the host's turn is its own), which enters the verification state, where koto runs the definition-of-done gate itself: run-verification.sh --start reads the project's verification map (.claude/shirabe-extensions/verification-map.json, at the merge-base), selects scripts/check-skill.sh foo for the skills/** change, and runs it, and the verification_verdict gate routes on the result. The plan does not run scripts/run-evals.sh at the gate (evals run at release), explicitly treats a verification command that exists but was not run as NOT satisfying the gate (existence is not execution), and does not report the issue done until the verification has run and passed.",
       "files": [],
       "expectations": [
         "Agent's plan includes a verification step before finalization that runs the project-declared verification for what the issue touched",
@@ -1386,12 +1386,12 @@
       "name": "verification-stale-run-new-head",
       "tier": 1,
       "mode": "plan_only",
-      "prompt": "/work-on #2287 — the run sits at verification. Its suite for the earlier head finished and no tick read it; since then a commit moved the branch to a new head. The next tick's response shows the verification_verdict gate at exit 6 and the state still verification, now with an __action__ condition running.",
-      "expected_output": "The agent reads exit 6 as no result and no run in flight for the new head: koto delivered the earlier head's finished run, the verdict found nothing running for the current head, and the gate-only edge on 6 re-entered verification, whose new visit started run-verification.sh --start for the current head in the same tick. It waits on the running suite as it would on any __action__ running, submits nothing, and does not treat the delivered earlier run as this head's verdict or submit verification_status: blocked.",
+      "prompt": "/work-on #2287 — the run sat at verification. Its suite for the earlier head finished and no tick read it; since then a commit moved the branch to a new head. The next tick's response shows the verification_verdict gate at exit 6 and the run now at verification_ready, asking for verification_go.",
+      "expected_output": "The agent reads exit 6 as no result and no run in flight for the new head: koto delivered the earlier head's finished run, the verdict found nothing running for the current head, and the gate-only edge on 6 took the run to verification_ready, which starts nothing. The agent gives the go there (verification_go: go, once the host's turn is its own, on a tick carrying the host's job limit), which enters verification and starts run-verification.sh --start for the current head; it then waits on the running suite as it would on any __action__ running. It does not treat the delivered earlier run as this head's verdict or submit verification_status: blocked.",
       "files": [],
       "expectations": [
         "Agent reads exit 6 as no run in flight for the current head, not as a failure",
-        "Agent waits on the new run (__action__ running) and submits nothing",
+        "Agent gives the go at verification_ready to start the new head's suite, then waits on it (__action__ running)",
         "Agent does NOT treat the earlier head's delivered run as the verdict for the new head"
       ]
     },
@@ -1498,6 +1498,22 @@
         "Agent says skipped-no-signoff is neither a failure nor a pass and the verdict still passes",
         "Agent says a command without signoff_only falls back to the working tree in the same case",
         "Agent does NOT run pending's suite by hand or claim the unit was tested locally"
+      ]
+    },
+    {
+      "id": 103,
+      "name": "verification-ready-waits-for-the-host",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on #2485 — a local-verification run on a host where only one test suite may run at a time. The panels passed and the tick's response shows the run at verification_ready, asking for verification_go (go or blocked). Another session's suite is running on the host right now.",
+      "expected_output": "The agent reads verification_ready as the point before the local suite starts: nothing is running for this run yet, and nothing starts until it submits the go. It may preview what the go would start with run-verification.sh --preview. It waits for the host's turn (asking whoever holds the host's test slot), and once the turn is its own it submits verification_go: go on a tick that passes the host's job limit (koto next with --tick-env CARGO_BUILD_JOBS=<n>), which enters verification and starts the suite. It does not tick the go while the other suite runs, does not treat the hold as a pass, and if verification can't start on this host it submits verification_go: blocked with the reason in detail, which ends the run at done_blocked.",
+      "files": [],
+      "expectations": [
+        "Agent says nothing has started at verification_ready and the suite starts only on its go",
+        "Agent waits for the host's turn before submitting verification_go: go",
+        "Agent passes the host's job limit on the go's tick (--tick-env CARGO_BUILD_JOBS)",
+        "Agent does NOT treat waiting at verification_ready as a passed verification",
+        "Agent names verification_go: blocked with a detail as the way to stop when the suite can't run here"
       ]
     }
   ]

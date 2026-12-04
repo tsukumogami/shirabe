@@ -61,7 +61,7 @@ If `--record` fails, fix it and run it again before submitting anything; if it c
 
 Then tick koto with nothing submitted. The `qa_verdict` gate reads the ledger (`panel-scope.sh --verdict qa`) and decides, as at scrutiny:
 
-- Exit 0, every run recorded and no failed scenario unclosed: koto advances to `verification`. Optionally write `qa_results.json` first, as the round's summary for a reader; no gate reads it.
+- Exit 0, every run recorded and no failed scenario unclosed: koto advances toward verification: a local run stops at `verification_ready` for its go. Optionally write `qa_results.json` first, as the round's summary for a reader; no gate reads it.
 - Exit 1, a failed scenario is unclosed: the gate prints one finding per unclosed failed scenario, under the active rule it cites or under `panel/open-finding`. Submit `qa_outcome: blocking_retry` via the Retry Loop below, once the retry budget in the state's directive grants it (otherwise escalate). That routes to `implementation`, where the coder agent fixes the failing scenarios; the run then walks forward through `scrutiny` and `review` before re-entering this phase. It does not self-loop, which is why the retry clears those two panels' summaries as well as this one's.
 - Exit 2, the round isn't recorded or the ledger can't be read: record the round and tick again.
 
