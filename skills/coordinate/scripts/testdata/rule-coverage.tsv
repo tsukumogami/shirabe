@@ -312,6 +312,7 @@ S71	skills/coordinate/koto-templates/coordinate.md	land	which the director confi
 S72	skills/coordinate/koto-templates/coordinate.md	start	read its Roles list for the role your record holds
 S73	skills/coordinate/koto-templates/coordinate.md	start	mean one thing each: coordinator, manager,
 S74	skills/coordinate/references/brief-template.md	-	reads its duties from the skill's Roles list
-S75	skills/coordinate/SKILL.md	-	**Manager**
-S76	skills/coordinate/SKILL.md	-	**Director**
+S75	skills/coordinate/SKILL.md	-	- **Manager**: a coordinator that runs one lane
+S76	skills/coordinate/SKILL.md	-	- **Director**: a coordinator that dispatches managers
 S77	skills/coordinate/SKILL.md	-	**Workspace manager**: the tool that dispatches
+S78	skills/coordinate/SKILL.md	-	- **Coordinator**: the session running this skill
