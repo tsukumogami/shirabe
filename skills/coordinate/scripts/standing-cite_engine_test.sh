@@ -678,6 +678,10 @@ BASE=$(git -C "$REPO_ROOT" rev-parse --verify -q origin/main 2>/dev/null) || BAS
 if [ -n "$BASE" ]; then
     git -C "$REPO_ROOT" show "$BASE:skills/coordinate/koto-templates/coordinate.compat.json" > "$T/base.compat.json" 2> "$T/base.err" \
         || needf "the base's coordinate.compat.json can't be read: $(cat "$T/base.err")"
+    # A change may raise compat (a structure change must), never lower it.
+    jq -e --slurpfile b "$T/base.compat.json" '.compat >= $b[0].compat' \
+        "$REPO_ROOT/skills/coordinate/koto-templates/coordinate.compat.json" > /dev/null 2>&1 \
+        || needf "compat is below the base's: base $(jq -c .compat "$T/base.compat.json" 2>&1), head $(jq -c .compat "$REPO_ROOT/skills/coordinate/koto-templates/coordinate.compat.json" 2>&1)"
     (cd "$REPO_ROOT" && bash scripts/check-template-compat.sh --template skills/coordinate/koto-templates/coordinate.md \
         --base-table "$T/base.compat.json") > "$T/compat.out" 2>&1 || needf "scripts/check-template-compat.sh: $(cat "$T/compat.out")"
 else
@@ -685,7 +689,7 @@ else
     (cd "$REPO_ROOT" && bash scripts/check-template-compat.sh --template skills/coordinate/koto-templates/coordinate.md) > "$T/compat.out" 2>&1 \
         || needf "scripts/check-template-compat.sh: $(cat "$T/compat.out")"
 fi
-crit "11. scripts/check-template-compat.sh passes against the base branch's coordinate.compat.json"
+crit "11. scripts/check-template-compat.sh passes against the base branch's coordinate.compat.json, compat no lower than the base's"
 
 report
 done_tests standing-cite-engine
