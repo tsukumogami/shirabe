@@ -2483,8 +2483,9 @@ states:
     #   blocked           stop at done_blocked
     # The route gate can be 1 at exit 5 (the result held at 5 while something
     # else closed the route, such as a commit to a closing path since the
-    # verdict read), and then hosted_of_record is refused. A refused route,
-    # and a record or read that fails later, returns the run here: the
+    # verdict read), and then hosted_of_record is refused and the state holds.
+    # A record or read that fails later returns the run here, through
+    # verification_ready and the go: the
     # launcher reuses the stored result for this head and merge-base, so the
     # verdict holds at 5 again and nothing re-runs.
     #
@@ -5514,10 +5515,11 @@ and the run stays in this state:
   run is in its queue (`output.position`, and `output.holders` for who holds it).
   The suite has not started. Nothing you do moves the queue: don't run the
   verification commands yourself, don't submit `blocked`, and don't rewind. Tick
-  again with `koto next {{SESSION_NAME}} --no-cleanup` after
-  `output.retry_after_secs` seconds, and keep ticking at about that pace, since a
-  free slot is kept for the first waiter for a limited time only. `koto pool status`
-  shows the holders and the queue.
+  again with `koto next {{SESSION_NAME}} --no-cleanup --tick-env CARGO_BUILD_JOBS=<n>`
+  (the job limit only where the host sets one: the queued suite starts on one of
+  these ticks) after `output.retry_after_secs` seconds, and keep ticking at about
+  that pace, since a free slot is kept for the first waiter for a limited time
+  only. `koto pool status` shows the holders and the queue.
 - **`__action__`, status `running`**: this run has its slot and its suite is
   running. Wait for it in one call, then tick again:
   `"{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --hold --session "{{SESSION_NAME}}" --at-most 480`.
@@ -5566,7 +5568,8 @@ The first tick after the suite ends reads the verdict:
   count is per head and clears only when a supervisor launches or the head needs
   none (its result stands, or a live run holds it). Find the cause in
   the action's output. A commit that fixes it gives a new head, whose count starts
-  at 0, and the next tick tries again; otherwise submit
+  at 0, and the next tick tries again, so take the host's turn before that tick;
+  otherwise submit
   `verification_status: blocked` with the reason in `detail`, and the run ends at
   `done_blocked`.
 - **exit 75**: no result for this head yet, its run in flight. The gate is pending: koto re-checks it
@@ -5581,7 +5584,8 @@ The first tick after the suite ends reads the verdict:
   command ran (a memory guard or a person killed it, or it could not run). The state
   holds, and nothing is recorded. A stopped supervisor is not a failure of the change,
   so don't read it as one: the message on stderr names the result file. To run the
-  suite again, move that file aside and tick; the launcher starts a fresh run. To
+  suite again, take the host's turn, then move that file aside and tick; the
+  launcher starts a fresh run. To
   stop instead, submit `verification_status: blocked` with the reason in `detail`.
   Ticking again without moving it holds again and starts nothing.
 - **exit -1**: koto killed the check at its own per-run timeout or could not start
@@ -5656,11 +5660,11 @@ check could not finish locally (for example, the host was loaded and the suites
 it reached all passed). Leave out session names, paths on this machine and
 anything you wouldn't post.
 
-A refused route, or a record or a hosted read that fails later, brings the run
-back here, through `verification_ready` and your go. At the same head and merge-base the launcher reuses the stored result
-and starts nothing, so the verdict holds at 5 again and the same values are
-offered. Any commit after the route is taken voids it: the new head verifies
-afresh.
+A refused route holds here. A record or a hosted read that fails later brings
+the run back here, through `verification_ready` and your go. At the same head and
+merge-base the launcher reuses the stored result and starts nothing, so the
+verdict holds at 5 again and the same values are offered. Any commit after the
+route is taken voids it: the new head verifies afresh.
 
 Evidence schema (only when the run can't settle, or at the timed-out hold):
 - `verification_status`: `blocked` (at exit 7, 75, 2 or -1), or at exit 5
