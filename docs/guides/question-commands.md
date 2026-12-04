@@ -101,6 +101,13 @@ answers; the person isn't asked again. What the retry needs is in it:
   `--what` as given, also as fields. With `--in` in it, any process can run it
   (`retry_from: any`).
 
+A `settle` error also carries `retry_likely_to_help`. It is `false` when the
+read stopped inside the walk of the question's chains (see `settle` below):
+the error then carries `walk`, with `stopped_on` (the session whose origin was
+being read), `walked` (the origins read), `left` (the chains still to walk)
+and `chains`, and the message says a retry walks the same chains and is
+unlikely to finish until the chain changes. Any other stop is `true`.
+
 A write that itself runs past its bound still exits 6: whether it landed isn't
 known, so it's never called owed. Read the question's history before trying
 again. A caller treats exit 10 as owed, never as done, and tells the person
@@ -706,16 +713,26 @@ Second, the question's history is read for a ground that reserves it for the
 owner (`contradicts-answer`, `changes-scope`, `outward-facing` or
 `reserved-step`). Each attempt tied to the question that koto lists in effect,
 and each pass-up it counts, recorded by the settling session or by a session
-dispatched below it, is read with `koto decisions show`, and a `ground: <g>`
-part in its reason refuses the settle with field `ground`, the ground and the
-entry that recorded it: the question goes up with `shirabe question pass-up`,
-or, when the person has ruled it moot, the session closes it with the command
-the refusal names in `moot_command` (below).
-`outside-scope` reserves nothing. The limit: only a ground someone recorded
-can be found. A question whose attempt and pass-ups name no ground, or one
-whose ground was recorded only by a session above the settling one, is
-settled as koto allows, and nothing checks that the matter wasn't the
-owner's.
+below it on the question's own chains, is read with `koto decisions show`, and
+a `ground: <g>` part in its reason refuses the settle with field `ground`, the
+ground and the entry that recorded it: the question goes up with `shirabe
+question pass-up`, or, when the person has ruled it moot, the session closes
+it with the command the refusal names in `moot_command` (below).
+`outside-scope` reserves nothing.
+
+The question's chains are the dispatch chains of its raiser, its addressee
+and each session that passed it up, followed up with `koto session origin` as
+far as the settling session. Those are the sessions a question passes through
+on its way up, and an attempt tied to it is the raiser's or a holder's, so
+they are the ones whose attempts and pass-ups can hold a ground. The walk reads only them,
+each session once, and an entry by any other session is skipped without a
+read: a long-running run collects dozens of anchors, and walking each entry's
+chain used to run out of the read budget before the settle could record.
+
+The limit: only a ground someone recorded can be found. A question whose
+attempt and pass-ups name no ground, or one whose ground was recorded only by
+a session above the settling one or off the question's chains, is settled as
+koto allows, and nothing checks that the matter wasn't the owner's.
 
 `--owner-note` records what was relayed as the owner's word inside the
 session's own decision: the text reads `<chosen> (relayed, not the owner's

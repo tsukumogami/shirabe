@@ -762,7 +762,18 @@ fn settle_owed(a: &SettleArgs, in_: Option<String>, cause: &Failure) -> Failure 
         Some(i) => format!("The settle of {i}"),
         None => "The relayed claim".to_string(),
     };
-    not_recorded(&what, a.identity.as_deref(), cause, retry, from, fields)
+    // A stop inside the addressee walk is not a slow koto: the retry walks
+    // the same chains and stops the same way while they are unchanged.
+    let walk = cause.extra.get("walk").cloned();
+    if let Some(w) = &walk {
+        fields.insert("walk".into(), w.clone());
+    }
+    fields.insert("retry_likely_to_help".into(), json!(walk.is_none()));
+    let mut f = not_recorded(&what, a.identity.as_deref(), cause, retry, from, fields);
+    if walk.is_some() {
+        f.message.push_str(" The stop was in the addressee walk, so the retry walks the same chains and is unlikely to finish unless the chain changes.");
+    }
+    f
 }
 
 fn annotate(mut v: Value, r: &session::Resolved) -> Value {
