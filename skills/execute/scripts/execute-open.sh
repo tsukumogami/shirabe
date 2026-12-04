@@ -924,7 +924,7 @@ case "$OUT" in
             # A retired batch's questions, carried into the batch that
             # replaced it (see the header).
             if [ -f "$RETIRE_FILE" ]; then
-                MOVED_TO=$(printf '%s\n' "$OUT" | sed -n 's/^moved_to=//p' | head -1)
+                MOVED_TO=$(sed -n '/^moved_to=/{s/^moved_to=//p;q;}' <<<"$OUT")
                 if [ "${OUT%%$'\n'*}" = opened=attached ] && [ -z "$MOVED_TO" ] \
                     && [ -z "$(jq -r '.moved_to // ""' "$RETIRE_FILE" 2>/dev/null)" ]; then
                     echo "$PROG: a retirement of $SESSION was started and the batch was never replaced; run /execute $PLAN --retire-stalled again to finish it" >&2

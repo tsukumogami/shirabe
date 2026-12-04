@@ -68,7 +68,7 @@ finish() {
 }
 eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1: want [$2], got [$3]"; fi; }
 has_line() { # has_line <label> <line> <text>
-    if printf '%s\n' "$3" | grep -qxF -- "$2"; then pass "$1"; else fail "$1: no line [$2] in [$3]"; fi
+    if grep -qxF -- "$2" <<<"$3"; then pass "$1"; else fail "$1: no line [$2] in [$3]"; fi
 }
 
 for tool in koto jq; do
