@@ -458,15 +458,17 @@ pub(crate) fn reached_from_below(
 
 /// The sessions at or below `session` that may have recorded something
 /// about `h`'s question: the session itself and those on the dispatch
-/// chains of the question's raiser and its addressee, read up to `session`.
-/// Those are the only sessions a question passes through on its way up to
-/// `session`, so the walk reads only their chains, never the chain of every
+/// chains of the question's raiser, its addressee and each session that
+/// passed it up, read up to `session`. A question reaches `session` only
+/// through those: it is raised by its raiser, held by each addressee in
+/// turn, and every attempt tied to it is the raiser's or a holder's before
+/// a pass-up. So the walk reads only their chains, never the chain of every
 /// session that left an entry in the history; a long-running run holds many
 /// of those, and one walk per entry did not finish within the read budget.
 ///
 /// A koto call that fails stops the walk, and a timeout comes back carrying
 /// where: the session it was reading, how many origins it had read, and how
-/// many chains were still to walk.
+/// many of its chains, the one it stopped in included, were left to walk.
 fn on_question_chains(h: &History, session: &str) -> Result<BTreeMap<String, bool>, Failure> {
     let raiser = h.raiser();
     let addressee = addressee_of(h);
@@ -474,8 +476,13 @@ fn on_question_chains(h: &History, session: &str) -> Result<BTreeMap<String, boo
         .strip_prefix("session:")
         .or_else(|| addressee.strip_prefix("anchor:"))
         .unwrap_or("");
+    let passed_by = h.entries().iter().filter_map(|e| {
+        (e.get("entry").and_then(Value::as_str) == Some("pass-up"))
+            .then(|| e.get("session").and_then(Value::as_str))
+            .flatten()
+    });
     let mut starts: Vec<&str> = Vec::new();
-    for s in [raiser.as_str(), addressee] {
+    for s in [raiser.as_str(), addressee].into_iter().chain(passed_by) {
         if !s.is_empty() && s != session && !starts.contains(&s) {
             starts.push(s);
         }
@@ -490,9 +497,9 @@ fn on_question_chains(h: &History, session: &str) -> Result<BTreeMap<String, boo
             }
             let left = starts.len() - n;
             let mut f = Failure::from(r);
+            let cause = f.message.trim_end_matches('.');
             f.message = format!(
-                "{} The addressee check walks only the dispatch chains of the question's raiser and addressee up to {session}; it read {} origins and stopped on {}, with {left} of its {} chains still to walk.",
-                f.message.trim_end_matches('.').to_string() + ".",
+                "{cause}. The addressee check walks only the dispatch chains of the question's raiser, addressee and pass-ups up to {session}; it read {} origins and stopped on {}, with {left} of its {} chains left to walk, that one included.",
                 walked.reads,
                 walked.at,
                 starts.len()

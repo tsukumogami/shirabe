@@ -443,7 +443,7 @@ fn a_settle_whose_walk_runs_out_says_where_and_that_a_retry_will_not_help() {
     assert_eq!(e["retry_likely_to_help"], json!(false), "{j}");
     let msg = e["message"].as_str().unwrap();
     assert!(
-        msg.contains("read 0 origins and stopped on w2, with 1 of its 1 chains still to walk"),
+        msg.contains("read 0 origins and stopped on w2, with 1 of its 1 chains left to walk"),
         "{msg}"
     );
     assert!(

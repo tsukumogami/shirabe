@@ -538,3 +538,46 @@ fn grounds_that_do_not_reserve_the_question_leave_the_settle_to_koto() {
         );
     }
 }
+
+/// `koto session origin` for `name`, dispatched by `by`.
+fn dispatched(s: &Standin, name: &str, by: &str) {
+    s.write(
+        &format!("origin/{name}"),
+        format!(r#"{{"session":"{name}","via":"init","origin":{{"state":"dispatched","dispatcher":"{by}","dispatcher_kind":"session"}}}}"#),
+    );
+}
+
+#[test]
+fn a_ground_in_a_pass_up_by_a_holder_off_the_raisers_chain_is_found() {
+    // w2 raised the question straight to `side`, another worker under
+    // manager, and `side` passed it up to manager with a reserved ground.
+    // side is on neither the raiser's chain nor the addressee's, but its
+    // pass-up is how the question reached manager.
+    let s = setup_with("session:manager", &entry("pass-up", "side", "000000000008"));
+    dispatched(&s, "side", "manager");
+    show_reason(&s, "side", "000000000008", "ground: changes-scope");
+    let out = plain_settle(&s).assert().code(1).get_output().clone();
+    let j = refused(&out, "ground");
+    assert_eq!(j["error"]["recorded_by"], json!("side:000000000008"));
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn an_attempt_by_a_session_off_the_question_chains_is_skipped_without_a_read() {
+    // `sibling` sits under manager but never raised, held or passed up the
+    // question: its attempt is not how the question reached manager, so the
+    // walk neither reads its origin nor shows its entry.
+    let s = setup_with(
+        "session:manager",
+        &entry("attempt", "sibling", "000000000009"),
+    );
+    dispatched(&s, "sibling", "manager");
+    show_reason(&s, "sibling", "000000000009", "ground: changes-scope");
+    plain_settle(&s).assert().success();
+    let log = s.log();
+    assert!(
+        !log.iter().any(|l| l.contains("sibling")),
+        "the off-chain session was read: {log:?}"
+    );
+    assert_eq!(s.writes().len(), 1, "{:?}", s.writes());
+}
