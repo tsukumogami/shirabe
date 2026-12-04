@@ -693,10 +693,11 @@ a `ground: <g>` part in its reason refuses the settle with field `ground`, the
 ground and the entry that recorded it: the question goes up with `shirabe
 question pass-up`. `outside-scope` reserves nothing.
 
-The question's chains are the dispatch chains of its raiser and its addressee,
-followed up with `koto session origin` as far as the settling session. Those
-are the sessions a question passes through on its way up, so they are the
-ones whose attempts and pass-ups can hold a ground. The walk reads only them,
+The question's chains are the dispatch chains of its raiser, its addressee
+and each session that passed it up, followed up with `koto session origin` as
+far as the settling session. Those are the sessions a question passes through
+on its way up, and an attempt tied to it is the raiser's or a holder's, so
+they are the ones whose attempts and pass-ups can hold a ground. The walk reads only them,
 each session once, and an entry by any other session is skipped without a
 read: a long-running run collects dozens of anchors, and walking each entry's
 chain used to run out of the read budget before the settle could record.
