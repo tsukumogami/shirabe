@@ -160,12 +160,9 @@ session is inline code, and no commit hash appears.
 
 ## Glossary
 
-- **Coordinator**: the session running this skill, in the role its record
-  holds, manager or director.
-- **Manager**: a coordinator that runs one lane, a roadmap's features or a
-  rotation, through the workers it dispatches.
-- **Director**: a coordinator that dispatches managers, one lane each, and is
-  each one's reviewer.
+- **Coordinator**: this skill's session, in either role, manager or director.
+- **Manager**: a coordinator running one lane through its workers.
+- **Director**: a coordinator that dispatches managers and reviews them.
 - **The human**: whoever dispatched you, a coordinator included.
 - **Reviewer**: who reads finished work before it merges: a bound
   coordinator's dispatcher, a root coordinator's person.
