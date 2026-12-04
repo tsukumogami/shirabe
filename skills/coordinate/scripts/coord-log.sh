@@ -59,9 +59,11 @@
 #       another over; koto lets a session continue at most one) names the run
 #       before it, whatever that run's state, so a run that took over has its
 #       predecessor's chain start as its own.
-#       A member with no relation falls back to the dispatched-by link
-#       coordinate-open.sh writes to the run it carried
-#       (koto/links/dispatched-by/<run>), followed only to a cancelled run of
+#       A member with no relation falls back to the run coordinate-open.sh
+#       joined it to when it carried that run (coord/predecessor, beside
+#       chain/parent), or, for a run opened before that join, the
+#       dispatched-by link it wrote instead
+#       (koto/links/dispatched-by/<run>), either followed only to a cancelled run of
 #       the same scope and name (SCOPE and the roadmap or discipline, as the
 #       runs opened with them; a member without both, which no coordinator
 #       run is, has no such link): coordinate-open.sh cancels the live run it
@@ -616,10 +618,22 @@ chain-start)
         else
             # No relation: the run this one carried, if it was a restart.
             DBY=$("$KOTO" context list "$CUR" --prefix koto/links/dispatched-by/ </dev/null) || die "can't list $CUR's dispatched-by links"
+            # The run a carry joined this one to (coord/predecessor), and a
+            # run opened before the join's dispatched-by link to it.
+            JOIN=$("$KOTO" context list "$CUR" --prefix coord/predecessor </dev/null) || die "can't list $CUR's coord/predecessor"
+            if printf '%s' "$JOIN" | jq -e 'index("coord/predecessor") != null' >/dev/null; then
+                JOIN=$("$KOTO" context get "$CUR" coord/predecessor </dev/null) || die "can't read $CUR's coord/predecessor"
+                [[ $JOIN =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || JOIN=
+            else
+                # jq -e exits 1 when the key is absent; anything else is a
+                # listing it couldn't parse, which jq has said on stderr.
+                [ $? -eq 1 ] || die "can't parse $CUR's coord/predecessor listing"
+                JOIN=
+            fi
             WANT=$(scope_key "$CUR_LOG")
             [ -n "$WANT" ] || break
             PREV= PREV_LOG= PREV_AT=
-            for id in $(printf '%s' "$DBY" | jq -r '.[] | ltrimstr("koto/links/dispatched-by/")'); do
+            for id in $JOIN $(printf '%s' "$DBY" | jq -r '.[] | ltrimstr("koto/links/dispatched-by/")'); do
                 L=$(session_log "$id") || continue
                 jq -e 'select(.type == "workflow_cancelled")' "$L" >/dev/null || continue
                 [ "$(scope_key "$L")" = "$WANT" ] || continue

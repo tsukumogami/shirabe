@@ -218,6 +218,19 @@ stamp newer-carry 2026-07-23T00:00:00.000Z
 stamp both-links 2026-07-24T00:00:00.000Z
 check_chain "of several carried runs, the newest" 2026-07-23T00:00:00.000Z both-links
 
+echo "== a member joined to the run it carried (coord/predecessor) =="
+# coordinate-open.sh's join: chain/parent and coord/predecessor name the run
+# it carried, and its one dispatched-by link is its route, another scope's
+# run, which the walk doesn't follow.
+open join-head && open join-mid
+printf '%s' join-head | koto context add join-mid coord/predecessor
+printf '%s' join-head | koto context add join-mid chain/parent
+carry join-mid parent-coord
+cancel join-head
+stamp join-head 2026-07-25T00:00:00.000Z
+stamp join-mid 2026-07-26T00:00:00.000Z
+check_chain "a member joined by coord/predecessor reaches the run it carried, not its route" 2026-07-25T00:00:00.000Z join-mid
+
 echo "== runs written before the relation, linked only by dispatched-by =="
 L1=coordinate-legacy-20260801T000000Z L2=coordinate-legacy-20260802T000000Z L3=coordinate-legacy-20260803T000000Z
 open "$L1" --var ROADMAP=docs/roadmaps/ROADMAP-legacy.md
