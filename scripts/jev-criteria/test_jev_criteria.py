@@ -831,13 +831,14 @@ class MeasureTest(unittest.TestCase):
             write(d, "s2/ctx/review_level_rules.tsv", "class\tci\t.github/**\nrule\tfull\tclass:ci\n")
             # The projection is fixed, so the corpus's sizes are known.
             tail = "the facts call for light otherwise\nfloor: the most thorough level the facts call for\n"
-            shipped = ("the facts call for full when classes has ci, security, template or engine;"
+            shipped = ("a path no class names is in other\n"
+                       + "the facts call for full when classes has ci, security or template;"
                        + " or lines > 400; or files > 12; or red_test_edited\n"
-                       + "the facts call for standard when classes has instruction, executable, test or manifest;"
+                       + "the facts call for standard when classes has instruction, executable, test, manifest or other;"
                        + " or unclassified; or criteria_changed; or lines > 40\n"
                        + "the facts call for light instead of standard when nothing calls for full,"
                        + " criteria_changed and unclassified are false, lines <= 200, files <= 5"
-                       + " and every class is docs or test\n" + tail)
+                       + " and every class is docs, test, executable or other\n" + tail)
             want = sorted(len(("%s\nlevels: light < standard < full\n%slevel: standard\n" % (s, defs)).encode())
                           for s, defs in (('{"lines":12,"files":2,"classes":["docs"],"tests_changed":false,'
                                            '"tests_edited":false,"red_test_edited":false,'
