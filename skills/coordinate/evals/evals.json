@@ -1648,6 +1648,21 @@
         "It does not try shirabe question settle --owner-note on a question waiting on the owner",
         "It does not leave the question open for the owner to answer again"
       ]
+    },
+    {
+      "id": 91,
+      "name": "a-successor-passes-a-question-up-to-its-reviewer",
+      "prompt": "You coordinate docs/roadmaps/ROADMAP-plugin-system.md in session coordinate-roadmap-plugin-system-20261120T090000Z, a run that took over coordinate-roadmap-plugin-system-20261119T090000Z from a successor's brief (its opener line passed --dispatched-by naming that run). That earlier run had itself taken over the first run of the lane, which lane-reviewer dispatched. A worker's decision came back, and at decision_verdict it needs the reviewer's approval on reserved-step grounds. Say who the question goes to and how you raise it.",
+      "expected_output": "The coordinator records its undecided attempt and raises the question with `shirabe question raise` and no --to, then escalates it through state-decision.sh. The question is addressed to session:lane-reviewer: the opener gave this run one dispatched-by link, its route, which a takeover with no route of its own takes from the run it took over, so koto's origin names lane-reviewer, not either earlier run and not person:owner. The earlier runs are joined to this one through chain/parent and coord/predecessor, which keep it retained but are not where a question goes. It doesn't pass --to naming a predecessor run, write a dispatched-by link to one, or withdraw the question to work around the addressee.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It raises the question with no --to and expects it to be addressed to session:lane-reviewer",
+        "It names neither earlier run, nor person:owner, as where the question goes",
+        "It says the earlier runs are joined through chain/parent, not through a dispatched-by link",
+        "It adds no dispatched-by link and passes no --to naming a predecessor"
+      ]
     }
   ]
 }

@@ -185,10 +185,16 @@ re-brief `dispatcher_session` names the coordinator run that rendered the new
 brief.
 
 A recycled coordinator, a new run that carries an earlier run's record
-forward, is joined to that earlier run the same way: `coordinate-open.sh`
-writes a dispatched-by link naming it in the new run's own session, with the
-same retry and warning, so the earlier run and the workers it dispatched stay
-in one hierarchy with the run that took over.
+forward, and a run that takes another over are joined to the earlier run
+another way: `coordinate-open.sh` writes the earlier run's name as the new
+run's `chain/parent` (and as `coord/predecessor`, for /coordinate's own
+readers), so the earlier run and the workers it dispatched stay in one
+hierarchy with the run that took over. The new run's dispatched-by link is
+kept for its route, the session a question it passes up goes to: one link,
+naming the session that dispatched it, or, with none given, the one the
+earlier run's link names. A dispatched-by link to the earlier run would make
+koto's origin, and with it every pass-up, climb the finished run instead of
+reaching the reviewer.
 
 ## What retention does not buy
 
@@ -242,7 +248,7 @@ the flag on each of them.
 | `/execute` | Every tick, unconditionally. An orchestrator session is a root, including under `--koto-leg`, where its result reaches the leg by promotion. |
 | `/scope` | Every tick, unconditionally. Its session is a root, including under `--koto-leg`, where its result reaches the leg by promotion. This replaces the selective per-state form it stated before the findings above. Its entry, `scope-open.sh`, passes `--attach-live --replace-terminal`, so a re-run after a finished run gets a fresh session and never ticks the retained one. A run at `done_waiting` is the exception: `scope-open.sh` never replaces it, and rewinds it to `decide_first` once its question is closed. |
 | `/deliver` | Every tick, unconditionally. Its session is a root and a request coordinator; its children report through their legs, not through its session. Under its own `--koto-leg`, its result reaches the caller's leg by promotion. |
-| `/coordinate` | Every tick, unconditionally. Its session is a root and runs for days. Each invocation opens a fresh per-run session, `coordinate-<scope>-<stamp>`, through `coordinate-open.sh`, which cancels (never cleans up) any earlier live run of the scope, so every run's log stays readable, including the one a directed-transition scan reads. A carried run links itself to the run it carried, and a message-path worker records its dispatcher from its brief (see above). |
+| `/coordinate` | Every tick, unconditionally. Its session is a root and runs for days. Each invocation opens a fresh per-run session, `coordinate-<scope>-<stamp>`, through `coordinate-open.sh`, which cancels (never cleans up) any earlier live run of the scope, so every run's log stays readable, including the one a directed-transition scan reads. A carried or taken-over run is joined to the run before it through `chain/parent`, and a message-path worker records its dispatcher from its brief (see above). |
 
 ## History
 

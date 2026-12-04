@@ -191,7 +191,11 @@ shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--a
   taken. Without it the recipient comes from `koto session origin`: the
   dispatching session or anchor, `person:owner` for a session nothing
   dispatched, and `person:owner` with `unlinked: true` for a session whose
-  origin reads unrecorded. A need always goes to `person:owner`.
+  origin reads unrecorded. A need always goes to `person:owner`. A
+  `/coordinate` run that carried or took over an earlier run holds one
+  dispatched-by link, to its reviewer (or none), and is joined to the earlier
+  run through `chain/parent`, so the origin names the reviewer, never the
+  finished predecessor.
 - `--attempt`: the undecided attempt the question rests on, `<id>` or
   `<session>:<id>`. A decision question is refused without one, with one that
   names no attempt in the session's run, and with one whose `result` isn't

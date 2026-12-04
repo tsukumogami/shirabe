@@ -44,7 +44,8 @@
 # A carried Run `successor` row (the successor the predecessor dispatched
 # with dispatch-worker.sh --successor) is cleared once the carry lands, through
 # state-stored-set.sh --successor clear, when this run's own
-# koto/links/dispatched-by/ holds the run in the row's Set by: this rotation is
+# coord/predecessor (or, opened before that join, koto/links/dispatched-by/)
+# holds the run in the row's Set by: this rotation is
 # that successor, started after the predecessor's window with --dispatched-by
 # naming it. With no such link, or one naming only other runs, the row stays
 # for the new rotation's reconcile to settle. A carry run again after it landed
@@ -277,7 +278,8 @@ carry_role_settle() {
 # carry_successor_settle <state-file>: once the carry has landed, the carried
 # Run `successor` row (the successor the predecessor dispatched with
 # dispatch-worker.sh --successor) removed when this run's own
-# koto/links/dispatched-by/ names the run in its Set by: this rotation is that
+# coord/predecessor (or, opened before that join, koto/links/dispatched-by/)
+# names the run in its Set by: this rotation is that
 # successor, started after the predecessor's window with --dispatched-by
 # naming it. A run with no such link, or one naming another run (a next
 # rotation started by hand, or by another dispatcher), keeps the row for the
@@ -292,7 +294,18 @@ carry_successor_settle() {
     "$KOTO" context list "$SESSION" --prefix koto/links/dispatched-by/ < /dev/null > "$T/dby.json" 2> "$T/dby.err" \
         && jq -e 'type == "array"' "$T/dby.json" > /dev/null 2>&1 \
         || lib_die2 "the carry landed, but $SESSION's dispatched-by links couldn't be read for the successor row ($(lib_scrub < "$T/dby.err" | head -1)); run this step again with the same flags"
-    jq -e --arg k "koto/links/dispatched-by/$by" 'index($k) != null' "$T/dby.json" > /dev/null || return 0
+    if ! jq -e --arg k "koto/links/dispatched-by/$by" 'index($k) != null' "$T/dby.json" > /dev/null; then
+        # The start joined this run to the run its brief named
+        # (coord/predecessor) rather than linking it; a run opened before
+        # that join holds the link read above.
+        "$KOTO" context list "$SESSION" --prefix coord/predecessor < /dev/null > "$T/join.json" 2> "$T/join.err" \
+            && jq -e 'type == "array"' "$T/join.json" > /dev/null 2>&1 \
+            || lib_die2 "the carry landed, but $SESSION's coord/predecessor couldn't be listed for the successor row ($(lib_scrub < "$T/join.err" | head -1)); run this step again with the same flags"
+        jq -e 'index("coord/predecessor") != null' "$T/join.json" > /dev/null || return 0
+        who=$("$KOTO" context get "$SESSION" coord/predecessor < /dev/null 2> "$T/join.err") \
+            || lib_die2 "the carry landed, but $SESSION's coord/predecessor couldn't be read for the successor row ($(lib_scrub < "$T/join.err" | head -1)); run this step again with the same flags"
+        [ "$who" = "$by" ] || return 0
+    fi
     [ -n "${LIB_CALLER_NAME+x}" ] || lib_caller
     who=${LIB_CALLER_NAME:-$SESSION}
     bash "$HERE/state-stored-set.sh" --session "$SESSION" --successor clear --by "$who" < /dev/null > /dev/null 2> "$T/succ.err" && return 0
