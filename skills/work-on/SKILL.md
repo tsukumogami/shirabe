@@ -1015,17 +1015,19 @@ step. Write it on landing at `analysis`, after the tick that leaves
 suite, on CI and on a person. The note on landing at `analysis` comes before
 any code: it names the issue and the branch, says the context and baseline are
 stored and nothing is committed yet, and gives the analysis as the next step.
-At every checkpoint, put a few plain lines in `note.md` in the run's scratch
-directory: the state, the next step, and any words from the person you're
-holding to. Never a token or a secret. Then, from the run's worktree:
+At every checkpoint, write a few plain lines to `note.md` in the run's scratch
+directory with the Write tool, not a shell heredoc or an `echo` redirect: the
+state, the next step, and any words from the person you're holding to. Never a
+token or a secret. Then register it from the run's worktree, as a command of
+its own with nothing chained before or after it:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --koto-session <WF> \
   --skill "shirabe:work-on <its arguments> ${CLAUDE_PLUGIN_ROOT}/skills/work-on/SKILL.md" \
   --reasoning <scratch>/note.md
-rm <scratch>/note.md
 ```
 
+Once it has run, remove `<scratch>/note.md` as a separate step.
 Under `/execute`, pass its `--skill` line first, outermost first
 (`references/handoff-brief.md`). `note` also points the session's ledger entry
 at `<WF>`, so when one conversation drives two runs, the note written last

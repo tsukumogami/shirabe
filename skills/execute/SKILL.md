@@ -389,17 +389,19 @@ points this session's ledger entry at the child's run, so after a compaction
 the hooks would bring back the child instead of this run. When a step agent
 returns, your first action is this run's note: write it before you read the
 child's result or run `koto next`, so the entry names `execute-<plan-slug>`
-again. At every checkpoint, put a few plain lines in `note.md` in a private
-scratch directory: the state, the next step, and any words from the person
-you're holding to. Never a token or a secret. Then, from this checkout:
+again. At every checkpoint, write a few plain lines to `note.md` in a private
+scratch directory with the Write tool, not a shell heredoc or an `echo`
+redirect: the state, the next step, and any words from the person you're
+holding to. Never a token or a secret. Then register it from this checkout, as
+a command of its own with nothing chained before or after it:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --koto-session execute-<plan-slug> \
   --skill "shirabe:execute <its arguments> ${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md" \
   --reasoning <scratch>/note.md
-rm <scratch>/note.md
 ```
 
+Once it has run, remove `<scratch>/note.md` as a separate step.
 Under `/deliver`, pass its `--skill` line first, outermost first
 (`references/handoff-brief.md`). `note` runs the same secret scan `write`
 does and refuses a note that trips it (exit 1, naming what matched). A
