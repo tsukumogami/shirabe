@@ -162,7 +162,9 @@ enum QuestionCommands {
     PassUp(PassUpArgs),
     /// Answer a question the session holds, as the session: answered by its
     /// addressee, settled by its raiser. With --owner-note, a relayed claim
-    /// is recorded as the session's own decision, never the owner's.
+    /// is recorded as the session's own decision, never the owner's. With
+    /// --moot, the session the question waits on closes it on the person's
+    /// ruling, choosing none of its options.
     Settle(SettleArgs),
     /// Mark an owner's answer given at or below the session as seen: one
     /// judgment citing it. The answer itself is not changed.
@@ -249,6 +251,13 @@ struct SettleArgs {
     /// decision, never as the owner's answer.
     #[arg(long = "owner-note", value_name = "TEXT")]
     owner_note: Option<String>,
+    /// Close the question as moot on the person's ruling, choosing none of
+    /// its options. For the session the question waits on, with the ruling
+    /// in --owner-note. A ground that reserves the question for the owner
+    /// does not stop it, since nothing is chosen; it never reads as the
+    /// owner's answer.
+    #[arg(long, requires = "identity", conflicts_with_all = ["chosen", "what"])]
+    moot: bool,
 }
 
 #[derive(Args)]
@@ -686,6 +695,7 @@ fn settle_cmd(a: &SettleArgs) -> Result<Value, Failure> {
             reason: a.reason.as_deref(),
             basis: &a.basis,
             owner_note: a.owner_note.as_deref(),
+            moot: a.moot,
         })
     };
     koto::take_write_started();
@@ -720,6 +730,9 @@ fn settle_owed(a: &SettleArgs, in_: Option<String>, cause: &Failure) -> Failure 
     if let Some(s) = &in_ {
         retry.extend(["--in".to_string(), s.clone()]);
     }
+    if a.moot {
+        retry.push("--moot".to_string());
+    }
     let mut add = |flag: &str, v: &Option<String>| {
         if let Some(v) = v {
             retry.extend([flag.to_string(), v.clone()]);
@@ -744,6 +757,7 @@ fn settle_owed(a: &SettleArgs, in_: Option<String>, cause: &Failure) -> Failure 
     fields.insert("basis".into(), json!(a.basis));
     fields.insert("owner_note".into(), json!(a.owner_note));
     fields.insert("what".into(), json!(a.what));
+    fields.insert("moot".into(), json!(a.moot));
     let what = match &a.identity {
         Some(i) => format!("The settle of {i}"),
         None => "The relayed claim".to_string(),
