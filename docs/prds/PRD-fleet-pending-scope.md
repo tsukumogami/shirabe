@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   The person who runs a fleet of agent sessions, arranged as a top coordinator,
   managers and workers across more than one machine, cannot list from any one
@@ -20,7 +20,7 @@ upstream: docs/briefs/BRIEF-fleet-pending-scope.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -167,7 +167,13 @@ the owner had decided it.
 - **R19.** The record of a closed question keeps its settlement kind, and every
   session that reads the question afterwards, on any machine, sees that kind and
   who closed it, so no session asks the owner again for a question the owner
-  already answered.
+  already answered. One kind is a ruling the merge seat relays as the owner's
+  intent: it may close a question reserved for the owner, and the product writes
+  and checks it with the owner's quoted words, the time, the session that relayed
+  them and a link to where the owner said them. It shows in the owner's pending
+  list as settled on their intent, and a later verified answer from the owner
+  overrides it. Until this kind ships, a lane closes such a question by
+  withdrawing it with a reason that cites the record.
 
 ### Question lifecycle
 
@@ -374,6 +380,10 @@ depth three (coordinator, manager, worker) and a second tree on the same machine
   #2481, #2482 and #2483. They land first, as they are, and the design builds on
   them rather than redoing them; the execution workflow's stalled-batch case is
   #2495.
+- **A relayed owner ruling gets its own settlement kind (R19).** The owner
+  decided this. The alternative, closing such a question only by withdrawal,
+  records a false kind for something the owner decided; the relayed kind is
+  written and checked by the product, so no agent has to apply it by hand.
 - **Adopted sessions count as dispatched (R2).** Sessions placed in a lane by the
   owner's word, after starting elsewhere, are below the lane that adopted them;
   how adoption is recorded is separate work this PRD depends on.
@@ -389,20 +399,3 @@ depth three (coordinator, manager, worker) and a second tree on the same machine
   restart or hand over, and those with no launcher record keep it after that.
 - During rollout, machines still on the earlier versions are reported as not
   read until they update.
-
-## Open Questions
-
-- May a session settle a question reserved for the owner from a ruling the
-  merge seat relays as the owner's stated intent, recorded as settled by the
-  seat on intent and never as the owner's answer (R19), or must every
-  owner-reserved question wait for a verified owner answer or be withdrawn? The
-  route itself exists (the owning session decides from its data, the seat from
-  the owner's known intent, and only the rest reaches the owner); whether it may
-  close an owner-reserved question is the owner's to confirm before this PRD is
-  accepted. The lanes disagree. One view: give the relayed ruling its own
-  settlement kind, carrying the owner's words, the time and who relayed them,
-  reversible by a later verified answer, because withdrawing records a false
-  kind for something the owner decided. The other: no relayed kind; the lane
-  withdraws with a reason citing the record, because a relayed-intent kind is a
-  rule agents must apply by hand, which the owner's direction against recall
-  rules out.
