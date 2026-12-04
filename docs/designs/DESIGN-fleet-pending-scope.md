@@ -130,6 +130,12 @@ its dispatcher can't reach. A pointer is written only for the dispatcher named
 in the anchor's creation event; koto's own successor anchors (`-sN`) are
 followed by their deterministic names, so routing reaches the live owner (R30).
 
+Pointers are created once and never overwritten (a conditional create), and the
+walk trusts one only after checking it against the child's own `dispatched-by`
+link. The walk validates each pointer's prefix and ids, bounds fan-out, depth and
+body size, tracks the nodes it has visited, and reports a pointer that fails a
+check as an anomaly in `unread[]` for its machine, never as an empty branch.
+
 A dispatcher-side "expected" pointer `{state: expected, machine}` is written
 whenever the dispatcher's machine takes part in a launch or an adoption, and
 niwa checks the koto version at dispatch, so a child on an older version is
@@ -230,6 +236,19 @@ R19). The raise event carries a `key` naming the unit and the decision; shirabe'
 it with `links-to` (R24). shirabe's commands write the events, and listings read
 them.
 
+Every event names the session that wrote it, and readers honour an event only
+from a writer the rule for its kind allows; any other is shown as an anomaly on
+the question, which stays open:
+
+- `carried` from the raiser, a session on the raiser's dispatcher chain, or the
+  replacement run's open step for the same work.
+- `moot` from the raiser or a session on its dispatcher chain.
+- `settled-on-intent` only from the root of the tree, with the owner's quoted
+  words and a link to where the owner said them. The owner ruled that it may
+  close an owner-reserved question; it always shows as settled on the owner's
+  intent, distinct from a verified answer in every listing and gate, and a later
+  verified answer replaces it.
+
 #### Alternatives Considered
 
 - **shirabe-side lifecycle records**: a second record to sync across machines and
@@ -246,22 +265,31 @@ the owner picked.
 
 Key assumptions:
 
-- Only `shirabe question answer` writes an answer event with a verification
-  block.
-- The shared store is written only by the owner's own sessions and machines.
+- Every session in the fleet can write the shared bucket, including autonomous
+  sessions that read untrusted content, so nothing that decides whose answer
+  counts may rest on a writer's honesty.
+- The owner enrolls each machine they answer from once, by a command run in a
+  session they started.
 
-#### Chosen: Verify on the answering machine and carry the result in the answer event
+#### Chosen: Verify on the answering machine and carry a signed attestation
 
 `answer` reads the stored question content from the shared store, finds the
 question-tool call in the answering machine's harness record, and koto checks the
 call's text and labels against the stored content, as it does on one machine
-today. On a match the answer event carries a verification block: the answering
-machine, the harness session, the call pointer, and a digest of the stored
-content checked. A reader on any machine counts the answer as verified when the
-block is present and the digest matches (R12, R18).
+today. On a match koto signs an attestation with the answering machine's key,
+covering the question identity, the chosen option, the stored content's digest
+and the time, and writes it on the answer event with the machine and the harness
+session. Each machine's public key is listed in an owner-enrolled set in the
+bucket, written only by the enrollment command. A reader on any machine counts
+the answer as verified only when the signature checks against an enrolled key and
+the digest matches the stored content; a missing, unsigned or failing
+attestation reads as an unverified answer, never as the owner's (R12, R18).
 
 #### Alternatives Considered
 
+- **An unsigned digest of the checked content**: any session can compute it, and
+  it isn't bound to the chosen option, so a forged block would pass as the owner's
+  answer.
 - **Answer only on the raising machine**: contradicts R12.
 - **Re-verify on read**: the reader can't see another machine's harness record.
 
@@ -369,8 +397,16 @@ render what it returns, with no tree logic of their own.
   `expected` pointer: `{v, state: "expected", machine, at}`.
 - Event shapes on the decision record: `carried {from, to, reason}`, `moot
   {reason, superseded_by?}`, `settled-on-intent {words, at, relayed_by,
-  source_link}`, raise `{..., key, links_to?}`, answer `{..., verification:
-  {machine, harness_session, call, content_digest}}`.
+  source_link}`, raise `{..., key, links_to?}`, answer `{..., attestation:
+  {machine, harness_session, question, option, content_digest, at,
+  signature}}`; every event also carries `written_by`.
+- Enrolled machines: `<workspace>/koto-owner/machines/<machine>` holding the
+  machine's public key, written only by `koto owner enroll` run in a session the
+  owner started.
+- Rendering: every field from another session (question text, labels, quoted
+  words, reasons) is escaped and length-capped before it reaches the owner's
+  prompt or listing; machine labels are stable aliases, and links and harness
+  references are opaque ids, never local paths.
 - Environment at launch: `KOTO_DISPATCHER_ANCHOR`, `KOTO_DISPATCHER_PREFIX`,
   set by niwa and shirabe's launchers from the dispatcher (or, on handover, from
   the predecessor's recorded dispatcher; on restart, from niwa's launch record).
@@ -455,7 +491,43 @@ check at the top coordinator, a manager and a worker (R17).
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+The shared bucket is the trust boundary. Every session on every machine holds
+credentials that can write under other sessions' prefixes, and some of those
+sessions are autonomous agents that read untrusted content, so the design relies
+on no writer's honesty for anything that decides whose answer counts or whether
+a question is still open.
+
+**Owner answers.** An answer is verified only when it carries an attestation
+signed on a machine the owner enrolled, covering the question identity, the
+chosen option, the stored content's digest and the time, and the signature checks
+against the enrolled key. Enrollment runs only in a session the owner started.
+A missing or failing attestation reads as an unverified answer. Residual risk: a
+compromised enrolled machine can sign answers; removing it from the enrolled set
+stops that from then on.
+
+**Lifecycle events.** `carried` and `moot` are honoured only from the raiser, its
+dispatcher chain, or the replacement run's open step; `settled-on-intent` only
+from the root of the tree, naming the owner's quoted words and their source. Any
+other writer's event shows as an anomaly and leaves the question open. The owner
+ruled that settling on their relayed intent may close a question reserved for
+them; it is always shown as settled on their intent, never as their answer, and
+their later verified answer replaces it.
+
+**Pointers.** Pointers are created once and never overwritten, checked against
+the child's own link, and validated for prefix and id shape; the walk bounds
+fan-out, depth and body size, tracks visited nodes, and reports a part it can't
+read or that fails a check as unread for its machine, never as empty. Unknown
+versions and event kinds leave a question open and its branch named as unread.
+
+**What the bucket reveals.** Anyone with read access to the bucket can read
+question text, the owner's quoted words, machine labels, the tree's shape and
+session identifiers, much of which it already holds today. Bucket read access is
+limited to the owner's own identities, machine labels are stable aliases, and
+links and harness references are opaque ids rather than local paths. Text from
+other sessions is escaped and length-capped before it reaches the owner.
+
+The design adds no downloads, executes nothing it fetches, and adds no
+dependency beyond a signing primitive in koto.
 
 ## Consequences
 
