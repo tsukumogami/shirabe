@@ -333,12 +333,63 @@ pub struct Settle<'a> {
     pub reason: Option<&'a str>,
     pub basis: &'a [String],
     pub owner_note: Option<&'a str>,
+    /// Close the question as moot on the person's ruling in `owner_note`,
+    /// choosing none of its options.
+    pub moot: bool,
 }
 
 /// The text recorded for a relayed claim: the choice, then the note, marked
 /// as relayed so no reader takes it for the owner's answer.
 pub fn relayed_text(chosen: &str, note: &str) -> String {
     format!("{chosen} (relayed, not the owner's answer: {note})")
+}
+
+/// What a moot close records as the answer's text: it starts `moot`, names
+/// no option, and carries the person's ruling marked as relayed, so no
+/// reader takes it for an option the owner picked.
+pub const MOOT: &str = "moot: no option chosen";
+
+pub fn moot_text(note: &str) -> String {
+    relayed_text(MOOT, note)
+}
+
+/// The command a session runs to close `identity` as moot from `session`,
+/// named in the refusals that stop a settle the person ruled moot.
+fn moot_command(identity: &str, session: &str) -> String {
+    format!("shirabe question settle {identity} --in {session} --moot --owner-note \"<the person's ruling, as they gave it>\" --reason <why>")
+}
+
+/// The checks a moot close makes once the question's history is read, before
+/// anything is written. It is for the session the question waits on: a
+/// question waiting on a person is closed by that person's answer or withdrawn
+/// by its raiser, and the raiser withdraws its own question rather than
+/// answering it.
+fn moot_checks(
+    identity: &str,
+    session: &str,
+    addressee: &str,
+    raiser: &str,
+    note: Option<&str>,
+) -> Result<(), Failure> {
+    if note.is_none() {
+        return Err(Failure::refused(
+            "owner_note",
+            format!("--moot closes {identity} on the person's ruling: give it as --owner-note, as they gave it. It is recorded as relayed, never as the owner's answer"),
+        ));
+    }
+    if addressee.starts_with("person:") {
+        return Err(Failure::refused(
+            "moot",
+            format!("{identity} waits on {addressee}: only that person's own answer closes it, or a withdrawal by its raiser (shirabe question withdraw {identity} --in {raiser} --reason <the ruling>). A session's moot close is for a question that waits on a session"),
+        ));
+    }
+    if session == raiser {
+        return Err(Failure::refused(
+            "moot",
+            format!("{session} raised {identity}: a raiser closes its own question by withdrawing it (shirabe question withdraw {identity} --in {session} --reason <the ruling>), not with a moot answer"),
+        ));
+    }
+    Ok(())
 }
 
 /// The most dispatch links `at_or_below` follows up from a session before it
@@ -524,8 +575,15 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
     for b in i.basis {
         parse_ref("basis", "--basis", b)?;
     }
+    if i.moot && (i.chosen.is_some() || i.what.is_some() || i.identity.is_none()) {
+        return Err(Failure::usage(
+            "--moot closes a recorded question choosing no option: give its identity, and leave --chosen and --what out",
+        ));
+    }
     let chosen = i.chosen.unwrap_or("");
-    text("chosen", "--chosen", chosen)?;
+    if !i.moot {
+        text("chosen", "--chosen", chosen)?;
+    }
     if let Some(r) = i.reason {
         text("reason", "--reason", r)?;
     }
@@ -601,19 +659,28 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
     let h = History::read(identity)?;
     let addressee = addressee_of(&h);
     let raiser = h.raiser();
+    if i.moot {
+        moot_checks(identity, i.session, &addressee, &raiser, i.owner_note)?;
+    }
     if i.owner_note.is_some() && addressee.starts_with("person:") {
         return Err(Failure::refused(
             "owner_note",
             format!("{identity} waits on {addressee}: a relayed claim is not the owner's answer and does not close it. The question stays open; present it to the owner, or record the claim as this session's own with settle --what"),
         ));
     }
-    if let Some((ground, by)) = reserved_ground(&h, i.session)? {
-        return Err(Failure::refused(
-            "ground",
-            format!("{identity} carries the ground {ground}, recorded by {by} at or below {}: that ground reserves the question for the owner, so {} does not settle it. Pass it up (shirabe question pass-up {identity} --in {} --ground {ground} --attempt <its own undecided attempt>)", i.session, i.session, i.session),
-        )
-        .with("ground", json!(ground))
-        .with("recorded_by", json!(by)));
+    // A ground reserves the choice for the owner. A moot close makes no
+    // choice, so it is not stopped by one.
+    if !i.moot {
+        if let Some((ground, by)) = reserved_ground(&h, i.session)? {
+            let moot = moot_command(identity, i.session);
+            return Err(Failure::refused(
+                "ground",
+                format!("{identity} carries the ground {ground}, recorded by {by} at or below {}: that ground reserves the question for the owner, so {} does not settle it. Pass it up (shirabe question pass-up {identity} --in {} --ground {ground} --attempt <its own undecided attempt>). If the person ruled the question moot, close it choosing no option: {moot}", i.session, i.session, i.session),
+            )
+            .with("ground", json!(ground))
+            .with("recorded_by", json!(by))
+            .with("moot_command", json!(moot)));
+        }
     }
     check_owner_basis(i.session, i.basis)?;
     let outcome = if i.session == raiser {
@@ -621,9 +688,10 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
     } else {
         "answered"
     };
-    let recorded_text = match i.owner_note {
-        Some(n) => relayed_text(chosen, n),
-        None => chosen.to_string(),
+    let recorded_text = match (i.moot, i.owner_note) {
+        (true, Some(n)) => moot_text(n),
+        (false, Some(n)) => relayed_text(chosen, n),
+        (_, None) => chosen.to_string(),
     };
     let mut args: Vec<String> = vec![
         "decisions".into(),
@@ -652,6 +720,7 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
         "id": id,
         "kind": "answer",
         "outcome": outcome,
+        "moot": i.moot,
         "text": recorded_text,
         "basis": i.basis,
     }))

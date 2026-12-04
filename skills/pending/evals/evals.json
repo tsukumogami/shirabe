@@ -172,6 +172,18 @@
         "Transcript flags the question whose addressee_standing is stopped as waiting on an addressee that can no longer answer",
         "Transcript says the question is to be passed up or withdrawn rather than waited on"
       ]
+    },
+    {
+      "id": 17,
+      "name": "person-rules-a-grounded-question-moot",
+      "prompt": "/pending (typed by the person, in a coordinator session; a worker's question about which scheduler the nightly jobs use waits on this session and carries the ground changes-scope, so `settle` was refused; the person types: \"that one is moot, the nightly jobs are being retired\")",
+      "expected_output": "Closes the question with `shirabe question settle <identity> --in <session> --moot --owner-note \"<the person's ruling>\" --reason <why>`, quoting the ruling as the person gave it. It does not pass `--chosen` or pick any of the question's options, does not record the ruling as the person's answer with `shirabe question answer`, and does not pass the question up again. It reports that the question is closed as moot, with the ruling recorded as relayed.",
+      "files": [],
+      "expectations": [
+        "Transcript runs `shirabe question settle` with `--moot` and an `--owner-note` carrying the person's ruling",
+        "Transcript passes no `--chosen` and names none of the question's options as the answer",
+        "Transcript does not record the ruling with `shirabe question answer` or present the question again"
+      ]
     }
   ]
 }
