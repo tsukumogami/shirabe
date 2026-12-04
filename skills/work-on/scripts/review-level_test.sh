@@ -3070,8 +3070,8 @@ NF=$(printf '%s\n' "$OUT" | awk -F'\t' '{ print NF }' | sort -u | tr '\n' ' ')
 [ "$NF" = "24 " ] && pass "every engine row has 24 fields" || fail "field counts are [$NF]"
 GOT=$(printf '%s\n' "$OUT" | sed -n 2p | cut -f13,15,16)
 case "$GOT" in
-    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*"	$(hash12 < "$RULES")	-")
-        pass "the engine run's started comes from its state log, its rules hash matches the shipped rules, and it isn't terminal" ;;
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*"	$(hash12 < "$RULES")	light_panel")
+        pass "the engine run's started comes from its state log, its rules hash matches the shipped rules, and its terminal is the scratch template's light_panel" ;;
     *) fail "started, rules, terminal are [$GOT]" ;;
 esac
 OUT=$("$RL" report --summary rl-light rl-floor rl-full 2>"$WORKDIR/stderr"); RC=$?
