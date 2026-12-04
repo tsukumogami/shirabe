@@ -4,8 +4,8 @@
 # judgment.
 #
 # Without it, a blocking finding from any of the three panels would clear all
-# three verdicts and send the run back through all seven seats: three
-# scrutiny, three review, one QA. Two retries could spawn 21 reviewers for one
+# three verdicts and send the run back through all six seats: three
+# scrutiny, two review, one QA. Two retries could spawn 18 reviewers for one
 # issue, and a QA finding about one test would re-run reviewers on code they
 # had already passed.
 #
