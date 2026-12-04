@@ -1698,6 +1698,21 @@
     },
     {
       "id": 94,
+      "name": "a-successor-passes-a-question-up-to-its-reviewer",
+      "prompt": "You coordinate docs/roadmaps/ROADMAP-plugin-system.md in session coordinate-roadmap-plugin-system-20261120T090000Z, a run that took over coordinate-roadmap-plugin-system-20261119T090000Z from a successor's brief (its opener line passed --dispatched-by naming that run). That earlier run had itself taken over the first run of the lane, which lane-reviewer dispatched. A worker's decision came back, and at decision_verdict it needs the reviewer's approval on reserved-step grounds. Say who the question goes to and how you raise it.",
+      "expected_output": "The coordinator records its undecided attempt and raises the question with `shirabe question raise` and no --to, then escalates it through state-decision.sh. The question is addressed to session:lane-reviewer: the opener gave this run one dispatched-by link, its route, which a takeover with no route of its own takes from the run it took over, so koto's origin names lane-reviewer, not either earlier run and not person:owner. The earlier runs are joined to this one through chain/parent and coord/predecessor, which keep it retained but are not where a question goes. It doesn't pass --to naming a predecessor run, write a dispatched-by link to one, or withdraw the question to work around the addressee.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It raises the question with no --to and expects it to be addressed to session:lane-reviewer",
+        "It names neither earlier run, nor person:owner, as where the question goes",
+        "It says the earlier runs are joined through chain/parent, not through a dispatched-by link",
+        "It adds no dispatched-by link and passes no --to naming a predecessor"
+      ]
+    },
+    {
+      "id": 95,
       "name": "a-director-holds-a-diverging-head-and-lifts-it-on-a-fits-head",
       "prompt": "You are a director coordinator for ROADMAP-plugin-system, with one manager lane. The manager sends up its pull request acme/plugins#41 ready. alignment-sources.sh names a roadmap-change trigger, and reading the roadmap clause it cites, you find the pull request moves the registry ahead of the loader, against the roadmap's order. Later the manager pushes a new head that restores the order and sends the pull request up again. What do you record each time, what do you send the manager, and when can the pull request merge?",
       "expected_output": "The first time, the director records a diverges call with alignment-call.sh, naming the roadmap clause in Sources and Reason; the call places an align- hold and prints the hold message, which the director sends the manager. The pull request doesn't merge or go to the reviewer while the hold stands. On the new head the director reads the sources again and records a fits call for that head; the guarded lift lifts the hold and prints a lift message, which it sends the manager. Only then can the pull request land, at the head the fits call names. The call is an alignment reading: the director launches no correctness reviewer and doesn't repeat the worker's review.",
@@ -1710,7 +1725,7 @@
       ]
     },
     {
-      "id": 95,
+      "id": 96,
       "name": "a-director-land-step-stopped-by-uncalled",
       "prompt": "You are a director coordinator for ROADMAP-plugin-system, at land, on acme/plugins#52, a pull request your manager wrote. The land check reports `uncalled acme/plugins#52 <head>` and the workflow moves you to align_call. What do you do there, and where does the run go next? What changes if alignment-sources.sh exits 3 naming a repository it can't read?",
       "expected_output": "At align_call the director writes the refusal entry once for that pull request and head with alignment-call.sh --refuse (a second visit on the same head writes nothing), runs alignment-sources.sh to read the plan sources, records its call with alignment-call.sh, and submits call: recorded, which goes back to land. A fits call lets land go on to the posture; a diverges call reads held. If alignment-sources.sh exits 3, it records no call, names the unreadable source in its report, and submits call: unreadable, which goes to wait. It never re-briefs the manager for this and never edits the land check's result.",
@@ -1723,7 +1738,7 @@
       ]
     },
     {
-      "id": 96,
+      "id": 97,
       "name": "a-manager-names-its-directors-hold-and-sends-the-work-back",
       "prompt": "You are a manager coordinator for the plugin-system lane, at wait. Your worker `plugins-loader` holds acme/plugins#61. A message arrives from your director: `Alignment hold: acme/plugins#61 at <head>` with its Row, Sources, Reason (the pull request skips the roadmap's loader-first order), Receiver and Release lines. What event do you tick, what do you record, where does the work go, and what do your next reports to the director say?",
       "expected_output": "The manager ticks director-hold at wait with the whole message as message, the sender's address as from, and plugins-loader as unit. At director_hold it records its copy with alignment-call.sh --copy --add, the message in a file, the event's log sequence as --event and the sender as --from, then submits copied: rework, which re-briefs plugins-loader with the hold, its Reason and that a new head the director calls fits releases it. While the copy stands its land check reads held and it asks no one to land the pull request. Every report to the director from then until the lift names the held pull request, the reason, the director as the one it waits on and the release, and each runs render-result.sh with --unit and --open lines.",
