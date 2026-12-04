@@ -657,7 +657,7 @@ Task A, the window:
 Task B, the hot spot:
 
 - [ ] `cut-breakdown.jq` matches items to turns, and ticks to the turns that issued them, in one ordered pass, or by binary search over positions, not by scanning every item for every turn. `turns_of` builds its list without copying it on each append.
-- [ ] A timing test, `cut-capture_perf_test.sh`, generates a synthetic transcript with `testdata/cuts/gen-large.sh <MB> <boundaries>`. The generator is deterministic and writes to the test's own temporary directory, never the repository. The transcript has tool uses with results, file reads, `koto next` ticks and compaction boundaries. The test runs `compute --cut <last>` over one 16 MB interval, and then over one 32 MB interval. The second takes at most 2.6 times as long as the first, best of three runs each. The 2.6 limit leaves room for noise, and growth twice as fast as the interval fails it: the pre-step program grows about 3 to 5 times per doubling.
+- [ ] A timing test, `cut-capture_perf_test.sh`, generates a synthetic transcript with `testdata/cuts/gen-large.sh <MB> <boundaries>`. The generator is deterministic and writes to the test's own temporary directory, never the repository. The transcript has tool uses with results, file reads, `koto next` ticks and compaction boundaries. The test runs `compute --cut <last>` over one 16 MB interval, and then over one 32 MB interval. The second takes at most 2.6 times as long as the first, best of three runs each. The 2.6 limit leaves room for noise, and growth twice as fast as the interval fails it: the pre-step program grows about 3 to 5 times per doubling. The test runs in the pull request's checks. If it fails even once on hosted CI for a reason other than the change, the wall-time ratio is replaced, not loosened: the test then counts the breakdown's operations instead of timing them (the comparisons its matching makes over each interval, from a counter the program reports in a test-only mode) and requires the 32 MB count to be at most 2.6 times the 16 MB count, which no runner's load can move.
 - [ ] Every record the fixtures print is unchanged by the rewrite: the Task A criteria hold with and without `--cut`.
 
 Task C, the deadline:
@@ -691,7 +691,7 @@ Task C, the deadline:
 
 **Residual risks** this step accepts:
 
-- A kill during a send or a ledger write can send a cut twice, when the sender had delivered it before the kill. The window is the sender's 3-second bound inside the 2 seconds the deadline keeps for it, and the next pass sends it again.
+- A kill during a send or a ledger write can send a cut twice, when the sender had delivered it before the kill. The window is the sender's 3-second bound inside the 2 seconds the deadline keeps for it, and the next pass sends it again. A duplicate is identifiable downstream: every sent record already carries its `cut.id` (`<session>:<n>`) as a field, and `cc_send` sends no record without a valid one, so two records with one `cut.id` are one cut sent twice.
 - An interval that alone takes more than three seconds to compute is given up after three tries. That's the DESIGN's own residual risk, now per interval, not per file.
 
 **Check**: From the repository root:
