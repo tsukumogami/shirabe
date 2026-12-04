@@ -222,6 +222,9 @@ cost	standing-cite_engine_test.sh	45
 # standing-covers_engine_test.sh carries an estimate, the cost of the nearest
 # comparable suite (standing-rule-write), until its first measured run.
 cost	standing-covers_engine_test.sh	45
+# standing-cite-manager_engine_test.sh carries an estimate, the cost of the
+# nearest comparable suite (standing-cite), until its first measured run.
+cost	standing-cite-manager_engine_test.sh	45
 # owed-answer_test.sh was measured alone in one run, beside one serial cargo
 # run on an otherwise idle host.
 cost	owed-answer_test.sh	40
