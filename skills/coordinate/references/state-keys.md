@@ -647,7 +647,8 @@ everywhere, and one reading `inferred` counts against the inferred cap.
 
 `state-stored-set.sh` reads rules two ways. `--rules` prints one JSON object
 per Standing row in record order (`standing`, `kind`, `class`, `what`,
-`owner` for a relayed row, a cited event row and a dispatcher-said row, `said`, `set`, `pointer`, `words`, `source`, `status`,
+`owner` for a relayed row, a cited event row and a dispatcher-said row, and
+`owner` itself for an owner-said rule row, `said`, `set`, `pointer`, `words`, `source`, `status`,
 `reversal`, `why`, `confirm`), then, without `--id`, one per Run `rules` row
 (`{run: "rules", kind, label, digest, class, said, pointer}`, the pointer
 naming the `rules:<label>` host key, which isn't read). A pointer is where

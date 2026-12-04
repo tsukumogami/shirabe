@@ -365,7 +365,7 @@ cited_inferred() {
 }
 
 # ---- the sessions --------------------------------------------------------------
-D=citem-director
+D=coordinate-roadmap-director-20261020T080000Z
 WK=citem-asker
 WM=citem-asker-m
 M=coordinate-roadmap-citem-20261020T090000Z
@@ -373,9 +373,9 @@ REASON_D="Merge only after the nightly suite passes"
 
 db_init
 koto_store_ready || stop "this koto has the session store's features" "koto lacks context list --prefix or session import"
-new_session "$D"
-printf '{"scope": {"kind": "roadmap", "name": "director"}}' > "$T/dmeta.json"
-koto context add "$D" record/meta --from-file "$T/dmeta.json" > /dev/null 2> "$T/meta.err" || needf "D's record/meta: $(cat "$T/meta.err")"
+# D is a coordinate run of its own, so its record (record/meta included) reads
+# through --rules the way M's does.
+open_run "$D" director || stop "D opens" "${WHY#; }"
 decide "$D" --by session --reason "$REASON_D" --subject what=merge; DID=$DECID
 new_session "$WK"
 new_session "$WM"
@@ -438,14 +438,14 @@ if [ "$XS" = 1 ]; then
         need "  ... it reads owner-said, in force, nothing to confirm, owner owner, the decision's pointer" \
             "$(jq -cn --arg p "$D $DA" '["owner-said", "in-force", false, "owner", {decision: $p}]')" \
             "$(jq -c '[.class, .status, .confirm, .owner, .pointer]' "$T/m1.json" 2>&1)"
-        # The same row, seeded in D's own record under another id and Set, read
-        # with the override flags (D isn't a coordinate run).
+        # The same row, seeded in D's own record under another id and Set.
         ctx "$M" record/standing | jq -c --arg n "$N1" '[.[] | select(.standing == $n) | .standing = "s99" | .set = "2026-10-20T09:00Z"]' > "$T/d1.json"
         put "$D" record/standing "$T/d1.json" > /dev/null 2> "$T/d1.err" || needf "cannot put the row in D's record: $(cat "$T/d1.err")"
-        (cd "$WD" && RS_SESSION="$D" bash "$PS/state-stored-set.sh" --scope roadmap --name director --repo acme/widgets \
-            --skip-session-checks --rules --id s99) > "$T/d1.view" 2> "$T/d1.err" || needf "--rules --id s99 in D: $(cat "$T/d1.err")"
+        rules "$D" --id s99 > "$T/d1.view" 2> "$T/d1.err" || needf "--rules --id s99 in D: $(cat "$T/d1.err")"
         need "  ... the same row in D's own record reads the same object but for standing and set" \
-            "$(jq -cS 'del(.standing, .set)' "$T/m1.json" 2>&1)" "$(jq -cS 'del(.standing, .set)' "$T/d1.view" 2>&1)"
+            "$(jq -cS 'del(.standing, .set, .said)' "$T/m1.json" 2>&1)" "$(jq -cS 'del(.standing, .set, .said)' "$T/d1.view" 2>&1)"
+        # `said` is the row's Set by definition, so it moves with set.
+        need "  ... D's row says it was said when it was set" "2026-10-20T09:00Z" "$(jq -r '.said' "$T/d1.view" 2>&1)"
     fi
     crit "1. (one host; the cross-session form waits on koto's cross-session decision read) a manager's row citing the owner's verified standing answer held in the director's session, its What the chosen option's rule, writes and reads owner-said, in-force, confirm false, owner owner, pointer {\"decision\": \"D <id>\"}; the same row in the director's own record reads the same object but for standing and set"
 fi
