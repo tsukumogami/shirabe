@@ -10,3 +10,5 @@ scripts/lib/koto-legacy-env_test.sh
 scripts/assert-koto-floor_test.sh
 scripts/koto-minimum-consistency_test.sh
 scripts/check-koto-release_test.sh
+# Throwaway: local-ci provisioning proof on macOS; never merged.
+scripts/provision-macos-proof_test.sh
