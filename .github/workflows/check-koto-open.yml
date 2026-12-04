@@ -67,11 +67,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # No macOS leg on any pull request run, draft or ready: hosted macOS
-        # runners are scarce, so macOS runs after merge, on the push to main
-        # where this workflow has one and in macos-floor.yml before a release.
+        # Linux only on a draft pull request; Linux and macOS on a ready one,
+        # on the push to main where this workflow has one, and in
+        # macos-floor.yml before a release. A newer push cancels the run.
         # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

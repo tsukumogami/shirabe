@@ -62,6 +62,8 @@ PASS_COUNT=0
 FAIL_COUNT=0
 pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+# eq <label> <want> <got>
+eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1: want [$2], got [$3]"; fi; }
 
 [ -f "$TEMPLATE" ] || { echo "template not found: $TEMPLATE" >&2; exit 2; }
 command -v jq >/dev/null 2>&1 || { echo "jq is required to run this suite" >&2; exit 2; }
@@ -487,6 +489,7 @@ drive() {
             || { STATE="seed-failed: $(head -c 300 "$dir/seed.out")"; RESP=""; return; }
     fi
     RESP=$(cd "$REPO" && koto next "$s" --no-cleanup 2>/dev/null)
+    go_if_ready "$s"
     # MID_RC=<script><arg>=<value> changes one fake answer between the two
     # ticks, so the evidence meets a gate result the first tick didn't see.
     if [ -n "${MID_RC:-}" ]; then
@@ -494,8 +497,19 @@ drive() {
     fi
     if [ -n "$data" ]; then
         RESP=$(cd "$REPO" && koto next "$s" --with-data "$data" --no-cleanup 2>/dev/null)
+        go_if_ready "$s"
     fi
     STATE=$(printf '%s' "$RESP" | jq -r '.state // "none"' 2>/dev/null)
+}
+
+# go_if_ready <session>: when a chain holds the shipped verification_ready
+# and the last tick stopped there, gives the go, as the agent does once the
+# host's turn is its own (shirabe#2485). Outside a chain verification_ready
+# is a stub terminal and the run stays there.
+go_if_ready() {
+    case " ${CHAIN:-} " in *" verification_ready "*) ;; *) return 0 ;; esac
+    [ "$(printf '%s' "$RESP" | jq -r '.state // "none"' 2>/dev/null)" = verification_ready ] || return 0
+    RESP=$(cd "$REPO" && koto next "$1" --with-data '{"verification_go":"go"}' --no-cleanup 2>/dev/null)
 }
 
 expect() {
@@ -927,6 +941,127 @@ if [ "$R5_OK" -eq 1 ]; then
 fi
 rr_reap
 
+# The go (shirabe#2485), end to end with the real launcher: the shipped
+# verification_ready and verification states, a repository whose one command
+# records its pid and sleeps. Entering verification_ready starts nothing: no
+# supervisor, no command, no head folder, and the response asks for the go.
+# The go enters verification, whose default action starts the suite.
+echo "--- the go: verification_ready starts nothing until the agent's go (real launcher)"
+GO_REPO="$WORKDIR/go-repo"
+GO_MARK="$WORKDIR/go-marker"
+mkdir -p "$GO_REPO/bin" "$GO_REPO/src" "$GO_REPO/.claude/shirabe-extensions"
+cat > "$GO_REPO/bin/slow.sh" <<'EOF'
+#!/bin/sh
+echo $$ > "$1.pid"
+exec sleep 60
+EOF
+chmod +x "$GO_REPO/bin/slow.sh"
+jq -cn --arg m "$GO_MARK" '{schema: "shirabe-verification-map/v1",
+    commands: {slow: {run: ["bin/slow.sh", $m], timeout_secs: 120, max_procs: 16}},
+    entries: [{paths: ["src/**"], commands: ["slow"]}], default: ["slow"]}' \
+    > "$GO_REPO/.claude/shirabe-extensions/verification-map.json"
+echo base > "$GO_REPO/src/a.txt"
+GO_OK=1
+(cd "$GO_REPO" && git init -q -b main . && git config user.email t@example.com && git config user.name t \
+    && git add -A && git commit -q -m "chore: init" && git checkout -q -b feature/go \
+    && echo change >> src/a.txt && git commit -q -am "feat: change a") >/dev/null 2>&1 \
+    || { GO_OK=0; fail "the go: could not build the repository"; }
+GOH=$(git -C "$GO_REPO" rev-parse HEAD 2>/dev/null)
+GOS="og-go-$$"
+# The exit hook's rr_reap reaps this case from here on.
+RR_HEADDIR="$HOME/.local/state/shirabe/verification/$GOS/$GOH"
+RR_MARK=$GO_MARK
+RR_SUP=""
+
+GO_DIR="$WORKDIR/go-fixture"
+mkdir -p "$GO_DIR"
+GO_READY=$(stub_block "$(extract_state verification_ready)")
+GO_VER=$(stub_block "$(extract_state verification)")
+GO_TARGETS=$(printf '%s\n%s\n' "$GO_READY" "$GO_VER" | awk '/^      - target:/ { print $3 }' | sort -u)
+{
+    printf '%s\n' '---' 'name: output-gates-routing-go-fixture' 'version: "1.0"' \
+        'description: Fixture driving the go through the shipped states.' 'initial_state: start' \
+        'variables:' \
+        '  ISSUE_NUMBER:' '    description: issue' '    required: false' \
+        '  ISSUE_REPO:' '    description: issue repository' '    required: false' \
+        '  PLUGIN_ROOT:' '    description: plugin root' '    required: false' \
+        '  SHARED_BRANCH:' '    description: shared branch' '    required: false' \
+        '  VERIFICATION:' '    description: verification' '    required: false' \
+        '    default: auto' '    values: [auto, local, hosted-ci]' \
+        'states:' '  start:' '    transitions:' '      - target: verification_ready'
+    printf '%s\n' "$GO_READY"
+    printf '%s\n' "$GO_VER"
+    for t in $GO_TARGETS; do
+        case "$t" in verification|verification_ready) continue ;; esac
+        printf '%s\n' "  $t:" '    terminal: true'
+        if [ "$t" = done_blocked ]; then
+            printf '%s\n' '    failure: true' '    accepts:' '      failure_reason:' '        type: string'
+        fi
+    done
+    printf '%s\n' '---' '' '## start' '' 'Start.' '' '## verification_ready' '' 'The state under test.' \
+        '' '## verification' '' 'The state under test.'
+    for t in $GO_TARGETS; do
+        case "$t" in verification|verification_ready) continue ;; esac
+        printf '%s\n' '' "## $t" '' 'Stub.'
+    done
+} > "$GO_DIR/fixture.md"
+
+# go_supervisors: the launcher's supervisors running for this case's session.
+go_supervisors() { pgrep -f "run-verification.sh --supervise .*/$GOS/" 2>/dev/null | grep -c .; }
+
+if [ "$GO_OK" -eq 1 ]; then
+    (cd "$GO_REPO" && koto init "$GOS" --template "$GO_DIR/fixture.md" --var PLUGIN_ROOT="$RR_ROOT" \
+        --var ISSUE_NUMBER=7 --var VERIFICATION=local) >"$GO_DIR/init.out" 2>&1 \
+        || { GO_OK=0; fail "the go: koto init failed: $(head -c 300 "$GO_DIR/init.out")"; }
+fi
+if [ "$GO_OK" -eq 1 ]; then
+    GO_RESP=$(cd "$GO_REPO" && command koto next "$GOS" --no-cleanup 2>/dev/null)
+    GO_STATE=$(printf '%s' "$GO_RESP" | jq -r '.state // "none"' 2>/dev/null)
+    eq "the go: the first tick stops at verification_ready" verification_ready "$GO_STATE"
+    eq "the go: the response asks for verification_go" '["blocked","go"]' \
+        "$(printf '%s' "$GO_RESP" | jq -c '.expects.fields.verification_go.values | sort' 2>/dev/null)"
+    eq "the go: no action runs at verification_ready" "" \
+        "$(printf '%s' "$GO_RESP" | jq -r '[.blocking_conditions[]? | select(.name == "__action__" or .name == "__pool__")][0].name // ""' 2>/dev/null)"
+    # Give a launcher that wrongly started a moment to show itself.
+    sleep 2
+    eq "the go: before the go, no supervisor runs for the session" 0 "$(go_supervisors)"
+    [ ! -e "$GO_MARK.pid" ] && pass "the go: before the go, the command has not started" \
+        || fail "the go: the command started before the go (pid $(cat "$GO_MARK.pid" 2>/dev/null))"
+    [ ! -d "$RR_HEADDIR" ] && pass "the go: before the go, the launcher made no head folder" \
+        || fail "the go: the launcher made $RR_HEADDIR before the go"
+    GO_RESP=$(cd "$GO_REPO" && command koto next "$GOS" --no-cleanup 2>/dev/null)
+    eq "the go: a tick without evidence still holds at verification_ready" verification_ready \
+        "$(printf '%s' "$GO_RESP" | jq -r '.state // "none"' 2>/dev/null)"
+    [ ! -e "$GO_MARK.pid" ] && pass "the go: a tick without the go starts nothing" \
+        || fail "the go: a tick without the go started the command"
+
+    GO_RESP=$(cd "$GO_REPO" && command koto next "$GOS" --with-data '{"verification_go":"go"}' --no-cleanup 2>/dev/null)
+    eq "the go: the go enters verification" verification \
+        "$(printf '%s' "$GO_RESP" | jq -r '.state // "none"' 2>/dev/null)"
+    go_n=0
+    while [ "$go_n" -lt 100 ] && [ ! -e "$GO_MARK.pid" ]; do sleep 0.1; go_n=$((go_n + 1)); done
+    [ -e "$GO_MARK.pid" ] && pass "the go: the go starts the command" \
+        || fail "the go: the command never started after the go ($(head -c 300 <<<"$GO_RESP"))"
+    [ "$(go_supervisors)" -ge 1 ] && pass "the go: the go starts the session's supervisor" \
+        || fail "the go: no supervisor runs for the session after the go"
+fi
+rr_reap
+
+# blocked ends the run at done_blocked with the reason, and starts nothing.
+GOB="og-go-blocked-$$"
+if [ "$GO_OK" -eq 1 ]; then
+    (cd "$GO_REPO" && koto init "$GOB" --template "$GO_DIR/fixture.md" --var PLUGIN_ROOT="$RR_ROOT" \
+        --var ISSUE_NUMBER=7 --var VERIFICATION=local) >"$GO_DIR/init-b.out" 2>&1 \
+        || fail "the go, blocked: koto init failed: $(head -c 300 "$GO_DIR/init-b.out")"
+    (cd "$GO_REPO" && command koto next "$GOB" --no-cleanup) >/dev/null 2>&1
+    GO_RESP=$(cd "$GO_REPO" && command koto next "$GOB" --with-data '{"verification_go":"blocked","detail":"the host is busy all day"}' --no-cleanup 2>/dev/null)
+    eq "the go, blocked: ends at done_blocked" done_blocked "$(printf '%s' "$GO_RESP" | jq -r '.state // "none"' 2>/dev/null)"
+    eq "the go, blocked: the reason is recorded" "verification not started: the host is busy all day" \
+        "$(cd "$GO_REPO" && koto context get "$GOB" failure_reason 2>/dev/null)"
+    [ ! -d "$HOME/.local/state/shirabe/verification/$GOB" ] && pass "the go, blocked: the launcher never ran" \
+        || fail "the go, blocked: the launcher made a folder for the session"
+fi
+
 # ci_monitor: green CI goes on to ci_pass_counting, which counts the pass and
 # routes on is_root; the two failing values route on red CI.
 reset_rc
@@ -1255,8 +1390,8 @@ panel_routes() {
 
 panel_routes scrutiny      scrutiny scrutiny_outcome review
 panel_routes review        review   review_outcome   qa_validation
-panel_routes qa_validation qa       qa_outcome       verification
-panel_routes light_review  light    light_outcome    verification
+panel_routes qa_validation qa       qa_outcome       verification_ready
+panel_routes light_review  light    light_outcome    verification_ready
 
 # The verdict route keeps the state's other gates: has_commits at scrutiny and
 # light_review, recorded everywhere.
@@ -1426,7 +1561,7 @@ esac
 # A record the check refuses returns the run to the hold, which offers the
 # route again, and a reason from the earlier visit doesn't carry over.
 set_rc verification-route.sh--check-record 1
-CHAIN=verification_hosted drive verification "" "$TAKE"
+CHAIN="verification_hosted verification_ready" drive verification "" "$TAKE"
 holds "check-record 1 returns to verification, at 5 again," verification verification_verdict
 tick_more '{"verification_status":"hosted_of_record","detail":" "}'
 expect "back at the hold, an all-space reason is refused (the earlier visit's reason doesn't count)" verification
@@ -1440,7 +1575,7 @@ drive verification_hosted "" ""
 expect "hosted_record_valid exit 0" pass_counting
 set_rc verification-route.sh--check-record 1
 drive verification_hosted "" ""
-expect "hosted_record_valid exit 1" verification
+expect "hosted_record_valid exit 1" verification_ready
 set_rc verification-route.sh--check-record 2
 drive verification_hosted "" ""
 holds "hosted_record_valid exit 2" verification_hosted hosted_record_valid
@@ -1546,20 +1681,20 @@ done
 # A refused read returns to verification, where the reused result holds at
 # 5 again, offers the route again and still takes blocked.
 reset_rc; set_rc verification-route.sh--read 1; set_rc check-verification.sh--verdict 5
-SEED_RECORD=$ROUTE_REC CHAIN=verification drive hosted_record "" ""
+SEED_RECORD=$ROUTE_REC CHAIN="verification_ready verification" drive hosted_record "" ""
 holds "read 1 returns to verification, at 5," verification verification_verdict
-SEED_RECORD=$ROUTE_REC CHAIN=verification drive hosted_record "" "$TAKE"
+SEED_RECORD=$ROUTE_REC CHAIN="verification_ready verification" drive hosted_record "" "$TAKE"
 expect "back at the hold after read 1, hosted_of_record" verification_hosted
-SEED_RECORD=$ROUTE_REC CHAIN=verification drive hosted_record "" '{"verification_status":"blocked","detail":"giving up"}'
+SEED_RECORD=$ROUTE_REC CHAIN="verification_ready verification" drive hosted_record "" '{"verification_status":"blocked","detail":"giving up"}'
 expect "back at the hold after read 1, blocked" done_blocked
 # A commit after the route: settled 1, then the read refuses on the head,
 # and the new head enters verification afresh (its verdict still pending).
 reset_rc; set_rc verification-route.sh--settled 1; set_rc verification-route.sh--read 1
 set_rc check-verification.sh--verdict 75
-SEED_RECORD=$ROUTE_REC CHAIN="hosted_record verification" drive ci_monitor "" "" ci_passing=0 merge_state_clean=0
+SEED_RECORD=$ROUTE_REC CHAIN="hosted_record verification_ready verification" drive ci_monitor "" "" ci_passing=0 merge_state_clean=0
 expect "a moved head (settled 1, read 1)" verification
 case "$(walked)" in
-    *"ci_monitor hosted_record verification"*) pass "the moved head went through the read to verification" ;;
+    *"ci_monitor hosted_record verification_ready verification"*) pass "the moved head went through the read and the go to verification" ;;
     *) fail "the session walked [$(walked)]" ;;
 esac
 reset_rc

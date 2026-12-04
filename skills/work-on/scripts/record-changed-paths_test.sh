@@ -601,6 +601,11 @@ tick() {
     printf '%s\n' "$RESP" | jq -c --arg s "$1" '{session: $s, state, action, expects}' >> "$TRACE" 2>/dev/null
     STATE=$(printf '%s' "$RESP" | jq -r '.state // empty' 2>/dev/null)
     ACTION=$(printf '%s' "$RESP" | jq -r '.action // empty' 2>/dev/null)
+    # verification_ready starts nothing until the go (shirabe#2485): give it,
+    # so the walk enters verification as it did before the go point.
+    if [ "$STATE" = verification_ready ]; then
+        tick "$1" '{"verification_go":"go"}'
+    fi
 }
 
 ctx() { (cd "$FX/repo" && koto context "$@") 2>/dev/null; }
