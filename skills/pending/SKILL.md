@@ -41,6 +41,13 @@ shirabe question pending [--in <session>]
 A non-zero exit is a failed listing, not an empty one: report its error and
 stop the pass. Never say nothing is pending.
 
+Left without `--in` in a session that drives a workflow, the listing also
+holds what is open at this session's own anchor (`anchor` names it). A
+question marked `from_anchor` came from that read, and one addressed to the
+anchor is this session's own, handled in step 2 like any other. When `unread`
+names `anchor`, say that the anchor's questions weren't read and give the
+command `anchor_error` names for listing them.
+
 When `listing` is `partial`, say so first, in plain words, before any part:
 the listing is incomplete, and it names each part in `unread` with the
 message from its `<part>_error`. For example: "This listing is partial: the

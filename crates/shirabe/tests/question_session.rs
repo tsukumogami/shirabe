@@ -278,12 +278,24 @@ fn driven_with_anchor_question(s: &Standin) -> (String, String) {
     let anchor = format!("anchor-{HID}");
     let below = s.serve("intern", "000000000003", &stored_of(&good()), "");
     let mine = s.serve("director", "000000000004", &stored_of(&good()), "");
-    let at_worker = open_at(&below, "intern", "000000000003", "worker", "2026-11-27T09:01:00Z");
+    let at_worker = open_at(
+        &below,
+        "intern",
+        "000000000003",
+        "worker",
+        "2026-11-27T09:01:00Z",
+    );
     s.write(
         "open-at/worker",
         json!({"v": 1, "at": "worker", "questions": [at_worker.clone()]}).to_string(),
     );
-    let mut to_anchor = open_at(&mine, "director", "000000000004", &anchor, "2026-11-27T09:02:00Z");
+    let mut to_anchor = open_at(
+        &mine,
+        "director",
+        "000000000004",
+        &anchor,
+        "2026-11-27T09:02:00Z",
+    );
     to_anchor["relation"] = json!("addressee");
     to_anchor["addressee"] = json!({"kind": "anchor", "name": anchor});
     let mut held_below = at_worker;
@@ -338,9 +350,13 @@ fn pending_from_a_driven_session_also_lists_the_questions_on_its_own_anchor() {
     assert_eq!(q(&mine)["relation"], json!("addressee"), "{p}");
     assert_eq!(p["listing"], json!("complete"), "{p}");
     let log = s.log();
-    assert!(log.iter().any(|l| l == "decisions open --at worker"), "{log:?}");
     assert!(
-        log.iter().any(|l| l == &format!("decisions open --at anchor-{HID}")),
+        log.iter().any(|l| l == "decisions open --at worker"),
+        "{log:?}"
+    );
+    assert!(
+        log.iter()
+            .any(|l| l == &format!("decisions open --at anchor-{HID}")),
         "{log:?}"
     );
     assert!(s.writes().is_empty());
