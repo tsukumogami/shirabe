@@ -249,6 +249,56 @@ eq "the handover gate runs on the imported state" "0 lane_owner plugin-registry"
 OUT=$(bash "$HERE/reconcile-read.sh" --session "$S" 2> "$T/err"); rc=$?
 eq "  ... and so does the reconcile read" "0 found 2" "$rc $(printf '%s' "$OUT" | jq -r '"\(.status) \(.holdings | length)"' 2>/dev/null)"
 
+echo "== the next start before the run's first tick (shirabe#2557) =="
+# The run's find hasn't run when the next start looks: no coord/source.json is
+# written here by hand, as after a start whose agent never ticked. The import
+# leaves the key as the find would, so the candidate is the imported run, not
+# none (which opened an empty run whose find then stopped at record_conflict).
+world 7 roadmap
+found_session "$S" "$(roadmap_vars plugin-system)" "$HS"
+imp --ref 7 > /dev/null 2> "$T/err"
+eq "the import leaves coord/source.json reading session, as the run's find leaves it" "session" "$(key "$S" coord/source.json | jq -r .source)"
+eq "  ... written just before record/meta, the import's last write" "coord/source.json record/meta" \
+    "$(grep '^context add' "$KOTO_STORE/calls" | tail -2 | awk '{print $4}' | tr '\n' ' ' | sed 's/ $//')"
+eq "  ... so the next start resumes the imported run rather than opening an empty one" "resume $S" \
+    "$(bash "$HERE/state-read.sh" --candidate --scope roadmap --name plugin-system --hash "$HS" 2> "$T/err" | jq -r '"\(.action) \(.session)"')"
+# A run holding record/meta that no import wrote and whose find never ran is
+# read as before: no store recorded, so the candidate is none.
+world 7 roadmap
+found_session "$S" "$(roadmap_vars plugin-system)" "$HS"
+printf '{"scope":{"kind":"roadmap","name":"plugin-system"},"store":"session","written":"x","pending":false}' | koto context add "$S" record/meta
+eq "a holder no import wrote, with no coord/source.json, is still none" "none its store isn't session" \
+    "$(bash "$HERE/state-read.sh" --candidate --scope roadmap --name plugin-system --hash "$HS" 2> "$T/err" | jq -r '"\(.action) \(.reason)"')"
+
+echo "== an old-shape rule row (shirabe#2557) =="
+# A record written before rule rows had a Source: its rule row names who
+# decided it in Owner, which today's schema refuses on a rule row.
+SL=coordinate-roadmap-legacy-rules-20261023T100000Z
+world 7 roadmap
+db '.issues[0].body = $b | .issues[0].title = "Coordinator record: ROADMAP-legacy-rules"' --rawfile b "$FX/legacy-rule.md"
+found_session "$SL" "$(roadmap_vars legacy-rules)" "$HS"
+OUT=$(SESS=$SL NAME_=legacy-rules imp --ref 7 2> "$T/err"); rc=$?
+eq "a record holding an old-shape rule row imports" "0 imported=7 entries=2" "$rc $OUT"
+eq "  ... its rule row in today's shape: Owner and Relayed by blank, the Source the record it came from" \
+    '{"standing":"s1","kind":"rule","on":"","until":"","what":"Merge only on a green CI run.","owner":"","relayed_by":"","set":"2026-10-01T19:37Z","source":"imported acme/widgets#7"}' \
+    "$(key "$SL" record/standing | jq -c '.[0]')"
+eq "  ... and an event row beside it as written, its Owner kept and no Source" \
+    '{"standing":"s2","kind":"go-ahead","on":"Feature 1","until":"","what":"start Feature 1","owner":"the human","relayed_by":"","set":"2026-10-01T19:40Z"}' \
+    "$(key "$SL" record/standing | jq -c '.[1]')"
+eq "  ... which the rules read lists as inferred, to confirm" "s1 inferred unconfirmed true" \
+    "$(jq -r -L "$HERE" --arg s "$SL" 'include "state-schema"; .[] | select(.kind == "rule") | rule_view($s; []) | "\(.standing) \(.class) \(.status) \(.confirm)"' "$KOTO_STORE/context/$SL/record/standing")"
+eq "  ... leaving the record's body as it was" "$(cat "$FX/legacy-rule.md")" "$(jq -r '.issues[0].body' "$GH_DB")"
+# A rule row the importer can't bring into today's shape is still refused,
+# naming the field that is wrong.
+world 7 roadmap
+sed 's/^| s1 | rule |  |  |/| s1 | rule | Feature 1 |  |/' "$FX/legacy-rule.md" > "$T/rule-on.md"
+db '.issues[0].body = $b | .issues[0].title = "Coordinator record: ROADMAP-legacy-rules"' --rawfile b "$T/rule-on.md"
+OUT=$(SESS=$SL NAME_=legacy-rules imp --ref 7 2> "$T/err"); rc=$?
+eq "an old rule row with an On is record-unreadable" "65 record-unreadable 7" "$rc $OUT"
+grep -qF 'standing.s1: a rule row has no On and no Until' "$T/err" \
+    && ok "  ... naming the row and what it needs" || bad "  ... naming the row and what it needs" "$(cat "$T/err")"
+eq "  ... writing nothing to the session" "none" "$(session_snapshot "$SL")"
+
 echo "== where it stands =="
 eq "only the opener, coordinate-open.sh, calls the importer" "coordinate-open.sh" \
     "$(grep -rn 'legacy-import/import\.sh' "$HERE" "$HERE/../koto-templates" 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' \
