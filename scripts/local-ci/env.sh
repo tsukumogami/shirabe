@@ -6,9 +6,12 @@
 #
 # A unit starts through `env -i`, so it sees the variables this file declares
 # and nothing else of the shell the runner was started from: no token, no
-# variable the contributor exported. There is one exception, the toolchain
+# variable the contributor exported. There are two exceptions: the toolchain
 # manager's two home variables (LCI_ENV_TOOLCHAIN_HOMES below), which carry
-# the caller's own values when the caller set them. The declaration is the
+# the caller's own values when the caller set them, and the build job limit
+# (LCI_ENV_JOB_LIMITS), which carries the caller's value when it is a whole
+# number, so a host's limit on parallel compile jobs holds inside a unit
+# too. The declaration is the
 # whole rule; the runner prints the set it produced at the top of its report,
 # so a reader can compare one with the other.
 #
@@ -42,6 +45,13 @@
 #                            passed with the caller's value when the caller
 #                            set one, else with the default path when that
 #                            directory exists, else not at all.
+#   LCI_ENV_JOB_LIMITS       names of build job limits a unit keeps from the
+#                            caller. Each is passed only when the caller set
+#                            it to a whole number from 1 to 9999, written in
+#                            digits with no leading zero; any other value is
+#                            left out, with a line on stderr saying so, and
+#                            the build tool then uses its own default. Unset,
+#                            nothing is passed.
 #   LCI_ENV_SYSTEM_PATH_LINUX, LCI_ENV_SYSTEM_PATH_MACOS
 #                            the system directories of the search path.
 #   LCI_ENV_SHARED_BUILD     the variable that carries --shared-build's
@@ -97,6 +107,7 @@ LCI_ENV_LOCALE_WANTED='C.UTF-8'
 LCI_ENV_LOCALE_FALLBACK='C'
 LCI_ENV_RUN_DIRS='HOME=home TMPDIR=tmp XDG_CONFIG_HOME=home/.config GH_CONFIG_DIR=home/.config/gh'
 LCI_ENV_TOOLCHAIN_HOMES='RUSTUP_HOME=.rustup CARGO_HOME=.cargo'
+LCI_ENV_JOB_LIMITS='CARGO_BUILD_JOBS'
 LCI_ENV_SYSTEM_PATH_LINUX='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
 LCI_ENV_SYSTEM_PATH_MACOS='/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
 LCI_ENV_SHARED_BUILD='LOCAL_CI_SHARED_BUILD'
@@ -225,6 +236,17 @@ lci_env_start() {
             value="$HOME/$rel"
         fi
         [ -n "$value" ] && LCI_ENV[${#LCI_ENV[@]}]="$name=$value"
+    done
+    for name in $LCI_ENV_JOB_LIMITS; do
+        # Set but empty reads as unset, as cargo reads it.
+        [ -n "${!name:-}" ] || continue
+        value=${!name}
+        case "$value" in
+            [1-9]|[1-9][0-9]|[1-9][0-9][0-9]|[1-9][0-9][0-9][0-9])
+                LCI_ENV[${#LCI_ENV[@]}]="$name=$value" ;;
+            *)
+                printf 'local-ci: %s is not a whole number from 1 to 9999, so units get none\n' "$name" >&2 ;;
+        esac
     done
     if [ -n "$shared" ]; then
         LCI_ENV[${#LCI_ENV[@]}]="$LCI_ENV_SHARED_BUILD=$shared"

@@ -86,6 +86,19 @@ shirabe question attempt --in <session> --what <question> --result undecided --b
 shirabe question pass-up <identity> --in <session> --ground <ground> --attempt <attempt id>
 ```
 
+When the person has ruled one of them moot, close it choosing no option,
+quoting their ruling as they gave it. This holds even where `settle` was
+refused for a ground that reserves the question for the owner, and that
+refusal's `moot_command` names it:
+
+```bash
+shirabe question settle <identity> --in <session> --moot --owner-note "<the person's ruling>" --reason <why>
+```
+
+It records the session's answer with the ruling marked as relayed, never an
+option as the person's answer. A question waiting on a person is never closed
+this way.
+
 This step opens no prompt.
 
 ## 3. Raise the provisional reviews

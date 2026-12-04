@@ -700,6 +700,7 @@ Refusals:
 ```text
 shirabe question settle <identity> --in <session> --chosen <text> --reason <text> [--basis <session>:<id>]... [--owner-note <text>]
 shirabe question settle --in <session> --what <text> --chosen <text> --owner-note <text> [--reason <text>] [--basis <session>:<id>]...
+shirabe question settle <identity> --in <session> --moot --owner-note <text> --reason <text> [--basis <session>:<id>]...
 ```
 
 With an identity, records an `answer` by a session decider: outcome
@@ -723,7 +724,9 @@ owner (`contradicts-answer`, `changes-scope`, `outward-facing` or
 and each pass-up it counts, recorded by the settling session or by a session
 dispatched below it, is read with `koto decisions show`, and a `ground: <g>`
 part in its reason refuses the settle with field `ground`, the ground and the
-entry that recorded it: the question goes up with `shirabe question pass-up`.
+entry that recorded it: the question goes up with `shirabe question pass-up`,
+or, when the person has ruled it moot, the session closes it with the command
+the refusal names in `moot_command` (below).
 `outside-scope` reserves nothing. The limit: only a ground someone recorded
 can be found. A question whose attempt and pass-ups name no ground, or one
 whose ground was recorded only by a session above the settling one, is
@@ -738,8 +741,20 @@ for a question whose addressee is a person, which stays open for that person.
 With no identity, `--what`, `--chosen` and `--owner-note` record a `judgment`
 by the session for a claim that answers no recorded question.
 
+`--moot` closes a question the person ruled moot without choosing any of its
+options. It is for the session the question waits on, and the ruling goes in
+`--owner-note` as the person gave it. The answer is recorded as `answered` by
+the session, its text `moot: no option chosen (relayed, not the owner's
+answer: <note>)`, so it never reads as the owner's answer and `precedent`
+doesn't return it. A ground that reserves the question for the owner doesn't
+stop it: the ground reserves the choice, and a moot close makes none. Each
+`--basis` is checked as above, so a ruling the owner gave as a recorded answer
+can be cited too. It is refused for a question waiting on a person, which
+only that person's answer closes or its raiser withdraws, and for the raiser,
+which withdraws its own question instead.
+
 Output: `identity`, `session`, `id`, `kind` (`answer` or `judgment`),
-`outcome`, `text` and `basis`.
+`outcome`, `moot` (with an identity), `text` and `basis`.
 
 Refusals:
 
@@ -749,9 +764,12 @@ Refusals:
   `<session>:<id>` form; a `--basis` naming an owner answer that the
   precedent read doesn't list in the session's chain, or that doesn't read as
   `verified` (with koto's `reading`); a ground reserved for the owner recorded
-  at or below the session (field `ground`); `--owner-note` on a question
-  waiting on a person; `--what` with an identity, or a claim with no identity
-  missing `--what` or `--owner-note`;
+  at or below the session (field `ground`, with `moot_command`);
+  `--owner-note` on a question waiting on a person; `--what` with an
+  identity, or a claim with no identity missing `--what` or `--owner-note`;
+  `--moot` with no `--owner-note` (field `owner_note`), on a question waiting
+  on a person, or from the question's raiser (field `moot`);
+- exit 2: `--moot` with `--chosen` or `--what`, or with no identity;
 - exit 4 when koto refuses: a session that is neither the addressee nor the
   raiser, a raiser settling a need, and a settle with no basis koto accepts;
 - exit 10 when a read before the write stops on time: nothing is recorded,
