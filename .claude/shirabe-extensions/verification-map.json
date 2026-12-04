@@ -1,8 +1,10 @@
 {
   "schema": "shirabe-verification-map/v1",
   "commands": {
-    "cargo-test": {"run": ["cargo", "test", "--workspace", "--", "--skip", "host_shell_"], "timeout_secs": 1200},
-    "cargo-test-host-shell": {"run": ["cargo", "test", "--workspace", "--", "host_shell_"], "timeout_secs": 1200},
+    "cargo-test": {"run": ["cargo", "test", "--workspace", "--", "--skip", "host_shell_"], "timeout_secs": 1200,
+                   "units": ["cargo-test"]},
+    "cargo-test-host-shell": {"run": ["cargo", "test", "--workspace", "--", "host_shell_"], "timeout_secs": 1200,
+                              "units": ["cargo-test-host-shell"]},
     "plan-to-tasks": {"run": ["skills/plan/scripts/plan-to-tasks_test.sh"]},
     "run-cascade": {"run": ["skills/work-on/scripts/run-cascade_test.sh"]},
     "pre-action-hook": {"run": ["scripts/run-suites.sh", "--list", "scripts/ci/build-and-test.list", "--only", "build-and-test@pre-action-hook"], "signoff_only": true},
