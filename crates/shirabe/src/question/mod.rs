@@ -762,7 +762,18 @@ fn settle_owed(a: &SettleArgs, in_: Option<String>, cause: &Failure) -> Failure 
         Some(i) => format!("The settle of {i}"),
         None => "The relayed claim".to_string(),
     };
-    not_recorded(&what, a.identity.as_deref(), cause, retry, from, fields)
+    // A stop inside the addressee walk is not a slow koto: the retry walks
+    // the same chains and stops the same way while they are unchanged.
+    let walk = cause.extra.get("walk").cloned();
+    if let Some(w) = &walk {
+        fields.insert("walk".into(), w.clone());
+    }
+    fields.insert("retry_likely_to_help".into(), json!(walk.is_none()));
+    let mut f = not_recorded(&what, a.identity.as_deref(), cause, retry, from, fields);
+    if walk.is_some() {
+        f.message.push_str(" The stop was in the addressee walk, so the retry walks the same chains and is unlikely to finish unless the chain changes.");
+    }
+    f
 }
 
 fn annotate(mut v: Value, r: &session::Resolved) -> Value {
@@ -1621,11 +1632,12 @@ struct Below {
 }
 
 /// What is open at and below `at` (`decisions open --at`), with the reads of
-/// each question `g` does not hold yet. It reads only, so it can run beside
-/// the other reads; `merge_below` adds what it found.
+/// each question neither `g` nor `skip` holds yet. It reads only, so it can
+/// run beside the other reads; `merge_below` adds what it found.
 fn read_below(
     at: &str,
     g: &Gathered,
+    skip: &BTreeSet<String>,
     mut origins: BTreeMap<String, bool>,
 ) -> Result<Below, Failure> {
     let at_arg = format!("--at={at}");
@@ -1634,7 +1646,7 @@ fn read_below(
         added: Vec::new(),
     };
     for (id, q, relation) in open_read(&at_arg)? {
-        if g.knows(&id) {
+        if g.knows(&id) || skip.contains(&id) {
             b.relations.push((id, relation));
             continue;
         }
@@ -1653,6 +1665,42 @@ fn merge_below(g: &mut Gathered, b: Below) {
     for (id, r) in b.added {
         g.add(id, r);
     }
+}
+
+impl Below {
+    /// Every question this read listed, known before it or added by it.
+    fn identities(&self) -> BTreeSet<String> {
+        self.relations
+            .iter()
+            .map(|(id, _)| id.clone())
+            .chain(self.added.iter().map(|(id, _)| id.clone()))
+            .collect()
+    }
+}
+
+/// Add what the harness anchor's read found to a listing already merged with
+/// the driven workflow's: a question the workflow's read placed keeps its
+/// relation, one known only from the owner's list takes the anchor's, and a
+/// question only the anchor's read lists is added. Returns the identities the
+/// anchor's read placed, which the listing marks `from_anchor`.
+fn merge_anchor(g: &mut Gathered, b: Below, placed: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut from_anchor = BTreeSet::new();
+    for (id, relation) in b.relations {
+        if placed.contains(&id) {
+            continue;
+        }
+        if let Some(e) = g.entries.get_mut(&id) {
+            if e.relation.is_none() {
+                e.relation = relation;
+            }
+            from_anchor.insert(id);
+        }
+    }
+    for (id, r) in b.added {
+        from_anchor.insert(id.clone());
+        g.add(id, r);
+    }
+    from_anchor
 }
 
 /// The reads for one listed question.
@@ -2055,7 +2103,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
         gather_owner(&mut g, &mut origins)?;
     }
     if let Some(at) = &a.at {
-        let b = read_below(at, &g, origins.clone())?;
+        let b = read_below(at, &g, &BTreeSet::new(), origins.clone())?;
         merge_below(&mut g, b);
     }
 
@@ -2070,6 +2118,14 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
         Err(f) => (None, Some(f)),
     };
     let here = resolved.as_ref().map(|r| r.name.clone());
+    // A position driven through the harness anchor leaves the anchor's own
+    // questions out of what is open at and below it, so with neither flag
+    // the anchor is read too.
+    let anchor = resolved
+        .as_ref()
+        .and_then(|r| r.anchor.clone())
+        .filter(|_| below_from_here);
+    let mut from_anchor = BTreeSet::new();
     let mut errors = Parts::default();
     let mut below = if a.at.is_some() {
         BelowState::Read
@@ -2079,6 +2135,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     let mut out = Map::new();
     out.insert("v".into(), json!(1));
     out.insert("in".into(), json!(here));
+    out.insert("anchor".into(), json!(anchor));
     match (&here, &in_error) {
         (None, None) => {
             out.insert("provisional".into(), json!([]));
@@ -2108,10 +2165,19 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
             }
         }
         (Some(here), _) => {
-            let optional = read_optional(here, below_from_here, &g, &origins, deadline);
+            let optional = read_optional(
+                here,
+                below_from_here,
+                anchor.as_deref(),
+                &g,
+                &origins,
+                deadline,
+            );
+            let mut placed = BTreeSet::new();
             if let Some(b) = optional.below {
                 match b {
                     Ok(b) => {
+                        placed = b.identities();
                         merge_below(&mut g, b);
                         below = BelowState::Read;
                     }
@@ -2121,6 +2187,22 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
                             &f.code,
                             format!(
                                 "what is open at and below {here} was not read: {}",
+                                f.message
+                            ),
+                        ));
+                    }
+                }
+            }
+            // The questions addressed to the harness session's own anchor,
+            // which are not at or below the workflow it drives.
+            if let (Some(b), Some(at)) = (optional.anchor, anchor.as_deref()) {
+                match b {
+                    Ok(b) => from_anchor = merge_anchor(&mut g, b, &placed),
+                    Err(f) => {
+                        errors.anchor = Some(part_error(
+                            &f.code,
+                            format!(
+                                "the questions open at this session's own anchor {at} were not read: {}; list them with shirabe question pending --at {at}",
                                 f.message
                             ),
                         ));
@@ -2194,9 +2276,17 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
                 .and_then(Value::as_str)
                 .is_some_and(|n| n != "decision")
     });
+    // `from_anchor`: only the read of the harness session's own anchor
+    // placed the question, so its `relation` is to the anchor.
     let elements = |v: Vec<Listed>| {
         v.into_iter()
-            .map(|q| Value::Object(q.element))
+            .map(|mut q| {
+                q.element.insert(
+                    "from_anchor".into(),
+                    json!(from_anchor.contains(&q.identity)),
+                );
+                Value::Object(q.element)
+            })
             .collect::<Vec<_>>()
     };
     out.insert("questions".into(), json!(elements(ready)));
@@ -2205,7 +2295,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     out.insert("incomplete".into(), json!(p.incomplete));
     errors.insert_into(
         &mut out,
-        &["in", "below", "provisional", "answered", "unseen"],
+        &["in", "below", "anchor", "provisional", "answered", "unseen"],
     );
     let out = Value::Object(out);
     Ok(match &resolved {
@@ -2220,6 +2310,9 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
 struct Parts {
     in_: Option<Value>,
     below: Option<Value>,
+    /// `pending` only: what is open at the harness session's own anchor,
+    /// read beside a workflow it drives.
+    anchor: Option<Value>,
     provisional: Option<Value>,
     answered: Option<Value>,
     unseen: Option<Value>,
@@ -2229,10 +2322,11 @@ struct Parts {
 }
 
 impl Parts {
-    fn named(&self) -> [(&'static str, &Option<Value>); 6] {
+    fn named(&self) -> [(&'static str, &Option<Value>); 7] {
         [
             ("in", &self.in_),
             ("below", &self.below),
+            ("anchor", &self.anchor),
             ("provisional", &self.provisional),
             ("answered", &self.answered),
             ("unseen", &self.unseen),
@@ -2286,6 +2380,9 @@ fn no_position(part: &str, cause: &Failure) -> Value {
 struct Optional {
     /// What is open at and below the position, when the listing asks for it.
     below: Option<Result<Below, Failure>>,
+    /// What is open at and below the harness anchor a driven position went
+    /// through, skipping what `below` read, when the listing asks for both.
+    anchor: Option<Result<Below, Failure>>,
     provisional: Result<Value, Failure>,
     /// The owner's answers that reached the position and its `unseen`
     /// list, or the error both `answered` and `unseen` carry.
@@ -2301,6 +2398,7 @@ struct Optional {
 fn read_optional(
     here: &str,
     below: bool,
+    anchor: Option<&str>,
     g: &Gathered,
     origins: &BTreeMap<String, bool>,
     deadline: Instant,
@@ -2309,15 +2407,31 @@ fn read_optional(
         h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
     }
     std::thread::scope(|s| {
+        // The anchor's read follows the position's on the same thread, so a
+        // question both list is read once.
         let below = below.then(|| {
             let origins = origins.clone();
-            s.spawn(move || koto::by(deadline, || read_below(here, g, origins)))
+            s.spawn(move || {
+                koto::by(deadline, || {
+                    let first = read_below(here, g, &BTreeSet::new(), origins.clone());
+                    let second = anchor.map(|at| {
+                        let skip = first.as_ref().map(Below::identities).unwrap_or_default();
+                        read_below(at, g, &skip, origins)
+                    });
+                    (first, second)
+                })
+            })
         });
         let provisional = s.spawn(move || koto::by(deadline, || provisional::list(here, true)));
         let reached = s.spawn(move || koto::by(deadline, || read_reached(here)));
         let listed = s.spawn(move || koto::by(deadline, || answered_listed(here)));
+        let (below, anchor) = match below.map(join) {
+            Some((first, second)) => (Some(first), second),
+            None => (None, None),
+        };
         Optional {
-            below: below.map(join),
+            below,
+            anchor,
             provisional: join(provisional),
             reached: join(reached),
             listed: join(listed),
@@ -2460,7 +2574,9 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
             }
         };
         if let Some(h) = &here {
-            match koto::by(deadline, || read_below(h, &g, origins.clone())) {
+            match koto::by(deadline, || {
+                read_below(h, &g, &BTreeSet::new(), origins.clone())
+            }) {
                 Ok(b) => {
                     merge_below(&mut g, b);
                     below = BelowState::Read;

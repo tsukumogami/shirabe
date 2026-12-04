@@ -334,6 +334,9 @@ fn a_settle_stopped_before_its_write_is_owed_and_its_retry_records_it() {
     assert_eq!(e["basis"], json!(["w1:000000000001"]), "{j}");
     assert_eq!(e["in"], json!("manager"), "{j}");
     assert_eq!(e["retry_from"], json!("any"), "{j}");
+    // A stop outside the addressee walk: a retry once koto answers helps.
+    assert_eq!(e["retry_likely_to_help"], json!(true), "{j}");
+    assert!(e.get("walk").is_none(), "{j}");
     assert_eq!(
         e["retry_command"],
         json!(format!(
@@ -353,6 +356,101 @@ fn a_settle_whose_write_stalls_keeps_exit_6() {
     s.write("sleep", "decisions answer\n");
     let out = s.cmd(&SETTLE).assert().code(6).get_output().clone();
     assert_eq!(json(&out.stdout)["error"]["code"], json!("koto_timeout"));
+}
+
+// ---------------------------------------------------------------------------
+// The addressee walk
+
+/// `settle_store` with 60 history entries tied to the question, each an
+/// attempt in effect by its own anchor, the anchors a chain under `manager`
+/// (`anchor-00` dispatched by `manager`, each later one by the one before),
+/// as a long-running coordinator collects across successions and workers.
+/// Every `session origin` read takes `secs` seconds.
+fn long_chain_store(secs: &str) -> Standin {
+    let s = settle_store();
+    let mut entries = Vec::new();
+    for k in 0..60 {
+        let name = format!("anchor-{k:02}");
+        let up = if k == 0 {
+            "manager".to_string()
+        } else {
+            format!("anchor-{:02}", k - 1)
+        };
+        s.write(
+            &format!("origin/{name}"),
+            format!(r#"{{"session":"{name}","via":"init","origin":{{"state":"dispatched","dispatcher":"{up}","dispatcher_kind":"session"}}}}"#),
+        );
+        entries.push(format!(
+            r#"{{"entry":"attempt","session":"{name}","id":"000000000004","kind":"judgment","result":"undecided","status":"in-effect"}}"#
+        ));
+    }
+    s.write(
+        "history/sid-w2_000000000005",
+        format!(
+            r#"{{"v":1,"identity":"{Q}","raiser":{{"name":"w2","id":"sid-w2"}},"question":{{"id":"000000000005","need":"decision","label":"cache"}},"addressee":{{"kind":"session","name":"manager","typed":true}},"open":true,"answer":null,"entries":[{}]}}"#,
+            entries.join(",")
+        ),
+    );
+    s.write("slow", format!("session origin|{secs}\n"));
+    s
+}
+
+fn origin_reads(s: &Standin) -> Vec<String> {
+    s.log()
+        .into_iter()
+        .filter(|l| l.starts_with("session origin"))
+        .collect()
+}
+
+#[test]
+fn a_settle_in_a_run_with_sixty_anchors_walks_only_the_question_chains() {
+    // One walk per entry read 1,830 origins here, at a quarter second each,
+    // far past the read budget. The bounded walk reads the raiser's chain
+    // up to the settling session: one origin.
+    let s = long_chain_store("0.25");
+    let t = Instant::now();
+    s.cmd(&SETTLE).assert().success();
+    assert!(
+        t.elapsed() < Duration::from_secs(10),
+        "settle took {:?}",
+        t.elapsed()
+    );
+    assert_eq!(origin_reads(&s), vec!["session origin w2"]);
+    assert!(the_answer_write(&s).starts_with("decisions answer"));
+}
+
+#[test]
+fn a_settle_whose_walk_runs_out_says_where_and_that_a_retry_will_not_help() {
+    let s = settle_store();
+    s.write("sleep", "session origin w2\n");
+    let t = Instant::now();
+    let out = s.cmd(&SETTLE).assert().code(10).get_output().clone();
+    assert!(
+        t.elapsed() < UNDER_THE_STALL,
+        "settle took {:?}",
+        t.elapsed()
+    );
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+    let j = json(&out.stdout);
+    let e = &j["error"];
+    assert_eq!(e["code"], json!("not_recorded"), "{j}");
+    assert_eq!(e["cause"]["code"], json!("koto_timeout"), "{j}");
+    assert_eq!(
+        e["walk"],
+        json!({"stopped_on": "w2", "walked": 0, "left": 1, "chains": 1}),
+        "{j}"
+    );
+    assert_eq!(e["retry_likely_to_help"], json!(false), "{j}");
+    let msg = e["message"].as_str().unwrap();
+    assert!(
+        msg.contains("read 0 origins and stopped on w2, with 1 of its 1 chains left to walk"),
+        "{msg}"
+    );
+    assert!(
+        msg.contains("unlikely to finish unless the chain changes"),
+        "{msg}"
+    );
+    assert!(e["retry_command"].is_string(), "{j}");
 }
 
 // ---------------------------------------------------------------------------
