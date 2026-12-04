@@ -839,12 +839,17 @@ plan_log_append() {
 }
 
 # write_result <file> <json>: atomically, through a temporary file beside it.
-# A head's result also goes to the plan log once it is in place.
+# A head's result also goes to the plan log, before the file is moved into
+# place.
 write_result() {
     local tmp
     tmp=$(mktemp "$(dirname "$1")/.result.XXXXXX") || return 1
-    printf '%s\n' "$2" > "$tmp" && mv -f "$tmp" "$1" || return 1
+    printf '%s\n' "$2" > "$tmp" || { rm -f "$tmp"; return 1; }
+    # The log line goes first: a reader that waits for result.json and then
+    # reads the plan log must find the result line already there. A failed
+    # append only says so on stderr and never changes the outcome.
     [ "$1" != "${RESULT:-}" ] || plan_log_append result "$2"
+    mv -f "$tmp" "$1" || return 1
     return 0
 }
 
