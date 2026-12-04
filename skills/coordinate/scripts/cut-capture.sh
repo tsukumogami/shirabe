@@ -336,12 +336,15 @@ CC_INPUT='{
 # that is a turn (an assistant entry with usage and a message id, not a
 # sidechain's); nothing when none is. It reads only up to that line.
 cc_turn_after() {
-    tail -n "+$(($2 + 1))" "$1" 2>/dev/null | jq -R -n -r --argjson b "$2" '
+    # A jq whose program runs over several lines takes its stderr redirect on
+    # the line that names it, here and below: the discards scan judges a call
+    # on the line holding the redirect and doesn't see a later one.
+    tail -n "+$(($2 + 1))" "$1" 2>/dev/null | jq -R -n -r --argjson b "$2" 2>/dev/null '
         first(foreach inputs as $l (0; . + 1; [., $l])
           | select(.[1] | (fromjson? // null)
                    | type == "object" and .type == "assistant" and (.isSidechain // false) != true
                      and (.message.usage | type) == "object" and (.message.id | type) == "string")
-          | .[0] + $b) // empty' 2>/dev/null
+          | .[0] + $b) // empty'
 }
 
 # cc_after_head <file>: the successor's transcript up to its first turn, all
@@ -386,10 +389,10 @@ cc_compute() {
 # mentioning it holds it escaped, and the parse drops any other.
 cc_bounds() {
     grep -n -F '"compact_boundary"' "$1" 2>/dev/null \
-        | jq -R -n -c --rawfile e "$2" '{mode: "bounds",
+        | jq -R -n -c --rawfile e "$2" 2>/dev/null '{mode: "bounds",
             events: [$e | split("\n")[] | select(length > 0) | (fromjson? // empty)],
             lines: [inputs | capture("^(?<n>[0-9]+):(?<j>.*)$")
-                    | {n: (.n | tonumber), e: (.j | fromjson? // null)}]}' 2>/dev/null \
+                    | {n: (.n | tonumber), e: (.j | fromjson? // null)}]}' \
         | jq -r -f "$PROG_JQ"
 }
 
@@ -415,11 +418,11 @@ cc_pre() {
     if [ -s "$d/mids" ]; then
         head -n "$((s - 1))" "$t" | grep -n -F -f "$d/mids" | grep -F '"tool_use"' >>"$d/pre.n"
     fi
-    wf=$(jq -R -n -r 'first(inputs | select(length > 0) | (fromjson? // empty)) | .workflow // "" | strings' \
-        "$e" 2>/dev/null) || wf=""
+    wf=$(jq -R -n -r 'first(inputs | select(length > 0) | (fromjson? // empty)) | .workflow // "" | strings' 2>/dev/null \
+        "$e") || wf=""
     if [ -n "$wf" ]; then
         head -n "$((s - 1))" "$t" | grep -n -F 'koto next' \
-            | jq -R -r --arg wf "$wf" '($wf | gsub("\\."; "\\.")) as $re
+            | jq -R -r --arg wf "$wf" 2>/dev/null '($wf | gsub("\\."; "\\.")) as $re
                 | capture("^(?<n>[0-9]+):(?<j>.*)$") as $c
                 | ($c.j | fromjson? // null)
                 | select(type == "object" and .type == "assistant" and (.isSidechain // false) != true)
@@ -427,18 +430,18 @@ cc_pre() {
                 | select(type == "object" and .type == "tool_use" and (.id | type) == "string"
                          and (.input.command | type) == "string"
                          and (.input.command | test("(^|[ ;&|(])koto next " + $re + "( |$)")))
-                | "\(.id)\t\($c.n)"' >"$d/kids" 2>/dev/null
+                | "\(.id)\t\($c.n)"' >"$d/kids"
         if [ -s "$d/kids" ]; then
             cut -f 1 "$d/kids" >"$d/kpat"
             rid=$(head -n "$((s - 1))" "$t" | grep -n -F -f "$d/kpat" | grep -F '"tool_use_id"' | tail -n 50 \
-                | jq -R -r -n --rawfile k "$d/kpat" '($k | split("\n") | map(select(length > 0))) as $ids
+                | jq -R -r -n --rawfile k "$d/kpat" 2>/dev/null '($k | split("\n") | map(select(length > 0))) as $ids
                     | [inputs | capture("^(?<n>[0-9]+):(?<j>.*)$") as $c
                        | ($c.j | fromjson? // null)
                        | select(type == "object" and .type == "user" and (.isSidechain // false) != true)
                        | (.message.content | if type == "array" then .[] else empty end)
                        | select(type == "object" and .type == "tool_result")
                        | .tool_use_id as $u | select(any($ids[]; . == $u))
-                       | "\($c.n)\t\($u)"] | last // empty' 2>/dev/null) || rid=""
+                       | "\($c.n)\t\($u)"] | last // empty') || rid=""
             if [ -n "$rid" ]; then
                 uline=$(awk -F '\t' -v id="${rid#*"$tab"}" '$1 == id { n = $2 } END { if (n) print n }' "$d/kids")
                 for n in ${uline:+"$uline"} "${rid%%"$tab"*}"; do
@@ -483,9 +486,9 @@ cc_cut() {
     fi
     # The file's first user line is in the window when no line before it is
     # one.
-    if [ "$s" -gt 1 ] && [ -n "$(head -n "$((s - 1))" "$t" | jq -R -n 'first(inputs | (fromjson? // null)
+    if [ "$s" -gt 1 ] && [ -n "$(head -n "$((s - 1))" "$t" | jq -R -n 2>/dev/null 'first(inputs | (fromjson? // null)
             | select(type == "object" and .type == "user" and (.isSidechain // false) != true
-                     and (.message.content | type) == "string")) | true' 2>/dev/null)" ]; then
+                     and (.message.content | type) == "string")) | true')" ]; then
         fu=false
     fi
     cc_pre "$t" "$s" "$d/win" "$e" "$d" >"$d/pre" || return 2
