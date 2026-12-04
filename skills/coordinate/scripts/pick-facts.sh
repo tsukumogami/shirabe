@@ -345,7 +345,8 @@ jq -c -s --slurpfile u "$T/units.json" --slurpfile h "$T/counted.json" --arg r "
 
 # The pauses, read live, for every unit and holding listed.
 jq -c --slurpfile h "$T/counted.json" '[.[].unit] + [$h[0][].unit] | unique' "$T/units.json" > "$T/punits.json" || lib_die2 "jq failed"
-bash "$HERE/pause-read.sh" --standing "$T/state.json" --units "$T/punits.json" > "$T/pauses.json" 2> "$T/pauses.err" \
+PR_SESSION=${RS_SESSION:-$SESSION}
+bash "$HERE/pause-read.sh" --standing "$T/state.json" --units "$T/punits.json" ${PR_SESSION:+--session "$PR_SESSION"} > "$T/pauses.json" 2> "$T/pauses.err" \
     || lib_die2 "pause-read.sh failed: $(lib_scrub < "$T/pauses.err")"
 
 # Owed decision work comes before any other verdict.

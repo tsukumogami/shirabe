@@ -1,0 +1,54 @@
+{
+  "standing": [
+    {
+      "standing": "s4",
+      "kind": "pause",
+      "on": "Feature 2",
+      "until": "merged acme/widgets#30",
+      "what": "x",
+      "owner": "the human",
+      "relayed_by": "",
+      "set": "2026-10-01T19:37Z"
+    },
+    {
+      "standing": "s5",
+      "kind": "pause",
+      "on": "Feature 3",
+      "until": "merged acme/widgets#31",
+      "what": "x",
+      "owner": "the human",
+      "relayed_by": "",
+      "set": "2026-10-01T19:37Z"
+    },
+    {
+      "standing": "s6",
+      "kind": "pause",
+      "on": "Feature 4",
+      "until": "tag acme/widgets v1.0.0",
+      "what": "x",
+      "owner": "the human",
+      "relayed_by": "",
+      "set": "2026-10-01T19:37Z"
+    },
+    {
+      "standing": "s7",
+      "kind": "pause",
+      "on": "Feature 5",
+      "until": "tag acme/widgets v2.0.0",
+      "what": "x",
+      "owner": "the human",
+      "relayed_by": "",
+      "set": "2026-10-01T19:37Z"
+    },
+    {
+      "standing": "s8",
+      "kind": "pause",
+      "on": "Feature 6",
+      "until": "merged acme/widgets#99",
+      "what": "x",
+      "owner": "the human",
+      "relayed_by": "",
+      "set": "2026-10-01T19:37Z"
+    }
+  ]
+}

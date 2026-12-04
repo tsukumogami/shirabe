@@ -1,0 +1,98 @@
+{
+  "standing": [
+    {
+      "standing": "s1",
+      "kind": "pause",
+      "on": "Feature 1",
+      "until": "lifted",
+      "what": "hold the first lane",
+      "owner": "the human",
+      "relayed_by": "the process owner",
+      "set": "2026-10-07T10:00Z"
+    },
+    {
+      "standing": "s2",
+      "kind": "go-ahead",
+      "on": "Feature 3",
+      "until": "",
+      "what": "one dispatch of the third lane",
+      "owner": "the human",
+      "relayed_by": "",
+      "set": "2026-10-07T10:00Z"
+    },
+    {
+      "standing": "s3",
+      "kind": "approval",
+      "on": "",
+      "until": "",
+      "what": "the release notes as drafted",
+      "owner": "the human",
+      "relayed_by": "",
+      "set": "2026-10-07T10:00Z"
+    },
+    {
+      "standing": "s4",
+      "kind": "answer",
+      "on": "",
+      "until": "",
+      "what": "panels at the head are the cost to cut",
+      "owner": "the human",
+      "relayed_by": "the process owner",
+      "set": "2026-10-07T10:00Z"
+    },
+    {
+      "standing": "s5",
+      "kind": "assignment",
+      "on": "#7",
+      "until": "",
+      "what": "fix the loader's retry",
+      "owner": "the human",
+      "relayed_by": "",
+      "set": "2026-10-07T10:00Z"
+    },
+    {
+      "standing": "s6",
+      "kind": "rule",
+      "on": "",
+      "until": "",
+      "what": "Pause all work on Feature 2 until lifted.",
+      "owner": "",
+      "relayed_by": "",
+      "set": "2026-10-20T09:00Z",
+      "source": "inferred brief worker sha256:1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    {
+      "standing": "s7",
+      "kind": "rule",
+      "on": "",
+      "until": "",
+      "what": "Read a CI run's status at most once a minute.",
+      "owner": "",
+      "relayed_by": "",
+      "set": "2026-10-20T09:01Z",
+      "source": "skill acme/widgets skills/coordinate/SKILL.md 0123456789abcdef0123456789abcdef01234567"
+    },
+    {
+      "standing": "s8",
+      "kind": "rule",
+      "on": "",
+      "until": "",
+      "what": "Release pull requests wait for a person's review before they merge.",
+      "owner": "",
+      "relayed_by": "",
+      "set": "2026-10-20T09:02Z",
+      "source": "pinned charter sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "standing": "s9",
+      "kind": "rule",
+      "on": "",
+      "until": "",
+      "what": "Merge only on a green board.",
+      "owner": "",
+      "relayed_by": "",
+      "set": "2026-10-20T09:03Z",
+      "source": "decision coordinate-roadmap-rules-20261001T100000Z 000000000007"
+    }
+  ]
+}

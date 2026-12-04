@@ -110,6 +110,28 @@ eq "a go-ahead on Feature 3 lets Milestone 3 through all and its own pause; not 
     "$(printf '%s' "$OUT" | jq -r '[.covers["Milestone 3", "Milestone 4"]] | map(. // "null") | join(" ")')"
 eq "  ... and through names it for Milestone 3" '{"Milestone 3":"s3"}' "$(printf '%s' "$OUT" | jq -c '.through')"
 
+echo "== no citation reads as it did before =="
+# testdata/pause-read/ holds every fixture above, and step 1's record A (its
+# `decision` row a `rule` row), each with the output the read printed before
+# it read citations. A Standing file with no `decision` Source on a pause or
+# go-ahead prints those bytes and makes no koto call.
+TD="$HERE/testdata/pause-read"
+printf '#!/bin/sh\necho "$*" >> "%s/koto.calls"\nexit 1\n' "$T" > "$T/bin/koto-logged"
+chmod +x "$T/bin/koto-logged"
+: > "$T/koto.calls"
+same() { # same <fixture> <output> [BL_NOW]
+    KOTO_BIN="$T/bin/koto-logged" BL_NOW=${3:-2026-10-07T13:59Z} bash "$PR_" --standing "$TD/$1.standing.json" --units "$TD/$1.units.json" \
+        > "$T/now.out" 2> /dev/null
+    if cmp -s "$TD/$2.out" "$T/now.out"; then ok "$2: byte-identical to the read before citations"
+    else bad "$2: byte-identical to the read before citations" "$(diff "$TD/$2.out" "$T/now.out" | head -5)"; fi
+}
+same time time-before 2026-10-07T13:59Z
+same time time-at 2026-10-07T14:00Z
+for f in lifted merged-tag go-ahead go-ahead-repo rename-feature rename-milestone rename-none rename-go record-a; do same "$f" "$f"; done
+eq "  ... and the KOTO_BIN wrapper's call log stays empty" "" "$(cat "$T/koto.calls")"
+eq "record A's decision row is a rule row, the only decision Source in it" "rule" \
+    "$(jq -r '[.standing[] | select((.source // "") | startswith("decision "))] | map(.kind) | join(" ")' "$TD/record-a.standing.json")"
+
 echo "== refusals =="
 echo '"not rows"' > "$T/bad.json"
 bash "$PR_" --standing "$T/bad.json" >/dev/null 2>&1; eq "a file with no Standing rows is refused (2)" 2 $?
