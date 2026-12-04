@@ -9,9 +9,13 @@
 # apart, so the floor's own report (scripts/macos-floor-report.sh) and every
 # other reader of a floor run judge it by the same rule.
 #
-# It reads the run's jobs with the jobs endpoint's filter=latest, every page,
-# so a job that passed in an earlier attempt is still listed after a re-run
-# of the failed ones. Each job named "macOS floor: <suite>" gets one result:
+# It reads the run's jobs with the jobs endpoint's filter=all, every page, and
+# keeps each job name's entry from its highest run_attempt, which is what
+# filter=latest lists: a job that passed in an earlier attempt is still
+# listed after a re-run of the failed ones. It doesn't ask for filter=latest
+# itself because GitHub answers that view of some runs with HTTP 502 every
+# time while filter=all reads them fine. Each job named "macOS floor:
+# <suite>" gets one result:
 #
 #   passed   conclusion success
 #   failed   conclusion failure with a runner_name, or timed_out; or cancelled
@@ -92,8 +96,12 @@ trap 'rm -rf "$T"' EXIT
 R=$GITHUB_REPOSITORY
 
 gh api --paginate -X GET "repos/$R/actions/runs/$RUN/jobs" \
-    -f filter=latest -f per_page=100 --jq '.jobs[]' >"$T/jobs" \
+    -f filter=all -f per_page=100 --jq '.jobs[]' >"$T/all-jobs" \
     || die "could not list the jobs of run $RUN"
+# Each job name's latest attempt, in the order GitHub listed them.
+jq -c -s '(group_by(.name) | map(max_by(.run_attempt // 1) | .id)) as $keep
+          | .[] | select(.id | IN($keep[]))' "$T/all-jobs" >"$T/jobs" \
+    || die "the jobs of run $RUN did not parse"
 
 attempt=$(gh api -X GET "repos/$R/actions/runs/$RUN" --jq '.run_attempt') \
     || die "could not read run $RUN"

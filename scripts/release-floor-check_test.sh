@@ -121,6 +121,13 @@ case "$*" in
     *"/actions/runs/"*"/jobs"*)
         fails jobs
         fails "jobs-$rid"
+        # GitHub answers the latest-attempt view of some runs' jobs with 502
+        # every time, so every case here proves the check never asks for it:
+        # the jobs below are the filter=all view.
+        case " $* " in
+            *" filter=all "*) ;;
+            *) echo "gh: Server Error (HTTP 502)" >&2; exit 1 ;;
+        esac
         # jobs-status-<id>, one status per line, read like status-<id>: what
         # each read gives every job's status.
         js=""

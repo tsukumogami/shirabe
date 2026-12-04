@@ -75,6 +75,9 @@ for a in "$@"; do case "$a" in repos/*) path=$a ;; esac; done
 if [ -n "${STUB_FAIL:-}" ]; then
     case "$path" in *"$STUB_FAIL"*) echo "HTTP 502: stub failure" >&2; exit 1 ;; esac
 fi
+# GitHub answers the latest-attempt jobs view of some runs with 502 every
+# time; the fixtures are the filter=all view, every attempt's jobs.
+case "$path" in */jobs*filter=latest*) echo "HTTP 502: Server Error" >&2; exit 1 ;; esac
 n=$(cat "$FIX/.reads" 2>/dev/null || echo 0)
 case "$path" in
     */actions/runs\?*)
@@ -201,7 +204,20 @@ expect_rc 1 "a failed job in a run still queued on macOS legs"
 expect_out "failed: Check coordinate scripts / test-coordinate-scripts (ubuntu-latest, 4) (failure) https://example.test/job/" "the failed job is named with its workflow"
 expect_out "pending: Check coordinate scripts / test-coordinate-scripts (macos-latest, 3) (queued, macos-latest)" "the queued macOS legs are listed as pending"
 expect_out "1 failed, 2 pending" "the summary counts the failure and the pending legs"
-expect_log "actions/runs/21/jobs?filter=latest&per_page=100" "an unfinished run's jobs are read at their latest attempt"
+expect_log "actions/runs/21/jobs?filter=all&per_page=100" "an unfinished run's jobs are read through filter=all"
+expect_no_log "filter=latest" "the latest-attempt view, which GitHub can answer with 502, is never asked for"
+
+newcase
+runs_file "$FIX/runs.json" "$(run 25 'Check release scripts' in_progress null)"
+jobs_file "$FIX/jobs-25.json" \
+    "$(job 'test (macos-latest)' completed failure macos-latest | jq -c '. + {id: 1, run_attempt: 1}')" \
+    "$(job 'test (ubuntu-latest)' completed success ubuntu-latest | jq -c '. + {id: 2, run_attempt: 1}')" \
+    "$(job 'test (macos-latest)' in_progress null macos-latest | jq -c '. + {id: 3, run_attempt: 2}')" \
+    "$(job 'test (ubuntu-latest)' completed success ubuntu-latest | jq -c '. + {id: 4, run_attempt: 2}')"
+hc $R "$SHA"
+expect_rc 3 "a job that failed in attempt 1 and is re-running in attempt 2 is pending, not failed"
+expect_no_out "failed:" "an earlier attempt's failure is not counted"
+expect_out "pending: Check release scripts / test (macos-latest) (in_progress, macos-latest)" "each job counts by its latest attempt"
 
 newcase
 runs_file "$FIX/runs.json" "$(run 31 'Check skill gate' queued null)"

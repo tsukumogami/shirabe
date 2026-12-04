@@ -132,9 +132,13 @@ jq -r '.completed[] | [.id, .conclusion, .html_url, .finished, .age_h] | @tsv' "
 # run ends success only when every suite job passed. A failure run is read
 # with the verdict script and counts only as red, so only the failure runs
 # newer than the last verdict cost a read. The read is the verdict script's
-# four lines, verdict=, failed=, not_run= and attempt=, and a read that fails
-# stops this pass with exit 1: a run that can't be read is neither counted
-# nor skipped on a guess. The newest completed run, and no other, is the one
+# four lines, verdict=, failed=, not_run= and attempt=. A read that fails is
+# tried once more, and a run still unreadable after that is skipped with a
+# warning naming it: it neither counts nor can be the run a re-run is asked
+# for, and the walk goes on to the next older run. GitHub can fail to list a
+# run's jobs for good (HTTP 502 on every try), and one such run must not
+# stop every later pass. Skipping only ever looks further back, so at worst
+# the last verdict looks older than it is. The newest completed run, and no other, is the one
 # a re-run can be asked for; a cancelled run after it means the floor has
 # moved on from it, and the dispatch rules below cover that case.
 # The "Last completed floor run on main" line and the last-completed marker
@@ -151,8 +155,12 @@ while IFS=$'\t' read -r id conclusion url finished age; do
     case "$conclusion" in
         success) counts=1 ;;
         failure)
-            bash "$VERDICT" "$id" >"$T/verdict" </dev/null \
-                || fail "could not read the verdict of floor run $id"
+            if ! bash "$VERDICT" "$id" >"$T/verdict" </dev/null \
+                    && ! bash "$VERDICT" "$id" >"$T/verdict" </dev/null; then
+                echo "::warning::could not read the verdict of floor run $id after one retry; skipping it: $url"
+                newest=0
+                continue
+            fi
             verdict=$(sed -n 's/^verdict=//p' "$T/verdict")
             failed=$(sed -n 's/^failed=//p' "$T/verdict")
             not_run=$(sed -n 's/^not_run=//p' "$T/verdict")

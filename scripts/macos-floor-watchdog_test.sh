@@ -42,9 +42,11 @@ cat >"$T/bin/gh" <<'EOF'
 printf '%s\n' "$*" >>"$STUB_DIR/calls"
 jqf=""
 body=""
+filter=""
 prev=""
 for a in "$@"; do
     [ "$prev" = "--jq" ] && jqf=$a
+    [ "$prev" = "-f" ] && case "$a" in filter=*) filter=${a#filter=} ;; esac
     case "$a" in body=@*) body=${a#body=@} ;; esac
     prev=$a
 done
@@ -62,7 +64,16 @@ case "$*" in
         echo "$rid" >>"$STUB_DIR/reran" ;;
     *"/actions/runs/"*"/jobs"*)
         # What macos-floor-verdict.sh reads: one run's jobs, then its attempt.
+        # fail-latest refuses the latest-attempt view with a 502, as GitHub
+        # does for some runs; fail-jobs-once refuses only the first read.
         fails jobs
+        if [ "$filter" = latest ] && [ -f "$STUB_DIR/fail-latest" ]; then
+            echo "gh: Server Error (HTTP 502)" >&2; exit 1
+        fi
+        if [ -f "$STUB_DIR/fail-jobs-once" ]; then
+            rm -f "$STUB_DIR/fail-jobs-once"
+            echo "gh: Server Error (HTTP 502)" >&2; exit 1
+        fi
         jq -s '{jobs: .}' "$STUB_DIR/jobs-$rid" | out ;;
     *"/actions/runs/"*)
         fails run
@@ -689,13 +700,37 @@ fi
 
 fresh
 add 2 6 conclusion=failure
+add 3 10
 : >"$CASE/fail-jobs"
 run
-if [ "$RC" -eq 1 ] && has "could not read the verdict of floor run 2" && ! posted \
-    && ! has "Last completed floor run on main"; then
-    pass "a failure run whose jobs can't be read exits 1: it is neither counted nor re-run"
+if [ "$RC" -eq 0 ] && has "::warning::could not read the verdict of floor run 2 after one retry; skipping it" \
+    && [ "$(grep -c 'actions/runs/2/jobs' "$CASE/calls")" = 2 ] \
+    && grep -q 'runs/3 (success' <<<"$(last_line)" && ! posted; then
+    pass "a failure run whose jobs can't be read after one retry is skipped with a warning: the older run is the last verdict, nothing re-run"
 else
     fail "verdict read failure (rc=$RC): $OUT"
+fi
+
+fresh
+add 2 6 conclusion=failure
+add 3 10
+: >"$CASE/fail-jobs-once"
+run
+if [ "$RC" -eq 0 ] && ! has "::warning::" && grep -q 'runs/2 (failure' <<<"$(last_line)"; then
+    pass "a verdict read that fails once and then reads counts the run"
+else
+    fail "verdict read retry (rc=$RC): $OUT"
+fi
+
+fresh
+add 2 6 conclusion=failure
+: >"$CASE/fail-latest"
+run
+if [ "$RC" -eq 0 ] && ! has "::warning::" && grep -q 'runs/2 (failure' <<<"$(last_line)" \
+    && grep -q 'actions/runs/2/jobs -f filter=all' "$CASE/calls"; then
+    pass "a run whose latest-attempt job view answers 502 is read through filter=all"
+else
+    fail "latest view 502 (rc=$RC): $OUT"
 fi
 
 fresh

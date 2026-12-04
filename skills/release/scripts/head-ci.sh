@@ -21,9 +21,12 @@
 # The reads, every one `gh api --method GET`:
 #   1. repos/R/actions/runs?head_sha=<sha>&event=push, paginated. A run for
 #      another commit is dropped.
-#   2. repos/R/actions/runs/<id>/jobs?filter=latest, paginated, for every run
+#   2. repos/R/actions/runs/<id>/jobs?filter=all, paginated, for every run
 #      not completed with success, skipped or neutral. A run that concluded
-#      success has no failed job to find, so its jobs aren't read.
+#      success has no failed job to find, so its jobs aren't read. Each job
+#      name keeps only its entry from the highest run_attempt, which is what
+#      filter=latest lists; GitHub answers filter=latest for some runs with
+#      HTTP 502 every time while filter=all reads them fine.
 #   3. repos/R/commits/<sha>/status, the latest status of each context.
 #
 # What counts:
@@ -162,13 +165,16 @@ read_head() {
     echo '[]' >"$TMPD/jobs.json"
     ids=$(jq -r '.[] | select(.status != "completed" or ((.conclusion // "") | IN("success", "skipped", "neutral") | not)) | .id' "$TMPD/runs.json")
     for id in $ids; do
-        if ! gh api --method GET "repos/$REPO/actions/runs/$id/jobs?filter=latest&per_page=100" \
+        if ! gh api --method GET "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" \
                 --paginate >"$TMPD/jobs.raw" 2>"$TMPD/err"; then
             echo "head-ci: reading the jobs of run $id failed: $(head -c 300 "$TMPD/err")" >&2
             return 2
         fi
         if ! jq -s --argjson run "$id" --slurpfile acc "$TMPD/jobs.json" '
-                $acc[0] + [ .[].jobs[]? | {run: $run, name, status, conclusion, html_url, labels: (.labels // [])} ]' \
+                [ .[].jobs[]? ] as $all
+                | ($all | group_by(.name) | map(max_by(.run_attempt // 1) | .id)) as $keep
+                | $acc[0] + [ $all[] | select(.id | IN($keep[]))
+                    | {run: $run, name, status, conclusion, html_url, labels: (.labels // [])} ]' \
                 "$TMPD/jobs.raw" >"$TMPD/jobs.next" 2>"$TMPD/err"; then
             echo "head-ci: the jobs of run $id did not parse" >&2
             return 2

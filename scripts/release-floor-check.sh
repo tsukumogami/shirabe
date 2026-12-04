@@ -282,10 +282,13 @@ api() {
 # holds_macos <id>: whether pull request run <id> has a job that holds a macOS
 # runner or waits for one: a runner label containing "macos", in any case, and
 # a status other than completed. 0 it has, 1 it hasn't, 2 its jobs could not be
-# read.
+# read. The jobs are read with filter=all, since GitHub answers the default
+# latest-attempt view of some runs with HTTP 502 every time; an earlier
+# attempt's jobs have all completed, so the status filter still sees only the
+# latest attempt's.
 holds_macos() {
     local n
-    api "$T/mac-jobs" --paginate -X GET "repos/$R/actions/runs/$1/jobs" -f per_page=100 \
+    api "$T/mac-jobs" --paginate -X GET "repos/$R/actions/runs/$1/jobs" -f filter=all -f per_page=100 \
         --jq '.jobs[] | select(.status != "completed")
               | select(any((.labels // [])[]; ascii_downcase | contains("macos"))) | .id' \
         || return 2
@@ -408,11 +411,12 @@ restore_runs() {
 }
 
 # floor_queued: whether the floor run, read as <status>, waits for a runner:
-# the run itself is queued, or one of its jobs is.
+# the run itself is queued, or one of its jobs is. filter=all for the reason
+# holds_macos gives; only the latest attempt has jobs still waiting.
 floor_queued() {
     local n
     case "$1" in queued|waiting|pending|requested) return 0 ;; in_progress) ;; *) return 1 ;; esac
-    gh api --paginate -X GET "repos/$R/actions/runs/$RUN/jobs" -f per_page=100 \
+    gh api --paginate -X GET "repos/$R/actions/runs/$RUN/jobs" -f filter=all -f per_page=100 \
         --jq '.jobs[] | select(.status == "queued" or .status == "waiting" or .status == "pending") | .id' \
         >"$T/queued-jobs" 2>/dev/null || return 1
     n=$(grep -c . "$T/queued-jobs")
@@ -565,10 +569,13 @@ CONFIRM_OUT=""
 # green check run, 1 when one isn't; a read that fails stops the check.
 confirm() {
     local names rc
-    names=$(gh api --paginate -X GET "repos/$R/actions/runs/$RUN/jobs" -f filter=latest -f per_page=100 \
+    # filter=all for the reason holds_macos gives. Every attempt lists the
+    # run's job names, so each name is kept once; the gate reads each one's
+    # newest result itself.
+    names=$(gh api --paginate -X GET "repos/$R/actions/runs/$RUN/jobs" -f filter=all -f per_page=100 \
             --jq '.jobs[].name') \
         || fail "could not list the jobs of floor run $RUN"
-    names=$(printf '%s\n' "$names" | grep '^macOS floor' || true)
+    names=$(printf '%s\n' "$names" | grep '^macOS floor' | awk '!seen[$0]++' || true)
     [ -n "$names" ] || fail "floor run $RUN has no floor jobs to confirm"
     [ -f "$GATE" ] || die "skills/release/scripts/required-checks.sh is not in this repository"
     CONFIRM_OUT=$(printf '%s\n' "$names" | bash "$GATE" "$R" "$SHA" 2>&1)
