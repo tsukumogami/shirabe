@@ -789,7 +789,7 @@ resolve() {
 plan_log_repository() {
     local url
     # The URL as configured, before any insteadOf rewrite git would apply.
-    url=$(git -C "$ROOT" config --get remote.origin.url 2>/dev/null) || return 0
+    url=$(git -C "$ROOT" config --get remote.origin.url) || return 0
     url=${url%.git}
     case "$url" in
         https://github.com/*/*) url=${url#https://github.com/} ;;

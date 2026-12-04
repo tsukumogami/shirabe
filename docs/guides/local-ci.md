@@ -1088,7 +1088,7 @@ verdict:
 
 The hosted side is read from GitHub: every attempt of every pull-request run
 at the head, with each job counted on the platform it ran on. The local side
-is read from this machine, under `${XDG_STATE_HOME:-~/.local/state}/shirabe/`:
+is read from this machine, under `${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/`:
 the local-ci records at the head, the plan log and the suite-run log. A local
 unit is paired with the hosted job its plan placed it on, on the same platform,
 or on any platform for a `neutral` unit. Run on another machine, the checker
@@ -1106,7 +1106,7 @@ they are.
 ### The plan log
 
 Each time `run-verification.sh --plan` decides where a head is verified, it
-appends the decision to `${XDG_STATE_HOME:-~/.local/state}/shirabe/verification-plans/<YYYY-MM-DD>.jsonl`,
+appends the decision to `${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/verification-plans/<YYYY-MM-DD>.jsonl`,
 one file per UTC day, and each result written for a head adds the outcome of
 every command it ran. The koto session ends and takes its record with it;
 the log stays on this machine, and the checker reads it to tell a head
