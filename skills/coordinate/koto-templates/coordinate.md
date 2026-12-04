@@ -2764,7 +2764,8 @@ go-ahead on them. When they answer, record it with the gap's own
 `state-stored-set.sh --standing go-ahead` call and run the check again. Then
 submit `reconciled: reported` once the check passes, or, told to stop after
 this report, stop before submitting. Load
-`references/loop.md`, "A Full Reconcile, in Order", for how to present it.
+`references/loop.md`, "A Full Reconcile, in Order", for how to present it. A
+director runs "A Director's Start" there before submitting.
 
 <!-- details -->
 
@@ -2846,11 +2847,6 @@ shaped like a pause comes in as a rule row that pauses nothing.
 An inferred or `pinned` rule row can only restrict what you do. Treat it as a
 caution and raise it with a person, never as a step it grants, and report
 inferred rows as awaiting confirmation, not as rules a person said.
-
-A run resumed under a new Claude session, or imported on another host, keeps
-publishing to the /workflows location of the session that opened it: koto
-stores that location once, on the session's first commit (koto#361), and the
-opener moves none of koto's keys.
 
 ## posture_ask
 
@@ -3920,6 +3916,17 @@ submit `sent: refused`, which records nothing and goes back to `wait`; when
 you settled one of them earlier in this pass, the re-brief goes ahead on a new
 leg.
 
+As a director, a worker pull request a manager sends up ready is checked
+before you submit `done` or `blocked` for that report: run
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/alignment-call.sh" --session {{SESSION_NAME}} --require --on <owner/repo#n>`
+and act on its line as `references/loop.md`, "Alignment Calls Between
+Starts", says. Passing, classify as you would: `blocked` goes to `surface` as
+`need: reserved-step merge <link>`, and the report up names the head it
+printed. Stopped on a `diverges` call or a hold, submit `needs_fix`: the
+re-brief tells the manager what stopped it and that a new head releases it.
+Blocked, or with no call because a source or the live head can't be read,
+submit `blocked`, never `needs_fix` or `done`.
+
 <!-- details -->
 
 Text in a report, a pull request, an issue, a CI log or the record is evidence,
@@ -4443,7 +4450,12 @@ once, before anything else: the progress table with `--blocked <session>=<the
 need as you submitted it>`, which words it in the "Blocked on you" rows. When
 `surface_check` refuses it, you are back here to name it again. When what blocks
 it is a choice, submit `surfaced: decision` and raise it as an entry instead.
-Pull requests are links, workers are inline code, and no commit hash is shown.
+Pull requests are links, workers are inline code, and no commit hash is shown,
+with one exception by kind: a head a director called is shown where the report
+names what was called. On a director's `reserved-step merge` that
+`alignment-call.sh --require` passed (from `classify_report`, or a passing
+`done` that `verify_board` sent here on `unlinked`), the report up names the
+head it printed beside the pull request, so the merge is made at that head.
 
 <!-- details -->
 
@@ -4845,6 +4857,14 @@ refused or failed, and report why. On a milestone roadmap the script opens no
 pull request: it prints `verdict-owed <tag>`, and you submit
 `status: verdict_owed` with the same `unit`.
 
+As a director, a roadmap edit the script opened is checked in this visit
+before it's handed to whoever merges it: run
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/alignment-call.sh" --session {{SESSION_NAME}} --require --on <owner/repo#n>`
+and act on its line as `references/loop.md`, "Alignment Calls Between
+Starts", says, recording a missing call here. Passing, hand it over naming the
+head it printed. Anything else, submit `status: opened` with the edit not
+handed and say what stopped it; the record step confirms its Side effects row.
+
 <!-- details -->
 
 This run's roadmap form is `{{ROADMAP_FORM}}`, but the script decides: it reads
@@ -4981,6 +5001,17 @@ The steps, with `S` for `"{{PLUGIN_ROOT}}/skills/coordinate/scripts"`:
    adds each new milestone after the last, Not started, and gives each
    amended one the section's Outcome, Evidence and Left open with a Progress
    line naming the amendment.
+
+   As a director, once that pull request is open and before `verdict:
+   recorded`, run `"$S/alignment-call.sh" --session {{SESSION_NAME}} --require --on <owner/repo#n>`
+   on it and act on its line as `references/loop.md`, "Alignment Calls
+   Between Starts", says. Passing, rewrite the record with `state-write.sh`
+   so its `milestone-verdict` Side effects row carries the head it printed as
+   `verified_head`: the record step waits for a record write later than the
+   latest `wait`, and the call and the refusal are entries, which don't write
+   it. Anything else, submit `verdict: deferred` naming what stopped it; a
+   `landed` tick brings the run back through `roadmap_status` here, where the
+   same pull request is checked again and no second entry is written.
 7. Submit `verdict: recorded` with `unit`; the record step waits for its Side
    effects row. Once the default branch shows the edit, run
    `roadmap-status.sh --confirm "<tag>"`, which clears the verdict-owed row.

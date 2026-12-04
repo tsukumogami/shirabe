@@ -976,6 +976,24 @@ that line for the head, a later refusal of the same head writes nothing, so
 the count is of heads stopped, not of visits. It adds no entry kind and no
 grammar to `state-entry.sh`.
 
+### The director start entry
+
+Each director start (a new run, a resume, a takeover and a successor's first
+run) ends with one entry of the plain `entry` kind, written after its report,
+whose first line is:
+
+```
+Director start: <YYYY-MM-DDTHH:MM:SSZ>
+```
+
+The stamp is the time of the start's `alignment-read.sh` read, in UTC. The
+next start passes the latest such entry's stamp as `--since`, so its report
+covers what happened after that read; with none in the record, it reads with
+no `--since`, which is since each lane was dispatched. A successor reads its
+predecessor's latest one from the carried record. Like the refusal entry, it
+adds no entry kind and no grammar to `state-entry.sh`
+(`references/loop.md`, "A Director's Start").
+
 ### Reading the calls back
 
 `scripts/alignment-read.sh --session S [--since <YYYY-MM-DDTHH:MM:SSZ>]` is

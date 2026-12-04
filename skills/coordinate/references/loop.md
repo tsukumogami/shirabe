@@ -111,6 +111,104 @@ milestone's status and dependencies). For a discipline,
 list the open issues and failing checks in its
 area. The pick that follows works from both.
 
+A run resumed under a new Claude session, or imported on another host, keeps
+publishing to the /workflows location of the session that opened it: koto
+stores that location once, on the session's first commit (koto#361), and the
+opener moves none of koto's keys.
+
+## A Director's Start
+
+Call a pull request when it finishes a unit, is a milestone verdict, changes
+the roadmap or the strategy, touches another lane's open work, or a recorded
+owner decision is among its plan sources. `alignment-sources.sh` names the
+first four as trigger reasons and reads the plan sources; the last is yours to
+see in them. Then `alignment-call.sh` records the call. A `diverges` call
+holds the pull request, and a new head you call `fits` or `fits with
+follow-ups` releases it; `alignment-call.sh --lift-releasable` lifts a hold a
+guarded lift left standing. `alignment-read.sh` runs at each start (below). A
+person's lift on an unchanged head is relayed to the other record, where it is
+written with `state-hold.sh --lift`.
+
+A director's run does one more thing at every start (a new run, a resume, a
+takeover and a successor's first run): after the reconcile report is up, and
+before it submits `reconciled: reported`, it reads what its lanes did with
+`alignment-read.sh` and sends a second report. A manager's run skips this.
+
+1. **Find the window.** List the entries (`state-entry.sh --list`) and take
+   the latest whose first line is `Director start: <stamp>`
+   (`references/state-keys.md`, "The director start entry"). A successor
+   finds its predecessor's in the carried record. Note the time now, in UTC,
+   as `YYYY-MM-DDTHH:MM:SSZ`: it is this start's stamp.
+2. **Read.** Run `alignment-read.sh --session <this run> --since <that
+   stamp>`, or with no `--since` when the record holds no such entry, which
+   reads since each lane was dispatched.
+3. **Lift what's releasable.** For each hold the read lists as
+   `releasable`, run `alignment-call.sh --lift-releasable --on
+   <owner/repo#n>` and send the manager each lift message it prints, whole.
+4. **Report.** The report names each `merges` row whose review is
+   `unreviewed` or `after merge`, with its pull request and merged head;
+   each hold that stands, a `merged while held` or `closed while held` one
+   as such; each releasable hold and that the start lifted it; the
+   `refusals` count; and each lineage gap (`gaps`), with the ask sent to
+   each manager: send its result block again, with its `unit=`, `open=` and
+   `worker=` lines, for what it did while that session ran. A standing hold
+   whose `report` reads `unconfirmed` is one the manager's reports haven't
+   named: send the manager the hold message again, the six lines alignment-call.sh
+   printed when it placed the hold, rebuilt from the hold row and its call.
+   A head is shown here, as in every alignment report, because a call is
+   keyed to it.
+5. **Write the entry.** After the report, write one entry whose first line is
+   `Director start: <this start's stamp>` with `state-entry.sh --text-file
+   <file>`. The next start reads `--since` from it.
+
+## Alignment Calls Between Starts
+
+The director's land check (`land`) needs a standing `fits` or `fits with
+follow-ups` call for the pinned head of every pull request it lands; with
+none it reports `uncalled` and the run goes to `align_call`, which writes the
+refusal entry and records the call. A recommendation that doesn't pass
+through `land` (a worker pull request a manager sends up ready, at
+`classify_report`; a milestone verdict pull request, at `milestone_verdict`;
+a roadmap edit, at `roadmap_status`) runs `alignment-call.sh --require --on
+<owner/repo#n>` first, and acts on the one line it prints:
+
+- `pass <head>`: go on. The report up names that head as the one called.
+- `uncalled <head>`: no call stands for the live head, and the script wrote
+  the refusal entry (once per pull request and head). Record the call in
+  place: `alignment-sources.sh`, then `alignment-call.sh` with the call. Then
+  run `--require` again.
+- `stopped diverges <head>` or `stopped hold <name>`: the call is `diverges`
+  or a hold stands after the guarded lift ran on it. Leave by the state's
+  not-ready edge, naming what stopped it; a new head the director calls
+  `fits` releases it.
+- `blocked access <owner/repo>`: the live head can't be read. Go up with
+  `need: access <owner/repo>`, recommending nothing.
+
+`alignment-sources.sh` exiting 3 counts as blocked too: a source it names with
+`repository` goes up as `need: access <owner/repo>`, and a `file` in a
+repository that reads goes up as a decision naming the pull request and the
+path, with the options to restore the file there or to point the document
+that names it at a readable one. A call is an alignment reading: the director
+doesn't review for correctness, launch correctness reviewers or repeat the
+worker's review. A `fits with follow-ups` call's follow-ups each appear in the
+director's next report as a filed issue or a proposed one.
+
+A director without the merge grant that calls a manager-authored pull request
+`fits` doesn't merge it: it sends the call and its own reading to its
+reviewer, and the merge is made at the head the call names.
+
+## The Manager's Reports and Holds
+
+A manager runs `render-result.sh` for every report it sends its director, with
+`--unit '<topic> <done|reopened|dropped> <owner/repo#n>'` for each unit it
+finished since its last report, `--open <owner/repo#n>` for each open lane
+pull request, and `--worker <owner/repo#n>` for each pull request a worker
+wrote. The director reads those lines, and no other report text, to tell what
+finished. While a copy of the director's hold stands (`director_hold`), every
+report from the first after the hold until its lift names the held pull
+request, the hold's reason, the director as the one it waits on, and the
+release.
+
 ## Before Dispatching an Issue
 
 List the pull requests that reference the issue from its timeline:
