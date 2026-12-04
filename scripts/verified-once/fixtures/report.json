@@ -1,5 +1,5 @@
 {
-  "about": "two repositories over three UTC days: acme/app has one head on 2026-11-28 and two on 2026-11-29, acme/lib one on 2026-11-30. Hand-worked figures: acme/app's day counts are 1 and 2, median 1.5, so 2026-11-29 is its one busy day; its heads there wait 41 and 40 minutes (median 40.5) and exceed their longest job by 1 and 20 (median 10.5); over all days the waits are 32, 41, 40 (median 40) and the excesses 2, 1, 20 (median 2). Its hosted jobs: Linux 3 for 80 minutes, macOS 2 for 40.",
+  "about": "two repositories over three UTC days: acme/app has one head on 2026-11-28 and two on 2026-11-29, acme/lib one on 2026-11-30. Hand-worked figures: acme/app's day counts are 1 and 2, median 1.5, so 2026-11-29 is its one busy day; its heads there wait 41 and 40 minutes (median 40.5) and exceed their longest job by 1 and 20 (median 10.5); over all days the waits are 32, 41, 40 (median 40) and the excesses 2, 1, 20 (median 2). Its hosted jobs: Linux 3 for 80 minutes, macOS 2 for 40. acme/lib's one head is a retry: its run was created at 08:00, failed, and was re-run at 08:20 (run_started_at), its job ending at 08:36, so it waits 36 minutes from creation, not 16 from the re-run, and exceeds its 15-minute longest job by 21; the failed job and its retry are 2 Linux jobs and the verdict stays once.",
   "gh": {
     "repos/acme/app/actions/runs": {"total_count": 3, "workflow_runs": [
       {"id": 21, "path": ".github/workflows/ci.yml", "run_attempt": 1, "status": "completed", "conclusion": "success", "event": "pull_request", "head_sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "created_at": "2026-11-28T10:00:00Z", "run_started_at": "2026-11-28T10:00:00Z", "pull_requests": [{"number": 1}]},
@@ -28,13 +28,15 @@
       {"id": 232, "name": "test (macos-latest)", "status": "completed", "conclusion": "success", "started_at": "2026-11-29T12:30:00Z", "completed_at": "2026-11-29T12:40:00Z", "labels": ["macos-latest"]}]},
     "repos/acme/app/commits/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3/statuses": [],
     "repos/acme/lib/actions/runs": {"total_count": 1, "workflow_runs": [
-      {"id": 31, "path": ".github/workflows/test.yml", "run_attempt": 1, "status": "completed", "conclusion": "success", "event": "pull_request", "head_sha": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "created_at": "2026-11-30T08:00:00Z", "run_started_at": "2026-11-30T08:00:00Z", "pull_requests": [{"number": 5}]}]},
+      {"id": 31, "path": ".github/workflows/test.yml", "run_attempt": 2, "status": "completed", "conclusion": "success", "event": "pull_request", "head_sha": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "created_at": "2026-11-30T08:00:00Z", "run_started_at": "2026-11-30T08:20:00Z", "pull_requests": [{"number": 5}]}]},
     "repos/acme/lib/pulls": [
       {"number": 5, "head": {"sha": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"}, "updated_at": "2026-11-30T09:00:00Z", "merged_at": null, "body": ""}],
     "repos/acme/lib/actions/runs@d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4": {"total_count": 1, "workflow_runs": [
-      {"id": 31, "path": ".github/workflows/test.yml", "run_attempt": 1, "status": "completed", "conclusion": "success", "event": "pull_request", "head_sha": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "created_at": "2026-11-30T08:00:00Z", "run_started_at": "2026-11-30T08:00:00Z", "pull_requests": [{"number": 5}]}]},
+      {"id": 31, "path": ".github/workflows/test.yml", "run_attempt": 2, "status": "completed", "conclusion": "success", "event": "pull_request", "head_sha": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "created_at": "2026-11-30T08:00:00Z", "run_started_at": "2026-11-30T08:20:00Z", "pull_requests": [{"number": 5}]}]},
     "repos/acme/lib/actions/runs/31/attempts/1/jobs": {"total_count": 1, "jobs": [
-      {"id": 311, "name": "test", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T08:01:00Z", "completed_at": "2026-11-30T08:16:00Z", "labels": ["ubuntu-24.04"]}]},
+      {"id": 311, "name": "test", "status": "completed", "conclusion": "failure", "started_at": "2026-11-30T08:01:00Z", "completed_at": "2026-11-30T08:06:00Z", "labels": ["ubuntu-24.04"]}]},
+    "repos/acme/lib/actions/runs/31/attempts/2/jobs": {"total_count": 1, "jobs": [
+      {"id": 312, "name": "test", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T08:21:00Z", "completed_at": "2026-11-30T08:36:00Z", "labels": ["ubuntu-24.04"]}]},
     "repos/acme/lib/commits/d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4/statuses": []
   }
 }

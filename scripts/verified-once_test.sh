@@ -191,8 +191,10 @@ eq "report: acme/app's hosted jobs by platform" '{"linux":3,"macos":2}' "$(rq '.
 eq "report: acme/app's hosted minutes by platform" '{"linux":80,"macos":40}' "$(rq '.repositories["acme/app"].hosted_minutes')"
 eq "report: a head with no pull request on its run is matched by its head" 3 \
     "$(rq '.heads[] | select(.head == "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3") | .pr')"
-eq "report: acme/lib's figures" '[1,16,1]' \
+eq "report: a retried head waits from its run's creation, not its re-run" '[1,36,21]' \
     "$(rq '[.repositories["acme/lib"].heads, .repositories["acme/lib"].busy_day_median_wait_min, .repositories["acme/lib"].busy_day_median_excess_min]')"
+eq "report: the retried head is once, its failed job and retry two Linux jobs" '[{"once":1},{"linux":2}]' \
+    "$(rq '[.repositories["acme/lib"].verdicts, .repositories["acme/lib"].hosted_jobs]')"
 eq "report: the week's read is not met with four heads" '[4,false]' "$(rq '[.week.heads, .week.pass]')"
 TXT=$("$VO" --report --since 2026-11-25 --until 2026-11-30 --repo acme/app --repo acme/lib < /dev/null 2>/dev/null)
 case "$TXT" in

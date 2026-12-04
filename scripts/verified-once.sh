@@ -60,7 +60,9 @@
 # --report figures, per repository: verdict counts and causes; hosted jobs
 # and minutes by platform; and, over busy days, the median time from a head's
 # first hosted run to its last job's end and the median of that time's excess
-# over the head's longest job. A busy day is a UTC day whose count of heads
+# over the head's longest job. A run starts when it was created: a re-run moves
+# its run_started_at, never its created_at, so a retried head keeps its whole
+# wait. A busy day is a UTC day whose count of heads
 # with hosted runs is at or above the median count of the window's days that
 # had any. The all-days medians are printed beside them.
 #
@@ -161,7 +163,7 @@ gh_pages() {
         [ "$n" -lt 100 ] && break
         [ "$(jq "$stop" "$out.arr" 2>/dev/null)" = true ] && break
         page=$((page + 1))
-        [ "$page" -le 30 ] || break
+        [ "$page" -le 30 ] || { echo "$PROG: $path: stopped after 30 pages; later entries are not read" >&2; break; }
     done
     jq -s 'add // []' "$out.pages" > "$out"
 }
@@ -319,7 +321,7 @@ $hosted[0] as $H | $runs[0] as $R | $store[0] as $ST
       runs: ($R | length),
       jobs: ($H | group_by(.platform) | map({key: .[0].platform, value: length}) | from_entries),
       secs: ($H | group_by(.platform) | map({key: .[0].platform, value: (map(.secs // 0) | add)}) | from_entries),
-      first_run_at: ($R | map(.run_started_at // .created_at) | min),
+      first_run_at: ($R | map(.created_at // .run_started_at) | min),
       last_job_end_at: ($H | map(.completed_at) | map(select(. != null)) | max),
       longest_job_secs: ($H | map(.secs // 0) | max)
     },
