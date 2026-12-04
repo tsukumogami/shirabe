@@ -52,8 +52,11 @@ while IFS=$'\t' read -r k v; do
     shape=$(ee_shape coordinator-cut "$k") || { bad "$k is in the coordinator-cut table"; continue; }
     ee_value_ok "$shape" "$v" && ok "$k=$v passes the $shape shape" || bad "$k=$v passes the $shape shape"
 done < <(jq -r 'to_entries[] | [.key, (.value | tostring)] | @tsv' "$T/out1")
-jq -e 'all(.[]; type == "string" or (type == "number" and . == floor and . >= 0))' "$T/out1" >/dev/null \
-    && ok "every value is a string or a whole number" || bad "every value is a string or a whole number"
+jq -e 'all(to_entries[]; .value as $v
+        | if .key == "cut.breakdown" then $v == true
+          else ($v | type) == "string" or (($v | type) == "number" and $v == ($v | floor) and $v >= 0) end)' "$T/out1" >/dev/null \
+    && ok "every value is a string or a whole number, and cut.breakdown is true" \
+    || bad "every value is a string or a whole number, and cut.breakdown is true"
 
 echo "== no finished cut =="
 head -n 5 "$FX/transcript.jsonl" >"$T/$SID.jsonl"
@@ -179,19 +182,26 @@ S=3d4e5f60-aaaa-4bbb-8ccc-22222222
 L=11111111-2222-4333-8444-55555555
 HDR=7f3e9a10-1111-4222-8333-44445555
 # run_fx <fixture> <out>: compute over the fixture with its args file, one
-# flag or value per line, a *.jsonl value taken relative to the fixture.
+# flag or value per line, a *.jsonl or `ledger` value taken relative to the
+# fixture. A fixture whose args hold --no-transcript is given no transcript.
 run_fx() {
-    local d="$HERE/testdata/cuts/$1" a
-    local -a fa=()
+    local d="$HERE/testdata/cuts/$1" a nt=0
+    local -a fa=() tr=()
     while IFS= read -r a; do
-        case $a in *.jsonl) fa+=("$d/$a") ;; *) fa+=("$a") ;; esac
+        case $a in
+            *.jsonl | ledger) fa+=("$d/$a") ;;
+            --no-transcript) nt=1; fa+=("$a") ;;
+            *) fa+=("$a") ;;
+        esac
     done <"$d/args"
-    bash "$CC" compute --transcript "$d/transcript.jsonl" --events "$d/events.jsonl" \
+    [ "$nt" = 1 ] || tr=(--transcript "$d/transcript.jsonl")
+    bash "$CC" compute ${tr[@]+"${tr[@]}"} --events "$d/events.jsonl" \
         --home /home/u --tmpdir /tmp-fixture "${fa[@]}" >"$2"
 }
 # fx_check <fixture>: compute exits 0, two runs print byte-identical output,
-# the records equal the hand-computed ones, and every record keeps the rows
-# that tie its cause to its form.
+# the records equal the hand-computed ones, every record carries a boolean
+# cut.breakdown, and every record keeps the rows that tie its cause to its
+# form: only a finish or a crash's end has no context_after.
 fx_check() {
     local f=$1 d="$HERE/testdata/cuts/$1" rc1 rc2 got want
     run_fx "$f" "$T/fx-$f.1" 2>"$T/fx-$f.err"; rc1=$?
@@ -205,9 +215,11 @@ fx_check() {
         || bad "$f: the records equal the hand-computed ones" "$(diff <(printf '%s\n' "$want") <(printf '%s\n' "$got"))"
     jq -se 'length > 0 and all(.[]; . as $r
         | ([$r | to_entries[] | select(.key | startswith("cut.class.")) | .value] | add) == $r["cut.context_before"]
-        and (($r["cut.form"] == "finish") == ($r | has("cut.context_after") | not))
+        and ($r["cut.breakdown"] | type) == "boolean"
+        and (($r["cut.form"] == "finish" or $r["cut.form"] == "end") == ($r | has("cut.context_after") | not))
         and (($r["cut.form"] == "handover") == ($r | has("cut.successor")))
         and ($r["cut.cause"] != "finish" or $r["cut.form"] == "finish")
+        and (($r["cut.cause"] == "crash") == ($r["cut.form"] == "end"))
         and ($r["cut.cause"] != "context-limit" or $r["cut.form"] == "compaction")
         and ($r["cut.form"] != "handover" or $r["cut.cause"] == "handover"))' "$T/fx-$f.1" >/dev/null 2>&1 \
         && ok "$f: every record's cause agrees with its form and its fields" \
@@ -269,6 +281,96 @@ jq -se --arg h "$HDR" 'length == 3 and (.[0:2] | all(."cut.cause" == "compaction
     && ok "finish: the flushed compactions keep their cause, and no --lineage leaves the header id" \
     || bad "finish: the flushed compactions keep their cause, and no --lineage leaves the header id"
 
+echo "== crash =="
+# --capture reap and stale print the session-end cut as a crash: cause crash,
+# form end, neither context_after nor successor, the finish's interval. The
+# compaction cuts before it keep their causes.
+for f in crash-reap crash-stale crash-auto crash-no-transcript crash-no-transcript-empty-ledger; do
+    fx_check "$f"
+done
+jq -se --arg h "$HDR" 'length == 3 and ([.[]."cut.cause"] == ["compaction", "compaction", "crash"])
+    and (.[2] | ."cut.id" == "'"$P"':3" and ."cut.form" == "end" and ."cut.at" == 1795946412
+        and ."cut.context_before" == 6000 and ."cut.class.read_in" == 6000
+        and ."cut.readin.compaction_carry" == 6000
+        and (has("cut.context_after") | not) and (has("cut.successor") | not))
+    and all(.[]; ."cut.breakdown" == true and ."cut.capture" == "reap" and ."cut.lineage" == $h)' \
+    "$T/fx-crash-reap.1" >/dev/null 2>&1 \
+    && ok "crash-reap: two compactions, then the crash P:3 over the finish's interval" \
+    || bad "crash-reap: two compactions, then the crash P:3 over the finish's interval"
+a=$(jq -cS 'del(."cut.capture")' "$T/fx-crash-reap.1" 2>/dev/null)
+b=$(jq -cS 'del(."cut.capture")' "$T/fx-crash-stale.1" 2>/dev/null)
+[ -n "$a" ] && [ "$a" = "$b" ] && jq -se 'all(.[]; ."cut.capture" == "stale")' "$T/fx-crash-stale.1" >/dev/null 2>&1 \
+    && ok "crash-stale: crash-reap's records with cut.capture stale" \
+    || bad "crash-stale: crash-reap's records with cut.capture stale"
+a=$(jq -cS 'del(."cut.cause")' "$T/fx-crash-reap.1" 2>/dev/null)
+b=$(jq -cS 'del(."cut.cause")' "$T/fx-crash-auto.1" 2>/dev/null)
+[ -n "$a" ] && [ "$a" = "$b" ] && jq -se '[.[]."cut.cause"] == ["context-limit", "compaction", "crash"]' "$T/fx-crash-auto.1" >/dev/null 2>&1 \
+    && ok "crash-auto: an auto boundary is context-limit, the end cut still crash" \
+    || bad "crash-auto: an auto boundary is context-limit, the end cut still crash" \
+        "$(jq -r '."cut.cause"' "$T/fx-crash-auto.1" 2>/dev/null | tr '\n' ' ')"
+# The finish fixture is the same transcript: its end cut and the crash differ
+# only in cause, form and capture.
+a=$(jq -cS 'del(."cut.cause", ."cut.form", ."cut.capture")' "$T/fx-finish.1" 2>/dev/null)
+b=$(jq -cS 'del(."cut.cause", ."cut.form", ."cut.capture")' "$T/fx-crash-reap.1" 2>/dev/null)
+[ -n "$a" ] && [ "$a" = "$b" ] && ok "crash-reap: the finish's records but for cause, form and capture" \
+    || bad "crash-reap: the finish's records but for cause, form and capture" "$(diff <(printf '%s\n' "$a") <(printf '%s\n' "$b"))"
+jq -se --arg p "$P" --arg h "$HDR" 'length == 1 and (.[0] | keys == ["cut.at", "cut.breakdown", "cut.capture", "cut.cause", "cut.form", "cut.id", "cut.lineage", "cut.session"]
+    and ."cut.id" == "\($p):3" and ."cut.at" == 1795946401 and ."cut.breakdown" == false and ."cut.lineage" == $h)' \
+    "$T/fx-crash-no-transcript.1" >/dev/null 2>&1 \
+    && ok "crash-no-transcript: one record, P:3 after the ledger's P:2, the log's last time, breakdown false, no other key" \
+    || bad "crash-no-transcript: one record, P:3 after the ledger's P:2, the log's last time, breakdown false, no other key" "$(cat "$T/fx-crash-no-transcript.1")"
+got=$(jq -r '."cut.id"' "$T/fx-crash-no-transcript-empty-ledger.1" 2>/dev/null)
+[ "$got" = "$P:1" ] && ok "crash-no-transcript-empty-ledger: an empty ledger gives P:1" \
+    || bad "crash-no-transcript-empty-ledger: an empty ledger gives P:1" "got $got"
+
+# The transcript-less form, its ledger read and its refusals.
+CN="$HERE/testdata/cuts/crash-no-transcript"
+ncompute() { # ncompute <ledger file> [<flags>...]: the no-transcript crash over crash-no-transcript's log
+    local l=$1; shift
+    bash "$CC" compute --no-transcript --events "$CN/events.jsonl" --capture reap --session "$P" --ledger "$l" "$@"
+}
+printf '%s:1 1795946403\n%s:2 1795946409 crash\n' "$P" "$P" >"$T/led-crash"
+out=$(ncompute "$T/led-crash"); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && ok "a ledger holding the session's crash line prints nothing" \
+    || bad "a ledger holding the session's crash line prints nothing" "rc=$rc $out"
+printf '%s:1 1795946403\n%s:4 1795946409 crash\n' "$P" "$S" >"$T/led-other"
+got=$(ncompute "$T/led-other" | jq -r '."cut.id"')
+[ "$got" = "$P:2" ] && ok "another session's crash line stops nothing, and its index doesn't count" \
+    || bad "another session's crash line stops nothing, and its index doesn't count" "got $got"
+printf '%s:1 1795946403\n%s:9 soon\n%s:7\n%s:x 1795946403\nnot a line\n' "$P" "$P" "$P" "$P" >"$T/led-shape"
+got=$(ncompute "$T/led-shape" | jq -r '."cut.id"')
+[ "$got" = "$P:2" ] && ok "a ledger line of another shape is ignored" \
+    || bad "a ledger line of another shape is ignored" "got $got"
+got=$(bash "$CC" compute --no-transcript --events "$CN/events.jsonl" --capture stale --session "$P" | jq -r '."cut.id" + " " + ."cut.capture"')
+[ "$got" = "$P:1 stale" ] && ok "no --ledger numbers the crash 1" || bad "no --ledger numbers the crash 1" "got $got"
+head -n 1 "$CN/events.jsonl" >"$T/events-untimed"
+out=$(bash "$CC" compute --no-transcript --events "$T/events-untimed" --capture reap --session "$P"); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && ok "an events file with no timestamp prints nothing" \
+    || bad "an events file with no timestamp prints nothing" "rc=$rc $out"
+got=$(ncompute "$T/led-other" --lineage "$S" | jq -r '."cut.lineage"')
+[ "$got" = "$S" ] && ok "--lineage is the crash's lineage" || bad "--lineage is the crash's lineage" "got $got"
+got=$(ncompute "$T/led-other" | jq -r '."cut.lineage"')
+[ "$got" = "$HDR" ] && ok "no --lineage leaves the log header's id" || bad "no --lineage leaves the log header's id" "got $got"
+for cap in loop takeover close; do
+    bash "$CC" compute --no-transcript --events "$CN/events.jsonl" --capture "$cap" --session "$P" >/dev/null 2>&1; rc=$?
+    [ "$rc" = 64 ] && ok "--no-transcript with --capture $cap exits 64" || bad "--no-transcript with --capture $cap exits 64" "rc=$rc"
+done
+bash "$CC" compute --no-transcript --transcript "$HERE/testdata/cuts/crash-reap/transcript.jsonl" \
+    --events "$CN/events.jsonl" --capture reap --session "$P" >/dev/null 2>&1; rc=$?
+[ "$rc" = 64 ] && ok "--no-transcript with --transcript exits 64" || bad "--no-transcript with --transcript exits 64" "rc=$rc"
+bash "$CC" compute --no-transcript --events "$CN/events.jsonl" --capture reap >/dev/null 2>&1; rc=$?
+[ "$rc" = 64 ] && ok "--no-transcript without --session exits 64" || bad "--no-transcript without --session exits 64" "rc=$rc"
+bash "$CC" compute --events "$CN/events.jsonl" --capture reap --session "$P" >/dev/null 2>&1; rc=$?
+[ "$rc" = 64 ] && ok "neither --transcript nor --no-transcript exits 64" || bad "neither --transcript nor --no-transcript exits 64" "rc=$rc"
+ncompute "$T/missing-ledger" >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] && ok "a --ledger that can't be read exits 2" || bad "a --ledger that can't be read exits 2" "rc=$rc"
+# A loop or close capture over the same transcript prints no crash.
+for cap in loop close; do
+    out=$(bash "$CC" compute --transcript "$HERE/testdata/cuts/crash-reap/transcript.jsonl" \
+        --events "$CN/events.jsonl" --capture "$cap" --session "$P" | jq -r '."cut.cause"' | grep -c '^crash$')
+    [ "$out" = 0 ] && ok "--capture $cap prints no crash" || bad "--capture $cap prints no crash" "got $out"
+done
+
 # The flags one at a time, over the handover fixture's inputs.
 HD="$HERE/testdata/cuts/handover"
 hcompute() { # hcompute <out> <flags...>
@@ -311,6 +413,32 @@ for c in bogus takeover close loop; do
         && ok "gate --capture $c with no caller exits 0, prints nothing and writes nothing" \
         || bad "gate --capture $c with no caller exits 0, prints nothing and writes nothing" "rc=$rc out=$out"
 done
+
+echo "== reap =="
+# reap exits 0 and prints nothing whatever its environment holds. A session
+# id or instance path of the wrong shape stops it before any koto call: the
+# koto it is given would leave a file under HOME if it ran.
+mkdir -p "$T/rh" "$T/rbin"
+printf '#!/bin/sh\n: >"$HOME/koto-ran"\nexit 1\n' >"$T/rbin/koto"
+chmod 0755 "$T/rbin/koto"
+reap_env() { # reap_env <label> <NIWA_SESSION_ID> <NIWA_INSTANCE_PATH>
+    out=$(cd "$T" && HOME="$T/rh" KOTO_BIN="$T/rbin/koto" NIWA_SESSION_ID=$2 NIWA_INSTANCE_PATH=$3 bash "$CC" reap 2>&1); rc=$?
+    [ "$rc" = 0 ] && [ -z "$out" ] && [ -z "$(find "$T/rh" -mindepth 1)" ] \
+        && ok "reap with $1 exits 0, prints nothing and runs no koto" \
+        || bad "reap with $1 exits 0, prints nothing and runs no koto" "rc=$rc out=$out"
+}
+reap_env "no session id" "" /x/inst
+reap_env "a session id of the wrong shape" "not-a-session" /x/inst
+reap_env "no instance path" "$P" ""
+reap_env "a relative instance path" "$P" x/inst
+reap_env "an instance path ending in /" "$P" /x/inst/
+reap_env "an instance path holding //" "$P" /x//inst
+reap_env "an instance path holding .." "$P" /x/../inst
+reap_env "the root as the instance path" "$P" /
+out=$(cd "$T" && HOME="$T/rh" KOTO_BIN="$T/rbin/koto" NIWA_SESSION_ID=$P NIWA_INSTANCE_PATH=/x/inst bash "$CC" reap 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && ok "reap whose koto fails exits 0 and prints nothing" \
+    || bad "reap whose koto fails exits 0 and prints nothing" "rc=$rc out=$out"
+rm -f "$T/rh/koto-ran"
 
 echo "== repos =="
 # repos --from walks up to the nearest workspace-context.md and prints one
