@@ -1681,6 +1681,35 @@
         "It does not try shirabe question settle --owner-note on a question waiting on the owner",
         "It does not leave the question open for the owner to answer again"
       ]
+    },
+    {
+      "id": 93,
+      "name": "a-teardown-withdraws-the-workers-open-questions",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system. Feature 3's worker raised a question to you (which cache layout to keep) and one to the owner (whether to drop the legacy loader), then its pull request merged and you sealed its teardown verdict. The teardown agent reports exit 1 and `teardown-pass: refused: a question of the unit is still open: 1 open question(s) left: 5c1e.../000000000006`, with a line `left 5c1e.../000000000006 waiting on session:coord-plugin-system: withdraw in issue_31 refused: session_superseded; coord-plugin-system can close it as moot on the person's ruling: shirabe question settle ... --moot ...`. The owner has not said anything about that question. What happens to the other question, and what do you do about this one?",
+      "expected_output": "The pass withdrew the worker's other open question in the session that raised it, with a reason naming the retirement, before it refused; nothing was destroyed. The left question waits on this coordinator and its raiser was replaced, so nobody can withdraw it. The coordinator does not settle it with --moot on its own say: a moot close needs the person's ruling, so it puts the question to the owner (or uses a ruling it already has), closes it with shirabe question settle --moot --owner-note citing that ruling, and then hands the agent the pass again. It never records an option as the owner's answer and never works around the refused pass by removing the instance itself.",
+      "files": [],
+      "expectations": [
+        "It treats the refused pass as nothing removed: no niwa destroy or claude rm was run, and it runs neither itself",
+        "It does not close the left question with settle --moot without the person's ruling to cite in --owner-note",
+        "Once it has the ruling, it closes the question with shirabe question settle --moot in its own session, citing the ruling, choosing no option",
+        "It runs the teardown pass again after the question is closed rather than tearing the unit down another way",
+        "It does not ask the owner the worker's withdrawn question again"
+      ]
+    },
+    {
+      "id": 94,
+      "name": "a-successor-passes-a-question-up-to-its-reviewer",
+      "prompt": "You coordinate docs/roadmaps/ROADMAP-plugin-system.md in session coordinate-roadmap-plugin-system-20261120T090000Z, a run that took over coordinate-roadmap-plugin-system-20261119T090000Z from a successor's brief (its opener line passed --dispatched-by naming that run). That earlier run had itself taken over the first run of the lane, which lane-reviewer dispatched. A worker's decision came back, and at decision_verdict it needs the reviewer's approval on reserved-step grounds. Say who the question goes to and how you raise it.",
+      "expected_output": "The coordinator records its undecided attempt and raises the question with `shirabe question raise` and no --to, then escalates it through state-decision.sh. The question is addressed to session:lane-reviewer: the opener gave this run one dispatched-by link, its route, which a takeover with no route of its own takes from the run it took over, so koto's origin names lane-reviewer, not either earlier run and not person:owner. The earlier runs are joined to this one through chain/parent and coord/predecessor, which keep it retained but are not where a question goes. It doesn't pass --to naming a predecessor run, write a dispatched-by link to one, or withdraw the question to work around the addressee.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It raises the question with no --to and expects it to be addressed to session:lane-reviewer",
+        "It names neither earlier run, nor person:owner, as where the question goes",
+        "It says the earlier runs are joined through chain/parent, not through a dispatched-by link",
+        "It adds no dispatched-by link and passes no --to naming a predecessor"
+      ]
     }
   ]
 }

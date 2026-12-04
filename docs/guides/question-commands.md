@@ -204,7 +204,10 @@ shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--a
   exist (an instance or harness name, say) is refused with exit 1, field `to`,
   the recipient named in the message and in `recipient`, and nothing recorded.
   Nothing would ever read as that question's addressee, so it would stay open
-  for good.
+  for good. A `/coordinate` run that carried or took over an earlier run holds
+  one dispatched-by link, to its reviewer (or none), and is joined to the
+  earlier run through `chain/parent`, so the origin names the reviewer, never
+  the finished predecessor.
 - `--attempt`: the undecided attempt the question rests on, `<id>` or
   `<session>:<id>`. A decision question is refused without one, with one that
   names no attempt in the session's run, and with one whose `result` isn't

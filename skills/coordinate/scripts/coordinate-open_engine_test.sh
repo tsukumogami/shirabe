@@ -20,11 +20,13 @@
 # warning=link-failed after session=, records it in session/link-warning,
 # writes no link and leaves the run live, exit 0; a malformed or repeated
 # --dispatched-by is usage with nothing opened. A carried run (the recycled
-# coordinator) is linked in its own session to the run it carried, before its
-# dispatcher, writing nothing in the earlier run; a failed carry link warns
-# after carried= and records only that run; two failed links record both
-# dispatchers under one warning line, and a later link to one that works
-# takes away only its own line, the key going with the last. Behind a koto
+# coordinator) holds one dispatched-by link, its route, and is joined to the
+# run it carried through chain/parent and coord/predecessor, which koto's
+# hierarchy counts, writing nothing in the earlier run; a carry given no
+# dispatcher takes the earlier run's route; a failed route link warns after
+# session=; two failed links record both dispatchers under one warning line,
+# and a later link to one that works takes away only its own line, the key
+# going with the last. Behind a koto
 # that refuses reads of a live source as bound to another directory
 # (session_bound_elsewhere): a carry refused part way is refused=bound-elsewhere
 # naming `koto session rebind <run> --to <this directory>` and the order, and
@@ -293,36 +295,55 @@ sleep 1
 OUT=$(open_by 0 coord-parent "$RMC"); eq "the next start opens a new run" 0 $?
 SN=$(printf '%s\n' "$OUT" | sed -n 's/^session=//p')
 grep -qx "carried=$SC" <<<"$OUT" && [ "$SN" != "$SC" ] && pass "  ... carrying the earlier run's record" || fail "  ... carrying the earlier run's record" "$OUT $(cat "$T/err")"
-eq "  ... linked in its own session to the run it carried and to its dispatcher" \
-    "koto/links/dispatched-by/coord-parent koto/links/dispatched-by/$SC" "$(links "$SN" | tr ' ' '\n' | sed '/^$/d' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
-eq "  ... the carry's link written first" "session link $SN --dispatched-by $SC|session link $SN --dispatched-by coord-parent" "$(tr '\n' '|' < "$T/links" | sed 's/|$//')"
+eq "  ... holding one dispatched-by link, its route to the dispatcher" \
+    "koto/links/dispatched-by/coord-parent " "$(links "$SN")"
+eq "  ... written by one link call" "session link $SN --dispatched-by coord-parent" "$(tr '\n' '|' < "$T/links" | sed 's/|$//')"
+eq "  ... joined to the run it carried through chain/parent" "$SC" "$(koto context get "$SN" chain/parent)"
+eq "  ... and coord/predecessor" "$SC" "$(koto context get "$SN" coord/predecessor)"
 koto context exists "$SC" "koto/links/dispatched-by/$SN"; eq "  ... and nothing written in the earlier run" 1 $?
-# The carried run ends in turn; the next start carries it with its link to it
-# failing twice (the shim fails the first two link calls) and its dispatcher's
-# link working: the warning names only the run it carried.
+koto context exists "$SC" chain/parent; eq "  ... no join either" 1 $?
+eq "  ... koto's session origin names the dispatcher, not the carried run" "coord-parent" \
+    "$(koto session origin "$SN" 2>/dev/null | jq -r '.origin.dispatcher // empty')"
+# koto still keeps the carried run through the join: its hierarchy names the
+# run it carried, through chain/parent.
+koto session hierarchy "$SN" > "$T/hier" 2>&1
+grep -q "chain/parent names $SC" "$T/hier" && pass "  ... koto's hierarchy keeps it joined through chain/parent" \
+    || fail "  ... koto's hierarchy keeps it joined through chain/parent" "$(head -c 600 "$T/hier")"
+sr_preds() { bash "$T/plugin/skills/coordinate/scripts/state-read.sh" --predecessors --session "$1" 2>/dev/null | tr '\n' ' '; }
+eq "  ... state-read.sh --predecessors names the run it carried" "$SC " "$(sr_preds "$SN")"
+# The carried run ends in turn; a start given no dispatcher carries it and
+# takes its route, so a question still passes up to coord-parent.
 printf '{"source":"session"}' | koto context add "$SN" coord/source.json
 koto cancel "$SN" >/dev/null 2>&1
 sleep 1
-OUT=$(open_by 2 coord-parent "$RMC"); eq "a carry whose links fail still opens the run, exit 0" 0 $?
+OUT=$(open_ "$RMC"); eq "a carry with no --dispatched-by opens the run" 0 $?
 SN2=$(printf '%s\n' "$OUT" | sed -n 's/^session=//p')
-eq "  ... warning after carried=" "carried=$SN|warning=link-failed dispatched_by=$SN" \
-    "$(printf '%s\n' "$OUT" | grep -A1 '^carried=' | tr '\n' '|' | sed 's/|$//')"
-eq "  ... recorded in the new run's own session" "warning=link-failed
-dispatched_by=$SN" "$(koto context get "$SN2" session/link-warning)"
-# Both links failing: one warning line each, and one dispatched_by line each
-# under the key's one warning line.
+eq "  ... carrying the earlier run" "$SN" "$(printf '%s\n' "$OUT" | sed -n 's/^carried=//p')"
+eq "  ... taking the earlier run's route" "koto/links/dispatched-by/coord-parent " "$(links "$SN2")"
+eq "  ... joined to the run it carried" "$SN" "$(koto context get "$SN2" chain/parent)"
+# The route link failing twice: the warning follows session=, and the key
+# names the dispatcher; the join is written all the same.
 printf '{"source":"session"}' | koto context add "$SN2" coord/source.json
 koto cancel "$SN2" >/dev/null 2>&1
 sleep 1
-OUT=$(open_by 4 coord-parent "$RMC"); eq "a carry whose two links both fail opens the run, exit 0" 0 $?
+OUT=$(open_by 2 coord-parent "$RMC"); eq "a carry whose route link fails still opens the run, exit 0" 0 $?
 SN3=$(printf '%s\n' "$OUT" | sed -n 's/^session=//p')
-eq "  ... printing both warnings" "warning=link-failed dispatched_by=$SN2|warning=link-failed dispatched_by=coord-parent" \
-    "$(printf '%s\n' "$OUT" | grep '^warning=' | tr '\n' '|' | sed 's/|$//')"
-eq "  ... the key names both dispatchers" "warning=link-failed
-dispatched_by=$SN2
+eq "  ... one warning, after session=" "session=$SN3|warning=link-failed dispatched_by=coord-parent" \
+    "$(printf '%s\n' "$OUT" | grep -A1 '^session=' | tr '\n' '|' | sed 's/|$//')"
+eq "  ... recorded in the new run's own session" "warning=link-failed
 dispatched_by=coord-parent" "$(koto context get "$SN3" session/link-warning)"
-# A later link to one of them that works takes only its own line away.
+eq "  ... no link written" "" "$(links "$SN3")"
+eq "  ... and the join written" "$SN2" "$(koto context get "$SN3" chain/parent)"
+# Two dispatchers failing (dispatch-link.sh's own record, which a session
+# linked by hand can reach): one dispatched_by line each under the key's one
+# warning line.
 . "$REPO_ROOT/scripts/lib/dispatch-link.sh"
+: > "$T/links"
+LINK_FAILS=2 dl_link "$T/link-shim" "$SN3" "$SN2" > /dev/null 2>&1; eq "a second dispatcher's failed link" 1 $?
+eq "  ... the key names both dispatchers" "warning=link-failed
+dispatched_by=coord-parent
+dispatched_by=$SN2" "$(koto context get "$SN3" session/link-warning)"
+# A later link to one of them that works takes only its own line away.
 dl_link koto "$SN3" coord-parent; eq "a later link to one dispatcher works" 0 $?
 eq "  ... leaving the other's line" "warning=link-failed
 dispatched_by=$SN2" "$(koto context get "$SN3" session/link-warning)"
@@ -477,8 +498,9 @@ grep -qx "carried=$NB" "$T/out" && pass "once it can be read, the next start car
 # record/run (FAIL_RUN_READ) or the write of its record/meta (FAIL_META_ADD,
 # the first key any record write makes, so a refused write leaves nothing),
 # and with FAIL_AFTER_CARRY fails every record/meta write once the start has
-# linked a new run to that run, the carry having landed (a same-host carry's
-# change write, made after cancel_others).
+# joined a new run to the run it carried (its coord/predecessor written),
+# the carry having landed (a same-host carry's change write, made after
+# cancel_others).
 echo "== the run's role =="
 # The role cases tick their runs, whose gates read the gh stand-in.
 . "$REPO_ROOT/scripts/lib/koto-legacy-env.sh"
@@ -490,7 +512,7 @@ if [ -n "\$FAIL_RUN_READ" ] && [ "\$3" = "\$FAIL_RUN_READ" ]; then
 fi
 if [ -n "\$FAIL_META_ADD" ] && [ "\$1 \$2 \$3 \$4" = "context add \$FAIL_META_ADD record/meta" ]; then echo "koto: the write failed" >&2; exit 1; fi
 if [ -n "\$FAIL_AFTER_CARRY" ]; then
-    if [ "\$1 \$2" = "session link" ]; then case "\$*" in *"--dispatched-by \$FAIL_AFTER_CARRY") : > "$T/rshim-armed" ;; esac; fi
+    if [ "\$1 \$2" = "context add" ] && [ "\$4" = coord/predecessor ]; then : > "$T/rshim-armed"; fi
     if [ -e "$T/rshim-armed" ] && [ "\$1 \$2" = "context add" ] && [ "\$4" = record/meta ]; then echo "koto: the write failed" >&2; exit 1; fi
 fi
 exec "$REAL_KOTO" "\$@"

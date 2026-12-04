@@ -23,7 +23,7 @@
 #   review-level.sh agree  <session> <level>
 #   review-level.sh slice  <session> <level>|--ledger
 #   review-level.sh project <facts-file> <level> [<rules-file>]
-#   review-level.sh report [<session>...]
+#   review-level.sh report [--since <YYYY-MM-DD>] [--summary] [<session>...]
 #   review-level.sh level  <session> [--exit]
 #   review-level.sh raise  <session> <level> --reason <why>
 #   review-level.sh audit  <session>
@@ -152,8 +152,32 @@
 #           session's stored copy) or else the shipped one.
 #   report  one tab-separated row per /work-on session, after a header:
 #           session chosen final floor ceiling raises lowers floor_raises
-#           vetoes breaches overrides seats. With no session named, every
-#           session `koto workflows` lists whose template is named work-on.
+#           vetoes breaches overrides seats started issue rules terminal
+#           fix_round lines files blocking light_blocking blocking_security
+#           escalated audit. With no session named, every session `koto
+#           workflows` lists whose template is named work-on. `started` is
+#           the state log header's created_at, `issue` the ISSUE_NUMBER (else
+#           ARTIFACT_PREFIX) the session was initialized with, `rules` the
+#           first 12 hex of the SHA-256 of the stored rules copy's lines
+#           before its `# repo-local rules:` header, `terminal` the terminal
+#           state koto reports (`-` while the run isn't at one), `fix_round`
+#           the round fix_round.json names, `lines` and `files` from
+#           review_facts.json, the three blocking counts from the verdict
+#           ledger's raised blocking findings (all, the light panel's, the
+#           `security` category's), `escalated` the `raise` lines with reason
+#           `escalate`, and `audit` `-` (not a light run, or not audited),
+#           `pending`, `no-miss` or `miss:<category>` from the
+#           check:light-audit verdict decisions. A value the session doesn't
+#           have reads `-`. --since drops the sessions started before the
+#           date (a session whose start can't be read is kept). --summary
+#           prints counts in place of the rows: the light share, the light
+#           blocking rate against its band, the audit tally, the abandoned
+#           light sessions, the widening gate and the trip, over the runs
+#           (sessions with a final level, fix rounds left out) whose rules
+#           hash matches the shipped rules file's
+#           (references/review-levels.md, "Reading the light share"). Every
+#           flag is read before anything is printed: a bad date or an unknown
+#           flag exits 64 with nothing on stdout.
 #   level   the ledger's last level (the `to` of its last level event), or
 #           nothing when the session has no ledger or no level event in it.
 #           Read-only. work-on-open.sh passes it as REVIEW_LEVEL when it
@@ -247,8 +271,9 @@
 #   1  -- set, raise or set-from-facts refused (a `refused:` line on stdout
 #         names the rule; nothing changed), check or agree holds (a `hold:`
 #         line names why), or audit: the session is not audited
-#   2  -- report printed every row, but a ledger had a line that isn't JSON
-#         or couldn't be read (koto refused the read, or the get failed)
+#   2  -- report printed every row (or the whole summary), but a ledger had a
+#         line that isn't JSON or a context key couldn't be read (koto refused
+#         the read, or the get failed)
 #   3  -- check: the level is empty and the ledger records none (the unset
 #         route, a session from an earlier template). An empty level over a
 #         ledger that has one holds (1): the variable was reset
@@ -316,7 +341,7 @@ usage: review-level.sh init   <session> <floor> <ceiling>
        review-level.sh agree  <session> <level>
        review-level.sh slice  <session> <level>|--ledger
        review-level.sh project <facts-file> <level> [<rules-file>]
-       review-level.sh report [<session>...]
+       review-level.sh report [--since <YYYY-MM-DD>] [--summary] [<session>...]
        review-level.sh level  <session> [--exit]
        review-level.sh raise  <session> <level> --reason <why>
        review-level.sh audit  <session>
@@ -1980,15 +2005,22 @@ cmd_project() {
 
 # ---------------------------------------------------------------- report ------
 
+# The level the run ended at: the last `check` whose level is a level and at
+# or above its floor. Shared by the row and by the audit read, which only a
+# light run takes.
+REPORT_DEFS='
+def rank: if . == "light" then 1 elif . == "standard" then 2 elif . == "full" then 3 else 0 end;
+def final_level: [.[] | select(.event == "check" and ((.level | rank) >= (.floor | rank)) and ((.level | rank) > 0))] | last | .level // "-";
+'
+
 # The row, built in jq so every field is escaped the same way: backslash, tab,
 # newline and carriage return as \\ \t \n \r, any other control character as
 # \xHH.
-REPORT_JQ='
+REPORT_JQ="$REPORT_DEFS"'
 def hex2: [(. / 16 | floor), (. % 16)] | map("0123456789abcdef"[.:. + 1]) | add;
 def esc: tostring
     | gsub("\\\\"; "\\\\") | gsub("\t"; "\\t") | gsub("\n"; "\\n") | gsub("\r"; "\\r")
     | gsub("(?<c>[\\x00-\\x1f\\x7f])"; "\\x" + (.c | explode[0] | hex2));
-def rank: if . == "light" then 1 elif . == "standard" then 2 elif . == "full" then 3 else 0 end;
 ($ledger | split("\n") | map(select(length > 0)) | map(try fromjson catch null)) as $lines
 | ($lines | map(select(type == "object"))) as $ev
 | (if $has_ledger == "0" then "none"
@@ -1996,23 +2028,295 @@ def rank: if . == "light" then 1 elif . == "standard" then 2 elif . == "full" th
    elif ($lines | any(type != "object")) then "corrupt"
    else ([$ev[] | select(.event == "choose") | .to][0] // "-") end) as $chosen
 | ([$ev[] | select(.event == "bound")] | last // {}) as $bound
-| ([$ev[] | select(.event == "check" and ((.level | rank) >= (.floor | rank)) and ((.level | rank) > 0))] | last | .level // "-") as $final
+| ($ev | final_level) as $final
 | def count($e): [$ev[] | select(.event == $e)] | length;
 [$session, $chosen, $final, ($bound.floor // "-"), ($bound.ceiling // "-"),
  count("raise"), count("lower"), count("floor_raise"), count("veto"), count("breach"),
- $overrides, $seats]
+ $overrides, $seats,
+ $started, $issue, $rules, $terminal, $fix_round, $nlines, $nfiles,
+ $blocking, $light_blocking, $blocking_security,
+ ([$ev[] | select(.event == "raise" and .reason == "escalate")] | length),
+ $audit]
 | map(esc) | join("\t")
 '
 
-cmd_report() {
-    local s rc=0
-    : > "$WORK/names"
-    if [ $# -gt 0 ]; then
-        for s in "$@"; do
-            valid_session "$s" || usage "bad session name [$s]"
-            echo "$s" >> "$WORK/names"
-        done
+# The verdict ledger's raised blocking findings: all of them, the light
+# panel's, and those in the `security` category. A finding counts once, and
+# only with a `raised` record, so a decider's no-verdict and an agent's
+# promotion don't count, as the light audit reads a miss.
+VERDICT_COUNTS_JQ='
+[(.findings // {})[]?
+ | select(type == "object" and .severity == "blocking"
+          and any((.records // [])[]?; type == "object" and .kind == "raised"))] as $b
+| [($b | length), ([$b[] | select(.panel == "light")] | length),
+   ([$b[] | select(.category == "security")] | length)]
+| map(tostring) | join(" ")
+'
+
+# The light audit's outcome from the check:light-audit verdict decisions
+# review-round.sh audit records: a miss (most severe category first) wins
+# over a no-miss, and neither is `pending`.
+AUDIT_JQ='
+def sev: if . == "security" then 0 elif . == "correctness" then 1 elif . == "other" then 2 else 3 end;
+[.decisions[]?.decision | select(type == "object" and .kind == "verdict")
+ | select((.decider.name.value // .decider.kind // "") as $by | $by == "light-audit" or $by == "check:light-audit")
+ | .subject.what | strings | select(startswith("light-audit/"))] as $w
+| [$w[] | select(startswith("light-audit/miss/")) | ltrimstr("light-audit/miss/")] as $m
+| if ($m | length) > 0 then "miss:" + ($m | sort_by(sev) | .[0])
+  elif any($w[]; . == "light-audit/no-miss") then "no-miss"
+  else "pending" end
+'
+
+# The summary, from the rows (tab-separated, no header). A run is a session
+# with a final level that isn't a fix round; every figure but the `rules`
+# lines counts only the runs whose rules hash is $current. Thresholds are
+# integer comparisons on the counts, never on a rounded percentage.
+SUMMARY_JQ='
+def num: if test("^[0-9]+$") then tonumber else 0 end;
+def pct($a; $b): if $b == 0 then "-" else "\(($a * 200 + $b) / (2 * $b) | floor)%" end;
+def cents($a; $b): if $b == 0 then "-" else (($a * 200 + $b) / (2 * $b) | floor) as $c
+    | "\($c / 100 | floor).\($c % 100 | tostring | if length < 2 then "0" + . else . end)" end;
+def known: . == "security" or . == "correctness" or . == "other";
+[inputs | select(length > 0) | split("\t")
+ | {final: .[2], started: .[12], issue: .[13], rules: .[14], terminal: .[15], fix: .[16],
+    blocking: (.[19] | num), lb: (.[20] | num), bs: (.[21] | num), esc: (.[22] | num), audit: .[23]}] as $rows
+| [$rows[] | select((.final == "light" or .final == "standard" or .final == "full") and .fix == "-")] as $runs
+| [$runs[] | select(.rules == $current)] as $cur
+| [$cur[] | select(.final == "light")] as $light
+| [$light[] | select(.terminal == "done")] as $fin
+| ($fin | length) as $nf
+| ([$fin[] | select(.blocking > 0)] | length) as $fb
+| ([$fin[] | .blocking] | add // 0) as $fsum
+| ([$fin[] | select(.lb > 0)] | length) as $fl
+| ([$fin[] | select(.bs > 0)] | length) as $fs
+| [$light[] | select(.audit != "-")] as $aud
+| ([$aud[] | select(.audit == "miss:security")] | length) as $ms
+| ([$aud[] | select(.audit == "miss:correctness")] | length) as $mc
+| ([$aud[] | select(.audit == "miss:other")] | length) as $mo
+| ([$aud[] | select((.audit | startswith("miss:")) and (.audit | ltrimstr("miss:") | known | not))] | length) as $mu
+| ([$aud | sort_by(.started) | .[-30:][] | select(.audit == "miss:correctness")] | length) as $mc30
+| [$light[] | select(.terminal != "done" and .terminal != "done_already_complete" and .terminal != "validation_exit")
+            | select(.audit == "-" or .audit == "pending")] as $ab
+| ([$ab[] | .issue | select(. != "-")] | unique) as $abi
+| ([$abi[] as $i | select(any($ab[]; .issue == $i and .started != "-"
+        and (.started as $t | any($runs[]; .issue == $i and .started != "-" and .started > $t))))] | length) as $restarted
+| ([$runs[] | .rules] | group_by(.) | map({h: .[0], n: length}) | map(select(.h != $current))) as $others
+| ($cur | length) as $nr
+| ($light | length) as $nl
+| "window      \($since)  \($now)",
+  "rules       \($current)  \($nr)  current",
+  ($others[] | "rules       \(.h)  \(.n)  other"),
+  "runs        \($nr)",
+  "light       \($nl)  \(pct($nl; $nr))",
+  "escalated   \([$cur[] | select(.esc > 0)] | length)",
+  "light_finished  \($nf)",
+  "light_blocking  \($fb)  \(pct($fb; $nf))  band 11-26%  \(if $nf < 10 then "insufficient" elif $fb * 100 <= 26 * $nf then "within" else "above" end)",
+  "light_per_run   \(cents($fsum; $nf))  band 0.13-0.64",
+  "light_seat_blocking  \($fl)  \(pct($fl; $nf))",
+  "light_security  \($fs)",
+  "small_reference  docs,test,executable 1/50 (2%), 2026-10-10 to 2026-11-30",
+  "audit       audited \($aud | length)  miss security \($ms) correctness \($mc) other \($mo) uncategorized \($mu)  no-miss \([$aud[] | select(.audit == "no-miss")] | length)  pending \([$aud[] | select(.audit == "pending")] | length)",
+  "light_abandoned  \($ab | length)  issues \($abi | length)  issues_restarted \($restarted)",
+  "widen_gate  \(if $nf >= 30 and $fb * 100 <= 5 * $nf and $fs == 0 then "met" else "not met" end)  (>=30 finished light runs, <=5% blocking, 0 security)",
+  "trip        \(if $ms > 0 then "miss-security" elif $mc30 >= 2 then "miss-correctness"
+                   elif $nf >= 20 and $fb * 100 > 11 * $nf then "rate" else "none" end)  next step \($next)"
+'
+
+# rules_hash <file>: the first 12 hex of the SHA-256 of the file's lines before
+# its `# repo-local rules:` header (the whole file when it has none), each
+# line newline-terminated. A stored copy's shipped part and the shipped file
+# itself hash the same way, so a copy with a local file after the header
+# matches the shipped rules it started from.
+rules_hash() {
+    local hex
+    hex=$(awk 'index($0, "# repo-local rules:") == 1 { exit } { print }' "$1" | sha256_hex) || return 1
+    case "$hex" in ""|*[!0-9a-f]*) return 1 ;; esac
+    printf '%s\n' "${hex:0:12}"
+}
+
+# valid_date <YYYY-MM-DD>: 0 for a calendar date. The shape and ranges are
+# checked first; jq's strptime and mktime then round-trip it, which turns a
+# day past the month's end into another date.
+valid_date() {
+    case "$1" in
+        [0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]) ;;
+        *) return 1 ;;
+    esac
+    [ "$(jq -nr --arg d "$1" '$d | strptime("%Y-%m-%d") | mktime | strftime("%Y-%m-%d") == $d' 2>/dev/null)" = true ]
+}
+
+# next_step: the unwinding step a trip takes, from the installed cap's classes:
+# take `other` out first, then `executable`, then lower the bounds.
+next_step() {
+    local classes
+    classes=$( (load_rules "$RULES_SHIPPED" && [ "$NCAP" -gt 0 ] && printf '%s' "${CAP_CLASSES[0]}") 2>/dev/null)
+    case " $classes " in
+        *" other "*) echo "remove other" ;;
+        *" executable "*) echo "remove executable" ;;
+        *) echo "size 40/3" ;;
+    esac
+}
+
+# report_row <session>: appends the session's row to $WORK/rows, unless
+# --since drops it. Sets RRC to 2 when a read failed.
+report_row() {
+    local s="$1" has=0 overrides seats started=- issue=- rules=- terminal=- fix_round=- nlines=- nfiles=-
+    local blocking=- light_blocking=- blocking_security=- audit=- sdir log final arc out
+    # The state log's header names when the session started, and its
+    # workflow_initialized event the variables it started with.
+    if sdir=$(koto session dir "$s" 2>/dev/null) && [ -n "$sdir" ]; then
+        log="$sdir/koto-$s.state.jsonl"
+        if [ -f "$log" ] && [ -r "$log" ]; then
+            started=$(jq -Rrn 'first(inputs) | fromjson? | .created_at // empty | strings' "$log" 2>/dev/null)
+            issue=$(jq -Rrn 'first(inputs | fromjson? | select(type == "object" and .type == "workflow_initialized"))
+                | .payload.variables // {}
+                | [(.ISSUE_NUMBER // ""), (.ARTIFACT_PREFIX // "")] | map(tostring | select(length > 0)) | .[0] // empty' \
+                "$log" 2>/dev/null)
+            [ -n "$started" ] || started=-
+            [ -n "$issue" ] || issue=-
+        fi
+    fi
+    # --since compares the start's date; a start that isn't date-shaped is
+    # unknown, and kept.
+    if [ -n "$SINCE" ]; then
+        case "${started:0:10}" in
+            [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9])
+                [ "$(printf '%s' "${started:0:10}" | tr -d -)" -ge "$(printf '%s' "$SINCE" | tr -d -)" ] || return 0
+                ;;
+        esac
+    fi
+
+    : > "$WORK/ledger"
+    # has: 0 no ledger, 1 read, 2 present but unreadable, or a read koto
+    # refused (a row of its own, not `none`, and exit 2).
+    ctx_has "$s" "$LEDGER"
+    case $? in
+        0) has=1 ;;
+        1) has=0 ;;
+        *) has=2 ;;
+    esac
+    if [ "$has" -eq 1 ] && ! koto context get "$s" "$LEDGER" > "$WORK/ledger"; then
+        cat "$WORK/ledger" >&2
+        : > "$WORK/ledger"
+        has=2
+    fi
+    [ "$has" -ne 2 ] || RRC=2
+    if [ "$has" -eq 1 ] && ! jq -Rne '[inputs | select(length > 0) | (try fromjson catch null) | type == "object"] | all' \
+        "$WORK/ledger" >/dev/null; then
+        RRC=2
+    fi
+    overrides=$(koto overrides list "$s" \
+        | jq -r '[.overrides.items[]? | select(.gate == "level_floor" or .gate == "level_fits_facts")] | length')
+    [ -n "$overrides" ] || overrides=-
+    seats=0
+    if ! ctx_get "$s" verdict_ledger.json "$WORK/verdicts"; then
+        seats=-
+        RRC=2
+    elif [ -s "$WORK/verdicts" ]; then
+        seats=$(jq -r '[.history[]?.spawned // 0 | numbers] | add // 0' "$WORK/verdicts")
+        [ -n "$seats" ] || seats=-
+        out=$(jq -r "$VERDICT_COUNTS_JQ" "$WORK/verdicts" 2>/dev/null)
+        [ -z "$out" ] || read -r blocking light_blocking blocking_security <<< "$out"
     else
+        blocking=0 light_blocking=0 blocking_security=0
+    fi
+
+    if ! ctx_get "$s" "$RULES_KEY" "$WORK/rules"; then
+        RRC=2
+    elif [ -s "$WORK/rules" ]; then
+        rules=$(rules_hash "$WORK/rules") || rules=-
+    fi
+    terminal=$(koto status "$s" 2>/dev/null \
+        | jq -r 'if .is_terminal == true then (.current_state // "-" | tostring) else "-" end' 2>/dev/null)
+    [ -n "$terminal" ] || terminal=-
+    if ! ctx_get "$s" "$FIX_ROUND_KEY" "$WORK/fix_round"; then
+        RRC=2
+    elif [ -s "$WORK/fix_round" ]; then
+        fix_round=$(jq -r '.round // empty | tostring' "$WORK/fix_round" 2>/dev/null)
+        [ -n "$fix_round" ] || fix_round=-
+    fi
+    if ! ctx_get "$s" "$FACTS_KEY" "$WORK/facts_r"; then
+        RRC=2
+    elif [ -s "$WORK/facts_r" ]; then
+        nlines=$(jq -r '.lines // empty | tostring' "$WORK/facts_r" 2>/dev/null)
+        nfiles=$(jq -r '.files // empty | tostring' "$WORK/facts_r" 2>/dev/null)
+        [ -n "$nlines" ] || nlines=-
+        [ -n "$nfiles" ] || nfiles=-
+    fi
+
+    # The audit applies to a run that ended light, and is read through the
+    # same pick the light gate takes (cmd_audit exits, so it runs in a
+    # subshell): an audited run is `pending` until a check:light-audit
+    # decision names a miss or a no-miss.
+    final=$(jq -Rrn "$REPORT_DEFS"' [inputs | fromjson? | select(type == "object")] | final_level' "$WORK/ledger" 2>/dev/null)
+    if [ "$final" = light ]; then
+        arc=0
+        ( cmd_audit "$s" ) >/dev/null 2>&1 || arc=$?
+        case "$arc" in
+            0)
+                audit=pending
+                if out=$(koto decisions list "$s" --format v1 --kind verdict 2>/dev/null); then
+                    out=$(printf '%s\n' "$out" | jq -r "$AUDIT_JQ" 2>/dev/null)
+                    case "$out" in
+                        pending|no-miss|miss:*) audit="$out" ;;
+                        *) RRC=2 ;;
+                    esac
+                else
+                    echo "review-level: could not list the light-audit decisions of $s" >&2
+                    RRC=2
+                fi
+                ;;
+            1) ;;
+            *) echo "review-level: the audit pick of $s exited $arc" >&2; RRC=2 ;;
+        esac
+    fi
+
+    if jq -nr --arg session "$s" --rawfile ledger "$WORK/ledger" --arg has_ledger "$has" \
+        --arg overrides "$overrides" --arg seats "$seats" \
+        --arg started "$started" --arg issue "$issue" --arg rules "$rules" --arg terminal "$terminal" \
+        --arg fix_round "$fix_round" --arg nlines "$nlines" --arg nfiles "$nfiles" \
+        --arg blocking "$blocking" --arg light_blocking "$light_blocking" \
+        --arg blocking_security "$blocking_security" --arg audit "$audit" \
+        "$REPORT_JQ" > "$WORK/row"; then
+        cat "$WORK/row" >> "$WORK/rows"
+    else
+        # The session, `corrupt`, and a `-` for each of the other 22 columns.
+        { printf '%s\tcorrupt' "$s"; printf '\t-%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22; printf '\n'; } >> "$WORK/rows"
+        RRC=2
+    fi
+    return 0
+}
+
+SINCE=""
+RRC=0
+cmd_report() {
+    local s summary=0 has_since=0 current="" next=""
+    : > "$WORK/names"
+    : > "$WORK/rows"
+    # Every flag is read before anything is printed, so a bad one exits 64
+    # with nothing on stdout.
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --since) [ $# -ge 2 ] || usage "--since needs a date"; SINCE="$2"; has_since=1; shift 2 ;;
+            --since=*) SINCE="${1#--since=}"; has_since=1; shift ;;
+            --summary) summary=1; shift ;;
+            -*) usage "report: unknown flag [$1]" ;;
+            *)
+                valid_session "$1" || usage "bad session name [$1]"
+                echo "$1" >> "$WORK/names"
+                shift
+                ;;
+        esac
+    done
+    if [ "$has_since" -eq 1 ]; then
+        valid_date "$SINCE" || usage "--since [$SINCE] is not a YYYY-MM-DD date"
+    fi
+    if [ "$summary" -eq 1 ]; then
+        current=$(rules_hash "$RULES_SHIPPED") || die 66 "could not hash the shipped rules $RULES_SHIPPED"
+        next=$(next_step)
+    fi
+
+    if [ ! -s "$WORK/names" ]; then
         koto workflows | jq -r '.[]?.name // empty' > "$WORK/all" || true
         while IFS= read -r s; do
             valid_session "$s" || continue
@@ -2024,43 +2328,20 @@ cmd_report() {
         done < "$WORK/all"
     fi
 
-    printf 'session\tchosen\tfinal\tfloor\tceiling\traises\tlowers\tfloor_raises\tvetoes\tbreaches\toverrides\tseats\n'
     while IFS= read -r s; do
-        local has=0 overrides seats
-        : > "$WORK/ledger"
-        # has: 0 no ledger, 1 read, 2 present but unreadable, or a read koto
-        # refused (a row of its own, not `none`, and exit 2).
-        ctx_has "$s" "$LEDGER"
-        case $? in
-            0) has=1 ;;
-            1) has=0 ;;
-            *) has=2 ;;
-        esac
-        if [ "$has" -eq 1 ] && ! koto context get "$s" "$LEDGER" > "$WORK/ledger"; then
-            cat "$WORK/ledger" >&2
-            : > "$WORK/ledger"
-            has=2
-        fi
-        [ "$has" -ne 2 ] || rc=2
-        overrides=$(koto overrides list "$s" \
-            | jq -r '[.overrides.items[]? | select(.gate == "level_floor" or .gate == "level_fits_facts")] | length')
-        [ -n "$overrides" ] || overrides=-
-        seats=0
-        if ! ctx_get "$s" verdict_ledger.json "$WORK/verdicts"; then
-            seats=-
-        elif [ -s "$WORK/verdicts" ]; then
-            seats=$(jq -r '[.history[]?.spawned // 0 | numbers] | add // 0' "$WORK/verdicts")
-            [ -n "$seats" ] || seats=-
-        fi
-        jq -nr --arg session "$s" --rawfile ledger "$WORK/ledger" --arg has_ledger "$has" \
-            --arg overrides "$overrides" --arg seats "$seats" "$REPORT_JQ" \
-            || { printf '%s\tcorrupt\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\n' "$s"; rc=2; continue; }
-        if [ "$has" -eq 1 ] && ! jq -Rne '[inputs | select(length > 0) | (try fromjson catch null) | type == "object"] | all' \
-            "$WORK/ledger" >/dev/null; then
-            rc=2
-        fi
+        report_row "$s"
     done < "$WORK/names"
-    exit "$rc"
+
+    if [ "$summary" -eq 1 ]; then
+        jq -Rrn --arg current "$current" --arg next "$next" --arg since "${SINCE:--}" \
+            --arg now "$(date -u +%Y-%m-%d)" "$SUMMARY_JQ" "$WORK/rows" \
+            || die 66 "could not build the summary"
+    else
+        printf 'session\tchosen\tfinal\tfloor\tceiling\traises\tlowers\tfloor_raises\tvetoes\tbreaches\toverrides\tseats'
+        printf '\tstarted\tissue\trules\tterminal\tfix_round\tlines\tfiles\tblocking\tlight_blocking\tblocking_security\tescalated\taudit\n'
+        cat "$WORK/rows"
+    fi
+    exit "$RRC"
 }
 
 # ---------------------------------------------------------------- main --------

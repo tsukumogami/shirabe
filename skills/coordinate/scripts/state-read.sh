@@ -128,10 +128,12 @@
 # --predecessors prints the runs S continues, one name a line, nothing for
 # none: koto's continues relation (the names under S's koto/links/continues/
 # keys: a takeover, an import's copy), a discipline rotation's predecessor
-# (record/rotation's `predecessor`), and a run a carry linked S to (a
-# koto/links/dispatched-by/ key naming a run of S's own scope,
-# coordinate-<slug>-<stamp>, which a carry writes; a dispatcher is another
-# scope's run). It is the one reader that names a run's predecessors, here or,
+# (record/rotation's `predecessor`), the run a carry, takeover or successor
+# start joined S to (S's coord/predecessor, which coordinate-open.sh writes
+# beside chain/parent), and, for a run opened before that join, a run a carry
+# linked S to (a koto/links/dispatched-by/ key naming a run of S's own scope,
+# coordinate-<slug>-<stamp>; a dispatcher is another scope's run). It is the
+# one reader that names a run's predecessors, here or,
 # with --workspace W, where the source is.
 #
 # With --workspace, a read koto refuses (workspace_needs_cloud on the local
@@ -939,7 +941,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
                     jq -r 'if type == "object" then (.predecessor // empty | strings) else error("not an object") end' "$RS_T/rot" >> "$RS_T/names" 2> /dev/null \
                         || { echo "$PROG: $SESSION's record/rotation isn't an object" >&2; exit 2; }
                 fi
-                # A carry's link names a run of this run's own scope:
+                # The run a carry, a takeover or a successor's start joined
+                # this one to (coordinate-open.sh's join_pred).
+                sr_list "$RS_T/pkeys" coord/predecessor
+                if sr_has "$RS_T/pkeys" coord/predecessor; then
+                    sr_call "$RS_T/pred" context get "$SESSION" coord/predecessor || sr_fail "the read of $SESSION's coord/predecessor"
+                    { cat "$RS_T/pred"; echo; } >> "$RS_T/names"
+                fi
+                # A run opened before the join held that run as a
+                # dispatched-by link naming a run of its own scope:
                 # coordinate-<slug>-<stamp>, the slug read off the name.
                 SR_SLUG=${SESSION#coordinate-}; SR_SLUG=${SR_SLUG%-*}
                 sr_list "$RS_T/disp" koto/links/dispatched-by/

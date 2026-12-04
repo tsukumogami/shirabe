@@ -741,7 +741,8 @@ for c in ci-after-clear:clear ci-after-hand:hand ci-after-other:other; do
     S=$SN WD=$T/work2
     LINKS=$( (cd "$WD" && koto context list "$SN" --prefix koto/links/dispatched-by/) | jq -r 'map(ltrimstr("koto/links/dispatched-by/")) | join(" ")')
     case "$kind" in
-        clear) eq "13 clear: the new run's dispatched-by link names the predecessor" "$P" "$LINKS" ;;
+        clear) eq "13 clear: the new run has no dispatched-by link, its predecessor having no route" "" "$LINKS"
+               eq "13 clear: ... and is joined to the predecessor through chain/parent" "$P" "$( (cd "$WD" && koto context get "$SN" chain/parent))" ;;
         hand) eq "13 hand: the new run has no dispatched-by link" "" "$LINKS" ;;
         other) eq "13 other: the new run's dispatched-by link names another run" "$OTHER" "$LINKS" ;;
     esac
