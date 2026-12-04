@@ -4455,7 +4455,8 @@ with one exception by kind: a head a director called is shown where the report
 names what was called. On a director's `reserved-step merge` that
 `alignment-call.sh --require` passed (from `classify_report`, or a passing
 `done` that `verify_board` sent here on `unlinked`), the report up names the
-head it printed beside the pull request, so the merge is made at that head.
+head it printed: add `--called <session>=<that head>` to the progress table,
+so the merge is made at that head.
 
 <!-- details -->
 
