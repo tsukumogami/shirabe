@@ -70,7 +70,8 @@ TEMPLATE="$SKILL_DIR/koto-templates/execute.md"
 COORD_TEMPLATE="$SKILL_DIR/koto-templates/execute-coordinated.md"
 HANDOFF="$SKILL_DIR/references/step-agent-handoff.md"
 PATTERN="$REPO_ROOT/references/parent-skill-pattern.md"
-RULES="$REPO_ROOT/skills/work-on/references/review-level-rules.tsv"
+# shirabe's own rules: the hand-off's template line is local, not shipped.
+RULES="$REPO_ROOT/.claude/shirabe-extensions/review-level-rules.tsv"
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -311,8 +312,8 @@ STILL=$(grep -rlF -- "$OLD" "$REPO_ROOT/references" "$REPO_ROOT/skills" 2>/dev/n
 
 RULE_LINE=$(printf 'class\ttemplate\tskills/execute/references/step-agent-handoff.md')
 grep -qxF -- "$RULE_LINE" "$RULES" \
-    && pass "review-level-rules.tsv puts step-agent-handoff.md in the template class" \
-    || fail "review-level-rules.tsv has no template-class line for step-agent-handoff.md"
+    && pass "shirabe's local review-level rules put step-agent-handoff.md in the template class" \
+    || fail "shirabe's local review-level rules have no template-class line for step-agent-handoff.md"
 
 # --- the coordinated path ---------------------------------------------------------------------
 

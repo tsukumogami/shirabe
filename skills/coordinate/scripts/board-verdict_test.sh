@@ -11,8 +11,13 @@
 # output is also held to the contract: one JSON line, a verdict from the
 # closed list, codes from the closed set, and verified only with no reasons
 # and a 40-hex head. Beyond the cases: usage errors read nothing, the stand-in
-# refuses a search form or a non-GET call, and the jobs reads run at most six
-# at once.
+# refuses a search form or a non-GET call, the jobs reads run at most six
+# at once, the jobs listing (filter=all) is retried on a 5xx but never on a
+# 4xx, each run's listing has its own bound (BOARD_RUN_SECS) and a run past it
+# is named unread, and a green job GitHub lists no steps for is noted, its
+# log never read. Retry and timing tests write per-call stand-in files
+# (<key>.rc.N, .err.N, .out.N, .sleep) into $GH_BOARD_DIR after bt_board, and
+# run with GH_RETRY_DELAYS="0 0 0" so a retry waits for nothing.
 #
 # Needs bash and jq. Usage: bash skills/coordinate/scripts/board-verdict_test.sh
 set -uo pipefail
@@ -26,7 +31,7 @@ bt_setup
 BV="$PS/board-verdict.sh"
 
 VERDICTS=" verified pending not-run unverified error:board-read error:pr-state error:deadline head error:head-moved "
-CODES=" board-empty run-pending run-startup-failure run-conclusion job-pending job-conclusion job-no-runner job-no-succeeded-step job-not-run required-not-run required-missing required-pending required-conclusion merge-state-dirty merge-state-unknown head-moved read-failed required-set-unreadable required-unreadable deadline "
+CODES=" board-empty run-pending run-startup-failure run-conclusion job-pending job-conclusion job-no-runner job-no-succeeded-step job-not-run required-not-run required-missing required-pending required-conclusion merge-state-dirty merge-state-unknown head-moved read-failed required-set-unreadable required-unreadable deadline jobs-unread "
 
 contract() { # contract <label> <output file>
     local f=$2 v c
@@ -85,7 +90,8 @@ rm -f "$GH_BOARD_DIR/calls"
 bash "$BV" --repo acme/widgets --pr 12 > "$T/out" 2>/dev/null
 eq "the ref is read last" "api --method GET repos/acme/widgets/git/ref/heads/feat/x" "$(tail -1 "$GH_BOARD_DIR/calls")"
 grep -q 'actions/runs?head_sha=0123456789abcdef0123456789abcdef01234567&per_page=100 --paginate' "$GH_BOARD_DIR/calls" && ok "runs are read by head_sha with --paginate" || bad "runs are read by head_sha with --paginate" "$(cat "$GH_BOARD_DIR/calls")"
-grep -q 'filter=all' "$GH_BOARD_DIR/calls" && bad "jobs never use filter=all" || ok "jobs never use filter=all"
+if grep 'actions/runs/101/jobs' "$GH_BOARD_DIR/calls" | grep -q 'filter=all'; then ok "shirabe#2524: jobs are listed with filter=all, every attempt"
+else bad "shirabe#2524: jobs are listed with filter=all, every attempt" "$(cat "$GH_BOARD_DIR/calls")"; fi
 grep 'api graphql' "$GH_BOARD_DIR/calls" | grep -q 'mutation' && bad "the snapshot is a query" || ok "the snapshot is a query"
 
 bt_board queued-run
@@ -112,6 +118,106 @@ bash "$BV" --repo acme/widgets --pr 12 > "$T/out" 2>"$T/err"
 eq "thirteen runs verify" verified "$(jq -r .verdict "$T/out")"
 MAX=$(awk '/^\+/ { n++; if (n > m) m = n } /^-/ { n-- } END { print m + 0 }' "$GH_BOARD_DIR/conc")
 if [ "$MAX" -le 6 ] && [ "$MAX" -ge 2 ]; then ok "job reads ran in parallel, at most six at once ($MAX)"; else bad "job reads ran in parallel, at most six at once" "max $MAX"; fi
+
+# jobs_calls <run>: how many times that run's jobs were listed.
+jobs_calls() { grep -c "actions/runs/$1/jobs" "$GH_BOARD_DIR/calls"; }
+# has <label> <jq expression>: the board's output satisfies it.
+has() {
+    if jq -e "$2" "$T/out" >/dev/null 2>&1; then ok "$1"; else bad "$1" "$2 on $(cat "$T/out") $(tail -5 "$T/err")"; fi
+}
+
+echo "== shirabe#2524: the jobs listing is retried on a 5xx, never on a 4xx =="
+# The first two listings of run 101 fail with HTTP 502, the third answers.
+bt_board complete-board
+for i in 1 2; do
+    : > "$GH_BOARD_DIR/jobs-101.out.$i"
+    echo 1 > "$GH_BOARD_DIR/jobs-101.rc.$i"
+    echo 'gh: Server Error (HTTP 502)' > "$GH_BOARD_DIR/jobs-101.err.$i"
+done
+GH_RETRY_DELAYS="0 0 0" bash "$BV" --repo acme/widgets --pr 12 > "$T/out" 2> "$T/err"
+eq "shirabe#2524: a listing that fails twice with HTTP 502 is read a third time" 3 "$(jobs_calls 101)"
+eq "shirabe#2524: and the third answer is read: the board verifies" verified "$(jq -r .verdict "$T/out" 2>/dev/null)"
+eq "shirabe#2524: with both runs' jobs counted" 2 "$(jq -r .counts.jobs "$T/out" 2>/dev/null)"
+
+# Every listing of run 101 fails with HTTP 502: four tries, then unread.
+bt_board complete-board
+rm -f "$GH_BOARD_DIR/jobs-101.out"
+echo 1 > "$GH_BOARD_DIR/jobs-101.rc"
+echo 'gh: Server Error (HTTP 502)' > "$GH_BOARD_DIR/jobs-101.err"
+GH_RETRY_DELAYS="0 0 0" bash "$BV" --repo acme/widgets --pr 12 > "$T/out" 2> "$T/err"
+eq "shirabe#2524: a listing that fails with HTTP 502 on every try is read four times" 4 "$(jobs_calls 101)"
+contract "shirabe#2524: a listing that fails on every try" "$T/out" && ok "shirabe#2524: a listing that fails on every try keeps the contract"
+eq "shirabe#2524: a listing that fails on every try reads error:board-read" error:board-read "$(jq -r .verdict "$T/out" 2>/dev/null)"
+has "shirabe#2524: and names run 101 unread (jobs-unread)" 'any(.reasons[]; .code == "jobs-unread" and .run == 101 and .name == "wf-101")'
+has "shirabe#2526: an unread run is no read-failed and ends nothing: run 102's job is still judged" \
+    'all(.reasons[]; .code != "read-failed") and .counts.jobs == 1 and .counts.runs == 2'
+eq "shirabe#2526: an unread run doesn't end the read: the ref is still read last" \
+    "api --method GET repos/acme/widgets/git/ref/heads/feat/x" "$(tail -1 "$GH_BOARD_DIR/calls")"
+
+# A 4xx is an answer, not a fault to wait out.
+bt_board complete-board
+rm -f "$GH_BOARD_DIR/jobs-101.out"
+echo 1 > "$GH_BOARD_DIR/jobs-101.rc"
+echo 'gh: Not Found (HTTP 404)' > "$GH_BOARD_DIR/jobs-101.err"
+GH_RETRY_DELAYS="0 0 0" bash "$BV" --repo acme/widgets --pr 12 > "$T/out" 2> "$T/err"
+eq "shirabe#2524: a listing that answers HTTP 404 is never retried" 1 "$(jobs_calls 101)"
+has "shirabe#2524: a 404 leaves the run unread (jobs-unread), error:board-read" \
+    '.verdict == "error:board-read" and any(.reasons[]; .code == "jobs-unread" and .run == 101)'
+
+echo "== shirabe#2526: each run's listing has its own bound =="
+# slow_board <out> <sleep-jq>: fourteen runs (201..214), each one job that
+# passed, with the given __sleep map ($ids is the run ids).
+slow_board() {
+    jq -n -L "$TD/board" "include \"lib\";
+        [range(201; 215)] as \$ids
+        | {snapshot: snapshot(\"CLEAN\"; []), runs: runs([\$ids[] | run(.; \"completed\"; \"success\"; 1)]),
+           branch: {protected: false}, rules: [], files: [], ref: {object: {sha: H}},
+           __sleep: ($2)}
+        + ([\$ids[] | {key: \"jobs-\\(.)\", value: jobs([job(. * 10; \"j\\(.)\"; \"success\"; \"r\"; [step(\"success\")])])}] | from_entries)" > "$1"
+}
+# One listing (run 207) sleeps past BOARD_RUN_SECS=2.
+slow_board "$T/slow1.json" '{"jobs-207": 5}'
+bt_materialize "$T/slow1.json" "$GH_BOARD_DIR"
+BOARD_RUN_SECS=2 GH_RETRY_DELAYS="0 0 0" bash "$BV" --repo acme/widgets --pr 12 > "$T/out" 2> "$T/err"
+contract "shirabe#2526: one listing past its bound" "$T/out" && ok "shirabe#2526: one listing past its bound keeps the contract"
+eq "shirabe#2526: one listing past BOARD_RUN_SECS reads error:board-read" error:board-read "$(jq -r .verdict "$T/out" 2>/dev/null)"
+has "shirabe#2526: and names that run, and only it, unread (jobs-unread)" '[.reasons[] | select(.code == "jobs-unread") | .run] == [207]'
+eq "shirabe#2526: the other thirteen runs' jobs are read" 13 "$(jq -r .counts.jobs "$T/out" 2>/dev/null)"
+has "shirabe#2526: one listing past its bound is no board-empty and no deadline" \
+    'all(.reasons[]; .code != "board-empty" and .code != "deadline")'
+
+# Every listing slow, inside a 12-second board: the jobs phase stops in time
+# for the later reads, and every run is named unread.
+slow_board "$T/slow14.json" '[$ids[] | {key: "jobs-\(.)", value: 5}] | from_entries'
+bt_materialize "$T/slow14.json" "$GH_BOARD_DIR"
+BOARD_DEADLINE_SECS=12 BOARD_RUN_SECS=2 GH_RETRY_DELAYS="0 0 0" bash "$BV" --repo acme/widgets --pr 12 > "$T/out" 2> "$T/err"
+eq "shirabe#2526: every listing slow in a 12-second board reads error:board-read, not the deadline" error:board-read "$(jq -r .verdict "$T/out" 2>/dev/null)"
+has "shirabe#2526: every run is named unread" '[.reasons[] | select(.code == "jobs-unread") | .run] | sort == [range(201; 215)]'
+has "shirabe#2526: every listing slow is never board-empty" 'all(.reasons[]; .code != "board-empty" and .code != "deadline")'
+
+echo "== shirabe#2526: fourteen runs, every listing read =="
+jq -n -L "$TD/board" 'include "lib";
+    [range(201; 215)] as $ids
+    | {snapshot: snapshot("CLEAN"; []), runs: runs([$ids[] | run(.; "completed"; "success"; 1)]),
+       branch: {protected: false}, rules: [], files: [], ref: {object: {sha: H}}}
+    + ([$ids[] | {key: "jobs-\(.)", value: jobs([job(. * 10; "j\(.)"; "success"; "r"; [step("success")]),
+                                               skipped_job(. * 10 + 1; "s\(.)")])}] | from_entries)' > "$T/many.json"
+bt_materialize "$T/many.json" "$GH_BOARD_DIR"
+GH_RETRY_DELAYS="0 0 0" bash "$BV" --repo acme/widgets --pr 12 > "$T/out" 2> "$T/err"
+eq "shirabe#2526: fourteen runs of green and skipped jobs, every listing read, verify" verified "$(jq -r .verdict "$T/out" 2>/dev/null)"
+has "shirabe#2526: and every job of the fourteen is read" '.counts.jobs == 28 and .counts.jobs_ran == 14 and .counts.runs == 14'
+
+echo "== shirabe#2528: a green job with no steps listed =="
+bt_board job-steps-unlisted
+GH_RETRY_DELAYS="0 0 0" bash "$BV" --repo acme/widgets --pr 12 > "$T/out" 2> "$T/err"
+eq "shirabe#2528: a green job GitHub lists no steps for verifies" verified "$(jq -r .verdict "$T/out" 2>/dev/null)"
+has "shirabe#2528: with a steps-unlisted note naming the job" 'any(.notes[]; .code == "steps-unlisted" and .run == 101 and .job == 1001 and .name == "Unit Tests")'
+if grep -q '/logs' "$GH_BOARD_DIR/calls"; then bad "shirabe#2528: its log is never read" "$(cat "$GH_BOARD_DIR/calls")"
+else ok "shirabe#2528: its log is never read"; fi
+bt_board job-steps-all-skipped
+bash "$BV" --repo acme/widgets --pr 12 > "$T/out" 2> "$T/err"
+has "shirabe#2528: a job whose listed steps were all skipped is still job-no-succeeded-step" \
+    '.verdict == "unverified" and any(.reasons[]; .code == "job-no-succeeded-step")'
 
 echo "== usage reads nothing =="
 rm -f "$GH_BOARD_DIR/calls"
