@@ -18,8 +18,8 @@ In increasing order:
 | Level | Panels | Seats per round |
 |-------|--------|-----------------|
 | `light` | `light`: one seat | 1 |
-| `standard` | scrutiny (3 seats), then review (3 seats) | 6 |
-| `full` | scrutiny (3), then review (3), then QA (1) | 7 |
+| `standard` | scrutiny (3 seats), then review (2 seats) | 5 |
+| `full` | scrutiny (3), then review (2), then QA (1) | 6 |
 
 - **`light`** runs one panel, `light`, of one seat. The seat gets the same
   `scripts/review-packet.sh code` packet the review seats get (the acceptance
@@ -301,7 +301,7 @@ written as a decider verdict, so nothing that measures the decider reads it.
 ## The light cap
 
 A `cap` row in the rules file lowers a `standard` floor to `light` for a
-small change outside the risky classes, so it takes one seat instead of six.
+small change outside the risky classes, so it takes one seat instead of five.
 It is evaluated after the floor rules, and only lowers: it applies when no
 `full` rule fired, neither `criteria_changed` nor `unclassified` holds, the
 changed lines and files are within its bounds, and every class a changed path

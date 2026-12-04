@@ -312,7 +312,7 @@ expect_not_full() {
 ALL_PASS='[{"seat":"completeness","blocking_count":0,"cited":[{"path":"src/a.sh","lines":"41-50"}]},
            {"seat":"justification","blocking_count":0,"cited":[{"path":"src/a.sh"}]},
            {"seat":"intent","blocking_count":0}]'
-REVIEW_PASS='[{"seat":"pragmatic"},{"seat":"architect"},{"seat":"maintainer"}]'
+REVIEW_PASS='[{"seat":"architect"},{"seat":"maintainer"}]'
 
 echo "--- script: first round"
 
@@ -413,6 +413,90 @@ run --verdict scrutiny "$SESSION"
 expect_rc "--verdict once the only blocking finding is closed" 0
 same_laddered "--verdict, laddered, on a passing panel" --verdict scrutiny "$SESSION"
 
+echo "--- script: the review panel is architect and maintainer"
+
+fixture two-seats
+run --plan review "$SESSION"
+expect_rc "first --plan review" 0
+GOT=$(jq -r '[.decisions[].run] | join(",")' "$SHIM_STORE/$SESSION/review_scope.json")
+[ "$GOT" = "review-r1-architect,review-r1-maintainer" ] \
+    && pass "the first review round mints exactly the architect and maintainer runs" || fail "minted runs are [$GOT]"
+jq -e 'all(.decisions[]; .decision == "full") and (.decisions | length == 2)' \
+    "$SHIM_STORE/$SESSION/review_scope.json" >/dev/null 2>&1 \
+    && pass "both review seats are full on a first round" \
+    || fail "review decisions: $(jq -c '[.decisions[] | {seat, decision}]' "$SHIM_STORE/$SESSION/review_scope.json")"
+grep -q pragmatic "$SHIM_STORE/$SESSION/review_scope.json" \
+    && fail "review_scope.json names pragmatic" || pass "review_scope.json names no pragmatic seat"
+printf '%s\n' '[{"seat":"pragmatic"},{"seat":"architect"},{"seat":"maintainer"}]' > "$WORKDIR/round.json"
+run --record review "$SESSION" "$WORKDIR/round.json"
+expect_rc "--record review with a pragmatic entry" 65
+grep -qF 'seat [pragmatic] is not a review seat' "$WORKDIR/stderr" \
+    && pass "--record names pragmatic as not a review seat" || fail "--record stderr: $(cat "$WORKDIR/stderr")"
+record review "$REVIEW_PASS"
+run --verdict review "$SESSION"
+expect_rc "--verdict with architect and maintainer passed and no pragmatic verdict" 0
+
+# A ledger recorded while pragmatic still sat on the review panel can hold an
+# open blocking finding it raised. No seat of the panel raised it now, so the
+# re-verifier takes it by id: in a retry round once a fix touches it, and in a
+# full round straight away.
+legacy_ledger() {
+    plan_record scrutiny "$ALL_PASS"
+    plan_record review '[{"seat":"architect","findings":[{"severity":"blocking","summary":"an unused helper","path":"docs/c.md"}]},
+                         {"seat":"maintainer"}]'
+    LEGACY_ID=$(fid review architect)
+    jq --arg id "$LEGACY_ID" '.findings[$id].raiser.name = "pragmatic"
+        | .seats["review/pragmatic"] = .seats["review/architect"]
+        | .seats["review/architect"] = .seats["review/maintainer"]' \
+        "$SHIM_STORE/$SESSION/verdict_ledger.json" > "$WORKDIR/legacy.json" \
+        && mv "$WORKDIR/legacy.json" "$SHIM_STORE/$SESSION/verdict_ledger.json"
+    [ -n "$LEGACY_ID" ] && [ "$(jq -r --arg id "$LEGACY_ID" '.findings[$id].raiser.name' "$SHIM_STORE/$SESSION/verdict_ledger.json")" = pragmatic ] \
+        || fail "setup: no legacy pragmatic finding in the ledger"
+}
+
+fixture legacy-pragmatic
+legacy_ledger
+run --verdict review "$SESSION"
+expect_rc "--verdict with an open blocking finding pragmatic raised" 1
+edit docs/c.md 1 fixed
+run --plan review "$SESSION"
+expect_rc "--plan review over a legacy pragmatic finding" 0
+[ "$(due review)" = "$LEGACY_ID" ] && pass "the retry round hands the pragmatic finding to the re-verifier by id" \
+    || fail "review scope: $(cat "$SHIM_STORE/$SESSION/review_scope.json")"
+grep -q '"seat": *"pragmatic"' "$SHIM_STORE/$SESSION/review_scope.json" \
+    && fail "the retry round plans a pragmatic seat" || pass "the retry round plans no pragmatic seat"
+reverify review "$LEGACY_ID" "the helper is gone"
+run --verdict review "$SESSION"
+expect_rc "--verdict once the re-verifier closes the pragmatic finding" 0
+
+fixture legacy-pragmatic-full
+legacy_ledger
+printf 'AC: the issue body, amended\n' > "$SHIM_STORE/$SESSION/context.md"
+run --plan review "$SESSION"
+expect_full "a legacy ledger under changed criteria" review "acceptance criteria"
+[ "$(due review)" = "$LEGACY_ID" ] && pass "the full round hands the pragmatic finding to the re-verifier by id" \
+    || fail "review scope: $(cat "$SHIM_STORE/$SESSION/review_scope.json")"
+GOT=$(jq -r '[.decisions[] | select(.decision == "full") | .seat] | join(",")' "$SHIM_STORE/$SESSION/review_scope.json")
+[ "$GOT" = "architect,maintainer" ] && pass "the full round runs architect and maintainer" || fail "full seats are [$GOT]"
+record review "[{\"seat\":\"architect\"},{\"seat\":\"maintainer\"},
+                {\"seat\":\"reverifier\",\"answers\":[{\"id\":\"$LEGACY_ID\",\"record\":\"reverified\",\"reason\":\"the helper is gone\"}]}]"
+run --verdict review "$SESSION"
+expect_rc "--verdict once the full round closes the pragmatic finding" 0
+
+# Worked check (e) of the design: the seats a first round runs, per level.
+# light runs the light panel; standard runs scrutiny then review; full adds QA.
+fixture seat-counts
+for p in light scrutiny review qa; do
+    run --plan "$p" "$SESSION"
+    [ "$RC" -eq 0 ] || fail "--plan $p on a fresh session exited $RC: $(cat "$WORKDIR/stderr")"
+done
+N_LIGHT=$(spawned light); N_SCRUTINY=$(spawned scrutiny); N_REVIEW=$(spawned review); N_QA=$(spawned qa)
+[ "$N_LIGHT" = 1 ] && pass "a light first round runs 1 seat" || fail "light runs [$N_LIGHT] seats"
+[ "$((N_SCRUTINY + N_REVIEW))" = 5 ] && pass "a standard first round runs 5 seats (scrutiny $N_SCRUTINY, review $N_REVIEW)" \
+    || fail "standard runs scrutiny [$N_SCRUTINY] + review [$N_REVIEW], expected 5"
+[ "$((N_SCRUTINY + N_REVIEW + N_QA))" = 6 ] && pass "a full first round runs 6 seats (scrutiny, review, QA $N_QA)" \
+    || fail "full runs scrutiny [$N_SCRUTINY] + review [$N_REVIEW] + qa [$N_QA], expected 6"
+
 echo "--- script: a panel carries only when nothing is due, no fix-diff review lands, and nothing is open"
 
 fixture carry
@@ -432,7 +516,7 @@ run --plan review "$SESSION"
     || fail "review scope: $(cat "$SHIM_STORE/$SESSION/review_scope.json")"
 run --carried review "$SESSION"
 expect_rc "--carried with nothing due and nothing open" 0
-jq -e '.passed == true and .carried == true and (.seats | length == 3)' \
+jq -e '.passed == true and .carried == true and (.seats | length == 2)' \
     "$SHIM_STORE/$SESSION/review_results.json" >/dev/null 2>&1 \
     && pass "carried results record each seat's reason" \
     || fail "review_results.json is not a carried verdict: $(cat "$SHIM_STORE/$SESSION/review_results.json" 2>/dev/null)"
@@ -446,8 +530,8 @@ echo "--- script: an untouched open finding plans no run and still blocks"
 
 fixture untouched
 plan_record scrutiny "$ALL_PASS"
-plan_record review '[{"seat":"pragmatic","findings":[{"severity":"blocking","summary":"c.md says too little","path":"docs/c.md"}]},
-                     {"seat":"architect"},{"seat":"maintainer"}]'
+plan_record review '[{"seat":"architect","findings":[{"severity":"blocking","summary":"c.md says too little","path":"docs/c.md"}]},
+                     {"seat":"maintainer"}]'
 edit src/a.sh 45 forty-five
 run --plan scrutiny "$SESSION"
 record scrutiny '[{"seat":"reverifier"}]'
@@ -1033,13 +1117,13 @@ run --plan review "$SESSION"
 run --plan review "$SESSION"
 N=$(jq '[.history[] | select(.panel == "review")] | length' "$SHIM_STORE/$SESSION/verdict_ledger.json")
 [ "$N" = 1 ] && pass "two ticks at one HEAD are one round" || fail "two ticks at one HEAD made $N history entries"
-record review '[{"seat":"pragmatic","findings":[{"severity":"blocking","summary":"x","path":"docs/c.md"}]},
-                {"seat":"architect","cited":[{"path":"src/a.sh","lines":"41-50"}]},
+record review '[{"seat":"architect","cited":[{"path":"src/a.sh","lines":"41-50"}],
+                 "findings":[{"severity":"blocking","summary":"x","path":"docs/c.md"}]},
                 {"seat":"maintainer","cited":[{"path":"src/a.sh","lines":"41-50"}]}]'
 edit docs/c.md 1 fixed
 run --plan review "$SESSION"
 GOT=$(jq -c '[.history[] | select(.panel == "review") | [.round, .spawned]]' "$SHIM_STORE/$SESSION/verdict_ledger.json")
-[ "$GOT" = '[[1,3],[2,1]]' ] && pass "history records each round's spawn count" || fail "history is $GOT, expected [[1,3],[2,1]]"
+[ "$GOT" = '[[1,2],[2,1]]' ] && pass "history records each round's spawn count" || fail "history is $GOT, expected [[1,2],[2,1]]"
 jq -e '.history[-1].decisions | all(.reason | length > 0)' "$SHIM_STORE/$SESSION/verdict_ledger.json" >/dev/null 2>&1 \
     && pass "every decision in the history has a reason" || fail "a history decision has no reason"
 
@@ -1405,7 +1489,7 @@ run --record scrutiny "$SESSION";    expect_rc "--record with no round file" 67
 run --record scrutiny "$SESSION" "$WORKDIR/absent.json"; expect_rc "--record with a missing round file" 65
 printf '{"seat":"intent"}\n' > "$WORKDIR/obj.json"
 run --record scrutiny "$SESSION" "$WORKDIR/obj.json";    expect_rc "--record with a non-array round file" 65
-printf '[{"seat":"pragmatic","blocking_count":0}]\n' > "$WORKDIR/wrong.json"
+printf '[{"seat":"architect","blocking_count":0}]\n' > "$WORKDIR/wrong.json"
 run --record scrutiny "$SESSION" "$WORKDIR/wrong.json";  expect_rc "--record with another panel's seat" 65
 
 # The light review level's panel: one seat, named reviewer.
@@ -2388,8 +2472,8 @@ plan_record scrutiny "[{\"seat\":\"completeness\",\"findings\":[{\"severity\":\"
                        {\"seat\":\"justification\"},{\"seat\":\"intent\"}]"
 SPID=$(sid "$INTO_SUMMARY")
 LATER_SUMMARY="the helper name says parse but it also writes"
-plan_record review "[{\"seat\":\"pragmatic\",\"findings\":[{\"severity\":\"advisory\",\"summary\":\"$LATER_SUMMARY\",\"path\":\"src/a.sh\",\"lines\":\"45\"}]},
-                     {\"seat\":\"architect\"},{\"seat\":\"maintainer\"}]"
+plan_record review "[{\"seat\":\"architect\",\"findings\":[{\"severity\":\"advisory\",\"summary\":\"$LATER_SUMMARY\",\"path\":\"src/a.sh\",\"lines\":\"45\"}]},
+                     {\"seat\":\"maintainer\"}]"
 RPID=$(sid "$LATER_SUMMARY")
 { [ -n "$SPID" ] && [ -n "$RPID" ]; } && pass "a scrutiny and a review advisory are in the ledger" \
     || fail "advisories not recorded: [$SPID] [$RPID]"
@@ -2596,8 +2680,7 @@ engine_to_qa_retry() {
     tick "$s"
     [ "$NEXT_STATE" = review ] || { fail "$s: scrutiny went to [$NEXT_STATE], not review"; return 1; }
 
-    printf '%s\n' '[{"seat":"pragmatic","blocking_count":0,"cited":[{"path":"src/a.sh","lines":"41-50"}]},
-        {"seat":"architect","blocking_count":0,"cited":[{"path":"src/a.sh","lines":"41-50"}]},
+    printf '%s\n' '[{"seat":"architect","blocking_count":0,"cited":[{"path":"src/a.sh","lines":"41-50"}]},
         {"seat":"maintainer","blocking_count":0,"cited":[{"path":"src/a.sh","lines":"41-50"}]}]' > "$WORKDIR/r.json"
     panel_round_runs "$s" review "$WORKDIR/r.json"
     "$SCRIPT" --record review "$s" "$WORKDIR/r.json" || fail "$s: --record review failed"
@@ -2719,8 +2802,7 @@ if engine_to_scrutiny "$S"; then
     tick "$S"
     [ "$NEXT_STATE" = review ] && pass "scrutiny passes with the defect held as an advisory" \
         || fail "scrutiny went to [$NEXT_STATE], not review"
-    printf '%s\n' '[{"seat":"pragmatic","cited":[{"path":"src/a.sh","lines":"41-50"}]},
-        {"seat":"architect","cited":[{"path":"src/a.sh","lines":"41-50"}]},
+    printf '%s\n' '[{"seat":"architect","cited":[{"path":"src/a.sh","lines":"41-50"}]},
         {"seat":"maintainer","cited":[{"path":"src/a.sh","lines":"41-50"}]}]' > "$WORKDIR/r.json"
     panel_round_runs "$S" review "$WORKDIR/r.json"
     "$SCRIPT" --record review "$S" "$WORKDIR/r.json" || fail "$S: --record review failed"

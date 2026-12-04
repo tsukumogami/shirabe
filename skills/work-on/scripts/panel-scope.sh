@@ -500,7 +500,7 @@ esac
 seats_of() {
     case "$1" in
         scrutiny) echo "completeness justification intent" ;;
-        review)   echo "pragmatic architect maintainer" ;;
+        review)   echo "architect maintainer" ;;
         qa)       echo "tester" ;;
         light)    echo "reviewer" ;;
     esac

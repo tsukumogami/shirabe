@@ -118,7 +118,7 @@ ledger_json() {
     local lp code seats fset=${4:-0}
     case "$2" in
         scrutiny) lp=scrutiny; code=1; seats="completeness justification intent" ;;
-        review) lp=review; code=2; seats="pragmatic architect maintainer" ;;
+        review) lp=review; code=2; seats="architect maintainer" ;;
         qa_validation) lp=qa; code=3; seats="tester" ;;
         light_review) lp=light; code=4; seats="reviewer" ;;
         *) lp="$2"; code=9; seats="x" ;;
