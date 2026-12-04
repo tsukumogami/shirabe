@@ -136,6 +136,10 @@ echo "== refusals =="
 echo '"not rows"' > "$T/bad.json"
 bash "$PR_" --standing "$T/bad.json" >/dev/null 2>&1; eq "a file with no Standing rows is refused (2)" 2 $?
 bash "$PR_" >/dev/null 2>&1; eq "no --standing is usage (64)" 64 $?
+bash "$PR_" --standing "$TD/lifted.standing.json" --session "ok-session
+other" >/dev/null 2>&1; eq "a --session holding a newline is usage (64), though each line matches" 64 $?
+bash "$PR_" --standing "$TD/lifted.standing.json" --session "-leading" >/dev/null 2>&1; eq "a --session not starting with a letter or digit is usage (64)" 64 $?
+bash "$PR_" --standing "$TD/lifted.standing.json" --session "" >/dev/null 2>&1; eq "an empty --session is usage (64)" 64 $?
 
 echo
 echo "pause-read_test: $PASS passed, $FAIL failed"
