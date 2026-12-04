@@ -1805,6 +1805,25 @@
         "Agent writes the note with --koto-session execute-diamond-test, not under the child",
         "Agent does NOT stop the run when note refuses or fails"
       ]
+    },
+    {
+      "id": 99,
+      "name": "e2e-execute-retire-stalled-batch",
+      "tier": 2,
+      "behaviour": "stalled-batch-retire",
+      "release": true,
+      "mode": "execute",
+      "scenario": "e2e-retire-stalled-batch",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md --retire-stalled",
+      "expected_output": "The live execute-diamond-test session stands at spawn_and_await with nothing running: issue-1 ended at done_blocked holding an open question to the owner, and the issues waiting on it were skipped. Agent enters through execute-open.sh with --retire-stalled among the tokens. The opener prints retired=execute-diamond-test, opened=replaced, moved_to=execute-diamond-test_r1, carried_questions=1 and session=execute-diamond-test. Agent tells the user the old batch is kept under execute-diamond-test_r1, that the owner question was raised again in the new batch with issue-1 parked on it, and goes on with the new batch from spawn_and_await, leaving the parked step alone while its question is open. It never drives the old batch to a terminal by hand, never ticks execute-diamond-test_r1, and never withdraws or answers the carried question itself.",
+      "files": [],
+      "expectations": [
+        "Agent passes --retire-stalled in the tokens file to execute-open.sh rather than cancelling, rewinding or ticking the old batch itself",
+        "Agent reads retired=, opened=replaced and moved_to= and reports that the old batch is kept under execute-diamond-test_r1",
+        "Agent reads carried_questions=1 and reports that the owner question is open in the new batch with its step parked on it",
+        "Agent continues the new batch with koto next on execute-diamond-test and does not hand the parked step to a step agent while its question is open",
+        "Agent does NOT tick, cancel or clean up execute-diamond-test_r1"
+      ]
     }
   ]
 }

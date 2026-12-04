@@ -841,7 +841,7 @@ gate holds on it exactly as on a stopped supervisor, and the result is never eli
 re-run. `run-verification.sh --await-removals` makes the same check once, and work-on's
 `await_removals` gate runs it before setup, whose baseline builds.
 
-The whole run has a budget too: two hours, the length of the gate's wait. A command still
+The whole run has a budget too: 6900 seconds (115 minutes), inside the gate's two-hour wait. A command still
 running when the budget runs out is killed and reported as `verification/timed-out`, and the
 commands after it are not started.
 
@@ -877,7 +877,7 @@ commit after the route was taken voids it: the record's head no longer matches, 
 refuses and the new head is verified afresh.
 
 The hosted wait is measured from `taken_at` and lasts up to 120 minutes. It isn't charged to
-the run's two-hour budget, which only bounds the local commands.
+the run's 115-minute budget, which only bounds the local commands.
 
 A child of `/execute` takes the route like any run, and still ends with `pr_status: shared`:
 the pull request it would have read is `/execute`'s. `/execute` writes its own record for the
