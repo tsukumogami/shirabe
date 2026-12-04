@@ -194,9 +194,10 @@ variables:
       twin in the merge-base's verification map and no changed path is in the
       ci, security, template or engine class, and the run verifies locally
       otherwise (run-verification.sh --plan). `local` enters the verification
-      state, which runs the repository's verification map on this host.
+      state, through its go point verification_ready, which runs the
+      repository's verification map on this host.
       `hosted-ci` defers verification to the pull request's hosted CI:
-      every edge into verification from another state goes to
+      every edge into verification_ready from another state goes to
       verification_deferred instead, so
       the map is never launched, and the run still finalizes and opens its
       pull request. A deferral needs VERIFICATION_DEFERRAL_REASON, and
@@ -1444,9 +1445,10 @@ states:
         when:
           gates.code_route.exit_code: 1
           issue_type: code
-      # Every edge into verification from another state has a twin into
+      # Every edge into verification_ready (the go point in front of
+      # verification) from another state has a twin into
       # verification_deferred, split on VERIFICATION; see that state's comment.
-      - target: verification
+      - target: verification_ready
         when:
           gates.code_route.exit_code: 1
           issue_type: docs
@@ -1464,7 +1466,7 @@ states:
           issue_type: docs
           gates.has_commits.exit_code: 0
           vars.VERIFICATION: auto
-      - target: verification
+      - target: verification_ready
         when:
           gates.code_route.exit_code: 1
           issue_type: task
@@ -1822,7 +1824,7 @@ states:
       # level back to the ledger's.
       #
       # Every seat kept its verdict: nothing to spawn, so koto advances.
-      - target: verification
+      - target: verification_ready
         when:
           gates.review_carried.exit_code: 0
           gates.level_unchanged.exit_code: 0
@@ -1859,7 +1861,7 @@ states:
           vars.REVIEW_LEVEL:
             is_set: false
       # The round is recorded and no seat is blocking: koto advances.
-      - target: verification
+      - target: verification_ready
         when:
           gates.review_carried.exit_code: 1
           gates.review_verdict.exit_code: 0
@@ -1974,7 +1976,7 @@ states:
         description: Reason for blocking escalation
     transitions:
       # Every seat kept its verdict: nothing to spawn, so koto advances.
-      - target: verification
+      - target: verification_ready
         when:
           gates.qa_carried.exit_code: 0
           vars.VERIFICATION: local
@@ -1987,7 +1989,7 @@ states:
           gates.qa_carried.exit_code: 0
           vars.VERIFICATION: auto
       # The round is recorded and the tester is not blocking: koto advances.
-      - target: verification
+      - target: verification_ready
         when:
           gates.qa_carried.exit_code: 1
           gates.qa_verdict.exit_code: 0
@@ -2140,7 +2142,7 @@ states:
         description: Reason for blocking escalation
     transitions:
       # The seat kept its verdict: nothing to spawn, so koto advances.
-      - target: verification
+      - target: verification_ready
         when:
           gates.light_carried.exit_code: 0
           gates.level_unchanged.exit_code: 0
@@ -2165,7 +2167,7 @@ states:
           gates.audited.exit_code: 1
           vars.VERIFICATION: auto
       # The round is recorded and the seat is not blocking: koto advances.
-      - target: verification
+      - target: verification_ready
         when:
           gates.light_carried.exit_code: 1
           gates.light_verdict.exit_code: 0
@@ -2256,10 +2258,11 @@ states:
     #
     # A variable rebound in a tick isn't seen until the next one, so the
     # decision is a gate, not a variable, and koto routes on it in the tick
-    # that arrives: the run reaches verification_deferred, or starts local
+    # that arrives: the run reaches verification_deferred, or heads for local
     # verification, without stopping here. The state has no action, so
-    # nothing is started before the gate decides; verification's own action
-    # starts the map only once the run is there.
+    # nothing is started before the gate decides; a local resolution then
+    # holds at verification_ready for the agent's go, and verification's own
+    # action starts the map only once the run is there.
     #
     #   verification_route_plan  run-verification.sh --plan. It reads the
     #                   merge-base's map, selects as --start would, takes a
@@ -2276,7 +2279,7 @@ states:
     #        with no map and no such workflow among them, which runs its own
     #        test entry point (a Makefile test target, scripts/test.sh,
     #        go.mod, Cargo.toml, a package.json test script)
-    #                                       verification
+    #                                       verification_ready
     #     3  none: no map, no such workflow and no test entry point. Nothing
     #        verifies the change, and the plan prints a notice saying so
     #        (the record's `notice`); pr_creation then holds until the body
@@ -2300,7 +2303,7 @@ states:
       - target: verification_deferred
         when:
           gates.verification_route_plan.exit_code: 0
-      - target: verification
+      - target: verification_ready
         when:
           gates.verification_route_plan.exit_code: 1
       - target: verification_deferred
@@ -2312,6 +2315,58 @@ states:
       - target: verification_deferred
         when:
           gates.verification_route_plan.exit_code: -1
+
+  verification_ready:
+    # The go point in front of the local suite (shirabe#2485). koto runs a
+    # state's default_action on entry, so the tick that enters verification
+    # starts its suite. A host that runs one suite at a time needs a point
+    # between the run deciding to verify here and the first check starting,
+    # where the agent takes or waits for the host's turn. This is that point.
+    #
+    # The state has no action and no gates, so entering it starts nothing,
+    # and no edge here is evidence-free, so it holds until the agent submits
+    # verification_go:
+    #   go       enter verification, whose action starts the suite on pool
+    #            `suite` exactly as before: a host that sizes [pools.suite]
+    #            still queues it after the go. Submitted on a tick that
+    #            carries the host's job limit (--tick-env CARGO_BUILD_JOBS=<n>)
+    #            where the host sets one; a host with no one-suite rule
+    #            submits it at once.
+    #   blocked  stop at done_blocked, with the reason in detail.
+    # A run that never submits go stays here: nothing verifies the change and
+    # nothing passes, and koto status names this state.
+    #
+    # Every edge into verification from another state comes here instead, and
+    # so does verification's exit-6 re-entry (a head with no run in flight),
+    # since each would start a new suite. verification's two rerun self-loops
+    # don't: a rerun submission is the agent's go. A run told to settle on
+    # hosted CI instead has no exit of its own here: that exit belongs with
+    # shirabe#2500's, and isn't built.
+    #
+    # run-verification.sh --preview prints the checks the go would start,
+    # reading only; the directive names it.
+    accepts:
+      verification_go:
+        type: enum
+        values: [go, blocked]
+        description: >-
+          `go` starts the local verification suite: submit it once the host's
+          turn is yours (at once on a host with no one-suite rule), on a tick
+          that carries the host's job limit. `blocked` ends the run at
+          done_blocked with the reason in `detail`.
+      detail:
+        type: string
+        description: >-
+          With blocked, why verification can't start here.
+    transitions:
+      - target: verification
+        when:
+          verification_go: go
+      - target: done_blocked
+        when:
+          verification_go: blocked
+        context_assignments:
+          failure_reason: "verification not started: ${evidence.detail}"
 
   verification:
     # The definition-of-done gate, run by koto rather than reported by the
@@ -2349,7 +2404,7 @@ states:
     #   5  a check timed out, none failed, and the route is open
     #                                             holds (the timed-out hold)
     #   75 no result yet, its run in flight       waits
-    #   6  no result and no run in flight         verification (re-entry)
+    #   6  no result and no run in flight         verification_ready
     #   7  the same, the third try in a row with no supervisor launched
     #                                             holds (blocked ends it)
     #   2  the result could not be read, or the supervisor stopped before
@@ -2414,11 +2469,12 @@ states:
     # run and reads the verdict for the new head, which has no result and no
     # supervisor; a 75 there would wait on nothing until the poll cap, holding
     # the tick. The verdict asks run-verification.sh --in-flight instead and
-    # exits 6, and the gate-only edge on 6 re-enters this state. The re-entry
-    # is a new visit with no run of its own, so the same tick runs the
-    # default action, --start for the current head, and stops on
-    # `__action__ running`. koto enters a state at most once per tick, so the
-    # edge can't spin.
+    # exits 6, and the gate-only edge on 6 goes to verification_ready, since a
+    # new suite for the current head is a new start and waits for the agent's
+    # go (shirabe#2485). The go re-enters this state as a new visit with no
+    # run of its own, so that tick runs the default action, --start for the
+    # current head, and stops on `__action__ running`. The edge can't spin:
+    # verification_ready holds until the agent submits.
     #
     # Nor can it loop across ticks on a launcher that never starts. koto skips
     # a state's gates when its action fails and starts the action again on the
@@ -2466,11 +2522,12 @@ states:
     # cleared the panel and summary keys first. koto now takes the edge
     # itself, so those keys are implementation's clear_on_entry.
     #
-    # A VERIFICATION=local run enters this state directly; an auto run enters
-    # it through verification_plan's local resolution, or from ci_monitor when
-    # a hosted twin it resolved with is gone. A hosted-ci run goes to
-    # verification_deferred on every edge that would lead here, so the action
-    # below never runs for it.
+    # Every run enters this state from verification_ready, on the agent's go.
+    # A VERIFICATION=local run reaches that state directly; an auto run
+    # reaches it through verification_plan's local resolution, or from
+    # ci_monitor when a hosted twin it resolved with is gone. A hosted-ci run
+    # goes to verification_deferred on every edge that would lead there, so
+    # the action below never runs for it.
     #
     # The host pool. This is the one action in shirabe's templates that starts
     # a heavy local suite, and two suites on one host slow and fail each other.
@@ -2561,9 +2618,9 @@ states:
       - target: implementation
         when:
           gates.verification_verdict.exit_code: 1
-      # No result and no run in flight for this head: re-enter, and the new
-      # visit starts --start for the current head in the same tick.
-      - target: verification
+      # No result and no run in flight for this head: back to the go point,
+      # whose go re-enters and starts --start for the current head.
+      - target: verification_ready
         when:
           gates.verification_verdict.exit_code: 6
       # The third try in a row launched no supervisor (exit 7): no edge here
@@ -2648,8 +2705,8 @@ states:
     # Where a VERIFICATION=hosted-ci run goes instead of verification (#1012),
     # and where an auto run goes when verification_plan resolves it to hosted
     # CI.
-    # Every edge into verification from another state has a twin here, and a
-    # third into verification_plan, split on the variable's value, so a
+    # Every edge into verification_ready from another state has a twin here,
+    # and a third into verification_plan, split on the variable's value, so a
     # `local` run takes exactly the routes it took before the twins existed.
     # The `rerun` self-loops at verification's timed-out hold need no twin:
     # they start and end in verification, which a hosted-ci run never enters.
@@ -2776,9 +2833,10 @@ states:
     # at the new head.
     #
     # On 1 the record is wrong for this head and the run returns to
-    # verification, where the reused result holds at 5 again. That edge has
-    # its twin into verification_deferred, as every edge into verification
-    # from another state does; a hosted-ci run never reaches this state, so the
+    # verification_ready, whose go re-enters verification, where the reused
+    # result holds at 5 again. That edge has its twin into
+    # verification_deferred, as every edge into verification_ready from
+    # another state does; a hosted-ci run never reaches this state, so the
     # twin never fires.
     # On 2 the state holds; `hosted_status: blocked` stops the run.
     default_action:
@@ -2811,7 +2869,7 @@ states:
       - target: pass_counting
         when:
           gates.hosted_record_valid.exit_code: 0
-      - target: verification
+      - target: verification_ready
         when:
           gates.hosted_record_valid.exit_code: 1
           vars.VERIFICATION: local
@@ -4041,7 +4099,7 @@ states:
       # ran nowhere, so the run verifies locally. The key it writes makes
       # every later verification_plan resolve to local and turns
       # hosted_twins and the deferral record gate off for the run.
-      - target: verification
+      - target: verification_ready
         when:
           gates.ci_passing.exit_code: 0
           gates.merge_state_clean.exit_code: 0
@@ -4158,9 +4216,10 @@ states:
     # record is settled; with ready at 1 the state holds. There is no way past
     # a pending job: no edge leaves on 75 but blocked.
     #
-    # Read 1 returns to verification, where the reused result holds at 5
-    # again (or, at a new head, the run verifies afresh). Its twin into
-    # verification_deferred keeps every edge into verification split on
+    # Read 1 returns to verification_ready, whose go re-enters verification,
+    # where the reused result holds at 5 again (or, at a new head, the run
+    # verifies afresh). Its twin into
+    # verification_deferred keeps every edge into verification_ready split on
     # VERIFICATION; a hosted-ci run never records a route, so it never
     # fires. failure_reason is set by the script on exit 3, so koto's W5
     # warning that the 3 edge writes none is expected (as at check_exit): an
@@ -4195,7 +4254,7 @@ states:
         when:
           gates.hosted_read.exit_code: 0
           gates.hosted_ready.exit_code: 0
-      - target: verification
+      - target: verification_ready
         when:
           gates.hosted_read.exit_code: 1
           vars.VERIFICATION: local
@@ -5340,8 +5399,8 @@ run has `VERIFICATION=auto`, the default, and the `verification_route_plan` gate
   command`, and the pull request's hosted CI is its build of record. A repository
   with no verification map, or one that selects nothing for the change, resolves
   here too when a pull-request workflow at the merge-base reaches the change.
-- **Local** (exit 1) otherwise: the run goes to `verification`, which runs the map
-  here. A repository with no map and no such workflow runs its own test entry
+- **Local** (exit 1) otherwise: the run goes to `verification_ready`, and on your go
+  to `verification`, which runs the map here. A repository with no map and no such workflow runs its own test entry
   point instead: a Makefile `test` target, `scripts/test.sh`, `go.mod`,
   `Cargo.toml` or a `package.json` test script, the first one found.
 - **None** (exit 3): no map, no such workflow and no test entry point, so nothing
@@ -5359,6 +5418,36 @@ from `ci_monitor` with `zero_checks` recorded never resolves hosted CI again.
 
 A run started with `--verification=local` never enters this state.
 
+## verification_ready
+
+The run is about to verify the change here, and nothing has started yet: the
+local suite starts only when you submit the go. This is your point to take, or
+wait for, this host's turn to run a suite.
+
+To see which checks the go would start, without starting any:
+`"{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --preview --session "{{SESSION_NAME}}"`.
+
+- **A host with a one-suite rule** (a coordinator or a person hands out the turn):
+  ask for your turn, naming the checks the preview printed, and wait for it. Once
+  it's yours, submit the go on a tick that carries the host's job limit:
+  `koto next {{SESSION_NAME}} --no-cleanup --tick-env CARGO_BUILD_JOBS=<n> --with-data '{"verification_go": "go"}'`.
+  The limit reaches every check, the ones `scripts/local-ci.sh` runs included.
+- **A host with no such rule**: submit the go at once, with the job limit if the
+  host sets one.
+
+The go enters `verification`, which starts the suite on the host's `suite` pool.
+A host that sizes that pool still queues the suite after your go, so the turn you
+took and the pool's queue both apply.
+
+If verification can't start here, submit `verification_go: blocked` with the reason
+in `detail`, and the run ends at `done_blocked`. Until you submit one or the other,
+the run stays here: nothing verifies the change and nothing passes.
+
+You come back here whenever the run needs a new suite: after a fix round, after a
+review or QA round, and when the head moved with nothing running for it. A re-run
+you ask for at `verification` itself (`verification_status: rerun`) is its own go
+and doesn't come back here.
+
 ## verification
 
 koto runs this state itself; don't run the commands yourself. What it runs is the
@@ -5367,7 +5456,8 @@ for the full procedure: read the project's verification map, classify the issue'
 changed files against it, run each matched command (or the default test command when
 nothing matches), and require every run to pass.
 
-On entry koto starts it with `run-verification.sh --start`, which reads the
+The run reached this state on your go at `verification_ready`. On entry koto
+starts it with `run-verification.sh --start`, which reads the
 verification map committed at the merge-base with the default branch, selects the
 commands for this branch's changed files, and starts them in a bounded, detached
 supervisor. The `verification_verdict` gate runs `check-verification.sh --verdict`
@@ -5419,9 +5509,9 @@ The first tick after the suite ends reads the verdict:
   four values, described below. A failed check beside a timed-out one is exit 1,
   never 5, and can be re-run from `implementation` like any failure.
 - **exit 6**: no result for this head and no run in flight for it, as when the head
-  moved while an older head's finished run sat unread. koto re-enters this state on
-  its own and the same tick starts the run for the current head; you see the
-  `__action__` running wait. Nothing to submit.
+  moved while an older head's finished run sat unread. The run goes back to
+  `verification_ready`: starting a suite for the current head is a new start and
+  waits for your go there, like the first.
 - **exit 7**: the same as 6, but the last three tries in a row launched no
   supervisor: the launcher is failing (stderr says so), and trying again would fail
   again. The state holds and starts nothing, and ticking again changes nothing: the

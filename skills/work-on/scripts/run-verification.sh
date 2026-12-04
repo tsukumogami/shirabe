@@ -155,6 +155,15 @@
 #       The same cap, read only: exit 0 under it, 1 at it, 2 on an error.
 #       The verdict gate asks it to tell a launcher at its cap (7) from a
 #       head whose run hasn't been started yet (6).
+#   --preview --session <s> [--base-ref <ref>]
+#       The checks a go at the work-on template's verification_ready state
+#       would start, read only: the map at the merge-base, selected for the
+#       changed paths as --start selects them, with a fix round's carried
+#       checks marked. One line per check after a head line. It writes
+#       nothing, takes no lock and starts nothing. Exit 0 with the list, 3
+#       when there is no map or it selects nothing for the change (--start
+#       then runs the repository's test entry point, if it has one), 2 when
+#       the map can't be read or doesn't parse.
 #   --plan --session <s> [--shared-branch <branch>] [--base-ref <ref>]
 #       VERIFICATION=auto's resolution, the routing gate of the work-on
 #       template's verification_plan state. Starts nothing and writes no
@@ -559,6 +568,7 @@ Usage: run-verification.sh --start --session <s> [--base-ref <ref>]
        run-verification.sh --in-flight --session <s> [--base-ref <ref>]
        run-verification.sh --launch --session <s> [--base-ref <ref>]
        run-verification.sh --launch-check --session <s> [--base-ref <ref>]
+       run-verification.sh --preview --session <s> [--base-ref <ref>]
        run-verification.sh --plan --session <s> [--shared-branch <branch>] [--base-ref <ref>]
        run-verification.sh --resolved --session <s> [--base-ref <ref>]
        run-verification.sh --deferral --session <s> [--base-ref <ref>]
@@ -1581,7 +1591,7 @@ case "$MODE" in
     --await-removals)
         [ $# -eq 0 ] || { usage; exit 2; }
         await_removals_once ;;
-    --start|--hold|--locate|--in-flight|--launch|--launch-check|--archive|--plan|--resolved|--deferral|--zero-checks|--twins|--relevant) ;;
+    --start|--hold|--locate|--in-flight|--launch|--launch-check|--archive|--preview|--plan|--resolved|--deferral|--zero-checks|--twins|--relevant) ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;
 esac
@@ -2234,6 +2244,37 @@ plan_decide() {
     PLAN_RES=hosted-ci
     PLAN_REASON=$HOSTED_REASON
 }
+
+# --- --preview ---------------------------------------------------------------------------
+#
+# What a go at verification_ready would start (see the header). Read only: the
+# selection and carry that --start makes, printed, with nothing written.
+if [ "$MODE" = --preview ]; then
+    printf 'head %s, merge-base %s\n' "$HEAD_SHA" "$MB"
+    map_entry=$(git -C "$ROOT" ls-tree "$MB" -- "$MAP_PATH") \
+        || die "$MAP_PATH could not be listed at the merge-base $MB"
+    if [ -z "$map_entry" ]; then
+        echo "no $MAP_PATH at the merge-base: the go runs the repository's own test entry point, if it has one"
+        exit 3
+    fi
+    MAP_JSON=$(git -C "$ROOT" show "$MB:$MAP_PATH") || die "$MAP_PATH could not be read at $MB"
+    CHANGED=$(set -o pipefail; git -C "$ROOT" diff --name-only -z "$MB..HEAD" | jq -Rs 'split("\u0000") | map(select(length > 0))') \
+        || die "the changed paths could not be listed"
+    printf '%s' "$MAP_JSON" | jq -se 'length == 1' >/dev/null \
+        || die "$MAP_PATH at $MB is not one valid JSON value"
+    SELECTION=$(verification_map_select "$MAP_JSON" "$CHANGED") || die "the selection program failed"
+    err=$(printf '%s' "$SELECTION" | jq -r '.error // empty')
+    [ -z "$err" ] || die "the map at the merge-base does not parse: $err"
+    if [ "$(printf '%s' "$SELECTION" | jq '.invocations | length')" -eq 0 ]; then
+        echo "the map selects nothing for this change: the go runs the repository's own test entry point, if it has one"
+        exit 3
+    fi
+    INVOCATIONS=$(printf '%s' "$SELECTION" | jq -c '.invocations') || die "the selection could not be read"
+    carry
+    printf '%s' "$INVOCATIONS" | jq -r '.[] | if .carried != null then "\(.id)  carried, starts nothing" else .id end' \
+        || die "the selection could not be printed"
+    exit 0
+fi
 
 if [ "$MODE" = --plan ]; then
     command -v koto >/dev/null 2>&1 || {

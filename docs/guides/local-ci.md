@@ -538,6 +538,7 @@ variables and no others:
 | `HOME`, `TMPDIR`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR` | directories inside the unit's own directory, made empty for each unit |
 | `PATH` | the directory of each pinned tool, then the system directories of the platform |
 | `RUSTUP_HOME`, `CARGO_HOME` | your own value when your shell sets one; otherwise the toolchain manager's default directory under your home when it exists; otherwise unset |
+| `CARGO_BUILD_JOBS` | your own value when your shell sets it to a whole number from 1 to 9999; otherwise unset, with a line on stderr when it held something else |
 | `LOCAL_CI_SHARED_BUILD` | the `--shared-build` directory, only when the option is given |
 | the map's `local_ci.env` | as written |
 | the unit's own `env` | as written, after `local_ci.env` |
@@ -555,7 +556,9 @@ value given there replaces the one in the table.
 Nothing else from your shell reaches a unit: not a token variable, not your
 search path beyond the directories of the tools the default branch pins. The exception is the row
 above for `RUSTUP_HOME` and `CARGO_HOME`, which carry your shell's values when
-it sets them, so that a unit finds the toolchains you have installed.
+it sets them, so that a unit finds the toolchains you have installed, and the
+row for `CARGO_BUILD_JOBS`, so that a host's limit on parallel compile jobs
+holds inside each unit's build too.
 
 ### Tool pins
 
