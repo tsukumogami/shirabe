@@ -23,7 +23,7 @@
 #   review-level.sh agree  <session> <level>
 #   review-level.sh slice  <session> <level>|--ledger
 #   review-level.sh project <facts-file> <level> [<rules-file>]
-#   review-level.sh report [<session>...]
+#   review-level.sh report [--since <YYYY-MM-DD>] [--summary] [<session>...]
 #   review-level.sh level  <session> [--exit]
 #   review-level.sh raise  <session> <level> --reason <why>
 #   review-level.sh audit  <session>
@@ -105,7 +105,8 @@
 #           (null otherwise; a merge that conflicts keeps impl_base).
 #           Classifies every path (both sides of a rename)
 #           with the stored rules copy; a binary file, a rename or copy, a
-#           mode or type change and a submodule bump count as `unclassified`
+#           mode or type change, a submodule bump and a symlink (mode 120000
+#           on either side) count as `unclassified`
 #           (and in `unsized`), since their line counts say nothing about
 #           their size. Records `red_test_edited` when a fix's reproducing
 #           test or harness file (named in `red_first.json`) changed after the
@@ -151,8 +152,32 @@
 #           session's stored copy) or else the shipped one.
 #   report  one tab-separated row per /work-on session, after a header:
 #           session chosen final floor ceiling raises lowers floor_raises
-#           vetoes breaches overrides seats. With no session named, every
-#           session `koto workflows` lists whose template is named work-on.
+#           vetoes breaches overrides seats started issue rules terminal
+#           fix_round lines files blocking light_blocking blocking_security
+#           escalated audit. With no session named, every session `koto
+#           workflows` lists whose template is named work-on. `started` is
+#           the state log header's created_at, `issue` the ISSUE_NUMBER (else
+#           ARTIFACT_PREFIX) the session was initialized with, `rules` the
+#           first 12 hex of the SHA-256 of the stored rules copy's lines
+#           before its `# repo-local rules:` header, `terminal` the terminal
+#           state koto reports (`-` while the run isn't at one), `fix_round`
+#           the round fix_round.json names, `lines` and `files` from
+#           review_facts.json, the three blocking counts from the verdict
+#           ledger's raised blocking findings (all, the light panel's, the
+#           `security` category's), `escalated` the `raise` lines with reason
+#           `escalate`, and `audit` `-` (not a light run, or not audited),
+#           `pending`, `no-miss` or `miss:<category>` from the
+#           check:light-audit verdict decisions. A value the session doesn't
+#           have reads `-`. --since drops the sessions started before the
+#           date (a session whose start can't be read is kept). --summary
+#           prints counts in place of the rows: the light share, the light
+#           blocking rate against its band, the audit tally, the abandoned
+#           light sessions, the widening gate and the trip, over the runs
+#           (sessions with a final level, fix rounds left out) whose rules
+#           hash matches the shipped rules file's
+#           (references/review-levels.md, "Reading the light share"). Every
+#           flag is read before anything is printed: a bad date or an unknown
+#           flag exits 64 with nothing on stdout.
 #   level   the ledger's last level (the `to` of its last level event), or
 #           nothing when the session has no ledger or no level event in it.
 #           Read-only. work-on-open.sh passes it as REVIEW_LEVEL when it
@@ -168,11 +193,17 @@
 #           line too, as `set` does). set-from-facts never settles below the
 #           highest such raise and `set` never lowers below it. A level at or
 #           below the current one changes nothing (exit 0).
-#   audit   exit 0 when the session's name is audited (its SHA-256, read as a
-#           number, is 0 mod 10), 1 when it isn't. Read-only, and the same
+#   audit   exit 0 when the session is audited, 1 when it isn't. The pick is
+#           the SHA-256 of the session name, one newline byte (0x0a), then the
+#           `rules_commit` recorded in `review_level_bound.json`, with no
+#           newline after it (`printf '%s\n%s' <session> <rules_commit>`),
+#           read as a number: 0 mod 5 is audited, about one run in five. A
+#           rules_commit that is missing, unreadable or `none` is audited
+#           (exit 0), never picked by the name alone. Read-only, and the same
 #           answer on every call. light_review's `audited` gate runs it.
 #   classify  one tab-separated row per path: the path as given, then the
-#           classes the shipped rules file puts it in, comma-separated, or `-`
+#           classes the shipped rules file puts it in, comma-separated, the
+#           fallback class when no class line matches it, or `-`
 #           for none. With --local <file>, the shipped rules plus <file>,
 #           checked as a repository's local file is (64 when it is refused).
 #           Read-only; no session.
@@ -206,8 +237,16 @@
 # file defines, exits 64 with `local rules <path> at <commit>, line <n>:
 # <reason>`, the line counted in the local file. A symlink or directory at the
 # path exits 64 too. The full loader then checks the merged whole. Globs are
-# matched as text, never evaluated. `carry lines` and `light off` load and
-# change no level yet.
+# matched as text, never evaluated. `carry lines` loads and changes no level
+# yet. `light off` stops light review: no cap applies and a floor no rule
+# raised past light is `standard` (rule `light_off`), so no change in that
+# repository becomes light, and the decider slice renders no cap row.
+#
+# The fallback class. The shipped file's `fallback <class>` record (one only;
+# a local file can't add one) names the class a path no class line matches
+# goes into, so with a fallback declared `unclassified` means only an unsized
+# change. A second `fallback` record, or a `class` line reusing its name,
+# exits 64. `facts` lists the fallback last in `classes`.
 #
 # Matching folds case: path_classes lowercases each path once and the loader
 # lowercases every glob, so a branch can't rename a file out of a class.
@@ -232,8 +271,9 @@
 #   1  -- set, raise or set-from-facts refused (a `refused:` line on stdout
 #         names the rule; nothing changed), check or agree holds (a `hold:`
 #         line names why), or audit: the session is not audited
-#   2  -- report printed every row, but a ledger had a line that isn't JSON
-#         or couldn't be read (koto refused the read, or the get failed)
+#   2  -- report printed every row (or the whole summary), but a ledger had a
+#         line that isn't JSON or a context key couldn't be read (koto refused
+#         the read, or the get failed)
 #   3  -- check: the level is empty and the ledger records none (the unset
 #         route, a session from an earlier template). An empty level over a
 #         ledger that has one holds (1): the variable was reset
@@ -301,7 +341,7 @@ usage: review-level.sh init   <session> <floor> <ceiling>
        review-level.sh agree  <session> <level>
        review-level.sh slice  <session> <level>|--ledger
        review-level.sh project <facts-file> <level> [<rules-file>]
-       review-level.sh report [<session>...]
+       review-level.sh report [--since <YYYY-MM-DD>] [--summary] [<session>...]
        review-level.sh level  <session> [--exit]
        review-level.sh raise  <session> <level> --reason <why>
        review-level.sh audit  <session>
@@ -420,13 +460,21 @@ has_event() {
 NCLASS=0
 NRULE=0
 NCAP=0
+# FALLBACK: the class a `fallback <name>` record names, the one a path no
+# class line matches goes into, or empty when the rules declare none.
+# LIGHT_OFF: 1 when a `light off` record is loaded; no cap then applies and
+# no floor is light (decide_floor).
+FALLBACK=""
+LIGHT_OFF=0
 # CLASS_NAME[i] CLASS_GLOB[i]; RULE_LEVEL[i] RULE_FACT[i]; CAP_LEVEL[i]
 # CAP_LINES[i] CAP_FILES[i] CAP_CLASSES[i] (space-separated) CAP_SPEC[i] (the
 # row's terms, normalized to "lines<=N files<=M classes=a,b").
 
-# class_defined <name>: 0 when a loaded `class` line defines it.
+# class_defined <name>: 0 when a loaded `class` line defines it, or when it
+# is the fallback class.
 class_defined() {
     local j=0
+    [ -n "$FALLBACK" ] && [ "$FALLBACK" = "$1" ] && return 0
     while [ "$j" -lt "$NCLASS" ]; do
         [ "${CLASS_NAME[$j]}" = "$1" ] && return 0
         j=$((j + 1))
@@ -493,14 +541,19 @@ lower() { printf '%s\n' "$1" | LC_ALL=C tr 'A-Z' 'a-z'; }
 # Every glob is folded to lower case as it loads, as path_classes folds each
 # path, so a stored copy written before the shipped globs were lower case
 # still matches. `carry lines <n>` and `light off` are the two records a
-# repository's local file may add beyond classes and rules (rules_effective);
-# they are checked here and change no level yet.
+# repository's local file may add beyond classes and rules (rules_effective).
+# `carry lines` is checked here and changes no level; `light off` sets
+# LIGHT_OFF, under which no cap applies and no floor is light. One `fallback <name>` record names
+# the class a path no class line matches goes into; a second one, or a class
+# line reusing its name, dies 64.
 load_rules() {
-    local file="$1" n=0 type a b rest i j found name c why g
+    local file="$1" n=0 type a b rest i name c why g
     [ -f "$file" ] || die 64 "rules file [$file] is not a file"
     NCLASS=0
     NRULE=0
     NCAP=0
+    FALLBACK=""
+    LIGHT_OFF=0
     while IFS=$'\t' read -r type a b rest || [ -n "$type" ]; do
         n=$((n + 1))
         case "$type" in
@@ -529,10 +582,25 @@ load_rules() {
                 ;;
             light)
                 [ "$a" = off ] && [ -z "$b" ] && [ -z "$rest" ] || die 64 "rules line $n: a light record is light off"
+                LIGHT_OFF=1
+                ;;
+            fallback)
+                case "$a" in ""|*[!abcdefghijklmnopqrstuvwxyz0123456789_]*) die 64 "rules line $n: bad fallback class name [$a]" ;; esac
+                [ -z "$b" ] && [ -z "$rest" ] || die 64 "rules line $n: a fallback record is fallback <class>"
+                [ -z "$FALLBACK" ] || die 64 "rules line $n: a second fallback [$a]; the rules already name [$FALLBACK]"
+                FALLBACK="$a"
                 ;;
             *) die 64 "rules line $n: unknown record type [$type]" ;;
         esac
     done < "$file"
+    if [ -n "$FALLBACK" ]; then
+        i=0
+        while [ "$i" -lt "$NCLASS" ]; do
+            [ "${CLASS_NAME[$i]}" != "$FALLBACK" ] \
+                || die 64 "rules: a class line names [$FALLBACK], the fallback class, which takes no glob"
+            i=$((i + 1))
+        done
+    fi
     if [ "$NCLASS" -gt 0 ]; then
         i=0
         while IFS= read -r g; do
@@ -552,13 +620,7 @@ load_rules() {
         case "${RULE_FACT[$i]}" in
             class:*)
                 name="${RULE_FACT[$i]#class:}"
-                found=0
-                j=0
-                while [ "$j" -lt "$NCLASS" ]; do
-                    [ "${CLASS_NAME[$j]}" = "$name" ] && found=1
-                    j=$((j + 1))
-                done
-                [ "$found" -eq 1 ] || die 64 "rules: rule [${RULE_FACT[$i]}] names a class no class line defines"
+                class_defined "$name" || die 64 "rules: rule [${RULE_FACT[$i]}] names a class no class line defines"
                 ;;
         esac
         i=$((i + 1))
@@ -597,6 +659,7 @@ local_die() {
 # collated by locale and can admit capitals.
 check_local() {
     local file="$1" where="$2" n=0 type a b rest why names=" " refs="" r c i=0
+    [ -z "$FALLBACK" ] || names=" $FALLBACK "
     while [ "$i" -lt "$NCLASS" ]; do
         names="$names${CLASS_NAME[$i]} "
         i=$((i + 1))
@@ -1008,12 +1071,25 @@ stored_base() {
 #
 # M_UNSIZED counts the changes whose line count says nothing about their size:
 # a binary file (numstat's "-"), and from `git diff --raw` a rename or copy, a
-# type change, a mode change on a file that exists on both sides, and a
-# submodule (mode 160000 on either side). facts counts any of them as
-# `unclassified`, so they keep `standard` and never reach a cap.
+# type change, a mode change on a file that exists on both sides, a submodule
+# (mode 160000 on either side) and a symlink (mode 120000 on either side),
+# whose target isn't in the diff. facts counts any of them as `unclassified`,
+# so they keep `standard` and never reach a cap.
 M_LINES=0
 M_FILES=0
 M_UNSIZED=0
+
+# raw_unsized <old mode> <new mode> <status>: 0 when one `git diff --raw`
+# record is a change with no meaningful line count (above). A caller with a
+# file list in place of a diff (a recompute from a pull request's files) asks
+# the same question with the modes and status it has.
+raw_unsized() {
+    case "$3" in R*|C*|T*) return 0 ;; esac
+    case "$1" in 160000|120000) return 0 ;; esac
+    case "$2" in 160000|120000) return 0 ;; esac
+    [ "$1" != 000000 ] && [ "$2" != 000000 ] && [ "$1" != "$2" ]
+}
+
 measure() {
     local rec add del p p2 omode nmode st
     M_LINES=0
@@ -1032,14 +1108,7 @@ measure() {
         st="$rec"
         IFS= read -r -d '' p || break
         case "$st" in R*|C*) IFS= read -r -d '' p2 || break ;; esac
-        case "$st" in
-            R*|C*|T*) M_UNSIZED=$((M_UNSIZED + 1)); continue ;;
-        esac
-        if [ "$omode" = 160000 ] || [ "$nmode" = 160000 ]; then
-            M_UNSIZED=$((M_UNSIZED + 1))
-        elif [ "$omode" != 000000 ] && [ "$nmode" != 000000 ] && [ "$omode" != "$nmode" ]; then
-            M_UNSIZED=$((M_UNSIZED + 1))
-        fi
+        if raw_unsized "$omode" "$nmode" "$st"; then M_UNSIZED=$((M_UNSIZED + 1)); fi
     done < "$WORK/raw.$2"
     : > "$WORK/paths.$2"
     while IFS= read -r -d '' rec; do
@@ -1067,10 +1136,22 @@ measure() {
 # path_classes <path>: the classes the path is in, one per line, in the rules
 # file's order, each once. The path is folded to lower case once, before any
 # glob sees it, and load_rules folds every glob, so a branch can't rename a
-# file out of a class by changing its case.
+# file out of a class by changing its case. A path no class line matches is in
+# the fallback class when the rules declare one, and in none otherwise.
 path_classes() {
-    local i=0 seen=" " p
+    local p
     p=$(lower "$1")
+    path_classes_matched "$p" > "$WORK/pc.one"
+    if [ -s "$WORK/pc.one" ]; then
+        cat "$WORK/pc.one"
+    elif [ -n "$FALLBACK" ]; then
+        echo "$FALLBACK"
+    fi
+}
+
+# path_classes_matched <folded path>: the classes whose class lines match it.
+path_classes_matched() {
+    local i=0 seen=" " p="$1"
     while [ "$i" -lt "$NCLASS" ]; do
         case "$seen" in
             *" ${CLASS_NAME[$i]} "*) ;;
@@ -1083,6 +1164,116 @@ path_classes() {
         esac
         i=$((i + 1))
     done
+}
+
+# classes_hit <file>: the classes named in <file>, one per line (path_classes'
+# output for every path), printed space-separated in the rules file's order,
+# each once, with the fallback class last.
+classes_hit() {
+    local i=0 hit=""
+    while [ "$i" -lt "$NCLASS" ]; do
+        case " $hit " in
+            *" ${CLASS_NAME[$i]} "*) ;;
+            *) grep -qxF "${CLASS_NAME[$i]}" "$1" && hit="$hit ${CLASS_NAME[$i]}" ;;
+        esac
+        i=$((i + 1))
+    done
+    if [ -n "$FALLBACK" ] && grep -qxF "$FALLBACK" "$1"; then hit="$hit $FALLBACK"; fi
+    printf '%s' "${hit# }"
+}
+
+# decide_floor <lines> <files> <classes hit> <unclassified> <criteria_changed>
+#              <tests_changed> <tests_edited> <red_test_edited>
+# The floor the loaded rules give these facts: the highest level any rule
+# yields, then the first cap that lowers it. Sets FLOOR, FRANK (its rank),
+# FLOOR_RULE (the first rule that yielded it, or the cap), CAP_AT (the index
+# of the cap recorded, -1 with none) and CAP_APPLIED (true or false), and
+# writes every rule that fired, "<level>:<fact>", to $WORK/fired. It reads no
+# session and no diff, so a recompute from a supplied file list gets the same
+# floor, cap and `light off` from the same call. The booleans are true or
+# false; <classes hit> is classes_hit's output.
+FLOOR=light
+FRANK=1
+FLOOR_RULE=""
+CAP_AT=-1
+CAP_APPLIED=false
+decide_floor() {
+    local lines="$1" files="$2" hit="$3" unclassified="$4" criteria_changed="$5"
+    local tests_changed="$6" tests_edited="$7" red_test_edited="$8"
+    local floor=light frank=1 rule="" fired=0 fact n r i c ok
+    : > "$WORK/fired"
+    i=0
+    while [ "$i" -lt "$NRULE" ]; do
+        fact="${RULE_FACT[$i]}"
+        fired=0
+        case "$fact" in
+            class:*) case " $hit " in *" ${fact#class:} "*) fired=1 ;; esac ;;
+            lines\>*) n="${fact#*>}"; [ "$lines" -gt "$n" ] && fired=1 ;;
+            files\>*) n="${fact#*>}"; [ "$files" -gt "$n" ] && fired=1 ;;
+            tests_changed) [ "$tests_changed" = true ] && fired=1 ;;
+            tests_edited) [ "$tests_edited" = true ] && fired=1 ;;
+            red_test_edited) [ "$red_test_edited" = true ] && fired=1 ;;
+            criteria_changed) [ "$criteria_changed" = true ] && fired=1 ;;
+            unclassified) [ "$unclassified" = true ] && fired=1 ;;
+        esac
+        if [ "$fired" -eq 1 ]; then
+            echo "${RULE_LEVEL[$i]}:$fact" >> "$WORK/fired"
+            r=$(rank "${RULE_LEVEL[$i]}")
+            if [ "$r" -gt "$frank" ]; then
+                frank="$r"
+                floor="${RULE_LEVEL[$i]}"
+                rule="$fact"
+            fi
+        fi
+        i=$((i + 1))
+    done
+
+    # The caps, after the floor rules and before the fix round's parent floor
+    # (which can only raise). A cap lowers a `standard` floor to its level,
+    # `light`, when no `full` rule fired (the floor would be full), neither
+    # criteria_changed nor unclassified holds, the lines and files are within
+    # its bounds, and every class a path is in is one of its classes. The
+    # union of the classes hit is the same test as each path's, path by path.
+    # A path in a class the cap doesn't list (manifest, which load_rules keeps
+    # out of every cap, or instruction and the rest) keeps `standard`. The
+    # first cap that applies is the one recorded. Under `light off` no cap
+    # applies, and the first cap row is recorded as not applied.
+    CAP_AT=-1
+    CAP_APPLIED=false
+    if [ "$NCAP" -gt 0 ]; then CAP_AT=0; fi
+    i=0
+    while [ "$LIGHT_OFF" -eq 0 ] && [ "$i" -lt "$NCAP" ]; do
+        ok=0
+        if [ "$floor" = standard ] && [ "$criteria_changed" = false ] && [ "$unclassified" = false ] \
+            && [ "$lines" -le "${CAP_LINES[$i]}" ] && [ "$files" -le "${CAP_FILES[$i]}" ]; then
+            ok=1
+            for c in $hit; do
+                case " ${CAP_CLASSES[$i]} " in *" $c "*) ;; *) ok=0 ;; esac
+            done
+        fi
+        if [ "$ok" -eq 1 ]; then
+            CAP_AT="$i"
+            CAP_APPLIED=true
+            floor="${CAP_LEVEL[$i]}"
+            frank=$(rank "$floor")
+            rule="cap:${CAP_SPEC[$i]}"
+            echo "$floor:$rule" >> "$WORK/fired"
+            break
+        fi
+        i=$((i + 1))
+    done
+    # `light off` stops light review in the repository: no cap applied above,
+    # and a floor no rule raised past light is standard, recorded as the rule
+    # `light_off`.
+    if [ "$LIGHT_OFF" -eq 1 ] && [ "$floor" = light ]; then
+        floor=standard
+        frank=$(rank standard)
+        rule=light_off
+        echo "standard:light_off" >> "$WORK/fired"
+    fi
+    FLOOR="$floor"
+    FRANK="$frank"
+    FLOOR_RULE="$rule"
 }
 
 cmd_facts() {
@@ -1168,9 +1359,10 @@ cmd_facts() {
         fi
     fi
 
-    # Every path's classes. A path in no class at all is `unclassified`, and
-    # so is a change measure() couldn't size (a binary file, a rename, a mode
-    # change, a submodule): its line count says nothing about its size.
+    # Every path's classes. A path in no class at all is `unclassified`, which
+    # can't happen when the rules declare a fallback class, and so is a change
+    # measure() couldn't size (a binary file, a rename, a mode change, a
+    # submodule, a symlink): its line count says nothing about its size.
     local p unclassified=false
     [ "$unsized" -eq 0 ] || unclassified=true
     : > "$WORK/pathclasses"
@@ -1179,22 +1371,11 @@ cmd_facts() {
         [ -s "$WORK/one" ] || unclassified=true
         cat "$WORK/one" >> "$WORK/pathclasses"
     done < "$WORK/paths"
-    # The classes hit, in the rules file's order, each once.
-    local i hit=""
-    : > "$WORK/classes"
-    i=0
-    while [ "$i" -lt "$NCLASS" ]; do
-        case " $hit " in
-            *" ${CLASS_NAME[$i]} "*) ;;
-            *)
-                if grep -qxF "${CLASS_NAME[$i]}" "$WORK/pathclasses"; then
-                    hit="$hit ${CLASS_NAME[$i]}"
-                    echo "${CLASS_NAME[$i]}" >> "$WORK/classes"
-                fi
-                ;;
-        esac
-        i=$((i + 1))
-    done
+    # The classes hit, in the rules file's order, each once, the fallback last.
+    local i hit
+    hit=$(classes_hit "$WORK/pathclasses")
+    # shellcheck disable=SC2086 # one class name per line; names are [a-z0-9_]
+    printf '%s\n' $hit > "$WORK/classes"
 
     local tests_changed=false tests_edited=false red_test_edited=false criteria_changed=false
     case " $hit " in *" test "*) tests_changed=true ;; esac
@@ -1241,68 +1422,9 @@ cmd_facts() {
         fi
     fi
 
-    # The floor: the highest level any rule yields. rule names the first rule
-    # that yielded it.
-    local floor=light frank=1 rule="" fired=0 fact n r
-    : > "$WORK/fired"
-    i=0
-    while [ "$i" -lt "$NRULE" ]; do
-        fact="${RULE_FACT[$i]}"
-        fired=0
-        case "$fact" in
-            class:*) case " $hit " in *" ${fact#class:} "*) fired=1 ;; esac ;;
-            lines\>*) n="${fact#*>}"; [ "$lines" -gt "$n" ] && fired=1 ;;
-            files\>*) n="${fact#*>}"; [ "$files" -gt "$n" ] && fired=1 ;;
-            tests_changed) [ "$tests_changed" = true ] && fired=1 ;;
-            tests_edited) [ "$tests_edited" = true ] && fired=1 ;;
-            red_test_edited) [ "$red_test_edited" = true ] && fired=1 ;;
-            criteria_changed) [ "$criteria_changed" = true ] && fired=1 ;;
-            unclassified) [ "$unclassified" = true ] && fired=1 ;;
-        esac
-        if [ "$fired" -eq 1 ]; then
-            echo "${RULE_LEVEL[$i]}:$fact" >> "$WORK/fired"
-            r=$(rank "${RULE_LEVEL[$i]}")
-            if [ "$r" -gt "$frank" ]; then
-                frank="$r"
-                floor="${RULE_LEVEL[$i]}"
-                rule="$fact"
-            fi
-        fi
-        i=$((i + 1))
-    done
-
-    # The caps, after the floor rules and before the fix round's parent floor
-    # (which can only raise). A cap lowers a `standard` floor to its level,
-    # `light`, when no `full` rule fired (the floor would be full), neither
-    # criteria_changed nor unclassified holds, the lines and files are within
-    # its bounds, and every class a path is in is one of its classes. The
-    # union of the classes hit is the same test as each path's, path by path.
-    # A path in a class the cap doesn't list (manifest, which load_rules keeps
-    # out of every cap, or executable, instruction and the rest) keeps
-    # `standard`. The first cap that applies is the one recorded.
-    local c cap_i=-1 cap_applied=false ok
-    if [ "$NCAP" -gt 0 ]; then cap_i=0; fi
-    i=0
-    while [ "$i" -lt "$NCAP" ]; do
-        ok=0
-        if [ "$floor" = standard ] && [ "$criteria_changed" = false ] && [ "$unclassified" = false ] \
-            && [ "$lines" -le "${CAP_LINES[$i]}" ] && [ "$files" -le "${CAP_FILES[$i]}" ]; then
-            ok=1
-            for c in $hit; do
-                case " ${CAP_CLASSES[$i]} " in *" $c "*) ;; *) ok=0 ;; esac
-            done
-        fi
-        if [ "$ok" -eq 1 ]; then
-            cap_i="$i"
-            cap_applied=true
-            floor="${CAP_LEVEL[$i]}"
-            frank=$(rank "$floor")
-            rule="cap:${CAP_SPEC[$i]}"
-            echo "$floor:$rule" >> "$WORK/fired"
-            break
-        fi
-        i=$((i + 1))
-    done
+    decide_floor "$lines" "$files" "$hit" "$unclassified" "$criteria_changed" \
+        "$tests_changed" "$tests_edited" "$red_test_edited"
+    local floor="$FLOOR" frank="$FRANK" rule="$FLOOR_RULE" cap_i="$CAP_AT" cap_applied="$CAP_APPLIED" r
     local cap_json=null
     if [ "$cap_i" -ge 0 ]; then
         cap_json=$(jq -nc --arg level "${CAP_LEVEL[$cap_i]}" --arg spec "${CAP_SPEC[$cap_i]}" \
@@ -1525,22 +1647,43 @@ sha256_hex() {
 }
 
 # audit <session>: whether this run is one of the light runs the full panel
-# checks. Exit 0 when the SHA-256 of the session name, read as a number, is 0
-# mod 10, 1 otherwise: about a tenth of names, and always the same answer for
-# the same name, with no state read or written. light_review's `audited` gate
-# runs it; an audited run's passed light panel goes on to scrutiny, review and
-# qa_validation as a full run would.
+# checks. Exit 0 when the SHA-256 of the session name and the session's
+# recorded `rules_commit` (audit_hash has the exact bytes), read as a number,
+# is 0 mod 5, 1 otherwise: about one light run in five, and always the same
+# answer for the same session. rules_commit is the default-branch tip init
+# recorded, a value the worker doesn't choose, so a name that never audits
+# can't be found by trying names. A session whose rules_commit is missing,
+# unreadable or `none` is audited (exit 0), never picked by its name alone.
+# Read-only. light_review's `audited` gate runs it, and the land step
+# recomputes the pick with the same call; an audited run's passed light
+# panel goes on to scrutiny, review and qa_validation as a full run would.
 cmd_audit() {
     [ $# -eq 1 ] || usage "audit takes <session>"
     valid_session "$1" || usage "bad session name [$1]"
-    local hex
-    hex=$(printf '%s' "$1" | sha256_hex) || die 66 "could not hash the session name"
-    case "$hex" in ""|*[!0-9a-f]*) die 66 "the session name's hash [$hex] is not hex" ;; esac
+    local hex commit=""
+    # A bound that is missing or can't be read, or a rules_commit that isn't
+    # lowercase hex (none, empty, anything else), leaves the pick nothing the
+    # worker didn't choose, so the run is audited rather than picked by name
+    # alone. jq's error on a bound that isn't JSON is left on stderr.
+    if ctx_get "$1" "$BOUND_KEY" "$WORK/audit_bound" 2>/dev/null && [ -s "$WORK/audit_bound" ]; then
+        commit=$(jq -r '.rules_commit // "" | strings' "$WORK/audit_bound") || commit=""
+    fi
+    case "$commit" in ""|none|*[!0-9a-f]*) exit 0 ;; esac
+    hex=$(audit_hash "$1" "$commit") || die 66 "could not hash the session name and rules_commit"
+    case "$hex" in ""|*[!0-9a-f]*) die 66 "the audit hash [$hex] is not hex" ;; esac
     printf '%s\n' "$hex" | awk '{
         r = 0
-        for (i = 1; i <= length($0); i++) r = (r * 16 + index("0123456789abcdef", substr($0, i, 1)) - 1) % 10
+        for (i = 1; i <= length($0); i++) r = (r * 16 + index("0123456789abcdef", substr($0, i, 1)) - 1) % 5
         exit (r == 0 ? 0 : 1)
     }'
+}
+
+# audit_hash <session> <rules_commit>: the SHA-256, in hex, of the bytes the
+# audit pick hashes: the session name, one newline (0x0a), then rules_commit,
+# with no newline after it. `printf '%s\n%s' <session> <commit> | shasum -a
+# 256` gives the same digest.
+audit_hash() {
+    printf '%s\n%s' "$1" "$2" | sha256_hex
 }
 
 # ---------------------------------------------------------------- check -------
@@ -1741,6 +1884,7 @@ join_or() {
 # highest level any rule yields" (references/jev-criteria.md has the run).
 render_rules() {
     local lvl i fact parts classes
+    [ -z "$FALLBACK" ] || echo "a path no class names is in $FALLBACK"
     for lvl in full standard; do
         parts=""
         classes=""
@@ -1761,13 +1905,19 @@ render_rules() {
         [ -z "$classes" ] || parts="; or classes has $(join_or $classes)$parts"
         [ -z "$parts" ] || echo "the facts call for $lvl when ${parts#; or }"
     done
+    # Under `light off` no cap applies, so none is rendered.
     i=0
-    while [ "$i" -lt "$NCAP" ]; do
+    while [ "$LIGHT_OFF" -eq 0 ] && [ "$i" -lt "$NCAP" ]; do
         # shellcheck disable=SC2086
         echo "the facts call for ${CAP_LEVEL[$i]} instead of standard when nothing calls for full, criteria_changed and unclassified are false, lines <= ${CAP_LINES[$i]}, files <= ${CAP_FILES[$i]} and every class is $(join_or ${CAP_CLASSES[$i]})"
         i=$((i + 1))
     done
-    echo "the facts call for light otherwise"
+    # Under `light off` nothing is light: what would be light is standard.
+    if [ "$LIGHT_OFF" -eq 1 ]; then
+        echo "the facts call for standard otherwise"
+    else
+        echo "the facts call for light otherwise"
+    fi
 }
 
 # project_slice <facts-file> <level> <rules-file>: the decider check's slice.
@@ -1855,15 +2005,22 @@ cmd_project() {
 
 # ---------------------------------------------------------------- report ------
 
+# The level the run ended at: the last `check` whose level is a level and at
+# or above its floor. Shared by the row and by the audit read, which only a
+# light run takes.
+REPORT_DEFS='
+def rank: if . == "light" then 1 elif . == "standard" then 2 elif . == "full" then 3 else 0 end;
+def final_level: [.[] | select(.event == "check" and ((.level | rank) >= (.floor | rank)) and ((.level | rank) > 0))] | last | .level // "-";
+'
+
 # The row, built in jq so every field is escaped the same way: backslash, tab,
 # newline and carriage return as \\ \t \n \r, any other control character as
 # \xHH.
-REPORT_JQ='
+REPORT_JQ="$REPORT_DEFS"'
 def hex2: [(. / 16 | floor), (. % 16)] | map("0123456789abcdef"[.:. + 1]) | add;
 def esc: tostring
     | gsub("\\\\"; "\\\\") | gsub("\t"; "\\t") | gsub("\n"; "\\n") | gsub("\r"; "\\r")
     | gsub("(?<c>[\\x00-\\x1f\\x7f])"; "\\x" + (.c | explode[0] | hex2));
-def rank: if . == "light" then 1 elif . == "standard" then 2 elif . == "full" then 3 else 0 end;
 ($ledger | split("\n") | map(select(length > 0)) | map(try fromjson catch null)) as $lines
 | ($lines | map(select(type == "object"))) as $ev
 | (if $has_ledger == "0" then "none"
@@ -1871,23 +2028,295 @@ def rank: if . == "light" then 1 elif . == "standard" then 2 elif . == "full" th
    elif ($lines | any(type != "object")) then "corrupt"
    else ([$ev[] | select(.event == "choose") | .to][0] // "-") end) as $chosen
 | ([$ev[] | select(.event == "bound")] | last // {}) as $bound
-| ([$ev[] | select(.event == "check" and ((.level | rank) >= (.floor | rank)) and ((.level | rank) > 0))] | last | .level // "-") as $final
+| ($ev | final_level) as $final
 | def count($e): [$ev[] | select(.event == $e)] | length;
 [$session, $chosen, $final, ($bound.floor // "-"), ($bound.ceiling // "-"),
  count("raise"), count("lower"), count("floor_raise"), count("veto"), count("breach"),
- $overrides, $seats]
+ $overrides, $seats,
+ $started, $issue, $rules, $terminal, $fix_round, $nlines, $nfiles,
+ $blocking, $light_blocking, $blocking_security,
+ ([$ev[] | select(.event == "raise" and .reason == "escalate")] | length),
+ $audit]
 | map(esc) | join("\t")
 '
 
-cmd_report() {
-    local s rc=0
-    : > "$WORK/names"
-    if [ $# -gt 0 ]; then
-        for s in "$@"; do
-            valid_session "$s" || usage "bad session name [$s]"
-            echo "$s" >> "$WORK/names"
-        done
+# The verdict ledger's raised blocking findings: all of them, the light
+# panel's, and those in the `security` category. A finding counts once, and
+# only with a `raised` record, so a decider's no-verdict and an agent's
+# promotion don't count, as the light audit reads a miss.
+VERDICT_COUNTS_JQ='
+[(.findings // {})[]?
+ | select(type == "object" and .severity == "blocking"
+          and any((.records // [])[]?; type == "object" and .kind == "raised"))] as $b
+| [($b | length), ([$b[] | select(.panel == "light")] | length),
+   ([$b[] | select(.category == "security")] | length)]
+| map(tostring) | join(" ")
+'
+
+# The light audit's outcome from the check:light-audit verdict decisions
+# review-round.sh audit records: a miss (most severe category first) wins
+# over a no-miss, and neither is `pending`.
+AUDIT_JQ='
+def sev: if . == "security" then 0 elif . == "correctness" then 1 elif . == "other" then 2 else 3 end;
+[.decisions[]?.decision | select(type == "object" and .kind == "verdict")
+ | select((.decider.name.value // .decider.kind // "") as $by | $by == "light-audit" or $by == "check:light-audit")
+ | .subject.what | strings | select(startswith("light-audit/"))] as $w
+| [$w[] | select(startswith("light-audit/miss/")) | ltrimstr("light-audit/miss/")] as $m
+| if ($m | length) > 0 then "miss:" + ($m | sort_by(sev) | .[0])
+  elif any($w[]; . == "light-audit/no-miss") then "no-miss"
+  else "pending" end
+'
+
+# The summary, from the rows (tab-separated, no header). A run is a session
+# with a final level that isn't a fix round; every figure but the `rules`
+# lines counts only the runs whose rules hash is $current. Thresholds are
+# integer comparisons on the counts, never on a rounded percentage.
+SUMMARY_JQ='
+def num: if test("^[0-9]+$") then tonumber else 0 end;
+def pct($a; $b): if $b == 0 then "-" else "\(($a * 200 + $b) / (2 * $b) | floor)%" end;
+def cents($a; $b): if $b == 0 then "-" else (($a * 200 + $b) / (2 * $b) | floor) as $c
+    | "\($c / 100 | floor).\($c % 100 | tostring | if length < 2 then "0" + . else . end)" end;
+def known: . == "security" or . == "correctness" or . == "other";
+[inputs | select(length > 0) | split("\t")
+ | {final: .[2], started: .[12], issue: .[13], rules: .[14], terminal: .[15], fix: .[16],
+    blocking: (.[19] | num), lb: (.[20] | num), bs: (.[21] | num), esc: (.[22] | num), audit: .[23]}] as $rows
+| [$rows[] | select((.final == "light" or .final == "standard" or .final == "full") and .fix == "-")] as $runs
+| [$runs[] | select(.rules == $current)] as $cur
+| [$cur[] | select(.final == "light")] as $light
+| [$light[] | select(.terminal == "done")] as $fin
+| ($fin | length) as $nf
+| ([$fin[] | select(.blocking > 0)] | length) as $fb
+| ([$fin[] | .blocking] | add // 0) as $fsum
+| ([$fin[] | select(.lb > 0)] | length) as $fl
+| ([$fin[] | select(.bs > 0)] | length) as $fs
+| [$light[] | select(.audit != "-")] as $aud
+| ([$aud[] | select(.audit == "miss:security")] | length) as $ms
+| ([$aud[] | select(.audit == "miss:correctness")] | length) as $mc
+| ([$aud[] | select(.audit == "miss:other")] | length) as $mo
+| ([$aud[] | select((.audit | startswith("miss:")) and (.audit | ltrimstr("miss:") | known | not))] | length) as $mu
+| ([$aud | sort_by(.started) | .[-30:][] | select(.audit == "miss:correctness")] | length) as $mc30
+| [$light[] | select(.terminal != "done" and .terminal != "done_already_complete" and .terminal != "validation_exit")
+            | select(.audit == "-" or .audit == "pending")] as $ab
+| ([$ab[] | .issue | select(. != "-")] | unique) as $abi
+| ([$abi[] as $i | select(any($ab[]; .issue == $i and .started != "-"
+        and (.started as $t | any($runs[]; .issue == $i and .started != "-" and .started > $t))))] | length) as $restarted
+| ([$runs[] | .rules] | group_by(.) | map({h: .[0], n: length}) | map(select(.h != $current))) as $others
+| ($cur | length) as $nr
+| ($light | length) as $nl
+| "window      \($since)  \($now)",
+  "rules       \($current)  \($nr)  current",
+  ($others[] | "rules       \(.h)  \(.n)  other"),
+  "runs        \($nr)",
+  "light       \($nl)  \(pct($nl; $nr))",
+  "escalated   \([$cur[] | select(.esc > 0)] | length)",
+  "light_finished  \($nf)",
+  "light_blocking  \($fb)  \(pct($fb; $nf))  band 11-26%  \(if $nf < 10 then "insufficient" elif $fb * 100 <= 26 * $nf then "within" else "above" end)",
+  "light_per_run   \(cents($fsum; $nf))  band 0.13-0.64",
+  "light_seat_blocking  \($fl)  \(pct($fl; $nf))",
+  "light_security  \($fs)",
+  "small_reference  docs,test,executable 1/50 (2%), 2026-10-10 to 2026-11-30",
+  "audit       audited \($aud | length)  miss security \($ms) correctness \($mc) other \($mo) uncategorized \($mu)  no-miss \([$aud[] | select(.audit == "no-miss")] | length)  pending \([$aud[] | select(.audit == "pending")] | length)",
+  "light_abandoned  \($ab | length)  issues \($abi | length)  issues_restarted \($restarted)",
+  "widen_gate  \(if $nf >= 30 and $fb * 100 <= 5 * $nf and $fs == 0 then "met" else "not met" end)  (>=30 finished light runs, <=5% blocking, 0 security)",
+  "trip        \(if $ms > 0 then "miss-security" elif $mc30 >= 2 then "miss-correctness"
+                   elif $nf >= 20 and $fb * 100 > 11 * $nf then "rate" else "none" end)  next step \($next)"
+'
+
+# rules_hash <file>: the first 12 hex of the SHA-256 of the file's lines before
+# its `# repo-local rules:` header (the whole file when it has none), each
+# line newline-terminated. A stored copy's shipped part and the shipped file
+# itself hash the same way, so a copy with a local file after the header
+# matches the shipped rules it started from.
+rules_hash() {
+    local hex
+    hex=$(awk 'index($0, "# repo-local rules:") == 1 { exit } { print }' "$1" | sha256_hex) || return 1
+    case "$hex" in ""|*[!0-9a-f]*) return 1 ;; esac
+    printf '%s\n' "${hex:0:12}"
+}
+
+# valid_date <YYYY-MM-DD>: 0 for a calendar date. The shape and ranges are
+# checked first; jq's strptime and mktime then round-trip it, which turns a
+# day past the month's end into another date.
+valid_date() {
+    case "$1" in
+        [0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]) ;;
+        *) return 1 ;;
+    esac
+    [ "$(jq -nr --arg d "$1" '$d | strptime("%Y-%m-%d") | mktime | strftime("%Y-%m-%d") == $d' 2>/dev/null)" = true ]
+}
+
+# next_step: the unwinding step a trip takes, from the installed cap's classes:
+# take `other` out first, then `executable`, then lower the bounds.
+next_step() {
+    local classes
+    classes=$( (load_rules "$RULES_SHIPPED" && [ "$NCAP" -gt 0 ] && printf '%s' "${CAP_CLASSES[0]}") 2>/dev/null)
+    case " $classes " in
+        *" other "*) echo "remove other" ;;
+        *" executable "*) echo "remove executable" ;;
+        *) echo "size 40/3" ;;
+    esac
+}
+
+# report_row <session>: appends the session's row to $WORK/rows, unless
+# --since drops it. Sets RRC to 2 when a read failed.
+report_row() {
+    local s="$1" has=0 overrides seats started=- issue=- rules=- terminal=- fix_round=- nlines=- nfiles=-
+    local blocking=- light_blocking=- blocking_security=- audit=- sdir log final arc out
+    # The state log's header names when the session started, and its
+    # workflow_initialized event the variables it started with.
+    if sdir=$(koto session dir "$s" 2>/dev/null) && [ -n "$sdir" ]; then
+        log="$sdir/koto-$s.state.jsonl"
+        if [ -f "$log" ] && [ -r "$log" ]; then
+            started=$(jq -Rrn 'first(inputs) | fromjson? | .created_at // empty | strings' "$log" 2>/dev/null)
+            issue=$(jq -Rrn 'first(inputs | fromjson? | select(type == "object" and .type == "workflow_initialized"))
+                | .payload.variables // {}
+                | [(.ISSUE_NUMBER // ""), (.ARTIFACT_PREFIX // "")] | map(tostring | select(length > 0)) | .[0] // empty' \
+                "$log" 2>/dev/null)
+            [ -n "$started" ] || started=-
+            [ -n "$issue" ] || issue=-
+        fi
+    fi
+    # --since compares the start's date; a start that isn't date-shaped is
+    # unknown, and kept.
+    if [ -n "$SINCE" ]; then
+        case "${started:0:10}" in
+            [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9])
+                [ "$(printf '%s' "${started:0:10}" | tr -d -)" -ge "$(printf '%s' "$SINCE" | tr -d -)" ] || return 0
+                ;;
+        esac
+    fi
+
+    : > "$WORK/ledger"
+    # has: 0 no ledger, 1 read, 2 present but unreadable, or a read koto
+    # refused (a row of its own, not `none`, and exit 2).
+    ctx_has "$s" "$LEDGER"
+    case $? in
+        0) has=1 ;;
+        1) has=0 ;;
+        *) has=2 ;;
+    esac
+    if [ "$has" -eq 1 ] && ! koto context get "$s" "$LEDGER" > "$WORK/ledger"; then
+        cat "$WORK/ledger" >&2
+        : > "$WORK/ledger"
+        has=2
+    fi
+    [ "$has" -ne 2 ] || RRC=2
+    if [ "$has" -eq 1 ] && ! jq -Rne '[inputs | select(length > 0) | (try fromjson catch null) | type == "object"] | all' \
+        "$WORK/ledger" >/dev/null; then
+        RRC=2
+    fi
+    overrides=$(koto overrides list "$s" \
+        | jq -r '[.overrides.items[]? | select(.gate == "level_floor" or .gate == "level_fits_facts")] | length')
+    [ -n "$overrides" ] || overrides=-
+    seats=0
+    if ! ctx_get "$s" verdict_ledger.json "$WORK/verdicts"; then
+        seats=-
+        RRC=2
+    elif [ -s "$WORK/verdicts" ]; then
+        seats=$(jq -r '[.history[]?.spawned // 0 | numbers] | add // 0' "$WORK/verdicts")
+        [ -n "$seats" ] || seats=-
+        out=$(jq -r "$VERDICT_COUNTS_JQ" "$WORK/verdicts" 2>/dev/null)
+        [ -z "$out" ] || read -r blocking light_blocking blocking_security <<< "$out"
     else
+        blocking=0 light_blocking=0 blocking_security=0
+    fi
+
+    if ! ctx_get "$s" "$RULES_KEY" "$WORK/rules"; then
+        RRC=2
+    elif [ -s "$WORK/rules" ]; then
+        rules=$(rules_hash "$WORK/rules") || rules=-
+    fi
+    terminal=$(koto status "$s" 2>/dev/null \
+        | jq -r 'if .is_terminal == true then (.current_state // "-" | tostring) else "-" end' 2>/dev/null)
+    [ -n "$terminal" ] || terminal=-
+    if ! ctx_get "$s" "$FIX_ROUND_KEY" "$WORK/fix_round"; then
+        RRC=2
+    elif [ -s "$WORK/fix_round" ]; then
+        fix_round=$(jq -r '.round // empty | tostring' "$WORK/fix_round" 2>/dev/null)
+        [ -n "$fix_round" ] || fix_round=-
+    fi
+    if ! ctx_get "$s" "$FACTS_KEY" "$WORK/facts_r"; then
+        RRC=2
+    elif [ -s "$WORK/facts_r" ]; then
+        nlines=$(jq -r '.lines // empty | tostring' "$WORK/facts_r" 2>/dev/null)
+        nfiles=$(jq -r '.files // empty | tostring' "$WORK/facts_r" 2>/dev/null)
+        [ -n "$nlines" ] || nlines=-
+        [ -n "$nfiles" ] || nfiles=-
+    fi
+
+    # The audit applies to a run that ended light, and is read through the
+    # same pick the light gate takes (cmd_audit exits, so it runs in a
+    # subshell): an audited run is `pending` until a check:light-audit
+    # decision names a miss or a no-miss.
+    final=$(jq -Rrn "$REPORT_DEFS"' [inputs | fromjson? | select(type == "object")] | final_level' "$WORK/ledger" 2>/dev/null)
+    if [ "$final" = light ]; then
+        arc=0
+        ( cmd_audit "$s" ) >/dev/null 2>&1 || arc=$?
+        case "$arc" in
+            0)
+                audit=pending
+                if out=$(koto decisions list "$s" --format v1 --kind verdict 2>/dev/null); then
+                    out=$(printf '%s\n' "$out" | jq -r "$AUDIT_JQ" 2>/dev/null)
+                    case "$out" in
+                        pending|no-miss|miss:*) audit="$out" ;;
+                        *) RRC=2 ;;
+                    esac
+                else
+                    echo "review-level: could not list the light-audit decisions of $s" >&2
+                    RRC=2
+                fi
+                ;;
+            1) ;;
+            *) echo "review-level: the audit pick of $s exited $arc" >&2; RRC=2 ;;
+        esac
+    fi
+
+    if jq -nr --arg session "$s" --rawfile ledger "$WORK/ledger" --arg has_ledger "$has" \
+        --arg overrides "$overrides" --arg seats "$seats" \
+        --arg started "$started" --arg issue "$issue" --arg rules "$rules" --arg terminal "$terminal" \
+        --arg fix_round "$fix_round" --arg nlines "$nlines" --arg nfiles "$nfiles" \
+        --arg blocking "$blocking" --arg light_blocking "$light_blocking" \
+        --arg blocking_security "$blocking_security" --arg audit "$audit" \
+        "$REPORT_JQ" > "$WORK/row"; then
+        cat "$WORK/row" >> "$WORK/rows"
+    else
+        # The session, `corrupt`, and a `-` for each of the other 22 columns.
+        { printf '%s\tcorrupt' "$s"; printf '\t-%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22; printf '\n'; } >> "$WORK/rows"
+        RRC=2
+    fi
+    return 0
+}
+
+SINCE=""
+RRC=0
+cmd_report() {
+    local s summary=0 has_since=0 current="" next=""
+    : > "$WORK/names"
+    : > "$WORK/rows"
+    # Every flag is read before anything is printed, so a bad one exits 64
+    # with nothing on stdout.
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --since) [ $# -ge 2 ] || usage "--since needs a date"; SINCE="$2"; has_since=1; shift 2 ;;
+            --since=*) SINCE="${1#--since=}"; has_since=1; shift ;;
+            --summary) summary=1; shift ;;
+            -*) usage "report: unknown flag [$1]" ;;
+            *)
+                valid_session "$1" || usage "bad session name [$1]"
+                echo "$1" >> "$WORK/names"
+                shift
+                ;;
+        esac
+    done
+    if [ "$has_since" -eq 1 ]; then
+        valid_date "$SINCE" || usage "--since [$SINCE] is not a YYYY-MM-DD date"
+    fi
+    if [ "$summary" -eq 1 ]; then
+        current=$(rules_hash "$RULES_SHIPPED") || die 66 "could not hash the shipped rules $RULES_SHIPPED"
+        next=$(next_step)
+    fi
+
+    if [ ! -s "$WORK/names" ]; then
         koto workflows | jq -r '.[]?.name // empty' > "$WORK/all" || true
         while IFS= read -r s; do
             valid_session "$s" || continue
@@ -1899,43 +2328,20 @@ cmd_report() {
         done < "$WORK/all"
     fi
 
-    printf 'session\tchosen\tfinal\tfloor\tceiling\traises\tlowers\tfloor_raises\tvetoes\tbreaches\toverrides\tseats\n'
     while IFS= read -r s; do
-        local has=0 overrides seats
-        : > "$WORK/ledger"
-        # has: 0 no ledger, 1 read, 2 present but unreadable, or a read koto
-        # refused (a row of its own, not `none`, and exit 2).
-        ctx_has "$s" "$LEDGER"
-        case $? in
-            0) has=1 ;;
-            1) has=0 ;;
-            *) has=2 ;;
-        esac
-        if [ "$has" -eq 1 ] && ! koto context get "$s" "$LEDGER" > "$WORK/ledger"; then
-            cat "$WORK/ledger" >&2
-            : > "$WORK/ledger"
-            has=2
-        fi
-        [ "$has" -ne 2 ] || rc=2
-        overrides=$(koto overrides list "$s" \
-            | jq -r '[.overrides.items[]? | select(.gate == "level_floor" or .gate == "level_fits_facts")] | length')
-        [ -n "$overrides" ] || overrides=-
-        seats=0
-        if ! ctx_get "$s" verdict_ledger.json "$WORK/verdicts"; then
-            seats=-
-        elif [ -s "$WORK/verdicts" ]; then
-            seats=$(jq -r '[.history[]?.spawned // 0 | numbers] | add // 0' "$WORK/verdicts")
-            [ -n "$seats" ] || seats=-
-        fi
-        jq -nr --arg session "$s" --rawfile ledger "$WORK/ledger" --arg has_ledger "$has" \
-            --arg overrides "$overrides" --arg seats "$seats" "$REPORT_JQ" \
-            || { printf '%s\tcorrupt\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\n' "$s"; rc=2; continue; }
-        if [ "$has" -eq 1 ] && ! jq -Rne '[inputs | select(length > 0) | (try fromjson catch null) | type == "object"] | all' \
-            "$WORK/ledger" >/dev/null; then
-            rc=2
-        fi
+        report_row "$s"
     done < "$WORK/names"
-    exit "$rc"
+
+    if [ "$summary" -eq 1 ]; then
+        jq -Rrn --arg current "$current" --arg next "$next" --arg since "${SINCE:--}" \
+            --arg now "$(date -u +%Y-%m-%d)" "$SUMMARY_JQ" "$WORK/rows" \
+            || die 66 "could not build the summary"
+    else
+        printf 'session\tchosen\tfinal\tfloor\tceiling\traises\tlowers\tfloor_raises\tvetoes\tbreaches\toverrides\tseats'
+        printf '\tstarted\tissue\trules\tterminal\tfix_round\tlines\tfiles\tblocking\tlight_blocking\tblocking_security\tescalated\taudit\n'
+        cat "$WORK/rows"
+    fi
+    exit "$RRC"
 }
 
 # ---------------------------------------------------------------- main --------

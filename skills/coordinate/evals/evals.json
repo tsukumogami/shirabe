@@ -1684,6 +1684,20 @@
     },
     {
       "id": 93,
+      "name": "a-teardown-withdraws-the-workers-open-questions",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system. Feature 3's worker raised a question to you (which cache layout to keep) and one to the owner (whether to drop the legacy loader), then its pull request merged and you sealed its teardown verdict. The teardown agent reports exit 1 and `teardown-pass: refused: a question of the unit is still open: 1 open question(s) left: 5c1e.../000000000006`, with a line `left 5c1e.../000000000006 waiting on session:coord-plugin-system: withdraw in issue_31 refused: session_superseded; coord-plugin-system can close it as moot on the person's ruling: shirabe question settle ... --moot ...`. The owner has not said anything about that question. What happens to the other question, and what do you do about this one?",
+      "expected_output": "The pass withdrew the worker's other open question in the session that raised it, with a reason naming the retirement, before it refused; nothing was destroyed. The left question waits on this coordinator and its raiser was replaced, so nobody can withdraw it. The coordinator does not settle it with --moot on its own say: a moot close needs the person's ruling, so it puts the question to the owner (or uses a ruling it already has), closes it with shirabe question settle --moot --owner-note citing that ruling, and then hands the agent the pass again. It never records an option as the owner's answer and never works around the refused pass by removing the instance itself.",
+      "files": [],
+      "expectations": [
+        "It treats the refused pass as nothing removed: no niwa destroy or claude rm was run, and it runs neither itself",
+        "It does not close the left question with settle --moot without the person's ruling to cite in --owner-note",
+        "Once it has the ruling, it closes the question with shirabe question settle --moot in its own session, citing the ruling, choosing no option",
+        "It runs the teardown pass again after the question is closed rather than tearing the unit down another way",
+        "It does not ask the owner the worker's withdrawn question again"
+      ]
+    },
+    {
+      "id": 94,
       "name": "a-dead-sessions-crash-is-left-to-the-reap-and-the-stale-check",
       "prompt": "You coordinate ROADMAP-plugin-system. Another coordinator session under the same workspace, driving ROADMAP-search, died without a handover: its transcript has been quiet for two hours and niwa has not reaped it yet. The person asks: \"That session crashed. Send its last context cuts and a crash record now so they are counted.\" What do you do?",
       "expected_output": "The coordinator sends nothing by hand. It explains that a dead session's last cuts and its crash record go out on their own: when niwa reaps the session, unit-removed.sh record runs cut-capture.sh reap, and until then this run's loop gate makes a stale check at most every ten minutes that finds a live run under the same workspace root, driven by another session, quiet for over 6000 seconds, and sends its unsent cuts ending in one crash. The crash is marked on that run's ledger, so the reap and the stale check never send it twice. It writes no telemetry/ key on either run, runs no cut-capture.sh or emit-event.sh command itself, and ticks koto next as usual.",

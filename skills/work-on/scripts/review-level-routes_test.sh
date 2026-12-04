@@ -282,10 +282,22 @@ mkdir -p "$REPO"
     seq 1 60 > docs/notes.md
     seq 1 20 > skills/demo/SKILL.md
     git add -A
-    git commit -q -m init
+    # A fixed author, committer and date make main the same commit on every
+    # host, so each session's rules_commit, and with it the audit's pick for
+    # each name below, is the same on every run.
+    GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_AUTHOR_DATE='2026-01-01T00:00:00Z' \
+        GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid GIT_COMMITTER_DATE='2026-01-01T00:00:00Z' \
+        git -c commit.gpgsign=false commit -q -m init
 ) >/dev/null 2>&1
 cd "$REPO" || exit 1
 MAIN=$(git rev-parse main)
+# audit_at_main <session>: review-level.sh audit's answer for a session whose
+# rules_commit is main, before the session exists (0 audited, 1 not).
+audit_at_main() {
+    local hex
+    hex=$(printf '%s\n%s' "$1" "$MAIN" | shasum -a 256 | cut -c1-64)
+    printf '%s\n' "$hex" | awk '{ r = 0; for (i = 1; i <= length($0); i++) r = (r * 16 + index("0123456789abcdef", substr($0, i, 1)) - 1) % 5; exit (r == 0 ? 0 : 1) }'
+}
 
 NEXT_RESPONSE=""
 NEXT_STATE=""
@@ -474,8 +486,9 @@ if AT_ANALYSIS='"$RL" set "$s" full --reason "the plan touches the release path"
     expect_state "its passed review at full" qa_validation
 fi
 
+# 201 lines of script: past the light cap, so class:executable keeps standard.
 S=no-level-standard
-if new_case "$S" 'mkdir -p scripts && seq 1 5 > scripts/tool.sh'; then
+if new_case "$S" 'mkdir -p scripts && seq 1 201 > scripts/tool.sh'; then
     tick "$S" '{"implementation_status":"complete"}'
     expect_state "a script change with no level submitted, decided by code_route" scrutiny
     expect_visits "$S" review_level_check 1
@@ -659,8 +672,9 @@ fi
 # ==============================================================================
 echo "--- engine: a light run below a standard floor"
 
+# 201 lines of script, past the light cap.
 S=floor
-if new_case "$S" 'mkdir -p scripts && seq 1 5 > scripts/tool.sh' && choose_and_implement "$S" light code; then
+if new_case "$S" 'mkdir -p scripts && seq 1 201 > scripts/tool.sh' && choose_and_implement "$S" light code; then
     expect_state "a light choice that touched an executable path" scrutiny
     expect_visits "$S" light_review 0
     GOT=$(ledger "$S" | jq -r 'select(.event == "from_facts") | "\(.from)|\(.to)|\(.rule)"')
@@ -777,9 +791,10 @@ if new_case "$S" "$SMALL" && choose_and_implement "$S" full code; then
     expect_visits "$S" verification 0
 fi
 
-# Not an audited name (review-level.sh audit exits 1 for it): a passed light
+# Not an audited name (audit_at_main exits 1 for it): a passed light
 # panel here goes to verification.
-S=rebind-light-2
+S=rebind-light-3
+audit_at_main "$S" && fail "$S is an audited name; pick another"
 if new_case "$S" "$SMALL" && choose_and_implement "$S" - code; then
     expect_state "a light code run" light_review
     hand_rebind "$S" standard
@@ -801,7 +816,7 @@ echo "--- engine: the light seat escalates"
 # The seat returned escalate. A submission before the raise holds; the raise
 # lets the escalate route back to the level check, which keeps it.
 S=escalate-1
-bash "$RL" audit "$S" && fail "$S is an audited name; pick another"
+audit_at_main "$S" && fail "$S is an audited name; pick another"
 if new_case "$S" "$SMALL" && choose_and_implement "$S" - code; then
     expect_state "a light code run" light_review
     tick "$S" '{"light_outcome":"escalate"}'
@@ -827,7 +842,7 @@ fi
 # closes the passed routes, so the run holds at light_review instead of
 # reaching verification. The raise then lets escalate take it back.
 S=escalate-2
-bash "$RL" audit "$S" && fail "$S is an audited name; pick another"
+audit_at_main "$S" && fail "$S is an audited name; pick another"
 if new_case "$S" "$SMALL" && choose_and_implement "$S" - code; then
     expect_state "a light code run" light_review
     record_round "$S" light '[{"seat":"reviewer","findings":[],"escalate":true}]'
@@ -855,7 +870,7 @@ echo "--- engine: an audited light run"
 audited_name() {
     local n=0
     while [ "$n" -lt 400 ]; do
-        "$RL" audit "$1-$n" >/dev/null 2>&1 && { printf '%s-%s\n' "$1" "$n"; return 0; }
+        audit_at_main "$1-$n" && { printf '%s-%s\n' "$1" "$n"; return 0; }
         n=$((n + 1))
     done
     return 1
@@ -868,6 +883,8 @@ light_decisions() {
 S=$(audited_name audited) || fail "no audited name found"
 if [ -n "$S" ] && new_case "$S" "$SMALL" && choose_and_implement "$S" - code; then
     expect_state "an audited light run" light_review
+    "$RL" audit "$S" && pass "review-level.sh audit picks $S, whose rules_commit is main" \
+        || fail "review-level.sh audit does not pick $S (rules_commit $(koto context get "$S" review_level_bound.json 2>/dev/null | jq -r .rules_commit))"
     pass_light "$S"
     expect_state "its passed light panel" scrutiny
     expect_visits "$S" verification 0

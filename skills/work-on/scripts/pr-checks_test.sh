@@ -90,7 +90,10 @@ mkdir -p "$T/bin" || exit 1
 #     .../branches/<b>             branch.json, else {"protected": false}
 #     .../rules/branches/<b>       rules.list (one rule per line)
 #                                  each answers <key>.fail instead (its text on
-#                                  stderr, exit 1) when the case has one
+#                                  stderr, exit 1) when the case has one; with
+#                                  <key>.fails holding N as well, only the
+#                                  first N calls of that key fail, and the
+#                                  calls after answer
 # Every call is logged to $FIX/gh.log, one line each.
 cat > "$T/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -109,7 +112,15 @@ out() { if [ -n "$jqf" ]; then jq -r "$jqf"; else cat; fi; }
 serve() { # serve <key> <jq builder> <list file>...
     local key="$1" f="$2"
     shift 2
-    if [ -f "$FIX/$key.fail" ]; then cat "$FIX/$key.fail" >&2; exit 1; fi
+    if [ -f "$FIX/$key.fail" ]; then
+        if [ -f "$FIX/$key.fails" ]; then
+            n=$(( $(cat "$FIX/$key.calls" 2>/dev/null || echo 0) + 1 ))
+            echo "$n" > "$FIX/$key.calls"
+            if [ "$n" -le "$(cat "$FIX/$key.fails")" ]; then cat "$FIX/$key.fail" >&2; exit 1; fi
+        else
+            cat "$FIX/$key.fail" >&2; exit 1
+        fi
+    fi
     cat "$@" 2>/dev/null | jq -s "$f"
 }
 case "$1 ${2:-}" in
@@ -242,9 +253,9 @@ green() {
 # ---------------------------------------------------------------------------
 
 # pc [args...]: the script in the repository, with the stubs on PATH. Sets GOT,
-# OUT and ERR.
+# OUT and ERR. A retried read waits for nothing (GH_RETRY_DELAYS="0 0 0").
 pc() {
-    (cd "$REPO" && env PATH="$T/bin:$PATH" GH_FIXTURE="$FIX" "$SCRIPT" "$@") >"$T/out" 2>"$T/err"
+    (cd "$REPO" && env PATH="$T/bin:$PATH" GH_FIXTURE="$FIX" GH_RETRY_DELAYS="0 0 0" "$SCRIPT" "$@") >"$T/out" 2>"$T/err"
     GOT=$?
     OUT=$(cat "$T/out")
     ERR=$(cat "$T/err")
@@ -388,7 +399,8 @@ eq_green=$(green_by_gate)
 if grep -q -- '--hostname github.com' "$FIX/gh.log" && ! grep 'api ' "$FIX/gh.log" | grep -qv -- '--method GET'; then
     pass "refused: every fallback read is a GET on the pull request's host"
 else fail "refused: reads were $(cat "$FIX/gh.log")"; fi
-if grep -q 'filter=all' "$FIX/gh.log"; then fail "refused: jobs read every attempt"; else pass "refused: jobs are the latest attempt's (no filter=all)"; fi
+if grep 'actions/runs/100/jobs' "$FIX/gh.log" | grep -q 'filter=all'; then pass "shirabe#2524: refused: jobs are listed with filter=all, every attempt"
+else fail "shirabe#2524: refused: jobs are listed with filter=all, every attempt: $(cat "$FIX/gh.log")"; fi
 if grep -q "actions/runs?head_sha=$H" "$FIX/gh.log"; then pass "refused: runs are read by the head sha"
 else fail "refused: runs not read by head sha: $(cat "$FIX/gh.log")"; fi
 
@@ -674,6 +686,59 @@ for key in runs jobs-100 status branch rules; do
     expect_exit "refused: a failed $key read fails the read" 1
     expect_out "refused: a failed $key read prints no list" ""
 done
+
+# The jobs listing is retried on a 5xx, never on a 4xx (shirabe#2524).
+fixture; refuse; green
+echo "gh: Server Error (HTTP 502)" > "$FIX/jobs-100.fail"
+echo 2 > "$FIX/jobs-100.fails"
+pc 7 --json name,bucket
+expect_exit "shirabe#2524: refused: a jobs listing that fails twice with HTTP 502, then answers, reads" 0
+if [ "$(calls 'actions/runs/100/jobs')" = 3 ]; then pass "shirabe#2524: refused: the jobs listing is read a third time after two HTTP 502s"
+else fail "shirabe#2524: refused: the jobs listing was read $(calls 'actions/runs/100/jobs') times, not 3: $(cat "$FIX/gh.log")"; fi
+expect_list "shirabe#2524: refused: and the third answer's jobs are listed green" \
+    'length == 4 and all(.[]; .bucket == "pass") and any(.[]; .name == "test")'
+
+fixture; refuse; green
+echo "gh: Server Error (HTTP 502)" > "$FIX/jobs-100.fail"
+pc 7 --json name,bucket
+expect_exit "shirabe#2524: refused: a jobs listing that fails with HTTP 502 on every try fails the read" 1
+if [ "$(calls 'actions/runs/100/jobs')" = 4 ]; then pass "shirabe#2524: refused: the jobs listing is tried four times before it fails"
+else fail "shirabe#2524: refused: the jobs listing was read $(calls 'actions/runs/100/jobs') times, not 4: $(cat "$FIX/gh.log")"; fi
+expect_stderr "shirabe#2524: refused: and says it could not read the jobs" "could not read repos/$R/actions/runs/100/jobs"
+expect_stderr "shirabe#2524: refused: with gh's reason" "HTTP 502"
+expect_out "shirabe#2524: refused: a listing that fails on every try prints no list" ""
+
+fixture; refuse; green
+echo "gh: Not Found (HTTP 404)" > "$FIX/jobs-100.fail"
+pc 7 --json name,bucket
+expect_exit "shirabe#2524: refused: a jobs listing that answers HTTP 404 fails the read" 1
+if [ "$(calls 'actions/runs/100/jobs')" = 1 ]; then pass "shirabe#2524: refused: a jobs listing that answers HTTP 404 is never retried"
+else fail "shirabe#2524: refused: a 404 jobs listing was read $(calls 'actions/runs/100/jobs') times, not 1: $(cat "$FIX/gh.log")"; fi
+expect_stderr "shirabe#2524: refused: and says it could not read the jobs (404)" "could not read repos/$R/actions/runs/100/jobs"
+
+# A re-run listed with filter=all: attempt 1's job failed, attempt 2's job of
+# the same name passed. Each name is judged by its latest attempt.
+fixture; refuse
+run_ 100 CI completed success
+jq -c '.run_attempt = 2' "$FIX/runs.list" > "$FIX/runs.new" && mv "$FIX/runs.new" "$FIX/runs.list"
+job_ 100 1001 test completed failure
+job_ 100 1011 test completed success
+jq -c 'if .id == 1011 then .run_attempt = 2 else . end' "$FIX/jobs-100.list" > "$FIX/jobs.new" && mv "$FIX/jobs.new" "$FIX/jobs-100.list"
+pc 7 --json name,bucket
+expect_exit "shirabe#2524: refused: a re-run listed with its earlier attempt reads" 0
+expect_list "shirabe#2524: refused: a job is judged by its latest attempt, not the earlier failure" \
+    '([.[] | select(.name == "test")] | length) == 1 and all(.[]; .bucket == "pass")'
+[ "$(green_by_gate)" = true ] && pass "shirabe#2524: refused: a re-run that passed reads green at the gate" \
+    || fail "shirabe#2524: refused: a re-run that passed read [$(green_by_gate)]: $OUT"
+
+# Two jobs of one name in the same attempt (a matrix without names) are both kept.
+fixture; refuse
+run_ 100 CI completed failure
+job_ 100 1001 test completed success
+job_ 100 1002 test completed failure
+pc 7 --json name,bucket
+expect_list "shirabe#2524: refused: two same-named jobs of one attempt are both kept" \
+    '([.[] | select(.name == "test")] | length) == 2 and any(.[]; .name == "test" and .bucket == "fail")'
 
 fixture; refuse; green
 echo "gh: Resource not accessible by personal access token (HTTP 403)" > "$FIX/status.fail"

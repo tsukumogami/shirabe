@@ -69,7 +69,7 @@ shirabe	question pass-up	--in,--ground,--attempt,--to	always
 shirabe	question pending	--in	always
 shirabe	question render	--in	always
 shirabe	question answer	--in	always
-shirabe	question settle	--in,--chosen,--reason,--basis,--owner-note	always
+shirabe	question settle	--in,--chosen,--reason,--basis,--owner-note,--moot	always
 shirabe	question seen	--in	always
 # The scripts read a question's state, content and attempts from koto
 # (state-decision.sh, decision-next.sh, decision-render.sh,
@@ -197,3 +197,4 @@ koto	session flush	-	mode:carry
 #not-a-call-site	skills/coordinate/scripts/testdata/takeover-flags.sh	koto	--help	a test fixture the engine suites source; the skill never runs it
 # state-handover.sh's `head -n 1` reads shirabe's error text; it passes shirabe no -n.
 #not-a-call-site	skills/coordinate/scripts/state-handover.sh	shirabe	-n	head -n 1 on shirabe question pending's stderr, not a shirabe flag
+#not-a-call-site	skills/coordinate/scripts/teardown-questions.sh	koto	-r	read -r in the loop over koto decisions open output, not a koto flag

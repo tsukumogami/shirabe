@@ -16,6 +16,11 @@
 #                         directory at all. Matching folds case: the path and
 #                         every glob are lowercased first, so globs here are
 #                         written in lower case.
+#   fallback <class>      a path no `class` line matches is in <class>. At
+#                         most one; no `class` line may use its name, and a
+#                         rule or cap may name it like any class. `facts`
+#                         lists it last in `classes`. With no fallback, such a
+#                         path is in no class and is `unclassified`.
 #   rule <level> <fact>   the floor is at least <level> when <fact> holds.
 #                         <level> is light, standard or full. <fact> is one of
 #                           class:<name>       a changed path is in the class
@@ -34,11 +39,12 @@
 #                                              harness file (red_first.json)
 #                                              changed after the red
 #                           criteria_changed   the acceptance criteria changed
-#                           unclassified       a changed path is in no class,
-#                                              or a change has no meaningful
-#                                              line count: a binary file, a
-#                                              rename or copy, a mode or type
-#                                              change, a submodule bump
+#                           unclassified       a changed path is in no class
+#                                              (never, with a fallback), or a
+#                                              change has no meaningful line
+#                                              count: a binary file, a rename
+#                                              or copy, a mode or type change,
+#                                              a submodule bump, a symlink
 #   cap <level> lines<=N files<=M classes=<a,b,...>
 #                         lowers a `standard` floor to <level>, which must be
 #                         `light`, when no `full` rule fired, neither
@@ -53,25 +59,45 @@
 # The floor is the highest level any rule yields, `light` when none fires,
 # lowered by a cap that applies. A path can be in several classes and every
 # one counts, so `docs` (which no rule names) only keeps a path out of
-# `unclassified`: README.md alone stays `light`, SKILL.md is `instruction` as
-# well and floors at `standard`, and an unclassified source file floors at
-# `standard`. `light` is reachable when every changed path is documentation or
-# in a class with no rule, or when the cap applies.
+# `other`: README.md alone stays `light`, SKILL.md is `instruction` as well
+# and floors at `standard`, and a source file no class names is `other` and
+# floors at `standard` unless the cap lowers it.
 # review-level.sh refuses (exit 64) a file with an unknown record type, level,
-# fact or cap term, a rule or cap naming a class no `class` line defines, or a
-# cap that lists `manifest` or lowers to anything but `light`.
+# fact or cap term, a rule or cap naming a class no `class` line defines, a
+# second `fallback` or a `class` line using the fallback's name, or a cap that
+# lists `manifest` or lowers to anything but `light`.
 #
 # A repository adds its own rules in .claude/shirabe-extensions/review-level-rules.tsv,
 # read at the default-branch tip and appended after this file. That file can
 # only tighten: classes, `rule standard` and `rule full` lines, `carry lines
-# <n>` and `light off`. `review-level.sh rules --check <file>` validates it.
+# <n>` and `light off`, which stops light review there. It can't add a `cap`,
+# a `rule light` or a `fallback`. `review-level.sh rules --check <file>`
+# validates it. shirabe's own `engine` class, the scripts its templates run,
+# lives in shirabe's copy of that file.
 
-class	ci	.github/workflows/**
-class	ci	.github/actions/**
+# A path no class line below names: the code that runs in a repository with
+# no rules of its own, which floors at `standard` and which the cap admits.
+fallback	other
+
+# CI and the build and release entry points: what builds and ships the
+# code, and what a workflow calls.
+class	ci	.github/**
+class	ci	.gitlab-ci.yml
+class	ci	.circleci/**
+class	ci	.buildkite/**
+class	ci	**/jenkinsfile
+class	ci	azure-pipelines.yml
+class	ci	bitbucket-pipelines.yml
+class	ci	.travis.yml
+class	ci	**/makefile
+class	ci	**/*.mk
+class	ci	**/justfile
+class	ci	**/release*
+class	ci	**/deploy*
+class	ci	**/publish*
 
 class	security	install.sh
 class	security	skills/work-on/references/review-level-rules.tsv
-class	security	.claude/shirabe-extensions/review-level-rules.tsv
 class	security	**/hooks/**
 class	security	.claude/**
 class	security	**/settings*.json
@@ -79,164 +105,37 @@ class	security	*credential*
 class	security	*secret*
 class	security	*token*
 class	security	*password*
-class	security	**/.env
-class	security	**/.env.*
 class	security	*.pem
+class	security	**/codeowners
+class	security	.claude/shirabe-extensions/review-level-rules.tsv
+# Git hook directories **/hooks/** doesn't reach.
+class	security	.githooks/**
+class	security	.husky/**
+# Authentication and authorization: `auth` as a directory or as a word
+# set off by `_`, `-` or `.`, so `author` and `authority` match none.
+class	security	**/auth/**
+class	security	**/authn/**
+class	security	**/authz/**
+class	security	**/auth.*
+class	security	**/auth[_-]*
+class	security	**/*[_-]auth.*
+class	security	**/*[_-]auth[_-]*
+class	security	**/authn*
+class	security	**/authz*
+class	security	**/*oauth*
+class	security	**/permission*
+# Credential-shaped files.
+class	security	**/*.key
+class	security	**/.env*
 
 # koto templates hold the gates and the routing: the template itself, its
 # diagram, and the decider fixtures beside it. A template's compatibility
-# file (`<template>.compat.json`) is in `manifest` below, not here: what it
-# records a digest of is in `engine`, so a change to those scripts floors at
-# `full` on its own, and the file alone floors at `standard`.
+# file (`<template>.compat.json`) is in `manifest` below, not here: the file
+# alone floors at `standard`, and in shirabe the scripts it records a digest
+# of are in the local `engine` class, so a change to them floors at `full` on
+# its own.
 class	template	**/koto-templates/*.md
 class	template	**/koto-templates/*.jsonl
-# The text every /execute step agent is handed: a change to it changes what
-# every later step agent does, as a template change would.
-class	template	skills/execute/references/step-agent-handoff.md
-
-# The scripts the templates run as gates or default_actions, and the scripts
-# that open sessions on them. review-level_test.sh fails when a template's
-# gate or default_action command names a script no `engine` line covers.
-class	engine	**/*-open.sh
-# Libraries the red-first gates read through: a change to which header a
-# fix label comes from, or to what counts as an edited test, changes what
-# those gates decide.
-class	engine	scripts/lib/claude-md-header.sh
-class	engine	scripts/lib/test-classify.sh
-class	engine	scripts/plan-mode.sh
-class	engine	scripts/skill-session.sh
-class	engine	skills/coordinate/scripts/board-record.sh
-class	engine	skills/coordinate/scripts/closeout-read.sh
-class	engine	skills/coordinate/scripts/coord-verdict.sh
-class	engine	skills/coordinate/scripts/cut-capture.sh
-class	engine	skills/coordinate/scripts/decision-next.sh
-class	engine	skills/coordinate/scripts/decision-render.sh
-class	engine	skills/coordinate/scripts/deferral-check.sh
-class	engine	skills/coordinate/scripts/holding-recorded.sh
-class	engine	skills/coordinate/scripts/land-check.sh
-class	engine	skills/coordinate/scripts/merge-confirm.sh
-class	engine	skills/coordinate/scripts/merged-facts.sh
-class	engine	skills/coordinate/scripts/need-check.sh
-class	engine	skills/coordinate/scripts/pick-facts.sh
-class	engine	skills/coordinate/scripts/posture-read.sh
-class	engine	skills/coordinate/scripts/predecessor-handoff.sh
-class	engine	skills/coordinate/scripts/quiet-check.sh
-class	engine	skills/coordinate/scripts/rebrief-record.sh
-class	engine	skills/coordinate/scripts/reconcile-pass.sh
-class	engine	skills/coordinate/scripts/reconcile-report-get.sh
-class	engine	skills/coordinate/scripts/state-confirm.sh
-class	engine	skills/coordinate/scripts/state-find.sh
-class	engine	skills/coordinate/scripts/state-handover.sh
-class	engine	skills/coordinate/scripts/state-stored-set.sh
-class	engine	skills/coordinate/scripts/standing-provenance.sh
-class	engine	skills/coordinate/scripts/report-facts.sh
-class	engine	skills/coordinate/scripts/report-pr.sh
-class	engine	skills/coordinate/scripts/report-questions.sh
-class	engine	skills/coordinate/scripts/report-source.sh
-class	engine	skills/coordinate/scripts/start-check.sh
-class	engine	skills/coordinate/scripts/teardown-handoff.sh
-class	engine	skills/coordinate/scripts/teardown-inventory.sh
-class	engine	skills/coordinate/scripts/teardown-pass.sh
-class	engine	skills/coordinate/scripts/teardown-verdict.sh
-class	engine	skills/coordinate/scripts/wait-target.sh
-class	engine	skills/deliver/scripts/deliver-absent.sh
-class	engine	skills/deliver/scripts/deliver-execute-leg.sh
-class	engine	skills/deliver/scripts/deliver-open-request.sh
-class	engine	skills/deliver/scripts/deliver-probe.sh
-class	engine	skills/execute/scripts/ci-fix-tests.sh
-class	engine	skills/execute/scripts/drift-facts.sh
-class	engine	skills/execute/scripts/owned-pr.sh
-class	engine	skills/execute/scripts/park-lib.sh
-class	engine	skills/execute/scripts/park.sh
-class	engine	skills/execute/scripts/parked-state.sh
-class	engine	skills/execute/scripts/record-coordination-verdict.sh
-class	engine	skills/execute/scripts/record-merge-verdict.sh
-class	engine	skills/execute/scripts/record-settled-branch.sh
-class	engine	skills/execute/scripts/record-write-set.sh
-class	engine	skills/execute/scripts/run-id.sh
-class	engine	skills/execute/scripts/shared-deferral-record.sh
-class	engine	skills/execute/scripts/shared-rerun-record.sh
-class	engine	skills/execute/scripts/step-group.sh
-class	engine	skills/execute/scripts/worktree-isolation.sh
-class	engine	skills/scope/scripts/check-hop-document.sh
-class	engine	skills/scope/scripts/check-plan-filing.sh
-class	engine	skills/scope/scripts/check-plan-mode.sh
-class	engine	skills/scope/scripts/hop-complete.sh
-class	engine	skills/scope/scripts/publish-scoping-pr.sh
-class	engine	skills/scope/scripts/record-executed-report.sh
-class	engine	skills/scope/scripts/record-scope-exit.sh
-class	engine	skills/scope/scripts/resume-probe.sh
-class	engine	skills/scope/scripts/run-intake.sh
-class	engine	skills/work-on/scripts/check-branch-output.sh
-class	engine	skills/work-on/scripts/check-closing-keyword.sh
-class	engine	skills/work-on/scripts/check-pr-output.sh
-class	engine	skills/work-on/scripts/check-pre-pr-referents.sh
-class	engine	skills/work-on/scripts/check-staleness.sh
-class	engine	skills/work-on/scripts/check-verification.sh
-class	engine	skills/work-on/scripts/ci-cancel-after-merge.sh
-class	engine	skills/work-on/scripts/ci-relevant.sh
-class	engine	skills/work-on/scripts/ci-none-declared.sh
-class	engine	skills/work-on/scripts/decide-first-gate.sh
-class	engine	skills/work-on/scripts/decision-reasons.sh
-class	engine	skills/work-on/scripts/find-anchor-plan.sh
-class	engine	skills/work-on/scripts/fix-kind.sh
-class	engine	skills/work-on/scripts/has-commits.sh
-class	engine	skills/work-on/scripts/issue-type-route.sh
-class	engine	skills/work-on/scripts/offload-canary.sh
-class	engine	skills/work-on/scripts/panel-retry-budget.sh
-class	engine	skills/work-on/scripts/panel-scope.sh
-class	engine	skills/work-on/scripts/pr-checks.sh
-class	engine	skills/work-on/scripts/probe.sh
-class	engine	skills/work-on/scripts/record-changed-paths.sh
-class	engine	skills/work-on/scripts/red-first.sh
-class	engine	skills/work-on/scripts/review-level.sh
-class	engine	skills/work-on/scripts/run-verification.sh
-class	engine	skills/work-on/scripts/session-role.sh
-class	engine	skills/work-on/scripts/step-detail-check.sh
-class	engine	skills/work-on/scripts/test-change.sh
-class	engine	skills/work-on/scripts/verification-route.sh
-# Files a template's gate digest covers (its compatibility file's
-# gate_scripts): what the gates and actions reach through $HERE, and the
-# repository-root files those reach through $HERE/../../../.
-# review-level-rules_engine_test.sh fails when one of them is missing here.
-class	engine	scripts/emit-event.sh
-class	engine	scripts/lib/squash-message.sh
-class	engine	scripts/pr-workflow-content.sh
-class	engine	skills/coordinate/scripts/archive-common.sh
-class	engine	skills/coordinate/scripts/board-lib.sh
-class	engine	skills/coordinate/scripts/board-verdict.sh
-class	engine	skills/coordinate/scripts/coord-log.sh
-class	engine	skills/coordinate/scripts/coordinate-report.sh
-class	engine	skills/coordinate/scripts/cut-breakdown.jq
-class	engine	skills/coordinate/scripts/cut-classes.tsv
-class	engine	skills/coordinate/scripts/dispatch-common.sh
-class	engine	skills/coordinate/scripts/dispatch-worker.sh
-class	engine	skills/coordinate/scripts/github-refs.sh
-class	engine	skills/coordinate/scripts/inventory-common.sh
-class	engine	skills/coordinate/scripts/milestone.sh
-class	engine	skills/coordinate/scripts/panel-evidence.sh
-class	engine	skills/coordinate/scripts/pause-read.sh
-class	engine	skills/coordinate/scripts/phrasing-lib.sh
-class	engine	skills/coordinate/scripts/reconcile-check.sh
-class	engine	skills/coordinate/scripts/reconcile-deps.sh
-class	engine	skills/coordinate/scripts/reconcile-legs.sh
-class	engine	skills/coordinate/scripts/reconcile-read.sh
-class	engine	skills/coordinate/scripts/reconcile-report.sh
-class	engine	skills/coordinate/scripts/reconcile-settle.sh
-class	engine	skills/coordinate/scripts/render-brief.sh
-class	engine	skills/coordinate/scripts/state-common.sh
-class	engine	skills/coordinate/scripts/state-decision.sh
-class	engine	skills/coordinate/scripts/state-entry.sh
-class	engine	skills/coordinate/scripts/state-holding.sh
-class	engine	skills/coordinate/scripts/state-read.sh
-class	engine	skills/coordinate/scripts/state-write-core.sh
-class	engine	skills/coordinate/scripts/state-write.sh
-class	engine	skills/coordinate/scripts/template-fingerprint.jq
-class	engine	skills/coordinate/scripts/template-fingerprint.sh
-class	engine	skills/coordinate/scripts/unit-cost.sh
-class	engine	skills/coordinate/scripts/reconcile-owe.sh
-class	engine	skills/coordinate/scripts/roadmap-status.sh
-class	engine	skills/coordinate/scripts/owed-answer.sh
 
 # Text an agent follows as instructions.
 class	instruction	**/skill.md
@@ -271,6 +170,14 @@ class	manifest	**/poetry.lock
 class	manifest	**/gemfile
 class	manifest	**/gemfile.lock
 class	manifest	**/koto-templates/*.compat.json
+class	manifest	.claude-plugin/*.json
+class	manifest	**/rust-toolchain.toml
+class	manifest	**/rust-toolchain
+class	manifest	**/dockerfile
+class	manifest	**/dockerfile.*
+class	manifest	**/*.tf
+class	manifest	**/migrations/**
+class	manifest	**/check-skill.tsv
 
 # Documentation: no rule names it, so a path here and in no other class
 # leaves the floor at `light`. requirements*.txt matches `*.txt` too, and the
@@ -283,7 +190,6 @@ class	docs	**/license
 rule	full	class:ci
 rule	full	class:security
 rule	full	class:template
-rule	full	class:engine
 rule	full	lines>400
 rule	full	files>12
 # A fix's own reproducing test rewritten after its red is where a test is
@@ -296,12 +202,14 @@ rule	standard	class:instruction
 rule	standard	class:executable
 rule	standard	class:test
 rule	standard	class:manifest
+rule	standard	class:other
 rule	standard	unclassified
 rule	standard	criteria_changed
 rule	standard	lines>40
 
-# The light cap, first step: a small change to documentation and tests takes
-# the one light seat (references/review-levels.md, "The light cap"). Widening
-# the classes is a change to this file, which floors at `full`, and is judged
-# by the copy a run stored at init.
-cap	light	lines<=200	files<=5	classes=docs,test
+# The light cap: a small change to documentation, tests, scripts and code no
+# class names takes the one light seat (references/review-levels.md, "The
+# light cap"). `instruction` and `manifest` stay out. Widening or
+# narrowing it is a change to this file, which floors at `full`, and is
+# judged by the copy a run stored at init.
+cap	light	lines<=200	files<=5	classes=docs,test,executable,other

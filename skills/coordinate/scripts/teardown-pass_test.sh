@@ -29,6 +29,13 @@
 # linked pull request leaves the pass done (credit never gates); and a
 # capture whose credit reads hang still ends inside TEARDOWN_CAPTURE_SECS.
 #
+# And the worker's open questions, through stand-ins for koto's open read and
+# shirabe's withdraw: two the worker raised (one waiting on a session, one on
+# a person) are each withdrawn in it, the reason naming the retirement, before
+# niwa destroy, and the pass is done; one koto won't withdraw refuses the pass
+# at `questions`, naming it and the waiting session's moot close, with no
+# destroy; an open read that fails refuses with nothing withdrawn.
+#
 # And the remove step after niwa destroy took the job itself: `claude rm`
 # printing No job matching for a job with no directory and no row ends the
 # pass done, RESULT saying destroy already removed it; the same rm while the
@@ -258,6 +265,29 @@ case "$1" in
     *) exit 64 ;;
 esac
 EOF
+# koto answers the question step's open reads: $ST/open.<session>.json when a
+# case wrote one, else no open question. Anything else fails as before.
+cat >"$B2/koto" <<'EOF'
+#!/usr/bin/env bash
+echo "koto $*" >>"$ST/log"
+case "$1 $2 $3" in
+    "decisions open --at")
+        [ -f "$ST/open-fails" ] && { echo '{"error":{"code":"read_deadline"}}'; exit 4; }
+        if [ -f "$ST/open.$4.json" ]; then cat "$ST/open.$4.json"; else echo '{"at":"'"$4"'","questions":[],"v":1}'; fi ;;
+    *) exit 97 ;;
+esac
+EOF
+# shirabe withdraws unless $ST/withdraw-refused names the identity.
+cat >"$B2/shirabe" <<'EOF'
+#!/usr/bin/env bash
+echo "shirabe $*" >>"$ST/log"
+[ "$1 $2" = "question withdraw" ] || exit 97
+if [ -f "$ST/withdraw-refused" ] && grep -qxF -- "$3" "$ST/withdraw-refused"; then
+    echo '{"error":{"code":"session_superseded"}}'; exit 4
+fi
+echo '{"outcome":"withdrawn"}'
+EOF
+cp "$HERE/teardown-questions.sh" "$P2/"
 chmod +x "$P2"/*.sh "$B2"/*
 # The event helper's stand-in, where the repository keeps it relative to the
 # pass: each call's arguments, one per line and then `--`, appended to
@@ -576,6 +606,48 @@ else
     case "$(cat "$ARCHD/RESULT" 2>&1)" in "refused at preserve: "*) ok "  ... RESULT says refused" ;; *) bad "  ... RESULT says refused" "$(cat "$ARCHD/RESULT" 2>&1)" ;; esac
     [ -z "$(line_of 'niwa destroy')" ] && [ -z "$(line_of 'claude rm')" ] && ok "  ... and no niwa destroy or claude rm runs" || bad "  ... and no niwa destroy or claude rm runs" "$(cat "$ST/log")"
 fi
+
+echo "== the worker's open questions =="
+# open_q <session> <identity>...: the session's open read lists each
+# identity as raised by issue_7, the first waiting on the coordinator and any
+# other on person:owner.
+open_q() {
+    local s=$1
+    shift
+    printf '%s\n' "$@" | jq -R . | jq -sc --arg s "$s" '{at: $s, v: 1, questions: [to_entries[] | {identity: .value, session: "issue_7", relation: "raised",
+        addressee: (if .key == 0 then {kind: "session", name: "coord"} else {kind: "person", handle: "owner"} end)}]}' >"$ST/open.$s.json"
+}
+setup_run
+open_q issue_7 aaaa/000000000002 aaaa/000000000004
+run_pass
+[ "$RC" = 0 ] && [ "$RES" = done ] && ok "a worker with two open questions: the pass is done" || bad "a worker with two open questions: the pass is done" "exit $RC: $OUT $ERR"
+W1=$(line_of 'shirabe question withdraw aaaa/000000000002 --in issue_7 --reason the unit w5 was retired at teardown')
+W2=$(line_of 'shirabe question withdraw aaaa/000000000004 --in issue_7 --reason the unit w5 was retired at teardown')
+DESTROY=$(line_of 'niwa destroy --force tsuku+w5')
+[ -n "$W1" ] && [ -n "$W2" ] && [ -n "$DESTROY" ] && [ "$W2" -lt "$DESTROY" ] \
+    && ok "  ... each is withdrawn in its raiser, the reason naming the retirement, before niwa destroy" \
+    || bad "  ... each is withdrawn in its raiser, the reason naming the retirement, before niwa destroy" "$(cat "$ST/log")"
+case "$OUT" in *"teardown-pass: withdrew aaaa/000000000002 in issue_7"*"teardown-pass: withdrew aaaa/000000000004 in issue_7"*) ok "  ... and the pass says so" ;;
+    *) bad "  ... and the pass says so" "$OUT" ;; esac
+
+setup_run
+open_q issue_7 aaaa/000000000002 aaaa/000000000004
+printf 'aaaa/000000000002\n' >"$ST/withdraw-refused"
+run_pass
+[ "$RC" = 1 ] && ok "a question koto won't withdraw refuses the pass, exit 1" || bad "a question koto won't withdraw refuses the pass, exit 1" "exit $RC: $OUT"
+case "$LAST" in "teardown-pass: refused: a question of the unit is still open: 1 open question(s) left: aaaa/000000000002") ok "  ... naming it" ;;
+    *) bad "  ... naming it" "$LAST" ;; esac
+case "$OUT" in *"left aaaa/000000000002 waiting on session:coord: withdraw in issue_7 refused: session_superseded; coord can close it as moot on the person's ruling: shirabe question settle aaaa/000000000002 --in coord --moot"*) ok "  ... and the session's moot close" ;;
+    *) bad "  ... and the session's moot close" "$OUT" ;; esac
+case "$(cat "$ARCHD/RESULT" 2>&1)" in "refused at questions: "*) ok "  ... RESULT says refused at questions" ;; *) bad "  ... RESULT says refused at questions" "$(cat "$ARCHD/RESULT" 2>&1)" ;; esac
+[ -z "$(line_of 'niwa destroy')" ] && [ -z "$(line_of 'claude rm')" ] && ok "  ... and no niwa destroy or claude rm runs" || bad "  ... and no niwa destroy or claude rm runs" "$(cat "$ST/log")"
+
+setup_run
+: >"$ST/open-fails"
+run_pass
+[ "$RC" = 1 ] && case "$LAST" in "teardown-pass: refused: a question of the unit is still open: koto decisions open --at issue_7 failed: read_deadline"*) true ;; *) false ;; esac \
+    && ok "an open read that fails refuses the pass, naming the session" || bad "an open read that fails refuses the pass, naming the session" "exit $RC: $LAST"
+[ -z "$(line_of 'shirabe question withdraw')" ] && [ -z "$(line_of 'niwa destroy')" ] && ok "  ... with nothing withdrawn or destroyed" || bad "  ... with nothing withdrawn or destroyed" "$(cat "$ST/log")"
 
 echo "== credit reads that hang =="
 setup_run

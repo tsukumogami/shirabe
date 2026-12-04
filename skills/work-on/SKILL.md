@@ -1043,17 +1043,19 @@ step. Write it on landing at `analysis`, after the tick that leaves
 suite, on CI and on a person. The note on landing at `analysis` comes before
 any code: it names the issue and the branch, says the context and baseline are
 stored and nothing is committed yet, and gives the analysis as the next step.
-At every checkpoint, put a few plain lines in `note.md` in the run's scratch
-directory: the state, the next step, and any words from the person you're
-holding to. Never a token or a secret. Then, from the run's worktree:
+At every checkpoint, write a few plain lines to `note.md` in the run's scratch
+directory with the Write tool, not a shell heredoc or an `echo` redirect: the
+state, the next step, and any words from the person you're holding to. Never a
+token or a secret. Then register it from the run's worktree, as a command of
+its own with nothing chained before or after it:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --koto-session <WF> \
   --skill "shirabe:work-on <its arguments> ${CLAUDE_PLUGIN_ROOT}/skills/work-on/SKILL.md" \
   --reasoning <scratch>/note.md
-rm <scratch>/note.md
 ```
 
+Once it has run, remove `<scratch>/note.md` as a separate step.
 Under `/execute`, pass its `--skill` line first, outermost first
 (`references/handoff-brief.md`). `note` also points the session's ledger entry
 at `<WF>`, so when one conversation drives two runs, the note written last
@@ -1081,12 +1083,14 @@ whether tests or acceptance criteria changed), within the coordinator's bound,
 and routes on it in the same tick, without stopping:
 
 - `light` — one panel, `light_review`, of one reviewer seat. A small change
-  to documentation and tests (at most 200 lines and 5 files, nothing in another
-  class) reaches it through the light cap. The seat can return `escalate`:
+  to documentation, tests, scripts or files in no named class (at most 200
+  lines and 5 files, nothing in another class) reaches it through the light
+  cap. The seat can return `escalate`:
   raise with `scripts/review-level.sh raise <session> standard --reason
   escalate`, then submit `light_outcome: escalate`, and the run goes back to
-  the level check and on to scrutiny. About one run in ten is audited
-  (`review-level.sh audit`): its passed light panel goes on to `scrutiny`,
+  the level check and on to scrutiny. About one light run in five is audited
+  (`review-level.sh audit`, keyed on the session name and the `rules_commit`
+  `init` recorded): its passed light panel goes on to `scrutiny`,
   `review` and `qa_validation`, and a blocking finding they raise is recorded
   as a miss.
 - `standard` — `scrutiny` then `review`, no QA.

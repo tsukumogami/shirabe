@@ -2058,10 +2058,11 @@ states:
     # back to review_level_check, whose set-from-facts keeps the raise, so the
     # next panel is scrutiny. Routing on the gate rather than REVIEW_LEVEL
     # matters: the raise rebinds the variable, which koto shows only from the
-    # next tick. audited (review-level.sh audit: 0 when the session name's
-    # SHA-256 is 0 mod 10) sends a passed light panel on to scrutiny, review
-    # and qa_validation, as a full run would, so a tenth of light runs are
-    # checked by the panels they skipped; review sends a light run to QA.
+    # next tick. audited (review-level.sh audit: 0 when the SHA-256 of the
+    # session name, a newline and the bound's rules_commit is 0 mod 5) sends
+    # a passed light panel on to scrutiny, review and qa_validation, as a full
+    # run would, so one light run in five is checked by the panels it
+    # skipped; review sends a light run to QA.
     # The audited routes carry the same gates as the unaudited ones, so the
     # light seat's own pass is still what lets the run out of this state.
     default_action:
@@ -2123,6 +2124,8 @@ states:
           exit_code: 1
           error: ""
       # 0 for an audited session, 1 otherwise; the same answer on every tick.
+      # One in five, keyed on the session name and the rules_commit init
+      # recorded; a missing or `none` rules_commit is audited.
       # An override takes the audited route, the more thorough one.
       audited:
         type: command
@@ -5396,7 +5399,7 @@ Read `light_scope.json` and spawn only the decisions that aren't `keep`, as at s
 
 The `level_unchanged` gate holds both passing routes, the carried one included, when `REVIEW_LEVEL` no longer matches the level ledger's last level (`light`): the variable was changed by hand after the review-level check. Put it back with `"{{PLUGIN_ROOT}}/skills/work-on/scripts/review-level.sh" set "{{SESSION_NAME}}" light` and tick again. A level change goes through `set`, which records it in the ledger; a hand rebind never moves the run.
 
-Submit nothing when the seat passes. The run goes to `verification`, unless it is audited: the `audited` gate (`review-level.sh audit`, exit 0 for about one session name in ten, always the same for a name) sends a passed audited run on to `scrutiny`, `review` and `qa_validation`, as a `full` run would. Run those panels as their directives say. When their verdicts are recorded, `panel-scope.sh --record` records the audit's outcome as a koto decision (`miss` when a full-panel seat raised a blocking finding at a head this seat passed); you report nothing.
+Submit nothing when the seat passes. The run goes to `verification`, unless it is audited: the `audited` gate (`review-level.sh audit`, exit 0 for about one light run in five, keyed on the session name and the `rules_commit` `init` recorded, always the same for a session) sends a passed audited run on to `scrutiny`, `review` and `qa_validation`, as a `full` run would. Run those panels as their directives say. When their verdicts are recorded, `panel-scope.sh --record` records the audit's outcome as a koto decision (`miss` when a full-panel seat raised a blocking finding at a head this seat passed); you report nothing.
 
 When the seat returns `escalate` (it judged the change riskier than its level), record the raise first, then submit the outcome:
 

@@ -44,6 +44,7 @@ class	engine	skills/coordinate/scripts/start-check.sh
 class	engine	skills/coordinate/scripts/teardown-handoff.sh
 class	engine	skills/coordinate/scripts/teardown-inventory.sh
 class	engine	skills/coordinate/scripts/teardown-pass.sh
+class	engine	skills/coordinate/scripts/teardown-questions.sh
 class	engine	skills/coordinate/scripts/teardown-verdict.sh
 class	engine	skills/coordinate/scripts/wait-target.sh
 class	engine	skills/deliver/scripts/deliver-absent.sh

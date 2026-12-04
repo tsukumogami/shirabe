@@ -21,6 +21,8 @@
 #   - a --start that settles at once (a dirty tree) logs a `result` line;
 #   - a supervisor's result, from a detached run, logs a `result` line with
 #     each command's id, check and exit status, in the same file;
+#   - with the result line's append slowed by seconds, a reader that waits
+#     for result.json and then reads the log at once still finds the line;
 #   - a checkout with no github.com origin logs `repository: null`;
 #   - a plan log directory that is a file: --plan exits as before, says so on
 #     stderr, and the record still reaches koto.
@@ -182,6 +184,38 @@ eq "supervisor: its repository" acme/log "$(line "$LAST" .repository)"
 eq "supervisor: the commands it ran" '[{"id":"plain","exit_status":0}]' \
     "$(line "$LAST" '[.commands[] | {id, exit_status}] | tojson')"
 eq "supervisor: the log matches result.json" "$(jq -r .status "$RES")" "$(line "$LAST" .status)"
+
+echo "--- a slow append still lands before result.json"
+# A jq on PATH that sleeps before it builds a result line, so the append takes
+# seconds. A reader that waits for result.json and then reads the log at once
+# must still find the result line: write_result appends before it moves the
+# file into place.
+REAL_JQ=$(command -v jq)
+mkdir -p "$WORKDIR/slowbin"
+cat > "$WORKDIR/slowbin/jq" <<EOF
+#!/bin/sh
+prev=
+for a in "\$@"; do
+    if [ "\$prev" = kind ] && [ "\$a" = result ]; then sleep 2; break; fi
+    prev=\$a
+done
+exec "$REAL_JQ" "\$@"
+EOF
+chmod +x "$WORKDIR/slowbin/jq"
+change top.txt
+PATH="$WORKDIR/slowbin:$PATH" "$RV" --plan --session s-slow >/dev/null 2>&1
+PATH="$WORKDIR/slowbin:$PATH" "$RV" --start --session s-slow >/dev/null 2>&1
+RES=$("$RV" --locate --session s-slow | sed -n 3p)
+k=0
+while [ -n "$RES" ] && [ ! -f "$RES" ] && [ "$k" -lt 150 ]; do
+    sleep 0.2
+    k=$((k + 1))
+done
+[ -f "$RES" ] && pass "slow append: the run finished" || fail "slow append: no result at [$RES]"
+LAST=$(lines)
+eq "slow append: the last line is a result" result "$(line "$LAST" .kind)"
+eq "slow append: it is this session's" s-slow "$(line "$LAST" .session)"
+eq "slow append: the log matches result.json" "$(jq -r .status "$RES")" "$(line "$LAST" .status)"
 
 echo "--- no github.com origin"
 mkdir -p "$WORKDIR/elsewhere"
