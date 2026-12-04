@@ -1710,7 +1710,9 @@ fn read_standings(g: &mut Gathered, deadline: Instant) {
     let mut cache = BTreeMap::new();
     for e in g.entries.values_mut() {
         let addressee = recipient_string(e.q.get("addressee").unwrap_or(&Value::Null));
-        let Some(a) = addressee.as_str() else { continue };
+        let Some(a) = addressee.as_str() else {
+            continue;
+        };
         match koto::by(deadline, || addressee_standing(a, &mut cache)) {
             Ok(s) => e.standing = s.map_or(Value::Null, Value::from),
             Err(r) if r.timed_out() => break,

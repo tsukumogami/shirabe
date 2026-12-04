@@ -669,7 +669,12 @@ fn raise_to_a_session_koto_holds_records_it() {
 #[test]
 fn pending_marks_a_question_waiting_on_a_closed_anchor_as_stopped() {
     let s = Standin::new();
-    for (id, label) in [("000000000001", "a"), ("000000000002", "b"), ("000000000003", "c"), ("000000000004", "d")] {
+    for (id, label) in [
+        ("000000000001", "a"),
+        ("000000000002", "b"),
+        ("000000000003", "c"),
+        ("000000000004", "d"),
+    ] {
         s.write(
             &format!("history/sid-x_{id}"),
             format!(r#"{{"v":1,"raiser":{{"name":"x","id":"sid-x"}},"question":{{"id":"{id}","label":"{label}"}},"open":true,"answer":null,"entries":[]}}"#),
@@ -677,11 +682,25 @@ fn pending_marks_a_question_waiting_on_a_closed_anchor_as_stopped() {
     }
     // anchor-gone has closed; anchor-up has not; ghost is held by nobody;
     // done is a koto session at its terminal state.
-    s.write("origin/anchor-gone-closed", r#"{"session":"anchor-gone-closed","via":null,"origin":{"state":"none"}}"#);
-    s.write("fail", "session origin ghost|decision_not_found|session 'ghost' does not exist\n");
-    s.write("status/done", r#"{"name":"done","current_state":"done","is_terminal":true}"#);
+    s.write(
+        "origin/anchor-gone-closed",
+        r#"{"session":"anchor-gone-closed","via":null,"origin":{"state":"none"}}"#,
+    );
+    s.write(
+        "fail",
+        "session origin ghost|decision_not_found|session 'ghost' does not exist\n",
+    );
+    s.write(
+        "status/done",
+        r#"{"name":"done","current_state":"done","is_terminal":true}"#,
+    );
     let mut e = vec![
-        element("sid-x/000000000001", "x", "anchor:anchor-gone", Some("below")),
+        element(
+            "sid-x/000000000001",
+            "x",
+            "anchor:anchor-gone",
+            Some("below"),
+        ),
         element("sid-x/000000000002", "x", "anchor:anchor-up", Some("below")),
         element("sid-x/000000000003", "x", "session:ghost", Some("below")),
         element("sid-x/000000000004", "x", "session:done", Some("below")),

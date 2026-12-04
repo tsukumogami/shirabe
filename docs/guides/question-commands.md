@@ -441,11 +441,11 @@ missing, or content that doesn't hash to its `packet`), with its `identity`
 and `reason`, as `pending` lists them. It always has `listing`, `unread`,
 `unread_questions`, `derived_headers`, `in_error`, `below_error` and
 `questions_error`, the last three null when their part was read.
-It has `addressee_stopped` too: each presented question whose addressee
-`pending` would mark `stopped` or `missing` (a question this session sent up
-to an anchor that has since closed, say), with its `identity`, `addressee`
-and `standing`. Such a question is still presented, so a person can pass it
-up or withdraw it.
+It has `addressee_stopped` too: each question it presents or holds whose
+addressee `pending` would mark `stopped` or `missing` (a question this session
+sent up to an anchor that has since closed, say), with its `identity`,
+`addressee` and `standing`. Such a question is still presented, or still held,
+so a person can pass it up or withdraw it.
 
 The output depends on the stored bytes and the header only, so it's the same
 across runs, sessions, directories and environments, and after the raising
