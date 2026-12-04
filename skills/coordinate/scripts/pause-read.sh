@@ -88,7 +88,7 @@ while [ $# -gt 0 ]; do
         --standing) [ $# -ge 2 ] || usage; STANDING=$2; shift 2 ;;
         --units) [ $# -ge 2 ] || usage; UNITS=$2; shift 2 ;;
         --session) [ $# -ge 2 ] || usage; SESSION=$2; shift 2
-            printf '%s' "$SESSION" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' || usage ;;
+            [[ $SESSION =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || usage ;;
         *) usage ;;
     esac
 done

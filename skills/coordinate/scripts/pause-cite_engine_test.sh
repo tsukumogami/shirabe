@@ -448,14 +448,14 @@ need "  ... every cited pause holds, unreadable" "unreadable unreadable unreadab
 crit "7. uncited first: with a fake koto that sleeps past the helper's deadline, an uncited all pause after five cited ones is read in force, and all names the first on all in record order"
 
 # ---- 8 ----------------------------------------------------------------------
-for i in $(seq 1 17); do judge "$B" "hold lane $i"; done
+for i in {1..17}; do judge "$B" "hold lane $i"; done
 : > "$T/kcalls"
 jq -n '{standing: [range(1; 18) | {standing: "s\(.)", kind: "pause", on: "Feature \(.)", until: "lifted", what: "hold lane \(.)",
         owner: "the human", relayed_by: "", set: "2026-10-07T10:00Z", source: ("decision pause-cite-many " + ("00000000000\(.)" | .[-12:]))}]}' > "$T/bound.json"
 KOTO_BIN="$T/kbin-logged" pread "$T/bound.json" "Feature 17" -- --session "$M"
 need "17 decisions: exit 0" 0 "$PRC"
 need "  ... 16 decisions show calls" 16 "$(shows)"
-need "  ... in the record order of their rows" "$(seq 1 16 | while read -r i; do printf '%012d\n' "$i"; done | tr '\n' ' ')" \
+need "  ... in the record order of their rows" "$(printf '%012d ' {1..16})" \
     "$(grep ' decisions show ' "$T/kcalls" | awk '{print $NF}' | tr '\n' ' ')"
 need "  ... the first 16 hold by their Until; the 17th reads unreadable and covers Feature 17" "16 unreadable s17" \
     "$(pr -r '"\([.pauses[0:16][] | select(.state == "in-force")] | length) \(.pauses[16].state) \(.covers["Feature 17"])"')"
