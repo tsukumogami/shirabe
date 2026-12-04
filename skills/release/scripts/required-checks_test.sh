@@ -1,0 +1,425 @@
+#!/usr/bin/env bash
+# required-checks_test.sh -- does the release gate pass a commit only when
+# every required check's newest result on exactly that commit is a check run
+# that concluded success, and refuse it, naming each check, otherwise?
+#
+# The gate reads through scripts/signoff-read.sh, the real one, behind a gh
+# stub on PATH. The stub answers per commit: each case writes the statuses and
+# check runs of a sha as files named after it, so a result recorded on another
+# commit is simply absent from the commit asked about. Nothing reaches GitHub.
+#
+# The last cases read the repository's own files: the release workflow's gate
+# step and shirabe's caller, prepare-release.yml, every one of whose required
+# names must be a job some workflow defines, with the macOS floor's jobs listed
+# exactly. A renamed job or a floor suite folded away without updating the list
+# would refuse every release, so these cases fail on that change, and two of
+# them show it on copies of the workflows. They need mikefarah yq v4 and
+# python3, as scripts/check-macos-floor-setup.sh does, and are skipped without
+# them unless REQUIRED_CHECKS_REQUIRE_YQ is set, as the static-checks entry
+# sets it.
+#
+# Usage: required-checks_test.sh
+# Exit codes: 0 all pass, 1 any failed.
+#
+# Bash 3.2: no associative arrays, no mapfile.
+
+set -uo pipefail
+
+SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
+REPO_ROOT=$(CDPATH='' cd "$SCRIPT_DIR/../../.." && pwd)
+GATE="$SCRIPT_DIR/required-checks.sh"
+
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { echo "PASS: $*"; PASS_COUNT=$((PASS_COUNT+1)); }
+fail() { echo "FAIL: $*"; FAIL_COUNT=$((FAIL_COUNT+1)); }
+
+command -v jq >/dev/null || { echo "required-checks_test: jq is required" >&2; exit 1; }
+if [ ! -f "$GATE" ]; then
+    echo "FAIL: the gate $GATE does not exist"
+    echo "required-checks_test: 0 passed, 1 failed"
+    exit 1
+fi
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/required-checks-test.XXXXXX") || exit 1
+trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/bin" || exit 1
+
+SHA=1111111111111111111111111111111111111111
+OTHER=2222222222222222222222222222222222222222
+REPO=acme/widget
+
+# gh api --paginate repos/<r>/commits/<sha>/statuses?per_page=100
+#     prints $FIX/<sha>.statuses.json, or [] when the case wrote none, or
+#     fails when $FIX/fail exists
+# gh api --paginate repos/<r>/commits/<sha>/check-runs?per_page=100
+#     prints $FIX/<sha>.checks.json, or an empty page
+# Every call is one line of $FIX/gh.log.
+cat >"$T/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+FIX="${GH_FIXTURE:?}"
+echo "$*" >>"$FIX/gh.log"
+if [ -f "$FIX/fail" ]; then
+    echo "HTTP 502: Bad Gateway" >&2
+    exit 1
+fi
+path=""
+for a in "$@"; do
+    case "$a" in repos/*) path=$a ;; esac
+done
+sha=$(printf '%s\n' "$path" | sed -n 's|^repos/[^/]*/[^/]*/commits/\([0-9a-f]*\)/.*|\1|p')
+case "$path" in
+    */statuses*)
+        if [ -f "$FIX/$sha.statuses.json" ]; then cat "$FIX/$sha.statuses.json"; else echo '[]'; fi ;;
+    */check-runs*)
+        if [ -f "$FIX/$sha.checks.json" ]; then
+            jq -c '{total_count: length, check_runs: .}' "$FIX/$sha.checks.json"
+        else
+            echo '{"total_count":0,"check_runs":[]}'
+        fi ;;
+    *) echo "stub gh: unexpected call: $*" >&2; exit 9 ;;
+esac
+exit 0
+STUB
+chmod +x "$T/bin/gh"
+
+new_case() {
+    FIX="$T/case-$1"
+    rm -rf "$FIX"
+    mkdir -p "$FIX"
+    : >"$FIX/gh.log"
+}
+
+# check <sha> <name> <status> <conclusion> <started_at> <completed_at>:
+# appends one check run to the commit's list.
+check() {
+    local f="$FIX/$1.checks.json"
+    [ -f "$f" ] || echo '[]' >"$f"
+    jq -c --arg n "$2" --arg s "$3" --arg c "$4" --arg st "$5" --arg ct "$6" \
+        '. + [{name: $n, status: $s, conclusion: (if $c == "" then null else $c end),
+               started_at: $st, completed_at: (if $ct == "" then null else $ct end),
+               app: {slug: "github-actions"}}]' "$f" >"$f.new" && mv "$f.new" "$f"
+}
+
+# status <sha> <context> <state> <created_at>: prepends one commit status, as
+# GitHub lists the newest first.
+status() {
+    local f="$FIX/$1.statuses.json"
+    [ -f "$f" ] || echo '[]' >"$f"
+    jq -c --arg c "$2" --arg s "$3" --arg at "$4" \
+        '[{context: $c, state: $s, creator: {login: "someone", type: "User"},
+           created_at: $at, updated_at: $at, description: "posted"}] + .' "$f" >"$f.new" && mv "$f.new" "$f"
+}
+
+# run_gate <sha> <names, one per line>
+run_gate() {
+    OUT=$(printf '%s\n' "$2" | env PATH="$T/bin:$PATH" GH_FIXTURE="$FIX" GH_TOKEN=test-token \
+        bash "$GATE" "$REPO" "$1" 2>"$FIX/stderr")
+    RC=$?
+}
+
+has_line() { grep -qxF -- "$1" <<<"$OUT"; }
+out_has() { grep -q -- "$1" <<<"$OUT"; }
+
+# -- pass -------------------------------------------------------------------------
+
+new_case pass
+check "$SHA" build completed success 2026-01-01T10:00:00Z 2026-01-01T10:05:00Z
+check "$SHA" "macOS floor: plan" completed success 2026-01-01T10:00:00Z 2026-01-01T10:30:00Z
+check "$SHA" unrelated completed failure 2026-01-01T10:00:00Z 2026-01-01T10:01:00Z
+run_gate "$SHA" "build
+macOS floor: plan"
+if [ "$RC" -eq 0 ] && has_line "pass: build" && has_line "pass: macOS floor: plan"; then
+    pass "every required check green on the commit passes, and a failed check nobody requires is not read"
+else
+    fail "all green: rc=$RC out=[$OUT] err=[$(cat "$FIX/stderr")]"
+fi
+if ! grep -q -E 'dispatch|rerun|POST' "$FIX/gh.log" && grep -q "commits/$SHA/check-runs" "$FIX/gh.log"; then
+    pass "the gate only reads the commit's results: no dispatch, no re-run, no write"
+else
+    fail "the gate made a call other than the reads: $(cat "$FIX/gh.log")"
+fi
+
+# Names are trimmed and blank lines skipped, as a YAML block scalar leaves them.
+new_case trim
+check "$SHA" build completed success 2026-01-01T10:00:00Z 2026-01-01T10:05:00Z
+run_gate "$SHA" "
+   build
+
+"
+if [ "$RC" -eq 0 ] && has_line "pass: build"; then
+    pass "surrounding spaces and blank lines in the list are ignored"
+else
+    fail "trim: rc=$RC out=[$OUT]"
+fi
+
+# -- missing ----------------------------------------------------------------------
+
+new_case missing
+check "$SHA" build completed success 2026-01-01T10:00:00Z 2026-01-01T10:05:00Z
+run_gate "$SHA" "build
+static-checks"
+if [ "$RC" -eq 1 ] && has_line "pass: build" && out_has '^missing: static-checks'; then
+    pass "a required check with no result on the commit refuses the release and is named"
+else
+    fail "missing: rc=$RC out=[$OUT]"
+fi
+
+# -- pending ----------------------------------------------------------------------
+
+new_case pending
+check "$SHA" build in_progress "" 2026-01-01T10:00:00Z ""
+check "$SHA" lint queued "" 2026-01-01T10:00:00Z ""
+run_gate "$SHA" "build
+lint"
+if [ "$RC" -eq 1 ] && has_line "pending: build (in_progress)" && has_line "pending: lint (queued)"; then
+    pass "a required check still queued or running refuses the release and is named"
+else
+    fail "pending: rc=$RC out=[$OUT]"
+fi
+
+# A re-run in progress replaces the green run before it: the gate never waits
+# on it and never reads the older green.
+new_case rerun-pending
+check "$SHA" build completed success 2026-01-01T10:00:00Z 2026-01-01T10:05:00Z
+check "$SHA" build in_progress "" 2026-01-01T11:00:00Z ""
+run_gate "$SHA" "build"
+if [ "$RC" -eq 1 ] && has_line "pending: build (in_progress)"; then
+    pass "a re-run still running hides the older green run, and refuses"
+else
+    fail "rerun pending: rc=$RC out=[$OUT]"
+fi
+
+# -- failed -----------------------------------------------------------------------
+
+for concl in failure cancelled skipped timed_out neutral action_required; do
+    new_case "failed-$concl"
+    check "$SHA" build completed "$concl" 2026-01-01T10:00:00Z 2026-01-01T10:05:00Z
+    run_gate "$SHA" "build"
+    if [ "$RC" -eq 1 ] && has_line "failed: build ($concl)"; then
+        pass "a required check that concluded $concl refuses the release and is named"
+    else
+        fail "failed $concl: rc=$RC out=[$OUT]"
+    fi
+done
+
+# An older green run never hides a newer red one: a scheduled run on the same
+# commit that failed after the push run passed.
+new_case newer-red
+check "$SHA" build completed success 2026-01-01T10:00:00Z 2026-01-01T10:05:00Z
+check "$SHA" build completed failure 2026-01-02T06:00:00Z 2026-01-02T06:10:00Z
+run_gate "$SHA" "build"
+if [ "$RC" -eq 1 ] && has_line "failed: build (failure)"; then
+    pass "a newer failed run of a required check refuses even beside an older green one"
+else
+    fail "newer red: rc=$RC out=[$OUT]"
+fi
+
+# And the other way round: a newer green run is the result.
+new_case newer-green
+check "$SHA" build completed failure 2026-01-01T10:00:00Z 2026-01-01T10:05:00Z
+check "$SHA" build completed success 2026-01-02T06:00:00Z 2026-01-02T06:10:00Z
+run_gate "$SHA" "build"
+if [ "$RC" -eq 0 ] && has_line "pass: build"; then
+    pass "a newer green run of a required check replaces an older failed one"
+else
+    fail "newer green: rc=$RC out=[$OUT]"
+fi
+
+# -- a different commit -----------------------------------------------------------
+
+# Green results on another commit (main's next commit, or the commit a floor
+# dispatched with ref recorded on) never count for this one.
+new_case other-sha
+check "$OTHER" build completed success 2026-01-01T10:00:00Z 2026-01-01T10:05:00Z
+check "$OTHER" "macOS floor: plan" completed success 2026-01-01T10:00:00Z 2026-01-01T10:30:00Z
+run_gate "$SHA" "build
+macOS floor: plan"
+if [ "$RC" -eq 1 ] && out_has '^missing: build' \
+        && out_has '^missing: macOS floor: plan'; then
+    pass "green results recorded on another commit don't count for the release commit"
+else
+    fail "other sha: rc=$RC out=[$OUT]"
+fi
+if ! grep -q "$OTHER" "$FIX/gh.log"; then
+    pass "the gate reads the release commit by its sha and nothing else"
+else
+    fail "the gate read another commit: $(cat "$FIX/gh.log")"
+fi
+
+# -- a commit status under a required name ----------------------------------------
+
+new_case status-newest
+check "$SHA" build completed success 2026-01-01T10:00:00Z 2026-01-01T10:05:00Z
+status "$SHA" build failure 2026-01-01T11:00:00Z
+run_gate "$SHA" "build"
+if [ "$RC" -eq 1 ] && out_has '^failed: build (commit status failure'; then
+    pass "a newer failed commit status under a required name refuses"
+else
+    fail "status newest failure: rc=$RC out=[$OUT]"
+fi
+
+new_case status-only
+status "$SHA" build success 2026-01-01T11:00:00Z
+run_gate "$SHA" "build"
+if [ "$RC" -eq 1 ] && out_has '^failed: build (commit status success'; then
+    pass "a green commit status can't stand in for a required check run"
+else
+    fail "status only: rc=$RC out=[$OUT]"
+fi
+
+# -- the read fails ---------------------------------------------------------------
+
+new_case read-fails
+check "$SHA" build completed success 2026-01-01T10:00:00Z 2026-01-01T10:05:00Z
+: >"$FIX/fail"
+run_gate "$SHA" "build"
+if [ "$RC" -eq 3 ] && ! out_has '^pass:'; then
+    pass "a read that fails exits 3 and passes nothing"
+else
+    fail "read fails: rc=$RC out=[$OUT]"
+fi
+
+# -- usage ------------------------------------------------------------------------
+
+new_case usage
+run_gate "abc" "build"
+rc_short=$RC
+run_gate "$SHA" "
+
+"
+rc_empty=$RC
+OUT=$(env PATH="$T/bin:$PATH" GH_FIXTURE="$FIX" bash "$GATE" "not-a-repo" "$SHA" </dev/null 2>/dev/null)
+rc_repo=$?
+if [ "$rc_short" -eq 2 ] && [ "$rc_empty" -eq 2 ] && [ "$rc_repo" -eq 2 ] && [ ! -s "$FIX/gh.log" ]; then
+    pass "a short sha, an empty list or a bad repository name is usage (exit 2), with no read"
+else
+    fail "usage: short=$rc_short empty=$rc_empty repo=$rc_repo log=[$(cat "$FIX/gh.log")]"
+fi
+
+# -- the repository's own files ---------------------------------------------------
+
+RELEASE_YML="$REPO_ROOT/.github/workflows/release.yml"
+PREPARE_YML="$REPO_ROOT/.github/workflows/prepare-release.yml"
+
+if grep -q 'skills/release/scripts/required-checks.sh' "$RELEASE_YML" \
+        && grep -q 'scripts/signoff-read.sh' "$RELEASE_YML" \
+        && grep -q 'required-checks:' "$RELEASE_YML"; then
+    pass "release.yml takes required-checks and runs this gate through the shared reader"
+else
+    fail "release.yml does not wire the gate: no required-checks input or no fetch of the two scripts"
+fi
+
+# The gate step sits after the release commit is resolved and before the first
+# step that stamps, commits, tags or pushes.
+steps=$(grep -n -E '^      - name: ' "$RELEASE_YML" | sed 's/^\([0-9]*\):      - name: /\1 /')
+gate_at=$(printf '%s\n' "$steps" | awk '/^[0-9]+ Check required checks on the release commit$/ {print $1}')
+resolve_at=$(printf '%s\n' "$steps" | awk '/^[0-9]+ Resolve release commit$/ {print $1}')
+stamp_at=$(printf '%s\n' "$steps" | awk '/^[0-9]+ Stamp release version$/ {print $1}')
+if [ -n "$gate_at" ] && [ -n "$resolve_at" ] && [ -n "$stamp_at" ] \
+        && [ "$resolve_at" -lt "$gate_at" ] && [ "$gate_at" -lt "$stamp_at" ]; then
+    pass "release.yml's gate runs after the release commit resolves and before the version stamp"
+else
+    fail "release.yml's gate step is missing or out of place: resolve=$resolve_at gate=$gate_at stamp=$stamp_at"
+fi
+
+# -- every required name is a job a workflow defines ------------------------------
+#
+# A required name that no job carries any more (a renamed job, a folded floor
+# suite) would refuse every release as missing, so a change that renames a job
+# without updating prepare-release.yml fails here first.
+#
+# required_names <prepare-release.yml>: the names, trimmed, blank lines dropped.
+required_names() {
+    yq -r '.jobs.release.with["required-checks"] // ""' "$1" 2>/dev/null \
+        | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | sed '/^$/d'
+}
+# floor_names <workflows dir> <suites, space-separated>: the macOS floor's job
+# names: "macOS floor: <suite>" for each suite with a job of its own, and
+# "macOS floor (folded)" when FLOOR_FOLDED_SUITES folds any. The matrix job's
+# name is an expression, so its names come from the suites, not the file.
+floor_names() {
+    local folded s any=""
+    folded=$(yq -r '.env.FLOOR_FOLDED_SUITES // ""' "$1/macos-floor.yml" 2>/dev/null)
+    for s in $2; do
+        case " $(printf "%s" "$folded" | tr "\n" " ") " in
+            *" $s "*) any=1 ;;
+            *) echo "macOS floor: $s" ;;
+        esac
+    done
+    [ -z "$any" ] || echo "macOS floor (folded)"
+}
+# job_names <workflows dir>: every job's check name (its name:, else its id),
+# leaving out names built from an expression.
+job_names() {
+    local f
+    for f in "$1"/*.yml; do
+        yq -r '.jobs // {} | to_entries[] | (.value.name // .key)' "$f" 2>/dev/null
+    done | grep -v -e '^---$' -e '\${{'
+}
+# undefined <prepare-release.yml> <workflows dir> <suites>: each required name
+# no job defines, one per line; nothing when every name is defined.
+undefined() {
+    local defined
+    defined=$( { job_names "$2"; floor_names "$2" "$3"; } | LC_ALL=C sort -u)
+    required_names "$1" | while IFS= read -r n; do
+        grep -qxF -- "$n" <<<"$defined" || echo "$n"
+    done
+}
+
+if command -v yq >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 \
+        && yq --version 2>/dev/null | grep -q 'mikefarah'; then
+    WF="$REPO_ROOT/.github/workflows"
+    suites=$(bash "$REPO_ROOT/scripts/check-macos-floor-setup.sh" --suites 2>/dev/null | jq -r '.[]' 2>/dev/null | tr '\n' ' ')
+    have_n=$(required_names "$PREPARE_YML" | grep -c .)
+    missing=$(undefined "$PREPARE_YML" "$WF" "$suites")
+    if [ -n "$suites" ] && [ "$have_n" -gt 0 ] && [ -z "$missing" ]; then
+        pass "every name prepare-release.yml requires is a job a workflow defines ($have_n names)"
+    else
+        fail "prepare-release.yml requires names no job defines (suites: [$suites]):
+$missing"
+    fi
+
+    # Every floor job is required, so a new floor suite joins the list too.
+    want=$(floor_names "$WF" "$suites" | LC_ALL=C sort)
+    have=$(required_names "$PREPARE_YML" | grep '^macOS floor' | LC_ALL=C sort)
+    if [ -n "$want" ] && [ "$want" = "$have" ]; then
+        pass "prepare-release.yml lists exactly the macOS floor's jobs as required checks"
+    else
+        fail "prepare-release.yml's floor names differ from the floor's jobs:
+want:
+$want
+have:
+$have"
+    fi
+
+    # The check fails on the change it exists for: a copy of the workflows in
+    # which a required job was renamed, and one in which a floor suite went
+    # away (renamed or folded), each without updating the list.
+    COPY="$T/workflows-renamed"
+    mkdir -p "$COPY" && cp "$WF"/*.yml "$COPY/"
+    sed 's/^  check-skill-requires:$/  skill-requires-renamed:/' "$WF/check-skill-requires.yml" >"$COPY/check-skill-requires.yml"
+    missing=$(undefined "$COPY/prepare-release.yml" "$COPY" "$suites")
+    if [ "$missing" = "check-skill-requires" ]; then
+        pass "a renamed required job, the list unchanged, is reported by name"
+    else
+        fail "the renamed job check-skill-requires was not reported alone: [$missing]"
+    fi
+
+    # shellcheck disable=SC2086  # the suites split into one per line
+    fewer=$(printf '%s\n' $suites | grep -vx 'plan' | tr '\n' ' ')
+    missing=$(undefined "$PREPARE_YML" "$WF" "$fewer")
+    if [ "$missing" = "macOS floor: plan" ]; then
+        pass "a floor suite that no longer has its own job, the list unchanged, is reported by name"
+    else
+        fail "the floor suite plan was not reported alone: [$missing]"
+    fi
+elif [ -n "${REQUIRED_CHECKS_REQUIRE_YQ:-}" ]; then
+    fail "the required-name checks need mikefarah yq v4 and python3, and REQUIRED_CHECKS_REQUIRE_YQ is set"
+else
+    echo "SKIP: the required-name checks need mikefarah yq v4 and python3"
+fi
+
+echo
+echo "required-checks_test: $PASS_COUNT passed, $FAIL_COUNT failed"
+[ "$FAIL_COUNT" -eq 0 ]

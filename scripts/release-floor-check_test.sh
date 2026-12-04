@@ -34,7 +34,9 @@
 set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
-SCRIPT="$SCRIPT_DIR/release-floor-check.sh"
+# RELEASE_FLOOR_CHECK_UNDER_TEST runs the cases against another copy of the
+# check, as when a new case is seen failing against the one before it.
+SCRIPT=${RELEASE_FLOOR_CHECK_UNDER_TEST:-"$SCRIPT_DIR/release-floor-check.sh"}
 REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 
 PASS_COUNT=0
@@ -180,6 +182,29 @@ case "$*" in
         jq -s --arg p ".github/workflows/$wf" --arg b "$br" \
             '{workflow_runs: map(select(.event == "pull_request" and .path == $p and .head_branch == $b))}' \
             "$STUB_DIR/pr-runs" | out ;;
+    *"/commits/"*"/statuses"*)
+        # The commit's statuses, read by scripts/signoff-read.sh: none.
+        fails statuses
+        echo '[]' ;;
+    *"/commits/"*"/check-runs"*)
+        # The commit's check runs, read by scripts/signoff-read.sh, as GitHub
+        # records them: every job of every run whose head_sha is the commit,
+        # stamped with the run's created_at, plus the check runs a case put
+        # in commit-checks (one JSON object per line).
+        fails checks
+        sha=""
+        for a in "$@"; do
+            case "$a" in repos/*/commits/*) sha=${a#*/commits/}; sha=${sha%%/*} ;; esac
+        done
+        {
+            jq -r --arg s "$sha" 'select(.head_sha == $s) | "\(.id) \(.created_at)"' "$STUB_DIR/runs" \
+                | while read -r id at; do
+                    [ -f "$STUB_DIR/jobs-$id" ] || continue
+                    jq -c --arg at "$at" '{name, status: "completed", conclusion, started_at: $at,
+                        completed_at: $at, app: {slug: "github-actions"}}' "$STUB_DIR/jobs-$id"
+                done
+            [ ! -f "$STUB_DIR/commit-checks" ] || cat "$STUB_DIR/commit-checks"
+        } | jq -s '{total_count: length, check_runs: .}' ;;
     *) echo "gh stub: unhandled: $*" >&2; exit 1 ;;
 esac
 exit 0
@@ -322,12 +347,14 @@ suites() {
 
 # add <id> <created hours ago> [key=value...] [-- <suites arguments>]: one
 # floor run as the API lists it, by default a completed dispatch titled for
-# the commit with every suite passed. into=<file> writes the listing record
-# there, not into the listing; statuses=<a,b,c> is what successive reads of
-# the run's status return.
+# the commit, recorded on it (head_sha), with every suite passed.
+# into=<file> writes the listing record there, not into the listing;
+# statuses=<a,b,c> is what successive reads of the run's status return;
+# head=<sha> records the run on another commit.
 add() {
     local id=$1 created=$2; shift 2
     local event=workflow_dispatch title="macOS floor on $SHA" statuses=completed into="$CASE/runs" kv
+    local head=$SHA
     while [ $# -gt 0 ]; do
         kv=$1; shift
         case "$kv" in
@@ -335,13 +362,14 @@ add() {
             title=*) title=${kv#title=} ;;
             statuses=*) statuses=${kv#statuses=} ;;
             into=*) into=${kv#into=} ;;
+            head=*) head=${kv#head=} ;;
             --) break ;;
         esac
     done
     jq -n -c --argjson id "$id" --arg status "${statuses%%,*}" --arg event "$event" \
-        --arg title "$title" --arg created "$(iso "$created")" \
+        --arg title "$title" --arg created "$(iso "$created")" --arg head "$head" \
         '{id: $id, status: $status, event: $event, display_title: $title, created_at: $created,
-          html_url: "https://github.com/owner/repo/actions/runs/\($id)"}' >>"$into"
+          head_sha: $head, html_url: "https://github.com/owner/repo/actions/runs/\($id)"}' >>"$into"
     tr ',' '\n' <<<"$statuses" >"$CASE/status-$id"
     if [ $# -gt 0 ]; then
         suites "$CASE" "$id" "$@"
@@ -473,14 +501,60 @@ else
 fi
 
 fresh
-add 5 3 event=schedule
+add 5 3 event=schedule title="macOS floor on main"
 add 7 0 into="$CASE/on-dispatch"
 run
-if [ "$RC" -eq 0 ] && [ "$(count dispatched)" = 1 ] && has "runs/7" \
-    && grep -q -- "-f event=workflow_dispatch" "$CASE/calls"; then
-    pass "a green scheduled run doesn't count, whatever its title: the check still dispatches"
+if [ "$RC" -eq 0 ] && none dispatched reran && ! posted && has "runs/5" \
+    && has "The macOS floor is green on $SHA"; then
+    pass "a green scheduled run recorded on the commit counts, whatever its title: nothing is dispatched"
 else
     fail "scheduled run (rc=$RC): $OUT"
+fi
+
+fresh
+add 5 3 event=schedule head="$OTHER_SHA"
+add 7 0 into="$CASE/on-dispatch"
+run
+if [ "$RC" -eq 0 ] && [ "$(count dispatched)" = 1 ] && has "runs/7"; then
+    pass "a scheduled run recorded on another commit doesn't count: the check still dispatches"
+else
+    fail "scheduled run on another commit (rc=$RC): $OUT"
+fi
+
+fresh
+add 5 3 head="$OTHER_SHA"
+add 7 0 into="$CASE/on-dispatch"
+run
+if [ "$RC" -eq 0 ] && [ "$(count dispatched)" = 1 ] && has "runs/7"; then
+    pass "a dispatch titled for the commit but recorded on another commit doesn't count: its results never reached the commit"
+else
+    fail "titled for the commit, recorded elsewhere (rc=$RC): $OUT"
+fi
+
+# A newer result on the commit replaces the green run's: the floor job's
+# newest check run on the commit failed after the run being read passed.
+fresh
+add 7 3
+jq -n -c --arg at "$(iso 1)" '{name: "macOS floor: plan", status: "completed", conclusion: "failure",
+    started_at: $at, completed_at: $at, app: {slug: "github-actions"}}' >"$CASE/commit-checks"
+run
+if [ "$RC" -eq 1 ] && none dispatched reran && has "failed: macOS floor: plan (failure)" \
+    && has "pass: macOS floor: scope" && has "not: a later result on the commit replaced them" \
+    && ! has "The macOS floor is green"; then
+    pass "a green run whose floor job has a newer red result on the commit exits 1, naming the job"
+else
+    fail "newer red result on the commit (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 3
+: >"$CASE/fail-checks"
+run
+if [ "$RC" -eq 1 ] && has "could not read the floor's results on $SHA" \
+    && ! has "The macOS floor is green"; then
+    pass "a failed read of the commit's results after a green verdict exits 1, never green"
+else
+    fail "failed results read (rc=$RC): $OUT"
 fi
 
 # --- A failed suite stops the release -----------------------------------------
@@ -641,15 +715,15 @@ else
 fi
 
 fresh
-add 7 3
+add 7 0 into="$CASE/on-dispatch"
 {
     g clone -q "$T/origin.git" "$T/orphan" && g -C "$T/orphan" remote set-url origin "$T/no-such-origin.git"
 } >>"$T/setup.log" 2>&1 || exit 1
 CLONE="$T/orphan"
 run
 CLONE="$T/clone"
-if [ "$RC" -eq 1 ] && [ ! -f "$CASE/calls" ] && has "could not fetch origin/main"; then
-    pass "a failed git fetch exits 1 before any gh call: a stale origin/main is never read"
+if [ "$RC" -eq 1 ] && none dispatched && ! posted && has "could not fetch origin/main"; then
+    pass "with no run on record, a failed git fetch exits 1 before any dispatch: a stale origin/main is never read"
 else
     fail "failed fetch (rc=$RC): $OUT"
 fi
@@ -698,7 +772,7 @@ fresh
 add 7 0 into="$CASE/on-dispatch"
 run RELEASE_DRY_RUN=1
 if [ "$RC" -eq 0 ] && ! posted && none dispatched && has "Release commit: $SHA" \
-    && has "found no dispatched floor run"; then
+    && has "found no floor run recorded on $SHA; would dispatch one."; then
     pass "RELEASE_DRY_RUN=1 with no run for the commit says it found none and dispatches nothing"
 else
     fail "dry run, none (rc=$RC): $OUT"
@@ -1082,7 +1156,7 @@ echo 1000 >"$CASE/list-lag"
 echo 600 >"$CASE/clock-step"
 run "$CAP"
 if [ "$RC" -eq 1 ] && [ "$(count dispatched)" = 1 ] \
-    && has "release-floor-check: no floor run titled \"macOS floor on $SHA\" is listed 1h00m after the dispatch, the cap set by RELEASE_FLOOR_MAX_WAIT_SECONDS (3600 seconds)." \
+    && has "release-floor-check: no floor run titled \"macOS floor on $SHA\" on $SHA is listed 1h00m after the dispatch, the cap set by RELEASE_FLOOR_MAX_WAIT_SECONDS (3600 seconds)." \
     && has "dispatches again only when none is"; then
     pass "a dispatched run GitHub never lists fails at the cap, counted from the dispatch"
 else
@@ -1133,23 +1207,50 @@ else
     fail "restore at the cap (rc=$RC, cancelled: $(ids cancelled), re-ran: $(ids pr-reran)): $OUT"
 fi
 
-# --- The commit is origin/main's head after a fetch --------------------------
+# --- The commit is HEAD; a dispatch only on origin/main's head ----------------
 
+# From here on origin/main has moved past $SHA, and the clone at $T/behind
+# still has $SHA checked out.
 {
     g clone -q "$T/origin.git" "$T/behind" && commit "$T/work" "second"
 } >>"$T/setup.log" 2>&1 || exit 1
 NEW_SHA=$(g -C "$T/work" rev-parse HEAD)
 fresh
 add 5 3
-add 7 0 into="$CASE/on-dispatch" title="macOS floor on $NEW_SHA"
+add 7 0 into="$CASE/on-dispatch" title="macOS floor on $NEW_SHA" head="$NEW_SHA"
 CLONE="$T/behind"
 run
 CLONE="$T/clone"
-if [ "$RC" -eq 0 ] && [ "$NEW_SHA" != "$SHA" ] && has "Release commit: $NEW_SHA" \
-    && grep -qF -- "inputs[ref]=$NEW_SHA" "$CASE/dispatched"; then
-    pass "the commit is origin/main's head after a fetch: a clone behind origin reads the new head, not the green run of the old one"
+if [ "$RC" -eq 0 ] && [ "$NEW_SHA" != "$SHA" ] && has "Release commit: $SHA (HEAD)" \
+    && none dispatched && has "runs/5" && has "The macOS floor is green on $SHA"; then
+    pass "the commit is HEAD, the commit the release is cut from: a clone behind origin reads its own commit's green run, not origin's head"
 else
-    fail "fetch moves origin/main (rc=$RC): $OUT"
+    fail "commit is HEAD (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 0 into="$CASE/on-dispatch"
+CLONE="$T/behind"
+run
+CLONE="$T/clone"
+if [ "$RC" -eq 1 ] && none dispatched cancelled && ! posted \
+    && has "no floor run is recorded on $SHA, and $SHA is not origin/main's head ($NEW_SHA)." \
+    && has "would record its results on $NEW_SHA, not on $SHA"; then
+    pass "a commit behind origin/main's head with no floor run exits 1 and dispatches nothing: a dispatch would record on the head"
+else
+    fail "not the head, no run (rc=$RC): $OUT"
+fi
+
+fresh
+add 7 0 into="$CASE/on-dispatch"
+CLONE="$T/behind"
+run RELEASE_DRY_RUN=1
+CLONE="$T/clone"
+if [ "$RC" -eq 0 ] && none dispatched && ! posted \
+    && has "found no floor run recorded on $SHA, and it is not origin/main's head ($NEW_SHA); would stop the release"; then
+    pass "RELEASE_DRY_RUN=1 on a commit behind origin/main's head with no floor run says the check would stop the release"
+else
+    fail "dry run, not the head (rc=$RC): $OUT"
 fi
 
 # --- RELEASE_COMMIT names the commit instead of origin/main's head ------------
