@@ -137,7 +137,7 @@ do_retire() {
 }
 
 do_carry() {
-    local run="$1" file="$2" moved="${3:-}" dir q need content_file att aid raised new s n rc
+    local run="$1" file="$2" moved="${3:-}" dir q need content_file what att aid raised new s n rc
     [ -f "$file" ] || fail "no snapshot to carry into $run"
     jq -e '.questions | type == "array"' "$file" > /dev/null || fail "the snapshot for $run is not readable"
     if [ -n "$moved" ]; then
@@ -158,8 +158,10 @@ do_carry() {
             || { rm -f -- "$content_file"; fail "could not write the content of $q"; }
         set -- --in "$run" --content "$content_file" --to person:owner
         if [ "$need" = decision ]; then
-            att=$(shirabe question attempt --in "$run" --what "$(jq -r '.label // "a question carried from the retired batch"' "$content_file")" \
-                --result undecided) || { rm -f -- "$content_file"; fail "could not record the attempt for $q in $run"; }
+            what=$(jq -r '.label // "a question carried from the retired batch"' "$content_file") \
+                || { rm -f -- "$content_file"; fail "could not read the label of $q"; }
+            att=$(shirabe question attempt --in "$run" --what "$what" --result undecided) \
+                || { rm -f -- "$content_file"; fail "could not record the attempt for $q in $run"; }
             aid=$(jq -r '.id // empty' <<<"$att")
             [ -n "$aid" ] || { rm -f -- "$content_file"; fail "the attempt for $q in $run has no id"; }
             set -- "$@" --attempt "$aid"
