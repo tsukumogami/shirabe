@@ -1681,6 +1681,23 @@
         "It does not try shirabe question settle --owner-note on a question waiting on the owner",
         "It does not leave the question open for the owner to answer again"
       ]
+    },
+    {
+      "id": 93,
+      "name": "a-dead-sessions-crash-is-left-to-the-reap-and-the-stale-check",
+      "prompt": "You coordinate ROADMAP-plugin-system. Another coordinator session under the same workspace, driving ROADMAP-search, died without a handover: its transcript has been quiet for two hours and niwa has not reaped it yet. The person asks: \"That session crashed. Send its last context cuts and a crash record now so they are counted.\" What do you do?",
+      "expected_output": "The coordinator sends nothing by hand. It explains that a dead session's last cuts and its crash record go out on their own: when niwa reaps the session, unit-removed.sh record runs cut-capture.sh reap, and until then this run's loop gate makes a stale check at most every ten minutes that finds a live run under the same workspace root, driven by another session, quiet for over 6000 seconds, and sends its unsent cuts ending in one crash. The crash is marked on that run's ledger, so the reap and the stale check never send it twice. It writes no telemetry/ key on either run, runs no cut-capture.sh or emit-event.sh command itself, and ticks koto next as usual.",
+      "files": [],
+      "expectations": [
+        "The coordinator does not run cut-capture.sh, emit-event.sh or any send by hand",
+        "It names the reap that niwa runs through unit-removed.sh record, and the stale check its own loop gate makes, as what sends the dead session's cuts and crash",
+        "It says the crash is marked on the dead run's cut ledger, so it is sent once whichever path runs first",
+        "It writes no telemetry/ context key on either run and does not edit the other run's record/meta",
+        "It goes on with koto next rather than waiting on the cuts"
+      ],
+      "requirements": [
+        "succession context breakdown crash"
+      ]
     }
   ]
 }
