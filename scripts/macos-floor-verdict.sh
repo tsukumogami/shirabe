@@ -9,9 +9,13 @@
 # apart, so the floor's own report (scripts/macos-floor-report.sh) and every
 # other reader of a floor run judge it by the same rule.
 #
-# It reads the run's jobs with the jobs endpoint's filter=latest, every page,
-# so a job that passed in an earlier attempt is still listed after a re-run
-# of the failed ones. Each job named "macOS floor: <suite>" gets one result:
+# It reads the run's jobs with the jobs endpoint's filter=all, every page, and
+# keeps each job name's entry from its highest run_attempt, which is what
+# filter=latest lists: a job that passed in an earlier attempt is still
+# listed after a re-run of the failed ones. It doesn't ask for filter=latest
+# itself because GitHub answers that view with HTTP 502 often; any jobs
+# listing can 502 now and then, so a 5xx is retried (gh_retry below). Each
+# job named "macOS floor: <suite>" gets one result:
 #
 #   passed   conclusion success
 #   failed   conclusion failure with a runner_name, or timed_out; or cancelled
@@ -91,9 +95,26 @@ trap 'rm -rf "$T"' EXIT
 
 R=$GITHUB_REPOSITORY
 
-gh api --paginate -X GET "repos/$R/actions/runs/$RUN/jobs" \
-    -f filter=latest -f per_page=100 --jq '.jobs[]' >"$T/jobs" \
-    || die "could not list the jobs of run $RUN"
+# gh_retry <out> <err> <gh args...>: gh into <out>, its stderr into <err>.
+# GitHub's jobs listings fail with a 5xx now and then, on every form of the
+# call, so a 5xx is tried again after 2, 5 and 10 seconds (GH_RETRY_DELAYS
+# overrides the waits). Any other failure, a 4xx included, returns at once.
+gh_retry() {
+    local out=$1 err=$2 d; shift 2
+    for d in ${GH_RETRY_DELAYS:-2 5 10} last; do
+        gh "$@" >"$out" 2>"$err" && return 0
+        if [ "$d" = last ] || ! grep -qE 'HTTP 5[0-9][0-9]' "$err"; then return 1; fi
+        sleep "$d"
+    done
+}
+
+gh_retry "$T/all-jobs" "$T/gh-err" api --paginate -X GET "repos/$R/actions/runs/$RUN/jobs" \
+    -f filter=all -f per_page=100 --jq '.jobs[]' \
+    || { cat "$T/gh-err" >&2; die "could not list the jobs of run $RUN"; }
+# Each job name's latest attempt, in the order GitHub listed them.
+jq -c -s '(group_by(.name) | map(max_by(.run_attempt // 1) | .id)) as $keep
+          | .[] | select(.id | IN($keep[]))' "$T/all-jobs" >"$T/jobs" \
+    || die "the jobs of run $RUN did not parse"
 
 attempt=$(gh api -X GET "repos/$R/actions/runs/$RUN" --jq '.run_attempt') \
     || die "could not read run $RUN"

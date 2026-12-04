@@ -40,6 +40,9 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/macos-floor-verdict-test.XXXXXX") || exit 1
 cleanup() { [ -n "${T:-}" ] && rm -rf "$T"; return 0; }
 trap cleanup EXIT
 
+# The scripts wait 2, 5 and 10 seconds between retries of a 5xx; not here.
+export GH_RETRY_DELAYS="0 0 0"
+
 mkdir "$T/bin" || exit 1
 cat >"$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -49,6 +52,7 @@ cat >"$T/bin/gh" <<'EOF'
 # is unhandled and fails.
 printf '%s\n' "$*" >>"$STUB_DIR/calls"
 jqf=""
+filter=""
 bodyfile=""
 path=""
 method=GET
@@ -57,6 +61,7 @@ for a in "$@"; do
     [ "$prev" = "--jq" ] && jqf=$a
     [ "$prev" = "--body-file" ] && bodyfile=$a
     [ "$prev" = "-X" ] && method=$a
+    [ "$prev" = "-f" ] && case "$a" in filter=*) filter=${a#filter=} ;; esac
     case "$a" in repos/*) path=$a ;; esac
     prev=$a
 done
@@ -67,6 +72,16 @@ fails() { # fails <key>: refuse the call when the case asked for it
 case "$1 $method $path" in
     "api GET repos/"*"/actions/runs/"*"/jobs")
         fails jobs
+        # GitHub's latest-attempt view of some runs answers 502 every time;
+        # the stored jobs are the filter=all view, every attempt's.
+        if [ "$filter" = latest ] && [ -f "$STUB_DIR/fail-latest" ]; then
+            echo "gh: Server Error (HTTP 502)" >&2; exit 1
+        fi
+        # jobs-502 holds how many more reads answer 502 before one answers.
+        if [ -f "$STUB_DIR/jobs-502" ] && [ "$(cat "$STUB_DIR/jobs-502")" -gt 0 ]; then
+            echo $(( $(cat "$STUB_DIR/jobs-502") - 1 )) >"$STUB_DIR/jobs-502"
+            echo "gh: Server Error (HTTP 502)" >&2; exit 1
+        fi
         id=${path%/jobs}; id=${id##*/}
         [ -f "$STUB_DIR/runs/$id/jobs" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
         jq -s '{total_count: length, jobs: .}' "$STUB_DIR/runs/$id/jobs" | out ;;
@@ -130,14 +145,14 @@ build() { # build <run id> [attempt] [suites conclusion]: a run with its
 }
 
 JOB_N=0
-record() { # record <job name> <conclusion> <runner> <minutes>: one job as
-    # the API lists it, with the next job id. A conclusion of null is a job
-    # that hasn't finished.
+record() { # record <job name> <conclusion> <runner> <minutes> [attempt]: one
+    # job as the API lists it, with the next job id, in attempt 1 unless
+    # given. A conclusion of null is a job that hasn't finished.
     JOB_N=$((JOB_N + 1))
     jq -n -c --arg name "$1" --arg conclusion "$2" --arg runner "$3" --argjson minutes "$4" \
-        --argjson id "$JOB_N" '
+        --argjson id "$JOB_N" --argjson attempt "${5:-1}" '
         1793786400 as $start
-        | {id: $id, name: $name, runner_name: $runner, run_attempt: 1,
+        | {id: $id, name: $name, runner_name: $runner, run_attempt: $attempt,
            started_at: ($start | todate)}
         + (if $conclusion == "null"
            then {status: "in_progress", conclusion: null, completed_at: null}
@@ -234,11 +249,71 @@ else
     fail "run $LOST (rc=$RC): $OUT $ERR"
 fi
 
-if grep -q -- "api --paginate -X GET repos/owner/repo/actions/runs/$LOST/jobs -f filter=latest" "$CASE/calls" \
+if grep -q -- "api --paginate -X GET repos/owner/repo/actions/runs/$LOST/jobs -f filter=all" "$CASE/calls" \
+    && ! grep -q -- "filter=latest" "$CASE/calls" \
     && ! grep -qE -- "-X (POST|PATCH|PUT|DELETE)|^issue " "$CASE/calls"; then
-    pass "the job list is read with filter=latest, every page, and nothing is written"
+    pass "the job list is read with filter=all, every page, and nothing is written"
 else
     fail "calls: $(cat "$CASE/calls")"
+fi
+
+# A run whose latest-attempt view answers 502 every time, re-run once: the
+# filter=all read lists both attempts, and each job counts by its latest.
+fresh
+build 610 2
+record "macOS floor: alpha" failure "GitHub Actions 2" 5 1
+record "macOS floor: beta" success "GitHub Actions 3" 5 1
+record "macOS floor: alpha" success "GitHub Actions 4" 5 2
+record "macOS floor: beta" success "GitHub Actions 3" 5 2
+: >"$CASE/fail-latest"
+verdict 610
+show "run 610, two attempts, latest view 502s:"
+if [ "$RC" -eq 0 ] && is "verdict=green
+failed=
+not_run=
+attempt=2"; then
+    pass "two attempts read through filter=all: a suite that failed in attempt 1 and passed in attempt 2 counts as passed"
+else
+    fail "run 610 (rc=$RC): $OUT $ERR"
+fi
+
+# GitHub's jobs listings answer 502 now and then: two 502s and then an
+# answer is a read; a 502 on every try is a failed read.
+fresh
+build 611
+suite alpha success
+echo 2 >"$CASE/jobs-502"
+verdict 611
+if [ "$RC" -eq 0 ] && is "verdict=green
+failed=
+not_run=
+attempt=1" && [ "$(grep -c 'actions/runs/611/jobs' "$CASE/calls")" = 3 ]; then
+    pass "a jobs read that answers 502 twice and then answers is read on the third try"
+else
+    fail "run 611 (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 612
+suite alpha success
+echo 99 >"$CASE/jobs-502"
+verdict 612
+if [ "$RC" -eq 2 ] && grep -qF "could not list the jobs of run 612" <<<"$ERR" \
+    && [ "$(grep -c 'actions/runs/612/jobs' "$CASE/calls")" = 4 ]; then
+    pass "a jobs read that answers 502 on every try fails after three retries"
+else
+    fail "run 612 (rc=$RC): $OUT $ERR"
+fi
+
+fresh
+build 613
+suite alpha success
+rm -rf "$CASE/runs/613/jobs"
+verdict 613
+if [ "$RC" -eq 2 ] && [ "$(grep -c 'actions/runs/613/jobs' "$CASE/calls")" = 1 ]; then
+    pass "a jobs read that answers 404 is not retried"
+else
+    fail "run 613 (rc=$RC): $OUT $ERR"
 fi
 
 fresh

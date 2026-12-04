@@ -25,6 +25,9 @@
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
 
 set -uo pipefail
+
+# The script waits 2, 5 and 10 seconds between retries of a 5xx; not here.
+export GH_RETRY_DELAYS="0 0 0"
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 SCRIPT_DIR=$(cd -P "$(dirname "$0")" && pwd -P)
@@ -75,6 +78,16 @@ for a in "$@"; do case "$a" in repos/*) path=$a ;; esac; done
 if [ -n "${STUB_FAIL:-}" ]; then
     case "$path" in *"$STUB_FAIL"*) echo "HTTP 502: stub failure" >&2; exit 1 ;; esac
 fi
+# GitHub answers the latest-attempt jobs view with 502 often, so this stub
+# always does; the fixtures are the filter=all view, every attempt's jobs.
+# jobs-502 holds how many more jobs reads answer 502 before one answers.
+case "$path" in */jobs*filter=latest*) echo "HTTP 502: Server Error" >&2; exit 1 ;; esac
+case "$path" in */jobs*)
+    if [ -f "$FIX/jobs-502" ] && [ "$(cat "$FIX/jobs-502")" -gt 0 ]; then
+        echo $(( $(cat "$FIX/jobs-502") - 1 )) >"$FIX/jobs-502"
+        echo "HTTP 502: Server Error" >&2; exit 1
+    fi ;;
+esac
 n=$(cat "$FIX/.reads" 2>/dev/null || echo 0)
 case "$path" in
     */actions/runs\?*)
@@ -201,7 +214,38 @@ expect_rc 1 "a failed job in a run still queued on macOS legs"
 expect_out "failed: Check coordinate scripts / test-coordinate-scripts (ubuntu-latest, 4) (failure) https://example.test/job/" "the failed job is named with its workflow"
 expect_out "pending: Check coordinate scripts / test-coordinate-scripts (macos-latest, 3) (queued, macos-latest)" "the queued macOS legs are listed as pending"
 expect_out "1 failed, 2 pending" "the summary counts the failure and the pending legs"
-expect_log "actions/runs/21/jobs?filter=latest&per_page=100" "an unfinished run's jobs are read at their latest attempt"
+expect_log "actions/runs/21/jobs?filter=all&per_page=100" "an unfinished run's jobs are read through filter=all"
+expect_no_log "filter=latest" "the latest-attempt view, which GitHub can answer with 502, is never asked for"
+
+newcase
+runs_file "$FIX/runs.json" "$(run 25 'Check release scripts' in_progress null)"
+jobs_file "$FIX/jobs-25.json" \
+    "$(job 'test (macos-latest)' completed failure macos-latest | jq -c '. + {id: 1, run_attempt: 1}')" \
+    "$(job 'test (ubuntu-latest)' completed success ubuntu-latest | jq -c '. + {id: 2, run_attempt: 1}')" \
+    "$(job 'test (macos-latest)' in_progress null macos-latest | jq -c '. + {id: 3, run_attempt: 2}')" \
+    "$(job 'test (ubuntu-latest)' completed success ubuntu-latest | jq -c '. + {id: 4, run_attempt: 2}')"
+hc $R "$SHA"
+expect_rc 3 "a job that failed in attempt 1 and is re-running in attempt 2 is pending, not failed"
+expect_no_out "failed:" "an earlier attempt's failure is not counted"
+expect_out "pending: Check release scripts / test (macos-latest) (in_progress, macos-latest)" "each job counts by its latest attempt"
+
+# Any jobs listing can answer 502 now and then: two 502s and then an answer
+# is a read; a 502 on every try refuses.
+newcase
+runs_file "$FIX/runs.json" "$(run 26 'Check release scripts' in_progress null)"
+jobs_file "$FIX/jobs-26.json" "$(job 'test (macos-latest)' in_progress null macos-latest)"
+echo 2 >"$FIX/jobs-502"
+hc $R "$SHA"
+expect_rc 3 "a jobs read that answers 502 twice and then answers is read"
+[ "$(grep -c 'actions/runs/26/jobs' "$STUB_LOG")" = 3 ] && pass "it was read on the third try" || fail "jobs reads: $(grep -c 'actions/runs/26/jobs' "$STUB_LOG"), want 3"
+
+newcase
+runs_file "$FIX/runs.json" "$(run 27 'Check release scripts' in_progress null)"
+jobs_file "$FIX/jobs-27.json" "$(job 'test (macos-latest)' in_progress null macos-latest)"
+echo 99 >"$FIX/jobs-502"
+hc $R "$SHA"
+expect_rc 2 "a jobs read that answers 502 on every try refuses"
+[ "$(grep -c 'actions/runs/27/jobs' "$STUB_LOG")" = 4 ] && pass "it gave up after three retries" || fail "jobs reads: $(grep -c 'actions/runs/27/jobs' "$STUB_LOG"), want 4"
 
 newcase
 runs_file "$FIX/runs.json" "$(run 31 'Check skill gate' queued null)"
