@@ -476,9 +476,11 @@
 # running command's group first (TERM, then KILL). A descendant that moves to its own session
 # or process group escapes both; the schema reference states that residual.
 #
-# The bound on the whole run: the supervisor stops after BUDGET_SECS (7200,
-# the verification gate's poll timeout_secs, so the run can't outlive the wait
-# for it). A command still running at the budget is killed as a timeout, the
+# The bound on the whole run: the supervisor stops after BUDGET_SECS (6900,
+# under the verification gate's poll timeout_secs of 7200, so the run can't
+# outlive the wait for it, and 300 seconds under the verification action's
+# timeout_secs of 7200, koto's default [background] max_timeout_secs, so the
+# supervisor writes its result before koto's runner stops it). A command still running at the budget is killed as a timeout, the
 # commands after it are not started, and the result's status is `timed-out`.
 # SHIRABE_VERIFICATION_BUDGET_SECS overrides it for tests; koto's cleared
 # environment never carries it.
@@ -510,7 +512,7 @@ SELF="$HERE/$(basename "$0")"
 MAP_PATH=.claude/shirabe-extensions/verification-map.json
 KEEP_HEADS=10
 RESULT_SCHEMA=shirabe-verification-result/v1
-BUDGET_SECS=7200
+BUDGET_SECS=6900
 # VERIFICATION=auto's record (--plan), the key ci_monitor's demotion edge
 # writes, the deferral reason a hosted resolution carries, and the path
 # classes that keep a run local.

@@ -2485,9 +2485,11 @@ states:
     # through a detached runner, returns from the tick, and holds the slot
     # until every process of the run has exited. The runner ends whatever the
     # command started as soon as the command returns, so --hold keeps the
-    # command there while the supervisor runs. timeout_secs is the
-    # supervisor's own 7200-second budget plus room to write its result; a
-    # host's [background] max_timeout_secs (7200 by default) cuts it.
+    # command there while the supervisor runs. timeout_secs is 7200, the
+    # [background] max_timeout_secs koto caps a background action at by
+    # default, so a default host gives the action the time the template
+    # names. The supervisor's own budget is 6900 seconds, which leaves it 300
+    # seconds under that to write its result before the runner stops it.
     #
     # What a tick answers before the gates are read, all in this state and
     # none of them a failure or an edge:
@@ -2503,7 +2505,7 @@ states:
       command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --launch --session "{{SESSION_NAME}}"; case $? in 0) ;; 1) exit 0 ;; *) exit 2 ;; esac; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --start --session "{{SESSION_NAME}}" && "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --hold --session "{{SESSION_NAME}}"'
       pool: suite
       background: true
-      timeout_secs: 7500
+      timeout_secs: 7200
       fallback: >-
         koto could not start the verification run. Read the command's own
         output above: run-verification.sh exits 2 when HEAD or the merge-base
@@ -5452,7 +5454,7 @@ The first tick after the suite ends reads the verdict:
 
 If the two-hour wait passes with no result, the gate reports `timed_out` and still
 reads exit 75; nothing more will arrive, so submit `verification_status: blocked`.
-The run itself stops at two hours too: a command still running then is killed and
+The run itself stops sooner, at 115 minutes: a command still running then is killed and
 reported as `verification/timed-out`. That is the timed-out hold (exit 5) when no
 command was left unstarted and the hosted-of-record route is open, and exit 4
 otherwise.
