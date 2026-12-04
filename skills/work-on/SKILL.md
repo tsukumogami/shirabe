@@ -75,7 +75,10 @@ cap how many suites run on it at once. A host sets the cap in its own koto
 that has it, a run whose suite must wait answers a `__pool__` condition with status
 `queued` and stays in `verification`, and a later tick starts the suite. While the
 suite runs, a tick answers an `__action__` condition with status `running`. Both are
-waits, never failures; the state's directive says how to wait on each.
+waits, never failures; the state's directive says how to wait on each. The action's
+`timeout_secs` is 7200, koto's default `[background] max_timeout_secs`, so a host
+needs no other setting for it; a host that lowers `max_timeout_secs` cuts the suite
+short.
 
 The gate reads the project's **verification map**, committed as
 `.claude/shirabe-extensions/verification-map.json` and read at the merge-base with the

@@ -76,25 +76,7 @@ No variable passes an incomplete or a red floor: the tests stay in the
 release. A run stays incomplete or red until a person re-runs its failed jobs
 on GitHub, and the check, run again, then reads that run's newest attempt.
 
-The floor shares the hosted macOS runners with every open pull request, and
-pull request jobs, even ones queued after it, can take them first. So just
-before it
-dispatches, and on each poll while the floor run or one of its jobs is
-queued, the check cancels the unfinished `pull_request` runs of the floor
-workflows that hold a macOS runner or wait for one, picked the way
-`scripts/cancel-closed-pr-runs.sh` picks them: never a push, schedule or
-dispatch run, never a run on main, never a fork's, and never
-`macos-floor.yml`. It reads each run's jobs and cancels the run only when one
-of them has a macOS runner label and hasn't completed; a Linux-only run, or
-one whose macOS jobs finished or were skipped, keeps running. GitHub can't
-cancel a single job, so a run that holds one is cancelled whole. A run past
-its first attempt is never cancelled: the check's own re-run makes it attempt
-2, which GitHub keeps on the run, so a later pass or a second invocation of
-the check in the same release leaves a restored run alone. When the floor is done it re-runs each run it
-cancelled, unless a newer run of that workflow on that branch exists, and it
-does so on any exit, a failed one or a person stopping the check included. A
-refused cancel or re-run is a warning and never changes the check's exit. It
-also never dispatches while any dispatched floor run for another commit is
+The check never dispatches while any dispatched floor run for another commit is
 unfinished, as when main moved since an earlier pass: it waits for that run
 first.
 
@@ -103,7 +85,7 @@ the check would dispatch, a refused `gh` call for the floor run or the
 commit's results, or a run the verdict script can't read.
 Each wait for a run stops after five hours (`RELEASE_FLOOR_MAX_WAIT_SECONDS`,
 18000 by default), since a suite job's 90-minute timeout starts only once it
-has a runner, and a run queued behind pull request macOS jobs would otherwise
+has a runner, and a run left queued, whatever holds it, would otherwise
 hold the release without end. The check prints the run's status every 10
 minutes while it waits. At the cap it exits 1 and names the run: run the check
 again to keep waiting for the same run, or raise the cap. A person watching
@@ -112,9 +94,7 @@ starts nothing: it prints the commit and the run it found with its verdict,
 or that it found none, and exits 0.
 
 The check needs `git`, `jq` and a logged-in `gh` on the release host; the
-dispatch, the re-runs and the cancels are the releaser's own. Listing the
-floor workflows also needs mikefarah `yq` v4 and `python3`; without them the
-check warns and cancels nothing.
+dispatch and the re-run are the releaser's own.
 
 A run with a failed suite also files an issue titled "CI: the macOS floor run
 is red", or comments on the open one, naming the suites that failed. The same
