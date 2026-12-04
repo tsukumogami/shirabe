@@ -162,7 +162,9 @@
 #       VERIFICATION=auto's resolution, the routing gate of the work-on
 #       template's verification_plan state. Starts nothing and writes no
 #       result. When no changed path (both sides of a rename) is in the ci,
-#       security, template or engine class of review-level.sh classify, nor
+#       security, template or engine class of review-level.sh classify
+#       (with --local and the repository's own rules file at the
+#       merge-base, when it has one), nor
 #       under the top-level scripts/ the hosted gate runs from the branch
 #       (PLAN_PLANNER_PREFIX), it places each command the run would start,
 #       the first rule that holds deciding:
@@ -610,6 +612,9 @@ REL_KEY=relevant_checks.txt
 # The job of a relevant line that stands for every check of its workflow.
 REL_EVERY_JOB='*'
 PLAN_RISKY_CLASSES="ci security template engine"
+# The repository's own review-level rules, read at the merge-base and passed to
+# `review-level.sh classify --local`, so its classes count toward the risky ones.
+PLAN_LOCAL_RULES=.claude/shirabe-extensions/review-level-rules.tsv
 # The top-level directory a hosted twin's job runs from the branch itself: the
 # skill gate plans and runs its suites with scripts/skill-gate.sh,
 # scripts/check-skill.sh and scripts/lib/. A change there could make the twin
@@ -2510,9 +2515,27 @@ plan_decide() {
 
     # The path classes, both sides of a rename: a path in the ci, security,
     # template or engine class can change what CI itself runs, or what decides
-    # this run's route.
-    classes=$(set -o pipefail; git -C "$ROOT" diff --name-only --no-renames -z "$MB..HEAD" | xargs -0 "$HERE/review-level.sh" classify) \
-        || { plan_local "review-level.sh classify could not classify the changed paths"; return 0; }
+    # this run's route. The repository's own rules file, as committed at the
+    # merge-base, adds its classes (shirabe's engine class lives there), so a
+    # branch that edits it is still routed by the rules it started from. One
+    # that can't be read, or that review-level.sh refuses, resolves local.
+    local rules="" present
+    present=$(git -C "$ROOT" ls-tree --name-only "$MB" -- "$PLAN_LOCAL_RULES") \
+        || { plan_local "could not list $PLAN_LOCAL_RULES at the merge-base $MB"; return 0; }
+    if [ -n "$present" ]; then
+        rules=$(mktemp "${TMPDIR:-/tmp}/run-verification-rules.XXXXXX") \
+            || { plan_local "could not create a temporary file for $PLAN_LOCAL_RULES"; return 0; }
+        if ! git -C "$ROOT" show "$MB:$PLAN_LOCAL_RULES" > "$rules"; then
+            rm -f "$rules"
+            plan_local "could not read $PLAN_LOCAL_RULES at the merge-base $MB"
+            return 0
+        fi
+    fi
+    classes=$(set -o pipefail; git -C "$ROOT" diff --name-only --no-renames -z "$MB..HEAD" \
+        | xargs -0 "$HERE/review-level.sh" classify ${rules:+--local "$rules"})
+    rc=$?
+    [ -z "$rules" ] || rm -f "$rules"
+    [ "$rc" -eq 0 ] || { plan_local "review-level.sh classify could not classify the changed paths"; return 0; }
     risky=$(printf '%s\n' "$classes" | awk -F'\t' -v risk="$PLAN_RISKY_CLASSES" '
         BEGIN { n = split(risk, r, " "); for (i = 1; i <= n; i++) want[r[i]] = 1 }
         NF >= 2 {
