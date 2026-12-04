@@ -146,11 +146,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Whether this run's skill-gate jobs get their macOS legs. Hosted macOS
-  # runners are scarce, so a pull request starts no macOS job but one: the
-  # skill-gate slice, on a ready pull request that changes skills/**, since
-  # that is the gate a skill change has to pass. Every other macOS leg runs
-  # on the push to main and in macos-floor.yml before a release. The output
+  # Whether this run's skill-gate jobs get their macOS legs. On a pull
+  # request they run only when it is ready and changes skills/**, since
+  # that is the gate a skill change has to pass; test-check-skill below
+  # runs on any ready pull request. Both run on the push to main and in
+  # macos-floor.yml before a release. The output
   # is true only for such a pull request; skill-gate-suites and skill-gate
   # read it in their os line, and a push gets both legs whatever it says.
   # On a pull request the checkout is the merge commit of the pull request
@@ -188,11 +188,11 @@ jobs:
   # macOS only: on Linux the two suites are the test-check-skill entry of
   # scripts/ci/build-and-test.list.
   test-check-skill:
-    # macOS only, and never on a pull request: hosted macOS runners are
-    # scarce, so macOS runs after merge, on the push to main and in
-    # macos-floor.yml before a release.
+    # macOS only. A ready pull request runs it and a draft doesn't; a newer
+    # push cancels the run. The push to main and macos-floor.yml before a
+    # release run it too.
     # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

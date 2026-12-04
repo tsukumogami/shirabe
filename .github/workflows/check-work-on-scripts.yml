@@ -162,9 +162,11 @@ jobs:
   # scripts/ci/build-and-test.list; the libraries' suites are
   # test-work-on-scripts@lib in scripts/ci/static-checks.list.
   test-work-on-scripts:
-    # macOS only, and never on a pull request: hosted macOS runners are
-    # scarce, so macOS runs after merge, on the push to main and in
-    # macos-floor.yml before a release.
+    # macOS only, and never on a pull request: each slice takes about 18
+    # minutes, longer than a pull request that changes only /work-on
+    # otherwise waits, so it would hold the pull request up. It runs on the
+    # push to main and in macos-floor.yml before a release; slicing it to
+    # fit is shirabe#2568.
     # scripts/check-macos-floor-legs.sh holds the one copy of this line.
     if: github.event_name != 'pull_request'
     strategy:
