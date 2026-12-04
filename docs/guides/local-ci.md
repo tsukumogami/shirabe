@@ -1047,6 +1047,87 @@ run as its newest result on the release commit, read through this script by
 `skills/release/scripts/required-checks.sh`. There a local sign-off status
 doesn't count: only a check run passes.
 
+## Seeing a change verified once
+
+A change should be verified once: by hosted CI, by this machine, or split
+between them, never by both. `scripts/verified-once.sh` reads what happened
+at a pull request's head and says which:
+
+```bash
+scripts/verified-once.sh --pr 123
+scripts/verified-once.sh --pr 123 --repo tsukumogami/koto --json
+scripts/verified-once.sh --report --since 2026-11-24 --repo tsukumogami/shirabe --repo tsukumogami/koto
+```
+
+It needs read access and nothing else. Every GitHub call is a
+`gh api --method GET`, and its suite fails if the script makes any other
+call, so it posts nothing and can't make a job skip. Without `--repo` it
+reads the repository of the checkout you run it in.
+
+`--pr` judges the pull request's final head and exits 0 when the head was
+verified once, or when the plan recorded that nothing verifies it; 1 for a
+double run or a missed check; 2 when it can't tell. The first line is the
+verdict:
+
+- `once: hosted`: every check ran once in hosted CI. A job that failed and
+  was run again counts as a retry, not a second run; a job a later attempt
+  carried over counts once; a skipped job doesn't count. A repository with
+  no map, no records and no sign-off gets this verdict from GitHub alone.
+- `once: local (signoff/macos)` or `once: split`: a sign-off covered the
+  skipped jobs (or one leg of a job, for `split`) and the rest ran hosted.
+- `once: local-only`: no hosted run, and this machine's records say the
+  change was verified here. `none`: the plan recorded that nothing verifies
+  the change. Either one, read only from the pull request body because this
+  machine holds nothing for the head, carries `(self-attested)`.
+- `double: <cause>`: a check ran twice. The cause is one of
+  `hosted-rerun` (a passed job ran again), `local-unsigned` (a unit ran
+  here, nothing was posted, and its hosted job ran it too), `local-rerun`,
+  `hand-started` (a suite started outside local-ci, the supervisor or CI),
+  `both-sides-route`, `late-signoff` or `signoff-invalid`.
+- `missed: <why>`: a skip the ledger doesn't justify, a sign-off no local
+  record backs, or a head nothing verified.
+- `unclassifiable: <why>`: a read failed, a run is still going, or a
+  sign-off is posted with no ledger to read.
+
+The hosted side is read from GitHub: every attempt of every pull-request run
+at the head, with each job counted on the platform it ran on. The local side
+is read from this machine, under `${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/`:
+the local-ci records at the head, the plan log and the suite-run log. A local
+unit is paired with the hosted job its plan placed it on, on the same platform,
+or on any platform for a `neutral` unit. Run on another machine, the checker
+sees GitHub only, and the lines starting `source:` say which local sources it
+didn't find.
+
+Some of what the checker reads isn't written yet: the `signoff/<platform>`
+status, the aggregator's `run-once ledger` annotation, a record's `pr` and
+`caller` fields, and the suite-run log. The verdicts that rest on them
+(`once: local`, `once: split`, the unjustified skip, `late-signoff`,
+`signoff-invalid`, `local-unsigned`, `local-rerun` and `hand-started`) are
+exercised against the fixtures in `scripts/verified-once/fixtures/` until
+they are.
+
+### The plan log
+
+Each time `run-verification.sh --plan` decides where a head is verified, it
+appends the decision to `${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/verification-plans/<YYYY-MM-DD>.jsonl`,
+one file per UTC day, and each result written for a head adds the outcome of
+every command it ran. The koto session ends and takes its record with it;
+the log stays on this machine, and the checker reads it to tell a head
+verified here from one nothing verified. It is never published.
+
+### The report
+
+`--report --since <date>` judges every head of every pull request in the
+window, per repository: the head of each pull-request run created in it and
+the final head of each pull request updated in it. It prints the verdict
+counts and causes, hosted jobs and minutes by platform, and two figures for
+how long a head waits on hosted CI: the median time from a head's first
+hosted run to its last job's end, and the median of that time's excess over
+the head's longest job. Both are taken over busy days, the UTC days whose
+count of heads with hosted runs is at or above the median count of the
+window's days that had any, and printed for all days beside them. `--json`
+prints the same as one object. Neither form prints a path on this machine.
+
 ## shirabe's seed units
 
 shirabe's map declares ten units, each an entry of
