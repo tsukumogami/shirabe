@@ -922,7 +922,9 @@ def briefs_read_start($label; $digest; $n):
 #   owner           the row's Owner for a relayed row and for an event row
 #                   citing a decision (the writer checked it is koto's
 #                   decider); the deciding session's name for a
-#                   dispatcher-said rule row; else null: the Source and the
+#                   dispatcher-said rule row; `owner` for an owner-said rule
+#                   row, which only the owner's answer reads as, wherever the
+#                   answer is held; else null: the Source and the
 #                   pointer say who or what said it
 #   said            the row's Set, or null for an unreadable row, whose
 #                   decision's time isn't read
@@ -958,6 +960,7 @@ def rule_view($session; $entries):
      owner: (if $c == "relayed" then $r.owner
              elif $p[0] == "decision" and $r.kind != "rule" and ($r.owner // "") != "" then $r.owner
              elif $c == "dispatcher-said" then $r.cited.decider.session
+             elif $c == "owner-said" then "owner"
              else null end),
      said: (if $c == "unreadable" then null else $r.set end),
      set: $r.set,
