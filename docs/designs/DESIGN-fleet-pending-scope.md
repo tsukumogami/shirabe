@@ -236,18 +236,26 @@ R19). The raise event carries a `key` naming the unit and the decision; shirabe'
 it with `links-to` (R24). shirabe's commands write the events, and listings read
 them.
 
-Every event names the session that wrote it, and readers honour an event only
-from a writer the rule for its kind allows; any other is shown as an anomaly on
-the question, which stays open:
+Every event is signed with the writing machine's key (decision 4) and names the
+writing session, and readers honour an event only from a trusted machine and a
+writer the rule for its kind allows; any other is shown as an anomaly on the
+question, which stays open:
 
 - `carried` from the raiser, a session on the raiser's dispatcher chain, or the
-  replacement run's open step for the same work.
+  replacement run's open step for the same work, and only to a session in the same
+  tree.
 - `moot` from the raiser or a session on its dispatcher chain.
-- `settled-on-intent` only from the root of the tree, with the owner's quoted
-  words and a link to where the owner said them. The owner ruled that it may
-  close an owner-reserved question; it always shows as settled on the owner's
-  intent, distinct from a verified answer in every listing and gate, and a later
-  verified answer replaces it.
+- `settled-on-intent` only from the root of the question's own tree, with the
+  owner's quoted words and a link to where the owner said them. The owner ruled
+  that it may close an owner-reserved question. It always shows as settled on the
+  owner's intent, distinct from a verified answer, in every listing; a gate treats
+  it as closed and reports its kind; and a later verified answer replaces it.
+
+Because a session on a trusted machine can still write a wrongful `moot`,
+`carried` or `settled-on-intent`, every question closed or moved by one of them
+also appears in the owner's listing under "closed since you last looked", with its
+writer and reason, until the owner acknowledges it, so no question leaves the
+owner's view silently.
 
 #### Alternatives Considered
 
@@ -279,11 +287,25 @@ call's text and labels against the stored content, as it does on one machine
 today. On a match koto signs an attestation with the answering machine's key,
 covering the question identity, the chosen option, the stored content's digest
 and the time, and writes it on the answer event with the machine and the harness
-session. Each machine's public key is listed in an owner-enrolled set in the
-bucket, written only by the enrollment command. A reader on any machine counts
-the answer as verified only when the signature checks against an enrolled key and
-the digest matches the stored content; a missing, unsigned or failing
-attestation reads as an unverified answer, never as the owner's (R12, R18).
+session. The signing key is an Ed25519 key kept in the machine's local koto
+configuration, readable only by the owner's account.
+
+The trust anchor is not in the bucket. Each machine keeps the list of trusted
+machine keys in its own local configuration, changed only by `koto owner trust`,
+which runs only in a turn the owner typed (the same person-turn guard the
+question prompt uses). Enrolling a new machine is done once on each machine the
+owner uses. A reader counts an answer as verified only when the signature checks
+against a key its own machine trusts and the digest matches the stored content;
+a missing, unsigned or failing attestation reads as an unverified answer, never
+as the owner's (R12, R18).
+
+Each attestation carries the answer's sequence on the question, and the latest
+verified answer wins; a replayed attestation for another question or option
+fails its binding. Removing a machine from the trusted list makes its later
+answers unverified; answers it signed before removal keep their status and are
+shown with the machine, so the owner can re-answer them. A reader on a version
+without this change never counts any answer as the owner's for a gate, and gates
+run on the current version.
 
 #### Alternatives Considered
 
@@ -399,13 +421,16 @@ render what it returns, with no tree logic of their own.
   {reason, superseded_by?}`, `settled-on-intent {words, at, relayed_by,
   source_link}`, raise `{..., key, links_to?}`, answer `{..., attestation:
   {machine, harness_session, question, option, content_digest, at,
-  signature}}`; every event also carries `written_by`.
-- Enrolled machines: `<workspace>/koto-owner/machines/<machine>` holding the
-  machine's public key, written only by `koto owner enroll` run in a session the
-  owner started.
+  sequence, signature}}`; every event also carries `written_by` and the writing
+  machine's signature.
+- Trusted machines: a list of machine public keys in each machine's local koto
+  configuration, never in the bucket, changed only by `koto owner trust`, which
+  runs only in a turn the owner typed; the signing key is an Ed25519 key in the
+  same local configuration, readable only by the owner's account.
 - Rendering: every field from another session (question text, labels, quoted
   words, reasons) is escaped and length-capped before it reaches the owner's
-  prompt or listing; machine labels are stable aliases, and links and harness
+  prompt or listing, and is passed to agent consumers marked as untrusted data,
+  never as instructions; machine labels are stable aliases, and links and harness
   references are opaque ids, never local paths.
 - Environment at launch: `KOTO_DISPATCHER_ANCHOR`, `KOTO_DISPATCHER_PREFIX`,
   set by niwa and shirabe's launchers from the dispatcher (or, on handover, from
@@ -497,21 +522,29 @@ sessions are autonomous agents that read untrusted content, so the design relies
 on no writer's honesty for anything that decides whose answer counts or whether
 a question is still open.
 
-**Owner answers.** An answer is verified only when it carries an attestation
-signed on a machine the owner enrolled, covering the question identity, the
-chosen option, the stored content's digest and the time, and the signature checks
-against the enrolled key. Enrollment runs only in a session the owner started.
-A missing or failing attestation reads as an unverified answer. Residual risk: a
-compromised enrolled machine can sign answers; removing it from the enrolled set
-stops that from then on.
+**Owner answers.** An answer is verified only when it carries an Ed25519
+attestation, signed on a machine the reader's own machine trusts, covering the
+question identity, the chosen option, the stored content's digest, the time and
+the answer's sequence on the question. The trust list lives in each machine's
+local configuration, not in the bucket, and changes only in a turn the owner
+typed, so no session can add a key by writing to the bucket. A missing or failing
+attestation reads as an unverified answer, and a replayed one fails its binding.
+Residual risk: a compromised trusted machine can sign answers until the owner
+removes it from the trust lists; its earlier answers stay shown with the machine
+so the owner can re-answer them.
 
-**Lifecycle events.** `carried` and `moot` are honoured only from the raiser, its
-dispatcher chain, or the replacement run's open step; `settled-on-intent` only
-from the root of the tree, naming the owner's quoted words and their source. Any
-other writer's event shows as an anomaly and leaves the question open. The owner
-ruled that settling on their relayed intent may close a question reserved for
-them; it is always shown as settled on their intent, never as their answer, and
-their later verified answer replaces it.
+**Lifecycle events.** Every event is signed by the writing machine, and
+`carried` and `moot` are honoured only from the raiser, its dispatcher chain, or
+the replacement run's open step, with `carried` only to a session in the same
+tree; `settled-on-intent` only from the root of the question's own tree, naming
+the owner's quoted words and their source. Any other writer's event shows as an
+anomaly and leaves the question open. The owner ruled that settling on their
+relayed intent may close a question reserved for them; it is always shown as
+settled on their intent, never as their answer, gates report its kind, and their
+later verified answer replaces it. Since a session on a trusted machine can still
+write a wrongful close, every question closed or moved this way stays in the
+owner's listing under "closed since you last looked", with its writer and reason,
+until the owner acknowledges it.
 
 **Pointers.** Pointers are created once and never overwritten, checked against
 the child's own link, and validated for prefix and id shape; the walk bounds
@@ -522,12 +555,19 @@ versions and event kinds leave a question open and its branch named as unread.
 **What the bucket reveals.** Anyone with read access to the bucket can read
 question text, the owner's quoted words, machine labels, the tree's shape and
 session identifiers, much of which it already holds today. Bucket read access is
-limited to the owner's own identities, machine labels are stable aliases, and
-links and harness references are opaque ids rather than local paths. Text from
-other sessions is escaped and length-capped before it reaches the owner.
+limited to the owner's own identities, which is a precondition of deploying this
+design; machine labels are stable aliases, and links and harness references are
+opaque ids rather than local paths. Text from other sessions is escaped and
+length-capped before it reaches the owner, and reaches agents marked as untrusted
+data. This design document itself is public and describes the mechanism, not any
+key or bucket location.
+
+**Rollout.** A reader on a version without this change never counts an answer as
+the owner's for a gate, and gates run on the current version, so mixed versions
+can't downgrade a verified answer's meaning.
 
 The design adds no downloads, executes nothing it fetches, and adds no
-dependency beyond a signing primitive in koto.
+dependency beyond an Ed25519 signing primitive in koto.
 
 ## Consequences
 
