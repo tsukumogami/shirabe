@@ -458,7 +458,7 @@ fn a_settle_whose_walk_runs_out_says_where_and_that_a_retry_will_not_help() {
 
 /// A koto newer than any release without the flag, which offers it.
 fn offer_the_flag(s: &Standin) {
-    s.write("version", "0.45.0");
+    s.write("version", "0.48.0");
     s.write("deadline-flag", "");
 }
 
@@ -606,14 +606,15 @@ fn a_koto_that_does_not_offer_the_flag_is_not_given_it() {
 }
 
 #[test]
-fn a_koto_known_not_to_offer_the_flag_is_not_asked() {
-    // The stand-in's default koto (0.42.0) predates the flag. A listing
-    // needs a koto with the combined read, so this renders by identity.
+fn a_koto_whose_help_lacks_the_flag_is_not_given_it() {
+    // Every koto at the minimum is newer than the releases known not to
+    // offer the flag, so shirabe asks; the stand-in's help, with no
+    // deadline-flag file, doesn't name it. This renders by identity.
     let s = Standin::new();
     let (identity, _) = for_owner(&s, "solo");
     s.cmd(&["render", &identity]).assert().success();
     let raw = s.rawlog();
-    assert!(!raw.iter().any(|l| l.contains("--help")), "{raw:?}");
+    assert!(raw.iter().any(|l| l.contains("--help")), "{raw:?}");
     assert!(
         !raw.iter().any(|l| l.contains("--deadline-secs")),
         "{raw:?}"

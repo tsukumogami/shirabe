@@ -19,7 +19,7 @@ use super::Failure;
 /// shirabe's koto minimum, as the binary holds it. Its one definition is
 /// `FLOOR` in scripts/assert-koto-floor.sh; scripts/koto-minimum-consistency_test.sh
 /// fails when this copy disagrees.
-pub const KOTO_MINIMUM: &str = "0.42.0";
+pub const KOTO_MINIMUM: &str = "0.48.0";
 
 /// A version's MAJOR.MINOR.PATCH, and whether a pre-release suffix
 /// (`-rc1`) follows it.

@@ -9,7 +9,7 @@ beside it. shirabe checks what a question contains and how it's shown. The
 procedure a session follows around these commands is in
 `references/question-procedure.md`.
 
-The commands need koto 0.42.0 or later on `PATH`. Every subcommand prints one
+The commands need koto 0.48.0 or later on `PATH`. Every subcommand prints one
 JSON object on standard output and, on failure, a one-line message on
 standard error.
 

@@ -631,7 +631,7 @@ fn each_subcommand_refuses_a_koto_below_the_minimum() {
         let out = s.cmd(args).assert().code(3).get_output().clone();
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
-            err.contains("0.41.0") && err.contains("0.42.0"),
+            err.contains("0.41.0") && err.contains("0.48.0"),
             "{args:?}: {err}"
         );
         assert_eq!(s.log(), vec!["version".to_string()], "{args:?}");

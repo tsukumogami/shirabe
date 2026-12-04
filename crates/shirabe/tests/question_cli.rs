@@ -466,7 +466,7 @@ fn answer_cmd(s: &Standin) -> assert_cmd::Command {
 
 #[test]
 fn answer_checks_the_koto_minimum_before_the_run_mode() {
-    for v in ["0.41.9", "0.42.0-rc1"] {
+    for v in ["0.47.9", "0.48.0-rc1"] {
         let s = Standin::new();
         s.write("version", v);
         s.cmd(&["answer", "sid-solo/000000000001", "--in", "solo"])
@@ -477,7 +477,7 @@ fn answer_checks_the_koto_minimum_before_the_run_mode() {
     }
     // A pre-release past the minimum meets it, and the run mode then refuses.
     let s = Standin::new();
-    s.write("version", "0.42.1-rc1");
+    s.write("version", "0.48.1-rc1");
     s.cmd(&["answer", "sid-solo/000000000001", "--in", "solo"])
         .env("KOTO_RUN_MODE", "unattended")
         .assert()
