@@ -120,6 +120,23 @@ impl Standin {
             .collect()
     }
 
+    /// Report a koto that gives the combined read (`decisions open --person
+    /// --at --format v1`), the version `pending` and `render --person owner`
+    /// need.
+    pub fn fleet_koto(&self) {
+        self.write("version", FLEET_KOTO);
+    }
+
+    /// Serve the combined read: `items` and `unread` for `position`, or for
+    /// every position when it is None.
+    pub fn fleet(&self, position: Option<&str>, items: &[Value], unread: &[Value]) {
+        let body = serde_json::json!({"v": 1, "items": items, "unread": unread}).to_string();
+        match position {
+            Some(p) => self.write(&format!("open-fleet/{p}"), body),
+            None => self.write("open-fleet.json", body),
+        }
+    }
+
     /// Serve a stored question: its history (raiser, id, packet) and content.
     pub fn serve(&self, session: &str, id: &str, stored: &[u8], extra_history: &str) -> String {
         let identity = format!("sid-{session}/{id}");
@@ -140,6 +157,29 @@ impl Drop for Standin {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
     }
+}
+
+/// The koto version the stand-in reports for a listing test: the first
+/// release with the combined read.
+pub const FLEET_KOTO: &str = "0.48.0";
+
+/// One item of the combined read: `identity` raised by `raised_by` on
+/// `machine`, waiting on `waiting_on`, open, its raiser running.
+pub fn item(identity: &str, raised_by: &str, machine: &str, waiting_on: &str) -> Value {
+    serde_json::json!({
+        "identity": identity,
+        "question": "Which store?",
+        "raised_by": raised_by,
+        "machine": machine,
+        "age_seconds": 60,
+        "waiting_on": waiting_on,
+        "kind": "open",
+        "raiser_ended": false,
+        "key": null,
+        "links": [],
+        "anomalies": [],
+        "unverified_answers": []
+    })
 }
 
 pub fn packet(bytes: &[u8]) -> String {

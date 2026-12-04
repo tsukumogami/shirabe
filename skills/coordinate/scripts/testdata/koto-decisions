@@ -4,6 +4,9 @@
 # as fixture files under $KOTO_STORE/decisions/, an identity's `/` written as
 # `_` in a file name:
 #   open/<session>.json        `decisions open --at <session>`; none: no questions
+#   open-fleet/<session>.json  the combined read, `decisions open --person
+#                              <p> --at <session> --format v1`; none: no
+#                              items and no unread parts
 #   open-fail                  `decisions open` fails, as koto does on a
 #                              store it can't read (exit 2)
 #   history/<identity>.json    `decisions history <identity>`; none: koto's
@@ -23,10 +26,20 @@ key() { printf '%s' "$1" | tr '/' '_'; }
 shift # decisions
 case "${1:-}" in
     open)
-        at=
-        while [ $# -gt 0 ]; do case "$1" in --at) at=${2:-}; shift ;; --at=*) at=${1#--at=} ;; esac; shift; done
+        at= person= format=
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --at) at=${2:-}; shift ;; --at=*) at=${1#--at=} ;;
+                --person) person=${2:-}; shift ;; --person=*) person=${1#--person=} ;;
+                --format) format=${2:-}; shift ;; --format=*) format=${1#--format=} ;;
+            esac
+            shift
+        done
         [ ! -e "$D/open-fail" ] || { jq -nc '{code: "invalid_decision", command: "decisions open", error: "cannot read the store"}' >&2; exit 2; }
-        if [ -f "$D/open/$at.json" ]; then cat "$D/open/$at.json"
+        if [ -n "$person" ] && [ -n "$at" ] && [ "$format" = v1 ]; then
+            if [ -f "$D/open-fleet/$at.json" ]; then cat "$D/open-fleet/$at.json"
+            else jq -nc '{v: 1, items: [], unread: []}'; fi
+        elif [ -f "$D/open/$at.json" ]; then cat "$D/open/$at.json"
         else jq -nc --arg a "$at" '{at: $a, questions: [], v: 1}'; fi
         ;;
     history)

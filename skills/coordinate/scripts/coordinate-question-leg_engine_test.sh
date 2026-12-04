@@ -146,7 +146,10 @@ if [ -z "$REQ" ] || ! empty_run qleg "leg $REQ:deliver"; then
     bad "1: reach wait with a leg-bound holding" "$(cat "$T/open.err" "$T/tick.err" 2>&1)"
     finish
 fi
-(cd "$T" && koto init deliver-feat-1 --template "$T/tplw/deliver.md" --koto-leg "$REQ:deliver" > /dev/null 2> "$T/child.err") \
+# The request is made before the run exists, so it can't name the run as
+# its requester the way dispatch-worker.sh does. --dispatched-by puts the
+# worker in the run's tree, where koto's combined read finds its question.
+(cd "$T" && koto init deliver-feat-1 --template "$T/tplw/deliver.md" --koto-leg "$REQ:deliver" --dispatched-by "$S" > /dev/null 2> "$T/child.err") \
     || bad "1: the worker's session binds to its leg" "$(cat "$T/child.err")"
 q_raise "$T" deliver-feat-1 "session:$S" "Pin the loader to v2?" loader-pin \
     "pin -- one upgrade path" "float -- nothing to keep pinned" \

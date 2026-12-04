@@ -324,17 +324,26 @@ QB=0a1b2c3d-b/000000000003
 qkey() { printf '%s' "$1" | tr '/' '_'; }
 KD() { mkdir -p "$KOTO_STORE/decisions/$1"; printf '%s' "$KOTO_STORE/decisions/$1"; }
 CONTENT='{"context":"CTX","problem":"PROB","ask":"Which store, @alice?","question":"CTX\n\nPROB\n\nWhich store, @alice?","options":[{"label":"SQLite","reason":"one file"},{"label":"Postgres","reason":"shared"}],"ground":"G","waiting":[],"label":"cache"}'
-# OPEN: "<identity>:<raiser session>" pairs koto lists open at the run's session.
-OPEN=
+# OPEN: "<identity>:<raiser session>[:<machine>]" triples koto's combined read
+# lists waiting on the run's session; UNREAD: "<machine>" labels whose part of
+# the tree koto couldn't read.
+OPEN= UNREAD=
 open_pre() {
-    local p q='[]'
+    local p q='[]' u='[]' m rest
     rm -rf "$KOTO_STORE/decisions"
     for p in $OPEN; do
-        q=$(printf '%s' "$q" | jq -c --arg i "${p%%:*}" --arg r "${p#*:}" --arg s "$S" \
-            '. + [{addressee: {kind: "session", name: $s}, identity: $i, session: $r, text: "Which store?", need: "decision"}]')
+        rest=${p#*:}
+        m=this-host
+        case "$rest" in *:*) m=${rest#*:}; rest=${rest%%:*} ;; esac
+        q=$(printf '%s' "$q" | jq -c --arg i "${p%%:*}" --arg r "$rest" --arg m "$m" --arg s "$S" \
+            '. + [{identity: $i, question: "Which store?", raised_by: $r, machine: $m, age_seconds: 30,
+                   waiting_on: "session:\($s)", kind: "open", raiser_ended: false, key: null, links: [], anomalies: []}]')
         printf '%s' "$CONTENT" > "$(KD content)/$(qkey "${p%%:*}").json"
     done
-    printf '{"at":"%s","questions":%s,"v":1}' "$S" "$q" > "$(KD open)/$S.json"
+    for m in $UNREAD; do
+        u=$(printf '%s' "$u" | jq -c --arg m "$m" '. + [{machine: $m, part: "sessions under \($m)", reason: "timed out after 3 seconds"}]')
+    done
+    printf '{"v":1,"items":%s,"unread":%s}' "$q" "$u" > "$(KD open-fleet)/$S.json"
 }
 PRE=open_pre
 OPEN="$QA:work-on-w1"
@@ -342,8 +351,24 @@ run "holding none w1" "Done with the first half." "$WORKER"
 eq "identity: a question the worker raised is an item, though the report asks nothing" "0 questions 1" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
 eq "identity: its identity, ask, labels and source, read from koto" "question|$QA|Which store, &#64;alice?|SQLite,Postgres|question $QA|null" \
     "$(list | jq -r '.[0] | "\(.kind)|\(.identity)|\(.text)|\(.options | join(","))|\(.source)|\(.cite)"')"
+OPEN="$QA:w1:other-host"
+run "holding none w1" "Done with the first half." "$WORKER"
+eq "identity: a worker question raised on another machine is listed" "0 questions 1|$QA" \
+    "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(list | jq -r '.[0].identity')"
+unknown() { printf '%s' "$OUT" | tr ' ' '\n' | grep '^unknown:'; }
+OPEN= UNREAD="far-host"
+run "holding none w1" "Done." "$WORKER"
+eq "identity: an unread part is unknown for its machine, not zero questions" "0 none|unknown:far-host" "$RC $(word)|$(unknown)"
+OPEN="$QA:w1" UNREAD="far-host near-host far-host"
+run "holding none w1" "Done." "$WORKER"
+eq "identity: listed questions keep their count, and each unread machine is named once" "0 questions 1|unknown:far-host/near-host" \
+    "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(unknown)"
+UNREAD=
+# The read is the combined one: owner, the run's session and format v1.
 OPEN="$QA:w1"
 run "holding none w1" "Should the second half wait for the release?" "$WORKER"
+eq "identity: koto is read with --person owner --at <session> --format v1" "1" \
+    "$(grep -c -- "decisions open --person owner --at $S --format v1" "$KOTO_STORE/calls")"
 eq "identity: a session named by the topic alone is the worker's too, and a bare question line still opens" "question|$QA question|" \
     "$(list | jq -r '[.[] | "\(.kind)|\(.identity // "")"] | join(" ")')"
 OPEN=

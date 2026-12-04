@@ -354,6 +354,11 @@ with `shirabe question attempt --in <session> --what '<the question>'
 --result undecided --basis <session>:<id>`. A report line holding a
 standalone `<word>/<digits>` token is taken for a question identity and
 dropped; every dropped line is counted in the verdict as `dropped:<n>`.
+A worker's questions are read from koto's combined read of this session's
+tree, so one raised on another machine is listed too. A part of the tree
+koto couldn't read ends the verdict `unknown:<machine>[/<machine>]`: what is
+open there is unknown, not none, so don't tell the owner nothing is waiting
+from that machine.
 
 A handover doesn't wait on the owner's answers. The ones you haven't marked
 seen (`state-handover.sh`'s `unseen`) go into the successor's input as

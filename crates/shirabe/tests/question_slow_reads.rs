@@ -30,33 +30,27 @@ use serde_json::{json, Value};
 const UNDER_THE_STALL: Duration = Duration::from_secs(45);
 
 /// A question raised by `session`, open for the owner: its identity and the
-/// element `decisions open --person owner` lists for it.
+/// item koto's combined read lists for it.
 fn for_owner(s: &Standin, session: &str) -> (String, Value) {
     let mut v = good();
     v["label"] = json!(format!("q-{session}"));
     let identity = s.serve(session, "000000000001", &stored_of(&v), "");
-    let element = json!({
-        "identity": identity, "session": session, "id": "000000000001",
-        "question": "q", "text": "t", "need": "decision", "time": "2026-11-27T09:00:00Z",
-        "recipient": {"kind": "person", "handle": "owner", "typed": true},
-        "addressee": {"kind": "person", "handle": "owner", "typed": true},
-        "addressees": []
-    });
-    (identity, element)
+    let it = item(&identity, session, "this-host", "person:owner");
+    (identity, it)
 }
 
-fn open_for_owner(s: &Standin, elements: &[Value]) {
-    s.write(
-        "open-person.json",
-        json!({"v": 1, "questions": elements}).to_string(),
-    );
+/// Serve `items` from the combined read, from a koto that gives it.
+fn open_for_owner(s: &Standin, items: &[Value]) {
+    s.fleet_koto();
+    s.fleet(None, items, &[]);
 }
 
-/// `render --person owner`, which must exit 0: its output and how long it took.
+/// `render --person owner` from `manager`, which must exit 0: its output
+/// and how long it took.
 fn render_owner(s: &Standin) -> (Value, Duration) {
     let t = Instant::now();
     let out = s
-        .cmd(&["render", "--person", "owner"])
+        .cmd(&["render", "--person", "owner", "--in", "manager"])
         .assert()
         .success()
         .get_output()
@@ -550,7 +544,6 @@ fn render_names_a_question_whose_content_read_koto_stopped() {
 #[test]
 fn a_koto_that_offers_the_deadline_flag_is_given_it_on_its_reads() {
     let s = Standin::new();
-    s.write("version", "0.45.0");
     s.write("deadline-flag", "");
     let (identity, el) = for_owner(&s, "solo");
     open_for_owner(&s, &[el]);
@@ -559,13 +552,20 @@ fn a_koto_that_offers_the_deadline_flag_is_given_it_on_its_reads() {
     assert!(took < UNDER_THE_STALL, "render took {took:?}");
     let raw = s.rawlog();
     assert!(raw.iter().any(|l| l == "decisions show --help"), "{raw:?}");
+    // The combined read keeps koto's own deadlines and is never given the
+    // flag; the per-question reads are.
     let open = raw
         .iter()
         .find(|l| l.starts_with("decisions open"))
         .unwrap();
+    assert!(!open.contains("--deadline-secs"), "{open}");
+    let content = raw
+        .iter()
+        .find(|l| l.starts_with("decisions content read"))
+        .unwrap();
     assert!(
-        open.starts_with("decisions open --deadline-secs "),
-        "{open}"
+        content.starts_with("decisions content read --deadline-secs "),
+        "{content}"
     );
     let show = raw
         .iter()
@@ -588,7 +588,6 @@ fn a_koto_that_offers_the_deadline_flag_is_given_it_on_its_reads() {
 #[test]
 fn a_koto_that_does_not_offer_the_flag_is_not_given_it() {
     let s = Standin::new();
-    s.write("version", "0.45.0");
     let (_, el) = for_owner(&s, "solo");
     open_for_owner(&s, &[el]);
     render_owner(&s);
@@ -602,10 +601,11 @@ fn a_koto_that_does_not_offer_the_flag_is_not_given_it() {
 
 #[test]
 fn a_koto_known_not_to_offer_the_flag_is_not_asked() {
+    // The stand-in's default koto (0.42.0) predates the flag. A listing
+    // needs a koto with the combined read, so this renders by identity.
     let s = Standin::new();
-    let (_, el) = for_owner(&s, "solo");
-    open_for_owner(&s, &[el]);
-    render_owner(&s);
+    let (identity, _) = for_owner(&s, "solo");
+    s.cmd(&["render", &identity]).assert().success();
     let raw = s.rawlog();
     assert!(!raw.iter().any(|l| l.contains("--help")), "{raw:?}");
     assert!(
