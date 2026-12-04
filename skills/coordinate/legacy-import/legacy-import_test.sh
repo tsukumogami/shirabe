@@ -258,6 +258,7 @@ world 7 roadmap
 found_session "$S" "$(roadmap_vars plugin-system)" "$HS"
 imp --ref 7 > /dev/null 2> "$T/err"
 eq "the import leaves coord/source.json reading session, as the run's find leaves it" "session" "$(key "$S" coord/source.json | jq -r .source)"
+eq "  ... carrying the import's marker, which run-facts reads as a carried record" true "$(key "$S" coord/source.json | jq -r .imported)"
 eq "  ... written just before record/meta, the import's last write" "coord/source.json record/meta" \
     "$(grep '^context add' "$KOTO_STORE/calls" | tail -2 | awk '{print $4}' | tr '\n' ' ' | sed 's/ $//')"
 eq "  ... so the next start resumes the imported run rather than opening an empty one" "resume $S" \

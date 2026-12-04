@@ -37,7 +37,10 @@ needs_takeover "the import and its takeover" || {
 C_ID=$(printf '%s-0000-4000-8000-%012d' cccccccc 3)
 export CLAUDE_CODE_SESSION_ID=$C_ID
 export DC_CLAUDE_HOME="$T/claude"
-mkdir -p "$DC_CLAUDE_HOME/jobs"
+# A fresh session with an address of its own, which the record's coordinator
+# row (old_coordinator) doesn't name: the run it imports is another's to take over.
+mkdir -p "$DC_CLAUDE_HOME/jobs/job-c"
+jq -n --arg s "$C_ID" '{sessionId: $s, name: "coord-new", state: "working"}' > "$DC_CLAUDE_HOME/jobs/job-c/state.json"
 
 FX="$HERE/../legacy-import/testdata/legacy-rule.md"
 NAME=legacy-rules
