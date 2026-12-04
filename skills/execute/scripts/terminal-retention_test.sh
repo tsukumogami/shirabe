@@ -59,7 +59,7 @@
 #   1 -- one or more cases failed
 #
 # A missing koto exits 0 with a loud SKIP, matching settled-branch-record_test.sh:
-# the Linux leg of check-execute-scripts.yml installs koto through the project
+# the skill gate's Linux legs (check-skill-gate.yml) install koto through the project
 # tool manifest so the assertions genuinely run, and the macOS leg is the bash
 # 3.2 floor check, where failing on absence would red the leg for a reason that
 # has nothing to do with what it checks.

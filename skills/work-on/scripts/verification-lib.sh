@@ -27,7 +27,9 @@
 #                 declares none), so a later reader takes them from the
 #                 selection rather than parsing the map again. `hosted` names
 #                 nothing that runs here: it is the row's declaration of the
-#                 hosted jobs that run its suites. `check` is the
+#                 hosted jobs that run its suites. `signoff_only` is the
+#                 row's flag, false when the row doesn't set it (a runner
+#                 reads it only for a coverage unit). `check` is the
 #                 invocation's check id: the command id, or `<id>:<leaf>` for
 #                 one instance of an `each` row.
 #   verification_map_select <map json> <changed json>
@@ -117,6 +119,7 @@ def command_ok($id):
          "command \($id): timeout_secs is not an integer from 1 to 3600")
   | need((has("network") | not) or (.network | type) == "boolean"; "command \($id): network is not a boolean")
   | need((has("unattended") | not) or (.unattended | type) == "boolean"; "command \($id): unattended is not a boolean")
+  | need((has("signoff_only") | not) or (.signoff_only | type) == "boolean"; "command \($id): signoff_only is not a boolean")
   | need((.network != true) or has("unattended"); "command \($id): network is true and unattended is not set")
   | need((has("max_procs") | not) or ((.max_procs | is_int) and .max_procs >= 1); "command \($id): max_procs is not a positive integer")
   | need((has("timeout_form") | not)
@@ -135,7 +138,7 @@ def command_ok($id):
          "command \($id): hosted names a workflow outside .github/workflows/")
   | {id: $id, run: .run, each: (.each // null), timeout_secs: (.timeout_secs // 1800),
      max_procs: (.max_procs // 256), unattended: (if has("unattended") then .unattended else true end),
-     timeout_form: (.timeout_form // null), hosted: (.hosted // [])};
+     timeout_form: (.timeout_form // null), hosted: (.hosted // []), signoff_only: (.signoff_only == true)};
 def ids_ok($where; $defined):
   need(type == "array" and all(type == "string"); "\($where) is not an array of command ids")
   | (map(select(. as $i | $defined | index([$i]) | not))) as $bad
@@ -166,12 +169,12 @@ try (
   | [$changed[] | split("/") as $parts | range(1; $parts | length) | $parts[0:.] | join("/")] | unique as $dirs
   | [$ids[] | $byid[.] as $c
      | if $c.each == null then {id: $c.id, check: $c.id, argv: $c.run, timeout_secs: $c.timeout_secs, max_procs: $c.max_procs, unattended: $c.unattended,
-                                timeout_form: $c.timeout_form, hosted: $c.hosted}
+                                timeout_form: $c.timeout_form, hosted: $c.hosted, signoff_only: $c.signoff_only}
        else ($c.each | glob_re) as $er
          | $dirs[] | select(test($er))
          | (split("/") | last) as $leaf
          | {id: $c.id, check: "\($c.id):\($leaf)", argv: ($c.run + [$leaf]), timeout_secs: $c.timeout_secs, max_procs: $c.max_procs, unattended: $c.unattended,
-            timeout_form: $c.timeout_form, hosted: $c.hosted}
+            timeout_form: $c.timeout_form, hosted: $c.hosted, signoff_only: $c.signoff_only}
        end] as $inv
   | {invocations: $inv, attended: ($inv | map(select(.unattended == false) | .id) | dedupe),
      unmatched: $unmatched_paths}

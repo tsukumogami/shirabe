@@ -13,7 +13,7 @@ description: >-
   because a search for merged pull requests returns work the release does not
   contain and only the commit range is correct. This is releasing a version,
   not merging a change — shipping one piece of work is `/work-on`.
-argument-hint: '[version] [--dry-run]'
+argument-hint: '[version] [--commit <sha>] [--dry-run]'
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh *), Bash(true)
 ---
 
@@ -31,12 +31,15 @@ and the host installs the repository declares for after a release.
 ## Invocation
 
 ```
-/release [version] [--dry-run]
+/release [version] [--commit <sha>] [--dry-run]
 ```
 
 - **`/release`** -- analyzes commits and recommends a version
 - **`/release 0.3.0`** -- uses the specified version (`v0.3.0` also accepted);
   anything other than `X.Y.Z` or `X.Y.Z-<pre>` stops the run before it starts
+- **`/release 0.3.0 --commit <sha>`** -- cuts the release from that commit
+  instead of the tip of the base branch; the commit must be on the base branch
+  (an abbreviated sha is fine; the skill resolves it to the full one)
 - **`/release --dry-run`** -- previews without side effects
 
 ## The release grant
@@ -101,6 +104,26 @@ stop on it the same way without running the command. The check is the same
 for every session, whatever its grant. Nothing is open yet, so there is no
 session to close.
 
+**Resolve a given commit next.** When the invocation has `--commit <sha>`,
+resolve and check it before anything else reads the tree. It names the commit
+the release is cut from, in place of the tip of the base branch:
+
+```bash
+RELEASE_COMMIT=$(git rev-parse --verify '<sha as typed>^{commit}') || exit
+git fetch --quiet origin '<base>' || exit
+git merge-base --is-ancestor "$RELEASE_COMMIT" 'origin/<base>' || exit
+```
+
+A value that doesn't resolve, or a commit that is not an ancestor of
+`origin/<base>` (the branch the dispatch below passes as `ref`), stops the run
+there with a message naming it; nothing is open yet. From here on
+`RELEASE_COMMIT` is the full sha, and it replaces "HEAD" and "the tip" wherever
+this file uses them for the release: the membership call, the range, the
+`git diff --stat` for declared checks, the notes, the CI check and the dispatch.
+Later phases run in new shells, so they read it back with
+`release-state.sh read <topic> head`. Without `--commit` none of this applies
+and the release is cut from HEAD, as before.
+
 Establish what the release contains, once, and keep it in the release's koto
 session, `release-<topic>`. Phase 2's security check and Phase 3's notes are
 both consumers of the pull request set derived here; neither re-derives it.
@@ -136,7 +159,9 @@ for this repository). A later phase recomputes it with the same command.
   ```
 
 - **`membership`** computes the range (`<last v* tag>..HEAD`, or `HEAD` when no
-  tag exists), the pull requests in it and the commits that name none, and
+  tag exists; with `--commit`, add `"$RELEASE_COMMIT"` as the call's last
+  argument and the range is `<last v* tag>..<sha>`, where the last tag is the
+  newest one on the branch's history or whose parent is), the pull requests in it and the commits that name none, and
   writes them as `work/range`, `work/prs` and `work/unattributed`, replacing
   whatever an earlier run left. It also removes a `work/notes.md` an earlier
   run left, so a crashed run's notes can't be published. A release with no
@@ -211,6 +236,9 @@ All must pass before proceeding:
    ```bash
    "${CLAUDE_PLUGIN_ROOT}/skills/release/scripts/head-ci.sh" "$(git rev-parse HEAD)"
    ```
+
+   With `--commit`, pass the release commit instead: the output of
+   `release-state.sh read <topic> head`, not `git rev-parse HEAD`.
 
    A run has no conclusion while any of its jobs waits for a runner, so a run's
    status, or the latest completed run on the branch, can read green over a
@@ -309,7 +337,9 @@ All must pass before proceeding:
       is a new shell: `RANGE=$("${CLAUDE_PLUGIN_ROOT}/skills/release/scripts/release-state.sh"
       read <topic> range) || exit`. When it reads `HEAD` (a first release, no
       tag) print `git diff --stat "$(git hash-object -t tree /dev/null)" HEAD --
-      scripts/ skills/ .claude/shirabe-extensions/` instead.
+      scripts/ skills/ .claude/shirabe-extensions/` instead. With `--commit`
+      the range already ends at the sha, and a first release's `HEAD` becomes
+      the sha.
 
    b. **For each check, in order** (`release.md`'s first, then
       `release.local.md`'s), print the command and the file it came from. A
@@ -337,7 +367,8 @@ All must pass before proceeding:
       | Variable | Value |
       |----------|-------|
       | `RELEASE_VERSION` | the version Phase 1 recommends, or the one given, as bare `X.Y.Z` (strip a leading `v`). Phase 3 may still change it; the `## Release assets` step in Phase 4 gets the confirmed one |
-      | `RELEASE_LAST_TAG` | the last release tag: `RANGE` above without its `..HEAD`, empty when `RANGE` is `HEAD` (a first release) |
+      | `RELEASE_LAST_TAG` | the last release tag: `RANGE` above without its `..HEAD` (with `--commit`, its `..<sha>`), empty when `RANGE` is `HEAD` or the sha alone (a first release) |
+      | `RELEASE_COMMIT` | the full sha given with `--commit`; the empty string otherwise, so an inherited value can't name a commit |
       | `RELEASE_DRY_RUN` | `1` under `--dry-run`, `0` otherwise |
       | `RELEASE_CONFIRMED_DROPS` and every `RELEASE_CONFIRMED_*` name the listing printed | the empty string, each, so a value inherited from the environment can't pre-confirm anything |
 
@@ -556,6 +587,30 @@ gh workflow run <workflow-file> \
   -f ref=main
 ```
 
+Add `-f commit=<sha>` (the full sha from `--commit`) only when `--commit` was
+given. Before dispatching with it, check that the dispatched workflow file
+declares a `commit` input under `workflow_dispatch`. If it doesn't, stop, close
+the session `abandoned`, and say the repository's release workflow must pass
+`commit` through to `tsukumogami/shirabe/.github/workflows/release.yml` first;
+never dispatch an input the workflow doesn't declare, and never fall back to
+releasing the branch tip.
+
+**The required-checks gate.** A caller workflow that passes `required-checks`
+to the reusable `release.yml` (one check name per line) makes the release
+refuse unless every named check is green on the exact release commit. The
+step runs once the commit resolves and before the version is stamped, in a
+dry run too. It reads each name's newest result on that commit through
+`scripts/signoff-read.sh`, via `skills/release/scripts/required-checks.sh`,
+and re-runs nothing: a check that already passed on the commit is reused as
+it stands. A check passes only when its newest result is a check run that
+concluded `success`. Missing, pending, failed, or a commit status in place of
+a check run refuses, and the run's error lines name each check that refused.
+A result recorded on another commit never counts. With no `required-checks`
+the step warns and skips, so a caller that hasn't added the list yet releases
+as before. List only checks that run on the release commit itself: on a
+squash-merge commit that means push, schedule and dispatch jobs, never a pull
+request's own checks.
+
 Once the dispatch succeeds, record it, so Phase 7 knows this run dispatched
 this version and nothing else can start its installs:
 
@@ -703,7 +758,7 @@ When `--dry-run` is passed:
 | 1 | `version` prints `refused=bad_version` | The version given isn't `X.Y.Z` or `X.Y.Z-<pre>`. Nothing ran and no session is open; run `/release` again with a version that is |
 | 1 | `open` prints `refused=branch_mismatch` | A `release-<topic>` is live from an interrupted run on another branch. Run `skill-session.sh close release-<topic> abandoned`, then `/release` again |
 | 1 | `work/prs` is empty but the range has commits | Read `work/unattributed` (`release-state.sh read <topic> unattributed`): if every commit is listed there, the repository is not writing `(#N)` suffixes (the merge strategy changed) and the derivation's assumption no longer holds |
-| 1 | `work/range` holds `HEAD` on a repo that has tags | `git describe` found no `v*` tag from this commit -- check you are on the release branch and that tags are fetched (`git fetch --tags`) |
+| 1 | `work/range` holds `HEAD` (with `--commit`, the sha alone) on a repo that has tags | No `v*` tag, nor any tag's parent, is on the release commit's history -- check you are on the release branch and that tags are fetched (`git fetch --tags`) |
 | 2, 3 | `read` exits 1 saying Phase 1 did not run | The key is absent: Phase 1's `membership` step did not complete in this session. Run Phase 1 again |
 | 2 | `UNRESOLVED #N` from the security check | The `(#N)` names something that is not a pull request here (a revert, a hand-written subject, a cherry-pick). Check it by hand before releasing |
 | 2 | Dirty tree | `git stash` or commit |
@@ -720,6 +775,7 @@ When `--dry-run` is passed:
 | 4 | Draft creation fails | Check `gh auth status`; the notes are still in `work/notes.md`. Close the session `abandoned` and run again |
 | 5 | The workspace gate refuses the workflow dispatch | The run stopped, closed its session `abandoned`, and printed the gate's reason. The draft stands; a person dispatches the workflow, never through the REST endpoint as a way around the gate |
 | 5 | Dispatch fails | Check workflow exists and permissions |
+| 6 | Workflow fails at "Check required checks on the release commit" | A required check isn't green on the release commit; the error lines name each one as `missing`, `pending` or `failed`. Wait for a pending check, re-run a failed one on that commit, or, for a missing job a declared release check puts on the commit (shirabe's macOS floor), run that check again. Then dispatch again. The draft stands and no version commit was made |
 | 6 | Workflow fails | `gh run view <id> --log-failed` |
 | 6 | Timeout | Check URL printed at timeout |
 | 7 | `plan` prints `published=no reason=wait-ran-out` | The release is still a draft after 30 minutes; a later workflow may still publish it. Once it is published, run each command it named from the repository root with `RELEASE_VERSION` set |

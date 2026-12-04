@@ -33,7 +33,9 @@
 #      recorded in director, which has no dispatcher, read inferred; a row
 #      whose What is the question's own text rather than the option's rule
 #      reads inferred; a session's decision recorded by `shirabe question
-#      settle --owner-note` reads unreadable, never owner-said; and with the
+#      settle --owner-note` reads unreadable read with no writer, and
+#      inferred, never owner-said, read for manager (its own run) and for wk
+#      (linked to manager by `koto session link`, not a leg); and with the
 #      harness records unreadable the owner's answers still read verified, so
 #      no read opens one;
 #   5. a reason, subject field, link and handle with control characters and
@@ -441,7 +443,16 @@ else
             sp un-relayed "$(jq -r .session "$T/settle.out")" "$(jq -r .id "$T/settle.out")"
             need "a session's decision noting the owner: manager's, no reading, no mark" \
                 '["in-effect","session",null,false,false]' "$(facts un-relayed)"
-            need "  ... and it reads unreadable, as a session's decision did before, never owner-said" unreadable "$(cls un-relayed)"
+            need "  ... read with no writer it reads unreadable, never owner-said: no run was read to test it against" unreadable "$(cls un-relayed)"
+            # Read for a writer, it takes step 10's class: inferred, for
+            # manager's own run and for wk, whose link to manager was
+            # written by `koto session link`, not by a request leg.
+            sp un-relayed-own --writer manager "$(jq -r .session "$T/settle.out")" "$(jq -r .id "$T/settle.out")"
+            need "  ... read for manager, its own run, it reads inferred, never owner-said" inferred "$(cls un-relayed-own)"
+            sp un-relayed-wk --writer wk "$(jq -r .session "$T/settle.out")" "$(jq -r .id "$T/settle.out")"
+            need "  ... read for wk, linked to manager by koto session link, it reads inferred" inferred "$(cls un-relayed-wk)"
+            need "  ... its link read as koto wrote it, not a leg" '[{"session":"manager","via":"link"}]' \
+                "$(jq -c '[.writer.links[] | {session, via}]' "$T/out/un-relayed-wk" 2>&1)"
         else
             needf "settle --owner-note in manager: $(cat "$T/settle.out" "$T/settle.err")"
         fi
@@ -456,7 +467,7 @@ else
         need "with the harness records unreadable, the marked answer reads as before" "$(jq -cS . "$T/out/os-question")" "$(jq -cS . "$T/out/os-norecord")"
     fi
 fi
-crit "4. a row reads owner-said only from a verified standing answer setting the rule its What says: the owner's verified Yes to a marked question or with its marked option chosen, given in director, manager or a worker, reads owner-said; the owner's No, a What that is the question's text, an unmarked question, an unchosen marked option, a remote session's answer and a person judgment at a coordinator with no dispatcher read inferred; a settle --owner-note decision reads unreadable; no read opens a harness record"
+crit "4. a row reads owner-said only from a verified standing answer setting the rule its What says: the owner's verified Yes to a marked question or with its marked option chosen, given in director, manager or a worker, reads owner-said; the owner's No, a What that is the question's text, an unmarked question, an unchosen marked option, a remote session's answer and a person judgment at a coordinator with no dispatcher read inferred; a settle --owner-note decision reads unreadable with no writer and inferred for its own run and for a writer linked to it by no leg; no read opens a harness record"
 
 # ---- 5 ----------------------------------------------------------------------
 LONG=$(printf '%0300d' 0 | tr 0 x)

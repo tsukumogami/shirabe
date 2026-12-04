@@ -147,6 +147,19 @@ scripts/check-ci-coverage_test.sh
 # The runner's guide against the runner's own help: its options and exit
 # codes, read from both. It starts the runner only for `--help`.
 scripts/local-ci-guide_test.sh
+# The pre-push hook that hands a run's sign-off to the poster: scratch
+# repositories pushing to a local bare one, a stub poster and records in a
+# scratch state directory, so every case runs on the floor.
+scripts/local-ci-pre-push_test.sh
+# The sign-off poster against a stub gh that records its calls: jq and
+# nothing on the network, so every case runs on the floor.
+scripts/local-ci-post_test.sh
+# The hosted side of a sign-off: the status reader and the check that decides
+# which suite-list entries a job may skip, with run-suites.sh and the
+# start-of-job decision, against a stub gh and scratch git repositories, so
+# every case runs on the floor.
+scripts/signoff-read_test.sh
+scripts/signoff-check_test.sh
 # The supervisor's map parse, launcher and verdict on a map with the
 # local runner's sections and on the same map without them: git fixtures
 # and a koto stand-in, so every case runs on the floor.
@@ -207,6 +220,9 @@ skills/work-on/scripts/fix-round_test.sh
 # setup_plan_backed and baseline.md, through a real koto; skips cleanly
 # without the engine.
 skills/work-on/scripts/setup-plan-backed-baseline_test.sh
+# Reads the compaction-note step out of SKILL.md and the template's
+# state names; needs no engine, so every case runs on the floor.
+skills/work-on/scripts/compaction-note_test.sh
 # session-role.sh is deliberately NOT listed. Every entry here is
 # run with no arguments and a nonzero status is a failure, and the
 # discriminator exits 2 on a missing session name by design. It
@@ -282,3 +298,8 @@ cost: scripts/local-ci/env_test.sh 1
 cost: skills/work-on/scripts/verification-map-sections_test.sh 7
 cost: scripts/check-ci-coverage_test.sh 4
 cost: scripts/local-ci-guide_test.sh 1
+cost: scripts/local-ci-pre-push_test.sh 29
+cost: scripts/local-ci-post_test.sh 6
+cost: scripts/signoff-read_test.sh 1
+cost: scripts/signoff-check_test.sh 4
+cost: skills/work-on/scripts/compaction-note_test.sh 1

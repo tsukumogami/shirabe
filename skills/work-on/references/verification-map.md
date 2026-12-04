@@ -88,13 +88,14 @@ Each value under `commands` is an object with these fields:
 | `unattended` | boolean | `true` when `network` is `false`; none when `network` is `true` | Whether the command may be started with no person present. A command marked `network: true` must set `unattended` explicitly; a map that omits it there does not parse. A command marked `unattended: false` is never started by the gate on its own; the run stops for a person instead. |
 | `max_procs` | integer | `256` | The most processes the command's process group may hold at once. A command that grows past it is killed and counts as not passed. |
 | `timeout_form` | string (regular expression) | absent | How a timeout inside the command reads, for a command that can time out inside itself (a test that gives up waiting under load) rather than at `timeout_secs`. A nonzero exit is recorded as `timed-out-inside` only when the command's log reports at least one failure line and every failure line matches this expression; otherwise it is `failed`. See [Command records](#command-records). |
+| `signoff_only` | boolean | `false` | The command exists only so its coverage unit can be signed off on this machine: the hosted pull-request job already runs it, so a local run is worth its time only when it saves that hosted run. It is read only for a command whose id is a unit of [`coverage`](#coverage), which the gate runs through `scripts/local-ci.sh`. When the runner reports such a unit not run here, for any reason about this host (a platform the unit's class doesn't cover, a tool off its pin, no container runtime), a command without the flag falls back to running in the working tree, and a `signoff_only` command is skipped instead: it runs nothing, its record's `outcome` is `skipped-no-signoff`, and the supervisor's log gets one line naming the runner's reason. A runner that is missing, refuses the call or leaves no readable record still falls back, flag or not, since then nobody knows whether this host could sign the unit off. See [Command records](#command-records). |
 | `hosted` | array of objects | absent | The hosted CI jobs that run this command's suites, for a command whose run can be settled by hosted CI instead. Each entry has three non-empty strings: `workflow`, the workflow file, a path under `.github/workflows/`; `job`, the job's name as GitHub reports it, matrix leg included (`skill-gate (ubuntu-latest)`, not `skill-gate`); and `runs`, the line of the job's plan that runs this command, with `{skill}` standing for the last component of the `each` directory the invocation runs for. Each invocation carries the row's validated `hosted` (`[]` when the row declares none). The hosted-of-record route reads it: when this row's check times out, `verification-route.sh` reads the declaration from the merge-base's map and settles the check on these jobs (see [The hosted-of-record route](#the-hosted-of-record-route)). A row without `hosted` keeps the route closed for its check. Under `VERIFICATION=auto` the entry is also the command's twin: a run whose every started command has one verifies on hosted CI instead of here (see [Hosted CI as the build of record](#hosted-ci-as-the-build-of-record)). |
 
 A map does not parse when it isn't valid JSON, when `schema` is missing or different, when a
 required field is missing or has the wrong type, when an entry or `default` names an id that
 `commands` doesn't define, when `timeout_secs` exceeds `3600`, when a `network: true`
 command omits `unattended`, when `timeout_form` is not a non-empty string that compiles as
-a regular expression, or when `hosted` is malformed: not an array, an empty array, an entry
+a regular expression, when `signoff_only` is not a boolean, or when `hosted` is malformed: not an array, an empty array, an entry
 that isn't an object, an entry whose `workflow`, `job` or `runs` is missing, empty or not a
 string, or a `workflow` outside `.github/workflows/`. The refusal names the command.
 
@@ -212,6 +213,7 @@ arguments.
 | `id` | string | required | The unit's name: letters, digits, dots, underscores and dashes, starting with a letter or digit. No two units share one. |
 | `run` | array of strings | required | The argv, started from the repository root with no shell. `run[0]` is a script in the repository. No element holds a control character. A unit of a suite-list entry is written `["scripts/run-suites.sh", "--list", "<list file>", "--only", "<entry name>"]`; see [A unit of a suite-list entry](#a-unit-of-a-suite-list-entry). |
 | `list_setup` | array of steps | `[]` | Only on a unit of a suite-list entry: the `run:` steps its list's job runs before the list's step to prepare the runner that the unit's `setup` can't stand for, each `{"run": "<the step's run text>", "env": {<the step's own env>}}` as the workflow writes it, `env` optional. The drift check matches each, in order, to a step before the list's; the local runner runs none of them. See [A unit of a suite-list entry](#a-unit-of-a-suite-list-entry). |
+| `suites_inputs` | array of names | `[]` | Read by the drift check only: the inputs of `./.github/actions/setup-suites` besides `jq` and `yq` that the unit's job may give it, each one of `rust`, `cargo-cache` and `koto`. Listing one is the unit's statement that it can't change the unit's result, and its `reason` says why. `rust` needs the unit to name the `rustc` tool. See [What the drift check holds](#what-the-drift-check-holds). |
 | `setup` | array of argument arrays | `[]` | What the unit's hosted job runs before the unit: each entry one call of a script in the repository, written as a path under its root, with its arguments. The runner starts them in order, in the unit's own clone and under the unit's environment, before the unit. A setup command that fails leaves the unit not run, with the command named. A unit with setup pays for it on every run of the unit, since nothing is shared between clones but the shared build directory. |
 | `class` | string | `linux-bound` | Which platforms a run has to cover; one of the three classes below. |
 | `reason` | string | absent | Why the class is right. A `neutral` unit must give one that isn't empty. |
@@ -371,8 +373,33 @@ hosted jobs as they are; a `hosted_only` entry is how it says a job is accounted
      leading `v` dropped) and holds it to the map's `yq` pin: a pin at another version, no
      pin, and an action file it can't read are findings. jq is not pinned by the action;
      on the hosted runner it comes from the runner image or apt, as any unpinned tool does.
-     Given any other input (`rust`, `cargo-cache`, `shirabe`, `tsuku`, `koto`) the action is
-     a local action like any other;
+     Three more inputs are allowed, each only when every unit the job runs lists it in its
+     `suites_inputs`; an input a unit doesn't list is a finding naming the unit:
+     - `rust` installs the stable toolchain, and rustup switches to the channel
+       `rust-toolchain.toml` names the first time cargo runs in the tree, so that channel is
+       the compiler a unit gets. The map pins `rustc` at it, with a probe that names the
+       channel (`["rustc", "+1.95.0", "--version"]`), since a probe starts outside the tree
+       and would otherwise report the default toolchain. No `rust-toolchain.toml`, a channel
+       that is no version (`stable` moves), no `rustc` pin, and a pin at another version are
+       findings;
+     - `cargo-cache` restores `$HOME/.cargo` and `target` before the unit. A cargo `target`
+       directory is safe to restore here because cargo checks every artifact against a
+       fingerprint before it reuses one: a registry crate by its version and the checksum
+       `Cargo.lock` records, a workspace crate by the modification times of its sources and
+       the compiler and flags it was built with. A fresh checkout writes every source after
+       any build the cache holds, so each workspace crate is rebuilt, and what the cache
+       saves is the time to compile the registry crates. It changes how long a build takes,
+       not what the tests run against. A unit that reads a binary under `target` without
+       building it would see a cached one here and none in the local run, so it fails
+       locally rather than passes;
+     - `koto` installs the newest koto the project manifest allows and checks it against the
+       floor. No pin can stand for "the newest", and the local run has whatever koto the
+       unit's search path holds, often none, so a unit lists `koto` only when its result doesn't depend on koto
+       (its tests reach koto through a stand-in, say), and its `reason` says so.
+
+     Given any other input (`shirabe`, `tsuku`) the action is a local action like any other:
+     each puts a program on the search path that a unit could run in place of the tree's
+     own;
    - the job runs one unit. The runner starts each unit from a fresh clone, and a second
      unit in the same job starts from what the first left;
    - the `run:` steps before the unit's step are exactly the unit's `setup`, the same
@@ -393,7 +420,7 @@ hosted jobs as they are; a `hosted_only` entry is how it says a job is accounted
    |--------|-------------|------------------|
    | `actions/checkout` | `fetch-depth`, `persist-credentials`, `show-progress` | The runner's own clone of the merge commit is its equal. The three keys change no file of the tree. Every other key is a finding, because it gives the hosted unit another tree: `ref` and `repository` check out another commit, `submodules` and `lfs` fetch files the local clone never has, `path` and `sparse-checkout` move or trim the tree. |
    | `actions/setup-<tool>` | the key ending `-version` (and `-version-file`, which is a finding of its own) | It installs a tool the map pins, and the bullet above holds its version to the pin. Any other key is a finding: a cache or a registry setting is something the local run doesn't have. |
-   | `actions/cache`, before the unit only | `path`, `key`, `restore-keys` | Every `path` line is under `${{ runner.temp }}`, so the cache holds tools (a pinned download, say) and never content of the tree. A path anywhere else (a cargo `target` directory) is a finding, and so is the action after the unit. |
+   | `actions/cache`, before the unit only | `path`, `key`, `restore-keys` | Every `path` line is under `${{ runner.temp }}`, so the cache holds tools (a pinned download, say) and never content of the tree. A path anywhere else (a cargo `target` directory) is a finding, and so is the action after the unit. A cargo cache comes only through the suites setup action's `cargo-cache`, for a unit that declares it. |
 
    Any other action in the unit's job is a finding, whatever it does: an installer published
    under another name, one that installs several tools, one that generates code or restores
@@ -721,12 +748,13 @@ record is: the row id for a plain row, and `<row id>:<last argv>` for an `each` 
 `finished_at`, the UTC time it was written; a hosted-of-record record can't be taken
 before it.
 
-- `outcome` — one of five values:
+- `outcome` — one of six values:
 
   | `outcome` | When |
   |-----------|------|
   | `passed` | The command exited 0 inside its limit. |
   | `carried` | It didn't run: the session is a fix round, the run it follows passed this check (same `check`, same `argv`) at the carry base, the round's own diff doesn't select it, and that diff touches no shared code. See **A fix round's carry**. |
+  | `skipped-no-signoff` | It didn't run: the row is `signoff_only`, its id is a coverage unit, and the local runner reported the unit not run here (exit 0, 1 or 13, a readable record whose lines for the unit hold no failure and no pass). `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` holds the runner's reasons. |
   | `timed-out-limit` | The supervisor stopped it at its `timeout_secs` (or at the run's budget), and its suite summary lists no finished-failed suite, or it wrote no summary. `timed_out` is `true`. |
   | `timed-out-inside` | It exited nonzero inside its limit, its row declares `timeout_form`, its log reports at least one failure line, and every failure line matches the form. `timed_out` is `false`. |
   | `failed` | Anything else: a nonzero exit that isn't `timed-out-inside`, a stop at the limit whose summary lists a finished-failed suite, a runaway, or a command that never started. The `runaway` and `not_started` flags still say which of the last two it was, and neither is ever a timeout. |
@@ -753,7 +781,7 @@ before it.
   `check` and `argv`, with `exit_status` 0, `duration_secs` 0, `not_started`, `timed_out`
   and `runaway` false, and `pgid`, `log` and `suites` null.
 
-The verdict reads `outcome`. A `carried` record counts as `passed`. A `failed` record exits 1, a stop at the limit with a
+The verdict reads `outcome`. A `carried` record counts as `passed`. A `skipped-no-signoff` record is neither a failure nor a pass: it adds no finding, and a fix round never carries it, since nothing tested the change. A `failed` record exits 1, a stop at the limit with a
 finished-failed suite included, since that suite says the change broke something. A
 `timed-out-limit` or `timed-out-inside` record exits 5 when the hosted-of-record route is
 open and 4 when it isn't. A record without `outcome` (a result written before outcomes
@@ -771,7 +799,7 @@ for the current head. A settled result is also recorded in koto context as
 | 75 | no result for this head yet, and its run is in flight; the gate waits | none |
 | 6 | no result for this head and no run in flight; the state re-enters itself and starts one | none |
 | 7 | as 6, but the third try in a row launched no supervisor; the state holds for `verification_status: blocked` | none |
-| 0 | every selected command ran and passed, or was carried | none |
+| 0 | every selected command ran and passed, or was carried, or was skipped as `skipped-no-signoff` | none |
 | 1 | a check failed (`outcome: failed`), including a stop at its limit with a finished-failed suite | `verification/command-failed` |
 | 3 | no map at the merge-base, or a map that selects nothing | `verification/no-map` |
 | 3 | a map that does not parse | `verification/bad-map` |

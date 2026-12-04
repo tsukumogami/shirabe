@@ -85,7 +85,8 @@
 # note writes the reasoning file as key compaction/note.md in the koto session
 # (--koto-session, else $KOTO_SESSION), then the session's ledger entry, which
 # `shirabe compaction pre-compact` and `shirabe compaction re-anchor` read back
-# by session id:
+# by session id. The reasoning file first passes the secret scan write runs;
+# a hit refuses the note before anything is written. The entry's path:
 #
 #   $XDG_STATE_HOME/shirabe/compaction/<session-id>
 #   (or $HOME/.local/state/shirabe/compaction/<session-id>)
@@ -1432,6 +1433,11 @@ cmd_note() {
 
     [ -n "$reasoning" ] || refuse "--reasoning is required"
     [ -f "$reasoning" ] && [ -r "$reasoning" ] || refuse "--reasoning [$reasoning] is not a readable file"
+    # The same secret scan write runs, before anything reaches koto or the
+    # ledger.
+    if scan_file "$reasoning"; then
+        refuse "--reasoning [$reasoning]: holds $SCAN_KIND"
+    fi
     [ -n "$koto_session" ] || refuse "no koto session: pass --koto-session or set KOTO_SESSION"
     valid_koto_session "$koto_session" || refuse "[$koto_session] is not a koto session name"
     if [ -n "$pr" ]; then

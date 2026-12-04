@@ -402,7 +402,12 @@ Stop hook continued after the person's prompt. The guard allows such a turn
 when the session's most recent entry labelled as typed carries a `timestamp`
 no more than 30 minutes before the hook's own clock (and no more than a
 minute after it). In an unattended session only a typed turn after the
-session's first counts, so a dispatched brief never does. It denies:
+session's first counts, so a dispatched brief never does. A message a person
+types while a turn is still running counts too: the harness records it as a
+queued command whose origin is `human` rather than as a typed turn, and the
+guard takes its `timestamp` as a typed turn's. A queued command with any
+other origin (a notification, another session's message, a wake-up), or none,
+doesn't count. It denies:
 
 - such a turn with no typed entry that counts, one older than 30 minutes, or
   one whose time can't be read;
@@ -414,7 +419,7 @@ The window is the constant `PATIENCE_MS` in
 `docs/decisions/DECISION-question-guard-patience-2026-11-30.md` records why
 it is 30 minutes. To find when a person last typed, the guard reads the
 whole record once, parsing only the lines that name the turn or carry a
-typed label.
+typed label or a queued command.
 
 A turn a person typed after the session's first is allowed in any session,
 including a background or dispatched one a person has attached to. That
@@ -454,8 +459,13 @@ still wins. `auto`, no value, or any other value (`Interactive` and `1`
 among them) leave the guard exactly as without the mark. The run mode can't
 carry the mark: Claude Code keeps its own `CLAUDE_CODE_SESSION_ATTENDED`
 for a background session whatever the launch settings say.
-`shirabe question render` reads the same variable, so it prints a prompt
-where the guard lets one open.
+`shirabe question render` reads the same variable outside an unattended
+session. In an unattended one it prints a prompt only in a turn a person
+typed after the opening turn, marked or not, because `shirabe question
+answer` records a pick as the person's only from such a turn. It reads that
+turn from the record `answer` reads, so with `CLAUDE_CONFIG_DIR` set it prints
+none. The guard may still let a prompt open in a turn render doesn't print
+one for.
 
 There are five cases the guard gets wrong on purpose, because the record
 can't tell them apart from the case next to them:

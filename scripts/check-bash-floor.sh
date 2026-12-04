@@ -73,7 +73,13 @@
 #                                   runner writes (scripts/lib/suite-run.sh),
 #                                   one row per harness with its result
 #                                   (passed, failed, or not run) and seconds.
-#                                   No harness sees the variable.
+#                                   No harness sees the variable. A run of
+#                                   more than one suite adds a table of the
+#                                   suites, one row each with its result.
+#   GITHUB_ACTIONS                  true under GitHub Actions: a run with a
+#                                   failed suite also gets one error
+#                                   annotation, titled "bash 3.2 floor: failed
+#                                   suites", naming them
 #   SHIRABE_FLOOR_IMAGE             override the container image tag that gets
 #                                   built
 #   SHIRABE_BIN                     a shirabe binary to inject instead of
@@ -181,7 +187,8 @@ mktempdir() {
 #   finalize-release.yml)
 #       Release automation. Runs only on ubuntu runners, from a workflow,
 #       against a checkout it mutates. Not shipped to adopters.
-#   scripts/release-workflow-inputs_test.sh (ci-static.yml)
+#   scripts/release-workflow-inputs_test.sh, scripts/release-named-commit_test.sh
+#   (ci-static.yml)
 #       Runs the step scripts of release.yml and finalize-release.yml, which
 #       only ever run under an ubuntu runner's bash, so it runs them there.
 #   scripts/check-evals-exist.sh, scripts/check-no-duplicate-rule-list.sh,
@@ -877,19 +884,61 @@ fi
 
 EXIT_STATUS=0
 FAILED=""
+# One line per suite, `<suite> <passed|failed> <seconds>`, for the results
+# printed after the last suite.
+SUITE_RESULTS=""
 
 for suite in $REQUESTED; do
     echo ""
     echo "=== $suite on the bash 3.2 floor ($BACKEND) ==="
+    started=$SECONDS
+    result=passed
     if [ "$BACKEND" = docker ]; then
-        run_suite_docker "$suite" || { EXIT_STATUS=1; FAILED="$FAILED $suite"; }
+        run_suite_docker "$suite" || result=failed
     else
-        run_suite_system "$suite" || { EXIT_STATUS=1; FAILED="$FAILED $suite"; }
+        run_suite_system "$suite" || result=failed
     fi
+    if [ "$result" = failed ]; then
+        EXIT_STATUS=1
+        FAILED="$FAILED $suite"
+    fi
+    SUITE_RESULTS="$SUITE_RESULTS$suite $result $((SECONDS - started))
+"
 done
 
 if [ -n "$SUMMARY_ROWS" ]; then
     SUITE_RUN_SUMMARY_FILE="$STEP_SUMMARY" suite_run_write_table "$SUMMARY_ROWS"
+fi
+
+# Each suite's result, so a run of several suites in one job (macos-floor.yml's
+# folded job) names every suite and how it ended, not only the harnesses. The
+# log gets one line per suite. Under GitHub Actions a run with a failed suite
+# also gets one error annotation titled "bash 3.2 floor: failed suites" whose
+# message is the failed suites, space-separated, which
+# scripts/macos-floor-verdict.sh reads to name the failed suites of the folded
+# job. One annotation rather than one per suite: GitHub keeps ten error
+# annotations per step, and the step's own exit-code error counts among them,
+# so per-suite annotations could crowd one out however few suites fail. And
+# with a step summary and more than one suite, a table of the suites goes in
+# it under the harnesses'.
+echo ""
+printf '%s' "$SUITE_RESULTS" | while read -r suite result secs; do
+    [ -n "$suite" ] || continue
+    echo "check-bash-floor: suite $suite: $result (${secs}s)"
+done
+if [ -n "$FAILED" ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+    echo "::error title=bash 3.2 floor: failed suites::${FAILED# }"
+fi
+if [ -n "$STEP_SUMMARY" ] && [ "$(printf '%s' "$SUITE_RESULTS" | grep -c .)" -gt 1 ]; then
+    {
+        echo ""
+        echo "| Suite | Result | Seconds |"
+        echo "|---|---|---|"
+        printf '%s' "$SUITE_RESULTS" | while read -r suite result secs; do
+            [ -n "$suite" ] || continue
+            echo "| $suite | $result | $secs |"
+        done
+    } >>"$STEP_SUMMARY"
 fi
 
 echo ""

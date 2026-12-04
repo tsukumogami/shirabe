@@ -26,6 +26,12 @@
 //!   `CLOCK_SKEW_MS` after it. In an unattended session only a typed entry
 //!   after the opening turn counts, so a dispatch brief never does. With no
 //!   such entry, no readable time or no clock, the turn is denied.
+//! - A message a person types while a turn is running isn't recorded as a
+//!   `user` entry but as an `attachment` entry of type `queued_command`,
+//!   whose `attachment.origin.kind` is `human`. It counts as a person typing
+//!   at the entry's `timestamp`, after the opening turn, exactly as a typed
+//!   later turn does. A queued command with any other origin, or none, is not
+//!   a person typing.
 //! - A call from a subagent carries `agent_id` in the hook's input, and the
 //!   guard denies it in every case: a subagent can't reach the person.
 //! - A dispatch brief carries the same label as a typed prompt, and it is
@@ -59,7 +65,7 @@
 //! resolved, is a `.jsonl` regular file under the harness's session records,
 //! and no line longer than `MAX_LINE` is buffered. The guard reads the whole
 //! record once, parsing only the lines that name the turn or carry a typed
-//! label. The guard decides only for the
+//! label or a queued command. The guard decides only for the
 //! question tool, prints nothing or one deny line, never `allow` or `ask`,
 //! and writes nothing. `SHIRABE_PRE_ACTION_HOOK=off` turns it off, as it
 //! turns off the plugin's Bash hook.
@@ -357,10 +363,15 @@ pub const CLOCK_SKEW_MS: i64 = 60 * 1000;
 
 /// The bytes every entry labelled as typed by a person carries, as the
 /// harness writes its record: compact JSON, with no space after the colon.
-/// The scan parses a line only when it carries these bytes or names the turn
-/// being decided, so in a record written any other way a typed entry of an
-/// earlier turn starts no clock, and the turn falls to a deny.
+/// The scan parses a line only when it carries these bytes or
+/// `QUEUED_NEEDLE`, or names the turn being decided, so in a record written
+/// any other way a typed entry of an earlier turn starts no clock, and the
+/// turn falls to a deny.
 const TYPED_NEEDLE: &[u8] = br#""turnOrigin":"human""#;
+
+/// The bytes a queued command carries, in the same compact form: a message
+/// typed while a turn was running (see `is_typed_queued_command`).
+const QUEUED_NEEDLE: &[u8] = br#""type":"queued_command""#;
 
 fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
@@ -408,14 +419,38 @@ pub fn classify_entry(e: &Value) -> Option<Origin> {
     }
 }
 
+/// True when a record entry is a message a person typed while a turn was
+/// running. The harness records such a message not as a `user` entry but as
+/// an `attachment` entry whose attachment is a `queued_command` with the
+/// structured origin `{"kind":"human"}`, the same origin a typed `user` turn
+/// carries; its time is the entry's `timestamp`. Every other origin (a
+/// notification, another session's message, a coordinator, a wake-up, an
+/// auto-continuation), no origin, a hook's row, a harness notice (`isMeta`)
+/// and a subagent's sidechain is not a person typing. Such an entry never
+/// starts a turn, so it moves only the clock, never a turn's origin.
+pub fn is_typed_queued_command(e: &Value) -> bool {
+    let Some(a) = e.get("attachment") else {
+        return false;
+    };
+    let hook_or_meta = |v: &Value| {
+        str_field(v, "rowSource") == Some("hook") || is_true(v, "hookText") || is_true(v, "isMeta")
+    };
+    str_field(e, "type") == Some("attachment")
+        && !is_true(e, "isSidechain")
+        && !hook_or_meta(e)
+        && !hook_or_meta(a)
+        && str_field(a, "type") == Some("queued_command")
+        && a.get("origin").and_then(|o| str_field(o, "kind")) == Some("human")
+}
+
 /// Calls `each` with every record line of at most `MAX_LINE` bytes that
-/// contains `needle` or `also`. Returns false on a read error or when a
-/// longer line contains `needle`; such a line is scanned in pieces, never
-/// buffered. A longer line holding only `also` is skipped.
+/// contains `needle` or any of `also`. Returns false on a read error or when
+/// a longer line contains `needle`; such a line is scanned in pieces, never
+/// buffered. A longer line holding only one of `also` is skipped.
 fn scan_lines<R: BufRead>(
     mut reader: R,
     needle: &[u8],
-    also: &[u8],
+    also: &[&[u8]],
     mut each: impl FnMut(&[u8]),
 ) -> bool {
     let keep = needle.len().saturating_sub(1);
@@ -431,7 +466,7 @@ fn scan_lines<R: BufRead>(
             Err(_) => return false,
         }
         if line.len() <= MAX_LINE || line.last() == Some(&b'\n') {
-            if contains(&line, needle) || contains(&line, also) {
+            if contains(&line, needle) || also.iter().any(|a| contains(&line, a)) {
                 each(&line);
             }
             continue;
@@ -480,9 +515,11 @@ fn scan_lines<R: BufRead>(
 /// differs from their `turnPromptId`). Such an entry is placed after the
 /// opening turn when its `turnIndex` is 2 or more and it isn't the prompt
 /// that opened a copy, which is known only from restated entries written
-/// earlier in the record, as a copy writes them. Only lines naming the turn
-/// or carrying a typed label are parsed; an over-long line carrying only a
-/// typed label is skipped.
+/// earlier in the record, as a copy writes them. A message a person typed
+/// while a turn ran (`is_typed_queued_command`) is such an entry too, placed
+/// after the opening turn. Only lines naming the turn or carrying a typed
+/// label or a queued command are parsed; an over-long line carrying only one
+/// of those is skipped.
 pub fn turn_from_record<R: BufRead>(reader: R, prompt_id: &str) -> Turn {
     let mut typed = false;
     let mut odd = false;
@@ -493,10 +530,22 @@ pub fn turn_from_record<R: BufRead>(reader: R, prompt_id: &str) -> Turn {
     let mut copies: Vec<String> = Vec::new();
     let mut last_typed = Typed::Never;
     let mut last_typed_later = Typed::Never;
-    let complete = scan_lines(reader, prompt_id.as_bytes(), TYPED_NEEDLE, |line| {
+    let needles: [&[u8]; 2] = [TYPED_NEEDLE, QUEUED_NEEDLE];
+    let complete = scan_lines(reader, prompt_id.as_bytes(), &needles, |line| {
         let Ok(e) = serde_json::from_slice::<Value>(line) else {
             return;
         };
+        if is_typed_queued_command(&e) {
+            // A message typed while a turn ran: never a session's opening
+            // prompt or a dispatch brief, so it counts as placed after the
+            // opening turn.
+            let at = str_field(&e, "timestamp")
+                .and_then(parse_timestamp)
+                .map_or(Typed::Unreadable, Typed::At);
+            last_typed = at;
+            last_typed_later = at;
+            return;
+        }
         if str_field(&e, "type") != Some("user") || is_true(&e, "isCompactSummary") {
             return;
         }
@@ -648,8 +697,9 @@ pub fn should_deny(input: &[u8], env: &Env) -> bool {
     !turn_allows_prompt(&turn, env.run_mode, env.dispatch_mode, env.now_ms)
 }
 
-/// Whether a question prompt may open in `turn`: the one rule the guard and
-/// `shirabe question render` share.
+/// Whether a question prompt may open in `turn`. `shirabe question render`
+/// and `answer` apply it outside an unattended session; in one, they apply a
+/// stricter rule (`question::session::person_can_answer`).
 pub fn turn_allows_prompt(
     turn: &Turn,
     run_mode: RunMode,
@@ -1018,6 +1068,149 @@ mod tests {
             notice("n", 4),
         ];
         assert!(!recent(&rows, "n", RunMode::Unattended));
+    }
+
+    /// A message typed while a turn ran, as the harness records it: an
+    /// attachment entry, `attachment` merged into a `queued_command`.
+    fn queued(attachment: Value, ms: i64) -> Value {
+        let mut a = json!({"type":"queued_command","prompt":"x","commandMode":"prompt",
+                           "timestamp":stamp(ms)});
+        for (k, v) in attachment.as_object().unwrap() {
+            a[k] = v.clone();
+        }
+        json!({"type":"attachment","isSidechain":false,"attachment":a,"timestamp":stamp(ms)})
+    }
+
+    fn human() -> Value {
+        json!({"origin":{"kind":"human"}})
+    }
+
+    #[test]
+    fn a_human_queued_command_sets_the_clock_at_its_time() {
+        // Typed into a turn another session's message started, after the
+        // session's first turn, as in the reported denial.
+        let rows = [typed("d", 1), notice("n", 2), queued(human(), NOW - MIN)];
+        let t = turn_of(&rows, "n");
+        assert_eq!(t.origin, Origin::NotTyped);
+        assert_eq!(t.last_typed, Typed::At(NOW - MIN));
+        assert_eq!(t.last_typed_later, Typed::At(NOW - MIN));
+        for m in [RunMode::Unattended, RunMode::Attended, RunMode::Unknown] {
+            assert!(recent(&rows, "n", m), "{m:?}");
+            assert!(
+                turn_allows_prompt(&t, m, DispatchMode::Unmarked, Some(NOW)),
+                "{m:?}"
+            );
+        }
+        // Only while it is recent, and only with a readable time.
+        let old = [notice("n", 2), queued(human(), NOW - PATIENCE_MS - 1)];
+        assert!(!recent(&old, "n", RunMode::Unattended));
+        let mut bad = queued(human(), NOW);
+        bad["timestamp"] = json!("QUEUED-TEXT-1");
+        let t = turn_of(&[notice("n", 2), bad], "n");
+        assert_eq!(t.last_typed_later, Typed::Unreadable);
+        assert!(!typed_recently(&t, RunMode::Unattended, Some(NOW)));
+    }
+
+    #[test]
+    fn the_latest_typed_entry_or_queued_command_sets_the_clock() {
+        let rows = [
+            typed_at("a", 2, NOW - MIN),
+            queued(human(), NOW - 40 * MIN),
+            notice("n", 3),
+        ];
+        assert!(!recent(&rows, "n", RunMode::Unattended));
+        let rows = [
+            queued(human(), NOW - 40 * MIN),
+            typed_at("a", 2, NOW - MIN),
+            notice("n", 3),
+        ];
+        assert!(recent(&rows, "n", RunMode::Unattended));
+    }
+
+    #[test]
+    fn a_human_queued_command_weighs_no_more_than_a_typed_later_turn() {
+        // It starts no turn: a typed opening turn, a dispatch brief among
+        // them, is still refused in an unattended session.
+        let rows = [typed("d", 1), queued(human(), NOW - MIN)];
+        let t = turn_of(&rows, "d");
+        assert_eq!(t.origin, Origin::TypedLabel);
+        assert!(t.opening);
+        assert!(!turn_allows_prompt(
+            &t,
+            RunMode::Unattended,
+            DispatchMode::Unmarked,
+            Some(NOW)
+        ));
+        // Nor does it change the origin of a turn that can't be read.
+        assert_eq!(
+            turn_of(&[queued(human(), NOW)], "p").origin,
+            Origin::Unknown
+        );
+    }
+
+    #[test]
+    fn a_queued_command_nobody_typed_sets_no_clock() {
+        for (what, attachment) in [
+            (
+                "notification",
+                json!({"origin":{"kind":"task-notification","producer":"session-task"},
+                       "commandMode":"task-notification"}),
+            ),
+            (
+                "peer",
+                json!({"origin":{"kind":"peer","from":"x","body":"y"},"isMeta":true}),
+            ),
+            ("coordinator", json!({"origin":{"kind":"coordinator"}})),
+            (
+                "auto-continuation",
+                json!({"origin":{"kind":"auto-continuation"}}),
+            ),
+            ("scheduled", json!({"origin":{"kind":"scheduled"}})),
+            ("dispatch", json!({"origin":{"kind":"dispatch"}})),
+            ("system", json!({"origin":{"kind":"system"}})),
+            ("no origin", json!({})),
+            ("null origin", json!({"origin":null})),
+            ("origin without a kind", json!({"origin":{}})),
+            ("origin as text", json!({"origin":"human"})),
+            ("kind in another case", json!({"origin":{"kind":"Human"}})),
+            ("kind not text", json!({"origin":{"kind":["human"]}})),
+            (
+                "human, a hook's row",
+                json!({"origin":{"kind":"human"},"rowSource":"hook"}),
+            ),
+            (
+                "human, hook text",
+                json!({"origin":{"kind":"human"},"hookText":true}),
+            ),
+            (
+                "human, a harness notice",
+                json!({"origin":{"kind":"human"},"isMeta":true}),
+            ),
+        ] {
+            let rows = [notice("n", 2), queued(attachment, NOW)];
+            let t = turn_of(&rows, "n");
+            assert_eq!(t.last_typed, Typed::Never, "{what}");
+            assert_eq!(t.last_typed_later, Typed::Never, "{what}");
+            assert!(!recent(&rows, "n", RunMode::Attended), "{what}");
+        }
+        // The same marks on the entry rather than its attachment, a
+        // subagent's sidechain, and an entry that isn't an attachment.
+        let mut variants = Vec::new();
+        for (k, v) in [
+            ("rowSource", json!("hook")),
+            ("hookText", json!(true)),
+            ("isMeta", json!(true)),
+            ("isSidechain", json!(true)),
+            ("type", json!("user")),
+        ] {
+            let mut e = queued(human(), NOW);
+            e[k] = v;
+            variants.push((k, e));
+        }
+        for (what, e) in variants {
+            let t = turn_of(&[notice("n", 2), e], "n");
+            assert_eq!(t.last_typed, Typed::Never, "{what}");
+        }
     }
 
     #[test]

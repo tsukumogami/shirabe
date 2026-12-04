@@ -1,38 +1,54 @@
 name: Build and Test
 
-# One job, `build-and-test`, builds shirabe from the checkout and runs every
-# suite outside a skill that needs that binary, the newest koto or a pinned
-# koto release. The suites are the entries of scripts/ci/build-and-test.list,
-# each under the name of the job a pull request used to start for it, and
+# Two jobs build shirabe from the checkout and run every suite outside a skill
+# that needs that binary, the newest koto or a pinned koto release. Each runs
+# a suite list, each entry under the name of the job a pull request used to
+# start for it:
+#
+#   build-and-test         scripts/ci/build-and-test.list: the suites a local
+#                          run (scripts/local-ci.sh) can stand for. On a pull
+#                          request it first reads the local sign-offs, and
+#                          when every entry left is signed off it skips its
+#                          setup and suites.
+#   build-and-test-hosted  scripts/ci/build-and-test-hosted.list: the suites
+#                          that need what only this job's setup provides
+#                          (tsuku, niwa, the pinned koto releases, MinIO, a
+#                          released shirabe, a copy of the binary outside the
+#                          checkout). It reads no sign-off.
+#
+# Either list runs from a checkout with
 #
 #   cargo build --release
-#   bash scripts/run-suites.sh --list scripts/ci/build-and-test.list
+#   bash scripts/run-suites.sh --list <list>
 #
-# runs the same list from a checkout. scripts/lib/suite-run.sh has the rules:
-# up to SUITE_JOBS suites at once, each suite's output whole in its own log
-# group, one `::error title=<suite>::` annotation per failed suite, every
-# suite run whatever the ones before it did, and a table of suite, result and
-# seconds in the job's summary.
+# scripts/lib/suite-run.sh has the rules: up to SUITE_JOBS suites at once,
+# each suite's output whole in its own log group, one
+# `::error title=<suite>::` annotation per failed suite, every suite run
+# whatever the ones before it did, and a table of suite, result and seconds in
+# the job's summary.
 #
 # No `paths:` filter. The job's own suites, `cargo test` and the format check
 # run on every pull request and every push to main, so the workflow always
-# starts, and the runner skips an entry none of whose paths changed,
-# reporting it `skipped`. A change to the list, the runner, a composite
-# action or a workflow file skips nothing.
+# starts, and each runner skips an entry none of whose paths changed,
+# reporting it `skipped`. A change to a list, the runner, a composite action
+# or a workflow file skips nothing.
 #
-# Setup goes through .github/actions/setup-suites, then the release build and
-# the pinned tools. When a setup step fails, the runner step never starts;
-# the last step then writes the summary with every suite as `not run`, so a
-# broken build can't be read as a suite's failure or as a pass.
+# Setup goes through .github/actions/setup-suites, then the release build and,
+# in the hosted job, the pinned tools. When a setup step fails, the runner
+# step never starts; the last step then writes the summary with every suite
+# as `not run`, so a broken build can't be read as a suite's failure or as a
+# pass.
 #
 # The token. Only the steps that run `tsuku install` hold it, to keep them
-# off the anonymous API allowance; the suites run without it.
+# off the anonymous API allowance, and the sign-off reads; the suites run
+# without it.
 #
-# scripts/check-ci-layout.sh holds this file and the list to the layout
-# rules: the concurrency block below, `contents: read` and nothing more, an
-# entry's events and paths no narrower than the record of the job it came
-# from, a trigger here for every event an entry names, and the koto pins
-# below kept for the entries whose former jobs had them.
+# scripts/check-ci-layout.sh holds this file and the lists to the layout
+# rules: the concurrency block below, `contents: read` and nothing more but
+# the read-only scopes the sign-off read needs, an entry's events and paths no
+# narrower than the record of the job it came from, a trigger here for every
+# event an entry names, and the koto pins below kept for the entries whose
+# former jobs had them.
 
 on:
   pull_request:
@@ -48,6 +64,125 @@ concurrency:
 
 jobs:
   build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # statuses and checks: read, for the local sign-offs on the head commit.
+    permissions:
+      contents: read
+      statuses: read
+      checks: read
+    env:
+      # Four suites at once: the runner has four cores.
+      SUITE_JOBS: "4"
+      SUITE_EVENT: ${{ github.event_name == 'pull_request' && 'pr' || 'push' }}
+      SUITE_READY: ${{ github.event.pull_request.draft && '0' || '1' }}
+    steps:
+      # Full history: the runner's path skipping needs the diff, and several
+      # entries read the base (the changed PLAN documents, the compat table's
+      # judge).
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Before any setup: is any entry left once local sign-offs are counted
+      # (docs/guides/local-ci.md, "How a sign-off is used in hosted CI")? It
+      # never waits and never fails the job. When every entry is signed off,
+      # the setup and the runner are skipped.
+      - name: Look for local sign-offs
+        id: signoff
+        if: github.event_name == 'pull_request'
+        env:
+          SUITE_SIGNOFF_SHA: ${{ github.event.pull_request.head.sha }}
+          SUITE_SIGNOFF_REPO: ${{ github.repository }}
+          SUITE_SIGNOFF_TOKEN: ${{ github.token }}
+        run: bash scripts/signoff-decide.sh scripts/ci/build-and-test.list
+
+      - uses: actions/setup-python@v5
+        if: steps.signoff.outputs.all_signed_off != 'true'
+        with:
+          python-version: '3.x'
+
+      # jq and the pinned yq for the suites, the Rust toolchain
+      # (rust-toolchain.toml names the channel) and the cargo cache for the
+      # build, and the newest koto the project manifest allows, checked
+      # against the floor. tsuku and koto are installed once, with one retry.
+      - name: Set up the tools, the toolchain and the newest koto
+        if: steps.signoff.outputs.all_signed_off != 'true'
+        uses: ./.github/actions/setup-suites
+        with:
+          jq: 'true'
+          yq: 'true'
+          rust: 'true'
+          cargo-cache: 'true'
+          koto: 'true'
+
+      # The binary the suites run. It stays in target/release and off PATH, as
+      # it was before this job had a list: an entry whose former job put
+      # shirabe on PATH prefixes PATH itself, and the rest run without one.
+      # SHIRABE_BIN_DIR holds a copy outside the checkout for the entries
+      # whose former job installed one there.
+      - name: Cargo build (release)
+        if: steps.signoff.outputs.all_signed_off != 'true'
+        run: |
+          set -euo pipefail
+          cargo build --release
+          dir="$RUNNER_TEMP/shirabe-bin"
+          mkdir -p "$dir"
+          install -m 0755 target/release/shirabe "$dir/shirabe"
+          echo "SHIRABE_BIN_DIR=$dir" >> "$GITHUB_ENV"
+
+      # Some suites commit in scratch repositories.
+      - name: Give git an identity
+        if: steps.signoff.outputs.all_signed_off != 'true'
+        run: |
+          git config --global user.email ci@example.com
+          git config --global user.name ci
+
+      # What the runner diffs against to skip an entry no changed path
+      # reaches. On a pull request the checkout is the merge commit, and its
+      # first parent is the commit the pull request merges into;
+      # pull_request.base.sha can be older than that. On a push it is the
+      # commit the push replaced. A base the clone doesn't have skips nothing.
+      - name: Choose the base for path skipping
+        if: steps.signoff.outputs.all_signed_off != 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = pull_request ]; then
+            base=$(git rev-parse HEAD^1)
+          else
+            base=$PUSH_BEFORE
+          fi
+          echo "SUITE_BASE=$base" >> "$GITHUB_ENV"
+          echo "path skipping compares with ${base:-nothing}"
+
+      # On a pull request the runner also skips each entry a local run signed
+      # off; SUITE_SIGNOFF_BASE comes from the sign-off step above.
+      - name: Run the suites
+        id: suites
+        if: steps.signoff.outputs.all_signed_off != 'true'
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CI_BASE_REF: ${{ github.base_ref }}
+          REPO_VISIBILITY: ${{ github.repository_visibility }}
+          SUITE_SIGNOFF: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+          SUITE_SIGNOFF_SHA: ${{ github.event.pull_request.head.sha }}
+          SUITE_SIGNOFF_REPO: ${{ github.repository }}
+          SUITE_SIGNOFF_TOKEN: ${{ github.event_name == 'pull_request' && github.token || '' }}
+        run: bash scripts/run-suites.sh --list scripts/ci/build-and-test.list
+
+      # A setup step failed, so the runner step was skipped and no suite
+      # started. A failure of the runner step itself is a suite's, and its
+      # own summary and annotations already say which.
+      - name: Report every suite as not run
+        if: failure() && steps.suites.outcome == 'skipped'
+        run: bash scripts/run-suites.sh --list scripts/ci/build-and-test.list --report-not-run
+
+  build-and-test-hosted:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -73,9 +208,8 @@ jobs:
       # records the asset's digest.
       MINIO_SHA256: 7c5bd8512c6e966455b1d198209358b2d191c77a83ab377c4073281065fb855f
     steps:
-      # Full history: the runner's path skipping needs the diff, and several
-      # entries read the base (the changed PLAN documents, the compat table's
-      # judge, the ablation span tests, the recorded baseline's commits).
+      # Full history: the runner's path skipping needs the diff, and the
+      # ablation span tests and the recorded baseline's commits read the base.
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
@@ -86,10 +220,7 @@ jobs:
         with:
           python-version: '3.x'
 
-      # jq and the pinned yq for the suites, the Rust toolchain
-      # (rust-toolchain.toml names the channel) and the cargo cache for the
-      # build, and the newest koto the project manifest allows, checked
-      # against the floor. tsuku and koto are installed once, with one retry.
+      # As in build-and-test.
       - name: Set up the tools, the toolchain and the newest koto
         uses: ./.github/actions/setup-suites
         with:
@@ -99,12 +230,9 @@ jobs:
           cargo-cache: 'true'
           koto: 'true'
 
-      # The binary the suites run. It stays in target/release and off PATH, as
-      # it was before this job had a list: an entry whose former job put
-      # shirabe on PATH prefixes PATH itself, and the rest run without one.
-      # SHIRABE_BIN_DIR holds a copy outside the checkout for the entries
-      # whose former job installed one there: the preflight probe does not
-      # run a binary that resolves under the directory it was invoked from.
+      # As in build-and-test. SHIRABE_BIN_DIR matters here: the preflight
+      # probe does not run a binary that resolves under the directory it was
+      # invoked from, so test-preflight-scripts needs a copy elsewhere.
       - name: Cargo build (release)
         run: |
           set -euo pipefail
@@ -126,7 +254,7 @@ jobs:
           set -euo pipefail
           # Two attempts, no more.
           if ! tsuku install -y tsukumogami/niwa; then
-            echo "::warning title=build-and-test::installing niwa failed; trying once more"
+            echo "::warning title=build-and-test-hosted::installing niwa failed; trying once more"
             sleep 10
             tsuku install -y tsukumogami/niwa
           fi
@@ -152,7 +280,7 @@ jobs:
             fi
             # Two attempts, no more.
             if ! TSUKU_HOME="$home" tsuku install -y "tsukumogami/koto@$v"; then
-              echo "::warning title=build-and-test::installing koto $v failed; trying once more"
+              echo "::warning title=build-and-test-hosted::installing koto $v failed; trying once more"
               sleep 10
               TSUKU_HOME="$home" tsuku install -y "tsukumogami/koto@$v"
             fi
@@ -203,7 +331,7 @@ jobs:
           }
           # Two attempts, no more.
           if ! fetch_floor; then
-            echo "::warning title=build-and-test::downloading koto $KOTO_FLOOR_RELEASE failed; trying once more"
+            echo "::warning title=build-and-test-hosted::downloading koto $KOTO_FLOOR_RELEASE failed; trying once more"
             sleep 10
             fetch_floor
           fi
@@ -233,11 +361,7 @@ jobs:
           git config --global user.email ci@example.com
           git config --global user.name ci
 
-      # What the runner diffs against to skip an entry no changed path
-      # reaches. On a pull request the checkout is the merge commit, and its
-      # first parent is the commit the pull request merges into;
-      # pull_request.base.sha can be older than that. On a push it is the
-      # commit the push replaced. A base the clone doesn't have skips nothing.
+      # As in build-and-test.
       - name: Choose the base for path skipping
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -258,11 +382,9 @@ jobs:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           CI_BASE_REF: ${{ github.base_ref }}
           REPO_VISIBILITY: ${{ github.repository_visibility }}
-        run: bash scripts/run-suites.sh --list scripts/ci/build-and-test.list
+        run: bash scripts/run-suites.sh --list scripts/ci/build-and-test-hosted.list
 
-      # A setup step failed, so the runner step was skipped and no suite
-      # started. A failure of the runner step itself is a suite's, and its
-      # own summary and annotations already say which.
+      # As in build-and-test.
       - name: Report every suite as not run
         if: failure() && steps.suites.outcome == 'skipped'
-        run: bash scripts/run-suites.sh --list scripts/ci/build-and-test.list --report-not-run
+        run: bash scripts/run-suites.sh --list scripts/ci/build-and-test-hosted.list --report-not-run

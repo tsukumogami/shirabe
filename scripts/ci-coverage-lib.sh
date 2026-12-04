@@ -74,10 +74,12 @@
 #     does not name. `uses_listing` is the one place the list is kept.
 #   - A local action is a `uses:` step whose value starts `./`. The steps
 #     inside it are not read. `./.github/actions/setup-suites` given no
-#     input but `jq` and `yq` is not counted as one: it is a job's
-#     `suites_actions` entry, and with `yq` the version its action.yml
-#     installs (YQ_VERSION) is read from the tree for the check to hold to
-#     the map's yq pin.
+#     input but `jq`, `yq`, `rust`, `cargo-cache` and `koto` is not counted
+#     as one: it is a job's `suites_actions` entry, with `extra` the inputs
+#     besides jq and yq it is given (one written `false` left out). With
+#     `yq` the version its action.yml installs (YQ_VERSION) is read from the
+#     tree for the check to hold to the map's yq pin, and the channel of
+#     rust-toolchain.toml for the check to hold to the rustc pin.
 #   - A step runs a suite list when it is `scripts/run-suites.sh --list
 #     <file>`, through `bash` or not; with `--report-not-run` after it, it
 #     runs no entry. Its kind is `list`. A unit whose `run` is
@@ -112,7 +114,7 @@
 #          "hosted_only": [{"n", "match", "reason"}...]}
 #       A unit with no `class` has "linux-bound", and each unit carries its
 #       `setup`, the commands its job runs before it, [] when it declares
-#       none, `list`, {"file", "entry"} for a unit of a list entry and
+#       none, `suites_inputs`, [] when it declares none, `list`, {"file", "entry"} for a unit of a list entry and
 #       null for any other, and `list_setup`, [] when it declares none; a
 #       `list_setup` on a unit that is no list entry, or not a list of
 #       {"run", "env"} steps, refuses the map. Returns 2, with the reason on stderr and nothing on
@@ -128,8 +130,10 @@
 #       Prints the join as one JSON object, {"map": ..., "jobs": [...],
 #       "lists": {"files": {<path>: {"ok", "entries" or "error"}},
 #       "protected": [<path>...], "setup_suites": {"ok", "version" or
-#       "error"}}}, `protected` being the runner's SUITE_RUN_PROTECTED and
-#       `setup_suites` the yq version the suites setup action installs.
+#       "error"}, "rust_toolchain": {"ok", "channel" or "error"}}},
+#       `protected` being the runner's SUITE_RUN_PROTECTED, `setup_suites`
+#       the yq version the suites setup action installs and `rust_toolchain`
+#       the channel rust-toolchain.toml names.
 #       <map json file> holds what ccov_map_load printed. Each job of a
 #       pull-request workflow is
 #         {"workflow", "job", "name", "uses", "if", "platforms",
@@ -144,7 +148,7 @@
 #        matrix is one expression>}, `container` is {"image"} or null,
 #       `services` the names of the job's services, each setup action is
 #       {"n", "uses", "tool", "version", "version_file"}, each local action
-#       {"n", "uses"}, each suites setup action {"n", "uses", "yq"}, each
+#       {"n", "uses"}, each suites setup action {"n", "uses", "yq", "extra"}, each
 #       of `uses_steps` (every `uses:` step of the job) {"n", "uses",
 #       "listed", "before_only", "outside", "with_unlisted"}, and each
 #       `run:` step is
@@ -209,13 +213,8 @@ CCOV_RUNNER_DIRS=".github/actions/** .github/workflows/**"
 CCOV_MAP_JQ='
 def cmd_shape: type == "array" and length > 0 and all(type == "string") and .[0] != "";
 def text_shape: type == "string" and . != "";
-# list_ref: a unit`s run as {file, entry} when it is one entry of a suite
-# list, `scripts/run-suites.sh --list <file> --only <entry>`, else null. The
-# form behind `bash` is not one: the unit is then a plain unit no step runs.
-def list_ref:
-  (if length > 0 then [(.[0] | ltrimstr("./"))] + .[1:] else . end) as $r
-  | if ($r | length) == 5 and $r[0] == "scripts/run-suites.sh" and $r[1] == "--list" and $r[3] == "--only"
-    then {file: ($r[2] | ltrimstr("./")), entry: $r[4]} else null end;
+# list_ref (local-ci/units.sh): a unit`s run as {file, entry} when it is one
+# entry of a suite list, else null.
 def hosted_only_ok:
   if has("hosted_only") | not then []
   else need((.hosted_only | type) == "array"; "the map: hosted_only is not an array")
@@ -251,6 +250,17 @@ try (
                       and ((has("env") | not) or ((.env | type) == "object" and all(.env[]; type == "string"))))));
              "the map: unit \($u.id): list_setup is not a list of steps, each {\"run\": <text>} with an optional \"env\" of strings")
       | . + {list: $l, list_setup: (.list_setup // [])})) as $units
+  # suites_inputs: the inputs of the suites setup action, besides jq and yq,
+  # the unit says its job may give it, each one the check allows. rust needs
+  # the unit to name the rustc pin, which is the toolchain the tree selects.
+  | ($units | map(. as $u
+      | need(($u | has("suites_inputs") | not)
+             or (($u.suites_inputs | type) == "array"
+                 and ($u.suites_inputs | all(. == "rust" or . == "cargo-cache" or . == "koto")));
+             "the map: unit \($u.id): suites_inputs is not a list of rust, cargo-cache and koto, the inputs of the suites setup action a unit may declare")
+      | need((($u.suites_inputs // []) | index("rust")) == null or ($u.tools | index("rustc")) != null;
+             "the map: unit \($u.id): suites_inputs names rust and the unit names no rustc tool; the pin of rustc is the toolchain its job builds with")
+      | . + {suites_inputs: (.suites_inputs // [])})) as $units
   | {declared: has("coverage"), units: $units,
      tools: $tools, env: ($lc.env // {}),
      hosted_only: hosted_only_ok}
@@ -500,14 +510,17 @@ def uses_listing:
                  | select((test("^\\$\\{\\{ *runner\\.temp *\\}\\}(/|$)") and (test("(^|/)\\.\\.(/|$)") | not)) | not)]}
     else {listed: false, before_only: false, outside: [], with_unlisted: []} end;
 # suites_ok: whether a `uses:` step is .github/actions/setup-suites given
-# no input but `jq` and `yq`. That local action installs jq from the runner
-# image or apt and yq at the version its action.yml pins, which the check
-# holds to the map`s yq pin; with any other input it installs what no pin
-# stands for, and it is a local action like any other.
+# no input but `jq`, `yq`, `rust`, `cargo-cache` and `koto`. That local
+# action installs jq from the runner image or apt and yq at the version its
+# action.yml pins, which the check holds to the map`s yq pin. The other three
+# are allowed for a unit that declares them in its suites_inputs, and rust
+# only with the map`s rustc pin at the channel of rust-toolchain.toml (the
+# findings hold both). With any other input (`shirabe`, `tsuku`) it installs
+# what no pin stands for, and it is a local action like any other.
 def suites_ok:
   (.uses? | type) == "string" and (.uses | uses_name) == "./.github/actions/setup-suites"
   and ((.with? // {}) | type) == "object"
-  and ((((.with? // {}) | keys) - ["jq", "yq"]) | length) == 0;
+  and ((((.with? // {}) | keys) - ["jq", "yq", "rust", "cargo-cache", "koto"]) | length) == 0;
 # local_action: whether a step calls an action kept in the repository.
 def local_action: (.uses? | type) == "string" and (.uses | startswith("./"));
 def platforms:
@@ -624,7 +637,12 @@ def shaped($wf):
         suites_actions: [($job.steps // []) | to_entries[]
                          | select(.value | suites_ok)
                          | {n: (.key + 1), uses: .value.uses,
-                            yq: (((.value.with.yq? // false) | tostring) == "true")}],
+                            yq: (((.value.with.yq? // false) | tostring) == "true"),
+                            # The inputs besides jq and yq it is given; one
+                            # written `false` installs nothing.
+                            extra: [(.value.with? // {}) | to_entries[]
+                                    | select(.key != "jq" and .key != "yq" and ((.value | tostring) != "false"))
+                                    | .key]}],
         uses_steps: [($job.steps // []) | to_entries[]
                      | select((.value.uses? | type) == "string")
                      | {n: (.key + 1), uses: .value.uses} + (.value | uses_listing)]}]
@@ -784,7 +802,7 @@ ccov_list_read() {
 # named, read as the runner reads them, and the paths a change to which makes
 # the runner skip no entry, written to <out file> as one JSON object.
 ccov_lists() {
-    local root=$1 first=$2 out=$3 file lib protected rows rest suites yqv suites_err
+    local root=$1 first=$2 out=$3 file lib protected rows rest suites yqv suites_err toolchain channel channel_err
     lib="$(CDPATH='' cd "$CCOV_LIB_DIR" && pwd)/lib/suite-run.sh" || return 2
     # shellcheck disable=SC2016 # the script is bash -c's, run with its own $1
     protected=$(bash -c '. "$1" || exit 3; printf "%s\n" $SUITE_RUN_PROTECTED' _ "$lib") || {
@@ -821,9 +839,27 @@ ccov_lists() {
     else
         suites_err="the file is not there or can't be read"
     fi
+    # The channel rust-toolchain.toml names, which rustup switches to in the
+    # tree whatever toolchain the suites setup action installed: its first
+    # `channel =` line, the quotes and a trailing comment dropped.
+    toolchain="$root/rust-toolchain.toml"
+    channel=""
+    channel_err=""
+    if [ -f "$toolchain" ] && [ -r "$toolchain" ]; then
+        channel=$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*//p' "$toolchain" | sed -n '1p')
+        channel=${channel%%#*}
+        channel=${channel%"${channel##*[![:space:]]}"}
+        channel=${channel#[\"\']}
+        channel=${channel%[\"\']}
+        [ -n "$channel" ] || channel_err="rust-toolchain.toml has no channel line"
+    else
+        channel_err="the tree has no rust-toolchain.toml"
+    fi
     printf '%s' "$rows" | jq -sc --arg p "$protected" --arg v "$yqv" --arg e "$suites_err" \
+        --arg c "$channel" --arg ce "$channel_err" \
         '{files: (map({(.file): .}) | add // {}), protected: ($p | split("\n") | map(select(length > 0))),
-          setup_suites: (if $e == "" then {ok: true, version: $v} else {ok: false, error: $e} end)}' > "$out" || {
+          setup_suites: (if $e == "" then {ok: true, version: $v} else {ok: false, error: $e} end),
+          rust_toolchain: (if $ce == "" then {ok: true, channel: $c} else {ok: false, error: $ce} end)}' > "$out" || {
         echo "ci-coverage: could not write the suite lists" >&2
         return 2
     }

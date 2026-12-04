@@ -48,8 +48,9 @@
 #                          fields plus reversal, in record order
 #   authorized-by          rows ended under --authorized-by
 # The cited decisions are read as state-stored-set.sh --rules reads them
-# (standing-provenance.sh --record, one koto read per distinct citation,
-# with and without --check), so a row reads the same class here, in the
+# (standing-provenance.sh --record --writer <the record's session>, one koto
+# read per distinct citation, with and without --check, and every citation
+# unreadable on a koto below the floor), so a row reads the same class here, in the
 # brief-unread gap's cap count and in --rules. The last list is empty until
 # --authorized-by exists. The lists report and never hold: no gap comes from
 # them. A record holding no `rule` row prints no rule_lists key, so it reads
@@ -365,8 +366,12 @@ case $? in
     *) lib_die2 "cannot read the questions open at this run: $(head -n 1 "$WD/oq.err" | lib_scrub)" ;;
 esac
 
-# The facts of each decision a Standing row cites, as --rules reads them.
-bash "$HERE/standing-provenance.sh" --record "$WD/parsed.json" > "$WD/cited.json" < /dev/null \
+# The facts of each decision a Standing row cites, as --rules reads them: for
+# the session holding the record, whose run and request legs a session's
+# decision is tested against, and with no writer when there is no session.
+CITE_WRITER=()
+[ -z "${RS_SESSION:-$SESSION}" ] || CITE_WRITER=(--writer "${RS_SESSION:-$SESSION}")
+bash "$HERE/standing-provenance.sh" --record "$WD/parsed.json" ${CITE_WRITER[@]+"${CITE_WRITER[@]}"} > "$WD/cited.json" < /dev/null \
     || lib_die2 "cannot read the decisions the record's rows cite"
 
 # The no-coordinator fix names this session's own address, the name the driver

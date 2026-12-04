@@ -471,8 +471,9 @@ document.
 `skills/deliver/scripts/lead-shape-text_test.sh`, bash 3.2, `grep -F` per
 phrase, failing with the missing phrase. Wired into "Check execute scripts"
 and "Check deliver scripts", and listed in `scripts/bash-floor/execute.list`
-and `scripts/bash-floor/deliver.list` so their macOS legs run them on the
-bash 3.2 floor.
+and `scripts/bash-floor/deliver.list` so the macOS floor runs them on bash
+3.2 (deliver's in `macos-floor.yml` alone, since its own macOS leg runs on no
+pull request or push).
 
 **Eval scenarios.** One `skills/execute/evals/evals.json` scenario (a
 three-step `plan/v1` plan: a step agent per step, `step_refine/` keys for

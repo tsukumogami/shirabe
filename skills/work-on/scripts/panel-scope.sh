@@ -930,7 +930,9 @@ edited_tests() {
     [ -z "$OBS_CONTENT" ] || printf 'observation\t%s\n' "$OBS_CONTENT" > "$WORK/tc_obs"
     cp "$WORK/tc_obs" "$WORK/tc_items"
     ctx_get review_level_rules.tsv > "$WORK/tc_rules"
-    [ -s "$WORK/tc_rules" ] || cp "$PLUGIN_ROOT_PS/skills/work-on/references/review-level-rules.tsv" "$WORK/tc_rules" \
+    # No stored copy: the effective rules, as init would store them. A
+    # non-zero exit is an unreadable rules file.
+    [ -s "$WORK/tc_rules" ] || bash "$PLUGIN_ROOT_PS/skills/work-on/scripts/review-level.sh" rules > "$WORK/tc_rules" \
         || refuse 65 "no rules file to tell test files by"
     awk -F '\t' '$1 == "class" && $2 == "test" && $3 != "" { f = 1 } END { exit !f }' "$WORK/tc_rules" || return 0
     test_classify_unit "$base" "$HEAD" "$WORK/tc_rules" "$WORK/tc_red" > "$WORK/tc_rows" 2>"$WORK/tc.err" \

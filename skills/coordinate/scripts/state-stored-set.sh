@@ -19,7 +19,7 @@
 #   state-stored-set.sh --session S --told WHO --by WHO
 #   state-stored-set.sh --session S --pending WHO --by WHO
 #   state-stored-set.sh --session S --missing WHO --by WHO
-#   state-stored-set.sh --session S --standing KIND [--on SCOPE] [--until COND] --what TEXT --owner WHO [--relayed-by WHO]
+#   state-stored-set.sh --session S --standing KIND [--on SCOPE] [--until COND] --what TEXT --owner WHO [--relayed-by WHO] [--covers ID]...
 #   state-stored-set.sh --session S --standing rule --what TEXT --source FORM
 #   state-stored-set.sh --session S --end ID --by WHO
 #   state-stored-set.sh --session S --intake LABEL --by WHO
@@ -191,6 +191,28 @@
 # An assignment is work a person assigned outside the scope: --on names it,
 # an issue (`#12`, `owner/repo#12`) or `release owner/repo <tag>`, and pick
 # lists it as a unit from then on (shirabe#607).
+# --covers ID, on an event row and repeatable, names a question this run
+# raised that the person's word decides, by its identity as shirabe question
+# prints it (shirabe#2356). An owner who decides outside the prompt leaves the
+# question open in koto, and `shirabe question pending --person owner` keeps
+# listing it, so the row and the question's withdrawal go in one call. Before
+# anything is written, one `koto decisions open --at` read must list each ID
+# as raised by this run (or a session it continues) and still open: a closed
+# question, or one another session raised, is refused (65) with nothing
+# written; koto lets only a question's raiser withdraw it. --covers on a rule
+# row or any other mode, or an ID that isn't an identity, is a usage error
+# (64). Once the row is written, each ID is withdrawn with `shirabe question
+# withdraw ID --in S --reason R`, R built here from the row: the Owner's word,
+# relayed by whom (or given to this run), standing s<n> and its kind, and the
+# record's session, ending that it is a relayed claim (or the run's own
+# record), not the owner's answer. koto records the withdrawal decided by the
+# session, with no option chosen, so the owner's precedent never counts it.
+# Each withdrawal prints `withdrawn=<ID> entry=<S>:<id>` on stdout; one that
+# fails leaves the row, names the command that finishes it on stderr, and the
+# exit is 14. A row written without --covers reads no questions: it makes no
+# koto call it didn't make before --covers existed. No decision write can close a question waiting on the owner instead: `shirabe
+# question settle` refuses an --owner-note on one, and koto refuses a settle
+# of it with no owner's answer behind it.
 # --end removes a Standing row (a resume ends a pause; a go-ahead or approval
 # ends when used; an answer when withdrawn; an assignment once its work is
 # done; a rule once it no longer binds).
@@ -206,22 +228,38 @@
 # of a skill's text), `doc <owner/repo> <path> <commit>` (a document a public
 # host can name), `pinned <label> sha256:<64 hex>` (a file a Run `rules` or
 # `briefs` row pins with that label and digest) or `inferred [brief <label>
-# sha256:<64 hex>]` (the coordinator's own reading). --source goes only with
+# sha256:<64 hex>]` (the coordinator's own reading). Those four go only with
 # --standing rule, and a rule takes no --on or --until (64); --owner or
 # --relayed-by on one is refused (65), since its Source says who said it. A
 # `decision <session> <id>` Source, the fifth form, is written only when the
-# cited decision reads owner-said and in force: standing-provenance.sh reads
-# it (koto's `decisions show`, then `decisions content read` for an owner's
-# answer) and state-schema.jq's rule_class decides from what it prints, so
-# only the owner's answer that koto reads verified, in effect and governing
-# its question, to a question marked standing on the question or on the
-# option chosen, whose chosen option sets a rule (its `rule`) that the What
-# says under the normalized match, is cited. Any other citation (a person
-# judgment, a remote session's answer, a session's decision, an unmarked
-# question, an option that sets no rule, a What that isn't the option's rule,
-# an answer koto reads refused or that no longer governs, one that can't be
-# read) is refused (65), naming why, and the row is written as inferred; an
-# answer koto reads reversed is refused too, since the owner took it back.
+# cited decision reads owner-said or dispatcher-said and koto reads it in
+# effect: standing-provenance.sh --writer <the record's session> reads it
+# (koto's `decisions show`, `decisions content read` for an owner's answer,
+# and for a session's decision the writer's run and request legs) and
+# state-schema.jq's rule_class decides from what it prints. So only the
+# owner's answer that koto reads verified, in effect and governing its
+# question, to a question marked standing on the question or on the option
+# chosen, whose chosen option sets a rule (its `rule`) that the What says
+# under the normalized match, or a session decision a request leg of the
+# writer reaches (the leg test), is cited. For a session's decision the What
+# must equal, under the normalized match, the whole reason koto records,
+# never the 200 characters a reader is shown. Any other citation (a person
+# judgment, a remote session's answer, a decision of the writer's own run, a
+# session no qualifying leg reaches, an unmarked question, an option that
+# sets no rule, a What that isn't the option's rule or the decision's reason,
+# an answer koto reads refused or that no longer governs) is refused (65),
+# naming the class read and why, and the row is written as inferred; a
+# citation that can't be read, a cross-session read koto fails included, is
+# refused naming koto's failure and saying to write the ruling as an
+# `inferred` rule row instead; a decision koto reads reversed is refused too,
+# since it was taken back. Below the plugin's koto minimum
+# (scripts/assert-koto-floor.sh) every `decision` Source is refused, naming
+# the floor, with no `koto decisions` call. A `decision` Source may also go
+# on an event row (a pause, go-ahead, approval, answer or assignment), held
+# to the same test, and there the Owner must be koto's decider: the person's
+# handle, or the deciding session's name (65 otherwise, naming the decider);
+# any other --source on an event row, or on another mode, is a usage error
+# (64). An uncited event row is written as before, whoever its Owner names.
 # The What is the rule the chosen option stores, never the question's text:
 # the owner chose that option, so its rule is the one the owner set. The
 # checks run in this order, each refusal 65 with nothing written: the usage
@@ -320,17 +358,20 @@
 # reversal, why, confirm); a relayed row's pointer names the entry its
 # --standing wrote, read from the record's entries, or the row itself when no
 # entry matches. A `decision` Source's decision is read once per distinct
-# citation with standing-provenance.sh --record, read calls only, and
-# rule_class decides from what it prints: owner-said for the owner's verified
-# answer to a question marked standing whose chosen option sets the rule the
-# What says, in force while koto reads it in effect and governing, and
-# superseded, with its reversal, once a verified reversal reversed it;
-# inferred for any other person decision; unreadable, class and status, for a
-# session's decision or one that can't be read. `why` says why such a row
-# isn't owner-said, so a koto failure (`koto can't read the decision: ...`)
-# reads apart from a session's decision. One citation that can't be read
-# leaves only its own rows unreadable. Its pointer is {decision: "<session>
-# <id>"}.
+# citation with standing-provenance.sh --record --writer <the record's
+# session>, read calls only, and rule_class decides from what it prints:
+# owner-said for the owner's verified answer to a question marked standing
+# whose chosen option sets the rule the What says, in force while koto reads
+# it in effect and governing, and superseded, with its reversal, once a
+# verified reversal reversed it; inferred for any other person decision;
+# dispatcher-said for a session decision a request leg of the writer reaches,
+# its owner the deciding session's name; inferred for a session decision of
+# the writer's own run or one no qualifying leg reaches; unreadable, class
+# and status, for one that can't be read or on a koto below the floor. `why`
+# says why such a row reads neither owner-said nor dispatcher-said, naming the
+# test it failed or koto's failure (`koto can't read the decision: ...`). One
+# citation that can't be read leaves only its own rows unreadable. Its
+# pointer is {decision: "<session> <id>"}.
 # Every read of the caps and of a row's class (--rules, --counts, a rule
 # row's write and an intake) reads the record's cited decisions the same way
 # first, so a row citing a decision reads one class everywhere: an inferred
@@ -444,7 +485,8 @@
 # record's driver; 11 and 12 (the record changed between
 # this script's read and its write) from the write core; 14
 # the state was written but the entry wasn't posted (post it with
-# state-entry.sh; the change it names is on stderr); 64 usage; 65 refused
+# state-entry.sh; the change it names is on stderr), or a --covers question
+# wasn't withdrawn (the command that withdraws it is on stderr); 64 usage; 65 refused
 # (the reason on stderr; for --rules, a row that breaks a rule, named, or an
 # --id the record has no row for), and for --list a record the schema
 # refuses (a row this plugin doesn't know, as a newer plugin's looks),
@@ -470,6 +512,11 @@ SOURCE= HAS_SOURCE=0
 INFERRED= HAS_INFERRED=0
 # --rules' --id values, one per line.
 RIDS=
+# --covers' question identities, one per line.
+COVERS= COVERS_REASON= COVERS_FAILED=0
+SHIRABE=${SHIRABE_BIN:-shirabe}
+# A question identity as shirabe question prints it (owed-answer.sh's).
+RE_IDENTITY='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}$'
 COUNTS=0
 SKIP_CHECKS=0
 # --host pairs, one `key<TAB>value` line each.
@@ -512,6 +559,7 @@ while [ $# -gt 0 ]; do
         --inferred) [ $# -ge 2 ] && [ "$HAS_INFERRED" = 0 ] || usage; HAS_INFERRED=1; INFERRED=$2; shift 2 ;;
         --owner) [ $# -ge 2 ] || usage; OWNER=$2; shift 2 ;;
         --relayed-by) [ $# -ge 2 ] || usage; RELAYED=$2; shift 2 ;;
+        --covers) [ $# -ge 2 ] || usage; COVERS="$COVERS$2"$'\n'; shift 2 ;;
         --on) [ $# -ge 2 ] || usage; ON=$2; shift 2 ;;
         --until) [ $# -ge 2 ] || usage; UNTIL=$2; shift 2 ;;
         --kind) [ $# -ge 2 ] || usage; KIND=$2; shift 2 ;;
@@ -553,16 +601,32 @@ EOF
     *) usage ;;
 esac
 [ -z "$RIDS" ] || [ "$MODE" = rules ] || usage
+# --covers goes only with an event row, which a person's word decides; a rule
+# row answers no question. Each value is a question identity.
+if [ -n "$COVERS" ]; then
+    { [ "$MODE" = standing ] && [ "$KIND" != rule ]; } \
+        || { echo "$PROG: --covers goes only with --standing pause, go-ahead, approval, answer or assignment: the row that records the word deciding the question" >&2; exit 64; }
+    [ -n "$SESSION" ] || { echo "$PROG: --covers needs --session, the run that raised the question" >&2; exit 64; }
+    while IFS= read -r CID; do
+        [ -z "$CID" ] || [[ $CID =~ $RE_IDENTITY ]] \
+            || { echo "$PROG: --covers takes a question identity, <session id>/<12-digit decision id>, as shirabe question prints it" >&2; exit 64; }
+    done <<EOF
+$COVERS
+EOF
+fi
 # --intervention goes only with --run role, and names where the change comes
 # from: the dispatching session or a person.
 if [ "$HAS_INTERVENTION" = 1 ]; then
     { [ "$MODE" = run ] && [ "$KEY" = role ]; } || { echo "$PROG: --intervention goes only with --run role" >&2; exit 64; }
     case "$INTERVENTION" in dispatcher|person) ;; *) echo "$PROG: --intervention takes dispatcher or person" >&2; exit 64 ;; esac
 fi
-# --source goes only with --standing rule, which needs one and takes no --on
-# or --until; an event row's Source is a citation, which isn't written here.
-if [ "$HAS_SOURCE" = 1 ] && { [ "$MODE" != standing ] || [ "$KIND" != rule ]; }; then
-    echo "$PROG: --source goes only with --standing rule" >&2; exit 64
+# --source goes with --standing rule, which needs one and takes no --on or
+# --until; an event row takes a `decision <session> <id>` citation and no
+# other form.
+if [ "$HAS_SOURCE" = 1 ]; then
+    if [ "$MODE" != standing ] || { [ "$KIND" != rule ] && [ "${SOURCE%% *}" != decision ]; }; then
+        echo "$PROG: --source goes only with --standing rule, save a \`decision <session> <id>\` Source, which an event row may cite" >&2; exit 64
+    fi
 fi
 # --inferred goes only with --run reports-to, --run cap or --run parked-bound,
 # a value the coordinator worked out, and carries the reading's sentence.
@@ -808,8 +872,14 @@ rules_grant_read() {
 # citation, read calls only and none when no row cites a decision. The helper
 # answers every failure to read a decision as that decision's unreadable
 # object, so a read that fails leaves its own rows unreadable and no other.
+# The writer is the session holding the record, whose run and request legs a
+# session's decision is tested against; with none (an override run with no
+# RS_SESSION), a session's decision reads unreadable.
+# CITE_WRITER: the --writer arguments, empty when there is no session.
+CITE_WRITER=()
+[ -z "${RS_SESSION:-$SESSION}" ] || CITE_WRITER=(--writer "${RS_SESSION:-$SESSION}")
 rules_cited() {
-    bash "$HERE/standing-provenance.sh" --record "$1" > "$WD/cited.json" < /dev/null \
+    bash "$HERE/standing-provenance.sh" --record "$1" ${CITE_WRITER[@]+"${CITE_WRITER[@]}"} > "$WD/cited.json" < /dev/null \
         || lib_die2 "cannot read the decisions the record's rows cite"
 }
 if [ "$MODE" = rules ]; then
@@ -891,6 +961,47 @@ fi
 P="$WD/parsed.json"
 refuse() { echo "$PROG: refused: $*" >&2; exit 65; }
 
+# ---- an event row's questions (--covers) ------------------------------------
+# run_open_read: the open questions this run raised and that wait elsewhere or
+# on it, from one `koto decisions open --at` read (the run and the sessions it
+# continues), as `<identity>` lines in $WD/own-open.txt. Returns 1, writing
+# nothing, when koto can't be read.
+run_open_read() {
+    "$KOTO" decisions open --at="$SESSION" > "$WD/open.json" 2> "$WD/open.err" < /dev/null || return 1
+    jq -r '.questions[]? | select(.relation == "raised" or .relation == "both") | .identity // empty' \
+        "$WD/open.json" > "$WD/own-open.txt" 2> /dev/null || return 1
+}
+# covers_checks: every --covers identity is open and raised by this run, or
+# the write is refused (65) with nothing written: koto lets only a question's
+# raiser, or a session continuing it, withdraw it, and a closed question has
+# nothing left to withdraw.
+covers_checks() {
+    run_open_read || lib_die2 "cannot read this run's open questions: $(head -1 "$WD/open.err" | lib_scrub)"
+    while IFS= read -r CID; do
+        [ -n "$CID" ] || continue
+        grep -qxF "$CID" "$WD/own-open.txt" && continue
+        if "$KOTO" decisions history "$CID" > "$WD/covers-h.json" 2> /dev/null < /dev/null \
+            && [ "$(jq -r '.open' "$WD/covers-h.json" 2> /dev/null)" = false ]; then
+            refuse "--covers $CID: koto shows that question closed already, so there is nothing to withdraw; nothing was written"
+        fi
+        refuse "--covers $CID: that question isn't one this run raised and still has open, and only its raiser can withdraw it; tell the session that raised it, and write the row without --covers; nothing was written"
+    done <<EOF
+$COVERS
+EOF
+}
+# covers_reason: the withdrawal's reason, built from the row: whose word, who
+# carried it, and the row and record that hold it. It never claims the owner
+# answered.
+covers_reason() {
+    if [ -n "$RELAYED" ]; then
+        printf 'Decided outside the prompt and acted on: %s'"'"'s word, relayed by %s, recorded as standing %s (%s) in the record of %s. A relayed claim, not the owner'"'"'s answer.' \
+            "$OWNER" "$RELAYED" "$SID" "$KIND" "$SESSION"
+    else
+        printf 'Decided outside the prompt and acted on: %s'"'"'s word to this run, recorded as standing %s (%s) in the record of %s. The run'"'"'s own record of it, not the owner'"'"'s answer.' \
+            "$OWNER" "$SID" "$KIND" "$SESSION"
+    fi
+}
+
 # ---- a rule row's checks (--standing rule) ----------------------------------
 # What they read, handed to the write core: the host's visibility
 # (CORE_HOST_PRIVATE), so the core reads it no second time, and on a public
@@ -926,6 +1037,56 @@ rule_not_public() {
     case ",$(rule_lc "$RULE_NOT_PUBLIC")," in *",$(rule_lc "$1"),"*) return 0 ;; esac
     RULE_NOT_PUBLIC="$RULE_NOT_PUBLIC${RULE_NOT_PUBLIC:+,}$1"
 }
+# cite_checks: the new row's `decision <session> <id>` Source ($SOURCE), on
+# a rule row or an event row, read once by standing-provenance.sh for the
+# writer (CITE_WRITER) and checked in this order, each refusal 65 with
+# nothing written: the class, owner-said or dispatcher-said, an unreadable
+# one refused saying to write the ruling as an inferred rule row; koto
+# reading the decision in effect; for a session's decision, the What equal to
+# its whole reason (reason_full) under norm_match; and on an event row, the
+# Owner equal to koto's decider, the person's handle or the deciding
+# session's name. Below koto's minimum the helper reads the citation
+# unreadable, naming the floor, before any `koto decisions` call. Any other
+# Source returns at once.
+cite_checks() {
+    local form cited_class cited_status cited_why cited_kind cited_by cited_reason why
+    read -r -a form <<< "$SOURCE"
+    [ "${form[0]}" = decision ] || return 0
+    bash "$HERE/standing-provenance.sh" ${CITE_WRITER[@]+"${CITE_WRITER[@]}"} "${form[1]}" "${form[2]}" > "$WD/cite.json" < /dev/null \
+        || lib_die2 "cannot read the decision ${form[1]} ${form[2]}"
+    # One line, the fields split by the unit separator: a tab is whitespace
+    # to read, which would fold an empty field into the next.
+    jq -r -L "$HERE" --arg s "$SOURCE" --arg w "$WHAT" 'include "state-schema";
+        {source: $s, what: $w, cited: .} | rule_class as $k
+        | .cited as $c
+        | [$k, ($c.status // ""), (rule_why // ""), ($c.decider.kind // ""),
+           (if $c.decider.kind == "person" then ($c.quoted.handle // "")
+            elif $c.decider.kind == "session" then ($c.decider.session // "") else "" end),
+           (if $c.decider.kind != "session" then ""
+            elif ($c.reason_full | type) == "string" and ($w | norm_match($c.reason_full)) then "match"
+            else "differs" end)]
+        | map(tostring | explode | map(if . < 32 then 32 else . end) | implode) | join("\u001f")' "$WD/cite.json" > "$WD/cite.tsv" \
+        || lib_die2 "jq failed"
+    IFS=$'\x1f' read -r cited_class cited_status cited_why cited_kind cited_by cited_reason < "$WD/cite.tsv" \
+        || lib_die2 "cannot read the cited decision's class"
+    why=$(printf '%s' "$cited_why" | lib_scrub)
+    case "$cited_class" in
+        owner-said|dispatcher-said) ;;
+        unreadable)
+            refuse "standing.$SID: the Source cites a decision that reads unreadable, not owner-said or dispatcher-said ($why); write the ruling as an \`inferred\` rule row instead, --standing rule --source inferred with the ruling as its What" ;;
+        *)
+            refuse "standing.$SID: the Source cites a decision that reads $cited_class, not owner-said or dispatcher-said ($why); only the owner's verified answer to a question marked standing, choosing an option whose rule the What says, or a session's decision a request leg of this run reaches, is cited, so write the row as inferred" ;;
+    esac
+    [ "$cited_status" = in-effect ] \
+        || refuse "standing.$SID: the Source cites a decision that reads $cited_class, but koto reads it $cited_status, not in effect${why:+ ($why)}: a ruling taken back or refused isn't written"
+    if [ "$cited_kind" = session ] && [ "$cited_reason" != match ]; then
+        refuse "standing.$SID: the What isn't the reason koto records for ${form[1]} ${form[2]}: a session's decision is cited by its whole reason under the normalized match, never by the 200 characters a reader is shown"
+    fi
+    if [ "$KIND" != rule ] && [ "$OWNER" != "$cited_by" ]; then
+        [ -n "$cited_by" ] || cited_by="a decider koto names by no handle or session"
+        refuse "standing.$SID: the Owner isn't koto's decider of ${form[1]} ${form[2]}, $(printf '%s' "$cited_by" | lib_scrub): a cited event row's Owner is who koto says decided it"
+    fi
+}
 # rule_checks: the new row ($SID, in $WD/next.json, the record read in $P),
 # checked in this order, each refusal 65 and nothing written: the Standing
 # section against the schema with no visibility read (the Source's grammar, a
@@ -955,23 +1116,7 @@ rule_checks() {
         jq -e --arg v "${form[1]} ${form[2]}" 'any((.run // [])[]; (.key == "rules" or .key == "briefs") and .value == $v)' "$P" > /dev/null \
             || refuse "standing.$SID: the Source pins ${form[1]} ${form[2]}, which no Run rules or briefs row holds"
     fi
-    # A decision is cited only when it reads owner-said and in force: the
-    # owner's verified answer, in effect, to a question marked standing,
-    # choosing an option whose rule the What says. Any other citation is
-    # refused, naming why.
-    if [ "${form[0]}" = decision ]; then
-        bash "$HERE/standing-provenance.sh" "${form[1]}" "${form[2]}" > "$WD/cite.json" < /dev/null \
-            || lib_die2 "cannot read the decision ${form[1]} ${form[2]}"
-        jq -r -L "$HERE" --arg s "$SOURCE" --arg w "$WHAT" 'include "state-schema";
-            {source: $s, what: $w, cited: .} | rule_class as $k
-            | [$k, (.cited.status // ""), (rule_why // "")] | join("\t")' "$WD/cite.json" > "$WD/cite.tsv" \
-            || lib_die2 "jq failed"
-        IFS=$'\t' read -r cited_class cited_status cited_why < "$WD/cite.tsv" || lib_die2 "cannot read the cited decision's class"
-        [ "$cited_class" = owner-said ] \
-            || refuse "standing.$SID: the Source cites a decision that reads $cited_class, not owner-said; only the owner's verified answer to a question marked standing, choosing an option whose rule the What says, is cited, so write the row as inferred ($(printf '%s' "$cited_why" | lib_scrub))"
-        [ "$cited_status" = in-effect ] \
-            || refuse "standing.$SID: the Source cites the owner's answer koto reads $cited_status, no longer in effect: a rule the owner took back isn't written"
-    fi
+    cite_checks
 
     # shellcheck source=dispatch-common.sh
     . "$HERE/dispatch-common.sh" || lib_die2 "cannot load dispatch-common.sh"
@@ -1269,17 +1414,35 @@ standing)
         fi
     fi
     next_standing_id
-    # A rule row carries its Source; an event row is written as before, with
-    # none.
+    # A rule row carries its Source; an event row carries one only when it
+    # cites a decision, and is written as before without one.
     jq --arg s "$SID" --arg k "$KIND" --arg on "$ON" --arg u "$UNTIL" --arg w "$WHAT" --arg o "$OWNER" --arg r "$RELAYED" --arg t "$NOW" --arg src "$SOURCE" \
         '.standing = ((.standing // []) + [{standing: $s, kind: $k, on: $on, until: $u, what: $w, owner: $o, relayed_by: $r, set: $t}
-            + (if $k == "rule" then {source: $src} else {} end)])' "$P" > "$WD/next.json" || lib_die2 "jq failed"
+            + (if $k == "rule" or $src != "" then {source: $src} else {} end)])' "$P" > "$WD/next.json" || lib_die2 "jq failed"
     EKIND=$KIND
     if [ "$KIND" = rule ]; then
         rule_checks
         ETEXT="$SID (rule): $WHAT. Source: $SOURCE."
     else
-        ETEXT="$SID ($KIND${ON:+ on $ON}${UNTIL:+, until $UNTIL}): $WHAT. Owner: $OWNER.${RELAYED:+ Relayed by $RELAYED.}"
+        # A cited event row: its Source's grammar first, as a rule row's is,
+        # then the citation, before anything is written.
+        if [ -n "$SOURCE" ]; then
+            if ! jq -L "$HERE" 'include "state-schema";
+                    (state_secs[] | select(.key == "standing")) as $sec | check_state($sec; .standing; []) | empty' \
+                    "$WD/next.json" 2> "$WD/cite.err" < /dev/null; then
+                grep -q 'refused: ' "$WD/cite.err" || lib_die2 "state-schema.jq failed: $(lib_scrub < "$WD/cite.err")"
+                refuse "$(sed -n 's/.*refused: //p' "$WD/cite.err" | head -1 | lib_scrub)"
+            fi
+            cite_checks
+        fi
+        # The questions --covers names must be the run's own and open,
+        # checked before anything is written. Without --covers nothing is
+        # read: the write makes no koto call it didn't make before.
+        if [ -n "$COVERS" ]; then
+            covers_checks
+            COVERS_REASON=$(covers_reason)
+        fi
+        ETEXT="$SID ($KIND${ON:+ on $ON}${UNTIL:+, until $UNTIL}): $WHAT. Owner: $OWNER.${RELAYED:+ Relayed by $RELAYED.}${SOURCE:+ Source: $SOURCE.}"
     fi
     ;;
 successor)
@@ -1609,6 +1772,21 @@ core_write
 # The record is written now, so a driver refusal of the entries below must not
 # say nothing was (lib_driver_check reads this tail).
 export LIB_DRIVER_TAIL="this entry wasn't written, but the record write before it was"
+# The row is written, so each question it covers is withdrawn now, with the
+# reason naming it: the owner's list stops showing a question the run has
+# already acted on (shirabe#2356). A withdrawal that fails leaves the row
+# and says how to finish; the exit is 14 once the entries are told.
+while IFS= read -r CID; do
+    [ -n "$CID" ] || continue
+    if WOUT=$("$SHIRABE" question withdraw "$CID" --in "$SESSION" --reason "$COVERS_REASON" < /dev/null); then
+        printf 'withdrawn=%s entry=%s\n' "$CID" "$(printf '%s' "$WOUT" | jq -r '.entry // ""' 2> /dev/null)"
+    else
+        echo "$PROG: the row $SID was written, but $CID wasn't withdrawn; withdraw it with: shirabe question withdraw $CID --in $SESSION --reason $(printf '%q' "$COVERS_REASON")" >&2
+        COVERS_FAILED=1
+    fi
+done <<EOF
+$COVERS
+EOF
 # An intake the caps stopped: its rows are written, its briefs row isn't, and
 # the brief-unread gap stays open; it exits 1 once its entries are told (14
 # when one isn't).
@@ -1650,5 +1828,5 @@ while IFS= read -r LINE; do
     fi
 done < "$LEAVING_FILE"
 rm -f "$LEAVING_FILE" "$LEAVING_FILE.one"
-[ "$UNPOSTED" = 0 ] || exit 14
+[ "$UNPOSTED" = 0 ] && [ "$COVERS_FAILED" = 0 ] || exit 14
 [ -z "$INTAKE_CAPPED" ] || exit 1

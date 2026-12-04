@@ -27,7 +27,8 @@
 #     "shipped in <v>", "<v> is the release that ..." -- is history and
 #     deliberately not matched. That is also the way out of a false positive:
 #     the failure names each file, line and phrase, and says so.
-#   no workflow installs a literal koto release, the entry-floor job and
+#   no workflow or composite action installs a literal koto release, the
+#     entry-floor job (and the setup-floor-koto action it installs through) and
 #     check-koto-release.sh read the minimum through --print-floor, no other
 #     script or workflow reads the FLOOR line itself except the preflight's
 #     load-time reader, and that reader agrees with --print-floor
@@ -217,19 +218,31 @@ fi
 
 # --- the readers ----------------------------------------------------------------
 
-LITERAL=$(cd "$REPO" && grep -nE 'koto@v?[0-9]+\.[0-9]' .github/workflows/*.yml 2>/dev/null)
+LITERAL=$(cd "$REPO" && grep -nE 'koto@v?[0-9]+\.[0-9]' .github/workflows/*.yml .github/actions/*/action.yml 2>/dev/null)
 if [ -n "$LITERAL" ]; then
-    fail "a workflow installs a literal koto release instead of the minimum read from assert-koto-floor.sh:
+    fail "a workflow or a composite action installs a literal koto release instead of the minimum read from assert-koto-floor.sh:
 $LITERAL"
 else
-    pass "no workflow installs a literal koto release"
+    pass "no workflow or composite action installs a literal koto release"
 fi
 
+# The entry-floor job installs the floor through the setup-floor-koto
+# composite action, so the read and the install are held in the action, and
+# the workflow is held to using it and to reading the floor again for the
+# assertion it makes before the first suite.
 ENTRY="$REPO/.github/workflows/check-koto-entry-floor.yml"
-if grep -qF 'assert-koto-floor.sh --print-floor' "$ENTRY" && grep -q 'koto@\$KOTO_FLOOR_RELEASE' "$ENTRY"; then
-    pass "check-koto-entry-floor.yml installs the release assert-koto-floor.sh --print-floor names"
+FLOOR_ACTION="$REPO/.github/actions/setup-floor-koto/action.yml"
+if grep -qF 'assert-koto-floor.sh --print-floor' "$FLOOR_ACTION" 2>/dev/null \
+    && grep -q 'koto@\$KOTO_FLOOR_RELEASE' "$FLOOR_ACTION"; then
+    pass "the setup-floor-koto action installs the release assert-koto-floor.sh --print-floor names"
 else
-    fail "check-koto-entry-floor.yml no longer reads the minimum through --print-floor, or no longer installs it"
+    fail "the setup-floor-koto action no longer reads the minimum through --print-floor, or no longer installs it"
+fi
+if grep -qE '^[[:space:]]+uses: \./\.github/actions/setup-floor-koto$' "$ENTRY" \
+    && grep -qF 'assert-koto-floor.sh --print-floor' "$ENTRY"; then
+    pass "check-koto-entry-floor.yml installs koto through the setup-floor-koto action and reads the minimum through --print-floor"
+else
+    fail "check-koto-entry-floor.yml no longer installs koto through the setup-floor-koto action, or no longer reads the minimum through --print-floor"
 fi
 if grep -qF 'assert-koto-floor.sh" --print-floor' "$REPO/scripts/check-koto-release.sh"; then
     pass "check-koto-release.sh reads the minimum through --print-floor"
@@ -292,8 +305,8 @@ fi
 
 # --- the contract job's releases ------------------------------------------------
 
-# The build-and-test job runs the koto contract suite against real koto
-# releases (the koto-contract entry of scripts/ci/build-and-test.list), and
+# The build-and-test-hosted job runs the koto contract suite against real koto
+# releases (the koto-contract entry of scripts/ci/build-and-test-hosted.list), and
 # the suite opens a session with every release in the job's KOTO_RELEASES
 # through `skill-session.sh open`, which refuses a koto below the minimum
 # (failed=koto_below_floor) before any case runs. That entry runs only when

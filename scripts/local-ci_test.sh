@@ -661,6 +661,154 @@ if [ "$RC" -eq 0 ] && [ "$(cat "$RECORDS/second/shared" 2>/dev/null)" = yes ] &&
     pass "the --shared-build directory is the one thing that survives from unit to unit"
 else fail "--shared-build between units: rc $RC shared [$(cat "$RECORDS/second/shared" 2>/dev/null)] seen [$(cat "$RECORDS/second/seen" 2>/dev/null)]"; fi
 
+echo "--- units of one suite list share the tree their hosted job shares"
+# The hosted job that runs a suite list runs every entry of it in one
+# checkout, one HOME and one runner temp. Units of one list whose definitions
+# agree but for the entry run the same way here: one tree, HOME and TMPDIR,
+# the setup run once. A unit of another list, or of the same list with
+# another env, starts fresh. The fixture's scripts/run-suites.sh stands in
+# for the suite runner: each entry writes down which entries left a marker in
+# the tree, HOME and TMPDIR before it, then leaves its own.
+# suite_stub <checkout>: that stand-in, and a setup script that counts its runs.
+suite_stub() {
+    mkdir -p "$1/scripts" "$1/ci"
+    cat > "$1/scripts/run-suites.sh" <<EOF
+#!/usr/bin/env bash
+entry=\$4
+d="$RECORDS/\$entry"
+mkdir -p "\$d"
+ls -1 . | grep '^marker-' | sed 's/^marker-//' | tr '\n' ' ' > "\$d/seen-tree"
+ls -1 "\$HOME" | grep '^marker-' | sed 's/^marker-//' | tr '\n' ' ' > "\$d/seen-home"
+ls -1 "\$TMPDIR" | grep '^marker-' | sed 's/^marker-//' | tr '\n' ' ' > "\$d/seen-tmp"
+[ ! -f "\$HOME/setup-count" ] || wc -l < "\$HOME/setup-count" | tr -d ' ' > "\$d/setup-count"
+echo x > "marker-\$entry"
+echo x > "\$HOME/marker-\$entry"
+echo x > "\$TMPDIR/marker-\$entry"
+case "\$entry" in
+    fails*) echo "entry \$entry fails"; exit 1 ;;
+esac
+exit 0
+EOF
+    # shellcheck disable=SC2016 # $HOME is the unit's, expanded when it runs
+    printf '#!/usr/bin/env bash\necho ran >> "$HOME/setup-count"\n' > "$1/ci/setup.sh"
+    chmod +x "$1/scripts/run-suites.sh" "$1/ci/setup.sh"
+}
+LIST_X='"scripts/run-suites.sh", "--list", "scripts/ci/x.list", "--only"'
+LIST_Y='"scripts/run-suites.sh", "--list", "scripts/ci/y.list", "--only"'
+new_fixture grouped "[
+  {\"id\": \"a\", \"run\": [$LIST_X, \"a\"], \"class\": \"neutral\", \"setup\": [[\"ci/setup.sh\"]]},
+  {\"id\": \"c\", \"run\": [$LIST_Y, \"c\"], \"class\": \"neutral\", \"setup\": [[\"ci/setup.sh\"]]},
+  {\"id\": \"b\", \"run\": [$LIST_X, \"b\"], \"class\": \"neutral\", \"setup\": [[\"ci/setup.sh\"]]},
+  {\"id\": \"d\", \"run\": [$LIST_X, \"d\"], \"class\": \"neutral\", \"setup\": [[\"ci/setup.sh\"]], \"env\": {\"V\": \"1\"}}
+]"
+suite_stub "$WORK"
+commit_all "$WORK" "units of two suite lists"
+q "$WORK" push origin main
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 0 ] && [ "$(count_lines "$OUT" '^unit [abcd] +neutral +passed ')" -eq 4 ]; then
+    pass "a run of grouped units passes, one line per unit as before"
+else fail "grouped run: rc $RC [$OUT] [$ERR]"; fi
+if [ "$(cat "$RECORDS/b/seen-tree" 2>/dev/null)" = "a " ] \
+    && [ "$(cat "$RECORDS/b/seen-home" 2>/dev/null)" = "a " ] \
+    && [ "$(cat "$RECORDS/b/seen-tmp" 2>/dev/null)" = "a " ]; then
+    pass "a unit of the same list and definition runs in the tree, HOME and TMPDIR the earlier one left"
+else fail "b saw tree [$(cat "$RECORDS/b/seen-tree" 2>/dev/null)] home [$(cat "$RECORDS/b/seen-home" 2>/dev/null)] tmp [$(cat "$RECORDS/b/seen-tmp" 2>/dev/null)]"; fi
+if [ "$(cat "$RECORDS/b/setup-count" 2>/dev/null)" = 1 ]; then
+    pass "the shared setup runs once for the group, as the hosted job runs it once before the list"
+else fail "setup ran [$(cat "$RECORDS/b/setup-count" 2>/dev/null)] times before b"; fi
+if [ -f "$RECORDS/c/seen-tree" ] && [ -z "$(cat "$RECORDS/c/seen-tree" "$RECORDS/c/seen-home" "$RECORDS/c/seen-tmp")" ]; then
+    pass "a unit of another list starts from a fresh tree, HOME and TMPDIR"
+else fail "c saw [$(cat "$RECORDS/c/seen-tree" "$RECORDS/c/seen-home" "$RECORDS/c/seen-tmp" 2>/dev/null)]"; fi
+if [ -f "$RECORDS/d/seen-tree" ] && [ -z "$(cat "$RECORDS/d/seen-tree" "$RECORDS/d/seen-home" "$RECORDS/d/seen-tmp")" ]; then
+    pass "a unit of the same list with another env starts fresh"
+else fail "d saw [$(cat "$RECORDS/d/seen-tree" "$RECORDS/d/seen-home" "$RECORDS/d/seen-tmp" 2>/dev/null)]"; fi
+if [ "$(count_lines "$ERR" '^local-ci: running b in the tree, HOME and TMPDIR of a,')" -eq 1 ] \
+    && [ "$(count_lines "$ERR" 'in the tree, HOME and TMPDIR of ')" -eq 1 ]; then
+    pass "the report says which unit ran in another's tree, and only that one did"
+else fail "shared-tree lines: [$ERR]"; fi
+REC=$(record_of "$OUT")
+if [ "$(jq -c '[.units[] | [.id, .shared_tree_with]]' "$REC" 2>/dev/null)" = '[["a",null],["b","a"],["c",null],["d",null]]' ]; then
+    pass "a group's units run one after another where its first unit is, and the record names the tree each shared"
+else fail "record units: [$(jq -c '.units' "$REC" 2>/dev/null)]"; fi
+if [ "$(jq -c '[.units[] | keys] | unique' "$REC" 2>/dev/null)" = '[["class","definition_changed","duration_secs","id","outcome","platform","reason","shared_tree_with"]]' ] \
+    && [ "$(jq -c '[.outcome, .exit_code, ([.units[].outcome] | unique)]' "$REC")" = '["passed",0,["passed"]]' ]; then
+    pass "a grouped run's record has the same fields and outcomes as any other"
+else fail "record shape: [$(jq -c '.' "$REC" 2>/dev/null)]"; fi
+run_ci "$WORK" --list
+if [ "$RC" -eq 0 ] && [ "$(printf '%s\n' "$OUT" | grep -E '^unit ' | awk '{print $2}' | tr '\n' ' ')" = "a c b d " ]; then
+    pass "--list keeps the map's order"
+else fail "--list order: rc $RC [$OUT]"; fi
+
+echo "--- a group is decided by the hosted job's platform, not the class"
+# A job on macOS runs per-platform units only, so a neutral and a
+# linux-bound unit of one list are run by the same Linux job, and a
+# per-platform unit's macOS leg by another job.
+new_fixture groupclass "[
+  {\"id\": \"n1\", \"run\": [$LIST_X, \"n1\"], \"class\": \"neutral\"},
+  {\"id\": \"lb\", \"run\": [$LIST_X, \"lb\"], \"class\": \"linux-bound\"},
+  {\"id\": \"pp\", \"run\": [$LIST_X, \"pp\"], \"class\": \"per-platform\"}
+]"
+suite_stub "$WORK"
+commit_all "$WORK" "units of one list, three classes"
+q "$WORK" push origin main
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 0 ] && [ "$(cat "$RECORDS/lb/seen-tree" 2>/dev/null)" = "n1 " ]; then
+    pass "on Linux a linux-bound unit shares the tree of a neutral unit of its list"
+else fail "Linux classes: rc $RC lb saw [$(cat "$RECORDS/lb/seen-tree" 2>/dev/null)] [$ERR]"; fi
+rm -rf "$RECORDS"
+LOCAL_CI_PLATFORM=macos run_ci "$WORK"
+if [ "$RC" -eq 0 ] && [ -f "$RECORDS/pp/seen-tree" ] && [ -z "$(cat "$RECORDS/pp/seen-tree")" ] \
+    && has_line "$OUT" '^unit lb +linux-bound +not-covered '; then
+    pass "on macOS a per-platform leg does not share the tree of a neutral unit, whose hosted job is on Linux"
+else fail "macOS classes: rc $RC pp saw [$(cat "$RECORDS/pp/seen-tree" 2>/dev/null)] [$OUT]"; fi
+
+echo "--- a failing unit of a group does not stop the next"
+new_fixture groupfail "[
+  {\"id\": \"fails-first\", \"run\": [$LIST_X, \"fails-first\"], \"class\": \"neutral\"},
+  {\"id\": \"after\", \"run\": [$LIST_X, \"after\"], \"class\": \"neutral\"}
+]"
+suite_stub "$WORK"
+commit_all "$WORK" "a failing entry first"
+q "$WORK" push origin main
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 1 ] \
+    && has_line "$OUT" '^unit fails-first +neutral +failed +[0-9]+s +exit status 1$' \
+    && has_line "$OUT" '^unit after +neutral +passed '; then
+    pass "after a failing unit the next of its group still runs, and each keeps its own outcome"
+else fail "group with a failure: rc $RC [$OUT] [$ERR]"; fi
+if [ "$(cat "$RECORDS/after/seen-tree" 2>/dev/null)" = "fails-first " ]; then
+    pass "the next unit runs in the tree the failing one left"
+else fail "after saw [$(cat "$RECORDS/after/seen-tree" 2>/dev/null)]"; fi
+REC=$(record_of "$OUT")
+if [ "$(jq -c '[.outcome, (.units[] | [.id, .outcome, .reason, .shared_tree_with])]' "$REC" 2>/dev/null)" = '["failed",["fails-first","failed","exit status 1",null],["after","passed",null,"fails-first"]]' ]; then
+    pass "each unit of the group has its own record entry"
+else fail "record: [$(jq -c '.units' "$REC" 2>/dev/null)]"; fi
+if [ -z "$(ls -A "$XDG_CACHE_HOME/shirabe/local-ci/runs" 2>/dev/null)" ]; then
+    pass "the throwaway directory is removed after a grouped run"
+else fail "the run left $(ls -A "$XDG_CACHE_HOME/shirabe/local-ci/runs")"; fi
+
+echo "--- a group whose setup fails"
+new_fixture groupsetup "[
+  {\"id\": \"p\", \"run\": [$LIST_X, \"p\"], \"class\": \"neutral\", \"setup\": [[\"ci/bad-setup.sh\"]]},
+  {\"id\": \"r\", \"run\": [$LIST_X, \"r\"], \"class\": \"neutral\", \"setup\": [[\"ci/bad-setup.sh\"]]}
+]"
+suite_stub "$WORK"
+printf '#!/usr/bin/env bash\nmkdir -p "%s"\necho ran >> "%s/bad-setup-runs"\nexit 3\n' "$RECORDS" "$RECORDS" > "$WORK/ci/bad-setup.sh"
+chmod +x "$WORK/ci/bad-setup.sh"
+commit_all "$WORK" "a setup that fails"
+q "$WORK" push origin main
+rm -rf "$RECORDS"
+run_ci "$WORK"
+if [ "$RC" -eq 13 ] \
+    && has_line "$OUT" '^unit p +neutral +not-run +0s +its setup failed, so the unit was not started: ci/bad-setup.sh \(exit status 3\)$' \
+    && has_line "$OUT" '^unit r +neutral +not-run +0s +its setup failed, so the unit was not started: ci/bad-setup.sh \(exit status 3\)$' \
+    && [ "$(wc -l < "$RECORDS/bad-setup-runs" | tr -d ' ')" = 1 ] && [ ! -e "$RECORDS/p" ] && [ ! -e "$RECORDS/r" ]; then
+    pass "a group's setup runs once, and when it fails no unit of the group starts, each saying why"
+else fail "group setup failure: rc $RC [$OUT] runs [$(cat "$RECORDS/bad-setup-runs" 2>/dev/null)]"; fi
+
 echo "--- a unit that writes to the repository it runs in"
 # Each unit gets a clone of its own, made from a copy no unit is given. The
 # first unit writes everything a later git command would read from the
@@ -781,8 +929,9 @@ if [ "$RC" -eq 2 ] && ! has_line "$OUT" ' covered '; then
 else fail "--list with an unreadable selection: rc $RC [$OUT] [$ERR]"; fi
 # A read that succeeds on a selection holding no such entry answers null too,
 # and that null says nothing about the unit: here the same read is given a
-# selection of one entry with no fields, in place of the one the runner
-# passes as the value of \$s.
+# selection of one entry with no fields on its standard input, in place of
+# the one the runner writes there. The runner's selection is read to the end
+# first, so the runner's writer is never cut off.
 mkdir -p "$WORKDIR/jq-empties"
 cat > "$WORKDIR/jq-empties/jq" <<EOF
 #!/bin/sh
@@ -791,19 +940,8 @@ for a in "\$@"; do
     case "\$a" in *'.[\$i].changed'*) hit=1 ;; esac
 done
 [ "\$hit" -eq 1 ] || exec "$REAL_JQ" "\$@"
-n=\$#
-prev=""
-prev2=""
-while [ "\$n" -gt 0 ]; do
-    a=\$1
-    shift
-    if [ "\$prev2" = --argjson ] && [ "\$prev" = s ]; then a='[{}]'; fi
-    set -- "\$@" "\$a"
-    prev2=\$prev
-    prev=\$a
-    n=\$((n - 1))
-done
-exec "$REAL_JQ" "\$@"
+cat > /dev/null
+printf '[{}]\n' | "$REAL_JQ" "\$@"
 EOF
 chmod +x "$WORKDIR/jq-empties/jq"
 rm -rf "$RECORDS"
@@ -1532,6 +1670,35 @@ if [ "$RC" -eq 16 ] && ! ran one && ran two \
     && has_line "$OUT" '^unit one +neutral +not-run +0s +definition changed by the tested commit: shard: default branch absent, tested commit 2$'; then
     pass "an unknown key on a unit is compared, not dropped: the unit is reported as changed"
 else fail "a commit that adds an unknown key to a unit changed nothing: rc $RC [$OUT] [$ERR]"; fi
+
+echo "--- a map larger than one command-line argument may be"
+# Linux caps a single argument at 128 KiB. Forty units, each with a 4000-byte
+# reason and a setup argument as long, make the units well past that, and the
+# selected units too, so a run that handed either to jq as an argument would
+# fail with "Argument list too long". The map is written by jq from a pad
+# given as an argument, since the coverage itself is too large to pass.
+new_fixture bigmap "$TWO_UNITS"
+PAD=$(printf '%4000s' '' | tr ' ' x)
+jq -n --arg pad "$PAD" '{
+    schema: "shirabe-verification-map/v1",
+    commands: {"noop": {"run": ["true"]}},
+    entries: [],
+    default: ["noop"],
+    coverage: [range(40) | {id: "big\(.)", run: ["ci/one.sh"], class: "neutral",
+                            reason: $pad, setup: [["ci/two.sh", $pad]]}],
+    local_ci: {repository: "acme/widget"}
+}' > "$WORK/$MAP"
+commit_all "$WORK" "a large map"
+q "$WORK" push origin main
+MAP_BYTES=$(wc -c < "$WORK/$MAP" | tr -d ' ')
+rm -rf "$RECORDS"
+run_ci "$WORK"
+REC=$(record_of "$OUT")
+if [ "$MAP_BYTES" -gt 262144 ] && [ "$RC" -eq 0 ] && ! has_line "$ERR" 'Argument list too long' \
+    && [ "$(count_lines "$OUT" '^unit big[0-9]+ +neutral +passed ')" -eq 40 ] \
+    && [ "$(jq '.units | length' "$REC" 2>/dev/null)" = 40 ]; then
+    pass "a map of forty units past the argument limit runs every unit and writes the record"
+else fail "a map of $MAP_BYTES bytes: rc $RC [$(tail -n 3 <<<"$OUT")] [$(tail -n 5 <<<"$ERR")]"; fi
 
 echo "--- the runner's own shape"
 HELP=$("$RUNNER" --help 2>&1)

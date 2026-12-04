@@ -34,7 +34,7 @@
 #   1 — one or more cases failed
 #
 # A missing koto exits 0 with a loud SKIP rather than failing. The suite runs on
-# two legs and only one has koto: the Linux leg of check-work-on-scripts.yml
+# two legs and only one has koto: the skill gate's Linux leg (check-skill-gate.yml)
 # installs it through the project tool manifest, so the assertions genuinely run
 # there; the macOS leg is the bash 3.2 floor check and exists to test portability
 # of the shell itself. Failing on absence would red the floor leg for a reason

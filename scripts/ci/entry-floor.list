@@ -1,0 +1,85 @@
+# The koto-backed suites that run on shirabe's koto floor: the suites of the
+# `entry-floor` job in .github/workflows/check-koto-entry-floor.yml, which
+# installs exactly the release scripts/assert-koto-floor.sh names and runs
+# this list in two slices.
+#
+#   bash scripts/run-suites.sh --list scripts/ci/entry-floor.list
+#
+# runs them from a checkout. scripts/lib/suite-run.sh has the format:
+# name | events | paths | flags | command.
+#
+# Each entry but the first is what one job of that workflow ran before the
+# jobs were merged, under the job's name (scripts/ci/former-filters.tsv
+# records the two jobs, and scripts/check-ci-layout.sh holds an entry to its
+# row):
+#   entry-floor@<part>             a leg of the former `entry-floor` matrix
+#                                  (shared, scope, execute, deliver, work-on);
+#                                  the shared leg's four steps are four
+#                                  entries: templates, check-koto-release,
+#                                  run-suites-test and shared
+#   entry-floor-coordinate@<i>     slice i of the four the former
+#                                  `entry-floor-coordinate` job ran:
+#                                  /coordinate's engine suites, cut in four by
+#                                  the cost rows of its check-skill.tsv
+#
+# Paths are `*` on every entry. The workflow's own path filter decides when
+# the job starts, and it is the former filter and more; once it starts, every
+# entry runs, so the two slices together are always the whole floor. The job
+# sets no SUITE_BASE, so nothing is skipped.
+#
+# Every command but the wrapper's own test runs through
+# scripts/ci/floor-koto.sh, which checks the koto on PATH against the floor
+# first. On a hosted run any other koto fails the entry; a local run says the
+# koto is not the floor and runs the suites on it anyway, but for the decider
+# check, which refuses any koto but the floor itself and so is skipped
+# (`--floor-only`). KOTO_FLOOR_RELEASE is the floor the job read; unset, the
+# wrapper reads it itself.
+#
+# What a command can count on in the job, and what a local run needs:
+#   koto         exactly the floor release, on PATH (a local run: any koto
+#                the suites accept)
+#   shirabe      the binary built from the checkout, on PATH from a directory
+#                outside the checkout: the scope suites and the preflight
+#                entry point call the validator, and the preflight probe does
+#                not run a binary that resolves under the directory it was
+#                invoked from. A local run builds it (`cargo build --release
+#                --bin shirabe`), copies it elsewhere and puts that first on
+#                PATH.
+#   jq, git      with full history: /coordinate's directive-ceiling suite
+#                reads the hub's ceiling at the merge base with the base
+#                branch
+#
+# The job's two slices are balanced by scripts/ci/entry-floor.costs, which
+# has a row per entry here: an entry added without one costs the median.
+#
+# No entry is `alone`. The /coordinate quarters each ran on a runner of their
+# own before, and two of them now share a runner with the other entries of
+# their slice; each keeps its own scratch directory, its own koto home and a
+# fake S3 server on a port of its own, so they share nothing but the cores.
+
+# -- the wrapper's own suite, on stand-in koto binaries -----------------------
+entry-floor@floor-koto | pr | * | - | bash scripts/ci/floor-koto_test.sh
+
+# -- the former shared leg ----------------------------------------------------
+entry-floor@templates | pr | * | - | KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-}" bash scripts/ci/floor-koto.sh bash -c 'for t in skills/scope/koto-templates/scope.md skills/execute/koto-templates/execute.md skills/execute/koto-templates/execute-coordinated.md skills/deliver/koto-templates/deliver.md skills/work-on/koto-templates/work-on.md skills/coordinate/koto-templates/coordinate.md; do echo "Compiling $t..."; koto template compile "$t" >/dev/null || exit 1; done'
+entry-floor@check-koto-release | pr | * | - | KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-}" bash scripts/ci/floor-koto.sh --floor-only bash scripts/check-koto-release.sh
+entry-floor@run-suites-test | pr | * | - | KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-}" bash scripts/ci/floor-koto.sh bash scripts/run-suites_test.sh
+entry-floor@shared | pr | * | - | KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-}" bash scripts/ci/floor-koto.sh bash scripts/run-suites.sh scripts/koto-open_test.sh scripts/skill-preflight_test.sh scripts/lib/preflight-probe_test.sh
+
+# -- one entry per skill's koto-backed suites ---------------------------------
+entry-floor@scope | pr | * | - | KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-}" bash scripts/ci/floor-koto.sh bash scripts/run-suites.sh skills/scope/scripts/scope-substrate_test.sh skills/scope/scripts/scope-open_test.sh skills/scope/scripts/run-intake_test.sh skills/scope/scripts/scope-template_test.sh skills/scope/scripts/scope-result_test.sh skills/scope/scripts/publish-scoping-pr_test.sh
+entry-floor@execute | pr | * | - | KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-}" bash scripts/ci/floor-koto.sh bash scripts/run-suites.sh skills/execute/scripts/settled-branch-record_test.sh skills/execute/scripts/execute-template-structure_test.sh skills/execute/scripts/execute-coordinated-structure_test.sh skills/execute/scripts/execute-coordinated-engine_test.sh skills/execute/scripts/execute-open_test.sh skills/execute/scripts/terminal-retention_test.sh skills/execute/scripts/drift-facts_test.sh
+entry-floor@deliver | pr | * | - | KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-}" bash scripts/ci/floor-koto.sh bash scripts/run-suites.sh skills/deliver/scripts/deliver-template-structure_test.sh skills/deliver/scripts/deliver-open-request_test.sh skills/deliver/scripts/deliver-absent_test.sh skills/deliver/scripts/deliver-open_test.sh skills/deliver/scripts/deliver-engine_test.sh skills/deliver/scripts/deliver-requires_test.sh
+entry-floor@work-on | pr | * | - | KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-}" bash scripts/ci/floor-koto.sh bash scripts/run-suites.sh skills/work-on/scripts/terminal-retention_test.sh skills/work-on/scripts/ci-monitor-role_test.sh skills/work-on/scripts/ci-passing-timeout_test.sh skills/work-on/scripts/retry-clearing_test.sh skills/work-on/scripts/cascade-chaining_test.sh skills/work-on/scripts/pre-pr-evidence_test.sh skills/work-on/scripts/finalization-shape_test.sh skills/work-on/scripts/check-pre-pr-referents_test.sh skills/work-on/scripts/record-changed-paths_test.sh skills/work-on/scripts/has-commits_test.sh skills/work-on/scripts/check-staleness_test.sh skills/work-on/scripts/work-on-open_test.sh skills/work-on/scripts/leg-result_test.sh skills/work-on/scripts/work-on-requires_test.sh
+
+# -- /coordinate's engine suites, in the four slices their job ran ------------
+# run-tests.sh keeps slice SUITE_SLICE of its engine suites, balanced by
+# check-skill.tsv's cost rows (scripts/lib/suite-slice.sh), and the four
+# together run every engine suite once. The slice named here is the entry's
+# own: the runner unsets the job's SUITE_SLICE before it starts a command.
+# SHIRABE_BIN is the binary the suites' stand-in hands `shirabe question`
+# calls to; without one on PATH the suites fall back on target/release.
+entry-floor-coordinate@1 | pr | * | - | export SHIRABE_BIN="${SHIRABE_BIN:-$(command -v shirabe || true)}"; KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-}" SUITE_SLICE=1/4 SUITE_SLICE_COSTS=skills/coordinate/check-skill.tsv bash scripts/ci/floor-koto.sh bash skills/coordinate/scripts/run-tests.sh --engine
+entry-floor-coordinate@2 | pr | * | - | export SHIRABE_BIN="${SHIRABE_BIN:-$(command -v shirabe || true)}"; KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-}" SUITE_SLICE=2/4 SUITE_SLICE_COSTS=skills/coordinate/check-skill.tsv bash scripts/ci/floor-koto.sh bash skills/coordinate/scripts/run-tests.sh --engine
+entry-floor-coordinate@3 | pr | * | - | export SHIRABE_BIN="${SHIRABE_BIN:-$(command -v shirabe || true)}"; KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-}" SUITE_SLICE=3/4 SUITE_SLICE_COSTS=skills/coordinate/check-skill.tsv bash scripts/ci/floor-koto.sh bash skills/coordinate/scripts/run-tests.sh --engine
+entry-floor-coordinate@4 | pr | * | - | export SHIRABE_BIN="${SHIRABE_BIN:-$(command -v shirabe || true)}"; KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-}" SUITE_SLICE=4/4 SUITE_SLICE_COSTS=skills/coordinate/check-skill.tsv bash scripts/ci/floor-koto.sh bash skills/coordinate/scripts/run-tests.sh --engine

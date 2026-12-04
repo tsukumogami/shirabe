@@ -83,6 +83,16 @@ koto	decisions content read	-	always
 koto	decisions open	--at	always
 koto	decisions show	-	always
 koto	decisions precedent	--person,--chain,--label	always
+# A Standing row citing a session's decision is read against the writer's run
+# and its request legs (standing-provenance.sh --writer): `decisions chain`
+# gives each predecessor's supersede marker and the hops koto follows forward
+# from each of the writer's dispatched-by links, whose bodies `context get`
+# reads and whose targets' records `context exists` finds, with `session
+# list` for the creation times. Before any citation is read, the helper runs
+# scripts/assert-koto-floor.sh against the same koto, so a koto below the
+# minimum reads every citation unreadable; the minimum stays defined there
+# alone.
+koto	decisions chain	-	always
 # The reconcile pass. reconcile-pass.sh lists its reconcile/ keys once a pass
 # (`context list --prefix`, in koto's minimum), removes only those present and
 # writes the rest, and reconcile-check.sh stops a read's children at its

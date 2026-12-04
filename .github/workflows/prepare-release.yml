@@ -12,10 +12,15 @@ on:
         required: true
         type: string
       ref:
-        description: 'Branch to release from'
+        description: 'Branch to release from; it receives the version commits'
         required: true
         type: string
         default: main
+      commit:
+        description: 'Full sha of the commit to release; must be on ref. Empty releases the tip of ref'
+        required: false
+        type: string
+        default: ''
 
 jobs:
   release:
@@ -24,6 +29,33 @@ jobs:
       version: ${{ inputs.version }}
       tag: ${{ inputs.tag }}
       ref: ${{ inputs.ref }}
+      commit: ${{ inputs.commit }}
+      # The checks that must be green on the release commit. A squash-merge
+      # commit on main carries only the check runs of push, schedule and
+      # dispatch runs, so this lists the jobs every push to main runs (no path
+      # filter) and every job of the macOS floor, whose scheduled or dispatched
+      # run records on the commit it tested. A pull request's own checks, such
+      # as pr-body, never run on the merge commit and can't be listed.
+      # scripts/release-floor-check.sh puts a green floor on the commit before
+      # the release is dispatched. skills/release/scripts/required-checks_test.sh
+      # fails when the floor names here differ from the floor's jobs.
+      required-checks: |
+        build-and-test
+        static-checks
+        check-skill-requires
+        macOS floor: check-skill
+        macOS floor: coordinate
+        macOS floor: coordinate-reconcile
+        macOS floor: execute
+        macOS floor: hooks
+        macOS floor: plan
+        macOS floor: preflight
+        macOS floor: rule-registry
+        macOS floor: scope
+        macOS floor: skill-gate
+        macOS floor: smoke
+        macOS floor: work-on
+        macOS floor (folded)
     secrets:
       token: ${{ secrets.RELEASE_PAT }}
 

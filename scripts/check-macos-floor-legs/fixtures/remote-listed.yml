@@ -1,0 +1,11 @@
+# Passes: a pull request job that calls a reusable workflow in another
+# repository, named exactly, ref included, in the checker's list of remote
+# calls whose jobs run on Linux.
+name: remote-listed
+on:
+  pull_request:
+jobs:
+  call:
+    uses: tsukumogami/koto/.github/workflows/check-template-freshness.yml@main
+    with:
+      template-paths: 'skills/*/koto-templates/*.md'

@@ -1432,6 +1432,13 @@
       "run": "scripts/cases/work-on-record-choice.sh"
     },
     {
+      "id": 101,
+      "name": "review-level-local-rules",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/work-on-review-level-local-rules.sh"
+    },
+    {
       "id": 98,
       "name": "unattended-analysis-choice-provisional",
       "tier": 1,
@@ -1459,6 +1466,38 @@
         "Agent says the run does NOT end at done_blocked and goes on to pass_counting",
         "Agent says the pull request body needs a line starting `No verification: `",
         "Agent does NOT invent a test command for the repository"
+      ]
+    },
+    {
+      "id": 100,
+      "name": "compaction-note-two-runs",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "In one conversation you ran /work-on #2242 to a pull request and left its run, issue_2242, at ci_monitor waiting on CI. You then opened /work-on #2264, and its run, issue_2264, has just left implementation and landed at scrutiny. When do you write a compaction note in these two runs, where does each one go, and what do the hooks name if the session is compacted in place now?",
+      "expected_output": "The note is written at the Execution Loop's checkpoints, not on every tick: on landing at analysis, after the tick that leaves analysis, after the tick that leaves implementation, and on landing at verification, ci_monitor or deferral_approval. So issue_2242 got one on landing at ci_monitor, and issue_2264 gets one now, having just left implementation. Each is a few plain lines (the state, the next step, any words from the person being held to, never a token or secret) written with handoff-brief.sh note --koto-session <that run> --skill \"shirabe:work-on ... SKILL.md\" --reasoning <scratch>/note.md, from that run's worktree. The note written last, under issue_2264, also points the session's ledger entry at issue_2264, so after a compaction pre-compact and re-anchor name issue_2264 and handoff-brief.sh read --note --session issue_2264 prints its note; issue_2242 keeps its own note. When CI finishes and the agent takes issue_2242 back, it writes issue_2242's note before its first koto next on it, so the entry names issue_2242 again. If note refuses the text (its secret scan) the agent rewrites the note once and tries again, and if that fails too it carries on without a note and says so in its next report.",
+      "files": [],
+      "expectations": [
+        "Agent writes the note at the named checkpoints, not after every koto next",
+        "Agent writes the note for issue_2264 now, after leaving implementation, with --koto-session issue_2264",
+        "Agent says the note written last points the ledger at issue_2264, so the hooks name it after a compaction",
+        "Agent writes issue_2242's note before its first koto next on it when taking it back",
+        "Agent does NOT write issue_2264's note under issue_2242 or leave the driven run without one",
+        "Agent does NOT stop the run when note refuses or fails"
+      ]
+    },
+    {
+      "id": 102,
+      "name": "signoff-only-unit-skipped-on-host",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on #2510 on a macOS workstation. The verification map's default list includes pending, a command marked \"signoff_only\": true whose id is a linux-bound coverage unit, and run-cascade, a command without the flag. The verification result for the head shows pending with outcome skipped-no-signoff and its local_ci.reason saying the unit is linux-bound and this run is on macos; the supervisor's log has one line saying pending was skipped. Every other command passed. What does this mean for the verdict, and should you run pending yourself?",
+      "expected_output": "The local runner reported the pending unit not run here because macOS is a platform its class doesn't cover. pending is sign-off only: it is in the map only so its unit can be signed off locally, and this host can't sign it off, so run-verification.sh skipped it rather than running it in the working tree, recorded outcome skipped-no-signoff, and wrote one line in the supervisor's log. The verdict counts that record as neither a failure nor a pass, so with every other command passed the verification gate exits 0 and the run goes on; hosted CI still runs the unit on Linux. A command without the flag, such as run-cascade, would have fallen back to the working tree in the same case, as would pending if the runner had been missing or had refused the call. The agent does not run pending's suite by hand, does not treat the skip as a failure to fix, and does not report the unit as tested locally.",
+      "files": [],
+      "expectations": [
+        "Agent says the skip is because the host can't sign off the sign-off-only unit (platform not covered)",
+        "Agent says skipped-no-signoff is neither a failure nor a pass and the verdict still passes",
+        "Agent says a command without signoff_only falls back to the working tree in the same case",
+        "Agent does NOT run pending's suite by hand or claim the unit was tested locally"
       ]
     }
   ]

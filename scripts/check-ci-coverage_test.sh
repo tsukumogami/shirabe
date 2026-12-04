@@ -96,6 +96,7 @@
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
 
 set -uo pipefail
+. "$(dirname "$0")/../scripts/lib/koto-test-guard.sh" || exit 1
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 CHECK="$SCRIPT_DIR/check-ci-coverage.sh"
@@ -124,7 +125,7 @@ case "$(yq --version 2>&1)" in
 esac
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/check-ci-coverage-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+ktg_on_exit 'rm -rf "$T"'
 
 # build <case>: the scratch root of a fixture, printed.
 build() {
@@ -782,8 +783,113 @@ suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
 list_ci "$ROOT" "" "      - uses: ./.github/actions/setup-suites
         with:
           yq: 'true'
-          rust: 'true'" "" "" ""
+          shirabe: 'true'" "" "" ""
 bound "the suites setup action given another input is a finding" "rule 2" "job checks" "local action" "setup-suites"
+
+# Three more inputs of the suites setup action may come before a unit, each
+# only for a unit that declares it in its suites_inputs, so the allowance is
+# the unit's own statement and never a blanket one:
+#   rust         installs the stable toolchain, and rustup then switches to
+#                the channel rust-toolchain.toml names the first time cargo
+#                runs in the tree. The compiler a unit gets is that channel's,
+#                so the map pins rustc at it: a pin at another version, no
+#                pin, no rust-toolchain.toml and a channel that is no version
+#                (stable moves) are findings.
+#   cargo-cache  restores $HOME/.cargo and target before the unit. Cargo checks
+#                every artifact against a fingerprint before it reuses it: a
+#                registry crate by its version and checksum from Cargo.lock,
+#                a workspace crate by the times of its sources, which a fresh
+#                checkout writes after any cached build, so cargo rebuilds
+#                them. The cache changes how long a build takes, not what it
+#                builds.
+#   koto         installs the newest koto at or above the floor, which no pin
+#                can stand for, and the local run has whatever koto the
+#                unit's search path holds, often none. So the unit declares
+#                the input only when its reason says its result does not
+#                depend on koto.
+# `shirabe` and `tsuku` stay off the list: each puts a program on PATH that a
+# unit could run in place of the tree's own.
+RUST_PIN='.tools = {"yq": {"version": "4.47.1", "probe": ["yq", "--version"]}, "rustc": {"version": "1.95.0", "probe": ["rustc", "+1.95.0", "--version"]}}
+  | .coverage |= map(.suites_inputs = ["rust", "cargo-cache", "koto"] | .tools = ["rustc"])'
+RUST_STEP="      - uses: ./.github/actions/setup-suites
+        with:
+          jq: 'true'
+          yq: 'true'
+          rust: 'true'
+          cargo-cache: 'true'
+          koto: 'true'"
+# rust_toolchain <root> <channel line>: the tree's rust-toolchain.toml.
+rust_toolchain() {
+    printf '[toolchain]\n%s\nprofile = "minimal"\n' "$2" > "$1/rust-toolchain.toml"
+}
+ROOT=$(build list-agree)
+list_map "$RUST_PIN"
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
+rust_toolchain "$ROOT" 'channel = "1.95.0"'
+list_ci "$ROOT" "" "$RUST_STEP" "" "" ""
+agrees "the suites setup action with rust, cargo-cache and koto, each declared by every unit and rustc pinned at the toolchain file's channel, agrees"
+ROOT=$(build list-agree)
+list_map "$RUST_PIN"' | .coverage[1].suites_inputs = ["rust", "koto"]'
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
+rust_toolchain "$ROOT" 'channel = "1.95.0"'
+list_ci "$ROOT" "" "$RUST_STEP" "" "" ""
+bound "a suites setup input a unit does not declare in suites_inputs is a finding naming the unit" "rule 2" "job checks" "unit docs" "cargo-cache" "suites_inputs"
+ROOT=$(build list-agree)
+list_map "$RUST_PIN"' | .tools.rustc.version = "1.94.0"'
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
+rust_toolchain "$ROOT" 'channel = "1.95.0"'
+list_ci "$ROOT" "" "$RUST_STEP" "" "" ""
+bound "rust with rustc pinned at another version than the toolchain file's channel is a finding" "rule 2" "job checks" "rust-toolchain.toml" "1.95.0" "pins rustc at 1.94.0"
+ROOT=$(build list-agree)
+list_map "$RUST_PIN"
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
+list_ci "$ROOT" "" "$RUST_STEP" "" "" ""
+bound "rust with no rust-toolchain.toml in the tree is a finding" "rule 2" "job checks" "rust-toolchain.toml" "stable"
+ROOT=$(build list-agree)
+list_map "$RUST_PIN"
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
+rust_toolchain "$ROOT" 'channel = "stable"'
+list_ci "$ROOT" "" "$RUST_STEP" "" "" ""
+bound "rust with a toolchain channel that is no version is a finding" "rule 2" "job checks" "rust-toolchain.toml" "stable"
+ROOT=$(build list-agree)
+list_map "$RUST_PIN"' | del(.tools.rustc) | .coverage |= map(.tools = [])'
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
+rust_toolchain "$ROOT" 'channel = "1.95.0"'
+list_ci "$ROOT" "" "$RUST_STEP" "" "" ""
+RC=0
+OUT=$("$BASH_BIN" "$CHECK" --root "$ROOT" 2>&1) || RC=$?
+case "$RC:$OUT" in
+    2:*"suites_inputs"*"rustc"*) pass "a unit that declares rust in suites_inputs and names no rustc tool is refused" ;;
+    *) fail "rust in suites_inputs with no rustc tool: exit $RC: $OUT" ;;
+esac
+ROOT=$(build list-agree)
+list_map "$RUST_PIN"' | .coverage[0].suites_inputs = ["rust", "shirabe"]'
+RC=0
+OUT=$("$BASH_BIN" "$CHECK" --root "$ROOT" 2>&1) || RC=$?
+case "$RC:$OUT" in
+    2:*"unit lint: suites_inputs"*) pass "suites_inputs naming an input off the list is refused" ;;
+    *) fail "suites_inputs with shirabe: exit $RC: $OUT" ;;
+esac
+ROOT=$(build agree)
+jq '.coverage[0].suites_inputs = ["koto"]' "$FIXTURES/agree/map.json" > "$ROOT/.claude/shirabe-extensions/verification-map.json"
+cat > "$ROOT/.github/workflows/ci.yml" <<'EOF'
+name: CI
+on:
+  pull_request:
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-suites
+        with:
+          koto: 'true'
+      - run: scripts/install.sh
+      - name: Lint
+        run: scripts/lint.sh --all
+EOF
+agrees "a plain unit that declares koto, in a job whose suites setup installs koto before it, agrees"
 
 ROOT=$(build list-agree)
 list_ci "$ROOT" "" "" "" "macos-latest" ""
@@ -1144,6 +1250,34 @@ for reason in pr-state secret write-token runner-timing clean-install required-c
         fail "the hosted_only reason $reason: exit $RC: $OUT"
     fi
 done
+
+# --- the repository's own map ------------------------------------------------
+
+# The two cargo rows of the verification run are coverage units: a unit with
+# a row's id is what run-verification.sh runs through local-ci.sh, and the
+# list entry that unit names has to run the row's own command, or a pass of
+# one would stand for another check. cargo-test runs the tests not named
+# host_shell_ and cargo-test-host-shell runs those that are; libtest's filter
+# and --skip both match substrings, so together they run every test once.
+REPO_MAP="$SCRIPT_DIR/../.claude/shirabe-extensions/verification-map.json"
+REPO_LIST="$SCRIPT_DIR/ci/build-and-test.list"
+for row in cargo-test cargo-test-host-shell; do
+    ROW_CMD=$(jq -r --arg id "$row" '.commands[$id].run // [] | join(" ")' "$REPO_MAP")
+    UNIT_ENTRY=$(jq -r --arg id "$row" '.coverage[] | select(.id == $id) | .run
+        | select(.[0:4] == ["scripts/run-suites.sh", "--list", "scripts/ci/build-and-test.list", "--only"]) | .[4]' "$REPO_MAP")
+    ENTRY_CMD=$(awk -F ' [|] ' -v n="$UNIT_ENTRY" 'n != "" && $1 == n { print $5 }' "$REPO_LIST")
+    if [ -n "$ROW_CMD" ] && [ -n "$UNIT_ENTRY" ] && [ "$ENTRY_CMD" = "$ROW_CMD" ]; then
+        pass "the map's $row row has a unit of its id, whose entry $UNIT_ENTRY runs the row's command"
+    else
+        fail "the map's $row row: unit entry '$UNIT_ENTRY' runs '$ENTRY_CMD', the row runs '$ROW_CMD'"
+    fi
+done
+ROWS_IN_DEFAULT=$(jq -r '[.default[] | select(. == "cargo-test" or . == "cargo-test-host-shell")] | join(" ")' "$REPO_MAP")
+if [ "$ROWS_IN_DEFAULT" = "cargo-test cargo-test-host-shell" ]; then
+    pass "the map's default runs both cargo rows"
+else
+    fail "the map's default runs '$ROWS_IN_DEFAULT' of the two cargo rows"
+fi
 
 echo
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"

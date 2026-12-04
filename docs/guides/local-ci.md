@@ -259,7 +259,9 @@ and the unit's own setup:
   setup command the job leaves out, and a setup command anywhere but before
   its unit are findings;
 - a job runs one unit. A second unit in the same job starts from what the
-  first left, and here each starts fresh;
+  first left, and here each starts fresh. The entries of a suite list are
+  the exception: one job runs them all, and here they share a tree (see
+  "Units of one hosted job share its tree");
 - in the unit's job, a `uses:` step is `actions/checkout` or
   `actions/setup-<tool>`, with a short list of `with` keys, or, before the
   unit only, `actions/cache` of paths under `${{ runner.temp }}`, which hold
@@ -277,7 +279,12 @@ and the unit's own setup:
   `action.yml` names, and the map has to pin yq at that version; the check
   reads it from the tree under test. jq is not pinned by that action: on the
   hosted runner it comes from the runner image or apt, as any unpinned tool
-  does, and a unit that needs it names the map's `jq` pin.
+  does, and a unit that needs it names the map's `jq` pin. The action may
+  also be given `rust`, `cargo-cache` and `koto`, each only for a unit that
+  lists it in its `suites_inputs`. With `rust` the build uses the channel
+  `rust-toolchain.toml` names, so the map pins `rustc` at that channel, and
+  the unit names `rustc`. Any other input (`shirabe`, `tsuku`) makes it a
+  local action like any other.
 
 A commit that changes a unit's `paths` is selected by either side's globs. The
 hosted path filter is read from the commit, so a commit that widens `paths` to
@@ -329,8 +336,55 @@ uses, and holds the unit to it:
 - the job's steps after the list's step are listed as not covered, as is
   each pull-request entry no unit names.
 
-shirabe's ten units each declare the static-checks job's two preparation
-steps, the git identity and the base for path skipping, in `list_setup`.
+shirabe's ten static-checks units each declare that job's three preparation
+steps, the look for local sign-offs (see "How a sign-off is used in hosted
+CI"), the git identity and the base for path skipping, in `list_setup`. The
+Rust tests are two units of `scripts/ci/build-and-test.list`, split by test
+name so that together they run every test of the workspace once. The
+`cargo-test` unit, the `build-and-test@cargo-test` entry, runs every test
+whose name does not contain `host_shell_` and is `neutral`: those tests pass
+on Linux and macOS alike. The `cargo-test-host-shell` unit, the
+`build-and-test@cargo-test-host-shell` entry, runs the five whose names do,
+the tests that depend on the host's shell, and is `linux-bound`. Each
+declares the build-and-test job's four steps: the look for local sign-offs,
+the release build, then the same two. Their ids are the ids of `/work-on`'s
+`cargo-test` and `cargo-test-host-shell` commands, so those commands run
+through this runner.
+
+The entries that need what only a hosted setup step provides (tsuku, niwa,
+the pinned koto releases, MinIO, the latest released shirabe, a copy of the
+binary outside the checkout) are in `scripts/ci/build-and-test-hosted.list`,
+which the workflow's `build-and-test-hosted` job runs. No unit can stand for
+them, and keeping them out of `build-and-test.list` keeps their setup out of
+the job a local run can skip.
+
+When the runner reports such a unit not run here (a platform its class
+doesn't cover, a tool off its pin, no container runtime), `/work-on` runs
+the command in the working tree instead, as it did before units went
+through the runner. The exception is a command marked `"signoff_only": true`
+in the map: it exists only so its unit can be signed off locally, and a host
+that can't sign it off would spend local time on it without saving the
+hosted run. `/work-on` skips such a command: it runs nothing, its record's
+outcome is `skipped-no-signoff`, which the verdict counts as neither a
+failure nor a pass, and the run's log says so in one line. A runner that is
+missing, refuses the call or leaves no readable record still sends the
+command to the working tree, flag or not. shirabe's map marks the seven
+default commands that exist only for sign-off this way: `pre-action-hook`,
+`question-guard`, `shirabe-pre-commit`, `handoff-brief`,
+`question-commands`, `pending` and `check-rustfmt`.
+
+Sixteen more entries of that list are units with the same env, tools,
+setup-suites inputs and `list_setup`, so the ones a run selects share one
+tree with the cargo units. The
+ones that read `target/release/shirabe` start with the job's own release
+build of the binary: the job's release step has already built it there,
+so the hosted run finds the build current, and since this runner runs none
+of the job's steps, the first such unit in the shared tree builds the binary
+for the rest. A unit is `neutral` only where the macOS floor run
+(`macos-floor.yml`) passes the entry's suites with no case skipped, or where
+the entry runs no shell suite and nothing it runs reads the host; each
+unit's `reason` names the floor runs it rests on. The rest are
+`linux-bound`.
 
 ### Which repository
 
@@ -364,7 +418,8 @@ repository itself. A checkout with no remote can't be run from at all.
 ### Each unit starts fresh
 
 Every unit starts as a hosted job does, from a fresh checkout on a fresh
-machine. The runner builds the merge once, in a repository of its own that
+machine; units that one hosted job runs share its tree, as described in the
+next section. The runner builds the merge once, in a repository of its own that
 no unit is given, and keeps it read-only. For each unit it makes a new
 directory, clones that repository into it without sharing a file with it,
 checks the merge commit out, and makes an empty `HOME`, `TMPDIR` and
@@ -387,6 +442,50 @@ it fails on the hosted run too.
 
 A fresh clone for each unit copies the repository's history each time, so a
 run of many units on a large repository spends time and disk on it.
+
+### Units of one hosted job share its tree
+
+Units that stand for entries of one suite list are the exception. The hosted
+job that runs a list runs every entry in its one checkout, one after another,
+with one `HOME` and one runner temp directory, after running its setup once.
+Giving each of those units a fresh clone here would make each pay a cold
+build the hosted job pays once: a Rust workspace whose tests are split into
+two entries of one list builds twice, and a second clone at another path
+rebuilds even with a shared cargo target directory, since cargo keys the
+workspace's crates by path and modification time.
+
+So the runner runs such units the way the job does. Units of the same list
+file (each a unit whose `run` is that list's one-entry form, described under
+"A unit of a suite-list entry") whose hosted job runs on the same platform
+and whose other fields all agree form a group. The fields compared are every
+field but `id`, `run`, `paths`, `reason`, `timeout_secs` and `class`: `env`,
+`tools`, `setup`, `list_setup`, `container`, `max_procs` and any other key.
+The class is replaced by the platform of the job: Linux for a `neutral` or
+`linux-bound` unit, since the drift check allows a job on macOS only
+`per-platform` units, and the run's platform for a `per-platform` unit's leg.
+So on Linux a `neutral` and a `linux-bound` unit of one list share a tree, as
+they share the hosted Linux job. The drift check is what ties a list file to
+the job that runs it, and holds that job to each unit's env, setup and
+`list_setup`, so units that disagree on any of those can't be the same job's
+and run apart.
+
+A group's units run one after another, in the order they were selected, at
+the place of the group's first unit, in one directory: the tree, `HOME` and
+`TMPDIR` are all three shared, as the job shares its checkout, home and
+runner temp between steps. The group's setup runs once, before the first of
+its units. When the setup fails, no unit of the group starts and each says
+why, as the hosted job stops before the list. A unit that fails or times out
+doesn't stop the next one, as a failing entry doesn't stop the list. Each
+unit keeps its own line, outcome and record entry; its record entry's
+`shared_tree_with` names the unit the directory was made for, and the report
+prints a line on standard error when a unit is given another's directory:
+
+```text
+local-ci: running cargo-test-host-shell in the tree, HOME and TMPDIR of cargo-test, which its hosted job shares between them
+```
+
+Every other unit, a unit of another list included, still gets a directory of
+its own. `--list` prints the units in the map's order.
 
 ### The git state a unit sees
 
@@ -503,9 +602,10 @@ A unit's `setup` lists what its hosted job runs before it: a build, an
 install script. Each entry is one call of a script in the repository with its
 arguments. The runner starts them in order in the unit's own clone, under the
 unit's environment, before the unit, so what they leave is there for that unit
-and for no other. A setup command that fails leaves the unit not run, with the
-command named, and the run exits 13. A unit with setup pays for it on every
-run. A map-wide `local_ci.setup` is refused: setup belongs to a unit.
+and for no other (units of one hosted job share theirs and run it once; see
+"Units of one hosted job share its tree"). A setup command that fails leaves
+the unit not run, with the command named, and the run exits 13. A unit with
+setup pays for it on every run. A map-wide `local_ci.setup` is refused: setup belongs to a unit.
 
 For a container unit, each setup command and the unit itself run in separate
 containers from the same image. Only what setup writes into the unit's own
@@ -595,7 +695,7 @@ A run's throwaway directory has two parts:
 
 | Part | Holds | Who is given it |
 |------|-------|-----------------|
-| `unit` | the tree, `HOME` and `TMPDIR` of the unit that is running, made before it and removed after it | the unit: its variables point there, and a container mounts it |
+| `unit` | the tree, `HOME` and `TMPDIR` of the unit that is running, made before it and removed after it (for a group of units one hosted job runs, made before the first and removed after the last) | the unit: its variables point there, and a container mounts it |
 | `runner` | the repository every tree is cloned from, kept read-only; each unit's log; the tool probes' output | the runner only: no unit's variable points there and no container mounts it |
 
 What the runner decides from is not read back from a file a unit ran beside.
@@ -748,11 +848,198 @@ platform the line answers for, which is never null (the leg of a
 and the run's platform for a `neutral` one; the `<id>@<platform>` form is the
 report's only); `class`; `outcome`; `duration_secs`, null for a line that is
 not covered; `reason`, null for a unit that passed, and otherwise a sentence
-that stands without the report beside it; and `definition_changed`, null
+that stands without the report beside it; `definition_changed`, null
 unless the tested commit changes the unit, and then each changed field with
-both values.
+both values; and `shared_tree_with`, the id of the unit whose tree, `HOME` and
+`TMPDIR` this one was given because one hosted job runs both, null for a unit
+given its own. The entries are in the order the units ran, which puts a
+group's units together.
 
 It holds no unit output. Records are not pruned, and `--list` writes none.
+
+## How a sign-off is published
+
+A run posts nothing itself. Its result reaches GitHub when you push the
+commit it tested, through the git `pre-push` hook `shirabe install-hooks`
+installs beside the pre-commit one (an existing `pre-push` hook of another
+origin is left alone and reported, as for pre-commit). The hook runs no test,
+never blocks or fails a push and prints nothing. What it has to say goes to
+`.git/shirabe/local-ci-post.log` (under the repository's git directory),
+which it cuts back to its last 500 lines once it passes 256 KiB.
+
+For each commit a push sends, the hook looks for a record of exactly that
+commit in the two places records are kept: the runner's records directory
+(see "Where a run writes") and the copy a verification run keeps beside its
+result, `verification/<name>/<commit>/local-ci.json` under the same state
+directory. A record counts when its drift check agreed (`agree`), no test
+variable was set, it names the repository the push goes to, and a unit
+passed; the latest such record is used. When there is none, nothing happens.
+When there is one, the hook starts the poster, `shirabe-local-ci-post` in the
+hooks directory (the source is `scripts/local-ci-post.sh`), detached from the
+push, and returns at once.
+
+The poster does nothing unless `gh` and `jq` are on your search path, the gh
+login is authenticated, and GitHub says it can push to the repository the
+record names (the `permissions.push` field of `gh api repos/<owner>/<repo>`). It waits
+up to 60 seconds for the commit to reach GitHub, then posts one commit status
+per unit the record shows `passed`:
+
+| Field | Value |
+|-------|-------|
+| context | `local-ci/<unit id>@<platform>`, the platform `linux` or `macos`: the one the unit's record entry answers for, which for a passed unit is the host the run ran on |
+| state | `success` |
+| description | `def=<map blob> base=<default commit>`, both full hexadecimal object ids, separated by one space |
+
+`base` is the record's `default_commit`, the default branch's commit the run
+merged. `def` is the record's `maps.default_branch`, the blob id of the
+verification map on that commit, from which every passed unit's definition
+was read. The description is at most 138 characters, inside GitHub's limit of
+140, and a reader can split it on the space and the first `=` of each part.
+A record whose default branch had no map gets no status.
+
+A unit that failed, was not run, is not covered on this platform, or whose
+definition the tested commit changes gets nothing: only a pass is signed
+off. A status with the same context and description already on the commit is
+not posted again, so pushing the same commit twice posts once. Every failure
+(gh missing, no push access, the commit not on GitHub within the wait, an API
+error) is written to the log and nothing is retried.
+
+A sign-off belongs to one commit. Amend or rebase it and the new commit has
+no record, so nothing is posted for it until a run tests it.
+
+The statuses are for GitHub's view of the commit. `skills/work-on/scripts/pr-checks.sh`,
+which /work-on reads a pull request's checks through, leaves every
+`local-ci/*` row out of its list.
+
+## How a sign-off is used in hosted CI
+
+On a pull request, the jobs that run a suite list (`static-checks` in
+`ci-static.yml` and `build-and-test` in `build-and-test.yml`) skip an entry
+when a local sign-off on the pull request's head commit stands for it. A push
+to the default branch skips nothing this way.
+
+### When a sign-off counts
+
+`scripts/signoff-check.sh` makes the decision, entry by entry. An entry is
+skipped only when every unit whose `run` is that entry's one-entry form has a
+valid sign-off. A sign-off is valid when all of these hold:
+
+- The newest result named `local-ci/<unit id>@<platform>` on the head commit,
+  counting both commit statuses and check runs, is a status in state
+  `success`. An older success under a newer failure or pending status doesn't
+  count, and neither does a check run of that name.
+- An account of type User posted it. GitHub only lets an account that can
+  push to the repository post a status, and a status a Bot or an App posted
+  (a workflow's own token, say) is never accepted.
+- The platform fits the unit's class. A `linux-bound` unit (or one with no
+  class) needs `@linux`. A `per-platform` unit needs the platform of the job,
+  which is Linux for both jobs today. A `neutral` unit is satisfied by
+  either `@linux` or `@macos`.
+- The description is exactly `def=<hex> base=<hex>`.
+- `def` is the blob of the verification map at `base`, and the unit the
+  pull request's tree declares is the same as the one that map declares.
+- `base` is an ancestor of the commit the hosted run merged the pull request
+  with (the merge commit's first parent), and no commit from `base` to that
+  commit touches anything the unit depends on: the unit's `paths`, or the
+  entry's paths when the unit has none (an entry whose paths are `*` is
+  refused on any change at all), the verification map, the suite list, the
+  suite runner and the files it protects (its library, `.github/actions/`
+  and `.github/workflows/` among them), the local runner, the drift check, or
+  the sign-off scripts themselves. A merge on the default branch counts by
+  everything it brought onto it.
+
+The check fetches `base` if the checkout doesn't have it. Both jobs check out
+the whole history, so it normally does, and a base that can't be fetched
+means the entry runs.
+
+A pull request that itself changes a file that decides or performs the skip
+skips nothing at all, at the start of the job and in the runner alike: the
+sign-off scripts, the verification map, the local runner with its poster and
+pre-push hook, the drift check, every suite list, and everything the suite
+runner already protects for path skipping (its library and runners,
+`.github/workflows/` and `.github/actions/`). The changed paths are the
+files of the diff from the merged-with commit's merge base with the head to
+the head (`<merged-with commit>...<head>`), and each entry's line names the
+file. When that diff can't be computed, nothing is skipped either.
+
+Two kinds of entry are never skipped: the drift check's own entry
+(`check-ci-coverage`), and any entry no unit names. So only the entries of
+`static-checks.list` and `build-and-test.list` that shirabe's units stand
+for can be skipped. `build-and-test-hosted.list` has no unit, and its job
+reads no sign-off.
+
+### It never waits
+
+The check reads what is on the head commit when the job reaches it, once,
+and decides. A sign-off posted a minute later is not seen by that run. The
+job doesn't wait for a local run to finish, and a local run never holds up a
+hosted one.
+
+Anything unexpected means the entry runs: no token, an API error, a
+description that doesn't parse, a base that isn't there, a map that can't be
+read. The check fails closed and the job runs as it would without it.
+
+`build-and-test` grants its token `statuses: read` and `checks: read` for
+the read. `static-checks` holds `contents: read` and nothing more, which
+`scripts/check-ci-layout.sh` requires of a job that runs a suite list in
+place of several former jobs; where GitHub refuses that token the read,
+nothing is skipped there.
+
+### At the start of the job
+
+The first step after the checkout, `Look for local sign-offs`, runs
+`scripts/signoff-decide.sh` on the job's list before any setup. It selects
+the entries the runner would run (the same event and path skipping) and asks
+the check about each one. When every one of them is signed off, it says so
+and every later setup step and the runner step are skipped, so the job ends
+in seconds. In `static-checks` the drift check's entry is always left, so the
+whole job can't end early there; when the drift check is all that is left,
+only the Python setup it doesn't need is skipped, and the runner skips the
+signed-off entries one by one. Otherwise the job runs as before, and the
+runner asks the check again before it starts the suites.
+
+### Reading the job log
+
+Each decision is one line of the log, from the start-of-job step and again
+from the runner:
+
+```text
+signoff: skip check-sentinel: signed off locally (local-ci/check-sentinel@linux)
+signoff: run check-cost-rows: scripts/check-cost-rows.sh changed on the default branch since 3f1c...
+signoff: run check-ci-coverage: the drift check is never skipped
+signoff: run check-evals: no unit names this entry
+signoff: run check-sentinel: the pull request changes scripts/signoff-check.sh, which decides or performs the skip
+```
+
+The runner then marks each skipped entry `skipped` in its table and prints
+why:
+
+```text
+run-suites: skipped check-sentinel (signed off locally (local-ci/check-sentinel@linux))
+```
+
+When the check can't be made at all, the runner says that nothing was
+skipped and why, for example `run-suites: sign-off: nothing is skipped:
+SUITE_SIGNOFF_TOKEN is not set`, and runs everything.
+
+### The runner's switch
+
+`scripts/run-suites.sh` skips signed-off entries only when `SUITE_SIGNOFF=1`,
+which the two jobs set on a pull request. It also needs `SUITE_SIGNOFF_SHA`
+(the head commit), `SUITE_SIGNOFF_BASE` (the merged-with commit, which the
+start-of-job step writes to the job's environment), `SUITE_SIGNOFF_REPO` and
+`SUITE_SIGNOFF_TOKEN`. The token goes to the check alone, and no suite is
+started with any of these variables. Unset, or with one of them missing, the
+runner runs everything as it always has.
+
+`scripts/signoff-read.sh` is the reader underneath: given a repository, a
+commit and a list of names, it prints the newest status or check run of each
+name on exactly that commit. Its header has the output format. The release
+gate reads the same way: `/shirabe:release`'s `release.yml` refuses a release
+unless each check its caller names in `required-checks` has a green check
+run as its newest result on the release commit, read through this script by
+`skills/release/scripts/required-checks.sh`. There a local sign-off status
+doesn't count: only a check run passes.
 
 ## shirabe's seed units
 

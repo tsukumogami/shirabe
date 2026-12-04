@@ -1,9 +1,17 @@
 name: Check deliver scripts
 
+# The deliver suites' macOS leg alone. On Linux they run in the skill gate
+# (the skill-gate-suites job of check-skill-gate.yml), which selects /deliver
+# on the paths below (scripts/ci/skill-paths.tsv), with koto installed and
+# checked against the floor, so the engine suites can't skip there.
+# scripts/plan-mode_test.sh is the test-deliver-scripts@plan-mode entry of
+# scripts/ci/static-checks.list. The macOS job runs on no pull request and no
+# push: the suites' macOS read is macos-floor.yml's, which copies the job's
+# setup and runs daily on main and on the commit a release is cut from.
+
 on:
   # The two paths lists below must match; edit both together.
   pull_request:
-    # ready_for_review starts a Linux-only run like any other pull request event.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'skills/deliver/**'
@@ -34,18 +42,15 @@ on:
       - 'scripts/skill-session.sh'
       - 'skills/coordinate/scripts/testdata/cloud-hosts.sh'
       - 'skills/coordinate/scripts/testdata/fake-s3.py'
-      # The macOS leg reaches bash 3.2 through the runner, which reads this
+      # The job reaches bash 3.2 through the runner, which reads this
       # suite's scripts from its list, so a change to either has to re-run it.
       - 'scripts/check-bash-floor.sh'
       - 'scripts/bash-floor/deliver.list'
-      # The engine-backed suites run the newest koto 0.x, checked against the floor.
       - '.tsuku.toml'
       - 'scripts/assert-koto-floor.sh'
   push:
     branches: [main]
-    # Must match the pull_request paths list above. A merge cancels the pull
-    # request's macOS leg (cancel-closed-pr-macos-runs.yml), so this is the
-    # merge commit's own run on the bash 3.2 floor.
+    # Must match the pull_request paths list above.
     paths:
       - 'skills/deliver/**'
       - 'scripts/plan-mode.sh'
@@ -72,8 +77,8 @@ on:
       - 'scripts/assert-koto-floor.sh'
 
 env:
-  # `tsuku install` calls the GitHub API; the token
-  # keeps shared runners from hitting the unauthenticated rate limit.
+  # Kept from the workflow's Linux jobs, whose `tsuku install` called the
+  # GitHub API; macos-floor.yml's daily run copies this job's environment.
   GITHUB_TOKEN: ${{ github.token }}
 
 # A newer push to the same pull request supersedes this run, so it is
@@ -86,79 +91,23 @@ concurrency:
 
 jobs:
   test-deliver-scripts:
-    strategy:
-      matrix:
-        # No macOS leg on any pull request run, draft or ready: hosted macOS
-        # runners are scarce, so macOS runs after merge, on the push to main
-        # where this workflow has one and in macos-floor.yml before a release.
-        # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
-    runs-on: ${{ matrix.os }}
+    # macOS only, and never on a pull request or a push: the suite's macOS
+    # run is macos-floor.yml's, daily and on the commit a release is cut
+    # from, which copies this job's setup. The job stays as that copy's
+    # source. scripts/check-macos-floor-legs.sh holds the one copy of this
+    # line, and scripts/check-macos-floor-setup.sh records the suite as
+    # floor-only.
+    if: github.event_name != 'pull_request' && github.event_name != 'push'
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install jq (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get install -y jq
-
-      # The report, the probes, the binding check, the mode map, the eval gh
-      # shim and the lead-shape text pins need bash, git and jq only (the
-      # probes and the shim drive test-local gh and koto stand-ins). This step
-      # runs them under Linux's own bash 5; the macOS leg runs the same scripts on the floor in the next
-      # step, through the `deliver` suite. A harness added here belongs in that
-      # suite too; scripts/check-macos-floor-legs.sh fails the job if not.
-      - name: Run script tests without koto (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          bash scripts/plan-mode_test.sh
-          bash skills/deliver/scripts/deliver-report_test.sh
-          bash skills/deliver/scripts/deliver-probe_test.sh
-          bash skills/deliver/scripts/deliver-execute-leg_test.sh
-          bash skills/deliver/scripts/eval-gh-shim_test.sh
-          bash skills/deliver/scripts/deliver-requires_test.sh
-          bash skills/deliver/scripts/lead-shape-text_test.sh
-
-      # The macOS leg is the floor check, so it goes through the runner: a bare
-      # `bash` on a macOS runner is Homebrew's bash 5, and only /bin/bash is
-      # 3.2 (shirabe#416). The runner refuses a /bin/bash that is not 3.2, logs
+      # The floor check, so it goes through the runner: a bare `bash` on a
+      # macOS runner is Homebrew's bash 5, and only /bin/bash is 3.2
+      # (shirabe#416). The runner refuses a /bin/bash that is not 3.2, logs
       # the version it ran on, and keeps a nested `bash` on 3.2 as well. The
-      # scripts it runs are the `deliver` suite in scripts/check-bash-floor.sh.
+      # scripts it runs are the `deliver` suite in scripts/check-bash-floor.sh:
+      # the report, the probes, the binding check, the mode map, the eval gh
+      # shim and the lead-shape text pins, which need bash, git and jq only.
       - name: Run script tests on the bash 3.2 floor (macOS, system bash)
-        if: runner.os == 'macOS'
         run: scripts/check-bash-floor.sh --backend system deliver
-
-  # Drives real koto: the request store (open_request, the absent resolver),
-  # the entry (deliver-open.sh's probe and fresh session), the compiled graph,
-  # and deliver.md walked route by route with stand-in children attached to its
-  # legs. TMPDIR is /tmp here, so PLUGIN_ROOT is a path koto admits and the
-  # shipped template runs unmodified.
-  test-deliver-engine:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install tsuku
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
-
-      - name: Install koto
-        env:
-          TSUKU_TELEMETRY: "0"
-        run: tsuku install -y
-
-      # Every suite below SKIPS with exit 0 when koto is missing, which would
-      # report green having asserted nothing. Fail here instead, and also when
-      # koto is older than shirabe's floor.
-      - name: Assert koto meets the floor
-        run: |
-          command -v koto
-          bash scripts/assert-koto-floor.sh
-
-      - name: Run deliver engine suites
-        run: |
-          bash skills/deliver/scripts/deliver-template-structure_test.sh
-          bash skills/deliver/scripts/deliver-open-request_test.sh
-          bash skills/deliver/scripts/deliver-absent_test.sh
-          bash skills/deliver/scripts/deliver-open_test.sh
-          bash skills/deliver/scripts/deliver-engine_test.sh
-          bash skills/deliver/scripts/deliver-move-engine_test.sh
-          bash skills/deliver/scripts/deliver-requires_test.sh
