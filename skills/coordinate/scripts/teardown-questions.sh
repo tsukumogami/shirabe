@@ -37,16 +37,15 @@
 # or more questions left open or a read failed (the withdrawals before it
 # stand); 64 usage.
 #
-# Environment: KOTO and SHIRABE name the tools (tests);
-# TEARDOWN_QUESTIONS_READ_SECS bounds each open read (default 60; koto's
-# --deadline-secs, so a read past it exits non-zero and refuses).
+# Environment: KOTO and SHIRABE name the tools (tests). The open read takes
+# no --deadline-secs: shirabe's oldest supported koto (0.42.0) doesn't have
+# it.
 # bash 3.2.
 set -uo pipefail
 
 PROG=teardown-questions
 KOTO="${KOTO:-koto}"
 SHIRABE="${SHIRABE:-shirabe}"
-READ_SECS="${TEARDOWN_QUESTIONS_READ_SECS:-60}"
 
 usage() { echo "usage: $PROG --reason <text> <session>..." >&2; exit 64; }
 say() { printf '%s\n' "$*"; }
@@ -66,7 +65,7 @@ done
 for s in "$@"; do
     case "$s" in ''|-*|*/*|*[[:space:]]*) echo "$PROG: not a session name: $s" >&2; exit 64 ;; esac
 done
-command -v jq >/dev/null 2>&1 || refused "jq is not on PATH"
+command -v jq >/dev/null || refused "jq is not on PATH"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/teardown-questions.XXXXXX") || refused "mktemp failed"
 trap 'rm -rf "${T:?}"' EXIT
@@ -76,8 +75,8 @@ trap 'rm -rf "${T:?}"' EXIT
 : >"$T/all"
 printf '%s\n' "$@" >"$T/sessions"
 for s in "$@"; do
-    if ! "$KOTO" decisions open --at "$s" --deadline-secs "$READ_SECS" >"$T/open.json" 2>"$T/open.err"; then
-        refused "koto decisions open --at $s failed: $(jq -r '.error.code // empty' "$T/open.json" 2>/dev/null)$(head -c 300 "$T/open.err" | tr '\n' ' ')"
+    if ! "$KOTO" decisions open --at "$s" >"$T/open.json" 2>"$T/open.err"; then
+        refused "koto decisions open --at $s failed: $(jq -r '.error.code // empty' "$T/open.json")$(head -c 300 "$T/open.err" | tr '\n' ' ')"
     fi
     jq -c '.questions[]? | {identity, raiser: .session,
         addressee: (.addressee | "\(.kind):\(.name // .handle)"), kind: .addressee.kind,
@@ -101,7 +100,7 @@ while IFS= read -r q; do
             N=$((N + 1))
             continue
         fi
-        why="withdraw in $raiser refused: $(jq -r '.error.code // empty' "$T/w.out" 2>/dev/null)"
+        why="withdraw in $raiser refused: $(jq -r '.error.code // empty' "$T/w.out")"
     else
         why="raised by $raiser, outside the unit"
     fi

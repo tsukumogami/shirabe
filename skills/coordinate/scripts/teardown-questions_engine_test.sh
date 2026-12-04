@@ -16,10 +16,11 @@
 #     question waiting on person:owner is still withdrawn in it
 #   a fenced raiser: w3's question waits on coord, and w3 is replaced
 #     (koto init --replaces w3); teardown-questions.sh refuses (exit 1),
-#     naming the question and coord's moot close; with a shirabe that has
-#     `question settle --moot`, coord closes it citing the person's ruling,
-#     no option recorded, and koto decisions open --at coord no longer lists
-#     it (without that shirabe this last part SKIPs, naming why)
+#     naming the question and coord's moot close; coord closes it with
+#     `shirabe question settle --moot`, citing the person's ruling, no option
+#     recorded, and koto decisions open --at coord no longer lists it. Where
+#     koto has no --replaces, `--continues w3 --supersede` fences w3 instead;
+#     a koto with neither leaves the case out with a line saying so
 #
 # Usage: bash skills/coordinate/scripts/teardown-questions_engine_test.sh
 #   koto and jq on PATH; shirabe from SHIRABE_BIN, else the tree's
@@ -189,32 +190,43 @@ OPEN=$?
 
 # --- a fenced raiser ----------------------------------------------------------
 
+# w3 is fenced by a later session: `koto init --replaces w3` where this koto
+# has it, else `--continues w3 --supersede` (shirabe's oldest supported koto
+# has only that), else the case is left out with a line saying so. Either
+# fence makes koto refuse the withdrawal in w3.
+INIT_HELP=$(koto init --help) || INIT_HELP=
+case "$INIT_HELP" in
+    *--replaces*) FENCE="--replaces w3" ;;
+    *--continues*--supersede*) FENCE="--continues w3 --supersede" ;;
+    *) FENCE="" ;;
+esac
+if [ -z "$FENCE" ]; then
+    echo "left out w3, fenced: this koto's init has neither --replaces nor --continues with --supersede"
+    finish
+fi
 raise w3 runner "Which runner should the nightly jobs move to?" || finish
 Q4=$QID
-start w3b --dispatched-by coord --replaces w3
+# shellcheck disable=SC2086 # FENCE is two or three words, split on purpose
+start w3b --dispatched-by coord $FENCE
 KOTO=koto SHIRABE="$SHIRABE" bash "$TQ" --reason "$REASON" w3 >"$T/tq.out" 2>"$T/tq.err"
 RC=$?
 if [ "$RC" -eq 1 ] && grep -qF "left $Q4 waiting on session:coord: withdraw in w3 refused" "$T/tq.out" \
     && grep -qF "shirabe question settle $Q4 --in coord --moot" "$T/tq.out" \
     && [ "$(tail -n 1 "$T/tq.out")" = "teardown-questions: refused: 1 open question(s) left: $Q4" ]; then
-    pass "w3, replaced: teardown can't withdraw its question, refuses (exit 1) and names it and coord's moot close"
+    pass "w3, fenced: teardown can't withdraw its question, refuses (exit 1) and names it and coord's moot close"
 else
     fail "teardown-questions on the fenced w3 exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
 fi
 open_has coord "$Q4"
 [ $? -eq 0 ] && pass "  ... and the question is still open, waiting on coord" || fail "Q4 not open at coord: $(cat "$T/open.json")"
-if "$SHIRABE" question settle --help 2>/dev/null | grep -q -- '--moot'; then
-    "$SHIRABE" question settle "$Q4" --in coord --moot \
-        --owner-note "the person said the nightly jobs are being retired, so the runner no longer matters" \
-        --reason "the unit was retired; the person ruled the question moot" >"$T/moot.out" 2>"$T/moot.err"
-    RC=$?
-    open_has coord "$Q4"
-    OPEN=$?
-    [ "$RC" -eq 0 ] && [ "$OPEN" -eq 1 ] && jq -e '.text | startswith("moot: no option chosen")' "$T/moot.out" >/dev/null \
-        && pass "coord closes w3's question as moot on the person's ruling, choosing no option" \
-        || fail "settle --moot by coord exited $RC: $(cat "$T/moot.out" "$T/moot.err")"
-else
-    echo "SKIP: this shirabe has no \`question settle --moot\` (it lands with issue 2481); the moot close of w3's question did not run"
-fi
+"$SHIRABE" question settle "$Q4" --in coord --moot \
+    --owner-note "the person said the nightly jobs are being retired, so the runner no longer matters" \
+    --reason "the unit was retired; the person ruled the question moot" >"$T/moot.out" 2>"$T/moot.err"
+RC=$?
+open_has coord "$Q4"
+OPEN=$?
+[ "$RC" -eq 0 ] && [ "$OPEN" -eq 1 ] && jq -e '.text | startswith("moot: no option chosen")' "$T/moot.out" >/dev/null \
+    && pass "coord closes w3's question as moot on the person's ruling, choosing no option" \
+    || fail "settle --moot by coord exited $RC: $(cat "$T/moot.out" "$T/moot.err")"
 
 finish
