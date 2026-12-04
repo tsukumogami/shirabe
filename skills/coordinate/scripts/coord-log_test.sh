@@ -9,7 +9,7 @@
 # capture with and without --for and --state, directed-since, run-facts (the
 # found tokens it accepts, no record number, and no run-store subcommand),
 # run-start, vars, entered, entry, evidence (--where, --has), captures, unit
-# (the message and leg paths), count, slug, live-session --all, wakes,
+# (the message and leg paths), count, slug, live-session --all, live-runs, wakes,
 # result-line (a report's or progress message's last result block, the latest
 # carrying the key, never another unit's, a merged event's, a line outside a
 # block or an unterminated block; an indented block trimmed), the refusal of
@@ -221,7 +221,21 @@ event_reads() { # event_reads <label>: entry, evidence, captures, unit, count, s
     rm -rf "$KOTO_STORE/sessions/$S2"; log_new "$S2" "$(roadmap_vars events)"
     bash "$CL" live-session --scope-slug events >/dev/null 2>&1; eq "$L: two live sessions are several" 3 $?
     eq "$L: live-session --all lists both" "$S $S2" "$(bash "$CL" live-session --scope-slug events --all | sort | tr '\n' ' ' | sed 's/ $//')"
+    # live-runs lists every live coordinator run whatever its scope, sorted,
+    # one id per line; a session whose name isn't a run id is never listed.
+    local lr
+    rm -rf "$KOTO_STORE/sessions/task_not-a-run"; log_new task_not-a-run "$(roadmap_vars events)"
+    lr=$(bash "$CL" live-runs); eq "$L: live-runs exits 0 with a live run" 0 $?
+    grep -qxF "$S" <<<"$lr" && grep -qxF "$S2" <<<"$lr" && ok "$L: live-runs lists both live runs" \
+        || bad "$L: live-runs lists both live runs" "$lr"
+    [ "$lr" = "$(printf '%s\n' "$lr" | LC_ALL=C sort)" ] && ok "$L: live-runs prints its ids sorted" \
+        || bad "$L: live-runs prints its ids sorted" "$lr"
+    grep -qvE '^coordinate-[a-z0-9-]+-[0-9]{8}T[0-9]{6}Z$' <<<"$lr" \
+        && bad "$L: live-runs lists only run ids" "$lr" || ok "$L: live-runs lists only run ids"
+    log_end task_not-a-run
     log_end "$S2"
+    lr=$(bash "$CL" live-runs)
+    grep -qxF "$S2" <<<"$lr" && bad "$L: live-runs skips an ended run" "$lr" || ok "$L: live-runs skips an ended run"
     eq "$L: live-session --all skips an ended one" "$S" "$(bash "$CL" live-session --scope-slug events --all)"
     log_end "$S"
     bash "$CL" live-session --scope-slug events --all; eq "$L: live-session --all with none live" 1 $?
