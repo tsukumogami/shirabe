@@ -41,6 +41,7 @@ jobs:
       # fails when the floor names here differ from the floor's jobs.
       required-checks: |
         build-and-test
+        build-and-test-hosted
         static-checks
         check-skill-requires
         macOS floor: check-skill

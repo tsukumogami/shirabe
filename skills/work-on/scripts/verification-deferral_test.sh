@@ -61,7 +61,9 @@
 # and 0 (hosted CI), 3 (none: nothing verifies the change), 2 or -1 (it could
 # not decide) to verification_deferred, whose deferral_reason gate
 # (run-verification.sh --deferral, a fake here) picks the reason the run
-# records. The suite checks those edges statically, drives them through
+# records. On 5 (held: a declared twin isn't at the head) no gate-only edge
+# leaves: the run holds at verification_plan until `plan_status: blocked`
+# ends it at done_blocked. The suite checks those edges statically, drives them through
 # koto from each panel and from issue_type_routing, checks that an explicit
 # local or hosted-ci never runs --plan or --deferral, checks the record
 # gate's auto branch (--resolved first, then the recorded reason for hosted
@@ -225,22 +227,27 @@ for src in issue_type_routing light_review review qa_validation; do
 done
 
 # verification_plan routes on its gate alone, in the tick that arrives: 1
-# (local) to verification, and 0 (hosted CI), 3 (none) and 2 and -1 (anything
-# it could not decide) to verification_deferred.
+# (something runs here) to verification_ready, and 0 (hosted CI), 3 (none) and 2 and -1 (anything
+# it could not decide) to verification_deferred. 5 (held: a declared twin
+# isn't at the head) has no gate-only edge, so the run holds there; its one
+# way out is `plan_status: blocked`, to done_blocked.
 PLAN_EDGES=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "verification_plan" { print $2 "|" $3 }' | sort)
 WANT_PLAN=$(printf '%s\n' \
     "verification_deferred|gates.verification_route_plan.exit_code: 0;" \
     "verification_ready|gates.verification_route_plan.exit_code: 1;" \
     "verification_deferred|gates.verification_route_plan.exit_code: 3;" \
     "verification_deferred|gates.verification_route_plan.exit_code: 2;" \
-    "verification_deferred|gates.verification_route_plan.exit_code: -1;" | sort)
-eq "verification_plan routes 1 to verification_ready and 0, 3, 2, -1 to verification_deferred" "$WANT_PLAN" "$PLAN_EDGES"
+    "verification_deferred|gates.verification_route_plan.exit_code: -1;" \
+    "done_blocked|gates.verification_route_plan.exit_code: 5;plan_status: blocked;" | sort)
+eq "verification_plan routes 1 to verification_ready, 0, 3, 2, -1 to verification_deferred, and 5 only with plan_status blocked" "$WANT_PLAN" "$PLAN_EDGES"
 PLAN_BLOCK=$(extract_state verification_plan)
-if grep -qE '^    (default_action|accepts):' <<<"$PLAN_BLOCK"; then
-    fail "verification_plan declares an action or accepts evidence; it must only route"
+if grep -qE '^    default_action:' <<<"$PLAN_BLOCK"; then
+    fail "verification_plan declares an action; it must only route"
 else
-    pass "verification_plan has no action and takes no evidence"
+    pass "verification_plan has no action"
 fi
+PLAN_ACCEPTS=$(awk '/^    accepts:/ { on = 1; next } on && /^    [a-z]/ { on = 0 } on && /^      [a-z_]+:/ { sub(/^ +/, ""); sub(/:.*/, ""); print }' <<<"$PLAN_BLOCK" | sort | paste -s -d ' ' -)
+eq "verification_plan takes only plan_status and detail, for the hold" "detail plan_status" "$PLAN_ACCEPTS"
 case "$(gate_command verification_plan verification_route_plan)" in
     *'/run-verification.sh" --plan --session "{{SESSION_NAME}}" --shared-branch "{{SHARED_BRANCH}}"') pass "verification_route_plan runs run-verification.sh --plan" ;;
     *) fail "verification_route_plan's command: [$(gate_command verification_plan verification_route_plan)]" ;;
@@ -778,6 +785,26 @@ set_rc run-verification.sh--deferral 2
 run_entry qa_validation
 eq "auto, --deferral can't answer: the run holds at verification_deferred" verification_deferred "$STATE"
 eq "auto, --deferral can't answer: the map is never started" 0 "$(calls "run-verification.sh --start")"
+reset_rc
+
+# --plan held (5): a declared twin isn't at the head. No gate-only edge, so the
+# run holds at verification_plan, starting nothing; a tick without evidence
+# holds again, and `plan_status: blocked` with a detail ends it at
+# done_blocked, the detail in failure_reason.
+set_rc run-verification.sh--plan 5
+run_entry qa_validation
+eq "auto, --plan exit 5: the run holds at verification_plan" verification_plan "$STATE"
+eq "auto, --plan exit 5: the map is never started" 0 "$(calls "run-verification.sh --start")"
+eq "auto, --plan exit 5: --deferral never runs" 0 "$(calls "run-verification.sh --deferral")"
+(cd "$REPO" && koto next "$S" --no-cleanup) >/dev/null 2>&1
+eq "auto, --plan exit 5, a tick with no evidence: still at verification_plan" verification_plan \
+    "$( (cd "$REPO" && koto status "$S" 2>/dev/null) | jq -r '.current_state // "none"')"
+(cd "$REPO" && koto next "$S" --no-cleanup --with-data '{"plan_status":"blocked","detail":"the map names a renamed job"}') >/dev/null 2>&1
+eq "auto, --plan exit 5, plan_status blocked: ends at done_blocked" done_blocked \
+    "$( (cd "$REPO" && koto status "$S" 2>/dev/null) | jq -r '.current_state // "none"')"
+eq "auto, --plan exit 5, plan_status blocked: failure_reason carries the detail" \
+    "verification_plan blocked: the map names a renamed job" "$(ctx failure_reason)"
+eq "auto, --plan exit 5: the map is still never started" 0 "$(calls "run-verification.sh --start")"
 reset_rc
 
 # A hosted-ci run passes deferral_reason at its test, never starting the script.

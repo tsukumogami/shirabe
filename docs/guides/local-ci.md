@@ -373,18 +373,21 @@ default commands that exist only for sign-off this way: `pre-action-hook`,
 `question-guard`, `shirabe-pre-commit`, `handoff-brief`,
 `question-commands`, `pending` and `check-rustfmt`.
 
-Sixteen more entries of that list are units with the same env, tools,
-setup-suites inputs and `list_setup`, so the ones a run selects share one
-tree with the cargo units. The
+Every other entry of that list is a unit too, with the cargo units' env,
+setup-suites inputs and `list_setup`. Those that also name the same tools
+(`jq` and `rustc`) share one tree with the cargo units when a run selects
+them. The four that pin `yq` or `python3` as well (`check-template-compat`,
+`test-koto-open`, `test-run-evals` and `test-evals-shape`) get a tree of
+their own; none of them reads the release binary. The
 ones that read `target/release/shirabe` start with the job's own release
 build of the binary: the job's release step has already built it there,
 so the hosted run finds the build current, and since this runner runs none
 of the job's steps, the first such unit in the shared tree builds the binary
 for the rest. A unit is `neutral` only where the macOS floor run
-(`macos-floor.yml`) passes the entry's suites with no case skipped, or where
-the entry runs no shell suite and nothing it runs reads the host; each
-unit's `reason` names the floor runs it rests on. The rest are
-`linux-bound`.
+(`macos-floor.yml`) passes the entry's suites with no case skipped that the
+hosted entry runs, or where the entry runs no shell suite and nothing it
+runs reads the host; each unit's `reason` names the floor runs it rests on.
+The rest are `linux-bound`.
 
 ### Which repository
 

@@ -181,9 +181,16 @@ definition-of-done gate runs, set at init with `--verification=<value>` (see
 
 - **`auto`, the default.** On each way into verification the run passes through
   `verification_plan`, whose `verification_route_plan` gate
-  (`run-verification.sh --plan`) decides in the same tick. Hosted CI is the build
-  of record when every command the run would start has a `hosted` twin in the
-  merge-base's map (`references/verification-map.md`) and no changed path, either
+  (`run-verification.sh --plan`) decides in the same tick. It places each command
+  the run would start: on its declared `hosted` twin, on an inferred one (a
+  pull-request job that runs exactly its argv), as a coverage unit on the job that
+  runs it, directly or through the suite list it is an entry of, or `local_only`
+  (`references/verification-map.md`, **Placement**). A declared twin whose
+  workflow or job isn't at the head holds the run at `verification_plan` (exit 5,
+  the reason naming each missing twin) until the map or the workflows agree;
+  `plan_status: blocked` ends it at `done_blocked`. Hosted
+  CI is the build of record when every command is placed on a hosted job and no
+  changed path, either
   side of a rename, is in the ci, security, template or engine class of
   `references/review-level-rules.tsv` (`review-level.sh classify`), and none is
   under the top-level `scripts/`, which the hosted skill gate runs from the
@@ -191,7 +198,9 @@ definition-of-done gate runs, set at init with `--verification=<value>` (see
   a check the carry marks `carried` starts nothing, so it needs no twin, and its
   carried result stays as recorded. Then the run goes to `verification_deferred`
   with its own reason, `hosted twins cover every selected command`, and everything
-  below applies to it. Otherwise it goes to `verification` and runs the map here,
+  below applies to it. When some commands are hosted and others `local_only`, the
+  run goes to `verification`, where only the local-only ones start. Otherwise it
+  goes to `verification` and runs the map here,
   and so does a step on `/execute`'s shared branch and a fix round with nothing
   left to start. A repository with no map at the merge-base, or a map that selects
   nothing for the change, is one of three cases. A pull-request workflow that
