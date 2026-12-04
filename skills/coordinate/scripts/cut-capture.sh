@@ -121,7 +121,8 @@
 # short to what the deadline leaves after a second kept for the send; under
 # 2 seconds left no compute starts but the pass's first. A compute that
 # overruns the full bound adds a try to the retry record of the run the cut
-# is for (`<cut id> <tries>` lines, rewritten whole) and ends that run's
+# is for (`<cut id> <tries>` lines, rewritten whole; a line that isn't an
+# id and a count of 1 to 3 is ignored, as if absent) and ends that run's
 # capture for the pass, so a session's cuts go out in order; one killed
 # under a shortened bound adds no try and stays pending. At 3 tries the cut
 # is given up, never computed again, and later cuts go on without it. A
@@ -842,7 +843,7 @@ cc_capture() {
         n=$((n + 1))
         id=$sess:$n
         awk -v id="$id" '$1 == id { f = 1 } END { exit !f }' "$d/ledger" && continue
-        tries=$(awk -v id="$id" '$1 == id && $2 ~ /^[0-9]+$/ { n = $2 } END { print n + 0 }' "$d/retries")
+        tries=$(awk -v id="$id" 'NF == 2 && $1 == id && $2 ~ /^[1-3]$/ { n = $2 } END { print n + 0 }' "$d/retries")
         [ "$tries" -ge "$CC_GIVE_UP" ] && continue
         if [ "$n" -gt "$k" ] && { [ "$cap" = reap ] || [ "$cap" = stale ]; }; then
             awk -v p="$sess:" 'NF == 3 && $3 == "crash" && index($1, p) == 1 { f = 1 } END { exit !f }' \

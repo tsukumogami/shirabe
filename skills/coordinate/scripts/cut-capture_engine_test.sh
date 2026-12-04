@@ -83,6 +83,8 @@
 #      sent, no ledger, one try on telemetry/cut-retries, nothing left running.
 #  22. Three such passes give cut 1 up; a fourth sends cut 2.
 #  23. A retried cut that then computes in time is sent and its try removed.
+#      23b: a retry line that isn't `<id> <1-3>` is ignored, so its cut is
+#      sent, and the send removes the line.
 #  24. With CUT_CAPTURE_DEADLINE=1 the caller's cut goes first, the stale
 #      check is skipped and unstamped, and the gate returns within 2 seconds;
 #      with 3, a stale run whose compute stalls costs no more than that.
@@ -1192,6 +1194,21 @@ if dead_open cut-recover "$P_ID"; then
     eq "23: the ledger holds both" "$P_ID:1 $P_ID:2" "$(ledger_of "$S" | ledger_ids)"
 else
     bad "23: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 23b. a retry line that isn't <id> <1-3> is ignored =="
+reset_case
+cancel_live
+cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+if dead_open cut-badretry "$P_ID"; then
+    put_key "$S" telemetry/cut-retries "$P_ID:1 9
+$P_ID:2 3 x
+"
+    timed_gate "$WD" "$P_ID" "$S"
+    eq "23b: P:1 at 9 tries and P:2 with a third field are both sent" "$P_ID:1 $P_ID:2" "$(sent_ids)"
+    eq "23b: the sends remove both lines" "" "$(retries_of "$S")"
+else
+    bad "23b: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
 fi
 
 echo "== 24. a short deadline: the caller's cut first, the stale check after =="
