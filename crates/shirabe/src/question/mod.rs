@@ -2725,7 +2725,10 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
                 ),
             ));
         }
-        let mut out = render::render(&items, &held);
+        // Every presented question may come from another session, so its
+        // plain text is made safe to print; the prompt's `questions` stay the
+        // stored bytes koto checks the answer against (render.rs says why).
+        let mut out = render::render(&items, &held, render::Source::Untrusted);
         out["in"] = json!(position);
         out["listed"] = Value::Array(listed);
         out["incomplete"] = Value::Array(incomplete);
@@ -2743,7 +2746,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
     for identity in &a.identities {
         items.push(render_item(identity)?);
     }
-    Ok(render::render(&items, &[]))
+    Ok(render::render(&items, &[], render::Source::Stored))
 }
 
 /// Whether `session` sent this listed question up and it waits above it

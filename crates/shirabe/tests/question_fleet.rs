@@ -356,6 +356,54 @@ fn text_from_another_session_is_escaped_capped_and_marked_untrusted() {
     }
 }
 
+/// What `render --person owner` prints of a presented question's own text
+/// is made safe in `text` and named untrusted, while the prompt's question
+/// and option labels stay the stored bytes koto checks the answer against.
+#[test]
+fn rendered_text_from_another_session_is_escaped_capped_and_the_tool_input_kept() {
+    let s = Standin::new();
+    s.fleet_koto();
+    let mut v = good();
+    let context = format!("Read <b>this</b> and [x](y) {}", "c".repeat(800));
+    v["context"] = json!(context);
+    let stored = stored_of(&v);
+    let a = s.serve("worker", "000000000001", &stored, "");
+    s.fleet(
+        None,
+        &[item(&a, "worker", "this-host", "person:owner")],
+        &[],
+    );
+    let r = render_owner(&s);
+    assert_eq!(presented(&r), vec![a.clone()], "{r}");
+    let prompt = &r["prompts"][0];
+    let text = prompt["text"].as_str().unwrap();
+    assert!(text.contains("\\<b\\>this\\</b\\>"), "{text}");
+    assert!(text.contains("\\[x\\]"), "{text}");
+    assert!(text.contains(" [truncated]"), "{text}");
+    assert!(!text.contains(&"c".repeat(800)), "{text}");
+    // The tool input is the stored question text, unescaped and whole.
+    let asked = prompt["questions"][0]["question"].as_str().unwrap();
+    assert!(asked.starts_with(&context), "{asked}");
+    let label = prompt["questions"][0]["options"][0]["label"]
+        .as_str()
+        .unwrap();
+    assert_eq!(label, v["options"][0]["label"].as_str().unwrap());
+    for field in [
+        "text",
+        "questions[].question",
+        "questions[].options[].label",
+        "questions[].options[].description",
+    ] {
+        assert!(
+            prompt["untrusted"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(field)),
+            "{field}: {prompt}"
+        );
+    }
+}
+
 #[test]
 fn a_koto_without_the_combined_read_is_refused_naming_the_release() {
     let s = Standin::new();

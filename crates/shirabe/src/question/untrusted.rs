@@ -31,14 +31,12 @@ const MARKUP: &[char] = &['\\', '`', '*', '_', '[', ']', '<', '>', '#', '|', '~'
 /// is never split.
 pub fn text(s: &str) -> String {
     let mut out = String::with_capacity(s.len().min(MAX_CHARS * 2));
-    let mut taken = 0;
     let mut cut = false;
-    for c in s.chars() {
+    for (taken, c) in s.chars().enumerate() {
         if taken == MAX_CHARS {
             cut = true;
             break;
         }
-        taken += 1;
         if c.is_control() || is_format(c) {
             out.push_str(&format!("\\u{{{:x}}}", c as u32));
         } else if MARKUP.contains(&c) {

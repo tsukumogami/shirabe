@@ -446,8 +446,18 @@ held or settled on intent: `identity`, `raised_by`, `machine`,
 text fields made safe to print as `pending` makes them and named in
 `untrusted`. A question raised on another machine whose record this machine
 can't read is listed under `incomplete` with its `machine` and the reason.
-The prompt itself keeps the stored question's bytes; only the fields the
-listing adds are escaped.
+Each prompt's `text`, and each request's `text` and `needed`, is the
+question made safe to print: every part its raiser wrote (the context, the
+problem, the question, each option's label and reason, the ground, what
+waits on it) is escaped and cut at 500 characters with ` [truncated]`, while
+the heading and the option phrases around them stay as written. The prompt's
+`questions` are the exception: the question text and option labels there stay
+the stored bytes, because koto refuses an answer whose prompt differs from
+the question it holds. They aren't trusted on that account. `raise` refused
+any control character and any field over its bound, the stored form is read
+back with the same checks and a question whose bytes fail them isn't
+presented, and each prompt and request names its fields from another session
+in `untrusted`.
 
 The header comes from `koto decisions show`. When that read stops on time,
 the header is derived instead, the way koto derives it (`#` and the first 11
