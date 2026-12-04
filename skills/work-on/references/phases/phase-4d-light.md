@@ -16,11 +16,16 @@ runs after you, so judge the whole change on three questions.
    packet have an implementation in the diff that would make it true? Does
    the change do what the criteria say, including the error and edge cases
    they name? Does it break anything the diff touches that the criteria don't
-   mention?
+   mention? Does it add scope the criteria don't ask for (a behaviour, option
+   or change nobody requested)? Unrequested scope with no stated reason is a
+   blocking finding.
 2. Maintainability. Can the next developer understand and modify this code?
    Are names, implicit contracts and context clear? Where a non-obvious
    decision was made, does a comment record why, and is it still true of the
-   code beside it?
+   code beside it? Dead code (a function, branch, flag or file the change
+   leaves unreached) is a blocking finding. Speculative generality (a
+   parameter, hook, option or abstraction no current caller needs) is
+   blocking when it adds a code path no test exercises, advisory otherwise.
 3. Edited tests. For each test the packet's "Test changes" section lists as
    edited, does the edit correct a test that checked the wrong thing
    (corrects), or does it check less than before, or something easier to

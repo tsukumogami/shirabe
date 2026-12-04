@@ -5,7 +5,7 @@ panel states its review level names (`references/review-levels.md`):
 
 1. **scrutiny** — three parallel reviewers (completeness, justification, intent). Reference:
    `references/phases/phase-4a-scrutiny.md`. Output: `scrutiny_results.json`.
-2. **review** — three parallel reviewers (pragmatic, architect, maintainer). Reference:
+2. **review** — two parallel reviewers (architect, maintainer). Reference:
    `references/phases/phase-4b-review.md`. Output: `review_results.json`.
 3. **qa_validation** — QA validation panel. Reference: `references/phases/phase-4c-qa.md`.
    Output: `qa_results.json`.
@@ -16,9 +16,9 @@ panel states its review level names (`references/review-levels.md`):
 | Level | Panels | Seats per round |
 |-------|--------|-----------------|
 | `light` | light_review | 1 |
-| `standard` | scrutiny, review | 6 |
-| `full` | scrutiny, review, qa_validation | 7 |
-| unset (a session from an earlier template) | scrutiny, review, qa_validation | 7 |
+| `standard` | scrutiny, review | 5 |
+| `full` | scrutiny, review, qa_validation | 6 |
+| unset (a session from an earlier template) | scrutiny, review, qa_validation | 6 |
 
 `review_level_check` routes `light` to `light_review` and every other level to
 `scrutiny`; a passing `review` goes to `verification` at `standard` and to
