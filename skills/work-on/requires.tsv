@@ -66,7 +66,11 @@
 #   context exists/get/add are also review-level.sh's: the review_level.jsonl
 #                   ledger and the bound, criteria, rules and facts keys
 #   overrides list  review-level.sh report counts the overrides recorded on
-#                   the level check's gates, no flag
+#                   the level check's gates, no flag. report also reads
+#                   `session dir` (the state log's start and issue), `status`
+#                   (the terminal state) and `decisions list --format v1
+#                   --kind verdict` (the light audit's outcome), all declared
+#                   below
 #   overrides record  --gate names the gate and --rationale says why: the
 #                   review_level_check directive's way past a hold or a wrong
 #                   veto without a raise. The panel verdict directives
