@@ -804,10 +804,21 @@ core_import() {
 
 # core_import_meta <state-file>: the import's last write, record/meta with the
 # state's scope and written time and the run's template compat; from then the
-# session holds the record.
+# session holds the record. Just before it, coord/source.json reading session,
+# as the run's find leaves it: the resume candidate (state-read.sh
+# rs_resume_candidate) resumes or carries only a holder whose source reads
+# session, and a run whose first tick never came would otherwise read as
+# holding no record to the next start while its find, and every later run's,
+# counts it as the record's holder (shirabe#2557). Its `imported: true` is the
+# import's carry marker: with record/meta, coord-log.sh run-facts reads the
+# record as found before the find has run, as it reads a takeover's carry.
+# Nothing else writes the marker, and the find writes the key again, without
+# it, on its first tick.
 core_import_meta() {
     local s=${RS_SESSION:-$SESSION}
     core_import_open "$s"
+    jq -nc '{source: "session", reason: "imported: the legacy importer read the record into this session", imported: true}' > "$T/source" || lib_die2 "jq failed"
+    core_import_add "$s" coord/source.json "$T/source"
     jq -c --argjson tc "$(core_compat_meta "$s")" '{scope, store: "session", written, pending: false} + $tc' "$1" > "$T/meta" || lib_die2 "jq failed"
     core_import_add "$s" record/meta "$T/meta"
 }
