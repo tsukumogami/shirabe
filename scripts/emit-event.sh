@@ -279,19 +279,27 @@ ee_discover() {
 # process group of their own, so the deadline kills everything the command
 # started, and the watcher (with its sleep) is killed as soon as the command
 # ends. Returns the command's status, 137 when the deadline killed it.
+# Those groups are out of reach of a kill aimed at the caller's own group, so
+# when the caller sets EE_GROUPS to a file, each is listed there, `+ <group>`
+# once it starts and `- <group>` once it has ended, for the caller to kill
+# whatever is still running at its own deadline (cut-capture.sh's
+# cc_deadline). Unset, nothing is written.
 ee_bounded() {
     local secs="$1" pid w rc
     shift
     set -m
     "$@" &
     pid=$!
+    [ -n "${EE_GROUPS:-}" ] && printf '+ %s\n' "$pid" >>"$EE_GROUPS"
     (exec >/dev/null 2>&1 </dev/null; sleep "$secs"; kill -KILL -- "-$pid") &
     w=$!
+    [ -n "${EE_GROUPS:-}" ] && printf '+ %s\n' "$w" >>"$EE_GROUPS"
     set +m
     wait "$pid"
     rc=$?
     kill -KILL -- "-$w" 2>/dev/null
     wait "$w" 2>/dev/null
+    [ -n "${EE_GROUPS:-}" ] && printf -- '- %s\n- %s\n' "$pid" "$w" >>"$EE_GROUPS"
     return "$rc"
 }
 
