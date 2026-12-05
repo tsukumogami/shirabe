@@ -310,8 +310,7 @@ fn dispatcher_fact<R: StoreReader + ?Sized>(
         let peers: Vec<String> = peers
             .into_iter()
             .filter(|p| {
-                (member == name && p == name.as_str())
-                    || !chain.iter().any(|m| m.as_str() == p)
+                (member == name && p == name.as_str()) || !chain.iter().any(|m| m.as_str() == p)
             })
             .collect();
         if peers.is_empty() {
