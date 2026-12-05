@@ -37,7 +37,7 @@
 #
 # Usage: bash skills/work-on/scripts/record-choice_test.sh
 #   shirabe from SHIRABE_BIN, else the tree's target/release/shirabe, else
-#   PATH; it must have `question precedent`. koto 0.42.0 or later on PATH; jq.
+#   PATH; it must have `question precedent`. koto 0.48.0 or later on PATH; jq.
 #
 # Exit codes:
 #   0 -- all cases pass

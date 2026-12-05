@@ -6,7 +6,8 @@
 //! after a restart or a compaction. The `question` text and the option labels
 //! are the stored bytes unchanged, which is what koto compares when the
 //! owner's answer is recorded; `raise` has already refused anything those
-//! fields could not carry.
+//! fields could not carry. The plain `text` is made safe to print when the
+//! question may come from another session ([`Source::Untrusted`]).
 
 use serde_json::{json, Value};
 
@@ -14,6 +15,7 @@ use super::content::{
     display, full_description, standing_phrase, Body, Content, Opt, MAX_DESCRIPTION, PARAGRAPH,
     STANDING_PHRASE,
 };
+use super::untrusted;
 
 /// The most questions one prompt holds (the question tool's own bound).
 pub const MAX_PER_PROMPT: usize = 4;
@@ -64,21 +66,58 @@ fn prompt_question(item: &Item, opts: &[Opt]) -> Value {
     })
 }
 
-fn option_line(o: &Opt, first: bool, marked: bool, ruled: bool) -> String {
+/// How the plain text prints what the question's raiser wrote.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// As stored: the raiser is the session rendering it, or a caller that
+    /// presents it itself.
+    Stored,
+    /// From another session: each part the raiser wrote is escaped and cut
+    /// with [`untrusted::text`], while the frame around it (the heading, the
+    /// option phrases, the paragraph breaks) stays as written.
+    Untrusted,
+}
+
+/// The fields of a prompt, and of a request, that carry text another
+/// session wrote, as `render --person owner` names them in `untrusted`.
+/// The prompt's `questions` stay the stored bytes, since koto checks the
+/// owner's answer against them; `raise` refused anything they couldn't
+/// carry, and the stored form is checked again when it is read.
+pub const UNTRUSTED_PROMPT: [&str; 4] = [
+    "text",
+    "questions[].question",
+    "questions[].options[].label",
+    "questions[].options[].description",
+];
+/// The fields of a request that carry text another session wrote.
+pub const UNTRUSTED_REQUEST: [&str; 2] = ["text", "needed"];
+
+fn shown(s: &str, source: Source) -> String {
+    match source {
+        Source::Stored => s.to_string(),
+        Source::Untrusted => untrusted::text(s),
+    }
+}
+
+fn option_line(o: &Opt, first: bool, marked: bool, ruled: bool, source: Source) -> String {
     let mut line = standing_phrase(o, marked, ruled);
+    if source == Source::Untrusted && !line.is_empty() {
+        // The standing phrase can name the option's rule text.
+        line = untrusted::text(&line);
+    }
     line.push_str(if first {
         "Recommended: "
     } else {
         "Alternative: "
     });
-    line.push_str(&o.label);
+    line.push_str(&shown(&o.label, source));
     line.push_str(" -- ");
-    line.push_str(&display(&o.reason));
+    line.push_str(&shown(&display(&o.reason), source));
     line
 }
 
 /// The plain text of one question or need: one paragraph per part.
-pub fn text(item: &Item) -> String {
+pub fn text(item: &Item, source: Source) -> String {
     let c = &item.content;
     let mut parts: Vec<String> = Vec::new();
     let mut head = format!("Question {}", item.header);
@@ -86,22 +125,38 @@ pub fn text(item: &Item) -> String {
         head = format!("{STANDING_PHRASE}{head}");
     }
     parts.push(head);
-    parts.push(c.context.clone());
-    parts.push(c.problem.clone());
-    parts.push(c.ask.clone());
+    parts.push(shown(&c.context, source));
+    parts.push(shown(&c.problem, source));
+    parts.push(shown(&c.ask, source));
     match &c.body {
         Body::Options(opts) => {
             for (i, o) in opts.iter().enumerate() {
-                parts.push(option_line(o, i == 0, c.standing || o.standing, c.ruled()));
+                parts.push(option_line(
+                    o,
+                    i == 0,
+                    c.standing || o.standing,
+                    c.ruled(),
+                    source,
+                ));
             }
         }
         Body::Need { kind, needed } => {
-            parts.push(format!("Needed ({kind}): {}", display(needed)));
+            parts.push(format!(
+                "Needed ({kind}): {}",
+                shown(&display(needed), source)
+            ));
         }
     }
-    parts.push(format!("Not settled here because: {}", display(&c.ground)));
+    parts.push(format!(
+        "Not settled here because: {}",
+        shown(&display(&c.ground), source)
+    ));
     if !c.waiting.is_empty() {
-        let w: Vec<String> = c.waiting.iter().map(|w| display(w)).collect();
+        let w: Vec<String> = c
+            .waiting
+            .iter()
+            .map(|w| shown(&display(w), source))
+            .collect();
         parts.push(format!("Waiting on it: {}", w.join(", ")));
     }
     parts.join(PARAGRAPH)
@@ -140,7 +195,7 @@ pub fn need_prompt(item: &Item) -> Option<Value> {
         "prompts": [{
             "questions": [question],
             "identities": [item.identity],
-            "text": text(item),
+            "text": text(item, Source::Stored),
         }],
         "requests": [],
         "held": [],
@@ -149,7 +204,7 @@ pub fn need_prompt(item: &Item) -> Option<Value> {
 
 /// The whole render: prompts of at most four questions, in the order given,
 /// needs as requests, and the identities held back.
-pub fn render(items: &[Item], held: &[String]) -> Value {
+pub fn render(items: &[Item], held: &[String], source: Source) -> Value {
     let mut prompts: Vec<Value> = Vec::new();
     let mut requests: Vec<Value> = Vec::new();
     let mut batch: Vec<&Item> = Vec::new();
@@ -164,12 +219,16 @@ pub fn render(items: &[Item], held: &[String]) -> Value {
                 Body::Need { .. } => unreachable!("needs are never batched"),
             })
             .collect();
-        let texts: Vec<String> = batch.iter().map(|i| text(i)).collect();
-        prompts.push(json!({
+        let texts: Vec<String> = batch.iter().map(|i| text(i, source)).collect();
+        let mut prompt = json!({
             "questions": questions,
             "identities": batch.iter().map(|i| i.identity.clone()).collect::<Vec<_>>(),
             "text": texts.join("\n\n\n"),
-        }));
+        });
+        if source == Source::Untrusted {
+            prompt["untrusted"] = json!(UNTRUSTED_PROMPT);
+        }
+        prompts.push(prompt);
         batch.clear();
     };
     for item in items {
@@ -180,13 +239,19 @@ pub fn render(items: &[Item], held: &[String]) -> Value {
                     flush(&mut batch, &mut prompts);
                 }
             }
-            Body::Need { kind, needed } => requests.push(json!({
-                "identity": item.identity,
-                "header": item.header,
-                "need": kind,
-                "needed": display(needed),
-                "text": text(item),
-            })),
+            Body::Need { kind, needed } => {
+                let mut request = json!({
+                    "identity": item.identity,
+                    "header": item.header,
+                    "need": kind,
+                    "needed": shown(&display(needed), source),
+                    "text": text(item, source),
+                });
+                if source == Source::Untrusted {
+                    request["untrusted"] = json!(UNTRUSTED_REQUEST);
+                }
+                requests.push(request);
+            }
         }
     }
     flush(&mut batch, &mut prompts);

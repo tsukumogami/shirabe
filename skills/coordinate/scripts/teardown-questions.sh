@@ -38,8 +38,8 @@
 # stand); 64 usage.
 #
 # Environment: KOTO and SHIRABE name the tools (tests). The open read takes
-# no --deadline-secs: shirabe's oldest supported koto (0.42.0) doesn't have
-# it.
+# no --deadline-secs: koto 0.42.0, the minimum when this was written, didn't
+# have it.
 # bash 3.2.
 set -uo pipefail
 

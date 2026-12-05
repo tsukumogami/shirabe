@@ -7,7 +7,7 @@
 # The run raises its own question to person:owner, the way a coordinator puts
 # a decision to the owner; the owner then decides it outside the prompt and
 # another session relays the word. Prints one line per criterion:
-#   1. before the row, `shirabe question pending --person owner` lists the
+#   1. before the row, `shirabe question pending --in <run> --person owner` lists the
 #      question;
 #   2. a standing approval written with --covers exits 0, prints the
 #      withdrawal, and the owner's list no longer holds the question;
@@ -51,7 +51,7 @@ q_have || { echo "FAIL: no shirabe with the question ladder (SHIRABE_BIN, target
 SS="$PS/state-stored-set.sh"
 standing() { live_body | jq -c '[(.standing // [])[] | {standing, kind, what}]'; }   # the Standing rows as the record holds them
 owner_list() { # owner_list: the identities shirabe lists as waiting on the owner
-    (cd "$WD" && "$SHIRABE_BIN" question pending --person owner 2> "$T/pending.err") | jq -r '[.questions[]?.identity] | join(" ")'
+    (cd "$WD" && "$SHIRABE_BIN" question pending --in "$S" --person owner 2> "$T/pending.err") | jq -r '[.questions[]?.identity] | join(" ")'
 }
 listed() { case " $(owner_list) " in *" $1 "*) echo listed ;; *) echo "not listed" ;; esac; }
 ss() { (cd "$WD" && bash "$SS" --session "$S" "$@" > "$T/ss.out" 2> "$T/ss.err"); SS_RC=$?; }
