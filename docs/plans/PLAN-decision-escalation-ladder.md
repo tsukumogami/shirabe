@@ -1248,6 +1248,20 @@ Local builds: turn incremental compilation and debug info off (`CARGO_INCREMENTA
 
 ### Step 14: The dogfooding run shows the five events on released versions
 
+**Status (2026-12-05)**: Open. The owner redefined this step's proof as
+`/shirabe:pending`, typed at the top coordinator, at any manager or at any
+worker on either machine, listing exactly the pending questions in that
+session's scope.
+
+Getting there needed a fleet-wide session tree first. That work is planned in
+`docs/plans/PLAN-fleet-pending-scope.md`. Its Issues 1 to 8 have landed: koto
+v0.48.0, tsukumogami/niwa#682 and #2594. Still to come are its Issue 9, the
+fleet release and its Issue 10. Issue 10 is the owner's live check, which
+closes this step.
+
+The five events below are checked during that same live check. The check runs
+at a real `/shirabe:coordinate` manager.
+
 **Goal**: On the released koto and shirabe that carry steps 1 to 13, real work in the tsukumogami organization is run through one reporting chain (a worker under a manager under a director) and one unattended worker with no coordinator, and the decision record shows the five events R34 names. Every finding from the run is fixed or filed before the work is closed.
 
 This step changes no behaviour. It lands in the shirabe repository as the run's record: the findings list and the record output for each event, attached to the pull request that closes the work. Three of the five events need the workspace's owner to answer a question through the question prompt, in a session of their choosing; nothing in the run may stand in for that answer.

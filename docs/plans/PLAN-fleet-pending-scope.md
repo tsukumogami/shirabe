@@ -21,6 +21,51 @@ issue_count: 10
 
 Active
 
+Progress as of 2026-12-05. The fleet was drained to zero that day, so work
+paused at this point.
+
+- Issues 1 to 6 landed in tsukumogami/koto#917, merged as e992994e, and
+  shipped in koto v0.48.0. The koto-release gate is met.
+- Issue 7 landed in tsukumogami/niwa#682, merged as dfc9a309.
+- Issue 8 landed in #2594, merged as f802b9970. That PR also raises shirabe's
+  koto floor to 0.48.0.
+- Issue 9 isn't started. Its dependencies are all met.
+- The fleet-release gate and Issue 10 haven't started.
+
+What the next run needs to know:
+
+- **Releases wait for hosts.** niwa dispatch now refuses a koto older than
+  0.48.0, and shirabe's floor is 0.48.0. The next niwa and shirabe releases
+  therefore wait until hosts have koto 0.48.0 installed.
+- **Known gap, tsukumogami/koto#920.** The combined read lists a question by
+  who it now waits on, never by its raiser. A question passed up out of a tree
+  therefore drops out of its raiser's and intermediate sessions' listings,
+  against the scope intent. The fix widens one predicate in koto's
+  `candidates()`, and shirabe needs no code change. When it lands, flip the
+  assertions that pin today's behaviour: `question-ladder_engine_test.sh`, and
+  the `qe` and `qf` checks in `pending_test.sh`.
+- **Rendered prompts stay byte-exact.** koto refuses an answer whose prompt
+  text or labels differ from the stored question. So `render --person owner`
+  keeps the questions and labels byte-exact, marks them untrusted, and
+  re-validates them on read: no control characters, length limits, and a
+  secret scan. Only its plain text is escaped and capped. Issue 9's
+  escaping criteria for `render` and `answer` should be read the same way.
+- **Where positions and prefixes come from.** With no `--in`, `pending` and
+  `render` use the calling session's own koto anchor. They don't use
+  `KOTO_DISPATCHER_ANCHOR`, which names the dispatcher. koto's SessionStart
+  hook exports the session's own `KOTO_DISPATCHER_PREFIX`, and niwa reads the
+  prefix from the environment only.
+- **One dispatcher per session in tests.** A session with two dispatched-by
+  links resolves to the earliest one written, so a fixture that gives a
+  session two dispatchers passes or fails on timing.
+- **Run the live check at a real manager.** Issue 10's check at a manager has
+  to run at a real `/shirabe:coordinate` manager. The run that built Issues 1
+  to 8 managed its workers by hand under `/shirabe:deliver`, which only stands
+  in for one.
+- **Flakes filed during the run.** #2546 (coordinate reconcile race; one case
+  is skipped until it's fixed), #2560, #2587, #2606, tsukumogami/niwa#683,
+  tsukumogami/niwa#684 and tsukumogami/koto#909.
+
 ## Scope Summary
 
 One fleet-wide tree in koto's shared bucket, built from children pointers and
@@ -447,6 +492,10 @@ Compatibility, bounds and the skill
 
 **Dependencies**: Issue 1, Issue 4, Issue 5, Issue 6, Issue 8
 
+**Known gap**: tsukumogami/koto#920. Passed-up questions drop out of their
+raiser's listing, as the Status section describes. Land it with or before this
+issue, and flip the two shirabe suite assertions named there.
+
 ### Gate: fleet-release
 
 **After**: Issue 7, Issue 8, Issue 9
@@ -530,8 +579,9 @@ graph TD
     classDef tracksDesign fill:#FFE0B2,stroke:#F57C00,color:#000
     classDef tracksPlan fill:#FFE0B2,stroke:#F57C00,color:#000
 
-    class I1 ready
-    class I2,I3,I4,I5,I6,I7,I8,I9,I10 blocked
+    class I1,I2,I3,I4,I5,I6,I7,I8 done
+    class I9 ready
+    class I10 blocked
 ```
 
 **Legend**: done (green), ready (blue), blocked (yellow), needsDesign (purple), needsPrd (light blue), needsSpike (red), needsDecision (lavender), tracksDesign and tracksPlan (orange)
