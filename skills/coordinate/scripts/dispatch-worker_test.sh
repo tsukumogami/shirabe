@@ -46,6 +46,11 @@
 # help lists each (a stderr line names each one dropped), with the launch
 # unchanged when it's absent, and a value outside its fixed set refused before
 # anything is written or launched.
+# Every launch, a worker's and a lane's, carries --purpose delivery when niwa's
+# help lists --purpose, and --purpose evaluation for launch.purpose evaluation;
+# a niwa without it gets no --purpose and one stderr line naming it, and a
+# purpose outside delivery and evaluation is refused before anything is
+# written or launched.
 # The launch's profile reaches niwa dispatch as --profile <name>, on a dispatch
 # and on a successor, only when niwa's help lists --profile itself (not
 # --no-profile, nor --profile named in another flag's text); a name outside
@@ -251,6 +256,10 @@ case "$1" in
                 # text names --profile.
                 profile) printf 'Flags:\n      --brief string\n      --detach\n      --grant strings\n      --name string\n      --no-profile   launch with no profile\n      --parent-from string\n      --profile string   a [session.dispatch_profiles] name\n      --skill string\n' ;;
                 noprofile) printf 'Flags:\n      --brief string\n      --detach\n      --name string\n      --no-profile   it cannot be combined with --profile\n      --skill string\n' ;;
+                # `purpose` adds --purpose to `profile`; `purposeprose`
+                # names --purpose only inside another flag's text.
+                purpose) printf 'Flags:\n      --brief string\n      --detach\n      --grant strings\n      --name string\n      --parent-from string\n      --profile string   a [session.dispatch_profiles] name\n      --purpose string   delivery or evaluation\n      --skill string\n' ;;
+                purposeprose) printf 'Flags:\n      --brief string\n      --detach\n      --name string\n      --purpose-tag string   not --purpose\n      --skill string\n' ;;
                 old) printf 'Flags:\n      --detach\n      --name string\n' ;;
                 fail) exit 1 ;;
             esac
@@ -754,7 +763,7 @@ LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
 has "launch profile: dispatch-worker.sh passes it as --profile <name>" "$LAUNCHED" "[--profile] [lean-worker]"
 eq  "launch profile: one --profile" 1 "$(grep -o -e '\[--profile\]' <<<"$LAUNCHED" | wc -l | tr -d ' ')"
 lacks "launch profile: no --no-profile" "$LAUNCHED" "[--no-profile]"
-eq  "launch profile: nothing dropped" "" "$(grep 'takes no' "$T/err")"
+eq  "launch profile: nothing dropped but the purpose" "" "$(grep 'takes no' "$T/err" | grep -v 'takes no --purpose')"
 
 # With the other keys, each is judged on its own help line.
 reset "$(jq -c '.launch = {"model": "opus", "permission_mode": "bypassPermissions", "profile": "lean-worker"}' <<<"$INPUT_DELIVER")"
@@ -870,6 +879,57 @@ lacks "charter: the brief has no dispatcher_session line" "$(cat "$W/.niwa/dispa
 fi
 
 # --- a resumed dispatching row -------------------------------------------------------------------
+
+if section "deliver" "the worker's launch purpose"; then
+#
+# Every worker launch asks for a purpose: --purpose delivery, one flag and its
+# value as its own argument, when niwa's help lists --purpose, whatever else
+# the input's launch gives or leaves out.
+for l in none '{"model": "opus"}' '{"purpose": "delivery"}'; do
+    if [ "$l" = none ]; then reset "$INPUT_DELIVER"; else reset "$(jq -c --argjson l "$l" '.launch = $l' <<<"$INPUT_DELIVER")"; fi
+    export NIWA_HELP=purpose
+    OUT=$(run 2>"$T/err"); RC=$?
+    eq  "purpose ($l): exit 0" "0 session=$NIWA_NAME" "$RC $OUT"
+    LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
+    has "purpose ($l): the worker launch carries --purpose delivery" "$LAUNCHED" "[--purpose] [delivery]"
+    eq  "purpose ($l): one --purpose" 1 "$(grep -o -e '\[--purpose\]' <<<"$LAUNCHED" | wc -l | tr -d ' ')"
+    eq  "purpose ($l): nothing said about it" "" "$(grep -- '--purpose' "$T/err")"
+done
+
+# launch.purpose evaluation is passed instead of the default.
+reset "$(jq -c '.launch = {"purpose": "evaluation"}' <<<"$INPUT_DELIVER")"
+export NIWA_HELP=purpose
+OUT=$(run 2>"$T/err"); RC=$?
+eq  "purpose evaluation: exit 0" "0 session=$NIWA_NAME" "$RC $OUT"
+LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
+has "purpose evaluation: the launch carries --purpose evaluation" "$LAUNCHED" "[--purpose] [evaluation]"
+lacks "purpose evaluation: ... and not delivery" "$LAUNCHED" "[--purpose] [delivery]"
+eq  "purpose evaluation: one --purpose" 1 "$(grep -o -e '\[--purpose\]' <<<"$LAUNCHED" | wc -l | tr -d ' ')"
+
+# A niwa whose help doesn't list --purpose itself gets none, and one stderr
+# line names it; --purpose named only in another flag's text doesn't count.
+for help in lineage old fail launch purposeprose; do
+    for l in none '{"purpose": "evaluation"}'; do
+        if [ "$l" = none ]; then reset "$INPUT_DELIVER"; else reset "$(jq -c --argjson l "$l" '.launch = $l' <<<"$INPUT_DELIVER")"; fi
+        export NIWA_HELP=$help
+        OUT=$(run 2>"$T/err"); RC=$?
+        eq  "purpose, niwa without it ($help, $l): exit 0" "0 session=$NIWA_NAME" "$RC $OUT"
+        lacks "purpose, niwa without it ($help, $l): no --purpose" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--purpose]"
+        eq  "purpose, niwa without it ($help, $l): one stderr line names it" 1 "$(grep -c 'takes no --purpose, so the worker is launched without it' "$T/err")"
+    done
+done
+
+# A purpose outside delivery and evaluation: refused before anything is
+# written or launched.
+for l in '{"purpose": "eval"}' '{"purpose": "Delivery"}' '{"purpose": ""}' '{"purpose": "delivery --model opus"}' '{"purpose": 1}'; do
+    reset "$(jq -c --argjson l "$l" '.launch = $l' <<<"$INPUT_DELIVER")"
+    export NIWA_HELP=purpose
+    run >/dev/null 2>"$T/err"; RC=$?
+    eq  "purpose refused $l: exit 1" 1 "$RC"
+    eq  "purpose refused $l: nothing written or launched" "" "$(grep -E '^niwa dispatch|record write|request create' "$ST/calls.log")"
+    has "purpose refused $l: says why" "$(cat "$T/err")" "launch: purpose must be delivery or evaluation"
+done
+fi
 
 if section "deliver" "a resumed dispatching row, launched"; then
 reset "$INPUT_DELIVER"
@@ -2479,6 +2539,23 @@ for l in '{"profile": "Coordinator"}' '{"profile": "-x"}' '{"profile": "a b"}' '
     has "profile refused $l: says why" "$(cat "$T/err")" "launch: profile must be a dispatch profile name"
 done
 eq  "role: a lane's whole niwa dispatch, prompt and grant, is byte-identical for a run recorded manager or director" "$LANE_manager" "$LANE_director"
+
+# A coordinator's launch carries --purpose delivery beside its profile when
+# the help lists --purpose, and launch.purpose evaluation passes that instead;
+# a niwa without it gets none and one stderr line.
+reset "$INPUT_LANE"; export RECORD_ROLE=manager NIWA_HELP=purpose
+rrun >/dev/null 2>"$T/err"; eq "purpose: a lane exits 0" 0 "$?"
+LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
+has "purpose: a lane's launch carries --purpose delivery" "$LAUNCHED" "[--purpose] [delivery]"
+has "purpose: ... beside --profile coordinator" "$LAUNCHED" "[--profile] [coordinator]"
+eq  "purpose: ... once" 1 "$(grep -o -e '\[--purpose\]' <<<"$LAUNCHED" | wc -l | tr -d ' ')"
+reset "$(jq -c '.launch = {"purpose": "evaluation"}' <<<"$INPUT_LANE")"; export RECORD_ROLE=manager NIWA_HELP=purpose
+rrun >/dev/null 2>"$T/err"; eq "purpose evaluation: a lane exits 0" 0 "$?"
+has "purpose evaluation: a lane's launch carries --purpose evaluation" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--purpose] [evaluation]"
+reset "$INPUT_LANE"; export RECORD_ROLE=manager NIWA_HELP=profile
+rrun >/dev/null 2>"$T/err"; eq "purpose, niwa without it: a lane exits 0" 0 "$?"
+lacks "purpose, niwa without it: a lane's launch has no --purpose" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--purpose]"
+eq  "purpose, niwa without it: one stderr line names it" 1 "$(grep -c 'takes no --purpose' "$T/err")"
 fi
 
 if section "deliver" "the role: a worker's brief has none"; then
@@ -2847,6 +2924,18 @@ OUT=$(srun 2>"$T/err"); RC=$?
 eq  "successor: a launch profile on a niwa without --profile exits 0" "0 session=$SUCC_S" "$RC $OUT"
 lacks "successor: ... launching no --profile" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--profile]"
 has "successor: ... and says --profile <name> is dropped" "$(cat "$T/err")" "takes no --profile"
+
+# A successor coordinator's launch carries --purpose delivery when the help
+# lists --purpose, and none, with one stderr line, when it doesn't.
+sreset; export NIWA_HELP=purpose
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "successor: a purpose-listing niwa exits 0" "0 session=$SUCC_S" "$RC $OUT"
+has "successor: ... launching with --purpose delivery" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--purpose] [delivery]"
+sreset; export NIWA_HELP=lineage
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "successor: a niwa without --purpose exits 0" "0 session=$SUCC_S" "$RC $OUT"
+lacks "successor: ... launching no --purpose" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--purpose]"
+eq  "successor: ... and one stderr line names it" 1 "$(grep -c 'takes no --purpose' "$T/err")"
 
 # A director's run renders --role director, whatever the input says.
 sreset "$(jq -c '.role = "manager" | .successor = false' <<<"$SUCC_INPUT")"; export RECORD_ROLE=director

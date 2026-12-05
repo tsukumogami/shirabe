@@ -340,6 +340,23 @@ for l in '{"profile": "Lean"}' '{"profile": "-x"}' '{"profile": "--no-profile"}'
     has "launch: $l's refusal names the profile" "$(cat "$T/err")" "launch: profile must be"
 done
 
+# A launch purpose is delivery or evaluation, alone or beside the other keys,
+# and leaves the brief the golden one; any other value is refused before
+# anything is launched.
+golden "launch: a purpose leaves the brief unchanged" "$GOLD/base.txt" \
+    --input "$(variant launch-purpose '.launch = {"purpose": "evaluation"}')"
+for l in '{"purpose": "delivery"}' '{"purpose": "evaluation"}' \
+         '{"model": "opus", "profile": "lean-worker", "purpose": "evaluation"}'; do
+    bash "$S" --input "$(variant launch-ok ".launch = $l")" --stdout >/dev/null 2>"$T/err"
+    eq  "launch: $l is taken" "0" "$?"
+done
+for l in '{"purpose": "eval"}' '{"purpose": "Delivery"}' '{"purpose": ""}' '{"purpose": "delivery --model opus"}' \
+         '{"purpose": true}' '{"purpose": ["delivery"]}'; do
+    bash "$S" --input "$(variant launch-bad ".launch = $l")" --stdout >/dev/null 2>"$T/err"
+    eq  "launch: $l is refused" "1" "$?"
+    has "launch: $l's refusal names the purpose" "$(cat "$T/err")" "launch: purpose must be delivery or evaluation"
+done
+
 # --- the dispatcher, on the message path ---------------------------------------------
 #
 # A worker with no request leg whose entry point's own opener takes
