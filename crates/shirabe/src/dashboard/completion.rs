@@ -4,15 +4,15 @@
 //! `completion.bash` and `completion.zsh` beside this file. Printing one
 //! reads nothing. At Tab, a sourced script runs `shirabe __seat-names --
 //! <prefix>` for the seat names after `shirabe dashboard `, and offers what
-//! it prints only when it exits 0. The names come from the same walk as the
-//! listing, the crate's session names read, which the crate at shirabe's pin
-//! doesn't have: the subcommand exits 3 with nothing on stdout, so Tab
-//! offers nothing and leaves the command line as typed.
+//! it prints only when it exits 0. The names are the listing's seats, which
+//! the seat reader decides, and this build doesn't have it yet: the
+//! subcommand exits 3 with nothing on stdout, so Tab offers nothing and
+//! leaves the command line as typed.
 
 use std::io::Write;
 use std::process::ExitCode;
 
-use crate::koto_store::{locate_store, KotoEnv, KotoReader, ProductionAccess, StoreReader};
+use crate::koto_store::{locate_store, KotoEnv, MissingRead};
 
 /// The bash script `shirabe completion bash` prints.
 pub const BASH: &str = include_str!("completion.bash");
@@ -81,7 +81,7 @@ pub fn run(args: &CompletionArgs) -> ExitCode {
 
 /// Print this host's seat names starting with the prefix, one per line,
 /// and exit 0; or print nothing and exit 3 when the store can't be read or
-/// the names read is missing, as it is at shirabe's pin.
+/// the seat reader is missing, as it is in this build.
 pub fn run_seat_names(args: &SeatNamesArgs) -> ExitCode {
     let (code, line) = seat_names_in(&KotoEnv::from_process(), args.prefix.as_deref());
     eprintln!("shirabe {SEAT_NAMES}: {line}");
@@ -89,18 +89,17 @@ pub fn run_seat_names(args: &SeatNamesArgs) -> ExitCode {
 }
 
 /// The names read under `env`: the exit code and the stderr line. Nothing
-/// reaches stdout until the walk exists.
+/// reaches stdout until the seat reader exists, and nothing is read in its
+/// place once the store is found.
 #[doc(hidden)]
-pub fn seat_names_in(env: &KotoEnv, prefix: Option<&str>) -> (u8, String) {
-    let located = match locate_store(env) {
-        Ok(located) => located,
-        Err(e) => return (3, format!("the koto store can't be read: {}", e.phrase())),
-    };
-    let reader = KotoReader::new(ProductionAccess::new(&located.sessions_dir));
-    match reader.session_names(prefix.unwrap_or("")) {
-        Err(missing) => (3, format!("required read missing: {}", missing.name())),
-        Ok(_) => (1, "this build lists no seat names".to_string()),
+pub fn seat_names_in(env: &KotoEnv, _prefix: Option<&str>) -> (u8, String) {
+    if let Err(e) = locate_store(env) {
+        return (3, format!("the koto store can't be read: {}", e.phrase()));
     }
+    (
+        3,
+        format!("required read missing: {}", MissingRead::SeatReader.name()),
+    )
 }
 
 /// A command line the parser refused, for `shirabe completion` or the

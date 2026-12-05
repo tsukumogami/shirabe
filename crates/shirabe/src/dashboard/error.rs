@@ -69,13 +69,13 @@ impl DashboardError {
         }
     }
 
-    /// A koto read the command needs isn't in this build's reader. The
-    /// message names the read.
+    /// A read the command needs isn't in this build. The message names the
+    /// read.
     pub fn required_read_missing(read: MissingRead) -> DashboardError {
         DashboardError {
             code: ErrorCode::RequiredReadMissing,
             message: format!(
-                "required read missing: {}, which this build's koto reader doesn't have yet",
+                "required read missing: {}, which this build doesn't have yet",
                 read.name()
             ),
         }

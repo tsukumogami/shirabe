@@ -166,7 +166,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        cargo build --release --bin shirabe
+        cargo build --release --locked --bin shirabe
         dir="$RUNNER_TEMP/shirabe-bin"
         mkdir -p "$dir"
         install -m 0755 target/release/shirabe "$dir/shirabe"
