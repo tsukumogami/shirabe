@@ -796,20 +796,26 @@ cc_left_ms() {
 
 # cc_bounded <seconds> <command...>: the command in a process group of its
 # own, the whole group killed when it runs past <seconds>; the command's
-# status, 137 when it was killed. As emit-event.sh's ee_bounded.
+# status, 137 when it was killed. As emit-event.sh's ee_bounded, and like it
+# each group is listed in $EE_GROUPS when that is set: `+ <group>` once it
+# starts, `- <group>` once it has ended, so cc_deadline can kill whatever is
+# still running when the pass's deadline passes.
 cc_bounded() {
     local secs="$1" pid w rc
     shift
     set -m
     "$@" &
     pid=$!
+    [ -n "${EE_GROUPS:-}" ] && printf '+ %s\n' "$pid" >>"$EE_GROUPS"
     (exec >/dev/null 2>&1 </dev/null; sleep "$secs"; kill -KILL -- "-$pid") &
     w=$!
+    [ -n "${EE_GROUPS:-}" ] && printf '+ %s\n' "$w" >>"$EE_GROUPS"
     set +m
     wait "$pid"
     rc=$?
     kill -KILL -- "-$w" 2>/dev/null
     wait "$w" 2>/dev/null
+    [ -n "${EE_GROUPS:-}" ] && printf -- '- %s\n- %s\n' "$pid" "$w" >>"$EE_GROUPS"
     return "$rc"
 }
 
@@ -1023,12 +1029,20 @@ cc_reap() {
     cc_dead_send "$hit" reap "$sid" "$d/run"
 }
 
-# cc_deadline <command...>: the command in a subshell in a process group of
-# its own, every stream discarded, the whole group killed when the pass's
-# deadline passes. A compute it started runs in a group of its own with a
-# bound that never reaches past the deadline, so it ends by then too.
+# cc_deadline <groups file> <command...>: the command in a subshell in a
+# process group of its own, every stream discarded, the whole group killed
+# when the pass's deadline passes. A compute (cc_bounded) or a send
+# (emit-event.sh's ee_bounded) runs in a group of its own that this kill
+# doesn't reach, and a pass's first compute may be bounded past the deadline,
+# so each lists its groups in <groups file> (as $EE_GROUPS), and every group
+# listed as started and not as ended is killed here before the pass returns.
+# Nothing the pass started outlives it. A compute killed this way counts no
+# try: the shell that would record one was killed first.
 cc_deadline() {
-    local pid w
+    local groups="$1" pid w g
+    shift
+    : >"$groups" || return 0
+    export EE_GROUPS="$groups"
     CC_T0=$(cc_now_ms)
     set -m
     ("$@") </dev/null >/dev/null 2>&1 &
@@ -1039,6 +1053,10 @@ cc_deadline() {
     wait "$pid"
     kill -KILL -- "-$w" 2>/dev/null
     wait "$w" 2>/dev/null
+    for g in $(awk '$1 == "+" { s[$2] = 1 } $1 == "-" { delete s[$2] } END { for (g in s) print g }' "$groups"); do
+        kill -KILL -- "-$g" 2>/dev/null
+    done
+    unset EE_GROUPS
     return 0
 }
 
@@ -1047,7 +1065,7 @@ cmd_reap() {
     d=$(mktemp -d "${TMPDIR:-/tmp}/cut-capture.XXXXXX" 2>/dev/null) || exit 0
     # As the gate: a subshell under the deadline, every stream discarded,
     # exit 0 whatever it did.
-    { cc_deadline cc_reap "$d"; } 2>/dev/null
+    { cc_deadline "$d/groups" cc_reap "$d"; } 2>/dev/null
     rm -rf "$d"
     exit 0
 }
@@ -1072,7 +1090,7 @@ cmd_gate() {
     # killed by a signal ("Killed") nowhere, so the gate still prints
     # nothing. The deadline ends the pass well inside koto's 30-second gate
     # limit, so a long transcript can't get the gate killed with nothing sent.
-    { cc_deadline cc_gate "$s" "$d" "$cap"; } 2>/dev/null
+    { cc_deadline "$d/groups" cc_gate "$s" "$d" "$cap"; } 2>/dev/null
     rm -rf "$d"
     exit 0
 }
