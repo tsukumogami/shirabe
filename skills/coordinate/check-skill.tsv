@@ -63,8 +63,9 @@ walk	coordinate-template-structure_engine_test.sh	koto-templates/*.md
 # review-round-audit_engine_test.sh,
 # driver-check_engine_test.sh, directive-ceiling_engine_test.sh,
 # entry-ceiling_test.sh, coordinate-open-guidance_engine_test.sh,
-# successor-handover_engine_test.sh, standing-provenance_engine_test.sh and
-# state-write-race_test.sh were each measured alone in one run;
+# successor-handover_engine_test.sh, standing-provenance_engine_test.sh,
+# state-write-race_test.sh and legacy-import-takeover_engine_test.sh were
+# each measured alone in one run;
 # lib-status_test.sh, reconcile-owe_test.sh, roadmap-status-v4_test.sh and
 # roadmap-status-v4-verdict_test.sh were each measured alone in one run on a
 # loaded host.
@@ -125,6 +126,7 @@ cost	render-brief_test.sh	19
 cost	handover-classify_engine_test.sh	19
 cost	state-holding_test.sh	17
 cost	state-write-race_test.sh	17
+cost	legacy-import-takeover_engine_test.sh	17
 cost	state-find_test.sh	16
 cost	dispatch-path_engine_test.sh	15
 cost	merged-facts_test.sh	15
