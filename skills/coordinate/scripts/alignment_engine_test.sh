@@ -18,7 +18,11 @@
 #      its copy at director_hold, goes to rebrief on rework and reads held at
 #      land; the lift message comes back the same way, is applied at the
 #      holding's verified head, and reverify runs verify with no fresh
-#      report, to a land permit at the new head;
+#      report, to a land permit at the new head; with the holding at Phase
+#      held (the progress view reads it held) and a newer report from
+#      another worker planted before the lift, Phase is rewritten before
+#      reverify, and the board read, the Verified head and the land check are
+#      the lifted pull request's, the view no longer reading it held;
 #   5. a worker pull request a manager sends up ready, at classify_report:
 #      uncalled with an unreadable source goes up as an access need, the
 #      next visit records the call in place with one refusal over the two,
@@ -108,6 +112,11 @@ refusals() { # refusals: how many refusal entries the run's record holds
         | jq '[.[] | select((.text | split("\n")[0]) | startswith("Refused: no-alignment-call "))] | length'
 }
 land_cap() { bash "$PS/coord-log.sh" capture --session "$S" --name LAND; }
+phase_view() { # phase_view: the progress view over pick facts read now, as pick_facts' action writes them
+    (cd "$WD" && bash "$PS/pick-facts.sh" --session "$S" > /dev/null \
+        && koto context get "$S" coord/pick.json > "$T/pv-facts.json" \
+        && bash "$PS/progress-view.sh" --session "$S" --merge-order "" "$T/pv-facts.json") 2>&1
+}
 
 # ---- 1. a director's land with no call ---------------------------------------
 echo "== 1. a director's land with no call goes to align_call =="
@@ -236,8 +245,31 @@ if [ -s "$T/lift-message.txt" ] && snap_load mgr-held-wait; then
     eq "4: the worker's checkpoint at the new head, with its round, is progress" wait \
         "$(at --with-data "$(jq -nc --arg r "Pushed the loader-first order.
 $(bt_result "$(bt_round "$MOVED")")" '{event: "progress", unit: "feat-1", report: $r}')")"
-    land_row "$MOVED" > "$T/row.json"
+    # The holding stands at Phase held, as the manager set it when its land
+    # read held, so the progress view reads it held.
+    LAND_PHASE=held land_row "$MOVED" > "$T/row.json"
     write_as_agent state-holding.sh --topic feat-1 --row-file "$T/row.json"
+    eq "4: the holding reads Phase held" held "$(live_body | jq -r '.holdings[] | select(.worker == "feat-1") | .phase')"
+    phase_view > "$T/view-held.txt"
+    grep -F 'Feature 1' "$T/view-held.txt" | grep -qw held \
+        && ok "4: the progress view reads the holding held" || bad "4: the progress view reads the holding held" "$(cat "$T/view-held.txt")"
+    # A newer report from another worker, before the lift: report_facts'
+    # capture is now feat-2's pull request, not the held one.
+    db '.prs += [{repo: "acme/widgets", number: 13, title: "feat: second", body: "", state: "OPEN", isDraft: false,
+        headRefOid: "1313131313131313131313131313131313131313", headRefName: "feat/y", isCrossRepository: false, mergeStateStatus: "CLEAN",
+        url: "https://github.com/acme/widgets/pull/13"}]'
+    holding feat-2 '{"branch": "feat/y", "pull_request": "[#13](https://github.com/acme/widgets/pull/13)"}' > "$T/row2.json"
+    write_as_agent state-holding.sh --topic feat-2 --row-file "$T/row2.json"
+    eq "4: another worker's newer report, to classify_report" classify_report \
+        "$(at --with-data "$(jq -nc --arg r "PR #13 is ready.
+$(bt_result "$(bt_round 1313131313131313131313131313131313131313)" issue_13 | sed 's,/pull/12,/pull/13,; s,#12,#13,')" '{event: "report", unit: "feat-2", report: $r}')")"
+    REP=$(bash "$PS/coord-log.sh" capture --session "$S" --name REPORT)
+    case " $REP " in
+        *" 13 "*) ok "4: its report is the latest report_facts read" ;;
+        *) bad "4: its report is the latest report_facts read" "$REP" ;;
+    esac
+    eq "4: re-briefed, to rebrief" rebrief "$(at --with-data '{"classification":"needs_fix"}')"
+    eq "4: back to wait" wait "$(at --with-data '{"sent":"sent"}')"
     eq "4: the lift message is a director-hold event, to director_hold" director_hold \
         "$(at --with-data "$(jq -nc --rawfile m "$T/lift-message.txt" '{event: "director-hold", message: $m, from: "coord-test", unit: "feat-1"}')")"
     SEQ=$(bash "$PS/coord-log.sh" evidence --session "$S" --state wait --where event=director-hold | jq -r .seq)
@@ -245,6 +277,12 @@ $(bt_result "$(bt_round "$MOVED")")" '{event: "progress", unit: "feat-1", report
     eq "4: the lift is applied to the copy" 0 $?
     eq "4: the manager's copy reads lifted" 1 \
         "$(live_body | jq '[(.holds // [])[] | select((.hold | startswith("align-widgets-12-")) and .lifted != "")] | length')"
+    # Before the reverify edge the manager rewrites Phase held to the Phase its
+    # entry point gives: /shirabe:deliver, so executing.
+    LAND_PHASE=executing land_row "$MOVED" > "$T/row.json"
+    write_as_agent state-holding.sh --topic feat-1 --row-file "$T/row.json"
+    eq "4: Phase held is rewritten to executing before reverify" executing \
+        "$(live_body | jq -r '.holdings[] | select(.worker == "feat-1") | .phase')"
     W0=$(entered wait)
     eq "4: reverify runs verify with no fresh report" verify "$(at --with-data '{"copied":"reverify","rationale":"lifted: fits at the new head"}')"
     eq "4: wait is not entered between the lift and verify" "$W0" "$(entered wait)"
@@ -254,6 +292,20 @@ $(bt_result "$(bt_round "$MOVED")")" '{event: "progress", unit: "feat-1", report
         "permit 12 $MOVED "*) ok "4: LAND is the sealed permit at the new head" ;;
         *) bad "4: LAND is the sealed permit at the new head" "$(land_cap) $(jq -sc '[.[] | select(.type == "transitioned" or .type == "directed_transition") | "\(.payload.from)>\(.payload.to)"] | .[-6:]' "$(logf)") $(bash "$PS/coord-log.sh" capture --session "$S" --name VERIFIED) $(jq -sc '[.[] | select(.type | test("gate|action"))] | .[-3:] | map(.payload) ' "$(logf)" | cut -c1-1500)" ;;
     esac
+    # Past the newer report from feat-2, every read is of the lifted pull request.
+    case " $(bash "$PS/coord-log.sh" capture --session "$S" --name VERIFIED) " in
+        *" 12 "*) ok "4: the board read is the lifted pull request, not the newer report's" ;;
+        *) bad "4: the board read is the lifted pull request, not the newer report's" "$(bash "$PS/coord-log.sh" capture --session "$S" --name VERIFIED)" ;;
+    esac
+    eq "4: the Verified head is the lifted pull request's new head" "$MOVED" \
+        "$(live_body | jq -r '.holdings[] | select(.worker == "feat-1") | .verified_head')"
+    eq "4: feat-2's holding is untouched" "" "$(live_body | jq -r '.holdings[] | select(.worker == "feat-2") | .verified_head')"
+    phase_view > "$T/view-lifted.txt"
+    if grep -qF 'Feature 1' "$T/view-lifted.txt" && ! grep -F 'Feature 1' "$T/view-lifted.txt" | grep -qw held; then
+        ok "4: the progress view no longer reads the holding held"
+    else
+        bad "4: the progress view no longer reads the holding held" "$(cat "$T/view-lifted.txt")"
+    fi
     move_head "$H"
 else
     bad "4: load the manager's held wait with a lift message"
