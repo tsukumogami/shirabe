@@ -237,3 +237,6 @@ cost	coordinate-finding_engine_test.sh	50
 # teardown-questions_engine_test.sh was measured alone in one run on a lightly
 # loaded host (0.8 CPU seconds), rounded up.
 cost	teardown-questions_engine_test.sh	1
+# pause-cite_engine_test.sh was measured alone in one run (11.9 user plus
+# 23.4 system CPU seconds), rounded.
+cost	pause-cite_engine_test.sh	35

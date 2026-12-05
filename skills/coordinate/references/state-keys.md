@@ -442,7 +442,20 @@ condition in Until: `lifted` (a person's resume ends it), `time <YYYY-MM-DDTHH:M
 land check and the merge read every pause live (`scripts/pause-read.sh`) and
 refuse what one holds; a pause whose condition reads met holds nothing, and
 the coordinator ends its row. A go-ahead may name one unit in On: it lets that
-unit through any pause until it is used and ended. A resume, a used
+unit through any pause until it is used and ended. A pause, or a go-ahead
+naming a unit, may cite the decision behind it in its Source (`decision
+<session> <id>`), and every caller passes the record's session as
+`--session`. The read takes the conditions first, then reads each cited
+decision once through `standing-provenance.sh`, at most 16 of them in the
+record order of their rows, none started once 20 seconds have passed. A
+pause whose decision a reversal standing verified reversed holds nothing and
+isn't listed; one whose decision can't be read holds as `unreadable` unless
+its condition is met; any other, an asserted reversal's included, holds by
+its condition. A cited go-ahead lets its unit through only while it reads
+`owner-said` or `dispatcher-said` in effect, as the Rule rows below are
+classed; otherwise it grants nothing. The read lists each cited row whose
+decision it couldn't read under `unread`, the row plus `why`, so a person
+can see which session to look at. A resume, a used
 go-ahead or approval, or a withdrawn answer ends the row. An assignment is work a
 person assigned outside the scope, named in On as an issue (`#12`,
 `owner/repo#12`) or `release owner/repo <tag>`: pick lists it as a unit from
