@@ -1182,10 +1182,14 @@ if dead_open cut-large "$G_ID"; then
     want=$(for i in 1 2 3 4 5 6 7 8 9 10; do printf '%s ' "$G_ID:$i"; done | sed 's/ $//')
     # settled_20: every cut is sent or at three tries.
     settled_20() {
-        local i
+        local i sent retries
+        # Read once into values: grep -q on a pipe can stop before the
+        # writer finishes and fail the pipeline under pipefail.
+        sent=$(sent_ids | tr ' ' '\n')
+        retries=$(retries_of "$S")
         for i in 1 2 3 4 5 6 7 8 9 10; do
-            sent_ids | tr ' ' '\n' | grep -qx -- "$G_ID:$i" && continue
-            retries_of "$S" | grep -qx -- "$G_ID:$i 3" || return 1
+            grep -qx -- "$G_ID:$i" <<<"$sent" && continue
+            grep -qx -- "$G_ID:$i 3" <<<"$retries" || return 1
         done
     }
     timed_gate "$WD" "$G_ID" "$S"
