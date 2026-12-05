@@ -458,6 +458,13 @@ case "$W1 $W2" in
             --arg r "$r" --arg b "$b" --arg f "$f" --arg t "$text" --arg s "$sha" --arg m "$(field message)"
         emit "$(jq -nc --arg s "$sha" --arg c "$(blob_sha "$text")" '{content: {sha: $c}, commit: {sha: $s}}')"
         ;;
+    "GET repos/"*/pulls/*/files*)
+        # A pull request's changed files, from .pr_files["<owner/repo>#<n>"]
+        # (a list of paths), each as {filename}; none when it isn't set.
+        r=${path#repos/}; r=${r%%/pulls/*}
+        n=${path#*/pulls/}; n=${n%%/*}
+        emit "$(jq -c --arg k "$r#$n" '[(.pr_files[$k] // [])[] | {filename: .}]' "$GH_DB")"
+        ;;
     "GET repos/"*)
         r=${path#repos/}
         case "$r" in */*/*) unexpected ;; esac

@@ -46,17 +46,32 @@
 #
 # Usage:
 #   render-result.sh --session <session> [--dispatcher <session>] [--pr <url>]...
+#                    [--unit '<topic> <done|reopened|dropped> <owner/repo#n>']...
+#                    [--open <owner/repo#n>]... [--worker <owner/repo#n>]...
 #
 #   --session     the worker's own koto session, the one its opener opened
 #   --dispatcher  the brief's dispatcher_session, the run member that
 #                 dispatched the worker
 #   --pr          a pull request the worker opened, an https URL; repeatable
+#   --unit        a manager reporting to its director: a unit it finished since
+#                 its last report, its topic, how it ended and its pull request,
+#                 as one argument; repeatable
+#   --open        a manager's lane pull request still open; repeatable
+#   --worker      a worker pull request the manager sends up ready; repeatable
+#
+# The director's alignment reader (alignment-read.sh, alignment-sources.sh)
+# reads the unit=, open= and worker= lines of the latest block, and only
+# those, so a malformed value is refused here (exit 64) rather than printed
+# where the reader would pass over it.
 #
 # Output, on stdout:
 #   === RESULT ===
 #   session=<session>
 #   coordinator=<name>                           (with --dispatcher, resolved)
 #   pr=<url>                                     (one per --pr)
+#   unit=<topic> <done|reopened|dropped> <owner/repo#n>   (one per --unit)
+#   open=<owner/repo#n>                          (one per --open)
+#   worker=<owner/repo#n>                        (one per --worker)
 #   review_round=<json>                          (when the session holds one)
 #   warning=link-failed dispatched_by=<name>     (one per recorded dispatcher)
 #   source_account=<finding id> <decision id> sha256:<digest>
@@ -75,12 +90,17 @@ KOTO="${KOTO_BIN:-koto}"
 KEY="session/link-warning"
 RE_NAME='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 RE_URL='^https://[^[:space:]]+$'
+RE_REF='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*$'
+RE_UNIT='^[A-Za-z0-9][A-Za-z0-9._-]* (done|reopened|dropped) [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*$'
 
 usage() { printf '%s: %s\n' "$PROG" "$1" >&2; exit 64; }
 
 SESSION=""
 DISPATCHER=""
 PRS=()
+UNITS=()
+OPENS=()
+WORKERS=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) [ $# -ge 2 ] || usage "--session needs the worker's session name"
@@ -93,7 +113,16 @@ while [ $# -gt 0 ]; do
         --pr) [ $# -ge 2 ] || usage "--pr needs a pull request URL"
               [[ $2 =~ $RE_URL ]] || usage "--pr takes an https URL, got [$2]"
               PRS+=("$2"); shift 2 ;;
-        *) usage "unknown argument $1; usage: $PROG --session <session> [--dispatcher <session>] [--pr <url>]..." ;;
+        --unit) [ $# -ge 2 ] || usage "--unit needs '<topic> <done|reopened|dropped> <owner/repo#n>'"
+                [[ $2 =~ $RE_UNIT ]] || usage "--unit takes '<topic> <done|reopened|dropped> <owner/repo#n>', got [$2]"
+                UNITS+=("$2"); shift 2 ;;
+        --open) [ $# -ge 2 ] || usage "--open needs <owner/repo#n>"
+                [[ $2 =~ $RE_REF ]] || usage "--open takes <owner/repo#n>, got [$2]"
+                OPENS+=("$2"); shift 2 ;;
+        --worker) [ $# -ge 2 ] || usage "--worker needs <owner/repo#n>"
+                  [[ $2 =~ $RE_REF ]] || usage "--worker takes <owner/repo#n>, got [$2]"
+                  WORKERS+=("$2"); shift 2 ;;
+        *) usage "unknown argument $1; usage: $PROG --session <session> [--dispatcher <session>] [--pr <url>]... [--unit '<topic> <status> <owner/repo#n>']... [--open <owner/repo#n>]... [--worker <owner/repo#n>]..." ;;
     esac
 done
 [ -n "$SESSION" ] || usage "--session is required"
@@ -155,6 +184,9 @@ printf '=== RESULT ===\n'
 printf 'session=%s\n' "$SESSION"
 [ -z "$ADDR" ] || printf 'coordinator=%s\n' "$ADDR"
 for pr in ${PRS[@]+"${PRS[@]}"}; do printf 'pr=%s\n' "$pr"; done
+for u in ${UNITS[@]+"${UNITS[@]}"}; do printf 'unit=%s\n' "$u"; done
+for o in ${OPENS[@]+"${OPENS[@]}"}; do printf 'open=%s\n' "$o"; done
+for w in ${WORKERS[@]+"${WORKERS[@]}"}; do printf 'worker=%s\n' "$w"; done
 [ -z "$ROUND" ] || printf 'review_round=%s\n' "$ROUND"
 [ -z "$WARNINGS" ] || printf '%s\n' "$WARNINGS"
 [ -z "$ACCOUNTS" ] || printf '%s' "$ACCOUNTS"

@@ -2,6 +2,8 @@
 stateDiagram-v2
     direction LR
     [*] --> start
+    align_call --> land : call: recorded
+    align_call --> wait : call: unreadable
     ask_up --> wait : asked: sent
     classify_report --> verify : classification: done, gates.report_pr.exit_code: 0
     classify_report --> wait : classification: done, gates.report_pr.exit_code: 1, vars.ROADMAP_FORM: feature
@@ -48,6 +50,9 @@ stateDiagram-v2
     destroy --> surface : destroyed: incomplete
     destroy --> record : destroyed: handed_over
     destroy --> surface : destroyed: refused
+    director_hold --> rebrief : copied: rework
+    director_hold --> verify : copied: reverify
+    director_hold --> wait : copied: wait
     dispatch --> record : dispatched: sent, gates.holding_recorded.exit_code: 0
     dispatch --> failure : dispatched: failed
     dispatch --> wait : dispatched: paused
@@ -108,6 +113,7 @@ stateDiagram-v2
     land --> failure : gates.land_verdict.exit_code: 84
     land --> surface : gates.land_verdict.exit_code: 85
     land --> rebrief : gates.land_verdict.exit_code: 48
+    land --> align_call : gates.land_verdict.exit_code: 86
     land_merge --> merge_confirm : merge: attempted
     land_merge --> failure : merge: failed
     land_merge --> rebrief : merge: paused
@@ -261,6 +267,7 @@ stateDiagram-v2
     verify_board --> surface : gates.verify_board_verdict.exit_code: 75
     verify_board --> surface : gates.verify_board_verdict.exit_code: 76
     verify_board --> wait : gates.verify_board_verdict.exit_code: 77
+    wait --> director_hold : event: director-hold
     wait --> take_report : event: report
     wait --> take_report : event: progress
     wait --> leg_pick : event: leg

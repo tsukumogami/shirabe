@@ -62,6 +62,15 @@
 #                            <merge|release|close|teardown> <pull request or
 #                            issue link>, access <owner/repo>. The cell is
 #                            worded from the kind; anything else is refused
+#   --called T=HEAD          a director's called head for T's `reserved-step
+#                            merge` need (#1519): needs --session, and T's
+#                            --blocked need naming the pull request as a URL
+#                            or owner/repo#n. `alignment-call.sh --require
+#                            --on` that pull request, run on --session, must
+#                            print `pass HEAD`, or the table is refused. The
+#                            cell reads `merge <link> at HEAD, ...`, and HEAD
+#                            alone is left out of that one row's hash scan:
+#                            the one commit hash the table shows, by kind
 #   --next KEY=TEXT          what's next for a session or queued unit, keyed
 #                            by session name or unit (repeatable); refused
 #                            when it reads as a decision (phrasing-lib.sh)
@@ -127,7 +136,7 @@ PROG=progress-view
 HERE=$(cd "$(dirname "$0")" && pwd)
 usage() { sed -n '/^# Flags/,/^# Exit codes/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 KOTO=${KOTO_BIN:-koto}
-IN=/dev/stdin ORDER='' BLOCKED='{}' NEXT='{}' DISPATCHER='' SESSION=''
+IN=/dev/stdin ORDER='' BLOCKED='{}' NEXT='{}' CALLED='{}' DISPATCHER='' SESSION=''
 pair() { # pair <json-object> <KEY=TEXT>: the object with KEY set to TEXT
     case "$2" in *=*) ;; *) usage ;; esac
     [ -n "${2%%=*}" ] || usage
@@ -138,6 +147,8 @@ while [ $# -gt 0 ]; do
         --merge-order) [ $# -ge 2 ] || usage; ORDER=$2; shift 2 ;;
         --blocked) [ $# -ge 2 ] || usage; BLOCKED=$(pair "$BLOCKED" "$2") || exit 64; shift 2 ;;
         --next) [ $# -ge 2 ] || usage; NEXT=$(pair "$NEXT" "$2") || exit 64; shift 2 ;;
+        --called) [ $# -ge 2 ] || usage; [[ ${2#*=} =~ ^[0-9a-f]{40}$ ]] || usage
+            CALLED=$(pair "$CALLED" "$2") || exit 64; shift 2 ;;
         --dispatcher)
             [ $# -ge 2 ] || usage
             [ "$2" = - ] || [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$ ]] || usage
@@ -206,9 +217,21 @@ while IFS= read -r k; do
         reserved-step) [ $# -eq 3 ] || refuse "$k: reserved-step takes a step and a link"
             case "$2" in merge|release|close|teardown) ;; *) refuse "$k: reserved-step is merge, release, close or teardown" ;; esac
             [[ $3 =~ $RE_LINK ]] || refuse "$k: reserved-step names a pull request or an issue"
-            CELL="$2 $3, reserved for a person" ARG="$2 $3"
+            STEP="$2 $3" ARG="$2 $3"
+            CH=$(jq -r --arg k "$k" '.[$k] // empty' <<< "$CALLED")
+            if [ -n "$CH" ]; then
+                [ "$2" = merge ] || refuse "$k: --called goes with a reserved-step merge"
+                [ -n "$SESSION" ] || refuse "$k: --called needs --session, the run whose call it checks"
+                if [[ $3 =~ ^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)$ ]]; then ON="${BASH_REMATCH[1]}#${BASH_REMATCH[2]}"
+                elif [[ $3 =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*$ ]]; then ON=$3
+                else refuse "$k: --called needs the pull request as a URL or owner/repo#n"; fi
+                RQ=$(bash "$HERE/alignment-call.sh" --session "$SESSION" --require --on "$ON" 2> /dev/null < /dev/null | head -1)
+                [ "$RQ" = "pass $CH" ] || refuse "$k: alignment-call.sh --require on $ON doesn't pass at $CH (${RQ:-no answer})"
+                STEP="$2 $3 at $CH"
+            fi
+            CELL="$STEP, reserved for a person"
             if [ -n "$DISPATCHER" ] && [ "$2" != teardown ]; then
-                if [ "$DISPATCHER" = - ]; then CELL="$2 $3, for the dispatcher"; else CELL="$2 $3, for dispatcher $DISPATCHER"; fi
+                if [ "$DISPATCHER" = - ]; then CELL="$STEP, for the dispatcher"; else CELL="$STEP, for dispatcher $DISPATCHER"; fi
             fi ;;
         access) [ $# -eq 2 ] && [[ $2 =~ $RE_REPO ]] && ! [[ $2 =~ $RE_DOTS ]] || refuse "$k: access takes one owner/repo"
             CELL="access to $2" ARG=$2 ;;
@@ -219,6 +242,8 @@ while IFS= read -r k; do
     WORDED=$(jq -c --arg k "$k" --arg v "$CELL" '. + {($k): $v}' <<< "$WORDED")
 done < <(jq -r 'keys[]' <<< "$BLOCKED")
 BLOCKED=$WORDED
+K=$(jq -r --argjson b "$BLOCKED" '[keys[] | select(in($b) | not)][0] // empty' <<< "$CALLED")
+[ -z "$K" ] || refuse "$K: --called names a session --blocked doesn't"
 while IFS= read -r k; do
     [ -n "$k" ] || continue
     not_a_decision "--next for $k" "$(jq -r --arg k "$k" '.[$k]' <<< "$NEXT")"
@@ -254,7 +279,7 @@ while read -r qi qsub; do
     jq -c --argjson i "$qi" --argjson k "$QF" '.decisions[$i].koto = $k' "$F" > "$T" && cat "$T" > "$F" \
         || refuse "koto's read of decision entry $((qi + 1))'s question could not be attached"
 done <<< "$QREADS"
-OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjson next "$NEXT" --arg disp "$DISPATCHER" --arg dated "$DATED" --argjson stale "$( [ "$STALE" = 1 ] && echo true || echo false)" '
+OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjson called "$CALLED" --argjson next "$NEXT" --arg disp "$DISPATCHER" --arg dated "$DATED" --argjson stale "$( [ "$STALE" = 1 ] && echo true || echo false)" '
     include "state-schema";
     def cell: tostring | gsub("\n"; " ") | gsub("\\|"; "\\|");
     # The dispatcher is an instance name, whose suffix reads like a hash: it
@@ -328,7 +353,7 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
                elif .phase == "held" then "checks passed; merge held by your direction" else "checks passed, ready to merge" end);
               ($next[$w] // "merge \($i + 1) of \($mo | length)"))),
       ($h[] | select(.worker as $w | $bk | index($w) != null) | .worker as $w
-        | row("Blocked on you"; .unit; code($w); (.pull_request | link($w)); "blocked"; $blocked[$w])),
+        | row("Blocked on you"; .unit; code($w); (.pull_request | link($w)); "blocked"; $blocked[$w]; [$called[$w] // empty])),
       # An entry held by a question has no Recommendation: its options are
       # held by koto. The cell gives koto'"'"'s wording when the read brought it
       # (shirabe#2333), else names the question rather than print an empty

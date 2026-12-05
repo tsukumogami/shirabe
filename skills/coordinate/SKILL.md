@@ -122,6 +122,9 @@ holds your role; read its list and the shared one.
 - Send every pull request you author to your reviewer before it merges.
 - Report your lane's worker pull requests to your reviewer by link: ready
   ones in your verify report, every one merged since your last report.
+  Run `render-result.sh` for every report to your director, with `--unit` for
+  each unit finished since the last and `--open` for each open lane pull
+  request, and name your director's standing hold in each until it lifts.
 
 **Director**
 
@@ -130,9 +133,12 @@ holds your role; read its list and the shared one.
 - Read a manager's finished work yourself and send your own reading up,
   never its report passed through.
 - Read for alignment across the pull requests your managers author and the
-  worker pull requests they report. It isn't a correctness review. When two
-  lanes diverge, name the pull requests and the conflict to every manager
-  involved and in your next report.
+  worker pull requests they report. It isn't a correctness review
+  (`references/loop.md`, "A Director's Start"). When two lanes diverge,
+  name the pull requests and the conflict to every manager
+  involved and in your next report. Hold a diverging head until a new head
+  is called, release it as loop.md says, and name each follow-up and each
+  relayed lift in your next report.
 - Decide which of your lanes advance, within your worker budget, and say so.
 - Be the owner funnel: route and verify what reaches the owner. Never block
   on the owner from a turn the owner didn't start. `/shirabe:pending` lists

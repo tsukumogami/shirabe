@@ -17,7 +17,10 @@
 # is refused; each source account the session recorded is one
 # `source_account=<finding id> <decision id> sha256:<digest>` line, and a
 # session with none has no such line; a session that isn't here, a missing --session and a --pr that
-# isn't an https URL are refused with nothing printed.
+# isn't an https URL are refused with nothing printed. A manager's --unit,
+# --open and --worker are one unit=, open= or worker= line each, after the
+# pull requests, and a malformed or missing value is refused (64) with
+# nothing printed; with none of them the block is as before.
 #
 # Needs koto and jq; SKIPs (exit 0) without one, which run-tests.sh --engine
 # turns into a failure.
@@ -183,5 +186,54 @@ result --pr https://github.com/acme/widgets/pull/7
 eq "no --session: usage" "64 " "$RC $OUT"
 result --session task_w1 --pr "acme/widgets#7"
 eq "a --pr that isn't an https URL: usage" "64 " "$RC $OUT"
+
+echo "== a manager's report lines: --unit, --open, --worker =="
+# A manager reporting to its director names each unit it finished, each open
+# lane pull request and each worker pull request it sends up ready; the
+# director's alignment reader reads these lines from the block. A session of
+# its own, with no round and no warning, so the block is only these lines.
+worker task_w5
+result --session task_w5 --unit 'plugin-loader done acme/widgets#12' --unit 'cache-split reopened acme/cache#3'
+eq "--unit: one unit= line each, in order" "=== RESULT ===
+session=task_w5
+unit=plugin-loader done acme/widgets#12
+unit=cache-split reopened acme/cache#3
+=== END RESULT ===" "$OUT"
+eq "  ... exit 0" 0 "$RC"
+result --session task_w5 --open acme/widgets#13 --open acme/cache#4
+eq "--open: one open= line each" "=== RESULT ===
+session=task_w5
+open=acme/widgets#13
+open=acme/cache#4
+=== END RESULT ===" "$OUT"
+result --session task_w5 --worker acme/widgets#14
+eq "--worker: one worker= line" "=== RESULT ===
+session=task_w5
+worker=acme/widgets#14
+=== END RESULT ===" "$OUT"
+result --session task_w5 --pr https://github.com/acme/widgets/pull/7 --worker acme/widgets#14 --open acme/widgets#13 \
+    --unit 'old-thing dropped acme/widgets#11'
+eq "all three with a --pr: pr=, then unit=, open=, worker=" "=== RESULT ===
+session=task_w5
+pr=https://github.com/acme/widgets/pull/7
+unit=old-thing dropped acme/widgets#11
+open=acme/widgets#13
+worker=acme/widgets#14
+=== END RESULT ===" "$OUT"
+for v in 'plugin-loader finished acme/widgets#12' 'plugin-loader acme/widgets#12' '-bad done acme/widgets#12' \
+         'plugin-loader done acme/widgets#0' 'plugin-loader done acme/widgets#12 ' 'plugin-loader done https://github.com/acme/widgets/pull/12'; do
+    result --session task_w5 --unit "$v"
+    eq "a malformed --unit is refused, nothing printed: [$v]" "64 " "$RC $OUT"
+done
+for f in --open --worker; do
+    for v in https://github.com/acme/widgets/pull/13 'acme#13' acme/widgets 'acme/widgets#14x' 'acme/widgets#0'; do
+        result --session task_w5 "$f" "$v"
+        eq "a malformed $f is refused, nothing printed: [$v]" "64 " "$RC $OUT"
+    done
+    result --session task_w5 "$f"
+    eq "$f with no value: usage" "64 " "$RC $OUT"
+done
+result --session task_w5 --unit
+eq "--unit with no value: usage" "64 " "$RC $OUT"
 
 echo; echo "render-result engine: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

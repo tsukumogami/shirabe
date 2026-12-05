@@ -168,6 +168,18 @@ refused "bound: the dispatcher's suffix alone is still a hash elsewhere" "a cell
 bash "$V" --dispatcher abc1234 "$F" > /dev/null 2>&1; [ $? = 64 ] && ok "a hash-shaped dispatcher is a usage error" || bad "a hash-shaped dispatcher is a usage error"
 MO=(--merge-order plugin-sandbox,plugin-manifest)
 eq_ "without --dispatcher: a reserved close is a person's, as before" "close #34, reserved for a person" "$(needcell 'reserved-step close #34')"
+# --called (#1519): the refusals that need no run. A pass, checked against a
+# director's recorded call, is walked in alignment_engine_test.sh.
+CH=0123456789abcdef0123456789abcdef01234567
+refused "--called needs --session" "--called needs --session" \
+    --merge-order plugin-sandbox,plugin-manifest --blocked "plugin-cli=reserved-step merge acme/widgets#14" --called "plugin-cli=$CH" "$F"
+refused "--called goes with a merge" "--called goes with a reserved-step merge" \
+    --merge-order plugin-sandbox,plugin-manifest --blocked "plugin-cli=reserved-step close acme/widgets#14" --called "plugin-cli=$CH" "$F"
+refused "--called names a blocked session" "--called names a session --blocked doesn't" \
+    --merge-order plugin-sandbox,plugin-manifest --called "plugin-cli=$CH" "$F"
+bash "$V" --called "plugin-cli=abc1234" "$F" > /dev/null 2>&1; [ $? = 64 ] && ok "a --called head that isn't 40 hex is a usage error" || bad "a --called head that isn't 40 hex is a usage error"
+refused "without --called a 40-hex head in a cell is still a hash" "a cell holds a commit hash" \
+    --merge-order plugin-sandbox,plugin-manifest --next "plugin-cli=merge at $CH" "$F"
 bash "$V" --dispatcher '../x' "$F" > /dev/null 2>&1; [ $? = 64 ] && ok "a dispatcher that isn't an instance name is a usage error" || bad "a dispatcher that isn't an instance name is a usage error"
 for need in "decide whether to ship" "a product call: which config format" "credential" "credential two words" \
     "reserved-step deploy #12" "reserved-step merge somewhere" "access not-a-repo" "your call on the pin" \

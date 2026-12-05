@@ -807,6 +807,36 @@ lib_report_pr() {
     REPORT_PR=$(printf '%s' "$REPORT_PR" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
 }
 
+# LIB_ARRIVAL_EVENTS: the wait events that tell a unit it has new state to
+# verify: a worker's report, a leg's arrival, and a director's hold or lift
+# message (docs/designs/DESIGN-director-alignment-review.md). Named once, as a
+# coord-log.sh --where alternation; every other event that carries a unit
+# (progress, merged, a quiet tick, a retire) keeps the meaning it has.
+LIB_ARRIVAL_EVENTS='report|leg|director-hold'
+
+# lib_unreported_arrival: did the run's latest arrival (wait evidence whose
+# event is in LIB_ARRIVAL_EVENTS) come after its latest entry into
+# report_facts? A report and a leg pass report_facts on their way to verify;
+# an arrival that carried no report doesn't, so the report_facts capture is an
+# older report's. Returns 0 with ARRIVAL_UNIT set to its `unit` evidence
+# (empty when it named none); 1 when the latest arrival went through
+# report_facts, or there is none. Exits 2 on a failed read.
+lib_unreported_arrival() {
+    local ev ent rc seq
+    ARRIVAL_UNIT=
+    ev=$(bash "$HERE/coord-log.sh" evidence --session "$SESSION" --state wait --where "event=$LIB_ARRIVAL_EVENTS" 2> /dev/null)
+    rc=$?
+    case $rc in 0) ;; 1) return 1 ;; *) lib_die2 "cannot read the session log" ;; esac
+    ent=$(bash "$HERE/coord-log.sh" entry --session "$SESSION" --state report_facts 2> /dev/null)
+    rc=$?
+    case $rc in 0) ;; 1) ent=0 ;; *) lib_die2 "cannot read the session log" ;; esac
+    seq=$(printf '%s' "$ev" | jq -r '.seq') || lib_die2 "the wait evidence is not JSON"
+    [[ $seq =~ ^[0-9]+$ ]] || lib_die2 "the wait evidence has no sequence"
+    [ "$seq" -gt "${ent%% *}" ] || return 1
+    ARRIVAL_UNIT=$(printf '%s' "$ev" | jq -r '.fields.unit // "" | tostring') || lib_die2 "the wait evidence is not JSON"
+    return 0
+}
+
 # lib_in_scope <repo> <holdings-json-file>: is <repo> the host ($REPO) or the
 # Repo of a Holdings row? Compared case-insensitively. The scope a report's
 # pull request must be in.

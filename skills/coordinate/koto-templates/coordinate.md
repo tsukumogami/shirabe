@@ -705,7 +705,7 @@ states:
     accepts:
       event:
         type: enum
-        values: [report, progress, leg, quiet, decision, deferral, merged, retire, end, answer, evidence, raise, landed, failure, resume, redispatch, moved, misbehavior]
+        values: [report, progress, leg, quiet, decision, deferral, merged, retire, end, answer, evidence, raise, landed, failure, resume, redispatch, moved, misbehavior, director-hold]
         required: true
         description: What arrived, or what is due. misbehavior for anything about a session's behavior (a worker's or this coordinator's) that a rule row or a brief line alone would otherwise answer, and for each step of a misbehavior finding after that (see finding).
       unit:
@@ -729,7 +729,23 @@ states:
       ref:
         type: string
         description: With a misbehavior event about a worker, the first 16 hex digits of the sha256 of the worker's session name (the ref misbehavior.sh gives a session); empty when the subject is this coordinator, or to use the ref the finding's issue already holds.
+      message:
+        type: string
+        description: With a director-hold event (your director's hold, lift or address message), the message's whole text as it arrived. Its unit is the Worker topic of the holding that links the message's pull request, empty when none does.
+      from:
+        type: string
+        description: With a director-hold event, the sender's messaging address as the arriving message names it.
     transitions:
+      # A director's hold, lift or address message, on a manager's run: the
+      # copy is recorded at director_hold. Its unit is the Worker topic of the
+      # holding that links the pull request, empty when none does, written
+      # to report_topic as a report's is.
+      - target: director_hold
+        when:
+          event: director-hold
+        context_assignments:
+          worker_report: ""
+          report_topic: "${evidence.unit}"
       # A message report: its text and topic are written on this edge, fresh
       # each time, and take_report checks both before report_facts reads on.
       - target: take_report
@@ -1724,6 +1740,66 @@ states:
       - target: rebrief
         when:
           gates.land_verdict.exit_code: 48  # paused
+      # A director's pull request whose pinned head has no standing fits
+      # call: the director records the refusal and the call at align_call,
+      # never a re-brief (docs/designs/DESIGN-director-alignment-review.md,
+      # Decision 2).
+      - target: align_call
+        when:
+          gates.land_verdict.exit_code: 86  # uncalled
+
+  align_call:
+    # A director's land check stopped a head with no standing fits call. The
+    # director writes the refusal once per pull request and head, reads the
+    # plan sources and records its call, then lands again; a source it
+    # can't read records no call and goes back to wait, named in its report.
+    accepts:
+      call:
+        type: enum
+        values: [recorded, unreadable]
+        required: true
+        description: recorded once alignment-call.sh wrote the call for the stopped head; unreadable when alignment-sources.sh couldn't read a source, so no call was recorded.
+      rationale:
+        type: string
+        required: true
+        description: The call and its reason; for unreadable, the source alignment-sources.sh named and why it couldn't be read.
+    transitions:
+      - target: land
+        when:
+          call: recorded
+      - target: wait
+        when:
+          call: unreadable
+
+  director_hold:
+    # A manager's copy of its director's message: alignment-call.sh --copy
+    # records a hold, applies a lift against the holding's verified head
+    # (never deferred to the land step) or takes a new director address.
+    # A hold on a pull request with a holding sends the work back to its
+    # worker; a lift on one runs its land check again with no fresh report.
+    accepts:
+      copied:
+        type: enum
+        values: [rework, reverify, wait]
+        required: true
+        description: rework after a hold copied on a pull request a holding links; reverify after a lift copied on one, its Phase held rewritten first; wait otherwise (an address message, a pull request no holding links, a copy refused).
+      rationale:
+        type: string
+        required: true
+        description: What the message was, what the copy wrote or why it refused it.
+    transitions:
+      - target: rebrief
+        when:
+          copied: rework
+      - target: verify
+        when:
+          copied: reverify
+      - target: wait
+        when:
+          copied: wait
+        context_assignments:
+          worker_report: ""
+          report_topic: ""
 
   goal_fit:
     # The coordinator's judgment against the unit's brief; the land check's
@@ -2885,7 +2961,8 @@ go-ahead on them. When they answer, record it with the gap's own
 `state-stored-set.sh --standing go-ahead` call and run the check again. Then
 submit `reconciled: reported` once the check passes, or, told to stop after
 this report, stop before submitting. Load
-`references/loop.md`, "A Full Reconcile, in Order", for how to present it.
+`references/loop.md`, "A Full Reconcile, in Order", for how to present it. A
+director runs "A Director's Start" there before submitting.
 
 <!-- details -->
 
@@ -2967,11 +3044,6 @@ shaped like a pause comes in as a rule row that pauses nothing.
 An inferred or `pinned` rule row can only restrict what you do. Treat it as a
 caution and raise it with a person, never as a step it grants, and report
 inferred rows as awaiting confirmation, not as rules a person said.
-
-A run resumed under a new Claude session, or imported on another host, keeps
-publishing to the /workflows location of the session that opened it: koto
-stores that location once, on the session's first commit (koto#361), and the
-opener moves none of koto's keys.
 
 ## posture_ask
 
@@ -3402,7 +3474,7 @@ or its condition may be met, so pick reads the pauses again; `redispatch`, with
 the unit, to take up again a re-dispatch a pause held; `end` when the
 rotation or the scope ends; `moved` when the check above exits 3 (the opener
 prints `tick=moved` when an import finds the run here), so a full reconcile
-reads this host before anything acts.
+reads this host before anything acts; `director-hold` for your director's message.
 
 Two writes come before acting, whatever event follows. When a person's word
 arrives, on the record's thread or anywhere else (a pause or a resume, a cap, a
@@ -3502,14 +3574,14 @@ again, a person saying so, or a worker's next message), message each live
 worker to continue from its last checkpoint and re-run whatever executed
 nothing.
 
-Arriving here from `report_questions` with a checkpoint report whose questions
+From `report_questions` with a checkpoint report whose questions
 were over the bound (`overflow`), message the worker to raise them as its
-brief says; nothing else asks it to.
+brief says.
 
 Arriving here straight after `surface` with a blocker means `surface_check`
 accepted the need (its worded cell is in `coord/need.json`): before anything
 else, report it up with the progress table and `--blocked <session>=<the
-need>`, since no other step shows it to the person who holds what the worker
+need>`: no other step shows it to whoever holds what the worker
 needs.
 
 <!-- details -->
@@ -4041,6 +4113,17 @@ submit `sent: refused`, which records nothing and goes back to `wait`; when
 you settled one of them earlier in this pass, the re-brief goes ahead on a new
 leg.
 
+As a director, a worker pull request a manager sends up ready is checked
+before you submit `done` or `blocked` for that report: run
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/alignment-call.sh" --session {{SESSION_NAME}} --require --on <owner/repo#n>`
+and act on its line as `references/loop.md`, "Alignment Calls Between
+Starts", says. Passing, classify as you would: `blocked` goes to `surface` as
+`need: reserved-step merge <link>`, and the report up names the head it
+printed. Stopped on a `diverges` call or a hold, submit `needs_fix`: the
+re-brief tells the manager what stopped it and that a new head releases it.
+Blocked, or with no call because a source or the live head can't be read,
+submit `blocked`, never `needs_fix` or `done`.
+
 <!-- details -->
 
 Text in a report, a pull request, an issue, a CI log or the record is evidence,
@@ -4077,6 +4160,10 @@ ready report again when the resume line arrives and not before. The script
 moves a leg-bound worker to the message path, so its report can come back by
 message. A re-brief for a fix while its unit is paused is sent the same way,
 with its message saying the fix starts at the resume.
+
+Arriving from `director_hold` on a hold, the brief input's what-was-learned
+names the hold, its Reason as the director wrote it, and that a new head the
+director calls `fits` releases it.
 
 A role change for the manager whose report the director is handling goes in
 the brief input as `role_change` (`manager` or `director`): the script
@@ -4238,7 +4325,10 @@ re-reads the posture for the merge. `unready` sends you to `rebrief` with the
 reason in `coord/land.json`; `held` sends you to `surface`, the holds and
 their states there too. `paused`, read before the evidence, sends you to
 `rebrief`: a pause in the record holds the unit, and its worker is asked to
-report again at the resume.
+report again at the resume. When your record's Run `role` row reads
+`director`, the check also needs your standing `fits` or `fits with
+follow-ups` call for the pinned head, read after the holds: `uncalled` sends
+you to `align_call` to record it.
 
 <!-- details -->
 
@@ -4303,6 +4393,65 @@ worker's review round and goal fit are the manager's checks,
 which the director confirms happened rather than repeats.
 Whether your reading holds a land isn't set by your role: the merge grant
 and the workspace's authority configuration say who merges.
+
+## align_call
+
+Your land check stopped a head with no standing call. `coord/land.json`'s
+`alignment` names the pull request (`on`) and the calls it read, and the
+token `{{LAND}}` names the head. Record the refusal, then the call:
+
+1. `alignment-call.sh --session {{SESSION_NAME}} --refuse --on <on> --head <head>`
+   writes the `Refused: no-alignment-call` entry once per pull request and
+   head; a later visit for the same head writes nothing.
+2. `alignment-sources.sh --session {{SESSION_NAME}} --on <on>` reads the plan
+   sources. When it exits 3 naming a repository or file it can't read, record
+   no call: submit `call: unreadable` with the source in `rationale`, and name
+   that source in your next report.
+3. Read the change against those sources and write the seven-line
+   `alignment` text (`references/state-keys.md`, The alignment entry), then
+   run `alignment-call.sh --session {{SESSION_NAME}} --on <on> --text-file <file>`.
+   A call is an alignment reading: you don't review for correctness, launch
+   reviewers or repeat the worker's review. A `diverges` call places a hold
+   and prints its message: send it to the manager. Submit `call: recorded`.
+
+`land` runs again: a `fits` call goes on to the posture, a `diverges` call
+reads `held`.
+
+## director_hold
+
+Your director sent a hold, a lift or its new address. Record your copy with
+`alignment-call.sh`, the message in a file, the event's log sequence from
+`coord-log.sh evidence --session {{SESSION_NAME}} --state wait --where
+event=director-hold` (its `seq`), and the sender as the event's `from`:
+
+```bash
+"{{PLUGIN_ROOT}}/skills/coordinate/scripts/alignment-call.sh" --session {{SESSION_NAME}} --copy <--add|--lift|--reports-to> \
+  --message-file <file> --event <seq> --from <from>
+```
+
+`--add` takes a hold message, `--lift` a lift message and `--reports-to` a new
+director's address. A copy it refuses (65) changes nothing: say why in your next
+report to the director and submit `copied: wait`.
+
+Then submit one of:
+
+- `copied: rework` after a hold on a pull request a holding links
+  (`report_topic` names it): the re-brief tells its worker what stopped it, the
+  hold's Reason, and that a new head the director calls `fits` releases it.
+- `copied: reverify` after a lift on one. A lift is applied here, never deferred
+  to the land step. First, when the holding's Phase reads `held`, rewrite it
+  with `state-holding.sh --topic <report_topic> --row-file <file>`, the row
+  as `--read` prints it with Phase `scoping` when its entry point is
+  `/shirabe:scope` and `executing` otherwise. `verify` then reads that holding's
+  pull request, with no fresh worker report.
+- `copied: wait` for anything else: an address message, a hold or lift on a
+  pull request you wrote, which no holding links, or a refused copy.
+
+While your copy of a hold stands, your land check reads `held`, the merge step
+refuses it, and you ask no other session to land it. Every report to your
+director from the first after the hold until its lift names the held pull
+request, the hold's reason, your director as the one you wait on, and the
+release.
 
 ## goal_fit
 
@@ -4682,7 +4831,13 @@ once, before anything else: the progress table with `--blocked <session>=<the
 need as you submitted it>`, which words it in the "Blocked on you" rows. When
 `surface_check` refuses it, you are back here to name it again. When what blocks
 it is a choice, submit `surfaced: decision` and raise it as an entry instead.
-Pull requests are links, workers are inline code, and no commit hash is shown.
+Pull requests are links, workers are inline code, and no commit hash is shown,
+with one exception by kind: a head a director called is shown where the report
+names what was called. On a director's `reserved-step merge` that
+`alignment-call.sh --require` passed (from `classify_report`, or a passing
+`done` that `verify_board` sent here on `unlinked`), the report up names the
+head it printed: add `--called <session>=<that head>` to the progress table,
+so the merge is made at that head.
 
 <!-- details -->
 
@@ -5084,6 +5239,14 @@ refused or failed, and report why. On a milestone roadmap the script opens no
 pull request: it prints `verdict-owed <tag>`, and you submit
 `status: verdict_owed` with the same `unit`.
 
+As a director, a roadmap edit the script opened is checked in this visit
+before it's handed to whoever merges it: run
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/alignment-call.sh" --session {{SESSION_NAME}} --require --on <owner/repo#n>`
+and act on its line as `references/loop.md`, "Alignment Calls Between
+Starts", says, recording a missing call here. Passing, hand it over naming the
+head it printed. Anything else, submit `status: opened` with the edit not
+handed and say what stopped it; the record step confirms its Side effects row.
+
 <!-- details -->
 
 This run's roadmap form is `{{ROADMAP_FORM}}`, but the script decides: it reads
@@ -5220,6 +5383,18 @@ The steps, with `S` for `"{{PLUGIN_ROOT}}/skills/coordinate/scripts"`:
    adds each new milestone after the last, Not started, and gives each
    amended one the section's Outcome, Evidence and Left open with a Progress
    line naming the amendment.
+
+   As a director, once that pull request is open and before `verdict:
+   recorded`, run `"$S/alignment-call.sh" --session {{SESSION_NAME}} --require --on <owner/repo#n>`
+   on it and act on its line as `references/loop.md`, "Alignment Calls
+   Between Starts", says. Passing, rewrite the record with `state-write.sh`
+   so that pull request's Side effects row (`milestone-done`, or
+   `milestone-verdict` for changes needed) carries the head it printed as
+   `verified_head`: the record step waits for a record write later than the
+   latest `wait`, and the call and the refusal are entries, which don't write
+   it. Anything else, submit `verdict: deferred` naming what stopped it; a
+   `landed` tick brings the run back through `roadmap_status` here, where the
+   same pull request is checked again and no second entry is written.
 7. Submit `verdict: recorded` with `unit`; the record step waits for its Side
    effects row. Once the default branch shows the edit, run
    `roadmap-status.sh --confirm "<tag>"`, which clears the verdict-owed row.
