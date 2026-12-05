@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   The person who runs a fleet of agent sessions, arranged as a top coordinator,
   managers and workers across more than one machine, cannot list from any one
@@ -20,7 +20,7 @@ upstream: docs/briefs/BRIEF-fleet-pending-scope.md
 
 ## Status
 
-Accepted
+In Progress
 
 ## Problem Statement
 
