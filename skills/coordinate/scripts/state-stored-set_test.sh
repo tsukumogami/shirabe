@@ -986,7 +986,9 @@ eq "--rules --counts counts each decision row in the class --rules gives it" \
     "$? $(tr '\n' '|' < "$T/cited-counts.out" | sed 's/|$//')"
 : > "$KOTO_STORE/calls"
 H=$(bash "$RH" "${RM[@]}" 2>"$T/err")
-eq "the handover reads the cited decisions as --rules does, once each" 7 "$(grep -c '^decisions show' "$KOTO_STORE/calls")"
+# Reads only: shirabe question pending, which the handover runs, first asks
+# `decisions show --help` whether this koto takes the read-deadline flag.
+eq "the handover reads the cited decisions as --rules does, once each" 7 "$(grep -c '^decisions show [^-]' "$KOTO_STORE/calls")"
 eq "  ... and lists the inferred rows awaiting confirmation, the superseded row and the asserted one, each with its reversal" \
     "awaiting-confirmation:s1,s3,s6,s9 superseded:s7=verified asserted-reversal:s8=asserted authorized-by:" \
     "$(printf '%s' "$H" | jq -r '[.rule_lists[] | "\(.list):\([.rows[] | .standing + (if .reversal then "=\(.reversal.standing)" else "" end)] | join(","))"] | join(" ")')"

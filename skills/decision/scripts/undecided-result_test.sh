@@ -47,7 +47,7 @@
 #   caller's own session, `<caller>-licence`, which nothing dispatched, so the
 #   question goes to person:owner. scripts/cases/decision-handoff.sh passes it.
 #   shirabe from SHIRABE_BIN, else the tree's target/release/shirabe, else
-#   PATH; it must have `question attempt`. koto 0.42.0 or later on PATH; jq.
+#   PATH; it must have `question attempt`. koto 0.48.0 or later on PATH; jq.
 #
 # Exit codes:
 #   0 -- all cases pass

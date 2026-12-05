@@ -23,8 +23,8 @@
 #   a decision question without an attempt is refused; with one, it is
 #     raised to person:owner from a session nothing dispatched and to the
 #     dispatcher from a dispatched one, and its packet is koto's
-#   pending lists the dispatched session's question at the dispatcher and the
-#     owner's questions, each once, and writes nothing
+#   pending lists the dispatched session's question once at the dispatcher, not
+#     solo's (another tree, which solo lists itself), and writes nothing
 #   render prints the same bytes from another directory under env -i, and its
 #     header is koto's prompt_header; a question renders the same bytes after
 #     the session that raised it reached its terminal state
@@ -41,7 +41,7 @@
 #   a twenty-first question for the owner is refused by koto
 #
 # Usage: bash scripts/question-commands_test.sh
-#   shirabe from SHIRABE_BIN, or PATH; koto 0.42.0 or later on PATH; jq.
+#   shirabe from SHIRABE_BIN, or PATH; a koto on PATH with the combined read, which shipped in 0.48.0; jq.
 #
 # Exit codes:
 #   0 -- all cases pass
@@ -228,10 +228,14 @@ RC=$?
 after=$(koto decisions list manager 2>/dev/null | cksum)
 n_worker=$(jq --arg q "$Q_WORKER" '[.questions[], .held[] | select(.identity == $q)] | length' "$T/pending.out" 2>/dev/null)
 n_solo=$(jq --arg q "$Q_SOLO" '[.questions[], .held[] | select(.identity == $q)] | length' "$T/pending.out" 2>/dev/null)
-if [ "$RC" -eq 0 ] && [ "$n_worker" = 1 ] && [ "$n_solo" = 1 ]; then
-    pass "pending at the dispatcher lists the worker's question and the owner's, each once"
+"$SHIRABE" question pending --in solo >"$T/pending-solo.out" 2>>"$T/pending.err"
+n_own=$(jq --arg q "$Q_SOLO" '[.questions[], .held[] | select(.identity == $q)] | length' "$T/pending-solo.out" 2>/dev/null)
+# koto's combined read lists one session's tree: solo is another tree, so
+# the dispatcher doesn't list solo's question, and solo lists it itself.
+if [ "$RC" -eq 0 ] && [ "$n_worker" = 1 ] && [ "$n_solo" = 0 ] && [ "$n_own" = 1 ]; then
+    pass "pending at the dispatcher lists the worker's question once and not solo's, which solo lists"
 else
-    fail "pending exited $RC, worker $n_worker, solo $n_solo: $(cat "$T/pending.out" "$T/pending.err")"
+    fail "pending exited $RC, worker $n_worker, solo at manager $n_solo, solo at solo $n_own: $(cat "$T/pending.out" "$T/pending-solo.out" "$T/pending.err")"
 fi
 if [ "$before" = "$after" ]; then
     pass "pending recorded nothing in the session it read from"

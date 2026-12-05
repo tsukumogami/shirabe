@@ -19,7 +19,7 @@ use super::Failure;
 /// shirabe's koto minimum, as the binary holds it. Its one definition is
 /// `FLOOR` in scripts/assert-koto-floor.sh; scripts/koto-minimum-consistency_test.sh
 /// fails when this copy disagrees.
-pub const KOTO_MINIMUM: &str = "0.42.0";
+pub const KOTO_MINIMUM: &str = "0.48.0";
 
 /// A version's MAJOR.MINOR.PATCH, and whether a pre-release suffix
 /// (`-rc1`) follows it.
@@ -91,6 +91,83 @@ pub fn check_version() -> Result<(), Failure> {
 
 /// The koto version `check_version` read, once it met the minimum.
 static INSTALLED: OnceLock<([u64; 3], bool)> = OnceLock::new();
+
+/// The first koto release whose `decisions open --person <handle> --at
+/// <position> --format v1` walks the fleet tree: the combined read that
+/// `pending` and `render --person owner` list a session's scope from. Held
+/// apart from [`KOTO_MINIMUM`], which every `shirabe question` command needs,
+/// so only the two listings refuse an older koto.
+pub const FLEET_READ_MINIMUM: &str = "0.48.0";
+
+/// Refuse a koto older than [`FLEET_READ_MINIMUM`], naming the version the
+/// listing needs. Runs after [`check_version`], whose reading it uses; it
+/// makes no koto call of its own, so a refused listing makes no `decisions
+/// open` call either.
+pub fn check_fleet_read(command: &str) -> Result<(), Failure> {
+    let need = parse_version(FLEET_READ_MINIMUM)
+        .expect("FLEET_READ_MINIMUM is MAJOR.MINOR.PATCH")
+        .0;
+    match INSTALLED.get() {
+        Some(&have) if meets(have, need) => Ok(()),
+        Some(&(v, pre)) => Err(Failure::koto_missing(format!(
+            "koto {}.{}.{}{} is installed; shirabe question {command} lists a session's scope from koto's combined read (koto decisions open --person --at --format v1) and needs koto {FLEET_READ_MINIMUM} or later",
+            v[0],
+            v[1],
+            v[2],
+            if pre { " (a pre-release)" } else { "" }
+        ))),
+        None => Err(Failure::koto_missing(format!(
+            "koto's version was not read; shirabe question {command} needs koto {FLEET_READ_MINIMUM} or later"
+        ))),
+    }
+}
+
+/// How long the combined read may run. koto bounds the read itself at 20
+/// seconds and names whatever it didn't reach in `unread`, exiting 0, so
+/// shirabe waits past koto's own bound rather than cutting it short at
+/// [`CALL_TIMEOUT`]. A read still running after this is stopped and fails
+/// the listing.
+pub const FLEET_READ_TIMEOUT: Duration = Duration::from_secs(25);
+
+/// koto's combined read, `decisions open --person <person> --at <position>
+/// --format v1`: the open questions in the position's tree across machines,
+/// with every part it couldn't read. Held to [`FLEET_READ_TIMEOUT`] rather
+/// than [`CALL_TIMEOUT`], and never given the read-deadline flag, since koto
+/// keeps its own deadlines for this read.
+pub fn fleet_read(person: &str, position: &str) -> Result<Value, Refused> {
+    let person_arg = format!("--person={person}");
+    let at_arg = format!("--at={position}");
+    let args = [
+        "decisions",
+        "open",
+        person_arg.as_str(),
+        at_arg.as_str(),
+        "--format=v1",
+    ];
+    let out = exec_for(&args, FLEET_READ_TIMEOUT).map_err(|e| not_run(&args, e))?;
+    if !out.ok {
+        return Err(refusal(&args, &out));
+    }
+    let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| Refused {
+        code: "koto_output".into(),
+        field: None,
+        check: None,
+        error: format!("{} printed something that is not JSON", command_line(&args)),
+    })?;
+    if !v.get("items").is_some_and(Value::is_array) || !v.get("unread").is_some_and(Value::is_array)
+    {
+        return Err(Refused {
+            code: "koto_output".into(),
+            field: None,
+            check: None,
+            error: format!(
+                "{} printed no `items` and `unread` lists; this koto doesn't give the combined read",
+                command_line(&args)
+            ),
+        });
+    }
+    Ok(v)
+}
 
 /// The longest any one koto call may take. koto's calls here are local reads
 /// and small writes, so a call still running after this is blocked, most
@@ -347,7 +424,7 @@ fn timed_out(args: &[&str], bound: Duration) -> Refused {
         format!(
             "`{}` did not finish within {} seconds and was stopped (koto may be waiting on a store lock); nothing further was written",
             command_line(args),
-            CALL_TIMEOUT.as_secs()
+            bound.as_secs()
         )
     } else {
         format!(

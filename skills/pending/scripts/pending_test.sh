@@ -15,10 +15,14 @@
 # up and not UUID-shaped.
 #
 # Cases:
-#   listing: `shirabe question pending` in worker, manager, director, solo
-#     and bare prints qw and qs once each; qm in the first three only; each
-#     element says whether it comes from below; the listing writes nothing
-#     (decisions, state and anchors unchanged); two runs match apart from ages
+#   listing: `shirabe question pending` reads koto's combined read of each
+#     session's tree: qw once in worker, manager and director, qs once in solo
+#     and nowhere else (another tree), qm in manager and director (it waits on
+#     manager, above worker's tree); bare, with no session, fails naming
+#     --in; each element says whether it comes from below and carries its
+#     machine, waiting_on and raised_by, and the groups come owner, passed_up,
+#     below; the listing writes nothing (decisions, state and anchors
+#     unchanged); two runs match apart from ages
 #   settle or pass up: manager settles one question addressed to it and
 #     passes another up after an undecided attempt; a pass-up with no attempt
 #     is refused
@@ -282,14 +286,30 @@ for s in worker manager director solo bare; do
         q pending --in "$s" >"$T/p-$s.out" 2>"$T/p.err"
     fi
     rc=$?
+    if [ "$s" = bare ]; then
+        if [ "$rc" -eq 0 ] || ! grep -q -- '--in' "$T/p.err"; then
+            fail "pending in bare: exit $rc, want a failure naming --in: $(cat "$T/p.out" "$T/p.err")"
+            list_ok=0
+        fi
+        continue
+    fi
     nw=$(in_list "$T/p-$s.out" "$QW") ns=$(in_list "$T/p-$s.out" "$QS") nm=$(in_list "$T/p-$s.out" "$QM")
-    case "$s" in worker|manager|director) want_m=1 ;; *) want_m=0 ;; esac
-    if [ "$rc" -ne 0 ] || [ "$nw" != 1 ] || [ "$ns" != 1 ] || [ "$nm" != "$want_m" ]; then
-        fail "pending in $s: exit $rc, qw $nw, qs $ns, qm $nm (want $want_m): $(cat "$T/p.err")"
+    case "$s" in worker|manager|director) want_w=1 want_s=0 ;; *) want_w=0 want_s=1 ;; esac
+    case "$s" in manager|director) want_m=1 ;; *) want_m=0 ;; esac
+    if [ "$rc" -ne 0 ] || [ "$nw" != "$want_w" ] || [ "$ns" != "$want_s" ] || [ "$nm" != "$want_m" ]; then
+        fail "pending in $s: exit $rc, qw $nw (want $want_w), qs $ns (want $want_s), qm $nm (want $want_m): $(cat "$T/p.err")"
         list_ok=0
     fi
 done
-[ "$list_ok" = 1 ] && pass "qw and qs listed once in each of the five sessions, qm only in worker, manager and director"
+[ "$list_ok" = 1 ] && pass "each session lists its own tree: qw in worker, manager and director, qs in solo only, qm in manager and director; bare fails naming --in"
+if jq -e '[.groups[].name] == ["owner", "passed_up", "below"] and all(.groups[]; has("empty") and has("items"))' "$T/p-director.out" >/dev/null \
+    && [ "$(jq -r --arg q "$QM" '.groups[] | select(.items | index($q) != null) | .name' "$T/p-manager.out")" = passed_up ] \
+    && [ "$(jq -r --arg q "$QW" '.groups[] | select(.items | index($q) != null) | .name' "$T/p-director.out")" = owner ] \
+    && jq -e --arg q "$QW" '.questions[] | select(.identity == $q) | (.machine | type) == "string" and .waiting_on == "person:owner" and .raised_by != null and (.untrusted | index("question") != null)' "$T/p-director.out" >/dev/null; then
+    pass "groups come owner, passed_up, below; qm is passed up to manager, qw waits on the owner with its machine, raiser and untrusted fields"
+else
+    fail "groups: $(jq -c '{groups, q: [.questions[] | {identity, machine, waiting_on, raised_by}]}' "$T/p-manager.out")"
+fi
 if [ "$(jq -r --arg q "$QW" '.questions[] | select(.identity == $q) | .below' "$T/p-manager.out")" = true ] \
     && [ "$(jq -r --arg q "$QW" '.questions[] | select(.identity == $q) | .below' "$T/p-worker.out")" = false ] \
     && [ "$(jq -r --arg q "$QW" '.questions[] | select(.identity == $q) | [.age_seconds, .addressee, .session, .label, .waiting, .standing] | map(. != null) | all' "$T/p-director.out")" = true ]; then
@@ -297,11 +317,11 @@ if [ "$(jq -r --arg q "$QW" '.questions[] | select(.identity == $q) | .below' "$
 else
     fail "element fields: $(jq -c --arg q "$QW" '.questions[] | select(.identity == $q)' "$T/p-manager.out")"
 fi
-if jq -e '.in == null and (.provisional == []) and (.unseen == [])' "$T/p-bare.out" >/dev/null \
-    && jq -e 'has("needs") and has("held") and has("provisional") and has("unseen") and has("incomplete")' "$T/p-director.out" >/dev/null; then
-    pass "every section is printed, empty when there is nothing; bare reads from no position"
+if jq -e '.at == "solo" and (.provisional == []) and (.unseen == []) and (.settled_on_intent == []) and (.tree_unread == [])' "$T/p-solo.out" >/dev/null \
+    && jq -e 'has("needs") and has("held") and has("provisional") and has("unseen") and has("incomplete") and has("settled_on_intent")' "$T/p-director.out" >/dev/null; then
+    pass "every section is printed, empty when there is nothing, read at the session's position"
 else
-    fail "sections: $(jq -c 'del(.questions)' "$T/p-bare.out")"
+    fail "sections: $(jq -c 'del(.questions)' "$T/p-solo.out")"
 fi
 q pending --in director >"$T/p2.out" 2>>"$T/stderr.log"
 AFTER=$(snapshot)
@@ -392,7 +412,8 @@ fi
 # --- four, then two, then the held seventh -------------------------------------
 if want four-then-two; then
 
-for n in 3 4 5 6; do
+# Five here and qs make six in solo's tree (qw waits in worker's, another tree).
+for n in 2 3 4 5 6; do
     raise solo "solo store $n" "Which store should runner $n use?"
     [ "$RC" -eq 0 ] || { fail "raise q$n: $(cat "$T/raise.out")"; finish; }
     eval "Q$n=\$RID"
@@ -400,9 +421,9 @@ done
 raise solo "solo store 7" "Which store should runner 7 use, after runner 3?" "$Q3"
 Q7=$RID
 [ "$RC" -eq 0 ] || fail "raise q7 behind q3: $(cat "$T/raise.out")"
-q render --person owner >"$T/r6.out" 2>"$T/r6.err"
+q render --person owner --in solo >"$T/r6.out" 2>"$T/r6.err"
 RC=$?
-q pending >"$T/pp.out" 2>>"$T/stderr.log"
+q pending --in solo >"$T/pp.out" 2>>"$T/stderr.log"
 ORDER=$(jq -c '[.questions[] | select(.held | not) | .identity]' "$T/pp.out")
 GOT=$(jq -c '[.prompts[].identities[]]' "$T/r6.out" 2>>"$T/stderr.log")
 SIZES=$(jq -c '[.prompts[].questions | length]' "$T/r6.out" 2>>"$T/stderr.log")
@@ -413,7 +434,7 @@ else
     fail "render --person owner: exit $RC, sizes $SIZES, got $GOT, pending order $ORDER, held $(jq -c .held "$T/r6.out" 2>>"$T/stderr.log"): $(cat "$T/r6.err")"
 fi
 answer_in "$Q3" manager SQLite
-q render --person owner >"$T/r7.out" 2>>"$T/stderr.log"
+q render --person owner --in solo >"$T/r7.out" 2>>"$T/stderr.log"
 if [ "$RC" -eq 0 ] && jq -e --arg q "$Q7" '[.prompts[].identities[]] | index($q) != null' "$T/r7.out" >/dev/null \
     && [ "$(jq -c '.held' "$T/r7.out")" = "[]" ]; then
     pass "the held seventh is presented once the question it depends on is answered"
@@ -606,8 +627,10 @@ q pass-up "$QE" --in manager --ground changes-scope --attempt "$A" >"$T/pu.out" 
 q pending --in director >"$T/pd.out" 2>>"$T/stderr.log"
 WAITS=$(jq -r --arg q "$QE" '.questions[] | select(.identity == $q) | .addressee' "$T/pd.out")
 q render --person owner --in worker >"$T/rw.out" 2>"$T/rw.err"
-if [ "$WAITS" = session:director ] && jq -e --arg q "$QE" '[.prompts[].identities[]] | index($q) != null' "$T/rw.out" >/dev/null; then
-    pass "render --person owner --in worker presents qe, which waits on director"
+# koto's combined read covers worker's own tree, and director sits above it,
+# so worker's render doesn't present qe; it is answered by identity below.
+if [ "$WAITS" = session:director ] && jq -e --arg q "$QE" '[.prompts[].identities[]] | index($q) == null' "$T/rw.out" >/dev/null; then
+    pass "qe waits on director, above worker's tree, so render --person owner --in worker doesn't present it"
 else
     fail "qe at worker: waits on [$WAITS]: $(cat "$T/pu.out" "$T/pu.err" "$T/rw.out" "$T/rw.err")"
 fi
@@ -625,9 +648,9 @@ A=$(attempt manager "pass the retry question up" "worker:$QF_ID")
 q pass-up "$QF" --in manager --ground changes-scope --attempt "$A" >"$T/pu.out" 2>"$T/pu.err"
 q render --person owner --in manager >"$T/rm.out" 2>"$T/rm.err"
 answer_in "$QF" "" SQLite
-if jq -e --arg q "$QF" '[.prompts[].identities[]] | index($q) != null' "$T/rm.out" >/dev/null \
+if jq -e --arg q "$QF" '[.prompts[].identities[]] | index($q) == null' "$T/rm.out" >/dev/null \
     && recorded_here && answered_everywhere "$QF" worker "$QF_ID" "director"; then
-    pass "a person at manager answers qf, which it passed up to director: presented, verified, closed everywhere, unseen in director"
+    pass "a person at manager answers qf, which it passed up to director (above its tree, so not presented): verified, closed everywhere, unseen in director"
 else
     fail "qf answered at manager: exit $RC:$AE_WHY $(cat "$T/pu.err" "$T/rm.err" "$T/a.out" "$T/a.err")"
 fi

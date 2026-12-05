@@ -55,6 +55,9 @@
 # (`<session>/<decision id>`, state-schema.jq's re_identity, standing as a
 # word of its own, so a link to a CI run is not one) opens nothing. Every line
 # left out that way is counted: the verdict ends `dropped:<n>` when n > 0.
+# A part of the session's tree koto couldn't read (another machine that
+# didn't answer, say) is unknown, never zero: stderr names each part, and the
+# verdict ends `unknown:<machine>[/<machine>]`.
 # A withdrawal whose question line is an identity that an entry here holds
 # carries that identity, and reaches that entry whatever its source.
 #
@@ -64,7 +67,8 @@
 # options for a question held by identity. The source has no stamp;
 # state-decision.sh --open-from-report adds it.
 #
-# Verdicts (sealed to this visit; each may end `dropped:<n>`, see above):
+# Verdicts (sealed to this visit; each may end `dropped:<n>` and then
+# `unknown:<machines>`, see above):
 #   questions <count> keyseal:<seq>:<sha256>   the list is in coord/questions.json,
 #       stored with coord-log.sh seal --file --key; keyseal is that key's seal,
 #       carried in the engine-written capture so a reader can check the key
@@ -115,9 +119,12 @@ rs_once_begin "$T/once" "holdings decisions" || lib_die2 "cannot make a temporar
 # in every verdict as `dropped:<n>` when there are any, so no line goes
 # unaccounted for.
 DROPPED=0
+# UNKNOWN: the machines whose part of this session's tree koto couldn't read.
+UNKNOWN=
 verdict() {
     local t=$1
     [ "$DROPPED" -gt 0 ] && t="$t dropped:$DROPPED"
+    [ -n "$UNKNOWN" ] && t="$t unknown:$UNKNOWN"
     bash "$HERE/coord-log.sh" seal --session "$SESSION" --state report_questions --token "$t" || lib_die2 "cannot seal the verdict"
     exit 0
 }
@@ -169,9 +176,11 @@ fi
 printf '%s' "$SECTION" > "$T/section.json" || lib_die2 "cannot write the Decisions section"
 
 # --- questions held by identity -----------------------------------------------------------
-# The questions koto lists as open and addressed to this session
-# (koto decisions open --at <session>) whose raiser is the reporting worker:
-# its session is the topic or `<skill>-<topic>` (scripts/skill-session.sh's
+# The questions koto lists as open and waiting on this session, from its
+# walk-backed read of this session's tree across machines (koto decisions open
+# --person owner --at <session> --format v1, items whose waiting_on is
+# session:<session>), whose raiser is the reporting worker: its session
+# (raised_by) is the topic or `<skill>-<topic>` (scripts/skill-session.sh's
 # naming, the skill read from the holding's entry point), or, for a nested
 # coordinator's holding, the latest pass-up of it was recorded by a
 # coordinator session for the topic (`coordinate-...-<topic>-<stamp>`, read
@@ -186,11 +195,25 @@ koto_json() { # koto_json <file> <args...>: a failed koto read stops the run
     local f=$1; shift
     "$KOTO" "$@" > "$f" 2> "$T/koto.err" || { lib_scrub < "$T/koto.err" >&2; echo >&2; lib_die2 "cannot read koto ($1 $2)"; }
 }
-koto_json "$T/open.json" decisions open --at "$SESSION"
-jq -r --arg s "$SESSION" --arg w1 "$TOPIC" --arg w2 "$SKILL-$TOPIC" '[(.questions // [])[]
-    | select(.addressee.kind == "session" and .addressee.name == $s)
-    | [.identity, (if .session == $w1 or .session == $w2 then "raised" else "other" end)]]
+koto_json "$T/open.json" decisions open --person owner --at "$SESSION" --format v1
+jq -e '(.items | type) == "array" and (.unread | type) == "array"' "$T/open.json" > /dev/null \
+    || lib_die2 "koto's open questions carry no items and unread lists; this koto doesn't give the combined read"
+jq -r --arg s "$SESSION" --arg w1 "$TOPIC" --arg w2 "$SKILL-$TOPIC" '[.items[]
+    | select(.waiting_on == "session:\($s)")
+    | [.identity, (if .raised_by == $w1 or .raised_by == $w2 then "raised" else "other" end)]]
     | unique_by(.[0]) | .[] | @tsv' "$T/open.json" > "$T/open.tsv" || lib_die2 "koto's open questions are not JSON"
+# A part of this session's tree koto couldn't read: what is open there is
+# unknown for its machine, never none. Each part is named on stderr, and every
+# verdict ends `unknown:<machine>[/<machine>]` (labels reduced to name
+# characters), as it ends `dropped:<n>`.
+jq -r '.unread[] | "\(.machine // "machine not known")\t\(.part // "")\t\(.reason // "")"' "$T/open.json" > "$T/unread.tsv" \
+    || lib_die2 "koto's unread parts are not JSON"
+UNKNOWN=
+while IFS=$'\t' read -r um upart ureason; do
+    printf '%s: questions under %s on machine %s are unknown, not none: %s: %s\n' "$PROG" "$SESSION" "$um" "$upart" "$ureason" | lib_scrub >&2
+    um=$(printf '%s' "$um" | tr -c 'A-Za-z0-9._-' '-')
+    case "/$UNKNOWN/" in *"/$um/"*) ;; *) UNKNOWN=${UNKNOWN:+$UNKNOWN/}$um ;; esac
+done < "$T/unread.tsv"
 : > "$T/kitems"
 if [ -s "$T/open.tsv" ]; then
     [ "$HOLDING" = 1 ] || { SECTION=$(bash "$HERE/state-decision.sh" --session "$SESSION" --list) || lib_die2 "cannot read the Decisions section"
