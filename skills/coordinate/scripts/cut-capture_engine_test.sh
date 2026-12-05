@@ -1112,13 +1112,30 @@ EOF
     chmod 0755 "$1/jq"
 }
 # none_alive <dir>: no process slow_jq recorded in <dir> is still running.
+# A zombie (state Z) is not running: it was killed and only waits for its
+# parent, or init, to reap it, and a check made the moment the group kill
+# lands can see it before that.
 none_alive() {
     local p
     while read -r p; do
         [ -n "$p" ] || continue
-        kill -0 "$p" 2>/dev/null && return 1
+        kill -0 "$p" 2>/dev/null || continue
+        case $(ps -o stat= -p "$p" 2>/dev/null) in Z*) continue ;; esac
+        return 1
     done <"$1/pids"
     return 0
+}
+# pids_detail <dir>: why none_alive or an empty pids file failed: "never
+# started" when slow_jq recorded no pid, else each pid with its state and
+# parent, or "gone" once it has exited.
+pids_detail() {
+    local p s
+    [ -s "$1/pids" ] || { printf 'never started (no pid recorded)'; return 0; }
+    while read -r p; do
+        [ -n "$p" ] || continue
+        s=$(ps -o stat=,ppid= -p "$p" 2>/dev/null) || s=gone
+        printf '%s[%s] ' "$p" "$(printf '%s' "$s" | tr -s ' ' | sed 's/^ //')"
+    done <"$1/pids"
 }
 retries_of() { key_of "$1" telemetry/cut-retries; }   # retries_of <session>
 FIRST='"base":0,'                                      # the window of a session's first cut
@@ -1244,7 +1261,7 @@ if dead_open cut-short-b "$Q_ID" && B=$S && dead_open cut-short-c "$P_ID"; then
     [ "$GATE_MS" -lt 4000 ] && ok "24: and returns within its 3 s deadline and a second ($GATE_MS ms)" \
         || bad "24: and returns within its 3 s deadline and a second" "$GATE_MS ms"
     [ -s "$T/slow24/pids" ] && none_alive "$T/slow24" && ok "24: B's compute started and nothing it started is still running" \
-        || bad "24: B's compute started and nothing it started is still running" "pids [$(tr '\n' ' ' <"$T/slow24/pids")]"
+        || bad "24: B's compute started and nothing it started is still running" "$(pids_detail "$T/slow24")"
     eq "24: nothing is sent for B" 0 "$(sent_count)"
     eq "24: B's cut killed under a shortened bound gets no try" "" "$(retries_of "$B")"
     rm -f "$WD/workspace-context.md"
