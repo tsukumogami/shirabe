@@ -89,6 +89,10 @@
 #                   and the reopen's roadmap pull request: roadmap-status.sh
 #                   --reopen writes it before the evidence, compared with the
 #                   step's start
+#   finding_open    (`queued`) a Deferrals row whose Deferral starts
+#                   `misbehavior: ` (an observation GitHub couldn't take, or
+#                   `misbehavior: security`), raised at or after the step's
+#                   start: the directive writes it before the evidence
 #
 # With --verified (state verified_confirm): the VERIFIED capture
 # (`verified <pr> <sha>`, sealed at a real visit of verify_board) must equal
@@ -312,7 +316,7 @@ SOURCE=$ENT_FROM
 [ "$SOURCE" = teardown_confirm ] && SOURCE=destroy
 
 case "$SOURCE" in
-dispatch|surface|teardown|destroy|decision_apply|posture_ask|leg_spent|roadmap_status|milestone_verdict|milestone_reopen)
+dispatch|surface|teardown|destroy|decision_apply|posture_ask|leg_spent|roadmap_status|milestone_verdict|milestone_reopen|finding_open)
     evidence "$SOURCE" "$ESEQ"; EV=$EVJ
     [ -n "$EV" ] || { VERDICT=conflict; REASON="no evidence from $SOURCE before record"; finish; }
     EVT=$(printf '%s' "$EV" | jq -r .timestamp)
@@ -324,7 +328,7 @@ dispatch|surface|teardown|destroy|decision_apply|posture_ask|leg_spent|roadmap_s
     # submits its evidence (shirabe#1148). dispatch keeps its DISPATCH_CHECK
     # capture (below), and teardown, which writes after it, keeps the
     # evidence's own time.
-    case "$SOURCE" in surface|decision_apply|posture_ask|leg_spent|roadmap_status|milestone_verdict|milestone_reopen|destroy) step_start "$SOURCE" "$EVSEQ" ;; esac
+    case "$SOURCE" in surface|decision_apply|posture_ask|leg_spent|roadmap_status|milestone_verdict|milestone_reopen|destroy|finding_open) step_start "$SOURCE" "$EVSEQ" ;; esac
     MIN=${EVT:0:16}
     ;;
 merge_confirm|merged_facts)
@@ -472,6 +476,13 @@ decision_apply)
     else
         VERDICT=conflict; REASON="decision_apply evidence is neither reversal nor deferral"; finish
     fi
+    ;;
+finding_open)
+    # Only a queued finding reaches record: filed goes back to finding_facts
+    # and refused to wait.
+    has_value queued || { VERDICT=conflict; REASON="finding_open evidence is not queued"; finish; }
+    EXPECT="a Deferrals row whose Deferral starts misbehavior:, raised at or after $MIN"
+    holds "any(.deferrals[]; ((.deferral // \"\") | startswith(\"misbehavior: \")) and (.raised // \"\")[0:16] >= \"$MIN\")" || OKX=0
     ;;
 roadmap_status)
     # roadmap-status.sh opened the roadmap pull request and wrote its row

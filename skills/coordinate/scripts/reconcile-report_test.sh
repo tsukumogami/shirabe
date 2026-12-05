@@ -729,6 +729,34 @@ got=$(succ_facts "dispatched succ-one 2026-09-26" null "$(SPEND "dispatched succ
 eq_s "a settle that never ran is no change and no not-verified entry" "0 0" \
     "$(printf '%s' "$got" | jq -r '"\([.changes[] | select(.what == "successor row")] | length) \([.not_verified[] | select(.what | startswith("the Run successor"))] | length)"')"
 
+echo "== the misbehavior findings read =="
+# fo_facts <fact-json>: the facts with the pass's findings read.
+fo_facts() { facts '[]' | jq -c --argjson f "$1" '.findings = $f'; }
+eq_s "facts with no findings read give the report they gave before, with no findings key" "$BASE null" \
+    "$(facts '[]' | jq -c 'del(.findings)' | report) $(facts '[]' | report | jq -c '.findings')"
+eq_s "  ... and the text has no Misbehavior findings section" 0 "$(facts '[]' | render | grep -c '^## Misbehavior findings')"
+got=$(fo_facts '{"kind":"findings","status":"ok","repo":"acme/widgets","lines":["#5 open","#9 fix-named","skipped #11 edited"],"read_at":"2026-09-27T09:59:30Z"}' | report)
+eq_s "an ok read reaches the report graded measured, its lines as read" \
+    '{"repo":"acme/widgets","lines":["#5 open","#9 fix-named","skipped #11 edited"],"grade":"measured","reason":""}' \
+    "$(printf '%s' "$got" | jq -c '.findings')"
+eq_s "  ... and adds nothing to not verified" 0 "$(printf '%s' "$got" | jq '.not_verified | length')"
+md=$(printf '%s' "$got" | render)
+eq_s "  ... the text lists each line under Misbehavior findings, linked and graded" \
+    "- [#5](https://github.com/acme/widgets/issues/5) open (measured).|- [#9](https://github.com/acme/widgets/issues/9) fix-named (measured).|- skipped [#11](https://github.com/acme/widgets/issues/11) edited (measured)." \
+    "$(printf '%s\n' "$md" | sed -n '/^## Misbehavior findings$/,/^$/p' | grep '^- ' | tr '\n' '|' | sed 's/|$//')"
+got=$(fo_facts '{"kind":"findings","status":"ok","repo":"acme/widgets","lines":[],"read_at":"2026-09-27T09:59:30Z"}' | report)
+eq_s "an ok read with no finding open reads None., measured" "None." \
+    "$(printf '%s' "$got" | render | sed -n '/^## Misbehavior findings$/{n;p;}')"
+got=$(fo_facts '{"kind":"findings","status":"not_verified","repo":"acme/widgets","reason":"misbehavior.sh read --open exited 2: gh: Server Error (HTTP 502)","read_at":"2026-09-27T09:59:30Z"}' | report)
+eq_s "a failed read is not verified, never none open" \
+    '{"repo":"acme/widgets","lines":[],"grade":"not verified","reason":"misbehavior.sh read --open exited 2: gh: Server Error (HTTP 502)"}' \
+    "$(printf '%s' "$got" | jq -c '.findings')"
+eq_s "  ... and is listed under not verified with its reason" \
+    '{"what":"the misbehavior findings of acme/widgets","reason":"misbehavior.sh read --open exited 2: gh: Server Error (HTTP 502)","raw":null}' \
+    "$(printf '%s' "$got" | jq -c '.not_verified[] | select(.what | startswith("the misbehavior findings"))')"
+eq_s "  ... and the text says it was not read" "- Not read: misbehavior.sh read --open exited 2: gh: Server Error (HTTP 502) (not verified)." \
+    "$(printf '%s' "$got" | render | sed -n '/^## Misbehavior findings$/{n;p;}')"
+
 echo "== purity =="
 EMPTYBIN=$(mktemp -d) || exit 1
 ln -s "$(command -v jq)" "$EMPTYBIN/jq"

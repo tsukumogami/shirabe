@@ -9,7 +9,9 @@
 
 class	engine	**/*-open.sh
 class	engine	scripts/lib/claude-md-header.sh
+class	engine	scripts/lib/misbehavior.jq
 class	engine	scripts/lib/test-classify.sh
+class	engine	scripts/misbehavior.sh
 class	engine	scripts/plan-mode.sh
 class	engine	scripts/skill-session.sh
 class	engine	skills/coordinate/scripts/board-record.sh
@@ -19,6 +21,7 @@ class	engine	skills/coordinate/scripts/cut-capture.sh
 class	engine	skills/coordinate/scripts/decision-next.sh
 class	engine	skills/coordinate/scripts/decision-render.sh
 class	engine	skills/coordinate/scripts/deferral-check.sh
+class	engine	skills/coordinate/scripts/finding-facts.sh
 class	engine	skills/coordinate/scripts/holding-recorded.sh
 class	engine	skills/coordinate/scripts/land-check.sh
 class	engine	skills/coordinate/scripts/merge-confirm.sh

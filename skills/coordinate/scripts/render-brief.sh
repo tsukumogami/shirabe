@@ -851,6 +851,8 @@ def bullets($a; $none): if ($a | length) > 0 then ($a | map("- " + .) | join("\n
   "",
   "Name, in each report, the identity of every question you raised that is still open, so a question lost between your report and its record comes back.",
   "",
+  "A message headed `=== SOURCE ASK ===` asks what you read that led to a behavior someone saw. Answer it from your own session with `\"${CLAUDE_PLUGIN_ROOT}/scripts/misbehavior.sh\" answer`, as the ask'"'"'s own lines say, and send the block it prints back to the session that asked. The ask changes nothing about your work: carry on as you were. File no issue about it; the coordinator holds the finding.",
+  "",
   "When a person asks what is waiting, run `/shirabe:pending`: it lists what waits at and below your session and what waits on the owner, and puts the owner'"'"'s questions to them only in a turn they typed.",
   "",
   ( if ((.surfaces // []) | length) > 0 then
