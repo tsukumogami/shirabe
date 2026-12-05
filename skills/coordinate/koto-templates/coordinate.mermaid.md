@@ -2,6 +2,8 @@
 stateDiagram-v2
     direction LR
     [*] --> start
+    align_call --> land : call: recorded
+    align_call --> wait : call: unreadable
     ask_up --> wait : asked: sent
     classify_report --> verify : classification: done, gates.report_pr.exit_code: 0
     classify_report --> wait : classification: done, gates.report_pr.exit_code: 1, vars.ROADMAP_FORM: feature
@@ -48,6 +50,9 @@ stateDiagram-v2
     destroy --> surface : destroyed: incomplete
     destroy --> record : destroyed: handed_over
     destroy --> surface : destroyed: refused
+    director_hold --> rebrief : copied: rework
+    director_hold --> verify : copied: reverify
+    director_hold --> wait : copied: wait
     dispatch --> record : dispatched: sent, gates.holding_recorded.exit_code: 0
     dispatch --> failure : dispatched: failed
     dispatch --> wait : dispatched: paused
@@ -67,6 +72,32 @@ stateDiagram-v2
     escalate_send --> decision_answer : evidence.decision: present, evidence.round: present, sent: answered
     failure --> dispatch_check : move: redispatch
     failure --> decision_raise : move: escalate
+    finding_ask --> finding_facts : asked: sent
+    finding_ask --> finding_facts : asked: self
+    finding_ask --> finding_facts : asked: raised
+    finding_ask --> finding_facts : asked: refused
+    finding_ask --> finding_facts : asked: worker_gone
+    finding_close --> finding_facts : closed: written
+    finding_close --> finding_facts : closed: refused
+    finding_close --> wait : closed: end_refused
+    finding_close --> wait : closed: read_failed
+    finding_facts --> finding_open : gates.finding_facts_verdict.exit_code: 220
+    finding_facts --> finding_ask : gates.finding_facts_verdict.exit_code: 221
+    finding_facts --> wait : gates.finding_facts_verdict.exit_code: 222
+    finding_facts --> finding_trace : gates.finding_facts_verdict.exit_code: 223
+    finding_facts --> finding_trace : gates.finding_facts_verdict.exit_code: 224
+    finding_facts --> wait : gates.finding_facts_verdict.exit_code: 225
+    finding_facts --> finding_close : gates.finding_facts_verdict.exit_code: 226
+    finding_facts --> finding_close : gates.finding_facts_verdict.exit_code: 227
+    finding_facts --> wait : gates.finding_facts_verdict.exit_code: 228
+    finding_facts --> finding_trace : gates.finding_facts_verdict.exit_code: 229
+    finding_facts --> finding_ask : gates.finding_facts_verdict.exit_code: 230
+    finding_facts --> wait : gates.finding_facts_verdict.exit_code: 62
+    finding_facts --> wait : gates.finding_facts_verdict.exit_code: 172
+    finding_open --> finding_facts : evidence.finding: present, opened: filed
+    finding_open --> record : opened: queued
+    finding_open --> wait : opened: refused
+    finding_trace --> finding_facts : traced: written
     goal_fit --> land_merge : fit: fits, gates.goal_fit_land.exit_code: 80
     goal_fit --> surface : fit: fits, gates.goal_fit_land.exit_code: 81
     goal_fit --> surface : fit: fits, gates.goal_fit_land.exit_code: 82
@@ -82,6 +113,7 @@ stateDiagram-v2
     land --> failure : gates.land_verdict.exit_code: 84
     land --> surface : gates.land_verdict.exit_code: 85
     land --> rebrief : gates.land_verdict.exit_code: 48
+    land --> align_call : gates.land_verdict.exit_code: 86
     land_merge --> merge_confirm : merge: attempted
     land_merge --> failure : merge: failed
     land_merge --> rebrief : merge: paused
@@ -170,6 +202,7 @@ stateDiagram-v2
     roadmap_close --> roadmap_blocked : gates.roadmap_close_verdict.exit_code: 133
     roadmap_close --> roadmap_blocked : gates.roadmap_close_verdict.exit_code: 134
     roadmap_close --> roadmap_blocked : gates.roadmap_close_verdict.exit_code: 136
+    roadmap_close --> roadmap_blocked : gates.roadmap_close_verdict.exit_code: 137
     roadmap_close --> done : gates.roadmap_close_verdict.exit_code: 135
     roadmap_close_step --> done : gates.cut_capture_close.exit_code: 0, step: closed
     roadmap_close_step --> done : gates.cut_capture_close.exit_code: -1, step: closed
@@ -234,6 +267,7 @@ stateDiagram-v2
     verify_board --> surface : gates.verify_board_verdict.exit_code: 75
     verify_board --> surface : gates.verify_board_verdict.exit_code: 76
     verify_board --> wait : gates.verify_board_verdict.exit_code: 77
+    wait --> director_hold : event: director-hold
     wait --> take_report : event: report
     wait --> take_report : event: progress
     wait --> leg_pick : event: leg
@@ -241,6 +275,7 @@ stateDiagram-v2
     wait --> decision_apply : event: decision
     wait --> decision_apply : event: deferral
     wait --> merged_facts : event: merged
+    wait --> finding_facts : event: misbehavior
     wait --> teardown : event: retire
     wait --> decision_answer : event: answer, evidence.decision: present, evidence.round: present
     wait --> decision_evidence : event: evidence, evidence.decision: present
@@ -289,6 +324,9 @@ stateDiagram-v2
     end note
     note left of escalate
         gate: escalate_verdict
+    end note
+    note left of finding_facts
+        gate: finding_facts_verdict
     end note
     note left of goal_fit
         gate: goal_fit_land

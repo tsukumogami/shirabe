@@ -3,9 +3,14 @@
 //! Every read the seam makes records one entry: the bytes a file gave (its
 //! path relative to the sessions directory, the byte count consumed and
 //! their SHA-256), a path found absent, a path that couldn't be read with
-//! its category, or a virtual entry (a directory's name set, or one entry of
-//! a context manifest). Stat data rides along for the recheck but never
-//! enters the token.
+//! its category, or a virtual entry (a directory's name set, one entry of
+//! a context manifest, or the result of one of koto's crate walks). Stat
+//! data rides along for the recheck but never enters the token.
+//!
+//! A walk opens its files inside koto's crate, so the ledger can't record
+//! them one by one. It records what the walk answered instead (the names
+//! and the walk's states, as a digest), and the recheck repeats the walk:
+//! the token then covers what decided membership, not the files behind it.
 //!
 //! `change_token` is the SHA-256, in lowercase hex, of a domain tag, the
 //! document kind, the canonical arguments and the entries sorted by path.
@@ -84,6 +89,54 @@ pub enum EntryKind {
         sha: [u8; 32],
         stat: FileStat,
     },
+    /// One of koto's crate walks: the digest of what it answered, or the
+    /// fixed category it failed with. Recorded at [`WalkKind::path`].
+    Walk {
+        walk: WalkKind,
+        outcome: Result<[u8; 32], &'static str>,
+    },
+}
+
+/// Which of koto's crate walks an entry records, with its argument.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WalkKind {
+    /// `names_with_prefix`: the sessions whose names start with `prefix`.
+    Names { prefix: String },
+    /// `holder_chain` from `holder`: the stretch of successions it is in.
+    Chain { holder: String },
+    /// `reports` of `holder`: the sessions it dispatched.
+    Reports { holder: String },
+}
+
+impl WalkKind {
+    /// The path the walk's entry is keyed by. A chain or reports walk sits
+    /// under its holder's directory (`<holder>/`), so the session filters
+    /// ([`Entry::in_session`], [`Ledger::sessions`]) treat it as one of the
+    /// holder's inputs. The names walk reads the sessions directory itself,
+    /// which koto's crate calls `.`; it is no session's.
+    pub fn path(&self) -> String {
+        match self {
+            WalkKind::Names { .. } => ".".to_string(),
+            WalkKind::Chain { holder } | WalkKind::Reports { holder } => format!("{holder}/"),
+        }
+    }
+
+    /// The walk's name in the token.
+    fn tag(&self) -> &'static str {
+        match self {
+            WalkKind::Names { .. } => "names",
+            WalkKind::Chain { .. } => "chain",
+            WalkKind::Reports { .. } => "reports",
+        }
+    }
+
+    /// The walk's argument in the token.
+    fn arg(&self) -> &str {
+        match self {
+            WalkKind::Names { prefix } => prefix,
+            WalkKind::Chain { holder } | WalkKind::Reports { holder } => holder,
+        }
+    }
 }
 
 /// One ledger entry.
@@ -119,16 +172,30 @@ impl Entry {
             EntryKind::ManifestKey { key, sha, .. } => {
                 format!("manifest-key\t{}\t{key}\t{}", self.path, hex(sha))
             }
+            EntryKind::Walk { walk, outcome } => {
+                let found = match outcome {
+                    Ok(sha) => hex(sha),
+                    Err(category) => format!("!{category}"),
+                };
+                format!(
+                    "walk\t{}\t{}\t{}\t{found}",
+                    self.path,
+                    walk.tag(),
+                    walk.arg()
+                )
+            }
         }
     }
 
-    /// The key entries sort by: the path, then the manifest key.
-    fn sort_key(&self) -> (&str, &str) {
-        let sub = match &self.kind {
-            EntryKind::ManifestKey { key, .. } => key.as_str(),
-            _ => "",
+    /// The key entries sort by: the path, then the walk's name, then the
+    /// manifest key or the walk's argument.
+    fn sort_key(&self) -> (&str, &str, &str) {
+        let (tag, sub) = match &self.kind {
+            EntryKind::ManifestKey { key, .. } => ("", key.as_str()),
+            EntryKind::Walk { walk, .. } => (walk.tag(), walk.arg()),
+            _ => ("", ""),
         };
-        (self.path.as_str(), sub)
+        (self.path.as_str(), tag, sub)
     }
 }
 
@@ -163,11 +230,22 @@ impl Ledger {
     }
 
     /// The koto session names the ledger's paths start with, sorted and
-    /// without repeats: every session the read touched.
+    /// without repeats: every session the read touched. The names walk's
+    /// entry is keyed by the sessions directory itself (`.`), which is no
+    /// session, so it adds nothing.
     pub fn sessions(&self) -> Vec<String> {
         let mut names: Vec<String> = self
             .entries
             .iter()
+            .filter(|e| {
+                !matches!(
+                    e.kind,
+                    EntryKind::Walk {
+                        walk: WalkKind::Names { .. },
+                        ..
+                    }
+                )
+            })
             .filter_map(|e| e.path.split('/').next())
             .filter(|n| !n.is_empty())
             .map(str::to_string)
@@ -216,6 +294,9 @@ pub trait Recheck {
     /// The directory's name set again, filtered as the original read did.
     /// `Ok(None)` when absent.
     fn relist(&self, rel: &str) -> Result<Option<Vec<String>>, &'static str>;
+    /// Repeat one of koto's crate walks, as the original read made it:
+    /// the digest of what it answers, or the fixed category it fails with.
+    fn rewalk(&self, walk: &WalkKind) -> Result<[u8; 32], &'static str>;
 }
 
 /// Recheck every entry of `ledger`. `true` when any input really changed
@@ -282,6 +363,12 @@ fn entry_changed<A: Recheck + ?Sized>(entry: &Entry, access: &A) -> bool {
             },
             _ => true,
         },
+        // The walk's files are opened inside koto's crate, so no stat here
+        // tells whether they moved (the stat above is of the holder's
+        // directory, or of the sessions directory, and is only taken so
+        // every entry's path is looked at once). The walk always runs again,
+        // and it changed when its answer, or the way it failed, differs.
+        EntryKind::Walk { walk, outcome } => access.rewalk(walk) != *outcome,
     }
 }
 
@@ -373,6 +460,9 @@ mod tests {
     struct Mem {
         files: HashMap<String, (Vec<u8>, FileStat)>,
         dirs: HashMap<String, (Vec<String>, FileStat)>,
+        /// What each walk answers now, by its path; a walk not here fails
+        /// as `unreadable`.
+        walks: HashMap<String, Result<[u8; 32], &'static str>>,
         log: RefCell<Vec<String>>,
     }
 
@@ -393,6 +483,108 @@ mod tests {
             self.log.borrow_mut().push(format!("list {rel}"));
             Ok(self.dirs.get(rel).map(|d| d.0.clone()))
         }
+        fn rewalk(&self, walk: &WalkKind) -> Result<[u8; 32], &'static str> {
+            let at = walk.path();
+            self.log.borrow_mut().push(format!("walk {at}"));
+            self.walks.get(&at).copied().unwrap_or(Err("unreadable"))
+        }
+    }
+
+    fn walk_entry(walk: WalkKind, outcome: Result<[u8; 32], &'static str>) -> Entry {
+        Entry {
+            path: walk.path(),
+            kind: EntryKind::Walk { walk, outcome },
+        }
+    }
+
+    #[test]
+    fn a_walk_is_walked_again_and_changes_only_when_its_answer_does() {
+        let chain = WalkKind::Chain {
+            holder: "s2".into(),
+        };
+        let mut mem = Mem::default();
+        mem.walks.insert("s2/".into(), Ok(digest(b"s1 s2")));
+        let mut ledger = Ledger::new();
+        ledger.push(walk_entry(chain.clone(), Ok(digest(b"s1 s2"))));
+        assert!(!recheck(&ledger, &mem));
+        // Every recheck runs the walk again; no stat can stand in for it.
+        assert_eq!(*mem.log.borrow(), ["stat s2/", "walk s2/"]);
+
+        // A new member: changed.
+        mem.walks.insert("s2/".into(), Ok(digest(b"s1 s2 s3")));
+        assert!(recheck(&ledger, &mem));
+
+        // A walk that now fails: changed. One that fails the same way: not.
+        mem.walks.insert("s2/".into(), Err("unreadable"));
+        assert!(recheck(&ledger, &mem));
+        let mut failed = Ledger::new();
+        failed.push(walk_entry(chain.clone(), Err("unreadable")));
+        assert!(!recheck(&failed, &mem));
+        mem.walks.insert("s2/".into(), Err("unknown name"));
+        assert!(recheck(&failed, &mem));
+    }
+
+    #[test]
+    fn a_walk_entry_sits_with_its_holder_and_the_names_walk_with_no_session() {
+        let chain = walk_entry(
+            WalkKind::Chain {
+                holder: "coord".into(),
+            },
+            Ok(digest(b"x")),
+        );
+        let reports = walk_entry(
+            WalkKind::Reports {
+                holder: "coord".into(),
+            },
+            Ok(digest(b"x")),
+        );
+        let names = walk_entry(
+            WalkKind::Names {
+                prefix: "co".into(),
+            },
+            Ok(digest(b"x")),
+        );
+        assert!(chain.in_session("coord"));
+        assert!(reports.in_session("coord"));
+        assert!(!names.in_session("coord"));
+        assert!(!names.in_session("."));
+        let mut ledger = Ledger::new();
+        ledger.push(chain.clone());
+        ledger.push(reports.clone());
+        ledger.push(names.clone());
+        assert_eq!(ledger.sessions(), ["coord"]);
+
+        // Two walks of one holder are two lines of the token, and each
+        // walk's answer is in it.
+        let args = [("session", "coord")];
+        let mut one = Ledger::new();
+        one.push(chain.clone());
+        assert_ne!(
+            one.change_token("session", &args),
+            ledger.change_token("session", &args)
+        );
+        let mut other = Ledger::new();
+        other.push(walk_entry(
+            WalkKind::Chain {
+                holder: "coord".into(),
+            },
+            Ok(digest(b"y")),
+        ));
+        assert_ne!(
+            one.change_token("session", &args),
+            other.change_token("session", &args)
+        );
+        let mut failed = Ledger::new();
+        failed.push(walk_entry(
+            WalkKind::Chain {
+                holder: "coord".into(),
+            },
+            Err("unreadable"),
+        ));
+        assert_ne!(
+            one.change_token("session", &args),
+            failed.change_token("session", &args)
+        );
     }
 
     #[test]

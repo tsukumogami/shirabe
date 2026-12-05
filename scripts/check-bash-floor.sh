@@ -472,8 +472,8 @@ resolve_shirabe_bin() {
 
     if [ ! -x "$bin" ]; then
         echo "check-bash-floor: building a static shirabe for the floor container" >&2
-        echo "check-bash-floor: cargo build --release --target $triple -p shirabe" >&2
-        if ! ( cd "$REPO_ROOT" && cargo build --release --target "$triple" -p shirabe ) >&2; then
+        echo "check-bash-floor: cargo build --release --locked --target $triple -p shirabe" >&2
+        if ! ( cd "$REPO_ROOT" && cargo build --release --locked --target "$triple" -p shirabe ) >&2; then
             echo "" >&2
             echo "check-bash-floor: that build is how the plan and execute harnesses get a" >&2
             echo "  binary the musl floor container can run. If the target is missing:" >&2

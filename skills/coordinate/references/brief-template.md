@@ -197,10 +197,10 @@ bare name.
 
 `launch` is how niwa starts the worker, and changes nothing in the brief.
 Give it one or more of `model`, `permission_mode`,
-`accept_session_messages` and `profile`:
+`accept_session_messages`, `profile` and `purpose`:
 
 ```json
-"launch": {"model": "opus", "permission_mode": "bypassPermissions", "accept_session_messages": true, "profile": "lean-worker"}
+"launch": {"model": "opus", "permission_mode": "bypassPermissions", "accept_session_messages": true, "profile": "lean-worker", "purpose": "delivery"}
 ```
 
 `model` is one of niwa's capability categories (`balanced`, `fast`,
@@ -209,7 +209,9 @@ Give it one or more of `model`, `permission_mode`,
 `auto`, `dontAsk` and `bypassPermissions`; `accept_session_messages` is
 `true` or `false`; `profile` is a niwa dispatch profile name, one of the
 workspace's `[session.dispatch_profiles]`, in niwa's grammar
-`^[a-z0-9][a-z0-9-]*$` with no length cap.
+`^[a-z0-9][a-z0-9-]*$` with no length cap; `purpose` is `delivery` or
+`evaluation`, and a launch that names none asks for `delivery`, so a reader
+can tell coordinated delivery work from an evaluation run.
 `render-brief.sh` refuses any other key or value, so nothing you didn't pick
 reaches the launch. Use it to start a worker in the permission mode you run
 in, so it doesn't stall on a prompt nobody answers, and with
@@ -494,7 +496,8 @@ niwa dispatch "<authority>. Read <workspace-root>/.niwa/dispatch-briefs/<topic>.
   --name <topic> --detach \
   --brief <workspace-root>/.niwa/dispatch-briefs/<topic>.md --skill shirabe:<entry point> \
   --grant <authority> --parent-from <your instance root> \
-  --model <model> --permission-mode <mode> --profile <profile> --accept-session-messages
+  --model <model> --permission-mode <mode> --profile <profile> --accept-session-messages \
+  --purpose delivery
 ```
 
 `--brief` and `--skill` let niwa put the brief's digest and the requested
@@ -505,7 +508,10 @@ only when `niwa dispatch --help` lists them, for the same reason. So do
 `--model`, `--permission-mode`, `--profile` and `--accept-session-messages`
 (`--accept-session-messages=false` for `false`), one for each key of the
 input's `launch`; a flag the help doesn't list is left off with a line on
-stderr naming it, and the worker gets niwa's default for it.
+stderr naming it, and the worker gets niwa's default for it. Every launch,
+a worker's or a coordinator's, also carries `--purpose`: the input's
+`launch.purpose`, or `delivery` when it names none. It too goes on only when
+the help lists it, and is otherwise left off with one stderr line naming it.
 
 A coordinator's dispatch (entry point `coordinate`: a lane, or a successor)
 differs in two ways. It asks for niwa's coordinator dispatch profile,

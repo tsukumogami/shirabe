@@ -339,3 +339,90 @@ def mb_scan_local($deny):
           ($s[] | select(ctl) | "scan a control character"),
           ($s[] | select(hostpath) | "scan a host path"),
           ($s[] | select(denied) | "scan a session name")) // "";
+
+# ---- the step a finding owes --------------------------------------------------
+#
+# The owed step is the verdict a finding reads with no tick input: what the
+# issue alone, the clock and a person's recorded answer say is owed next. The
+# words that hang on tick input (an arrived block, a fix pull request named
+# in a tick, a new observation, a failed or refused read) are the caller's.
+
+# A timestamp as epoch seconds, or null when it doesn't parse.
+def mb_epoch: mb_ts | if . == null then null else (try fromdateiso8601 catch null) end;
+
+# How long an ask that went out waits for an account before it expires.
+def mb_ask_window: 86400;
+
+# Whether an account (input) answers ask $a: it names that ask, or it was
+# written at the ask's level after the ask.
+def mb_answers($a):
+  .answers == $a.seq or ((.level // 0) == ($a.level // 0) and (.seq // 0) > ($a.seq // 0));
+
+# The latest ask at each level, to the session or up the told-by chain; an
+# ask to a person is not on a level.
+def mb_level_asks:
+  [ (.asks // [])[] | select(.to != "person") ] | group_by(.level // 0) | map(max_by(.seq));
+
+# Where ask $a stands in view $v at epoch $now: answered (an account of
+# either kind answers it), expired (refused, its session gone, or sent or
+# self-asked and unanswered for the whole window) or pending.
+def mb_ask_status($v; $a; $now):
+  if any(($v.accounts // [])[]; mb_answers($a)) then "answered"
+  elif $a.outcome == "refused" or $a.outcome == "worker_gone" then "expired"
+  elif (($a.at | mb_epoch) as $t | $t == null or $now - $t >= mb_ask_window) then "expired"
+  else "pending" end;
+
+# Whether an ask is owed: no ask on any level yet, or a told-by step one level
+# up. The step up is owed when the latest `by: own` account at the highest
+# asked level says a brief told it, names no product source and doesn't read
+# unknown, and fewer than three levels are asked. A `by: reading` account
+# never starts or stops the climb.
+def mb_ask_up_owed:
+  [ (.asks // [])[] | select(.to != "person") ] as $as
+  | if ($as | length) == 0 then true
+    else ($as | map(.level // 0) | max) as $h
+      | ([ (.accounts // [])[] | select(.by == "own" and (.level // 0) == $h) ] | last) as $own
+      | ($as | map(.level // 0) | unique | length) < 3 and $h < 2 and $own != null
+        and (($own.slots.told_by // "") | startswith("brief "))
+        and ((($own.slots.source // "") | mb_parse_source | .kind) as $k
+             | $k != "product" and $k != "unknown")
+    end;
+
+# Whether a koto-shown answer (input) binds to the question of person ask
+# $pask: an answer in effect, by a person, to that question, given after it
+# was asked. $raiser is the 16-hex ref of the session the answer names as
+# the question's raiser. The writer's close --local and dismiss apply the same
+# test, with the choice they need.
+def mb_answer_binds($pask; $raiser):
+  .status == "in-effect" and .decision.kind == "answer"
+  and .decision.decider.kind == "person"
+  and ("\($raiser)/\(.decision.target.decision // "")" == ($pask.question // ""))
+  and ((.decision.time | mb_ts) // "") >= (($pask.at | mb_ts) // "~");
+
+# The step a finding owes. Input: its current view (mb_current). $c holds
+#   state     the derived state (mb_state)
+#   check_ok  whether the product check passed
+#   now       the time, as the record writes times
+#   ends      whether its stopgaps print an end= line
+#   person    the latest question to a person: none (no such question), open
+#             (raised, unanswered or not resolved here), bound (a person's
+#             answer binds to it, choosing local-close or dismiss) or unbound
+#             (closed without such an answer)
+# In the design's order: closable, stopgap-live, ask-expired, ask-owed,
+# person-owed, ask-pending, fix-pending, settled.
+def mb_owed($c):
+  . as $v
+  | ($c.now | mb_epoch) as $now
+  | [ mb_level_asks[] as $a | mb_ask_status($v; $a; $now) ] as $st
+  | (((.accounts // []) | length) > 0) as $acct
+  | ((mb_product_sources | length) > 0) as $prod
+  | any((.sources // [])[]; ((.source | mb_parse_source | .kind) as $k | $k == "unknown" or $k == "bad")) as $unk
+  | if $c.state == "closed-product" or $c.state == "closed-local" or $c.state == "dismissed" then
+      if $c.state == "closed-product" and $c.ends == true then "stopgap-live" else "settled" end
+    elif $c.check_ok == true or $c.person == "bound" then "closable"
+    elif any($st[]; . == "expired") then "ask-expired"
+    elif mb_ask_up_owed then "ask-owed"
+    elif $acct and (($prod | not) or $unk) and (any($st[]; . == "pending") | not)
+         and ($c.person == "none" or $c.person == "unbound") then "person-owed"
+    elif any($st[]; . == "pending") then "ask-pending"
+    else "fix-pending" end;

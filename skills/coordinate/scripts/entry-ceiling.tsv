@@ -2,4 +2,4 @@
 # as entry-ceiling_test.sh renders it. Read at the merge base, so a change can
 # lower this row, and raise it only with the test's CAP in the same change;
 # that CAP bounds it.
-SKILL.md	8434
+SKILL.md	8873

@@ -56,6 +56,18 @@
 # Last, the rows and entries name the decider, the pull request, both heads
 # and the call's entry number, and every row keeps the Holds grammar.
 #
+# The refusal and the recommendation check (Step 5): --refuse writes the
+# `Refused: no-alignment-call` line once per pull request and head. --require
+# prints `uncalled` (3) at a live head with no call, writing the refusal once
+# over two checks; `pass` (0) once a fits or fits-with-follow-ups call is
+# recorded for the live head, writing nothing; `uncalled` again at a new head;
+# `stopped hold` (4) while an align- hold stands, a fits call at the held head
+# included, with no refusal; after a fits call on a new head whose guarded
+# lift failed, it lifts the hold itself and passes, the lift message after a
+# blank line; `stopped diverges` for a diverges call that placed no hold; and
+# `blocked access <owner/repo>` (13) when the live head can't be read,
+# writing nothing.
+#
 # Every script runs on the koto stand-in (testdata/koto) and one store; the
 # writers read GitHub through testdata/gh and land-check.sh through gh-board
 # in the localized plugin tree the board helpers build.
@@ -473,6 +485,90 @@ eq "every hold row keeps the Holds grammar's six keys, and no other" "true" \
     "$(jq 'all(.[]; (keys | sort) == ["hold", "lifted", "on", "set", "set_by", "until"])' "$T/allholds.json")"
 eq "  ... and every Lifted cell reads empty or <minute> by <who>" "true" \
     "$(jq 'all(.[]; .lifted == "" or (.lifted | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z by .+$")))' "$T/allholds.json")"
+echo "== --refuse and --require: the recommendation check (Step 5) =="
+# A fresh director record, SQ, with #20 at $H and #21 at $MOVED, both open.
+SQ=coordinate-roadmap-require-20260926T080000Z
+db '.prs += [{repo: "acme/widgets", number: 20, title: "r", body: "", state: "OPEN", isDraft: false, isCrossRepository: false,
+        baseRefName: "main", headRefName: "feat/r", headRefOid: $h, author: "alice", editor: null},
+    {repo: "acme/widgets", number: 21, title: "s", body: "", state: "OPEN", isDraft: false, isCrossRepository: false,
+        baseRefName: "main", headRefName: "feat/s", headRefOid: $h, author: "alice", editor: null}]' --arg h "$H"
+found_session "$SQ" "$(roadmap_vars require)"
+seed_session "$SQ" "$(record_json roadmap require | jq -c \
+    --argjson a "$(holding mgr-widgets "{\"pull_request\": \"$(link 20)\"}")" --argjson b "$(holding mgr-widgets "{\"pull_request\": \"$(link 21)\"}")" \
+    --argjson c "$(run_row coordinator director-a)" --argjson r "$(run_row role director)" '.holdings = [$a, $b] | .run = [$c, $r]')"
+log_to "$SQ" reconcile wait
+require() { bash "$AC" --session "$SQ" --require --on "$1"; }
+refuse() { bash "$AC" --session "$SQ" --refuse --on "$1" --head "$2"; }
+nrefused() { elist "$SQ" | jq --arg l "Refused: no-alignment-call $1 at $2" '[.[] | select(.kind == "entry" and .text == $l)] | length'; }
+qcall() { callat "$@"; bash "$AC" --session "$SQ" --text-file "$T/call.txt" --on "$1" > "$T/qout" 2>"$T/qerr"; }
+
+E0=$(entries "$SQ")
+refuse acme/widgets#22 "$H" 2>"$T/err"; rc=$?
+eq "--refuse writes the refusal line" "0 1" "$rc $(nrefused acme/widgets#22 "$H")"
+refuse acme/widgets#22 "$H" 2>"$T/err"; rc=$?
+eq "  ... once per pull request and head: a second refusal writes nothing" "0 1 $((E0 + 1))" "$rc $(nrefused acme/widgets#22 "$H") $(entries "$SQ")"
+refuse acme/widgets#22 "$MOVED" 2>"$T/err"; rc=$?
+eq "  ... and a new head gets one more" "0 1 $((E0 + 2))" "$rc $(nrefused acme/widgets#22 "$MOVED") $(entries "$SQ")"
+bash "$AC" --session "$SQ" --refuse --on acme/widgets#20 --head abc >/dev/null 2>&1; eq "--refuse with a head that isn't 40 hex: usage" 64 $?
+bash "$AC" --session "$SQ" --require --on acme/widgets#20 --head "$H" >/dev/null 2>&1; eq "--head goes only with --refuse" 64 $?
+
+E0=$(entries "$SQ")
+require acme/widgets#21 > "$T/out" 2>"$T/err"; rc=$?
+eq "--require with no call for the live head: uncalled, exit 3" "3 uncalled $H" "$rc $(cat "$T/out")"
+eq "  ... writing the refusal once" "1 $((E0 + 1))" "$(nrefused acme/widgets#21 "$H") $(entries "$SQ")"
+require acme/widgets#21 > "$T/out" 2>"$T/err"; rc=$?
+eq "  ... and nothing on a second check of the same head" "3 1 $((E0 + 1))" "$rc $(nrefused acme/widgets#21 "$H") $(entries "$SQ")"
+qcall acme/widgets#21 "$H" fits; eq "  (a fits call recorded in place)" 0 $?
+E1=$(entries "$SQ")
+require acme/widgets#21 > "$T/out" 2>"$T/err"; rc=$?
+eq "then --require passes at the live head, exit 0" "0 pass $H" "$rc $(cat "$T/out")"
+eq "  ... writing nothing" "$E1" "$(entries "$SQ")"
+move 21 "$MOVED"
+require acme/widgets#21 > "$T/out" 2>"$T/err"; rc=$?
+eq "a call only for an older head: uncalled at the new live head" "3 uncalled $MOVED" "$rc $(cat "$T/out")"
+qcall acme/widgets#21 "$MOVED" "fits with follow-ups" "standing s1" "new: name the cap"
+require acme/widgets#21 > "$T/out" 2>"$T/err"; rc=$?
+eq "a fits-with-follow-ups call at the live head passes" "0 pass $MOVED" "$rc $(cat "$T/out")"
+
+E0=$(entries "$SQ")
+qcall acme/widgets#20 "$H" diverges "standing s1" none hold
+eq "  (a diverges call places its hold)" "0 1" "$? $(nalign "$SQ" acme/widgets#20)"
+E1=$(entries "$SQ")
+require acme/widgets#20 > "$T/out" 2>"$T/err"; rc=$?
+eq "--require with the hold standing: stopped hold, exit 4" "4 stopped hold align-widgets-20-$H" "$rc $(cat "$T/out")"
+eq "  ... writing no refusal and nothing else" "0 $E1" "$(nrefused acme/widgets#20 "$H") $(entries "$SQ")"
+qcall acme/widgets#20 "$H" fits
+require acme/widgets#20 > "$T/out" 2>"$T/err"; rc=$?
+eq "a fits call at the held head is still stopped by the hold" "4 stopped hold align-widgets-20-$H" "$rc $(cat "$T/out")"
+eq "  ... with no refusal written" 0 "$(nrefused acme/widgets#20 "$H")"
+move 20 "$MOVED"; headfail 20
+qcall acme/widgets#20 "$MOVED" fits
+eq "  (a fits call on a new head whose guarded lift fails: 13)" 13 $?
+headok
+FIT20=$(last_call "$SQ")
+require acme/widgets#20 > "$T/out" 2>"$T/err"; rc=$?
+eq "--require lifts the releasable hold and passes" "0 pass $MOVED" "$(head -1 "$T/out" | sed "s/^/$rc /")"
+eq "  ... printing the lift message after a blank line" "[]Alignment lift: acme/widgets#20 at $MOVED|Hold: align-widgets-20-$H|Call: fits, entry $FIT20" \
+    "[$(sed -n 2p "$T/out")]$(tail -n +3 "$T/out" > "$T/l"; joined "$T/l")"
+eq "  ... the hold lifted by the director" "director at director-a, fits at $MOVED" "$(lifted_by "$SQ" "align-widgets-20-$H")"
+eq "  ... and no refusal written for either head" "0 0" "$(nrefused acme/widgets#20 "$H") $(nrefused acme/widgets#20 "$MOVED")"
+qcall acme/widgets#20 "$MOVED" diverges "standing s1" none hold
+require acme/widgets#20 > "$T/out" 2>"$T/err"; rc=$?
+eq "a diverges call at the live head stops it, a new hold standing" "4 stopped hold align-widgets-20-$MOVED" "$rc $(cat "$T/out")"
+
+db '(.prs[] | select(.number == 14)).state = "MERGED"'
+callat acme/widgets#14 "$MOVED" diverges "standing s1" none hold
+bash "$AC" --session "$SQ" --text-file "$T/call.txt" --on acme/widgets#14 --receiver mgr-widgets > /dev/null 2>"$T/err"
+require acme/widgets#14 > "$T/out" 2>"$T/err"; rc=$?
+eq "a diverges call with no hold (a merged pull request): stopped diverges" "4 stopped diverges $MOVED" "$rc $(cat "$T/out")"
+
+headfail 21
+E0=$(entries "$SQ")
+require acme/widgets#21 > "$T/out" 2>"$T/err"; rc=$?
+eq "a live head that can't be read: blocked access, exit 13" "13 blocked access acme/widgets" "$rc $(cat "$T/out")"
+eq "  ... writing nothing" "$E0" "$(entries "$SQ")"
+headok
+
 eq "nothing in this suite was written on GitHub" "" "$(gh_writes)"
 
 echo

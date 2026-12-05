@@ -807,6 +807,36 @@ lib_report_pr() {
     REPORT_PR=$(printf '%s' "$REPORT_PR" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
 }
 
+# LIB_ARRIVAL_EVENTS: the wait events that tell a unit it has new state to
+# verify: a worker's report, a leg's arrival, and a director's hold or lift
+# message (docs/designs/DESIGN-director-alignment-review.md). Named once, as a
+# coord-log.sh --where alternation; every other event that carries a unit
+# (progress, merged, a quiet tick, a retire) keeps the meaning it has.
+LIB_ARRIVAL_EVENTS='report|leg|director-hold'
+
+# lib_unreported_arrival: did the run's latest arrival (wait evidence whose
+# event is in LIB_ARRIVAL_EVENTS) come after its latest entry into
+# report_facts? A report and a leg pass report_facts on their way to verify;
+# an arrival that carried no report doesn't, so the report_facts capture is an
+# older report's. Returns 0 with ARRIVAL_UNIT set to its `unit` evidence
+# (empty when it named none); 1 when the latest arrival went through
+# report_facts, or there is none. Exits 2 on a failed read.
+lib_unreported_arrival() {
+    local ev ent rc seq
+    ARRIVAL_UNIT=
+    ev=$(bash "$HERE/coord-log.sh" evidence --session "$SESSION" --state wait --where "event=$LIB_ARRIVAL_EVENTS" 2> /dev/null)
+    rc=$?
+    case $rc in 0) ;; 1) return 1 ;; *) lib_die2 "cannot read the session log" ;; esac
+    ent=$(bash "$HERE/coord-log.sh" entry --session "$SESSION" --state report_facts 2> /dev/null)
+    rc=$?
+    case $rc in 0) ;; 1) ent=0 ;; *) lib_die2 "cannot read the session log" ;; esac
+    seq=$(printf '%s' "$ev" | jq -r '.seq') || lib_die2 "the wait evidence is not JSON"
+    [[ $seq =~ ^[0-9]+$ ]] || lib_die2 "the wait evidence has no sequence"
+    [ "$seq" -gt "${ent%% *}" ] || return 1
+    ARRIVAL_UNIT=$(printf '%s' "$ev" | jq -r '.fields.unit // "" | tostring') || lib_die2 "the wait evidence is not JSON"
+    return 0
+}
+
 # lib_in_scope <repo> <holdings-json-file>: is <repo> the host ($REPO) or the
 # Repo of a Holdings row? Compared case-insensitively. The scope a report's
 # pull request must be in.
@@ -990,6 +1020,47 @@ lib_epoch() {
     local doy=$(( (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1 ))
     local doe=$(( yoe * 365 + yoe / 4 - yoe / 100 + doy ))
     echo $(( (era * 146097 + doe - 719468) * 86400 + H * 3600 + M * 60 + S ))
+}
+
+# lib_findings_owed <session> <dir>: the step each misbehavior finding the
+# session opened owes, read from the host repository's issues
+# (scripts/misbehavior.sh read --owed, the opener being the first 16 hex of
+# the sha256 of the session's name, as misbehavior.sh open records it). One
+# bounded GitHub read: it is stopped at 20 seconds (reconcile-deps.sh
+# rd_deadline, run in a subshell so its names stay out of the caller's), or at
+# FINDINGS_READ_DEADLINE seconds when that is a whole number from 1 to 120. On 0
+# <dir>/owed.txt holds read --owed's lines as it printed them, `#<n> <step>`
+# and `skipped #<n> <status>`, and nothing else; on 2 the read failed, ran past
+# its deadline or printed a line of another shape, and <dir>/owed.err holds
+# the reason on one line. A failed read is never read as "none owed".
+LIB_FINDINGS_SECS=${FINDINGS_READ_DEADLINE:-20}
+[[ $LIB_FINDINGS_SECS =~ ^[1-9][0-9]*$ ]] && [ "$LIB_FINDINGS_SECS" -le 120 ] || LIB_FINDINGS_SECS=20
+lib_findings_owed() {
+    local s=$1 d=$2 ref rc
+    rm -f "$d/owed.txt" "$d/owed.err"
+    printf '%s' "$s" > "$d/owed.in"
+    ref=$(lib_sha256 "$d/owed.in" | cut -c1-16)
+    [[ $ref =~ ^[0-9a-f]{16}$ ]] || { echo "the session's name could not be hashed" > "$d/owed.err"; return 2; }
+    mkdir -p "$d/owed.rd" || { echo "no directory for the read" > "$d/owed.err"; return 2; }
+    (
+        # shellcheck source=reconcile-deps.sh
+        . "$HERE/reconcile-deps.sh" || exit 125
+        rd_idle "$d/owed.rd" || exit 125
+        rd_deadline "$LIB_FINDINGS_SECS" bash "$RD_MISBEHAVIOR" read --owed --opener "$ref" --repo "$REPO" --session "$s" < /dev/null
+    ) > "$d/owed.txt" 2> "$d/owed.raw"
+    rc=$?
+    case $rc in
+        0) if grep -Ev '^(#[1-9][0-9]* [a-z-]+|skipped #[1-9][0-9]* [a-z-]+)$' "$d/owed.txt" > /dev/null; then
+               echo "misbehavior.sh read --owed printed a line of another shape" > "$d/owed.err"
+           else
+               return 0
+           fi ;;
+        124) echo "misbehavior.sh read --owed ran past its ${LIB_FINDINGS_SECS}-second deadline" > "$d/owed.err" ;;
+        125) echo "misbehavior.sh read --owed could not be started" > "$d/owed.err" ;;
+        *) printf 'misbehavior.sh read --owed exited %s: %s\n' "$rc" "$(tr '\n' ' ' < "$d/owed.raw" | lib_scrub)" > "$d/owed.err" ;;
+    esac
+    : > "$d/owed.txt"
+    return 2
 }
 
 # The one reader of the record's state, whichever store the run is on

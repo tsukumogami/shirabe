@@ -622,6 +622,54 @@ bt_record_body '[]'
 rm -f "$KOTO_BOARD_DIR/sessions/$S/ctx/record__meta"
 bash "$LC" --session "$S" --repo acme/widgets >/dev/null 2>&1; eq "a session that holds no record can't be read for its holds: exit 2" 2 $?
 
+echo "== a director's alignment call (director-alignment Step 5) =="
+# role_record <role|-> [holds-json]: the record with a Run `role` row (none for
+# -), and the run's coordinator; align <n> <head> <call> [pr]: an alignment
+# entry on acme/widgets#12 (or <pr>), as state-entry.sh writes one.
+role_record() {
+    jq -nc --arg r "$1" --argjson h "${2:-[]}" '{scope: {kind: "roadmap", name: "demo"}, holdings: [], deferrals: [], side_effects: [], reversals: [], holds: $h,
+        run: ([{key: "coordinator", value: "director-a", set_by: "alice", set: "2026-09-26T08:00Z"}]
+              + (if $r == "-" then [] else [{key: "role", value: $r, set_by: "alice", set: "2026-09-26T08:00Z"}] end))}' > "$T/rec.json"
+    bt_session_record "$S"
+}
+align() {
+    jq -nc --argjson n "$1" --arg t "$(printf 'Alignment: %s at %s -- %s\nRead: full\nSources: standing s1\nReason: r\nEvidence: none\nFollow-ups: none\nAction: %s' \
+        "${4:-acme/widgets#12}" "$2" "$3" "$([ "$3" = diverges ] && echo hold || echo none)")" \
+        '{n: $n, stamp: "2026-09-26T09:00:00Z", kind: "alignment", text: $t}' > "$T/al.json"
+    "$KOTO_BIN" context add "$S" "record/entries/$(printf '%06d' "$1")" --from-file "$T/al.json" >/dev/null
+}
+aligned() { "$KOTO_BIN" context get "$S" coord/land.json | jq -c '.alignment'; }
+scenario "$PERMIT" "$PERMIT"; role_record -
+eq "a record with no role row gets no call check: permit" "permit 12 $H" "$(token)"
+scenario "$PERMIT" "$PERMIT"; role_record manager
+eq "a manager's record gets no call check: permit" "permit 12 $H" "$(token)"
+scenario "$PERMIT" "$PERMIT"; role_record director
+eq "a director with no call on the pull request: uncalled" "uncalled 12 $H" "$(token)"
+eq "  ... coord/land.json counts the calls read" '{"on":"acme/widgets#12","calls":0,"standing":null}' "$(aligned)"
+scenario "$PERMIT" "$PERMIT"; role_record director; align 1 "$H" fits
+eq "a director's fits call at the head: permit" "permit 12 $H" "$(token)"
+scenario "$PERMIT" "readable merge:deny close:permit teardown:permit release:permit"; role_record director; align 1 "$H" "fits with follow-ups"
+eq "a fits-with-follow-ups call goes on to the posture: deny" "deny 12 $H" "$(token)"
+scenario "$PERMIT" "$PERMIT"; role_record director; align 1 "$MOVED" fits
+eq "a call only for another head: uncalled" "uncalled 12 $H" "$(token)"
+grep -q '1 call(s), none for this head' "$T/err" && ok "  ... saying no call is for this head" || bad "  ... saying no call is for this head" "$(cat "$T/err")"
+scenario "$PERMIT" "$PERMIT"; role_record director; align 1 "$H" fits; align 2 "$H" diverges
+eq "a later diverges call at the head stands: uncalled" "uncalled 12 $H" "$(token)"
+eq "  ... naming the standing call" '{"n":2,"head":"'"$H"'","call":"diverges"}' "$(aligned | jq -c '.standing')"
+scenario "$PERMIT" "$PERMIT"; role_record director; align 1 "$H" diverges; align 2 "$H" fits
+eq "a later fits call at the head stands over an earlier diverges: permit" "permit 12 $H" "$(token)"
+scenario "$PERMIT" "$PERMIT"; role_record director; align 1 "$H" fits acme/widgets#13; align 2 "$H" fits acme/gadgets#12
+eq "calls on another pull request, or the same number elsewhere, don't count: uncalled" "uncalled 12 $H" "$(token)"
+scenario "$PERMIT" "$PERMIT"; role_record director "[$(hold align-widgets-12 acme/widgets#12 lifted)]"; align 1 "$H" diverges
+eq "a director's standing diverges hold reads held, before the call check" "held 12 $H" "$(token)"
+scenario "$PERMIT" "$PERMIT"; role_record observer; align 1 "$H" fits
+eq "a role row reading neither role: unready" "unready 12 $H" "$(token)"
+eq "  ... for role-unreadable" role-unreadable "$(reason)"
+scenario "$PERMIT" "$PERMIT"; role_record director
+jq -c '.run = {role: "director"}' "$T/rec.json" > "$T/r2" && mv "$T/r2" "$T/rec.json"; bt_session_record "$S"
+eq "a Run section that isn't rows: unready" "unready 12 $H" "$(token)"
+eq "  ... for role-unreadable" role-unreadable "$(reason)"
+
 echo "== reads and repository =="
 scenario "$PERMIT" "$PERMIT"
 echo 1 > "$BT_STATE/posture.rc"

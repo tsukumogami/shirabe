@@ -14,8 +14,13 @@
 # names, and without one it carries none; each --pr is a line; a review round
 # review-round.sh recorded is one `review_round=` line of compact JSON that
 # panel-evidence.sh --round reads as ok, and a stored round that isn't JSON
-# is refused; a session that isn't here, a missing --session and a --pr that
-# isn't an https URL are refused with nothing printed.
+# is refused; each source account the session recorded is one
+# `source_account=<finding id> <decision id> sha256:<digest>` line, and a
+# session with none has no such line; a session that isn't here, a missing --session and a --pr that
+# isn't an https URL are refused with nothing printed. A manager's --unit,
+# --open and --worker are one unit=, open= or worker= line each, after the
+# pull requests, and a malformed or missing value is refused (64) with
+# nothing printed; with none of them the block is as before.
 #
 # Needs koto and jq; SKIPs (exit 0) without one, which run-tests.sh --engine
 # turns into a failure.
@@ -141,6 +146,35 @@ LINE=$(printf '%s\n' "$OUT" | sed -n 's/^review_round=//p')
 printf '%s' "$LINE" > "$T/carried.json"
 eq "  ... and the carried round is one the land step reads as ok" ok \
     "$(bash "$HERE/panel-evidence.sh" --round "$T/carried.json" | jq -r .status)"
+# The source accounts the session recorded (as misbehavior.sh answer records
+# them): one source_account= line each, oldest first, with the digest of the
+# recorded account, after any warning; a source ask, another judgment and a
+# malformed finding id give none.
+judge() { # judge <session> <what> <reason>: a judgment as the session's own; prints its id
+    CLAUDE_CODE_SESSION_ID=harness-test-1 koto decisions record "$1" --kind judgment --outcome settled --by session \
+        --subject "what=$2" --reason "$3" 2>/dev/null | jq -r '.id // empty'
+}
+dig() { printf '%s' "$1" | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -d' ' -f1; }
+F1=0123456789abcdef F2=fedcba9876543210
+A1='{"ask":"sha256:1111111111111111111111111111111111111111111111111111111111111111","finding":"0123456789abcdef","source":"brief","text":"the brief line"}'
+A2='{"ask":"sha256:2222222222222222222222222222222222222222222222222222222222222222","finding":"fedcba9876543210","source":"none","text":"none named"}'
+judge task_w2 "source ask $F1" '{"ask":"x"}' > /dev/null
+I1=$(judge task_w2 "source account $F1" "$A1")
+judge task_w2 "a judgment of another kind" "no account" > /dev/null
+judge task_w2 "source account 0123" "$A1" > /dev/null
+I2=$(judge task_w2 "source account $F2" "$A2")
+[[ $I1 =~ ^[0-9]{12}$ ]] && [[ $I2 =~ ^[0-9]{12}$ ]] && pass "two source accounts recorded in the worker's session" \
+    || fail "two source accounts recorded in the worker's session" "[$I1] [$I2]"
+result --session task_w2 --pr https://github.com/acme/widgets/pull/7
+eq "a result carries one source_account= line per recorded account, nothing for the rest" "=== RESULT ===
+session=task_w2
+pr=https://github.com/acme/widgets/pull/7
+source_account=$F1 $I1 sha256:$(dig "$A1")
+source_account=$F2 $I2 sha256:$(dig "$A2")
+=== END RESULT ===" "$OUT"
+eq "  ... exit 0" 0 "$RC"
+result --session task_w1
+eq "  ... and a session with no account carries none" 0 "$(printf '%s\n' "$OUT" | grep -c '^source_account=')"
 worker task_w4
 printf 'not json\n' > "$T/bad"
 koto context add task_w4 review_round.json --from-file "$T/bad" > /dev/null 2>&1
@@ -152,5 +186,54 @@ result --pr https://github.com/acme/widgets/pull/7
 eq "no --session: usage" "64 " "$RC $OUT"
 result --session task_w1 --pr "acme/widgets#7"
 eq "a --pr that isn't an https URL: usage" "64 " "$RC $OUT"
+
+echo "== a manager's report lines: --unit, --open, --worker =="
+# A manager reporting to its director names each unit it finished, each open
+# lane pull request and each worker pull request it sends up ready; the
+# director's alignment reader reads these lines from the block. A session of
+# its own, with no round and no warning, so the block is only these lines.
+worker task_w5
+result --session task_w5 --unit 'plugin-loader done acme/widgets#12' --unit 'cache-split reopened acme/cache#3'
+eq "--unit: one unit= line each, in order" "=== RESULT ===
+session=task_w5
+unit=plugin-loader done acme/widgets#12
+unit=cache-split reopened acme/cache#3
+=== END RESULT ===" "$OUT"
+eq "  ... exit 0" 0 "$RC"
+result --session task_w5 --open acme/widgets#13 --open acme/cache#4
+eq "--open: one open= line each" "=== RESULT ===
+session=task_w5
+open=acme/widgets#13
+open=acme/cache#4
+=== END RESULT ===" "$OUT"
+result --session task_w5 --worker acme/widgets#14
+eq "--worker: one worker= line" "=== RESULT ===
+session=task_w5
+worker=acme/widgets#14
+=== END RESULT ===" "$OUT"
+result --session task_w5 --pr https://github.com/acme/widgets/pull/7 --worker acme/widgets#14 --open acme/widgets#13 \
+    --unit 'old-thing dropped acme/widgets#11'
+eq "all three with a --pr: pr=, then unit=, open=, worker=" "=== RESULT ===
+session=task_w5
+pr=https://github.com/acme/widgets/pull/7
+unit=old-thing dropped acme/widgets#11
+open=acme/widgets#13
+worker=acme/widgets#14
+=== END RESULT ===" "$OUT"
+for v in 'plugin-loader finished acme/widgets#12' 'plugin-loader acme/widgets#12' '-bad done acme/widgets#12' \
+         'plugin-loader done acme/widgets#0' 'plugin-loader done acme/widgets#12 ' 'plugin-loader done https://github.com/acme/widgets/pull/12'; do
+    result --session task_w5 --unit "$v"
+    eq "a malformed --unit is refused, nothing printed: [$v]" "64 " "$RC $OUT"
+done
+for f in --open --worker; do
+    for v in https://github.com/acme/widgets/pull/13 'acme#13' acme/widgets 'acme/widgets#14x' 'acme/widgets#0'; do
+        result --session task_w5 "$f" "$v"
+        eq "a malformed $f is refused, nothing printed: [$v]" "64 " "$RC $OUT"
+    done
+    result --session task_w5 "$f"
+    eq "$f with no value: usage" "64 " "$RC $OUT"
+done
+result --session task_w5 --unit
+eq "--unit with no value: usage" "64 " "$RC $OUT"
 
 echo; echo "render-result engine: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]
