@@ -76,22 +76,32 @@
 #      crash Q:1 goes out under capture stale, its ledger line ending in crash.
 #  19. A reap and a stale check on the same run, in either order: the second
 #      sends nothing and the ledger holds each id once.
-#  20. A 100 MB transcript from gen-large.sh with ten compactions: each gate
-#      pass returns in under 10 seconds, the first sends cut 1, and repeated
-#      passes send all ten once each, in order.
+#  20. A 100 MB transcript from gen-large.sh with ten compactions: the first
+#      pass sends cut 1 or counts a try for it, each pass sends a cut or
+#      counts a try and ends within the hard cap and 2 seconds, and repeated
+#      passes send every cut once each, in order, or give it up.
 #  21. With CUT_CAPTURE_BOUND=1 and a jq that stalls cut 1's compute: nothing
 #      sent, no ledger, one try on telemetry/cut-retries, nothing left running.
 #  22. Three such passes give cut 1 up; a fourth sends cut 2.
 #  23. A retried cut that then computes in time is sent and its try removed.
 #      23b: a retry line that isn't `<id> <1-3>` is ignored, so its cut is
 #      sent, and the send removes the line.
-#  24. With CUT_CAPTURE_DEADLINE=1 the caller's cut goes first, the stale
-#      check is skipped and unstamped, and the gate returns within 2 seconds;
-#      with 3, a stale run whose compute stalls costs no more than that.
+#  24. With CUT_CAPTURE_DEADLINE=1 the caller's cut is the pass's first
+#      compute and the stale check is skipped and unstamped; with the
+#      caller's ledger full, a stale run's stalling compute is the pass's
+#      first, starts, and its overrun of the full bound counts one try.
 #  25. A reap whose cut overruns sends nothing and records the try on the
 #      dead run.
-#  26. A compute killed under a bound the deadline cut short counts no try,
-#      and the next pass sends the cut.
+#  26. A compute after the pass's first, killed under a bound the deadline
+#      cut short or not started, counts no try, and later passes send its
+#      cuts.
+#  27. With CUT_CAPTURE_DEADLINE=0 each pass still sends exactly the next cut.
+#  28. With CUT_CAPTURE_DEADLINE=0, a cut whose compute always outlasts its
+#      bound counts a try a pass, is given up at three, and the next pass
+#      sends the cut after it.
+#  29. Two stale runs whose computes stall, the caller computing nothing:
+#      the first's compute is the pass's first and counts a try; the other
+#      isn't started past the deadline and counts none.
 #
 # Then scripts/check-event-sender-names.sh still exits 0 on the tree.
 #
@@ -1095,7 +1105,7 @@ done
 cancel_live
 unset CLAUDE_CODE_SESSION_ID
 
-# ---- the deadline and the retries (cases 20 to 26) ---------------------------
+# ---- the deadline and the retries (cases 20 to 29) ---------------------------
 G_ID=5a6b7c8d-aaaa-4bbb-8ccc-55555555
 CAP_MS=$(($(sed -n 's/^CC_CAP=\([0-9][0-9]*\)$/\1/p' "$HERE/cut-capture.sh") * 1000)) # the pass's hard cap
 now_ms() {
@@ -1402,6 +1412,36 @@ if dead_open cut-past-retire "$P_ID"; then
         || bad "28: nothing the passes started is still running" "$(pids_detail "$T/slow28")"
 else
     bad "28: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+cancel_live
+
+echo "== 29. two stale runs: only the pass's first compute ignores the deadline =="
+reset_case
+cancel_live
+cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+aged 7000 "$HOME/.claude/projects/$Q_ID.jsonl"
+aged 7000 "$HOME/.claude/projects/$F_ID.jsonl"
+# Every run's compute stalls. The caller's ledger is full, so it computes
+# nothing, and the first stale run's compute is the pass's first: it starts
+# under the full bound and counts a try. By then the 3 s deadline has
+# passed, so the other stale run isn't started and counts nothing.
+slow_jq "$T/slow29" "-aaaa-4bbb-8ccc-" 10
+if dead_open cut-two-b "$Q_ID" && B=$S && dead_open cut-two-d "$F_ID" && D=$S \
+    && dead_open cut-two-c "$P_ID" "$P_ID:1 1795946403"$'\n'"$P_ID:2 1795946409"$'\n'; then
+    C=$S
+    : >"$WD/workspace-context.md"
+    timed_gate "$WD" "$P_ID" "$C" PATH="$T/slow29:$PATH" CUT_CAPTURE_DEADLINE=3
+    eq "29: the gate exits 0 and prints nothing" "0 " "$GATE_RC $(cat "$T/gate.out")"
+    [ "$GATE_MS" -lt $((CAP_MS + 2000)) ] && ok "29: it returns within the hard cap ($GATE_MS ms)" \
+        || bad "29: it returns within the hard cap" "$GATE_MS ms"
+    eq "29: one stale run's compute, the pass's first, counts a try; the other counts none" \
+        "1 try" "$({ retries_of "$B"; retries_of "$D"; } | grep -c ' 1$') try"
+    eq "29: nothing is sent" 0 "$(sent_count)"
+    none_alive "$T/slow29" && ok "29: nothing the pass started is still running" \
+        || bad "29: nothing the pass started is still running" "$(pids_detail "$T/slow29")"
+    rm -f "$WD/workspace-context.md"
+else
+    bad "29: runs B, D and C reach reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
 fi
 cancel_live
 

@@ -871,8 +871,8 @@ cc_capture() {
         # The pass's first compute always starts, under the full bound, so
         # every pass sends a cut or counts a try toward its give-up however
         # slow the host. A later one gets the bound cut short to what the
-        # deadline leaves after a second kept for the send, and with under a
-        # second of that left it doesn't start.
+        # deadline leaves after a second kept for the send, and with less
+        # than 2 seconds of the deadline left it doesn't start.
         secs=$CC_BOUND
         if [ "$CC_COMPUTED" != 0 ]; then
             left=$(cc_left_ms)
@@ -881,12 +881,16 @@ cc_capture() {
             [ "$secs" -le "$CC_BOUND" ] || secs=$CC_BOUND
         fi
         CC_COMPUTED=1
+        [ -z "${CC_MARK:-}" ] || : >"$CC_MARK"
         cc_bounded "$secs" cc_cut "$t" "$e" "$n" "$d/bounds" "$d/w" "$cap" "$sess" "$ws" "$HOME" \
             "${TMPDIR:-/tmp}" "$after" "$succ" "$lin" >"$d/cuts" 2>/dev/null
         rc=$?
         if [ "$rc" -ge 128 ] && [ "$secs" -lt "$CC_BOUND" ]; then
             # Killed under a bound the deadline cut short: not a try. The
-            # cut stays pending for the next pass, and this one is done.
+            # kill shows only that this pass ran short of time, not that the
+            # cut is slow, and counting it would give up healthy cuts on a
+            # busy host. The cut stays pending for the next pass, and this
+            # one is done.
             return 0
         fi
         if [ "$rc" -ge 128 ]; then
@@ -992,7 +996,14 @@ cc_stale() {
     printf '%s\n' "$now" >"$d/stamp" || return 0
     "$KOTO" context add "$s" "$STALE_KEY" --from-file "$d/stamp" </dev/null >/dev/null 2>&1 || return 0
     bash "$HERE/coord-log.sh" live-runs </dev/null >"$d/runs" 2>/dev/null || return 0
+    # Each run's capture is a subshell, so whether it computed comes back
+    # through CC_MARK. Once the pass has computed, a run is started only with
+    # 2 seconds of the deadline left, as cc_capture starts a later compute;
+    # only the pass's first compute ignores the deadline.
+    CC_MARK="$d/computed"
     while IFS= read -r r <&3; do
+        [ ! -e "$CC_MARK" ] || CC_COMPUTED=1
+        [ "$CC_COMPUTED" = 0 ] || [ "$(cc_left_ms)" -ge 2000 ] || break
         n=$((n + 1))
         [[ "$r" =~ $RE_KOTO_SESSION ]] && [ "$r" != "$s" ] || continue
         log=$(cc_log "$r") || continue

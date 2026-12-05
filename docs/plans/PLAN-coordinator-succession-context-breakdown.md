@@ -684,6 +684,7 @@ Task C, the deadline:
   - 26. A compute after the pass's first, killed under a bound the deadline cut short, or not started, counts no try, and later passes send its cuts.
   - 27. With `CUT_CAPTURE_DEADLINE=0`, each pass sends exactly the next cut, in order, until none is left.
   - 28. With `CUT_CAPTURE_DEADLINE=0`, a cut whose compute always outlasts its bound counts one try a pass, is given up at the third, and the next pass sends the cut after it.
+  - 29. Two stale runs whose computes stall, with the caller computing nothing and `CUT_CAPTURE_DEADLINE=3`: the first stale run's compute is the pass's first and counts a try; the other isn't started past the deadline and counts none. The stale check runs each run's capture in a subshell, so whether a compute happened is carried back to it.
   - Cases 13, 17 and 19 assert a capture's sends over repeated passes, so they hold on a host where a pass stops after its first cut.
 - [ ] `coordinate.compat.json`: this step leaves `compat` and its fingerprint list unchanged, with a new `gate_scripts` digest. `scripts/check-template-compat.sh` exits 0.
 - [ ] `scripts/check-tool-diagnostic-discards.sh` passes, with every new discard of a koto or jq diagnostic enumerated in `references/tool-diagnostic-discards.md` in a commit of its own.
