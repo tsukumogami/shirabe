@@ -662,7 +662,7 @@ fi
 # ---- 9. a missing upstream file ------------------------------------------------
 echo "== 9. a worker pull request whose roadmap's upstream file is missing: a decision, escalated =="
 UPS=docs/strategies/STRATEGY-gone.md
-if ROADMAP_TEXT=$(roadmap_text Active | sed "2a upstream: $UPS") role_wait_run dirupstream director; then
+if ROADMAP_TEXT=$(roadmap_text Active | awk -v l="upstream: $UPS" '{print} NR==2{print l}') role_wait_run dirupstream director; then
     eq "9: the manager's ready report reaches classify_report" classify_report "$(at --with-data "$(ready_report)")"
     write_as_agent alignment-call.sh --require --on "$PRREF"
     eq "9: --require: uncalled, exit 3" "3 uncalled $H" "$? $(head -1 "$T/w.out")"
