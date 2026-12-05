@@ -124,7 +124,7 @@ jobs:
 
       - name: Build and install shirabe
         run: |
-          cargo build --release --bin shirabe
+          cargo build --release --locked --bin shirabe
           mkdir -p "$HOME/.preflight-bin"
           install -m 0755 target/release/shirabe "$HOME/.preflight-bin/shirabe"
           echo "$HOME/.preflight-bin" >> "$GITHUB_PATH"

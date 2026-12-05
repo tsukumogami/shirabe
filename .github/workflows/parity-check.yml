@@ -100,7 +100,7 @@ jobs:
       - name: Build Rust binary
         run: |
           cd shirabe-rust
-          cargo build --release --bin shirabe
+          cargo build --release --locked --bin shirabe
           cp target/release/shirabe "${RUNNER_TEMP}/shirabe-rust"
 
       - name: Run parity check

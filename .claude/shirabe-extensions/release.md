@@ -110,10 +110,14 @@ and the watchdog neither counts nor re-runs it.
 ## The koto session reader
 
 The shirabe binary compiles in koto's read-only session reader,
-`koto-session-reader`, from the koto release tag pinned in
-`crates/shirabe/Cargo.toml`. The `scripts/release-koto-reader.sh` check fails
-unless that pin is a release tag and `Cargo.lock` resolves it to the same
-tag, then prints one line naming that koto release:
+`koto-session-reader`, from a koto release pinned in
+`crates/shirabe/Cargo.toml` by the commit its tag points at (`rev`), with the
+tag named in a comment beside it. The `scripts/release-koto-reader.sh` check
+fails unless that rev is exactly the commit `scripts/koto-release-tags.txt`
+records for the tag the comment names, and `Cargo.lock` resolves the
+dependency to that same commit; a branch, an untagged commit or a comment
+naming another tag is refused. It then prints one line naming that koto
+release:
 
 ```text
 koto session reader: koto v<X.Y.Z> (<commit>)
@@ -121,8 +125,9 @@ koto session reader: koto v<X.Y.Z> (<commit>)
 
 The release notes carry that line, so a shirabe release says which koto
 release its reader comes from. Moving the pin is a change to
-`crates/shirabe/Cargo.toml` and `Cargo.lock` in a pull request, never a step
-of the release.
+`crates/shirabe/Cargo.toml`, `Cargo.lock` and `scripts/koto-release-tags.txt`
+in a pull request, the new row checked against koto's published tag, never a
+step of the release.
 
 ## The review-level rules
 

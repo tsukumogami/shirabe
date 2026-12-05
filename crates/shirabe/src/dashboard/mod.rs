@@ -12,9 +12,9 @@
 //! produce a session prints an `error` document instead. The reference page
 //! is `docs/guides/dashboard-document.md`.
 //!
-//! `shirabe seats` and `shirabe dashboard <seat>` walk the store's session
-//! names, a read koto's crate at shirabe's pin doesn't have, so after the
-//! name and store checks they end in `required_read_missing`.
+//! `shirabe seats` and `shirabe dashboard <seat>` read seats, which needs
+//! the seat reader this build doesn't have yet, so after the name and store
+//! checks they end in `required_read_missing` naming it.
 //!
 //! The run is: check the name (before any file is opened), load the
 //! visibility lists, find the store, read through
@@ -39,8 +39,8 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use crate::koto_store::{
-    locate_store, FileAccess, KotoEnv, KotoReader, LocatedStore, ProductionAccess, SessionName,
-    StoreReader,
+    locate_store, FileAccess, KotoEnv, KotoReader, LocatedStore, MissingRead, ProductionAccess,
+    SessionName, StoreReader,
 };
 use crate::seat::{in_seat_name_charset, is_seat_shaped};
 
@@ -57,8 +57,8 @@ use visibility::{ConfigEnv, ListSource, VisibilityLists};
 /// `shirabe dashboard`'s arguments.
 #[derive(clap::Args, Debug, Clone, Default)]
 pub struct DashboardArgs {
-    /// The seat to show. This build's koto reader can't walk the store's
-    /// session names yet, so a seat exits 3 with `required_read_missing`.
+    /// The seat to show. This build has no seat reader yet, so a seat exits
+    /// 3 with `required_read_missing`.
     #[arg(value_name = "SEAT", conflicts_with = "session")]
     pub seat: Option<String>,
     /// The koto session to read, by its exact name.
@@ -236,32 +236,27 @@ impl WalkRequest {
         }
     }
 
-    /// The prefix the walk lists session names by, once the typed name
-    /// passes every check made before a file is opened: koto's session-name
-    /// rule and the seat-name character set. The listing lists every name.
-    fn prefix(&self) -> Result<SessionPrefix, DashboardError> {
+    /// Whether the typed name passes every check made before a file is
+    /// opened: koto's session-name rule and the seat-name character set.
+    /// The listing has no name to check.
+    fn check_name(&self) -> Result<(), DashboardError> {
         match &self.walk {
-            Walk::Listing => Ok(SessionPrefix(String::new())),
+            Walk::Listing => Ok(()),
             Walk::Seat(raw) => SessionName::new(raw)
                 .filter(|n| in_seat_name_charset(n.as_str()))
-                .map(|n| SessionPrefix(n.as_str().to_string()))
+                .map(|_| ())
                 .ok_or_else(|| DashboardError::unknown_seat(raw)),
         }
     }
 }
 
-/// A checked prefix of session names.
-struct SessionPrefix(String);
-
-/// The walk's first read, the session names with its prefix, through
-/// `reader`. The crate at shirabe's pin has no such walk, so the read is
-/// missing and the run ends with the error naming it; the listing and the
-/// seat view are built once the pin carries it.
-fn walk<R: StoreReader>(reader: &R, prefix: &SessionPrefix) -> DashboardError {
-    match reader.session_names(&prefix.0) {
-        Err(missing) => DashboardError::required_read_missing(missing),
-        Ok(_) => DashboardError::internal("this build lists no seats"),
-    }
+/// The walk's end once the name and the store pass. The seats are the seat
+/// reader's to decide, and this build doesn't have it yet, so the run ends
+/// with the error naming it. Nothing is read in its place: the crate's
+/// walks alone aren't seats, and running one here would read the store for
+/// an answer nothing prints.
+fn walk() -> DashboardError {
+    DashboardError::required_read_missing(MissingRead::SeatReader)
 }
 
 /// Run `shirabe seats` from the command line.
@@ -280,26 +275,20 @@ fn run_walk(req: WalkRequest) -> ExitCode {
 }
 
 /// A walk over the real store under `env`, with the lists from `lists`.
-/// The name check comes first, then the store, then the names read.
+/// The name check comes first, then the store, then the seat reader.
 #[doc(hidden)]
 pub fn run_walk_in(env: &KotoEnv, lists: &ListSource, req: &WalkRequest) -> Outcome {
     let read_at = Timestamp::now();
     let out = req.output();
-    let prefix = match req.prefix() {
-        Ok(prefix) => prefix,
-        Err(e) => return finish(&out, &RedactInputs::default(), Vec::new(), Err(e), read_at),
-    };
+    if let Err(e) = req.check_name() {
+        return finish(&out, &RedactInputs::default(), Vec::new(), Err(e), read_at);
+    }
     let (lists, diagnostics) = load_lists(lists);
-    let located = match locate_store(env) {
-        Ok(located) => located,
-        Err(e) => {
-            let e = DashboardError::store_unreadable(e.phrase());
-            return finish(&out, &inputs(lists), diagnostics, Err(e), read_at);
-        }
-    };
-    let access = ProductionAccess::new(&located.sessions_dir);
-    let e = walk(&KotoReader::new(access), &prefix);
-    finish(&out, &inputs(lists), diagnostics, Err(e), read_at)
+    if let Err(e) = locate_store(env) {
+        let e = DashboardError::store_unreadable(e.phrase());
+        return finish(&out, &inputs(lists), diagnostics, Err(e), read_at);
+    }
+    finish(&out, &inputs(lists), diagnostics, Err(walk()), read_at)
 }
 
 /// A walk over `access` (the stand-in in tests) for a store already
@@ -308,17 +297,15 @@ pub fn run_walk_in(env: &KotoEnv, lists: &ListSource, req: &WalkRequest) -> Outc
 pub fn run_walk_with_access<A: FileAccess>(
     req: &WalkRequest,
     lists: &ListSource,
-    access: A,
+    _access: A,
     read_at: Timestamp,
 ) -> Outcome {
     let out = req.output();
-    let prefix = match req.prefix() {
-        Ok(prefix) => prefix,
-        Err(e) => return finish(&out, &RedactInputs::default(), Vec::new(), Err(e), read_at),
-    };
+    if let Err(e) = req.check_name() {
+        return finish(&out, &RedactInputs::default(), Vec::new(), Err(e), read_at);
+    }
     let (lists, diagnostics) = load_lists(lists);
-    let e = walk(&KotoReader::new(access), &prefix);
-    finish(&out, &inputs(lists), diagnostics, Err(e), read_at)
+    finish(&out, &inputs(lists), diagnostics, Err(walk()), read_at)
 }
 
 /// What a run produced, before it is written.
