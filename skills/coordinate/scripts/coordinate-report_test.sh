@@ -6,6 +6,9 @@
 # nothing else, exits 4 with no role row (stderr naming the no-role fix) and
 # 65 when the record can't be read. The record-line cases run a copy of the
 # script beside stand-ins for coord-log.sh and state-read.sh, so no koto runs.
+# With --session the last line is findings_open=<n>, the host's open, traced
+# and fix-named findings from a stand-in misbehavior.sh read --open: 0 for
+# none, unknown (exit 0, the reason on stderr) for a failed read or no host.
 # Usage: bash skills/coordinate/scripts/coordinate-report_test.sh
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -96,4 +99,45 @@ OUT=$(bash "$RS" --session "$SESS" --record-line </dev/null 2>/dev/null); eqr "a
 bash "$RS" --record-line </dev/null >/dev/null 2>&1; eqr "--record-line without --session is usage (64)" 64 $?
 bash "$RS" --session "$SESS" --record-line "$T/run" >/dev/null 2>&1; eqr "  ... as is a FILE beside it" 64 $?
 bash "$RS" --session 'a b' --record-line </dev/null >/dev/null 2>&1; eqr "  ... and a session that isn't a session name" 64 $?
+
+echo "== findings_open= =="
+# A copied tree: the script, stand-ins for coord-log.sh count and
+# state-read.sh --host, and scripts/misbehavior.sh printing $T/mb.out, exiting
+# $T/mb.rc (0 when absent), each call logged in $T/mb.log.
+FT="$T/tree/skills/coordinate/scripts"
+mkdir -p "$FT" "$T/tree/scripts"
+cp "$S" "$FT/"
+printf '#!/usr/bin/env bash\n[ "$1" = count ] && echo 4\n' > "$FT/coord-log.sh"
+printf '#!/usr/bin/env bash\necho "{}"\n' > "$FT/state-read.sh"
+cat > "$T/tree/scripts/misbehavior.sh" <<STUB
+#!/usr/bin/env bash
+echo "misbehavior \$*" >> "$T/mb.log"
+cat "$T/mb.out" 2>/dev/null
+rc=\$(cat "$T/mb.rc" 2>/dev/null || echo 0); [ "\$rc" = 0 ] || echo "misbehavior: gh: Server Error (HTTP 502)" >&2
+exit "\$rc"
+STUB
+# fo <payload>: the closing lines with --session; OUT, ERR, RC.
+fo() {
+    : > "$T/mb.log"
+    OUT=$(jq -nc "{is_terminal: true, result: {status: \"success\", payload: ($1)}}" | bash "$FT/coordinate-report.sh" --session "$SESS" 2>"$T/err"); RC=$?
+    ERR=$(cat "$T/err")
+}
+printf '#5 open\n#7 traced\n#9 fix-named\n#11 closed-product end=s1\nskipped #12 edited\n' > "$T/mb.out"
+fo '{outcome: "closed", scope: "roadmap", host: "acme/widgets"}'
+eqr "the last line counts the host's open, traced and fix-named findings" "0 outcome=closed|scope=roadmap|host=acme/widgets|events=4|findings_open=3" \
+    "$RC $(printf '%s\n' "$OUT" | tr '\n' '|' | sed 's/|$//')"
+eqr "  ... from one read --open of the host" "misbehavior read --open --repo acme/widgets" "$(cat "$T/mb.log")"
+: > "$T/mb.out"
+fo '{outcome: "closed", scope: "roadmap", host: "acme/widgets"}'
+eqr "a run with none prints findings_open=0" "findings_open=0" "$(printf '%s\n' "$OUT" | tail -1)"
+echo 2 > "$T/mb.rc"
+fo '{outcome: "stopped", scope: "roadmap", host: "acme/widgets"}'
+eqr "a read that fails prints findings_open=unknown, never 0, and exits 0" "0 findings_open=unknown" "$RC $(printf '%s\n' "$OUT" | tail -1)"
+grep -q "the misbehavior findings of acme/widgets can't be read: misbehavior: gh: Server Error (HTTP 502)" <<<"$ERR" \
+    && ok "  ... with the reason on stderr" || bad "  ... with the reason on stderr" "$ERR"
+rm -f "$T/mb.rc"
+fo '{outcome: "not-active", scope: "roadmap", host: "not a repo"}'
+eqr "a result with no host prints findings_open=unknown and reads nothing" "findings_open=unknown|" "$(printf '%s\n' "$OUT" | tail -1)|$(cat "$T/mb.log")"
+OUT=$(jq -nc '{is_terminal: true, result: {status: "success", payload: {outcome: "closed", host: "acme/widgets"}}}' | bash "$FT/coordinate-report.sh")
+eqr "without --session there is no findings_open line" "outcome=closed|host=acme/widgets" "$(printf '%s\n' "$OUT" | tr '\n' '|' | sed 's/|$//')"
 echo; echo "coordinate-report: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

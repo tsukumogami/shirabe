@@ -15,8 +15,13 @@
 # session modes (ask, answer, check) write only to koto.
 #
 # Usage:
-#   misbehavior.sh read --repo R --finding N --json
+#   misbehavior.sh read --repo R --finding N --json [--session S] [--rules FILE]
+#                       [--running OWNER/REPO=VERSION]...
 #   misbehavior.sh read --since YYYY-MM-DD --until YYYY-MM-DD (--repo R | --owner O) [--json]
+#   misbehavior.sh read --open --repo R [--session S] [--rules FILE]
+#                       [--running OWNER/REPO=VERSION]...
+#   misbehavior.sh read --owed --opener HASH --repo R --session S [--rules FILE]
+#                       [--running OWNER/REPO=VERSION]...
 #   misbehavior.sh stopgaps --repo R --finding N [--rules FILE | --session S]
 #                           [--running OWNER/REPO=VERSION]...
 #
@@ -54,6 +59,34 @@
 # product close and the person's answer for a local one, never the issue's
 # own closed_at; a closed issue whose fix no longer passes the check reads
 # as not closed.
+#
+# It also carries `owed`, the step the finding owes with no tick input
+# (lib/misbehavior.jq's mb_owed), in this order: closable, stopgap-live,
+# ask-expired, ask-owed, person-owed, ask-pending, fix-pending, settled;
+# `person_answer` ({decision, choice}, or null), a person's answer that binds
+# to the finding's latest question to a person; and `stopgaps`, the stopgaps
+# lines of a product-closed finding (null otherwise). An ask that went out
+# (`sent` or `self`) and that no account answers is ask-pending for 24 hours
+# from its time and ask-expired from then on; one `refused`, or whose session
+# is gone, is ask-expired at once. A fix that merged but fails the product
+# check counts as no fix. Three of these need more than the issue: the
+# stopgaps need the Standing rule rows (--rules, or --session's), so with
+# neither a product-closed finding reads settled; and a person's answer is
+# resolved on this host only for a question --session raised, so without it,
+# or for another raiser, a raised question reads as still open. The words
+# that hang on tick input (unreadable, refused, finding-new, account-in,
+# fix-in) are never printed here. Every owed-step read takes the time from
+# MISBEHAVIOR_NOW (YYYY-MM-DDTHH:MM[:SS]Z) when it is set, which is also the
+# time a writer stamps on its record, so a test can stand in for the clock.
+#
+# read --open prints one line per finding in the repository that is open
+# (`#<n> <state>`: open, traced or fix-named) and per product-closed one
+# whose stopgaps still print end= (`#<n> closed-product end=s<n>...`), which
+# needs --rules or --session for the rule rows. read --owed prints
+# `#<n> <step>` for every finding in the repository whose opener is HASH,
+# with its owed step as read --finding gives it, settled included. Both list
+# an issue whose record can't be read as `skipped #<n> <status>` (edited,
+# foreign or unparsed), since its state and its opener can't be trusted.
 #
 # read --since/--until prints one `key: <json>` line per key: window,
 # closed, closed_product, closed_local (a count; closed_local_by breaks it
@@ -147,6 +180,8 @@
 #
 # Exit codes:
 #   read --finding   0 printed; 2 a read failed
+#   read --open      0 printed; 2 a read failed
+#   read --owed      0 printed; 2 a read failed (GitHub or koto)
 #   read (window)    0 both shares at or under the bar (0.25), or nothing
 #                    closed; 1 a share over the bar; 2 a read failed
 #   stopgaps         0 printed; 1 the issue isn't a readable record (edited,
@@ -162,8 +197,9 @@
 # page of comments or pull request files that comes back short. A failed
 # read prints nothing on stdout: never a partial count.
 #
-# Requires gh, jq and shasum or sha256sum. bash 3.2 floor: no associative
-# arrays, no mapfile.
+# Requires gh, jq and shasum or sha256sum, and koto for the session modes,
+# close --local, dismiss, and a read that resolves a person's answer. bash 3.2
+# floor: no associative arrays, no mapfile.
 
 set -uo pipefail
 
@@ -219,7 +255,7 @@ REPO= OWNER= FINDING= SINCE= UNTIL= JSON=0 RULES= SESSION=
 OBSERVED= ROLE=worker SUBJECT= OPENER= SUBJECT_OPENS=0 RECURS= SECURITY=0 WRITER=coordinator
 RECORD=0 SELF=0 TO= TO_REF= ASK= SLOTS= IN= BLOCK= REF= READING= SOURCE= FROM= PR=
 PRODUCT=0 LOCAL=0 DRY_RUN=0 ANSWER= REASON= STOPGAP= END_REFUSED= WHY= LEVEL=0 OUTCOME=
-QUESTION= ANSWERS= VIA=relay
+QUESTION= ANSWERS= VIA=relay OPEN=0 OWED=0
 : >"$T/running"
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -229,6 +265,8 @@ while [ $# -gt 0 ]; do
         --since) [ $# -ge 2 ] || usage; SINCE=$2; shift 2 ;;
         --until) [ $# -ge 2 ] || usage; UNTIL=$2; shift 2 ;;
         --json) JSON=1; shift ;;
+        --open) OPEN=1; shift ;;
+        --owed) OWED=1; shift ;;
         --rules) [ $# -ge 2 ] || usage; RULES=$2; shift 2 ;;
         --session) [ $# -ge 2 ] || usage; SESSION=$2; shift 2 ;;
         --running) [ $# -ge 2 ] || usage
@@ -289,10 +327,17 @@ writer_args() {
 
 case "$MODE" in
     read)
-        if [ -n "$FINDING" ]; then
+        [ "$OPEN$OWED" != 11 ] || usage
+        [ -z "$SESSION" ] || valid_session "$SESSION" || usage
+        if [ "$OPEN$OWED" != 00 ]; then
+            valid_repo "$REPO" && [ -z "$FINDING$OWNER$SINCE$UNTIL" ] && [ "$JSON" = 0 ] || usage
+            if [ "$OWED" = 1 ]; then valid_hash "$OPENER" && [ -n "$SESSION" ] || usage
+            else [ -z "$OPENER" ] || usage; fi
+        elif [ -n "$FINDING" ]; then
             valid_num "$FINDING" && valid_repo "$REPO" && [ "$JSON" = 1 ] || usage
-            [ -z "$OWNER$SINCE$UNTIL$RULES$SESSION" ] || usage
+            [ -z "$OWNER$SINCE$UNTIL$OPENER" ] || usage
         else
+            [ -z "$OPENER" ] || usage
             valid_date "$SINCE" && valid_date "$UNTIL" || usage
             [[ ! $SINCE > $UNTIL ]] || usage
             [ -z "$RULES$SESSION" ] || usage
@@ -379,7 +424,17 @@ hash16() {
     sha256_file "$T/hash.in" | cut -c1-16
 }
 
-now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+# The time a write stamps and an owed-step read measures from: MISBEHAVIOR_NOW
+# when set, so a test can stand in for the clock, else the host's clock.
+if [ -n "${MISBEHAVIOR_NOW:-}" ] \
+    && ! [[ $MISBEHAVIOR_NOW =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z$ ]]; then
+    echo "$PROG: MISBEHAVIOR_NOW is not YYYY-MM-DDTHH:MM[:SS]Z" >&2
+    exit 64
+fi
+now_utc() {
+    if [ -n "${MISBEHAVIOR_NOW:-}" ]; then printf '%s\n' "$MISBEHAVIOR_NOW"
+    else date -u +%Y-%m-%dT%H:%M:%SZ; fi
+}
 
 # ---- the session modes: koto only ------------------------------------------------
 
@@ -831,27 +886,29 @@ read_issue() {
          + {product_check: (if $status == "ok" then $c.line else null end), passed_fixes: $c.passed}' >"$out"
 }
 
-# The Standing rule rows (from --session's coordinator or a --rules file),
+# The Standing rule rows (from a --rules file, else --session's coordinator),
 # as one `s<n><TAB>sha256:<hex>` line per rule row in $T/rowdigests.tsv: the
-# row's id and the digest of its normalized words.
+# row's id and the digest of its normalized words. Read once per run.
 load_rule_digests() {
     local row
-    if [ -n "$SESSION" ]; then
-        "$PLUGIN_ROOT/skills/coordinate/scripts/state-stored-set.sh" --session "$SESSION" --rules >"$T/rows.jsonl" \
-            || die_read "state-stored-set.sh --rules for $SESSION"
-    elif [ -n "$RULES" ]; then
+    [ ! -f "$T/rowdigests.tsv" ] || return 0
+    if [ -n "$RULES" ]; then
         [ -f "$RULES" ] || { echo "$PROG: no such rules file: $RULES" >&2; exit 64; }
         cp "$RULES" "$T/rows.jsonl"
+    elif [ -n "$SESSION" ]; then
+        "$PLUGIN_ROOT/skills/coordinate/scripts/state-stored-set.sh" --session "$SESSION" --rules >"$T/rows.jsonl" \
+            || die_read "state-stored-set.sh --rules for $SESSION"
     else
         : >"$T/rows.jsonl"
     fi
-    : >"$T/rowdigests.tsv"
+    : >"$T/rowdigests.part"
     jq -c 'select(type == "object" and .kind == "rule" and (.standing | type) == "string" and (.what | type) == "string")
            | {standing, what}' "$T/rows.jsonl" >"$T/rules.jsonl" || die_read "the rules rows don't parse"
     while IFS= read -r row; do
         printf '%s' "$row" | mjq -j 'include "misbehavior"; .what | mb_norm_text' >"$T/words.txt"
-        printf '%s\tsha256:%s\n' "$(printf '%s' "$row" | jq -r '.standing')" "$(sha256_file "$T/words.txt")" >>"$T/rowdigests.tsv"
+        printf '%s\tsha256:%s\n' "$(printf '%s' "$row" | jq -r '.standing')" "$(sha256_file "$T/words.txt")" >>"$T/rowdigests.part"
     done <"$T/rules.jsonl"
+    mv "$T/rowdigests.part" "$T/rowdigests.tsv"
 }
 
 # ---- the writers ---------------------------------------------------------------
@@ -1282,10 +1339,7 @@ person_answer() {
     jq -r '.decision.target.id // ""' "$T/answer.json" >"$T/raiser.txt"
     if ! mjq -e --slurpfile a "$T/pask.json" --arg c "$1" --arg raiser "$(hash16 "$(cat "$T/raiser.txt")")" '
             include "misbehavior";
-            .status == "in-effect" and .decision.kind == "answer"
-            and ("\($raiser)/\(.decision.target.decision // "")" == ($a[0].question // ""))
-            and (.decision.subject.text // "") == $c
-            and ((.decision.time | mb_ts) // "") >= (($a[0].at | mb_ts) // "~")' "$T/answer.json" >/dev/null; then
+            mb_answer_binds($a[0]; $raiser) and (.decision.subject.text // "") == $c' "$T/answer.json" >/dev/null; then
         refuse answer-mismatch
     fi
     jq -r '.decision.time' "$T/answer.json" >"$T/answered_at"
@@ -1362,18 +1416,17 @@ case "$MODE" in
     ask) mode_ask; exit 0 ;;
 esac
 
-# ---- modes -------------------------------------------------------------------
 
-if [ "$MODE" = read ] && [ -n "$FINDING" ]; then
-    read_issue "$REPO" "$FINDING" "$T/one.json"
-    jq 'del(.view, .passed_fixes)' "$T/one.json"
-    exit 0
-fi
+# ---- the readers' shared steps ---------------------------------------------------
 
-if [ "$MODE" = read ]; then
-    if [ -n "$REPO" ]; then SCOPE="repo:$REPO"; else SCOPE="user:$OWNER"; fi
+# find_issues <search scope> <out>: every issue in the scope that the label
+# search or the body-marker search finds, as sorted, unique `repo<TAB>number`
+# lines. A search GitHub reports incomplete, past its 1000-result cap, or
+# with a short page ends the read.
+find_issues() {
+    local scope=$1 out=$2 q qe page got total n
     : >"$T/found.tsv"
-    for q in "$SCOPE label:$LABEL is:issue" "$SCOPE \"misbehavior/1\" in:body is:issue"; do
+    for q in "$scope label:$LABEL is:issue" "$scope \"misbehavior/1\" in:body is:issue"; do
         qe=$(jq -rn --arg q "$q" '$q | @uri')
         page=1 got=0 total=-1
         while :; do
@@ -1392,35 +1445,8 @@ if [ "$MODE" = read ]; then
             page=$((page + 1))
         done
     done
-    sort -u "$T/found.tsv" >"$T/found.sorted"
-    echo '[]' >"$T/reads.json"
-    while IFS="$(printf '\t')" read -r r num; do
-        [ -n "$r" ] || continue
-        valid_repo "$r" && valid_num "$num" || die_read "search returned $r#$num"
-        read_issue "$r" "$num" "$T/one.json"
-        jq -s '.[0] + [.[1]]' "$T/reads.json" "$T/one.json" >"$T/reads.tmp" && mv "$T/reads.tmp" "$T/reads.json"
-    done <"$T/found.sorted"
-    mjq --arg s "$SINCE" --arg u "$UNTIL" --argjson bar "$BAR" \
-        'include "misbehavior"; sort_by(.repo, .number) | mb_tally($s; $u; $bar)' "$T/reads.json" >"$T/tally.json" \
-        || die_read "the tally failed"
-    if [ "$JSON" = 1 ]; then
-        jq . "$T/tally.json"
-    else
-        jq -r 'to_entries[] | "\(.key): \(.value | tojson)"' "$T/tally.json"
-    fi
-    [ "$(jq '.over_bar | length' "$T/tally.json")" -eq 0 ] && exit 0
-    exit 1
-fi
-
-# stopgaps
-read_issue "$REPO" "$FINDING" "$T/one.json"
-st=$(jq -r '.status' "$T/one.json")
-if [ "$st" != ok ]; then
-    echo "refused=$st"
-    exit 1
-fi
-
-load_rule_digests
+    sort -u "$T/found.tsv" >"$out"
+}
 
 # running_version <repo>: the version running for the repository, or empty.
 running_version() {
@@ -1437,7 +1463,7 @@ running_version() {
 
 # release_state <repo> <merge commit>: `ok`, `unreleased` or `not-installed`.
 release_state() {
-    local repo=$1 sha=$2 page=1 n tag run
+    local repo=$1 sha=$2 page=1 n tag run t
     echo '[]' >"$T/releases.json"
     while :; do
         gh_get "repos/$repo/releases?per_page=100&page=$page" "$T/rpage.json" || die_read "repos/$repo/releases: not found"
@@ -1464,46 +1490,206 @@ release_state() {
     fi
 }
 
-state=$(jq -r '.state' "$T/one.json")
-# One line per stopgap, not per entry: a later entry for the same stopgap
-# (the one `stopgap --end-refused` appends to set `held`) folds into the
-# first, keeping its seq and taking the latest held reason.
-jq -c '(.view.stopgaps // []) as $s
-       | [ $s[].stopgap ] | reduce .[] as $k ([]; if index([$k]) then . else . + [$k] end)
-       | .[] as $k | [ $s[] | select(.stopgap == $k) ] as $e
-       | $e[0] + {held: ([ $e[].held | select(. != null) ] | last)}' "$T/one.json" >"$T/stopgaps.jsonl"
-while IFS= read -r sg; do
-    printf '%s' "$sg" >"$T/sg.json"
-    form=$(mjq -r 'include "misbehavior"; .stopgap | mb_parse_source | .form' "$T/sg.json")
-    seq=$(jq -r '.seq' "$T/sg.json")
-    case "$form" in
-        memory|rule-file)
-            echo "owner=$form $(mjq -r 'include "misbehavior"; .stopgap | mb_parse_source | .label' "$T/sg.json")"
-            continue ;;
-        brief|rule) ;;
-        *) echo "keep=- no-row $seq"; continue ;;
-    esac
-    digest=$(mjq -r 'include "misbehavior"; .rule_sha256 // (.stopgap | mb_parse_source | .digest) // ""' "$T/sg.json")
-    row=$(awk -F'\t' -v d="$digest" '$2 == d { print $1; exit }' "$T/rowdigests.tsv")
-    if [ -z "$row" ]; then
-        echo "keep=- no-row $seq"; continue
+# stopgap_lines <read file> <out file>: one line per stopgap of a finding read
+# by read_issue, as the stopgaps mode prints them. The lines are written only
+# once every stopgap is decided, so a release read that fails partway leaves
+# nothing.
+stopgap_lines() {
+    local one=$1 out=$2 state sg form seq digest row line frepo fsha rs
+    load_rule_digests
+    state=$(jq -r '.state' "$one")
+    # One line per stopgap, not per entry: a later entry for the same stopgap
+    # (the one `stopgap --end-refused` appends to set `held`) folds into the
+    # first, keeping its seq and taking the latest held reason.
+    jq -c '(.view.stopgaps // []) as $s
+           | [ $s[].stopgap ] | reduce .[] as $k ([]; if index([$k]) then . else . + [$k] end)
+           | .[] as $k | [ $s[] | select(.stopgap == $k) ] as $e
+           | $e[0] + {held: ([ $e[].held | select(. != null) ] | last)}' "$one" >"$T/stopgaps.jsonl"
+    jq -r '(.passed_fixes // [])[] | [.repo, .merge_commit] | @tsv' "$one" >"$T/fixes.tsv"
+    while IFS= read -r sg; do
+        printf '%s' "$sg" >"$T/sg.json"
+        form=$(mjq -r 'include "misbehavior"; .stopgap | mb_parse_source | .form' "$T/sg.json")
+        seq=$(jq -r '.seq' "$T/sg.json")
+        case "$form" in
+            memory|rule-file)
+                echo "owner=$form $(mjq -r 'include "misbehavior"; .stopgap | mb_parse_source | .label' "$T/sg.json")"
+                continue ;;
+            brief|rule) ;;
+            *) echo "keep=- no-row $seq"; continue ;;
+        esac
+        digest=$(mjq -r 'include "misbehavior"; .rule_sha256 // (.stopgap | mb_parse_source | .digest) // ""' "$T/sg.json")
+        row=$(awk -F'\t' -v d="$digest" '$2 == d { print $1; exit }' "$T/rowdigests.tsv")
+        if [ -z "$row" ]; then
+            echo "keep=- no-row $seq"; continue
+        fi
+        if [ "$(jq -r '.held // ""' "$T/sg.json")" != "" ]; then
+            echo "keep=$row end-refused"; continue
+        fi
+        case "$state" in
+            closed-local) echo "keep=$row local-close"; continue ;;
+            closed-product) ;;
+            *) echo "keep=$row open"; continue ;;
+        esac
+        line="end=$row"
+        while IFS="$(printf '\t')" read -r frepo fsha; do
+            rs=$(release_state "$frepo" "$fsha") || exit 2
+            if [ "$rs" != ok ]; then line="keep=$row $rs $frepo"; break; fi
+        done <"$T/fixes.tsv"
+        echo "$line"
+    done <"$T/stopgaps.jsonl" >"$T/stopgaps.part"
+    mv "$T/stopgaps.part" "$out"
+}
+
+# person_state <read file> <out file>: where the finding's latest question to
+# a person stands, as {state, decision, choice}. The state is `none` (no
+# question to a person), `open` (raised and unanswered, or raised by a
+# session other than --session, whose answer this host doesn't resolve),
+# `bound` (a person's answer to that question, given after it was asked and
+# choosing local-close or dismiss, with decision the answer's SESSION/ID) or
+# `unbound` (closed without such an answer: another decider, another
+# question, another choice, or no answer at all). Only the latest question is
+# read, so an answer to an earlier one never binds. A koto read that fails
+# ends the read.
+person_state() {
+    local one=$1 out=$2 q ref qid outcome as aid raiser
+    jq '[ (.view.asks // [])[] | select(.to == "person") ] | last' "$one" >"$T/pask.json"
+    if [ "$(jq -r 'type' "$T/pask.json")" != object ]; then
+        echo '{"state": "none"}' >"$out"; return
     fi
-    if [ "$(jq -r '.held // ""' "$T/sg.json")" != "" ]; then
-        echo "keep=$row end-refused"; continue
+    echo '{"state": "unbound"}' >"$out"
+    outcome=$(jq -r '.outcome // ""' "$T/pask.json")
+    q=$(jq -r '.question // ""' "$T/pask.json")
+    [ "$outcome" = raised ] && [[ $q =~ ^[0-9a-f]{16}/[0-9]{12}$ ]] || return 0
+    ref=${q%/*} qid=${q#*/}
+    if [ -z "$SESSION" ] || [ "$(hash16 "$SESSION")" != "$ref" ]; then
+        echo '{"state": "open"}' >"$out"; return
     fi
+    koto decisions history -- "$SESSION/$qid" >"$T/history.json" 2>"$T/koto.err" \
+        || die_read "koto decisions history $SESSION/$qid: $(tr '\n' ' ' <"$T/koto.err" | cut -c1-300)"
+    if [ "$(jq -r '.open // false' "$T/history.json")" = true ]; then
+        echo '{"state": "open"}' >"$out"; return
+    fi
+    as=$(jq -r '.answer.session // ""' "$T/history.json")
+    aid=$(jq -r '.answer.id // ""' "$T/history.json")
+    valid_session "$as" && [[ $aid =~ ^[0-9]{12}$ ]] || return 0
+    koto decisions show "$as" "$aid" >"$T/pshow.json" 2>"$T/koto.err" \
+        || die_read "koto decisions show $as $aid: $(tr '\n' ' ' <"$T/koto.err" | cut -c1-300)"
+    raiser=$(jq -r '.decision.target.id // ""' "$T/pshow.json")
+    if mjq -e --slurpfile a "$T/pask.json" --arg raiser "$(hash16 "$raiser")" 'include "misbehavior";
+            mb_answer_binds($a[0]; $raiser)
+            and ((.decision.subject.text // "") == "local-close" or (.decision.subject.text // "") == "dismiss")' \
+            "$T/pshow.json" >/dev/null; then
+        jq --arg d "$as/$aid" '{state: "bound", decision: $d, choice: .decision.subject.text}' "$T/pshow.json" >"$out"
+    fi
+}
+
+# owed_read <read file> <out file>: the read with the step the finding owes
+# (`owed`), a person's answer that binds (`person_answer`) and a product-
+# closed finding's stopgaps lines (`stopgaps`). The stopgaps are read only
+# with rule rows to match (--rules or --session), and a person's answer only
+# for a finding not closed.
+owed_read() {
+    local one=$1 out=$2 state
+    if [ "$(jq -r '.status' "$one")" != ok ]; then
+        jq '. + {owed: null, person_answer: null, stopgaps: null}' "$one" >"$out"; return
+    fi
+    state=$(jq -r '.state' "$one")
+    echo null >"$T/sgl.json"
+    if [ "$state" = closed-product ] && [ -n "$RULES$SESSION" ]; then
+        stopgap_lines "$one" "$T/sgl.txt"
+        jq -R -s 'split("\n") | map(select(. != ""))' "$T/sgl.txt" >"$T/sgl.json"
+    fi
+    echo '{"state": "none"}' >"$T/person.json"
     case "$state" in
-        closed-local) echo "keep=$row local-close"; continue ;;
-        closed-product) ;;
-        *) echo "keep=$row open"; continue ;;
+        closed-product|closed-local|dismissed) ;;
+        *) person_state "$one" "$T/person.json" ;;
     esac
-    line="end=$row"
-    jq -r '.passed_fixes[] | [.repo, .merge_commit] | @tsv' "$T/one.json" >"$T/fixes.tsv"
-    while IFS="$(printf '\t')" read -r frepo fsha; do
-        rs=$(release_state "$frepo" "$fsha") || exit 2
-        if [ "$rs" != ok ]; then line="keep=$row $rs $frepo"; break; fi
-    done <"$T/fixes.tsv"
-    echo "$line"
-done <"$T/stopgaps.jsonl" >"$T/stopgaps.out"
+    mjq --slurpfile sg "$T/sgl.json" --slurpfile p "$T/person.json" --arg now "$(now_utc)" 'include "misbehavior";
+        .state as $state
+        | ((.product_check // "") | startswith("close=product ")) as $ok
+        | any(($sg[0] // [])[]; startswith("end=")) as $ends
+        | . + {stopgaps: $sg[0],
+               person_answer: (if $p[0].state == "bound" then {decision: $p[0].decision, choice: $p[0].choice} else null end),
+               owed: (.view | mb_owed({state: $state, check_ok: $ok, now: $now, ends: $ends, person: $p[0].state}))}' \
+        "$one" >"$out" || die_read "the owed step can't be worked out"
+}
+
+# read_scope_owed <out>: read every finding the repository's searches find,
+# with its owed step, into one JSON array sorted by number.
+read_scope_owed() {
+    local out=$1 r num
+    find_issues "repo:$REPO" "$T/found.sorted"
+    echo '[]' >"$T/reads.json"
+    while IFS="$(printf '\t')" read -r r num; do
+        [ -n "$r" ] || continue
+        valid_repo "$r" && valid_num "$num" || die_read "search returned $r#$num"
+        read_issue "$r" "$num" "$T/one.json"
+        owed_read "$T/one.json" "$T/owed.json"
+        jq -s '.[0] + [.[1] | del(.view, .passed_fixes)]' "$T/reads.json" "$T/owed.json" >"$T/reads.tmp" \
+            && mv "$T/reads.tmp" "$T/reads.json"
+    done <"$T/found.sorted"
+    jq 'sort_by(.number)' "$T/reads.json" >"$out"
+}
+
+# ---- modes -------------------------------------------------------------------
+
+if [ "$MODE" = read ] && [ -n "$FINDING" ]; then
+    read_issue "$REPO" "$FINDING" "$T/one.json"
+    owed_read "$T/one.json" "$T/owed.json"
+    jq 'del(.view, .passed_fixes)' "$T/owed.json"
+    exit 0
+fi
+
+if [ "$MODE" = read ] && [ "$OPEN" = 1 ]; then
+    read_scope_owed "$T/scope.json"
+    # Printed only once every finding is read, so a read that fails partway
+    # prints nothing.
+    jq -r '.[] | if .status != "ok" then "skipped #\(.number) \(.status)"
+                 elif .state == "open" or .state == "traced" or .state == "fix-named" then "#\(.number) \(.state)"
+                 elif .state == "closed-product" and any((.stopgaps // [])[]; startswith("end=")) then
+                     "#\(.number) closed-product \([ .stopgaps[] | select(startswith("end=")) ] | join(" "))"
+                 else empty end' "$T/scope.json"
+    exit 0
+fi
+
+if [ "$MODE" = read ] && [ "$OWED" = 1 ]; then
+    read_scope_owed "$T/scope.json"
+    jq -r --arg o "$OPENER" '.[] | if .status != "ok" then "skipped #\(.number) \(.status)"
+                 elif .finding.opener == $o then "#\(.number) \(.owed)"
+                 else empty end' "$T/scope.json"
+    exit 0
+fi
+
+if [ "$MODE" = read ]; then
+    if [ -n "$REPO" ]; then SCOPE="repo:$REPO"; else SCOPE="user:$OWNER"; fi
+    find_issues "$SCOPE" "$T/found.sorted"
+    echo '[]' >"$T/reads.json"
+    while IFS="$(printf '\t')" read -r r num; do
+        [ -n "$r" ] || continue
+        valid_repo "$r" && valid_num "$num" || die_read "search returned $r#$num"
+        read_issue "$r" "$num" "$T/one.json"
+        jq -s '.[0] + [.[1]]' "$T/reads.json" "$T/one.json" >"$T/reads.tmp" && mv "$T/reads.tmp" "$T/reads.json"
+    done <"$T/found.sorted"
+    mjq --arg s "$SINCE" --arg u "$UNTIL" --argjson bar "$BAR" \
+        'include "misbehavior"; sort_by(.repo, .number) | mb_tally($s; $u; $bar)' "$T/reads.json" >"$T/tally.json" \
+        || die_read "the tally failed"
+    if [ "$JSON" = 1 ]; then
+        jq . "$T/tally.json"
+    else
+        jq -r 'to_entries[] | "\(.key): \(.value | tojson)"' "$T/tally.json"
+    fi
+    [ "$(jq '.over_bar | length' "$T/tally.json")" -eq 0 ] && exit 0
+    exit 1
+fi
+
+# stopgaps
+read_issue "$REPO" "$FINDING" "$T/one.json"
+st=$(jq -r '.status' "$T/one.json")
+if [ "$st" != ok ]; then
+    echo "refused=$st"
+    exit 1
+fi
+stopgap_lines "$T/one.json" "$T/stopgaps.out"
 # Printed only once every stopgap is decided, so a release read that fails
 # partway prints nothing.
 cat "$T/stopgaps.out"

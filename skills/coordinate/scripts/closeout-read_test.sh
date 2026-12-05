@@ -231,4 +231,21 @@ eq "  ... reading no entry and never listing record/" "0 0" \
 eq "  ... and only the sections its checks read are got, each once" "decisions deferrals holdings side-effects work" \
     "$(sed -n "s|^context get $SK record/\([a-z-]*\)\$|\1|p" "$T/kc.calls" | grep -vx meta | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 
+echo "== roadmap close: the run's misbehavior findings =="
+# The findings read searches the host's issues (misbehavior.sh read --owed);
+# the stand-in's searches find none, so a clear record stays ready. One the
+# owed steps hold is tested in findings-owed_test.sh.
+rm_seed "$CLEAR"; file_at main "$RP" "$(roadmap Done Done Done)"
+OUT=$(rm_read); eq "a run with no finding and a clear record is ready" ready "$OUT"
+grep -q 'search/issues?q=.*misbehavior' "$GH_DB.calls" && ok "  ... after a search of the host's findings" || bad "  ... after a search of the host's findings" "$(calls)"
+rm_seed "$CLEAR"; file_at main "$RP" "$(roadmap Done Done Done)"
+db '.fail = [{match: "search/issues", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
+OUT=$(rm_read); RC=$?
+eq "a findings read that fails is exit 2, never ready" "2 " "$RC $OUT"
+grep -q "cannot read the run's misbehavior findings" "$T/err" && ok "  ... naming the findings read" || bad "  ... naming the findings read" "$(cat "$T/err")"
+D_OPEN=$(jq -nc '{deferral: "flaky test", reason: "later", raised: "2026-09-25T10:00Z", disposition: ""}')
+rm_seed "$(printf '%s' "$CLEAR" | jq -c --argjson d "$D_OPEN" '.deferrals = [$d]')"; file_at main "$RP" "$(roadmap Done Done Done)"
+db '.fail = [{match: "search/issues", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
+eq "  ... and an undisposed deferral, read before it, is still the blocker" deferrals "$(rm_read)"
+
 done_tests closeout-read

@@ -157,12 +157,14 @@
 #                                 default, acceptEdits, plan, auto, dontAsk
 #                                 or bypassPermissions;
 #                                 accept_session_messages, true or false;
-#                                 and profile, a [session.dispatch_profiles]
+#                                 profile, a [session.dispatch_profiles]
 #                                 name in niwa's grammar (lowercase letters,
 #                                 digits and hyphens, starting with a letter
-#                                 or digit, with no length cap). Whether the
-#                                 workspace defines that name is niwa's to
-#                                 check at the launch.
+#                                 or digit, with no length cap); and purpose,
+#                                 delivery or evaluation (a launch without
+#                                 one asks for delivery). Whether the
+#                                 workspace defines a profile name is niwa's
+#                                 to check at the launch.
 #                                 Any other key or value is refused, so
 #                                 nothing but these reaches the launch.
 #                                 dispatch-worker.sh turns each into its
@@ -397,10 +399,12 @@ def uuid: test("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9
   then "grant: must be an array of distinct authorities from merge-pr, close-issue and cut-release" else empty end ),
 ( if has("launch") then
     ( .launch as $l
-      | if ($l | type) != "object" or ($l | length) == 0 then "launch: must be an object with model, permission_mode, accept_session_messages, profile or any of them"
+      | if ($l | type) != "object" or ($l | length) == 0 then "launch: must be an object with model, permission_mode, accept_session_messages, profile, purpose or any of them"
         else
-          ( ($l | keys[]) | select(IN("model","permission_mode","accept_session_messages","profile") | not)
-            | "launch: unknown key \(.); only model, permission_mode, accept_session_messages and profile" ),
+          ( ($l | keys[]) | select(IN("model","permission_mode","accept_session_messages","profile","purpose") | not)
+            | "launch: unknown key \(.); only model, permission_mode, accept_session_messages, profile and purpose" ),
+          ( if $l | has("purpose") and (.purpose | IN("delivery","evaluation") | not)
+            then "launch: purpose must be delivery or evaluation" else empty end ),
           ( if $l | has("profile") and ((.profile | type) != "string" or (.profile | test("\\A[a-z0-9][a-z0-9-]*\\z") | not))
             then "launch: profile must be a dispatch profile name: lowercase letters, digits and hyphens, starting with a letter or digit" else empty end ),
           ( if $l | has("model") and (.model | IN("balanced","fast","powerful","fable","opus","sonnet","haiku") | not)
@@ -846,6 +850,8 @@ def bullets($a; $none): if ($a | length) > 0 then ($a | map("- " + .) | join("\n
   "A need that isn'"'"'t a choice (a credential, or a step reserved to the owner) takes no attempt and goes to whoever can meet it: `shirabe question raise` addresses it to the owner. Either way, carry on with the work that doesn'"'"'t depend on the answer; the answer reaches your session on its next `koto next`.",
   "",
   "Name, in each report, the identity of every question you raised that is still open, so a question lost between your report and its record comes back.",
+  "",
+  "A message headed `=== SOURCE ASK ===` asks what you read that led to a behavior someone saw. Answer it from your own session with `\"${CLAUDE_PLUGIN_ROOT}/scripts/misbehavior.sh\" answer`, as the ask'"'"'s own lines say, and send the block it prints back to the session that asked. The ask changes nothing about your work: carry on as you were. File no issue about it; the coordinator holds the finding.",
   "",
   "When a person asks what is waiting, run `/shirabe:pending`: it lists what waits at and below your session and what waits on the owner, and puts the owner'"'"'s questions to them only in a turn they typed.",
   "",

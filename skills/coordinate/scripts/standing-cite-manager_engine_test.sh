@@ -32,7 +32,8 @@
 #      and each write exits 65; the same answer read from a copy of the store
 #      under another KOTO_HOME reads inferred;
 #   6. scripts/check-template-compat.sh passes against the base branch's
-#      coordinate.compat.json.
+#      coordinate.compat.json, compat unchanged while the template keeps the
+#      base's structure.
 #
 # Criteria 1 and 5 read D's decisions from M, so they wait on koto's
 # cross-session decision read: the suite probes it with a `decisions show` of
@@ -546,7 +547,15 @@ TAB=$REPO_ROOT/skills/coordinate/koto-templates/coordinate.compat.json
 if [ -n "$BASE" ]; then
     git -C "$REPO_ROOT" show "$BASE:skills/coordinate/koto-templates/coordinate.compat.json" > "$T/base.compat.json" 2> "$T/base.err" \
         || needf "the base's coordinate.compat.json can't be read: $(cat "$T/base.err")"
-    need "compat is the base's" "$(jq -c .compat "$T/base.compat.json" 2>&1)" "$(jq -c .compat "$TAB" 2>&1)"
+    # compat stays the base's only while the template keeps the structure the
+    # base lists at its compat; a structure the base doesn't list there is a
+    # change's own raise, and check-template-compat.sh decides whether it holds
+    # (the same guard as standing-cite_engine_test.sh's).
+    FP=$(cd "$REPO_ROOT" && bash scripts/check-template-compat.sh --template skills/coordinate/koto-templates/coordinate.md --print 2>/dev/null | jq -r '.fingerprint // empty')
+    [ -n "$FP" ] || needf "check-template-compat.sh printed no fingerprint"
+    if jq -e --arg f "$FP" '.fingerprints[$f] == .compat' "$T/base.compat.json" >/dev/null; then
+        need "compat is the base's over the base's own structure" "$(jq -c .compat "$T/base.compat.json" 2>&1)" "$(jq -c .compat "$TAB" 2>&1)"
+    fi
     (cd "$REPO_ROOT" && bash scripts/check-template-compat.sh --template skills/coordinate/koto-templates/coordinate.md \
         --base-table "$T/base.compat.json") > "$T/compat.out" 2>&1 || needf "scripts/check-template-compat.sh: $(cat "$T/compat.out")"
 else
@@ -554,7 +563,7 @@ else
     (cd "$REPO_ROOT" && bash scripts/check-template-compat.sh --template skills/coordinate/koto-templates/coordinate.md) > "$T/compat.out" 2>&1 \
         || needf "scripts/check-template-compat.sh: $(cat "$T/compat.out")"
 fi
-crit "6. scripts/check-template-compat.sh passes against the base branch's coordinate.compat.json, compat unchanged"
+crit "6. scripts/check-template-compat.sh passes against the base branch's coordinate.compat.json, compat unchanged while the template keeps the base's structure"
 
 report
 done_tests standing-cite-manager-engine

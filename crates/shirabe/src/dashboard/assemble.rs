@@ -27,6 +27,7 @@ use super::visibility::{
 };
 use crate::koto_store::{
     CtxRead, LinkKind, LogRead, ManifestRead, NamesRead, SessionLog, SessionName, StoreReader,
+    WalkError,
 };
 
 /// The context key of a coordinator's holdings.
@@ -268,33 +269,92 @@ fn pick_link(
 
 /// The `dispatcher` fact, and the dispatcher's name when it passed every
 /// check (only then is anything of the dispatcher's read).
+///
+/// A session that continues another keeps the dispatcher of the work it
+/// continues, and a successor's own dispatched-by link can name its
+/// predecessor rather than a dispatcher. So the read walks the session's
+/// stretch ([`StoreReader::holder_chain`]) from the session back through
+/// older members, sets aside every link to another member of the stretch,
+/// and the first member with a link left names the dispatcher. That
+/// member's log dates the link and its context holds the body. A session's
+/// link to itself is kept, as before the walk: the document names it its
+/// own dispatcher.
 fn dispatcher_fact<R: StoreReader + ?Sized>(
     reader: &R,
     name: &SessionName,
     log: &DatedLog<'_>,
 ) -> (Fact<String>, Option<SessionName>) {
     let src = Source::ContextKey;
-    let peers = match reader.links(name, LinkKind::DispatchedBy) {
-        NamesRead::Unreadable => {
-            return (
-                Fact::unreadable(UnreadableReason::KeyFailsSchema, src),
-                None,
-            )
-        }
-        NamesRead::Absent => return (Fact::absent(AbsentReason::WaitsOnLaterWork, src), None),
-        NamesRead::Names(peers) if peers.is_empty() => {
-            return (Fact::absent(AbsentReason::WaitsOnLaterWork, src), None)
-        }
-        NamesRead::Names(peers) => peers,
+    let unreadable = |reason| (Fact::unreadable(reason, src), None);
+    // Newest first. A chain that can't be read leaves the dispatcher
+    // unread. The walk's error keeps no detail (WalkError carries only its
+    // category), and every chain read is a read of members' logs, so the
+    // reason given is the log's: it may name a log that parsed when the
+    // fault was elsewhere in the walk. An unknown name (koto doesn't list the session, though its
+    // log was just read) leaves the session on its own.
+    let chain = match reader.holder_chain(name) {
+        Ok(chain) => chain,
+        Err(WalkError::Unreadable) => return unreadable(UnreadableReason::LogMalformed),
+        Err(WalkError::UnknownName) => vec![name.clone()],
     };
-    let Some((peer, event_time)) = pick_link(log, LinkKind::DispatchedBy, &peers, |_| true) else {
+    let older = match chain.iter().position(|m| m == name) {
+        Some(at) => &chain[at..],
+        None => std::slice::from_ref(name),
+    };
+    for member in older {
+        let peers = match reader.links(member, LinkKind::DispatchedBy) {
+            NamesRead::Unreadable => return unreadable(UnreadableReason::KeyFailsSchema),
+            NamesRead::Absent => continue,
+            NamesRead::Names(peers) => peers,
+        };
+        let peers: Vec<String> = peers
+            .into_iter()
+            .filter(|p| {
+                (member == name && p == name.as_str()) || !chain.iter().any(|m| m.as_str() == p)
+            })
+            .collect();
+        if peers.is_empty() {
+            continue;
+        }
+        if member == name {
+            return dispatcher_link(reader, member, log, &peers);
+        }
+        let member_log = match reader.session_log(member) {
+            LogRead::Read(l) => l,
+            LogRead::Missing => return unreadable(UnreadableReason::LogMissing),
+            LogRead::Malformed => return unreadable(UnreadableReason::LogMalformed),
+        };
+        let Some(dated) = DatedLog::new(&member_log) else {
+            return unreadable(UnreadableReason::LogMalformed);
+        };
+        return dispatcher_link(reader, member, &dated, &peers);
+    }
+    // koto v0.47.0's holder_chain carries no origin state, so shirabe can't
+    // tell a session nothing dispatched from one that predates the record,
+    // and R13 forbids "none" for the latter; tracked by
+    // tsukumogami/koto#915. Until it does, neither "not recorded" nor
+    // "predates the record" is derived here.
+    (Fact::absent(AbsentReason::WaitsOnLaterWork, src), None)
+}
+
+/// The dispatcher `member`'s dispatched-by links name, among `peers`, with
+/// `log` as `member`'s log: the link the log wrote last, its body checked
+/// against its key, dated by the log's event or else the body's `at`.
+fn dispatcher_link<R: StoreReader + ?Sized>(
+    reader: &R,
+    member: &SessionName,
+    log: &DatedLog<'_>,
+    peers: &[String],
+) -> (Fact<String>, Option<SessionName>) {
+    let src = Source::ContextKey;
+    let Some((peer, event_time)) = pick_link(log, LinkKind::DispatchedBy, peers, |_| true) else {
         return (
             Fact::unreadable(UnreadableReason::KeyFailsSchema, src),
             None,
         );
     };
     // The link's body must name the same session its key does.
-    let body = match reader.context(name, &LinkKind::DispatchedBy.key(peer.as_str())) {
+    let body = match reader.context(member, &LinkKind::DispatchedBy.key(peer.as_str())) {
         CtxRead::Value(bytes) => bytes,
         CtxRead::Absent => return (Fact::unreadable(UnreadableReason::RecordPending, src), None),
         CtxRead::Unreadable => {

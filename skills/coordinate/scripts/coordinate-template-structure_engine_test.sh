@@ -47,7 +47,11 @@
 # reconcile-report-get.sh --md, and submits reconciled: reported after both
 # (Decision 3), all but carry-unacknowledged, which it names before the --md
 # call and whose go-ahead it records, checking again, after the report and
-# before the submit (Decision 6).
+# before the submit (Decision 6). A misbehavior finding's route: wait's
+# misbehavior edge writes finding, finding_input, finding_topic and
+# finding_ref; finding_facts routes each verdict along the design's table;
+# the four finding write states accept exactly the design's values, and
+# every edge out of them clears finding_input.
 #
 # Needs koto (to compile) and jq; SKIPs without koto, which
 # run-tests.sh --engine turns into a failure.
@@ -63,7 +67,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/coord-structure.XXXXXX") || exit 1; ktg_on_exit '
 export HOME="$T/home"; mkdir -p "$HOME"
 J=$(koto template compile "$TPL" 2>/dev/null) || { echo "FAIL: coordinate.md does not compile"; exit 1; }
 
-WANT="ask_up classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy dispatch dispatch_check done done_handed_over done_not_active done_stopped escalate escalate_send failure goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict pick pick_facts posture_ask predecessor_carry promote quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_report teardown teardown_confirm teardown_handoff teardown_inventory verified_confirm verify verify_board wait wait_leg"
+WANT="ask_up classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy dispatch dispatch_check done done_handed_over done_not_active done_stopped escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict pick pick_facts posture_ask predecessor_carry promote quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_report teardown teardown_confirm teardown_handoff teardown_inventory verified_confirm verify verify_board wait wait_leg"
 GOT=$(jq -r '.states | keys[]' "$J" | sort | tr '\n' ' ' | sed 's/ $//')
 [ "$GOT" = "$WANT" ] && pass "the state set is the design's" || fail "the state set is the design's" "$(diff <(echo "$WANT" | tr ' ' '\n') <(echo "$GOT" | tr ' ' '\n'))"
 
@@ -287,9 +291,68 @@ for st in decision_reply_send decision_redirect_send; do
 done
 jq -e '.states.decision_redirect_send.details | contains("report_topic")' "$J" >/dev/null \
     && pass "decision_redirect_send warns off report_topic" || fail "decision_redirect_send warns off report_topic"
-for w in answer evidence raise; do
+for w in answer evidence raise misbehavior; do
     jq -e --arg w "$w" '.states.wait.accepts.event.values | index($w)' "$J" >/dev/null && pass "wait takes the $w event" || fail "wait takes the $w event"
 done
+
+# A misbehavior finding (docs/designs/DESIGN-shirabe-finding-source-fix.md):
+# wait's misbehavior edge writes the finding, the tick's one entry, the
+# subject's topic and its ref; finding_facts is a check state like any other
+# (BADCHECK above) and routes each verdict along the design's table; the four
+# write states accept exactly the design's values, and every edge out of them
+# clears finding_input, so an entry is acted on once.
+jq -e '.states.wait.accepts.finding.field_type == "string" and .states.wait.accepts.ref.field_type == "string"
+       and ([.states.wait.transitions[] | select(.when.event == "misbehavior") | [.target, .context_assignments]]
+            == [["finding_facts", {finding: "${evidence.finding}", finding_input: "${evidence.report}",
+                                   finding_topic: "${evidence.unit}", finding_ref: "${evidence.ref}"}]])' "$J" >/dev/null \
+    && pass "wait's misbehavior edge assigns finding, finding_input, finding_topic and finding_ref" \
+    || fail "wait's misbehavior edge assigns finding, finding_input, finding_topic and finding_ref" \
+        "$(jq -c '[.states.wait.transitions[] | select(.when.event == "misbehavior")]' "$J")"
+FROUTES='220 finding_open
+221 finding_ask
+222 wait
+223 finding_trace
+224 finding_trace
+225 wait
+226 finding_close
+227 finding_close
+228 wait
+229 finding_trace
+230 finding_ask
+62 wait
+172 wait'
+GOTR=$(jq -r '.states.finding_facts.transitions[] | "\(.when["gates.finding_facts_verdict.exit_code"]) \(.target)"' "$J")
+[ "$GOTR" = "$FROUTES" ] && pass "finding_facts routes each verdict along the design's table" \
+    || fail "finding_facts routes each verdict along the design's table" "$(diff <(echo "$FROUTES") <(echo "$GOTR"))"
+jq -e '.states.finding_facts.accepts == null
+       and (.states.finding_facts.default_action.command | test("/skills/coordinate/scripts/finding-facts\\.sh\" --session \"\\{\\{SESSION_NAME\\}\\}\"$"))
+       and .states.finding_facts.default_action.capture_stdout_as == "FINDING_FACTS"
+       and (.states.finding_facts.gates | keys) == ["finding_facts_verdict"]' "$J" >/dev/null \
+    && pass "finding_facts runs finding-facts.sh and has one gate, its verdict" \
+    || fail "finding_facts runs finding-facts.sh and has one gate, its verdict"
+jq -e '.states.finding_open.accepts.opened.values == ["filed", "queued", "refused"]
+       and .states.finding_open.accepts.finding.field_type == "string"
+       and .states.finding_ask.accepts.asked.values == ["sent", "self", "raised", "refused", "worker_gone"]
+       and .states.finding_trace.accepts.traced.values == ["written"]
+       and .states.finding_close.accepts.closed.values == ["written", "refused", "end_refused", "read_failed"]' "$J" >/dev/null \
+    && pass "the finding write states accept exactly the design's values" \
+    || fail "the finding write states accept exactly the design's values"
+jq -e '([.states.finding_open.transitions[] | [(.when.opened), .target, (.when["evidence.finding"] // null), (.context_assignments.finding // null)]]
+         == [["filed", "finding_facts", "present", "${evidence.finding}"], ["queued", "record", null, null], ["refused", "wait", null, null]])
+       and ([.states.finding_ask.transitions[] | .target] | unique) == ["finding_facts"]
+       and ([.states.finding_ask.transitions[] | .when.asked] | sort) == (["sent", "self", "raised", "refused", "worker_gone"] | sort)
+       and ([.states.finding_trace.transitions[] | [.when.traced, .target]]) == [["written", "finding_facts"]]
+       and ([.states.finding_close.transitions[] | [.when.closed, .target]])
+           == [["written", "finding_facts"], ["refused", "finding_facts"], ["end_refused", "wait"], ["read_failed", "wait"]]' "$J" >/dev/null \
+    && pass "the finding write states route as the design names, filed writing the issue number to finding" \
+    || fail "the finding write states route as the design names, filed writing the issue number to finding"
+NOCLEAR=$(jq -r '.states | to_entries[] | select(.key | test("^finding_(open|ask|trace|close)$")) | .key as $s
+    | .value.transitions[] | select((.context_assignments.finding_input // null) != "") | "\($s) -> \(.target)"' "$J")
+[ -z "$NOCLEAR" ] && pass "every finding write state's edge clears finding_input" \
+    || fail "every finding write state's edge clears finding_input" "$NOCLEAR"
+jq -e '.states.rotation_end.directive + (.states.rotation_end.details // "") | test("open misbehavior findings")' "$J" >/dev/null \
+    && pass "rotation_end's directive asks the reasoning to name the open findings" \
+    || fail "rotation_end's directive asks the reasoning to name the open findings"
 
 # check_cycle <compiled template>: the states left in a cycle made of check
 # states only (a default action and no accepts), found by pruning every check

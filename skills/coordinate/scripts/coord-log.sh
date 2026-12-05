@@ -40,10 +40,12 @@
 #       (the find's sealed token is `found`, the run's own session holding the
 #       record, or at discipline scope `first` or `predecessor
 #       coordinate-<slug>-<stamp>`, the rotation record_open or
-#       predecessor_carry puts there). A successor that took a run over
-#       (koto init --supersede) has found it too, before its own find runs,
-#       once it holds koto/superseded-carry-complete and record/meta: the
-#       record its predecessor found, carried at the fence. 2 read failure.
+#       predecessor_carry puts there). A run whose record was carried in
+#       before its own find runs has found it too: it holds record/meta and a
+#       carry marker, koto/superseded-carry-complete for a successor that
+#       took a run over (koto init --supersede), or coord/source.json with
+#       `imported: true` for a run the legacy importer read a record into,
+#       until its find's first tick overwrites it. 2 read failure.
 #   coord-log.sh fence --session S
 #       Prints S's fence, the first session_superseded event in its log, as
 #       {"by","by_session_id","claude_session"}: the successor koto init
@@ -704,14 +706,21 @@ run-facts)
     LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
     VARS=$(jq -c 'select(.type == "workflow_initialized") | .payload.variables' "$LOG" | head -1)
     [ -n "$VARS" ] || die "no workflow_initialized event"
-    # A successor that took the run over (koto init --supersede) holds the
-    # record its predecessor found, carried at the fence, before its own find
-    # has run: the carry's completion marker and record/meta say so.
+    # A run whose record was carried in before its own find has run holds it
+    # too: record/meta, and a carry marker saying how it came. A successor
+    # that took the run over (koto init --supersede) holds
+    # koto/superseded-carry-complete, the record its predecessor found,
+    # carried at the fence. A run the legacy importer read a GitHub record
+    # into holds coord/source.json with `imported: true`, which only the
+    # importer's write core (core_import_meta) writes and the find's first
+    # tick overwrites (shirabe#2557).
     if ! { FOUND=$(NAME=RECORD_FIND FOR= STATE= ANY=0; cmd_capture) \
             && found_token "${FOUND% sealed:*}" "$(printf '%s' "$VARS" | jq -r '.SCOPE // ""')" \
             && (STATE=record_find SEALED=$FOUND KEY= ANY=1; cmd_check) >/dev/null 2>&1; }; then
+        "$KOTO" context exists "$SESSION" record/meta </dev/null >/dev/null 2>&1 || exit 1
         "$KOTO" context exists "$SESSION" koto/superseded-carry-complete </dev/null >/dev/null 2>&1 \
-            && "$KOTO" context exists "$SESSION" record/meta </dev/null >/dev/null 2>&1 || exit 1
+            || "$KOTO" context get "$SESSION" coord/source.json </dev/null 2>/dev/null \
+                | jq -e '.imported == true' >/dev/null 2>&1 || exit 1
     fi
     printf '%s' "$VARS" | jq -c '{
         scope: .SCOPE,

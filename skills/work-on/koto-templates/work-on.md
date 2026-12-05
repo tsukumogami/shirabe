@@ -25,7 +25,9 @@ initial_state: entry
 # review, qa and light, and the re-verifier), so the code review rounds
 # skills/coordinate/scripts/review-round.sh records on this session keep them
 # by name; koto records any other seat as other. A seat added to a panel there
-# is added here too.
+# is added here too. A seat a panel no longer runs stays listed, as pragmatic
+# does since it left the review panel, so older rounds that name it still
+# record it by name.
 review_vocabulary:
   seats: [completeness, justification, intent, pragmatic, architect, maintainer,
           tester, reviewer, reverifier]
@@ -5346,7 +5348,7 @@ Retry cap: the blocking retries in a run are shared by scrutiny, review, qa_vali
 
 ## review
 
-Run the code review panel (three parallel reviewers: pragmatic, architect, maintainer). Read `references/phases/phase-4b-review.md` for detailed steps and reviewer prompts. Its `review-packet.sh code --issue` packet takes `--issue-repo "{{ISSUE_REPO}}"`, as written here, empty or not. The round's record is the verdict ledger, written by `panel-scope.sh --record review`; `review_results.json` is optional, the round's summary for a reader, and no gate reads it.
+Run the code review panel (two parallel reviewers: architect, maintainer). Read `references/phases/phase-4b-review.md` for detailed steps and reviewer prompts. Its `review-packet.sh code --issue` packet takes `--issue-repo "{{ISSUE_REPO}}"`, as written here, empty or not. The round's record is the verdict ledger, written by `panel-scope.sh --record review`; `review_results.json` is optional, the round's summary for a reader, and no gate reads it.
 
 koto decides whether the panel passed, from the ledger, as at scrutiny: the `review_verdict` gate runs `panel-scope.sh --verdict review`, and each finding's `severity` decides its seat's verdict. Exit 0 advances with nothing submitted, exit 1 (a blocking finding is unclosed) prints one finding per unclosed blocking finding, under the rule it cites or `panel/open-finding`, and waits for `review_outcome`, and exit 2 holds until the round is recorded.
 
