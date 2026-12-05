@@ -414,7 +414,9 @@ cc_pre() {
     grep -F '"tool_result"' "$w" 2>/dev/null | grep -o -E '"tool_use_id" *: *"[^"]*"' \
         | sed -E 's/.*"([^"]*)"$/\1/' | sort -u >"$d/rids"
     grep -o -E '"id" *: *"[^"]*"' "$w" 2>/dev/null | sed -E 's/.*"([^"]*)"$/\1/' | sort -u >"$d/wids"
-    comm -23 "$d/rids" "$d/wids" >"$d/mids"
+    # The result ids no window line names. grep, not comm: comm is neither a
+    # POSIX utility the suites' PATH carries nor a tool requires.tsv declares.
+    grep -v -x -F -f "$d/wids" "$d/rids" >"$d/mids"
     if [ -s "$d/mids" ]; then
         head -n "$((s - 1))" "$t" | grep -n -F -f "$d/mids" | grep -F '"tool_use"' >>"$d/pre.n"
     fi

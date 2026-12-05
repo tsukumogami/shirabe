@@ -137,6 +137,23 @@ want_changed='["1:cut.class.pr_and_doc_read","1:cut.context_before","1:cut.item1
 [ "$changed" = "$want_changed" ] && ok "a larger read changes only its class, its items and the context" \
     || bad "a larger read changes only its class, its items and the context" "$changed"
 
+# cut_join <out> <compute args...>: compute --cut 1, 2, ... up to one past
+# the number of lines naming a boundary, each cut's output appended to
+# <out>. That bound is at least the cut count, and a cut past the last
+# prints nothing. Fails when any of them does. Defined before the labels
+# loop, its first caller.
+cut_join() {
+    local out=$1 t="" a n=1 k prev=""
+    shift
+    for a in "$@"; do [ "$prev" = --transcript ] && t=$a; prev=$a; done
+    k=$(grep -c -F '"compact_boundary"' "$t")
+    : >"$out"
+    while [ "$n" -le $((k + 2)) ]; do
+        bash "$CC" compute "$@" --cut "$n" >>"$out" || return 1
+        n=$((n + 1))
+    done
+}
+
 echo "== labels =="
 # Every fixture's tree is built under a fresh physical root, its @ROOT@
 # placeholders filled in (@HOME@ is the home under that root, @TILDE@ a
@@ -188,21 +205,6 @@ P=4e5f6071-aaaa-4bbb-8ccc-33333333
 S=3d4e5f60-aaaa-4bbb-8ccc-22222222
 L=11111111-2222-4333-8444-55555555
 HDR=7f3e9a10-1111-4222-8333-44445555
-# cut_join <out> <compute args...>: compute --cut 1, 2, ... up to one past
-# the number of lines naming a boundary, each cut's output appended to
-# <out>. That bound is at least the cut count, and a cut past the last
-# prints nothing. Fails when any of them does.
-cut_join() {
-    local out=$1 t="" a n=1 k prev=""
-    shift
-    for a in "$@"; do [ "$prev" = --transcript ] && t=$a; prev=$a; done
-    k=$(grep -c -F '"compact_boundary"' "$t")
-    : >"$out"
-    while [ "$n" -le $((k + 2)) ]; do
-        bash "$CC" compute "$@" --cut "$n" >>"$out" || return 1
-        n=$((n + 1))
-    done
-}
 # run_fx <fixture> <out> [extra args...]: compute over the fixture with its
 # args file, one flag or value per line, a *.jsonl or `ledger` value taken
 # relative to the fixture. A fixture whose args hold --no-transcript is given

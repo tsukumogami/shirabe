@@ -1189,7 +1189,17 @@ if dead_open cut-recover "$P_ID"; then
     eq "23: an overrun leaves one try and sends nothing" "$P_ID:1 1|0" "$(retries_of "$S")|$(sent_count)"
     timed_gate "$WD" "$P_ID" "$S"
     eq "23: the next pass sends P:1 and P:2" "$P_ID:1 $P_ID:2" "$(sent_ids)"
-    eq "23: P:1 is the fixture's first record" "$(fx_line "$FXC" 1)" "$(sent_by_id "$P_ID:1" | jq -c -S 'del(."cut.lineage")')"
+    # A first cut's read-in end comes from the run's events: cut-breakdown.jq's
+    # $rpos is the first turn after the run's first move to pick_facts or
+    # wait. This live run waits long after the fixture's turns, so $rpos is
+    # null and the sent record carries no cut.readin_total or
+    # cut.readin_end.* field. The rest is the fixture's.
+    p1=$(sent_by_id "$P_ID:1" | jq -c -S 'del(."cut.lineage")')
+    eq "23: P:1 is the fixture's first record, less the read-in end" \
+        "$(fx_line "$FXC" 1 | jq -c -S 'del(."cut.readin_total") | with_entries(select(.key | startswith("cut.readin_end.") | not))')" \
+        "$p1"
+    eq "23: P:1 carries none of the five read-in end fields" "0" \
+        "$(jq -r '[keys[] | select(. == "cut.readin_total" or startswith("cut.readin_end."))] | length' <<<"$p1")"
     eq "23: P:1's retry line is removed" "" "$(retries_of "$S")"
     eq "23: the ledger holds both" "$P_ID:1 $P_ID:2" "$(ledger_of "$S" | ledger_ids)"
 else
