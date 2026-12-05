@@ -452,7 +452,7 @@ status: Active
 **Outcome:** The host answers on its public name.
 
 **Evidence:**
-- An operator curls the host's public name and gets a 200.
+- An operator curls the public name of the host and gets a 200.
 
 **Left open:** None
 
