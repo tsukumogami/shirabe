@@ -423,7 +423,7 @@ pass_scrutiny() {
     tick "$1"
 }
 pass_review() {
-    record_round "$1" review '[{"seat":"pragmatic","findings":[]},{"seat":"architect","findings":[]},{"seat":"maintainer","findings":[]}]'
+    record_round "$1" review '[{"seat":"architect","findings":[]},{"seat":"maintainer","findings":[]}]'
     tick "$1"
 }
 pass_qa() {

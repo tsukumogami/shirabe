@@ -29,6 +29,14 @@
 # warning line. Nothing in a skill's text asks the worker to pass the warning
 # on: this script does.
 #
+# And the source accounts the session recorded: each in-effect judgment
+# `source account <finding id>` that `misbehavior.sh answer` recorded in it,
+# when the worker answered a `=== SOURCE ASK ===` message, is one
+# `source_account=<finding id> <decision id> sha256:<digest>` line, the
+# digest of the recorded account, so an account whose SOURCE ACCOUNT message
+# was lost still reaches the coordinator with the result. A session with no
+# account has no such line.
+#
 # And, given the brief's dispatcher_session, where the report goes: the
 # script runs resolve-coordinator.sh on it, and the result carries the newest
 # run member's address as `coordinator=<name>`, so a worker started again
@@ -66,11 +74,13 @@
 #   worker=<owner/repo#n>                        (one per --worker)
 #   review_round=<json>                          (when the session holds one)
 #   warning=link-failed dispatched_by=<name>     (one per recorded dispatcher)
+#   source_account=<finding id> <decision id> sha256:<digest>
+#                                                (one per recorded account)
 #   === END RESULT ===
 #
-# Exit codes: 0 rendered; 2 the session doesn't exist, or its round or warning
-# key couldn't be read, or its round isn't JSON (nothing printed); 64 usage;
-# 127 koto or jq missing.
+# Exit codes: 0 rendered; 2 the session doesn't exist, or its round, its
+# warning key or its decisions couldn't be read, or its round isn't JSON
+# (nothing printed); 64 usage; 127 koto or jq missing.
 #
 # Requires: bash 3.2+, koto, jq. KOTO_BIN overrides the koto binary.
 set -uo pipefail
@@ -143,6 +153,26 @@ case $? in
     1) ;;
     *) printf '%s: could not read %s from %s\n' "$PROG" "$KEY" "$SESSION" >&2; exit 2 ;;
 esac
+# The session's source accounts, oldest first: finding id, decision id and
+# the recorded account, one JSON object per line.
+LIST=$("$KOTO" decisions list "$SESSION" --format v1 --kind judgment </dev/null) \
+    || { printf '%s: could not read the decisions of %s\n' "$PROG" "$SESSION" >&2; exit 2; }
+ACC=$(printf '%s' "$LIST" | jq -c '[(.decisions // [])[]
+        | select(.status == "in-effect" and (.id | tostring | test("^[0-9]{12}$"))
+                 and ((.decision.subject.what // "") | type == "string" and test("^source account [0-9a-f]{16}$"))
+                 and (.decision.reason | type) == "string")]
+    | sort_by(.id | tostring) | .[] | {f: (.decision.subject.what | ltrimstr("source account ")), id: (.id | tostring), r: .decision.reason}') \
+    || { printf '%s: the decisions of %s are not JSON\n' "$PROG" "$SESSION" >&2; exit 2; }
+ACCOUNTS=""
+if [ -n "$ACC" ]; then
+    if command -v sha256sum >/dev/null 2>&1; then SHA=(sha256sum); else SHA=(shasum -a 256); fi
+    while IFS= read -r a; do
+        d=$(printf '%s' "$a" | jq -j .r | "${SHA[@]}" | cut -d' ' -f1)
+        [[ $d =~ ^[0-9a-f]{64}$ ]] || { printf '%s: could not digest an account in %s\n' "$PROG" "$SESSION" >&2; exit 2; }
+        ACCOUNTS="$ACCOUNTS$(printf '%s' "$a" | jq -r '"source_account=\(.f) \(.id)"') sha256:$d
+"
+    done <<< "$ACC"
+fi
 
 ADDR=""
 if [ -n "$DISPATCHER" ]; then
@@ -159,5 +189,6 @@ for o in ${OPENS[@]+"${OPENS[@]}"}; do printf 'open=%s\n' "$o"; done
 for w in ${WORKERS[@]+"${WORKERS[@]}"}; do printf 'worker=%s\n' "$w"; done
 [ -z "$ROUND" ] || printf 'review_round=%s\n' "$ROUND"
 [ -z "$WARNINGS" ] || printf '%s\n' "$WARNINGS"
+[ -z "$ACCOUNTS" ] || printf '%s' "$ACCOUNTS"
 printf '=== END RESULT ===\n'
 exit 0

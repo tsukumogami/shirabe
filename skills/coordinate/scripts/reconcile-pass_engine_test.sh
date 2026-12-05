@@ -72,6 +72,10 @@ for f in reconcile-pass.sh reconcile-deps.sh reconcile-report.sh reconcile-repor
     cp "$HERE/$f" "$SC/"
 done
 cp "$HERE/reconcile-check.sh" "$SC/reconcile-check.real.sh"
+# The misbehavior findings read: a stand-in finding none open.
+mkdir -p "$PR/scripts"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$PR/scripts/misbehavior.sh"
+chmod +x "$PR/scripts/misbehavior.sh"
 cp "$REPO_ROOT/skills/execute/scripts/coord-common.sh" "$PR/skills/execute/scripts/"
 STUB="$T/stub"
 mkdir -p "$STUB"

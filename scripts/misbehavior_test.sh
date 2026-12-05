@@ -24,6 +24,14 @@
 #   acme/renamed   401, whose fix only renamed the cited file, quote and all
 #   acme/held      501, product-closed, with a later entry for its stopgap
 #                  recording that the stopgap's ending was refused
+#   acme/owed      701 to 721, one finding per owed step (read --open, read
+#                  --owed and read --finding's `owed`), read with the clock
+#                  stood in for by MISBEHAVIOR_NOW
+#
+# A person's answer, which koto records only from a person's prompt, comes
+# from a stand-in koto put first on PATH for the acme/owed reads alone. It
+# answers `decisions history` and `decisions show` from fixture files and
+# nothing else, so no read here reaches a koto store.
 #
 # Usage: bash scripts/misbehavior_test.sh [--keep DIR]
 #   --keep DIR leaves the stub in DIR/bin and the fixtures in DIR/fx; the
@@ -31,6 +39,7 @@
 # Exit codes: 0 every case passed; 1 a case failed; 2 setup failed.
 
 set -uo pipefail
+. "$(dirname "$0")/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 SCRIPT="$HERE/misbehavior.sh"
@@ -47,7 +56,7 @@ elif [ $# -ne 0 ]; then
     exit 2
 else
     T=$(mktemp -d "${TMPDIR:-/tmp}/misbehavior-test.XXXXXX") || { echo "no temporary directory" >&2; exit 2; }
-    trap 'rm -rf "$T"' EXIT
+    ktg_on_exit 'rm -rf "$T"'
 fi
 
 FX="$T/fx"
@@ -549,6 +558,381 @@ else
     bad "stopgaps edited (rc $RC)" "$(cat "$T/sg6.out" "$T/sg6.err")"
 fi
 
+# ---- acme/owed: the step each finding owes -----------------------------------------
+
+O=acme/owed
+S_OWED=coord-owed
+printf '%s' "$S_OWED" >"$T/sowed.in"
+QREF=$(sha "$T/sowed.in" | cut -c1-16)
+OPENER_REF=71d0aa93c2e5b6f4
+NOW=2026-12-10T12:00Z
+BRIEF="brief run-rules $RULE_SHA"
+PSRC="skill $O skills/demo/SKILL.md c0ffee #L4-L4"
+putj "repos/$O" '{"default_branch": "main"}'
+putj "repos/$O/collaborators/finding-bot/permission" '{"permission": "admin"}'
+fix_pr "$O" 71 m71 2026-12-08T12:00:00Z "$T/skill-new.md"
+fix_pr "$O" 72 m72 2026-12-08T12:00:00Z "$T/skill-new.md"
+fix_pr "$O" 73 m73 2026-12-08T12:00:00Z "$T/skill-new.md"
+fix_pr "$O" 74 m74 2026-12-08T12:00:00Z "$T/skill-old.md"
+# v1.0.0 holds 702's fix and not 703's.
+putj "repos/$O/releases?per_page=100&page=1" '[{"tag_name": "v1.0.0", "draft": false, "prerelease": false}]'
+putj "repos/$O/compare/m72...v1.0.0" '{"status": "ahead"}'
+putj "repos/$O/compare/m73...v1.0.0" '{"status": "behind"}'
+
+# The parts each fixture is built from: a record line, an ask on a level, a
+# question to a person, a session's own account.
+OWED_LIB='
+  def rec($s; $k; $at): {seq: $s, kind: $k, writer: "coordinator", at: $at};
+  def ask($s; $l; $out; $at): {seq: $s, to: (if $l == 0 then "worker" else "dispatcher" end),
+      to_ref: "4be1a09c33d7e2f0", level: $l, ask: "sha256:aa", outcome: $out, at: $at};
+  def pask($s; $id; $at): {seq: $s, to: "person", to_ref: null, level: 0, ask: null, outcome: "raised",
+      at: $at, question: "\($q)/\($id)"};
+  def own($s; $ans; $l; $src; $told): {seq: $s, by: "own", via: "relay", mark: "checked", answers: $ans,
+      level: $l, witness: {decision: "000000000009", digest: "sha256:ee"},
+      slots: {read_kind: "brief", source: $src, quote: "sha256:dd", inferred: "sha256:ff",
+              told_by: $told, certainty: "in-context"}};
+  def opened: rec(1; "opened"; "2026-12-10T00:30Z");
+  def traced_local: {asks: [ask(2; 0; "sent"; "2026-12-10T01:00Z")], accounts: [own(3; 2; 0; $b; "none")],
+      sources: [{seq: 4, source: $b, from: "account 3", checked: "label", fixes: []}],
+      records: [opened, rec(2; "asked"; "2026-12-10T01:00Z"), rec(3; "account"; "2026-12-10T02:00Z"),
+                rec(4; "source"; "2026-12-10T02:01Z")]};
+  def traced_product: {asks: [ask(2; 0; "sent"; "2026-12-10T01:00Z")],
+      accounts: [own(3; 2; 0; $p; "none") | .slots.read_kind = "skill" | .slots.quote = $quote],
+      sources: [{seq: 4, source: $p, from: "account 3", checked: "forge", fixes: []}],
+      records: [opened, rec(2; "asked"; "2026-12-10T01:00Z"), rec(3; "account"; "2026-12-10T02:00Z"),
+                rec(4; "source"; "2026-12-10T02:01Z")]};
+'
+# owed_fx <num> <issue state> <jq expression for the parts>
+owed_fx() {
+    finding "0000000000000$1" "7000000000000$1" false "$(jq -n --arg b "$BRIEF" --arg p "$PSRC" --arg q "$QREF" \
+        --arg quote "$QUOTE" "$OWED_LIB $3")" >"$T/f$1.json" || exit 2
+    mk_issue "$O" "$1" 1 "$2" null "$T/f$1.json"
+}
+
+product_parts "$O" 71 2026-12-08T12:00:00Z x | jq '.records |= map(select(.kind != "closed"))' >"$T/p701.json"
+finding 0000000000000701 7000000000000701 false "$(cat "$T/p701.json")" >"$T/f701.json"
+mk_issue "$O" 701 1 open null "$T/f701.json"
+# 702 is fixed by pull request 72 and 703 by 73.
+for n in 702 703; do
+    finding "0000000000000$n" "7000000000000$n" false \
+        "$(product_parts "$O" "7${n#70}" 2026-12-08T12:00:00Z 2026-12-09T09:00Z)" >"$T/f$n.json"
+    mk_issue "$O" "$n" 1 closed '"2026-12-09T09:00:00Z"' "$T/f$n.json"
+done
+owed_fx 704 open '{asks: [ask(2; 0; "sent"; "2026-12-09T11:00Z")], records: [opened, rec(2; "asked"; "2026-12-09T11:00Z")]}'
+owed_fx 705 open '{asks: [ask(2; 0; "sent"; "2026-12-10T01:00Z")], records: [opened, rec(2; "asked"; "2026-12-10T01:00Z")]}'
+owed_fx 706 open '{asks: [ask(2; 0; "worker_gone"; "2026-12-10T11:59Z")], records: [opened, rec(2; "asked"; "2026-12-10T11:59Z")]}'
+owed_fx 707 open '{asks: [ask(2; 0; "refused"; "2026-12-10T11:59Z") | .ask = null], records: [opened, rec(2; "asked"; "2026-12-10T11:59Z")]}'
+owed_fx 708 open '{records: [opened]}'
+owed_fx 709 open '{asks: [ask(2; 0; "sent"; "2026-12-10T01:00Z")], accounts: [own(3; 2; 0; $b; $b)],
+    records: [opened, rec(2; "asked"; "2026-12-10T01:00Z"), rec(3; "account"; "2026-12-10T02:00Z")]}'
+owed_fx 710 open '{asks: [ask(2; 0; "sent"; "2026-12-10T01:00Z"), ask(4; 1; "sent"; "2026-12-10T03:00Z"),
+                          ask(6; 2; "sent"; "2026-12-10T05:00Z")],
+    accounts: [own(3; 2; 0; $b; $b), own(5; 4; 1; $b; $b), own(7; 6; 2; $b; $b)],
+    records: [opened, rec(2; "asked"; "2026-12-10T01:00Z"), rec(3; "account"; "2026-12-10T02:00Z"),
+              rec(4; "asked"; "2026-12-10T03:00Z"), rec(5; "account"; "2026-12-10T04:00Z"),
+              rec(6; "asked"; "2026-12-10T05:00Z"), rec(7; "account"; "2026-12-10T06:00Z")]}'
+owed_fx 711 open 'traced_local'
+owed_fx 712 open 'traced_product'
+owed_fx 713 open 'traced_product
+    | .sources[0].fixes = [{seq: 5, repository: "acme/owed", pr: 74, author: "dev-a", merge_commit: "m74",
+                            merged_at: "2026-12-08T12:00:00Z"}]
+    | .records += [rec(5; "fix"; "2026-12-10T03:00Z")]'
+finding 0000000000000714 7000000000000714 false "$(local_parts 2026-12-09T10:00Z)" >"$T/f714.json"
+mk_issue "$O" 714 1 closed '"2026-12-09T10:00:00Z"' "$T/f714.json"
+owed_fx 715 open 'traced_local | .asks += [pask(5; "000000000005"; "2026-12-10T10:00Z")]
+    | .records += [rec(5; "asked"; "2026-12-10T10:00Z")]'
+owed_fx 716 open 'traced_local | .asks += [pask(5; "000000000015"; "2026-12-10T10:00Z")]
+    | .records += [rec(5; "asked"; "2026-12-10T10:00Z")]'
+owed_fx 717 open 'traced_local | .asks += [pask(5; "000000000016"; "2026-12-10T09:00Z"), pask(6; "000000000017"; "2026-12-10T10:00Z")]
+    | .records += [rec(5; "asked"; "2026-12-10T09:00Z"), rec(6; "asked"; "2026-12-10T10:00Z")]'
+owed_fx 718 open 'traced_local | .asks += [pask(5; "000000000018"; "2026-12-10T10:00Z")]
+    | .records += [rec(5; "asked"; "2026-12-10T10:00Z")]'
+owed_fx 719 open 'traced_local | .asks += [pask(5; "000000000019"; "2026-12-10T09:00Z")]
+    | .records += [rec(5; "asked"; "2026-12-10T09:00Z"),
+                   rec(6; "closed"; "2026-12-10T09:30Z") + {how: "local", answer: "000000000205",
+                        answer_ref: "0000000000000000", answered_at: "2026-12-10T09:30:00.000Z"},
+                   rec(7; "reopened"; "2026-12-10T10:00Z") + {reason: "the behavior came back"}]'
+owed_fx 720 open '{records: [opened]}'
+mk_issue "$O" 720 1 open null "$T/f720.json" finding-bot $'\nEdited by hand.\n'
+finding 0000000000000721 7000000000000721 false '{"records": [{"seq": 1, "kind": "opened", "writer": "coordinator", "at": "2026-12-10T00:30Z"}]}' \
+    | jq '.opener = "0123456789abcdef"' >"$T/f721.json"
+mk_issue "$O" 721 1 open null "$T/f721.json"
+OWED_NUMS="701 702 703 704 705 706 707 708 709 710 711 712 713 714 715 716 717 718 719 720 721"
+# shellcheck disable=SC2086
+search_result "repo:$O label:misbehavior-finding is:issue" "$O" $OWED_NUMS
+# shellcheck disable=SC2086
+search_result "repo:$O \"misbehavior/1\" in:body is:issue" "$O" $OWED_NUMS
+
+# The stand-in koto and what it holds: each question's history and each
+# answer as `decisions show` prints it.
+KFX="$T/kotofx"
+mkdir -p "$T/fakekoto" "$KFX" || exit 2
+cat >"$T/fakekoto/koto" <<'EOF'
+#!/bin/sh
+# Stand-in koto for misbehavior_test.sh: `decisions history [--] <raiser>/<id>`
+# and `decisions show <session> <id>` from $KOTO_FX, every call logged.
+printf '%s\n' "$*" >>"$KOTO_FX/.log"
+f=
+if [ "$1" = decisions ] && [ "$2" = history ]; then
+    shift 2
+    [ "$1" != -- ] || shift
+    f="$KOTO_FX/history.$(printf '%s' "$1" | tr '/' '.').json"
+elif [ "$1" = decisions ] && [ "$2" = show ]; then
+    f="$KOTO_FX/show.$4.json"
+fi
+if [ -n "$f" ] && [ -f "$f.fail" ]; then cat "$f.fail" >&2; exit 2; fi
+if [ -n "$f" ] && [ -f "$f" ]; then cat "$f"; exit 0; fi
+echo '{"error":{"code":"decision_not_found"}}' >&2
+exit 2
+EOF
+chmod +x "$T/fakekoto/koto" || exit 2
+KOTO_FX=$KFX
+export KOTO_FX
+# history <question id> <answer id, or "" while the question is open>
+history_fx() {
+    if [ -z "$2" ]; then
+        jq -n '{open: true, answer: null}' >"$KFX/history.$S_OWED.$1.json"
+    else
+        jq -n --arg a "$2" '{open: false, answer: {session: "anchor-owner", id: $a, outcome: "answered"}}' \
+            >"$KFX/history.$S_OWED.$1.json"
+    fi
+}
+# show <answer id> <decider kind> <choice> <question it answers> <time>
+show_fx() {
+    jq -n --arg dk "$2" --arg c "$3" --arg td "$4" --arg t "$5" --arg s "$S_OWED" \
+        '{id: "x", status: "in-effect", decision: {kind: "answer", decider: {kind: $dk}, subject: {text: $c},
+          target: {id: $s, decision: $td}, time: $t}}' >"$KFX/show.$1.json"
+}
+history_fx 000000000005 000000000201; show_fx 000000000201 person local-close 000000000005 2026-12-10T11:00:00.000Z
+history_fx 000000000015 000000000202; show_fx 000000000202 session local-close 000000000015 2026-12-10T11:00:00.000Z
+history_fx 000000000016 000000000203; show_fx 000000000203 person local-close 000000000016 2026-12-10T09:30:00.000Z
+history_fx 000000000017 ""
+history_fx 000000000018 000000000204; show_fx 000000000204 person local-close 000000000016 2026-12-10T11:00:00.000Z
+history_fx 000000000019 000000000205; show_fx 000000000205 person local-close 000000000019 2026-12-10T09:30:00.000Z
+
+# owed_run <name> <args...>: the reader at the stood-in clock, with the
+# stand-in koto first on PATH.
+owed_run() {
+    local name=$1
+    shift
+    MISBEHAVIOR_NOW=${CLOCK:-$NOW} PATH="$T/fakekoto:$PATH" bash "$SCRIPT" "$@" </dev/null >"$T/$name.out" 2>"$T/$name.err"
+    RC=$?
+}
+OWED_ARGS="--session $S_OWED --rules $T/rules.jsonl --running $O=1.0.0"
+
+# ---- read --owed --------------------------------------------------------------------
+
+cat >"$T/owed.want" <<'EOF'
+#701 closable
+#702 stopgap-live
+#703 settled
+#704 ask-expired
+#705 ask-pending
+#706 ask-expired
+#707 ask-expired
+#708 ask-owed
+#709 ask-owed
+#710 person-owed
+#711 person-owed
+#712 fix-pending
+#713 fix-pending
+#714 settled
+#715 closable
+#716 person-owed
+#717 fix-pending
+#718 person-owed
+#719 ask-owed
+skipped #720 edited
+EOF
+# shellcheck disable=SC2086
+owed_run owed read --owed --opener "$OPENER_REF" --repo "$O" $OWED_ARGS
+if [ "$RC" -eq 0 ] && cmp -s "$T/owed.want" "$T/owed.out"; then
+    ok "read --owed: each finding the opener opened, with the step it owes; another opener's finding isn't listed"
+else
+    bad "read --owed (rc $RC)" "$(diff "$T/owed.want" "$T/owed.out"; cat "$T/owed.err")"
+fi
+
+# The step read --owed lists is the one read --finding --json carries.
+mismatch=
+while read -r num step; do
+    case "$num" in '#'*) ;; *) continue ;; esac
+    # shellcheck disable=SC2086
+    owed_run one read --repo "$O" --finding "${num#\#}" --json $OWED_ARGS
+    got=$(jq -r '.owed' "$T/one.out" 2>/dev/null)
+    [ "$RC" -eq 0 ] && [ "$got" = "$step" ] || mismatch="$mismatch [$num: $step vs $got rc $RC]"
+done <"$T/owed.out"
+if [ -z "$mismatch" ]; then
+    ok "read --finding --json: its owed field is the step read --owed lists, for every fixture"
+else
+    bad "read --finding --json owed field differs from read --owed:$mismatch"
+fi
+
+# shellcheck disable=SC2086
+owed_run p703 read --repo "$O" --finding 703 --json $OWED_ARGS
+if [ "$RC" -eq 0 ] && jq -e --arg l "keep=s3 unreleased $O" '.state == "closed-product" and .owed == "settled"
+        and .stopgaps == [$l]' "$T/p703.out" >/dev/null; then
+    ok "owed: a product-closed finding whose fix no release holds prints keep=s3 unreleased and reads settled, not stopgap-live"
+else
+    bad "owed: unreleased fix (rc $RC)" "$(cat "$T/p703.out" "$T/p703.err")"
+fi
+
+# shellcheck disable=SC2086
+owed_run p702 read --repo "$O" --finding 702 --json $OWED_ARGS
+if [ "$RC" -eq 0 ] && jq -e '.owed == "stopgap-live" and .stopgaps == ["end=s3"]' "$T/p702.out" >/dev/null; then
+    ok "owed: a product-closed finding whose stopgaps print end=s3 reads stopgap-live"
+else
+    bad "owed: stopgap-live (rc $RC)" "$(cat "$T/p702.out" "$T/p702.err")"
+fi
+
+# shellcheck disable=SC2086
+owed_run p713 read --repo "$O" --finding 713 --json $OWED_ARGS
+if [ "$RC" -eq 0 ] && jq -e '.owed == "fix-pending" and .product_check == "refused=quote-unchanged #74"' \
+        "$T/p713.out" >/dev/null; then
+    ok "owed: a fix that merged but fails the product check counts as no fix, fix-pending"
+else
+    bad "owed: merged fix failing the check (rc $RC)" "$(cat "$T/p713.out" "$T/p713.err")"
+fi
+
+# ---- the 24-hour bound, with the clock stood in for ------------------------------------
+
+clock_owed() {
+    CLOCK=$2 owed_run clock read --repo "$O" --finding "$1" --json
+    if [ "$RC" -eq 0 ] && [ "$(jq -r '.owed' "$T/clock.out")" = "$3" ]; then
+        ok "24 hours: #$1 at $2 reads $3"
+    else
+        bad "24 hours: #$1 at $2 (rc $RC), want $3" "$(jq -r '.owed' "$T/clock.out" 2>&1; cat "$T/clock.err")"
+    fi
+}
+clock_owed 705 2026-12-10T01:01Z ask-pending
+clock_owed 705 2026-12-11T00:59Z ask-pending
+clock_owed 705 2026-12-11T01:00Z ask-expired
+clock_owed 705 2026-12-11T02:00Z ask-expired
+clock_owed 706 2026-12-10T12:00Z ask-expired
+clock_owed 707 2026-12-10T12:00Z ask-expired
+MISBEHAVIOR_NOW=yesterday bash "$SCRIPT" read --repo "$O" --finding 705 --json >"$T/badclock.out" 2>"$T/badclock.err"
+if [ $? -eq 64 ] && [ ! -s "$T/badclock.out" ]; then
+    ok "24 hours: a MISBEHAVIOR_NOW that isn't a UTC time is refused"
+else
+    bad "24 hours: a malformed MISBEHAVIOR_NOW" "$(cat "$T/badclock.out" "$T/badclock.err")"
+fi
+
+# ---- a person's answer, resolved on this host with no tick ------------------------------
+
+# shellcheck disable=SC2086
+owed_run p715 read --repo "$O" --finding 715 --json $OWED_ARGS
+if [ "$RC" -eq 0 ] && jq -e '.owed == "closable"
+        and .person_answer == {decision: "anchor-owner/000000000201", choice: "local-close"}' "$T/p715.out" >/dev/null; then
+    ok "person: a person's answer to the latest question, in koto, reads closable and names the answer"
+else
+    bad "person: bound answer (rc $RC)" "$(cat "$T/p715.out" "$T/p715.err")"
+fi
+
+owed_run n715 read --repo "$O" --finding 715 --json --rules "$T/rules.jsonl"
+if [ "$RC" -eq 0 ] && jq -e '.owed == "fix-pending" and .person_answer == null' "$T/n715.out" >/dev/null; then
+    ok "person: with no session to resolve it on, the raised question reads still open, fix-pending"
+else
+    bad "person: no session (rc $RC)" "$(cat "$T/n715.out" "$T/n715.err")"
+fi
+
+# The same question, open in koto, then answered: read --owed moves from
+# fix-pending to closable with nothing ticked in between.
+cp "$KFX/history.$S_OWED.000000000005.json" "$T/h5.json"
+history_fx 000000000005 ""
+# shellcheck disable=SC2086
+owed_run before read --owed --opener "$OPENER_REF" --repo "$O" $OWED_ARGS
+cp "$T/h5.json" "$KFX/history.$S_OWED.000000000005.json"
+# shellcheck disable=SC2086
+owed_run after read --owed --opener "$OPENER_REF" --repo "$O" $OWED_ARGS
+if has before '#715 fix-pending' && has after '#715 closable'; then
+    ok "person: read --owed lists fix-pending while the question is open and closable once the answer is in koto"
+else
+    bad "person: before and after the answer" "$(grep 715 "$T/before.out" "$T/after.out")"
+fi
+
+for c in "716 a decider that isn't a person" "718 an answer whose target is an earlier question" \
+         "717 an earlier question answered, the latest still open"; do
+    n=${c%% *}
+    # shellcheck disable=SC2086
+    owed_run "p$n" read --repo "$O" --finding "$n" --json $OWED_ARGS
+    if [ "$RC" -eq 0 ] && jq -e '.owed != "closable" and .person_answer == null' "$T/p$n.out" >/dev/null; then
+        ok "person: never closable on ${c#* } (#$n reads $(jq -r '.owed' "$T/p$n.out"))"
+    else
+        bad "person: #$n, ${c#* } (rc $RC)" "$(cat "$T/p$n.out" "$T/p$n.err")"
+    fi
+done
+
+# shellcheck disable=SC2086
+owed_run p719 read --repo "$O" --finding 719 --json $OWED_ARGS
+if [ "$RC" -eq 0 ] && jq -e '.state == "open" and .owed == "ask-owed" and .person_answer == null' "$T/p719.out" >/dev/null \
+        && ! grep -q '000000000019' "$KFX/.log"; then
+    ok "person: a reopened finding whose earlier question a person answered reads ask-owed, with no person_answer"
+else
+    bad "person: reopened (rc $RC)" "$(cat "$T/p719.out" "$T/p719.err")"
+fi
+
+# ---- read --owed fails whole -------------------------------------------------------------
+
+owed_fails() {
+    if [ "$RC" -eq 2 ] && [ ! -s "$T/$1.out" ]; then
+        ok "read --owed fails closed: $2"
+    else
+        bad "read --owed fails closed: $2 (rc $RC)" "$(cat "$T/$1.out" "$T/$1.err")"
+    fi
+}
+putfail "repos/$O/issues/712/comments?per_page=100&page=1" 'gh: API rate limit exceeded for user ID 1. (HTTP 403)'
+# shellcheck disable=SC2086
+owed_run ofail1 read --owed --opener "$OPENER_REF" --repo "$O" $OWED_ARGS
+owed_fails ofail1 "a rate limit on one finding's comments, after earlier findings were read, exits 2 with no list"
+rm -f "$FX/$(key_of "repos/$O/issues/712/comments?per_page=100&page=1").fail"
+
+echo 'koto: store unavailable' >"$KFX/history.$S_OWED.000000000005.json.fail"
+# shellcheck disable=SC2086
+owed_run ofail2 read --owed --opener "$OPENER_REF" --repo "$O" $OWED_ARGS
+owed_fails ofail2 "a koto read of a person's answer that fails exits 2 with no list"
+rm -f "$KFX/history.$S_OWED.000000000005.json.fail"
+
+putfail "repos/$O/releases?per_page=100&page=1" 'gh: API rate limit exceeded for user ID 1. (HTTP 403)'
+# shellcheck disable=SC2086
+owed_run ofail3 read --owed --opener "$OPENER_REF" --repo "$O" $OWED_ARGS
+owed_fails ofail3 "a release read for a stopgap that fails exits 2 with no list"
+rm -f "$FX/$(key_of "repos/$O/releases?per_page=100&page=1").fail"
+
+# ---- read --open ---------------------------------------------------------------------------
+
+owed_run open read --open --repo "$O" --rules "$T/rules.jsonl" --running "$O=1.0.0"
+missing=
+for line in '#701 fix-named' '#702 closed-product end=s3' '#704 open' '#708 open' '#711 traced' '#712 traced' \
+        '#713 fix-named' '#719 open' '#721 open' 'skipped #720 edited'; do
+    has open "$line" || missing="$missing [$line]"
+done
+if [ "$RC" -eq 0 ] && [ -z "$missing" ] && ! grep -q '^#703 \|^#714 ' "$T/open.out"; then
+    ok "read --open: the open findings and the product-closed one whose stopgap prints end=, not the unreleased or local closes"
+else
+    bad "read --open (rc $RC, missing:$missing)" "$(cat "$T/open.out" "$T/open.err")"
+fi
+
+owed_run open2 read --open --repo "$O"
+if [ "$RC" -eq 0 ] && has open2 '#708 open' && ! grep -q '^#702 ' "$T/open2.out"; then
+    ok "read --open: with no rule rows to match, no product-closed finding is listed"
+else
+    bad "read --open with no rule rows (rc $RC)" "$(cat "$T/open2.out" "$T/open2.err")"
+fi
+
+putfail "repos/$O/issues/712/comments?per_page=100&page=1" 'gh: API rate limit exceeded for user ID 1. (HTTP 403)'
+owed_run open3 read --open --repo "$O" --rules "$T/rules.jsonl" --running "$O=1.0.0"
+if [ "$RC" -eq 2 ] && [ ! -s "$T/open3.out" ]; then
+    ok "read --open: a failed read exits 2 and prints no partial list"
+else
+    bad "read --open failed read (rc $RC)" "$(cat "$T/open3.out" "$T/open3.err")"
+fi
+rm -f "$FX/$(key_of "repos/$O/issues/712/comments?per_page=100&page=1").fail"
+
+if ! grep -qv '^decisions \(history\|show\) ' "$KFX/.log"; then
+    ok "stand-in koto: the reads asked koto for histories and answers only"
+else
+    bad "stand-in koto: an unexpected call" "$(grep -v '^decisions \(history\|show\) ' "$KFX/.log")"
+fi
+
 # ---- usage --------------------------------------------------------------------
 
 run u1 read --repo "$W" --finding 101
@@ -560,6 +944,19 @@ if [ "$run_rc1" -eq 64 ] && [ "$run_rc2" -eq 64 ] && [ "$RC" -eq 64 ] && [ ! -s 
     ok "usage: read --finding without --json, a window with no scope, and a window ending before it starts are refused"
 else
     bad "usage refusals (rc $run_rc1, $run_rc2 and $RC)"
+fi
+
+run u4 read --owed --opener "$OPENER_REF" --repo "$O"
+run_rc4=$RC
+run u5 read --owed --opener not-a-hash --repo "$O" --session "$S_OWED"
+run_rc5=$RC
+run u6 read --open --owed --opener "$OPENER_REF" --repo "$O" --session "$S_OWED"
+run_rc6=$RC
+run u7 read --open --repo "$O" --since 2026-12-01 --until 2026-12-28
+if [ "$run_rc4" -eq 64 ] && [ "$run_rc5" -eq 64 ] && [ "$run_rc6" -eq 64 ] && [ "$RC" -eq 64 ]; then
+    ok "usage: read --owed without --session or with a malformed opener, --open with --owed, and --open with a window are refused"
+else
+    bad "usage refusals for --open and --owed (rc $run_rc4, $run_rc5, $run_rc6 and $RC)"
 fi
 
 echo "misbehavior_test: $PASS passed, $FAIL failed"

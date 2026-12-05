@@ -32,7 +32,8 @@
 #      and each write exits 65; the same answer read from a copy of the store
 #      under another KOTO_HOME reads inferred;
 #   6. scripts/check-template-compat.sh passes against the base branch's
-#      coordinate.compat.json.
+#      coordinate.compat.json, compat unchanged while the template keeps the
+#      base's structure.
 #
 # Criteria 1 and 5 read D's decisions from M, so they wait on koto's
 # cross-session decision read: the suite probes it with a `decisions show` of

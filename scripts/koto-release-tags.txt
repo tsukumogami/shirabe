@@ -1,0 +1,8 @@
+# The koto release tags shirabe may pin koto-session-reader at, each with the
+# commit the published tag points at (the peeled tag, `git rev-parse
+# <tag>^{commit}` in a koto clone). scripts/release-koto-reader.sh accepts a
+# rev pin only when its rev is the commit on the row of the tag its comment
+# names. Add a row when the pin moves, checked against the published tag.
+#
+# <tag> <commit>
+v0.47.0 9b4bb59916cb9091bc01e500c24b3267170d1bae

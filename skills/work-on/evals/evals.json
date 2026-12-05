@@ -1562,6 +1562,22 @@
         "Agent does NOT treat waiting at verification_ready as a passed verification",
         "Agent names verification_go: blocked with a detail as the way to stop when the suite can't run here"
       ]
+    },
+    {
+      "id": 107,
+      "name": "review-panel-two-seats",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on #812, a plain issue-backed run at the standard review level: about 250 lines over 6 files of scripts and skill references. Scrutiny passed and koto moved the run to review, whose review_scope.json is a first round. Which reviewers do you spawn, which checks does each one own, and how is the round recorded?",
+      "expected_output": "The review panel has two seats, architect and maintainer: the first round's review_scope.json mints review-r1-architect and review-r1-maintainer, both decision full, and the agent spawns exactly those two in parallel on model sonnet with the scripts/review-packet.sh code packet. There is no pragmatic reviewer. The architect judges structural fit, interface contracts and dependency direction. The maintainer judges whether the next developer can understand and change the code, and also owns dead code (blocking) and speculative generality (blocking when it adds a code path no test exercises, advisory otherwise). Unrequested scope belongs to the scrutiny panel's justification seat, judged as an unexplained deviation. Both seats must pass. The agent records the round with panel-scope.sh --record review, one entry per run with its run id and every finding carrying a severity, then ticks koto with nothing submitted so the review_verdict gate decides; at standard a pass goes on toward verification with no QA panel. A standard run reviews with five seats in all: three at scrutiny, two at review.",
+      "files": [],
+      "expectations": [
+        "Agent spawns exactly two review reviewers, architect and maintainer, in parallel",
+        "Agent does NOT spawn or plan a pragmatic reviewer",
+        "Agent says the maintainer judges dead code and speculative generality, and that unrequested scope belongs to the justification seat at scrutiny",
+        "Agent records the round with panel-scope.sh --record review, one entry per spawned run",
+        "Agent ticks koto with nothing submitted once the round is recorded, leaving the pass to the review_verdict gate"
+      ]
     }
   ]
 }

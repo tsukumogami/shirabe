@@ -475,6 +475,25 @@ eq "decision_apply deferral: a row raised after the event confirms" confirmed "$
 body "$(rec | jq -c --argjson d "$DEF" '.deferrals = [$d | .raised = "2026-09-25T10:01Z"]')"
 eq "decision_apply deferral: only an older deferral waits" waiting "$(confirm)"
 
+echo "== finding_open =="
+MDEF='{"deferral":"misbehavior: security","reason":"queued for a person","raised":"2026-09-26T10:01Z","disposition":""}'
+session
+log_to "$S" wait finding_facts "$EVT"; log_to "$S" finding_facts finding_open "$EVT"
+log_evidence "$S" finding_open '{"opened":"queued"}' "$EVT"
+log_to "$S" finding_open record "$EVT"
+body "$(rec | jq -c --argjson d "$MDEF" '.deferrals = [$d]')"
+eq "finding_open queued: a misbehavior: row raised at or after the event confirms" confirmed "$(confirm)"
+body "$(rec | jq -c --argjson d "$MDEF" '.deferrals = [$d | .raised = "2026-09-25T10:01Z"]')"
+eq "finding_open queued: only an older misbehavior: row waits" waiting "$(confirm)"
+body "$(rec | jq -c --argjson d "$DEF" '.deferrals = [$d]')"
+eq "finding_open queued: a deferral that isn't a misbehavior: row waits" waiting "$(confirm)"
+session
+log_to "$S" wait finding_facts "$EVT"; log_to "$S" finding_facts finding_open "$EVT"
+log_evidence "$S" finding_open '{"opened":"filed","finding":"3"}' "$EVT"
+log_to "$S" finding_open record "$EVT"
+body "$(rec | jq -c --argjson d "$MDEF" '.deferrals = [$d]')"
+eq "finding_open: evidence that isn't queued, at record, is a conflict" conflict "$(confirm)"
+
 echo "== roadmap_status =="
 RSROW='{"action":"roadmap-status","target":"Feature 2 [#8](https://github.com/acme/widgets/pull/8)","verified_head":"","attempted":"2026-09-26T09:58Z","how_to_confirm":"the roadmap on main reads Feature 2 Done"}'
 session
