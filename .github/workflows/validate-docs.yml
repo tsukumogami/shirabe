@@ -86,7 +86,7 @@ jobs:
         # the step needs no root and leaves nothing behind on a self-hosted
         # runner.
         run: |
-          cargo build --release --bin shirabe --manifest-path .shirabe-src/Cargo.toml
+          cargo build --release --locked --bin shirabe --manifest-path .shirabe-src/Cargo.toml
           install -D -m 0755 .shirabe-src/target/release/shirabe "$RUNNER_TEMP/bin/shirabe"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 

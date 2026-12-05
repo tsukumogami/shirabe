@@ -134,14 +134,21 @@ fn run_event_of(event: Event) -> RunEvent {
 // `crate::dashboard::ledger`), so the two give the same `change_token` for
 // the same store.
 //
-// The reads koto doesn't ship yet (`session names`, `session chain` and
-// `session reports`) have no method here; nothing calls them, and the
-// commands that need them land with the crate pin that carries them.
+// The three walks over the store (the session names with a prefix, a
+// holder's succession chain and a holder's reports) are koto's crate's own
+// (`names_with_prefix`, `holder_chain`, `reports`), run over a
+// `LocalDirSource` on the same sessions directory. shirabe has no walk of
+// its own. A walk opens its files inside the crate, so its ledger entry is
+// what it answered, and the recheck runs it again (see `run_walk`).
 
 use std::cell::{Cell, RefCell};
 use std::io;
 use std::path::PathBuf;
 
+use koto_session_reader::chain::{
+    holder_chain as crate_holder_chain, names_with_prefix, reports as crate_reports, ChainOptions,
+    ReadError, ReportsOptions,
+};
 use koto_session_reader::engine::persistence::parse_state_log;
 use koto_session_reader::fs_read::{read_store_file, ReadMode};
 use koto_session_reader::session::validate::validate_context_key;
@@ -149,6 +156,7 @@ use koto_session_reader::source::{check_layout, resolve_sessions_dir, BackendKin
 
 use crate::dashboard::ledger::{
     digest, manifest_key_digest, names_digest, Cut, Entry, EntryKind, FileStat, Ledger, Recheck,
+    WalkKind,
 };
 
 /// The most a state log may hold for the dashboard read.
@@ -182,6 +190,8 @@ pub trait FileAccess: Recheck {
     fn list(&self, rel: &str) -> Fetch<Vec<String>>;
     /// Whether a directory is at `rel`, opening nothing.
     fn dir_exists(&self, rel: &str) -> bool;
+    /// Run one of koto's crate walks over the same sessions directory.
+    fn walk(&self, walk: &WalkKind) -> Result<WalkRead, WalkError>;
     /// Called once, after assembly and before the recheck's first stat.
     fn begin_recheck(&self) {}
 }
@@ -196,6 +206,9 @@ impl<T: FileAccess + ?Sized> Recheck for &T {
     fn relist(&self, rel: &str) -> Result<Option<Vec<String>>, &'static str> {
         (**self).relist(rel)
     }
+    fn rewalk(&self, walk: &WalkKind) -> Result<[u8; 32], &'static str> {
+        (**self).rewalk(walk)
+    }
 }
 
 impl<T: FileAccess + ?Sized> FileAccess for &T {
@@ -208,8 +221,96 @@ impl<T: FileAccess + ?Sized> FileAccess for &T {
     fn dir_exists(&self, rel: &str) -> bool {
         (**self).dir_exists(rel)
     }
+    fn walk(&self, walk: &WalkKind) -> Result<WalkRead, WalkError> {
+        (**self).walk(walk)
+    }
     fn begin_recheck(&self) {
         (**self).begin_recheck()
+    }
+}
+
+/// Why one of koto's crate walks gave no answer. Neither carries a path or
+/// a byte of the store: the crate's own error names a path, and it is
+/// dropped here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WalkError {
+    /// Something the walk can't do without couldn't be read, the store's
+    /// layout among them.
+    Unreadable,
+    /// No session of the name the walk started from, or a name koto keeps
+    /// for a session it set aside (one holding `~`).
+    UnknownName,
+}
+
+impl WalkError {
+    /// The fixed category the ledger records for the failure.
+    pub fn category(self) -> &'static str {
+        match self {
+            WalkError::Unreadable => "unreadable",
+            WalkError::UnknownName => "unknown name",
+        }
+    }
+}
+
+impl From<ReadError> for WalkError {
+    fn from(e: ReadError) -> WalkError {
+        match e {
+            ReadError::UnknownName(_) | ReadError::InvalidName => WalkError::UnknownName,
+            // `Unreadable` names a path, and the type is non-exhaustive:
+            // whatever else it says, the walk didn't answer.
+            _ => WalkError::Unreadable,
+        }
+    }
+}
+
+/// What one walk answered: the names it gave, unchecked and in the crate's
+/// order, and the digest the ledger records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WalkRead {
+    /// For a chain walk, the members of the holder's stretch, oldest first;
+    /// for the others, the names by name.
+    pub names: Vec<String>,
+    /// The SHA-256 of the crate's whole answer as JSON: the names with every
+    /// state it reports (whether it is complete, why it stopped, the
+    /// session ids that joined the members, a holder's record state and
+    /// unverified count). Any of those moving changes it.
+    pub sha: [u8; 32],
+}
+
+fn json_digest(v: &impl serde::Serialize) -> [u8; 32] {
+    // Each answer is plain strings, numbers and enums: serializing can't
+    // fail, and an empty digest input would still differ from any answer.
+    digest(&serde_json::to_vec(v).unwrap_or_default())
+}
+
+/// Run `walk` through koto's crate over `src`, within the crate's default
+/// limits.
+pub fn run_walk(src: &LocalDirSource, walk: &WalkKind) -> Result<WalkRead, WalkError> {
+    match walk {
+        WalkKind::Names { prefix } => {
+            let listing = names_with_prefix(src, prefix)?;
+            Ok(WalkRead {
+                names: listing.names.iter().map(|n| n.name.clone()).collect(),
+                sha: json_digest(&listing),
+            })
+        }
+        WalkKind::Chain { holder } => {
+            let chain = crate_holder_chain(src, &[holder.as_str()], ChainOptions::default())?;
+            // One name asked about gives one stretch, unless the budget ran
+            // out before it was read; then there's no answer.
+            let stretch = chain.stretches.first().ok_or(WalkError::Unreadable)?;
+            Ok(WalkRead {
+                names: stretch.members.iter().map(|m| m.name.clone()).collect(),
+                sha: json_digest(&chain),
+            })
+        }
+        WalkKind::Reports { holder } => {
+            let read = crate_reports(src, holder, ReportsOptions::default())?;
+            Ok(WalkRead {
+                names: read.reports.iter().map(|r| r.name.clone()).collect(),
+                sha: json_digest(&read),
+            })
+        }
     }
 }
 
@@ -355,6 +456,14 @@ impl ProductionAccess {
             Err(e) => Fetch::Refused(io_category(&e), Some(st)),
         }
     }
+
+    /// The crate's source over the sessions directory, opened anew for each
+    /// walk so a layout marker changed during the read fails the rewalk.
+    /// The template cache is koto's own; none of the three walks opens a
+    /// template.
+    fn walk_source(&self) -> Result<LocalDirSource, WalkError> {
+        LocalDirSource::new(&self.root).map_err(|_| WalkError::Unreadable)
+    }
 }
 
 impl Recheck for ProductionAccess {
@@ -366,6 +475,9 @@ impl Recheck for ProductionAccess {
     }
     fn relist(&self, rel: &str) -> Result<Option<Vec<String>>, &'static str> {
         fetch_to_recheck(list_dir(&self.root, rel))
+    }
+    fn rewalk(&self, walk: &WalkKind) -> Result<[u8; 32], &'static str> {
+        self.walk(walk).map(|r| r.sha).map_err(WalkError::category)
     }
 }
 
@@ -379,6 +491,9 @@ impl FileAccess for ProductionAccess {
     fn dir_exists(&self, rel: &str) -> bool {
         matches!(lstat(&self.root.join(rel)), Ok(Some(st)) if is_dir(&st))
     }
+    fn walk(&self, walk: &WalkKind) -> Result<WalkRead, WalkError> {
+        run_walk(&self.walk_source()?, walk)
+    }
 }
 
 /// A change the stand-in applies to its fixture directory at the recheck.
@@ -387,9 +502,15 @@ pub type FixtureChange = Box<dyn FnOnce(&Path)>;
 /// The stand-in access layer for tests: plain reads of a fixture sessions
 /// directory, with the production layer's refusals (a symlink, anything
 /// but a regular file, anything over the cap), and a log of every call:
-/// `read <rel>`, `absent <rel>` and `list <rel>` while the document is
-/// assembled, then `recheck`, then `stat <rel>`, `hash <rel>` and
-/// `list <rel>` for the recheck. A `dir_exists` probe logs `stat <rel>`.
+/// `read <rel>`, `absent <rel>`, `list <rel>` and `walk <rel>` while the
+/// document is assembled, then `recheck`, then `stat <rel>`, `hash <rel>`,
+/// `list <rel>` and `walk <rel>` for the recheck. A `dir_exists` probe logs
+/// `stat <rel>`. A walk's `<rel>` is the path its ledger entry is keyed by
+/// ([`WalkKind::path`]).
+///
+/// Walks run through koto's crate over the fixture directory, as the
+/// production layer's do, with koto's template cache set to a path inside
+/// the fixture so a test never reads the operator's real cache.
 #[doc(hidden)]
 pub struct FixtureAccess {
     root: PathBuf,
@@ -476,7 +597,19 @@ impl FixtureAccess {
             Err(e) => Fetch::Refused(io_category(&e), Some(st)),
         }
     }
+
+    /// Run `walk` through koto's crate over the fixture directory.
+    fn plain_walk(&self, walk: &WalkKind) -> Result<WalkRead, WalkError> {
+        let src = LocalDirSource::new(&self.root)
+            .map_err(|_| WalkError::Unreadable)?
+            .with_template_cache(self.root.join(FIXTURE_TEMPLATE_CACHE));
+        run_walk(&src, walk)
+    }
 }
+
+/// Where the stand-in tells koto's crate its template cache is, under the
+/// fixture sessions directory. A dot-name, so no walk lists it as a session.
+const FIXTURE_TEMPLATE_CACHE: &str = ".fixture-template-cache";
 
 impl Recheck for FixtureAccess {
     fn restat(&self, rel: &str) -> Result<Option<FileStat>, &'static str> {
@@ -490,6 +623,12 @@ impl Recheck for FixtureAccess {
     fn relist(&self, rel: &str) -> Result<Option<Vec<String>>, &'static str> {
         self.log(format!("list {rel}"));
         fetch_to_recheck(list_dir(&self.root, rel))
+    }
+    fn rewalk(&self, walk: &WalkKind) -> Result<[u8; 32], &'static str> {
+        self.log(format!("walk {}", walk.path()));
+        self.plain_walk(walk)
+            .map(|r| r.sha)
+            .map_err(WalkError::category)
     }
 }
 
@@ -523,6 +662,13 @@ impl FileAccess for FixtureAccess {
     fn dir_exists(&self, rel: &str) -> bool {
         self.log(format!("stat {rel}"));
         matches!(lstat(&self.root.join(rel)), Ok(Some(st)) if is_dir(&st))
+    }
+    fn walk(&self, walk: &WalkKind) -> Result<WalkRead, WalkError> {
+        let rel = walk.path();
+        self.log(format!("walk {rel}"));
+        let got = self.plain_walk(walk);
+        self.after(&rel);
+        got
     }
     fn begin_recheck(&self) {
         if self.rechecking.replace(true) {
@@ -637,43 +783,46 @@ pub enum ManifestRead {
     Unreadable,
 }
 
-/// A koto read the pinned `koto-session-reader` crate doesn't have yet.
+/// A read a command needs that this build doesn't have yet.
 ///
-/// The listing, the seat view and completion need the crate's walks over
-/// the store: the session names with a prefix, a seat holder's chain and a
-/// holder's reports. koto's crate at shirabe's pin carries none of them, so
-/// each read returns this until the pin moves to a release that does. No
-/// walk of shirabe's own over the store stands in for one.
+/// The listing, the seat view and completion build on the seat reader:
+/// shirabe's rules that turn the crate's walks (the session names, a
+/// holder's chain and its reports) into seats. Until it lands, each of
+/// them ends in this instead of a document. Nothing stands in for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MissingRead {
-    /// The session names with a prefix (the crate's `names_with_prefix`).
-    SessionNames,
-    /// A seat holder's chain of holders (the crate's `holder_chain`).
-    SessionChain,
-    /// The sessions a holder dispatched (the crate's `reports`).
-    SessionReports,
+    /// The seat reader.
+    SeatReader,
 }
 
 impl MissingRead {
     /// The read's name, as error messages give it.
     pub fn name(self) -> &'static str {
         match self {
-            MissingRead::SessionNames => "session names",
-            MissingRead::SessionChain => "session chain",
-            MissingRead::SessionReports => "session reports",
+            MissingRead::SeatReader => "seat reader",
         }
     }
 }
 
 /// The dashboard's reads of koto's store. Every method takes `&self` and
 /// records what it consumed in the reader's ledger.
+///
+/// The three walks run through koto's crate and return names only. Every
+/// name a walk gives passes [`SessionName`]'s check before it is returned,
+/// so nothing is opened with a name that fails it.
 pub trait StoreReader {
-    /// The names of this store's sessions that start with `prefix`.
-    fn session_names(&self, prefix: &str) -> Result<Vec<SessionName>, MissingRead>;
-    /// The holders of the seat `holder` holds, newest first.
-    fn holder_chain(&self, holder: &SessionName) -> Result<Vec<SessionName>, MissingRead>;
-    /// The sessions `holder` dispatched.
-    fn reports(&self, holder: &SessionName) -> Result<Vec<SessionName>, MissingRead>;
+    /// The names of this store's sessions that start with `prefix`, by name.
+    /// A name that fails the session-name check is left out.
+    fn session_names(&self, prefix: &str) -> Result<Vec<SessionName>, WalkError>;
+    /// The stretch of successions `holder` is in: its members, newest
+    /// first, `holder` among them. A member that fails the session-name
+    /// check makes the whole stretch [`WalkError::Unreadable`], since a
+    /// stretch with a member left out would join two sessions that aren't
+    /// joined.
+    fn holder_chain(&self, holder: &SessionName) -> Result<Vec<SessionName>, WalkError>;
+    /// The sessions `holder` dispatched, by name, each one the crate
+    /// verified. A name that fails the session-name check is left out.
+    fn reports(&self, holder: &SessionName) -> Result<Vec<SessionName>, WalkError>;
     /// The session's log, cut at its last newline (an unfinished last line
     /// isn't consumed) and parsed.
     fn session_log(&self, session: &SessionName) -> LogRead;
@@ -744,6 +893,23 @@ impl<A: FileAccess> KotoReader<A> {
         }
         got
     }
+
+    /// Run `walk` and record what it answered, or how it failed.
+    fn walk(&self, walk: WalkKind) -> Result<Vec<String>, WalkError> {
+        let got = self.access.walk(&walk);
+        let outcome = match &got {
+            Ok(read) => Ok(read.sha),
+            Err(e) => Err(e.category()),
+        };
+        self.record(walk.path(), EntryKind::Walk { walk, outcome });
+        got.map(|read| read.names)
+    }
+}
+
+/// The names of `names` that pass the session-name check, the others left
+/// out.
+fn checked_names(names: Vec<String>) -> Vec<SessionName> {
+    names.iter().filter_map(|n| SessionName::new(n)).collect()
 }
 
 /// Whether every line of `bytes` is within [`LINE_CAP`].
@@ -754,18 +920,30 @@ fn lines_within_cap(bytes: &[u8]) -> bool {
 }
 
 impl<A: FileAccess> StoreReader for KotoReader<A> {
-    // The crate at shirabe's pin has none of the three walks, so each read
-    // is missing. They open nothing and add nothing to the ledger.
-    fn session_names(&self, _prefix: &str) -> Result<Vec<SessionName>, MissingRead> {
-        Err(MissingRead::SessionNames)
+    fn session_names(&self, prefix: &str) -> Result<Vec<SessionName>, WalkError> {
+        let names = self.walk(WalkKind::Names {
+            prefix: prefix.to_string(),
+        })?;
+        Ok(checked_names(names))
     }
 
-    fn holder_chain(&self, _holder: &SessionName) -> Result<Vec<SessionName>, MissingRead> {
-        Err(MissingRead::SessionChain)
+    fn holder_chain(&self, holder: &SessionName) -> Result<Vec<SessionName>, WalkError> {
+        let members = self.walk(WalkKind::Chain {
+            holder: holder.as_str().to_string(),
+        })?;
+        // The crate gives the stretch oldest first.
+        members
+            .iter()
+            .rev()
+            .map(|n| SessionName::new(n).ok_or(WalkError::Unreadable))
+            .collect()
     }
 
-    fn reports(&self, _holder: &SessionName) -> Result<Vec<SessionName>, MissingRead> {
-        Err(MissingRead::SessionReports)
+    fn reports(&self, holder: &SessionName) -> Result<Vec<SessionName>, WalkError> {
+        let names = self.walk(WalkKind::Reports {
+            holder: holder.as_str().to_string(),
+        })?;
+        Ok(checked_names(names))
     }
 
     fn session_log(&self, session: &SessionName) -> LogRead {
@@ -1241,6 +1419,47 @@ mod tests {
             assert_eq!(e.writer.is_some(), i == 2, "{e:?}");
             assert_eq!(e.rebound_to.is_some(), i == 3, "{e:?}");
         }
+    }
+
+    #[test]
+    fn a_walk_error_keeps_only_its_category() {
+        let refused = ReadError::Unreadable {
+            category: "too large".to_string(),
+            path: "secret-session/ctx/koto/links/continues/x".to_string(),
+        };
+        let e = WalkError::from(refused);
+        assert_eq!(e, WalkError::Unreadable);
+        assert_eq!(e.category(), "unreadable");
+        assert!(!format!("{e:?}").contains("secret"));
+        let unknown = WalkError::from(ReadError::UnknownName(vec!["secret".to_string()]));
+        assert_eq!(unknown, WalkError::UnknownName);
+        assert_eq!(unknown.category(), "unknown name");
+        assert_eq!(
+            WalkError::from(ReadError::InvalidName),
+            WalkError::UnknownName
+        );
+    }
+
+    #[test]
+    fn a_walk_over_a_store_with_a_newer_layout_is_unreadable() {
+        let store = Store::new();
+        std::fs::write(
+            store
+                .0
+                .join(koto_session_reader::source::STORE_LAYOUT_MARKER),
+            "999999\n",
+        )
+        .unwrap();
+        let reader = KotoReader::new(FixtureAccess::new(&store.0));
+        assert_eq!(reader.session_names(""), Err(WalkError::Unreadable));
+        let entries = reader.ledger();
+        assert!(matches!(
+            &entries.entries()[0].kind,
+            EntryKind::Walk {
+                outcome: Err("unreadable"),
+                ..
+            }
+        ));
     }
 
     #[test]

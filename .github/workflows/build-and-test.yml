@@ -236,7 +236,7 @@ jobs:
       - name: Cargo build (release)
         run: |
           set -euo pipefail
-          cargo build --release
+          cargo build --release --locked
           dir="$RUNNER_TEMP/shirabe-bin"
           mkdir -p "$dir"
           install -m 0755 target/release/shirabe "$dir/shirabe"

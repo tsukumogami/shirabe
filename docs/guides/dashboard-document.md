@@ -14,8 +14,8 @@ script, an agent or a client like bunki, should need nothing else.
 
 The listing (`shirabe seats`) and the seat view (`shirabe dashboard <seat>`)
 are on the command line already, but they can't print their documents yet:
-both need koto's reader to walk the store's session names, which the reader
-shirabe builds against doesn't have. Until it does, both exit 3 with
+both need the seat reader, the rules that turn koto's walks over the store
+into seats, which this build doesn't have. Until it does, both exit 3 with
 `required_read_missing`; see [The listing and the seat
 view](#the-listing-and-the-seat-view). Their documents come in a later
 release, and nothing they add changes what's here except by the additive
@@ -73,18 +73,19 @@ shirabe dashboard <seat> [--json] [--sources] [--public]
 such as `9d`; `--limit` takes a positive whole number. `shirabe dashboard`
 takes a seat or `--session`, never both, and no `--since` or `--limit`.
 
-Both commands need koto's reader to list the store's session names, and the
-reader this build of shirabe uses doesn't have that read yet. So both exit 3
-with `required_read_missing`, and the message names `session names`; under
+Both commands need the seat reader, which decides from koto's walks over the
+store (the session names, a holder's chain and its reports) what a seat is,
+and this build of shirabe doesn't have it yet. So both exit 3
+with `required_read_missing`, and the message names `seat reader`; under
 `--json` the error document is on stdout, and without it the one stderr line
-says the same. Neither command walks the store some other way in its place,
-and neither opens a session's files.
+says the same. Neither command walks the store in its place, and neither
+opens a session's files.
 
 The checks run in this order, and the first that fails decides the exit: the
 command line (exit 2, `usage`); then, for a seat, its name (exit 4,
 `unknown_name`), which must pass koto's session-name rule and use only
 ASCII letters, digits, `.`, `_` and `-`, not start with `-`, and not be `.`
-or `..`; then the store (exit 3, `store_unreadable`); then the names read
+or `..`; then the store (exit 3, `store_unreadable`); then the seat reader
 (exit 3, `required_read_missing`).
 
 ## Exit codes and error codes
@@ -102,7 +103,7 @@ can read seats.
 |---|---|---|
 | `usage` | 2 | The command line isn't one the command takes: `shirabe dashboard` with neither a seat nor `--session`, or with both; a flag the command doesn't take, such as `--since` or `--limit` given to `shirabe dashboard`, or a mistyped one; a `--since` that isn't a positive whole number followed by `s`, `m`, `h` or `d`; or a `--limit` that isn't a positive whole number. The message is fixed and never repeats an argument. |
 | `store_unreadable` | 3 | koto's store can't be read: no koto root, the sessions directory missing or not a directory or not openable, a layout marker newer than this build reads, or the cloud backend with no local mirror on this host. |
-| `required_read_missing` | 3 | The command needs a koto read the pinned crate doesn't have yet. The message names the read. |
+| `required_read_missing` | 3 | The command needs a read this build doesn't have yet. The message names the read. |
 | `unknown_name` | 4 | No session of this host has the name. The same message, apart from the name, covers a name koto would refuse, a name that isn't a seat's session, a session another machine recorded, and a name nothing has. For a seat, the message names the seat, and a name outside the seat-name characters is one. Under `--public`, a session that isn't classified public reads as one too, and the message names nothing. |
 | `ambiguous_name` | 1 | A seat name that matches more than one seat. |
 | `internal` | 1 | Something failed after the reads, such as rendering the document. |
@@ -233,7 +234,7 @@ fact still names the source that was read.
 | `template` | the session's own log | The header's `created_at`. |
 | `state` | the session's own log | The latest state-changing event (a transition, a directed transition or a rewind). `null` with `not recorded` when there's none. |
 | `last_write` | the session's own log | The latest event; the header's `created_at` when the log has no events. |
-| `dispatcher` | a session context key with its koto writer | The `context_added` event that wrote the session's `koto/links/dispatched-by/<peer>` link, else the `at` the link holds. With no link, `null` with `waits on later work`. |
+| `dispatcher` | a session context key with its koto writer | The `context_added` event that wrote the `koto/links/dispatched-by/<peer>` link, else the `at` the link holds. The link is the session's own, or, for a session that continues another, that of the nearest earlier session in its chain of successions that has one; a link to a session of the same chain doesn't count. With no such link, `null` with `waits on later work`: koto doesn't yet record whether a chain began before it kept dispatch links, so `not recorded` and `predates the record` aren't told apart from it. |
 | `assistant_session_id` | a session context key with its koto writer | The `context_added` event that wrote the session's `koto/links/held-by/anchor-<id>` link. The value is `<id>`, without a trailing `-s<n>`. With no link, `null` with `not recorded`. |
 | `documents` | composed by shirabe | The newest time among its entries' facts. An empty list reads the session's own log, with `last_write`'s time. |
 | a document's `path` and `kind` | the session's own log | The `workflow_initialized` event whose `PLAN_DOC` variable names it. |
@@ -244,10 +245,14 @@ fact still names the source that was read.
 | a pull request's `merged` | a session context key with its koto writer | `null` with `waits on later work`. |
 
 Only `pr_url`, `home_pr` and `PLAN_DOC` add entries. Another key that holds a
-link or a path adds nothing. For a session with a dispatcher, the read opens
-the dispatcher's `record/holdings` and the one manifest entry that dates it,
-whether or not the session has a pull request; it never opens the
-dispatcher's log. Nothing comes from git, a checkout or GitHub.
+link or a path adds nothing. The read walks the session's chain of
+successions through koto's reader, and for a session whose own links name no
+dispatcher it opens the dispatched-by links of the earlier sessions in that
+chain, and the log of the one whose link it reads. For a session with a
+dispatcher, the read opens the dispatcher's `record/holdings` and the one
+manifest entry that dates it, whether or not the session has a pull request;
+it never opens the dispatcher's log. Nothing comes from git, a checkout or
+GitHub.
 
 In a public document a withheld value keeps the time and source of the
 public row that refers to it; see [The public document](#the-public-document).
@@ -278,9 +283,11 @@ that peer.
 
 Every file the read consumes is recorded: its path, the bytes consumed and
 their SHA-256. So is every path it found absent, every path it couldn't read
-with the kind of failure, every link directory's name set, and the one
-manifest entry it reads. `change_token` is the SHA-256 of a fixed tag, the
-kind, the arguments and those records sorted by path. The arguments are the
+with the kind of failure, every link directory's name set, the one
+manifest entry it reads, and what each of koto's walks it runs answered (the
+names and the walk's states, or the kind of failure). `change_token` is the
+SHA-256 of a fixed tag, the kind, the arguments and those records sorted by
+path. The arguments are the
 session name and the mode; in `full` mode also the hash of the visibility
 lists' normalized text (the repositories each list holds and whether it is
 defective, so a comment or a blank line leaves the token alone and a
@@ -292,7 +299,8 @@ its last newline. The `full` and `--public` tokens of one store differ.
 
 After the document is assembled, the read checks every record again. A file
 whose size, time or inode moved is read again and compared by bytes; a path
-found absent must still be absent. If any input changed, the document has
+found absent must still be absent; every walk runs again and must answer the
+same. If any input changed, the document has
 `complete: false` with `changed during read`. Run the command again for a
 settled read.
 
@@ -534,11 +542,11 @@ prefix. It offers them in the order shirabe prints them, which needs bash
 4.4 or later in bash; an older bash sorts them by its own rules. The script
 offers a name only when that run succeeds, and never expands it.
 
-Until koto's reader can list the store's session names, `shirabe
+Until this build has the seat reader, `shirabe
 __seat-names` prints nothing and exits 3, so Tab after `shirabe dashboard `
 offers nothing, leaves the line exactly as typed, and returns 0 to the
-shell. A script loaded now starts offering names, unchanged, once the reader
-can.
+shell. A script loaded now starts offering names, unchanged, once the seat
+reader lands.
 
 ## Closed lists
 

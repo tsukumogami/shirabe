@@ -23,7 +23,7 @@
 # apt's) is jq; the Rust toolchain, the cargo cache (its paths; the key is not
 # compared) and tsuku's setup action at the pins setup-suites uses are rust,
 # cargo-cache and tsuku; a step that builds shirabe with `cargo build
-# --release --bin shirabe` is shirabe; `tsuku install -y` with no argument is
+# --release --locked --bin shirabe` is shirabe; `tsuku install -y` with no argument is
 # koto; and a step that only runs scripts/assert-koto-floor.sh (with
 # `command -v koto`) is koto's floor assertion. A setup-suites step is the
 # tools its inputs turn on, koto counting as tsuku, koto and the floor
@@ -424,7 +424,7 @@ def tool_of(step):
         return "jq"
     if body == ["tsuku install -y"]:
         return "koto"
-    if body and body[0] == "cargo build --release --bin shirabe":
+    if body and body[0] == "cargo build --release --locked --bin shirabe":
         return "shirabe"
     if body and set(body) <= {"command -v koto", "scripts/assert-koto-floor.sh",
                               "bash scripts/assert-koto-floor.sh"} \
