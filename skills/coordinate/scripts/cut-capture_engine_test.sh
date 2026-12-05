@@ -1111,31 +1111,28 @@ exec "$REAL_JQ" "\$@"
 EOF
     chmod 0755 "$1/jq"
 }
-# none_alive <dir>: no process slow_jq recorded in <dir> is still running.
-# A zombie (state Z) is not running: it was killed and only waits for its
-# parent, or init, to reap it, and a check made the moment the group kill
-# lands can see it before that.
+# none_alive <dir>: no process slow_jq recorded in <dir> is still running,
+# judged from one ps reading per pid. A pid ps no longer lists has ended, and
+# so has a zombie (state Z): it was killed and only waits for init to reap
+# it, which a check made the moment the group kill lands can see. Any other
+# state is running. The readings that decided are left in <dir>/seen, one
+# `<pid> <stat> <ppid>` line each, for pids_detail.
 none_alive() {
-    local p
+    local p s rc=0
+    : >"$1/seen"
     while read -r p; do
         [ -n "$p" ] || continue
-        kill -0 "$p" 2>/dev/null || continue
-        case $(ps -o stat= -p "$p" 2>/dev/null) in Z*) continue ;; esac
-        return 1
+        s=$(ps -o stat=,ppid= -p "$p" 2>/dev/null | tr -s ' ' | sed 's/^ //')
+        printf '%s %s\n' "$p" "${s:-gone}" >>"$1/seen"
+        case $s in '' | Z*) ;; *) rc=1 ;; esac
     done <"$1/pids"
-    return 0
+    return "$rc"
 }
-# pids_detail <dir>: why none_alive or an empty pids file failed: "never
-# started" when slow_jq recorded no pid, else each pid with its state and
-# parent, or "gone" once it has exited.
+# pids_detail <dir>: why the check failed: "never started" when slow_jq
+# recorded no pid, else the readings none_alive decided on.
 pids_detail() {
-    local p s
     [ -s "$1/pids" ] || { printf 'never started (no pid recorded)'; return 0; }
-    while read -r p; do
-        [ -n "$p" ] || continue
-        s=$(ps -o stat=,ppid= -p "$p" 2>/dev/null) || s=gone
-        printf '%s[%s] ' "$p" "$(printf '%s' "$s" | tr -s ' ' | sed 's/^ //')"
-    done <"$1/pids"
+    printf 'at the check: %s' "$(tr '\n' ';' <"$1/seen" 2>/dev/null)"
 }
 retries_of() { key_of "$1" telemetry/cut-retries; }   # retries_of <session>
 FIRST='"base":0,'                                      # the window of a session's first cut
