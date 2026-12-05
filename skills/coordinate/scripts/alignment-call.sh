@@ -8,6 +8,8 @@
 # Usage:
 #   alignment-call.sh --session S --on <owner/repo#n> --text-file F [--receiver ADDR]
 #   alignment-call.sh --session S --lift-releasable --on <owner/repo#n>
+#   alignment-call.sh --session S --require --on <owner/repo#n>
+#   alignment-call.sh --session S --refuse --on <owner/repo#n> --head <40-hex>
 #   alignment-call.sh --session S --copy --add --message-file F --event N --from ADDR
 #   alignment-call.sh --session S --copy --lift --message-file F --event N --from ADDR
 #   alignment-call.sh --session S --copy --reports-to --message-file F --event N --from ADDR
@@ -73,6 +75,35 @@
 # --on runs the same guard with no call, so it writes no `alignment` entry; on
 # a hold that isn't releasable it lifts and prints nothing.
 #
+# The refusal (the director's record; docs/designs/DESIGN-director-alignment-review.md,
+# Decision 2). --refuse --on --head writes the refusal entry, a plain `entry`
+# whose one line is `Refused: no-alignment-call <owner/repo#n> at <head>`
+# (references/state-keys.md, The refusal entry), once per pull request and
+# head: when the record already holds that line, it writes nothing. It is
+# what align_call runs when the land check reports `uncalled`.
+#
+# The recommendation check. --require --on reads the pull request's live
+# head, the record's standing `align-` holds on it and its calls, and prints
+# one line:
+#
+#   pass <live head>                 a standing fits or fits with follow-ups
+#                                    call for the live head, no hold standing
+#   uncalled <live head>             no call for the live head, no hold
+#                                    standing; the refusal is written as
+#                                    --refuse writes it
+#   stopped diverges <live head>     the standing call for the live head is
+#                                    diverges, no hold standing
+#   stopped hold <name>[ <name>...]  an align- hold stands after the guarded
+#                                    lift ran on it
+#   blocked access <owner/repo>      the live head can't be read
+#
+# When a hold stands it first runs the guarded lift, as --lift-releasable
+# does, so a hold a fits call on a new head releases doesn't stop the check;
+# each lift message it prints follows the line, after a blank line, for the
+# manager. It writes nothing else: no call, no hold, and no refusal for a
+# hold or a diverges call. Exit 0 for pass, 3 uncalled, 4 stopped, 13
+# blocked.
+#
 # The copy (the manager's record), run on a director-hold message. Every mode
 # needs the record's Run `reports-to` row to hold an address (`<name> at
 # <address>`); a message sent to a row with none changes nothing (65). For
@@ -119,9 +150,11 @@
 # lifted changes nothing (exit 0). A person's lift on an unchanged head
 # doesn't come this way: each side records it with state-hold.sh --lift.
 #
-# Exit codes: 0 written (or nothing to write); 2 a read failed; 10 refused
+# Exit codes: 0 written (or nothing to write, or --require passing); 2 a read
+# failed; 3 and 4 --require uncalled and stopped; 10 refused
 # (no found record); 11 a write failed (what was written is on stderr); 13
-# the guarded lift couldn't read the live head (the holds it names stand);
+# the live head couldn't be read: the guarded lift's holds stand, or
+# --require printed `blocked access`;
 # 14 the entry or hold was written but the account entry after it wasn't;
 # 64 usage; 65 refused (the reason on stderr); any other code is the
 # writer's own, passed on.
@@ -134,7 +167,7 @@ set -uo pipefail
 
 PROG=alignment-call
 HERE=$(cd "$(dirname "$0")" && pwd)
-SESSION= SCOPE= NAME= REPO= ON= TEXTFILE= RECEIVER= MODE=call COPY= MSGFILE= EVENT= FROM=
+SESSION= SCOPE= NAME= REPO= ON= TEXTFILE= RECEIVER= MODE=call COPY= MSGFILE= EVENT= FROM= RHEAD=
 
 usage() { sed -n '/^# Usage:/,/^# The session gives/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 while [ $# -gt 0 ]; do
@@ -145,6 +178,9 @@ while [ $# -gt 0 ]; do
         --receiver) [ $# -ge 2 ] || usage; RECEIVER=$2; shift 2 ;;
         --copy) [ "$MODE" = call ] || usage; MODE=copy; shift ;;
         --lift-releasable) [ "$MODE" = call ] || usage; MODE=releasable; shift ;;
+        --require) [ "$MODE" = call ] || usage; MODE=require; shift ;;
+        --refuse) [ "$MODE" = call ] || usage; MODE=refuse; shift ;;
+        --head) [ $# -ge 2 ] || usage; RHEAD=$2; shift 2 ;;
         --add) [ -z "$COPY" ] || usage; COPY=add; shift ;;
         --lift) [ -z "$COPY" ] || usage; COPY=lift; shift ;;
         --reports-to) [ -z "$COPY" ] || usage; COPY=reports-to; shift ;;
@@ -160,12 +196,14 @@ RE_PR_REF='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*$'
 RE_ADDR='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 RE_SHA40='^[0-9a-f]{40}$'
 RELEASE='a new head that the director re-reads and calls fits or fits with follow-ups'
+[ -z "$RHEAD" ] || [ "$MODE" = refuse ] || usage
 if [ "$MODE" = call ]; then
     [ -z "$COPY$MSGFILE$EVENT$FROM" ] && [ -r "$TEXTFILE" ] || usage
     [[ $ON =~ $RE_PR_REF ]] || { echo "$PROG: --on is owner/repo#n" >&2; exit 64; }
     [ -z "$RECEIVER" ] || [[ $RECEIVER =~ $RE_ADDR ]] || { echo "$PROG: --receiver is a messaging address" >&2; exit 64; }
-elif [ "$MODE" = releasable ]; then
+elif [ "$MODE" = releasable ] || [ "$MODE" = require ] || [ "$MODE" = refuse ]; then
     [ -z "$COPY$MSGFILE$EVENT$FROM$TEXTFILE$RECEIVER" ] || usage
+    [ "$MODE" != refuse ] || [[ $RHEAD =~ $RE_SHA40 ]] || { echo "$PROG: --head is the 40-hex head the check stopped" >&2; exit 64; }
     [[ $ON =~ $RE_PR_REF ]] || { echo "$PROG: --on is owner/repo#n" >&2; exit 64; }
 else
     [ -n "$COPY" ] && [ -z "$ON$TEXTFILE$RECEIVER" ] && [ -r "$MSGFILE" ] || usage
@@ -231,6 +269,32 @@ standing_names() {
     printf '%s' "$names"
 }
 
+# list_calls <what fails>: the entries into $WD/entries.json, and the calls on
+# $ON, from each alignment entry's first line, into $WD/calls.json as
+# [{n, head, call}].
+list_calls() {
+    bash "$HERE/state-entry.sh" --session "$SESSION" --list > "$WD/entries.json" 2> "$WD/entries.err" \
+        || lib_die2 "cannot list the entries, so $1: $(lib_scrub < "$WD/entries.err" | head -1)"
+    jq -c --arg on "$(lc "$ON")" '[.[] | select(.kind == "alignment")
+        | .id as $n | (.text | split("\n")[0] | capture("^Alignment: (?<pr>[^ ]+) at (?<head>[0-9a-f]{40}) -- (?<call>.+)$"))
+        | select((.pr | ascii_downcase) == $on) | {n: $n, head, call}]' "$WD/entries.json" > "$WD/calls.json" \
+        || lib_die2 "the entries are not JSON"
+}
+# refusal <head>: the refusal entry for $ON at <head>, written unless the
+# record already holds that line.
+refusal() {
+    local line="Refused: no-alignment-call $ON at $1"
+    list_calls "the refusal isn't judged"
+    if jq -e --arg l "$line" 'any(.[]; .kind == "entry" and (.text | split("\n")[0]) == $l)' "$WD/entries.json" > /dev/null; then
+        echo "$PROG: the record already holds the refusal of $ON at $1; nothing written" >&2
+        return 0
+    fi
+    printf '%s\n' "$line" > "$WD/refusal"
+    bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$WD/refusal" > /dev/null \
+        || { echo "$PROG: the refusal of $ON at $1 wasn't written; write it with state-entry.sh: $line" >&2; exit 11; }
+    echo "$PROG: the refusal of $ON at $1 is written" >&2
+}
+
 # guard_lift <min entry>: the guarded lift (the header) on every standing
 # align- hold on $ON. The latest call for the live head must be numbered at
 # least <min entry>. Prints one lift message per hold it lifts; sets
@@ -247,13 +311,7 @@ guard_lift() {
         echo "$PROG: lift blocked: $ON's live head can't be read ($(lib_scrub < "$WD/gh.err")), so $(standing_names) stands; alignment-call.sh --lift-releasable --on $ON runs the guard again" >&2
         exit 13
     fi
-    # The calls on $ON, from each alignment entry's first line: {n, head, call}.
-    bash "$HERE/state-entry.sh" --session "$SESSION" --list > "$WD/entries.json" 2> "$WD/entries.err" \
-        || lib_die2 "cannot list the entries, so no lift is judged: $(lib_scrub < "$WD/entries.err" | head -1)"
-    jq -c --arg on "$(lc "$ON")" '[.[] | select(.kind == "alignment")
-        | .id as $n | (.text | split("\n")[0] | capture("^Alignment: (?<pr>[^ ]+) at (?<head>[0-9a-f]{40}) -- (?<call>.+)$"))
-        | select((.pr | ascii_downcase) == $on) | {n: $n, head, call}]' "$WD/entries.json" > "$WD/calls.json" \
-        || lib_die2 "the entries are not JSON"
+    list_calls "no lift is judged"
     while IFS= read -r h <&3; do
         placed=$(placed_head "$h")
         if [ "$live" = "$placed" ]; then
@@ -299,6 +357,50 @@ if [ "$MODE" = releasable ]; then
     ON_REPO=${ON%#*} ON_NUM=${ON##*#}
     guard_lift 0
     exit "$GUARD_RC"
+fi
+
+# ---- the refusal ------------------------------------------------------------
+if [ "$MODE" = refuse ]; then
+    refusal "$RHEAD"
+    exit 0
+fi
+
+# ---- the recommendation check -----------------------------------------------
+if [ "$MODE" = require ]; then
+    ON_REPO=${ON%#*} ON_NUM=${ON##*#}
+    if ! LIVE=$(live_head "$ON_REPO" "$ON_NUM"); then
+        echo "$PROG: $ON's live head can't be read ($(lib_scrub < "$WD/gh.err")), so no call can be checked against it" >&2
+        echo "blocked access $ON_REPO"
+        exit 13
+    fi
+    read_record
+    standing_align_holds
+    : > "$WD/lifts"
+    if [ -s "$WD/standing" ]; then
+        # The guarded lift, as --lift-releasable runs it; its lift messages
+        # follow the result line.
+        ( guard_lift 0; exit "$GUARD_RC" ) > "$WD/lifts"
+        case $? in
+            0|14) ;;
+            13) echo "blocked access $ON_REPO"; exit 13 ;;
+            *) exit 2 ;;
+        esac
+        read_record
+        standing_align_holds
+    fi
+    lifts() { [ ! -s "$WD/lifts" ] || { echo; cat "$WD/lifts"; }; }
+    if [ -s "$WD/standing" ]; then
+        echo "stopped hold $(standing_names)"
+        lifts
+        exit 4
+    fi
+    list_calls "no call is checked"
+    LATEST=$(jq -r --arg l "$LIVE" '[.[] | select(.head == $l)] | max_by(.n) // empty | .call' "$WD/calls.json")
+    case "$LATEST" in
+        fits|"fits with follow-ups") echo "pass $LIVE"; lifts; exit 0 ;;
+        "") refusal "$LIVE"; echo "uncalled $LIVE"; lifts; exit 3 ;;
+        *) echo "$PROG: the standing call for $ON at $LIVE is $LATEST" >&2; echo "stopped diverges $LIVE"; lifts; exit 4 ;;
+    esac
 fi
 
 # ---- the director's call ----------------------------------------------------

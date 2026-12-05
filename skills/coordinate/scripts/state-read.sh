@@ -770,7 +770,7 @@ rs_record_api() {
 
 # rs_facts <parsed-record> <topic>
 rs_facts() {
-    local f=$1 topic=$2 row unit d
+    local f=$1 topic=$2 row unit d s
     jq -e --arg t "$topic" 'any(.holdings[]?; .worker == $t)' "$f" > /dev/null 2>&1 || {
         jq -e . "$f" > /dev/null 2>&1 || return 2
         return 1
@@ -780,7 +780,8 @@ rs_facts() {
     d=$(mktemp -d "${TMPDIR:-/tmp}/state-read.XXXXXX") || return 2
     jq '{standing: (.standing // [])}' "$f" > "$d/standing" || { rm -rf "$d"; return 2; }
     jq -nc --arg u "$unit" '[$u]' > "$d/units"
-    if ! bash "$HERE/pause-read.sh" --standing "$d/standing" --units "$d/units" > "$d/pauses" 2> /dev/null; then
+    s=${RS_SESSION:-${SESSION:-}}
+    if ! bash "$HERE/pause-read.sh" --standing "$d/standing" --units "$d/units" ${s:+--session "$s"} > "$d/pauses" 2> /dev/null; then
         rm -rf "$d"; return 2
     fi
     # The holding's pushed head, kept beside the row (rs_session_read's

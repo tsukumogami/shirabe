@@ -94,6 +94,13 @@ sed 's/^    reconciled) exit 140 ;;$/    reconciled) exit 140 ;; pick) exit 141 
 table "$T/dup.sh" > "$T/dup.table"
 [ "$(dups "$T/dup.table")" = pick ] && ok "the duplicate check catches a word listed twice" \
     || bad "the duplicate check catches a word listed twice" "$(dups "$T/dup.table")"
+# A director's land check that finds no standing call: uncalled is 86, and
+# land's arm for it goes to align_call, never to rebrief.
+eq_arm=$(awk -F'\t' '$1 == "uncalled" { print $2 }' "$T/table")
+[ "$eq_arm" = 86 ] && grep -qx 'land	86	uncalled' "$T/arms" \
+    && awk '/^  land:$/ { s = 1 } s && /^  [a-z_]+:$/ && !/^  land:$/ { exit } s && /target: align_call/ { t = 1 } s && t && /exit_code: 86/ { f = 1; exit } END { exit !f }' "$TPL" \
+    && ok "uncalled is exit 86, and land's arm for it goes to align_call" \
+    || bad "uncalled is exit 86, and land's arm for it goes to align_call" "table code [$eq_arm]; $(grep '86' "$T/arms")"
 grep -q 'waiting|land-blocked)' "$V" && grep -q 'exit 4 ;;' "$V" && ok "a verdict that holds the state by design exits 4" || bad "a verdict that holds the state by design exits 4"
 grep -q 'unknown verdict word' "$V" && ok "an unknown word exits 3 and names itself" || bad "an unknown word exits 3 and names itself"
 

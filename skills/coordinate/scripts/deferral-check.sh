@@ -457,7 +457,7 @@ fi
 # the one let through and dispatch-worker.sh, which knows it, decides.
 jq '{standing: (.standing // [])}' "$T/parsed.json" > "$T/standing.json" || lib_die2 "jq failed"
 jq -c --arg t "$TOPIC" '[.[] | select(.worker == $t) | .unit]' "$T/holdings.json" > "$T/punits.json" || lib_die2 "jq failed"
-bash "$HERE/pause-read.sh" --standing "$T/standing.json" --units "$T/punits.json" > "$T/pauses.json" 2> "$T/pauses.err" \
+bash "$HERE/pause-read.sh" --standing "$T/standing.json" --units "$T/punits.json" ${SESSION:+--session "$SESSION"} > "$T/pauses.json" 2> "$T/pauses.err" \
     || lib_die2 "cannot read the record's pauses: $(lib_scrub < "$T/pauses.err")"
 if [ "$(jq length "$T/punits.json")" -gt 0 ]; then
     PAUSED=$(jq -r '[.covers[] | select(. != null)][0] // empty' "$T/pauses.json")

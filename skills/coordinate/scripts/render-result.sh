@@ -29,6 +29,14 @@
 # warning line. Nothing in a skill's text asks the worker to pass the warning
 # on: this script does.
 #
+# And the source accounts the session recorded: each in-effect judgment
+# `source account <finding id>` that `misbehavior.sh answer` recorded in it,
+# when the worker answered a `=== SOURCE ASK ===` message, is one
+# `source_account=<finding id> <decision id> sha256:<digest>` line, the
+# digest of the recorded account, so an account whose SOURCE ACCOUNT message
+# was lost still reaches the coordinator with the result. A session with no
+# account has no such line.
+#
 # And, given the brief's dispatcher_session, where the report goes: the
 # script runs resolve-coordinator.sh on it, and the result carries the newest
 # run member's address as `coordinator=<name>`, so a worker started again
@@ -38,24 +46,41 @@
 #
 # Usage:
 #   render-result.sh --session <session> [--dispatcher <session>] [--pr <url>]...
+#                    [--unit '<topic> <done|reopened|dropped> <owner/repo#n>']...
+#                    [--open <owner/repo#n>]... [--worker <owner/repo#n>]...
 #
 #   --session     the worker's own koto session, the one its opener opened
 #   --dispatcher  the brief's dispatcher_session, the run member that
 #                 dispatched the worker
 #   --pr          a pull request the worker opened, an https URL; repeatable
+#   --unit        a manager reporting to its director: a unit it finished since
+#                 its last report, its topic, how it ended and its pull request,
+#                 as one argument; repeatable
+#   --open        a manager's lane pull request still open; repeatable
+#   --worker      a worker pull request the manager sends up ready; repeatable
+#
+# The director's alignment reader (alignment-read.sh, alignment-sources.sh)
+# reads the unit=, open= and worker= lines of the latest block, and only
+# those, so a malformed value is refused here (exit 64) rather than printed
+# where the reader would pass over it.
 #
 # Output, on stdout:
 #   === RESULT ===
 #   session=<session>
 #   coordinator=<name>                           (with --dispatcher, resolved)
 #   pr=<url>                                     (one per --pr)
+#   unit=<topic> <done|reopened|dropped> <owner/repo#n>   (one per --unit)
+#   open=<owner/repo#n>                          (one per --open)
+#   worker=<owner/repo#n>                        (one per --worker)
 #   review_round=<json>                          (when the session holds one)
 #   warning=link-failed dispatched_by=<name>     (one per recorded dispatcher)
+#   source_account=<finding id> <decision id> sha256:<digest>
+#                                                (one per recorded account)
 #   === END RESULT ===
 #
-# Exit codes: 0 rendered; 2 the session doesn't exist, or its round or warning
-# key couldn't be read, or its round isn't JSON (nothing printed); 64 usage;
-# 127 koto or jq missing.
+# Exit codes: 0 rendered; 2 the session doesn't exist, or its round, its
+# warning key or its decisions couldn't be read, or its round isn't JSON
+# (nothing printed); 64 usage; 127 koto or jq missing.
 #
 # Requires: bash 3.2+, koto, jq. KOTO_BIN overrides the koto binary.
 set -uo pipefail
@@ -65,12 +90,17 @@ KOTO="${KOTO_BIN:-koto}"
 KEY="session/link-warning"
 RE_NAME='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 RE_URL='^https://[^[:space:]]+$'
+RE_REF='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*$'
+RE_UNIT='^[A-Za-z0-9][A-Za-z0-9._-]* (done|reopened|dropped) [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*$'
 
 usage() { printf '%s: %s\n' "$PROG" "$1" >&2; exit 64; }
 
 SESSION=""
 DISPATCHER=""
 PRS=()
+UNITS=()
+OPENS=()
+WORKERS=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) [ $# -ge 2 ] || usage "--session needs the worker's session name"
@@ -83,7 +113,16 @@ while [ $# -gt 0 ]; do
         --pr) [ $# -ge 2 ] || usage "--pr needs a pull request URL"
               [[ $2 =~ $RE_URL ]] || usage "--pr takes an https URL, got [$2]"
               PRS+=("$2"); shift 2 ;;
-        *) usage "unknown argument $1; usage: $PROG --session <session> [--dispatcher <session>] [--pr <url>]..." ;;
+        --unit) [ $# -ge 2 ] || usage "--unit needs '<topic> <done|reopened|dropped> <owner/repo#n>'"
+                [[ $2 =~ $RE_UNIT ]] || usage "--unit takes '<topic> <done|reopened|dropped> <owner/repo#n>', got [$2]"
+                UNITS+=("$2"); shift 2 ;;
+        --open) [ $# -ge 2 ] || usage "--open needs <owner/repo#n>"
+                [[ $2 =~ $RE_REF ]] || usage "--open takes <owner/repo#n>, got [$2]"
+                OPENS+=("$2"); shift 2 ;;
+        --worker) [ $# -ge 2 ] || usage "--worker needs <owner/repo#n>"
+                  [[ $2 =~ $RE_REF ]] || usage "--worker takes <owner/repo#n>, got [$2]"
+                  WORKERS+=("$2"); shift 2 ;;
+        *) usage "unknown argument $1; usage: $PROG --session <session> [--dispatcher <session>] [--pr <url>]... [--unit '<topic> <status> <owner/repo#n>']... [--open <owner/repo#n>]... [--worker <owner/repo#n>]..." ;;
     esac
 done
 [ -n "$SESSION" ] || usage "--session is required"
@@ -114,6 +153,26 @@ case $? in
     1) ;;
     *) printf '%s: could not read %s from %s\n' "$PROG" "$KEY" "$SESSION" >&2; exit 2 ;;
 esac
+# The session's source accounts, oldest first: finding id, decision id and
+# the recorded account, one JSON object per line.
+LIST=$("$KOTO" decisions list "$SESSION" --format v1 --kind judgment </dev/null) \
+    || { printf '%s: could not read the decisions of %s\n' "$PROG" "$SESSION" >&2; exit 2; }
+ACC=$(printf '%s' "$LIST" | jq -c '[(.decisions // [])[]
+        | select(.status == "in-effect" and (.id | tostring | test("^[0-9]{12}$"))
+                 and ((.decision.subject.what // "") | type == "string" and test("^source account [0-9a-f]{16}$"))
+                 and (.decision.reason | type) == "string")]
+    | sort_by(.id | tostring) | .[] | {f: (.decision.subject.what | ltrimstr("source account ")), id: (.id | tostring), r: .decision.reason}') \
+    || { printf '%s: the decisions of %s are not JSON\n' "$PROG" "$SESSION" >&2; exit 2; }
+ACCOUNTS=""
+if [ -n "$ACC" ]; then
+    if command -v sha256sum >/dev/null 2>&1; then SHA=(sha256sum); else SHA=(shasum -a 256); fi
+    while IFS= read -r a; do
+        d=$(printf '%s' "$a" | jq -j .r | "${SHA[@]}" | cut -d' ' -f1)
+        [[ $d =~ ^[0-9a-f]{64}$ ]] || { printf '%s: could not digest an account in %s\n' "$PROG" "$SESSION" >&2; exit 2; }
+        ACCOUNTS="$ACCOUNTS$(printf '%s' "$a" | jq -r '"source_account=\(.f) \(.id)"') sha256:$d
+"
+    done <<< "$ACC"
+fi
 
 ADDR=""
 if [ -n "$DISPATCHER" ]; then
@@ -125,7 +184,11 @@ printf '=== RESULT ===\n'
 printf 'session=%s\n' "$SESSION"
 [ -z "$ADDR" ] || printf 'coordinator=%s\n' "$ADDR"
 for pr in ${PRS[@]+"${PRS[@]}"}; do printf 'pr=%s\n' "$pr"; done
+for u in ${UNITS[@]+"${UNITS[@]}"}; do printf 'unit=%s\n' "$u"; done
+for o in ${OPENS[@]+"${OPENS[@]}"}; do printf 'open=%s\n' "$o"; done
+for w in ${WORKERS[@]+"${WORKERS[@]}"}; do printf 'worker=%s\n' "$w"; done
 [ -z "$ROUND" ] || printf 'review_round=%s\n' "$ROUND"
 [ -z "$WARNINGS" ] || printf '%s\n' "$WARNINGS"
+[ -z "$ACCOUNTS" ] || printf '%s' "$ACCOUNTS"
 printf '=== END RESULT ===\n'
 exit 0
