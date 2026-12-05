@@ -48,7 +48,7 @@
 #    read, is `held <pr> <sha>`. A hold is reported held because this check
 #    read it, never because someone remembers it.
 # 7a. The alignment call, only when the Run `role` row reads `director`
-#    (docs/plans/PLAN-director-alignment-review.md Step 5): the latest
+#    (docs/designs/DESIGN-director-alignment-review.md, Decision 2): the latest
 #    `alignment` entry on the pull request for <sha> must read `fits` or
 #    `fits with follow-ups`; otherwise `uncalled <pr> <sha>`, the calls read
 #    in the detail's `alignment`. A record with no `role` row, or one reading
@@ -358,8 +358,8 @@ run_role() {
     bash "$HERE/state-read.sh" --session "$SESSION" --run 2> /dev/null \
         | jq -r '[.[] | select(.key == "role") | .value] | last // ""' 2> /dev/null
 }
-# 7a. The alignment call (docs/plans/PLAN-director-alignment-review.md Step
-# 5): when the Run `role` row reads `director`, the pinned head needs a
+# 7a. The alignment call (docs/designs/DESIGN-director-alignment-review.md,
+# Decision 2): when the Run `role` row reads `director`, the pinned head needs a
 # standing call, the latest `alignment` entry on the pull request for that
 # head, that reads `fits` or `fits with follow-ups`. None, a `diverges` call,
 # or a call only for another head is `uncalled <pr> <sha>`. No row, or one

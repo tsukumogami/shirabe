@@ -1714,7 +1714,8 @@ states:
           gates.land_verdict.exit_code: 48  # paused
       # A director's pull request whose pinned head has no standing fits
       # call: the director records the refusal and the call at align_call,
-      # never a re-brief (docs/plans/PLAN-director-alignment-review.md Step 5).
+      # never a re-brief (docs/designs/DESIGN-director-alignment-review.md,
+      # Decision 2).
       - target: align_call
         when:
           gates.land_verdict.exit_code: 86  # uncalled

@@ -523,7 +523,7 @@ printf '%s\n' 'rotation_role() {' "    jq '.run = [{key: \"role\", value: \"mana
 # successor_inputs alone, which writes a successor brief's role from it
 # (Decision 2); its input_role, the worker path, reads none. land-check.sh's
 # run_role alone reads it there, for the director's call check
-# (docs/plans/PLAN-director-alignment-review.md Step 5). The script's
+# (docs/designs/DESIGN-director-alignment-review.md, Decision 2). The script's
 # resolve_grant, and every function that one calls, stays role-blind, so a
 # grant never depends on a role. An entry
 # `<path>:<function>` pins a script with two paths to the function that may

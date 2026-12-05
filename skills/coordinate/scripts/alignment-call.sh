@@ -75,8 +75,8 @@
 # --on runs the same guard with no call, so it writes no `alignment` entry; on
 # a hold that isn't releasable it lifts and prints nothing.
 #
-# The refusal (the director's record; docs/plans/PLAN-director-alignment-review.md
-# Step 5). --refuse --on --head writes the refusal entry, a plain `entry`
+# The refusal (the director's record; docs/designs/DESIGN-director-alignment-review.md,
+# Decision 2). --refuse --on --head writes the refusal entry, a plain `entry`
 # whose one line is `Refused: no-alignment-call <owner/repo#n> at <head>`
 # (references/state-keys.md, The refusal entry), once per pull request and
 # head: when the record already holds that line, it writes nothing. It is
@@ -153,7 +153,8 @@
 # Exit codes: 0 written (or nothing to write, or --require passing); 2 a read
 # failed; 3 and 4 --require uncalled and stopped; 10 refused
 # (no found record); 11 a write failed (what was written is on stderr); 13
-# the guarded lift couldn't read the live head (the holds it names stand);
+# the live head couldn't be read: the guarded lift's holds stand, or
+# --require printed `blocked access`;
 # 14 the entry or hold was written but the account entry after it wasn't;
 # 64 usage; 65 refused (the reason on stderr); any other code is the
 # writer's own, passed on.

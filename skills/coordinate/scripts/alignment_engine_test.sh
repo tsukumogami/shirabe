@@ -2,7 +2,7 @@
 # alignment_engine_test.sh -- the director's alignment gate and the manager's
 # copy of a hold, through the shipped coordinate.md on real koto, from
 # sessions coordinate-open.sh opens, against the testdata/gh stand-in
-# (docs/plans/PLAN-director-alignment-review.md, Step 5's Check). Shares the
+# (docs/designs/DESIGN-director-alignment-review.md, Phase 4). Shares the
 # engine suites' setup (testdata/coordinate-engine-lib.sh).
 #
 # Proves, one line per case:
