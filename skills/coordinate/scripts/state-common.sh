@@ -997,12 +997,14 @@ lib_epoch() {
 # (scripts/misbehavior.sh read --owed, the opener being the first 16 hex of
 # the sha256 of the session's name, as misbehavior.sh open records it). One
 # bounded GitHub read: it is stopped at 20 seconds (reconcile-deps.sh
-# rd_deadline, run in a subshell so its names stay out of the caller's). On 0
+# rd_deadline, run in a subshell so its names stay out of the caller's), or at
+# FINDINGS_READ_DEADLINE seconds when that is a whole number from 1 to 120. On 0
 # <dir>/owed.txt holds read --owed's lines as it printed them, `#<n> <step>`
 # and `skipped #<n> <status>`, and nothing else; on 2 the read failed, ran past
 # its deadline or printed a line of another shape, and <dir>/owed.err holds
 # the reason on one line. A failed read is never read as "none owed".
-LIB_FINDINGS_SECS=20
+LIB_FINDINGS_SECS=${FINDINGS_READ_DEADLINE:-20}
+[[ $LIB_FINDINGS_SECS =~ ^[1-9][0-9]*$ ]] && [ "$LIB_FINDINGS_SECS" -le 120 ] || LIB_FINDINGS_SECS=20
 lib_findings_owed() {
     local s=$1 d=$2 ref rc
     rm -f "$d/owed.txt" "$d/owed.err"

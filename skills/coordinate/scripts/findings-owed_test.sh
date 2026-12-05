@@ -45,6 +45,12 @@ printf '#!/usr/bin/env bash\necho "[]"\n' > "$T/claude-cli"
 printf '#!/usr/bin/env bash\n[ "$1 $2" = "question pending" ] || exit 2\necho "{\\"unseen\\": []}"\n' > "$T/shirabe-stand-in"
 chmod +x "$T/claude-cli" "$T/shirabe-stand-in"
 export DC_CLAUDE_HOME="$T/claude" DC_CLAUDE_CLI="$T/claude-cli" SHIRABE_BIN="$T/shirabe-stand-in"
+# The findings read's deadline, raised from 20 seconds: reading all twenty
+# fixture findings through the stand-ins takes 8 to 10 seconds on a busy host
+# and ran past 20 on a hosted macOS runner, which left the handover read with
+# no findings at all. This suite checks what the read says; state-handover_test.sh
+# covers a read that fails.
+export FINDINGS_READ_DEADLINE=120
 
 if ! of_build; then
     bad "setup: the acme/owed fixtures"
