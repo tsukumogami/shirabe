@@ -500,12 +500,14 @@ crit "9. the 20-second budget: with a fake that sleeps 6 seconds on every call, 
 # <out>'s unread once, as its Standing row plus why.
 once() {
     need "$1: each unread entry is its Standing row plus a why, once" true \
-        "$(jq -n --slurpfile o "$2" --slurpfile s "$3" '
+        "$(jq -nc --slurpfile o "$2" --slurpfile s "$3" '
             ($o[0].unread // []) as $u
-            | ($u | length) > 0
-              and all($u[]; (.why | type == "string" and length > 0)
-                  and (del(.why) | tojson) as $r | [$s[0].standing[] | select(tojson == $r)] | length == 1)
-              and ([$u[].standing] | unique | length) == ($u | length)' 2>&1)"
+            | [$u[] | select((.why | type == "string" and length > 0 | not)
+                             or (del(.why) as $r | [$s[0].standing[] | select(. == $r)] | length != 1))] as $bad
+            | if ($u | length) == 0 then "no unread entries"
+              elif ($bad | length) > 0 then {not_a_row_plus_why: $bad[0]}
+              elif ([$u[].standing] | unique | length) != ($u | length) then {listed_twice: [$u[].standing]}
+              else true end' 2>&1)"
 }
 once "the failing koto's pause" "$T/fail.out" "$T/fail.standing"
 need "  ... the unmet and the met pause both listed, with the helper's why" "s1 s2 true" \
