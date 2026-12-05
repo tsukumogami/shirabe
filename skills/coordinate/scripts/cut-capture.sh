@@ -115,25 +115,28 @@
 #      crash. A line is matched on its first field alone, so a crash line
 #      reads as sent like any other.
 #
-# Every gate and reap pass runs under a deadline of 5 seconds, its process
-# group killed when it passes, well inside koto's 30-second gate limit. Each
-# cut's compute runs in a group of its own under a bound of 3 seconds, cut
-# short to what the deadline leaves after a second kept for the send; under
-# 2 seconds left no compute starts but the pass's first. A compute that
-# overruns the full bound adds a try to the retry record of the run the cut
-# is for (`<cut id> <tries>` lines, rewritten whole; a line that isn't an
-# id and a count of 1 to 3 is ignored, as if absent) and ends that run's
-# capture for the pass, so a session's cuts go out in order; one killed
+# Every pass sends a cut or counts a try toward that cut's give-up, however
+# slow the host. The pass's first compute always starts, whatever time is
+# left, under the full bound of 3 seconds. Each later compute starts only
+# while the pass's deadline of 5 seconds leaves 2 seconds, its bound cut
+# short to what the deadline leaves after a second kept for the send. Each
+# compute runs in a process group of its own. The whole pass is killed at a
+# hard cap of 20 seconds, well inside koto's 30-second gate limit, so a
+# hung step can't get the gate killed. A compute that overruns the full
+# bound adds a try to the retry record of the run the cut is for
+# (`<cut id> <tries>` lines, rewritten whole; a line that isn't an id and a
+# count of 1 to 3 is ignored, as if absent) and ends that run's capture for
+# the pass, so a session's cuts go out in order; a later compute killed
 # under a shortened bound adds no try and stays pending. At 3 tries the cut
 # is given up, never computed again, and later cuts go on without it. A
-# cut's retry line is removed with the ledger write
-# that records its send. CUT_CAPTURE_DEADLINE and CUT_CAPTURE_BOUND can only
-# shorten the two limits: an integer from 1 up to 5 and 3, else ignored.
+# cut's retry line is removed with the ledger write that records its send.
+# CUT_CAPTURE_DEADLINE and CUT_CAPTURE_BOUND can only shorten the two
+# limits: an integer from 0 up to 5, and from 1 up to 3, else ignored.
 #
 # The loop capture also runs the stale-run check, after the caller's own
-# cuts, whether or not the caller had anything to send, and only with 2
-# seconds of the deadline left (else not, and unstamped, so the next pass
-# runs it). It runs at most once every
+# cuts, whether or not the caller had anything to send, and only when the
+# caller computed nothing or 2 seconds of the deadline are left (else not,
+# and unstamped, so the next pass runs it). It runs at most once every
 # 600 seconds per run: the caller's run keeps the time of its last check in
 # telemetry/stale-check, written before any other run is read (a value that
 # isn't an integer counts as absent). Its scope is the directory holding the
@@ -172,14 +175,17 @@ STALE_KEY=telemetry/stale-check
 STALE_EVERY=600
 STALE_AFTER=6000
 RETRY_KEY=telemetry/cut-retries
-# The capture's limits, in seconds: a whole gate or reap pass, and one cut's
-# compute within it. koto kills a gate at 30 seconds, so a pass ends well
-# inside that. A cut whose compute overran three times is given up. The
-# environment can only shorten the two limits, never lengthen them.
+# The capture's limits, in seconds: the deadline after which a pass starts
+# no compute but its first, one cut's compute, and the hard cap at which the
+# whole pass is killed. koto kills a gate at 30 seconds, so the cap ends a
+# pass well inside that. A cut whose compute overran three times is given
+# up. The environment can only shorten the deadline and the bound, never
+# lengthen them; a deadline of 0 has passed before the pass begins.
 CC_DEADLINE=5
 CC_BOUND=3
+CC_CAP=20
 CC_GIVE_UP=3
-case ${CUT_CAPTURE_DEADLINE:-} in [1-5]) CC_DEADLINE=$CUT_CAPTURE_DEADLINE ;; esac
+case ${CUT_CAPTURE_DEADLINE:-} in [0-5]) CC_DEADLINE=$CUT_CAPTURE_DEADLINE ;; esac
 case ${CUT_CAPTURE_BOUND:-} in [1-3]) CC_BOUND=$CUT_CAPTURE_BOUND ;; esac
 CC_T0=""
 CC_COMPUTED=0
@@ -704,10 +710,11 @@ cc_gate() {
         events=$(cc_log "$s") || { events="$d/events.jsonl"; : >"$events"; }
         cc_capture "$s" "$t" "$events" "$cap" "$caller" "$d/workspace" "$lin" "" "" "$d/own"
     fi
-    # The stale-run check gets what is left, in a subshell. With less than 2
-    # seconds left it doesn't start, and its time isn't stamped, so the next
-    # pass runs it.
-    if [ "$cap" = loop ] && [ "$(cc_left_ms)" -ge 2000 ]; then
+    # The stale-run check gets what is left, in a subshell. When the caller
+    # computed a cut and less than 2 seconds are left it doesn't start, and
+    # its time isn't stamped, so the next pass runs it. When the caller
+    # computed nothing it always starts, so its first compute is the pass's.
+    if [ "$cap" = loop ] && { [ "$CC_COMPUTED" = 0 ] || [ "$(cc_left_ms)" -ge 2000 ]; }; then
         (cc_stale "$s" "$d/stale" "$caller") || :
     fi
     return 0
@@ -766,7 +773,7 @@ EOF
         else
             printf '%s %s\n' "$id" "${at:-0}" >>"$d/ledger.new"
         fi
-        # The ledger is written after each send, so a pass the deadline ends
+        # The ledger is written after each send, so a pass the cap ends
         # keeps every cut it sent; a cut's retry line goes with that write.
         "$KOTO" context add "$s" "$LEDGER_KEY" --from-file "$d/ledger.new" </dev/null >/dev/null 2>&1
         if [ -f "$d/retries" ] && awk -v id="$id" '$1 == id { f = 1 } END { exit !f }' "$d/retries"; then
@@ -799,7 +806,7 @@ cc_left_ms() {
 # status, 137 when it was killed. As emit-event.sh's ee_bounded, and like it
 # each group is listed in $EE_GROUPS when that is set: `+ <group>` once it
 # starts, `- <group>` once it has ended, so cc_deadline can kill whatever is
-# still running when the pass's deadline passes.
+# still running when the pass's hard cap kills it.
 cc_bounded() {
     local secs="$1" pid w rc
     shift
@@ -834,10 +841,11 @@ cc_retries() {
 # pending cuts, oldest first, each computed from its own window under the
 # per-cut bound and sent at once, on the run's own ledger. A cut is pending
 # when its id is on neither the ledger nor given up in the retry record; a
-# crash is not pending once its session has a crash line. Each compute's
-# bound is cut short to what the deadline leaves after a second for the
-# send, so none outlives it. A compute that overruns the full bound adds a
-# try to the run's retry record and ends the pass for this run; one killed
+# crash is not pending once its session has a crash line. The pass's first
+# compute always starts under the full bound; each later one starts only
+# with time left, its bound cut short to what the deadline leaves after a
+# second for the send. A compute that overruns the full bound adds a try to
+# the run's retry record and ends the pass for this run; a later one killed
 # under a shortened bound adds none and ends it too.
 cc_capture() {
     local r=$1 t=$2 e=$3 cap=$4 sess=$5 ws=$6 lin=$7 after=$8 succ=$9 d=${10}
@@ -860,16 +868,18 @@ cc_capture() {
             awk -v p="$sess:" 'NF == 3 && $3 == "crash" && index($1, p) == 1 { f = 1 } END { exit !f }' \
                 "$d/ledger" && continue
         fi
-        # The compute's bound is the per-cut bound, cut short to what the
-        # deadline leaves after a second kept for the send. Under a second
-        # left, no compute starts but the pass's first.
-        left=$(cc_left_ms)
-        secs=$(((left - 1000) / 1000))
-        if [ "$secs" -lt 1 ]; then
-            [ "$CC_COMPUTED" = 0 ] || return 0
-            secs=1
+        # The pass's first compute always starts, under the full bound, so
+        # every pass sends a cut or counts a try toward its give-up however
+        # slow the host. A later one gets the bound cut short to what the
+        # deadline leaves after a second kept for the send, and with under a
+        # second of that left it doesn't start.
+        secs=$CC_BOUND
+        if [ "$CC_COMPUTED" != 0 ]; then
+            left=$(cc_left_ms)
+            secs=$(((left - 1000) / 1000))
+            [ "$secs" -ge 1 ] || return 0
+            [ "$secs" -le "$CC_BOUND" ] || secs=$CC_BOUND
         fi
-        [ "$secs" -le "$CC_BOUND" ] || secs=$CC_BOUND
         CC_COMPUTED=1
         cc_bounded "$secs" cc_cut "$t" "$e" "$n" "$d/bounds" "$d/w" "$cap" "$sess" "$ws" "$HOME" \
             "${TMPDIR:-/tmp}" "$after" "$succ" "$lin" >"$d/cuts" 2>/dev/null
@@ -1031,10 +1041,11 @@ cc_reap() {
 
 # cc_deadline <groups file> <command...>: the command in a subshell in a
 # process group of its own, every stream discarded, the whole group killed
-# when the pass's deadline passes. A compute (cc_bounded) or a send
-# (emit-event.sh's ee_bounded) runs in a group of its own that this kill
-# doesn't reach, and a pass's first compute may be bounded past the deadline,
-# so each lists its groups in <groups file> (as $EE_GROUPS), and every group
+# at the hard cap. The deadline itself only stops later computes starting
+# (cc_left_ms in cc_capture); the cap is there so a hung step can't outlast
+# koto's gate limit. A compute (cc_bounded) or a send (emit-event.sh's
+# ee_bounded) runs in a group of its own that this kill doesn't reach, so
+# each lists its groups in <groups file> (as $EE_GROUPS), and every group
 # listed as started and not as ended is killed here before the pass returns.
 # Nothing the pass started outlives it. A compute killed this way counts no
 # try: the shell that would record one was killed first.
@@ -1047,7 +1058,7 @@ cc_deadline() {
     set -m
     ("$@") </dev/null >/dev/null 2>&1 &
     pid=$!
-    (exec >/dev/null 2>&1 </dev/null; sleep "$CC_DEADLINE"; kill -KILL -- "-$pid") &
+    (exec >/dev/null 2>&1 </dev/null; sleep "$CC_CAP"; kill -KILL -- "-$pid") &
     w=$!
     set +m
     wait "$pid"
@@ -1063,7 +1074,7 @@ cc_deadline() {
 cmd_reap() {
     local d
     d=$(mktemp -d "${TMPDIR:-/tmp}/cut-capture.XXXXXX" 2>/dev/null) || exit 0
-    # As the gate: a subshell under the deadline, every stream discarded,
+    # As the gate: a subshell under the hard cap, every stream discarded,
     # exit 0 whatever it did.
     { cc_deadline "$d/groups" cc_reap "$d"; } 2>/dev/null
     rm -rf "$d"
@@ -1088,7 +1099,7 @@ cmd_gate() {
     # bash 5, and roadmap_close_step routes only on the codes koto's runner
     # can return. The outer redirect sends bash's own report of a subshell
     # killed by a signal ("Killed") nowhere, so the gate still prints
-    # nothing. The deadline ends the pass well inside koto's 30-second gate
+    # nothing. The hard cap ends the pass well inside koto's 30-second gate
     # limit, so a long transcript can't get the gate killed with nothing sent.
     { cc_deadline "$d/groups" cc_gate "$s" "$d" "$cap"; } 2>/dev/null
     rm -rf "$d"

@@ -614,23 +614,23 @@ Then, from `skills/coordinate/scripts`, run `compute` twice on each new fixture 
 
 **Files**: `skills/coordinate/scripts/cut-capture.sh`, `skills/coordinate/scripts/cut-breakdown.jq`, `skills/coordinate/scripts/coord-log.sh` (`live-runs`), `skills/coordinate/scripts/unit-removed.sh`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/scripts/cut-capture_test.sh`, `skills/coordinate/scripts/cut-capture_engine_test.sh`, `skills/coordinate/scripts/unit-removed_test.sh`, `skills/coordinate/scripts/coord-log_test.sh`, `skills/coordinate/evals/evals.json`, `skills/coordinate/scripts/testdata/cuts/` (five new fixtures, and `cut.breakdown` added to every existing `expected.ndjson`)
 
-### Step 6: A capture never costs more than five seconds
+### Step 6: Every capture makes progress, inside a hard cap
 
-**Goal**: Every capture call (the gate in each of its modes, and `reap`) returns within five seconds whatever the transcript's size, and a long-running coordinator still gets every cut it can. Three tasks, each with its own checks:
+**Goal**: Every capture call (the gate in each of its modes, and `reap`) sends a cut or counts a try toward that cut's give-up, however slow the host, and returns within a 20-second hard cap, inside koto's 30-second gate limit, whatever the transcript's size. On a normal host a pass still returns within about five seconds, and a long-running coordinator still gets every cut it can. Three tasks, each with its own checks:
 
 - **Task A, the window.** A pass computes one cut at a time, oldest first, and reads only that cut's interval of the transcript, found with a line scan before jq parses anything, instead of the whole file.
 - **Task B, the hot spot.** `cut-breakdown.jq`'s cost grows in step with the interval it reads, not faster.
-- **Task C, the deadline.** The capture runs in a process group of its own under one 5-second deadline. A cut whose compute overruns is sent nothing, leaves the ledger as it was, and is retried through `telemetry/cut-retries` until it has had three tries.
+- **Task C, the deadline.** The capture runs in a process group of its own under a 20-second hard cap. A 5-second deadline decides only whether a compute after the pass's first starts; the first always starts. A cut whose compute overruns is sent nothing, leaves the ledger as it was, and is retried through `telemetry/cut-retries` until it has had three tries.
 
 Why all three. Before this step a pass computes the whole transcript, and its cost grows faster than the file does. `compute --capture close`, run offline on local transcripts, took 1.3 s at 7.5 MB, 11.8 s at 32 MB and 195 s at 100 MB, holding 610 MB. The largest transcripts belong to long-running coordinators, the sessions this work is for. A gate is killed at koto's default of 30 s, which sends nothing and is repeated on every pass. A deadline alone would make every such cut overrun and be given up, so the window and the hot spot have to land with it. Parsing alone took 0.76 s of the 32 MB run, and path resolution under 2 s of any run; the rest is the breakdown.
 
-This step changes no template state or gate, so `compat` stays 5. It changes `cut-capture.sh` and `cut-breakdown.jq`, so the `gate_scripts` digest changes.
+This step changes no template state or gate, so it doesn't move `compat`. It changes `cut-capture.sh` and `cut-breakdown.jq`, so the `gate_scripts` digest changes.
 
 Amended from the DESIGN, four points:
 
 - **One cut per compute, oldest first.** The DESIGN has one capture call compute what is pending and send it. A backlog (a run's first pass after an upgrade, or after a long outage of the sender) then costs the whole file at once. Here a pass computes the pending cuts one at a time, oldest first, each over its own interval, and sends each as it's computed. It stops starting new ones when the deadline is near. The rest wait for the next pass, which is how the DESIGN already treats a cut the sender didn't run for.
 - **The window's start.** The DESIGN says the breakdown reads from the ledger's newest `cut.at` on. A time can't be found in the file without parsing it, but a boundary can, so the window starts at a boundary line, not at a time.
-- **The deadline's shape.** The DESIGN's one deadline is kept: 5 seconds, a watcher that kills the capture's whole process group, as `scripts/emit-event.sh`'s `ee_bounded` does. Inside it, each cut's compute has its own 3-second bound, and that bound is the overrun a retry counts. The rest of the 5 seconds is kept for the send, whose own bound is the sender's 3 seconds, and for the ledger write. A kill during a send or a ledger write isn't a try. The cut stays pending, and if the sender had already delivered it, it can be sent twice (a residual risk, stated below).
+- **The deadline's shape.** The DESIGN's one deadline becomes two limits. A watcher kills the capture's whole process group at a hard cap of 20 seconds, as `scripts/emit-event.sh`'s `ee_bounded` does, so a hung step can't outlast koto's gate limit. The 5-second deadline only stops computes after the pass's first from starting. Killing the pass at 5 seconds, as first built, let a slow host spend the whole deadline before the first compute (reading the ledger and scanning the transcript for boundaries) and end every pass with nothing started, so the capture never progressed. Each cut's compute has its own 3-second bound, and that bound is the overrun a retry counts. The pass's first compute always gets the full bound, so a cut too slow for the host is tried three times and given up, and the window moves on. A later compute's bound is cut short to what the deadline leaves after a second kept for the send, whose own bound is the sender's 3 seconds, and for the ledger write. A kill during a send or a ledger write isn't a try. The cut stays pending, and if the sender had already delivered it, it can be sent twice (a residual risk, stated below).
 - **A cut given up stays on the retry record.** The DESIGN drops a cut from the retries after three tries. Dropped, it would be pending again and tried forever. Its line stays at `<id> 3`, which marks it given up: it isn't computed again, and the window moves past it to the next cut.
 
 **Acceptance Criteria**:
@@ -662,25 +662,30 @@ Task B, the hot spot:
 
 Task C, the deadline:
 
-- [ ] `cmd_gate` and `cmd_reap` run their capture in a process group of its own (job control, as `ee_bounded`), under a watcher that kills the whole group at 5 seconds. Each exits 0 and prints nothing when it fires, as on every other path. No process the capture started is still running after the call returns.
-- [ ] Each cut's compute runs under its own 3-second bound inside that deadline.
+- [ ] `cmd_gate` and `cmd_reap` run their capture in a process group of its own (job control, as `ee_bounded`), under a watcher that kills the whole group at the 20-second hard cap, one constant. Each exits 0 and prints nothing when it fires, as on every other path. No process the capture started is still running after the call returns.
+- [ ] Each cut's compute runs under its own 3-second bound.
   - When it fires, nothing is sent for that cut and the ledger is unchanged.
   - `telemetry/cut-retries` gains one try for the cut's id, as one line `<cut id> <tries>`, the file rewritten whole with `koto context add`.
-  - A compute's bound is cut short to what the deadline leaves after one second kept for the send, and with less than 2 seconds left no compute starts but the pass's first. A compute killed under a shortened bound gets no try; it and the cuts not started stay pending. A reap runs once, so a rule that kept 4 seconds for every compute after the first would leave a dead session's later cuts unsent.
+  - The pass's first compute always starts, whatever time is left, under the full bound, and its overrun counts a try. So every pass sends a cut or counts a try toward that cut's give-up, however slow the host.
+  - A later compute's bound is cut short to what the 5-second deadline leaves after one second kept for the send, and with less than 2 seconds left it doesn't start. A later compute killed under a shortened bound gets no try; it and the cuts not started stay pending. A reap runs once, so a rule that kept 4 seconds for every compute after the first would leave a dead session's later cuts unsent.
 - [ ] A cut with `<id> 3` on the retry record isn't computed again by any pass, and the window passes over it to the next cut, so later cuts of that session are still sent. A retry line for a cut that's later sent is removed with the send's ledger write. A line that isn't `<id> <1-3>` is ignored.
-- [ ] Order within one gate pass. The caller's own capture runs first. The stale check runs after it, in what is left of the same 5 seconds, so `gate` never adds more than 5 seconds whatever the stale check finds. The stale check's time stamp is still written before it reads another run. An overrun while sending for a stale run is a try on that run's own retry record, never the caller's.
-- [ ] The deadline and the per-cut bound read `CUT_CAPTURE_DEADLINE` and `CUT_CAPTURE_BOUND`, in whole seconds. A value is used only when it's an integer from 1 up to the default (5 and 3), so a test can shorten them and nothing can lengthen them.
+- [ ] Order within one gate pass. The caller's own capture runs first. The stale check runs after it: when the caller computed a cut, only with 2 seconds of the deadline left; when the caller computed nothing, always, so its first compute is the pass's. The stale check's time stamp is still written before it reads another run. An overrun while sending for a stale run is a try on that run's own retry record, never the caller's.
+- [ ] The deadline and the per-cut bound read `CUT_CAPTURE_DEADLINE` and `CUT_CAPTURE_BOUND`, in whole seconds. A value is used only when it's an integer up to the default, from 0 for the deadline and from 1 for the bound, so a test can shorten them and nothing can lengthen them. A deadline of 0 has passed before the pass begins. The hard cap reads no environment.
 - [ ] Large-fixture gate test, in `cut-capture_engine_test.sh` as case 20. A gate pass runs on a real koto store under the test's `HOME`, with the stub sender, over a synthetic transcript of at least 100 MB from `gen-large.sh`. The transcript has ten compaction boundaries of about 10 MB each and an empty ledger.
-  - The pass returns in under 10 seconds of wall time, measured: well inside koto's 30-second gate cap and close to the 5-second deadline.
-  - The stub sender gets at least cut 1, and the ledger holds every cut that was sent.
-  - Repeated passes, each under 10 seconds, send all ten compaction cuts, each exactly once, and then send nothing more.
+  - Every assertion holds at any host speed. A pass's wall time is printed, and asserted only against the hard cap and two seconds.
+  - The first pass sends cut 1 or counts a try for it, and the ledger holds every cut that was sent.
+  - Each repeated pass sends a cut or counts a try, until every compaction cut is sent exactly once, in order, or given up; one more pass sends nothing.
 - [ ] Overrun cases, in `cut-capture_engine_test.sh`:
   - 21. With `CUT_CAPTURE_BOUND=1`, a cut whose interval takes longer than a second to compute is sent nothing. The ledger is byte-identical, `telemetry/cut-retries` holds `<id> 1`, and no child of the capture is still running when the gate returns.
   - 22. Three such passes leave `<id> 3`. A fourth computes nothing for that cut and sends the session's next cut.
   - 23. A retried cut that later computes in time is sent, and its retry line is removed.
-  - 24. With `CUT_CAPTURE_DEADLINE=1`, a gate whose stale check finds a slow run still returns within 2 seconds. The caller's own cut was sent first.
+  - 24. With `CUT_CAPTURE_DEADLINE=1`, the caller's own cut is the pass's first compute and the stale check doesn't start. With the caller's ledger full and `CUT_CAPTURE_DEADLINE=3`, the slow stale run's compute is the pass's first: it starts, overruns its full bound and counts one try.
   - 25. `reap` on a run whose cut overruns sends nothing for that cut, writes the try to the dead run's retry record, and exits 0 with no output.
-- [ ] `coordinate.compat.json`: `compat` stays 5 and its fingerprint list is unchanged, with a new `gate_scripts` digest. `scripts/check-template-compat.sh` exits 0.
+  - 26. A compute after the pass's first, killed under a bound the deadline cut short, or not started, counts no try, and later passes send its cuts.
+  - 27. With `CUT_CAPTURE_DEADLINE=0`, each pass sends exactly the next cut, in order, until none is left.
+  - 28. With `CUT_CAPTURE_DEADLINE=0`, a cut whose compute always outlasts its bound counts one try a pass, is given up at the third, and the next pass sends the cut after it.
+  - Cases 13, 17 and 19 assert a capture's sends over repeated passes, so they hold on a host where a pass stops after its first cut.
+- [ ] `coordinate.compat.json`: this step leaves `compat` and its fingerprint list unchanged, with a new `gate_scripts` digest. `scripts/check-template-compat.sh` exits 0.
 - [ ] `scripts/check-tool-diagnostic-discards.sh` passes, with every new discard of a koto or jq diagnostic enumerated in `references/tool-diagnostic-discards.md` in a commit of its own.
 
 **Fixtures** (under `testdata/cuts/`):

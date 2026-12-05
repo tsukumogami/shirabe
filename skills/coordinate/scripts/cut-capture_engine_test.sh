@@ -758,6 +758,22 @@ exec_dir_of() { head -n 1 "$(koto session dir "$1")/koto-$1.state.jsonl" | jq -r
 reap_as() {
     (cd "$WD" && NIWA_SESSION_ID=$1 NIWA_INSTANCE_PATH=$2 bash "$HERE/cut-capture.sh" reap >"$T/reap.out" 2>&1)
 }
+# settle <max> <command...>: <command> again until a run of it sends nothing
+# new, at most <max> times, its last status in SETTLE_RC. A pass on a slow
+# host may stop after its first cut, so a case asserting what a capture
+# sends in all asserts it after settle, which holds at any speed.
+settle() {
+    local max=$1 i=0 before
+    shift
+    SETTLE_RC=0
+    while [ "$i" -lt "$max" ]; do
+        i=$((i + 1))
+        before=$(sent_count)
+        "$@"
+        SETTLE_RC=$?
+        [ "$(sent_count)" -gt "$before" ] || return 0
+    done
+}
 # dead_open <name> <driver> [ledger]: a live run at reconcile, its driver
 # <driver>, its sessions [<driver>], no stored lineage, and the ledger given.
 dead_open() {
@@ -792,10 +808,10 @@ if dead_open cut-reap "$P_ID" "$P_ID:1 1795946403"$'\n'; then
     A_LINE=$(hdr_of "$A")
     EX=$(exec_dir_of "$A")
     INST=${EX%/*}
-    reap_as "$P_ID" "$INST"
-    eq "13: reap exits 0" 0 "$?"
+    settle 3 reap_as "$P_ID" "$INST"
+    eq "13: reap exits 0" 0 "$SETTLE_RC"
     eq "13: reap prints nothing" "" "$(cat "$T/reap.out")"
-    eq "13: the sender received P:2 and the crash P:3" "$P_ID:2 $P_ID:3" "$(sent_ids)"
+    eq "13: the reaps send P:2 and the crash P:3, in order" "$P_ID:2 $P_ID:3" "$(sent_ids)"
     eq "13: P:2 is crash-reap's second record" "$(fx_line "$FXR" 2)" "$(sent_by_id "$P_ID:2" | jq -c -S 'del(."cut.lineage")')"
     eq "13: P:3 is crash-reap's crash" "$(fx_line "$FXR" 3)" "$(sent_by_id "$P_ID:3" | jq -c -S 'del(."cut.lineage")')"
     eq "13: both records' lineage is A's header id" "${A_LINE:-A has none} ${A_LINE:-A has none}" \
@@ -960,9 +976,11 @@ aged 7000 "$HOME/.claude/projects/$Q_ID.jsonl"
 if dead_open cut-stale-b "$Q_ID" && B=$S && dead_open cut-stale-c "$F_ID"; then
     C=$S
     : >"$WD/workspace-context.md"
-    gate_from "$WD" "$F_ID" "$C"
-    eq "17: the gate exits 0 and prints nothing" "0 " "$? $(cat "$T/gate.out")"
-    eq "17: the sender received B's Q:1, Q:2 and the crash Q:3" "$Q_ID:1 $Q_ID:2 $Q_ID:3" "$(sent_ids)"
+    # stale_pass: one gate pass with the stale check due.
+    stale_pass() { stale_back "$C"; gate_from "$WD" "$F_ID" "$C"; }
+    settle 4 stale_pass
+    eq "17: the gate exits 0 and prints nothing" "0 " "$SETTLE_RC $(cat "$T/gate.out")"
+    eq "17: the passes send B's Q:1, Q:2 and the crash Q:3, in order" "$Q_ID:1 $Q_ID:2 $Q_ID:3" "$(sent_ids)"
     eq "17: each under capture stale, Q:3 a crash" "stale stale stale crash" \
         "$(for i in 1 2 3; do sent_by_id "$Q_ID:$i" | jq -r '."cut.capture"'; done | tr '\n' ' ' | sed 's/ $//') $(sent_by_id "$Q_ID:3" | jq -r '."cut.cause"')"
     eq "17: B's ledger holds Q:1, Q:2 and Q:3" "$Q_ID:1 $Q_ID:2 $Q_ID:3" "$(ledger_of "$B" | ledger_ids)"
@@ -1052,12 +1070,15 @@ for order in reap-first stale-first; do
         C=$S
         EX=$(exec_dir_of "$B")
         : >"$WD/workspace-context.md"
+        # The first path runs until it has sent all it will; the second then
+        # runs once, its stale check due.
+        stale_pass() { stale_back "$C"; gate_from "$WD" "$F_ID" "$C"; }
         if [ "$order" = reap-first ]; then
-            reap_as "$Q_ID" "${EX%/*}"
+            settle 4 reap_as "$Q_ID" "${EX%/*}"
             ledger_of "$B" >"$T/ledger-19"
-            gate_from "$WD" "$F_ID" "$C"
+            stale_pass
         else
-            gate_from "$WD" "$F_ID" "$C"
+            settle 4 stale_pass
             ledger_of "$B" >"$T/ledger-19"
             reap_as "$Q_ID" "${EX%/*}"
         fi
@@ -1076,6 +1097,7 @@ unset CLAUDE_CODE_SESSION_ID
 
 # ---- the deadline and the retries (cases 20 to 26) ---------------------------
 G_ID=5a6b7c8d-aaaa-4bbb-8ccc-55555555
+CAP_MS=$(($(sed -n 's/^CC_CAP=\([0-9][0-9]*\)$/\1/p' "$HERE/cut-capture.sh") * 1000)) # the pass's hard cap
 now_ms() {
     if [ -n "${EPOCHREALTIME:-}" ]; then
         local u=${EPOCHREALTIME//[!0-9]/}
@@ -1143,25 +1165,43 @@ cancel_live
 bash "$HERE/testdata/cuts/gen-large.sh" 100 10 "$G_ID" >"$HOME/.claude/projects/$G_ID.jsonl"
 eq "20: the transcript is at least 100 MB" 1 "$(($(wc -c <"$HOME/.claude/projects/$G_ID.jsonl") >= 104857600))"
 if dead_open cut-large "$G_ID"; then
+    # Each assertion holds at any host speed: a pass sends a cut or counts a
+    # try toward that cut's give-up, and every cut ends sent once, in order,
+    # or given up. How long a pass takes is printed, not asserted, past the
+    # hard cap every pass is held to.
+    want=$(for i in 1 2 3 4 5 6 7 8 9 10; do printf '%s ' "$G_ID:$i"; done | sed 's/ $//')
+    # settled_20: every cut is sent or at three tries.
+    settled_20() {
+        local i
+        for i in 1 2 3 4 5 6 7 8 9 10; do
+            sent_ids | tr ' ' '\n' | grep -qx -- "$G_ID:$i" && continue
+            retries_of "$S" | grep -qx -- "$G_ID:$i 3" || return 1
+        done
+    }
     timed_gate "$WD" "$G_ID" "$S"
     eq "20: the first pass exits 0 and prints nothing" "0 " "$GATE_RC $(cat "$T/gate.out")"
-    [ "$GATE_MS" -lt 10000 ] && ok "20: the first pass takes under 10 s ($GATE_MS ms)" \
-        || bad "20: the first pass takes under 10 s" "$GATE_MS ms"
-    eq "20: the first pass sends cut 1 first" "$G_ID:1" "$(sent_ids | cut -d' ' -f1)"
+    { [ "$(sent_ids | cut -d' ' -f1)" = "$G_ID:1" ] || [ "$(retries_of "$S")" = "$G_ID:1 1" ]; } \
+        && ok "20: the first pass sends cut 1 or counts a try for it ($GATE_MS ms)" \
+        || bad "20: the first pass sends cut 1 or counts a try for it" "sent [$(sent_ids)]; retries [$(retries_of "$S")]"
     eq "20: the ledger holds every cut sent" "$(sent_ids)" "$(ledger_of "$S" | ledger_ids)"
-    slowest=$GATE_MS passes=1
-    want=$(for i in 1 2 3 4 5 6 7 8 9 10; do printf '%s ' "$G_ID:$i"; done | sed 's/ $//')
-    while [ "$(sent_ids)" != "$want" ] && [ "$passes" -lt 20 ]; do
+    slowest=$GATE_MS passes=1 stalled=""
+    while ! settled_20 && [ "$passes" -lt 40 ]; do
+        before="$(sent_ids)|$(retries_of "$S")"
         timed_gate "$WD" "$G_ID" "$S"
         [ "$GATE_MS" -le "$slowest" ] || slowest=$GATE_MS
         passes=$((passes + 1))
+        [ "$(sent_ids)|$(retries_of "$S")" != "$before" ] || stalled="$stalled $passes"
     done
-    eq "20: repeated passes send all ten cuts once each, in order" "$want" "$(sent_ids)"
-    [ "$slowest" -lt 10000 ] && ok "20: every one of the $passes passes takes under 10 s (slowest $slowest ms)" \
-        || bad "20: every pass takes under 10 s" "slowest $slowest ms over $passes passes"
+    [ -z "$stalled" ] && ok "20: each of the $passes passes sends a cut or counts a try (slowest $slowest ms)" \
+        || bad "20: each pass sends a cut or counts a try" "passes that did neither:$stalled"
+    settled_20 && ok "20: every cut is sent or given up" || bad "20: every cut is sent or given up" "sent [$(sent_ids)]; retries [$(retries_of "$S")]"
+    eq "20: the sent cuts go out once each, in order" "$(sent_ids)" "$(for i in 1 2 3 4 5 6 7 8 9 10; do sent_ids | tr ' ' '\n' | grep -x -- "$G_ID:$i"; done | tr '\n' ' ' | sed 's/ $//')"
+    [ "$slowest" -lt $((CAP_MS + 2000)) ] && ok "20: every pass ends within the hard cap and two seconds" \
+        || bad "20: every pass ends within the hard cap and two seconds" "slowest $slowest ms"
+    sent_before=$(sent_ids)
     timed_gate "$WD" "$G_ID" "$S"
-    eq "20: one more pass sends nothing" "$want" "$(sent_ids)"
-    eq "20: the ledger holds the ten ids" "$want" "$(ledger_of "$S" | ledger_ids)"
+    eq "20: one more pass sends nothing" "$sent_before" "$(sent_ids)"
+    eq "20: the ledger holds the sent ids" "$sent_before" "$(ledger_of "$S" | ledger_ids)"
 else
     bad "20: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
 fi
@@ -1246,21 +1286,26 @@ if dead_open cut-short-b "$Q_ID" && B=$S && dead_open cut-short-c "$P_ID"; then
     : >"$WD/workspace-context.md"
     timed_gate "$WD" "$P_ID" "$C" PATH="$T/slow24:$PATH" CUT_CAPTURE_DEADLINE=1
     eq "24: the gate exits 0 and prints nothing" "0 " "$GATE_RC $(cat "$T/gate.out")"
-    [ "$GATE_MS" -lt 2000 ] && ok "24: it returns within 2 s ($GATE_MS ms)" || bad "24: it returns within 2 s" "$GATE_MS ms"
-    eq "24: the caller's own P:1 is sent first" "$P_ID:1" "$(sent_ids | cut -d' ' -f1)"
+    [ "$GATE_MS" -lt $((CAP_MS + 2000)) ] && ok "24: it returns within the hard cap ($GATE_MS ms)" \
+        || bad "24: it returns within the hard cap" "$GATE_MS ms"
+    { [ "$(sent_ids | cut -d' ' -f1)" = "$P_ID:1" ] || [ "$(retries_of "$C")" = "$P_ID:1 1" ]; } \
+        && ok "24: the caller's own P:1 is the pass's first compute, sent or counted a try" \
+        || bad "24: the caller's own P:1 is the pass's first compute, sent or counted a try" "sent [$(sent_ids)]; retries [$(retries_of "$C")]"
     eq "24: nothing goes out under capture stale" 0 "$(stale_sent)"
     eq "24: the skipped stale check leaves no stamp" "" "$(key_of "$C" telemetry/stale-check)"
     # The caller's ledger full, the stale check runs and finds B's slow run.
+    # The caller computes nothing, so B's compute is the pass's first: it
+    # always starts, under the full bound, however late.
     put_key "$C" telemetry/cuts-sent "$P_ID:1 1795946403"$'\n'"$P_ID:2 1795946409"$'\n'
     rm -f "$SENT"
     timed_gate "$WD" "$P_ID" "$C" PATH="$T/slow24:$PATH" CUT_CAPTURE_DEADLINE=3
     eq "24: with a slow stale run the gate exits 0 and prints nothing" "0 " "$GATE_RC $(cat "$T/gate.out")"
-    [ "$GATE_MS" -lt 4000 ] && ok "24: and returns within its 3 s deadline and a second ($GATE_MS ms)" \
-        || bad "24: and returns within its 3 s deadline and a second" "$GATE_MS ms"
+    [ "$GATE_MS" -lt $((CAP_MS + 2000)) ] && ok "24: and returns within the hard cap ($GATE_MS ms)" \
+        || bad "24: and returns within the hard cap" "$GATE_MS ms"
     [ -s "$T/slow24/pids" ] && none_alive "$T/slow24" && ok "24: B's compute started and nothing it started is still running" \
         || bad "24: B's compute started and nothing it started is still running" "$(pids_detail "$T/slow24")"
     eq "24: nothing is sent for B" 0 "$(sent_count)"
-    eq "24: B's cut killed under a shortened bound gets no try" "" "$(retries_of "$B")"
+    eq "24: B's overrun of its full bound counts one try" "$Q_ID:1 1" "$(retries_of "$B")"
     rm -f "$WD/workspace-context.md"
 else
     bad "24: runs B and C reach reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
@@ -1285,23 +1330,78 @@ else
     bad "25: run A reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
 fi
 
-echo "== 26. a compute killed under a bound the deadline cut short =="
+echo "== 26. a later compute killed under a bound the deadline cut short =="
 reset_case
 cancel_live
 cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
-slow_jq "$T/slow26" "$FIRST" 10
-if dead_open cut-shortened "$P_ID"; then
-    # A 2-second deadline leaves the first compute a bound under the full 3.
-    timed_gate "$WD" "$P_ID" "$S" PATH="$T/slow26:$PATH" CUT_CAPTURE_DEADLINE=2
+aged 7000 "$HOME/.claude/projects/$Q_ID.jsonl"
+slow_jq "$T/slow26" "$Q_ID" 10
+if dead_open cut-shortened-b "$Q_ID" && B=$S && dead_open cut-shortened-c "$P_ID" "$P_ID:2 1795946409"$'\n'; then
+    C=$S
+    : >"$WD/workspace-context.md"
+    # The caller's P:1, its only pending cut, is the pass's first compute.
+    # B's slow one comes after it, and after the stale check reads B, so it
+    # starts only with 2 s of a 4 s deadline left, and then under a bound of
+    # at most 2 s, short of the full 3 on any host. A 5 s deadline could
+    # leave a fast host the full bound. On a host too slow to leave 2 s it
+    # doesn't start; either way it counts no try.
+    timed_gate "$WD" "$P_ID" "$C" PATH="$T/slow26:$PATH" CUT_CAPTURE_DEADLINE=4
     eq "26: the gate exits 0 and prints nothing" "0 " "$GATE_RC $(cat "$T/gate.out")"
-    [ -s "$T/slow26/pids" ] && none_alive "$T/slow26" && ok "26: the compute started and was killed" \
-        || bad "26: the compute started and was killed" "pids [$(tr '\n' ' ' <"$T/slow26/pids")]"
-    eq "26: nothing is sent" 0 "$(sent_count)"
-    eq "26: no try is counted" "" "$(retries_of "$S")"
-    timed_gate "$WD" "$P_ID" "$S"
-    eq "26: the next pass sends P:1 and P:2" "$P_ID:1 $P_ID:2" "$(sent_ids)"
+    { [ "$(sent_ids | cut -d' ' -f1)" = "$P_ID:1" ] || [ "$(retries_of "$C")" = "$P_ID:1 1" ]; } \
+        && ok "26: the caller's P:1 is the pass's first compute" \
+        || bad "26: the caller's P:1 is the pass's first compute" "sent [$(sent_ids)]; retries [$(retries_of "$C")]"
+    none_alive "$T/slow26" && ok "26: nothing B's compute started is still running ($(wc -l <"$T/slow26/pids" | tr -d ' ') started)" \
+        || bad "26: nothing B's compute started is still running" "$(pids_detail "$T/slow26")"
+    eq "26: nothing is sent for B" 0 "$(stale_sent)"
+    eq "26: B's compute, killed under the shortened bound or never started, counts no try" "" "$(retries_of "$B")"
+    # stale_pass: one gate pass with the stale check due, at full speed.
+    stale_pass() { stale_back "$C"; gate_from "$WD" "$P_ID" "$C"; }
+    settle 6 stale_pass
+    eq "26: later passes send B's Q:1, Q:2 and the crash Q:3, in order" "$Q_ID:1 $Q_ID:2 $Q_ID:3" \
+        "$(sent_ids | tr ' ' '\n' | grep -- "^$Q_ID:" | tr '\n' ' ' | sed 's/ $//')"
+    rm -f "$WD/workspace-context.md"
 else
-    bad "26: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+    bad "26: runs B and C reach reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 27. a pass that starts past its deadline still makes progress =="
+reset_case
+cancel_live
+cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+if dead_open cut-past-deadline "$P_ID"; then
+    # A deadline of 0 has passed before the pass begins: the pass's first
+    # compute starts anyway, and no other does.
+    timed_gate "$WD" "$P_ID" "$S" CUT_CAPTURE_DEADLINE=0
+    eq "27: the gate exits 0 and prints nothing" "0 " "$GATE_RC $(cat "$T/gate.out")"
+    eq "27: the first pass sends exactly P:1" "$P_ID:1" "$(sent_ids)"
+    timed_gate "$WD" "$P_ID" "$S" CUT_CAPTURE_DEADLINE=0
+    eq "27: the second sends exactly P:2 after it" "$P_ID:1 $P_ID:2" "$(sent_ids)"
+    timed_gate "$WD" "$P_ID" "$S" CUT_CAPTURE_DEADLINE=0
+    eq "27: a third sends nothing" "$P_ID:1 $P_ID:2" "$(sent_ids)"
+    eq "27: the ledger holds both, once each" "$P_ID:1 $P_ID:2" "$(ledger_of "$S" | ledger_ids)"
+else
+    bad "27: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 28. past its deadline, a cut that always outlasts its bound retires =="
+reset_case
+cancel_live
+cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+slow_jq "$T/slow28" "$FIRST" 4
+if dead_open cut-past-retire "$P_ID"; then
+    # P:1's compute outlasts its 1 s bound on every pass. Each pass counts it
+    # a try, the third gives it up, and the next pass moves on to P:2.
+    for i in 1 2 3; do
+        timed_gate "$WD" "$P_ID" "$S" PATH="$T/slow28:$PATH" CUT_CAPTURE_DEADLINE=0 CUT_CAPTURE_BOUND=1
+        eq "28: pass $i counts try $i for P:1 and sends nothing" "$P_ID:1 $i|0" "$(retries_of "$S")|$(sent_count)"
+    done
+    timed_gate "$WD" "$P_ID" "$S" PATH="$T/slow28:$PATH" CUT_CAPTURE_DEADLINE=0 CUT_CAPTURE_BOUND=1
+    eq "28: the fourth pass sends P:2, the window past P:1" "$P_ID:2" "$(sent_ids)"
+    eq "28: P:1 stays given up" "$P_ID:1 3" "$(retries_of "$S")"
+    none_alive "$T/slow28" && ok "28: nothing the passes started is still running" \
+        || bad "28: nothing the passes started is still running" "$(pids_detail "$T/slow28")"
+else
+    bad "28: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
 fi
 cancel_live
 
