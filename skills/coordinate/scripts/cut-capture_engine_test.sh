@@ -25,8 +25,9 @@
 #      pending; the third reaches the sender and records the cut.
 #   5. A takeover: run A (driver P, sessions [P], ledger P:1) is taken over
 #      by S into B, which holds A's ledger and sessions [P, S]; B's
-#      reconcile_pass sends P:2 and P:3, the handover cut, once, under A's
-#      header id as lineage, and a later pass sends nothing. A fresh run
+#      reconcile_pass and the takeover gate's repeated passes send P:2 and
+#      P:3, the handover cut, once, under A's header id as lineage, and a
+#      later pass sends nothing. A fresh run
 #      sends nothing and writes no telemetry/ key.
 #   6. The same takeover from an A with no session list sends nothing.
 #   7. A discipline run's end: rotation_end sends the finish cut P:3, and
@@ -35,13 +36,14 @@
 #      ledger note, written once.
 #   9. A restart that resumes keeps its ledger and writes no note.
 #  10. A takeover whose successor's transcript is missing sends nothing and
-#      leaves the carried ledger as it was; a later pass, once the transcript
-#      is there, sends P:2 and the one handover cut P:3.
+#      leaves the carried ledger as it was; later passes, once the transcript
+#      is there, send P:2 and the one handover cut P:3.
 #  11. A capture whose ledger read kills the shell that made it: the gate
 #      still exits 0, prints nothing, sends nothing and writes no ledger.
 #  12. A takeover gate on a successor run with no driver recorded sends
 #      nothing: unlike loop and close, takeover requires the recorded
-#      driver. With the driver put back, the same gate sends P:2 and P:3.
+#      driver. With the driver put back, the same gate's passes send P:2
+#      and P:3.
 #
 # The dead session's crash (cases 13 to 19), each starting with every live
 # run cancelled:
@@ -60,8 +62,9 @@
 #      isn't under, one that is a prefix of A's directory but not at a
 #      component boundary, two live runs with the same driver, a cancelled
 #      run and a taken-over run each send nothing and write nothing.
-#  16. unit-removed.sh record runs the reap: case 13's records are sent, and
-#      record's output and exit code are what they are with no run to reap.
+#  16. unit-removed.sh record runs the reap: repeated records send case 13's
+#      records, and record's output and exit code are what they are with no
+#      run to reap.
 #      A record refused for its reap key sends nothing.
 #  17. The stale check in a loop gate pass of run C sends B's crash under
 #      capture stale, writes B's ledger and C's telemetry/stale-check, and
@@ -83,7 +86,8 @@
 #  21. With CUT_CAPTURE_BOUND=1 and a jq that stalls cut 1's compute: nothing
 #      sent, no ledger, one try on telemetry/cut-retries, nothing left running.
 #  22. Three such passes give cut 1 up; a fourth sends cut 2.
-#  23. A retried cut that then computes in time is sent and its try removed.
+#  23. A retried cut that then computes in time is sent, over repeated passes,
+#      and its try removed.
 #      23b: a retry line that isn't `<id> <1-3>` is ignored, so its cut is
 #      sent, and the send removes the line.
 #  24. With CUT_CAPTURE_DEADLINE=1 the caller's cut is the pass's first
@@ -373,6 +377,21 @@ settle() {
     done
     printf '%s' "$st"
 }
+# gate_again <max> <out> <caller> <session> [gate args...]: the capture gate
+# as the template runs it, from $WD as <caller>, its output in <out>, run
+# again until a pass sends nothing new, at most <max> times. A pass on a slow
+# host may stop after its first cut, so a case asserting every cut a capture
+# sends asserts it after this, which holds at any speed.
+gate_again() {
+    local max=$1 out=$2 c=$3 s=$4 i=0 before
+    shift 4
+    while [ "$i" -lt "$max" ]; do
+        i=$((i + 1))
+        before=$(sent_count)
+        (cd "$WD" && CLAUDE_CODE_SESSION_ID=$c bash "$HERE/cut-capture.sh" gate --session "$s" "$@" >"$out" 2>&1)
+        [ "$(sent_count)" -gt "$before" ] || return 0
+    done
+}
 sent_ids() { # the received cuts' ids, in order
     local n=1 c ids=
     c=$(sent_count)
@@ -456,7 +475,8 @@ if needs_takeover "5: a handover sent at the successor's reconcile_pass"; then
             eq "5: B's record/meta.sessions is [P, S]" "[\"$P_ID\",\"$S_ID\"]" "$(meta_of "$B" '.sessions')"
             eq "5: B ticks through reconcile_pass to reconcile" reconcile "$(settle)"
             from_to reconcile_pass reconcile && ok "5: reconcile_pass took its reconcile transition" || bad "5: reconcile_pass took its reconcile transition"
-            eq "5: the sender received P:2 and P:3, once each" "$P_ID:2 $P_ID:3" "$(sent_ids)"
+            gate_again 3 "$T/again5.out" "$S_ID" "$B" --capture takeover
+            eq "5: the takeover's passes send P:2 and P:3, once each" "$P_ID:2 $P_ID:3" "$(sent_ids)"
             eq "5: P:2 is the fixture's second record" "$(fx_line "$FXH" 2)" "$(sent_by_id "$P_ID:2" | jq -c -S 'del(."cut.lineage")')"
             eq "5: P:3 is a handover to S whose successor's context is 30000" "handover handover $S_ID 30000 takeover" \
                 "$(sent_by_id "$P_ID:3" | jq -r '"\(."cut.cause") \(."cut.form") \(."cut.successor") \(."cut.context_after") \(."cut.capture")"')"
@@ -550,7 +570,8 @@ if [ "$R7" = reconcile ]; then
     export CLAUDE_CODE_SESSION_ID=$P_ID
     eq "7: reconcile goes on to pick" pick "$(at --with-data '{"reconciled":"reported"}')"
     eq "7: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
-    eq "7: the loop sent P:1 and P:2" "$P_ID:1 $P_ID:2" "$(sent_ids)"
+    gate_again 3 "$T/again7.out" "$P_ID" "$S"
+    eq "7: the loop's passes send P:1 and P:2" "$P_ID:1 $P_ID:2" "$(sent_ids)"
     eq "7: end goes to rotation_end" rotation_end "$(at --with-data '{"event":"end"}')"
     from_to wait rotation_end && ok "7: wait took its rotation_end transition" || bad "7: wait took its rotation_end transition"
     eq "7: the sender received one more record, P:3" "$P_ID:1 $P_ID:2 $P_ID:3" "$(sent_ids)"
@@ -675,7 +696,8 @@ if needs_takeover "10: a takeover whose successor's transcript isn't there yet";
             eq "10: still nothing sent" 0 "$(sent_count)"
             cp "$FXH/after.jsonl" "$HOME/.claude/projects/$S_ID.jsonl"
             eq "10: moved goes back through reconcile_pass to reconcile" reconcile "$(settle --with-data '{"event":"moved"}')"
-            eq "10: the later pass sends P:2 and P:3, once each" "$P_ID:2 $P_ID:3" "$(sent_ids)"
+            gate_again 3 "$T/again10.out" "$S_ID" "$B" --capture takeover
+            eq "10: the later passes send P:2 and P:3, once each" "$P_ID:2 $P_ID:3" "$(sent_ids)"
             eq "10: exactly one handover record, P:3 to S" "1 $P_ID:3 $S_ID" "$(handovers)"
             eq "10: B's ledger holds P:1, P:2 and P:3" "$P_ID:1 $P_ID:2 $P_ID:3" "$(ledger_of "$B" | ledger_ids)"
         else
@@ -740,9 +762,8 @@ if needs_takeover "12: a takeover gate on a run with no driver recorded"; then
                 || bad "12: B's ledger stays the carried copy" "before: [$(cat "$T/ledger-b12")] after: [$(cat "$T/ledger-b12n")]"
             # The control: the same call with S recorded as the driver sends.
             meta_edit "$B" --arg d "$S_ID" '.driver = $d'
-            (cd "$WD" && CLAUDE_CODE_SESSION_ID=$S_ID \
-                bash "$HERE/cut-capture.sh" gate --session "$B" --capture takeover >"$T/nodrv.out" 2>&1)
-            eq "12: with S recorded as the driver, the same gate sends P:2 and P:3" "$P_ID:2 $P_ID:3" "$(sent_ids)"
+            gate_again 3 "$T/nodrv.out" "$S_ID" "$B" --capture takeover
+            eq "12: with S recorded as the driver, the same gate's passes send P:2 and P:3" "$P_ID:2 $P_ID:3" "$(sent_ids)"
         else
             bad "12: the opener takes A over into B" "$(tail -5 "$T/open.err" 2>/dev/null)"
         fi
@@ -970,9 +991,9 @@ if dead_open cut-reap-record "$P_ID" "$P_ID:1 1795946403"$'\n'; then
     eq "16: a record refused for its reap key sends nothing" 0 "$(sent_count)"
     record_as "$T/record-q" "$Q_ID" r_dispatch_16
     eq "16: a record for a session with no run sends nothing" 0 "$(sent_count)"
-    record_as "$T/record-p" "$P_ID" r_dispatch_16
+    settle 3 record_as "$T/record-p" "$P_ID" r_dispatch_16
     eq "16: record's output and exit code are what they are with no run to reap" "$(cat "$T/record-q")" "$(cat "$T/record-p")"
-    eq "16: the sender received case 13's records, P:2 and the crash P:3" "$P_ID:2 $P_ID:3" "$(sent_ids)"
+    eq "16: the records' reaps send case 13's records, P:2 and the crash P:3" "$P_ID:2 $P_ID:3" "$(sent_ids)"
     eq "16: P:3 is crash-reap's crash" "$(fx_line "$FXR" 3)" "$(sent_by_id "$P_ID:3" | jq -c -S 'del(."cut.lineage")')"
     [ ! -e "$T/state16" ] && ok "16: record makes no removals directory" || bad "16: record makes no removals directory"
 else
@@ -1255,8 +1276,8 @@ slow_jq "$T/slow23" "$FIRST" 4
 if dead_open cut-recover "$P_ID"; then
     timed_gate "$WD" "$P_ID" "$S" PATH="$T/slow23:$PATH" CUT_CAPTURE_BOUND=1
     eq "23: an overrun leaves one try and sends nothing" "$P_ID:1 1|0" "$(retries_of "$S")|$(sent_count)"
-    timed_gate "$WD" "$P_ID" "$S"
-    eq "23: the next pass sends P:1 and P:2" "$P_ID:1 $P_ID:2" "$(sent_ids)"
+    settle 3 timed_gate "$WD" "$P_ID" "$S"
+    eq "23: the next passes send P:1 and P:2" "$P_ID:1 $P_ID:2" "$(sent_ids)"
     # A first cut's read-in end comes from the run's events: cut-breakdown.jq's
     # $rpos is the first turn after the run's first move to pick_facts or
     # wait. This live run waits long after the fixture's turns, so $rpos is
@@ -1282,7 +1303,7 @@ if dead_open cut-badretry "$P_ID"; then
     put_key "$S" telemetry/cut-retries "$P_ID:1 9
 $P_ID:2 3 x
 "
-    timed_gate "$WD" "$P_ID" "$S"
+    settle 3 timed_gate "$WD" "$P_ID" "$S"
     eq "23b: P:1 at 9 tries and P:2 with a third field are both sent" "$P_ID:1 $P_ID:2" "$(sent_ids)"
     eq "23b: the sends remove both lines" "" "$(retries_of "$S")"
 else
