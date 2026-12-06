@@ -208,7 +208,7 @@ if [ -n "$RERUN_NAMES" ]; then
             echo "required-checks-run: reading the check run of $n failed: ${J:0:300}" >&2
             exit 3
         fi
-        url=$(printf '%s' "$J" | jq -r '[.check_runs[]?] | sort_by(.completed_at // .started_at // "") | last | .details_url // ""' 2>/dev/null)
+        url=$(printf '%s' "$J" | jq -r '[.check_runs[]?] | sort_by(.completed_at // .started_at // "") | last | .details_url // ""')
         id=$(printf '%s' "$url" | sed -n 's|.*/actions/runs/\([0-9][0-9]*\)/.*|\1|p')
         [ -n "$id" ] || refuse "cannot run: $n (its result is not from a workflow run of this repository); nothing was started"
         RERUN_IDS=$(add_once "$RERUN_IDS" "$id")
@@ -218,7 +218,7 @@ fi
 # A dispatch records on <ref>'s tip, so it waits for nothing unless that tip
 # is the release commit.
 ref_tip() {
-    gh api "repos/$REPO/git/ref/heads/$REF" 2>/dev/null | jq -r '.object.sha // empty' 2>/dev/null
+    gh api "repos/$REPO/git/ref/heads/$REF" | jq -r '.object.sha // empty'
 }
 if [ -n "$DISPATCH_WFS" ]; then
     TIP=$(ref_tip)
@@ -239,7 +239,7 @@ fi
 
 # dispatch_runs <wf>: the workflow's dispatched runs on <ref>, newest first.
 dispatch_runs() {
-    gh api -X GET "repos/$REPO/actions/workflows/$1/runs" -f event=workflow_dispatch -f branch="$REF" -f per_page=20 2>/dev/null
+    gh api -X GET "repos/$REPO/actions/workflows/$1/runs" -f event=workflow_dispatch -f branch="$REF" -f per_page=20
 }
 if [ -n "$DISPATCH_WFS" ]; then
     # The newest dispatched run of each workflow before this release's own,
@@ -247,7 +247,7 @@ if [ -n "$DISPATCH_WFS" ]; then
     BEFORE=""
     while IFS= read -r wf; do
         R=$(dispatch_runs "$wf") || { echo "required-checks-run: listing the runs of $wf failed" >&2; exit 3; }
-        top=$(printf '%s' "$R" | jq -r '[.workflow_runs[]?.id] | max // 0' 2>/dev/null)
+        top=$(printf '%s' "$R" | jq -r '[.workflow_runs[]?.id] | max // 0')
         case "$top" in ''|*[!0-9]*) echo "required-checks-run: the runs of $wf are not the expected JSON" >&2; exit 3 ;; esac
         BEFORE="$BEFORE$wf $top
 "
@@ -267,7 +267,7 @@ if [ -n "$DISPATCH_WFS" ]; then
         while :; do
             R=$(dispatch_runs "$wf") || R=""
             RUN=$(printf '%s' "$R" | jq -r --argjson top "$top" \
-                '[.workflow_runs[]? | select(.id > $top)] | sort_by(.id) | first | if . == null then empty else "\(.id) \(.head_sha)" end' 2>/dev/null)
+                '[.workflow_runs[]? | select(.id > $top)] | sort_by(.id) | first | if . == null then empty else "\(.id) \(.head_sha)" end')
             [ -z "$RUN" ] || break
             [ "$waited" -lt "$FIND" ] || refuse "GitHub listed no run of $wf dispatched on $REF within ${FIND}s"
             sleep "$POLL"
