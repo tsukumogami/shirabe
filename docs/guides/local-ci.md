@@ -273,7 +273,7 @@ and the unit's own setup:
   fails where the local run passed.
   `skills/work-on/references/verification-map.md` has the list and the
   reason for each entry. A setup action there asks for exactly the map's
-  pin of its tool (`python-version: '3.12.3'`, not `3.12` or `3.x`, which
+  pin of its tool (`python-version: '3.15.2'`, not `3.12` or `3.x`, which
   install whichever release is newest), since the local run provisions the
   pin itself;
 - a local action is a finding, since the check doesn't read its steps, with
@@ -1113,11 +1113,11 @@ are `neutral`:
 | `check-tool-diagnostic-discards` | none |
 | `check-status-words` | none |
 
-It pins `jq` at 1.7, `python3` at 3.12.3 and `yq` at 4.47.1, the versions the
+It pins `jq` at 1.7, `python3` at 3.15.2 and `yq` at 4.47.1, the versions the
 hosted job has. Each pin carries downloads for Linux x86-64 and both macOS
 architectures: jq's release binaries, yq's (the Linux one is the file the
 suites setup action installs, and the drift check holds the two checksums
-equal) and python-build-standalone's `install_only` build of CPython 3.12.3.
+equal) and python-build-standalone's `install_only` build of CPython 3.15.2.
 So a workstation with another `yq` or `python3` provisions the pinned one
 and runs these units instead of leaving them not run. `rustc` is pinned at
 1.95.0 with a rustup route. `shipped-paths` is the diff half of that entry; the half that

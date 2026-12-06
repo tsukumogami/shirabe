@@ -94,7 +94,7 @@ jobs:
       - uses: actions/setup-python@v5
         if: steps.signoff.outputs.all_signed_off != 'true' && steps.signoff.outputs.only_drift_check != 'true'
         with:
-          python-version: '3.12.3'
+          python-version: '3.15.2'
 
       # This job runs on every pull request, so the pinned yq is kept in the
       # Actions cache and downloaded from its release only when the cache has
