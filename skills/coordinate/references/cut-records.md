@@ -86,7 +86,9 @@ Each query comes in two forms that read the same fields:
 - **The record form** is a jq program over records in the shape the capture
   sends, one flat JSON object per line. Run it with `jq -nc` on an export of
   the same events, after the flattening line below, or on any
-  `expected.ndjson` under `scripts/testdata/cuts/`.
+  `expected.ndjson` under `scripts/testdata/cuts/`. A record form takes no
+  time window: the window is the time range of the export. A record form
+  given a cut id it can't find prints nothing.
 
 Neither the backend form nor the attribute names have been run against live
 records yet. No released shirabe sent a cut when this page was written, so
@@ -107,7 +109,7 @@ into the flat record:
 <!-- cut-query: flatten jq -->
 ```jq
 first(.. | objects | select(has("cut")) | .cut)
-| [paths(scalars) as $p | {key: (["cut"] + ($p | map(tostring)) | join(".")), value: getpath($p)}]
+| [paths(type != "object" and type != "array") as $p | {key: (["cut"] + ($p | map(tostring)) | join(".")), value: getpath($p)}]
 | from_entries
 ```
 
@@ -207,7 +209,8 @@ For one `cut.id`: each class with its tokens and its share of the context
 in parts per million, whether the classes sum to `cut.context_before`, the
 `read-in` parts, and the largest items in rank order. The classes, with
 `unattributed`, always sum to the context, so a `false` there means the
-record was cut short or misread.
+record was cut short or misread. A record with no breakdown has no classes,
+and the check is null in both forms.
 
 <!-- cut-query: cut-breakdown sql -->
 ```sql
@@ -275,7 +278,8 @@ first(inputs | select(."cut.id" == $id)) as $c
              | {field: $k, tokens: $t,
                 share_ppm: (if $t == null or $ctx == null or $ctx == 0 then null
                             else ($t * 1000000 / $ctx | floor) end)}],
-   sums_to_context: (([classes[] as $k | $c[$k] | num | select(. != null)] | add) == $ctx)},
+   sums_to_context: ([classes[] as $k | $c[$k] | num] as $v
+                     | if $ctx == null or any($v[]; . == null) then null else ($v | add) == $ctx end)},
   {row: "readin", parts: [parts[] as $k | {field: $k, tokens: ($c[$k] | num)}]},
   (range(0; 10) as $i | items[$i] as $f | select($c[$f[1]] != null)
    | {row: "item", rank: ($i + 1), class: $c[$f[0]], label: $c[$f[1]], tokens: ($c[$f[2]] | num)})

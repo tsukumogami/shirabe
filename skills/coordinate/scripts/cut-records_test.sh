@@ -129,6 +129,11 @@ jq -c '."cut.context_before" = 26401' "$FX/compaction/expected.ndjson" \
     | jq -nc --arg id "$P:1" -f "$T/cut-breakdown.jq" | jq -e 'select(.row == "classes") | .sums_to_context == false' >/dev/null \
     && ok "a record whose classes don't sum to its context fails the check" \
     || bad "a record whose classes don't sum to its context fails the check"
+# A record with no breakdown has no sum to check, as the SQL's NULL.
+got=$(jq -nc --arg id "$P:3" -f "$T/cut-breakdown.jq" "$FX/crash-no-transcript/expected.ndjson" \
+    | jq -c 'select(.row == "classes") | .sums_to_context')
+[ "$got" = null ] && ok "a record with no breakdown leaves the sum check null" \
+    || bad "a record with no breakdown leaves the sum check null" "$got"
 # Values that arrive as text read the same.
 jq -c 'with_entries(.value |= tostring)' "$FX/compaction/expected.ndjson" \
     | jq -nc --arg id "$P:1" -f "$T/cut-breakdown.jq" >"$T/cut-text.out"
@@ -176,9 +181,9 @@ got=$(jq -c 'select(.field == "cut.class.pr_and_doc_read") | .change_ppm' "$T/pa
 echo "== flattening an export =="
 # Each record nested the way an exported event holds its attributes.
 jq -c '{attributes: {attributes: (reduce to_entries[] as $e ({}; setpath($e.key | split("."); $e.value)))}}' \
-    "$FX/compaction/expected.ndjson" >"$T/export.ndjson"
+    "$FX/compaction/expected.ndjson" "$FX/crash-no-transcript/expected.ndjson" >"$T/export.ndjson"
 jq -c -f "$T/flatten.jq" "$T/export.ndjson" | jq -S -c . >"$T/flat.ndjson"
-jq -S -c . "$FX/compaction/expected.ndjson" >"$T/orig.ndjson"
+jq -S -c . "$FX/compaction/expected.ndjson" "$FX/crash-no-transcript/expected.ndjson" >"$T/orig.ndjson"
 cmp -s "$T/flat.ndjson" "$T/orig.ndjson" && ok "flattening a nested export gives back the records" \
     || bad "flattening a nested export gives back the records" "$(diff "$T/flat.ndjson" "$T/orig.ndjson" | head -4)"
 
