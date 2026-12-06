@@ -31,8 +31,9 @@
 #   required-checks: <sha>: <n> required, <p> passed, <r> refused
 #
 # It only reads. It never waits for a pending check, re-runs a failed one or
-# dispatches anything: a release whose checks aren't green yet is refused, and
-# running the release again later reads the commit again.
+# dispatches anything. The release workflow calls it through
+# required-checks-run.sh, which does those things for a check the commit
+# lacks and then asks this gate again; this gate's last answer decides.
 #
 # Usage: required-checks.sh <owner/repo> <full sha>
 #   The required names arrive on stdin, one per line, as a YAML block scalar

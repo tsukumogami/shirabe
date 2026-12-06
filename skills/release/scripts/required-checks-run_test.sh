@@ -141,7 +141,7 @@ run_it() {
     OUT=$(printf '%s\n' "$1" | env PATH="$T/bin:$PATH" GH_FIXTURE="$FIX" GH_TOKEN=test-token \
         REQUIRED_CHECKS_POLL_SECONDS=0 REQUIRED_CHECKS_MAX_WAIT_SECONDS="${MAX_WAIT:-50}" \
         REQUIRED_CHECKS_FIND_SECONDS=5 \
-        bash "$RUN" "$REPO" "$SHA" main 2>"$FIX/stderr")
+        bash "$RUN" "$REPO" "$SHA" "${REF_ARG:-main}" 2>"$FIX/stderr")
     RC=$?
 }
 has_line() { grep -qxF -- "$1" <<<"$OUT"; }
@@ -170,6 +170,16 @@ if [ "$(posts)" -eq 0 ] && [ "$(reads)" -eq 1 ] \
     pass "all green: one read of the commit, and no re-run, dispatch, run listing or wait"
 else
     fail "all green made more than the one read: reads=$(reads) log=[$(cat "$FIX/gh.log")]"
+fi
+
+# A branch name the old gate accepted still passes when nothing needs a dispatch.
+new_case all-green-plus-ref
+check 1 build completed success "$OLD"
+REF_ARG='release+1.2' run_it "build"
+if [ "$RC" -eq 0 ] && has_line "pass: build" && [ "$(posts)" -eq 0 ]; then
+    pass "an all-green release on a branch named with + passes, as before"
+else
+    fail "all green on release+1.2: rc=$RC out=[$OUT] err=[$(cat "$FIX/stderr")]"
 fi
 
 # -- a failed check: only its run's failed jobs re-run ---------------------------
@@ -293,7 +303,7 @@ f="$FIX/$OTHER.checks.1.json"
 echo '[{"name":"Unit Tests","status":"completed","conclusion":"success","started_at":"2026-01-01T12:00:00Z","completed_at":"2026-01-01T12:00:00Z","app":{"slug":"github-actions"}}]' >"$f"
 run_it "Unit Tests"
 if [ "$RC" -eq 1 ] && out_has '^missing: Unit Tests' && out_has 'names no workflow'; then
-    pass "a green result on another commit doesn't count for the release commit"
+    pass "a green result recorded only on another commit leaves the release commit's check missing"
 else
     fail "other commit: rc=$RC out=[$OUT]"
 fi
@@ -334,6 +344,18 @@ if [ "$RC" -eq 1 ] && out_has 'build concluded failure' && [ "$(posts)" -eq 0 ];
     pass "a check the release waited for that ends red refuses at once"
 else
     fail "pending red: rc=$RC out=[$OUT]"
+fi
+
+# Pending at the gate's read, already red by the baseline read: the red result
+# is the baseline's own, so the wait would never count it.
+new_case pending-red-before-baseline
+check 1 build in_progress "" "$OLD"
+check 2 build completed failure "$NEW"
+MAX_WAIT=100000 run_it "build"
+if [ "$RC" -eq 1 ] && out_has 'build ended failure' && [ "$(posts)" -eq 0 ] && [ "$(reads)" -eq 2 ]; then
+    pass "a check that ends red between the gate's read and the baseline refuses at once"
+else
+    fail "pending red before baseline: rc=$RC reads=$(reads) out=[$OUT]"
 fi
 
 new_case timeout

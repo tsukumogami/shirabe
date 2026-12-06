@@ -85,7 +85,7 @@ case "$REPO" in
 esac
 case "$SHA" in *[!0-9a-f]*|"") usage ;; esac
 [ "${#SHA}" -eq 40 ] || usage
-case "$REF" in ""|-*|*[!A-Za-z0-9_./-]*) usage ;; esac
+case "$REF" in ""|-*) usage ;; esac
 
 HERE=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 GATE=${REQUIRED_CHECKS_GATE:-$HERE/required-checks.sh}
@@ -199,6 +199,20 @@ if [ -n "$UNSUPPLIED" ]; then
     refuse "a required check can't be run by the release; nothing was started"
 fi
 
+# A check pending at the gate's read that ended red before the baseline was
+# read has that red result as its baseline, which the wait would never count
+# as new; it refuses here instead.
+if [ -n "$WAITING" ]; then
+    while IFS= read -r n; do
+        st=$(base_of "$n")
+        st=${st%% *}
+        case "$st" in
+            success|queued|in_progress|pending|waiting|requested|"") ;;
+            *) refuse "$n ended $st on $SHA while the release started; nothing was started" ;;
+        esac
+    done <<<"$WAITING"
+fi
+
 # The workflow runs to re-run: the run behind each failed check's newest
 # result on the commit.
 RERUN_IDS=""
@@ -221,18 +235,25 @@ ref_tip() {
     gh api "repos/$REPO/git/ref/heads/$REF" | jq -r '.object.sha // empty'
 }
 if [ -n "$DISPATCH_WFS" ]; then
+    # The ref goes into an API path here, so only a dispatch needs it plain;
+    # a release that dispatches nothing takes any branch name, as before.
+    case "$REF" in
+        *[!A-Za-z0-9_./-]*) refuse "cannot dispatch on $REF: a branch name with characters other than letters, digits, _ . / - can't be dispatched on here. Nothing was started" ;;
+    esac
     TIP=$(ref_tip)
     [ -n "$TIP" ] || { echo "required-checks-run: could not read the tip of $REF" >&2; exit 3; }
     if [ "$TIP" != "$SHA" ]; then
-        refuse "$REF is at $TIP, not the release commit $SHA: a dispatch would record its checks on $TIP. Nothing was started"
+        refuse "$REF is at $TIP, not the release commit $SHA: a dispatch would record its checks on $TIP. Nothing was started. Release $REF's tip instead, or get the missing checks onto $SHA another way first"
     fi
 fi
 
+# A re-run needs no commit check of its own: its run id came from a check run
+# on the release commit, and a re-run keeps its run's head_sha.
 if [ -n "$RERUN_IDS" ]; then
     while IFS= read -r id; do
         say "re-running the failed jobs of workflow run $id"
         if ! E=$(gh api -X POST "repos/$REPO/actions/runs/$id/rerun-failed-jobs" 2>&1); then
-            refuse "re-running workflow run $id was refused (${E:0:200}); the release token needs actions: write"
+            refuse "re-running workflow run $id was refused (${E:0:200}); the release token needs actions: write, and GitHub refuses while other jobs of that run are still running"
         fi
     done <<<"$RERUN_IDS"
 fi
@@ -264,12 +285,13 @@ if [ -n "$DISPATCH_WFS" ]; then
         top=$(printf '%s' "$BEFORE" | awk -v w="$wf" '$1 == w { print $2; exit }')
         waited=0
         RUN=""
+        LIST_ERR=""
         while :; do
-            R=$(dispatch_runs "$wf") || R=""
+            if R=$(dispatch_runs "$wf"); then LIST_ERR=""; else R=""; LIST_ERR=" (the last listing of its runs failed)"; fi
             RUN=$(printf '%s' "$R" | jq -r --argjson top "$top" \
                 '[.workflow_runs[]? | select(.id > $top)] | sort_by(.id) | first | if . == null then empty else "\(.id) \(.head_sha)" end')
             [ -z "$RUN" ] || break
-            [ "$waited" -lt "$FIND" ] || refuse "GitHub listed no run of $wf dispatched on $REF within ${FIND}s"
+            [ "$waited" -lt "$FIND" ] || refuse "GitHub listed no run of $wf dispatched on $REF within ${FIND}s$LIST_ERR"
             sleep "$POLL"
             waited=$((waited + (POLL > 0 ? POLL : 1)))
         done

@@ -332,7 +332,7 @@ fi
 # required_names <prepare-release.yml>: the names, trimmed, blank lines dropped.
 required_names() {
     yq -r '.jobs.release.with["required-checks"] // ""' "$1" 2>/dev/null \
-        | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | sed '/^$/d'
+        | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s/^[A-Za-z0-9._-]*\.ya*ml:[[:space:]]*//' | sed '/^$/d'
 }
 # floor_names <workflows dir> <suites, space-separated>: the macOS floor's job
 # names: "macOS floor: <suite>" for each suite with a job of its own, and
