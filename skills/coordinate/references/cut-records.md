@@ -82,7 +82,10 @@ Each query comes in two forms that read the same fields:
   that picks the events, then SQL over them as the table `logs`, in the same
   way as the query in `docs/guides/offload-live-canary.md`. Declare every
   `@cut.*` column the SQL names as an extra column: `varchar` for an id or a
-  name, `bigint` for an integer.
+  name, `bigint` for an integer. A block's first line, `-- filter:`, is the
+  search filter to set; a block with more than one statement runs one
+  statement at a time, under the same filter. Integer division rounds a
+  share toward zero, and the record form rounds the same way.
 - **The record form** is a jq program over records in the shape the capture
   sends, one flat JSON object per line. Run it with `jq -nc` on an export of
   the same events, after the flattening line below, or on any
@@ -228,6 +231,15 @@ SELECT "@cut.context_before" AS context_before,
         + "@cut.class.record_read" + "@cut.class.pr_and_doc_read" + "@cut.class.hook_and_system"
         + "@cut.class.own_writing" + "@cut.class.other" + "@cut.class.unattributed")
          = "@cut.context_before" AS sums_to_context,
+       "@cut.class.read_in" * 1000000 / NULLIF("@cut.context_before", 0) AS read_in_ppm,
+       "@cut.class.koto_directive" * 1000000 / NULLIF("@cut.context_before", 0) AS koto_directive_ppm,
+       "@cut.class.peer_message" * 1000000 / NULLIF("@cut.context_before", 0) AS peer_message_ppm,
+       "@cut.class.record_read" * 1000000 / NULLIF("@cut.context_before", 0) AS record_read_ppm,
+       "@cut.class.pr_and_doc_read" * 1000000 / NULLIF("@cut.context_before", 0) AS pr_and_doc_read_ppm,
+       "@cut.class.hook_and_system" * 1000000 / NULLIF("@cut.context_before", 0) AS hook_and_system_ppm,
+       "@cut.class.own_writing" * 1000000 / NULLIF("@cut.context_before", 0) AS own_writing_ppm,
+       "@cut.class.other" * 1000000 / NULLIF("@cut.context_before", 0) AS other_ppm,
+       "@cut.class.unattributed" * 1000000 / NULLIF("@cut.context_before", 0) AS unattributed_ppm,
        "@cut.readin.harness_baseline" AS harness_baseline, "@cut.readin.skill_file" AS skill_file,
        "@cut.readin.brief_and_rules" AS brief_and_rules, "@cut.readin.record_copy" AS record_copy,
        "@cut.readin.compaction_carry" AS compaction_carry
@@ -277,7 +289,7 @@ first(inputs | select(."cut.id" == $id)) as $c
    classes: [classes[] as $k | ($c[$k] | num) as $t
              | {field: $k, tokens: $t,
                 share_ppm: (if $t == null or $ctx == null or $ctx == 0 then null
-                            else ($t * 1000000 / $ctx | floor) end)}],
+                            else ($t * 1000000 / $ctx | if . < 0 then ceil else floor end) end)}],
    sums_to_context: ([classes[] as $k | $c[$k] | num] as $v
                      | if $ctx == null or any($v[]; . == null) then null else ($v | add) == $ctx end)},
   {row: "readin", parts: [parts[] as $k | {field: $k, tokens: ($c[$k] | num)}]},
@@ -375,5 +387,5 @@ def fields: ["cut.class.read_in", "cut.class.koto_directive", "cut.class.peer_me
 | {field: $k, before: $x, after: $y,
    change: (if $x == null or $y == null then null else $y - $x end),
    change_ppm: (if $x == null or $y == null or $x == 0 then null
-                else (($y - $x) * 1000000 / $x | floor) end)}
+                else (($y - $x) * 1000000 / $x | if . < 0 then ceil else floor end) end)}
 ```

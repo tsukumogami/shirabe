@@ -70,8 +70,10 @@ done
 block flatten jq >"$T/flatten.jq"
 [ -s "$T/flatten.jq" ] && ok "the flattening line is there" || bad "the flattening line is there"
 
-# The fields the five unsent fields' rows name are never read by a query:
-# a query that read one would return nothing for every record today.
+# Of the five fields no step sends, the four timing fields are never read
+# by a query: a query that read one would return nothing for every record
+# today. cut.role is the fifth, and the read-in query does group by it,
+# with records that lack it under `none`.
 for f in cut.started_at cut.wall_s cut.ticks cut.turns; do
     if cat "$T"/*.jq.fields | grep -qx "$f"; then bad "no query reads $f, which no step sends"
     else ok "no query reads $f, which no step sends"; fi
@@ -164,6 +166,7 @@ jq -nc '[inputs | select(has("cut.readin_total"))] | to_entries[]
 echo "== before and after =="
 # compaction and compaction-one-read differ only in one read made larger:
 # the second cut's pr_and_doc_read grows by 6000, and so does its context.
+# The two fixtures share one session, so the after record gets its own id.
 { sed -n 2p "$FX/compaction/expected.ndjson"
   sed -n 2p "$FX/compaction-one-read/expected.ndjson" | jq -c '."cut.id" = "after:2"'
 } >"$T/pair.ndjson"
@@ -177,6 +180,11 @@ want=$(printf '%s\n' '["cut.class.pr_and_doc_read",4320,10320,6000]' '["cut.cont
     || bad "ten rows: nine classes and the context" "$(wc -l <"$T/pair.out")"
 got=$(jq -c 'select(.field == "cut.class.pr_and_doc_read") | .change_ppm' "$T/pair.out")
 [ "$got" = 1388888 ] && ok "the change as ppm of the before figure, 6000/4320" || bad "the change as ppm of the before figure" "$got"
+# Taken the other way, the change is negative, and rounds toward zero as
+# the SQL's integer division does: -6000/10320 is -581395.3.
+got=$(jq -nc --arg before after:2 --arg after "$P:2" -f "$T/before-after.jq" "$T/pair.ndjson" \
+    | jq -c 'select(.field == "cut.class.pr_and_doc_read") | .change_ppm')
+[ "$got" = -581395 ] && ok "a negative change rounds toward zero" || bad "a negative change rounds toward zero" "$got"
 
 echo "== flattening an export =="
 # Each record nested the way an exported event holds its attributes.
