@@ -68,6 +68,13 @@
 # to the question prompt that asked it (`koto decisions answer --by person:...
 # --prompt`): `shirabe question` raises, lists, renders and answers through
 # them, and an older koto has none of them.
+# 0.48.0 is the release with the combined read of a position's tree (`koto
+# decisions open --person owner --at <position> --format v1`): one walk of the
+# sessions dispatched at and below the position, across machines, returning
+# each open question with its raiser and what it waits on, and the parts it
+# couldn't read as `unread`. `shirabe question pending`, `question render
+# --person owner` and /coordinate's report-questions.sh read through it, and
+# an older koto has no `--format v1`.
 # Raise it in the pull request that adopts a feature from a
 # newer koto: change FLOOR, run scripts/koto-minimum-consistency_test.sh, and
 # update each restatement it names, adding to this paragraph what the new
@@ -106,7 +113,7 @@ if [ "${1-}" = "--print-floor" ]; then
     unset KOTO_FLOOR
 fi
 
-FLOOR="${KOTO_FLOOR:-0.42.0}"
+FLOOR="${KOTO_FLOOR:-0.48.0}"
 KOTO="${KOTO_BIN:-koto}"
 
 # semver_ge A B -- exit 0 when MAJOR.MINOR.PATCH A >= B, compared numerically

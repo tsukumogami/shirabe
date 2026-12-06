@@ -10,7 +10,7 @@
 # declare, is the declared floor: the policy allows no version number here, and
 # preflight on an older koto names the missing flags.
 # The records catch a koto older than 0.13.0 only. shirabe's koto minimum is
-# 0.42.0 (scripts/assert-koto-floor.sh). What 0.14.0 added (a failure terminal
+# 0.48.0 (scripts/assert-koto-floor.sh). What 0.14.0 added (a failure terminal
 # keeps its session, a child's result is delivered under --no-cleanup, and
 # `koto next --to` is refused past a failing non-overridable gate) is behaviour
 # with no flag to declare, so no record here carries it. The preflight compares
@@ -75,12 +75,13 @@ shirabe	question seen	--in	always
 # (state-decision.sh, decision-next.sh, decision-render.sh,
 # report-questions.sh, wait-target.sh, dispatch-worker.sh), an answer's
 # decider with `decisions show`, and the questions open at the session with
-# `decisions open --at`; the agent reads an owner's precedent before it
+# `decisions open --at`, report-questions.sh with koto's combined read
+# (`decisions open --person --at --format v1`); the agent reads an owner's precedent before it
 # settles on one.
 koto	decisions history	-	always
 koto	decisions attempts	--in,--question	always
 koto	decisions content read	-	always
-koto	decisions open	--at	always
+koto	decisions open	--at,--person,--format	always
 koto	decisions show	-	always
 koto	decisions precedent	--person,--chain,--label	always
 # A Standing row citing a session's decision is read against the writer's run

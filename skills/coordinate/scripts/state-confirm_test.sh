@@ -475,6 +475,25 @@ eq "decision_apply deferral: a row raised after the event confirms" confirmed "$
 body "$(rec | jq -c --argjson d "$DEF" '.deferrals = [$d | .raised = "2026-09-25T10:01Z"]')"
 eq "decision_apply deferral: only an older deferral waits" waiting "$(confirm)"
 
+echo "== finding_open =="
+MDEF='{"deferral":"misbehavior: security","reason":"queued for a person","raised":"2026-09-26T10:01Z","disposition":""}'
+session
+log_to "$S" wait finding_facts "$EVT"; log_to "$S" finding_facts finding_open "$EVT"
+log_evidence "$S" finding_open '{"opened":"queued"}' "$EVT"
+log_to "$S" finding_open record "$EVT"
+body "$(rec | jq -c --argjson d "$MDEF" '.deferrals = [$d]')"
+eq "finding_open queued: a misbehavior: row raised at or after the event confirms" confirmed "$(confirm)"
+body "$(rec | jq -c --argjson d "$MDEF" '.deferrals = [$d | .raised = "2026-09-25T10:01Z"]')"
+eq "finding_open queued: only an older misbehavior: row waits" waiting "$(confirm)"
+body "$(rec | jq -c --argjson d "$DEF" '.deferrals = [$d]')"
+eq "finding_open queued: a deferral that isn't a misbehavior: row waits" waiting "$(confirm)"
+session
+log_to "$S" wait finding_facts "$EVT"; log_to "$S" finding_facts finding_open "$EVT"
+log_evidence "$S" finding_open '{"opened":"filed","finding":"3"}' "$EVT"
+log_to "$S" finding_open record "$EVT"
+body "$(rec | jq -c --argjson d "$MDEF" '.deferrals = [$d]')"
+eq "finding_open: evidence that isn't queued, at record, is a conflict" conflict "$(confirm)"
+
 echo "== roadmap_status =="
 RSROW='{"action":"roadmap-status","target":"Feature 2 [#8](https://github.com/acme/widgets/pull/8)","verified_head":"","attempted":"2026-09-26T09:58Z","how_to_confirm":"the roadmap on main reads Feature 2 Done"}'
 session
@@ -649,6 +668,27 @@ eq "--verified: the unit's row linking another pull request is a conflict" confl
 body "$(rec | jq -c --argjson h "$(holding alpha "{\"verified_head\":\"$SHA_HEAD\"}")" '.holdings = [$h]')"
 log_ev "$S" directed_transition '{"from":"verify","to":"verified_confirm"}'
 eq "--verified: a directed transition in the run is directed" directed "$(confirm --verified)"
+
+echo "== --verified after a director's lift =="
+# A manager's director_hold `reverify` edge: gamma's newer report came first,
+# then the director's lift for alpha arrived as a director-hold event naming
+# alpha's holding. The unit is alpha's, from that arrival (lib_unit), not
+# gamma's from the report before it.
+session
+log_evidence "$S" wait '{"event":"report","unit":"gamma"}' 2026-09-26T09:40:00.000Z
+log_to "$S" wait report_facts; log_to "$S" report_facts wait
+log_evidence "$S" wait '{"event":"director-hold","unit":"alpha","message":"Alignment lift: x","from":"dir"}' 2026-09-26T09:50:00.000Z
+log_to "$S" wait director_hold
+log_to "$S" director_hold verify
+log_to "$S" verify verify_board
+log_capture "$S" VERIFIED "$(bash "$CL" seal --session "$S" --state verify_board --token "verified 12 $SHA_HEAD")" "$EVT"
+log_to "$S" verify_board verified_confirm "$EVT"
+reset_calls
+body "$(rec | jq -c --argjson a "$(holding alpha "{\"verified_head\":\"$SHA_HEAD\"}")" --argjson g "$(holding gamma "$GADGETS12")" '.holdings = [$g, $a]')"
+eq "--verified after a lift: the lifted unit's row confirms, not the newer report's" confirmed "$(confirm --verified)"
+grep -q "pr view 12 --repo acme/widgets --json headRefOid" "$GH_DB.calls" && ok "  ... its head read from alpha's repository" || bad "  ... its head read from alpha's repository" "$(calls)"
+body "$(rec | jq -c --argjson a "$(holding alpha)" --argjson g "$(holding gamma "$(printf '%s' "$GADGETS12" | jq -c --arg h "$SHA_HEAD" '.verified_head = $h')")" '.holdings = [$g, $a]')"
+eq "  ... and waits while alpha's row has no head, whatever gamma's holds" waiting "$(confirm --verified)"
 
 echo "== the leg path =="
 # A report arriving on a koto request leg: the hub's wait evidence names no

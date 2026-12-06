@@ -53,7 +53,10 @@ command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH"; exit 0; }
 # note about a raise on a line above it, never after the number.
 # Raised from 8400 to fit the Glossary's Coordinator, Manager and Director
 # entries, which the role split needs and which an earlier slimming cut.
-CAP=8434
+# Raised from 8434 for the director's alignment duties (the call, the hold,
+# follow-ups and relayed lifts) and the manager's report and hold duties; the
+# procedure behind them is in references/loop.md.
+CAP=8873
 STAND=/opt/somewhere/.claude/plugins/cache/shirabe/shirabe/0.000.000
 PASS=0 FAIL=0
 pass() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }

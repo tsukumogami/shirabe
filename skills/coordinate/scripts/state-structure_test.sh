@@ -20,7 +20,8 @@
 # are built at run time in the suite's scratch directory, so no file in the
 # tree is one.
 #
-# Covers: the skill's files pass with an empty allow list; one fixture per
+# Covers: the skill's files pass with an empty allow list; the record's title
+# is named only by a test, and every title fixture is one; one fixture per
 # pattern, each failing alone under its key, in either directory; a new
 # record-*.sh file, a new mention in a file not on the list, and an allowed
 # file mentioning a pattern it isn't listed for, each added to a copy of the
@@ -85,9 +86,14 @@ cat > "$T/allow" <<'EOF'
 EOF
 # The fixtures: a file that names a pattern for good, each with the reason it
 # stays. The legacy importer reads a GitHub record's author's access from the
-# collaborators endpoint, so the gh stand-in answers it.
+# collaborators endpoint, so the gh stand-in answers it. The legacy-import
+# takeover engine test seeds a GitHub issue under the old record's title,
+# because import.sh --lookup finds a roadmap's record by that title and the
+# test must start from one; it writes no record, and it is a test, which the
+# case below holds every title entry to. Each entry is one exact path.
 cat > "$T/fixtures" <<'EOF'
 collaborators scripts/testdata/gh
+title scripts/legacy-import-takeover_engine_test.sh
 EOF
 # The skill's tree is checked against the fixtures and the allow list together.
 cat "$T/fixtures" "$T/allow" > "$T/skill"
@@ -97,6 +103,15 @@ echo "== the skill's files =="
 eq "the allow list is empty" "0" "$(wc -l < "$T/allow" | tr -d ' ')"
 OUT=$(check "$SKILL" "$T/skill"); rc=$?
 eq "the skill's files pass with the fixtures and an empty allow list" "0 " "$rc $OUT"
+# The record's title is allowed in a test fixture only: no script that isn't a
+# *_test.sh names it, and no title fixture is anything but a *_test.sh.
+eq "no script but a test names the record's title" "" \
+    "$(awk '$1 == "title" && $2 !~ /_test\.sh$/' "$T/matches")"
+eq "  ... and every title fixture is a test" "" \
+    "$(awk '$1 == "title" && $2 !~ /_test\.sh$/' "$T/fixtures")"
+printf 'title scripts/legacy-import-takeover_engine_test.sh\ntitle scripts/import-helper.sh\n' > "$T/title-probe"
+eq "  ... a script that isn't a test would be caught" "title scripts/import-helper.sh" \
+    "$(awk '$1 == "title" && $2 !~ /_test\.sh$/' "$T/title-probe")"
 
 echo "== one fixture per pattern =="
 fx() { # fx <label> <path> <text> <key>: the fixture fails alone, under its key

@@ -263,7 +263,7 @@ done
 passes "an event row may carry a Source" "$(STS "$(ST approval "" "" | jq -c --arg s "skill acme/widgets skills/coordinate/SKILL.md $SHA40" '.source = $s')")"
 passes "the fixture's four rule rows pass beside an event row" "$(full_record | jq -c --slurpfile r "$SD/rule-rows.json" --argjson e "$(ST approval "" "")" '.standing = [$e] + $r[0]')"
 # Each malformed fixture is refused naming its row, s7.
-for f in owner:"a rule row's Owner is blank" relayed-by:"a rule row's Relayed by is blank" no-source:"a rule row names its Source" \
+for f in owner:"a rule row's Owner must be blank, but it reads" relayed-by:"a rule row's Relayed by must be blank, but it reads" no-source:"a rule row names its Source" \
     empty-source:"a rule row names its Source" on:"a rule row has no On and no Until" \
     decision-11-digits:"the Source names a decision id that isn't 12 digits" decision-dash-session:"the Source names a session that isn't a session name" \
     skill-dotdot:"the Source names a path that isn't relative, or that has a \`.\` or \`..\` segment" skill-39-hex:"the Source names a commit that isn't 40 hex"; do
@@ -277,6 +277,15 @@ same "a doc Source naming a repository that isn't owner/repo" "$(STS "$(RULE "do
 same "a pinned Source with a short digest" "$(STS "$(RULE "pinned charter sha256:abc")")" "names a digest that isn't sha256:<64 hex>"
 same "an inferred Source with a stray word" "$(STS "$(RULE "inferred maybe")")" "is not \`inferred\` or \`inferred brief"
 same "an inferred brief with a label that isn't one" "$(STS "$(RULE "inferred brief a/b sha256:$SHA64")")" "names a label that isn't"
+# The legacy importer's form (shirabe#2557): a rule row it read from a GitHub
+# record written before rule rows had a Source.
+passes "a rule row with an imported Source passes" "$(STS "$(RULE "imported acme/widgets#7")")"
+same "an imported Source with no issue number" "$(STS "$(RULE "imported acme/widgets")")" "is not \`imported <owner/repo>#<n>\`"
+same "an imported Source with a stray word" "$(STS "$(RULE "imported acme/widgets#7 by-hand")")" "is not \`imported <owner/repo>#<n>\`"
+same "a rule row whose Owner is filled names what it reads" "$(STS "$(RULE inferred | jq -c '.owner = "the human"')")" \
+    "standing.s3: a rule row's Owner must be blank, but it reads \`the human\`"
+same "  ... and one whose Relayed by is filled" "$(STS "$(RULE inferred | jq -c '.relayed_by = "a lead"')")" \
+    "standing.s3: a rule row's Relayed by must be blank, but it reads \`a lead\`"
 same "an event row's Source is held to the same forms" "$(STS "$(ST approval "" "" | jq -c '.source = "decision s 7"')")" "standing.s1: the Source"
 same "a Source naming a repository that isn't public" "$(STS "$(RULE "skill acme/secret skills/x/SKILL.md $SHA40")")" "standing.s3: the Source names acme/secret" acme/secret
 same "an event row's empty Owner is still refused" "$(STS "$(ST approval "" "" | jq -c '.owner = ""')")" "standing.owner: empty"
@@ -298,6 +307,9 @@ eq "a skill rule reads skill-says, in force, with its repository, path and commi
 eq "a pinned rule reads charter, with its label and digest" \
     'charter|in-force|false|null|2026-10-20T09:02Z|null|null|{"pinned":"charter","digest":"sha256:2222222222222222222222222222222222222222222222222222222222222222"}' \
     "$(view "$(jq -c '[.[2]]' "$SD/rule-rows.json")")"
+eq "an imported rule reads inferred, unconfirmed, to confirm, pointing at the record it came from" \
+    'inferred|unconfirmed|true|null|2026-10-20T09:00Z|null|null|{"record":"acme/widgets#7"}' \
+    "$(view "$(jq -c '[.[0] | .source = "imported acme/widgets#7"]' "$SD/rule-rows.json")")"
 eq "a decision rule reads unreadable twice over, with the session and id, and no owner or time" \
     "unreadable|unreadable|false|null|null|null|null|{\"decision\":\"$SESS 000000000007\"}" "$(view "$(jq -c '[.[3]]' "$SD/rule-rows.json")")"
 # A decision row's class read from its cited decision's facts, as
@@ -561,7 +573,7 @@ done
 eq "  ... min.txt's first and last" "None beyond what the documents you read record.|Never dispatch your own continuation." \
     "$(cands "$GOLD/min.txt" | jq -r '"\(.[0])|\(.[-1])"')"
 eq "  ... none of them a heading" 0 "$(for f in min leg base; do cands "$GOLD/$f.txt"; done | jq -s '[.[][] | select(test("^#"))] | length')"
-eq "  ... and read whole, the splitter gives 67, 77 and 79" "67 77 79" \
+eq "  ... and read whole, the splitter gives 71, 81 and 83" "71 81 83" \
     "$(for f in min leg base; do jq -R -s -L "$HERE" 'include "state-schema"; file_sentences | length' "$GOLD/$f.txt"; done | tr '\n' ' ' | sed 's/ $//')"
 printf '# Brief: x\n\n## Goal\n\nGoal text.\n\n### Inside\n\nStill the goal.\n\n# Top\n\nA top rule.\n\n## Goal of the lane\n\nNot the goal section.\n\n## Out of scope\n\n- Leave the docs.\n- leave the docs\n\n## Keep-alive\n\nPing.\n' > "$T/brief.md"
 eq "a ### heading starts no section, a # heading ends one, a heading is matched whole, and a sentence comes once" \

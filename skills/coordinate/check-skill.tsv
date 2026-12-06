@@ -63,12 +63,14 @@ walk	coordinate-template-structure_engine_test.sh	koto-templates/*.md
 # review-round-audit_engine_test.sh,
 # driver-check_engine_test.sh, directive-ceiling_engine_test.sh,
 # entry-ceiling_test.sh, coordinate-open-guidance_engine_test.sh,
-# successor-handover_engine_test.sh, standing-provenance_engine_test.sh and
-# state-write-race_test.sh were each measured alone in one run;
-# lib-status_test.sh, reconcile-owe_test.sh, roadmap-status-v4_test.sh and
-# roadmap-status-v4-verdict_test.sh were each measured alone in one run on a
-# loaded host.
+# successor-handover_engine_test.sh, standing-provenance_engine_test.sh,
+# state-write-race_test.sh and legacy-import-takeover_engine_test.sh were
+# each measured alone in one run;
+# lib-status_test.sh, reconcile-owe_test.sh, roadmap-status-v4_test.sh,
+# roadmap-status-v4-verdict_test.sh and alignment_engine_test.sh were each
+# measured alone in one run on a loaded host.
 cost	driver-check_engine_test.sh	527
+cost	alignment_engine_test.sh	433
 cost	coordinate_1_engine_test.sh	271
 cost	state-carry_test.sh	262
 cost	coordinate_2_engine_test.sh	255
@@ -125,6 +127,7 @@ cost	render-brief_test.sh	19
 cost	handover-classify_engine_test.sh	19
 cost	state-holding_test.sh	17
 cost	state-write-race_test.sh	17
+cost	legacy-import-takeover_engine_test.sh	17
 cost	state-find_test.sh	16
 cost	dispatch-path_engine_test.sh	15
 cost	merged-facts_test.sh	15
@@ -213,9 +216,14 @@ cost	coordinate-question-leg_engine_test.sh	40
 # The cut-capture suites carry estimates until their first measured run:
 # cut-capture_test.sh the cost of a comparable offline unit suite
 # (reconcile-legs), cut-capture_engine_test.sh that of the takeover suite,
-# whose runs and takeovers it repeats.
-cost	cut-capture_test.sh	6
-cost	cut-capture_engine_test.sh	40
+# whose runs and takeovers it repeats. The estimates grow with the one-cut
+# checks (every fixture computed once per cut), the engine suite's 100 MB
+# transcript and its overrun passes, and the timing suite's six computes
+# over 16 and 32 MB intervals, estimated from local timings of those
+# computes.
+cost	cut-capture_test.sh	20
+cost	cut-capture_engine_test.sh	100
+cost	cut-capture_perf_test.sh	30
 # cut-records_test.sh measured alone on an idle host, under a second.
 cost	cut-records_test.sh	1
 # standing-cite_engine_test.sh carries an estimate, the cost of the nearest
@@ -230,6 +238,13 @@ cost	standing-cite-manager_engine_test.sh	45
 # owed-answer_test.sh was measured alone in one run, beside one serial cargo
 # run on an otherwise idle host.
 cost	owed-answer_test.sh	40
+# findings-owed_test.sh and coordinate-finding_engine_test.sh were each
+# measured in one run on a loaded host.
+cost	findings-owed_test.sh	152
+cost	coordinate-finding_engine_test.sh	50
 # teardown-questions_engine_test.sh was measured alone in one run on a lightly
 # loaded host (0.8 CPU seconds), rounded up.
 cost	teardown-questions_engine_test.sh	1
+# pause-cite_engine_test.sh was measured alone in one run (11.9 user plus
+# 23.4 system CPU seconds), rounded.
+cost	pause-cite_engine_test.sh	35

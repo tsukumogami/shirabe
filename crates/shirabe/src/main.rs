@@ -140,12 +140,12 @@ enum Commands {
     /// `--session <name> --json`. Every fact carries the time of the record
     /// it comes from and its source. Exits 0 with the document, 2 usage,
     /// 3 the store can't be read, 4 no session of this host has the name.
-    /// `dashboard <seat>` shows one seat, and exits 3 until koto's reader
-    /// can walk the store's session names.
+    /// `dashboard <seat>` shows one seat, and exits 3 with
+    /// `required_read_missing` until this build has the seat reader.
     /// See docs/guides/dashboard-document.md.
     Dashboard(shirabe::dashboard::DashboardArgs),
     /// List this host's seats. Exits 3 with `required_read_missing` until
-    /// koto's reader can walk the store's session names; 2 on a usage error.
+    /// this build has the seat reader; 2 on a usage error.
     /// See docs/guides/dashboard-document.md.
     Seats(shirabe::dashboard::SeatsArgs),
     /// Print the bash or zsh completion script, which completes seat names

@@ -10,7 +10,7 @@
 #     person:owner; koto session cleanup refuses w1 (holds_question);
 #     teardown-questions.sh withdraws both in w1 (exit 0), each history's
 #     withdrawal reason naming the retirement; koto decisions open --at w1
-#     and shirabe question pending --person owner list neither; cleanup then
+#     and shirabe question pending --in coord --person owner list neither; cleanup then
 #     removes w1
 #   a retired raiser: w2 is cancelled (koto cancel) before teardown; its
 #     question waiting on person:owner is still withdrawn in it
@@ -170,9 +170,9 @@ for q in "$Q1" "$Q2"; do
     withdrawn "$q" && pass "$q is closed as withdrawn, the reason naming the retirement" \
         || fail "$q's withdrawal: $(jq -c '{open, answer}' "$T/history.json" 2>&1) $(cat "$T/show.json" "$T/show.err" 2>/dev/null)"
 done
-"$SHIRABE" question pending --person owner >"$T/pending.json" 2>"$T/pending.err" || fail "pending --person owner: $(cat "$T/pending.err")"
+"$SHIRABE" question pending --in coord --person owner >"$T/pending.json" 2>"$T/pending.err" || fail "pending --person owner: $(cat "$T/pending.err")"
 jq -e --arg a "$Q1" --arg b "$Q2" '[.. | objects | select(.identity? == $a or .identity? == $b)] | length == 0' "$T/pending.json" >/dev/null \
-    && pass "shirabe question pending --person owner lists neither" || fail "pending still lists one: $(cat "$T/pending.json")"
+    && pass "shirabe question pending --in coord --person owner lists neither" || fail "pending still lists one: $(cat "$T/pending.json")"
 cleaned w1 && pass "koto session cleanup then removes w1" || fail "cleanup of w1 after teardown: $(cat "$T/cleanup.out")"
 
 # --- a retired raiser ---------------------------------------------------------

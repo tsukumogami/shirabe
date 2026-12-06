@@ -55,6 +55,7 @@ on:
       # The koto session reader's release check reads the pin and the lock.
       - 'scripts/release-koto-reader.sh'
       - 'scripts/release-koto-reader_test.sh'
+      - 'scripts/koto-release-tags.txt'
       - 'crates/shirabe/Cargo.toml'
       - 'Cargo.lock'
       # The floor's release check runs the verdict script beside it.
@@ -92,6 +93,7 @@ on:
       - '.claude/shirabe-extensions/release.md'
       - 'scripts/release-koto-reader.sh'
       - 'scripts/release-koto-reader_test.sh'
+      - 'scripts/koto-release-tags.txt'
       - 'crates/shirabe/Cargo.toml'
       - 'Cargo.lock'
       - 'scripts/release-floor-check.sh'

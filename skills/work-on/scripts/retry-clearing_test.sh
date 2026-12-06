@@ -283,7 +283,7 @@ record_round() {
     local seats seat finding='[]'
     case "$2" in
         scrutiny) seats="completeness justification intent" ;;
-        review)   seats="pragmatic architect maintainer" ;;
+        review)   seats="architect maintainer" ;;
         qa)       seats="tester" ;;
         light)    seats="reviewer" ;;
     esac

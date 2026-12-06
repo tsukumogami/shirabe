@@ -19,7 +19,8 @@
 #   pass-up: w1's decision question passed up by manager is refused with no
 #     attempt and with w1's own attempt, nothing recorded; with manager's
 #     undecided attempt tied to it, it goes to director; pending at director
-#     lists it once, and pending at manager marks it passed_up
+#     lists it once, grouped as passed up to it, and pending at manager no
+#     longer lists it (it waits above manager's tree)
 #   a need addressed to manager (recorded with koto decisions record) is
 #     refused with an attempt and passes up to director with none
 #   unseen: the owner's answer to w3's question, given in w1, is listed unseen
@@ -45,7 +46,7 @@
 # needs a whole coordinate run, which this suite doesn't open.
 #
 # Usage: bash skills/coordinate/scripts/question-ladder_engine_test.sh
-#   koto 0.42.0 or later and jq on PATH; shirabe from SHIRABE_BIN, else the
+#   koto 0.48.0 or later and jq on PATH; shirabe from SHIRABE_BIN, else the
 #   tree's target/release/shirabe, else PATH, and it must have `question
 #   pass-up`. SKIPs (exit 0) without koto, which run-tests.sh --engine turns
 #   into a failure; fails without such a shirabe.
@@ -262,10 +263,15 @@ else
 fi
 
 pending director && N=$(jq --arg q "$Q1" '[.questions[], .held[] | select(.identity == $q)] | length' "$T/pending-director.json")
+pending director && N=$(jq --arg q "$Q1" '[.questions[], .held[] | select(.identity == $q)] | length' "$T/pending-director.json")
 [ "${N:-}" = 1 ] && pass "pending at director lists the question once" || fail "pending at director lists it ${N:-?} times"
-pending manager && PU=$(jq -r --arg q "$Q1" '[.questions[], .held[] | select(.identity == $q) | .passed_up] | first // "unlisted"' "$T/pending-manager.json")
-[ "${PU:-}" = true ] && pass "pending at manager marks it passed_up" || fail "pending at manager: passed_up ${PU:-?}"
-
+G=$(jq -r --arg q "$Q1" '[.groups[] | select(.items | index($q) != null) | .name] | first // "none"' "$T/pending-director.json")
+[ "${G:-}" = passed_up ] && pass "pending at director groups it as passed up to director" || fail "pending at director: group ${G:-?}"
+# koto's combined read lists what waits on the owner or on a session in the
+# position's tree; director is above manager's tree, so manager no longer
+# lists a question it passed up there.
+pending manager && N=$(jq --arg q "$Q1" '[.questions[], .held[] | select(.identity == $q)] | length' "$T/pending-manager.json")
+[ "${N:-}" = 0 ] && pass "pending at manager no longer lists it, since it waits on director, above manager's tree" || fail "pending at manager lists it ${N:-?} times"
 # --- a need ------------------------------------------------------------------
 
 koto decisions record w2 --kind escalate --outcome escalated --subject question=q --subject "text=A deploy token for the staging cluster" \

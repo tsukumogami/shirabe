@@ -213,7 +213,7 @@ to_finalization() {
     submit "$1" '{"implementation_status":"complete"}'
     [ "$NEXT_STATE" = issue_type_routing ] && submit "$1" '{"issue_type":"code"}'
     pass_panel "$1" scrutiny completeness justification intent
-    pass_panel "$1" review pragmatic architect maintainer
+    pass_panel "$1" review architect maintainer
     # late: skip the prestart, so the tick that enters verification starts the
     # runner and waits on the gate for the result itself.
     [ "${2:-}" = late ] || prestart_verification "$1"

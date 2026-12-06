@@ -841,10 +841,12 @@ rule_case "  ... a rule with an --on" 64 "only a pause, a go-ahead or an assignm
 rule_case "  ... and one with an --until" 64 "only a pause, a go-ahead or an assignment takes --on, and only a pause --until" \
     --standing rule --until lifted --what x --source inferred
 # R30: Owner and Relayed by stay blank on a rule row.
-rule_case "R30. a rule with --owner is refused, 65" 65 "a rule row's Owner is blank; its Source says who said it" \
+rule_case "R30. a rule with --owner is refused, 65" 65 "a rule row's Owner must be blank, but it reads" \
     --standing rule --what x --owner alice --source inferred
-rule_case "  ... and one with --relayed-by" 65 "a rule row's Relayed by is blank; its Source says where it came from" \
+rule_case "  ... and one with --relayed-by" 65 "a rule row's Relayed by must be blank, but it reads" \
     --standing rule --what x --relayed-by bob --source inferred
+rule_case "an imported Source is the legacy importer's alone, 64" 64 "an \`imported\` Source is written only by the legacy importer" \
+    --standing rule --what x --source "imported acme/widgets#7"
 # R32: the Source's grammar, each refusal naming the row.
 for c in "a 39-hex commit|skill acme/widgets docs/x.md ${C40%?}" "a .. segment|doc acme/widgets docs/../x.md $C40" \
     "a path starting with -|skill acme/widgets -x/y.md $C40" "a repository that isn't owner/repo|doc acme docs/x.md $C40" \
@@ -984,7 +986,9 @@ eq "--rules --counts counts each decision row in the class --rules gives it" \
     "$? $(tr '\n' '|' < "$T/cited-counts.out" | sed 's/|$//')"
 : > "$KOTO_STORE/calls"
 H=$(bash "$RH" "${RM[@]}" 2>"$T/err")
-eq "the handover reads the cited decisions as --rules does, once each" 7 "$(grep -c '^decisions show' "$KOTO_STORE/calls")"
+# Reads only: shirabe question pending, which the handover runs, first asks
+# `decisions show --help` whether this koto takes the read-deadline flag.
+eq "the handover reads the cited decisions as --rules does, once each" 7 "$(grep -c '^decisions show [^-]' "$KOTO_STORE/calls")"
 eq "  ... and lists the inferred rows awaiting confirmation, the superseded row and the asserted one, each with its reversal" \
     "awaiting-confirmation:s1,s3,s6,s9 superseded:s7=verified asserted-reversal:s8=asserted authorized-by:" \
     "$(printf '%s' "$H" | jq -r '[.rule_lists[] | "\(.list):\([.rows[] | .standing + (if .reversal then "=\(.reversal.standing)" else "" end)] | join(","))"] | join(" ")')"

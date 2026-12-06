@@ -863,7 +863,7 @@ else
 fi
 tick e-plan '{"issue_type":"code"}'
 pass_round e-plan scrutiny completeness justification intent
-pass_round e-plan review pragmatic architect maintainer
+pass_round e-plan review architect maintainer
 prestart_verification e-plan
 pass_round e-plan qa tester
 printf '## Changes Made\n' | ctx add e-plan summary.md

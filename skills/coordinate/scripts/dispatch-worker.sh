@@ -163,7 +163,11 @@
 #      `--permission-mode <mode>` and
 #      `--accept-session-messages` (or `--accept-session-messages=false`), each
 #      only when the help lists that flag; one it doesn't is left off with a
-#      stderr line naming it. With no `launch` the launch is as it was.
+#      stderr line naming it. Every launch, a worker's or a coordinator's,
+#      asks for `--purpose <purpose>`: the input's `launch.purpose`
+#      (`delivery` or `evaluation`), else `delivery`. It too goes on only
+#      when the help lists it, and is otherwise left off with one stderr line
+#      naming it. With no `launch` the launch is otherwise as it was.
 #      `--profile <name>` goes on when the help lists it: the input's
 #      `launch.profile`, else `coordinator` for an entry point of coordinate
 #      and nothing for any other worker. A coordinator's prompt starts with
@@ -844,7 +848,10 @@ launch_flag() {
 # launch field, which render-brief.sh has already held to its fixed sets:
 # `--model <model>`, `--permission-mode <mode>`, and
 # `--accept-session-messages` for true or `--accept-session-messages=false`
-# for false, each only when the help lists it. The profile is launch_profile's.
+# for false, each only when the help lists it. Every launch also asks for
+# `--purpose <purpose>`, the input's launch.purpose or else `delivery`, so a
+# reader can tell a coordinated dispatch from an evaluation run; it too goes on
+# only when the help lists it. The profile is launch_profile's.
 LAUNCH_ARGS=()
 launch_flags() {
     local a d v
@@ -879,6 +886,8 @@ EOF
         true) launch_flag --accept-session-messages --accept-session-messages ;;
         false) launch_flag --accept-session-messages --accept-session-messages=false ;;
     esac
+    v=$(jq -r '.launch.purpose // "delivery" | strings' "$INPUT") || die 2 "jq failed"
+    launch_flag --purpose --purpose "$v"
     launch_profile
 }
 

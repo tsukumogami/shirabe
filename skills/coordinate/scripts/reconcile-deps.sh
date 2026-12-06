@@ -58,6 +58,10 @@ RD_DEFERRAL_CHECK=$RD_HERE/deferral-check.sh
 RD_GITHUB_REFS=$RD_HERE/github-refs.sh
 # The run's facts (scope, name, host): coord-log.sh.
 RD_COORD_LOG=$RD_HERE/coord-log.sh
+# The misbehavior findings' one reader: the plugin's scripts/misbehavior.sh
+# (read --open for the sealed report, read --owed for the handover gate and
+# close-out, through state-common.sh lib_findings_owed).
+RD_MISBEHAVIOR=$RD_HERE/../../../scripts/misbehavior.sh
 # The one reader of the record (state-read.sh): reconcile-read.sh reads
 # the record through its rs_record.
 # shellcheck source=/dev/null

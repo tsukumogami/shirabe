@@ -614,9 +614,110 @@ Then, from `skills/coordinate/scripts`, run `compute` twice on each new fixture 
 
 **Files**: `skills/coordinate/scripts/cut-capture.sh`, `skills/coordinate/scripts/cut-breakdown.jq`, `skills/coordinate/scripts/coord-log.sh` (`live-runs`), `skills/coordinate/scripts/unit-removed.sh`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/scripts/cut-capture_test.sh`, `skills/coordinate/scripts/cut-capture_engine_test.sh`, `skills/coordinate/scripts/unit-removed_test.sh`, `skills/coordinate/scripts/coord-log_test.sh`, `skills/coordinate/evals/evals.json`, `skills/coordinate/scripts/testdata/cuts/` (five new fixtures, and `cut.breakdown` added to every existing `expected.ndjson`)
 
-### Step 6: A capture never costs more than five seconds
+### Step 6: Every capture makes progress, inside a hard cap
 
-Every capture runs under one deadline in a process group of its own, sends nothing and leaves the ledger unchanged when it overruns, and retries the cut through telemetry/cut-retries until it has had three tries.
+**Goal**: Every capture call (the gate in each of its modes, and `reap`) sends a cut or counts a try toward that cut's give-up, however slow the host, and returns within a 20-second hard cap, inside koto's 30-second gate limit, whatever the transcript's size. On a normal host a pass still returns within about five seconds, and a long-running coordinator still gets every cut it can. Three tasks, each with its own checks:
+
+- **Task A, the window.** A pass computes one cut at a time, oldest first, and reads only that cut's interval of the transcript, found with a line scan before jq parses anything, instead of the whole file.
+- **Task B, the hot spot.** `cut-breakdown.jq`'s cost grows in step with the interval it reads, not faster.
+- **Task C, the deadline.** The capture runs in a process group of its own under a 20-second hard cap. A 5-second deadline decides only whether a compute after the pass's first starts; the first always starts. A cut whose compute overruns is sent nothing, leaves the ledger as it was, and is retried through `telemetry/cut-retries` until it has had three tries.
+
+Why all three. Before this step a pass computes the whole transcript, and its cost grows faster than the file does. `compute --capture close`, run offline on local transcripts, took 1.3 s at 7.5 MB, 11.8 s at 32 MB and 195 s at 100 MB, holding 610 MB. The largest transcripts belong to long-running coordinators, the sessions this work is for. A gate is killed at koto's default of 30 s, which sends nothing and is repeated on every pass. A deadline alone would make every such cut overrun and be given up, so the window and the hot spot have to land with it. Parsing alone took 0.76 s of the 32 MB run, and path resolution under 2 s of any run; the rest is the breakdown.
+
+This step changes no template state or gate, so it doesn't move `compat`. It changes `cut-capture.sh` and `cut-breakdown.jq`, so the `gate_scripts` digest changes.
+
+Amended from the DESIGN, four points:
+
+- **One cut per compute, oldest first.** The DESIGN has one capture call compute what is pending and send it. A backlog (a run's first pass after an upgrade, or after a long outage of the sender) then costs the whole file at once. Here a pass computes the pending cuts one at a time, oldest first, each over its own interval, and sends each as it's computed. It stops starting new ones when the deadline is near. The rest wait for the next pass, which is how the DESIGN already treats a cut the sender didn't run for.
+- **The window's start.** The DESIGN says the breakdown reads from the ledger's newest `cut.at` on. A time can't be found in the file without parsing it, but a boundary can, so the window starts at a boundary line, not at a time.
+- **The deadline's shape.** The DESIGN's one deadline becomes two limits. A watcher kills the capture's whole process group at a hard cap of 20 seconds, as `scripts/emit-event.sh`'s `ee_bounded` does, so a hung step can't outlast koto's gate limit. The 5-second deadline only stops computes after the pass's first from starting. Killing the pass at 5 seconds, as first built, let a slow host spend the whole deadline before the first compute (reading the ledger and scanning the transcript for boundaries) and end every pass with nothing started, so the capture never progressed. Each cut's compute has its own 3-second bound, and that bound is the overrun a retry counts. The pass's first compute always gets the full bound, so a cut too slow for the host is tried three times and given up, and the window moves on. A later compute's bound is cut short to what the deadline leaves after a second kept for the send, whose own bound is the sender's 3 seconds, and for the ledger write. A kill during a send or a ledger write isn't a try. The cut stays pending, and if the sender had already delivered it, it can be sent twice (a residual risk, stated below).
+- **A cut given up stays on the retry record.** The DESIGN drops a cut from the retries after three tries. Dropped, it would be pending again and tried forever. Its line stays at `<id> 3`, which marks it given up: it isn't computed again, and the window moves past it to the next cut.
+
+**Acceptance Criteria**:
+
+Task A, the window:
+
+- [ ] `compute` takes `--cut <n>`, with `n` a positive integer. It prints only the record whose id ends `:<n>`, or nothing when there's no such cut, and reads only the transcript lines it needs:
+  - for a compaction cut, from the line after boundary `n-1` (the file's first line when `n` is 1) through the first turn after boundary `n`;
+  - for the session-end cut (`n` = boundaries + 1), from the line after the last boundary to the end of the file.
+  The lines are cut out with a line tool before jq parses anything. A boundary line is a line holding `"compact_boundary"` that parses to an entry with `type` `system` and `subtype` `compact_boundary`, so a line that only mentions the word isn't one.
+- [ ] Equal records. For every fixture under `testdata/cuts/` with a transcript, and every `n` from 1 to the number of records it prints, `compute --cut <n>` with the fixture's `args` prints byte for byte the line of `expected.ndjson` whose id ends `:<n>`. The other fields come from outside the window:
+  - the boundary number of the cut, from counting boundary lines before the window;
+  - the state of the last `koto next` tick before the window, which a window's first idle tick needs, from parsing only the lines that a fixed-string scan for `koto next` finds before the window;
+  - for `n` = 1 only, the read-in end and the first user line, which lie in the first interval anyway.
+- [ ] `compute` without `--cut` prints what it prints today, byte for byte, on every fixture.
+- [ ] `--after` (a takeover's successor transcript) is read only up to its first turn.
+- [ ] The gate, `reap` and the stale check find the pending cuts before computing any:
+  - from the boundary lines and whether a turn follows the last one;
+  - compared with the run's ledger and retry record.
+  - Each pending cut is then computed with `--cut`, oldest first.
+  - The path pairs that `cc_pairs` resolves come from the same window.
+- [ ] Sent once still holds. A pass that sends cuts 1 and 2 of a session leaves the same ledger, and sends the same records, as one compute of both did before this step. Engine cases 1 to 19 pass with their expected records unchanged.
+
+Task B, the hot spot:
+
+- [ ] `cut-breakdown.jq` matches items to turns, and ticks to the turns that issued them, in one ordered pass, or by binary search over positions, not by scanning every item for every turn. `turns_of` builds its list without copying it on each append.
+- [ ] A timing test, `cut-capture_perf_test.sh`, generates a synthetic transcript with `testdata/cuts/gen-large.sh <MB> <boundaries>`. The generator is deterministic and writes to the test's own temporary directory, never the repository. The transcript has tool uses with results, file reads, `koto next` ticks and compaction boundaries. The test runs `compute --cut <last>` over one 16 MB interval, and then over one 32 MB interval. The second takes at most 2.6 times as long as the first, best of three runs each. The 2.6 limit leaves room for noise, and growth twice as fast as the interval fails it: the pre-step program grows about 3 to 5 times per doubling. The test runs in the pull request's checks. If it fails even once on hosted CI for a reason other than the change, the wall-time ratio is replaced, not loosened: the test then counts the breakdown's operations instead of timing them (the comparisons its matching makes over each interval, from a counter the program reports in a test-only mode) and requires the 32 MB count to be at most 2.6 times the 16 MB count, which no runner's load can move.
+- [ ] Every record the fixtures print is unchanged by the rewrite: the Task A criteria hold with and without `--cut`.
+
+Task C, the deadline:
+
+- [ ] `cmd_gate` and `cmd_reap` run their capture in a process group of its own (job control, as `ee_bounded`), under a watcher that kills the whole group at the 20-second hard cap, one constant. Each exits 0 and prints nothing when it fires, as on every other path. No process the capture started is still running after the call returns.
+- [ ] Each cut's compute runs under its own 3-second bound.
+  - When it fires, nothing is sent for that cut and the ledger is unchanged.
+  - `telemetry/cut-retries` gains one try for the cut's id, as one line `<cut id> <tries>`, the file rewritten whole with `koto context add`.
+  - The pass's first compute always starts, whatever time is left, under the full bound, and its overrun counts a try. So every pass sends a cut or counts a try toward that cut's give-up, however slow the host.
+  - A later compute's bound is cut short to what the 5-second deadline leaves after one second kept for the send, and with less than 2 seconds left it doesn't start. A later compute killed under a shortened bound gets no try; it and the cuts not started stay pending. A reap runs once, so a rule that kept 4 seconds for every compute after the first would leave a dead session's later cuts unsent.
+- [ ] A cut with `<id> 3` on the retry record isn't computed again by any pass, and the window passes over it to the next cut, so later cuts of that session are still sent. A retry line for a cut that's later sent is removed with the send's ledger write. A line that isn't `<id> <1-3>` is ignored.
+- [ ] Order within one gate pass. The caller's own capture runs first. The stale check runs after it: when the caller computed a cut, only with 2 seconds of the deadline left; when the caller computed nothing, always, so its first compute is the pass's. The stale check's time stamp is still written before it reads another run. An overrun while sending for a stale run is a try on that run's own retry record, never the caller's.
+- [ ] The deadline and the per-cut bound read `CUT_CAPTURE_DEADLINE` and `CUT_CAPTURE_BOUND`, in whole seconds. A value is used only when it's an integer up to the default, from 0 for the deadline and from 1 for the bound, so a test can shorten them and nothing can lengthen them. A deadline of 0 has passed before the pass begins. The hard cap reads no environment.
+- [ ] Large-fixture gate test, in `cut-capture_engine_test.sh` as case 20. A gate pass runs on a real koto store under the test's `HOME`, with the stub sender, over a synthetic transcript of at least 100 MB from `gen-large.sh`. The transcript has ten compaction boundaries of about 10 MB each and an empty ledger.
+  - Every assertion holds at any host speed. A pass's wall time is printed, and asserted only against the hard cap and two seconds.
+  - The first pass sends cut 1 or counts a try for it, and the ledger holds every cut that was sent.
+  - Each repeated pass sends a cut or counts a try, until every compaction cut is sent exactly once, in order, or given up; one more pass sends nothing.
+- [ ] Overrun cases, in `cut-capture_engine_test.sh`:
+  - 21. With `CUT_CAPTURE_BOUND=1`, a cut whose interval takes longer than a second to compute is sent nothing. The ledger is byte-identical, `telemetry/cut-retries` holds `<id> 1`, and no child of the capture is still running when the gate returns.
+  - 22. Three such passes leave `<id> 3`. A fourth computes nothing for that cut and sends the session's next cut.
+  - 23. A retried cut that later computes in time is sent, and its retry line is removed.
+  - 24. With `CUT_CAPTURE_DEADLINE=1`, the caller's own cut is the pass's first compute and the stale check doesn't start. With the caller's ledger full and `CUT_CAPTURE_DEADLINE=3`, the slow stale run's compute is the pass's first: it starts, overruns its full bound and counts one try.
+  - 25. `reap` on a run whose cut overruns sends nothing for that cut, writes the try to the dead run's retry record, and exits 0 with no output.
+  - 26. A compute after the pass's first, killed under a bound the deadline cut short, or not started, counts no try, and later passes send its cuts.
+  - 27. With `CUT_CAPTURE_DEADLINE=0`, each pass sends exactly the next cut, in order, until none is left.
+  - 28. With `CUT_CAPTURE_DEADLINE=0`, a cut whose compute always outlasts its bound counts one try a pass, is given up at the third, and the next pass sends the cut after it.
+  - 29. Two stale runs whose computes stall, with the caller computing nothing and `CUT_CAPTURE_DEADLINE=3`: the first stale run's compute is the pass's first and counts a try; the other isn't started past the deadline and counts none. The stale check runs each run's capture in a subshell, so whether a compute happened is carried back to it.
+  - Cases 13, 17 and 19 assert a capture's sends over repeated passes, so they hold on a host where a pass stops after its first cut.
+- [ ] `coordinate.compat.json`: this step leaves `compat` and its fingerprint list unchanged, with a new `gate_scripts` digest. `scripts/check-template-compat.sh` exits 0.
+- [ ] `scripts/check-tool-diagnostic-discards.sh` passes, with every new discard of a koto or jq diagnostic enumerated in `references/tool-diagnostic-discards.md` in a commit of its own.
+
+**Fixtures** (under `testdata/cuts/`):
+
+- `wait-ticks-across`: `wait-ticks` with a compaction boundary between two `wait` ticks. Its `expected.ndjson` counts the idle tick after the boundary as the full program does. `--cut 2` must match it, which only holds when the tick state from before the window is carried in.
+- `boundary-mention`: a transcript in which a tool result and a user line contain the text `compact_boundary`, and one real boundary. One compaction cut and its session-end cut, which shows that a line naming the word isn't taken for a boundary.
+- `gen-large.sh <MB> <boundaries>`: the generator, deterministic for its arguments. It isn't a fixture of its own and is never run with output into the repository.
+
+**Residual risks** this step accepts:
+
+- A kill during a send or a ledger write can send a cut twice, when the sender had delivered it before the kill. The window is the sender's 3-second bound inside the 2 seconds the deadline keeps for it, and the next pass sends it again. A duplicate is identifiable downstream: every sent record already carries its `cut.id` (`<session>:<n>`) as a field, and `cc_send` sends no record without a valid one, so two records with one `cut.id` are one cut sent twice.
+- An interval that alone takes more than three seconds to compute is given up after three tries. That's the DESIGN's own residual risk, now per interval, not per file.
+
+**Check**: From the repository root:
+
+```bash
+bash skills/coordinate/scripts/cut-capture_test.sh
+bash skills/coordinate/scripts/cut-capture_perf_test.sh
+bash skills/coordinate/scripts/cut-capture_engine_test.sh
+bash skills/coordinate/scripts/unit-removed_test.sh
+bash scripts/emit-event_test.sh
+bash scripts/check-template-compat.sh
+bash scripts/check-tool-diagnostic-discards.sh
+scripts/check-skill.sh --changed coordinate
+```
+
+Then, from `skills/coordinate/scripts`, run `compute` twice on each new fixture with its `args`, and compare the two outputs and `expected.ndjson` byte for byte. Do the same with `--cut <n>` for each `n`.
+
+**Dependencies**: Step 5
+
+**Files**: `skills/coordinate/scripts/cut-capture.sh`, `skills/coordinate/scripts/cut-breakdown.jq`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/scripts/cut-capture_test.sh`, `skills/coordinate/scripts/cut-capture_perf_test.sh` (new), `skills/coordinate/scripts/cut-capture_engine_test.sh`, `skills/coordinate/scripts/testdata/cuts/gen-large.sh` (new), `skills/coordinate/scripts/testdata/cuts/` (two new fixtures), `skills/coordinate/evals/evals.json`, `references/tool-diagnostic-discards.md`
 
 ### Step 7: A maintainer on another machine can read a lineage
 

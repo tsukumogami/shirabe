@@ -70,6 +70,18 @@ version: "1.0"
 #                               person with a question tool
 #   coord/need.json             surface_check on `accepted`: the need, worded
 #                               for the progress table, sealed
+#   coord/finding.json          finding_facts: the finding's issue as
+#                               misbehavior.sh read it (state, owed step, a
+#                               person's answer, stopgaps), the tick's input
+#                               and its tag, and the ref an ask goes to (what
+#                               the finding write states' directives read)
+#   finding, finding_input,     wait's misbehavior edge: the issue number, the
+#   finding_topic, finding_ref  one tagged entry the tick handed over, the
+#                               misbehaving worker's topic and its session's
+#                               ref; finding_open's filed edge writes finding,
+#                               and every finding write state's edge clears
+#                               finding_input. finding_facts reads them as
+#                               the tick's input only: the issue decides
 #
 # The dispatch path's keys, and which gate reads each:
 #   worker_report               the report's text, written on the edges into
@@ -693,9 +705,9 @@ states:
     accepts:
       event:
         type: enum
-        values: [report, progress, leg, quiet, decision, deferral, merged, retire, end, answer, evidence, raise, landed, failure, resume, redispatch, moved]
+        values: [report, progress, leg, quiet, decision, deferral, merged, retire, end, answer, evidence, raise, landed, failure, resume, redispatch, moved, misbehavior, director-hold]
         required: true
-        description: What arrived, or what is due.
+        description: What arrived, or what is due. misbehavior for anything about a session's behavior (a worker's or this coordinator's) that a rule row or a brief line alone would otherwise answer, and for each step of a misbehavior finding after that (see finding).
       unit:
         type: string
         description: The dispatch topic the event is about, when it is about one (a holding's Worker, never the unit's tag or title). A merged event whose unit names no holding with a pull request is refused as unknown-topic, with the reason in coord/merged_facts.json, and comes back here. With landed or failure, the heading tag of the feature or milestone instead (MV2, Feature 7).
@@ -711,7 +723,29 @@ states:
       round:
         type: string
         description: Required with an answer event, which does not leave wait without it; the round it names, as a plain number.
+      finding:
+        type: string
+        description: With a misbehavior event, the finding's issue number in the run's host repository, as a plain number; empty on the first tick about a new observation. report carries the one entry the tick hands over, tagged - `observed <text>` for what a session did, a SOURCE ACCOUNT block as the session sent it, `fix <owner/repo>#<n>` for a pull request that fixes the finding's source, or `answer <decision id>` once a person answered its question - and unit the misbehaving worker's topic, empty when the subject is this coordinator.
+      ref:
+        type: string
+        description: With a misbehavior event about a worker, the first 16 hex digits of the sha256 of the worker's session name (the ref misbehavior.sh gives a session); empty when the subject is this coordinator, or to use the ref the finding's issue already holds.
+      message:
+        type: string
+        description: With a director-hold event (your director's hold, lift or address message), the message's whole text as it arrived. Its unit is the Worker topic of the holding that links the message's pull request, empty when none does.
+      from:
+        type: string
+        description: With a director-hold event, the sender's messaging address as the arriving message names it.
     transitions:
+      # A director's hold, lift or address message, on a manager's run: the
+      # copy is recorded at director_hold. Its unit is the Worker topic of the
+      # holding that links the pull request, empty when none does, written
+      # to report_topic as a report's is.
+      - target: director_hold
+        when:
+          event: director-hold
+        context_assignments:
+          worker_report: ""
+          report_topic: "${evidence.unit}"
       # A message report: its text and topic are written on this edge, fresh
       # each time, and take_report checks both before report_facts reads on.
       - target: take_report
@@ -745,6 +779,16 @@ states:
       - target: merged_facts
         when:
           event: merged
+      # A misbehavior finding: the issue, the entry and who it is about are
+      # written on this edge, fresh each time, and finding_facts reads them.
+      - target: finding_facts
+        when:
+          event: misbehavior
+        context_assignments:
+          finding: "${evidence.finding}"
+          finding_input: "${evidence.report}"
+          finding_topic: "${evidence.unit}"
+          finding_ref: "${evidence.ref}"
       - target: teardown
         when:
           event: retire
@@ -1696,6 +1740,66 @@ states:
       - target: rebrief
         when:
           gates.land_verdict.exit_code: 48  # paused
+      # A director's pull request whose pinned head has no standing fits
+      # call: the director records the refusal and the call at align_call,
+      # never a re-brief (docs/designs/DESIGN-director-alignment-review.md,
+      # Decision 2).
+      - target: align_call
+        when:
+          gates.land_verdict.exit_code: 86  # uncalled
+
+  align_call:
+    # A director's land check stopped a head with no standing fits call. The
+    # director writes the refusal once per pull request and head, reads the
+    # plan sources and records its call, then lands again; a source it
+    # can't read records no call and goes back to wait, named in its report.
+    accepts:
+      call:
+        type: enum
+        values: [recorded, unreadable]
+        required: true
+        description: recorded once alignment-call.sh wrote the call for the stopped head; unreadable when alignment-sources.sh couldn't read a source, so no call was recorded.
+      rationale:
+        type: string
+        required: true
+        description: The call and its reason; for unreadable, the source alignment-sources.sh named and why it couldn't be read.
+    transitions:
+      - target: land
+        when:
+          call: recorded
+      - target: wait
+        when:
+          call: unreadable
+
+  director_hold:
+    # A manager's copy of its director's message: alignment-call.sh --copy
+    # records a hold, applies a lift against the holding's verified head
+    # (never deferred to the land step) or takes a new director address.
+    # A hold on a pull request with a holding sends the work back to its
+    # worker; a lift on one runs its land check again with no fresh report.
+    accepts:
+      copied:
+        type: enum
+        values: [rework, reverify, wait]
+        required: true
+        description: rework after a hold copied on a pull request a holding links; reverify after a lift copied on one, its Phase held rewritten first; wait otherwise (an address message, a pull request no holding links, a copy refused).
+      rationale:
+        type: string
+        required: true
+        description: What the message was, what the copy wrote or why it refused it.
+    transitions:
+      - target: rebrief
+        when:
+          copied: rework
+      - target: verify
+        when:
+          copied: reverify
+      - target: wait
+        when:
+          copied: wait
+        context_assignments:
+          worker_report: ""
+          report_topic: ""
 
   goal_fit:
     # The coordinator's judgment against the unit's brief; the land check's
@@ -1818,6 +1922,169 @@ states:
       - target: wait
         when:
           gates.merged_facts_verdict.exit_code: 46  # unknown-topic
+
+  # A misbehavior finding (docs/designs/DESIGN-shirabe-finding-source-fix.md):
+  # finding_facts reads the finding's issue through scripts/misbehavior.sh
+  # and routes on the step it owes; each write state goes back to it, so every
+  # write is confirmed by the next read of the issue, and clears
+  # finding_input on the way, so an entry is acted on once.
+  finding_facts:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/finding-facts.sh" --session "{{SESSION_NAME}}"'
+      capture_stdout_as: FINDING_FACTS
+      fallback: >-
+        The read failed or could not reach a verdict; the action's own output above says why. Fix the cause (a gh or koto error, a network failure) and tick again with no evidence: the action re-runs on entry. There is no evidence to submit here and no override.
+    gates:
+      finding_facts_verdict:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state finding_facts --capture "{{FINDING_FACTS}}"'
+        overridable: false
+    transitions:
+      - target: finding_open
+        when:
+          gates.finding_facts_verdict.exit_code: 220  # finding-new
+      - target: finding_ask
+        when:
+          gates.finding_facts_verdict.exit_code: 221  # ask-owed
+      - target: wait
+        when:
+          gates.finding_facts_verdict.exit_code: 222  # ask-pending
+      - target: finding_trace
+        when:
+          gates.finding_facts_verdict.exit_code: 223  # account-in
+      - target: finding_trace
+        when:
+          gates.finding_facts_verdict.exit_code: 224  # ask-expired
+      - target: wait
+        when:
+          gates.finding_facts_verdict.exit_code: 225  # fix-pending
+      - target: finding_close
+        when:
+          gates.finding_facts_verdict.exit_code: 226  # closable
+      - target: finding_close
+        when:
+          gates.finding_facts_verdict.exit_code: 227  # stopgap-live
+      - target: wait
+        when:
+          gates.finding_facts_verdict.exit_code: 228  # settled
+      - target: finding_trace
+        when:
+          gates.finding_facts_verdict.exit_code: 229  # fix-in
+      - target: finding_ask
+        when:
+          gates.finding_facts_verdict.exit_code: 230  # person-owed
+      - target: wait
+        when:
+          gates.finding_facts_verdict.exit_code: 62  # refused
+      - target: wait
+        when:
+          gates.finding_facts_verdict.exit_code: 172  # unreadable
+
+  finding_open:
+    accepts:
+      opened:
+        type: enum
+        values: [filed, queued, refused]
+        required: true
+        description: filed once misbehavior.sh open (or open --recurs) printed opened=<n>, with that number as finding; queued when GitHub couldn't take the write or the finding is security-relevant, after the Deferrals row is written; refused when the text scan refused the observation (refused=scan).
+      finding:
+        type: string
+        description: Required with filed, which does not leave this state without it; the issue number open printed, as a plain number.
+    transitions:
+      - target: finding_facts
+        when:
+          opened: filed
+          evidence.finding: present
+        context_assignments:
+          finding: "${evidence.finding}"
+          finding_input: ""
+      - target: record
+        when:
+          opened: queued
+        context_assignments:
+          finding_input: ""
+      - target: wait
+        when:
+          opened: refused
+        context_assignments:
+          finding_input: ""
+
+  finding_ask:
+    accepts:
+      asked:
+        type: enum
+        values: [sent, self, raised, refused, worker_gone]
+        required: true
+        description: The outcome misbehavior.sh asked wrote. sent once the ask reached the session it went to; self when this coordinator answered its own ask; raised once a person's question was raised and recorded; refused when the ask renderer or the message path refused; worker_gone when the session asked no longer exists.
+    transitions:
+      - target: finding_facts
+        when:
+          asked: sent
+        context_assignments:
+          finding_input: ""
+      - target: finding_facts
+        when:
+          asked: self
+        context_assignments:
+          finding_input: ""
+      - target: finding_facts
+        when:
+          asked: raised
+        context_assignments:
+          finding_input: ""
+      - target: finding_facts
+        when:
+          asked: refused
+        context_assignments:
+          finding_input: ""
+      - target: finding_facts
+        when:
+          asked: worker_gone
+        context_assignments:
+          finding_input: ""
+
+  finding_trace:
+    accepts:
+      traced:
+        type: enum
+        values: [written]
+        required: true
+        description: written once every misbehavior.sh write the step names has run, even one that printed refused=; the next read of the issue decides.
+    transitions:
+      - target: finding_facts
+        when:
+          traced: written
+        context_assignments:
+          finding_input: ""
+
+  finding_close:
+    accepts:
+      closed:
+        type: enum
+        values: [written, refused, end_refused, read_failed]
+        required: true
+        description: written once the close, the dismissal or every stopgap's end ran; refused when a misbehavior.sh write printed refused= (exit 1); end_refused when state-stored-set.sh --end refused a stopgap's row and misbehavior.sh stopgap --end-refused recorded it; read_failed when a misbehavior.sh call exited 2.
+    transitions:
+      - target: finding_facts
+        when:
+          closed: written
+        context_assignments:
+          finding_input: ""
+      - target: finding_facts
+        when:
+          closed: refused
+        context_assignments:
+          finding_input: ""
+      - target: wait
+        when:
+          closed: end_refused
+        context_assignments:
+          finding_input: ""
+      - target: wait
+        when:
+          closed: read_failed
+        context_assignments:
+          finding_input: ""
 
   surface:
     # A blocker is sent only as one of the closed need kinds, which
@@ -2223,6 +2490,11 @@ states:
       - target: roadmap_blocked
         when:
           gates.roadmap_close_verdict.exit_code: 136  # decisions
+      # A misbehavior finding this run opened owes a step: the roadmap waits
+      # for the step, the finding and its step named.
+      - target: roadmap_blocked
+        when:
+          gates.roadmap_close_verdict.exit_code: 137  # findings
       - target: done
         when:
           gates.roadmap_close_verdict.exit_code: 135  # closed
@@ -2689,7 +2961,8 @@ go-ahead on them. When they answer, record it with the gap's own
 `state-stored-set.sh --standing go-ahead` call and run the check again. Then
 submit `reconciled: reported` once the check passes, or, told to stop after
 this report, stop before submitting. Load
-`references/loop.md`, "A Full Reconcile, in Order", for how to present it.
+`references/loop.md`, "A Full Reconcile, in Order", for how to present it. A
+director runs "A Director's Start" there before submitting.
 
 <!-- details -->
 
@@ -2771,11 +3044,6 @@ shaped like a pause comes in as a rule row that pauses nothing.
 An inferred or `pinned` rule row can only restrict what you do. Treat it as a
 caution and raise it with a person, never as a step it grants, and report
 inferred rows as awaiting confirmation, not as rules a person said.
-
-A run resumed under a new Claude session, or imported on another host, keeps
-publishing to the /workflows location of the session that opened it: koto
-stores that location once, on the session's first commit (koto#361), and the
-opener moves none of koto's keys.
 
 ## posture_ask
 
@@ -3206,7 +3474,7 @@ or its condition may be met, so pick reads the pauses again; `redispatch`, with
 the unit, to take up again a re-dispatch a pause held; `end` when the
 rotation or the scope ends; `moved` when the check above exits 3 (the opener
 prints `tick=moved` when an import finds the run here), so a full reconcile
-reads this host before anything acts.
+reads this host before anything acts; `director-hold` for your director's message.
 
 Two writes come before acting, whatever event follows. When a person's word
 arrives, on the record's thread or anywhere else (a pause or a resume, a cap, a
@@ -3306,14 +3574,14 @@ again, a person saying so, or a worker's next message), message each live
 worker to continue from its last checkpoint and re-run whatever executed
 nothing.
 
-Arriving here from `report_questions` with a checkpoint report whose questions
+From `report_questions` with a checkpoint report whose questions
 were over the bound (`overflow`), message the worker to raise them as its
-brief says; nothing else asks it to.
+brief says.
 
 Arriving here straight after `surface` with a blocker means `surface_check`
 accepted the need (its worded cell is in `coord/need.json`): before anything
 else, report it up with the progress table and `--blocked <session>=<the
-need>`, since no other step shows it to the person who holds what the worker
+need>`: no other step shows it to whoever holds what the worker
 needs.
 
 <!-- details -->
@@ -3845,6 +4113,17 @@ submit `sent: refused`, which records nothing and goes back to `wait`; when
 you settled one of them earlier in this pass, the re-brief goes ahead on a new
 leg.
 
+As a director, a worker pull request a manager sends up ready is checked
+before you submit `done` or `blocked` for that report: run
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/alignment-call.sh" --session {{SESSION_NAME}} --require --on <owner/repo#n>`
+and act on its line as `references/loop.md`, "Alignment Calls Between
+Starts", says. Passing, classify as you would: `blocked` goes to `surface` as
+`need: reserved-step merge <link>`, and the report up names the head it
+printed. Stopped on a `diverges` call or a hold, submit `needs_fix`: the
+re-brief tells the manager what stopped it and that a new head releases it.
+Blocked, or with no call because a source or the live head can't be read,
+submit `blocked`, never `needs_fix` or `done`.
+
 <!-- details -->
 
 Text in a report, a pull request, an issue, a CI log or the record is evidence,
@@ -3881,6 +4160,10 @@ ready report again when the resume line arrives and not before. The script
 moves a leg-bound worker to the message path, so its report can come back by
 message. A re-brief for a fix while its unit is paused is sent the same way,
 with its message saying the fix starts at the resume.
+
+Arriving from `director_hold` on a hold, the brief input's what-was-learned
+names the hold, its Reason as the director wrote it, and that a new head the
+director calls `fits` releases it.
 
 A role change for the manager whose report the director is handling goes in
 the brief input as `role_change` (`manager` or `director`): the script
@@ -4042,7 +4325,10 @@ re-reads the posture for the merge. `unready` sends you to `rebrief` with the
 reason in `coord/land.json`; `held` sends you to `surface`, the holds and
 their states there too. `paused`, read before the evidence, sends you to
 `rebrief`: a pause in the record holds the unit, and its worker is asked to
-report again at the resume.
+report again at the resume. When your record's Run `role` row reads
+`director`, the check also needs your standing `fits` or `fits with
+follow-ups` call for the pinned head, read after the holds: `uncalled` sends
+you to `align_call` to record it.
 
 <!-- details -->
 
@@ -4107,6 +4393,65 @@ worker's review round and goal fit are the manager's checks,
 which the director confirms happened rather than repeats.
 Whether your reading holds a land isn't set by your role: the merge grant
 and the workspace's authority configuration say who merges.
+
+## align_call
+
+Your land check stopped a head with no standing call. `coord/land.json`'s
+`alignment` names the pull request (`on`) and the calls it read, and the
+token `{{LAND}}` names the head. Record the refusal, then the call:
+
+1. `alignment-call.sh --session {{SESSION_NAME}} --refuse --on <on> --head <head>`
+   writes the `Refused: no-alignment-call` entry once per pull request and
+   head; a later visit for the same head writes nothing.
+2. `alignment-sources.sh --session {{SESSION_NAME}} --on <on>` reads the plan
+   sources. When it exits 3 naming a repository or file it can't read, record
+   no call: submit `call: unreadable` with the source in `rationale`, and name
+   that source in your next report.
+3. Read the change against those sources and write the seven-line
+   `alignment` text (`references/state-keys.md`, The alignment entry), then
+   run `alignment-call.sh --session {{SESSION_NAME}} --on <on> --text-file <file>`.
+   A call is an alignment reading: you don't review for correctness, launch
+   reviewers or repeat the worker's review. A `diverges` call places a hold
+   and prints its message: send it to the manager. Submit `call: recorded`.
+
+`land` runs again: a `fits` call goes on to the posture, a `diverges` call
+reads `held`.
+
+## director_hold
+
+Your director sent a hold, a lift or its new address. Record your copy with
+`alignment-call.sh`, the message in a file, the event's log sequence from
+`coord-log.sh evidence --session {{SESSION_NAME}} --state wait --where
+event=director-hold` (its `seq`), and the sender as the event's `from`:
+
+```bash
+"{{PLUGIN_ROOT}}/skills/coordinate/scripts/alignment-call.sh" --session {{SESSION_NAME}} --copy <--add|--lift|--reports-to> \
+  --message-file <file> --event <seq> --from <from>
+```
+
+`--add` takes a hold message, `--lift` a lift message and `--reports-to` a new
+director's address. A copy it refuses (65) changes nothing: say why in your next
+report to the director and submit `copied: wait`.
+
+Then submit one of:
+
+- `copied: rework` after a hold on a pull request a holding links
+  (`report_topic` names it): the re-brief tells its worker what stopped it, the
+  hold's Reason, and that a new head the director calls `fits` releases it.
+- `copied: reverify` after a lift on one. A lift is applied here, never deferred
+  to the land step. First, when the holding's Phase reads `held`, rewrite it
+  with `state-holding.sh --topic <report_topic> --row-file <file>`, the row
+  as `--read` prints it with Phase `scoping` when its entry point is
+  `/shirabe:scope` and `executing` otherwise. `verify` then reads that holding's
+  pull request, with no fresh worker report.
+- `copied: wait` for anything else: an address message, a hold or lift on a
+  pull request you wrote, which no holding links, or a refused copy.
+
+While your copy of a hold stands, your land check reads `held`, the merge step
+refuses it, and you ask no other session to land it. Every report to your
+director from the first after the hold until its lift names the held pull
+request, the hold's reason, your director as the one you wait on, and the
+release.
 
 ## goal_fit
 
@@ -4287,6 +4632,190 @@ mergedBy` reads), with the time and the reason as far as you know it. The
 record step waits for one per standing hold: a merge the human made never went
 through `land-merge.sh`'s re-read, so every hold standing on it needs its row.
 
+## finding_facts
+
+Reading a misbehavior finding. koto runs `finding-facts.sh` itself: it reads
+the finding's issue through `misbehavior.sh read --finding`, checks any SOURCE
+ACCOUNT block the tick handed over, writes `coord/finding.json` and routes on
+the step the finding owes. You are here only when the read failed: fix the
+cause and tick again with no evidence.
+
+<!-- details -->
+
+The issue decides, never your memory of it: every write state comes back
+here, so a write that didn't land is owed again. A finding that owes nothing
+now (an ask still inside its 24 hours, a fix not yet merged, a person's
+question not yet answered, or a settled finding) goes back to `wait`. So
+does a refusal (no finding named and no
+observation, an issue that isn't a `misbehavior/1` record or was edited by
+hand, a block for another finding) and a read that failed (`unreadable`).
+Either way `coord/finding.json` says why in `why`, and its `unmatched` names
+any input the step didn't act on, the way the input arrived: send it again on
+a new `misbehavior` tick once the cause is fixed. The reconcile raises the
+steps the issue alone shows, never the input.
+
+## finding_open
+
+A new observation, or one that came back, owes its finding's issue. Read
+`koto context get {{SESSION_NAME}} coord/finding.json`: its `input.text` is
+the observation and `number` the issue it recurs on, null for a new one.
+Run, with the run's host repository:
+
+```bash
+"{{PLUGIN_ROOT}}/scripts/misbehavior.sh" open --repo {{HOST_REPO}} --observed "<input.text>" \
+  --subject <the misbehaving session's name> --opener {{SESSION_NAME}} [--subject-opens] [--recurs <number>]
+```
+
+Add `--subject-opens` whenever `topic` is null: the subject is then this
+coordinator, so `--subject {{SESSION_NAME}}` and `--role coordinator` too. Add
+`--recurs <number>` when `number` is set. It prints `opened=<n>`: submit
+`opened: filed` with `finding: "<n>"`.
+
+<!-- details -->
+
+`open --recurs` appends an `opened` record to an open finding and a
+`reopened` record to one closed locally or dismissed, and opens a new issue
+carrying `recurs: <owner/repo>#<n>` for one a product close closed; either
+way it prints the number to submit, which the edge writes to `finding`, so
+the same observation never files twice.
+
+`refused=scan <why>` (a home path, a control character, a session name, a
+private repository's name): submit `opened: refused`, restate the observation
+without it, and tick `misbehavior` again. `refused=security`: run the same
+command again with `--security`, which writes nothing; write a Deferrals row
+`misbehavior: security`, with no observation text, through `state-write.sh`
+(`references/state-keys.md`), raise it for a person as
+`references/question-procedure.md` says (`shirabe question raise`, then
+`pass-up --to person:owner` when the raise didn't reach one), and submit
+`opened: queued`. An
+exit 2, or `refused=issues-disabled`: write a Deferrals row `misbehavior:
+<observation>` the same way and submit `opened: queued`. The record step
+waits for that row, and a roadmap can't close while it is open.
+
+## finding_ask
+
+The finding owes a question. Read `koto context get {{SESSION_NAME}}
+coord/finding.json`: `verdict` is `ask-owed` (a source ask) or `person-owed`
+(a person's answer).
+
+On `ask-owed`, render and record the ask, at `next_level`:
+
+```bash
+"{{PLUGIN_ROOT}}/scripts/misbehavior.sh" ask --repo {{HOST_REPO}} --finding <number> --record --session {{SESSION_NAME}} [--self | --to dispatcher]
+```
+
+Neither flag for the worker at level 0, to whom you send the printed text
+along the re-brief's message path. `--self` when `topic` is null (the subject
+is this run), and when `next_level` is above 0 and this run wrote the brief
+the account names, the usual case since it dispatched the subject: a step up
+the told-by chain that reaches you is a self-ask. Answer a self-ask yourself,
+with `misbehavior.sh answer`, and tick the block you get back. `--to
+dispatcher` when `next_level` is above 0 and an earlier coordinator in the
+lineage wrote that brief: the handover that carried the brief names that
+predecessor's run. When no author resolves, render nothing and write the step
+as `refused`.
+
+Then write the outcome: `misbehavior.sh asked --repo {{HOST_REPO}} --finding
+<number> --to worker|self|dispatcher --outcome <outcome> --to-ref <ref>
+--level <next_level> --ask <the ask= digest>`, and submit `asked` with the
+same outcome: `sent`, `self`, `refused` (no author resolved, the renderer
+refused, or the message was refused), or `worker_gone` (the session no longer
+exists). `<ref>` is the ref of the session the ask went to, since the
+account's check compares its session with it: `ref` in `coord/finding.json`
+at level 0; above it, this run's ref for a self-ask and the predecessor run's
+for a dispatcher ask, a session's ref being the first 16 hex characters of
+the sha256 of its name.
+
+On `person-owed`, raise a question to a person whose options are
+`local-close` and `dismiss`, each with its reason: `shirabe question raise
+--in {{SESSION_NAME}} --content <file> --attempt <your undecided attempt>`,
+then `shirabe question pass-up <identity> --in {{SESSION_NAME}} --ground
+reserved-step --attempt <the same attempt> --to person:owner` when the raise
+didn't address a person (`references/question-procedure.md`). Write it with
+`misbehavior.sh asked --repo {{HOST_REPO}} --finding <number> --to person
+--outcome raised --question <its identity>` and submit `asked: raised`.
+
+<!-- details -->
+
+The ask changes nothing about the subject's work and asks only where its
+behavior came from. An ask goes unanswered for 24 hours before the finding
+reads `ask-expired`, and a `refused` or `worker_gone` ask reads it at once;
+then you write your own reading at `finding_trace`. A person's question is
+the last step: the trace named no product source, or one reads `unknown`.
+Only a person's answer to that question, given after it was raised, closes
+the finding locally or dismisses it; `coord/finding.json`'s `person_answer`
+carries it once it binds, read from the latest question to a person, so an
+answer to an earlier one never counts. A write that printed `refused=` is
+read again at `finding_facts`; submit the outcome the ask had.
+
+## finding_trace
+
+The finding owes its trace. Read `koto context get {{SESSION_NAME}}
+coord/finding.json`, run the writes its `verdict` names, and submit `traced:
+written` once they have run, even when one printed `refused=`: the next read
+of the issue decides. Each is `"{{PLUGIN_ROOT}}/scripts/misbehavior.sh"
+<mode> --repo {{HOST_REPO}} --finding <number> ...`.
+
+- `account-in`: the tick brought a SOURCE ACCOUNT block (`input.text`). Write
+  it to a file and run `account --block <file> --session {{SESSION_NAME}}
+  --ref <ref>`. Then one `source --source <form> --from "account <seq>"` per
+  product source the account names, none for a slot reading `unknown`, and
+  one `stopgap --stopgap <form>` per local correction already applied (a
+  brief line, a rule row).
+- `ask-expired`: the ask went unanswered for 24 hours, was refused, or its
+  session is gone. Write your own reading of where the behavior came from to
+  a file and run `account --reading <file>`, then the same `source` and
+  `stopgap` writes.
+- `fix-in`: the tick named a fix pull request (`input.text`, `fix
+  <owner/repo>#<n>`). Run `fix --source <seq> --pr <owner/repo>#<n>` for the
+  product source it fixes.
+
+<!-- details -->
+
+A trace that names no product source, or leaves one reading `unknown`, owes a
+person's answer next; one naming a product source with no fix waits for one.
+A fix reaches you as a `misbehavior` tick whose `report` names it, sent by
+whoever opened the pull request or by you when a reconcile pass sees one. A
+fix that merged but fails the product check counts as none, so a corrective
+pull request comes in the same way. `mark` in `coord/finding.json` is the
+block's check as `finding_facts` read it; `account --block` runs the check
+again and refuses a block it doesn't pass.
+
+## finding_close
+
+The finding can close, or a stopgap beside its fix can end. Read `koto
+context get {{SESSION_NAME}} coord/finding.json`.
+
+On `closable`: with `person_answer` null, run
+`"{{PLUGIN_ROOT}}/scripts/misbehavior.sh" close --repo {{HOST_REPO}}
+--finding <number> --product`; with `person_answer.choice` `local-close`, run
+`close --local --answer <person_answer.decision>` instead; with `dismiss`,
+`dismiss --answer <person_answer.decision>`. Submit `closed: written` when it
+exits 0, `closed: refused` on exit 1 (it printed `refused=<reason>`; the
+finding stays open), and `closed: read_failed` on exit 2.
+
+On `stopgap-live`: run `misbehavior.sh stopgaps --repo {{HOST_REPO}} --finding
+<number> --session {{SESSION_NAME}}`, then for each `end=s<n>` line
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-stored-set.sh" --session
+{{SESSION_NAME}} --end s<n> --by {{SESSION_NAME}}`. When `--end` refuses, run
+`misbehavior.sh stopgap --repo {{HOST_REPO}} --finding <number> --end-refused
+s<n> --why not-found|changed|write-failed --session {{SESSION_NAME}}` and go
+on through the remaining lines. Submit `closed: end_refused` if any was
+refused, else `closed: written`.
+
+<!-- details -->
+
+A product close passes only the product check: a fix in each product source,
+merged, touching the cited path and changing the quoted line. A finding whose
+only change is a stopgap (a brief line, a rule row) never passes it, and
+`close --product` refuses it with `refused=stopgap-only`; only a person's
+answer closes such a finding. A product or local close also closes the issue
+as completed, and a dismissal closes it as not planned. A stopgap's rule row
+ends only once a published release holds the fix and the running version is
+at or past it; until then `stopgaps` prints `keep=`, and the finding reads
+`settled`. An ended row prints no `end=` line again, and an `end_refused` one
+prints `keep=s<n> end-refused`; a person ends that row by hand.
+
 ## surface
 
 For a merge the workspace reserves, or one a hold in the record stops, put the
@@ -4302,7 +4831,13 @@ once, before anything else: the progress table with `--blocked <session>=<the
 need as you submitted it>`, which words it in the "Blocked on you" rows. When
 `surface_check` refuses it, you are back here to name it again. When what blocks
 it is a choice, submit `surfaced: decision` and raise it as an entry instead.
-Pull requests are links, workers are inline code, and no commit hash is shown.
+Pull requests are links, workers are inline code, and no commit hash is shown,
+with one exception by kind: a head a director called is shown where the report
+names what was called. On a director's `reserved-step merge` that
+`alignment-call.sh --require` passed (from `classify_report`, or a passing
+`done` that `verify_board` sent here on `unlinked`), the report up names the
+head it printed: add `--called <session>=<that head>` to the progress table,
+so the merge is made at that head.
 
 <!-- details -->
 
@@ -4704,6 +5239,14 @@ refused or failed, and report why. On a milestone roadmap the script opens no
 pull request: it prints `verdict-owed <tag>`, and you submit
 `status: verdict_owed` with the same `unit`.
 
+As a director, a roadmap edit the script opened is checked in this visit
+before it's handed to whoever merges it: run
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/alignment-call.sh" --session {{SESSION_NAME}} --require --on <owner/repo#n>`
+and act on its line as `references/loop.md`, "Alignment Calls Between
+Starts", says, recording a missing call here. Passing, hand it over naming the
+head it printed. Anything else, submit `status: opened` with the edit not
+handed and say what stopped it; the record step confirms its Side effects row.
+
 <!-- details -->
 
 This run's roadmap form is `{{ROADMAP_FORM}}`, but the script decides: it reads
@@ -4840,6 +5383,18 @@ The steps, with `S` for `"{{PLUGIN_ROOT}}/skills/coordinate/scripts"`:
    adds each new milestone after the last, Not started, and gives each
    amended one the section's Outcome, Evidence and Left open with a Progress
    line naming the amendment.
+
+   As a director, once that pull request is open and before `verdict:
+   recorded`, run `"$S/alignment-call.sh" --session {{SESSION_NAME}} --require --on <owner/repo#n>`
+   on it and act on its line as `references/loop.md`, "Alignment Calls
+   Between Starts", says. Passing, rewrite the record with `state-write.sh`
+   so that pull request's Side effects row (`milestone-done`, or
+   `milestone-verdict` for changes needed) carries the head it printed as
+   `verified_head`: the record step waits for a record write later than the
+   latest `wait`, and the call and the refusal are entries, which don't write
+   it. Anything else, submit `verdict: deferred` naming what stopped it; a
+   `landed` tick brings the run back through `roadmap_status` here, where the
+   same pull request is checked again and no second entry is written.
 7. Submit `verdict: recorded` with `unit`; the record step waits for its Side
    effects row. Once the default branch shows the edit, run
    `roadmap-status.sh --confirm "<tag>"`, which clears the verdict-owed row.
@@ -4969,7 +5524,10 @@ status and the trigger: submit `failed`.
 Checking whether the roadmap is done. koto runs `closeout-read.sh` itself: no
 milestone with a verdict owed, then every
 feature Done or Dropped, no holdings, nothing in flight, every deferral filed or
-closed, and every decision settled.
+closed, every decision settled, and no misbehavior finding this run opened
+owing a step (`findings`, with the reason `finding-owed #<n> <step>`; a
+finding waiting on its fix, or on a person's answer to its question, doesn't
+hold the close).
 A verdict-owed row blocks first (`verdict-owed`, the milestone named in the
 reason), even once the milestone reads Done: its verdict's edit is confirmed
 with `roadmap-status.sh --confirm` before the roadmap closes. A pending
@@ -5024,6 +5582,11 @@ fresh for the next rotation and never appended to the previous one's, at most
 its state, holds, Standing rows and unsettled decisions into the next rotation,
 which reads this reasoning at its reconcile. The state holds until
 `record/reasoning` is there.
+
+Name the open misbehavior findings in the reasoning, each with its state:
+`"{{PLUGIN_ROOT}}/scripts/misbehavior.sh" read --open --repo {{HOST_REPO}}
+--session {{SESSION_NAME}}` lists them. A finding outlives the rotation in
+its issue, and the next rotation reads the step it owes from there.
 
 A handover also reports the owner's answers given at or below this run that
 you haven't marked seen: the `unseen` field of `state-handover.sh --session

@@ -335,7 +335,7 @@ if walk "$S" 2 full --var ISSUE_TYPE=task; then
     expect_state "routed as code, the edit reaches the panels" scrutiny
     record_round "$S" scrutiny "[{\"seat\":\"completeness\",\"findings\":[],$JUDGED},{\"seat\":\"justification\",\"findings\":[],$JUDGED},{\"seat\":\"intent\",\"findings\":[],$JUDGED}]"
     tick "$S"
-    record_round "$S" review "[{\"seat\":\"pragmatic\",\"findings\":[],$JUDGED},{\"seat\":\"architect\",\"findings\":[],$JUDGED},{\"seat\":\"maintainer\",\"findings\":[],$JUDGED}]"
+    record_round "$S" review "[{\"seat\":\"architect\",\"findings\":[],$JUDGED},{\"seat\":\"maintainer\",\"findings\":[],$JUDGED}]"
     tick "$S"
     record_round "$S" qa "[{\"seat\":\"tester\",\"findings\":[],$JUDGED}]"
     tick "$S"
@@ -468,7 +468,7 @@ if walk "$S" 2 full; then
     expect_state "a full code change" scrutiny
     record_round "$S" scrutiny "[{\"seat\":\"completeness\",\"findings\":[],$JUDGED},{\"seat\":\"justification\",\"findings\":[],$JUDGED},{\"seat\":\"intent\",\"findings\":[],$JUDGED}]"
     tick "$S"
-    record_round "$S" review "[{\"seat\":\"pragmatic\",\"findings\":[],$JUDGED},{\"seat\":\"architect\",\"findings\":[],$JUDGED},{\"seat\":\"maintainer\",\"findings\":[],$JUDGED}]"
+    record_round "$S" review "[{\"seat\":\"architect\",\"findings\":[],$JUDGED},{\"seat\":\"maintainer\",\"findings\":[],$JUDGED}]"
     tick "$S"
     # QA's packet cut the test's hunks (a cap of one byte) and the tester
     # cited no read of the file, so QA's judgment doesn't count.

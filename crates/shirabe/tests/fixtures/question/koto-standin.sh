@@ -5,7 +5,7 @@
 # the records a case needs without a koto store.
 #
 # Files a test may write under $KOTO_STANDIN (all optional):
-#   version            the version `koto version` reports (default 0.42.0)
+#   version            the version `koto version` reports (default 0.48.0, the minimum)
 #   fail               one line per call prefix that fails, e.g.
 #                      "decisions content write", optionally followed by
 #                      "|<code>|<error>" and "|<field>"; a matching call
@@ -33,6 +33,10 @@
 #   open-person.json   the JSON `decisions open --person owner` prints
 #   open-at.json       the JSON `decisions open --at <x>` prints
 #   open-at/<x>        the same for one position, ahead of open-at.json
+#   open-fleet.json    the JSON the combined read `decisions open --person
+#                      owner --at <x> --format v1` prints (default: no
+#                      items, no unread parts)
+#   open-fleet/<x>     the same for one position, ahead of open-fleet.json
 #   history/<key>      the JSON `decisions history <identity>` prints
 #   content/<key>      the bytes `decisions content read <identity>` prints
 #   answer.json        the JSON `decisions answer` (not a withdrawal) prints
@@ -198,7 +202,7 @@ next_id() {
 
 case "${1:-} ${2:-}" in
     "version "*)
-        printf 'koto %s (standin)\n' "$(cat "$D/version" 2>/dev/null || echo 0.42.0)"
+        printf 'koto %s (standin)\n' "$(cat "$D/version" 2>/dev/null || echo 0.48.0)"
         ;;
     "session origin")
         if [ -f "$D/origin/$3" ]; then cat "$D/origin/$3"
@@ -291,6 +295,12 @@ case "${1:-} ${2:-}" in
         printf '{"v":1,"id":"%s","session":"%s","prompt_header":"%s"}\n' "$4" "$3" "$(header_of "sid-$3/$4")"
         ;;
     "decisions open")
+        # The combined read: --person, --at and --format v1 together.
+        if [ "$3" = --person ] && [ "${5:-}" = --at ]; then
+            cat "$D/open-fleet/$6" 2>/dev/null || cat "$D/open-fleet.json" 2>/dev/null \
+                || echo '{"v":1,"items":[],"unread":[]}'
+            exit 0
+        fi
         case "$3" in
             --person) cat "$D/open-person.json" 2>/dev/null || echo '{"v":1,"person":"owner","questions":[]}' ;;
             --at) cat "$D/open-at/$4" 2>/dev/null || cat "$D/open-at.json" 2>/dev/null || printf '{"v":1,"at":"%s","questions":[]}\n' "$4" ;;
