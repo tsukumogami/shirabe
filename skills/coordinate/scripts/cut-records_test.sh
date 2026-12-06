@@ -75,7 +75,7 @@ block flatten jq >"$T/flatten.jq"
 # today. cut.role is the fifth, and the read-in query does group by it,
 # with records that lack it under `none`.
 for f in cut.started_at cut.wall_s cut.ticks cut.turns; do
-    if cat "$T"/*.jq.fields | grep -qx "$f"; then bad "no query reads $f, which no step sends"
+    if grep -qx "$f" "$T"/*.jq.fields; then bad "no query reads $f, which no step sends"
     else ok "no query reads $f, which no step sends"; fi
 done
 
