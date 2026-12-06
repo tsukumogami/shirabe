@@ -8,7 +8,7 @@
 #   cut-capture.sh compute --transcript <file> --events <file>
 #                  --capture <loop|takeover|close|reap|stale> [--session <id>]
 #                  [--after <file>] [--successor <id>] [--lineage <id>]
-#                  [--workspace <file>] [--home <dir>] [--tmpdir <dir>]
+#                  [--workspace <file>] [--home <dir>] [--tmpdir <dir>] [--cut <n>]
 #   cut-capture.sh compute --no-transcript --events <file> --capture <reap|stale>
 #                  --session <id> [--ledger <file>] [--lineage <id>]
 #   cut-capture.sh repos --from <dir>
@@ -31,10 +31,19 @@
 # input can't be read. --capture reap and stale print the session-end cut as
 # a crash (cause crash, form end).
 #
+# --cut <n> (a positive integer) prints cut n's record alone, or nothing when
+# the transcript has no such finished cut, reading only that cut's window:
+# the lines after boundary n - 1 up to the first turn after boundary n, or,
+# for the session-end cut, after the last boundary to the end, plus the few
+# earlier lines the window's results and its first tick depend on. Its
+# record is byte for byte the one compute prints for that cut without
+# --cut. --after is read only up to its first turn, with or without it.
+#
 # --no-transcript is the crash of a session whose transcript is gone: one
 # record from the events file and --ledger (the run's telemetry/cuts-sent
 # text) alone, cut-breakdown.jq's transcript-less crash. It needs --session
-# and a --capture of reap or stale, and refuses --transcript (exit 64).
+# and a --capture of reap or stale, and refuses --transcript and --cut (exit
+# 64).
 # --ledger is read only with it.
 #
 # The item labels need to know where each file tool's path lands, which jq
@@ -90,19 +99,44 @@
 #   2. The caller's transcript is the one `<id>.jsonl` under
 #      $HOME/.claude/projects (directly or one directory down). None, no
 #      gate.
-#   3. compute runs with --capture loop over it and the run's koto state
-#      file, with `repos --from "$PWD"` as its workspace. Each cut whose id isn't on the run's `telemetry/cuts-sent`
-#      ledger is sent with emit-event.sh --status; a cut the sender didn't
-#      run for (the off switch, no sender, the date gate) stays pending.
-#   4. When at least one was sent, the ledger is rewritten whole, one line
-#      per sent cut: `<cut id> <cut.at>`, with `koto context add
-#      --from-file`. A crash's line is `<cut id> <cut.at> crash`, and a crash
-#      whose session already has such a line isn't sent, whatever its id, so
-#      a session gets one crash. A line is matched on its first field alone,
-#      so a crash line reads as sent like any other.
+#   3. The pending cuts are found before any is computed: the boundaries,
+#      from the lines holding one, give cut ids `<session>:1` up to one per
+#      boundary (plus the session-end cut for every capture but loop), and a
+#      cut is pending unless its id is on the run's `telemetry/cuts-sent`
+#      ledger or given up in its `telemetry/cut-retries` record. Each is
+#      computed oldest first, as compute --cut computes it, over the run's
+#      koto state file with `repos --from "$PWD"` as its workspace, and sent
+#      at once with emit-event.sh --status; a cut the sender didn't run for
+#      (the off switch, no sender, the date gate) stays pending.
+#   4. After each send the ledger is rewritten whole, one line per sent cut:
+#      `<cut id> <cut.at>`, with `koto context add --from-file`. A crash's
+#      line is `<cut id> <cut.at> crash`, and a crash whose session already
+#      has such a line isn't sent, whatever its id, so a session gets one
+#      crash. A line is matched on its first field alone, so a crash line
+#      reads as sent like any other.
 #
-# The loop capture also runs the stale-run check, after step 1 passes and
-# whether or not the caller has anything to send. It runs at most once every
+# Every pass sends a cut or counts a try toward that cut's give-up, however
+# slow the host. The pass's first compute always starts, whatever time is
+# left, under the full bound of 3 seconds. Each later compute starts only
+# while the pass's deadline of 5 seconds leaves 2 seconds, its bound cut
+# short to what the deadline leaves after a second kept for the send. Each
+# compute runs in a process group of its own. The whole pass is killed at a
+# hard cap of 20 seconds, well inside koto's 30-second gate limit, so a
+# hung step can't get the gate killed. A compute that overruns the full
+# bound adds a try to the retry record of the run the cut is for
+# (`<cut id> <tries>` lines, rewritten whole; a line that isn't an id and a
+# count of 1 to 3 is ignored, as if absent) and ends that run's capture for
+# the pass, so a session's cuts go out in order; a later compute killed
+# under a shortened bound adds no try and stays pending. At 3 tries the cut
+# is given up, never computed again, and later cuts go on without it. A
+# cut's retry line is removed with the ledger write that records its send.
+# CUT_CAPTURE_DEADLINE and CUT_CAPTURE_BOUND can only shorten the two
+# limits: an integer from 0 up to 5, and from 1 up to 3, else ignored.
+#
+# The loop capture also runs the stale-run check, after the caller's own
+# cuts, whether or not the caller had anything to send, and only when the
+# caller computed nothing or 2 seconds of the deadline are left (else not,
+# and unstamped, so the next pass runs it). It runs at most once every
 # 600 seconds per run: the caller's run keeps the time of its last check in
 # telemetry/stale-check, written before any other run is read (a value that
 # isn't an integer counts as absent). Its scope is the directory holding the
@@ -140,13 +174,28 @@ LEDGER_KEY=telemetry/cuts-sent
 STALE_KEY=telemetry/stale-check
 STALE_EVERY=600
 STALE_AFTER=6000
+RETRY_KEY=telemetry/cut-retries
+# The capture's limits, in seconds: the deadline after which a pass starts
+# no compute but its first, one cut's compute, and the hard cap at which the
+# whole pass is killed. koto kills a gate at 30 seconds, so the cap ends a
+# pass well inside that. A cut whose compute overran three times is given
+# up. The environment can only shorten the deadline and the bound, never
+# lengthen them; a deadline of 0 has passed before the pass begins.
+CC_DEADLINE=5
+CC_BOUND=3
+CC_CAP=20
+CC_GIVE_UP=3
+case ${CUT_CAPTURE_DEADLINE:-} in [0-5]) CC_DEADLINE=$CUT_CAPTURE_DEADLINE ;; esac
+case ${CUT_CAPTURE_BOUND:-} in [1-3]) CC_BOUND=$CUT_CAPTURE_BOUND ;; esac
+CC_T0=""
+CC_COMPUTED=0
 
 RE_CLAUDE_ID='^[0-9a-f][0-9a-f-]{7,63}$'
 RE_KOTO_SESSION='^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'
 RE_ID='^[A-Za-z0-9._:-]{1,128}$'
 
 usage() {
-    echo "usage: cut-capture.sh compute --transcript <file> --events <file> --capture <loop|takeover|close|reap|stale> [--session <id>] [--after <file>] [--successor <id>] [--lineage <id>] [--workspace <file>] [--home <dir>] [--tmpdir <dir>]" >&2
+    echo "usage: cut-capture.sh compute --transcript <file> --events <file> --capture <loop|takeover|close|reap|stale> [--session <id>] [--after <file>] [--successor <id>] [--lineage <id>] [--workspace <file>] [--home <dir>] [--tmpdir <dir>] [--cut <n>]" >&2
     echo "       cut-capture.sh compute --no-transcript --events <file> --capture <reap|stale> --session <id> [--ledger <file>] [--lineage <id>]" >&2
     echo "       cut-capture.sh repos --from <dir>" >&2
     echo "       cut-capture.sh gate --session <koto session> [--capture <loop|takeover|close>]" >&2
@@ -164,7 +213,16 @@ FILE_TOOLS='["Read","Write","Edit","MultiEdit","NotebookEdit","Grep","Glob"]'
 # nothing and fails. Only a part that is a link costs a `cd -P`: a real
 # directory under a physical path is already physical.
 cc_resolve() {
+    cc_resolve_to "$@" || return
+    printf '%s' "$CC_R"
+}
+
+# cc_resolve_to: as cc_resolve, the result left in CC_R instead of printed,
+# so a caller resolving many paths forks no subshell for each.
+CC_R=""
+cc_resolve_to() {
     local p=$1 n=${2:-0} cur=/ live=1 i=0 cnt part next tgt
+    CC_R=""
     local -a raw parts
     case "$p" in /*) ;; *) return 1 ;; esac
     IFS=/ read -r -a raw <<EOF
@@ -191,7 +249,7 @@ EOF
                 case "$tgt" in *$'\n'* | *$'\t'*) tgt="" ;; esac
                 if [ -n "$tgt" ]; then
                     case "$tgt" in /*) ;; *) tgt=$cur/$tgt ;; esac
-                    cc_resolve "$tgt" $((n + 1))
+                    cc_resolve_to "$tgt" $((n + 1))
                     return
                 fi
             fi
@@ -209,7 +267,7 @@ EOF
             live=0
         fi
     done
-    printf '%s' "$cur"
+    CC_R=$cur
 }
 
 # cc_dir <dir>: the directory resolved physically, or nothing when it isn't
@@ -237,7 +295,9 @@ cc_clones() {
 # holding a control character is left out, so every line splits cleanly.
 cc_pairs() {
     local cwd path abs r
-    jq -r -n --rawfile t "$1" --argjson ft "$FILE_TOOLS" '
+    # Only a line holding a tool call can hold a pair, and every such line
+    # holds the quoted string "tool_use", so the rest is never parsed.
+    grep -F '"tool_use"' "$1" 2>/dev/null | jq -r -n --rawfile t /dev/stdin --argjson ft "$FILE_TOOLS" '
         [$t | split("\n")[] | select(length > 0) | (fromjson? // empty)
          | select(type == "object" and .type == "assistant" and (.isSidechain // false) != true)
          | (if (.cwd | type) == "string" then .cwd else "" end) as $c
@@ -260,43 +320,198 @@ cc_pairs() {
             *) case "$cwd" in /*) abs=$cwd/$path ;; *) abs="" ;; esac ;;
         esac
         r=""
-        [ -z "$abs" ] || r=$(cc_resolve "$abs") || r=""
+        if [ -n "$abs" ] && cc_resolve_to "$abs"; then r=$CC_R; fi
         printf '%s\t%s\t%s\n' "$cwd" "$path" "$r"
     done
 }
 
+# CC_INPUT: the jq that builds cut-breakdown.jq's input from cc_compute's
+# --rawfile and --arg values. It runs in the program's own jq, ahead of the
+# program, so the transcript is parsed once and never written out and read
+# back between two jq runs.
+CC_INPUT='{
+    transcript: [$in_t | split("\n")[] | select(length > 0) | (fromjson? // empty)],
+    events: [$in_e | split("\n")[] | select(length > 0) | (fromjson? // empty)],
+    after: [$in_a | split("\n")[] | select(length > 0) | (fromjson? // empty)],
+    pre: [$in_pre | split("\n")[] | select(length > 0) | (fromjson? // empty)],
+    capture: $in_cap, session: $in_s, rules: $in_r, successor: $in_succ, lineage: $in_lin,
+    no_transcript: ($in_nt == "1"), ledger: $in_l, win: $in_win,
+    workspace: $in_w, resolved: $in_p, home: $in_home, tmpdir: $in_tmp}'
+
+# cc_turn_after <file> <line>: the number of the first line after <line>
+# that is a turn (an assistant entry with usage and a message id, not a
+# sidechain's); nothing when none is. It reads only up to that line.
+cc_turn_after() {
+    # A jq whose program runs over several lines takes its stderr redirect on
+    # the line that names it, here and below: the discards scan judges a call
+    # on the line holding the redirect and doesn't see a later one.
+    tail -n "+$(($2 + 1))" "$1" 2>/dev/null | jq -R -n -r --argjson b "$2" 2>/dev/null '
+        first(foreach inputs as $l (0; . + 1; [., $l])
+          | select(.[1] | (fromjson? // null)
+                   | type == "object" and .type == "assistant" and (.isSidechain // false) != true
+                     and (.message.usage | type) == "object" and (.message.id | type) == "string")
+          | .[0] + $b) // empty'
+}
+
+# cc_after_head <file>: the successor's transcript up to its first turn, all
+# that a handover reads of it; nothing when it has no turn.
+cc_after_head() {
+    local n
+    [ -n "$1" ] || return 0
+    n=$(cc_turn_after "$1" 0)
+    [ -n "$n" ] || return 0
+    head -n "$n" "$1"
+}
+
 # cc_compute <transcript> <events> <capture> <session> <workspace> <home>
-# <tmpdir> [<after> <successor> <lineage> <no transcript: 1> <ledger>]: the
-# NDJSON records.
+# <tmpdir> [<after> <successor> <lineage> <no transcript: 1> <ledger> <win>
+# <pre>]: the NDJSON records. <win> is cut-breakdown.jq's win object, as
+# JSON, when <transcript> is one cut's window, and <pre> the entries from
+# before it (cc_cut).
 cc_compute() {
     local t=$1 e=$2 cap=$3 sess=$4 ws=$5 home tmp after=${8:-} succ=${9:-} lin=${10:-} nt=${11:-} led=${12:-}
+    local win=${13:-null} pre=${14:-}
     [ -r "$t" ] || return 2
     [ -r "$e" ] || return 2
     [ -z "$ws" ] || [ -r "$ws" ] || return 2
     [ -z "$after" ] || [ -r "$after" ] || return 2
     [ -z "$led" ] || [ -r "$led" ] || return 2
+    [ -z "$pre" ] || [ -r "$pre" ] || return 2
     home=$(cc_dir "$6")
     tmp=$(cc_dir "$7")
-    jq -n -c --rawfile t "$t" --rawfile e "$e" --rawfile r "$CLASSES_TSV" --arg cap "$cap" --arg s "$sess" \
-        --rawfile w <(cc_clones "$ws") --rawfile p <(cc_pairs "$t" "$home") \
-        --rawfile a "${after:-/dev/null}" --arg succ "$succ" --arg lin "$lin" \
-        --arg nt "$nt" --rawfile l "${led:-/dev/null}" \
-        --arg home "$home" --arg tmp "$tmp" '{
-        transcript: [$t | split("\n")[] | select(length > 0) | (fromjson? // empty)],
-        events: [$e | split("\n")[] | select(length > 0) | (fromjson? // empty)],
-        after: [$a | split("\n")[] | select(length > 0) | (fromjson? // empty)],
-        capture: $cap, session: $s, rules: $r, successor: $succ, lineage: $lin,
-        no_transcript: ($nt == "1"), ledger: $l,
-        workspace: $w, resolved: $p, home: $home, tmpdir: $tmp}' \
-        | jq -c -S -f "$PROG_JQ"
+    jq -n -c -S --rawfile in_t "$t" --rawfile in_e "$e" --rawfile in_r "$CLASSES_TSV" \
+        --arg in_cap "$cap" --arg in_s "$sess" \
+        --rawfile in_w <(cc_clones "$ws") --rawfile in_p <(cat ${pre:+"$pre"} "$t" | cc_pairs /dev/stdin "$home") \
+        --rawfile in_a <(cc_after_head "$after") --arg in_succ "$succ" --arg in_lin "$lin" \
+        --arg in_nt "$nt" --rawfile in_l "${led:-/dev/null}" \
+        --argjson in_win "$win" --rawfile in_pre "${pre:-/dev/null}" \
+        --arg in_home "$home" --arg in_tmp "$tmp" \
+        -f <(printf '%s\n| ' "$CC_INPUT"; cat "$PROG_JQ")
+}
+
+# cc_bounds <transcript> <events>: the line numbers of the boundaries the
+# whole breakdown counts, one per line. Every boundary line holds the quoted
+# string "compact_boundary", so only those lines are parsed; a line merely
+# mentioning it holds it escaped, and the parse drops any other.
+cc_bounds() {
+    grep -n -F '"compact_boundary"' "$1" 2>/dev/null \
+        | jq -R -n -c --rawfile e "$2" 2>/dev/null '{mode: "bounds",
+            events: [$e | split("\n")[] | select(length > 0) | (fromjson? // empty)],
+            lines: [inputs | capture("^(?<n>[0-9]+):(?<j>.*)$")
+                    | {n: (.n | tonumber), e: (.j | fromjson? // null)}]}' \
+        | jq -r -f "$PROG_JQ"
+}
+
+# cc_pre <transcript> <window start> <window file> <events> <scratch dir>:
+# the lines before the window that its breakdown reads, in file order: the
+# calls whose results the window holds (found by their ids, which a result
+# names in tool_use_id and a call in id), and the call and result of the
+# last koto next tick before it (the calls found by a scan for the literal
+# command, their results by their ids). The tick's result is looked for among
+# the last 50 lines naming a tick's id that carry a tool_use_id key.
+cc_pre() {
+    local t=$1 s=$2 w=$3 e=$4 d=$5 wf rid uline n tab=$'\t'
+    [ "$s" -gt 1 ] || return 0
+    : >"$d/pre.n"
+    # Result ids come only from lines holding a result, and calls only from
+    # lines holding one: other entries (a data-flow record, say) list
+    # earlier tool ids by the hundred, and taking those would pull most of
+    # the file into the window. Every id taken is still one a result names.
+    grep -F '"tool_result"' "$w" 2>/dev/null | grep -o -E '"tool_use_id" *: *"[^"]*"' \
+        | sed -E 's/.*"([^"]*)"$/\1/' | sort -u >"$d/rids"
+    grep -o -E '"id" *: *"[^"]*"' "$w" 2>/dev/null | sed -E 's/.*"([^"]*)"$/\1/' | sort -u >"$d/wids"
+    # The result ids no window line names. grep, not comm: comm is neither a
+    # POSIX utility the suites' PATH carries nor a tool requires.tsv declares.
+    grep -v -x -F -f "$d/wids" "$d/rids" >"$d/mids"
+    if [ -s "$d/mids" ]; then
+        head -n "$((s - 1))" "$t" | grep -n -F -f "$d/mids" | grep -F '"tool_use"' >>"$d/pre.n"
+    fi
+    wf=$(jq -R -n -r 'first(inputs | select(length > 0) | (fromjson? // empty)) | .workflow // "" | strings' 2>/dev/null \
+        "$e") || wf=""
+    if [ -n "$wf" ]; then
+        head -n "$((s - 1))" "$t" | grep -n -F 'koto next' \
+            | jq -R -r --arg wf "$wf" 2>/dev/null '($wf | gsub("\\."; "\\.")) as $re
+                | capture("^(?<n>[0-9]+):(?<j>.*)$") as $c
+                | ($c.j | fromjson? // null)
+                | select(type == "object" and .type == "assistant" and (.isSidechain // false) != true)
+                | (.message.content | if type == "array" then .[] else empty end)
+                | select(type == "object" and .type == "tool_use" and (.id | type) == "string"
+                         and (.input.command | type) == "string"
+                         and (.input.command | test("(^|[ ;&|(])koto next " + $re + "( |$)")))
+                | "\(.id)\t\($c.n)"' >"$d/kids"
+        if [ -s "$d/kids" ]; then
+            cut -f 1 "$d/kids" >"$d/kpat"
+            rid=$(head -n "$((s - 1))" "$t" | grep -n -F -f "$d/kpat" | grep -F '"tool_use_id"' | tail -n 50 \
+                | jq -R -r -n --rawfile k "$d/kpat" 2>/dev/null '($k | split("\n") | map(select(length > 0))) as $ids
+                    | [inputs | capture("^(?<n>[0-9]+):(?<j>.*)$") as $c
+                       | ($c.j | fromjson? // null)
+                       | select(type == "object" and .type == "user" and (.isSidechain // false) != true)
+                       | (.message.content | if type == "array" then .[] else empty end)
+                       | select(type == "object" and .type == "tool_result")
+                       | .tool_use_id as $u | select(any($ids[]; . == $u))
+                       | "\($c.n)\t\($u)"] | last // empty') || rid=""
+            if [ -n "$rid" ]; then
+                uline=$(awk -F '\t' -v id="${rid#*"$tab"}" '$1 == id { n = $2 } END { if (n) print n }' "$d/kids")
+                for n in ${uline:+"$uline"} "${rid%%"$tab"*}"; do
+                    printf '%s:' "$n" >>"$d/pre.n"
+                    sed -n "${n}p;${n}q" "$t" >>"$d/pre.n"
+                done
+            fi
+        fi
+    fi
+    sort -t : -k 1,1n -u "$d/pre.n" | cut -d : -f 2-
+}
+
+# cc_cut <transcript> <events> <n> <bounds file> <scratch dir> <capture>
+# <session> <workspace> <home> <tmpdir> <after> <successor> <lineage>: the
+# record of the session's cut n, or nothing, read from that cut's window
+# alone. Cut n of a session with k boundaries is a compaction cut when n is
+# at most k, its window the lines after boundary n - 1 up to the first turn
+# after boundary n (none, the cut isn't finished); n = k + 1 is the
+# session-end cut, its window the lines after boundary k to the end. The
+# window's record is byte for byte the one the whole transcript gives.
+cc_cut() {
+    local t=$1 e=$2 n=$3 bf=$4 d=$5 cap=$6 sess=$7 ws=$8 home=$9 tmp=${10} after=${11} succ=${12} lin=${13}
+    local k b lo=0 end="" kind s fu=true win
+    k=$(wc -l <"$bf" | tr -d ' ')
+    if [ "$n" -le "$k" ]; then
+        b=$(sed -n "${n}p" "$bf")
+        [ "$n" = 1 ] || lo=$(sed -n "$((n - 1))p" "$bf")
+        end=$(cc_turn_after "$t" "$b")
+        [ -n "$end" ] || return 0
+        kind=compaction
+    elif [ "$n" = $((k + 1)) ]; then
+        [ "$k" = 0 ] || lo=$(sed -n "${k}p" "$bf")
+        kind=end
+    else
+        return 0
+    fi
+    s=$((lo + 1))
+    if [ -n "$end" ]; then
+        sed -n "${s},${end}p;${end}q" "$t" >"$d/win" || return 2
+    else
+        tail -n "+$s" "$t" >"$d/win" || return 2
+    fi
+    # The file's first user line is in the window when no line before it is
+    # one.
+    if [ "$s" -gt 1 ] && [ -n "$(head -n "$((s - 1))" "$t" | jq -R -n 2>/dev/null 'first(inputs | (fromjson? // null)
+            | select(type == "object" and .type == "user" and (.isSidechain // false) != true
+                     and (.message.content | type) == "string")) | true')" ]; then
+        fu=false
+    fi
+    cc_pre "$t" "$s" "$d/win" "$e" "$d" >"$d/pre" || return 2
+    win=$(jq -n -c --argjson b "$((n - 1))" --arg k "$kind" --argjson f "$fu" \
+        '{base: $b, kind: $k, first_user: $f}') || return 2
+    cc_compute "$d/win" "$e" "$cap" "$sess" "$ws" "$home" "$tmp" "$after" "$succ" "$lin" "" "" "$win" "$d/pre"
 }
 
 cmd_compute() {
-    local t="" e="" cap="" sess="" ws="" home=${HOME:-} tmp=${TMPDIR:-/tmp} after="" succ="" lin="" nt="" led=""
+    local t="" e="" cap="" sess="" ws="" home=${HOME:-} tmp=${TMPDIR:-/tmp} after="" succ="" lin="" nt="" led="" cut="" d rc
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --transcript) [ "$#" -ge 2 ] || usage; t=$2; shift ;;
             --no-transcript) nt=1 ;;
+            --cut) [ "$#" -ge 2 ] && [ -n "$2" ] || usage; cut=$2; shift ;;
             --ledger) [ "$#" -ge 2 ] || usage; led=$2; shift ;;
             --after) [ "$#" -ge 2 ] || usage; after=$2; shift ;;
             --successor) [ "$#" -ge 2 ] || usage; succ=$2; shift ;;
@@ -312,11 +527,12 @@ cmd_compute() {
         shift
     done
     [ -n "$e" ] || usage
+    [ -z "$cut" ] || [[ "$cut" =~ ^[1-9][0-9]{0,8}$ ]] || usage
     case "$cap" in loop | takeover | close | reap | stale) ;; *) usage ;; esac
     if [ "$nt" = 1 ]; then
         # The transcript-less crash: a dead session's, named, with no
-        # transcript to read.
-        [ -z "$t" ] || usage
+        # transcript to read, and so no window.
+        [ -z "$t" ] && [ -z "$cut" ] || usage
         case "$cap" in reap | stale) ;; *) usage ;; esac
         [[ "$sess" =~ $RE_ID ]] || usage
         [[ "$lin" =~ $RE_CLAUDE_ID ]] || lin=""
@@ -336,6 +552,17 @@ cmd_compute() {
     # the successor's own first turn, or the event log's header, names it.
     [[ "$succ" =~ $RE_CLAUDE_ID ]] || succ=""
     [[ "$lin" =~ $RE_CLAUDE_ID ]] || lin=""
+    if [ -n "$cut" ]; then
+        # One cut, read from its window; the scratch files go again.
+        [ -r "$t" ] && [ -r "$e" ] || { echo "cut-capture: compute: an input could not be read" >&2; exit 2; }
+        d=$(mktemp -d "${TMPDIR:-/tmp}/cut-compute.XXXXXX") || exit 2
+        cc_bounds "$t" "$e" >"$d/bounds"
+        cc_cut "$t" "$e" "$cut" "$d/bounds" "$d" "$cap" "$sess" "$ws" "$home" "$tmp" "$after" "$succ" "$lin"
+        rc=$?
+        rm -rf "$d"
+        [ "$rc" = 0 ] || { echo "cut-capture: compute: an input could not be read" >&2; exit 2; }
+        return 0
+    fi
     cc_compute "$t" "$e" "$cap" "$sess" "$ws" "$home" "$tmp" "$after" "$succ" "$lin" || { echo "cut-capture: compute: an input could not be read" >&2; exit 2; }
 }
 
@@ -473,21 +700,24 @@ cc_gate() {
         # later pass, once the caller's transcript exists, still sends the
         # handover with the rest.
         after=$(cc_transcript "$caller") || return 0
-        cc_compute "$t" "$events" takeover "$psess" "$d/workspace" "$HOME" "${TMPDIR:-/tmp}" \
-            "$after" "$caller" "$lin" >"$d/cuts" || return 0
-    else
-        [ -z "$drv" ] || [ "$drv" = "$caller" ] || return 0
-        # The stale-run check, in a subshell: nothing it does can stop the
-        # caller's own capture.
-        if [ "$cap" = loop ]; then
-            (cc_stale "$s" "$d/stale" "$caller") || :
-        fi
-        t=$(cc_transcript "$caller") || return 0
-        events=$(cc_log "$s") || { events="$d/events.jsonl"; : >"$events"; }
-        cc_compute "$t" "$events" "$cap" "$caller" "$d/workspace" "$HOME" "${TMPDIR:-/tmp}" \
-            "" "" "$lin" >"$d/cuts" || return 0
+        cc_capture "$s" "$t" "$events" takeover "$psess" "$d/workspace" "$lin" "$after" "$caller" "$d/own"
+        return 0
     fi
-    cc_send "$s" "$d"
+    [ -z "$drv" ] || [ "$drv" = "$caller" ] || return 0
+    # The caller's own capture comes first, so a slow stale run can't use up
+    # the deadline before it.
+    if t=$(cc_transcript "$caller"); then
+        events=$(cc_log "$s") || { events="$d/events.jsonl"; : >"$events"; }
+        cc_capture "$s" "$t" "$events" "$cap" "$caller" "$d/workspace" "$lin" "" "" "$d/own"
+    fi
+    # The stale-run check gets what is left, in a subshell. When the caller
+    # computed a cut and less than 2 seconds are left it doesn't start, and
+    # its time isn't stamped, so the next pass runs it. When the caller
+    # computed nothing it always starts, so its first compute is the pass's.
+    if [ "$cap" = loop ] && { [ "$CC_COMPUTED" = 0 ] || [ "$(cc_left_ms)" -ge 2000 ]; }; then
+        (cc_stale "$s" "$d/stale" "$caller") || :
+    fi
+    return 0
 }
 
 # cc_ledger <koto session> <file>: the run's ledger into <file>, empty when
@@ -504,7 +734,7 @@ cc_ledger() {
 # on the run's ledger sent, and the ledger rewritten when one was. A crash
 # whose session already has a crash line isn't sent.
 cc_send() {
-    local s=$1 d=$2 line id at sent=0 kv cause csess
+    local s=$1 d=$2 line id at kv cause csess
     local -a args
     [ -s "$d/cuts" ] || return 0
 
@@ -543,11 +773,141 @@ EOF
         else
             printf '%s %s\n' "$id" "${at:-0}" >>"$d/ledger.new"
         fi
-        sent=1
+        # The ledger is written after each send, so a pass the cap ends
+        # keeps every cut it sent; a cut's retry line goes with that write.
+        "$KOTO" context add "$s" "$LEDGER_KEY" --from-file "$d/ledger.new" </dev/null >/dev/null 2>&1
+        if [ -f "$d/retries" ] && awk -v id="$id" '$1 == id { f = 1 } END { exit !f }' "$d/retries"; then
+            awk -v id="$id" '$1 != id' "$d/retries" >"$d/retries.new" && mv "$d/retries.new" "$d/retries" \
+                && "$KOTO" context add "$s" "$RETRY_KEY" --from-file "$d/retries" </dev/null >/dev/null 2>&1
+        fi
     done <"$d/cuts"
+    return 0
+}
 
-    [ "$sent" = 1 ] || return 0
-    "$KOTO" context add "$s" "$LEDGER_KEY" --from-file "$d/ledger.new" </dev/null >/dev/null 2>&1
+# cc_now_ms: the time in milliseconds, from EPOCHREALTIME where bash has it
+# (5.0 on), else from date to the second.
+cc_now_ms() {
+    local u
+    if [ -n "${EPOCHREALTIME:-}" ]; then
+        u=${EPOCHREALTIME//[!0-9]/}
+        printf '%s' "$((10#$u / 1000))"
+    else
+        printf '%s' "$(($(date +%s) * 1000))"
+    fi
+}
+
+# cc_left_ms: the milliseconds left of the pass's deadline.
+cc_left_ms() {
+    printf '%s' "$((CC_DEADLINE * 1000 - ($(cc_now_ms) - CC_T0)))"
+}
+
+# cc_bounded <seconds> <command...>: the command in a process group of its
+# own, the whole group killed when it runs past <seconds>; the command's
+# status, 137 when it was killed. As emit-event.sh's ee_bounded, and like it
+# each group is listed in $EE_GROUPS when that is set: `+ <group>` once it
+# starts, `- <group>` once it has ended, so cc_deadline can kill whatever is
+# still running when the pass's hard cap kills it.
+cc_bounded() {
+    local secs="$1" pid w rc
+    shift
+    set -m
+    "$@" &
+    pid=$!
+    [ -n "${EE_GROUPS:-}" ] && printf '+ %s\n' "$pid" >>"$EE_GROUPS"
+    (exec >/dev/null 2>&1 </dev/null; sleep "$secs"; kill -KILL -- "-$pid") &
+    w=$!
+    [ -n "${EE_GROUPS:-}" ] && printf '+ %s\n' "$w" >>"$EE_GROUPS"
+    set +m
+    wait "$pid"
+    rc=$?
+    kill -KILL -- "-$w" 2>/dev/null
+    wait "$w" 2>/dev/null
+    [ -n "${EE_GROUPS:-}" ] && printf -- '- %s\n- %s\n' "$pid" "$w" >>"$EE_GROUPS"
+    return "$rc"
+}
+
+# cc_retries <koto session> <file>: the run's retry record into <file>, one
+# `<cut id> <tries>` line per cut whose compute overran; empty when none.
+cc_retries() {
+    if ! "$KOTO" context get "$1" "$RETRY_KEY" </dev/null >"$2" 2>/dev/null; then
+        "$KOTO" context exists "$1" "$RETRY_KEY" </dev/null >/dev/null 2>&1
+        [ "$?" = 1 ] || return 1
+        : >"$2"
+    fi
+}
+
+# cc_capture <koto session> <transcript> <events> <capture> <session>
+# <workspace> <lineage> <after> <successor> <scratch dir>: the session's
+# pending cuts, oldest first, each computed from its own window under the
+# per-cut bound and sent at once, on the run's own ledger. A cut is pending
+# when its id is on neither the ledger nor given up in the retry record; a
+# crash is not pending once its session has a crash line. The pass's first
+# compute always starts under the full bound; each later one starts only
+# with time left, its bound cut short to what the deadline leaves after a
+# second for the send. A compute that overruns the full bound adds a try to
+# the run's retry record and ends the pass for this run; a later one killed
+# under a shortened bound adds none and ends it too.
+cc_capture() {
+    local r=$1 t=$2 e=$3 cap=$4 sess=$5 ws=$6 lin=$7 after=$8 succ=$9 d=${10}
+    local k n last id tries left secs rc
+    mkdir -p "$d/w" || return 0
+    cc_ledger "$r" "$d/ledger" || return 0
+    cc_retries "$r" "$d/retries" || return 0
+    cc_bounds "$t" "$e" >"$d/bounds"
+    k=$(wc -l <"$d/bounds" | tr -d ' ')
+    last=$((k + 1))
+    [ "$cap" = loop ] && last=$k
+    n=0
+    while [ "$n" -lt "$last" ]; do
+        n=$((n + 1))
+        id=$sess:$n
+        awk -v id="$id" '$1 == id { f = 1 } END { exit !f }' "$d/ledger" && continue
+        tries=$(awk -v id="$id" 'NF == 2 && $1 == id && $2 ~ /^[1-3]$/ { n = $2 } END { print n + 0 }' "$d/retries")
+        [ "$tries" -ge "$CC_GIVE_UP" ] && continue
+        if [ "$n" -gt "$k" ] && { [ "$cap" = reap ] || [ "$cap" = stale ]; }; then
+            awk -v p="$sess:" 'NF == 3 && $3 == "crash" && index($1, p) == 1 { f = 1 } END { exit !f }' \
+                "$d/ledger" && continue
+        fi
+        # The pass's first compute always starts, under the full bound, so
+        # every pass sends a cut or counts a try toward its give-up however
+        # slow the host. A later one gets the bound cut short to what the
+        # deadline leaves after a second kept for the send, and with less
+        # than 2 seconds of the deadline left it doesn't start.
+        secs=$CC_BOUND
+        if [ "$CC_COMPUTED" != 0 ]; then
+            left=$(cc_left_ms)
+            secs=$(((left - 1000) / 1000))
+            [ "$secs" -ge 1 ] || return 0
+            [ "$secs" -le "$CC_BOUND" ] || secs=$CC_BOUND
+        fi
+        CC_COMPUTED=1
+        [ -z "${CC_MARK:-}" ] || : >"$CC_MARK"
+        cc_bounded "$secs" cc_cut "$t" "$e" "$n" "$d/bounds" "$d/w" "$cap" "$sess" "$ws" "$HOME" \
+            "${TMPDIR:-/tmp}" "$after" "$succ" "$lin" >"$d/cuts" 2>/dev/null
+        rc=$?
+        if [ "$rc" -ge 128 ] && [ "$secs" -lt "$CC_BOUND" ]; then
+            # Killed under a bound the deadline cut short: not a try. The
+            # kill shows only that this pass ran short of time, not that the
+            # cut is slow, and counting it would give up healthy cuts on a
+            # busy host. The cut stays pending for the next pass, and this
+            # one is done.
+            return 0
+        fi
+        if [ "$rc" -ge 128 ]; then
+            # An overrun of the full bound: one more try on the run this cut
+            # is sent for.
+            { awk -v id="$id" '$1 != id' "$d/retries"; printf '%s %s\n' "$id" "$((tries + 1))"; } \
+                >"$d/retries.new" && mv "$d/retries.new" "$d/retries" \
+                && "$KOTO" context add "$r" "$RETRY_KEY" --from-file "$d/retries" </dev/null >/dev/null 2>&1
+            # Later cuts wait until this one is sent or given up, so a
+            # session's cuts go out in order.
+            return 0
+        fi
+        [ "$rc" = 0 ] || continue
+        cc_send "$r" "$d"
+        # cc_send keeps its own copy; reread so the next cut sees this send.
+        cp "$d/ledger.new" "$d/ledger" 2>/dev/null || :
+    done
     return 0
 }
 
@@ -609,8 +969,8 @@ cc_dead_send() {
     : >"$d/workspace"
     case "$ex" in /*) [ -d "$ex" ] && { cc_repos "$ex" >"$d/workspace" 2>/dev/null || : >"$d/workspace"; } ;; esac
     if t=$(cc_transcript "$drv"); then
-        cc_compute "$t" "$log" "$cap" "$drv" "$d/workspace" "$HOME" "${TMPDIR:-/tmp}" \
-            "" "" "$lin" >"$d/cuts" || return 0
+        cc_capture "$r" "$t" "$log" "$cap" "$drv" "$d/workspace" "$lin" "" "" "$d/cap"
+        return 0
     else
         cc_ledger "$r" "$d/ledger.in" || return 0
         cc_compute /dev/null "$log" "$cap" "$drv" "" "$HOME" "${TMPDIR:-/tmp}" \
@@ -636,7 +996,14 @@ cc_stale() {
     printf '%s\n' "$now" >"$d/stamp" || return 0
     "$KOTO" context add "$s" "$STALE_KEY" --from-file "$d/stamp" </dev/null >/dev/null 2>&1 || return 0
     bash "$HERE/coord-log.sh" live-runs </dev/null >"$d/runs" 2>/dev/null || return 0
+    # Each run's capture is a subshell, so whether it computed comes back
+    # through CC_MARK. Once the pass has computed, a run is started only with
+    # 2 seconds of the deadline left, as cc_capture starts a later compute;
+    # only the pass's first compute ignores the deadline.
+    CC_MARK="$d/computed"
     while IFS= read -r r <&3; do
+        [ ! -e "$CC_MARK" ] || CC_COMPUTED=1
+        [ "$CC_COMPUTED" = 0 ] || [ "$(cc_left_ms)" -ge 2000 ] || break
         n=$((n + 1))
         [[ "$r" =~ $RE_KOTO_SESSION ]] && [ "$r" != "$s" ] || continue
         log=$(cc_log "$r") || continue
@@ -683,11 +1050,44 @@ cc_reap() {
     cc_dead_send "$hit" reap "$sid" "$d/run"
 }
 
+# cc_deadline <groups file> <command...>: the command in a subshell in a
+# process group of its own, every stream discarded, the whole group killed
+# at the hard cap. The deadline itself only stops later computes starting
+# (cc_left_ms in cc_capture); the cap is there so a hung step can't outlast
+# koto's gate limit. A compute (cc_bounded) or a send (emit-event.sh's
+# ee_bounded) runs in a group of its own that this kill doesn't reach, so
+# each lists its groups in <groups file> (as $EE_GROUPS), and every group
+# listed as started and not as ended is killed here before the pass returns.
+# Nothing the pass started outlives it. A compute killed this way counts no
+# try: the shell that would record one was killed first.
+cc_deadline() {
+    local groups="$1" pid w g
+    shift
+    : >"$groups" || return 0
+    export EE_GROUPS="$groups"
+    CC_T0=$(cc_now_ms)
+    set -m
+    ("$@") </dev/null >/dev/null 2>&1 &
+    pid=$!
+    (exec >/dev/null 2>&1 </dev/null; sleep "$CC_CAP"; kill -KILL -- "-$pid") &
+    w=$!
+    set +m
+    wait "$pid"
+    kill -KILL -- "-$w" 2>/dev/null
+    wait "$w" 2>/dev/null
+    for g in $(awk '$1 == "+" { s[$2] = 1 } $1 == "-" { delete s[$2] } END { for (g in s) print g }' "$groups"); do
+        kill -KILL -- "-$g" 2>/dev/null
+    done
+    unset EE_GROUPS
+    return 0
+}
+
 cmd_reap() {
     local d
     d=$(mktemp -d "${TMPDIR:-/tmp}/cut-capture.XXXXXX" 2>/dev/null) || exit 0
-    # As the gate: a subshell, every stream discarded, exit 0 whatever it did.
-    { (cc_reap "$d") </dev/null >/dev/null 2>&1; } 2>/dev/null
+    # As the gate: a subshell under the hard cap, every stream discarded,
+    # exit 0 whatever it did.
+    { cc_deadline "$d/groups" cc_reap "$d"; } 2>/dev/null
     rm -rf "$d"
     exit 0
 }
@@ -709,9 +1109,10 @@ cmd_gate() {
     # code: under set -u an unbound variable ends the whole shell, 127 in
     # bash 5, and roadmap_close_step routes only on the codes koto's runner
     # can return. The outer redirect sends bash's own report of a subshell
-    # killed by a signal ("Terminated") nowhere, so the gate still prints
-    # nothing.
-    { (cc_gate "$s" "$d" "$cap") </dev/null >/dev/null 2>&1; } 2>/dev/null
+    # killed by a signal ("Killed") nowhere, so the gate still prints
+    # nothing. The hard cap ends the pass well inside koto's 30-second gate
+    # limit, so a long transcript can't get the gate killed with nothing sent.
+    { cc_deadline "$d/groups" cc_gate "$s" "$d" "$cap"; } 2>/dev/null
     rm -rf "$d"
     exit 0
 }

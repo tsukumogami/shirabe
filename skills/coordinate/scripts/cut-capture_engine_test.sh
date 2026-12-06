@@ -25,8 +25,9 @@
 #      pending; the third reaches the sender and records the cut.
 #   5. A takeover: run A (driver P, sessions [P], ledger P:1) is taken over
 #      by S into B, which holds A's ledger and sessions [P, S]; B's
-#      reconcile_pass sends P:2 and P:3, the handover cut, once, under A's
-#      header id as lineage, and a later pass sends nothing. A fresh run
+#      reconcile_pass and the takeover gate's repeated passes send P:2 and
+#      P:3, the handover cut, once, under A's header id as lineage, and a
+#      later pass sends nothing. A fresh run
 #      sends nothing and writes no telemetry/ key.
 #   6. The same takeover from an A with no session list sends nothing.
 #   7. A discipline run's end: rotation_end sends the finish cut P:3, and
@@ -35,13 +36,14 @@
 #      ledger note, written once.
 #   9. A restart that resumes keeps its ledger and writes no note.
 #  10. A takeover whose successor's transcript is missing sends nothing and
-#      leaves the carried ledger as it was; a later pass, once the transcript
-#      is there, sends P:2 and the one handover cut P:3.
+#      leaves the carried ledger as it was; later passes, once the transcript
+#      is there, send P:2 and the one handover cut P:3.
 #  11. A capture whose ledger read kills the shell that made it: the gate
 #      still exits 0, prints nothing, sends nothing and writes no ledger.
 #  12. A takeover gate on a successor run with no driver recorded sends
 #      nothing: unlike loop and close, takeover requires the recorded
-#      driver. With the driver put back, the same gate sends P:2 and P:3.
+#      driver. With the driver put back, the same gate's passes send P:2
+#      and P:3.
 #
 # The dead session's crash (cases 13 to 19), each starting with every live
 # run cancelled:
@@ -60,8 +62,9 @@
 #      isn't under, one that is a prefix of A's directory but not at a
 #      component boundary, two live runs with the same driver, a cancelled
 #      run and a taken-over run each send nothing and write nothing.
-#  16. unit-removed.sh record runs the reap: case 13's records are sent, and
-#      record's output and exit code are what they are with no run to reap.
+#  16. unit-removed.sh record runs the reap: repeated records send case 13's
+#      records, and record's output and exit code are what they are with no
+#      run to reap.
 #      A record refused for its reap key sends nothing.
 #  17. The stale check in a loop gate pass of run C sends B's crash under
 #      capture stale, writes B's ledger and C's telemetry/stale-check, and
@@ -76,6 +79,33 @@
 #      crash Q:1 goes out under capture stale, its ledger line ending in crash.
 #  19. A reap and a stale check on the same run, in either order: the second
 #      sends nothing and the ledger holds each id once.
+#  20. A 100 MB transcript from gen-large.sh with ten compactions: the first
+#      pass sends cut 1 or counts a try for it, each pass sends a cut or
+#      counts a try and ends within the hard cap and 2 seconds, and repeated
+#      passes send every cut once each, in order, or give it up.
+#  21. With CUT_CAPTURE_BOUND=1 and a jq that stalls cut 1's compute: nothing
+#      sent, no ledger, one try on telemetry/cut-retries, nothing left running.
+#  22. Three such passes give cut 1 up; a fourth sends cut 2.
+#  23. A retried cut that then computes in time is sent, over repeated passes,
+#      and its try removed.
+#      23b: a retry line that isn't `<id> <1-3>` is ignored, so its cut is
+#      sent, and the send removes the line.
+#  24. With CUT_CAPTURE_DEADLINE=1 the caller's cut is the pass's first
+#      compute and the stale check is skipped and unstamped; with the
+#      caller's ledger full, a stale run's stalling compute is the pass's
+#      first, starts, and its overrun of the full bound counts one try.
+#  25. A reap whose cut overruns sends nothing and records the try on the
+#      dead run.
+#  26. A compute after the pass's first, killed under a bound the deadline
+#      cut short or not started, counts no try, and later passes send its
+#      cuts.
+#  27. With CUT_CAPTURE_DEADLINE=0 each pass still sends exactly the next cut.
+#  28. With CUT_CAPTURE_DEADLINE=0, a cut whose compute always outlasts its
+#      bound counts a try a pass, is given up at three, and the next pass
+#      sends the cut after it.
+#  29. Two stale runs whose computes stall, the caller computing nothing:
+#      the first's compute is the pass's first and counts a try; the other
+#      isn't started past the deadline and counts none.
 #
 # Then scripts/check-event-sender-names.sh still exits 0 on the tree.
 #
@@ -347,6 +377,30 @@ settle() {
     done
     printf '%s' "$st"
 }
+# gate_again <max> <out> <caller> <session> [gate args...]: the capture gate
+# as the template runs it, from $WD as <caller>, its output in <out>, run
+# again until a pass sends nothing new, at most <max> times. A pass on a slow
+# host may stop after its first cut, so a case asserting every cut a capture
+# sends asserts it after this, which holds at any speed.
+gate_again() {
+    local max=$1 out=$2 c=$3 s=$4 i=0 before
+    shift 4
+    while [ "$i" -lt "$max" ]; do
+        i=$((i + 1))
+        before=$(sent_count)
+        (cd "$WD" && CLAUDE_CODE_SESSION_ID=$c bash "$HERE/cut-capture.sh" gate --session "$s" "$@" >"$out" 2>&1)
+        [ "$(sent_count)" -gt "$before" ] || return 0
+    done
+}
+retries_of() { key_of "$1" telemetry/cut-retries; }   # retries_of <session>
+# first_progress <label> <cut id> <session>: the pass just run sent <cut id>
+# first or counted a try for it on <session>'s retry record. A pass's first
+# compute always runs, so this holds at any speed, and it shows the pass ran
+# the capture before any repeat does.
+first_progress() {
+    { [ "$(sent_ids | cut -d' ' -f1)" = "$2" ] || [ "$(retries_of "$3")" = "$2 1" ]; } \
+        && ok "$1" || bad "$1" "sent [$(sent_ids)]; retries [$(retries_of "$3")]"
+}
 sent_ids() { # the received cuts' ids, in order
     local n=1 c ids=
     c=$(sent_count)
@@ -430,7 +484,9 @@ if needs_takeover "5: a handover sent at the successor's reconcile_pass"; then
             eq "5: B's record/meta.sessions is [P, S]" "[\"$P_ID\",\"$S_ID\"]" "$(meta_of "$B" '.sessions')"
             eq "5: B ticks through reconcile_pass to reconcile" reconcile "$(settle)"
             from_to reconcile_pass reconcile && ok "5: reconcile_pass took its reconcile transition" || bad "5: reconcile_pass took its reconcile transition"
-            eq "5: the sender received P:2 and P:3, once each" "$P_ID:2 $P_ID:3" "$(sent_ids)"
+            first_progress "5: reconcile_pass's own gate sends P:2 or counts a try for it" "$P_ID:2" "$B"
+            gate_again 3 "$T/again5.out" "$S_ID" "$B" --capture takeover
+            eq "5: the takeover's passes send P:2 and P:3, once each" "$P_ID:2 $P_ID:3" "$(sent_ids)"
             eq "5: P:2 is the fixture's second record" "$(fx_line "$FXH" 2)" "$(sent_by_id "$P_ID:2" | jq -c -S 'del(."cut.lineage")')"
             eq "5: P:3 is a handover to S whose successor's context is 30000" "handover handover $S_ID 30000 takeover" \
                 "$(sent_by_id "$P_ID:3" | jq -r '"\(."cut.cause") \(."cut.form") \(."cut.successor") \(."cut.context_after") \(."cut.capture")"')"
@@ -524,7 +580,9 @@ if [ "$R7" = reconcile ]; then
     export CLAUDE_CODE_SESSION_ID=$P_ID
     eq "7: reconcile goes on to pick" pick "$(at --with-data '{"reconciled":"reported"}')"
     eq "7: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
-    eq "7: the loop sent P:1 and P:2" "$P_ID:1 $P_ID:2" "$(sent_ids)"
+    first_progress "7: the loop's own gate sends P:1 or counts a try for it" "$P_ID:1" "$S"
+    gate_again 3 "$T/again7.out" "$P_ID" "$S"
+    eq "7: the loop's passes send P:1 and P:2" "$P_ID:1 $P_ID:2" "$(sent_ids)"
     eq "7: end goes to rotation_end" rotation_end "$(at --with-data '{"event":"end"}')"
     from_to wait rotation_end && ok "7: wait took its rotation_end transition" || bad "7: wait took its rotation_end transition"
     eq "7: the sender received one more record, P:3" "$P_ID:1 $P_ID:2 $P_ID:3" "$(sent_ids)"
@@ -649,7 +707,9 @@ if needs_takeover "10: a takeover whose successor's transcript isn't there yet";
             eq "10: still nothing sent" 0 "$(sent_count)"
             cp "$FXH/after.jsonl" "$HOME/.claude/projects/$S_ID.jsonl"
             eq "10: moved goes back through reconcile_pass to reconcile" reconcile "$(settle --with-data '{"event":"moved"}')"
-            eq "10: the later pass sends P:2 and P:3, once each" "$P_ID:2 $P_ID:3" "$(sent_ids)"
+            first_progress "10: reconcile_pass's own gate sends P:2 or counts a try for it" "$P_ID:2" "$B"
+            gate_again 3 "$T/again10.out" "$S_ID" "$B" --capture takeover
+            eq "10: the later passes send P:2 and P:3, once each" "$P_ID:2 $P_ID:3" "$(sent_ids)"
             eq "10: exactly one handover record, P:3 to S" "1 $P_ID:3 $S_ID" "$(handovers)"
             eq "10: B's ledger holds P:1, P:2 and P:3" "$P_ID:1 $P_ID:2 $P_ID:3" "$(ledger_of "$B" | ledger_ids)"
         else
@@ -714,9 +774,8 @@ if needs_takeover "12: a takeover gate on a run with no driver recorded"; then
                 || bad "12: B's ledger stays the carried copy" "before: [$(cat "$T/ledger-b12")] after: [$(cat "$T/ledger-b12n")]"
             # The control: the same call with S recorded as the driver sends.
             meta_edit "$B" --arg d "$S_ID" '.driver = $d'
-            (cd "$WD" && CLAUDE_CODE_SESSION_ID=$S_ID \
-                bash "$HERE/cut-capture.sh" gate --session "$B" --capture takeover >"$T/nodrv.out" 2>&1)
-            eq "12: with S recorded as the driver, the same gate sends P:2 and P:3" "$P_ID:2 $P_ID:3" "$(sent_ids)"
+            gate_again 3 "$T/nodrv.out" "$S_ID" "$B" --capture takeover
+            eq "12: with S recorded as the driver, the same gate's passes send P:2 and P:3" "$P_ID:2 $P_ID:3" "$(sent_ids)"
         else
             bad "12: the opener takes A over into B" "$(tail -5 "$T/open.err" 2>/dev/null)"
         fi
@@ -741,6 +800,32 @@ exec_dir_of() { head -n 1 "$(koto session dir "$1")/koto-$1.state.jsonl" | jq -r
 # reap_as <session id> <instance path>: the reap as niwa runs it.
 reap_as() {
     (cd "$WD" && NIWA_SESSION_ID=$1 NIWA_INSTANCE_PATH=$2 bash "$HERE/cut-capture.sh" reap >"$T/reap.out" 2>&1)
+}
+# settle <max> [--out <file>] <command...>: <command> again until a run of it
+# sends nothing new, at most <max> times. SETTLE_RC is the first nonzero
+# status of any run, else 0, and with --out each run's <file> is appended to
+# <file>.all, so a case checks every pass's status and output, not only the
+# last one's. A pass on a slow host may stop after its first cut, so a case
+# asserting what a capture sends in all asserts it after settle, which holds
+# at any speed.
+settle() {
+    local max=$1 i=0 before rc out=
+    shift
+    if [ "$1" = --out ]; then
+        out=$2
+        shift 2
+        : >"$out.all"
+    fi
+    SETTLE_RC=0
+    while [ "$i" -lt "$max" ]; do
+        i=$((i + 1))
+        before=$(sent_count)
+        "$@"
+        rc=$?
+        [ "$SETTLE_RC" -ne 0 ] || SETTLE_RC=$rc
+        [ -z "$out" ] || cat "$out" >>"$out.all" 2>/dev/null
+        [ "$(sent_count)" -gt "$before" ] || return 0
+    done
 }
 # dead_open <name> <driver> [ledger]: a live run at reconcile, its driver
 # <driver>, its sessions [<driver>], no stored lineage, and the ledger given.
@@ -776,10 +861,10 @@ if dead_open cut-reap "$P_ID" "$P_ID:1 1795946403"$'\n'; then
     A_LINE=$(hdr_of "$A")
     EX=$(exec_dir_of "$A")
     INST=${EX%/*}
-    reap_as "$P_ID" "$INST"
-    eq "13: reap exits 0" 0 "$?"
-    eq "13: reap prints nothing" "" "$(cat "$T/reap.out")"
-    eq "13: the sender received P:2 and the crash P:3" "$P_ID:2 $P_ID:3" "$(sent_ids)"
+    settle 3 --out "$T/reap.out" reap_as "$P_ID" "$INST"
+    eq "13: every reap exits 0" 0 "$SETTLE_RC"
+    eq "13: no reap prints anything" "" "$(cat "$T/reap.out.all")"
+    eq "13: the reaps send P:2 and the crash P:3, in order" "$P_ID:2 $P_ID:3" "$(sent_ids)"
     eq "13: P:2 is crash-reap's second record" "$(fx_line "$FXR" 2)" "$(sent_by_id "$P_ID:2" | jq -c -S 'del(."cut.lineage")')"
     eq "13: P:3 is crash-reap's crash" "$(fx_line "$FXR" 3)" "$(sent_by_id "$P_ID:3" | jq -c -S 'del(."cut.lineage")')"
     eq "13: both records' lineage is A's header id" "${A_LINE:-A has none} ${A_LINE:-A has none}" \
@@ -929,8 +1014,11 @@ if dead_open cut-reap-record "$P_ID" "$P_ID:1 1795946403"$'\n'; then
     record_as "$T/record-q" "$Q_ID" r_dispatch_16
     eq "16: a record for a session with no run sends nothing" 0 "$(sent_count)"
     record_as "$T/record-p" "$P_ID" r_dispatch_16
-    eq "16: record's output and exit code are what they are with no run to reap" "$(cat "$T/record-q")" "$(cat "$T/record-p")"
-    eq "16: the sender received case 13's records, P:2 and the crash P:3" "$P_ID:2 $P_ID:3" "$(sent_ids)"
+    cp "$T/record-p" "$T/record-p1"
+    first_progress "16: the first record's reap sends P:2 or counts a try for it" "$P_ID:2" "$A"
+    settle 3 record_as "$T/record-p" "$P_ID" r_dispatch_16
+    eq "16: the first record's output and exit code are what they are with no run to reap" "$(cat "$T/record-q")" "$(cat "$T/record-p1")"
+    eq "16: the records' reaps send case 13's records, P:2 and the crash P:3" "$P_ID:2 $P_ID:3" "$(sent_ids)"
     eq "16: P:3 is crash-reap's crash" "$(fx_line "$FXR" 3)" "$(sent_by_id "$P_ID:3" | jq -c -S 'del(."cut.lineage")')"
     [ ! -e "$T/state16" ] && ok "16: record makes no removals directory" || bad "16: record makes no removals directory"
 else
@@ -944,9 +1032,11 @@ aged 7000 "$HOME/.claude/projects/$Q_ID.jsonl"
 if dead_open cut-stale-b "$Q_ID" && B=$S && dead_open cut-stale-c "$F_ID"; then
     C=$S
     : >"$WD/workspace-context.md"
-    gate_from "$WD" "$F_ID" "$C"
-    eq "17: the gate exits 0 and prints nothing" "0 " "$? $(cat "$T/gate.out")"
-    eq "17: the sender received B's Q:1, Q:2 and the crash Q:3" "$Q_ID:1 $Q_ID:2 $Q_ID:3" "$(sent_ids)"
+    # stale_pass: one gate pass with the stale check due.
+    stale_pass() { stale_back "$C"; gate_from "$WD" "$F_ID" "$C"; }
+    settle 4 --out "$T/gate.out" stale_pass
+    eq "17: every gate pass exits 0 and prints nothing" "0 " "$SETTLE_RC $(cat "$T/gate.out.all")"
+    eq "17: the passes send B's Q:1, Q:2 and the crash Q:3, in order" "$Q_ID:1 $Q_ID:2 $Q_ID:3" "$(sent_ids)"
     eq "17: each under capture stale, Q:3 a crash" "stale stale stale crash" \
         "$(for i in 1 2 3; do sent_by_id "$Q_ID:$i" | jq -r '."cut.capture"'; done | tr '\n' ' ' | sed 's/ $//') $(sent_by_id "$Q_ID:3" | jq -r '."cut.cause"')"
     eq "17: B's ledger holds Q:1, Q:2 and Q:3" "$Q_ID:1 $Q_ID:2 $Q_ID:3" "$(ledger_of "$B" | ledger_ids)"
@@ -1036,12 +1126,15 @@ for order in reap-first stale-first; do
         C=$S
         EX=$(exec_dir_of "$B")
         : >"$WD/workspace-context.md"
+        # The first path runs until it has sent all it will; the second then
+        # runs once, its stale check due.
+        stale_pass() { stale_back "$C"; gate_from "$WD" "$F_ID" "$C"; }
         if [ "$order" = reap-first ]; then
-            reap_as "$Q_ID" "${EX%/*}"
+            settle 4 reap_as "$Q_ID" "${EX%/*}"
             ledger_of "$B" >"$T/ledger-19"
-            gate_from "$WD" "$F_ID" "$C"
+            stale_pass
         else
-            gate_from "$WD" "$F_ID" "$C"
+            settle 4 stale_pass
             ledger_of "$B" >"$T/ledger-19"
             reap_as "$Q_ID" "${EX%/*}"
         fi
@@ -1057,6 +1150,349 @@ for order in reap-first stale-first; do
 done
 cancel_live
 unset CLAUDE_CODE_SESSION_ID
+
+# ---- the deadline and the retries (cases 20 to 29) ---------------------------
+G_ID=5a6b7c8d-aaaa-4bbb-8ccc-55555555
+CAP_MS=$(($(sed -n 's/^CC_CAP=\([0-9][0-9]*\)$/\1/p' "$HERE/cut-capture.sh") * 1000)) # the pass's hard cap
+now_ms() {
+    if [ -n "${EPOCHREALTIME:-}" ]; then
+        local u=${EPOCHREALTIME//[!0-9]/}
+        echo $((10#$u / 1000))
+    else
+        echo $(($(date +%s) * 1000))
+    fi
+}
+# timed_gate <dir> <caller> <session> [env...]: gate_from, its wall time in
+# milliseconds left in GATE_MS and its exit status in GATE_RC.
+timed_gate() {
+    local t0 d=$1 c=$2 s=$3
+    shift 3
+    t0=$(now_ms)
+    (cd "$d" && env "$@" CLAUDE_CODE_SESSION_ID=$c bash "$HERE/cut-capture.sh" gate --session "$s" >"$T/gate.out" 2>&1)
+    GATE_RC=$?
+    GATE_MS=$(($(now_ms) - t0))
+}
+# slow_jq <dir> <pattern> <secs>: a jq on <dir> that sleeps <secs> before
+# the breakdown's own run (the one reading the transcript as in_t) when its
+# arguments hold <pattern>, and records its pid in <dir>/pids; every other
+# call goes to the real jq at once.
+REAL_JQ=$(command -v jq)
+slow_jq() {
+    mkdir -p "$1"
+    : >"$1/pids"
+    cat >"$1/jq" <<EOF
+#!/bin/sh
+case " \$* " in
+    *" in_t "*) case "\$*" in *'$2'*) echo \$\$ >>"$1/pids"; sleep $3 ;; esac ;;
+esac
+exec "$REAL_JQ" "\$@"
+EOF
+    chmod 0755 "$1/jq"
+}
+# none_alive <dir>: no process slow_jq recorded in <dir> is still running,
+# judged from one ps reading per pid. A pid ps no longer lists has ended, and
+# so has a zombie (state Z): it was killed and only waits for init to reap
+# it, which a check made the moment the group kill lands can see. Any other
+# state is running. The readings that decided are left in <dir>/seen, one
+# `<pid> <stat> <ppid>` line each, for pids_detail.
+none_alive() {
+    local p s rc=0
+    : >"$1/seen"
+    while read -r p; do
+        [ -n "$p" ] || continue
+        s=$(ps -o stat=,ppid= -p "$p" 2>/dev/null | tr -s ' ' | sed 's/^ //')
+        printf '%s %s\n' "$p" "${s:-gone}" >>"$1/seen"
+        case $s in '' | Z*) ;; *) rc=1 ;; esac
+    done <"$1/pids"
+    return "$rc"
+}
+# pids_detail <dir>: why the check failed: "never started" when slow_jq
+# recorded no pid, else the readings none_alive decided on.
+pids_detail() {
+    [ -s "$1/pids" ] || { printf 'never started (no pid recorded)'; return 0; }
+    printf 'at the check: %s' "$(tr '\n' ';' <"$1/seen" 2>/dev/null)"
+}
+FIRST='"base":0,'                                      # the window of a session's first cut
+
+echo "== 20. a 100 MB transcript: each pass ends in time and every cut is sent once =="
+reset_case
+cancel_live
+bash "$HERE/testdata/cuts/gen-large.sh" 100 10 "$G_ID" >"$HOME/.claude/projects/$G_ID.jsonl"
+eq "20: the transcript is at least 100 MB" 1 "$(($(wc -c <"$HOME/.claude/projects/$G_ID.jsonl") >= 104857600))"
+if dead_open cut-large "$G_ID"; then
+    # Each assertion holds at any host speed: a pass sends a cut or counts a
+    # try toward that cut's give-up, and every cut ends sent once, in order,
+    # or given up. How long a pass takes is printed, not asserted, past the
+    # hard cap every pass is held to.
+    want=$(for i in 1 2 3 4 5 6 7 8 9 10; do printf '%s ' "$G_ID:$i"; done | sed 's/ $//')
+    # settled_20: every cut is sent or at three tries.
+    settled_20() {
+        local i sent retries
+        # Read once into values: grep -q on a pipe can stop before the
+        # writer finishes and fail the pipeline under pipefail.
+        sent=$(sent_ids | tr ' ' '\n')
+        retries=$(retries_of "$S")
+        for i in 1 2 3 4 5 6 7 8 9 10; do
+            grep -qx -- "$G_ID:$i" <<<"$sent" && continue
+            grep -qx -- "$G_ID:$i 3" <<<"$retries" || return 1
+        done
+    }
+    timed_gate "$WD" "$G_ID" "$S"
+    eq "20: the first pass exits 0 and prints nothing" "0 " "$GATE_RC $(cat "$T/gate.out")"
+    { [ "$(sent_ids | cut -d' ' -f1)" = "$G_ID:1" ] || [ "$(retries_of "$S")" = "$G_ID:1 1" ]; } \
+        && ok "20: the first pass sends cut 1 or counts a try for it ($GATE_MS ms)" \
+        || bad "20: the first pass sends cut 1 or counts a try for it" "sent [$(sent_ids)]; retries [$(retries_of "$S")]"
+    eq "20: the ledger holds every cut sent" "$(sent_ids)" "$(ledger_of "$S" | ledger_ids)"
+    slowest=$GATE_MS passes=1 stalled=""
+    while ! settled_20 && [ "$passes" -lt 40 ]; do
+        before="$(sent_ids)|$(retries_of "$S")"
+        timed_gate "$WD" "$G_ID" "$S"
+        [ "$GATE_MS" -le "$slowest" ] || slowest=$GATE_MS
+        passes=$((passes + 1))
+        [ "$(sent_ids)|$(retries_of "$S")" != "$before" ] || stalled="$stalled $passes"
+    done
+    [ -z "$stalled" ] && ok "20: each of the $passes passes sends a cut or counts a try (slowest $slowest ms)" \
+        || bad "20: each pass sends a cut or counts a try" "passes that did neither:$stalled"
+    settled_20 && ok "20: every cut is sent or given up" || bad "20: every cut is sent or given up" "sent [$(sent_ids)]; retries [$(retries_of "$S")]"
+    eq "20: the sent cuts go out once each, in order" "$(sent_ids)" "$(for i in 1 2 3 4 5 6 7 8 9 10; do sent_ids | tr ' ' '\n' | grep -x -- "$G_ID:$i"; done | tr '\n' ' ' | sed 's/ $//')"
+    [ "$slowest" -lt $((CAP_MS + 2000)) ] && ok "20: every pass ends within the hard cap and two seconds" \
+        || bad "20: every pass ends within the hard cap and two seconds" "slowest $slowest ms"
+    sent_before=$(sent_ids)
+    timed_gate "$WD" "$G_ID" "$S"
+    eq "20: one more pass sends nothing" "$sent_before" "$(sent_ids)"
+    eq "20: the ledger holds the sent ids" "$sent_before" "$(ledger_of "$S" | ledger_ids)"
+else
+    bad "20: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+rm -f "$HOME/.claude/projects/$G_ID.jsonl"
+
+echo "== 21 and 22. a cut that overruns its bound three times is given up =="
+reset_case
+cancel_live
+cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+slow_jq "$T/slow21" "$FIRST" 4
+if dead_open cut-overrun "$P_ID"; then
+    timed_gate "$WD" "$P_ID" "$S" PATH="$T/slow21:$PATH" CUT_CAPTURE_BOUND=1
+    eq "21: the gate exits 0 and prints nothing" "0 " "$GATE_RC $(cat "$T/gate.out")"
+    eq "21: nothing is sent" 0 "$(sent_count)"
+    has_ledger && bad "21: no ledger is written" "$(ledger)" || ok "21: no ledger is written"
+    eq "21: the retry record holds one try for P:1" "$P_ID:1 1" "$(retries_of "$S")"
+    [ -s "$T/slow21/pids" ] && none_alive "$T/slow21" && ok "21: the overrunning compute ran and nothing it started is still running" \
+        || bad "21: the overrunning compute ran and nothing it started is still running" "pids [$(tr '\n' ' ' <"$T/slow21/pids")]"
+    timed_gate "$WD" "$P_ID" "$S" PATH="$T/slow21:$PATH" CUT_CAPTURE_BOUND=1
+    timed_gate "$WD" "$P_ID" "$S" PATH="$T/slow21:$PATH" CUT_CAPTURE_BOUND=1
+    eq "22: three passes leave P:1 at three tries, nothing sent" "$P_ID:1 3|0" "$(retries_of "$S")|$(sent_count)"
+    : >"$T/slow21/pids"
+    timed_gate "$WD" "$P_ID" "$S" PATH="$T/slow21:$PATH" CUT_CAPTURE_BOUND=1
+    eq "22: a fourth pass computes nothing for P:1" "" "$(cat "$T/slow21/pids")"
+    eq "22: and sends the session's next cut, P:2" "$P_ID:2" "$(sent_ids)"
+    eq "22: P:2 is the fixture's second record" "$(fx_line "$FXC" 2)" "$(sent_by_id "$P_ID:2" | jq -c -S 'del(."cut.lineage")')"
+    eq "22: P:1 stays given up on the retry record" "$P_ID:1 3" "$(retries_of "$S")"
+else
+    bad "21: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 23. a retried cut that later computes in time is sent =="
+reset_case
+cancel_live
+cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+slow_jq "$T/slow23" "$FIRST" 4
+if dead_open cut-recover "$P_ID"; then
+    timed_gate "$WD" "$P_ID" "$S" PATH="$T/slow23:$PATH" CUT_CAPTURE_BOUND=1
+    eq "23: an overrun leaves one try and sends nothing" "$P_ID:1 1|0" "$(retries_of "$S")|$(sent_count)"
+    settle 3 timed_gate "$WD" "$P_ID" "$S"
+    eq "23: the next passes send P:1 and P:2" "$P_ID:1 $P_ID:2" "$(sent_ids)"
+    # A first cut's read-in end comes from the run's events: cut-breakdown.jq's
+    # $rpos is the first turn after the run's first move to pick_facts or
+    # wait. This live run waits long after the fixture's turns, so $rpos is
+    # null and the sent record carries no cut.readin_total or
+    # cut.readin_end.* field. The rest is the fixture's.
+    p1=$(sent_by_id "$P_ID:1" | jq -c -S 'del(."cut.lineage")')
+    eq "23: P:1 is the fixture's first record, less the read-in end" \
+        "$(fx_line "$FXC" 1 | jq -c -S 'del(."cut.readin_total") | with_entries(select(.key | startswith("cut.readin_end.") | not))')" \
+        "$p1"
+    eq "23: P:1 carries none of the five read-in end fields" "0" \
+        "$(jq -r '[keys[] | select(. == "cut.readin_total" or startswith("cut.readin_end."))] | length' <<<"$p1")"
+    eq "23: P:1's retry line is removed" "" "$(retries_of "$S")"
+    eq "23: the ledger holds both" "$P_ID:1 $P_ID:2" "$(ledger_of "$S" | ledger_ids)"
+else
+    bad "23: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 23b. a retry line that isn't <id> <1-3> is ignored =="
+reset_case
+cancel_live
+cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+if dead_open cut-badretry "$P_ID"; then
+    put_key "$S" telemetry/cut-retries "$P_ID:1 9
+$P_ID:2 3 x
+"
+    settle 3 timed_gate "$WD" "$P_ID" "$S"
+    eq "23b: P:1 at 9 tries and P:2 with a third field are both sent" "$P_ID:1 $P_ID:2" "$(sent_ids)"
+    eq "23b: the sends remove both lines" "" "$(retries_of "$S")"
+else
+    bad "23b: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 24. a short deadline: the caller's cut first, the stale check after =="
+reset_case
+cancel_live
+cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+aged 7000 "$HOME/.claude/projects/$Q_ID.jsonl"
+slow_jq "$T/slow24" "$Q_ID" 10
+if dead_open cut-short-b "$Q_ID" && B=$S && dead_open cut-short-c "$P_ID"; then
+    C=$S
+    : >"$WD/workspace-context.md"
+    timed_gate "$WD" "$P_ID" "$C" PATH="$T/slow24:$PATH" CUT_CAPTURE_DEADLINE=1
+    eq "24: the gate exits 0 and prints nothing" "0 " "$GATE_RC $(cat "$T/gate.out")"
+    [ "$GATE_MS" -lt $((CAP_MS + 2000)) ] && ok "24: it returns within the hard cap ($GATE_MS ms)" \
+        || bad "24: it returns within the hard cap" "$GATE_MS ms"
+    { [ "$(sent_ids | cut -d' ' -f1)" = "$P_ID:1" ] || [ "$(retries_of "$C")" = "$P_ID:1 1" ]; } \
+        && ok "24: the caller's own P:1 is the pass's first compute, sent or counted a try" \
+        || bad "24: the caller's own P:1 is the pass's first compute, sent or counted a try" "sent [$(sent_ids)]; retries [$(retries_of "$C")]"
+    eq "24: nothing goes out under capture stale" 0 "$(stale_sent)"
+    eq "24: the skipped stale check leaves no stamp" "" "$(key_of "$C" telemetry/stale-check)"
+    # The caller's ledger full, the stale check runs and finds B's slow run.
+    # The caller computes nothing, so B's compute is the pass's first: it
+    # always starts, under the full bound, however late.
+    put_key "$C" telemetry/cuts-sent "$P_ID:1 1795946403"$'\n'"$P_ID:2 1795946409"$'\n'
+    rm -f "$SENT"
+    timed_gate "$WD" "$P_ID" "$C" PATH="$T/slow24:$PATH" CUT_CAPTURE_DEADLINE=3
+    eq "24: with a slow stale run the gate exits 0 and prints nothing" "0 " "$GATE_RC $(cat "$T/gate.out")"
+    [ "$GATE_MS" -lt $((CAP_MS + 2000)) ] && ok "24: and returns within the hard cap ($GATE_MS ms)" \
+        || bad "24: and returns within the hard cap" "$GATE_MS ms"
+    [ -s "$T/slow24/pids" ] && none_alive "$T/slow24" && ok "24: B's compute started and nothing it started is still running" \
+        || bad "24: B's compute started and nothing it started is still running" "$(pids_detail "$T/slow24")"
+    eq "24: nothing is sent for B" 0 "$(sent_count)"
+    eq "24: B's overrun of its full bound counts one try" "$Q_ID:1 1" "$(retries_of "$B")"
+    rm -f "$WD/workspace-context.md"
+else
+    bad "24: runs B and C reach reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 25. a reap whose cut overruns =="
+reset_case
+cancel_live
+cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+slow_jq "$T/slow25" "$FIRST" 4
+if dead_open cut-reap-slow "$P_ID"; then
+    EX=$(exec_dir_of "$S")
+    (cd "$WD" && PATH="$T/slow25:$PATH" CUT_CAPTURE_BOUND=1 NIWA_SESSION_ID=$P_ID NIWA_INSTANCE_PATH=${EX%/*} \
+        bash "$HERE/cut-capture.sh" reap >"$T/reap.out" 2>&1)
+    eq "25: reap exits 0 and prints nothing" "0 " "$? $(cat "$T/reap.out")"
+    eq "25: nothing is sent" 0 "$(sent_count)"
+    eq "25: the dead run's retry record holds P:1's try" "$P_ID:1 1" "$(retries_of "$S")"
+    has_ledger && bad "25: no ledger is written" "$(ledger)" || ok "25: no ledger is written"
+    [ -s "$T/slow25/pids" ] && none_alive "$T/slow25" && ok "25: nothing the reap started is still running" \
+        || bad "25: nothing the reap started is still running" "pids [$(tr '\n' ' ' <"$T/slow25/pids")]"
+else
+    bad "25: run A reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 26. a later compute killed under a bound the deadline cut short =="
+reset_case
+cancel_live
+cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+aged 7000 "$HOME/.claude/projects/$Q_ID.jsonl"
+slow_jq "$T/slow26" "$Q_ID" 10
+if dead_open cut-shortened-b "$Q_ID" && B=$S && dead_open cut-shortened-c "$P_ID" "$P_ID:2 1795946409"$'\n'; then
+    C=$S
+    : >"$WD/workspace-context.md"
+    # The caller's P:1, its only pending cut, is the pass's first compute.
+    # B's slow one comes after it, and after the stale check reads B, so it
+    # starts only with 2 s of a 4 s deadline left, and then under a bound of
+    # at most 2 s, short of the full 3 on any host. A 5 s deadline could
+    # leave a fast host the full bound. On a host too slow to leave 2 s it
+    # doesn't start; either way it counts no try.
+    timed_gate "$WD" "$P_ID" "$C" PATH="$T/slow26:$PATH" CUT_CAPTURE_DEADLINE=4
+    eq "26: the gate exits 0 and prints nothing" "0 " "$GATE_RC $(cat "$T/gate.out")"
+    { [ "$(sent_ids | cut -d' ' -f1)" = "$P_ID:1" ] || [ "$(retries_of "$C")" = "$P_ID:1 1" ]; } \
+        && ok "26: the caller's P:1 is the pass's first compute" \
+        || bad "26: the caller's P:1 is the pass's first compute" "sent [$(sent_ids)]; retries [$(retries_of "$C")]"
+    none_alive "$T/slow26" && ok "26: nothing B's compute started is still running ($(wc -l <"$T/slow26/pids" | tr -d ' ') started)" \
+        || bad "26: nothing B's compute started is still running" "$(pids_detail "$T/slow26")"
+    eq "26: nothing is sent for B" 0 "$(stale_sent)"
+    eq "26: B's compute, killed under the shortened bound or never started, counts no try" "" "$(retries_of "$B")"
+    # stale_pass: one gate pass with the stale check due, at full speed.
+    stale_pass() { stale_back "$C"; gate_from "$WD" "$P_ID" "$C"; }
+    settle 6 stale_pass
+    eq "26: later passes send B's Q:1, Q:2 and the crash Q:3, in order" "$Q_ID:1 $Q_ID:2 $Q_ID:3" \
+        "$(sent_ids | tr ' ' '\n' | grep -- "^$Q_ID:" | tr '\n' ' ' | sed 's/ $//')"
+    rm -f "$WD/workspace-context.md"
+else
+    bad "26: runs B and C reach reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 27. a pass that starts past its deadline still makes progress =="
+reset_case
+cancel_live
+cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+if dead_open cut-past-deadline "$P_ID"; then
+    # A deadline of 0 has passed before the pass begins: the pass's first
+    # compute starts anyway, and no other does.
+    timed_gate "$WD" "$P_ID" "$S" CUT_CAPTURE_DEADLINE=0
+    eq "27: the gate exits 0 and prints nothing" "0 " "$GATE_RC $(cat "$T/gate.out")"
+    eq "27: the first pass sends exactly P:1" "$P_ID:1" "$(sent_ids)"
+    timed_gate "$WD" "$P_ID" "$S" CUT_CAPTURE_DEADLINE=0
+    eq "27: the second sends exactly P:2 after it" "$P_ID:1 $P_ID:2" "$(sent_ids)"
+    timed_gate "$WD" "$P_ID" "$S" CUT_CAPTURE_DEADLINE=0
+    eq "27: a third sends nothing" "$P_ID:1 $P_ID:2" "$(sent_ids)"
+    eq "27: the ledger holds both, once each" "$P_ID:1 $P_ID:2" "$(ledger_of "$S" | ledger_ids)"
+else
+    bad "27: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 28. past its deadline, a cut that always outlasts its bound retires =="
+reset_case
+cancel_live
+cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+slow_jq "$T/slow28" "$FIRST" 4
+if dead_open cut-past-retire "$P_ID"; then
+    # P:1's compute outlasts its 1 s bound on every pass. Each pass counts it
+    # a try, the third gives it up, and the next pass moves on to P:2.
+    for i in 1 2 3; do
+        timed_gate "$WD" "$P_ID" "$S" PATH="$T/slow28:$PATH" CUT_CAPTURE_DEADLINE=0 CUT_CAPTURE_BOUND=1
+        eq "28: pass $i counts try $i for P:1 and sends nothing" "$P_ID:1 $i|0" "$(retries_of "$S")|$(sent_count)"
+    done
+    timed_gate "$WD" "$P_ID" "$S" PATH="$T/slow28:$PATH" CUT_CAPTURE_DEADLINE=0 CUT_CAPTURE_BOUND=1
+    eq "28: the fourth pass sends P:2, the window past P:1" "$P_ID:2" "$(sent_ids)"
+    eq "28: P:1 stays given up" "$P_ID:1 3" "$(retries_of "$S")"
+    none_alive "$T/slow28" && ok "28: nothing the passes started is still running" \
+        || bad "28: nothing the passes started is still running" "$(pids_detail "$T/slow28")"
+else
+    bad "28: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+cancel_live
+
+echo "== 29. two stale runs: only the pass's first compute ignores the deadline =="
+reset_case
+cancel_live
+cp "$FXC/transcript.jsonl" "$HOME/.claude/projects/$P_ID.jsonl"
+aged 7000 "$HOME/.claude/projects/$Q_ID.jsonl"
+aged 7000 "$HOME/.claude/projects/$F_ID.jsonl"
+# Every run's compute stalls. The caller's ledger is full, so it computes
+# nothing, and the first stale run's compute is the pass's first: it starts
+# under the full bound and counts a try. By then the 3 s deadline has
+# passed, so the other stale run isn't started and counts nothing.
+slow_jq "$T/slow29" "-aaaa-4bbb-8ccc-" 10
+if dead_open cut-two-b "$Q_ID" && B=$S && dead_open cut-two-d "$F_ID" && D=$S \
+    && dead_open cut-two-c "$P_ID" "$P_ID:1 1795946403"$'\n'"$P_ID:2 1795946409"$'\n'; then
+    C=$S
+    : >"$WD/workspace-context.md"
+    timed_gate "$WD" "$P_ID" "$C" PATH="$T/slow29:$PATH" CUT_CAPTURE_DEADLINE=3
+    eq "29: the gate exits 0 and prints nothing" "0 " "$GATE_RC $(cat "$T/gate.out")"
+    [ "$GATE_MS" -lt $((CAP_MS + 2000)) ] && ok "29: it returns within the hard cap ($GATE_MS ms)" \
+        || bad "29: it returns within the hard cap" "$GATE_MS ms"
+    eq "29: one stale run's compute, the pass's first, counts a try; the other counts none" \
+        "1 try" "$({ retries_of "$B"; retries_of "$D"; } | grep -c ' 1$') try"
+    eq "29: nothing is sent" 0 "$(sent_count)"
+    none_alive "$T/slow29" && ok "29: nothing the pass started is still running" \
+        || bad "29: nothing the pass started is still running" "$(pids_detail "$T/slow29")"
+    rm -f "$WD/workspace-context.md"
+else
+    bad "29: runs B, D and C reach reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+cancel_live
 
 echo "== the sender is named only by the helper =="
 bash "$SRC/scripts/check-event-sender-names.sh" "$SRC" >"$T/names.out" 2>&1

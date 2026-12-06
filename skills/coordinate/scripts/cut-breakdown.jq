@@ -27,6 +27,25 @@
 #               transcript; absent otherwise
 #   ledger      the run's telemetry/cuts-sent text, read only for the
 #               transcript-less crash; empty or absent otherwise
+#   win         absent for the whole transcript. Present, the transcript is
+#               one cut's window of it (compute --cut), and win says where
+#               the window sits: base, the boundaries before it; kind,
+#               "compaction" (the window ends at the first turn after its
+#               first boundary, and only that boundary's cut is printed) or
+#               "end" (the window runs to the end of the file, and only the
+#               session-end cut is printed); first_user, true when the
+#               file's first user line is in the window. Cut ids and the
+#               body's interval number count from base, so a window's record
+#               is the whole transcript's record for the same cut.
+#   pre         with win: entries from before the window, in file order:
+#               the calls whose results the window holds, and the last
+#               koto next tick's call and result. A call here sits before
+#               every turn of the window, and the tick gives the first tick
+#               inside the window the state it follows.
+#
+# With mode "bounds" the input is instead {mode, events, lines}, lines being
+# {n, e} pairs of a line number and the parsed line, and the output is the
+# line numbers of the boundaries the whole program would count, one per line.
 #
 # A turn is an assistant entry that isn't a sidechain and carries usage,
 # counted once per message id (the first entry of the id). A turn's context
@@ -153,23 +172,33 @@ def id_ok: type == "string" and test("^[A-Za-z0-9._:-]{1,128}$");
 def claude_id: type == "string" and test("^[0-9a-f][0-9a-f-]{7,63}$");
 
 # turns_of: the turns of a list of transcript entries (the input), in file
-# order, one per message id, with their position.
+# order, one per message id, with their position. The first entry of each
+# message id is kept by a foreach that emits it, and positions are numbered
+# afterwards: growing the output inside the fold copied it on every turn,
+# which made a long transcript's breakdown quadratic.
 def turns_of:
-  [ to_entries[]
-    | select(.value.type == "assistant"
-             and (.value.isSidechain // false) != true
-             and (.value.message.usage | type) == "object"
-             and (.value.message.id | type) == "string") ]
-  | reduce .[] as $e ({seen: {}, out: []};
-      if .seen[$e.value.message.id] then .
-      else .seen[$e.value.message.id] = true
-           | .out += [{i: $e.key, p: (.out | length),
-                       at: ($e.value.timestamp | epoch),
-                       ms: ($e.value.timestamp | ms),
-                       ctx: ($e.value | context_of),
-                       sid: $e.value.sessionId}]
-      end)
-  | .out;
+  [ foreach (to_entries[]
+      | select(.value.type == "assistant"
+               and (.value.isSidechain // false) != true
+               and (.value.message.usage | type) == "object"
+               and (.value.message.id | type) == "string")) as $e
+      ({seen: {}, new: false};
+       if .seen[$e.value.message.id] then .new = false
+       else .seen[$e.value.message.id] = true | .new = true end;
+       select(.new) | $e) ]
+  | to_entries
+  | map(.key as $p | .value as $e
+        | {i: $e.key, p: $p,
+           at: ($e.value.timestamp | epoch),
+           ms: ($e.value.timestamp | ms),
+           ctx: ($e.value | context_of),
+           sid: $e.value.sessionId});
+
+# at_or_before($x): the position of the last turn whose entry is at or
+# before entry $x, -1 when none is; the input is the turns' entry indexes,
+# ascending, so a binary search finds it.
+def at_or_before($x):
+  bsearch($x) as $r | if $r >= 0 then $r else -2 - $r end;
 
 def bytes_of: if type == "string" then utf8bytelength else (tojson | utf8bytelength) end;
 
@@ -312,8 +341,27 @@ def message_label($first):
   elif $first then "first-user-line"
   else "user-text" end;
 
+# fence_of: the time of the run's session_superseded event, when its log (the
+# input's events) holds one. Nothing after it is the predecessor's own: a
+# boundary past it isn't counted, and the session-end interval stops at it.
+def fence_of:
+  first((.events // [])[1:][] | select(.type == "session_superseded")
+    | (.timestamp | ms) | select(. != null)) // null;
+
+# is_bound($fence): the entry (the input) is a boundary the program counts.
+def is_bound($fence):
+  type == "object" and .type == "system" and .subtype == "compact_boundary"
+  and ($fence == null or ((.timestamp | ms) as $m | $m != null and $m <= $fence));
+
+if .mode == "bounds" then
+  fence_of as $fence
+  | (.lines // [])[] | select(.e | is_bound($fence)) | .n
+else
+
 (.transcript // []) as $t
 | (.session // "") as $sess
+| (.win // null) as $win
+| ($win.base // 0) as $base
 | (.capture // "loop") as $cap
 | ((.events // [])[0] // {}) as $hdr
 | (if (.lineage | claude_id) then .lineage
@@ -350,20 +398,17 @@ def message_label($first):
 # Turns, in file order, one per message id, with their position.
 | ($t | turns_of) as $turns
 
-# The fence: the time of the run's session_superseded event, when its log
-# holds one. Nothing after it is the predecessor's own: a boundary past it
-# isn't counted, and the session-end interval stops at it.
-| (first((.events // [])[1:][] | select(.type == "session_superseded")
-    | (.timestamp | ms) | select(. != null)) // null) as $fence
+# The fence (fence_of).
+| fence_of as $fence
 
 # Boundaries, in file order, those past the fence left out.
-| [ $t | to_entries[]
-    | select(.value.type == "system" and .value.subtype == "compact_boundary")
-    | select($fence == null or ((.value.timestamp | ms) as $m | $m != null and $m <= $fence))
-    | .key ] as $bounds
+| [ $t | to_entries[] | select(.value | is_bound($fence)) | .key ] as $bounds
 
-# The calls tool results answer, by tool_use id.
-| (reduce ($t | to_entries[]
+# The calls tool results answer, by tool_use id. A window's calls from before
+# it (pre) come first, at entry -1, before every turn of the window.
+| (reduce (((.pre // []) | map({key: -1, value: .})), ($t | to_entries)
+      | .[]
+      | select(.value | type == "object")
       | select(.value.type == "assistant" and (.value.isSidechain // false) != true)
       | .key as $x
       | (if (.value.cwd | type) == "string" then .value.cwd else "" end) as $cwd
@@ -378,10 +423,13 @@ def message_label($first):
          lpath: ((.input.file_path? // .input.notebook_path? // .input.path? // null) | strings? // null)})
     as $u ({}; .[$u.id] = $u)) as $uses
 
-| (first($t | to_entries[]
-    | select(.value.type == "user" and (.value.isSidechain // false) != true
-             and (.value.message.content | type) == "string")
-    | .key) // null) as $first_user
+# The session's first user line. A window holds it only when win says so;
+# otherwise its first user line is a later one.
+| (if $win != null and $win.first_user != true then null
+   else first($t | to_entries[]
+     | select(.value.type == "user" and (.value.isSidechain // false) != true
+              and (.value.message.content | type) == "string")
+     | .key) // null end) as $first_user
 
 # Items, every content block between turns.
 | [ $t | to_entries[] | .key as $x | .value as $e
@@ -431,6 +479,15 @@ def message_label($first):
                  else "system" end)}
       else empty end ] as $items
 
+# The turns' entry indexes, for at_or_before, and the items grouped by the
+# turn gap they fall in: $gaps[$g + 1] holds, in file order, the items after
+# turn $g and before turn $g + 1 ($gaps[0] those before the first turn). An
+# interval's growth then reads its own gaps instead of scanning every item,
+# which keeps the breakdown linear in the transcript's length.
+| [ $turns[].i ] as $ti
+| (reduce ($items | map(. as $it | . + {g: ($ti | at_or_before($it.x))}) | group_by(.g))[] as $grp
+    ([]; .[$grp[0].g + 1] = $grp)) as $gaps
+
 # Read-in end: the first turn after the session's first pick_facts or wait
 # entry at or after its own first turn.
 | ($turns[0].ms // null) as $t0
@@ -445,14 +502,25 @@ def message_label($first):
    end) as $rpos
 
 # Ticks: koto next on this run's workflow, in file order.
+# A window's tick before it (from pre) leads, at issue -1, so the window's
+# first tick follows the state it followed in the whole transcript; a call
+# from before the window's turns issues at -1 too, below every interval.
 | (($hdr.workflow // "") | gsub("\\."; "\\.")) as $wf
-| [ $items[]
-    | select($wf != "" and .kind == "tool_result" and (.command | type) == "string"
-             and (.command | test("(^|[ ;&|(])koto next " + $wf + "( |$)")))
-    | . as $r
-    | {state: (($r.result | fromjson? | .state?) // null),
-       issue: (($uses[$r.use].x // $r.x) as $ux
-               | [$turns[] | select(.i <= $ux) | .p] | last)} ] as $ticks
+| def koto_next: $wf != "" and type == "string" and test("(^|[ ;&|(])koto next " + $wf + "( |$)");
+  ([ (.pre // [])[]
+     | select(type == "object" and .type == "user" and (.isSidechain // false) != true)
+     | (.message.content | if type == "array" then .[] else empty end)
+     | select(type == "object" and .type == "tool_result")
+     | select($uses[.tool_use_id // ""].command | koto_next)
+     | {state: ((.content | text_of | fromjson? | .state?) // null), issue: -1} ] | last) as $pre_tick
+| [ ($pre_tick | values),
+    ($items[]
+     | select(.kind == "tool_result" and (.command | koto_next))
+     | . as $r
+     | {state: (($r.result | fromjson? | .state?) // null),
+        issue: (($uses[$r.use].x // $r.x) as $ux
+                | ($ti | at_or_before($ux))
+                | if . >= 0 then . elif $win != null then -1 else null end)}) ] as $ticks
 
 # body($iv; $n): what filled the context over the interval $iv, the session's
 # ($n + 1)-th, class by class, with its read-in parts, largest items and idle
@@ -462,7 +530,9 @@ def message_label($first):
       # Each later turn's growth, shared among its items and classed.
       [ range(1; $iv | length) as $j
         | ($n == 0 and ($rpos == null or $iv[$j].p <= $rpos)) as $early
-        | [ $items[] | select(.x >= $iv[$j - 1].i and .x < $iv[$j].i) ]
+        # The items from turn $iv[$j - 1] up to turn $iv[$j], read gap by
+        # gap; turns the fence left out of $iv still give their gaps here.
+        | [ range($iv[$j - 1].p; $iv[$j].p) as $g | ($gaps[$g + 1] // [])[] ]
         | map(. as $it
               | (first($rules[] | select(row_ok($it; $early)))
                  // {class: "other", part: "-"}) as $row
@@ -497,8 +567,13 @@ def message_label($first):
                | .["cut.item\($e.key + 1).label"] = ($e.value.label | to_name)
                | .["cut.item\($e.key + 1).tokens"] = $e.value.tok))
         # Idle wait ticks in this interval.
+        # The context re-read between two ticks is a difference of running
+        # sums over $iv, found by binary search on its positions.
         + (($iv[0].p) as $first | (($iv | last).p) as $last
-           | [ range(0; $ticks | length) as $q
+           | [ $iv[].p ] as $ivp
+           | ([0] + [ foreach $iv[] as $v (0; . + $v.ctx) ]) as $run
+           | def upto($p): $ivp | bsearch($p) | if . >= 0 then . + 1 else -1 - . end;
+           [ range(0; $ticks | length) as $q
                | select($q > 0 and $ticks[$q - 1].state == "wait" and $ticks[$q].state == "wait"
                         and $ticks[$q].issue != null
                         and $ticks[$q].issue >= $first and $ticks[$q].issue <= $last)
@@ -506,7 +581,7 @@ def message_label($first):
                | ((if $q + 1 < ($ticks | length) and $ticks[$q + 1].issue != null
                      and $ticks[$q + 1].issue <= $last
                    then $ticks[$q + 1].issue else $last end)) as $to
-               | [ $iv[] | select(.p > $from and .p <= $to) | .ctx ] | add // 0 ] as $idle
+               | if $to > $from then $run[upto($to)] - $run[upto($from)] else 0 end ] as $idle
            | ($iv | map(.ctx) | add // 0) as $total
            | ($idle | add // 0) as $reread
            | {"cut.idle_ticks": ($idle | length),
@@ -524,15 +599,23 @@ def cut_head($sid; $k; $cause; $form; $before):
 
 # The compaction cuts. A boundary whose compactMetadata.trigger is exactly
 # "auto" is the context limit's; any other trigger, or none, is a compaction.
-( range(0; $bounds | length) as $n
-  | $bounds[$n] as $b
-  | (if $n == 0 then -1 else $bounds[$n - 1] end) as $lo
-  | ([ $turns[] | select(.i < $b) ] | last) as $before
-  | ([ $turns[] | select(.i > $b) ] | first) as $after
+# A compaction window prints its first boundary's cut alone, and an end
+# window none; the cut's number counts the boundaries before the window.
+( range(0; if $win == null then ($bounds | length)
+           elif $win.kind == "compaction" then ([($bounds | length), 1] | min)
+           else 0 end) as $ln
+  | ($ln + $base) as $n
+  | $bounds[$ln] as $b
+  | (if $ln == 0 then -1 else $bounds[$ln - 1] end) as $lo
+  # A boundary is no turn, so the turns before it end at the last one at or
+  # before it, and the interval is the turns after $lo up to that one.
+  | ($ti | at_or_before($b)) as $bp
+  | (if $bp >= 0 then $turns[$bp] else null end) as $before
+  | $turns[$bp + 1] as $after
   | select($after != null)
   | (if $sess | id_ok then $sess else ($t[$b].sessionId // "") end) as $sid
   | select($sid | id_ok)
-  | [ $turns[] | select(.i > $lo and .i < $b) ] as $iv
+  | $turns[($ti | at_or_before($lo)) + 1:$bp + 1] as $iv
   | (if ($t[$b].compactMetadata | if type == "object" then .trigger else null end) == "auto"
      then "context-limit" else "compaction" end) as $cause
   | cut_head($sid; $n + 1; $cause; "compaction"; $before)
@@ -546,8 +629,10 @@ def cut_head($sid; $k; $cause; $form; $before):
 # stale check's is a crash, with neither. An interval with no turn, a
 # takeover with no successor turn or successor, and a loop capture print
 # none.
-( ($bounds | length) as $k
-  | (if $k == 0 then -1 else $bounds[$k - 1] end) as $lo
+( select($win == null or $win.kind == "end")
+  | ($bounds | length) as $lk
+  | ($lk + $base) as $k
+  | (if $lk == 0 then -1 else $bounds[$lk - 1] end) as $lo
   | [ $turns[] | select(.i > $lo and ($fence == null or (.ms != null and .ms <= $fence))) ] as $iv
   | select(($iv | length) > 0)
   | ($iv | last) as $before
@@ -586,3 +671,5 @@ def cut_head($sid; $k; $cause; $form; $before):
      "cut.cause": "crash", "cut.form": "end", "cut.capture": $cap, "cut.at": $at,
      "cut.breakdown": false}
     + (if $lineage != null then {"cut.lineage": $lineage} else {} end) )
+
+end
