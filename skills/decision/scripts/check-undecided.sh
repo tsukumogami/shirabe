@@ -71,23 +71,45 @@ kt() {
         timeout "$DEADLINE" "$@"
         return
     fi
-    local pid w rc
+    local pid w rc mark="$tmp/kt.ready" tries=0
+    rm -f "$mark"
     "$@" &
     pid=$!
-    # The watcher ends its own sleep when it is stopped, so stopping it
-    # leaves no process behind.
+    # A subshell bash has just forked keeps this script's traps until it runs
+    # its first command, and a TERM in that window would run the EXIT trap's
+    # `rm -rf "$tmp"`. So the watcher drops the EXIT trap and sets its own TERM
+    # trap before it writes the ready mark, and the TERM waits for the mark,
+    # as with_limit in skills/work-on/scripts/probe.sh does. The sleep runs in
+    # the background so the trap can stop it at once; a TERM that lands
+    # before `s` is set only records the stop, acted on right after the fork.
+    # The sleep gets KILL, since until it execs it would run this TERM trap.
     (
+        trap - EXIT
+        s="" stop=""
+        trap 'trap "" TERM; stop=1; if [ -n "$s" ]; then kill -KILL "$s" 2>/dev/null; wait "$s" 2>/dev/null; exit 0; fi' TERM
+        : >"$mark"
         sleep "$DEADLINE" &
         s=$!
-        trap 'kill "$s"; exit 0' TERM
+        if [ -n "$stop" ]; then kill -KILL "$s" 2>/dev/null; wait "$s" 2>/dev/null; exit 0; fi
         wait "$s"
         kill -TERM "$pid"
     ) >/dev/null 2>&1 &
     w=$!
     wait "$pid"
     rc=$?
+    # Wait for the mark: on builtins first, then 0.01s apart, giving up after
+    # about a second or as soon as the watcher is gone.
+    while [ ! -e "$mark" ] && [ "$tries" -lt 1000 ] && kill -0 "$w" 2>/dev/null; do
+        tries=$((tries + 1))
+    done
+    tries=0
+    while [ ! -e "$mark" ] && [ "$tries" -lt 100 ] && kill -0 "$w" 2>/dev/null; do
+        sleep 0.01 2>/dev/null || sleep 1
+        tries=$((tries + 1))
+    done
     kill "$w" 2>/dev/null
     wait "$w" 2>/dev/null
+    rm -f "$mark"
     return "$rc"
 }
 # A call that ran out of time (timeout's 124, or the TERM's 143).
