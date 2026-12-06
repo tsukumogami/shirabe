@@ -215,6 +215,28 @@ fn with_its_own_undecided_attempt_the_question_passes_up_to_the_dispatcher() {
 }
 
 #[test]
+fn a_dispatcher_koto_holds_nothing_for_is_refused_naming_it() {
+    let s = setup(&att("000000000001", "manager", "undecided", Q), "decision");
+    s.write(
+        "fail",
+        "session origin director|decision_not_found|session 'director' does not exist\n",
+    );
+    let j = refused(
+        &s,
+        &["--ground", "changes-scope", "--attempt", "000000000001"],
+        "to",
+    );
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("session:director"), "{msg}");
+    assert!(msg.contains("no koto session or anchor"), "{msg}");
+    assert!(
+        !s.log().iter().any(|l| l.starts_with("decisions readdress")),
+        "{:?}",
+        s.log()
+    );
+}
+
+#[test]
 fn to_the_owner_with_its_own_attempt() {
     let s = setup(&att("000000000001", "manager", "undecided", Q), "decision");
     pass_up(

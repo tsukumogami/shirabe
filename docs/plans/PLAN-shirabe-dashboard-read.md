@@ -472,6 +472,8 @@ waits for a second pin move to the release that does. Until a step's read is
 pinned, its commands keep Step 3's exit 3; a koto upgrade alone turns nothing
 on.
 
+**The v0.47.0 pin move.** Step 5's pin move to koto v0.47.0 landed the rev pin, the three crate walks in the production reader and `--session`'s dispatcher on `holder_chain`. Its seat parts, the listing and seat-name completion, wait with Step 4 on the seat design's acceptance, and the holder-count switch moves into Step 4; until then `seats` and `dashboard <seat>` exit 3 `required_read_missing` naming the seat reader. v0.47.0's `holder_chain` reports no origin state, so a session with no `dispatched-by` link along its chain still reads "waits on later work", and AC64's last clause and AC14's dispatcher case wait on tsukumogami/koto#915.
+
 **Step 4 and the seat design.** Step 4 implements the seat rules of
 `docs/designs/DESIGN-coordinator-seat-and-role.md` in Rust and proves them by
 a conformance test against that design's fixtures. That design is still

@@ -174,6 +174,12 @@ prestart_verification() {
 # afresh, so a gate command cut short under load gets another try.
 settle_verification() {
     local end=$((SECONDS + VERIFY_WAIT_SECS))
+    # verification_ready starts nothing until the go (shirabe#2485): give it,
+    # so the walk enters verification as it did before the go point.
+    if [ "$NEXT_STATE" = verification_ready ]; then
+        NEXT_RESPONSE=$(koto next "$1" --with-data '{"verification_go":"go"}' 2>/dev/null)
+        NEXT_STATE=$(printf '%s' "$NEXT_RESPONSE" | sed -n 's/.*"state":"\([^"]*\)".*/\1/p')
+    fi
     while [ "$NEXT_STATE" = verification ] && [ "$SECONDS" -lt "$end" ]; do
         sleep 1
         NEXT_RESPONSE=$(koto next "$1" 2>/dev/null)
@@ -207,7 +213,7 @@ to_finalization() {
     submit "$1" '{"implementation_status":"complete"}'
     [ "$NEXT_STATE" = issue_type_routing ] && submit "$1" '{"issue_type":"code"}'
     pass_panel "$1" scrutiny completeness justification intent
-    pass_panel "$1" review pragmatic architect maintainer
+    pass_panel "$1" review architect maintainer
     # late: skip the prestart, so the tick that enters verification starts the
     # runner and waits on the gate for the result itself.
     [ "${2:-}" = late ] || prestart_verification "$1"

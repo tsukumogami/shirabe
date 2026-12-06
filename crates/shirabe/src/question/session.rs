@@ -64,6 +64,10 @@ pub struct Resolved {
     /// command in the same harness session can still write to it meanwhile,
     /// which is why [`discard_unused`] checks it holds nothing first.
     pub opened: bool,
+    /// The harness session's anchor a `Driven` resolution went through:
+    /// questions addressed to the anchor itself are not at or below the
+    /// workflow, so a listing reads them from here too. `None` otherwise.
+    pub anchor: Option<String>,
 }
 
 /// The harness session id, when it is one koto takes as an anchor's key:
@@ -221,6 +225,7 @@ pub fn for_write(given: Option<&str>, avoid: Option<&str>) -> Result<Resolved, F
             name: g.to_string(),
             how: How::Given,
             opened: false,
+            anchor: None,
         });
     }
     let id = harness_id().ok_or_else(no_harness)?;
@@ -232,6 +237,7 @@ pub fn for_write(given: Option<&str>, avoid: Option<&str>) -> Result<Resolved, F
                     name: one.clone(),
                     how: How::Driven,
                     opened: false,
+                    anchor: Some(anchor.clone()),
                 });
             }
         }
@@ -241,6 +247,7 @@ pub fn for_write(given: Option<&str>, avoid: Option<&str>) -> Result<Resolved, F
         name,
         how: How::Anchor,
         opened,
+        anchor: None,
     })
 }
 
@@ -264,6 +271,7 @@ pub fn for_read(given: Option<&str>) -> Result<Option<Resolved>, Failure> {
             name: g.to_string(),
             how: How::Given,
             opened: false,
+            anchor: None,
         }));
     }
     let Some(id) = harness_id() else {
@@ -278,12 +286,14 @@ pub fn for_read(given: Option<&str>) -> Result<Option<Resolved>, Failure> {
             name: one.clone(),
             how: How::Driven,
             opened: false,
+            anchor: Some(anchor.clone()),
         }));
     }
     Ok(Some(Resolved {
         name: anchor,
         how: How::Anchor,
         opened: false,
+        anchor: None,
     }))
 }
 

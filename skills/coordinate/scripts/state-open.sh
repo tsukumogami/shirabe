@@ -44,9 +44,10 @@
 # A carried Run `successor` row (the successor the predecessor dispatched
 # with dispatch-worker.sh --successor) is cleared once the carry lands, through
 # state-stored-set.sh --successor clear, when this run's own
-# koto/links/dispatched-by/ holds the run in the row's Set by: this rotation is
+# coord/predecessor (or, opened before that join, koto/links/dispatched-by/)
+# holds the run in the row's Set by: this rotation is
 # that successor, started after the predecessor's window with --dispatched-by
-# naming it. With no such link, or one naming only other runs, the row stays
+# naming it. With no such key or link, or one naming only other runs, the row stays
 # for the new rotation's reconcile to settle. A carry run again after it landed
 # clears it the same way, and a clear that fails exits with
 # state-stored-set.sh's code, the carry standing.
@@ -100,6 +101,12 @@
 # path; the reconcile reports brief-unrecorded while no brief is recorded.
 # Written again, the rows read the same. With the test override flags it
 # writes none.
+#
+# Last, after each seed it makes, it writes the run chain into record/meta
+# (chain_meta): sessions holding the caller's Claude session id, and lineage,
+# the session_id in the header of the chain's first run, which the cuts of
+# every run in the chain are sent under. A write that fails says so on stderr
+# and never fails the seed; the next start writes it.
 #
 # Usage:
 #   state-open.sh --session S --role manager|director [--start YYYY-MM-DD --end YYYY-MM-DD]
@@ -238,6 +245,33 @@ brief_record() {
     echo "$PROG: $SESSION's brief${label:+ $label} wasn't recorded: $why; the reconcile reports brief-unrecorded until it is" >&2
 }
 
+# chain_meta <session>: the run chain in record/meta once a seed has given the
+# session a record. sessions gets the caller's Claude session id
+# (CLAUDE_CODE_SESSION_ID) when its last entry isn't already that id, and
+# lineage, when record/meta holds none, is the session_id in the header of the
+# chain's first run, as `coord-log.sh chain-start --id` reads it: the run's own
+# header for a fresh run or a rotation, since the walk follows no rotation. A
+# caller with no id lists none, and a lineage that can't be read is left for
+# the next start to fill. The write goes through the write core's
+# core_write_meta, in a subshell since the core exits on a refusal, and a
+# failure is said on stderr and never fails the seed. With the test override
+# flags it writes nothing.
+chain_meta() {
+    local c lin
+    [ "$OVERRIDE" = 1 ] && return 0
+    c=${CLAUDE_CODE_SESSION_ID:-}
+    [[ $c =~ ^[0-9a-f][0-9a-f-]{7,63}$ ]] || c=
+    lin=$(bash "$HERE/coord-log.sh" chain-start --id --session "$1" < /dev/null 2> /dev/null) || lin=
+    [[ $lin =~ ^[0-9a-f][0-9a-f-]{7,63}$ ]] || lin=
+    [ -n "$c$lin" ] || return 0
+    ( . "$HERE/state-write-core.sh" && core_write_meta "$1" '
+        (if $c == "" or ((.sessions // []) | last) == $c then .
+         else .sessions = ((.sessions // []) + [$c]) end)
+        | (if $l == "" or (.lineage // "") != "" then . else .lineage = $l end)' \
+        --arg c "$c" --arg l "$lin" ) < /dev/null > /dev/null 2> /dev/null \
+        || echo "$PROG: $1's record/meta doesn't list its run chain (sessions, lineage) yet; the next start writes it" >&2
+}
+
 # carry_role <state-file>: the carried state given the Run `role` row when the
 # predecessor's copy holds none: ROLE, set by ROLE_BY at NOW. A copy
 # holding a role keeps it, and with no --role nothing is added.
@@ -277,9 +311,10 @@ carry_role_settle() {
 # carry_successor_settle <state-file>: once the carry has landed, the carried
 # Run `successor` row (the successor the predecessor dispatched with
 # dispatch-worker.sh --successor) removed when this run's own
-# koto/links/dispatched-by/ names the run in its Set by: this rotation is that
+# coord/predecessor (or, opened before that join, koto/links/dispatched-by/)
+# names the run in its Set by: this rotation is that
 # successor, started after the predecessor's window with --dispatched-by
-# naming it. A run with no such link, or one naming another run (a next
+# naming it. A run with no such key or link, or one naming another run (a next
 # rotation started by hand, or by another dispatcher), keeps the row for the
 # new rotation's reconcile to settle. The clear writes nothing when the row is
 # gone, so a carry run again settles the same way. A read that fails exits 2,
@@ -292,7 +327,18 @@ carry_successor_settle() {
     "$KOTO" context list "$SESSION" --prefix koto/links/dispatched-by/ < /dev/null > "$T/dby.json" 2> "$T/dby.err" \
         && jq -e 'type == "array"' "$T/dby.json" > /dev/null 2>&1 \
         || lib_die2 "the carry landed, but $SESSION's dispatched-by links couldn't be read for the successor row ($(lib_scrub < "$T/dby.err" | head -1)); run this step again with the same flags"
-    jq -e --arg k "koto/links/dispatched-by/$by" 'index($k) != null' "$T/dby.json" > /dev/null || return 0
+    if ! jq -e --arg k "koto/links/dispatched-by/$by" 'index($k) != null' "$T/dby.json" > /dev/null; then
+        # The start joined this run to the run its brief named
+        # (coord/predecessor) rather than linking it; a run opened before
+        # that join holds the link read above.
+        "$KOTO" context list "$SESSION" --prefix coord/predecessor < /dev/null > "$T/join.json" 2> "$T/join.err" \
+            && jq -e 'type == "array"' "$T/join.json" > /dev/null 2>&1 \
+            || lib_die2 "the carry landed, but $SESSION's coord/predecessor couldn't be listed for the successor row ($(lib_scrub < "$T/join.err" | head -1)); run this step again with the same flags"
+        jq -e 'index("coord/predecessor") != null' "$T/join.json" > /dev/null || return 0
+        who=$("$KOTO" context get "$SESSION" coord/predecessor < /dev/null 2> "$T/join.err") \
+            || lib_die2 "the carry landed, but $SESSION's coord/predecessor couldn't be read for the successor row ($(lib_scrub < "$T/join.err" | head -1)); run this step again with the same flags"
+        [ "$who" = "$by" ] || return 0
+    fi
     [ -n "${LIB_CALLER_NAME+x}" ] || lib_caller
     who=${LIB_CALLER_NAME:-$SESSION}
     bash "$HERE/state-stored-set.sh" --session "$SESSION" --successor clear --by "$who" < /dev/null > /dev/null 2> "$T/succ.err" && return 0
@@ -341,7 +387,7 @@ if [ "$CARRY" = 1 ]; then
         cat "$T/report.json"
         if [ "$1" = carried ]; then
             echo "carried=$PRED"
-            [ "${SEEDED:-0}" = 0 ] || { rules_record; brief_record; }
+            [ "${SEEDED:-0}" = 0 ] || { rules_record; brief_record; chain_meta "$SESSION"; }
             exit 0
         fi
         echo "refused"
@@ -469,4 +515,5 @@ fi
 echo "record=$OPEN_S"
 rules_record
 brief_record
+chain_meta "$OPEN_S"
 exit 0

@@ -1,16 +1,15 @@
 # Phase 4b: Code Review
 
-Run three parallel code reviewers after scrutiny passes. Each reviewer checks the implementation from a different angle. All three must pass for the workflow to advance: to QA validation at the `full` review level, to verification at `standard`.
+Run two parallel code reviewers, architect and maintainer, after scrutiny passes. Each reviewer checks the implementation from a different angle. Both must pass for the workflow to advance: to QA validation at the `full` review level, to verification at `standard`.
 
 ## Reviewers
 
-**Seat commissioning** (per `${CLAUDE_PLUGIN_ROOT}/references/review-seat-commissioning.md`): Pragmatic, Architect and Maintainer run on `model: "sonnet"` with a 15-call budget. Packet: `"${CLAUDE_PLUGIN_ROOT}/scripts/review-packet.sh" code --session <WF> --issue <N> --issue-repo "<ISSUE_REPO>" --scratch <scratch>`, where `<scratch>` is the run's scratch directory (the one its evidence files go in) and `<ISSUE_REPO>` is the value the state's directive gives, empty for an issue in this repository, passed exactly as given; with `--criteria <file>` in place of `--issue <N>` and its `--issue-repo` when the run has no GitHub issue: a plan-outline child, whose `<N>` numbers an item in its PLAN, writes its outline's acceptance criteria to the file. Add `--panel review --seat <seat>` for each `full` seat, which lists that seat's own unclosed findings by id, the ones it answers this round; one packet per seat when more than one seat has findings of its own. The panel's re-verifier, the one run a retry round plans, gets its own packet instead, built from the due findings and the fix diff: `"${CLAUDE_PLUGIN_ROOT}/scripts/review-packet.sh" recheck --session <WF> --panel review --seat reverifier --scratch <scratch>`.
+**Seat commissioning** (per `${CLAUDE_PLUGIN_ROOT}/references/review-seat-commissioning.md`): Architect and Maintainer run on `model: "sonnet"` with a 15-call budget. Packet: `"${CLAUDE_PLUGIN_ROOT}/scripts/review-packet.sh" code --session <WF> --issue <N> --issue-repo "<ISSUE_REPO>" --scratch <scratch>`, where `<scratch>` is the run's scratch directory (the one its evidence files go in) and `<ISSUE_REPO>` is the value the state's directive gives, empty for an issue in this repository, passed exactly as given; with `--criteria <file>` in place of `--issue <N>` and its `--issue-repo` when the run has no GitHub issue: a plan-outline child, whose `<N>` numbers an item in its PLAN, writes its outline's acceptance criteria to the file. Add `--panel review --seat <seat>` for each `full` seat, which lists that seat's own unclosed findings by id, the ones it answers this round; one packet per seat when more than one seat has findings of its own. The panel's re-verifier, the one run a retry round plans, gets its own packet instead, built from the due findings and the fix diff: `"${CLAUDE_PLUGIN_ROOT}/scripts/review-packet.sh" recheck --session <WF> --panel review --seat reverifier --scratch <scratch>`.
 
-Spawn all three simultaneously using the Task tool:
+Spawn both simultaneously using the Task tool:
 
-- **Pragmatic reviewer**: Is the implementation simple? Does it avoid over-engineering, dead code, and scope creep?
 - **Architect reviewer**: Does the implementation fit the design structure? Are interface contracts and dependency directions correct?
-- **Maintainer reviewer**: Can the next developer understand and modify this code? Are naming, implicit contracts, and context clear? Where a non-obvious decision was made — an approach rejected, a constraint forcing a shape, a load-bearing ordering — does a comment record *why*, and is it still true of the code beside it? A stale why-comment is worse than none.
+- **Maintainer reviewer**: Can the next developer understand and modify this code? Are naming, implicit contracts, and context clear? Where a non-obvious decision was made — an approach rejected, a constraint forcing a shape, a load-bearing ordering — does a comment record *why*, and is it still true of the code beside it? A stale why-comment is worse than none. Dead code (a function, branch, flag or file the change leaves unreached) is a blocking finding. Speculative generality (a parameter, hook, option or abstraction no current caller needs) is blocking when it adds a code path no test exercises, and advisory otherwise.
 
 Tell each seat to give every blocking finding a `category` of `security`, `correctness` or `other`, as the Evidence Format below says.
 
@@ -18,7 +17,7 @@ Every seat also judges each test the packet's `## Test changes` section lists as
 
 ## Which Seats Run
 
-On entering `review`, koto runs `scripts/panel-scope.sh --plan review` and writes `review_scope.json`. The decisions mean what they mean in `phase-4a-scrutiny.md`: in a full round every seat is `full` and answers its own unclosed findings by id; any other round keeps every seat and plans at most one run, the re-verifier (seat `reverifier`, decision `recheck`), which answers each due finding by id and, when its decision carries `fix_review`, reviews the fix diff. It gets the `recheck` packet on the commissioning line above and the re-check prompt in `review-seat-commissioning.md`. Spawn only the decisions that aren't `keep`, whatever the Reviewers section above says about spawning all three. When nothing runs and no blocking finding is unclosed, koto writes a carried `review_results.json` and moves on (to `qa_validation`, or to `verification` at `standard`) without stopping here. `phase-4a-scrutiny.md` explains why the scope is the script's to set.
+On entering `review`, koto runs `scripts/panel-scope.sh --plan review` and writes `review_scope.json`. The decisions mean what they mean in `phase-4a-scrutiny.md`: in a full round every seat is `full` and answers its own unclosed findings by id; any other round keeps every seat and plans at most one run, the re-verifier (seat `reverifier`, decision `recheck`), which answers each due finding by id and, when its decision carries `fix_review`, reviews the fix diff. It gets the `recheck` packet on the commissioning line above and the re-check prompt in `review-seat-commissioning.md`. A blocking finding raised by a seat the panel no longer runs, in a ledger recorded before that seat left, goes to the re-verifier by id the same way. Spawn only the decisions that aren't `keep`, whatever the Reviewers section above says about spawning both. When nothing runs and no blocking finding is unclosed, koto writes a carried `review_results.json` and moves on (to `qa_validation`, or to `verification` at `standard`) without stopping here. `phase-4a-scrutiny.md` explains why the scope is the script's to set.
 
 ```bash
 koto context get <WF> review_scope.json
@@ -30,7 +29,7 @@ Each reviewer writes full findings to a `mktemp`-produced file outside the repos
 
 ```json
 {
-  "focus": "pragmatic",
+  "focus": "architect",
   "summary": "<1-3 paragraphs>",
   "cited": [{"path": "src/a.sh", "lines": "10-24"}],
   "findings": [{"severity": "blocking", "category": "correctness", "summary": "<one line>", "path": "src/a.sh", "lines": "12"},
@@ -58,7 +57,7 @@ If `--record` fails, fix it and run it again before submitting anything; if it c
 
 Then tick koto with nothing submitted. The `review_verdict` gate reads the ledger (`panel-scope.sh --verdict review`) and decides, as at scrutiny:
 
-- Exit 0, every run recorded and every blocking finding closed: koto advances (to `qa_validation`, or to `verification` at `standard`). Optionally write `review_results.json` first, as the round's summary for a reader; no gate reads it.
+- Exit 0, every run recorded and every blocking finding closed: koto advances (to `qa_validation`, or toward verification at `standard`, where a run that verifies here stops at `verification_ready` for its go). Optionally write `review_results.json` first, as the round's summary for a reader; no gate reads it.
 - Exit 1, a blocking finding is unclosed: the gate prints one finding per unclosed blocking finding, under the active rule it cites or under `panel/open-finding`. Collect them and submit `review_outcome: blocking_retry` via the Retry Loop below, once the retry budget in the state's directive grants it (otherwise escalate). That routes to `implementation`, where the coder agent takes the combined feedback; the run then walks forward and re-enters this phase. It does not self-loop.
 - Exit 2, the round isn't fully recorded or the ledger can't be read: record the round and tick again.
 

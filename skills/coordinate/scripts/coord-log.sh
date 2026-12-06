@@ -40,10 +40,12 @@
 #       (the find's sealed token is `found`, the run's own session holding the
 #       record, or at discipline scope `first` or `predecessor
 #       coordinate-<slug>-<stamp>`, the rotation record_open or
-#       predecessor_carry puts there). A successor that took a run over
-#       (koto init --supersede) has found it too, before its own find runs,
-#       once it holds koto/superseded-carry-complete and record/meta: the
-#       record its predecessor found, carried at the fence. 2 read failure.
+#       predecessor_carry puts there). A run whose record was carried in
+#       before its own find runs has found it too: it holds record/meta and a
+#       carry marker, koto/superseded-carry-complete for a successor that
+#       took a run over (koto init --supersede), or coord/source.json with
+#       `imported: true` for a run the legacy importer read a record into,
+#       until its find's first tick overwrites it. 2 read failure.
 #   coord-log.sh fence --session S
 #       Prints S's fence, the first session_superseded event in its log, as
 #       {"by","by_session_id","claude_session"}: the successor koto init
@@ -51,7 +53,7 @@
 #       environment gave none). Exit 0 fenced; 1 not fenced; 2 read failure.
 #   coord-log.sh run-start --session S       Prints the header's created_at.
 #   coord-log.sh chain-start --session S [--back-to TIME] [--deadline SECS]
-#                            [--from CURSOR]
+#                            [--from CURSOR] [--id]
 #       Prints the created_at of the earliest run in S's chain: the runs that
 #       led to S, as koto's links give them, whatever the runs are named. The
 #       walk goes back from S one member at a time. A member's continues
@@ -59,9 +61,11 @@
 #       another over; koto lets a session continue at most one) names the run
 #       before it, whatever that run's state, so a run that took over has its
 #       predecessor's chain start as its own.
-#       A member with no relation falls back to the dispatched-by link
-#       coordinate-open.sh writes to the run it carried
-#       (koto/links/dispatched-by/<run>), followed only to a cancelled run of
+#       A member with no relation falls back to the run coordinate-open.sh
+#       joined it to when it carried that run (coord/predecessor, beside
+#       chain/parent), or, for a run opened before that join, the
+#       dispatched-by link it wrote instead
+#       (koto/links/dispatched-by/<run>), either followed only to a cancelled run of
 #       the same scope and name (SCOPE and the roadmap or discipline, as the
 #       runs opened with them; a member without both, which no coordinator
 #       run is, has no such link): coordinate-open.sh cancels the live run it
@@ -107,6 +111,10 @@
 #       last seen, a start that isn't the member's own created_at, an
 #       earliest start after it, or with no hop made other than it) is a
 #       usage error.
+#       --id prints, in place of a time, the session_id in the header of the
+#       run the walk ended at: the chain's first run, the lineage its cuts are
+#       sent under. Exit 1 when that header holds none. A partial line is
+#       printed as without it.
 #   coord-log.sh predecessor --session S
 #       Prints the run S took over: the one its continues relation names,
 #       read as chain-start reads it. A restart's dispatched-by link is not
@@ -157,6 +165,10 @@
 #       session_superseded event) isn't live, and neither is one imported to
 #       another host (koto's dashboard detail says it migrated).
 #       With --all, prints every live one, one per line. Exit 0; 1 none.
+#   coord-log.sh live-runs
+#       Prints every live coordinate run in the local koto store, whatever its
+#       scope: each root session named coordinate-<slug>-<UTC stamp> that
+#       live-session would call live, one per line, sorted. Exit 0; 1 none.
 #   coord-log.sh slug --scope SCOPE --name NAME
 #       Prints the scope slug sessions are named by: `<scope>-<name>` lowercased,
 #       every character outside [a-z0-9-] made `-`, runs of `-` squeezed, one
@@ -333,6 +345,24 @@ migrated_away() {
     "$KOTO" dashboard "$1" --detail </dev/null | jq -e '.migrated | type == "object"' >/dev/null
 }
 
+# live_run <session>: exit 0 when the run is live, the rule live-session and
+# live-runs share. A terminal run isn't, nor one cancelled, nor one another
+# session took over (its log holds session_superseded: koto refuses every
+# write to it, so its successor is the live run), nor one imported to another
+# host (koto 0.32.0 and later answer its reads and refuse every write,
+# session_migrated, so the copy is the live run). The import is asked last,
+# as it's one more koto call; a koto that can't answer leaves the run live.
+live_run() {
+    local st log
+    st=$("$KOTO" status "$1") || return 1
+    [ "$(printf '%s' "$st" | jq -r '.is_terminal')" = false ] || return 1
+    log=$(session_log "$1") || return 1
+    jq -e 'select(.type == "workflow_cancelled")' "$log" >/dev/null && return 1
+    jq -e 'select(.type == "session_superseded")' "$log" >/dev/null && return 1
+    migrated_away "$1" && return 1
+    return 0
+}
+
 # events <log>: every event line (the header has no "type").
 events() { jq -c 'select(.type != null)' "$1"; }
 
@@ -399,7 +429,7 @@ default_template() { printf '%s/skills/coordinate/koto-templates/coordinate.md' 
 SESSION= STATE= TOKEN= FILE= KEY= SEALED= NAME= FOR= FROM= TEMPLATE= SLUG= AFTER= BEFORE=
 SCOPE= EVENT= HAS= AFTER_TIME= STATES= UNIT= LINE= BACK_TO= DEADLINE= FINGERPRINT=
 WHERE='[]'
-ANY=0 ALL=0 WITH_TIME=0
+ANY=0 ALL=0 WITH_TIME=0 WANT_ID=0
 CMD=${1-}
 [ -n "$CMD" ] || usage
 shift
@@ -435,6 +465,7 @@ while [ $# -gt 0 ]; do
         --any-visit) ANY=1; shift ;;
         --all) ALL=1; shift ;;
         --with-time) WITH_TIME=1; shift ;;
+        --id) WANT_ID=1; shift ;;
         *) usage ;;
     esac
 done
@@ -611,10 +642,22 @@ chain-start)
         else
             # No relation: the run this one carried, if it was a restart.
             DBY=$("$KOTO" context list "$CUR" --prefix koto/links/dispatched-by/ </dev/null) || die "can't list $CUR's dispatched-by links"
+            # The run a carry joined this one to (coord/predecessor), and a
+            # run opened before the join's dispatched-by link to it.
+            JOIN=$("$KOTO" context list "$CUR" --prefix coord/predecessor </dev/null) || die "can't list $CUR's coord/predecessor"
+            if printf '%s' "$JOIN" | jq -e 'index("coord/predecessor") != null' >/dev/null; then
+                JOIN=$("$KOTO" context get "$CUR" coord/predecessor </dev/null) || die "can't read $CUR's coord/predecessor"
+                [[ $JOIN =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || JOIN=
+            else
+                # jq -e exits 1 when the key is absent; anything else is a
+                # listing it couldn't parse, which jq has said on stderr.
+                [ $? -eq 1 ] || die "can't parse $CUR's coord/predecessor listing"
+                JOIN=
+            fi
             WANT=$(scope_key "$CUR_LOG")
             [ -n "$WANT" ] || break
             PREV= PREV_LOG= PREV_AT=
-            for id in $(printf '%s' "$DBY" | jq -r '.[] | ltrimstr("koto/links/dispatched-by/")'); do
+            for id in $JOIN $(printf '%s' "$DBY" | jq -r '.[] | ltrimstr("koto/links/dispatched-by/")'); do
                 L=$(session_log "$id") || continue
                 jq -e 'select(.type == "workflow_cancelled")' "$L" >/dev/null || continue
                 [ "$(scope_key "$L")" = "$WANT" ] || continue
@@ -628,6 +671,11 @@ chain-start)
         CUR=$PREV CUR_LOG=$PREV_LOG SEEN="$SEEN$PREV " HOPS=$((HOPS + 1)) MOVED=1
         if [[ ${START:0:16} < ${LEAST:0:16} ]]; then LEAST=$START; fi
     done
+    # --id: the header session_id of the member the walk ended at.
+    if [ "$WANT_ID" = 1 ]; then
+        head -1 "$CUR_LOG" | jq -er '.session_id | strings | select(length > 0)' || exit 1
+        exit 0
+    fi
     # With no bound the start printed is the last member's, as it always was.
     if [ -n "$BACK_TO" ]; then printf '%s\n' "$LEAST"; else printf '%s\n' "$START"; fi
     ;;
@@ -658,14 +706,21 @@ run-facts)
     LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
     VARS=$(jq -c 'select(.type == "workflow_initialized") | .payload.variables' "$LOG" | head -1)
     [ -n "$VARS" ] || die "no workflow_initialized event"
-    # A successor that took the run over (koto init --supersede) holds the
-    # record its predecessor found, carried at the fence, before its own find
-    # has run: the carry's completion marker and record/meta say so.
+    # A run whose record was carried in before its own find has run holds it
+    # too: record/meta, and a carry marker saying how it came. A successor
+    # that took the run over (koto init --supersede) holds
+    # koto/superseded-carry-complete, the record its predecessor found,
+    # carried at the fence. A run the legacy importer read a GitHub record
+    # into holds coord/source.json with `imported: true`, which only the
+    # importer's write core (core_import_meta) writes and the find's first
+    # tick overwrites (shirabe#2557).
     if ! { FOUND=$(NAME=RECORD_FIND FOR= STATE= ANY=0; cmd_capture) \
             && found_token "${FOUND% sealed:*}" "$(printf '%s' "$VARS" | jq -r '.SCOPE // ""')" \
             && (STATE=record_find SEALED=$FOUND KEY= ANY=1; cmd_check) >/dev/null 2>&1; }; then
+        "$KOTO" context exists "$SESSION" record/meta </dev/null >/dev/null 2>&1 || exit 1
         "$KOTO" context exists "$SESSION" koto/superseded-carry-complete </dev/null >/dev/null 2>&1 \
-            && "$KOTO" context exists "$SESSION" record/meta </dev/null >/dev/null 2>&1 || exit 1
+            || "$KOTO" context get "$SESSION" coord/source.json </dev/null 2>/dev/null \
+                | jq -e '.imported == true' >/dev/null 2>&1 || exit 1
     fi
     printf '%s' "$VARS" | jq -c '{
         scope: .SCOPE,
@@ -774,18 +829,7 @@ live-session)
     # A run's name is coordinate-<slug>-<UTC stamp>; matching the stamp keeps a
     # longer slug (a -v2 roadmap) from reading as this scope's run.
     for id in $("$KOTO" session list | jq -r --arg p "coordinate-$SLUG-" '.[] | select(.parent_workflow == null) | .id | select(startswith($p) and (.[($p | length):] | test("^[0-9]{8}T[0-9]{6}Z$")))'); do
-        st=$("$KOTO" status "$id") || continue
-        [ "$(printf '%s' "$st" | jq -r '.is_terminal')" = false ] || continue
-        LOG=$(session_log "$id") || continue
-        jq -e 'select(.type == "workflow_cancelled")' "$LOG" >/dev/null && continue
-        # A run another session took over is fenced: koto refuses every write
-        # to it, so its successor is the live run.
-        jq -e 'select(.type == "session_superseded")' "$LOG" >/dev/null && continue
-        # A run imported to another host is its copy's read-only predecessor
-        # here: koto 0.32.0 and later answer its reads and refuse every write
-        # (session_migrated), so the copy is the live run. Asked last, as it's
-        # one more koto call; a koto that can't answer leaves the run listed.
-        migrated_away "$id" && continue
+        live_run "$id" || continue
         [ "$ALL" = 1 ] && printf '%s\n' "$id"
         LIVE=$id
         n=$((n + 1))
@@ -794,6 +838,17 @@ live-session)
     [ "$ALL" = 1 ] && exit 0
     [ $n -gt 1 ] && { echo "coord-log: several live sessions for $SLUG" >&2; exit 3; }
     printf '%s\n' "$LIVE"
+    ;;
+live-runs)
+    n=0
+    for id in $("$KOTO" session list | jq -r '.[] | select(.parent_workflow == null) | .id | strings
+            | select(test("^coordinate-[a-z0-9-]+-[0-9]{8}T[0-9]{6}Z$"))' | LC_ALL=C sort); do
+        live_run "$id" || continue
+        printf '%s\n' "$id"
+        n=$((n + 1))
+    done
+    [ $n -eq 0 ] && exit 1
+    exit 0
     ;;
 slug)
     need SCOPE NAME

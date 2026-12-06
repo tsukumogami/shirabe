@@ -30,33 +30,27 @@ use serde_json::{json, Value};
 const UNDER_THE_STALL: Duration = Duration::from_secs(45);
 
 /// A question raised by `session`, open for the owner: its identity and the
-/// element `decisions open --person owner` lists for it.
+/// item koto's combined read lists for it.
 fn for_owner(s: &Standin, session: &str) -> (String, Value) {
     let mut v = good();
     v["label"] = json!(format!("q-{session}"));
     let identity = s.serve(session, "000000000001", &stored_of(&v), "");
-    let element = json!({
-        "identity": identity, "session": session, "id": "000000000001",
-        "question": "q", "text": "t", "need": "decision", "time": "2026-11-27T09:00:00Z",
-        "recipient": {"kind": "person", "handle": "owner", "typed": true},
-        "addressee": {"kind": "person", "handle": "owner", "typed": true},
-        "addressees": []
-    });
-    (identity, element)
+    let it = item(&identity, session, "this-host", "person:owner");
+    (identity, it)
 }
 
-fn open_for_owner(s: &Standin, elements: &[Value]) {
-    s.write(
-        "open-person.json",
-        json!({"v": 1, "questions": elements}).to_string(),
-    );
+/// Serve `items` from the combined read, from a koto that gives it.
+fn open_for_owner(s: &Standin, items: &[Value]) {
+    s.fleet_koto();
+    s.fleet(None, items, &[]);
 }
 
-/// `render --person owner`, which must exit 0: its output and how long it took.
+/// `render --person owner` from `manager`, which must exit 0: its output
+/// and how long it took.
 fn render_owner(s: &Standin) -> (Value, Duration) {
     let t = Instant::now();
     let out = s
-        .cmd(&["render", "--person", "owner"])
+        .cmd(&["render", "--person", "owner", "--in", "manager"])
         .assert()
         .success()
         .get_output()
@@ -146,11 +140,17 @@ fn render_with_every_read_working_prints_the_named_render_plus_the_markers() {
     assert_eq!(ids.len(), 2, "{r}");
     assert!(ids.contains(&a) && ids.contains(&b), "{r}");
     // The prompts are the ones a render of the same questions by identity
-    // prints, a path this change leaves as it was.
+    // prints, a path this change leaves as it was, plus the `untrusted` list
+    // the owner's render adds (this text holds nothing to escape).
     let mut args = vec!["render"];
     args.extend(ids.iter().map(String::as_str));
     let out = s.cmd(&args).assert().success().get_output().clone();
-    assert_eq!(r["prompts"], json(&out.stdout)["prompts"], "{r}");
+    let mut prompts = r["prompts"].clone();
+    for p in prompts.as_array_mut().unwrap() {
+        let untrusted = p.as_object_mut().unwrap().remove("untrusted");
+        assert!(untrusted.is_some(), "{r}");
+    }
+    assert_eq!(prompts, json(&out.stdout)["prompts"], "{r}");
 }
 
 // ---------------------------------------------------------------------------
@@ -334,6 +334,9 @@ fn a_settle_stopped_before_its_write_is_owed_and_its_retry_records_it() {
     assert_eq!(e["basis"], json!(["w1:000000000001"]), "{j}");
     assert_eq!(e["in"], json!("manager"), "{j}");
     assert_eq!(e["retry_from"], json!("any"), "{j}");
+    // A stop outside the addressee walk: a retry once koto answers helps.
+    assert_eq!(e["retry_likely_to_help"], json!(true), "{j}");
+    assert!(e.get("walk").is_none(), "{j}");
     assert_eq!(
         e["retry_command"],
         json!(format!(
@@ -356,11 +359,106 @@ fn a_settle_whose_write_stalls_keeps_exit_6() {
 }
 
 // ---------------------------------------------------------------------------
+// The addressee walk
+
+/// `settle_store` with 60 history entries tied to the question, each an
+/// attempt in effect by its own anchor, the anchors a chain under `manager`
+/// (`anchor-00` dispatched by `manager`, each later one by the one before),
+/// as a long-running coordinator collects across successions and workers.
+/// Every `session origin` read takes `secs` seconds.
+fn long_chain_store(secs: &str) -> Standin {
+    let s = settle_store();
+    let mut entries = Vec::new();
+    for k in 0..60 {
+        let name = format!("anchor-{k:02}");
+        let up = if k == 0 {
+            "manager".to_string()
+        } else {
+            format!("anchor-{:02}", k - 1)
+        };
+        s.write(
+            &format!("origin/{name}"),
+            format!(r#"{{"session":"{name}","via":"init","origin":{{"state":"dispatched","dispatcher":"{up}","dispatcher_kind":"session"}}}}"#),
+        );
+        entries.push(format!(
+            r#"{{"entry":"attempt","session":"{name}","id":"000000000004","kind":"judgment","result":"undecided","status":"in-effect"}}"#
+        ));
+    }
+    s.write(
+        "history/sid-w2_000000000005",
+        format!(
+            r#"{{"v":1,"identity":"{Q}","raiser":{{"name":"w2","id":"sid-w2"}},"question":{{"id":"000000000005","need":"decision","label":"cache"}},"addressee":{{"kind":"session","name":"manager","typed":true}},"open":true,"answer":null,"entries":[{}]}}"#,
+            entries.join(",")
+        ),
+    );
+    s.write("slow", format!("session origin|{secs}\n"));
+    s
+}
+
+fn origin_reads(s: &Standin) -> Vec<String> {
+    s.log()
+        .into_iter()
+        .filter(|l| l.starts_with("session origin"))
+        .collect()
+}
+
+#[test]
+fn a_settle_in_a_run_with_sixty_anchors_walks_only_the_question_chains() {
+    // One walk per entry read 1,830 origins here, at a quarter second each,
+    // far past the read budget. The bounded walk reads the raiser's chain
+    // up to the settling session: one origin.
+    let s = long_chain_store("0.25");
+    let t = Instant::now();
+    s.cmd(&SETTLE).assert().success();
+    assert!(
+        t.elapsed() < Duration::from_secs(10),
+        "settle took {:?}",
+        t.elapsed()
+    );
+    assert_eq!(origin_reads(&s), vec!["session origin w2"]);
+    assert!(the_answer_write(&s).starts_with("decisions answer"));
+}
+
+#[test]
+fn a_settle_whose_walk_runs_out_says_where_and_that_a_retry_will_not_help() {
+    let s = settle_store();
+    s.write("sleep", "session origin w2\n");
+    let t = Instant::now();
+    let out = s.cmd(&SETTLE).assert().code(10).get_output().clone();
+    assert!(
+        t.elapsed() < UNDER_THE_STALL,
+        "settle took {:?}",
+        t.elapsed()
+    );
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+    let j = json(&out.stdout);
+    let e = &j["error"];
+    assert_eq!(e["code"], json!("not_recorded"), "{j}");
+    assert_eq!(e["cause"]["code"], json!("koto_timeout"), "{j}");
+    assert_eq!(
+        e["walk"],
+        json!({"stopped_on": "w2", "walked": 0, "left": 1, "chains": 1}),
+        "{j}"
+    );
+    assert_eq!(e["retry_likely_to_help"], json!(false), "{j}");
+    let msg = e["message"].as_str().unwrap();
+    assert!(
+        msg.contains("read 0 origins and stopped on w2, with 1 of its 1 chains left to walk"),
+        "{msg}"
+    );
+    assert!(
+        msg.contains("unlikely to finish unless the chain changes"),
+        "{msg}"
+    );
+    assert!(e["retry_command"].is_string(), "{j}");
+}
+
+// ---------------------------------------------------------------------------
 // koto's own read deadline (tsukumogami/koto#855)
 
 /// A koto newer than any release without the flag, which offers it.
 fn offer_the_flag(s: &Standin) {
-    s.write("version", "0.45.0");
+    s.write("version", "0.48.0");
     s.write("deadline-flag", "");
 }
 
@@ -452,7 +550,6 @@ fn render_names_a_question_whose_content_read_koto_stopped() {
 #[test]
 fn a_koto_that_offers_the_deadline_flag_is_given_it_on_its_reads() {
     let s = Standin::new();
-    s.write("version", "0.45.0");
     s.write("deadline-flag", "");
     let (identity, el) = for_owner(&s, "solo");
     open_for_owner(&s, &[el]);
@@ -461,13 +558,20 @@ fn a_koto_that_offers_the_deadline_flag_is_given_it_on_its_reads() {
     assert!(took < UNDER_THE_STALL, "render took {took:?}");
     let raw = s.rawlog();
     assert!(raw.iter().any(|l| l == "decisions show --help"), "{raw:?}");
+    // The combined read keeps koto's own deadlines and is never given the
+    // flag; the per-question reads are.
     let open = raw
         .iter()
         .find(|l| l.starts_with("decisions open"))
         .unwrap();
+    assert!(!open.contains("--deadline-secs"), "{open}");
+    let content = raw
+        .iter()
+        .find(|l| l.starts_with("decisions content read"))
+        .unwrap();
     assert!(
-        open.starts_with("decisions open --deadline-secs "),
-        "{open}"
+        content.starts_with("decisions content read --deadline-secs "),
+        "{content}"
     );
     let show = raw
         .iter()
@@ -490,7 +594,6 @@ fn a_koto_that_offers_the_deadline_flag_is_given_it_on_its_reads() {
 #[test]
 fn a_koto_that_does_not_offer_the_flag_is_not_given_it() {
     let s = Standin::new();
-    s.write("version", "0.45.0");
     let (_, el) = for_owner(&s, "solo");
     open_for_owner(&s, &[el]);
     render_owner(&s);
@@ -503,13 +606,15 @@ fn a_koto_that_does_not_offer_the_flag_is_not_given_it() {
 }
 
 #[test]
-fn a_koto_known_not_to_offer_the_flag_is_not_asked() {
+fn a_koto_whose_help_lacks_the_flag_is_not_given_it() {
+    // Every koto at the minimum is newer than the releases known not to
+    // offer the flag, so shirabe asks; the stand-in's help, with no
+    // deadline-flag file, doesn't name it. This renders by identity.
     let s = Standin::new();
-    let (_, el) = for_owner(&s, "solo");
-    open_for_owner(&s, &[el]);
-    render_owner(&s);
+    let (identity, _) = for_owner(&s, "solo");
+    s.cmd(&["render", &identity]).assert().success();
     let raw = s.rawlog();
-    assert!(!raw.iter().any(|l| l.contains("--help")), "{raw:?}");
+    assert!(raw.iter().any(|l| l.contains("--help")), "{raw:?}");
     assert!(
         !raw.iter().any(|l| l.contains("--deadline-secs")),
         "{raw:?}"

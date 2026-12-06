@@ -290,7 +290,12 @@ for this feature.
   `waits on later work`, printed as those words: without the chain walk
   shirabe can't tell a session nothing dispatched from one that predates the
   record, and R13 forbids showing "none" for the second, so it claims
-  neither. A present link is named as usual.
+  neither. A present link is named as usual. The v0.47.0 pin brings the
+  chain walk without a holder's origin state, so `--session` now takes the
+  dispatcher from the `dispatched-by` links along the session's chain,
+  skipping a successor's link to its own predecessor, and keeps this interim
+  for a session none of them names until the chain read reports the state
+  (tsukumogami/koto#915).
 - **Before the floor.** The floor is shirabe's crate pin moving to the first
   koto tag that carries the crate walk, a release later than 0.44.1 that
   doesn't exist yet. Until then `shirabe seats` and `shirabe dashboard <seat>`
@@ -838,10 +843,10 @@ document.
 
 | Read | Made as | Exists today | What shirabe does until it does |
 |---|---|---|---|
-| Session headers, logs, events, context-key files, links, terminal detection, the recorded machine | `koto-session-reader` crate | Yes; shirabe pins the crate at koto v0.42.0 and reads it the same way through 0.44.1 | Nothing needed |
-| `session names` (`names_with_prefix`) | crate call | No; designed in koto's holder-and-reports design, unknown at 0.44.1; the floor is the first koto release after 0.44.1 whose crate carries the walk | `seats` and `dashboard <seat>` exit 3 `required_read_missing` naming `session names`; completion offers nothing |
-| `session chain` (`holder_chain`) | crate call | No, as above; tracked by tsukumogami/koto#662 | As above; `--session` reads the dispatcher from the session's own `dispatched-by` link through the crate |
-| `session reports` (`reports`) | crate call | No, as above; tracked by tsukumogami/koto#666 | As above |
+| Session headers, logs, events, context-key files, links, terminal detection, the recorded machine | `koto-session-reader` crate | Yes; shirabe pins the crate at koto v0.47.0 by the tag's commit | Nothing needed |
+| `session names` (`names_with_prefix`) | crate call | Yes, since 0.47.0, and the production reader calls it | `seats` and `dashboard <seat>` still exit 3 `required_read_missing`, now naming the seat reader, until the seat design is accepted; completion offers nothing |
+| `session chain` (`holder_chain`) | crate call | Yes, since 0.47.0 (tsukumogami/koto#662), without a holder's origin state | `--session` takes the dispatcher from the `dispatched-by` links along the session's chain; with none it stays null, `waits on later work`, until the chain read reports the origin state (tsukumogami/koto#915) |
+| `session reports` (`reports`) | crate call | Yes, since 0.47.0 (tsukumogami/koto#666), and the production reader calls it | The seat view uses it in Step 6 |
 | `koto session origin` | not called | Yes, since 0.38.0 | Reaches the bucket on a cloud host; replaced by the link read, then `holder_chain` |
 | `koto session identity` | not called | Yes, since 0.43.0 | The header read gives the same facts |
 | `koto context get` / `exists` / `list` | not called | Yes | They append `context_read` events or touch sync state, so they're never used |
@@ -1013,6 +1018,25 @@ link or block. The pin move that brings the walks in is reviewed for this,
 and if a walk follows symlinks or opens without `O_NONBLOCK`, the gap goes to
 koto as an issue and stays stated here until it is fixed. Planting either
 needs write access to the operator's koto store.
+
+The move to koto v0.47.0 was reviewed this way and found no gap. Every file
+a walk opens goes through the crate's in-store opener, which opens with
+`O_NOFOLLOW | O_NONBLOCK`, checks on the open handle that it's a regular
+file within its size cap, so a FIFO or a device is refused without
+blocking, and then checks that the opened path resolves inside the store
+root. A template is opened only from koto's template cache or the
+session's own content-hashed copy, through that same in-store opener with
+the cache or the sessions directory as its root, and a path holding `..`
+is refused. The crate's separate template mode, which follows a symlink
+because `--template` may name one, isn't used by any walk.
+Every directory on the way to a listing is checked without following a
+symlink, so a symlinked session directory, area or records directory
+reads as unreadable or as no area, and the name listing skips symlinked
+session directories without opening anything. The one link followed is
+the sessions root itself, koto's configured store. What remains is that
+the containment check runs on the path after the open rather than on the
+handle, so a writer racing it could swap a component. That writer already
+needs write access to the store, which already lets them read its files.
 
 **Output to a terminal or shell.** The human print strips control characters,
 whole escape sequences (including link and title sequences), bidirectional

@@ -66,7 +66,11 @@
 #   context exists/get/add are also review-level.sh's: the review_level.jsonl
 #                   ledger and the bound, criteria, rules and facts keys
 #   overrides list  review-level.sh report counts the overrides recorded on
-#                   the level check's gates, no flag
+#                   the level check's gates, no flag. report also reads
+#                   `session dir` (the state log's start and issue), `status`
+#                   (the terminal state) and `decisions list --format v1
+#                   --kind verdict` (the light audit's outcome), all declared
+#                   below
 #   overrides record  --gate names the gate and --rationale says why: the
 #                   review_level_check directive's way past a hold or a wrong
 #                   veto without a raise. The panel verdict directives
@@ -123,7 +127,7 @@
 #not-a-call-site	skills/work-on/scripts/check-pr-output.sh	shirabe	-n	The -n is tail's, in an error message quoting the validator's stderr; the validator itself is called without it.
 #not-a-call-site	skills/work-on/scripts/check-branch-output.sh	shirabe	-n	The -n is tail's, in an error message quoting the validator's stderr; the validator itself is called without it.
 #
-# The koto floor. /work-on needs koto 0.42.0, shirabe's koto minimum
+# The koto floor. /work-on needs koto 0.48.0, shirabe's koto minimum
 # (scripts/assert-koto-floor.sh). 0.37.0 is the release whose `overrides
 # record` takes a decider (`--by`, `--surface`, `--link`, declared below).
 # 0.15.0 is the release whose value routing and
@@ -163,7 +167,7 @@ koto	init	--template,--vars-file,--attach-live,--koto-leg	mode:koto-leg
 # the shared scripts/lib/dispatch-link.sh, so the parity scan cannot see it here
 # either. It is reached only under --koto-leg, which the opener requires.
 koto	session link	--dispatched-by	mode:koto-leg
-koto	next	--with-data,--no-cleanup	always
+koto	next	--with-data,--no-cleanup,--tick-env	always
 koto	workflows	--children	always
 koto	session list	-	always
 koto	status	-	always
@@ -188,7 +192,7 @@ koto	decider answer	--gate,--criterion,--answer	always
 # `context history` for the transition writes of decide_origin the arrivals
 # are counted from and for when a dispatched-by link was recorded, which
 # decides whether a dispatcher's answer approves a deferral. These are `always`: entry's gate runs on every run, so
-# every run's preflight needs them, and each is in koto 0.42.0, the minimum
+# every run's preflight needs them, and each is in koto 0.48.0, the minimum
 # scripts/assert-koto-floor.sh holds. The `shirabe question` subcommands are
 # the ones the directive has the agent run, `always` for the same reason; the
 # shirabe this plugin ships carries them, and the gate refuses an older one by

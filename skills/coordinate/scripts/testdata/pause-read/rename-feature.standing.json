@@ -1,0 +1,14 @@
+{
+  "standing": [
+    {
+      "standing": "s1",
+      "kind": "pause",
+      "on": "Feature 3",
+      "until": "lifted",
+      "what": "x",
+      "owner": "the human",
+      "relayed_by": "",
+      "set": "2026-10-01T19:37Z"
+    }
+  ]
+}

@@ -536,19 +536,21 @@ bl_holds_on() {
     return $rc
 }
 
-# bl_pauses_on <parsed-record-file> <repo> <pr>: the record's pauses as
-# pause-read.sh evaluates them, for the unit of the Holdings row whose pull
-# request is <repo>#<pr>, printed as pause-read.sh's JSON plus `unit` and
-# `paused` (the id of the pause that holds that unit, or null)
-# (docs/designs/current/DESIGN-coordinate-paused-state.md, Decision 1). Returns 0
-# printed; 2 the file couldn't be read or a condition's read ran out of time.
+# bl_pauses_on <parsed-record-file> <repo> <pr> [<session>]: the record's
+# pauses as pause-read.sh evaluates them, for the unit of the Holdings row
+# whose pull request is <repo>#<pr>, printed as pause-read.sh's JSON plus
+# `unit` and `paused` (the id of the pause that holds that unit, or null)
+# (docs/designs/current/DESIGN-coordinate-paused-state.md, Decision 1).
+# <session>, the record's, is passed on as --session, so a cited go-ahead is
+# tested against it. Returns 0 printed; 2 the file couldn't be read or a
+# condition's read ran out of time.
 bl_pauses_on() {
-    local f=$1 repo=$2 pr=$3 unit
+    local f=$1 repo=$2 pr=$3 s=${4:-} unit
     unit=$(jq -r --arg r "$repo" --arg n "$pr" \
         '[.holdings[] | select(.pull_request | test("^\\[#" + $n + "\\]\\(https://github\\.com/" + ($r | gsub("\\."; "\\.")) + "/pull/" + $n + "\\)$"; "i")) | .unit][0] // ""' "$f") || return 2
     jq '{standing: (.standing // [])}' "$f" > "$f.standing" || return 2
     jq -nc --arg u "$unit" 'if $u == "" then [] else [$u] end' > "$f.units" || return 2
-    bash "$HERE/pause-read.sh" --standing "$f.standing" --units "$f.units" > "$f.pauses" || return 2
+    bash "$HERE/pause-read.sh" --standing "$f.standing" --units "$f.units" ${s:+--session "$s"} > "$f.pauses" || return 2
     jq -c --arg u "$unit" '. + {unit: $u, paused: (if $u == "" then .all else .covers[$u] end)}' "$f.pauses"
 }
 

@@ -15,6 +15,9 @@ name: Check release scripts
 # release-floor-check.sh, a release check, runs the macOS floor on the release
 # commit and reads it through scripts/macos-floor-verdict.sh; its suite stubs
 # gh, builds a throwaway git origin, and runs the real verdict script.
+# release-review-rules.sh, a release check, holds shirabe's own review-level
+# rules to the engine class the shipped rules carried at the last tag; its
+# suite runs on throwaway git repositories and on the repository's own.
 # The state suite drives the real koto in a store isolated by
 # KOTO_SESSIONS_BASE with a stubbed gh, extracts the Phase 4 blocks out of
 # SKILL.md at run time, and also reads the prose, so a change to SKILL.md has
@@ -28,7 +31,8 @@ name: Check release scripts
 # checked against the floor, so the engine cases run there; the koto reader
 # pin's suite is the test-release-scripts@release-koto-reader entry of
 # scripts/ci/static-checks.list, and the floor check's suite its
-# test-release-scripts@release-floor-check entry.
+# test-release-scripts@release-floor-check entry, and the review-level rules
+# check's its test-release-scripts@release-review-rules entry.
 
 on:
   # The two paths lists below must match; edit both together.
@@ -51,12 +55,22 @@ on:
       # The koto session reader's release check reads the pin and the lock.
       - 'scripts/release-koto-reader.sh'
       - 'scripts/release-koto-reader_test.sh'
+      - 'scripts/koto-release-tags.txt'
       - 'crates/shirabe/Cargo.toml'
       - 'Cargo.lock'
       # The floor's release check runs the verdict script beside it.
       - 'scripts/release-floor-check.sh'
       - 'scripts/release-floor-check_test.sh'
       - 'scripts/macos-floor-verdict.sh'
+      # The review-level rules release check reads both rules files and runs
+      # review-level.sh, which loads the two libraries.
+      - 'scripts/release-review-rules.sh'
+      - 'scripts/release-review-rules_test.sh'
+      - 'skills/work-on/scripts/review-level.sh'
+      - 'skills/work-on/references/review-level-rules.tsv'
+      - '.claude/shirabe-extensions/review-level-rules.tsv'
+      - 'scripts/lib/test-classify.sh'
+      - 'scripts/lib/default-merge.sh'
       # The release gate, skills/release/scripts/required-checks.sh, and the
       # floor check through it, read the commit's results with this.
       - 'scripts/signoff-read.sh'
@@ -79,11 +93,19 @@ on:
       - '.claude/shirabe-extensions/release.md'
       - 'scripts/release-koto-reader.sh'
       - 'scripts/release-koto-reader_test.sh'
+      - 'scripts/koto-release-tags.txt'
       - 'crates/shirabe/Cargo.toml'
       - 'Cargo.lock'
       - 'scripts/release-floor-check.sh'
       - 'scripts/release-floor-check_test.sh'
       - 'scripts/macos-floor-verdict.sh'
+      - 'scripts/release-review-rules.sh'
+      - 'scripts/release-review-rules_test.sh'
+      - 'skills/work-on/scripts/review-level.sh'
+      - 'skills/work-on/references/review-level-rules.tsv'
+      - '.claude/shirabe-extensions/review-level-rules.tsv'
+      - 'scripts/lib/test-classify.sh'
+      - 'scripts/lib/default-merge.sh'
       - 'scripts/signoff-read.sh'
       - '.tsuku.toml'
       - '.github/workflows/check-release-scripts.yml'
@@ -103,11 +125,11 @@ concurrency:
 
 jobs:
   test-release-scripts:
-    # macOS only, and never on a pull request: hosted macOS runners are
-    # scarce, so macOS runs after merge, on the push to main and in
-    # macos-floor.yml before a release.
+    # macOS only. A ready pull request runs it and a draft doesn't; a newer
+    # push cancels the run. The push to main and macos-floor.yml before a
+    # release run it too.
     # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

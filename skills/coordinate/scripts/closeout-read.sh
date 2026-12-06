@@ -29,6 +29,16 @@
 #                      pending reopen edit (roadmap-status.sh --reopen) is
 #                      the blocker first, its reason `reopen-pending <tag>`
 #   deferrals          a Deferrals row isn't `filed #<n>` or `closed: <text>`
+#   findings           a misbehavior finding this run opened owes a step:
+#                      misbehavior.sh read --owed (state-common.sh
+#                      lib_findings_owed, one bounded read of the host's
+#                      issues) lists it at ask-owed, ask-expired,
+#                      person-owed, closable, stopgap-live or ask-pending;
+#                      the reason is `finding-owed #<n> <step>` for the first,
+#                      and the blocker {finding, step}. A finding at
+#                      fix-pending or settled, or one listed as skipped (its
+#                      record can't be read), doesn't hold the close
+#                      (docs/designs/DESIGN-shirabe-finding-source-fix.md)
 #   decisions          a Decisions entry isn't settled
 #   ready              all clear
 #
@@ -43,12 +53,13 @@
 # The override flags are for tests, with RS_SESSION naming the session that
 # holds the record.
 #
-# Exit codes: 0 a verdict was printed; 2 a read failed, or the run has no
-# record; 64 usage.
+# Exit codes: 0 a verdict was printed; 2 a read failed (the findings read
+# included), or the run has no record; 64 usage.
 #
 # GitHub reads (all reads):
 #   gh api --method GET repos/R --jq .default_branch
 #   gh api --method GET "repos/R/contents/<path>?ref=<ref>" --jq .content
+#   misbehavior.sh read --owed's own reads of the host's findings
 set -uo pipefail
 
 PROG=closeout-read
@@ -147,6 +158,17 @@ BLOCKER=$(jq -c '[.deferrals[] | select(.disposition | test("^(filed #[1-9][0-9]
     | if . == null then null else {deferral, disposition} end' "$T/parsed.json")
 if [ "$BLOCKER" != null ]; then
     REASON="a deferral is not filed or closed"; finish deferrals
+fi
+# A finding this run opened that owes a step, or whose ask is still within its
+# 24 hours: close-out waits for the step (a misbehavior tick naming it).
+lib_findings_owed "${RS_SESSION:-$SESSION}" "$T" || lib_die2 "cannot read the run's misbehavior findings: $(cat "$T/owed.err")"
+OWED=$(grep -E '^#[1-9][0-9]* (ask-owed|ask-expired|person-owed|closable|stopgap-live|ask-pending)$' "$T/owed.txt" | head -1)
+if [ -n "$OWED" ]; then
+    FN=${OWED%% *} STEP=${OWED#* }
+    FN=${FN#\#}
+    BLOCKER=$(jq -nc --argjson n "$FN" --arg s "$STEP" '{finding: $n, step: $s}')
+    REASON="finding-owed #$FN $STEP: tick misbehavior naming the finding (finding \"$FN\") before the roadmap closes"
+    finish findings
 fi
 BLOCKER=$(jq -c '[(.decisions.entries // [])[] | select(.state != "settled")][0] // null
     | if . == null then null else {decision, state, question} end' "$T/parsed.json")

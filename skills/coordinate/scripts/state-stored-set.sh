@@ -219,7 +219,7 @@
 #
 # A `rule` row is a rule that binds the coordinator until it is ended: no On,
 # no Until, a blank Owner and Relayed by, and a Source saying where its words
-# come from (state-schema.jq's source_problem lists the five forms; a stored
+# come from (state-schema.jq's source_problem lists the six forms; a stored
 # event row may carry one too). A rule row holds nothing: pick, the dispatch
 # check, the land check and the merge read pauses, go-aheads and assignments
 # only, whatever a rule's What says.
@@ -637,6 +637,9 @@ if [ "$HAS_INFERRED" = 1 ]; then
 fi
 if [ "$MODE" = standing ] && [ "$KIND" = rule ]; then
     [ -n "$SOURCE" ] || { echo "$PROG: a rule takes --source" >&2; exit 64; }
+    # An `imported` Source marks a rule the legacy importer read from a
+    # GitHub record; only the importer writes one.
+    [ "${SOURCE%% *}" != imported ] || { echo "$PROG: an \`imported\` Source is written only by the legacy importer; give the rule's own Source" >&2; exit 64; }
     [ -z "$ON$UNTIL" ] || { echo "$PROG: only a pause, a go-ahead or an assignment takes --on, and only a pause --until" >&2; exit 64; }
 fi
 # The role and who set it, checked before anything is read: the value one of

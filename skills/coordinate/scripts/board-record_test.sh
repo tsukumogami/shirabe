@@ -98,6 +98,21 @@ fresh; bt_board checks-refused-statuses-refused
 eq "a required status the token can't read: check-unreadable too" "check-unreadable 12 none" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
 fresh; bt_board rules-unreadable
 eq "a board that also failed a read is board-unreadable, never check-unreadable" "board-unreadable 12 none" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
+# A run whose jobs listing was left unread (jobs-unread) is a read the board
+# couldn't make, so beside a required check the token can't see it is still
+# board-unreadable. A stand-in board-verdict.sh prints that board, so the case
+# holds board-record.sh's mapping alone.
+fresh; bt_board complete-board
+jq -nc --arg h "$H" '{verdict: "error:board-read", head: $h, source: "actions", pr_state: "OPEN", merge_state: "CLEAN",
+    reasons: [{code: "jobs-unread", run: 101, name: "wf-101", detail: "the jobs listing failed after its retries"},
+              {code: "required-unreadable", name: "codecov", detail: "no Actions job and no commit status reports it"}],
+    skipped: [], superseded: [], required: [{name: "codecov", source: ["classic"], result: "UNREADABLE"}],
+    counts: {runs: 2, jobs: 1, jobs_ran: 1, required: 1}, notes: []}' > "$T/bv-unread.json"
+mv "$PS/board-verdict.sh" "$T/board-verdict.real"
+printf '#!/usr/bin/env bash\ncat %q\n' "$T/bv-unread.json" > "$PS/board-verdict.sh"
+eq "a run left unread (jobs-unread) beside a required check unreadable is board-unreadable, never check-unreadable (shirabe#2526)" \
+    "board-unreadable 12 none" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
+mv "$T/board-verdict.real" "$PS/board-verdict.sh"
 fresh; bt_board checks-refused-job-red
 eq "a refused check rollup with a red job: unverified, as from the checks" "unverified 12 none" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
 fresh; bt_board checks-refused-run-pending
@@ -249,6 +264,49 @@ fresh
 no_pr "no report capture at all" no-report
 reported "holding 12 plugin-registry"
 eq "--pr still overrides the report" "verified 12 $H" "$(bash "$BR" --session "$S" --pr 12 --repo acme/widgets --no-seal 2>/dev/null)"
+
+echo "== an arrival that carried no report: the pull request from its unit's holding =="
+# A manager's director_hold `reverify` edge reaches verify with no fresh
+# report: report_facts' capture is an older report's, here another worker's
+# newer one (#9), so the pull request is the one worker-f12's holding links.
+# after_report <REPORT token> <wait-fields-json>: report_facts sealed the
+# token, then the wait evidence arrived, then verify's prediction.
+after_report() {
+    N=$((N + 1)); S="coordinate-demo-20260926T1200$(printf '%02d' "$N")Z"
+    bt_session "$S"; bt_enter "$S" start_posture; bt_sealed "$S" start_posture POSTURE "$PERMIT"
+    bt_evidence "$S" wait '{"event":"report","unit":"worker-f9"}'
+    bt_enter "$S" report_facts; bt_sealed "$S" report_facts REPORT "$1"
+    bt_evidence "$S" wait "$2"
+    bt_enter "$S" director_hold; bt_enter "$S" verify; bt_evidence "$S" verify '{"prediction":"green"}'
+    bt_enter "$S" verify_board
+    bt_board complete-board
+}
+bt_holdings "[#12](https://github.com/acme/widgets/pull/12)"
+after_report "holding 9 worker-f9" '{"event":"director-hold","unit":"worker-f12","message":"Alignment lift: x","from":"dir"}'
+: > "$GH_BOARD_DIR/calls"
+OUT=$(bash "$BR" --session "$S" 2>"$T/err"); rc=$?
+eq "a director-hold arrival after another worker's report reads its unit's pull request" "verified 12 $H" "${OUT% sealed:*}"
+grep -q 'pulls/12/files' "$GH_BOARD_DIR/calls" && ! grep -q 'pulls/9/' "$GH_BOARD_DIR/calls" \
+    && ok "  ... the board read is of #12, never #9" || bad "  ... the board read is of #12, never #9" "$(cat "$GH_BOARD_DIR/calls")"
+after_report "holding 9 worker-f9" '{"event":"progress","unit":"worker-f12","report":"half done"}'
+eq "a progress event isn't an arrival: the report capture still names the pull request" "verified 9 $H" \
+    "$(bash "$BR" --session "$S" --repo acme/widgets --no-seal 2>/dev/null)"
+after_report "holding 9 worker-f9" '{"event":"merged","unit":"worker-f12"}'
+eq "  ... nor is a merged event" "verified 9 $H" "$(bash "$BR" --session "$S" --repo acme/widgets --no-seal 2>/dev/null)"
+bt_holdings "[#9](https://github.com/acme/widgets/pull/9)"
+after_report "holding 9 worker-f9" '{"event":"director-hold","unit":"worker-other","message":"x","from":"dir"}'
+no_pr "an arrival whose unit has no holding" no-pull-request
+after_report "holding 9 worker-f9" '{"event":"director-hold","message":"x","from":"dir"}'
+no_pr "an arrival naming no unit" no-unit
+bt_holdings "[#12](https://github.com/acme/widgets/pull/12)"
+# A report that arrives after the hold goes through report_facts again, and
+# its capture is read as before.
+after_report "holding 9 worker-f9" '{"event":"director-hold","unit":"worker-f12","message":"x","from":"dir"}'
+bt_evidence "$S" wait '{"event":"report","unit":"worker-f9"}'
+bt_enter "$S" report_facts; bt_sealed "$S" report_facts REPORT "holding 9 worker-f9"
+bt_enter "$S" verify; bt_evidence "$S" verify '{"prediction":"green"}'; bt_enter "$S" verify_board
+eq "a report after the hold, through report_facts: its capture again" "verified 9 $H" \
+    "$(bash "$BR" --session "$S" --repo acme/widgets --no-seal 2>/dev/null)"
 
 echo "== --no-seal and the repository =="
 fresh; bt_board complete-board

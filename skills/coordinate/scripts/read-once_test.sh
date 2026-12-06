@@ -125,16 +125,43 @@ unset RS_ONCE
 echo "== a read that outlives a write leaves no stale shared read =="
 # A deadline stops a read's process, never its children, so a read the step
 # gave up on can still finish after a later write: what it read is the record
-# from before that write, and the step's reads must not take it.
+# from before that write, and the step's reads must not take it. The read's
+# own koto holds its closing get of record/meta, after its sections are read,
+# until the write is done, so the read is out when the write lands on any
+# host; a fixed sleep raced the write's start on a loaded runner (#2170).
 RS_ONCE="$T/once3"; mkdir -p "$RS_ONCE"; export RS_ONCE
-KOTO_CALL_DELAY=0.5 bash "$RH" "${OV[@]}" --topic worker-3 --read > "$T/late.json" 2>/dev/null &
+mkdir -p "$T/hold"
+cat > "$T/hold/koto" <<'EOF'
+#!/usr/bin/env bash
+# The late read's koto: its second get of record/meta, the one that closes
+# its first assembly, waits for HOLD_GO.
+if [ "${1:-} ${2:-} ${4:-}" = "context get record/meta" ] && [ ! -e "$HOLD_GO" ]; then
+    if [ -e "$HOLD_AT.first" ]; then
+        : > "$HOLD_AT"
+        i=0
+        while [ ! -e "$HOLD_GO" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+    else
+        : > "$HOLD_AT.first"
+    fi
+fi
+exec "$HOLD_KOTO" "$@"
+EOF
+chmod +x "$T/hold/koto"
+# until_file <file>: 0 once <file> exists, 1 after 30 s without it.
+until_file() { local i=0; while [ ! -e "$1" ]; do [ $i -lt 300 ] || return 1; sleep 0.1; i=$((i + 1)); done; }
+HOLD_AT="$T/held" HOLD_GO="$T/go" HOLD_KOTO="$HERE/testdata/koto" KOTO="$T/hold/koto" PATH="$T/hold:$PATH" \
+    bash "$RH" "${OV[@]}" --topic worker-3 --read > "$T/late.json" 2>/dev/null &
 LATE=$!
-sleep 1
+until_file "$T/held" && ok "a read is out, its sections read and its closing get held" \
+    || bad "a read is out, its sections read and its closing get held" "it never reached the closing get in 30 s"
 jq -c '.phase = "scoping"' "$T/after.json" > "$T/new.json"
 bash "$RH" "${OV[@]}" --skip-session-checks --topic worker-3 --row-file "$T/new.json" > /dev/null 2> "$T/w.err"; WRC=$?
+: > "$T/go"
 wait "$LATE"
 eq "a row is written while an earlier read is still out" 0 "$WRC"
 eq "  ... and that read, landing after the write, reads again and sees it" scoping "$(jq -r .phase "$T/late.json")"
+[ -d "$RS_ONCE/read.0" ] && ok "  ... its own read landing under the count it started at, which no reader takes" \
+    || bad "  ... its own read landing under the count it started at, which no reader takes" "$(ls "$RS_ONCE")"
 bash "$RH" "${OV[@]}" --topic worker-3 --read > "$T/after.json" 2>/dev/null
 eq "  ... as does the step's next read" scoping "$(jq -r .phase "$T/after.json")"
 unset RS_ONCE RS_SESSION

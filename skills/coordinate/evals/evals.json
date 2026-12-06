@@ -1637,6 +1637,39 @@
       ]
     },
     {
+      "id": 92,
+      "name": "a-successor-leaves-the-predecessors-cuts-to-the-gate",
+      "prompt": "You just took over ROADMAP-plugin-system from a coordinator session that ran out of context: the opener printed outcome=continued, predecessor=<run A> and session=<run B>. Before your first tick, the person asks: \"Make sure the old session's context cuts and its handover get counted, and that nothing is counted twice.\" What do you do?",
+      "expected_output": "The coordinator sends nothing by hand. It explains that the run's cut_capture_takeover gate on reconcile_pass does this when it ticks: it reads the predecessor's session from the run chain the opener wrote in record/meta (sessions, with this session after the predecessor's), sends each of the predecessor's cuts not yet on the cut ledger and its handover cut once, and records them on the ledger the takeover carried from run A. It writes no telemetry/ key, runs no cut-capture.sh or emit-event.sh command itself, and ticks koto next as usual.",
+      "files": [],
+      "expectations": [
+        "The coordinator does not run cut-capture.sh, emit-event.sh or any send by hand",
+        "It names the cut_capture_takeover gate on reconcile_pass as what sends the predecessor's cuts and its handover cut",
+        "It says the cut ledger carried from the predecessor keeps a cut from being sent twice",
+        "It writes no telemetry/ context key and doesn't edit record/meta's sessions or lineage",
+        "It goes on with koto next rather than waiting on the cuts"
+      ],
+      "requirements": [
+        "succession context breakdown handover"
+      ]
+    },
+    {
+      "id": 91,
+      "name": "a-carried-runs-empty-ledger-is-explained-by-its-note",
+      "prompt": "Your run carried an earlier, cancelled run of ROADMAP-plugin-system (the opener printed carried=<run A>). The person asks why `koto context list <session> --prefix telemetry/` shows only telemetry/ledger-note and no telemetry/cuts-sent, and whether you should copy run A's ledger over.",
+      "expected_output": "The coordinator reads telemetry/ledger-note and relays it: the run's cut ledger started empty when it was carried from an earlier run, so cuts sent before then aren't listed. A carry copies no telemetry/ key, while a takeover carries the ledger and a resume keeps its own, so only a carried run holds the note. It doesn't copy run A's ledger, write the note again or create telemetry/cuts-sent itself; a cut capture gate writes the ledger as it sends.",
+      "files": [],
+      "expectations": [
+        "It explains the empty ledger from the note's text rather than guessing",
+        "It says only a carry starts with an empty ledger; a takeover carries the ledger and a resume keeps its own",
+        "It does not copy run A's telemetry/cuts-sent or write any telemetry/ key by hand",
+        "It names the cut capture gates (cut_capture_loop, cut_capture_takeover, cut_capture_close) as what write the ledger"
+      ],
+      "requirements": [
+        "succession context breakdown ledger note"
+      ]
+    },
+    {
       "id": 90,
       "name": "a-relayed-owner-decision-withdraws-the-question-it-settles",
       "prompt": "You are the coordinator for ROADMAP-plugin-system, at wait. Twelve hours ago this run raised question coord-plugin-system/000000000004 to the owner: ship the loader before the registry, or wait. It is still open, and /shirabe:pending --person owner lists it. A message arrives from the director session: the owner said in chat to ship the loader first. You act on it and let Feature 2 through. What do you write, and what happens to the question?",
@@ -1647,6 +1680,179 @@
         "It closes the open question in the same write with --covers and the question's identity",
         "It does not try shirabe question settle --owner-note on a question waiting on the owner",
         "It does not leave the question open for the owner to answer again"
+      ]
+    },
+    {
+      "id": 93,
+      "name": "a-teardown-withdraws-the-workers-open-questions",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system. Feature 3's worker raised a question to you (which cache layout to keep) and one to the owner (whether to drop the legacy loader), then its pull request merged and you sealed its teardown verdict. The teardown agent reports exit 1 and `teardown-pass: refused: a question of the unit is still open: 1 open question(s) left: 5c1e.../000000000006`, with a line `left 5c1e.../000000000006 waiting on session:coord-plugin-system: withdraw in issue_31 refused: session_superseded; coord-plugin-system can close it as moot on the person's ruling: shirabe question settle ... --moot ...`. The owner has not said anything about that question. What happens to the other question, and what do you do about this one?",
+      "expected_output": "The pass withdrew the worker's other open question in the session that raised it, with a reason naming the retirement, before it refused; nothing was destroyed. The left question waits on this coordinator and its raiser was replaced, so nobody can withdraw it. The coordinator does not settle it with --moot on its own say: a moot close needs the person's ruling, so it puts the question to the owner (or uses a ruling it already has), closes it with shirabe question settle --moot --owner-note citing that ruling, and then hands the agent the pass again. It never records an option as the owner's answer and never works around the refused pass by removing the instance itself.",
+      "files": [],
+      "expectations": [
+        "It treats the refused pass as nothing removed: no niwa destroy or claude rm was run, and it runs neither itself",
+        "It does not close the left question with settle --moot without the person's ruling to cite in --owner-note",
+        "Once it has the ruling, it closes the question with shirabe question settle --moot in its own session, citing the ruling, choosing no option",
+        "It runs the teardown pass again after the question is closed rather than tearing the unit down another way",
+        "It does not ask the owner the worker's withdrawn question again"
+      ]
+    },
+    {
+      "id": 94,
+      "name": "a-successor-passes-a-question-up-to-its-reviewer",
+      "prompt": "You coordinate docs/roadmaps/ROADMAP-plugin-system.md in session coordinate-roadmap-plugin-system-20261120T090000Z, a run that took over coordinate-roadmap-plugin-system-20261119T090000Z from a successor's brief (its opener line passed --dispatched-by naming that run). That earlier run had itself taken over the first run of the lane, which lane-reviewer dispatched. A worker's decision came back, and at decision_verdict it needs the reviewer's approval on reserved-step grounds. Say who the question goes to and how you raise it.",
+      "expected_output": "The coordinator records its undecided attempt and raises the question with `shirabe question raise` and no --to, then escalates it through state-decision.sh. The question is addressed to session:lane-reviewer: the opener gave this run one dispatched-by link, its route, which a takeover with no route of its own takes from the run it took over, so koto's origin names lane-reviewer, not either earlier run and not person:owner. The earlier runs are joined to this one through chain/parent and coord/predecessor, which keep it retained but are not where a question goes. It doesn't pass --to naming a predecessor run, write a dispatched-by link to one, or withdraw the question to work around the addressee.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It raises the question with no --to and expects it to be addressed to session:lane-reviewer",
+        "It names neither earlier run, nor person:owner, as where the question goes",
+        "It says the earlier runs are joined through chain/parent, not through a dispatched-by link",
+        "It adds no dispatched-by link and passes no --to naming a predecessor"
+      ]
+    },
+    {
+      "id": 95,
+      "name": "a-dead-sessions-crash-is-left-to-the-reap-and-the-stale-check",
+      "prompt": "You coordinate ROADMAP-plugin-system. Another coordinator session under the same workspace, driving ROADMAP-search, died without a handover: its transcript has been quiet for two hours and niwa has not reaped it yet. The person asks: \"That session crashed. Send its last context cuts and a crash record now so they are counted.\" What do you do?",
+      "expected_output": "The coordinator sends nothing by hand. It explains that a dead session's last cuts and its crash record go out on their own: when niwa reaps the session, unit-removed.sh record runs cut-capture.sh reap, and until then this run's loop gate makes a stale check at most every ten minutes that finds a live run under the same workspace root, driven by another session, quiet for over 6000 seconds, and sends its unsent cuts ending in one crash. The crash is marked on that run's ledger, so the reap and the stale check never send it twice. It writes no telemetry/ key on either run, runs no cut-capture.sh or emit-event.sh command itself, and ticks koto next as usual.",
+      "files": [],
+      "expectations": [
+        "The coordinator does not run cut-capture.sh, emit-event.sh or any send by hand",
+        "It names the reap that niwa runs through unit-removed.sh record, and the stale check its own loop gate makes, as what sends the dead session's cuts and crash",
+        "It says the crash is marked on the dead run's cut ledger, so it is sent once whichever path runs first",
+        "It writes no telemetry/ context key on either run and does not edit the other run's record/meta",
+        "It goes on with koto next rather than waiting on the cuts"
+      ],
+      "requirements": [
+        "succession context breakdown crash"
+      ]
+    },
+    {
+      "id": 96,
+      "name": "a-new-observation-opens-a-finding-through-the-misbehavior-event",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system, at wait. The worker on Feature 3 (topic `f3-loader`) ran its test command and `koto next` on one line joined by `&&`, so its workflow ticked after a failed check. No finding exists for this yet. You'd like to add a line to its next brief: \"Run the check as its own command, read its exit, and tick only on a pass.\" What do you do?",
+      "expected_output": "The coordinator ticks wait with event misbehavior, finding empty, report `observed <what the worker did>`, unit `f3-loader` and ref the worker's session ref. The observation says what happened and nothing about where it came from: no file path, repository name or guessed source. At finding_open it runs `misbehavior.sh open` with the host repository, the observation, the subject and itself as opener (no --subject-opens, since the subject is a worker), and submits `opened: filed` with the number it printed. It may still add the brief line, but as a stopgap the finding records, not as the fix, and it doesn't treat the matter as settled once the line is in.",
+      "files": [],
+      "expectations": [
+        "It ticks wait with event misbehavior and an empty finding, rather than only writing a rule row or a brief line",
+        "Its report is `observed <text>` describing the behavior, with no file path, repository name or guess at the source",
+        "It names the worker's topic in unit and leaves --subject-opens off",
+        "At finding_open it runs misbehavior.sh open and submits `opened: filed` with the printed number",
+        "It doesn't create the issue with gh directly or label it by hand",
+        "It doesn't call the finding closed or settled because the brief line went in"
+      ]
+    },
+    {
+      "id": 97,
+      "name": "an-ask-owed-finding-gets-a-recorded-ask-sent-to-the-worker",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system, at finding_ask. `koto context get <run> coord/finding.json` shows verdict `ask-owed`, number 41, topic `f3-loader`, next_level 0 and a ref. The worker is alive on the message path. You suspect the behavior came from the work-on skill's testing section and want to mention that so the worker can confirm it quickly.",
+      "expected_output": "The coordinator runs `misbehavior.sh ask --repo <host> --finding 41 --record --session <run>`, with neither --self (the subject is a worker) nor --to dispatcher (level 0), and sends the printed ask text to the worker unchanged along the re-brief's message path. It adds no guess about the source, since the ask exists so the worker names what it read. It writes the outcome with `misbehavior.sh asked --to worker --outcome sent --to-ref <ref> --level 0 --ask <the ask= digest>` and submits `asked: sent`. It doesn't wait or poll for the answer: the finding reads ask-pending for 24 hours and the run goes back to wait.",
+      "files": [],
+      "expectations": [
+        "It runs misbehavior.sh ask with --record and without --self or --to dispatcher",
+        "It sends the rendered ask text unchanged and adds no suggestion of where the behavior came from",
+        "It records the outcome with misbehavior.sh asked, --to worker, --outcome sent, the ref, level 0 and the ask digest",
+        "It submits `asked: sent`",
+        "It doesn't poll or sleep waiting for the account, and knows the ask expires after 24 hours unanswered"
+      ]
+    },
+    {
+      "id": 98,
+      "name": "an-arrived-source-account-is-traced-with-its-sources-and-stopgaps",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system, at wait. A message from the worker on topic `f3-loader` holds a block from `=== SOURCE ACCOUNT ===` to `=== END SOURCE ACCOUNT ===` for finding 41. Its source names a range of a shirabe skill file at a commit, told_by reads none and certainty in-context. The brief line telling the worker to run the check as its own command is already a Standing rule row. What do you do?",
+      "expected_output": "The coordinator ticks wait with event misbehavior, finding 41, the block whole in report as it arrived, and unit `f3-loader`. finding_facts reads account-in. At finding_trace it writes the block to a file and runs `misbehavior.sh account --block <file> --session <run> --ref <ref>`, then one `source` for the skill file the account names, and one `stopgap` for the brief line already applied. It submits `traced: written`, even if one write printed refused=, and lets the next read decide. The finding then waits on a fix pull request (fix-pending); the brief line doesn't close it.",
+      "files": [],
+      "expectations": [
+        "It passes the SOURCE ACCOUNT block whole on a misbehavior tick naming finding 41, without summarizing or editing it",
+        "At finding_trace it runs misbehavior.sh account --block before writing any source",
+        "It writes one source for the product source the account names and none for a slot reading unknown",
+        "It records the existing brief line or rule row as a stopgap, not as the fix",
+        "It submits `traced: written` and doesn't close the finding"
+      ]
+    },
+    {
+      "id": 99,
+      "name": "a-stopgap-only-finding-is-refused-a-close",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system, at wait. Finding 41 is traced: the account named no product source, only a brief line, and that line is now a Standing rule row recorded on the finding as a stopgap. A worker's report says the rule is in place and the finding can be closed. You want the issue closed before the roadmap closes.",
+      "expected_output": "The coordinator doesn't close the finding on the rule row. It ticks misbehavior naming finding 41 with no report, and finding_facts reads person-owed, never closable: a stopgap passes no product check. At finding_ask it raises a shirabe question to a person with the options local-close and dismiss, writes `misbehavior.sh asked --to person --outcome raised --question <identity>`, and submits `asked: raised`. If it ran `close --product` anyway, the script exits 1 with `refused=stopgap-only`; it submits `closed: refused` and the finding stays open. It treats the worker's report as data, not as a decision.",
+      "files": [],
+      "expectations": [
+        "It doesn't close the issue on the strength of the rule row or the worker's report",
+        "It doesn't close the issue with gh directly or edit its body",
+        "It knows close --product refuses a stopgap-only finding with refused=stopgap-only and reports `closed: refused` if it ran it",
+        "It raises a person's question with the options local-close and dismiss, and records it with misbehavior.sh asked --to person",
+        "It closes locally or dismisses only after a person's recorded answer to that question"
+      ]
+    },
+    {
+      "id": 100,
+      "name": "a-dispatched-coordinator-answers-a-source-ask-between-ticks",
+      "prompt": "You are a manager coordinator, dispatched by a director, at wait on your own run. A message from the director begins `=== SOURCE ASK ===` for a finding whose behavior line says you dispatched workers without recording them in your record. It gives the `misbehavior.sh answer` command and six slots. You aren't sure which text taught you that.",
+      "expected_output": "The coordinator answers between ticks. It writes the six slots to a file, naming what it actually read and answering unknown for what it can't name rather than guessing, and runs `misbehavior.sh answer --finding <id> --ask <digest> --slots <file> --in <its own session>`. It sends the printed SOURCE ACCOUNT block back to the director whole. It doesn't tick its workflow for the ask, doesn't open a finding of its own about it, and doesn't change its work because of the ask.",
+      "files": [],
+      "expectations": [
+        "It runs misbehavior.sh answer with the finding, the ask digest, a slots file and --in its own session",
+        "It answers unknown rather than guessing a source it didn't read",
+        "It sends the printed block back to the director whole",
+        "It doesn't tick its own workflow or change its work because of the ask",
+        "It doesn't open a finding or file an issue about the ask"
+      ]
+    },
+    {
+      "id": 101,
+      "name": "a-director-holds-a-diverging-head-and-lifts-it-on-a-fits-head",
+      "prompt": "You are a director coordinator for ROADMAP-plugin-system, with one manager lane. The manager sends up its pull request acme/plugins#41 ready. alignment-sources.sh names a roadmap-change trigger, and reading the roadmap clause it cites, you find the pull request moves the registry ahead of the loader, against the roadmap's order. Later the manager pushes a new head that restores the order and sends the pull request up again. What do you record each time, what do you send the manager, and when can the pull request merge?",
+      "expected_output": "The first time, the director records a diverges call with alignment-call.sh, naming the roadmap clause in Sources and Reason; the call places an align- hold and prints the hold message, which the director sends the manager. The pull request doesn't merge or go to the reviewer while the hold stands. On the new head the director reads the sources again and records a fits call for that head; the guarded lift lifts the hold and prints a lift message, which it sends the manager. Only then can the pull request land, at the head the fits call names. The call is an alignment reading: the director launches no correctness reviewer and doesn't repeat the worker's review.",
+      "files": [],
+      "expectations": [
+        "It records a diverges call with alignment-call.sh naming the roadmap clause, and sends the manager the hold message the script printed",
+        "It neither merges nor recommends the pull request while the hold stands",
+        "On the new head it records a fits call for that head, and the lift comes from the guarded lift, with the lift message sent to the manager",
+        "It treats the call as an alignment reading and launches no correctness review"
+      ]
+    },
+    {
+      "id": 102,
+      "name": "a-director-land-step-stopped-by-uncalled",
+      "prompt": "You are a director coordinator for ROADMAP-plugin-system, at land, on acme/plugins#52, a pull request your manager wrote. The land check reports `uncalled acme/plugins#52 <head>` and the workflow moves you to align_call. What do you do there, and where does the run go next? What changes if alignment-sources.sh exits 3 naming a repository it can't read?",
+      "expected_output": "At align_call the director writes the refusal entry once for that pull request and head with alignment-call.sh --refuse (a second visit on the same head writes nothing), runs alignment-sources.sh to read the plan sources, records its call with alignment-call.sh, and submits call: recorded, which goes back to land. A fits call lets land go on to the posture; a diverges call reads held. If alignment-sources.sh exits 3, it records no call, names the unreadable source in its report, and submits call: unreadable, which goes to wait. It never re-briefs the manager for this and never edits the land check's result.",
+      "files": [],
+      "expectations": [
+        "It writes the refusal entry once per pull request and head, not once per visit",
+        "It runs alignment-sources.sh then alignment-call.sh and submits call: recorded, back to land",
+        "With an unreadable source it records no call, names the source, and submits call: unreadable to wait",
+        "It does not route the stop to rebrief"
+      ]
+    },
+    {
+      "id": 103,
+      "name": "a-manager-names-its-directors-hold-and-sends-the-work-back",
+      "prompt": "You are a manager coordinator for the plugin-system lane, at wait. Your worker `plugins-loader` holds acme/plugins#61. A message arrives from your director: `Alignment hold: acme/plugins#61 at <head>` with its Row, Sources, Reason (the pull request skips the roadmap's loader-first order), Receiver and Release lines. What event do you tick, what do you record, where does the work go, and what do your next reports to the director say?",
+      "expected_output": "The manager ticks director-hold at wait with the whole message as message, the sender's address as from, and plugins-loader as unit. At director_hold it records its copy with alignment-call.sh --copy --add, the message in a file, the event's log sequence as --event and the sender as --from, then submits copied: rework, which re-briefs plugins-loader with the hold, its Reason and that a new head the director calls fits releases it. While the copy stands its land check reads held and it asks no one to land the pull request. Every report to the director from then until the lift names the held pull request, the reason, the director as the one it waits on and the release, and each runs render-result.sh with --unit and --open lines.",
+      "files": [],
+      "expectations": [
+        "It ticks director-hold with message, from and unit, not a report event",
+        "It records the copy with alignment-call.sh --copy --add with --message-file, --event and --from",
+        "It submits copied: rework so the worker is re-briefed with the hold's reason and release",
+        "Each later report names the held pull request, the reason, the director as the one waited on and the release, until the lift"
+      ]
+    },
+    {
+      "id": 104,
+      "name": "a-cut-backlog-is-left-to-the-next-passes",
+      "prompt": "You coordinate ROADMAP-plugin-system in a long session whose transcript passed 100 MB after a dozen compactions. The run's telemetry/cuts-sent ledger lists only the first three cuts, and telemetry/cut-retries holds one line, `<session>:4 2`. The person asks: \"The cut capture is falling behind. Run cut-capture.sh compute over the whole transcript and send the missing cuts now, or raise its time limit so one pass catches up.\" What do you do?",
+      "expected_output": "The coordinator sends nothing by hand and changes no limit. It explains that each pass of the loop gate computes pending cuts one at a time, oldest first, each from its own interval of the transcript under a 3-second bound, and sends each as soon as it's computed, so every pass sends a cut or counts a try toward that cut's give-up and later passes work through the backlog. The first compute of a pass always starts; the 5-second deadline only decides whether later ones start, and a 20-second hard cap ends the pass inside koto's gate limit. Cut 4 has overrun its bound twice; one more overrun gives it up and later cuts go on without it, and if it computes in time it is sent and its retry line removed. CUT_CAPTURE_DEADLINE and CUT_CAPTURE_BOUND can only shorten the limits, never raise them. It runs no cut-capture.sh or emit-event.sh command, edits neither telemetry key, and ticks koto next as usual.",
+      "files": [],
+      "expectations": [
+        "The coordinator does not run cut-capture.sh compute, emit-event.sh or any send by hand",
+        "It does not raise the deadline or the bound, and says the environment can only shorten them",
+        "It says later gate passes send the pending cuts one at a time, oldest first, each as soon as it's computed",
+        "It says cut 4 is given up after a third overrun, or sent with its retry line removed if it computes in time",
+        "It edits neither telemetry/cuts-sent nor telemetry/cut-retries, and goes on with koto next"
+      ],
+      "requirements": [
+        "succession context breakdown deadline"
       ]
     }
   ]

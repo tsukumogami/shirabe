@@ -1,0 +1,19 @@
+{
+  "run": [
+    {"standing": "s1", "kind": "pause", "on": "Feature 2", "until": "lifted", "what": "hold the second lane", "owner": "the human", "relayed_by": "", "set": "2026-10-07T10:00Z", "source": "@pause-f2"},
+    {"standing": "s2", "kind": "pause", "on": "Feature 1", "until": "lifted", "what": "hold the first lane", "owner": "the human", "relayed_by": "", "set": "2026-10-07T10:00Z", "source": "@pause-f1"},
+    {"standing": "s3", "kind": "rule", "on": "", "until": "", "what": "Keep one lane per feature.", "owner": "", "relayed_by": "", "set": "2026-10-07T10:00Z", "source": "inferred"}
+  ],
+  "until": [
+    {"standing": "s1", "kind": "pause", "on": "Feature 3", "until": "lifted", "what": "hold the third lane", "owner": "the human", "relayed_by": "", "set": "2026-10-07T10:00Z", "source": "@pause"},
+    {"standing": "s2", "kind": "pause", "on": "Feature 4", "until": "time 2026-10-07T14:00Z", "what": "hold the fourth lane until ten", "owner": "the human", "relayed_by": "", "set": "2026-10-07T10:00Z", "source": "@pause"}
+  ],
+  "go-ahead": [
+    {"standing": "s1", "kind": "pause", "on": "all", "until": "lifted", "what": "hold every lane", "owner": "the human", "relayed_by": "", "set": "2026-10-07T10:00Z"},
+    {"standing": "s2", "kind": "go-ahead", "on": "Feature 1", "until": "", "what": "@what", "owner": "the human", "relayed_by": "", "set": "2026-10-07T10:05Z", "source": "@go"}
+  ],
+  "fail": [
+    {"standing": "s1", "kind": "pause", "on": "Feature 1", "until": "time 2026-10-07T14:00Z", "what": "hold the first lane until ten", "owner": "the human", "relayed_by": "", "set": "2026-10-07T10:00Z", "source": "@met"},
+    {"standing": "s2", "kind": "pause", "on": "Feature 2", "until": "lifted", "what": "hold the second lane", "owner": "the human", "relayed_by": "", "set": "2026-10-07T10:00Z", "source": "@unmet"}
+  ]
+}

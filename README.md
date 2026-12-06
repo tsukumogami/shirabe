@@ -187,9 +187,8 @@ documents.
 **Step 3 -- Implement.** If `/plan` created a GitHub milestone, you run
 `/work-on M3`. shirabe picks the first unblocked issue, creates a branch,
 analyzes the code, implements the change, runs it through a three-panel review
-(completeness/justification/intent, then pragmatic/architect/maintainer, then
-QA), and opens a PR. When that one merges, you run it again for the next
-issue.
+(completeness/justification/intent, then architect/maintainer, then QA), and
+opens a PR. When that one merges, you run it again for the next issue.
 
 If `/plan` produced a self-contained PLAN doc instead, you hand the whole thing
 to `/execute docs/plans/PLAN-plugin-system.md`. That mode runs the plan as a
@@ -245,9 +244,13 @@ either, and where such a change is announced.
   and the plugin's pre-action hook runs it on every guarded command, so
   install it before you use them (see [Local install](#local-install))
 - [koto](https://github.com/tsukumogami/koto): `/scope`, `/execute`,
-  `/deliver`, `/work-on`, and `/coordinate` require koto 0.42.0 or later.
+  `/deliver`, `/work-on`, and `/coordinate` require koto 0.48.0 or later.
   `.tsuku.toml` tracks the newest koto 0.x rather than pinning a release, so
-  `tsuku install` never downgrades a newer koto you already have. 0.42.0
+  `tsuku install` never downgrades a newer koto you already have. 0.48.0
+  reads a position's whole tree of sessions in one call (`koto decisions open
+  --person owner --at <position> --format v1`), which `shirabe question
+  pending`, `question render --person owner` and `/coordinate` read through.
+  0.42.0
   records a question with a typed recipient, stores its content and verifies a
   person's answer against the prompt that asked it, which `shirabe question`
   calls. 0.37.0 records a gate override with the person who decided it

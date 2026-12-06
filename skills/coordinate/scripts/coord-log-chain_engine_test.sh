@@ -218,6 +218,19 @@ stamp newer-carry 2026-07-23T00:00:00.000Z
 stamp both-links 2026-07-24T00:00:00.000Z
 check_chain "of several carried runs, the newest" 2026-07-23T00:00:00.000Z both-links
 
+echo "== a member joined to the run it carried (coord/predecessor) =="
+# coordinate-open.sh's join: chain/parent and coord/predecessor name the run
+# it carried, and its one dispatched-by link is its route, another scope's
+# run, which the walk doesn't follow.
+open join-head && open join-mid
+printf '%s' join-head | koto context add join-mid coord/predecessor
+printf '%s' join-head | koto context add join-mid chain/parent
+carry join-mid parent-coord
+cancel join-head
+stamp join-head 2026-07-25T00:00:00.000Z
+stamp join-mid 2026-07-26T00:00:00.000Z
+check_chain "a member joined by coord/predecessor reaches the run it carried, not its route" 2026-07-25T00:00:00.000Z join-mid
+
 echo "== runs written before the relation, linked only by dispatched-by =="
 L1=coordinate-legacy-20260801T000000Z L2=coordinate-legacy-20260802T000000Z L3=coordinate-legacy-20260803T000000Z
 open "$L1" --var ROADMAP=docs/roadmaps/ROADMAP-legacy.md
@@ -504,6 +517,34 @@ if needs_takeover "--back-to stops early and at zero hops; --deadline 0 and --fr
         "3 2 2026-11-10T00:00:00.000Z 2026-11-08T00:00:00.000Z sk-0 sk-2 sk-1 sk-0" "$RC ${OUT#partial }"
     OUT=$(walk sk-2 --back-to 2026-11-07T00:00Z --from "${OUT#partial }"); RC=$?
     eq "  ... and the resume printing it" "0 2026-11-08T00:00:00.000Z" "$RC $OUT"
+fi
+
+echo "== chain-start --id: the first run's header session_id =="
+# --id prints the header session_id of the run the walk ends at in place of
+# its created_at; the walk is the same, and the other flags work with it.
+sid() { head -1 "$(koto session dir "$1")/koto-$1.state.jsonl" | jq -r '.session_id // empty'; }
+idwalk() { bash "$CL" chain-start --session "$@" --id 2>"$T/chain.err"; }
+HEAD_ID=$(sid head-run)
+[ -n "$HEAD_ID" ] && pass "koto writes a session_id in the run's header" || fail "koto writes a session_id in the run's header" "head-run's header has none"
+OUT=$(idwalk mid-run); RC=$?
+eq "--id from a carried restart prints the carried run's header session_id" "0 $HEAD_ID" "$RC $OUT"
+OUT=$(idwalk mid-run --back-to 2026-06-01T00:00Z); RC=$?
+eq "  ... and with --back-to before the chain, the same" "0 $HEAD_ID" "$RC $OUT"
+OUT=$(idwalk rot-new); RC=$?
+eq "--id from a run that is its own chain start prints its own header session_id" "0 $(sid rot-new)" "$RC $OUT"
+if needs_takeover "--id from a successor prints the first run's header session_id, and from the first run its own"; then
+    open id-a && takeover id-b id-a
+    stamp id-a 2026-12-01T00:00:00.000Z
+    stamp id-b 2026-12-02T00:00:00.000Z
+    A_SID=$(sid id-a)
+    [ -n "$A_SID" ] && [ "$A_SID" != "$(sid id-b)" ] && pass "the two runs carry distinct header session_ids" \
+        || fail "the two runs carry distinct header session_ids" "[$A_SID] [$(sid id-b)]"
+    OUT=$(idwalk id-b); RC=$?
+    eq "--id from the successor prints the first run's header session_id" "0 $A_SID" "$RC $OUT"
+    OUT=$(idwalk id-a); RC=$?
+    eq "--id from the first run prints its own" "0 $A_SID" "$RC $OUT"
+    OUT=$(bash "$CL" chain-start --session id-b 2>"$T/chain.err"); RC=$?
+    eq "without --id the walk still prints the first run's created_at" "0 2026-12-01T00:00:00.000Z" "$RC $OUT"
 fi
 
 echo "== reads that fail =="

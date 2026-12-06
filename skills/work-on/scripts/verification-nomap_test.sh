@@ -381,7 +381,7 @@ MAP_TWIN=$(jq -cn --argjson t "$TWIN" '{schema: "shirabe-verification-map/v1",
     entries: [{paths: ["skills/**"], commands: ["chk"]}]}')
 mkrepo zero-twin
 put .claude/shirabe-extensions/verification-map.json "$MAP_TWIN"
-put .github/workflows/ci.yml 'on:\n  pull_request:\njobs:\n  gate:\n    runs-on: ubuntu-latest\n'
+put .github/workflows/ci.yml 'on:\n  pull_request:\njobs:\n  gate:\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n    runs-on: ubuntu-latest\n'
 put skills/a/f.txt 'base\n'
 fork
 change skills/a/f.txt

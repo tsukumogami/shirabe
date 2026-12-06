@@ -231,9 +231,11 @@ walk() {
     return 0
 }
 
-# settle_verification <session>: ticks while the run waits on verification.
+# settle_verification <session>: gives the go at verification_ready, then
+# ticks while the run waits on verification.
 settle_verification() {
     local i=0
+    [ "$STATE" = verification_ready ] && tick "$1" '{"verification_go":"go"}'
     while [ "$STATE" = verification ] && [ "$i" -lt 12 ]; do
         tick "$1"
         i=$((i + 1))

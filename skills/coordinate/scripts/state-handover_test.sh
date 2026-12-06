@@ -48,6 +48,10 @@
 # under open_questions with its raiser and age (one the run raised to a person
 # is not), holds the gate as question-unhandled, and --check lists it with its
 # age; a listing koto can't read stops the gate (2).
+# And the misbehavior findings this run opened (misbehavior.sh read --owed, one
+# search of the host's issues): none found, no findings field and no gap; a
+# search that fails holds the gate as findings-unread, its fix naming the
+# error. The owed steps themselves are covered in findings-owed_test.sh.
 #
 # Usage: bash skills/coordinate/scripts/state-handover_test.sh
 set -uo pipefail
@@ -373,6 +377,20 @@ bash "$RH" "${RM[@]}" --check >/dev/null 2>"$T/err"; eq "a listing koto can't re
 grep -q "cannot read the questions open at this run" "$T/err" && ok "  ... and says so" || bad "  ... and says so" "$(cat "$T/err")"
 rm -f "$KOTO_STORE/decisions/open-fail" "$KOTO_STORE/decisions/open/$SR.json"
 
+echo "== misbehavior findings this run opened =="
+# One bounded search of the host's findings (misbehavior.sh read --owed); the
+# stand-in's searches find none. A finding that owes a step is tested in
+# findings-owed_test.sh.
+seed "$(record "$told_both")"
+H=$(bash "$RH" "${RM[@]}" 2>"$T/err"); eq "no finding owed: the read prints" 0 $?
+eq "  ... with the fields as before, no findings key" "$OLDKEYS" "$(printf '%s' "$H" | jq -r 'keys | join(" ")')"
+grep -q 'search/issues?q=.*misbehavior' "$GH_DB.calls" && ok "  ... after a search of the host's findings" || bad "  ... after a search of the host's findings" "$(calls)"
+gate; eq "  ... and the gate passes" "0 " "$G"
+seed "$(record "$told_both")"
+db '.fail = [{match: "search/issues", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
+gate; eq "a findings read that fails holds the gate as findings-unread, never none owed" "1 findings-unread" "$G"
+grep -q 'findings-unread: .*HTTP 502' "$T/gate" && ok "  ... its fix naming the read's error" || bad "  ... its fix naming the read's error" "$(cat "$T/gate")"
+
 echo "== the schema =="
 state_json "$(record "[$(row told worker-f2),$(row pending worker-f2)]")" >/dev/null 2>"$T/err"
 [ $? -ne 0 ] && grep -q 'both told and pending' "$T/err" && ok "state-schema.jq refuses a worker both told and pending" \
@@ -390,6 +408,6 @@ seed "$(record "[$(row told worker-f2)]")"
 jq -c '. + [{key: "pending", value: "worker-f2", set_by: "lane-v1", set: "2026-09-26T08:00Z"}]' "$KOTO_STORE/context/$SR/record/run" > "$T/run.json" \
     && cp "$T/run.json" "$KOTO_STORE/context/$SR/record/run"
 gate; eq "a stored record holding a worker both told and pending doesn't read back: the gate stops (10)" "10 " "$G"
-eq "nothing in this suite reached GitHub" "" "$(calls)"
+eq "nothing but the findings search reached GitHub" "" "$(calls | grep -v 'search/issues?q=.*misbehavior' | grep -v '^api user$')"
 
 done_tests state-handover_test

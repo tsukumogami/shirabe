@@ -40,6 +40,12 @@
 # no other context call it can do without: a tick of a pending visit makes
 # two, the sealing tick five at most. reconcile-pass_test.sh pins the counts.
 #
+# One re-check is not the record's: the misbehavior findings open in the
+# scope's repository, `misbehavior.sh read --open --repo <repo>`, launched
+# like the others under its budget. Its lines go into the facts as
+# `findings`, which the report carries graded measured; a read that fails is
+# reported under "Not verified", never as none open.
+#
 # The pass writes the record in four cases only. A holding left `dispatching`
 # whose worker the listing finds (and whose leg, when it has one, is bound or
 # resolved) is rewritten `dispatched` by reconcile-settle.sh. A dispatched
@@ -497,7 +503,11 @@ plan() {
           (($rec.owed_answers // []) | to_entries[]
             | {id: "o\(.key)", sub: "owed",
                args: ["--session", $session, "--retry", "--identity", .value.identity, "--holder", .value.row.who,
-                      "--json", "--read-deadline", "4", "--retry-deadline", "10"], natural: 20})
+                      "--json", "--read-deadline", "4", "--retry-deadline", "10"], natural: 20}),
+          # The misbehavior findings open in the scope'"'"'s repository: one
+          # bounded read of its issues (misbehavior.sh read --open).
+          (($rec.scope.repo // "") | strings | select(test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))
+            | {id: "fo", sub: "findings", args: ["--repo", .], natural: 20})
         ]
         | map(select($f[.id] == null) | .due = (.due // 0))[]'
 }
@@ -628,6 +638,21 @@ launch() {
             RECONCILE_READ_DEADLINE=$d "${RUNBASH[@]}" "$HERE/reconcile-legs.sh" ${args[@]+"${args[@]}"} > "$R/$id.out" 2> "$R/$id.err" < /dev/null
         elif [ "$sub" = owed ]; then
             "${RUNBASH[@]}" "$HERE/owed-answer.sh" ${args[@]+"${args[@]}"} > "$R/$id.out" 2> "$R/$id.err" < /dev/null
+        elif [ "$sub" = findings ]; then
+            # The reader prints lines, not a fact: the fact is made here, its
+            # lines only the ones of read --open's own shapes.
+            "${RUNBASH[@]}" "$RD_MISBEHAVIOR" read --open ${args[@]+"${args[@]}"} > "$R/$id.lines" 2> "$R/$id.err" < /dev/null
+            frc=$?
+            if [ "$frc" = 0 ] && ! grep -Ev '^(#[1-9][0-9]* (open|traced|fix-named|closed-product end=s[0-9]+[ -~]*)|skipped #[1-9][0-9]* [a-z-]+)$' "$R/$id.lines" | grep -q .; then
+                jq -Rnc --arg repo "${args[1]-}" --arg at "$(iso)" \
+                    '{kind: "findings", status: "ok", repo: $repo, lines: [inputs | select(. != "")], read_at: $at}' < "$R/$id.lines"
+            else
+                why=$(tail -n 1 "$R/$id.err" | tr -d '\r' | tr -d '\000-\010\013\014\016-\037' | cut -c1-200)
+                [ "$frc" = 0 ] && why="it printed a line of another shape"
+                jq -nc --arg repo "${args[1]-}" --arg rc "$frc" --arg why "$why" --arg at "$(iso)" \
+                    '{kind: "findings", status: "not_verified", repo: $repo,
+                      reason: ("misbehavior.sh read --open exited " + $rc + (if $why == "" then "" else ": " + $why end)), read_at: $at}'
+            fi > "$R/$id.out"
         else
             RECONCILE_READ_DEADLINE=$d RECONCILE_BOARD_DEADLINE=$bd \
                 "${RUNBASH[@]}" "$HERE/reconcile-check.sh" "$sub" ${args[@]+"${args[@]}"} > "$R/$id.out" 2> "$R/$id.err" < /dev/null
@@ -787,7 +812,8 @@ jq -c --arg at "$(iso)" --argjson succ "$SUCC" '
        | {row: .value.row} + (if $f[$p] != null then (get($p) | {disposed, how, status, reason}) else {status: "not_verified", reason: "not read"} end)],
      reasoning: $rec.reasoning, unparseable: $rec.unparseable}
     + (if (.owe // null) == null then {} else {owe: .owe} end)
-    + (if $succ == null then {} else {successor: $succ} end)' > "$T/facts.json" <<< "$WJ" \
+    + (if $succ == null then {} else {successor: $succ} end)
+    + (if $f.fo == null then {} else {findings: ($f.fo | strip)} end)' > "$T/facts.json" <<< "$WJ" \
     || die "the facts could not be assembled"
 "${RUNBASH[@]}" "$HERE/reconcile-report.sh" json < "$T/facts.json" > "$W/report.json" || die "the report could not be built"
 "${RUNBASH[@]}" "$HERE/reconcile-report.sh" md < "$W/report.json" > "$W/report.md" || die "the report could not be rendered"

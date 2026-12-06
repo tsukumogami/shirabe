@@ -16,7 +16,10 @@
 # Cases:
 #   - a skills-only change whose only selected command has a twin resolves to
 #     hosted-ci (exit 0), starts nothing, and records the hosted reason;
-#   - a change that also selects the untwinned command resolves to local;
+#   - a change that also selects the untwinned command stays hosted-ci with
+#     that command local_only (exit 1, --resolved reads local), and one that
+#     selects it alone resolves to local (verification-placement_test.sh has
+#     the inferred twins, units and local_only);
 #   - a template, ci, security or engine path beside the same skills change
 #     resolves to local, naming the class;
 #   - a path under the top-level scripts/ the hosted gate runs from the
@@ -41,6 +44,9 @@ set -u
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 RV="$SCRIPT_DIR/run-verification.sh"
+# shirabe's own review-level rules: the engine class lives there, not in
+# the shipped rules, and --plan reads it at the merge-base.
+LOCAL_RULES="$SCRIPT_DIR/../../../.claude/shirabe-extensions/review-level-rules.tsv"
 HOSTED_REASON="hosted twins cover every selected command"
 
 PASS_COUNT=0
@@ -100,8 +106,9 @@ MAP=$(jq -cn --arg f "$REC" --argjson t "$TWIN" '{
               {paths: ["top.txt"], commands: ["plain"]}]}')
 
 # mkrepo <name>: a repository whose main carries the map, the workflow the
-# twin names and a recording command, pushed to a bare origin; HEAD is a
-# `work` branch at main. Leaves the shell in the repository.
+# twin names, shirabe's local review-level rules and a recording command,
+# pushed to a bare origin; HEAD is a `work` branch at main. Leaves the shell
+# in the repository.
 mkrepo() {
     local dir="$WORKDIR/r-$1"
     git init -q --bare "$WORKDIR/o-$1.git" || exit 2
@@ -113,8 +120,11 @@ mkrepo() {
     echo base > top.txt
     echo base > skills/a/f.txt
     echo base > skills/b/f.txt
-    printf 'on:\n  pull_request:\njobs:\n  gate:\n    runs-on: ubuntu-latest\n' > .github/workflows/ci.yml
+    # A one-value matrix, so the twin's check name `gate (ubuntu-latest)` is
+    # the job's: --plan checks a declared twin is at the head.
+    printf 'on:\n  pull_request:\njobs:\n  gate:\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo gate\n' > .github/workflows/ci.yml
     printf '%s\n' "$MAP" > .claude/shirabe-extensions/verification-map.json
+    cp "$LOCAL_RULES" .claude/shirabe-extensions/review-level-rules.tsv || exit 2
     git add -A && git commit -q -m init
     git remote add origin "$WORKDIR/o-$1.git"
     git push -q origin main || exit 2
@@ -150,7 +160,12 @@ change skills/a/f.txt
 rm -f "$REC"
 plan p-hosted
 eq "skills only: --plan exits 0 (hosted-ci)" 0 "$RC"
-eq "skills only: it prints the resolution and the reason" "hosted-ci: $HOSTED_REASON" "$OUT"
+eq "skills only: it prints the resolution and the reason" "hosted-ci: $HOSTED_REASON" "$(printf '%s\n' "$OUT" | sed -n 1p)"
+eq "skills only: then the placement, on the declared twin" \
+    "  chk:a: hosted .github/workflows/ci.yml/gate (ubuntu-latest) (its declared twin .github/workflows/ci.yml/gate (ubuntu-latest) runs it on a pull request)" \
+    "$(printf '%s\n' "$OUT" | sed -n 2p)"
+eq "skills only: the record's placement" '[{"check":"chk:a","place":"hosted","twin":"declared"}]' \
+    "$(recq '[.placements[] | {check, place, twin}] | tojson')"
 eq "skills only: the record resolves to hosted-ci" hosted-ci "$(recq .resolution)"
 eq "skills only: the record carries the hosted reason" "$HOSTED_REASON" "$(recq .reason)"
 eq "skills only: the record names the started check and its twin" \
@@ -162,16 +177,32 @@ RES=$("$RV" --locate --session p-hosted | sed -n 3p)
 [ ! -e "$RES" ] && pass "skills only: --plan wrote no result" || fail "skills only: a result exists at $RES"
 eq "skills only: --resolved reads hosted-ci" hosted-ci "$("$RV" --resolved --session p-hosted)"
 
-echo "--- a selected command without a twin"
+echo "--- a selected command without a twin, beside one with"
+# chk:a stays on its hosted twin; plain, which no job runs, is local_only, so
+# the plan is hosted with one local command: exit 1 sends it to verification.
 change top.txt
 plan p-untwinned
-eq "untwinned: --plan exits 1 (local)" 1 "$RC"
-eq "untwinned: the record resolves to local" local "$(recq .resolution)"
-case "$OUT" in
-    "local: no hosted twin in the merge-base's map for: plain") pass "untwinned: the reason names the check" ;;
+eq "untwinned: --plan exits 1 (something runs here)" 1 "$RC"
+eq "untwinned: the record resolves to hosted-ci" hosted-ci "$(recq .resolution)"
+case "$(printf '%s\n' "$OUT" | sed -n 1p)" in
+    "hosted-ci: hosted jobs run 1 of 2 started commands; the local-only ones run here: plain") pass "untwinned: the reason names the local-only check" ;;
     *) fail "untwinned: printed [$OUT]" ;;
 esac
-eq "untwinned: --resolved reads local" local "$("$RV" --resolved --session p-untwinned)"
+eq "untwinned: the placements" '[{"check":"chk:a","place":"hosted"},{"check":"plain","place":"local_only"}]' \
+    "$(recq '[.placements[] | {check, place}] | tojson')"
+eq "untwinned: --resolved reads local (plain ran here)" local "$("$RV" --resolved --session p-untwinned)"
+
+echo "--- only commands without a twin"
+git checkout -q -B only-plain main
+change top.txt
+plan p-only-plain
+eq "only untwinned: --plan exits 1 (local)" 1 "$RC"
+eq "only untwinned: the record resolves to local" local "$(recq .resolution)"
+case "$OUT" in
+    "local: no hosted twin, declared or inferred, for: plain"*) pass "only untwinned: the reason names the check" ;;
+    *) fail "only untwinned: printed [$OUT]" ;;
+esac
+git checkout -q work
 
 echo "--- risky path classes"
 # Each beside the skills change that alone resolves to hosted-ci.
@@ -189,6 +220,17 @@ for case in "template|skills/a/koto-templates/x.md" "ci|.github/workflows/ci.yml
         *) fail "$cls path: printed [$OUT]" ;;
     esac
 done
+
+# The engine class comes from the local rules at the merge-base: with them
+# gone from main, the same path is only executable, which skills/** twins.
+git checkout -q -B no-local main
+git rm -q .claude/shirabe-extensions/review-level-rules.tsv
+git commit -q -m "drop the local rules"
+git checkout -q -B risky-engine-shipped no-local
+change skills/a/f.txt skills/work-on/scripts/run-verification.sh
+plan p-engine-shipped --base-ref no-local
+eq "engine path with no local rules at the merge-base: --plan exits 0 (hosted-ci)" "0 hosted-ci" "$RC $(recq .resolution)"
+git checkout -q work
 
 echo "--- the hosted gate's own scripts"
 # The map gives scripts/** a twinned command, so only the planner rule keeps
@@ -301,8 +343,8 @@ eq "fix round: the parent's result is unchanged" "$PARENT_BEFORE" "$(cat "$PAREN
 # The same diff from the merge-base, in a session that is no fix round, starts
 # plain too, which has no twin.
 plan f-not-a-round
-eq "the same head outside a fix round: --plan exits 1 (local)" 1 "$RC"
-case "$OUT" in *"for: plain"*) pass "outside a fix round: plain is the untwinned check" ;;
+eq "the same head outside a fix round: --plan exits 1 (plain runs here)" 1 "$RC"
+case "$OUT" in *"local-only ones run here: plain"*) pass "outside a fix round: plain is the untwinned check" ;;
     *) fail "outside a fix round: printed [$OUT]" ;; esac
 
 echo "--- a fix round with nothing left to start"

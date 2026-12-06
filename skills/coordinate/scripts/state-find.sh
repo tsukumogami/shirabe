@@ -32,7 +32,9 @@
 # The detail goes to context key coord/record_find.json as data:
 #   {verdict, session, reason, rotation:{start,end}, store}
 # and the run's store, always the session, with the reason, to
-# coord/source.json: {source: "session", reason}. The resume candidate
+# coord/source.json: {source: "session", reason}. The legacy import
+# writes it first, with imported: true (state-write-core.sh core_import_meta),
+# and the find overwrites it. The resume candidate
 # (state-read.sh rs_resume_candidate) resumes or carries only a run whose
 # coord/source.json reads session.
 # The token, sealed to this visit of record_find, is the only stdout line;

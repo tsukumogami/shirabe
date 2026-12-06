@@ -8,37 +8,36 @@ mod question_support;
 use question_support::*;
 use serde_json::{json, Value};
 
-fn element(identity: &str, session: &str, addressee: &str, relation: Option<&str>) -> Value {
-    let (kind, name) = addressee.split_once(':').unwrap();
-    let key = if kind == "person" { "handle" } else { "name" };
-    let mut e = json!({
-        "identity": identity, "session": session, "id": "000000000001",
-        "question": "q", "text": "t", "need": "decision", "time": "2026-11-27T09:00:00Z",
-        "recipient": {"kind": kind, key: name, "typed": true},
-        "addressee": {"kind": kind, key: name, "typed": true},
-        "addressees": []
-    });
-    if let Some(r) = relation {
-        e["relation"] = json!(r);
-    }
-    e
+/// The combined read lists `identity`, raised by `session`, waiting on
+/// `addressee`: served for every position.
+fn element(identity: &str, session: &str, addressee: &str) -> Value {
+    item(identity, session, "this-host", addressee)
+}
+
+/// A stand-in giving the combined read, serving `items` for every position.
+fn fleet_with(items: &[Value]) -> Standin {
+    let s = Standin::new();
+    s.fleet_koto();
+    s.fleet(None, items, &[]);
+    s
 }
 
 #[test]
-fn pending_with_neither_flag_lists_both_sets_once_with_one_open_call_each() {
+fn pending_with_neither_flag_lists_the_tree_with_one_open_call() {
     let s = Standin::new();
+    s.fleet_koto();
     let a = s.serve("worker", "000000000001", &stored_of(&good()), "");
     let mut v = good();
     v["standing"] = json!(true);
     let b = s.serve("manager", "000000000001", &stored_of(&v), "");
-    // `a` was raised in worker and passed up to the owner: in both listings.
-    s.write(
-        "open-person.json",
-        json!({"v": 1, "questions": [element(&a, "worker", "person:owner", None)]}).to_string(),
-    );
-    s.write(
-        "open-at.json",
-        json!({"v": 1, "questions": [element(&a, "worker", "person:owner", Some("below")), element(&b, "manager", "session:manager", Some("both"))]}).to_string(),
+    // `a` was raised in worker below manager and waits on the owner.
+    s.fleet(
+        None,
+        &[
+            element(&a, "worker", "person:owner"),
+            element(&b, "manager", "session:manager"),
+        ],
+        &[],
     );
     let out = s
         .cmd(&["pending", "--in", "manager"])
@@ -51,6 +50,7 @@ fn pending_with_neither_flag_lists_both_sets_once_with_one_open_call_each() {
     assert_eq!(qs.len(), 2);
     let qa = qs.iter().find(|q| q["identity"] == json!(a)).unwrap();
     assert_eq!(qa["relation"], json!("below"));
+    assert_eq!(qa["below"], json!(true));
     assert_eq!(qa["addressee"], json!("person:owner"));
     assert_eq!(qa["for_owner"], json!(true));
     assert_eq!(qa["waiting"], json!(2));
@@ -76,24 +76,17 @@ fn pending_with_neither_flag_lists_both_sets_once_with_one_open_call_each() {
     let log = s.log();
     assert_eq!(
         log.iter()
-            .filter(|l| l.starts_with("decisions open --person"))
-            .count(),
-        1
-    );
-    assert_eq!(
-        log.iter()
-            .filter(|l| l.starts_with("decisions open --at"))
-            .count(),
-        1
+            .filter(|l| l.starts_with("decisions open"))
+            .collect::<Vec<_>>(),
+        vec!["decisions open --person owner --at manager --format v1"]
     );
     assert!(s.writes().is_empty(), "pending wrote: {:?}", s.writes());
 }
 
 #[test]
 fn pending_flags_a_question_addressed_to_another_person() {
-    let s = Standin::new();
+    let s = fleet_with(&[element("sid-x/000000000001", "x", "person:alex")]);
     s.write("history/sid-x_000000000001", r#"{"v":1,"raiser":{"name":"x","id":"sid-x"},"question":{"id":"000000000001","label":"other"},"open":true,"answer":null,"entries":[]}"#);
-    s.write("open-at.json", json!({"v": 1, "questions": [element("sid-x/000000000001", "x", "person:alex", Some("raised"))]}).to_string());
     let out = s
         .cmd(&["pending", "--in", "x", "--at", "x"])
         .assert()
@@ -115,7 +108,7 @@ fn pending_refuses_a_person_other_than_owner() {
 
 #[test]
 fn pending_reads_the_owner_precedent_once_and_marks_no_error() {
-    let s = Standin::new();
+    let s = fleet_with(&[]);
     let out = s
         .cmd(&["pending", "--in", "manager"])
         .assert()
@@ -139,9 +132,8 @@ fn pending_degrades_with_a_marker_when_the_precedent_read_fails() {
     // The open questions still list; unseen is null, not an empty list, and
     // unseen_error carries koto's code. answered is null too, with the same
     // error: without the owner's answers it would read as complete.
-    let s = Standin::new();
+    let s = fleet_with(&[element("sid-x/000000000001", "x", "session:x")]);
     s.write("history/sid-x_000000000001", r#"{"v":1,"raiser":{"name":"x","id":"sid-x"},"question":{"id":"000000000001","label":"other"},"open":true,"answer":null,"entries":[]}"#);
-    s.write("open-at.json", json!({"v": 1, "questions": [element("sid-x/000000000001", "x", "session:x", Some("raised"))]}).to_string());
     s.write(
         "fail",
         "decisions precedent|koto_failed|the precedent read failed\n",
@@ -168,9 +160,8 @@ fn pending_degrades_with_a_marker_when_the_precedent_read_fails() {
 fn pending_degrades_with_a_marker_when_the_provisional_read_fails() {
     // The open questions still list; provisional is null, not an empty
     // list, and provisional_error carries koto's code.
-    let s = Standin::new();
+    let s = fleet_with(&[element("sid-x/000000000001", "x", "session:x")]);
     s.write("history/sid-x_000000000001", r#"{"v":1,"raiser":{"name":"x","id":"sid-x"},"question":{"id":"000000000001","label":"other"},"open":true,"answer":null,"entries":[]}"#);
-    s.write("open-at.json", json!({"v": 1, "questions": [element("sid-x/000000000001", "x", "session:x", Some("raised"))]}).to_string());
     s.write(
         "fail",
         "decisions attempts|koto_failed|the attempts read failed\n",
@@ -475,7 +466,7 @@ fn answer_cmd(s: &Standin) -> assert_cmd::Command {
 
 #[test]
 fn answer_checks_the_koto_minimum_before_the_run_mode() {
-    for v in ["0.41.9", "0.42.0-rc1"] {
+    for v in ["0.47.9", "0.48.0-rc1"] {
         let s = Standin::new();
         s.write("version", v);
         s.cmd(&["answer", "sid-solo/000000000001", "--in", "solo"])
@@ -486,7 +477,7 @@ fn answer_checks_the_koto_minimum_before_the_run_mode() {
     }
     // A pre-release past the minimum meets it, and the run mode then refuses.
     let s = Standin::new();
-    s.write("version", "0.42.1-rc1");
+    s.write("version", "0.48.1-rc1");
     s.cmd(&["answer", "sid-solo/000000000001", "--in", "solo"])
         .env("KOTO_RUN_MODE", "unattended")
         .assert()
@@ -601,8 +592,151 @@ fn raise_passes_every_positional_after_a_double_dash() {
 }
 
 #[test]
-fn a_koto_call_that_hangs_is_stopped_and_exits_6() {
+fn raise_to_a_name_koto_holds_nothing_for_is_refused_and_records_nothing() {
+    for to in ["session:ghost", "anchor:ghost"] {
+        let s = Standin::new();
+        undecided_attempt(&s, "solo");
+        s.write(
+            "fail",
+            "session origin ghost|decision_not_found|session 'ghost' does not exist\n",
+        );
+        let file = s.file("c.json", good().to_string());
+        let out = s
+            .cmd(&[
+                "raise",
+                "--in",
+                "solo",
+                "--content",
+                &file,
+                "--attempt",
+                "000000000001",
+                "--to",
+                to,
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "raising to {to}, a name that resolves to no koto session or anchor, must exit non-zero; koto saw: {:?}",
+            s.writes()
+        );
+        let j = json(&out.stdout);
+        assert_eq!(j["error"]["field"], json!("to"), "{to}: {j}");
+        assert_eq!(j["error"]["recipient"], json!(to), "{to}: {j}");
+        let msg = j["error"]["message"].as_str().unwrap();
+        assert!(msg.contains(to), "{msg}");
+        assert!(msg.contains("no koto session or anchor"), "{msg}");
+        assert!(msg.contains("nothing was recorded"), "{msg}");
+        assert!(s.writes().is_empty(), "{to}: {:?}", s.writes());
+    }
+}
+
+#[test]
+fn raise_to_a_session_koto_holds_records_it() {
     let s = Standin::new();
+    undecided_attempt(&s, "solo");
+    let file = s.file("c.json", good().to_string());
+    s.cmd(&[
+        "raise",
+        "--in",
+        "solo",
+        "--content",
+        &file,
+        "--attempt",
+        "000000000001",
+        "--to",
+        "session:coord",
+    ])
+    .assert()
+    .success();
+    assert!(s.log().iter().any(|l| l == "session origin coord"));
+    assert!(s
+        .writes()
+        .iter()
+        .any(|w| w.starts_with("decisions record") && w.contains("recipient=session:coord")));
+}
+
+#[test]
+fn pending_marks_a_question_waiting_on_a_closed_anchor_as_stopped() {
+    let s = Standin::new();
+    for (id, label) in [
+        ("000000000001", "a"),
+        ("000000000002", "b"),
+        ("000000000003", "c"),
+        ("000000000004", "d"),
+    ] {
+        s.write(
+            &format!("history/sid-x_{id}"),
+            format!(r#"{{"v":1,"raiser":{{"name":"x","id":"sid-x"}},"question":{{"id":"{id}","label":"{label}"}},"open":true,"answer":null,"entries":[]}}"#),
+        );
+    }
+    // anchor-gone has closed; anchor-up has not; ghost is held by nobody;
+    // done is a koto session at its terminal state.
+    s.write(
+        "origin/anchor-gone-closed",
+        r#"{"session":"anchor-gone-closed","via":null,"origin":{"state":"none"}}"#,
+    );
+    s.write(
+        "fail",
+        "session origin ghost|decision_not_found|session 'ghost' does not exist\n",
+    );
+    s.write(
+        "status/done",
+        r#"{"name":"done","current_state":"done","is_terminal":true}"#,
+    );
+    s.fleet_koto();
+    s.fleet(
+        None,
+        &[
+            element("sid-x/000000000001", "x", "anchor:anchor-gone"),
+            element("sid-x/000000000002", "x", "anchor:anchor-up"),
+            element("sid-x/000000000003", "x", "session:ghost"),
+            element("sid-x/000000000004", "x", "session:done"),
+        ],
+        &[],
+    );
+    let out = s
+        .cmd(&["pending", "--in", "x", "--at", "x"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let p = json(&out.stdout);
+    let standing = |id: &str| {
+        p["questions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| q["identity"] == json!(id))
+            .unwrap_or_else(|| panic!("{id} not listed: {p}"))["addressee_standing"]
+            .clone()
+    };
+    assert_eq!(standing("sid-x/000000000001"), json!("stopped"));
+    assert_eq!(standing("sid-x/000000000002"), json!("live"));
+    assert_eq!(standing("sid-x/000000000003"), json!("missing"));
+    assert_eq!(standing("sid-x/000000000004"), json!("stopped"));
+    assert!(s.writes().is_empty(), "pending wrote: {:?}", s.writes());
+}
+
+#[test]
+fn pending_gives_a_person_addressee_no_standing() {
+    let s = fleet_with(&[element("sid-x/000000000001", "x", "person:owner")]);
+    s.write("history/sid-x_000000000001", r#"{"v":1,"raiser":{"name":"x","id":"sid-x"},"question":{"id":"000000000001","label":"o"},"open":true,"answer":null,"entries":[]}"#);
+    let out = s
+        .cmd(&["pending", "--in", "x", "--at", "x"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let q = &json(&out.stdout)["questions"][0];
+    assert_eq!(q["addressee_standing"], Value::Null);
+    assert!(!s.log().iter().any(|l| l.starts_with("status ")));
+}
+
+#[test]
+fn a_koto_call_that_hangs_is_stopped_and_exits_6() {
+    let s = fleet_with(&[]);
     s.write("sleep", "decisions open\n");
     let t = std::time::Instant::now();
     let out = s
@@ -611,7 +745,8 @@ fn a_koto_call_that_hangs_is_stopped_and_exits_6() {
         .code(6)
         .get_output()
         .clone();
-    assert!(t.elapsed() < std::time::Duration::from_secs(30));
+    // The combined read is held past koto's own 20-second bound, to 25.
+    assert!(t.elapsed() < std::time::Duration::from_secs(40));
     let j = json(&out.stdout);
     assert_eq!(j["error"]["code"], json!("koto_timeout"));
     let msg = j["error"]["message"].as_str().unwrap();

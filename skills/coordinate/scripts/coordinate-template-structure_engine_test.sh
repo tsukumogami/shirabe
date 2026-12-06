@@ -5,7 +5,9 @@
 # Proves the check-state contract holds for every state with a default action:
 # no accepts block (evidence can't skip the read), no polling or confirmation,
 # every gate overridable: false, the only command gate is coord-verdict.sh over
-# the state's own capture, and a context gate appears only on a decider
+# the state's own capture (save the informational cut_capture_loop,
+# cut_capture_takeover and cut_capture_close gates, pinned below), and a
+# context gate appears only on a decider
 # input's key (context-exists), or on coord/pick.json, the facts pick_facts
 # cuts the pick decider's input, coord/pick_slice.json, from. One command gate
 # reads another state's capture on purpose:
@@ -45,7 +47,11 @@
 # reconcile-report-get.sh --md, and submits reconciled: reported after both
 # (Decision 3), all but carry-unacknowledged, which it names before the --md
 # call and whose go-ahead it records, checking again, after the report and
-# before the submit (Decision 6).
+# before the submit (Decision 6). A misbehavior finding's route: wait's
+# misbehavior edge writes finding, finding_input, finding_topic and
+# finding_ref; finding_facts routes each verdict along the design's table;
+# the four finding write states accept exactly the design's values, and
+# every edge out of them clears finding_input.
 #
 # Needs koto (to compile) and jq; SKIPs without koto, which
 # run-tests.sh --engine turns into a failure.
@@ -61,19 +67,21 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/coord-structure.XXXXXX") || exit 1; ktg_on_exit '
 export HOME="$T/home"; mkdir -p "$HOME"
 J=$(koto template compile "$TPL" 2>/dev/null) || { echo "FAIL: coordinate.md does not compile"; exit 1; }
 
-WANT="ask_up classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy dispatch dispatch_check done done_handed_over done_not_active done_stopped escalate escalate_send failure goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict pick pick_facts posture_ask predecessor_carry promote quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_report teardown teardown_confirm teardown_handoff teardown_inventory verified_confirm verify verify_board wait wait_leg"
+WANT="align_call ask_up classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_handed_over done_not_active done_stopped escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict pick pick_facts posture_ask predecessor_carry promote quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open report_facts report_link report_questions roadmap_blocked roadmap_close roadmap_close_step roadmap_status rotation_end start start_posture status_message surface surface_check take_report teardown teardown_confirm teardown_handoff teardown_inventory verified_confirm verify verify_board wait wait_leg"
 GOT=$(jq -r '.states | keys[]' "$J" | sort | tr '\n' ' ' | sed 's/ $//')
 [ "$GOT" = "$WANT" ] && pass "the state set is the design's" || fail "the state set is the design's" "$(diff <(echo "$WANT" | tr ' ' '\n') <(echo "$GOT" | tr ' ' '\n'))"
 
 # The GitHub record's states and its store choice are gone, and a rotation's
 # end and a roadmap's close no longer pass through a close-out on GitHub.
+# A close comes seven times, once for each code cut_capture_close can end with
+# (0, -1, 1, 126, 127, 137 and 143), all ending the run as closed.
 GONE=$(jq -r '[(.states | keys[] | select(test("^(record_move|predecessor_(handoff|close|step|done|handed_over)|rotation_(close|step|done))$"))),
                (.variables // {} | keys[] | select(. == "STORE"))] | .[]' "$J")
 [ -z "$GONE" ] && pass "no GitHub record state or STORE variable is declared" || fail "no GitHub record state or STORE variable is declared" "$GONE"
 jq -e '([.states.pick_facts.transitions[] | select(.when["gates.pick_facts_verdict.exit_code"] == 32) | .target] == ["rotation_end"])
        and ([.states.wait.transitions[] | select(.when.event == "end" and .when["vars.DISCIPLINE"].is_set == true) | .target] == ["rotation_end"])
        and ([.states.record_find.transitions[] | .when["gates.record_find_verdict.exit_code"] | select(. == 17 or . == 18 or . == 19)] == [])
-       and ([.states.roadmap_close_step.transitions[] | select(.when.step == "closed") | [.target, .context_assignments.outcome]] == [["done", "closed"]])' "$J" >/dev/null \
+       and ([.states.roadmap_close_step.transitions[] | select(.when.step == "closed") | [.target, .context_assignments.outcome]] == [range(7) | ["done", "closed"]])' "$J" >/dev/null \
     && pass "a rotation's end goes straight to rotation_end and a roadmap's close ends the run" \
     || fail "a rotation's end goes straight to rotation_end and a roadmap's close ends the run"
 
@@ -95,11 +103,65 @@ BADCHECK=$(jq -r --argjson skip "$DISPATCH_STATES" '.states | to_entries[] | sel
           elif $s == "report_questions" and .key == "report_holding" then
             (if (.value.command | test("coord-verdict\\.sh\" --session \"\\{\\{SESSION_NAME\\}\\}\" --state report_facts --capture \"\\{\\{REPORT\\}\\}\"")) then empty
              else "\($s).\(.key): not coord-verdict over report_facts\u0027 capture" end)
+          elif (.key | test("^cut_capture_(loop|takeover|close)$")) then
+            (if .value.type == "command" and (.value.command | test("^\"\\{\\{PLUGIN_ROOT\\}\\}/skills/coordinate/scripts/cut-capture\\.sh\" gate --session \"\\{\\{SESSION_NAME\\}\\}\"( --capture (takeover|close))?$")) then empty
+             else "\($s).\(.key): not cut-capture.sh gate over its own session" end)
           elif .value.type == "command" and ((.value.command | test("coord-verdict\\.sh\" --session \"\\{\\{SESSION_NAME\\}\\}\" --state " + $s + " --capture \"\\{\\{" + $cap + "\\}\\}\"")) | not) then "\($s).\(.key): not coord-verdict over its own capture"
           elif .value.type == "context-matches" then "\($s).\(.key): a context-matches gate"
           elif .value.type == "context-exists" and ((.value.key | test("^coord/(pick|pick_slice|report|decision)\\.json$")) | not) then "\($s).\(.key): a context gate that is not a decider input"
           else empty end) ] | .[]' "$J")
 [ -z "$BADCHECK" ] && pass "every check state keeps the contract" || fail "every check state keeps the contract" "$BADCHECK"
+
+# The cut capture gates are informational: cut_capture_loop sits on exactly
+# the two loop read states, cut_capture_takeover on reconcile_pass (a
+# takeover's handover) and cut_capture_close on the two end states
+# (rotation_end and roadmap_close_step, a finish), each named for the capture
+# it carries, and none can move a run. Each capture has its own gate name
+# because scripts/validate-template-mermaid.sh check 4 holds one gate name to
+# one command within a template too. Only roadmap_close_step, whose only gate it is,
+# reads it, because koto refuses a state none of whose gates a transition
+# routes on (short of --allow-legacy-gates, which would make the capture a
+# pass/block gate). koto 0.44.1 has no catch-all match, so there each step's
+# transition comes once per code the gate can end with: 0 (the script always
+# exits 0), -1 (koto: timed out, not waited on, not spawned), 1 (koto: the
+# shell killed by a signal), 126 and 127 (the shell: the script can't start),
+# 137 and 143 (the shell: the script killed by SIGKILL or SIGTERM), each copy
+# with the same target, evidence and assignments, so every outcome lands in
+# the same place.
+# In every other state that carries it, another gate is routed and no
+# transition reads it.
+CUTGATE=$(jq -r '[.states | to_entries[] | .key as $s | (.value.gates // {}) | keys[] | select(startswith("cut_capture")) | "\($s):\(.)"] | sort | join(" ")' "$J")
+[ "$CUTGATE" = "pick_facts:cut_capture_loop reconcile_pass:cut_capture_takeover roadmap_close_step:cut_capture_close rotation_end:cut_capture_close take_report:cut_capture_loop" ] \
+    && pass "cut_capture_loop sits on pick_facts and take_report, cut_capture_takeover on reconcile_pass, cut_capture_close on rotation_end and roadmap_close_step, and nowhere else" \
+    || fail "cut_capture_loop sits on pick_facts and take_report, cut_capture_takeover on reconcile_pass, cut_capture_close on rotation_end and roadmap_close_step, and nowhere else" "$CUTGATE"
+CUTMODE=$(jq -r '[.states | to_entries[] | .key as $s | (.value.gates // {}) | to_entries[] | select(.key | startswith("cut_capture")) | .key as $g | .value
+    | ([.command | capture("--capture (?<m>[a-z]+)$") | .m][0] // "loop") as $m
+    | "\($s):\(if .overridable == false then "" else "overridable," end)\($m)\(if $g == "cut_capture_" + $m then "" else ",named-" + $g end)"] | sort | join(" ")' "$J")
+[ "$CUTMODE" = "pick_facts:loop reconcile_pass:takeover roadmap_close_step:close rotation_end:close take_report:loop" ] \
+    && pass "each cut capture gate is overridable: false and carries the capture it is named for" \
+    || fail "each cut capture gate is overridable: false and carries the capture it is named for" "$CUTMODE"
+CUTREAD=$(jq -r '[.states | to_entries[] | .key as $s | (.value.transitions // [])[] | select((.when // {}) | keys | any(startswith("gates.cut_capture"))) | $s] | join(" ")' "$J")
+[ "$CUTREAD" = "$(printf 'roadmap_close_step %.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 | sed 's/ $//')" ] \
+    && pass "only roadmap_close_step's fourteen transitions read cut_capture_close" \
+    || fail "only roadmap_close_step's fourteen transitions read cut_capture_close" "$CUTREAD"
+# Each transition, with its cut_capture_close read taken out, appears exactly seven
+# times, once per code, and the state reads nothing else of it.
+CUTPAIR=$(jq -r '.states.roadmap_close_step.transitions as $t
+    | ([$t[] | (.when // {}) | to_entries[] | select(.key | startswith("gates.cut_capture")) | "\(.key)=\(.value)"] | sort | unique | join(" ")) as $reads
+    | ([$t[] | {target, when: ((.when // {}) | with_entries(select(.key | startswith("gates.cut_capture") | not))), context_assignments}]
+       | group_by(.) | map(length) | unique | join(" ")) as $groups
+    | ([$t[] | (.when // {})["gates.cut_capture_close.exit_code"]] | group_by(.) | map(length) | join(" ")) as $codes
+    | "\($reads)|\($groups)|\($codes)"' "$J")
+[ "$CUTPAIR" = "gates.cut_capture_close.exit_code=-1 gates.cut_capture_close.exit_code=0 gates.cut_capture_close.exit_code=1 gates.cut_capture_close.exit_code=126 gates.cut_capture_close.exit_code=127 gates.cut_capture_close.exit_code=137 gates.cut_capture_close.exit_code=143|7|2 2 2 2 2 2 2" ] \
+    && pass "  ... each step read on 0, -1, 1, 126, 127, 137 and 143 with the same target, evidence and assignments" \
+    || fail "  ... each step read on 0, -1, 1, 126, 127, 137 and 143 with the same target, evidence and assignments" "$CUTPAIR"
+# Exactly: the state has fourteen transitions, every one reads cut_capture_close,
+# and each target's seven read the seven codes, one each.
+CUTTWIN=$(jq -r '.states.roadmap_close_step.transitions
+    | "\(length)|" + ([group_by(.target)[] | "\(.[0].target):\([.[] | (.when // {})["gates.cut_capture_close.exit_code"]] | sort | map(tostring) | join(","))"] | join(" "))' "$J")
+[ "$CUTTWIN" = "14|done:-1,0,1,126,127,137,143 done_handed_over:-1,0,1,126,127,137,143" ] \
+    && pass "  ... the fourteen are done and done_handed_over, each on 0, -1, 1, 126, 127, 137 and 143 once" \
+    || fail "  ... the fourteen are done and done_handed_over, each on 0, -1, 1, 126, 127, 137 and 143 once" "$CUTTWIN"
 
 # The dispatch path's action states: no polling or confirmation, every gate
 # overridable: false, and each gate the one the design names.
@@ -229,9 +291,68 @@ for st in decision_reply_send decision_redirect_send; do
 done
 jq -e '.states.decision_redirect_send.details | contains("report_topic")' "$J" >/dev/null \
     && pass "decision_redirect_send warns off report_topic" || fail "decision_redirect_send warns off report_topic"
-for w in answer evidence raise; do
+for w in answer evidence raise misbehavior; do
     jq -e --arg w "$w" '.states.wait.accepts.event.values | index($w)' "$J" >/dev/null && pass "wait takes the $w event" || fail "wait takes the $w event"
 done
+
+# A misbehavior finding (docs/designs/DESIGN-shirabe-finding-source-fix.md):
+# wait's misbehavior edge writes the finding, the tick's one entry, the
+# subject's topic and its ref; finding_facts is a check state like any other
+# (BADCHECK above) and routes each verdict along the design's table; the four
+# write states accept exactly the design's values, and every edge out of them
+# clears finding_input, so an entry is acted on once.
+jq -e '.states.wait.accepts.finding.field_type == "string" and .states.wait.accepts.ref.field_type == "string"
+       and ([.states.wait.transitions[] | select(.when.event == "misbehavior") | [.target, .context_assignments]]
+            == [["finding_facts", {finding: "${evidence.finding}", finding_input: "${evidence.report}",
+                                   finding_topic: "${evidence.unit}", finding_ref: "${evidence.ref}"}]])' "$J" >/dev/null \
+    && pass "wait's misbehavior edge assigns finding, finding_input, finding_topic and finding_ref" \
+    || fail "wait's misbehavior edge assigns finding, finding_input, finding_topic and finding_ref" \
+        "$(jq -c '[.states.wait.transitions[] | select(.when.event == "misbehavior")]' "$J")"
+FROUTES='220 finding_open
+221 finding_ask
+222 wait
+223 finding_trace
+224 finding_trace
+225 wait
+226 finding_close
+227 finding_close
+228 wait
+229 finding_trace
+230 finding_ask
+62 wait
+172 wait'
+GOTR=$(jq -r '.states.finding_facts.transitions[] | "\(.when["gates.finding_facts_verdict.exit_code"]) \(.target)"' "$J")
+[ "$GOTR" = "$FROUTES" ] && pass "finding_facts routes each verdict along the design's table" \
+    || fail "finding_facts routes each verdict along the design's table" "$(diff <(echo "$FROUTES") <(echo "$GOTR"))"
+jq -e '.states.finding_facts.accepts == null
+       and (.states.finding_facts.default_action.command | test("/skills/coordinate/scripts/finding-facts\\.sh\" --session \"\\{\\{SESSION_NAME\\}\\}\"$"))
+       and .states.finding_facts.default_action.capture_stdout_as == "FINDING_FACTS"
+       and (.states.finding_facts.gates | keys) == ["finding_facts_verdict"]' "$J" >/dev/null \
+    && pass "finding_facts runs finding-facts.sh and has one gate, its verdict" \
+    || fail "finding_facts runs finding-facts.sh and has one gate, its verdict"
+jq -e '.states.finding_open.accepts.opened.values == ["filed", "queued", "refused"]
+       and .states.finding_open.accepts.finding.field_type == "string"
+       and .states.finding_ask.accepts.asked.values == ["sent", "self", "raised", "refused", "worker_gone"]
+       and .states.finding_trace.accepts.traced.values == ["written"]
+       and .states.finding_close.accepts.closed.values == ["written", "refused", "end_refused", "read_failed"]' "$J" >/dev/null \
+    && pass "the finding write states accept exactly the design's values" \
+    || fail "the finding write states accept exactly the design's values"
+jq -e '([.states.finding_open.transitions[] | [(.when.opened), .target, (.when["evidence.finding"] // null), (.context_assignments.finding // null)]]
+         == [["filed", "finding_facts", "present", "${evidence.finding}"], ["queued", "record", null, null], ["refused", "wait", null, null]])
+       and ([.states.finding_ask.transitions[] | .target] | unique) == ["finding_facts"]
+       and ([.states.finding_ask.transitions[] | .when.asked] | sort) == (["sent", "self", "raised", "refused", "worker_gone"] | sort)
+       and ([.states.finding_trace.transitions[] | [.when.traced, .target]]) == [["written", "finding_facts"]]
+       and ([.states.finding_close.transitions[] | [.when.closed, .target]])
+           == [["written", "finding_facts"], ["refused", "finding_facts"], ["end_refused", "wait"], ["read_failed", "wait"]]' "$J" >/dev/null \
+    && pass "the finding write states route as the design names, filed writing the issue number to finding" \
+    || fail "the finding write states route as the design names, filed writing the issue number to finding"
+NOCLEAR=$(jq -r '.states | to_entries[] | select(.key | test("^finding_(open|ask|trace|close)$")) | .key as $s
+    | .value.transitions[] | select((.context_assignments.finding_input // null) != "") | "\($s) -> \(.target)"' "$J")
+[ -z "$NOCLEAR" ] && pass "every finding write state's edge clears finding_input" \
+    || fail "every finding write state's edge clears finding_input" "$NOCLEAR"
+jq -e '.states.rotation_end.directive + (.states.rotation_end.details // "") | test("open misbehavior findings")' "$J" >/dev/null \
+    && pass "rotation_end's directive asks the reasoning to name the open findings" \
+    || fail "rotation_end's directive asks the reasoning to name the open findings"
 
 # check_cycle <compiled template>: the states left in a cycle made of check
 # states only (a default action and no accepts), found by pruning every check
@@ -463,13 +584,15 @@ printf '%s\n' 'rotation_role() {' "    jq '.run = [{key: \"role\", value: \"mana
 # role of the run a start continues, coordinate-report.sh, whose --record-line
 # prints it on the record line (Decision 3), and dispatch-worker.sh's
 # successor_inputs alone, which writes a successor brief's role from it
-# (Decision 2); its input_role, the worker path, reads none. The script's
+# (Decision 2); its input_role, the worker path, reads none. land-check.sh's
+# run_role alone reads it there, for the director's call check
+# (docs/designs/DESIGN-director-alignment-review.md, Decision 2). The script's
 # resolve_grant, and every function that one calls, stays role-blind, so a
 # grant never depends on a role. An entry
 # `<path>:<function>` pins a script with two paths to the function that may
 # read it, so a read in any other function of that script (or outside one)
 # fails, the readers' list below included.
-ROLE_ALLOW="scripts/state-schema.jq scripts/state-stored-set.sh scripts/state-open.sh scripts/state-handover.sh scripts/coordinate-open.sh scripts/dispatch-worker.sh:successor_inputs scripts/coordinate-report.sh"
+ROLE_ALLOW="scripts/state-schema.jq scripts/state-stored-set.sh scripts/state-open.sh scripts/state-handover.sh scripts/coordinate-open.sh scripts/dispatch-worker.sh:successor_inputs scripts/coordinate-report.sh scripts/land-check.sh:run_role"
 # ROLE_READERS: the scripts that read the Run section or the record at the
 # branch base this test landed on. Each may keep its whole reads for other rows,
 # and may read record/run directly; any other script that adds a direct
@@ -540,8 +663,8 @@ role_readers() {
         { print }'
 }
 RR=$(role_readers "$HERE/..") || RR="the reader check failed: $RR"
-[ -z "$RR" ] && pass "only the writers, state-handover.sh, coordinate-open.sh, dispatch-worker.sh's successor_inputs, and coordinate-report.sh read the Run role row, and only the listed readers read record/run" \
-    || fail "only the writers, state-handover.sh, coordinate-open.sh, dispatch-worker.sh's successor_inputs, and coordinate-report.sh read the Run role row, and only the listed readers read record/run" "$RR"
+[ -z "$RR" ] && pass "only the writers, state-handover.sh, coordinate-open.sh, dispatch-worker.sh's successor_inputs, coordinate-report.sh and land-check.sh's run_role read the Run role row, and only the listed readers read record/run" \
+    || fail "only the writers, state-handover.sh, coordinate-open.sh, dispatch-worker.sh's successor_inputs, coordinate-report.sh and land-check.sh's run_role read the Run role row, and only the listed readers read record/run" "$RR"
 grep -q '^scripts/dispatch-worker.sh	successor_inputs	role-key	' <<<"$RH_ALL" && pass "dispatch-worker.sh's successor_inputs reads it, a reader the check sees" \
     || fail "dispatch-worker.sh's successor_inputs reads it, a reader the check sees" "$RH_ALL"
 grep -q '^scripts/coordinate-report.sh	-	run-read	' <<<"$RH_ALL" && grep -q '^scripts/coordinate-report.sh	-	role-key	' <<<"$RH_ALL" \
@@ -554,7 +677,7 @@ grep -q '^scripts/coordinate-open.sh	[^	]*	run-read	' <<<"$RH_ALL" && pass "coor
 eq_fx() { [ "$2" = "$3" ] && pass "$1" || fail "$1" "want [$2], got [$3]"; }
 eq_fx "  ... and with coordinate-open.sh and coordinate-report.sh off the list, their reads fail the check" "scripts/coordinate-open.sh
 scripts/coordinate-report.sh" \
-    "$(role_readers "$HERE/.." "scripts/state-schema.jq scripts/state-stored-set.sh scripts/state-open.sh scripts/state-handover.sh scripts/dispatch-worker.sh:successor_inputs" | cut -f1 | sort -u)"
+    "$(role_readers "$HERE/.." "scripts/state-schema.jq scripts/state-stored-set.sh scripts/state-open.sh scripts/state-handover.sh scripts/dispatch-worker.sh:successor_inputs scripts/land-check.sh:run_role" | cut -f1 | sort -u)"
 # into_fn <name> <function> <line>: a skill directory holding dispatch-worker.sh
 # with <line> added as the first line of <function>; prints what role_readers
 # reports there, path, function and form.
@@ -622,6 +745,15 @@ role_fixture() {
     printf '%s\n' "$3" >> "$T/roler-$1/scripts/$2"
     role_readers "$T/roler-$1" | cut -f1,3 | sort -u
 }
+grep -q '^scripts/land-check.sh	run_role	run-read	' <<<"$RH_ALL" && grep -q '^scripts/land-check.sh	run_role	role-key	' <<<"$RH_ALL" \
+    && pass "land-check.sh's run_role reads it through state-read.sh --run, a reader the check sees" \
+    || fail "land-check.sh's run_role reads it through state-read.sh --run, a reader the check sees" "$(grep land-check <<<"$RH_ALL")"
+eq_fx "  ... and a read in another function of land-check.sh fails" "scripts/land-check.sh	role-key" \
+    "$(role_fixture lc land-check.sh "other_role() { jq -r '[.run[] | select(.key == \"role\") | .value][0]' \"\$F\"; }")"
+for s in alignment-read.sh alignment-call.sh alignment-sources.sh; do
+    eq_fx "a fixture adding a role read to $s fails" "scripts/$s	role-key" \
+        "$(role_fixture "${s%.sh}" "$s" "R=\$(jq -r '[.run[] | select(.key == \"role\") | .value][0]' \"\$F\")")"
+done
 eq_fx "a fixture adding .key == \"role\" to land-merge.sh fails" "scripts/land-merge.sh	role-key" \
     "$(role_fixture lm land-merge.sh "R=\$(jq -r '[.run[] | select(.key == \"role\") | .value][0]' \"\$F\")")"
 eq_fx "a fixture adding run_has role director to rebrief-record.sh fails" "scripts/rebrief-record.sh	role-key" \

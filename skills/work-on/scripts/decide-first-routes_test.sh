@@ -95,7 +95,7 @@
 #
 # Usage: bash skills/work-on/scripts/decide-first-routes_test.sh
 #   shirabe from SHIRABE_BIN, else the tree's target/release/shirabe, else
-#   PATH; it must have `question precedent`. koto 0.42.0 or later, jq, git.
+#   PATH; it must have `question precedent`. koto 0.48.0 or later, jq, git.
 #
 # Exit codes:
 #   0 -- all cases pass

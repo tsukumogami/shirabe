@@ -2777,8 +2777,8 @@ n=$(grep -c '^[[:space:]]*trap ' "$VERDICT")
     || fail "check-verification.sh sets $n traps"
 
 # The archive-first order: --archive at the hold, the gate reads 6 (no result
-# and no run in flight, so the state re-enters itself and starts one), and the
-# request that follows starts the next attempt with one ledger line for the
+# and no run in flight, so the run goes back to verification_ready, whose go
+# starts one), and the request that follows starts the next attempt with one ledger line for the
 # archived attempt.
 "$START" --archive --session s-holdrr --reason "the host was loaded again" >"$WORKDIR/archive.out" 2>"$WORKDIR/archive.err"
 RC=$?

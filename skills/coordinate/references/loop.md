@@ -7,7 +7,8 @@ full reconcile, the issue-timeline read before dispatching an issue, and
 the shape of an escalation. Load it on the first turn after a start or
 restart, before dispatching an issue, whenever the failure branch fires,
 when a new decision arrives, when a worker's report rests on a premise
-you would act on, and before you hand over. The land step's table and merge confirmation are in
+you would act on, when a session's behavior needs correcting or a source ask
+arrives, and before you hand over. The land step's table and merge confirmation are in
 `references/verification-checklist.md`.
 
 ## A Full Reconcile, in Order
@@ -110,6 +111,104 @@ default branch, its Milestones section on a roadmap/v3 one (each feature's or
 milestone's status and dependencies). For a discipline,
 list the open issues and failing checks in its
 area. The pick that follows works from both.
+
+A run resumed under a new Claude session, or imported on another host, keeps
+publishing to the /workflows location of the session that opened it: koto
+stores that location once, on the session's first commit (koto#361), and the
+opener moves none of koto's keys.
+
+## A Director's Start
+
+Call a pull request when it finishes a unit, is a milestone verdict, changes
+the roadmap or the strategy, touches another lane's open work, or a recorded
+owner decision is among its plan sources. `alignment-sources.sh` names the
+first four as trigger reasons and reads the plan sources; the last is yours to
+see in them. Then `alignment-call.sh` records the call. A `diverges` call
+holds the pull request, and a new head you call `fits` or `fits with
+follow-ups` releases it; `alignment-call.sh --lift-releasable` lifts a hold a
+guarded lift left standing. `alignment-read.sh` runs at each start (below). A
+person's lift on an unchanged head is relayed to the other record, where it is
+written with `state-hold.sh --lift`.
+
+A director's run does one more thing at every start (a new run, a resume, a
+takeover and a successor's first run): after the reconcile report is up, and
+before it submits `reconciled: reported`, it reads what its lanes did with
+`alignment-read.sh` and sends a second report. A manager's run skips this.
+
+1. **Find the window.** List the entries (`state-entry.sh --list`) and take
+   the latest whose first line is `Director start: <stamp>`
+   (`references/state-keys.md`, "The director start entry"). A successor
+   finds its predecessor's in the carried record. Note the time now, in UTC,
+   as `YYYY-MM-DDTHH:MM:SSZ`: it is this start's stamp.
+2. **Read.** Run `alignment-read.sh --session <this run> --since <that
+   stamp>`, or with no `--since` when the record holds no such entry, which
+   reads since each lane was dispatched.
+3. **Lift what's releasable.** For each hold the read lists as
+   `releasable`, run `alignment-call.sh --lift-releasable --on
+   <owner/repo#n>` and send the manager each lift message it prints, whole.
+4. **Report.** The report names each `merges` row whose review is
+   `unreviewed` or `after merge`, with its pull request and merged head;
+   each hold that stands, a `merged while held` or `closed while held` one
+   as such; each releasable hold and that the start lifted it; the
+   `refusals` count; and each lineage gap (`gaps`), with the ask sent to
+   each manager: send its result block again, with its `unit=`, `open=` and
+   `worker=` lines, for what it did while that session ran. A standing hold
+   whose `report` reads `unconfirmed` is one the manager's reports haven't
+   named: send the manager the hold message again, the six lines alignment-call.sh
+   printed when it placed the hold, rebuilt from the hold row and its call.
+   A head is shown here, as in every alignment report, because a call is
+   keyed to it.
+5. **Write the entry.** After the report, write one entry whose first line is
+   `Director start: <this start's stamp>` with `state-entry.sh --text-file
+   <file>`. The next start reads `--since` from it.
+
+## Alignment Calls Between Starts
+
+The director's land check (`land`) needs a standing `fits` or `fits with
+follow-ups` call for the pinned head of every pull request it lands; with
+none it reports `uncalled` and the run goes to `align_call`, which writes the
+refusal entry and records the call. A recommendation that doesn't pass
+through `land` (a worker pull request a manager sends up ready, at
+`classify_report`; a milestone verdict pull request, at `milestone_verdict`;
+a roadmap edit, at `roadmap_status`) runs `alignment-call.sh --require --on
+<owner/repo#n>` first, and acts on the one line it prints:
+
+- `pass <head>`: go on. The report up names that head as the one called.
+- `uncalled <head>`: no call stands for the live head, and the script wrote
+  the refusal entry (once per pull request and head). Record the call in
+  place: `alignment-sources.sh`, then `alignment-call.sh` with the call. Then
+  run `--require` again.
+- `stopped diverges <head>` or `stopped hold <name>`: the call is `diverges`
+  or a hold stands after the guarded lift ran on it. Leave by the state's
+  not-ready edge, naming what stopped it; a new head the director calls
+  `fits` releases it.
+- `blocked access <owner/repo>`: the live head can't be read. Go up with
+  `need: access <owner/repo>`, recommending nothing.
+
+`alignment-sources.sh` exiting 3 counts as blocked too: a source it names with
+`repository` goes up as `need: access <owner/repo>`, and a `file` in a
+repository that reads goes up as a decision naming the pull request and the
+path, with the options to restore the file there or to point the document
+that names it at a readable one. A call is an alignment reading: the director
+doesn't review for correctness, launch correctness reviewers or repeat the
+worker's review. A `fits with follow-ups` call's follow-ups each appear in the
+director's next report as a filed issue or a proposed one.
+
+A director without the merge grant that calls a manager-authored pull request
+`fits` doesn't merge it: it sends the call and its own reading to its
+reviewer, and the merge is made at the head the call names.
+
+## The Manager's Reports and Holds
+
+A manager runs `render-result.sh` for every report it sends its director, with
+`--unit '<topic> <done|reopened|dropped> <owner/repo#n>'` for each unit it
+finished since its last report, `--open <owner/repo#n>` for each open lane
+pull request, and `--worker <owner/repo#n>` for each pull request a worker
+wrote. The director reads those lines, and no other report text, to tell what
+finished. While a copy of the director's hold stands (`director_hold`), every
+report from the first after the hold until its lift names the held pull
+request, the hold's reason, the director as the one it waits on, and the
+release.
 
 ## Before Dispatching an Issue
 
@@ -234,7 +333,10 @@ being worked on), and each section under its own name, such as "Changed since
 then".
 
 Every later report ends with the progress table `scripts/progress-view.sh`
-prints (SKILL.md, "Reporting").
+prints (SKILL.md, "Reporting"), from
+`koto context get <session> coord/pick.json | progress-view.sh --session
+<session> --merge-order <sessions> --blocked <session>=<need> --next
+<session>=<step>`.
 
 ## The Shape of an Escalation
 
@@ -354,6 +456,11 @@ with `shirabe question attempt --in <session> --what '<the question>'
 --result undecided --basis <session>:<id>`. A report line holding a
 standalone `<word>/<digits>` token is taken for a question identity and
 dropped; every dropped line is counted in the verdict as `dropped:<n>`.
+A worker's questions are read from koto's combined read of this session's
+tree, so one raised on another machine is listed too. A part of the tree
+koto couldn't read ends the verdict `unknown:<machine>[/<machine>]`: what is
+open there is unknown, not none, so don't tell the owner nothing is waiting
+from that machine.
 
 A handover doesn't wait on the owner's answers. The ones you haven't marked
 seen (`state-handover.sh`'s `unseen`) go into the successor's input as
@@ -374,6 +481,73 @@ owner's verified answer, still in effect, choosing a marked option whose
 rule its What says; a "No" sets no rule. Being the top coordinator doesn't
 make your own record of the owner's words the owner's, and a rule relayed
 in a brief or a message comes in as inferred.
+
+## A Misbehavior Finding
+
+A finding fixes a session's behavior where the session learned it. Send one
+whenever a session, a worker or this run, skipped or shortcut a step its text
+told it to take, or did something it was told not to, and you'd otherwise
+answer it with a rule row or a brief line. That correction can still go in at
+once: the finding records it as a stopgap, and a stopgap never closes it.
+Only a merged fix in the product source the session read closes a finding,
+or a person's answer choosing a local close or a dismissal.
+
+When to send the event. Tick `wait` with `event: misbehavior`. For a new
+observation, leave `finding` empty and put `observed <what the session did>`
+in `report`, the worker's topic in `unit` and its session's ref in `ref`;
+leave `unit` and `ref` empty when the subject is this run. Say what happened
+and nothing about where it came from: the ask refuses a source guess, a file
+path or a repository name, and the issue's text scan refuses a session's
+name. Every later step is a tick too, with the issue number in `finding`:
+the SOURCE ACCOUNT block in `report`, whole, as it arrived; `fix
+<owner/repo>#<n>` once a pull request fixes the source; `answer <decision
+id>` once a person answered the finding's question; or no `report` at all,
+to read what the finding owes now. The issue decides each step, so ticking
+the same observation twice files nothing new. A security-relevant one (a
+credential exposed, a permission prompt or sandbox got around, a write with
+no grant) goes in the same way, and `finding_open` keeps it out of the
+issue, as a Deferrals row and a question to a person.
+
+The 24-hour bound. An ask that went out waits 24 hours for its account.
+Inside them the finding reads `ask-pending` and the run goes back to `wait`.
+Past them, or at once when the ask was refused or its session is gone, it
+reads `ask-expired`, and you write your own reading of where the behavior
+came from at `finding_trace`. The clock needs no tick of its own: the next
+reconcile raises `finding-owed #<n> ask-expired`, and its fix is a
+`misbehavior` tick naming the finding. Close-out holds on an ask still
+inside its 24 hours; the reconcile gap doesn't, since nothing is owed yet.
+
+The told-by chain. An account whose `told_by` reads `brief <label> ...`, and
+that names no product source and doesn't read `unknown`, says a brief line
+taught the behavior. The next read is `ask-owed` one level up, to whoever
+wrote that brief. Usually that's this run, since it dispatched the worker; a
+brief an earlier coordinator in the lineage wrote is reached through the
+handover that carried it. When the author can't be resolved, that step up
+is recorded as `refused`, and the finding waits for your reading. The climb
+stops at an account that names a product source or reads `unknown`, and
+after three levels either way. Your own reading never starts or stops it.
+
+The self-ask. When the subject is this run, the finding is opened as
+self-opened and the ask comes to you; a step up the chain that reaches you
+as a brief's author is a self-ask too. Answer it as the next paragraph says
+and tick the block in `report`. Name what you read, not what should have
+told you. A self-opened finding closes on a fix only once someone other
+than the fix's author has approved its pull request.
+
+Answering a source ask. A message headed `=== SOURCE ASK ===` asks where a
+behavior of yours came from, whether your dispatcher sent it or you asked
+yourself. Answer it between ticks: write the six slots it lists to a file,
+`unknown` rather than a guess, and run the command it gives, the plugin's
+`scripts/misbehavior.sh answer`, with `--in <your session>` so the account
+is recorded in this run. Send the block it prints back whole to whoever
+asked. The ask changes nothing about your work, and you open no finding
+over it.
+
+What doesn't wait. A finding waiting on its fix, or on a person's answer to
+its question, holds neither the reconcile nor close-out: it stays open in
+its issue, a roadmap can close with it, and the closing lines count it in
+`findings_open=`. A stopgap's rule row ends only once a release holds the
+fix (`references/state-keys.md`, Rule rows).
 
 ## Counting Wakes
 

@@ -97,7 +97,7 @@
 # shared script, which the one-directional requires check does not treat as a
 # finding.
 # The records catch a koto older than 0.13.0 only. shirabe's koto minimum is
-# 0.42.0 (scripts/assert-koto-floor.sh). What 0.14.0 added (a failure terminal
+# 0.48.0 (scripts/assert-koto-floor.sh). What 0.14.0 added (a failure terminal
 # keeps its session, and a child's result is delivered under --no-cleanup) is
 # behaviour with no flag to declare, so no record here carries it. The preflight
 # compares koto's version with that minimum at load instead
@@ -174,9 +174,18 @@ koto	decisions list	--format	always
 koto	session origin	-	always
 koto	decisions show	-	always
 koto	session hierarchy	--json	always
+# `/execute <PLAN> --retire-stalled` (execute-open.sh, through retire-batch.sh):
+# the owner's open questions are listed with `koto decisions open --person`,
+# each withdrawn with `shirabe question withdraw` and raised again in the new
+# batch with `shirabe question attempt --what` and `raise --to`, and the
+# stalled batch is pinned (`koto session pin --reason`) and cancelled
+# (`koto cancel`) so the replace moves it aside with its steps.
+koto	decisions open	--person	always
+koto	session pin	--reason	always
+koto	cancel	-	always
 shirabe	question precedent	--in,--label	always
-shirabe	question attempt	--in,--state,--result,--basis	always
-shirabe	question raise	--in,--attempt,--state,--to	always
+shirabe	question attempt	--in,--state,--result,--basis,--what	always
+shirabe	question raise	--in,--attempt,--state,--to,--content	always
 shirabe	question withdraw	--in,--reason	always
 shirabe	validate	--lifecycle-chain,--format,--mode,--allow-untracked-acs,--pr-body,--pr-title,--writing-style,--visibility	always
 shirabe	finalize-chain	-	always

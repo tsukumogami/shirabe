@@ -174,14 +174,65 @@ fn open_for_owner(
         stored.extend_from_slice(format!(",\"depends_on\":\"{d}\"}}").as_bytes());
     }
     let identity = s.serve(session, "000000000001", &stored, "");
-    let element = json!({
-        "identity": identity, "session": session, "id": "000000000001",
-        "question": "q", "text": "t", "need": "decision", "time": time,
-        "recipient": {"kind": "person", "handle": "owner", "typed": true},
-        "addressee": {"kind": "person", "handle": "owner", "typed": true},
-        "addressees": []
-    });
-    (identity, element)
+    timed_history(s, &identity, time);
+    s.fleet_koto();
+    (
+        identity.clone(),
+        item(&identity, session, "this-host", "person:owner"),
+    )
+}
+
+/// Give a served question's history the time it was raised at: what a
+/// listing orders by.
+fn timed_history(s: &Standin, identity: &str, time: &str) {
+    let key = identity.replace('/', "_");
+    let h = std::fs::read_to_string(s.data.join("history").join(&key)).unwrap();
+    s.write(
+        &format!("history/{key}"),
+        h.replace(
+            "\"content_stored\":true}",
+            &format!("\"content_stored\":true,\"time\":\"{time}\"}}"),
+        ),
+    );
+}
+
+/// Serve the combined read's `items` for every position.
+fn owner_items(s: &Standin, items: &[Value]) {
+    s.fleet_koto();
+    s.fleet(None, items, &[]);
+}
+
+#[test]
+fn render_names_a_question_sent_up_to_an_anchor_that_has_closed() {
+    let s = Standin::new();
+    let gone = s.serve("solo", "000000000001", &stored_of(&good()), "");
+    let mut v = good();
+    v["label"] = json!("other");
+    let up = s.serve("solo", "000000000002", &stored_of(&v), "");
+    owner_items(
+        &s,
+        &[
+            item(&gone, "solo", "this-host", "anchor:anchor-gone"),
+            item(&up, "solo", "this-host", "anchor:anchor-up"),
+        ],
+    );
+    s.write(
+        "origin/anchor-gone-closed",
+        r#"{"session":"anchor-gone-closed","via":null,"origin":{"state":"none"}}"#,
+    );
+    let r = render(&s, &["--person", "owner", "--in", "solo"]);
+    assert_eq!(
+        r["addressee_stopped"],
+        json!([{"identity": gone, "addressee": "anchor:anchor-gone", "standing": "stopped"}])
+    );
+    // Both are still presented: a person can pass either up or withdraw it.
+    let presented: Vec<Value> = r["prompts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|p| p["identities"].as_array().unwrap().clone())
+        .collect();
+    assert_eq!(presented.len(), 2, "{r}");
 }
 
 #[test]
@@ -207,12 +258,9 @@ fn render_person_owner_batches_four_then_two_in_pending_order_with_the_held_one_
     elements.pop();
     let (held_id, held) = open_for_owner(&s, "h", 9, "2026-11-27T08:00:00Z", Some(&ids["a"]));
     elements.push(held);
-    s.write(
-        "open-person.json",
-        json!({"v": 1, "person": "owner", "questions": elements}).to_string(),
-    );
+    owner_items(&s, &elements);
 
-    let r = render(&s, &["--person", "owner"]);
+    let r = render(&s, &["--person", "owner", "--in", "manager"]);
     let prompts = r["prompts"].as_array().unwrap();
     assert_eq!(prompts.len(), 2);
     let order: Vec<String> = prompts
@@ -236,12 +284,12 @@ fn render_person_owner_batches_four_then_two_in_pending_order_with_the_held_one_
         &format!("history/{key}"),
         h.replace("\"open\":true", "\"open\":false"),
     );
-    let mut v: Value =
-        serde_json::from_str(&std::fs::read_to_string(s.data.join("open-person.json")).unwrap())
-            .unwrap();
-    v["questions"].as_array_mut().unwrap().remove(2);
-    s.write("open-person.json", v.to_string());
-    let r = render(&s, &["--person", "owner"]);
+    let left: Vec<Value> = elements
+        .into_iter()
+        .filter(|e| e["identity"] != json!(ids["a"]))
+        .collect();
+    owner_items(&s, &left);
+    let r = render(&s, &["--person", "owner", "--in", "manager"]);
     assert_eq!(r["held"], json!([]));
     assert_eq!(r["prompts"][0]["identities"][0], json!(held_id));
 }
@@ -286,14 +334,9 @@ fn render_person_owner_lists_what_it_cannot_present_under_incomplete() {
     // Its content is gone.
     let (gone_id, gone_el) = open_for_owner(&s, "gone", 1, "2026-11-27T09:00:01Z", None);
     std::fs::remove_file(s.data.join("content").join(gone_id.replace('/', "_"))).unwrap();
-    let mut np = good_el.clone();
-    np["identity"] = json!("sid-np/000000000001");
-    np["session"] = json!("np");
-    s.write(
-        "open-person.json",
-        json!({"v": 1, "questions": [good_el, np, gone_el]}).to_string(),
-    );
-    let r = render(&s, &["--person", "owner"]);
+    let np = item("sid-np/000000000001", "np", "this-host", "person:owner");
+    owner_items(&s, &[good_el, np, gone_el]);
+    let r = render(&s, &["--person", "owner", "--in", "manager"]);
     assert_eq!(r["prompts"][0]["identities"], json!([good_id]));
     let inc: Vec<String> = r["incomplete"]
         .as_array()
@@ -310,11 +353,8 @@ fn identities_with_the_same_time_order_by_identity_bytes() {
     let s = Standin::new();
     let (b, eb) = open_for_owner(&s, "zz", 1, "2026-11-27T09:00:00.500Z", None);
     let (a, ea) = open_for_owner(&s, "aa", 1, "2026-11-27T09:00:00.500Z", None);
-    s.write(
-        "open-person.json",
-        json!({"v": 1, "questions": [eb, ea]}).to_string(),
-    );
-    let r = render(&s, &["--person", "owner"]);
+    owner_items(&s, &[eb, ea]);
+    let r = render(&s, &["--person", "owner", "--in", "manager"]);
     assert_eq!(r["prompts"][0]["identities"], json!([a, b]));
 }
 
@@ -415,10 +455,7 @@ fn content_that_does_not_hash_to_its_packet_is_not_presented() {
     assert!(!all.contains("MARKER") && !all.contains("build cache"));
 
     // pending lists it as incomplete.
-    s.write(
-        "open-person.json",
-        json!({"v": 1, "questions": [{"identity": identity, "session": "solo", "id": "000000000003", "need": "decision", "time": "2026-11-27T09:00:00Z", "recipient": {"kind": "person", "handle": "owner"}, "addressee": {"kind": "person", "handle": "owner"}}]}).to_string(),
-    );
+    owner_items(&s, &[item(&identity, "solo", "this-host", "person:owner")]);
     let out = s
         .cmd(&["pending", "--in", "solo", "--person", "owner"])
         .assert()
@@ -442,10 +479,7 @@ fn a_raised_question_with_no_content_renders_nothing_and_pending_names_the_withd
         .get_output()
         .clone();
     assert!(json(&out.stdout)["prompts"].is_null());
-    s.write(
-        "open-person.json",
-        json!({"v": 1, "questions": [{"identity": identity, "session": "solo", "id": "000000000003", "need": "decision", "time": "2026-11-27T09:00:00Z", "recipient": {"kind": "person", "handle": "owner"}, "addressee": {"kind": "person", "handle": "owner"}}]}).to_string(),
-    );
+    owner_items(&s, &[item(&identity, "solo", "this-host", "person:owner")]);
     let out = s
         .cmd(&["pending", "--in", "solo", "--person", "owner"])
         .assert()
@@ -469,10 +503,7 @@ fn four_for_owner(s: &Standin) -> Vec<String> {
         ids.push(id);
         els.push(el);
     }
-    s.write(
-        "open-person.json",
-        json!({"v": 1, "questions": els}).to_string(),
-    );
+    owner_items(s, &els);
     ids
 }
 
@@ -511,7 +542,7 @@ fn a_content_read_that_hangs_stops_the_command_and_lists_nothing_incomplete() {
     // and none is listed as incomplete. The budget alone is 20 seconds, so
     // the bound is above it; it stays under the 40 that a 10-second stop per
     // question would take, which is what it tells apart.
-    let (j, text, took) = timed(&s, &["render", "--person", "owner"], 0);
+    let (j, text, took) = timed(&s, &["render", "--person", "owner", "--in", "manager"], 0);
     assert!(
         took < std::time::Duration::from_secs(35),
         "render --person owner took {took:?}"
@@ -555,7 +586,7 @@ fn a_content_read_koto_fails_is_its_failure_not_a_missing_question() {
     assert!(!text.contains("withdrawn"), "{text}");
     // render --person owner names each question with koto's failure, and
     // never lists one as incomplete.
-    let (j, text, _) = timed(&s, &["render", "--person", "owner"], 0);
+    let (j, text, _) = timed(&s, &["render", "--person", "owner", "--in", "manager"], 0);
     assert_eq!(j["incomplete"], json!([]), "{text}");
     let unread = j["unread_questions"].as_array().unwrap();
     assert_eq!(unread.len(), 4, "{text}");
@@ -590,10 +621,7 @@ fn a_dependency_read_that_hangs_stops_the_command() {
     let s = Standin::new();
     let (dep, _) = open_for_owner(&s, "first", 1, "2026-11-27T09:00:00Z", None);
     let (_, el) = open_for_owner(&s, "later", 1, "2026-11-27T09:00:01Z", Some(&dep));
-    s.write(
-        "open-person.json",
-        json!({"v": 1, "questions": [el]}).to_string(),
-    );
+    owner_items(&s, &[el]);
     s.write("sleep", format!("decisions history {dep}\n"));
     let (j, text, took) = timed(&s, &["pending", "--in", "manager", "--person", "owner"], 6);
     assert_stopped_on(&j, &text, "koto decisions history");

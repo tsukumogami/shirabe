@@ -27,8 +27,10 @@ regex = "1"
 rustix = { version = "1", features = ["fs"] }
 getrandom = "0.2"
 libc = "0.2"
-# koto's read-only session reader at a koto release tag; scripts/release-koto-reader.sh reads the pin.
-koto-session-reader = { git = "https://github.com/tsukumogami/koto", tag = "v0.42.0" }
+# koto's read-only session reader at a koto release, pinned by the release
+# tag's commit with the tag named beside it (Cargo takes a tag or a rev, not
+# both); scripts/release-koto-reader.sh reads the pin.
+koto-session-reader = { git = "https://github.com/tsukumogami/koto", rev = "9b4bb59916cb9091bc01e500c24b3267170d1bae" } # v0.47.0
 
 [dev-dependencies]
 assert_cmd = "2"

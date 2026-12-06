@@ -340,6 +340,23 @@ for l in '{"profile": "Lean"}' '{"profile": "-x"}' '{"profile": "--no-profile"}'
     has "launch: $l's refusal names the profile" "$(cat "$T/err")" "launch: profile must be"
 done
 
+# A launch purpose is delivery or evaluation, alone or beside the other keys,
+# and leaves the brief the golden one; any other value is refused before
+# anything is launched.
+golden "launch: a purpose leaves the brief unchanged" "$GOLD/base.txt" \
+    --input "$(variant launch-purpose '.launch = {"purpose": "evaluation"}')"
+for l in '{"purpose": "delivery"}' '{"purpose": "evaluation"}' \
+         '{"model": "opus", "profile": "lean-worker", "purpose": "evaluation"}'; do
+    bash "$S" --input "$(variant launch-ok ".launch = $l")" --stdout >/dev/null 2>"$T/err"
+    eq  "launch: $l is taken" "0" "$?"
+done
+for l in '{"purpose": "eval"}' '{"purpose": "Delivery"}' '{"purpose": ""}' '{"purpose": "delivery --model opus"}' \
+         '{"purpose": true}' '{"purpose": ["delivery"]}'; do
+    bash "$S" --input "$(variant launch-bad ".launch = $l")" --stdout >/dev/null 2>"$T/err"
+    eq  "launch: $l is refused" "1" "$?"
+    has "launch: $l's refusal names the purpose" "$(cat "$T/err")" "launch: purpose must be delivery or evaluation"
+done
+
 # --- the dispatcher, on the message path ---------------------------------------------
 #
 # A worker with no request leg whose entry point's own opener takes
@@ -434,6 +451,15 @@ has "dispatcher: Reporting resolves the newest member before each report" "$R" \
 has "dispatcher: ... falling back to the record's address" "$R" \
     'When it prints no `coordinator=` line, report to `coord-alpha`.'
 L=$(bash "$S" --input "$BASE" --return-path req_1:deliver --stdout)
+# A source ask (scripts/misbehavior.sh ask) reaches any worker: every brief's
+# Reporting says how to answer one, that it changes nothing about the work,
+# and that the worker files no issue.
+SA='A message headed `=== SOURCE ASK ===` asks what you read that led to a behavior someone saw. Answer it from your own session with `"${CLAUDE_PLUGIN_ROOT}/scripts/misbehavior.sh" answer`, as the ask'"'"'s own lines say, and send the block it prints back to the session that asked. The ask changes nothing about your work: carry on as you were. File no issue about it; the coordinator holds the finding.'
+for sa in "message:$B" "min:$(bash "$S" --input "$MIN" --stdout)" "leg:$L" "coordinate:$E" \
+          "no dispatcher:$(bash "$S" --input "$(variant sa-no-disp '.dispatcher_session = ""')" --stdout)"; do
+    has "source ask: the ${sa%%:*} brief's Reporting says how to answer one" "$(section "${sa#*:}" Reporting)" "$SA"
+    eq "  ... once" 1 "$(printf '%s\n' "${sa#*:}" | grep -cF '=== SOURCE ASK ===')"
+done
 lacks "dispatcher: a leg brief names no dispatcher_session" "$L" "dispatcher_session:"
 lacks "dispatcher: a leg brief shows no link command" "$L" "--dispatched-by"
 lacks "dispatcher: a leg brief has no render-result step" "$L" "render-result.sh"

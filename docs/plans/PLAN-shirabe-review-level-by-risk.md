@@ -116,47 +116,47 @@ Docs coverage for the user-visible surface rides with the issues that change it.
 
 *Ordering and release*
 
-- [ ] The branch starts from a default-branch commit containing <<ISSUE:1>>'s merge commit (`git merge-base --is-ancestor` exits 0), and no release tag contains this issue's merge commit without <<ISSUE:1>>'s.
-- [ ] A new release check, `scripts/release-review-rules.sh [<repository root>]`, is listed under `## Release checks` in `.claude/shirabe-extensions/release.md`. It reads both rules files as committed at `HEAD`, never the working tree, and exits 0 printing the count of `class engine` lines only when the local file exists, passes `rules --check`, holds `rule full class:engine` and at least one engine line, and holds every engine line and the step-agent-handoff `template` line the shipped file had at `RELEASE_LAST_TAG` and no longer has. Otherwise exit 1 naming each missing line; usage error exit 2; it writes nothing, so it runs under `RELEASE_DRY_RUN=1`.
-- [ ] `scripts/release-review-rules_test.sh` shows: a good tree exits 0; a missing local file, a file with no `rule full class:engine`, a file missing one engine line the last tag had (named on stderr), and a file present only uncommitted each exit 1. It's in `scripts/bash-floor/release.list` and runs in `check-release-scripts.yml`. `bash scripts/release-review-rules.sh` exits 0 at this issue's head.
-- [ ] `release.md` explains the check and says the first release carrying the widened cap also carries <<ISSUE:3>>'s `review-level.sh report --summary`; the first tag containing this issue's merge commit contains <<ISSUE:3>>'s too.
+- [x] The branch starts from a default-branch commit containing <<ISSUE:1>>'s merge commit (`git merge-base --is-ancestor` exits 0), and no release tag contains this issue's merge commit without <<ISSUE:1>>'s.
+- [x] A new release check, `scripts/release-review-rules.sh [<repository root>]`, is listed under `## Release checks` in `.claude/shirabe-extensions/release.md`. It reads both rules files as committed at `HEAD`, never the working tree, and exits 0 printing the count of `class engine` lines only when the local file exists, passes `rules --check`, holds `rule full class:engine` and at least one engine line, and holds every engine line and the step-agent-handoff `template` line the shipped file had at `RELEASE_LAST_TAG` and no longer has. Otherwise exit 1 naming each missing line; usage error exit 2; it writes nothing, so it runs under `RELEASE_DRY_RUN=1`.
+- [x] `scripts/release-review-rules_test.sh` shows: a good tree exits 0; a missing local file, a file with no `rule full class:engine`, a file missing one engine line the last tag had (named on stderr), and a file present only uncommitted each exit 1. It's in `scripts/bash-floor/release.list` and runs in `check-release-scripts.yml`. `bash scripts/release-review-rules.sh` exits 0 at this issue's head.
+- [x] `release.md` explains the check and says the first release carrying the widened cap also carries <<ISSUE:3>>'s `review-level.sh report --summary`; the first tag containing this issue's merge commit contains <<ISSUE:3>>'s too.
 
 *The shipped rules*
 
-- [ ] Every line of the design's "New and changed shipped rule lines" block is in `review-level-rules.tsv` verbatim, including `cap light lines<=200 files<=5 classes=docs,test,executable,other`; the old cap line is gone.
-- [ ] The `ci` and `security` rows are replaced, shown by results: with the shipped rules alone `classify .github/dependabot.yml` gives `ci` (no `.github/workflows/**` row caught it), and `classify .env.local` and `classify config/.envrc` give `security`. `class ci .github/workflows/**`, `class ci .github/actions/**`, `class security **/.env` and `class security **/.env.*` are gone; `**/hooks/**`, `*.pem`, `*token*` and `rule standard lines>40` stay.
-- [ ] The shipped file holds no `class engine` line, no `rule full class:engine` and no step-agent-handoff `template` line (`grep -c "^class$(printf '\t')engine"` prints `0`), every glob is lower case, and the header comment documents `fallback <class>`.
+- [x] Every line of the design's "New and changed shipped rule lines" block is in `review-level-rules.tsv` verbatim, including `cap light lines<=200 files<=5 classes=docs,test,executable,other`; the old cap line is gone.
+- [x] The `ci` and `security` rows are replaced, shown by results: with the shipped rules alone `classify .github/dependabot.yml` gives `ci` (no `.github/workflows/**` row caught it), and `classify .env.local` and `classify config/.envrc` give `security`. `class ci .github/workflows/**`, `class ci .github/actions/**`, `class security **/.env` and `class security **/.env.*` are gone; `**/hooks/**`, `*.pem`, `*token*` and `rule standard lines>40` stay.
+- [x] The shipped file holds no `class engine` line, no `rule full class:engine` and no step-agent-handoff `template` line (`grep -c "^class$(printf '\t')engine"` prints `0`), every glob is lower case, and the header comment documents `fallback <class>`.
 
 *Loader, classification and facts*
 
-- [ ] `load_rules` accepts one `fallback <name>` row as a defined class; a second `fallback`, or a `class other foo/**` line, exits 64 (tests in `review-level_test.sh`).
-- [ ] `classify internal/x/y.go` prints `other`, and `facts` lists the fallback last in `classes` (after `test` for `y.go` plus `y_test.go`). A copy with no `fallback` row behaves as before.
-- [ ] With a fallback, `unclassified` is set only by an unsized change: a symlink added under `docs/` gives `unsized` > 0, `unclassified` true, floor `standard` and `cap.applied` false. Binaries, renames, copies, mode changes and submodule bumps never reach the cap.
-- [ ] `render_rules` prints `a path no class names is in other` only when a fallback is declared, and the worst-case slice test counts `other` and stays under 2,048 bytes.
-- [ ] Case folding holds for the new rows, one test each: `Makefile`, `build/rules.mk`, `justfile`, `.gitlab-ci.yml`, `deploy/k8s.yaml` and `scripts/release-notes.sh` are `ci`; `src/Auth/Login.go`, `lib/jwt_auth.go`, `pkg/OAuthClient.go`, `internal/Permissions.go`, `CODEOWNERS`, `.husky/pre-commit` and `certs/server.key` are `security`; `db/migrations/0042_add_index.sql`, `Dockerfile` and `infra/main.tf` are `manifest`; `internal/authors/list.go` and `GNUmakefile` stay `other`.
+- [x] `load_rules` accepts one `fallback <name>` row as a defined class; a second `fallback`, or a `class other foo/**` line, exits 64 (tests in `review-level_test.sh`).
+- [x] `classify internal/x/y.go` prints `other`, and `facts` lists the fallback last in `classes` (after `test` for `y.go` plus `y_test.go`). A copy with no `fallback` row behaves as before.
+- [x] With a fallback, `unclassified` is set only by an unsized change: a symlink added under `docs/` gives `unsized` > 0, `unclassified` true, floor `standard` and `cap.applied` false. Binaries, renames, copies, mode changes and submodule bumps never reach the cap.
+- [x] `render_rules` prints `a path no class names is in other` only when a fallback is declared, and the worst-case slice test counts `other` and stays under 2,048 bytes.
+- [x] Case folding holds for the new rows, one test each: `Makefile`, `build/rules.mk`, `justfile`, `.gitlab-ci.yml`, `deploy/k8s.yaml` and `scripts/release-notes.sh` are `ci`; `src/Auth/Login.go`, `lib/jwt_auth.go`, `pkg/OAuthClient.go`, `internal/Permissions.go`, `CODEOWNERS`, `.husky/pre-commit` and `certs/server.key` are `security`; `db/migrations/0042_add_index.sql`, `Dockerfile` and `infra/main.tf` are `manifest`; `internal/authors/list.go` and `GNUmakefile` stay `other`.
 
 *`light off` and the audit*
 
-- [ ] With `light off` committed at the tip, a 10-line `src/a.go` change and a 5-line `README.md` change each record floor `standard`; after removing the line, a new session's `init` gives `light` for `src/a.go`.
-- [ ] `review-level.sh audit <session>` keeps exit 0 audited, 1 not, and exits 0 when the SHA-256 of the session name with `rules_commit` is 0 mod 5. The hashed byte string is written in `review-levels.md` and the script header. A test over at least 100 names matches an independent `shasum -a 256`, shows a changed `rules_commit` flips at least one answer, and repeats identically.
-- [ ] A session whose `rules_commit` is missing, unreadable or `none` (no remote default ref and no merge-base) takes the audited route, exit 0, and never falls back to the name alone; a test with `rules_commit: none` asserts it. `review-round-audit_engine_test.sh` passes where koto is installed.
+- [x] With `light off` committed at the tip, a 10-line `src/a.go` change and a 5-line `README.md` change each record floor `standard`; after removing the line, a new session's `init` gives `light` for `src/a.go`.
+- [x] `review-level.sh audit <session>` keeps exit 0 audited, 1 not, and exits 0 when the SHA-256 of the session name with `rules_commit` is 0 mod 5. The hashed byte string is written in `review-levels.md` and the script header. A test over at least 100 names matches an independent `shasum -a 256`, shows a changed `rules_commit` flips at least one answer, and repeats identically.
+- [x] A session whose `rules_commit` is missing, unreadable or `none` (no remote default ref and no merge-base) takes the audited route, exit 0, and never falls back to the name alone; a test with `rules_commit: none` asserts it. `review-round-audit_engine_test.sh` passes where koto is installed.
 
 *shirabe's engine class and worked checks*
 
-- [ ] `classify --local .claude/shirabe-extensions/review-level-rules.tsv skills/work-on/scripts/review-level.sh` includes `engine`; with the shipped rules alone it doesn't, and includes `executable`. The engine coverage tests read through `classify --local`, and the `engine-*` floor cases still floor `full` in a fixture whose tip holds shirabe's local file.
-- [ ] Worked checks (a) to (e) are tests: a 60-line `skills/foo/scripts/bar.sh` change is `light` with the new cap rule (also with `bar_test.sh`), `scripts/release-notes.sh` `full`; a 30-line `release.md` template `full`; `.github/workflows/ci.yml` and `.gitlab-ci.yml` `full`; 50 lines in `internal/x/y.go` `light` with no local file and `full` once the tip adds an engine class for `internal/x/**`; about 250 lines over 6 `executable`/`instruction` files `standard`.
+- [x] `classify --local .claude/shirabe-extensions/review-level-rules.tsv skills/work-on/scripts/review-level.sh` includes `engine`; with the shipped rules alone it doesn't, and includes `executable`. The engine coverage tests read through `classify --local`, and the `engine-*` floor cases still floor `full` in a fixture whose tip holds shirabe's local file.
+- [x] Worked checks (a) to (e) are tests: a 60-line `skills/foo/scripts/bar.sh` change is `light` with the new cap rule (also with `bar_test.sh`), `scripts/release-notes.sh` `full`; a 30-line `release.md` template `full`; `.github/workflows/ci.yml` and `.gitlab-ci.yml` `full`; 50 lines in `internal/x/y.go` `light` with no local file and `full` once the tip adds an engine class for `internal/x/**`; about 250 lines over 6 `executable`/`instruction` files `standard`.
 
 *Decider fixtures and docs*
 
-- [ ] `work-on-review-level-fits-facts.jsonl` is regenerated and `python3 scripts/jev-criteria/test_jev_criteria.py -v` passes.
-- [ ] `review-levels.md` carries the new classes and `other` row, `engine` as shirabe's local class, the cap, the rate gate, symlinks as unsized, `light off` beside `REVIEW_FLOOR=standard`, the one-in-five audit, and the reversal rule (one audited `security` miss, two `correctness` misses in the last 30, or more than 11% blocking over at least 20 runs; unwind `other`, then `executable`, then 40 lines and 3 files).
-- [ ] `review-levels.md` and `phase-4d-light.md` say that until <<ISSUE:7>> the land step keeps three seats for code rounds. The `audited` gate comments, the `light_review` directive and the evals' audited-run scenario say one in five keyed on the session name and `rules_commit`; `scripts/check-skill.sh --changed work-on` passes, and no file under `skills/coordinate/` changes.
+- [x] `work-on-review-level-fits-facts.jsonl` is regenerated and `python3 scripts/jev-criteria/test_jev_criteria.py -v` passes.
+- [x] `review-levels.md` carries the new classes and `other` row, `engine` as shirabe's local class, the cap, the rate gate, symlinks as unsized, `light off` beside `REVIEW_FLOOR=standard`, the one-in-five audit, and the reversal rule (one audited `security` miss, two `correctness` misses in the last 30, or more than 11% blocking over at least 20 runs; unwind `other`, then `executable`, then 40 lines and 3 files).
+- [x] `review-levels.md` and `phase-4d-light.md` say that until <<ISSUE:7>> the land step keeps three seats for code rounds. The `audited` gate comments, the `light_review` directive and the evals' audited-run scenario say one in five keyed on the session name and `rules_commit`; `scripts/check-skill.sh --changed work-on` passes, and no file under `skills/coordinate/` changes.
 
 *Downstream deliverables*
 
-- [ ] Must deliver: the shipped rules (whose hash <<ISSUE:3>> treats as `current`), with the fallback class listed last in `review_facts.json`'s `classes`, and `light_audit.json` still written by `review-round.sh audit` for every session the new one-in-five pick marks (required by <<ISSUE:3>>)
-- [ ] Must deliver: `skills/work-on/references/phases/phase-4d-light.md` with this issue's cap, audit and interim-land text merged, so the pragmatic fold edits on top of it (required by <<ISSUE:4>>)
-- [ ] Must deliver: the cap, the fallback class, `light off` and the unsized-symlink rule in code that <<ISSUE:7>>'s `review-level.sh recompute` can run on a supplied file list without reimplementing them, and `review-level.sh audit <session>` reading `rules_commit` from the session, so the land step recomputes the pick with the same call and the documented hash input (required by <<ISSUE:7>>)
+- [x] Must deliver: the shipped rules (whose hash <<ISSUE:3>> treats as `current`), with the fallback class listed last in `review_facts.json`'s `classes`, and `light_audit.json` still written by `review-round.sh audit` for every session the new one-in-five pick marks (required by <<ISSUE:3>>)
+- [x] Must deliver: `skills/work-on/references/phases/phase-4d-light.md` with this issue's cap, audit and interim-land text merged, so the pragmatic fold edits on top of it (required by <<ISSUE:4>>)
+- [x] Must deliver: the cap, the fallback class, `light off` and the unsized-symlink rule in code that <<ISSUE:7>>'s `review-level.sh recompute` can run on a supplied file list without reimplementing them, and `review-level.sh audit <session>` reading `rules_commit` from the session, so the land step recomputes the pick with the same call and the documented hash input (required by <<ISSUE:7>>)
 
 **Dependencies**: Blocked by <<ISSUE:1>>
 
@@ -176,28 +176,28 @@ Docs coverage for the user-visible surface rides with the issues that change it.
 
 *Flags and rows*
 
-- [ ] `report` accepts `[--since <YYYY-MM-DD>] [--summary] [<session>...]`, shown in the usage text and header; a bad `--since` or unknown flag exits 64 with nothing on stdout. `--since` drops sessions started before the date in both modes.
-- [ ] The header is the existing twelve columns then `started`, `issue`, `rules`, `terminal`, `fix_round`, `lines`, `files`, `blocking`, `light_blocking`, `blocking_security`, `escalated`, `audit`; every row has 24 fields, the `corrupt` row included.
-- [ ] `rules` is the first 12 hex of the SHA-256 of the stored copy up to the `# repo-local rules:` line (whole copy if none): a fixture with local lines after the header matches the shipped file's hash, an altered shipped line differs, and no stored copy prints `-`.
-- [ ] `fix_round`, `terminal`, `lines`, `files` and `escalated` (a `raise` with reason `escalate`) read as the body defines. A ledger with one blocking light finding, one blocking scrutiny `security` finding and one advisory finding prints `blocking` 2, `light_blocking` 1, `blocking_security` 1.
-- [ ] `audit` reads `-`, `pending` (the `cmd_audit` pick marks it and no `check:light-audit` decision exists), `no-miss` or `miss:<category>`, through the same `cmd_audit` call the light gate uses. The existing report tests pass with the wider header.
+- [x] `report` accepts `[--since <YYYY-MM-DD>] [--summary] [<session>...]`, shown in the usage text and header; a bad `--since` or unknown flag exits 64 with nothing on stdout. `--since` drops sessions started before the date in both modes.
+- [x] The header is the existing twelve columns then `started`, `issue`, `rules`, `terminal`, `fix_round`, `lines`, `files`, `blocking`, `light_blocking`, `blocking_security`, `escalated`, `audit`; every row has 24 fields, the `corrupt` row included.
+- [x] `rules` is the first 12 hex of the SHA-256 of the stored copy up to the `# repo-local rules:` line (whole copy if none): a fixture with local lines after the header matches the shipped file's hash, an altered shipped line differs, and no stored copy prints `-`.
+- [x] `fix_round`, `terminal`, `lines`, `files` and `escalated` (a `raise` with reason `escalate`) read as the body defines. A ledger with one blocking light finding, one blocking scrutiny `security` finding and one advisory finding prints `blocking` 2, `light_blocking` 1, `blocking_security` 1.
+- [x] `audit` reads `-`, `pending` (the `cmd_audit` pick marks it and no `check:light-audit` decision exists), `no-miss` or `miss:<category>`, through the same `cmd_audit` call the light gate uses. The existing report tests pass with the wider header.
 
 *Summary*
 
-- [ ] `report --summary` prints only, in order: `window`, `rules` (one line per hash with count and `current`/`other`), `runs`, `light`, `escalated`, `light_finished`, `light_blocking` (`band 11-26%`, `within`/`above`/`insufficient`), `light_per_run` (`band 0.13-0.64`), `light_seat_blocking`, `light_security`, `small_reference` (`docs,test,executable 1/50 (2%), 2026-10-10 to 2026-11-30`), `audit`, `light_abandoned` (`issues`, `issues_restarted`), `widen_gate` and `trip` with `next step`, matching the design's block.
-- [ ] Every figure but `rules` counts only `current` runs and no fix-round session: a light run on an altered shipped part appears only on an `other` rules line, and a fix-round session's inherited blocking finding doesn't raise `light_blocking`.
-- [ ] `light_blocking` is `insufficient` under 10 finished light runs, then `within` at 26% or less and `above` past it. The rate trip: 20 runs with 3 blocking prints `trip rate`; 19 with 3, and 20 with 2, print `none`.
-- [ ] One audited `miss:security` prints `miss-security`; two `miss:correctness` in the last 30 audited runs print `miss-correctness`, one or one outside the window prints `none`. `next step` reads `remove other`, `remove executable` or `size 40/3` by the installed cap, driven through `REVIEW_LEVEL_RULES`.
-- [ ] `widen_gate`: 30 runs with 1 blocking is `met`; 30 with 2, or with one `security` blocking finding, is `not met`. `light_abandoned`: two light sessions for one issue, the earlier unaudited and the later started after it, print `issues_restarted 1`; for different issues, `0`.
-- [ ] The summary is counts only: distinctive session names, branch names and finding text in the fixtures never appear in its output. Exit codes stay 0, or 2 after the whole summary when a ledger can't be read (`SHIM_FAIL_GET=review_level.jsonl`). The code keeps to bash 3.2 and passes the `scripts/bash-floor/work-on.list` leg.
+- [x] `report --summary` prints only, in order: `window`, `rules` (one line per hash with count and `current`/`other`), `runs`, `light`, `escalated`, `light_finished`, `light_blocking` (`band 11-26%`, `within`/`above`/`insufficient`), `light_per_run` (`band 0.13-0.64`), `light_seat_blocking`, `light_security`, `small_reference` (`docs,test,executable 1/50 (2%), 2026-10-10 to 2026-11-30`), `audit`, `light_abandoned` (`issues`, `issues_restarted`), `widen_gate` and `trip` with `next step`, matching the design's block.
+- [x] Every figure but `rules` counts only `current` runs and no fix-round session: a light run on an altered shipped part appears only on an `other` rules line, and a fix-round session's inherited blocking finding doesn't raise `light_blocking`.
+- [x] `light_blocking` is `insufficient` under 10 finished light runs, then `within` at 26% or less and `above` past it. The rate trip: 20 runs with 3 blocking prints `trip rate`; 19 with 3, and 20 with 2, print `none`.
+- [x] One audited `miss:security` prints `miss-security`; two `miss:correctness` in the last 30 audited runs print `miss-correctness`, one or one outside the window prints `none`. `next step` reads `remove other`, `remove executable` or `size 40/3` by the installed cap, driven through `REVIEW_LEVEL_RULES`.
+- [x] `widen_gate`: 30 runs with 1 blocking is `met`; 30 with 2, or with one `security` blocking finding, is `not met`. `light_abandoned`: two light sessions for one issue, the earlier unaudited and the later started after it, print `issues_restarted 1`; for different issues, `0`.
+- [x] The summary is counts only: distinctive session names, branch names and finding text in the fixtures never appear in its output. Exit codes stay 0, or 2 after the whole summary when a ledger can't be read (`SHIM_FAIL_GET=review_level.jsonl`). The code keeps to bash 3.2 and passes the `scripts/bash-floor/work-on.list` leg.
 
 *Docs*
 
-- [ ] `review-levels.md` gains "Reading the light share" (the three commands, what each line means, why `light_blocking` can read `within` while `trip` reads `rate`, no `koto session prune` between release and read, counts-only posting), and its "The ledger" paragraph lists the new columns and flags.
+- [x] `review-levels.md` gains "Reading the light share" (the three commands, what each line means, why `light_blocking` can read `within` while `trip` reads `rate`, no `koto session prune` between release and read, counts-only posting), and its "The ledger" paragraph lists the new columns and flags.
 
 *The two-week read (this issue's acceptance)*
 
-- [ ] From a scratch directory that isn't a git repository, with the released plugin and no rules file of its own, these three each exit 0 and read only `koto` and `jq` against retained sessions: `bash "$RL" report --since <release date> --summary`, `bash "$RL" report --summary`, and `bash "$RL" report --since <release date> > runs.tsv`, where `RL="$PLUGIN_ROOT/skills/work-on/scripts/review-level.sh"`.
+- [x] From a scratch directory that isn't a git repository, with the released plugin and no rules file of its own, these three each exit 0 and read only `koto` and `jq` against retained sessions: `bash "$RL" report --since <release date> --summary`, `bash "$RL" report --summary`, and `bash "$RL" report --since <release date> > runs.tsv`, where `RL="$PLUGIN_ROOT/skills/work-on/scripts/review-level.sh"`.
 - [ ] This pull request merges before the release carrying <<ISSUE:2>> is cut, and that release carries both.
 - [ ] Fourteen days after that release, the maintainer who cut it runs the three commands on the host where the runs ran, with no prune since the release, and posts the first two outputs as a comment on the milestone's tracking issue; `runs.tsv` stays local. The read repeats every two weeks until a trip or the widening gate settles the cap, and a trip's unwinding pull request (the `next step` the summary names) opens the same day.
 
@@ -219,35 +219,35 @@ Docs coverage for the user-visible surface rides with the issues that change it.
 
 *Seat list*
 
-- [ ] `seats_of review` in `skills/work-on/scripts/panel-scope.sh` returns `architect maintainer`; `scrutiny`, `qa` and `light` are unchanged.
-- [ ] On a fresh session, `panel-scope.sh --plan review` writes a `review_scope.json` whose minted runs are exactly `review-r1-architect,review-r1-maintainer`, both decision `full`, none naming `pragmatic` (a `panel-scope_test.sh` case).
-- [ ] `panel-scope.sh --record review` refuses a round with a `pragmatic` entry with exit 65 and `seat [pragmatic] is not a review seat`. A ledger whose `architect` and `maintainer` passed with no `pragmatic` verdict makes `--verdict review` exit 0.
-- [ ] A ledger recorded before this change with an open blocking finding raised by `pragmatic` doesn't stall: `--verdict review` exits 1, `--plan review` hands a run that finding's id, and once that run answers it `reverified`, `--verdict review` exits 0.
-- [ ] Worked check (e) as a test: first-round plans add up to 1 seat at `light`, 5 at `standard` (scrutiny, review) and 6 at `full` (scrutiny, review, qa).
+- [x] `seats_of review` in `skills/work-on/scripts/panel-scope.sh` returns `architect maintainer`; `scrutiny`, `qa` and `light` are unchanged.
+- [x] On a fresh session, `panel-scope.sh --plan review` writes a `review_scope.json` whose minted runs are exactly `review-r1-architect,review-r1-maintainer`, both decision `full`, none naming `pragmatic` (a `panel-scope_test.sh` case).
+- [x] `panel-scope.sh --record review` refuses a round with a `pragmatic` entry with exit 65 and `seat [pragmatic] is not a review seat`. A ledger whose `architect` and `maintainer` passed with no `pragmatic` verdict makes `--verdict review` exit 0.
+- [x] A ledger recorded before this change with an open blocking finding raised by `pragmatic` doesn't stall: `--verdict review` exits 1, `--plan review` hands a run that finding's id, and once that run answers it `reverified`, `--verdict review` exits 0.
+- [x] Worked check (e) as a test: first-round plans add up to 1 seat at `light`, 5 at `standard` (scrutiny, review) and 6 at `full` (scrutiny, review, qa).
 
 *Vocabulary*
 
-- [ ] `pragmatic` stays in `review_vocabulary.seats` in `skills/work-on/koto-templates/work-on.md`, and the comment above the list says a seat a panel no longer runs stays listed so older rounds still record it by name. `koto template compile skills/work-on/koto-templates/work-on.md` succeeds.
+- [x] `pragmatic` stays in `review_vocabulary.seats` in `skills/work-on/koto-templates/work-on.md`, and the comment above the list says a seat a panel no longer runs stays listed so older rounds still record it by name. `koto template compile skills/work-on/koto-templates/work-on.md` succeeds.
 
 *Folded criteria*
 
-- [ ] The `review` directive in `work-on.md` names two parallel reviewers, architect and maintainer. `phase-4b-review.md` commissions those two, says both must pass, has no pragmatic bullet, and its evidence example uses a seat that runs.
-- [ ] The Maintainer bullet in `phase-4b-review.md` makes dead code blocking and judges speculative generality blocking when it adds a code path no test exercises, advisory otherwise. The Justification bullet in `phase-4a-scrutiny.md` judges unrequested scope as an unexplained deviation.
-- [ ] The light seat's prompt in `phase-4d-light.md` covers dead code and speculative generality and judges unrequested scope, and the cap and audit text <<ISSUE:2>> wrote there is unchanged.
+- [x] The `review` directive in `work-on.md` names two parallel reviewers, architect and maintainer. `phase-4b-review.md` commissions those two, says both must pass, has no pragmatic bullet, and its evidence example uses a seat that runs.
+- [x] The Maintainer bullet in `phase-4b-review.md` makes dead code blocking and judges speculative generality blocking when it adds a code path no test exercises, advisory otherwise. The Justification bullet in `phase-4a-scrutiny.md` judges unrequested scope as an unexplained deviation.
+- [x] The light seat's prompt in `phase-4d-light.md` covers dead code and speculative generality and judges unrequested scope, and the cap and audit text <<ISSUE:2>> wrote there is unchanged.
 
 *Seat counts and docs*
 
-- [ ] `review-levels.md` reads `standard`: scrutiny (3 seats) then review (2 seats), 5 per round, and `full` 6. `review-panel-orchestration.md` reads 5 for `standard`, 6 for `full` and for an unset level, and names two reviewers. `README.md` describes the panel as architect/maintainer.
-- [ ] `grep -n -i pragmatic` over `phase-4b-review.md`, `review-panel-orchestration.md` and `README.md` prints nothing, and in `work-on.md` matches only the `review_vocabulary` list and its comment.
+- [x] `review-levels.md` reads `standard`: scrutiny (3 seats) then review (2 seats), 5 per round, and `full` 6. `review-panel-orchestration.md` reads 5 for `standard`, 6 for `full` and for an unset level, and names two reviewers. `README.md` describes the panel as architect/maintainer.
+- [x] `grep -n -i pragmatic` over `phase-4b-review.md`, `review-panel-orchestration.md` and `README.md` prints nothing, and in `work-on.md` matches only the `review_vocabulary` list and its comment.
 
 *Tests and evals*
 
-- [ ] Every suite recording a round that names `pragmatic` is moved to the two-seat panel and passes: `panel-scope_test.sh`, `finalization-shape_test.sh`, `record-changed-paths_test.sh`, `retry-clearing_test.sh`, `review-level-routes_test.sh`, `scrutiny-decider-routes_test.sh`, `test-change-routes_test.sh` and `panel-retry-budget_test.sh` under `skills/work-on/scripts/`.
-- [ ] `skills/work-on/evals/evals.json` gains a `review`-state case expecting the architect and maintainer reviewers, the round recorded with `panel-scope.sh --record review`, and no pragmatic reviewer; `scripts/lib/check-evals-shape.py` accepts it and `scripts/check-skill.sh work-on` exits 0.
+- [x] Every suite recording a round that names `pragmatic` is moved to the two-seat panel and passes: `panel-scope_test.sh`, `finalization-shape_test.sh`, `record-changed-paths_test.sh`, `retry-clearing_test.sh`, `review-level-routes_test.sh`, `scrutiny-decider-routes_test.sh`, `test-change-routes_test.sh` and `panel-retry-budget_test.sh` under `skills/work-on/scripts/`.
+- [x] `skills/work-on/evals/evals.json` gains a `review`-state case expecting the architect and maintainer reviewers, the round recorded with `panel-scope.sh --record review`, and no pragmatic reviewer; `scripts/lib/check-evals-shape.py` accepts it and `scripts/check-skill.sh work-on` exits 0.
 
 *Downstream deliverables*
 
-- [ ] Must deliver: `seats_of review` in `skills/work-on/scripts/panel-scope.sh` returning `architect maintainer`, so carry plans over those two seats, and `pragmatic` kept in `review_vocabulary` in `skills/work-on/koto-templates/work-on.md` (required by <<ISSUE:6>>)
+- [x] Must deliver: `seats_of review` in `skills/work-on/scripts/panel-scope.sh` returning `architect maintainer`, so carry plans over those two seats, and `pragmatic` kept in `review_vocabulary` in `skills/work-on/koto-templates/work-on.md` (required by <<ISSUE:6>>)
 
 **Dependencies**: Blocked by <<ISSUE:2>>
 

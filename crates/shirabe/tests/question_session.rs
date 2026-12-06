@@ -8,7 +8,7 @@ mod question_support;
 
 use std::path::{Path, PathBuf};
 
-use question_support::{good, json, stored_of, Standin};
+use question_support::{good, item, json, stored_of, Standin};
 use serde_json::{json, Value};
 
 const HID: &str = "harness-one";
@@ -221,24 +221,22 @@ fn a_write_with_no_in_and_no_harness_session_is_a_usage_error() {
 
 #[test]
 fn a_read_with_no_in_opens_nothing() {
-    // No harness session: pending lists what waits on the owner, from no
-    // position, and touches no session command.
+    // No harness session: nothing scopes the listing, so pending fails
+    // naming --in, reads no tree and touches no session command.
     let s = Standin::new();
-    let out = s.cmd(&["pending"]).assert().success().get_output().clone();
+    s.fleet_koto();
+    let out = s.cmd(&["pending"]).assert().code(1).get_output().clone();
     let p = json(&out.stdout);
-    assert_eq!(p["in"], Value::Null);
-    assert_eq!(p["provisional"], json!([]));
-    assert!(s
-        .log()
-        .iter()
-        .any(|l| l.starts_with("decisions open --person")));
-    assert!(!s.log().iter().any(|l| l.starts_with("decisions open --at")));
+    assert_eq!(p["error"]["field"], json!("in"), "{p}");
+    assert!(!s.log().iter().any(|l| l.starts_with("decisions open")));
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
     // A harness session with no anchor yet: still nothing opened.
     let s = Standin::new();
+    s.fleet_koto();
     s.cmd(&["pending"])
         .env("CLAUDE_CODE_SESSION_ID", HID)
         .assert()
-        .success();
+        .failure();
     assert!(s.writes().is_empty(), "{:?}", s.writes());
     s.cmd(&["provisional"])
         .env("CLAUDE_CODE_SESSION_ID", HID)
@@ -247,9 +245,18 @@ fn a_read_with_no_in_opens_nothing() {
     assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
 
+/// The combined read calls `pending` made, exactly as given.
+fn open_calls(s: &Standin) -> Vec<String> {
+    s.rawlog()
+        .into_iter()
+        .filter(|l| l.starts_with("decisions open"))
+        .collect()
+}
+
 #[test]
-fn pending_with_no_in_reads_from_the_driven_session() {
+fn pending_with_no_in_reads_from_the_driven_sessions_anchor() {
     let s = Standin::new();
+    s.fleet_koto();
     listed_anchor(&s);
     holds(&s, &["worker"]);
     let out = s
@@ -262,12 +269,125 @@ fn pending_with_no_in_reads_from_the_driven_session() {
     let p = json(&out.stdout);
     assert_eq!(p["in"], json!("worker"));
     assert_eq!(p["resolved"], json!("driven"));
-    assert!(
-        s.log().iter().any(|l| l == "decisions open --at worker"),
-        "{:?}",
-        s.log()
+    assert_eq!(p["at"], json!(format!("anchor-{HID}")), "{p}");
+    assert_eq!(
+        open_calls(&s),
+        vec![format!(
+            "decisions open --person=owner --at=anchor-{HID} --format=v1"
+        )]
     );
     assert!(s.writes().is_empty());
+}
+
+/// A harness session that drove a workflow, with one question open at that
+/// workflow and one addressed to the harness session's own anchor, served
+/// by the combined read from the anchor only.
+fn driven_with_anchor_question(s: &Standin) -> (String, String) {
+    s.fleet_koto();
+    listed_anchor(s);
+    holds(s, &["worker"]);
+    let anchor = format!("anchor-{HID}");
+    let below = s.serve("intern", "000000000003", &stored_of(&good()), "");
+    let mine = s.serve("director", "000000000004", &stored_of(&good()), "");
+    s.fleet(
+        Some(&anchor),
+        &[
+            item(&below, "intern", "this-host", "session:worker"),
+            item(&mine, "director", "this-host", &format!("anchor:{anchor}")),
+        ],
+        &[],
+    );
+    (below, mine)
+}
+
+#[test]
+fn pending_from_a_driven_session_reads_its_anchor_once_and_lists_what_waits_there() {
+    let s = Standin::new();
+    let (below, mine) = driven_with_anchor_question(&s);
+    let out = s
+        .cmd(&["pending"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let p = json(&out.stdout);
+    let anchor = format!("anchor-{HID}");
+    assert_eq!(p["in"], json!("worker"));
+    assert_eq!(p["at"], json!(anchor), "{p}");
+    assert_eq!(p["resolved"], json!("driven"));
+    assert_eq!(p["anchor"], json!(anchor), "{p}");
+    assert_eq!(
+        open_calls(&s),
+        vec![format!(
+            "decisions open --person=owner --at={anchor} --format=v1"
+        )]
+    );
+    let listed: Vec<&str> = p["questions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| q["identity"].as_str().unwrap())
+        .collect();
+    assert!(
+        listed.contains(&mine.as_str()),
+        "the question addressed to the session's own anchor is not listed: {p}"
+    );
+    assert!(listed.contains(&below.as_str()), "{p}");
+    assert_eq!(listed.len(), 2, "each question once: {p}");
+    // What waits on the anchor, and on the session, was passed up to it.
+    let passed_up = &p["groups"][1];
+    assert_eq!(passed_up["name"], json!("passed_up"));
+    assert_eq!(passed_up["waiting_on"], json!("session:worker"));
+    let up = passed_up["items"].as_array().unwrap();
+    assert!(up.contains(&json!(mine)), "{p}");
+    assert!(up.contains(&json!(below)), "{p}");
+    assert_eq!(p["groups"][2]["empty"], json!(true), "{p}");
+    assert_eq!(p["listing"], json!("complete"), "{p}");
+    assert!(s.writes().is_empty());
+}
+
+#[test]
+fn pending_with_an_explicit_at_reads_there_not_at_the_anchor() {
+    let s = Standin::new();
+    driven_with_anchor_question(&s);
+    let out = s
+        .cmd(&["pending", "--at", "worker"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let p = json(&out.stdout);
+    assert_eq!(p["at"], json!("worker"), "{p}");
+    assert_eq!(
+        open_calls(&s),
+        vec!["decisions open --person=owner --at=worker --format=v1".to_string()]
+    );
+}
+
+#[test]
+fn pending_from_the_anchor_itself_reads_it_once() {
+    let s = Standin::new();
+    s.fleet_koto();
+    listed_anchor(&s);
+    holds(&s, &[]);
+    let out = s
+        .cmd(&["pending"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let p = json(&out.stdout);
+    assert_eq!(p["resolved"], json!("anchor"));
+    assert_eq!(p["anchor"], json!(null), "{p}");
+    assert_eq!(
+        open_calls(&s),
+        vec![format!(
+            "decisions open --person=owner --at=anchor-{HID} --format=v1"
+        )]
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -551,12 +671,18 @@ fn guard_denies_attended(dir: &Path, fixture: &str) -> bool {
     !out.is_empty()
 }
 
+/// One question waiting on the owner, served by the combined read, with the
+/// harness session's anchor listed so `render --person owner` has a
+/// position with no --in.
 fn owner_question(s: &Standin) {
     let identity = s.serve("solo", "000000000003", &stored_of(&good()), "");
-    s.write(
-        "open-person.json",
-        json!({"v": 1, "questions": [{"identity": identity, "session": "solo", "id": "000000000003", "need": "decision", "time": "2026-11-27T09:00:00Z", "recipient": {"kind": "person", "handle": "owner"}, "addressee": {"kind": "person", "handle": "owner"}}]}).to_string(),
+    s.fleet_koto();
+    s.fleet(
+        None,
+        &[item(&identity, "solo", "this-host", "person:owner")],
+        &[],
     );
+    listed_anchor(s);
 }
 
 #[test]
@@ -972,16 +1098,6 @@ fn a_refused_write_in_a_driven_session_or_an_explicit_in_removes_nothing() {
     );
 }
 
-/// An open question as `koto decisions open --at` lists it.
-fn open_at(identity: &str, raiser: &str, id: &str, addressee: &str, time: &str) -> Value {
-    json!({
-        "identity": identity, "session": raiser, "id": id, "need": "decision",
-        "time": time, "relation": "raised",
-        "recipient": {"kind": "session", "name": "manager"},
-        "addressee": {"kind": "session", "name": addressee},
-    })
-}
-
 #[test]
 fn render_for_the_owner_presents_what_the_session_sent_up_wherever_it_waits() {
     let s = Standin::new();
@@ -996,14 +1112,15 @@ fn render_for_the_owner_presents_what_the_session_sent_up_wherever_it_waits() {
         serde_json::from_slice(&std::fs::read(s.data.join("history").join(&key)).unwrap()).unwrap();
     h["entries"] = json!([{"entry": "pass-up", "session": "worker", "id": "000000000001"}]);
     s.write(&format!("history/{key}"), h.to_string());
-    s.write(
-        "open-at.json",
-        json!({"v": 1, "at": "worker", "questions": [
-            open_at(&up, "worker", "000000000002", "director", "2026-11-27T09:00:00Z"),
-            open_at(&mine, "intern", "000000000003", "worker", "2026-11-27T09:01:00Z"),
-            open_at(&passed, "intern", "000000000005", "manager", "2026-11-27T09:02:00Z"),
-        ]})
-        .to_string(),
+    s.fleet_koto();
+    s.fleet(
+        Some("worker"),
+        &[
+            item(&up, "worker", "this-host", "session:director"),
+            item(&mine, "intern", "this-host", "session:worker"),
+            item(&passed, "intern", "this-host", "session:manager"),
+        ],
+        &[],
     );
     let dir = harness(&s, "later-skill-three-prompts");
     let out = s
@@ -1022,15 +1139,27 @@ fn render_for_the_owner_presents_what_the_session_sent_up_wherever_it_waits() {
         .flat_map(|p| p["identities"].as_array().unwrap().clone())
         .map(|v| v.as_str().unwrap().to_string())
         .collect();
-    assert_eq!(ids, vec![up.clone(), passed.clone()], "{j}");
-    // With no position, only what waits on the owner is presented.
+    let mut ids = ids;
+    ids.sort();
+    let mut want = vec![up.clone(), passed.clone()];
+    want.sort();
+    assert_eq!(ids, want, "{j}");
+    // With no position there is no tree to present from: refused, naming
+    // --in, and no read made.
+    let before = s.log().len();
     let out = s
         .cmd(&["render", "--person", "owner"])
         .env("CLAUDE_CODE_SESSION_ID", HID)
         .env("CLAUDE_CONFIG_DIR", &dir)
         .assert()
-        .success()
+        .code(1)
         .get_output()
         .clone();
-    assert_eq!(json(&out.stdout)["prompts"], json!([]));
+    let e = json(&out.stdout);
+    assert_eq!(e["error"]["field"], json!("in"), "{e}");
+    let msg = e["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("--in") && !msg.contains("--at"), "{msg}");
+    assert!(!s.log()[before..]
+        .iter()
+        .any(|l| l.starts_with("decisions open")));
 }

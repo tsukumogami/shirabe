@@ -60,7 +60,7 @@ jobs:
           SHIRABE_VERSION: ${{ github.ref_name }}
           # Linker for the linux arm64 cross target.
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-        run: cargo build --release --bin shirabe --target ${{ matrix.target }}
+        run: cargo build --release --locked --bin shirabe --target ${{ matrix.target }}
 
       - name: Stage asset (shirabe-<os>-<arch>)
         run: |

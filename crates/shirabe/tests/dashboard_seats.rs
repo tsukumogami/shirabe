@@ -1,7 +1,8 @@
 //! `shirabe seats`, `shirabe dashboard <seat>`, `shirabe completion` and the
-//! hidden `shirabe __seat-names` on a koto reader that can't walk the
-//! store's session names: each read ends in `required_read_missing`, and
-//! Tab offers nothing.
+//! hidden `shirabe __seat-names` in a build without the seat reader: each
+//! read ends in `required_read_missing`, and Tab offers nothing. Also the
+//! three walks the seat reader builds on, run through koto's crate over a
+//! store written the way koto v0.47.0 writes one.
 //!
 //! Each test names the plan criterion it covers in its doc comment.
 
@@ -16,10 +17,12 @@ use std::process::Stdio;
 
 use dashboard_support::*;
 use shirabe::dashboard::completion::{self, BASH, ZSH};
+use shirabe::dashboard::ledger::{EntryKind, WalkKind};
 use shirabe::dashboard::time::Timestamp;
 use shirabe::dashboard::{run_walk_in, run_walk_with_access, Walk, WalkRequest, WRITE_FAILED};
 use shirabe::koto_store::{
     FixtureAccess, KotoEnv, KotoReader, MissingRead, ProductionAccess, SessionName, StoreReader,
+    WalkError,
 };
 
 /// A seat-shaped name the fixture store holds, and one it doesn't.
@@ -83,10 +86,10 @@ fn walk_request(walk: Walk, public: bool) -> WalkRequest {
 }
 
 /// Criterion 1: both commands exit 3 with one `required_read_missing`
-/// document naming `session names`, matching the full and public goldens,
+/// document naming `seat reader`, matching the full and public goldens,
 /// and one stderr line without `--json`.
 #[test]
-fn seats_and_the_seat_view_exit_3_with_required_read_missing_naming_session_names() {
+fn seats_and_the_seat_view_exit_3_with_required_read_missing_naming_the_seat_reader() {
     let store = Store::new(Variant::Local);
     store.standard_lists();
     for args in reading_runs() {
@@ -105,7 +108,7 @@ fn seats_and_the_seat_view_exit_3_with_required_read_missing_naming_session_name
             let doc = run.doc();
             assert_eq!(doc["code"], "required_read_missing");
             assert_eq!(doc["visibility"], visibility);
-            assert!(doc["message"].as_str().unwrap().contains("session names"));
+            assert!(doc["message"].as_str().unwrap().contains("seat reader"));
             assert_eq!(masked(&out), golden(golden_name), "{args:?} {extra:?}");
         }
         for extra in [&[][..], &["--public"][..]] {
@@ -113,7 +116,7 @@ fn seats_and_the_seat_view_exit_3_with_required_read_missing_naming_session_name
             assert_eq!(run.code, 3, "{args:?} {extra:?}");
             assert!(run.stdout.is_empty(), "{args:?} {extra:?}: stdout");
             assert_eq!(run.stderr.lines().count(), 1, "{args:?}: {}", run.stderr);
-            assert!(run.stderr.contains("session names"), "{}", run.stderr);
+            assert!(run.stderr.contains("seat reader"), "{}", run.stderr);
         }
     }
     assert_eq!(store.stub_calls(), "", "koto, git or gh ran");
@@ -129,10 +132,10 @@ fn the_required_read_missing_goldens_are_on_the_page() {
     ] {
         let doc: serde_json::Value = serde_json::from_str(&golden(name)).unwrap();
         let message = doc["message"].as_str().unwrap();
-        assert!(message.contains("session names"), "{name}");
+        assert!(message.contains("seat reader"), "{name}");
         assert_eq!(doc["code"], "required_read_missing");
     }
-    assert!(page.contains("`required_read_missing`, and the message names `session names`"));
+    assert!(page.contains("`required_read_missing`, and the message names `seat reader`"));
 }
 
 /// Criterion 2: through the stand-in, neither command reads anything.
@@ -161,30 +164,347 @@ fn neither_command_opens_or_lists_anything_through_the_stand_in() {
     }
 }
 
-/// Criterion 2: the production reader has none of the three walks, and
-/// the crate pin hasn't moved.
+/// Criterion 2: the crate pin is koto v0.47.0's release commit, the tag
+/// named beside it.
 #[test]
-fn the_production_reader_returns_the_missing_read_for_each_walk() {
-    let store = Store::new(Variant::Local);
-    let reader = KotoReader::new(ProductionAccess::new(store.sessions()));
-    let holder = SessionName::new(HELD).unwrap();
-    assert_eq!(reader.session_names(""), Err(MissingRead::SessionNames));
-    assert_eq!(reader.session_names("exe"), Err(MissingRead::SessionNames));
-    assert_eq!(reader.holder_chain(&holder), Err(MissingRead::SessionChain));
-    assert_eq!(reader.reports(&holder), Err(MissingRead::SessionReports));
-    assert_eq!(MissingRead::SessionNames.name(), "session names");
-    assert_eq!(MissingRead::SessionChain.name(), "session chain");
-    assert_eq!(MissingRead::SessionReports.name(), "session reports");
-
+fn the_crate_pin_is_koto_v0_47_0() {
     let manifest = fs::read_to_string(repo_root().join("crates/shirabe/Cargo.toml")).unwrap();
     let pin = manifest
         .lines()
         .find(|l| l.starts_with("koto-session-reader"))
         .unwrap();
-    assert!(pin.contains("tag = \"v0.42.0\""), "{pin}");
+    assert!(
+        pin.contains("rev = \"9b4bb59916cb9091bc01e500c24b3267170d1bae\""),
+        "{pin}"
+    );
+    assert!(pin.ends_with("# v0.47.0"), "{pin}");
+    assert_eq!(MissingRead::SeatReader.name(), "seat reader");
 }
 
-/// Criterion 3: the store check comes before the names read.
+// ---------------------------------------------------------------------------
+// The three walks, through koto's crate, over a store written the way koto
+// v0.47.0 writes one: distinct session ids, a `continues` link at the
+// successor with the forward pointer at its predecessor and the store's
+// successor stamp, and a `dispatched` pointer at the holder with the child's
+// `dispatched-by` link.
+// ---------------------------------------------------------------------------
+
+/// The workspace prefix koto files a successor's forward pointer under.
+const WS_PREFIX: &str = "0123456789abcdef";
+
+/// The id koto gave the session `name`.
+fn sid(name: &str) -> String {
+    let n = name
+        .bytes()
+        .fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64));
+    format!("00000000-0000-4000-8000-{:012x}", n & 0xffff_ffff_ffff)
+}
+
+fn write_object(path: &Path, body: serde_json::Value) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, body.to_string()).unwrap();
+}
+
+/// A session `name`, created at `created_at`: its header and its first
+/// event.
+fn koto_session(root: &Path, name: &str, created_at: &str) {
+    let dir = root.join(name);
+    fs::create_dir_all(dir.join("ctx")).unwrap();
+    let header = serde_json::json!({"schema_version": 1, "workflow": name,
+        "template_hash": "a".repeat(64), "created_at": created_at,
+        "session_id": sid(name), "template_name": "execute"});
+    let init = event(
+        1,
+        created_at,
+        "workflow_initialized",
+        serde_json::json!({"template_path": "execute.md", "variables": {}, "machine": MACHINE}),
+    );
+    fs::write(
+        dir.join(format!("koto-{name}.state.jsonl")),
+        format!("{header}\n{init}\n"),
+    )
+    .unwrap();
+}
+
+/// The store's successor stamp: koto records every successor from `at` on.
+fn successor_stamp(root: &Path, at: &str) {
+    write_object(
+        &root.join(".continued-by-since"),
+        serde_json::json!({"v": 1, "at": at}),
+    );
+}
+
+/// `succ` continues `pred`: the link at the successor and the forward
+/// pointer at the predecessor.
+fn continues(root: &Path, succ: &str, pred: &str, at: &str) {
+    write_object(
+        &root.join(format!("{succ}/ctx/koto/links/continues/{pred}")),
+        serde_json::json!({"v": 1, "session": pred, "session_id": sid(pred), "at": at}),
+    );
+    write_object(
+        &root.join(format!("{pred}/ctx/koto/continued-by/{WS_PREFIX}/{succ}")),
+        serde_json::json!({"v": 1, "holder_session_id": sid(succ), "at": at}),
+    );
+}
+
+/// `holder` dispatched `child`: the pointer at the holder and the child's
+/// `dispatched-by` link.
+fn dispatched(root: &Path, holder: &str, child: &str, at: &str) {
+    write_object(
+        &root.join(format!("{holder}/ctx/koto/dispatched/{child}")),
+        serde_json::json!({"v": 1, "holder_session_id": sid(child), "at": at}),
+    );
+    write_object(
+        &root.join(format!("{child}/ctx/koto/links/dispatched-by/{holder}")),
+        serde_json::json!({"v": 1, "session": holder, "session_id": sid(holder),
+            "at": at, "via": "init"}),
+    );
+}
+
+fn names(got: &[SessionName]) -> Vec<&str> {
+    got.iter().map(SessionName::as_str).collect()
+}
+
+/// The walk entries of `reader`'s ledger, as (path, token kind).
+fn walk_entries<R: StoreReader>(reader: &R) -> Vec<(String, WalkKind)> {
+    reader
+        .ledger()
+        .entries()
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EntryKind::Walk { walk, outcome } => {
+                assert!(outcome.is_ok(), "{}: {outcome:?}", e.path);
+                Some((e.path.clone(), walk.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Criterion 2: the names walk lists the sessions with the prefix, by name.
+/// A directory whose name koto refuses is left out, as is one with no state
+/// log, so nothing is ever opened with either; the walk records one entry,
+/// keyed by no session.
+#[test]
+fn the_names_walk_lists_sessions_by_prefix_and_never_opens_a_refused_name() {
+    let store = Store::new(Variant::Local);
+    let root = store.sessions();
+    koto_session(&root, "walk-b", "2026-11-01T09:00:00Z");
+    koto_session(&root, "walk-a", "2026-11-01T09:00:00Z");
+    // koto keeps a `~` name for a session it set aside, and the walk
+    // refuses it by name.
+    koto_session(&root, "walk-c~1", "2026-11-01T09:00:00Z");
+    fs::create_dir_all(root.join("walk-d")).unwrap();
+
+    let access = FixtureAccess::new(&root);
+    let reader = KotoReader::new(&access);
+    let got = reader.session_names("walk-").unwrap();
+    assert_eq!(names(&got), ["walk-a", "walk-b"]);
+    // The walk is the only call: no name it gave or refused was opened.
+    assert_eq!(access.calls(), ["walk ."]);
+    assert_eq!(
+        walk_entries(&reader),
+        [(
+            ".".to_string(),
+            WalkKind::Names {
+                prefix: "walk-".into()
+            }
+        )]
+    );
+    assert_eq!(reader.ledger().sessions(), Vec::<String>::new());
+
+    // The production layer answers the same, through the same crate.
+    let production = KotoReader::new(ProductionAccess::new(&root));
+    assert_eq!(production.session_names("walk-").unwrap(), got);
+    assert_eq!(
+        production.ledger().change_token("walk", &[]),
+        reader.ledger().change_token("walk", &[])
+    );
+}
+
+/// Criterion 2: a `continues` stretch reads as one chain, newest first,
+/// from either end, and each read is one walk entry under its holder.
+#[test]
+fn the_chain_walk_gives_a_continues_stretch_newest_first() {
+    let store = Store::new(Variant::Local);
+    let root = store.sessions();
+    successor_stamp(&root, "2026-11-01T08:00:00Z");
+    koto_session(&root, "walk-p", "2026-11-01T09:00:00Z");
+    koto_session(&root, "walk-s", "2026-11-01T10:00:00Z");
+    continues(&root, "walk-s", "walk-p", "2026-11-01T10:00:00Z");
+    koto_session(&root, "walk-alone", "2026-11-01T09:00:00Z");
+
+    let access = FixtureAccess::new(&root);
+    let reader = KotoReader::new(&access);
+    for start in ["walk-s", "walk-p"] {
+        let got = reader.holder_chain(&SessionName::new(start).unwrap());
+        assert_eq!(names(&got.unwrap()), ["walk-s", "walk-p"], "{start}");
+    }
+    let alone = reader.holder_chain(&SessionName::new("walk-alone").unwrap());
+    assert_eq!(names(&alone.unwrap()), ["walk-alone"]);
+    let missing = reader.holder_chain(&SessionName::new("walk-none").unwrap());
+    assert_eq!(missing, Err(WalkError::UnknownName));
+    assert_eq!(
+        access.calls(),
+        [
+            "walk walk-s/",
+            "walk walk-p/",
+            "walk walk-alone/",
+            "walk walk-none/"
+        ]
+    );
+    let entries = reader.ledger();
+    let paths: Vec<&str> = entries.entries().iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(paths, ["walk-s/", "walk-p/", "walk-alone/", "walk-none/"]);
+    // A failed walk is recorded with its category, and nothing else.
+    assert!(matches!(
+        &entries.entries()[3].kind,
+        EntryKind::Walk {
+            outcome: Err("unknown name"),
+            ..
+        }
+    ));
+    assert!(entries.entries()[0].in_session("walk-s"));
+    assert!(!entries.entries()[0].in_session("walk-p"));
+}
+
+/// Criterion 2: the reports walk gives the children whose dispatch
+/// verifies, by name: a pointer whose id isn't the child's is left out.
+#[test]
+fn the_reports_walk_gives_the_dispatched_children() {
+    let store = Store::new(Variant::Local);
+    let root = store.sessions();
+    koto_session(&root, "walk-h", "2026-11-01T09:00:00Z");
+    koto_session(&root, "walk-c2", "2026-11-01T09:01:00Z");
+    koto_session(&root, "walk-c1", "2026-11-01T09:02:00Z");
+    koto_session(&root, "walk-forged", "2026-11-01T09:03:00Z");
+    dispatched(&root, "walk-h", "walk-c2", "2026-11-01T09:01:00Z");
+    dispatched(&root, "walk-h", "walk-c1", "2026-11-01T09:02:00Z");
+    write_object(
+        &root.join("walk-h/ctx/koto/dispatched/walk-forged"),
+        serde_json::json!({"v": 1, "holder_session_id": sid("walk-other"), "at": "2026-11-01T09:03:00Z"}),
+    );
+
+    let access = FixtureAccess::new(&root);
+    let reader = KotoReader::new(&access);
+    let holder = SessionName::new("walk-h").unwrap();
+    assert_eq!(
+        names(&reader.reports(&holder).unwrap()),
+        ["walk-c1", "walk-c2"]
+    );
+    let lone = SessionName::new("walk-c1").unwrap();
+    assert_eq!(reader.reports(&lone).unwrap(), Vec::<SessionName>::new());
+    assert_eq!(access.calls(), ["walk walk-h/", "walk walk-c1/"]);
+    assert_eq!(
+        walk_entries(&reader),
+        [
+            (
+                "walk-h/".to_string(),
+                WalkKind::Reports {
+                    holder: "walk-h".into()
+                }
+            ),
+            (
+                "walk-c1/".to_string(),
+                WalkKind::Reports {
+                    holder: "walk-c1".into()
+                }
+            ),
+        ]
+    );
+}
+
+/// A store with a prefix listing, a stretch and a holder with one child,
+/// read once through each walk, with `change` applied before the recheck:
+/// whether the recheck saw a change, and its calls.
+fn walked(root: &Path, change: impl FnOnce(&Path) + 'static) -> (bool, Vec<String>) {
+    successor_stamp(root, "2026-11-01T08:00:00Z");
+    koto_session(root, "walk-p", "2026-11-01T09:00:00Z");
+    koto_session(root, "walk-s", "2026-11-01T10:00:00Z");
+    continues(root, "walk-s", "walk-p", "2026-11-01T10:00:00Z");
+    koto_session(root, "walk-h", "2026-11-01T09:00:00Z");
+    koto_session(root, "walk-c1", "2026-11-01T09:01:00Z");
+    dispatched(root, "walk-h", "walk-c1", "2026-11-01T09:01:00Z");
+
+    let access = FixtureAccess::new(root);
+    access.change_at_recheck(change);
+    let reader = KotoReader::new(&access);
+    reader.session_names("walk-").unwrap();
+    reader
+        .holder_chain(&SessionName::new("walk-s").unwrap())
+        .unwrap();
+    reader
+        .reports(&SessionName::new("walk-h").unwrap())
+        .unwrap();
+    let changed = reader.recheck();
+    let calls = access.calls();
+    let split = calls.iter().position(|c| c == "recheck").unwrap();
+    (changed, calls[split + 1..].to_vec())
+}
+
+/// Criterion 2: the recheck runs every walk again, and sees no change
+/// when nothing moved.
+#[test]
+fn the_recheck_walks_again_and_sees_no_change_when_nothing_moved() {
+    let store = Store::new(Variant::Local);
+    let (changed, recheck) = walked(&store.sessions(), |_| {});
+    assert!(!changed);
+    assert_eq!(
+        recheck,
+        [
+            "stat .",
+            "walk .",
+            "stat walk-s/",
+            "walk walk-s/",
+            "stat walk-h/",
+            "walk walk-h/"
+        ]
+    );
+}
+
+/// Criterion 2: a session added under the prefix is a change.
+#[test]
+fn the_recheck_sees_a_session_added_to_the_prefix() {
+    let store = Store::new(Variant::Local);
+    let (changed, _) = walked(&store.sessions(), |root| {
+        koto_session(root, "walk-new", "2026-11-01T11:00:00Z")
+    });
+    assert!(changed);
+}
+
+/// Criterion 2: a child pointer added under the holder is a change. The
+/// child's name is outside the listed prefix, so only the reports walk can
+/// see it.
+#[test]
+fn the_recheck_sees_a_child_pointer_added() {
+    let store = Store::new(Variant::Local);
+    let (changed, _) = walked(&store.sessions(), |root| {
+        koto_session(root, "kid-c2", "2026-11-01T11:00:00Z");
+        dispatched(root, "walk-h", "kid-c2", "2026-11-01T11:00:00Z");
+    });
+    assert!(changed);
+}
+
+/// Criterion 2: a successor added to the stretch is a change (its name is
+/// outside the listed prefix, so only the chain walk can see it); a
+/// session no walk reaches is not.
+#[test]
+fn the_recheck_sees_a_successor_added_and_not_an_unrelated_session() {
+    let store = Store::new(Variant::Local);
+    let (changed, _) = walked(&store.sessions(), |root| {
+        koto_session(root, "next-t", "2026-11-01T11:00:00Z");
+        continues(root, "next-t", "walk-s", "2026-11-01T11:00:00Z");
+    });
+    assert!(changed);
+
+    let store = Store::new(Variant::Local);
+    let (changed, _) = walked(&store.sessions(), |root| {
+        koto_session(root, "other-session", "2026-11-01T11:00:00Z")
+    });
+    assert!(!changed);
+}
+
+/// Criterion 3: the store check comes before the seat reader.
 #[test]
 fn an_unreadable_store_exits_3_with_store_unreadable_first() {
     let store = Store::new(Variant::Local);
@@ -788,8 +1108,8 @@ fn the_page_documents_the_listing_the_seat_view_and_completion() {
         "## The listing and the seat view",
         "shirabe seats [--since <n>{s|m|h|d}] [--limit <n>] [--json] [--sources] [--public]",
         "shirabe dashboard <seat> [--json] [--sources] [--public]",
-        "exit 3\nwith `required_read_missing`, and the message names `session names`",
-        "then the store (exit 3, `store_unreadable`); then the names read",
+        "exit 3\nwith `required_read_missing`, and the message names `seat reader`",
+        "then the store (exit 3, `store_unreadable`); then the seat reader",
         "ASCII letters, digits, `.`, `_` and `-`, not start with `-`, and not be `.`\nor `..`",
         "## Completion",
         "source <(shirabe completion bash)",

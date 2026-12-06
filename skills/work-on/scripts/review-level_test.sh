@@ -85,7 +85,15 @@ git config --global init.defaultBranch main
 #                                             the way koto does. SHIM_FAIL_INIT=1
 #                                             fails it. Every call is logged.
 #   workflows                                 every session directory
-#   status <s>                                template_path: <s>/.tpl.json
+#   status <s>                                template_path: <s>/.tpl.json,
+#                                             and is_terminal true with
+#                                             current_state the content of
+#                                             <s>/.terminal when it exists
+#                                             (false and "x" otherwise)
+#   session dir <s>                           <s>'s store directory, where
+#                                             the state log
+#                                             koto-<s>.state.jsonl sits
+#   decisions list <s> ...                    <s>/.decisions, or none
 #   overrides list <s>                        <s>/.overrides, or none
 
 SHIM_BIN="$WORKDIR/shim-bin"
@@ -147,7 +155,21 @@ case "$1" in
         ls "$SHIM_STORE" | jq -R '{name: .}' | jq -s .
         ;;
     status)
-        printf '{"template_path":"%s"}\n' "$SHIM_STORE/$2/.tpl.json"
+        if [ -f "$SHIM_STORE/$2/.terminal" ]; then
+            jq -nc --arg t "$SHIM_STORE/$2/.tpl.json" --arg s "$(cat "$SHIM_STORE/$2/.terminal")" \
+                '{template_path: $t, current_state: $s, is_terminal: true}'
+        else
+            printf '{"template_path":"%s","current_state":"x","is_terminal":false}\n' "$SHIM_STORE/$2/.tpl.json"
+        fi
+        ;;
+    session)
+        [ "$2" = dir ] || { echo "koto shim: unsupported: $*" >&2; exit 2; }
+        printf '%s\n' "$SHIM_STORE/$3"
+        ;;
+    decisions)
+        [ "$2" = list ] || { echo "koto shim: unsupported: $*" >&2; exit 2; }
+        if [ -f "$SHIM_STORE/$3/.decisions" ]; then cat "$SHIM_STORE/$3/.decisions"
+        else echo '{"decisions":[]}'; fi
         ;;
     overrides)
         if [ -f "$SHIM_STORE/$3/.overrides" ]; then cat "$SHIM_STORE/$3/.overrides"
@@ -555,7 +577,7 @@ facts_case security-rules 'mkdir -p skills/work-on/references && printf "x\n" > 
 facts_case template 'mkdir -p skills/a/koto-templates && printf "x\n" > skills/a/koto-templates/a.md' \
     '{"lines":1,"files":1,"classes":["template","docs"],"tests_changed":false,"criteria_changed":false,"floor":"full"}'
 facts_case executable 'printf "y\n" >> scripts/old.sh' \
-    '{"lines":1,"files":1,"classes":["executable"],"tests_changed":false,"criteria_changed":false,"floor":"standard"}'
+    '{"lines":1,"files":1,"classes":["executable"],"tests_changed":false,"criteria_changed":false,"floor":"light"}'
 # class:test floors at standard, and the light cap lowers it: one small test
 # file and nothing else.
 facts_case test 'mkdir -p lib && printf "x\n" > lib/a_test.go' \
@@ -593,18 +615,20 @@ edited_case() {
         || fail "$1: got [$got], expected [$3 $4] ($(fact '{classes, rule, rules_fired}'))"
 }
 # tests_edited is recorded, but `rule full red_test_edited` replaced `rule
-# full tests_edited`: with scripts/old.sh in every case the floor is
-# class:executable's standard.
-edited_case loses-a-line "sed -i.bak '3d' tests/a_test.sh && rm -f tests/a_test.sh.bak" true standard
-edited_case changes-a-line "sed -i.bak 's/^5\$/five/' tests/a_test.sh && rm -f tests/a_test.sh.bak" true standard
-edited_case deleted 'git rm -q tests/a_test.sh' true standard
-edited_case gains-lines 'printf "11\n12\n" >> tests/a_test.sh' false standard
-edited_case new-test-file 'seq 1 5 > tests/b_test.sh' false standard
-edited_case no-test 'true' false standard
-[ "$(fact .rule)" = '"class:executable"' ] && pass "no test change: the executable rule sets the floor" \
-    || fail "no test change: rule is $(fact .rule)"
-edited_case loses-a-line "sed -i.bak '3d' tests/a_test.sh && rm -f tests/a_test.sh.bak" true standard
-[ "$(fact '"\(.rule) \(.red_test_edited)"' | tr -d '"')" = "class:executable false" ] \
+# full tests_edited`: with scripts/old.sh in every case class:executable
+# floors at standard and the widened light cap lowers the small change to
+# light; no full rule fires.
+edited_case loses-a-line "sed -i.bak '3d' tests/a_test.sh && rm -f tests/a_test.sh.bak" true light
+edited_case changes-a-line "sed -i.bak 's/^5\$/five/' tests/a_test.sh && rm -f tests/a_test.sh.bak" true light
+edited_case deleted 'git rm -q tests/a_test.sh' true light
+edited_case gains-lines 'printf "11\n12\n" >> tests/a_test.sh' false light
+edited_case new-test-file 'seq 1 5 > tests/b_test.sh' false light
+edited_case no-test 'true' false light
+[ "$(fact '[.rules_fired[] | select(startswith("standard:") or startswith("full:"))] | join(" ")' | tr -d '"')" = "standard:class:executable" ] \
+    && pass "no test change: the executable rule is the only one that fires, and the cap lowers it" \
+    || fail "no test change: rules fired $(fact .rules_fired)"
+edited_case loses-a-line "sed -i.bak '3d' tests/a_test.sh && rm -f tests/a_test.sh.bak" true light
+[ "$(fact '"\([.rules_fired[] | select(startswith("full:"))] | length) \(.red_test_edited)"' | tr -d '"')" = "0 false" ] \
     && pass "an ordinary edited test: no full rule fires, red_test_edited is false" \
     || fail "an ordinary edited test: $(fact '{rule, red_test_edited, rules_fired}')"
 
@@ -707,10 +731,19 @@ floor_case() {
 floor_case readme 'printf "x\n" > README.md' light false
 floor_case license 'printf "x\n" > LICENSE' light false
 floor_case notes-txt 'printf "x\n" > notes.txt' light false
-floor_case unclassified-sh 'printf "x\n" > tool.sh' standard true
-floor_case unclassified-py 'mkdir -p src && printf "x\n" > src/a.py' standard true
-floor_case unclassified-rs 'mkdir -p src && printf "x\n" > src/main.rs' standard true
-floor_case readme-and-rs 'mkdir -p src && printf "x\n" > README.md && printf "x\n" > src/main.rs' standard true
+# A path no class line names is in the fallback class `other`, never
+# unclassified: class:other floors it at standard and the widened cap lowers
+# a small one to light.
+floor_case other-sh 'printf "x\n" > tool.sh' light false
+floor_case other-py 'mkdir -p src && printf "x\n" > src/a.py' light false
+floor_case other-rs 'mkdir -p src && printf "x\n" > src/main.rs' light false
+floor_case readme-and-rs 'mkdir -p src && printf "x\n" > README.md && printf "x\n" > src/main.rs' light false
+for f in other-sh other-py other-rs readme-and-rs; do
+    SESSION="fl-$f"
+    [ "$(fact '"\(.classes | last) \(.rules_fired | index("standard:class:other") != null)"' | tr -d '"')" = "other true" ] \
+        && pass "floor $f: in other, listed last, and class:other fired before the cap lowered it" \
+        || fail "floor $f: $(fact '{classes, rules_fired}')"
+done
 # instruction files
 floor_case skill-md 'mkdir -p skills/x && printf "x\n" > skills/x/SKILL.md' standard false
 floor_case references 'mkdir -p skills/x/references && printf "x\n" > skills/x/references/guide.md' standard false
@@ -740,11 +773,6 @@ floor_case env 'printf "x\n" > .env' full false
 floor_case env-local 'mkdir -p app && printf "x\n" > app/.env.local' full false
 floor_case pem 'mkdir -p certs && printf "x\n" > certs/a.pem' full false
 floor_case password 'mkdir -p conf && printf "x\n" > conf/password.txt' full false
-# the engine: scripts the templates run, and the session openers
-floor_case engine-review-level 'mkdir -p skills/work-on/scripts && printf "x\n" > skills/work-on/scripts/review-level.sh' full false
-floor_case engine-panel-scope 'mkdir -p skills/work-on/scripts && printf "x\n" > skills/work-on/scripts/panel-scope.sh' full false
-floor_case engine-retry-budget 'mkdir -p skills/work-on/scripts && printf "x\n" > skills/work-on/scripts/panel-retry-budget.sh' full false
-floor_case engine-open 'mkdir -p skills/x/scripts && printf "x\n" > skills/x/scripts/x-open.sh' full false
 floor_case template-full 'mkdir -p skills/x/koto-templates && printf "x\n" > skills/x/koto-templates/x.md' full false
 
 echo "--- script: the engine class covers every script a template runs"
@@ -762,24 +790,53 @@ N=$(printf '%s\n' "$NAMED" | grep -c .)
 for want in skills/work-on/scripts/review-level.sh skills/work-on/scripts/panel-scope.sh; do
     grep -qxF "$want" <<<"$NAMED" && pass "the extraction finds $want" || fail "the extraction misses $want"
 done
-# The engine lines are shirabe's own: they hold through its local rules file,
-# so the check classifies with a shipped copy that has none of them.
+# The engine lines are shirabe's own: they live only in its local rules file,
+# and the shipped file has none of them.
 SHIRABE_LOCAL="$PLUGIN_DIR/.claude/shirabe-extensions/review-level-rules.tsv"
-grep -v '^class	engine	\|^rule	full	class:engine$' "$RULES" > "$WORKDIR/no-engine.tsv"
-grep -q '^class	engine	' "$WORKDIR/no-engine.tsv" && fail "setup: the stripped shipped copy still has engine lines"
+GOT=$(grep -c '^class	engine	' "$RULES")
+[ "$GOT" = 0 ] && pass "the shipped rules file has no engine line" || fail "the shipped rules file has $GOT engine lines"
 # shellcheck disable=SC2086
-UNCOVERED=$(cd "$PLUGIN_DIR" && REVIEW_LEVEL_RULES="$WORKDIR/no-engine.tsv" "$SCRIPT" classify --local "$SHIRABE_LOCAL" $NAMED \
+UNCOVERED=$(cd "$PLUGIN_DIR" && "$SCRIPT" classify --local "$SHIRABE_LOCAL" $NAMED \
     | awk -F'\t' '$2 !~ /(^|,)engine(,|$)/ { print $1 }')
 [ -z "$UNCOVERED" ] && pass "every script a template's gate or default_action names is in the engine class" \
     || fail "scripts named by a template but not in the engine class: $(printf '%s' "$UNCOVERED" | tr '\n' ' ')"
 OPENERS=$(cd "$PLUGIN_DIR" && git ls-files -- '*-open.sh' 2>/dev/null)
 # shellcheck disable=SC2086
-UNCOVERED=$( [ -z "$OPENERS" ] || REVIEW_LEVEL_RULES="$WORKDIR/no-engine.tsv" "$SCRIPT" classify --local "$SHIRABE_LOCAL" $OPENERS \
+UNCOVERED=$( [ -z "$OPENERS" ] || "$SCRIPT" classify --local "$SHIRABE_LOCAL" $OPENERS \
     | awk -F'\t' '$2 !~ /(^|,)engine(,|$)/ { print $1 }')
 [ -n "$OPENERS" ] && [ -z "$UNCOVERED" ] && pass "every *-open.sh is in the engine class" \
     || fail "openers outside the engine class: [$UNCOVERED] (openers: [$OPENERS])"
 GOT=$("$SCRIPT" classify skills/work-on/scripts/not-a-gate.sh | cut -f2)
 [ "$GOT" = executable ] && pass "a script no template names is not in the engine class" || fail "not-a-gate.sh is [$GOT]"
+GOT=$("$SCRIPT" classify skills/work-on/scripts/review-level.sh | cut -f2)
+[ "$GOT" = executable ] && pass "the shipped rules alone put review-level.sh in executable, not engine" \
+    || fail "shipped alone, review-level.sh is [$GOT]"
+GOT=$(cd "$PLUGIN_DIR" && "$SCRIPT" classify --local "$SHIRABE_LOCAL" skills/work-on/scripts/review-level.sh | cut -f2)
+[ "$GOT" = executable,engine ] && pass "with shirabe's local file review-level.sh is executable and engine" \
+    || fail "with the local file, review-level.sh is [$GOT]"
+
+# engine_case <name> <change>: a fixture whose main already holds shirabe's
+# local rules file (so init reads the engine lines from it), impl_base at that
+# commit, then <change>. The engine floors at full through the local file.
+engine_case() {
+    fixture "en-$1"
+    commit local-rules "mkdir -p .claude/shirabe-extensions && cp '$SHIRABE_LOCAL' .claude/shirabe-extensions/review-level-rules.tsv"
+    (cd "$FX/repo" && git rev-parse HEAD) > "$(store impl_base)"
+    run init "$SESSION" "" ""
+    commit "$1" "$2"
+    run facts "$SESSION" light
+    if [ "$RC" -ne 0 ]; then fail "engine $1: exit $RC ($ERR)"; return; fi
+    local got
+    got=$(fact '"\(.floor) \(.classes | index("engine") != null)"' | tr -d '"')
+    [ "$got" = "full true" ] && pass "engine $1: full through shirabe's local engine class" \
+        || fail "engine $1: got [$got] ($(fact '{classes, rule, rules_fired}'))"
+}
+engine_case review-level 'mkdir -p skills/work-on/scripts && printf "x\n" > skills/work-on/scripts/review-level.sh'
+engine_case panel-scope 'mkdir -p skills/work-on/scripts && printf "x\n" > skills/work-on/scripts/panel-scope.sh'
+engine_case retry-budget 'mkdir -p skills/work-on/scripts && printf "x\n" > skills/work-on/scripts/panel-retry-budget.sh'
+engine_case open 'mkdir -p skills/x/scripts && printf "x\n" > skills/x/scripts/x-open.sh'
+# The same file with no local rules file: executable, which the cap admits.
+floor_case no-local-engine 'mkdir -p skills/work-on/scripts && printf "x\n" > skills/work-on/scripts/review-level.sh' light false
 
 echo "--- script: repository rules read at the default-branch tip"
 
@@ -962,18 +1019,24 @@ FIRST=${OUT%%$'\n'*}
 [ "${FIRST#*	}" = corex ] && pass "  ... the glob matches its own text" \
     || fail "  ... output [$OUT]"
 
-# carry lines and light off load in facts, slice and project and change nothing yet.
+# carry lines and light off load in facts, slice and project. carry lines
+# changes nothing yet; light off makes a documentation change standard.
 fixture lr-light-off
 run init "$SESSION" "" ""
 commit "docs" 'printf "x\n" >> docs/readme.md'
 run facts "$SESSION" light
 expect_rc "facts without light off" 0
 WITHOUT=$(fact '{floor, rule}')
-printf 'carry\tlines\t100\nlight\toff\n' >> "$(store review_level_rules.tsv)"
+printf 'carry\tlines\t100\n' >> "$(store review_level_rules.tsv)"
 run facts "$SESSION" light
-expect_rc "facts with carry lines and light off in the stored copy" 0
-[ "$(fact '{floor, rule}')" = "$WITHOUT" ] && pass "  ... the same floor and rule ($WITHOUT)" \
+expect_rc "facts with carry lines in the stored copy" 0
+[ "$(fact '{floor, rule}')" = "$WITHOUT" ] && pass "  ... carry lines: the same floor and rule ($WITHOUT)" \
     || fail "  ... $(fact '{floor, rule}') against $WITHOUT"
+printf 'light\toff\n' >> "$(store review_level_rules.tsv)"
+run facts "$SESSION" light
+expect_rc "facts with light off in the stored copy" 0
+[ "$(fact '"\(.floor) \(.rule)"' | tr -d '"')" = "standard light_off" ] && pass "  ... light off: standard, rule light_off" \
+    || fail "  ... light off: $(fact '{floor, rule, rules_fired}')"
 run slice "$SESSION" light
 expect_rc "  ... slice loads it" 0
 run project "$(store review_facts.json)" light "$(store review_level_rules.tsv)"
@@ -981,7 +1044,7 @@ expect_rc "  ... project loads it" 0
 
 echo "--- script: case folding"
 
-run classify skills/x/SKILL.md skills/x/skill.md skills/work-on/scripts/Review-Level.sh
+run classify --local "$SHIRABE_LOCAL" skills/x/SKILL.md skills/x/skill.md skills/work-on/scripts/Review-Level.sh
 printf '%s\n' "$OUT" | awk -F'\t' '$1 == "skills/x/SKILL.md" && $2 ~ /(^|,)instruction(,|$)/ { f = 1 } END { exit !f }' \
     && pass "classify keeps skills/x/SKILL.md as given and puts it in instruction" || fail "classify printed [$OUT]"
 printf '%s\n' "$OUT" | awk -F'\t' '$1 == "skills/x/skill.md" && $2 ~ /(^|,)instruction(,|$)/ { f = 1 } END { exit !f }' \
@@ -1015,20 +1078,174 @@ expect_rc "  ... slice" 0
 case "$OUT" in *'"instruction"'*'"manifest"'*|*'"manifest"'*'"instruction"'*) pass "  ... the slice carries both classes" ;;
     *) fail "  ... slice [$OUT]" ;; esac
 
+echo "--- script: the fallback class"
+
+# One fallback record defines a class; a second one, or a class line that
+# reuses its name, is refused.
+printf 'class\tdocs\t*.md\nfallback\tother\nrule\tstandard\tclass:other\n' > "$WORKDIR/fb-one.tsv"
+OUT=$(REVIEW_LEVEL_RULES="$WORKDIR/fb-one.tsv" "$SCRIPT" classify internal/x/y.go README.md 2>&1); RC=$?
+[ "$RC" = 0 ] && [ "$OUT" = "$(printf 'internal/x/y.go\tother\nREADME.md\tdocs')" ] \
+    && pass "one fallback is a class a rule can name, and takes what no class line matches" \
+    || fail "one fallback: rc=$RC [$OUT]"
+printf 'fallback\tother\nfallback\tmisc\n' > "$WORKDIR/fb-two.tsv"
+OUT=$(REVIEW_LEVEL_RULES="$WORKDIR/fb-two.tsv" "$SCRIPT" classify a.go 2>&1); RC=$?
+[ "$RC" = 64 ] && pass "a second fallback exits 64" || fail "a second fallback: rc=$RC [$OUT]"
+printf 'fallback\tother\nclass\tother\tfoo/**\n' > "$WORKDIR/fb-class.tsv"
+OUT=$(REVIEW_LEVEL_RULES="$WORKDIR/fb-class.tsv" "$SCRIPT" classify a.go 2>&1); RC=$?
+[ "$RC" = 64 ] && pass "a class line naming the fallback exits 64" || fail "class other foo/**: rc=$RC [$OUT]"
+printf 'fallback\tother\n' > "$WORKDIR/fb-local.tsv"
+OUT=$("$SCRIPT" rules --check "$WORKDIR/fb-local.tsv" 2>&1); RC=$?
+[ "$RC" = 64 ] && pass "a local file can't declare a fallback" || fail "a local fallback: rc=$RC [$OUT]"
+GOT=$("$SCRIPT" classify internal/x/y.go | cut -f2)
+[ "$GOT" = other ] && pass "the shipped rules put internal/x/y.go in other" || fail "internal/x/y.go is [$GOT]"
+
+fixture fb-last
+run init "$SESSION" "" ""
+commit go 'mkdir -p internal/x && seq 1 5 > internal/x/y.go && seq 1 5 > internal/x/y_test.go'
+run facts "$SESSION" light
+[ "$(fact '.classes | join(",")' | tr -d '"')" = "test,other" ] && pass "facts lists the fallback last, after test" \
+    || fail "classes are $(fact .classes)"
+
+# A rules copy with no fallback behaves as before: a path no class names is
+# unclassified and floors at standard.
+fixture fb-none
+run init "$SESSION" "" ""
+grep -v '^fallback	\|^rule	standard	class:other$' "$(store review_level_rules.tsv)" \
+    | sed 's/^cap	light	lines<=200	files<=5	classes=docs,test,executable,other$/cap	light	lines<=200	files<=5	classes=docs,test,executable/' \
+    > "$WORKDIR/nofallback.tsv"
+cp "$WORKDIR/nofallback.tsv" "$(store review_level_rules.tsv)"
+commit tool 'printf "x\n" > tool.sh'
+run facts "$SESSION" light
+[ "$(fact '"\(.floor) \(.unclassified) \(.classes | length) \(.cap.applied)"' | tr -d '"')" = "standard true 0 false" ] \
+    && pass "with no fallback a path no class names is unclassified, standard, and the cap doesn't apply" \
+    || fail "no fallback: $(fact '{floor, unclassified, classes, cap}')"
+run slice "$SESSION" light
+case "$OUT" in *"a path no class names"*) fail "slice names a fallback the copy doesn't declare" ;;
+    *) pass "slice prints no fallback line for a copy without one" ;; esac
+
+# The worst case the slice can carry: every shipped class and every fact.
+printf '%s' '{"lines":99999,"files":9999,"classes":["ci","security","template","instruction","executable","test","manifest","docs","other"],"tests_changed":true,"tests_edited":true,"red_test_edited":true,"criteria_changed":true,"unclassified":true,"floor":"standard"}' > "$WORKDIR/worst.json"
+OUT=$("$SCRIPT" project "$WORKDIR/worst.json" standard 2>&1)
+N=$(printf '%s\n' "$OUT" | wc -c | tr -d ' ')
+case "$OUT" in *'"other"'*"a path no class names is in other"*) GOT=1 ;; *) GOT=0 ;; esac
+[ "$GOT" = 1 ] && [ "$N" -lt 2048 ] && pass "the worst-case slice counts other and is $N bytes, under 2,048" \
+    || fail "worst-case slice: $N bytes [$OUT]"
+
+echo "--- script: light off at the default-branch tip"
+
+# lo_fixture <name> <local file content or empty>: main holds the local file
+# (or none), origin/HEAD names that tip, and impl_base is recorded there.
+lo_fixture() {
+    fixture "$1"
+    commit "light off" "$(put_local "$(printf 'light\toff')
+")"
+    if [ "$2" = removed ]; then commit "light back on" "rm $LOCAL"; fi
+    origin_head "$(rev HEAD)"
+    rev HEAD > "$(store impl_base)"
+    run init "$SESSION" "" ""
+}
+lo_fixture lo-go on
+commit go 'mkdir -p src && seq 1 10 > src/a.go'
+run facts "$SESSION" light
+[ "$(fact '"\(.floor) \(.cap.applied)"' | tr -d '"')" = "standard false" ] \
+    && pass "light off at the tip: a 10-line src/a.go is standard" || fail "light off, src/a.go: $(fact '{floor, rule, cap}')"
+lo_fixture lo-readme on
+commit readme 'seq 1 5 > README.md'
+run facts "$SESSION" light
+[ "$(fact '"\(.floor) \(.rule)"' | tr -d '"')" = "standard light_off" ] \
+    && pass "light off at the tip: a 5-line README.md is standard, rule light_off" || fail "light off, README.md: $(fact '{floor, rule}')"
+run slice "$SESSION" standard
+case "$OUT" in *"instead of standard"*) fail "the light off slice renders a cap" ;;
+    *"the facts call for standard otherwise"*) pass "the light off slice renders no cap and nothing light" ;;
+    *) fail "light off slice [$OUT]" ;; esac
+lo_fixture lo-removed removed
+commit go 'mkdir -p src && seq 1 10 > src/a.go'
+run facts "$SESSION" light
+[ "$(fact '"\(.floor) \(.cap.applied)"' | tr -d '"')" = "light true" ] \
+    && pass "after the line is removed, a new session's src/a.go is light" || fail "light back on: $(fact '{floor, rule, cap}')"
+
+echo "--- script: case folding over the generic rows"
+
+# fold_row <path> <class> [exact]: classify with the shipped rules alone puts
+# <path> in <class> (exactly that class with `exact`).
+fold_row() {
+    local got
+    got=$("$SCRIPT" classify "$1" | cut -f2)
+    if [ "${3:-}" = exact ]; then
+        [ "$got" = "$2" ] && pass "$1 is $2" || fail "$1 is [$got], expected $2"
+    else
+        case ",$got," in *",$2,"*) pass "$1 is $2 ($got)" ;; *) fail "$1 is [$got], expected $2" ;; esac
+    fi
+}
+for p in Makefile build/rules.mk justfile .gitlab-ci.yml deploy/k8s.yaml scripts/release-notes.sh .github/dependabot.yml; do
+    fold_row "$p" ci
+done
+for p in src/Auth/Login.go lib/jwt_auth.go pkg/OAuthClient.go internal/Permissions.go CODEOWNERS .husky/pre-commit certs/server.key .env.local config/.envrc; do
+    fold_row "$p" security
+done
+for p in db/migrations/0042_add_index.sql Dockerfile infra/main.tf; do
+    fold_row "$p" manifest
+done
+fold_row internal/authors/list.go other exact
+fold_row GNUmakefile other exact
+
+echo "--- script: worked checks"
+
+# worked <name> <change> <expected floor> [local file content]: a fixture,
+# optionally with a local rules file on main at the tip, then <change>.
+worked() {
+    fixture "wk-$1"
+    if [ -n "${4:-}" ]; then
+        commit "local rules" "$(put_local "$4")"
+        origin_head "$(rev HEAD)"
+        rev HEAD > "$(store impl_base)"
+    fi
+    run init "$SESSION" "" ""
+    commit "$1" "$2"
+    run facts "$SESSION" light
+    local got
+    got=$(fact .floor | tr -d '"')
+    [ "$got" = "$3" ] && pass "worked $1: $3 ($(fact '"\(.lines) lines, \(.files) files, \(.classes | join(","))"' | tr -d '"'))" \
+        || fail "worked $1: floor [$got], expected $3 ($(fact '{lines, files, classes, rule, rules_fired}'))"
+}
+# (a) a 60-line script under skills/ is light by the widened cap, with its
+# test too; a release script is ci and full.
+worked a-script 'mkdir -p skills/foo/scripts && seq 1 60 > skills/foo/scripts/bar.sh' light
+[ "$(fact .rule | tr -d '"')" = "cap:lines<=200 files<=5 classes=docs,test,executable,other" ] \
+    && pass "  ... by the new cap rule" || fail "  ... rule is $(fact .rule)"
+worked a-script-and-test 'mkdir -p skills/foo/scripts && seq 1 60 > skills/foo/scripts/bar.sh && seq 1 20 > skills/foo/scripts/bar_test.sh' light
+worked a-release-script 'mkdir -p scripts && seq 1 60 > scripts/release-notes.sh' full
+# (b) a 30-line release template is full.
+worked b-template 'mkdir -p skills/release/koto-templates && seq 1 30 > skills/release/koto-templates/release.md' full
+# (c) CI configuration is full.
+worked c-github 'mkdir -p .github/workflows && seq 1 5 > .github/workflows/ci.yml' full
+worked c-gitlab 'seq 1 5 > .gitlab-ci.yml' full
+# (d) 50 lines of code no class names are light; full once the tip's local
+# file puts the path in an engine class.
+worked d-other 'mkdir -p internal/x && seq 1 50 > internal/x/y.go' light
+worked d-engine 'mkdir -p internal/x && seq 1 50 > internal/x/y.go' full "$(printf 'class\tengine\tinternal/x/**\nrule\tfull\tclass:engine')
+"
+# (e) about 250 lines over six executable and instruction files is standard.
+worked e-wide 'mkdir -p skills/foo/scripts skills/foo/references && for i in 1 2 3; do seq 1 42 > skills/foo/scripts/s$i.sh; seq 1 42 > skills/foo/references/r$i.md; done' standard
+
 echo "--- script: shirabe's own local rules"
 
-grep -E '^class	engine	|^rule	full	class:engine$|^class	template	skills/execute/references/step-agent-handoff\.md$' "$RULES" \
-    > "$WORKDIR/moving.tsv"
-[ -s "$WORKDIR/moving.tsv" ] && pass "the shipped file still holds the engine lines, the rule and the template line" \
-    || fail "the shipped file lost them"
-GOT=$(grep -v -x -F -f "$SHIRABE_LOCAL" "$WORKDIR/moving.tsv")
-[ -z "$GOT" ] && pass "shirabe's local file holds each of them verbatim" || fail "missing from the local file: [$GOT]"
+GOT=$(grep -cE '^class	engine	|^rule	full	class:engine$|^class	template	skills/execute/references/step-agent-handoff\.md$' "$RULES")
+[ "$GOT" = 0 ] && pass "the shipped file no longer holds the engine lines, the rule or the template line" \
+    || fail "the shipped file still holds $GOT of them"
+grep -qxF "$(printf 'rule\tfull\tclass:engine')" "$SHIRABE_LOCAL" \
+    && grep -qxF "$(printf 'class\ttemplate\tskills/execute/references/step-agent-handoff.md')" "$SHIRABE_LOCAL" \
+    && [ "$(grep -c '^class	engine	' "$SHIRABE_LOCAL")" -gt 0 ] \
+    && pass "shirabe's local file holds the engine lines, the rule and the template line" \
+    || fail "shirabe's local file lacks one of them"
 OUT=$("$SCRIPT" rules --check "$SHIRABE_LOCAL" 2>&1); RC=$?
 expect_rc "rules --check on shirabe's local file" 0
 grep -qxF "$(printf 'class\tsecurity\t.claude/shirabe-extensions/review-level-rules.tsv')" "$RULES" \
     && pass "the local rules file is in the shipped security class" || fail "no security line for the local rules file"
-grep -qxF "$(printf 'cap\tlight\tlines<=200\tfiles<=5\tclasses=docs,test')" "$RULES" \
-    && pass "the shipped cap is unchanged" || fail "the shipped cap changed"
+grep -qxF "$(printf 'cap\tlight\tlines<=200\tfiles<=5\tclasses=docs,test,executable,other')" "$RULES" \
+    && pass "the shipped cap admits docs, test, executable and other" || fail "the shipped cap is not the widened one"
+grep -qxF "$(printf 'fallback\tother')" "$RULES" && [ "$(grep -c '^fallback	' "$RULES")" = 1 ] \
+    && pass "the shipped file declares one fallback, other" || fail "the shipped fallback is not exactly 'fallback other'"
 
 echo "--- script: the larger of the two bases"
 
@@ -1036,7 +1253,7 @@ echo "--- script: the larger of the two bases"
 # first commit hides that commit; the merge-base with main still sees it.
 fixture base-late
 (cd "$FX/repo" && git checkout -q -b work) || fail "setup: branch"
-commit exe 'printf "y\n" >> scripts/old.sh'
+commit instr 'printf "y\n" > CLAUDE.md'
 (cd "$FX/repo" && git rev-parse HEAD) > "$(store impl_base)"
 commit docs 'printf "x\n" >> docs/readme.md'
 run init "$SESSION" "" ""
@@ -1060,7 +1277,7 @@ run facts "$SESSION" light
 
 fixture base-unset
 (cd "$FX/repo" && git checkout -q -b work) || fail "setup: branch"
-commit exe 'printf "y\n" >> scripts/old.sh'
+commit instr 'printf "y\n" > CLAUDE.md'
 rm -f "$(store impl_base)"
 run init "$SESSION" "" ""
 run facts "$SESSION" light
@@ -1315,7 +1532,8 @@ echo "--- script: the light cap"
 
 # cap_case <name> <change> <expected floor> <expected cap applied>: a fixture
 # whose base holds tests/a_test.sh, then <change>. The cap lowers a standard
-# floor to light only for a small change to documentation and tests.
+# floor to light only for a small change to documentation, tests, scripts and
+# code no class names.
 cap_case() {
     fixture "cap-$1"
     commit base-test 'mkdir -p tests && seq 1 10 > tests/a_test.sh'
@@ -1330,9 +1548,9 @@ cap_case() {
         || fail "cap $1: got [$got], expected [$3 $4] ($(fact '{lines, files, classes, unclassified, unsized, rule, rules_fired}'))"
 }
 cap_case docs-and-test 'seq 1 20 > docs/new.md && seq 11 20 >> tests/a_test.sh' light true
-[ "$(fact '"\(.rule)|\(.rules_fired | join(","))"' | tr -d '"')" = "cap:lines<=200 files<=5 classes=docs,test|standard:class:test,light:cap:lines<=200 files<=5 classes=docs,test" ] \
+[ "$(fact '"\(.rule)|\(.rules_fired | join(","))"' | tr -d '"')" = "cap:lines<=200 files<=5 classes=docs,test,executable,other|standard:class:test,light:cap:lines<=200 files<=5 classes=docs,test,executable,other" ] \
     && pass "  ... the rule names the cap, and class:test fired before it" || fail "  ... $(fact '{rule, rules_fired}')"
-[ "$(fact '.cap | "\(.level) \(.lines) \(.files) \(.classes | join(","))"' | tr -d '"')" = "light 200 5 docs,test" ] \
+[ "$(fact '.cap | "\(.level) \(.lines) \(.files) \(.classes | join(","))"' | tr -d '"')" = "light 200 5 docs,test,executable,other" ] \
     && pass "  ... the facts record the cap row" || fail "  ... cap is $(fact .cap)"
 # An ordinary edited test, with no red: tests_edited, and the cap still applies.
 cap_case edited-test "sed -i.bak '3d' tests/a_test.sh && rm -f tests/a_test.sh.bak" light true
@@ -1349,18 +1567,21 @@ cap_case files-6 'for i in 1 2 3 4 5 6; do printf "x\n" > tests/f${i}_test.sh; d
 # It never lowers full, and a class it doesn't list keeps standard.
 cap_case with-ci 'seq 11 12 >> tests/a_test.sh && mkdir -p .github/workflows && printf "on: push\n" > .github/workflows/ci.yml' full false
 cap_case with-manifest 'seq 11 12 >> tests/a_test.sh && printf "{}\n" > package.json' standard false
-cap_case with-executable 'seq 11 12 >> tests/a_test.sh && printf "y\n" >> scripts/old.sh' standard false
+cap_case with-executable 'seq 11 12 >> tests/a_test.sh && printf "y\n" >> scripts/old.sh' light true
 cap_case with-instruction 'seq 11 12 >> tests/a_test.sh && mkdir -p skills/x && printf "x\n" > skills/x/SKILL.md' standard false
-# Changed criteria or an unclassified path keeps standard.
+# A path no class names is in `other`, which the cap lists; changed
+# criteria keep standard.
 cap_case with-criteria 'seq 11 12 >> tests/a_test.sh && mkdir -p docs/plans && printf "x\n" > docs/plans/PLAN-x.md' standard false
-cap_case with-unclassified 'seq 11 12 >> tests/a_test.sh && printf "x\n" > tool.sh' standard false
+cap_case with-other 'seq 11 12 >> tests/a_test.sh && printf "x\n" > tool.sh' light true
 # A change with no meaningful line count is unclassified: each of these is a
 # documentation path that the cap would otherwise lower to light.
 cap_case binary 'printf "\000\001\002\003" > docs/img.bin' standard false
 cap_case rename 'git mv docs/other.md docs/moved.md' standard false
 cap_case mode-change 'chmod +x docs/other.md' standard false
 cap_case submodule 'git init -q docs/sub && git -C docs/sub commit -q --allow-empty -m sub && git update-index --add --cacheinfo "160000,$(git -C docs/sub rev-parse HEAD),docs/sub"' standard false
-for c in binary rename mode-change submodule; do
+# A symlink is unsized whatever its target: a link under docs/ stays standard.
+cap_case symlink 'ln -s readme.md docs/link.md' standard false
+for c in binary rename mode-change submodule symlink; do
     SESSION="cap-$c"
     [ "$(fact '"\(.unclassified) \(.unsized) \(.classes | join(","))"' | tr -d '"')" = "true 1 docs" ] \
         && pass "cap $c: unclassified, one unsized change, its path in docs" \
@@ -1382,10 +1603,16 @@ run facts "$SESSION" light
 echo "--- script: the compatibility file is a manifest"
 
 # A template's compatibility file left the template class for manifest; the
-# scripts its digest covers are engine paths, so a change to them still floors
-# at full on its own.
+# scripts its digest covers are engine paths in shirabe's local rules file, so
+# with that file on main a change to them still floors at full on its own.
+# compat_case <name> <change> <expected> [local]: with `local`, main holds
+# shirabe's local rules file before init.
 compat_case() {
     fixture "compat-$1"
+    if [ "${4:-}" = local ]; then
+        commit local-rules "mkdir -p .claude/shirabe-extensions && cp '$SHIRABE_LOCAL' .claude/shirabe-extensions/review-level-rules.tsv"
+        (cd "$FX/repo" && git rev-parse HEAD) > "$(store impl_base)"
+    fi
     run init "$SESSION" "" ""
     commit "$1" "$2"
     run facts "$SESSION" light
@@ -1402,7 +1629,7 @@ compat_case with-gate-libraries "mkdir -p skills/coordinate/koto-templates skill
     && seq 1 15 > skills/coordinate/scripts/state-holding.sh \
     && seq 1 14 > skills/coordinate/scripts/state-write-core.sh \
     && seq 1 14 > skills/coordinate/scripts/state-common.sh" \
-    "full class:engine engine,executable,manifest"
+    "full class:engine executable,manifest,engine" local
 SESSION=compat-with-gate-libraries
 [ "$(fact '"\(.lines) \(.files)"' | tr -d '"')" = "44 4" ] && pass "  ... 44 lines in four files" \
     || fail "  ... measures $(fact '"\(.lines) \(.files)"')"
@@ -1419,7 +1646,7 @@ fixture rules-widen
 run init "$SESSION" "" ""
 cp "$(store review_level_rules.tsv)" "$WORKDIR/stored-before.tsv"
 mkdir -p "$FX/repo/skills/work-on/references"
-sed -e 's/^cap	light	lines<=200	files<=5	classes=docs,test$/cap	light	lines<=2000	files<=50	classes=docs,test,executable,instruction,security/' \
+sed -e 's/^cap	light	lines<=200	files<=5	classes=docs,test,executable,other$/cap	light	lines<=2000	files<=50	classes=docs,test,executable,instruction,security/' \
     -e '/^class	security	skills\/work-on\/references\/review-level-rules.tsv$/d' \
     "$RULES" > "$FX/repo/skills/work-on/references/review-level-rules.tsv"
 grep -q 'lines<=2000' "$FX/repo/skills/work-on/references/review-level-rules.tsv" || fail "setup: the widened cap row was not written"
@@ -1470,22 +1697,33 @@ run set-from-facts "$SESSION"
 
 echo "--- script: audit"
 
+# The pick hashes the session name, one newline, then the rules_commit the
+# session's review_level_bound.json records (no newline after it), and audits
+# a run when that SHA-256, read as a number, is 0 mod 5. Every session here
+# lives in the stand-in's store, so no real koto session is read.
 AUD="$WORKDIR/audit"
 mkdir -p "$AUD"
-RL_AUDIT_ONE() { "$SCRIPT" audit "$1" >/dev/null 2>&1; echo $?; }
+AUD_C1=1111111111111111111111111111111111111111
+AUD_C2=2222222222222222222222222222222222222222
+# aud_bound <session> <rules_commit JSON value>: the stand-in's bound record.
+aud_bound() {
+    mkdir -p "$SHIM_STORE/$1"
+    printf '{"floor":null,"ceiling":null,"rules_commit":%s}\n' "$2" > "$SHIM_STORE/$1/review_level_bound.json"
+}
+RL_AUDIT_ONE() { PATH="$SHIM_BIN:$PATH" "$SCRIPT" audit "$1" >/dev/null 2>&1; echo $?; }
 i=1
 : > "$AUD/first"
 while [ "$i" -le 1000 ]; do
+    aud_bound "issue_$i" "\"$AUD_C1\""
     printf 'issue_%s %s\n' "$i" "$(RL_AUDIT_ONE "issue_$i")" >> "$AUD/first"
     i=$((i + 1))
 done
 N=$(awk '$2 == 0' "$AUD/first" | wc -l | tr -d ' ')
 OTHER=$(awk '$2 != 0 && $2 != 1' "$AUD/first" | wc -l | tr -d ' ')
 [ "$OTHER" = 0 ] && pass "audit answers 0 or 1 for every name" || fail "audit gave another exit for $OTHER names"
-[ "$N" -ge 80 ] && [ "$N" -le 120 ] && pass "audit selects $N of 1,000 generated names (8% to 12%)" \
+[ "$N" -ge 160 ] && [ "$N" -le 240 ] && pass "audit selects $N of 1,000 generated names (16% to 24%)" \
     || fail "audit selects $N of 1,000 names"
-# Stable: a second pass over a sample of the same names answers the same,
-# and every answer matches sha256(name) mod 10 computed independently.
+# Stable: a second pass over a sample of the same names answers the same.
 : > "$AUD/second"
 awk 'NR % 7 == 1 || $2 == 0 { print $1 }' "$AUD/first" | while IFS= read -r n; do
     printf '%s %s\n' "$n" "$(RL_AUDIT_ONE "$n")"
@@ -1493,14 +1731,54 @@ done > "$AUD/second"
 GOT=$(LC_ALL=C join <(LC_ALL=C sort "$AUD/first") <(LC_ALL=C sort "$AUD/second") | awk '$2 != $3' | wc -l | tr -d ' ')
 [ -s "$AUD/second" ] && [ "$GOT" = 0 ] && pass "a second evaluation gives every sampled name the same answer" \
     || fail "$GOT names changed between evaluations"
+# Every answer matches the digest computed apart from the script: shasum over
+# the exact bytes for the first 100 names, python's hashlib for all 1,000.
+: > "$AUD/shasum"
+i=1
+while [ "$i" -le 100 ]; do
+    hex=$(printf '%s\n%s' "issue_$i" "$AUD_C1" | shasum -a 256 | cut -c1-64)
+    r=$(printf '%s\n' "$hex" | awk '{ r = 0; for (i = 1; i <= length($0); i++) r = (r * 16 + index("0123456789abcdef", substr($0, i, 1)) - 1) % 5; print (r == 0 ? 0 : 1) }')
+    printf 'issue_%s %s\n' "$i" "$r" >> "$AUD/shasum"
+    i=$((i + 1))
+done
+head -n 100 "$AUD/first" > "$AUD/first100"
+cmp -s "$AUD/first100" "$AUD/shasum" && pass "the first 100 answers match shasum -a 256 of name, newline, rules_commit, mod 5" \
+    || fail "audit differs from shasum: $(diff "$AUD/first100" "$AUD/shasum" | sed -n 1,4p)"
 if command -v python3 >/dev/null 2>&1; then
-    python3 -c 'import hashlib
+    python3 -c 'import hashlib, sys
+c = sys.argv[1]
 for i in range(1, 1001):
     n = "issue_%d" % i
-    print(n, 0 if int(hashlib.sha256(n.encode()).hexdigest(), 16) % 10 == 0 else 1)' > "$AUD/expected"
-    cmp -s "$AUD/first" "$AUD/expected" && pass "every answer is sha256(name) mod 10 == 0" \
-        || fail "audit differs from sha256 mod 10: $(diff "$AUD/first" "$AUD/expected" | head -n 4)"
+    print(n, 0 if int(hashlib.sha256(("%s\n%s" % (n, c)).encode()).hexdigest(), 16) % 5 == 0 else 1)' "$AUD_C1" > "$AUD/expected"
+    cmp -s "$AUD/first" "$AUD/expected" && pass "every answer is sha256(name newline rules_commit) mod 5 == 0" \
+        || fail "audit differs from sha256 mod 5: $(diff "$AUD/first" "$AUD/expected" | head -n 4)"
 fi
+# A different rules_commit is a different pick: over the first 100 names some
+# answer flips, and the name alone decides nothing.
+: > "$AUD/flipped"
+i=1
+while [ "$i" -le 100 ]; do
+    aud_bound "issue_$i" "\"$AUD_C2\""
+    printf 'issue_%s %s\n' "$i" "$(RL_AUDIT_ONE "issue_$i")" >> "$AUD/flipped"
+    i=$((i + 1))
+done
+GOT=$(head -n 100 "$AUD/first" | paste -d' ' - "$AUD/flipped" | awk '$2 != $4' | wc -l | tr -d ' ')
+[ "$GOT" -gt 0 ] && pass "a changed rules_commit changes $GOT of 100 answers" || fail "no answer changed with another rules_commit"
+# A rules_commit that names no commit, or a bound that is missing or can't be
+# read, audits the run; the name alone never picks.
+aud_bound aud_none '"none"'
+[ "$(RL_AUDIT_ONE aud_none)" = 0 ] && pass "rules_commit none: audited (exit 0)" || fail "rules_commit none: not audited"
+aud_bound aud_null 'null'
+[ "$(RL_AUDIT_ONE aud_null)" = 0 ] && pass "rules_commit null: audited (exit 0)" || fail "rules_commit null: not audited"
+aud_bound aud_junk '"not-a-commit"'
+[ "$(RL_AUDIT_ONE aud_junk)" = 0 ] && pass "rules_commit not hex: audited (exit 0)" || fail "rules_commit not hex: not audited"
+mkdir -p "$SHIM_STORE/aud_missing"
+[ "$(RL_AUDIT_ONE aud_missing)" = 0 ] && pass "no bound record: audited (exit 0)" || fail "no bound record: not audited"
+# A name whose own hash, with C1, isn't picked, read with the bound unreadable.
+UNPICKED=$(awk '$2 == 1 { print $1; exit }' "$AUD/first")
+aud_bound "$UNPICKED" "\"$AUD_C1\""
+GOT=$(SHIM_FAIL_GET=review_level_bound.json RL_AUDIT_ONE "$UNPICKED")
+[ "$GOT" = 0 ] && pass "an unreadable bound record: audited (exit 0)" || fail "an unreadable bound: exit $GOT"
 "$SCRIPT" audit 'bad name' >/dev/null 2>&1; RC=$?
 [ "$RC" = 64 ] && pass "audit refuses a name outside the session pattern" || fail "audit on a bad name exited $RC"
 "$SCRIPT" audit >/dev/null 2>&1; RC=$?
@@ -1533,16 +1811,16 @@ echo "--- script: check"
 fixture check
 run init "$SESSION" "" standard
 run set "$SESSION" light
-commit exe 'printf "y\n" >> scripts/old.sh'
+commit instr 'printf "y\n" > CLAUDE.md'
 run facts "$SESSION" light
 run check "$SESSION" light
 expect_rc "check below the floor" 1
-expect_out "the hold names the rule" "hold: level light is below the facts floor standard (rule class:executable)"
+expect_out "the hold names the rule" "hold: level light is below the facts floor standard (rule class:instruction)"
 run set "$SESSION" standard
 run facts "$SESSION" standard
 run check "$SESSION" standard
 expect_rc "check at the floor" 0
-[ "$(ledger | jq -r 'select(.event == "floor_raise") | [.from, .to, .rule] | join(" ")')" = "light standard class:executable" ] \
+[ "$(ledger | jq -r 'select(.event == "floor_raise") | [.from, .to, .rule] | join(" ")')" = "light standard class:instruction" ] \
     && pass "the raise to the floor is a floor_raise naming the rule" || fail "ledger: $(events)"
 run check "$SESSION" full
 expect_rc "check when the level differs from the ledger" 1
@@ -1615,16 +1893,17 @@ GOT=$(printf '%s\n' "$OUT" | sed -n 1p | jq -c 'keys')
 [ "$GOT" = '["classes","criteria_changed","files","floor","lines","red_test_edited","tests_changed","tests_edited","unclassified"]' ] \
     && pass "slice's first line is the fixed projection" || fail "slice keys are $GOT"
 # The definitions the question judges against, from the shipped rules that
-# init stored: what the facts call for at full, standard and light, then the
-# floor.
-WANT_DEFS='the facts call for full when classes has ci, security, template or engine; or lines > 400; or files > 12; or red_test_edited
-the facts call for standard when classes has instruction, executable, test or manifest; or unclassified; or criteria_changed; or lines > 40
-the facts call for light instead of standard when nothing calls for full, criteria_changed and unclassified are false, lines <= 200, files <= 5 and every class is docs or test
+# init stored: the fallback class, what the facts call for at full,
+# standard and light, then the floor.
+WANT_DEFS='a path no class names is in other
+the facts call for full when classes has ci, security or template; or lines > 400; or files > 12; or red_test_edited
+the facts call for standard when classes has instruction, executable, test, manifest or other; or unclassified; or criteria_changed; or lines > 40
+the facts call for light instead of standard when nothing calls for full, criteria_changed and unclassified are false, lines <= 200, files <= 5 and every class is docs, test, executable or other
 the facts call for light otherwise
 floor: the most thorough level the facts call for'
-[ "$(printf '%s\n' "$OUT" | sed -n 3,7p)" = "$WANT_DEFS" ] && pass "slice carries the level definitions, the cap among them" \
-    || fail "slice definitions are [$(printf '%s\n' "$OUT" | sed -n 3,7p)]"
-[ "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" = 8 ] && pass "slice prints eight lines" || fail "slice printed [$OUT]"
+[ "$(printf '%s\n' "$OUT" | sed -n 3,8p)" = "$WANT_DEFS" ] && pass "slice carries the level definitions, the cap among them" \
+    || fail "slice definitions are [$(printf '%s\n' "$OUT" | sed -n 3,8p)]"
+[ "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" = 9 ] && pass "slice prints nine lines" || fail "slice printed [$OUT]"
 # The definitions name no glob or path, and don't say what "too light" means:
 # the criterion's pass and fail texts carry that.
 for leak in '*' '/' koto-templates 'too light'; do
@@ -1642,8 +1921,8 @@ sed -e 's/^rule	full	lines>400$/rule	full	lines>300/' -e 's/^rule	standard	class
     "$RULES" > "$(store review_level_rules.tsv)"
 run slice "$SESSION" light
 expect_rc "slice with an edited stored copy" 0
-[ "$(printf '%s\n' "$OUT" | sed -n 3p)" = "the facts call for full when classes has ci, security, template, engine or manifest; or lines > 300; or files > 12; or red_test_edited" ] \
-    && pass "slice renders the stored copy's rules" || fail "slice line 3 is [$(printf '%s\n' "$OUT" | sed -n 3p)]"
+[ "$(printf '%s\n' "$OUT" | sed -n 4p)" = "the facts call for full when classes has ci, security, template or manifest; or lines > 300; or files > 12; or red_test_edited" ] \
+    && pass "slice renders the stored copy's rules" || fail "slice line 4 is [$(printf '%s\n' "$OUT" | sed -n 4p)]"
 printf 'rule\tfull\tbogus\n' > "$(store review_level_rules.tsv)"
 run slice "$SESSION" light
 expect_rc "slice with a malformed stored copy" 64
@@ -1741,7 +2020,7 @@ GOT=$(printf '%s\n' "$OUT" | sed -n 1p | jq -c '[(.classes | length), (.lines > 
 # ==============================================================================
 echo "--- script: report"
 
-REPORT_HEADER="$(printf 'session\tchosen\tfinal\tfloor\tceiling\traises\tlowers\tfloor_raises\tvetoes\tbreaches\toverrides\tseats')"
+REPORT_HEADER="$(printf 'session\tchosen\tfinal\tfloor\tceiling\traises\tlowers\tfloor_raises\tvetoes\tbreaches\toverrides\tseats\tstarted\tissue\trules\tterminal\tfix_round\tlines\tfiles\tblocking\tlight_blocking\tblocking_security\tescalated\taudit')"
 ts='"ts":"2026-01-01T00:00:00Z"'
 fixture rep-full
 cat > "$(store review_level.jsonl)" <<EOF
@@ -1778,8 +2057,8 @@ run report rep-full
 expect_rc "report of a named session" 0
 [ "$(printf '%s\n' "$OUT" | sed -n 1p)" = "$REPORT_HEADER" ] && pass "report prints the header" || fail "header is [$(printf '%s\n' "$OUT" | sed -n 1p)]"
 GOT=$(printf '%s\n' "$OUT" | sed -n 2p)
-EXP="$(printf 'rep-full\tlight\tstandard\tlight\tstandard\t1\t1\t1\t1\t1\t2\t7')"
-[ "$GOT" = "$EXP" ] && pass "a full ledger's row: chosen, final at the last passing check, bound, counts, overrides, seats" \
+EXP="$(printf 'rep-full\tlight\tstandard\tlight\tstandard\t1\t1\t1\t1\t1\t2\t7\t-\t-\t-\t-\t-\t-\t-\t1\t0\t0\t0\t-')"
+[ "$GOT" = "$EXP" ] && pass "a full ledger's row: chosen, final at the last passing check, bound, counts, overrides, seats, then the appended columns" \
     || fail "row is [$GOT], expected [$EXP]"
 [ "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" = 2 ] && pass "a named session prints one row" || fail "report printed [$OUT]"
 
@@ -1803,10 +2082,13 @@ expect_rc "report with a corrupt ledger" 2
     && pass "a corrupt line reads corrupt" || fail "row is [$(printf '%s\n' "$OUT" | sed -n 2p)]"
 [ "$(printf '%s\n' "$OUT" | sed -n 3p | cut -f1)" = rep-full ] && pass "the rows after a corrupt one still print" \
     || fail "report printed [$OUT]"
+NF=$(printf '%s\n' "$OUT" | awk -F'\t' '{ print NF }' | sort -u | tr '\n' ' ')
+[ "$NF" = "24 " ] && pass "the header and every row, the corrupt one included, have 24 fields" \
+    || fail "field counts are [$NF]: $OUT"
 
 run report rep-escape
 GOT=$(printf '%s\n' "$OUT" | sed -n 2p)
-EXP='rep-escape	x\ty	-	a\tb\nc\x01d\\e	-	0	0	0	0	0	0	0'
+EXP='rep-escape	x\ty	-	a\tb\nc\x01d\\e	-	0	0	0	0	0	0	0	-	-	-	-	-	-	-	0	0	0	0	-'
 [ "$GOT" = "$EXP" ] && pass "tabs, newlines, backslashes and control characters are escaped" || fail "row is [$GOT], expected [$EXP]"
 [ "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" = 2 ] && pass "an escaped row is one line" || fail "report printed [$OUT]"
 
@@ -1814,6 +2096,362 @@ run report
 case "$OUT" in *rep-other*) fail "report lists a session whose template isn't work-on" ;; *) pass "report skips other templates" ;; esac
 case "$OUT" in *"rep-full	light	standard"*) pass "report with no session lists work-on sessions" ;; *) fail "report printed [$OUT]" ;; esac
 expect_rc "report of every session, one corrupt" 2
+
+echo "--- script: report flags"
+
+# rq <args...>: report through the stand-in from a scratch directory that
+# isn't a repository; nothing report reads comes from one.
+RQ_DIR="$WORKDIR/report-cwd"
+mkdir -p "$RQ_DIR"
+rq() {
+    OUT=$(cd "$RQ_DIR" && PATH="$SHIM_BIN:$PATH" "$SCRIPT" report "$@" 2>"$WORKDIR/stderr")
+    RC=$?
+    ERR=$(cat "$WORKDIR/stderr")
+}
+
+for args in "--since 2026-13-01" "--since 2026-02-30" "--since 2026-1-01" "--since=26-01-01" "--since" \
+            "--since= --summary" "--bogus" "rep-full --summary --bogus" "--summary --since nope rep-full"; do
+    # shellcheck disable=SC2086
+    rq $args
+    [ "$RC" = 64 ] && [ -z "$OUT" ] && pass "report $args: exit 64, nothing on stdout" \
+        || fail "report $args: exit $RC, stdout [$OUT]"
+done
+rq --since 2026-11-15 rep-full
+expect_rc "a calendar date passes" 0
+rq --since=2026-11-15 --summary rep-full
+expect_rc "--since=<date> with --summary passes" 0
+rq --bogus
+case "$ERR" in *"report [--since <YYYY-MM-DD>] [--summary] [<session>...]"*) pass "the usage text names the report flags" ;;
+    *) fail "usage is [$ERR]" ;; esac
+grep -q '^#   review-level.sh report \[--since <YYYY-MM-DD>\] \[--summary\] \[<session>\.\.\.\]$' "$SCRIPT" \
+    && pass "the header names the report flags" || fail "the header's usage line lacks the report flags"
+
+echo "--- script: report columns"
+
+TS0='"ts":"2026-01-01T00:00:00Z"'
+# mkrun <name> <final> <terminal> <started> <issue>: a /work-on session in the
+# stand-in's store, with no repository: a ledger whose last passing check is
+# at <final> (- for none), the shipped rules stored as init stores them with no
+# local file, the terminal state (- for none), and a state log whose header
+# is <started> (- for no state log) and whose workflow_initialized event
+# carries ISSUE_NUMBER <issue>. The bound's rules_commit is `none`, so a light
+# run is audited. findings <name> <json> and decide <name> <what> <outcome>
+# add a verdict ledger and a light-audit decision.
+mkrun() {
+    local d="$SHIM_STORE/$1"
+    rm -rf "$d"
+    mkdir -p "$d"
+    printf '{"name":"work-on"}\n' > "$d/.tpl.json"
+    {
+        printf '{%s,"event":"bound","floor":null,"ceiling":null}\n' "$TS0"
+        [ "$2" = - ] || printf '{%s,"event":"check","level":"%s","floor":"%s","head":"a"}\n' "$TS0" "$2" "$2"
+    } > "$d/review_level.jsonl"
+    printf '{"floor":null,"ceiling":null,"rules_commit":"none"}\n' > "$d/review_level_bound.json"
+    { cat "$RULES"; printf '# repo-local rules: none\n'; } > "$d/review_level_rules.tsv"
+    [ "$3" = - ] || printf '%s' "$3" > "$d/.terminal"
+    if [ "$4" != - ]; then
+        jq -nc --arg w "$1" --arg c "$4" '{schema_version: 1, workflow: $w, created_at: $c}' > "$d/koto-$1.state.jsonl"
+        jq -nc --arg i "$5" '{seq: 1, type: "workflow_initialized", payload: {variables: {ISSUE_NUMBER: $i}}}' \
+            >> "$d/koto-$1.state.jsonl"
+    fi
+}
+findings() { printf '%s\n' "$2" > "$SHIM_STORE/$1/verdict_ledger.json"; }
+decide() {
+    local f="$SHIM_STORE/$1/.decisions"
+    [ -f "$f" ] || echo '{"decisions":[]}' > "$f"
+    jq -c --arg w "$2" --arg o "$3" '.decisions += [{decision: {kind: "verdict", outcome: $o, subject: {what: $w},
+        decider: {kind: "check", name: {value: "light-audit"}}}}]' "$f" > "$f.next" && mv "$f.next" "$f"
+}
+# A blocking light finding, a blocking scrutiny `security` finding and an
+# advisory one; and a blocking finding with no raised record.
+F_MIXED='{"history":[{"panel":"light","round":1,"spawned":1}],"findings":{
+  "a":{"id":"a","panel":"light","severity":"blocking","summary":"zz-finding-text-light","records":[{"kind":"raised","commit":"c1"}]},
+  "b":{"id":"b","panel":"scrutiny","severity":"blocking","category":"security","summary":"zz-finding-text-sec","records":[{"kind":"raised","commit":"c1"}]},
+  "c":{"id":"c","panel":"review","severity":"advisory","category":"correctness","records":[{"kind":"raised","commit":"c1"}]},
+  "d":{"id":"d","panel":"qa","severity":"blocking","records":[{"kind":"unverified","commit":"c1"}]}}}'
+F_ONE='{"findings":{"a":{"id":"a","panel":"scrutiny","severity":"blocking","category":"correctness","records":[{"kind":"raised"}]}}}'
+F_SEC='{"findings":{"a":{"id":"a","panel":"scrutiny","severity":"blocking","category":"security","records":[{"kind":"raised"}]}}}'
+F_LIGHT='{"findings":{"a":{"id":"a","panel":"light","severity":"blocking","records":[{"kind":"raised"}]}}}'
+col() { printf '%s\n' "$OUT" | awk -F'\t' -v s="$1" -v c="$2" '$1 == s { print $c }'; }
+hash12() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -c1-12; }
+SHIPPED_HASH=$(hash12 < "$RULES")
+
+mkrun rc-cols standard "done" 2026-11-20T10:00:00Z 4242
+findings rc-cols "$F_MIXED"
+printf '{"lines":37,"files":3,"floor":"standard","shared_branch":"zz-branch-name"}\n' > "$SHIM_STORE/rc-cols/review_facts.json"
+printf '{%s,"event":"raise","from":"light","to":"standard","reason":"escalate","source":"raise"}\n{%s,"event":"raise","from":"standard","to":"full","reason":"other"}\n' \
+    "$TS0" "$TS0" >> "$SHIM_STORE/rc-cols/review_level.jsonl"
+printf '{%s,"event":"check","level":"standard","floor":"standard","head":"b"}\n' "$TS0" >> "$SHIM_STORE/rc-cols/review_level.jsonl"
+mkrun rc-fix light - 2026-11-21T10:00:00Z 4242
+printf '{"from":"rc-cols","round":2,"base":"abc"}\n' > "$SHIM_STORE/rc-fix/fix_round.json"
+mkrun rc-prefix full - 2026-11-22T10:00:00Z ""
+jq -c '.payload.variables = {ISSUE_NUMBER: "", ARTIFACT_PREFIX: "zz-prefix"}' "$SHIM_STORE/rc-prefix/koto-rc-prefix.state.jsonl" \
+    > "$WORKDIR/log.next" && mv "$WORKDIR/log.next" "$SHIM_STORE/rc-prefix/koto-rc-prefix.state.jsonl"
+mkrun rc-nolog light - - -
+rm -f "$SHIM_STORE/rc-nolog/review_level_rules.tsv"
+# The stored copy with the shipped part unchanged and local lines after the
+# header, and one with a shipped line altered.
+mkrun rc-local standard "done" 2026-11-23T10:00:00Z 7
+{ cat "$RULES"; printf '# repo-local rules: .claude/shirabe-extensions/review-level-rules.tsv at %s (default-tip)\nclass zz_local zz/**\nrule full class:zz_local\n' \
+    0123456789abcdef0123456789abcdef01234567; } > "$SHIM_STORE/rc-local/review_level_rules.tsv"
+mkrun rc-altered standard "done" 2026-11-23T11:00:00Z 8
+sed 's/lines<=200/lines<=201/' "$RULES" > "$SHIM_STORE/rc-altered/review_level_rules.tsv"
+grep -q 'lines<=201' "$SHIM_STORE/rc-altered/review_level_rules.tsv" || fail "setup: the altered copy changed nothing"
+
+rq rc-cols rc-fix rc-prefix rc-nolog rc-local rc-altered
+expect_rc "report of the column fixtures" 0
+NF=$(printf '%s\n' "$OUT" | awk -F'\t' '{ print NF }' | sort -u | tr '\n' ' ')
+[ "$NF" = "24 " ] && pass "every row of the column fixtures has 24 fields" || fail "field counts are [$NF]"
+[ "$(col rc-cols 13)" = 2026-11-20T10:00:00Z ] && pass "started is the state log header's created_at" || fail "started is [$(col rc-cols 13)]"
+[ "$(col rc-cols 14)" = 4242 ] && pass "issue is the ISSUE_NUMBER the session started with" || fail "issue is [$(col rc-cols 14)]"
+[ "$(col rc-prefix 14)" = zz-prefix ] && pass "with no ISSUE_NUMBER, issue is the ARTIFACT_PREFIX" || fail "issue is [$(col rc-prefix 14)]"
+[ "$(col rc-nolog 13),$(col rc-nolog 14)" = "-,-" ] && pass "no state log: started and issue read -" \
+    || fail "started,issue are [$(col rc-nolog 13),$(col rc-nolog 14)]"
+[ "$(col rc-cols 15)" = "$SHIPPED_HASH" ] && pass "rules is the shipped file's hash for a copy with no local file" \
+    || fail "rules is [$(col rc-cols 15)], shipped is [$SHIPPED_HASH]"
+[ "$(col rc-local 15)" = "$SHIPPED_HASH" ] && pass "a copy with local lines after the header matches the shipped file's hash" \
+    || fail "rules is [$(col rc-local 15)], shipped is [$SHIPPED_HASH]"
+case "$(col rc-altered 15)" in
+    "$SHIPPED_HASH"|-|"") fail "an altered shipped line reads [$(col rc-altered 15)]" ;;
+    [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) pass "an altered shipped line gives another 12-hex hash" ;;
+    *) fail "rules is [$(col rc-altered 15)]" ;;
+esac
+[ "$(col rc-nolog 15)" = - ] && pass "no stored copy: rules reads -" || fail "rules is [$(col rc-nolog 15)]"
+[ "$(col rc-cols 16)" = "done" ] && pass "terminal names the terminal state" || fail "terminal is [$(col rc-cols 16)]"
+[ "$(col rc-fix 16)" = - ] && pass "a run not at a terminal state reads -" || fail "terminal is [$(col rc-fix 16)]"
+[ "$(col rc-fix 17)" = 2 ] && pass "fix_round is the round fix_round.json names" || fail "fix_round is [$(col rc-fix 17)]"
+[ "$(col rc-cols 17)" = - ] && pass "a session that isn't a fix round reads -" || fail "fix_round is [$(col rc-cols 17)]"
+[ "$(col rc-cols 18),$(col rc-cols 19)" = "37,3" ] && pass "lines and files come from review_facts.json" \
+    || fail "lines,files are [$(col rc-cols 18),$(col rc-cols 19)]"
+[ "$(col rc-fix 18),$(col rc-fix 19)" = "-,-" ] && pass "no facts: lines and files read -" \
+    || fail "lines,files are [$(col rc-fix 18),$(col rc-fix 19)]"
+[ "$(col rc-cols 20),$(col rc-cols 21),$(col rc-cols 22)" = "2,1,1" ] \
+    && pass "a blocking light, a blocking scrutiny security and an advisory finding: blocking 2, light_blocking 1, blocking_security 1" \
+    || fail "blocking counts are [$(col rc-cols 20),$(col rc-cols 21),$(col rc-cols 22)]"
+[ "$(col rc-fix 20),$(col rc-fix 21),$(col rc-fix 22)" = "0,0,0" ] && pass "no verdict ledger: the blocking counts are 0" \
+    || fail "blocking counts are [$(col rc-fix 20),$(col rc-fix 21),$(col rc-fix 22)]"
+[ "$(col rc-cols 23)" = 1 ] && pass "escalated counts the raise with reason escalate, not another raise" || fail "escalated is [$(col rc-cols 23)]"
+[ "$(col rc-fix 23)" = 0 ] && pass "a run with no escalate reads 0" || fail "escalated is [$(col rc-fix 23)]"
+
+rq --since 2026-11-22 rc-cols rc-fix rc-prefix rc-nolog
+GOT=$(printf '%s\n' "$OUT" | sed 1d | cut -f1 | tr '\n' ' ')
+[ "$GOT" = "rc-prefix rc-nolog " ] && pass "--since drops the sessions started before the date and keeps an unknown start" \
+    || fail "--since kept [$GOT]"
+
+echo "--- script: report audit"
+
+# unaudited_name <prefix>: a light run's name whose pick under a fixed
+# rules_commit isn't audited.
+AUD_COMMIT=0123456789abcdef0123456789abcdef01234567
+unaudited_name() {
+    local i=1 n
+    while [ "$i" -le 40 ]; do
+        n="$1-$i"
+        mkrun "$n" light - 2026-11-20T10:00:00Z 1
+        printf '{"floor":null,"ceiling":null,"rules_commit":"%s"}\n' "$AUD_COMMIT" > "$SHIM_STORE/$n/review_level_bound.json"
+        if [ "$(PATH="$SHIM_BIN:$PATH" "$SCRIPT" audit "$n" >/dev/null 2>&1; echo $?)" = 1 ]; then
+            echo "$n"
+            return 0
+        fi
+        rm -rf "${SHIM_STORE:?}/$n"
+        i=$((i + 1))
+    done
+    return 1
+}
+UNAUD=$(unaudited_name ra-un) || fail "setup: no unaudited name"
+mkrun ra-std standard "done" 2026-11-20T10:00:00Z 1
+mkrun ra-pending light - 2026-11-20T10:00:00Z 1
+mkrun ra-nomiss light "done" 2026-11-20T10:00:00Z 1
+decide ra-nomiss light-audit/no-miss pass
+mkrun ra-miss light "done" 2026-11-20T10:00:00Z 1
+decide ra-miss light-audit/no-miss pass
+decide ra-miss light-audit/miss/security fail
+mkrun ra-misscor light "done" 2026-11-20T10:00:00Z 1
+decide ra-misscor light-audit/miss/correctness fail
+rq ra-std "$UNAUD" ra-pending ra-nomiss ra-miss ra-misscor
+expect_rc "report of the audit fixtures" 0
+[ "$(col ra-std 24)" = - ] && pass "audit reads - for a run that didn't end light" || fail "audit is [$(col ra-std 24)]"
+[ "$(col "$UNAUD" 24)" = - ] && pass "audit reads - for a light run the pick doesn't mark" || fail "audit is [$(col "$UNAUD" 24)]"
+[ "$(col ra-pending 24)" = pending ] && pass "audit reads pending for a marked run with no check:light-audit decision" \
+    || fail "audit is [$(col ra-pending 24)]"
+[ "$(col ra-nomiss 24)" = no-miss ] && pass "audit reads no-miss from the no-miss decision" || fail "audit is [$(col ra-nomiss 24)]"
+[ "$(col ra-miss 24)" = miss:security ] && pass "a miss decision wins over a no-miss and names its category" \
+    || fail "audit is [$(col ra-miss 24)]"
+[ "$(col ra-misscor 24)" = miss:correctness ] && pass "audit reads miss:correctness" || fail "audit is [$(col ra-misscor 24)]"
+
+echo "--- script: report --summary"
+
+# runs <prefix> <n> <blocking> [<findings>]: <n> finished light runs on the
+# shipped rules, one issue each, started a minute apart, the first
+# <blocking> of them with a blocking finding (F_ONE unless named). Sets NAMES.
+NAMES=""
+runs() {
+    local i=1 n f="${4:-$F_ONE}"
+    NAMES=""
+    while [ "$i" -le "$2" ]; do
+        n="$1-$i"
+        mkrun "$n" light "done" "$(printf '2026-11-20T10:%02d:00Z' "$i")" "$1$i"
+        [ "$i" -gt "$3" ] || findings "$n" "$f"
+        NAMES="$NAMES $n"
+        i=$((i + 1))
+    done
+}
+# line_of <label>: the summary line that starts with the label and a space.
+line_of() { awk -v l="$1" '$1 == l { print; exit }' <<<"$OUT"; }
+summ() {
+    # shellcheck disable=SC2086
+    rq --summary $NAMES "$@"
+}
+
+runs sm-shape 3 1
+NAMES="$NAMES rc-cols rc-fix rc-altered ra-miss"
+summ
+expect_rc "summary of the shape fixtures" 0
+GOT=$(printf '%s\n' "$OUT" | awk '{ print $1 }' | tr '\n' ' ')
+EXP="window rules rules runs light escalated light_finished light_blocking light_per_run light_seat_blocking light_security small_reference audit light_abandoned widen_gate trip "
+[ "$GOT" = "$EXP" ] && pass "the summary prints the design's lines in order" || fail "summary lines are [$GOT], expected [$EXP]"
+[ "$(line_of window)" = "window      -  $(date -u +%Y-%m-%d)" ] && pass "window reads - and today with no --since" \
+    || fail "window is [$(line_of window)]"
+[ "$(line_of small_reference)" = "small_reference  docs,test,executable 1/50 (2%), 2026-10-10 to 2026-11-30" ] \
+    && pass "small_reference is the fixed line" || fail "small_reference is [$(line_of small_reference)]"
+case "$OUT" in *"rules       $SHIPPED_HASH  5  current"*) pass "the current rules line counts every current run" ;;
+    *) fail "summary is [$OUT]" ;; esac
+grep -Eq '^rules       [0-9a-f]{12}  1  other$' <<< "$OUT" && pass "the altered shipped part is on an other line, with its one run" \
+    || fail "summary is [$OUT]"
+[ "$(line_of runs)" = "runs        5" ] && pass "runs counts current runs, not the fix round or the altered copy" || fail "runs is [$(line_of runs)]"
+[ "$(line_of light)" = "light       4  80%" ] && pass "light counts the current light runs and their share" || fail "light is [$(line_of light)]"
+[ "$(line_of escalated)" = "escalated   1" ] && pass "escalated counts the escalated run" || fail "escalated is [$(line_of escalated)]"
+[ "$(line_of light_finished)" = "light_finished  4" ] && pass "light_finished counts light runs at done" || fail "light_finished is [$(line_of light_finished)]"
+[ "$(line_of light_blocking)" = "light_blocking  1  25%  band 11-26%  insufficient" ] \
+    && pass "the fix round's inherited blocking finding doesn't count, and under 10 runs reads insufficient" \
+    || fail "light_blocking is [$(line_of light_blocking)]"
+[ "$(line_of light_per_run)" = "light_per_run   0.25  band 0.13-0.64" ] && pass "light_per_run is blocking findings per finished light run" \
+    || fail "light_per_run is [$(line_of light_per_run)]"
+[ "$(line_of audit)" = "audit       audited 4  miss security 1 correctness 0 other 0 uncategorized 0  no-miss 0  pending 3" ] \
+    && pass "the audit tally" || fail "audit is [$(line_of audit)]"
+[ "$(line_of trip)" = "trip        miss-security  next step remove other" ] \
+    && pass "one audited security miss trips miss-security; the shipped cap's next step is remove other" \
+    || fail "trip is [$(line_of trip)]"
+for secret in sm-shape rc-cols rc-fix ra-miss zz-branch-name zz-finding-text; do
+    case "$OUT" in *"$secret"*) fail "the summary names [$secret]: $OUT" ;; *) pass "the summary doesn't name [$secret]" ;; esac
+done
+
+# The band and the rate trip.
+runs sm-nine 9 3
+summ
+[ "$(line_of light_blocking)" = "light_blocking  3  33%  band 11-26%  insufficient" ] && pass "9 finished light runs: insufficient" \
+    || fail "light_blocking is [$(line_of light_blocking)]"
+runs sm-ten 10 2
+summ
+[ "$(line_of light_blocking)" = "light_blocking  2  20%  band 11-26%  within" ] && pass "10 runs with 2 blocking: within" \
+    || fail "light_blocking is [$(line_of light_blocking)]"
+[ "$(line_of trip)" = "trip        none  next step remove other" ] && pass "under 20 runs the rate trip stays off" \
+    || fail "trip is [$(line_of trip)]"
+runs sm-ten3 10 3
+summ
+[ "$(line_of light_blocking)" = "light_blocking  3  30%  band 11-26%  above" ] && pass "10 runs with 3 blocking: above" \
+    || fail "light_blocking is [$(line_of light_blocking)]"
+[ "$(line_of trip)" = "trip        none  next step remove other" ] && pass "above the band with 10 runs still doesn't trip" \
+    || fail "trip is [$(line_of trip)]"
+runs sm-twenty3 20 3
+summ
+[ "$(line_of trip)" = "trip        rate  next step remove other" ] && pass "20 runs with 3 blocking trip rate" || fail "trip is [$(line_of trip)]"
+[ "$(line_of light_blocking)" = "light_blocking  3  15%  band 11-26%  within" ] && pass "light_blocking can read within while trip reads rate" \
+    || fail "light_blocking is [$(line_of light_blocking)]"
+runs sm-nineteen3 19 3
+summ
+[ "$(line_of trip)" = "trip        none  next step remove other" ] && pass "19 runs with 3 blocking: none" || fail "trip is [$(line_of trip)]"
+runs sm-twenty2 20 2
+summ
+[ "$(line_of trip)" = "trip        none  next step remove other" ] && pass "20 runs with 2 blocking: none" || fail "trip is [$(line_of trip)]"
+
+# The widening gate.
+runs sm-w1 30 1
+summ
+[ "$(line_of widen_gate)" = "widen_gate  met  (>=30 finished light runs, <=5% blocking, 0 security)" ] && pass "30 runs with 1 blocking: met" \
+    || fail "widen_gate is [$(line_of widen_gate)]"
+runs sm-w2 30 2
+summ
+[ "$(line_of widen_gate)" = "widen_gate  not met  (>=30 finished light runs, <=5% blocking, 0 security)" ] && pass "30 runs with 2 blocking: not met" \
+    || fail "widen_gate is [$(line_of widen_gate)]"
+runs sm-ws 30 1 "$F_SEC"
+summ
+[ "$(line_of widen_gate)" = "widen_gate  not met  (>=30 finished light runs, <=5% blocking, 0 security)" ] \
+    && pass "30 runs with one security blocking finding: not met" || fail "widen_gate is [$(line_of widen_gate)]"
+[ "$(line_of light_security)" = "light_security  1" ] && pass "light_security counts it" || fail "light_security is [$(line_of light_security)]"
+runs sm-wl 2 1 "$F_LIGHT"
+summ
+[ "$(line_of light_seat_blocking)" = "light_seat_blocking  1  50%" ] && pass "light_seat_blocking counts runs the light seat blocked" \
+    || fail "light_seat_blocking is [$(line_of light_seat_blocking)]"
+
+# The miss trips: two correctness misses in the last 30 audited runs.
+runs sm-mc 2 0
+decide sm-mc-1 light-audit/miss/correctness fail
+decide sm-mc-2 light-audit/miss/correctness fail
+summ
+[ "$(line_of trip)" = "trip        miss-correctness  next step remove other" ] && pass "two correctness misses trip miss-correctness" \
+    || fail "trip is [$(line_of trip)]"
+runs sm-mc1 2 0
+decide sm-mc1-2 light-audit/miss/correctness fail
+summ
+[ "$(line_of trip)" = "trip        none  next step remove other" ] && pass "one correctness miss: none" || fail "trip is [$(line_of trip)]"
+# 31 audited runs (rules_commit none audits every one), the oldest and the
+# newest with a correctness miss: the oldest is outside the last 30.
+runs sm-mcw 31 0
+decide sm-mcw-1 light-audit/miss/correctness fail
+decide sm-mcw-31 light-audit/miss/correctness fail
+summ
+[ "$(line_of trip)" = "trip        none  next step remove other" ] && pass "a correctness miss outside the last 30 audited runs doesn't count" \
+    || fail "trip is [$(line_of trip)]"
+case "$(line_of audit)" in *"correctness 2 "*) pass "the tally still counts both misses" ;; *) fail "audit is [$(line_of audit)]" ;; esac
+
+# next step follows the installed cap's classes.
+sed 's/classes=docs,test,executable,other$/classes=docs,test,executable/' "$RULES" > "$WORKDIR/rules-noother.tsv"
+sed 's/classes=docs,test,executable,other$/classes=docs,test/' "$RULES" > "$WORKDIR/rules-noexec.tsv"
+runs sm-next 1 0
+# shellcheck disable=SC2086
+OUT=$(cd "$RQ_DIR" && REVIEW_LEVEL_RULES="$WORKDIR/rules-noother.tsv" PATH="$SHIM_BIN:$PATH" "$SCRIPT" report --summary $NAMES 2>/dev/null)
+case "$(line_of trip)" in *"next step remove executable") pass "a cap without other: next step remove executable" ;;
+    *) fail "trip is [$(line_of trip)]" ;; esac
+# shellcheck disable=SC2086
+OUT=$(cd "$RQ_DIR" && REVIEW_LEVEL_RULES="$WORKDIR/rules-noexec.tsv" PATH="$SHIM_BIN:$PATH" "$SCRIPT" report --summary $NAMES 2>/dev/null)
+case "$(line_of trip)" in *"next step size 40/3") pass "a cap without executable: next step size 40/3" ;;
+    *) fail "trip is [$(line_of trip)]" ;; esac
+case "$(line_of rules)" in *"  0  current") pass "a run on the old shipped rules isn't current under the new ones" ;;
+    *) fail "rules is [$(line_of rules)]" ;; esac
+
+# Abandoned light sessions.
+mkrun ab-a1 light - 2026-11-20T10:00:00Z 501
+mkrun ab-a2 light "done" 2026-11-21T10:00:00Z 501
+mkrun ab-b1 light done_blocked 2026-11-20T10:00:00Z 601
+mkrun ab-c1 light - 2026-11-21T10:00:00Z 701
+mkrun ab-d1 light done_already_complete 2026-11-21T10:00:00Z 801
+NAMES="ab-a1 ab-a2"
+summ
+[ "$(line_of light_abandoned)" = "light_abandoned  1  issues 1  issues_restarted 1" ] \
+    && pass "an unaudited light session followed by a later one for its issue: issues_restarted 1" \
+    || fail "light_abandoned is [$(line_of light_abandoned)]"
+NAMES="ab-a1 ab-b1 ab-c1 ab-d1"
+summ
+[ "$(line_of light_abandoned)" = "light_abandoned  3  issues 3  issues_restarted 0" ] \
+    && pass "abandoned sessions on different issues: issues_restarted 0" || fail "light_abandoned is [$(line_of light_abandoned)]"
+decide ab-a1 light-audit/no-miss pass
+NAMES="ab-a1 ab-a2"
+summ
+[ "$(line_of light_abandoned)" = "light_abandoned  0  issues 0  issues_restarted 0" ] \
+    && pass "a session with an audit result isn't abandoned" || fail "light_abandoned is [$(line_of light_abandoned)]"
+
+# --since in the summary, and the exit after an unreadable ledger.
+NAMES="ab-a1 ab-a2 ab-b1"
+summ --since 2026-11-21
+[ "$(line_of window)" = "window      2026-11-21  $(date -u +%Y-%m-%d)" ] && pass "window names the --since date" || fail "window is [$(line_of window)]"
+[ "$(line_of runs)" = "runs        1" ] && pass "--since drops the earlier sessions from the summary" || fail "runs is [$(line_of runs)]"
+# shellcheck disable=SC2086
+OUT=$(cd "$RQ_DIR" && SHIM_FAIL_GET=review_level.jsonl PATH="$SHIM_BIN:$PATH" "$SCRIPT" report --summary $NAMES 2>/dev/null)
+RC=$?
+expect_rc "summary with a ledger it can't read" 2
+[ "$(printf '%s\n' "$OUT" | tail -n 1 | awk '{ print $1 }')" = trip ] && [ "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" = 15 ] \
+    && pass "the whole summary prints before exit 2" || fail "summary is [$OUT]"
 
 # ==============================================================================
 echo "--- script: level"
@@ -1983,7 +2621,7 @@ echo "--- script: facts --no-check-line"
 
 fixture no-check-line
 run init "$SESSION" "" ""
-commit exe 'printf "y\n" >> scripts/old.sh'
+commit instr 'printf "y\n" > CLAUDE.md'
 run facts "$SESSION" --no-check-line
 expect_rc "facts --no-check-line" 0
 [ "$(events)" = bound ] && pass "facts --no-check-line writes no check or unset line" || fail "events are [$(events)]"
@@ -2000,7 +2638,7 @@ run init "$SESSION" "" ""
 run level "$SESSION" --exit
 expect_rc "level --exit with no level recorded" 4
 [ -z "$OUT" ] && pass "level --exit with no level prints nothing" || fail "it printed [$OUT]"
-commit exe 'printf "y\n" >> scripts/old.sh'
+commit instr 'printf "y\n" > CLAUDE.md'
 run facts "$SESSION" --no-check-line
 run check "$SESSION" --ledger
 expect_rc "check --ledger with no level recorded" 1
@@ -2353,9 +2991,9 @@ echo "--- engine: a facts floor above the ceiling"
 S=rl-floor
 engine_repo "$S"
 kstart "$S" --var REVIEW_CEILING=light
-printf 'echo hi\n' >> scripts/run.sh && git commit -q -am "fix: script"
+printf 'x\n' > CLAUDE.md && git add CLAUDE.md && git commit -q -m "docs: instructions"
 tick "$S" '{"work_status":"complete"}'
-[ "$STATE" = standard_panels ] && pass "a script change under a light ceiling takes the standard route" \
+[ "$STATE" = standard_panels ] && pass "an instruction change under a light ceiling takes the standard route" \
     || fail "the run is at [$STATE] ($NEXT_OUT)"
 [ "$(kevents "$S")" = "bound from_facts breach check" ] && pass "the ledger records the breach" \
     || fail "events are [$(kevents "$S")]"
@@ -2428,6 +3066,18 @@ expect_rc "report on real sessions" 0
     || fail "row is [$(printf '%s\n' "$OUT" | sed -n 3p)]"
 [ "$(printf '%s\n' "$OUT" | sed -n 4p | cut -f1-3)" = "$(printf 'rl-full\tfull\tfull')" ] \
     && pass "the raised run reports its choice and final full" || fail "row is [$(printf '%s\n' "$OUT" | sed -n 4p)]"
+NF=$(printf '%s\n' "$OUT" | awk -F'\t' '{ print NF }' | sort -u | tr '\n' ' ')
+[ "$NF" = "24 " ] && pass "every engine row has 24 fields" || fail "field counts are [$NF]"
+GOT=$(printf '%s\n' "$OUT" | sed -n 2p | cut -f13,15,16)
+case "$GOT" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*"	$(hash12 < "$RULES")	light_panel")
+        pass "the engine run's started comes from its state log, its rules hash matches the shipped rules, and its terminal is the scratch template's light_panel" ;;
+    *) fail "started, rules, terminal are [$GOT]" ;;
+esac
+OUT=$("$RL" report --summary rl-light rl-floor rl-full 2>"$WORKDIR/stderr"); RC=$?
+expect_rc "report --summary on real sessions" 0
+[ "$(printf '%s\n' "$OUT" | tail -n 1 | awk '{ print $1 }')" = trip ] && pass "the engine summary ends at trip" \
+    || fail "summary is [$OUT] ($(cat "$WORKDIR/stderr"))"
 OUT=$("$RL" report 2>/dev/null)
 N=$(printf '%s\n' "$OUT" | grep -c '^rl-')
 [ "$N" = 6 ] && pass "report with no session lists every work-on session koto reports" || fail "report listed $N sessions: $OUT"

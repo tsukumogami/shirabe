@@ -27,3 +27,7 @@ skills/release/scripts/required-checks_test.sh
 # scripts/macos-floor-verdict.sh behind the stub, which is what covers
 # that script on this floor; needs only bash, git and jq.
 scripts/release-floor-check_test.sh
+# The release check that shirabe's own review-level rules still hold the
+# engine class, against throwaway git repositories with a tag; it runs the
+# real review-level.sh and needs only bash, git, awk and grep.
+scripts/release-review-rules_test.sh

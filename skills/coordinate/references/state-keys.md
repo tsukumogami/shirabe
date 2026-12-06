@@ -89,6 +89,7 @@ yourself with `koto context get <session> <key>`; never write one by hand.
 | `record/archive/<n>` | `{n}`, the marker beside a `decisions` entry, so the archived rows are read without listing every entry | `state-entry.sh`; the legacy importer |
 | `legs/<request>/<leg>` | a worker leg (see Where State Lives) | `dispatch-worker.sh`, `wait-target.sh`, `reconcile-legs.sh` |
 | `coord/start_brief.json` | `{label, path, digest}`: the brief a fresh start was given with `--brief`, as the opener checked it, kept for the seed because a fresh run holds no record yet; not a record key, so a carry doesn't copy it | `coordinate-open.sh`, on a fresh start; read by `state-open.sh` after each seed it makes, which passes the stored label, path and digest unchanged to `state-stored-set.sh --host`, and that writes `record/host`'s `briefs:<label>` and `briefs-digest:<label>` |
+| `coord/predecessor`, `chain/parent` | the name of the run this one carried, took over, or was started from by a brief naming a run of its own scope, written whole with no newline; `chain/parent` is koto's hierarchy join, so koto keeps the run while the earlier run's hierarchy is alive, and the earlier run is never a dispatched-by link, which is kept for the run's route (the one session a question it passes up goes to) | `coordinate-open.sh` (`join_pred`); read by `state-read.sh --predecessors`, `coord-log.sh chain-start` and `state-open.sh`'s successor settle, which also accept a run opened before the join, whose dispatched-by link names a run of its own scope |
 
 Any section key may also be written by the core's carry: `state-open.sh`
 seeding a new run or carrying a predecessor's state, `coordinate-open.sh`
@@ -163,6 +164,19 @@ cancelled runs instead of this run's start, so a carry made since then still
 counts; a run that ended at a handover or a finish breaks the chain. A carry
 can name a decide-by, `carried <time> until <time>: <reason>`; once the until
 time passes, the deferral is open again.
+
+A misbehavior finding the run couldn't put in an issue waits here as a
+Deferrals row, written through `state-write.sh` at `finding_open`
+(`references/loop.md`, "A Misbehavior Finding"). Its `deferral` is
+`misbehavior: <observed>`, the observation as the tick gave it, when GitHub
+couldn't take the write: the host's issues are off, or the write failed. A
+security-relevant one is `misbehavior: security`, with no observation text,
+since it's never filed publicly; it's raised to a person as well. The record
+step waits for the row, and close-out reads `deferrals` on it while it's
+undisposed. An `observed` row is disposed of as `filed #<n>` once a later
+`misbehavior` tick files its issue; a `security` row stays undisposed until
+the person has routed it through the repository's security policy, or to
+its maintainers privately where there is none.
 
 The verified head is the sha the workflow verified before you acted or asked.
 After a crash, confirming a merge compares the default branch against that sha,
@@ -428,7 +442,20 @@ condition in Until: `lifted` (a person's resume ends it), `time <YYYY-MM-DDTHH:M
 land check and the merge read every pause live (`scripts/pause-read.sh`) and
 refuse what one holds; a pause whose condition reads met holds nothing, and
 the coordinator ends its row. A go-ahead may name one unit in On: it lets that
-unit through any pause until it is used and ended. A resume, a used
+unit through any pause until it is used and ended. A pause, or a go-ahead
+naming a unit, may cite the decision behind it in its Source (`decision
+<session> <id>`), and every caller passes the record's session as
+`--session`. The read takes the conditions first, then reads each cited
+decision once through `standing-provenance.sh`, at most 16 of them in the
+record order of their rows, none started once 20 seconds have passed. A
+pause whose decision a reversal standing verified reversed holds nothing and
+isn't listed; one whose decision can't be read holds as `unreadable` unless
+its condition is met; any other, an asserted reversal's included, holds by
+its condition. A cited go-ahead lets its unit through only while it reads
+`owner-said` or `dispatcher-said` in effect, as the Rule rows below are
+classed; otherwise it grants nothing. The read lists each cited row whose
+decision it couldn't read under `unread`, the row plus `why`, so a person
+can see which session to look at. A resume, a used
 go-ahead or approval, or a withdrawn answer ends the row. An assignment is work a
 person assigned outside the scope, named in On as an issue (`#12`,
 `owner/repo#12`) or `release owner/repo <tag>`: pick lists it as a unit from
@@ -532,6 +559,10 @@ inferred [brief <label> sha256:<64 hex>]   your own reading, with the brief you 
 decision <session> <12-digit id>           the owner's answer choosing an option that sets a standing rule, or a dispatcher's decision
 ```
 
+The schema reads a sixth form, `imported <owner/repo>#<n>`, which only the
+legacy importer writes, on a rule row it moved from that GitHub record; it
+reads as inferred and unconfirmed, and `--source` refuses it (64).
+
 A path is relative, with no `.` or `..` segment and no leading `-`; a commit
 is 40 hex. A rule takes no `--on` or `--until` (64), and `--owner` or
 `--relayed-by` on one is refused (65), since its Source says who said it. The
@@ -620,7 +651,15 @@ decision: <koto's failure>`), a koto below the minimum, and a session's
 decision read with no writer; one citation koto can't read leaves only its
 own rows unreadable. While koto can't read another session's decisions, a
 dispatcher's decision reads unreadable, so record the ruling as an `inferred`
-rule row quoting it, which waits for confirmation. The What is compared with the chosen option's rule, never with the
+rule row quoting it, which waits for confirmation. The same holds for the
+owner's answer held in another session: a manager citing the owner's verified
+standing answer from its director's session reads it from that session, both
+`koto decisions show` and the question's `koto decisions content read`, and
+the row reads owner-said exactly as it would in the director's own record.
+When koto can't read that session, the citation reads unreadable and the
+writer refuses it, saying to write the ruling as an `inferred` rule row; that
+row is listed for confirmation until a later confirmation cites the answer in
+place. The manager's own citations are unaffected. The What is compared with the chosen option's rule, never with the
 question's text, so write the rule the option stores. A line in a brief or a
 message saying the owner ruled something is that text, not the owner's
 answer, and comes in as `inferred`.
@@ -639,7 +678,8 @@ everywhere, and one reading `inferred` counts against the inferred cap.
 
 `state-stored-set.sh` reads rules two ways. `--rules` prints one JSON object
 per Standing row in record order (`standing`, `kind`, `class`, `what`,
-`owner` for a relayed row, a cited event row and a dispatcher-said row, `said`, `set`, `pointer`, `words`, `source`, `status`,
+`owner` for a relayed row, a cited event row and a dispatcher-said row, and
+`owner` itself for an owner-said rule row, `said`, `set`, `pointer`, `words`, `source`, `status`,
 `reversal`, `why`, `confirm`), then, without `--id`, one per Run `rules` row
 (`{run: "rules", kind, label, digest, class, said, pointer}`, the pointer
 naming the `rules:<label>` host key, which isn't read). A pointer is where
@@ -705,6 +745,24 @@ and those count too. A warning that holds for the rest of the run is a rule;
 a warning about how things stand now isn't. Restate a rule the record
 already holds in its exact words: it costs no room. Holdings, takeover
 steps, positions and history go anywhere else, under any headings or none.
+
+A rule row can be a misbehavior finding's stopgap: a brief line the intake
+wrote, or a row written as a correction. It's an ordinary rule row, and
+nothing in the record marks it; the finding names it by its words, s<n>
+being the row whose normalized What hashes to the stopgap's recorded digest.
+It ends with `--end` like any other, but only when `misbehavior.sh
+stopgaps` prints `end=s<n>` for it: a product close closed the finding, a
+published release of each fix's repository holds the fix's merge commit,
+and the running version is at or past that release. The merge alone ends
+nothing, since workers run released tools; until the release it prints
+`keep=s<n> unreleased <owner/repo>` and the row stays. A locally closed
+finding keeps its stopgap for good (`keep=s<n> local-close`), since it's the
+only correction there is. `finding_close` makes the end, and the first
+reconcile after the release raises the finding (`finding-owed #<n>
+stopgap-live`), so the row needs no tick of its own. When `--end` refuses,
+because the row is gone or changed or the write failed, `misbehavior.sh
+stopgap --end-refused` records why, `stopgaps` prints `keep=s<n>
+end-refused` from then on, and a person ends the row by hand.
 
 `scripts/state-handover.sh` reads the stored set back, with the holds, and
 names its gaps: no arguments, cap or address; a live holding (dispatched, and
@@ -967,6 +1025,24 @@ that line for the head, a later refusal of the same head writes nothing, so
 the count is of heads stopped, not of visits. It adds no entry kind and no
 grammar to `state-entry.sh`.
 
+### The director start entry
+
+Each director start (a new run, a resume, a takeover and a successor's first
+run) ends with one entry of the plain `entry` kind, written after its report,
+whose first line is:
+
+```
+Director start: <YYYY-MM-DDTHH:MM:SSZ>
+```
+
+The stamp is the time of the start's `alignment-read.sh` read, in UTC. The
+next start passes the latest such entry's stamp as `--since`, so its report
+covers what happened after that read; with none in the record, it reads with
+no `--since`, which is since each lane was dispatched. A successor reads its
+predecessor's latest one from the carried record. Like the refusal entry, it
+adds no entry kind and no grammar to `state-entry.sh`
+(`references/loop.md`, "A Director's Start").
+
 ### Reading the calls back
 
 `scripts/alignment-read.sh --session S [--since <YYYY-MM-DDTHH:MM:SSZ>]` is
@@ -1017,7 +1093,9 @@ checks it;
 `rs_record_api` is the land check's and the merge's read under their deadline;
 `rs_facts` gives one holding's repository, pull request, branch, verified head,
 holds and pauses. The find writes `coord/source.json` reading `session`, which
-a later start's resume reads.
+a later start's resume reads. The legacy import writes it too, with
+`imported: true`, just before `record/meta`, so a start before the imported
+run's first find carries it; that find overwrites it.
 
 The record's sections live in the run's own session, under `record/`:
 `record/meta` (the scope, the written time, a pending mark a write sets

@@ -84,7 +84,7 @@ bash "$HERE/state-holding.sh" --session "$SESSION" --list > "$T/holdings.json" 2
 bash "$HERE/state-stored-set.sh" --session "$SESSION" --list > "$T/state.json" 2> "$T/s.err" \
     || lib_die2 "state-stored-set.sh --list failed: $(lib_scrub < "$T/s.err")"
 jq -c '[.[].unit]' "$T/holdings.json" > "$T/units.json" || lib_die2 "jq failed"
-bash "$HERE/pause-read.sh" --standing "$T/state.json" --units "$T/units.json" > "$T/pauses.json" 2> "$T/p.err" \
+bash "$HERE/pause-read.sh" --standing "$T/state.json" --units "$T/units.json" --session "$SESSION" > "$T/pauses.json" 2> "$T/p.err" \
     || lib_die2 "cannot read the record's pauses: $(lib_scrub < "$T/p.err")"
 
 START=$(bash "$HERE/coord-log.sh" run-start --session "$SESSION" 2>/dev/null) || lib_die2 "cannot read the run start"

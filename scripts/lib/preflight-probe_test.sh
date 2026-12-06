@@ -825,12 +825,15 @@ koto_stub() {
         printf 'case "$*" in\n'
         # Above any minimum, so these cases stay about surface.
         printf '  "version") printf "koto 999.0.0 (0000000 2026-01-01T00:00:00Z)\\n" ;;\n'
-        printf '  "--help") printf "Commands:\\n  init  Init\\n  next  Next\\n  status  Status\\n  session  Session\\n  context  Context\\n  workflows  Workflows\\n  rewind  Rewind\\n  decisions  Decisions\\n\\nOptions:\\n  -h, --help  Print help\\n" ;;\n'
+        printf '  "--help") printf "Commands:\\n  init  Init\\n  next  Next\\n  status  Status\\n  session  Session\\n  context  Context\\n  workflows  Workflows\\n  rewind  Rewind\\n  decisions  Decisions\\n  cancel  Cancel\\n\\nOptions:\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "init --help") printf "Options:\\n%s  -h, --help  Print help\\n" ;;\n' "$init_opts"
         printf '  "next --help") printf "Options:\\n      --with-data <DATA>  Evidence\\n      --no-cleanup  Keep\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "status --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "workflows --help") printf "Options:\\n      --roots  Roots\\n      --children <NAME>  Children\\n  -h, --help  Print help\\n" ;;\n'
-        printf '  "session --help") printf "Commands:\\n  cleanup  Cleanup\\n  dir  Dir\\n  rebind  Rebind\\n  origin  Origin\\n  hierarchy  Hierarchy\\n\\nOptions:\\n  -h, --help  Print help\\n" ;;\n'
+        printf '  "session --help") printf "Commands:\\n  cleanup  Cleanup\\n  dir  Dir\\n  rebind  Rebind\\n  origin  Origin\\n  hierarchy  Hierarchy\\n  pin  Pin\\n\\nOptions:\\n  -h, --help  Print help\\n" ;;\n'
+        # /execute's --retire-stalled pins and cancels a stalled batch.
+        printf '  "session pin --help") printf "Options:\\n      --reason <REASON>  Reason\\n  -h, --help  Print help\\n" ;;\n'
+        printf '  "cancel --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "session cleanup --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
         # /execute's step groups bind a child to its step's worktree.
         printf '  "session rebind --help") printf "Options:\\n      --to <TO>  Directory\\n  -h, --help  Print help\\n" ;;\n'
@@ -844,7 +847,8 @@ koto_stub() {
         printf '  "rewind --help") printf "Options:\\n      --rationale <RATIONALE>  Why\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "session origin --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "session hierarchy --help") printf "Options:\\n      --json  JSON\\n  -h, --help  Print help\\n" ;;\n'
-        printf '  "decisions --help") printf "Commands:\\n  history  History\\n  content  Content\\n  attempts  Attempts\\n  list  List\\n  show  Show\\n\\nOptions:\\n  -h, --help  Print help\\n" ;;\n'
+        printf '  "decisions --help") printf "Commands:\\n  history  History\\n  content  Content\\n  attempts  Attempts\\n  list  List\\n  show  Show\\n  open  Open\\n\\nOptions:\\n  -h, --help  Print help\\n" ;;\n'
+        printf '  "decisions open --help") printf "Options:\\n      --person <PERSON>  Person\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "decisions history --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "decisions content --help") printf "Commands:\\n  read  Read\\n\\nOptions:\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "decisions content read --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'

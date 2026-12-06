@@ -17,7 +17,7 @@ and skills run inline read each other's files. The decisions behind it, and
 the alternatives they rejected, are in
 `docs/designs/current/DESIGN-resume-convention.md`.
 
-It describes koto 0.15.0 and later. shirabe's koto minimum is 0.42.0
+It describes koto 0.15.0 and later. shirabe's koto minimum is 0.48.0
 (`scripts/assert-koto-floor.sh`).
 
 ## The pieces
@@ -68,7 +68,7 @@ The areas are fixed:
 |------|-------|------------|
 | `work/` | the skill's own working files | the session's own skill |
 | `research/` | agent outputs, reviewer verdicts | the session's own skill (through `ingest`) |
-| `chain/` | what passes between a parent and a child: `chain/dispatch`, `chain/roadmap-scope`, `chain/parent` | the parent writes `dispatch` and `roadmap-scope` in its own session; the child writes `parent` in its own |
+| `chain/` | what passes between a parent and a child: `chain/dispatch`, `chain/roadmap-scope`, `chain/parent` | the parent writes `dispatch` and `roadmap-scope` in its own session; the child writes `parent` in its own; a carried or taken-over `/coordinate` run writes `parent` naming the run it continues, so koto keeps it in that run's hierarchy |
 | `handoff/` | what one skill leaves for another's entry (`handoff/scope.md`, `handoff/charter.md`) | the leaving skill |
 | `session/` | the convention's bookkeeping: `session/branch`, and `session/link-warning` when a dispatcher link could not be recorded | `skill-session.sh`; `session/link-warning` by `scripts/lib/dispatch-link.sh`, for every opener that links |
 | `record/`, `legs/` | reserved for coordinator state | no skill under this convention |
@@ -274,7 +274,8 @@ it is only outside its dispatcher's hierarchy, so koto may reclaim it on its
 own schedule once it finishes, and the key is how a later reader finds out
 why. A link that works, at once or on the retry, prints nothing and removes a
 `session/link-warning` an earlier failure left. A session linked to more than
-one dispatcher (a carried `/coordinate` run) keeps one `dispatched_by` line
+one dispatcher (by hand: a `/coordinate` run holds one, its route, and joins
+an earlier run through `chain/parent`) keeps one `dispatched_by` line
 per dispatcher whose link failed under the one `warning=link-failed` line, and
 a link that works takes out only its own line. The retry, warning and record
 are one shared piece of code, `scripts/lib/dispatch-link.sh`.

@@ -19,7 +19,8 @@
 //!   question. A `--basis` naming an owner answer must be one koto's
 //!   precedent read lists in the session's chain, verified; any other basis
 //!   is only shape-checked. A question whose history holds a ground reserved
-//!   for the owner, recorded by the session or one below it, is refused: it
+//!   for the owner, recorded by the session or one below it on the
+//!   raiser's or addressee's dispatch chain, is refused: it
 //!   is passed up, not settled. A ground nobody recorded can't be checked.
 //! - `seen` marks an owner's answer given at or below the session as read:
 //!   one `judgment` whose basis names the answer. The answer is not changed,
@@ -38,8 +39,8 @@ use super::attempt::GROUNDS;
 use super::content::holds_secret;
 use super::koto::{self, History};
 use super::{
-    check_identity, check_name, default_recipient, name_ok, parse_recipient, recipient_string,
-    run_mode, Failure, OWNER,
+    check_identity, check_name, check_recipient_resolves, default_recipient, name_ok,
+    parse_recipient, recipient_string, run_mode, Failure, OWNER,
 };
 
 /// The ground a coordinator may give when a question is merely outside the
@@ -259,6 +260,7 @@ pub fn pass_up(i: &PassUp) -> Result<Value, Failure> {
             format!("--ground {OUTSIDE_SCOPE} passes up only to a coordinator: a question merely outside the brief is the coordinator's to settle, not the owner's"),
         ));
     }
+    check_recipient_resolves(&target)?;
     let h = History::read(i.identity)?;
     if !h.open() {
         return Err(Failure::refused(
@@ -332,6 +334,9 @@ pub struct Settle<'a> {
     pub reason: Option<&'a str>,
     pub basis: &'a [String],
     pub owner_note: Option<&'a str>,
+    /// Close the question as moot on the person's ruling in `owner_note`,
+    /// choosing none of its options.
+    pub moot: bool,
 }
 
 /// The text recorded for a relayed claim: the choice, then the note, marked
@@ -340,46 +345,137 @@ pub fn relayed_text(chosen: &str, note: &str) -> String {
     format!("{chosen} (relayed, not the owner's answer: {note})")
 }
 
+/// What a moot close records as the answer's text: it starts `moot`, names
+/// no option, and carries the person's ruling marked as relayed, so no
+/// reader takes it for an option the owner picked.
+pub const MOOT: &str = "moot: no option chosen";
+
+pub fn moot_text(note: &str) -> String {
+    relayed_text(MOOT, note)
+}
+
+/// The command a session runs to close `identity` as moot from `session`,
+/// named in the refusals that stop a settle the person ruled moot.
+fn moot_command(identity: &str, session: &str) -> String {
+    format!("shirabe question settle {identity} --in {session} --moot --owner-note \"<the person's ruling, as they gave it>\" --reason <why>")
+}
+
+/// The checks a moot close makes once the question's history is read, before
+/// anything is written. It is for the session the question waits on: a
+/// question waiting on a person is closed by that person's answer or withdrawn
+/// by its raiser, and the raiser withdraws its own question rather than
+/// answering it.
+fn moot_checks(
+    identity: &str,
+    session: &str,
+    addressee: &str,
+    raiser: &str,
+    note: Option<&str>,
+) -> Result<(), Failure> {
+    if note.is_none() {
+        return Err(Failure::refused(
+            "owner_note",
+            format!("--moot closes {identity} on the person's ruling: give it as --owner-note, as they gave it. It is recorded as relayed, never as the owner's answer"),
+        ));
+    }
+    if addressee.starts_with("person:") {
+        return Err(Failure::refused(
+            "moot",
+            format!("{identity} waits on {addressee}: only that person's own answer closes it, or a withdrawal by its raiser (shirabe question withdraw {identity} --in {raiser} --reason <the ruling>). A session's moot close is for a question that waits on a session"),
+        ));
+    }
+    if session == raiser {
+        return Err(Failure::refused(
+            "moot",
+            format!("{session} raised {identity}: a raiser closes its own question by withdrawing it (shirabe question withdraw {identity} --in {session} --reason <the ruling>), not with a moot answer"),
+        ));
+    }
+    Ok(())
+}
+
 /// The most dispatch links `at_or_below` follows up from a session before it
 /// gives up; a real chain is a handful deep, and a loop never ends otherwise.
 const MAX_CHAIN: usize = 64;
 
+/// Where a dispatch walk stood: how many origins it read, and the session
+/// whose origin it was reading when a koto call failed.
+#[derive(Default)]
+struct Walked {
+    reads: usize,
+    at: String,
+}
+
 /// Whether `s` is `session` or a session dispatched under it, by following
 /// `koto session origin` up from `s`. A session koto does not hold is not
-/// below anything; any other koto failure is an error.
+/// below anything; any other koto failure is an error. Every session the
+/// walk passes is cached with the verdict, so a later walk that meets one
+/// stops there instead of reading the rest of the chain again.
 fn at_or_below(
     s: &str,
     session: &str,
     cache: &mut BTreeMap<String, bool>,
 ) -> Result<bool, Failure> {
-    if let Some(v) = cache.get(s) {
-        return Ok(*v);
-    }
+    walk_up(s, session, cache, &mut Walked::default()).map_err(Failure::from)
+}
+
+fn walk_up(
+    s: &str,
+    session: &str,
+    cache: &mut BTreeMap<String, bool>,
+    walked: &mut Walked,
+) -> Result<bool, koto::Refused> {
+    let mut path: Vec<String> = Vec::new();
     let mut cur = s.to_string();
-    let mut found = false;
+    let mut verdict: Option<bool> = None;
     for _ in 0..MAX_CHAIN {
+        if let Some(v) = cache.get(&cur) {
+            verdict = Some(*v);
+            break;
+        }
+        path.push(cur.clone());
         if cur == session {
-            found = true;
+            verdict = Some(true);
             break;
         }
         if !name_ok(&cur) {
+            verdict = Some(false);
             break;
         }
+        walked.at = cur.clone();
         let o = match koto::run(&["session", "origin", "--", &cur]) {
             Ok(o) => o,
-            Err(r) if r.not_found() => break,
-            Err(r) => return Err(r.into()),
+            Err(r) if r.not_found() => {
+                verdict = Some(false);
+                break;
+            }
+            Err(r) => return Err(r),
         };
+        walked.reads += 1;
         if o.pointer("/origin/state").and_then(Value::as_str) != Some("dispatched") {
+            verdict = Some(false);
             break;
         }
         match o.pointer("/origin/dispatcher").and_then(Value::as_str) {
             Some(d) if !d.is_empty() => cur = d.to_string(),
-            _ => break,
+            _ => {
+                verdict = Some(false);
+                break;
+            }
         }
     }
-    cache.insert(s.to_string(), found);
-    Ok(found)
+    match verdict {
+        Some(v) => {
+            for p in path {
+                cache.insert(p, v);
+            }
+            Ok(v)
+        }
+        // Cut off at MAX_CHAIN: only the session asked about is known.
+        None => {
+            cache.insert(s.to_string(), false);
+            Ok(false)
+        }
+    }
 }
 
 /// Whether an owner answer koto's precedent read lists for `session`'s chain
@@ -412,14 +508,78 @@ pub(crate) fn reached_from_below(
     at_or_below(&raiser, session, cache)
 }
 
+/// The sessions at or below `session` that may have recorded something
+/// about `h`'s question: the session itself and those on the dispatch
+/// chains of the question's raiser, its addressee and each session that
+/// passed it up, read up to `session`. A question reaches `session` only
+/// through those: it is raised by its raiser, held by each addressee in
+/// turn, and every attempt tied to it is the raiser's or a holder's before
+/// a pass-up. So the walk reads only their chains, never the chain of every
+/// session that left an entry in the history; a long-running run holds many
+/// of those, and one walk per entry did not finish within the read budget.
+///
+/// A koto call that fails stops the walk, and a timeout comes back carrying
+/// where: the session it was reading, how many origins it had read, and how
+/// many of its chains, the one it stopped in included, were left to walk.
+fn on_question_chains(h: &History, session: &str) -> Result<BTreeMap<String, bool>, Failure> {
+    let raiser = h.raiser();
+    let addressee = addressee_of(h);
+    let addressee = addressee
+        .strip_prefix("session:")
+        .or_else(|| addressee.strip_prefix("anchor:"))
+        .unwrap_or("");
+    let passed_by = h.entries().iter().filter_map(|e| {
+        (e.get("entry").and_then(Value::as_str) == Some("pass-up"))
+            .then(|| e.get("session").and_then(Value::as_str))
+            .flatten()
+    });
+    let mut starts: Vec<&str> = Vec::new();
+    for s in [raiser.as_str(), addressee].into_iter().chain(passed_by) {
+        if !s.is_empty() && s != session && !starts.contains(&s) {
+            starts.push(s);
+        }
+    }
+    let mut cache = BTreeMap::new();
+    cache.insert(session.to_string(), true);
+    let mut walked = Walked::default();
+    for (n, s) in starts.iter().enumerate() {
+        if let Err(r) = walk_up(s, session, &mut cache, &mut walked) {
+            if !r.timed_out() {
+                return Err(r.into());
+            }
+            let left = starts.len() - n;
+            let mut f = Failure::from(r);
+            let cause = f.message.trim_end_matches('.');
+            f.message = format!(
+                "{cause}. The addressee check walks only the dispatch chains of the question's raiser, addressee and pass-ups up to {session}; it read {} origins and stopped on {}, with {left} of its {} chains left to walk, that one included.",
+                walked.reads,
+                walked.at,
+                starts.len()
+            );
+            return Err(f.with(
+                "walk",
+                json!({
+                    "stopped_on": walked.at,
+                    "walked": walked.reads,
+                    "left": left,
+                    "chains": starts.len(),
+                }),
+            ));
+        }
+    }
+    Ok(cache)
+}
+
 /// A ground that reserves `h`'s question for the owner, recorded by
-/// `session` or a session below it: the `ground: <g>` part of the reason of
-/// an attempt tied to the question or of a pass-up of it, read with
+/// `session` or a session below it on the question's chains
+/// (`on_question_chains`): the `ground: <g>` part of the reason of an
+/// attempt tied to the question or of a pass-up of it, read with
 /// `koto decisions show`. Returns the ground and the entry (`<s>:<id>`). An
 /// attempt koto lists as reversed or refused, and a pass-up it does not
-/// count, are skipped; one whose standing koto does not print counts.
+/// count, are skipped; one whose standing koto does not print counts. An
+/// entry by a session off those chains is skipped without a koto read.
 fn reserved_ground(h: &History, session: &str) -> Result<Option<(String, String)>, Failure> {
-    let mut cache = BTreeMap::new();
+    let chains = on_question_chains(h, session)?;
     for e in h.entries() {
         let entry = e.get("entry").and_then(Value::as_str);
         let counts = match entry {
@@ -439,7 +599,7 @@ fn reserved_ground(h: &History, session: &str) -> Result<Option<(String, String)
         ) else {
             continue;
         };
-        if !name_ok(es) || !decision_id_ok(id) || !at_or_below(es, session, &mut cache)? {
+        if !name_ok(es) || !decision_id_ok(id) || chains.get(es) != Some(&true) {
             continue;
         }
         let shown = koto::run(&["decisions", "show", "--", es, id])?;
@@ -523,8 +683,15 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
     for b in i.basis {
         parse_ref("basis", "--basis", b)?;
     }
+    if i.moot && (i.chosen.is_some() || i.what.is_some() || i.identity.is_none()) {
+        return Err(Failure::usage(
+            "--moot closes a recorded question choosing no option: give its identity, and leave --chosen and --what out",
+        ));
+    }
     let chosen = i.chosen.unwrap_or("");
-    text("chosen", "--chosen", chosen)?;
+    if !i.moot {
+        text("chosen", "--chosen", chosen)?;
+    }
     if let Some(r) = i.reason {
         text("reason", "--reason", r)?;
     }
@@ -600,19 +767,28 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
     let h = History::read(identity)?;
     let addressee = addressee_of(&h);
     let raiser = h.raiser();
+    if i.moot {
+        moot_checks(identity, i.session, &addressee, &raiser, i.owner_note)?;
+    }
     if i.owner_note.is_some() && addressee.starts_with("person:") {
         return Err(Failure::refused(
             "owner_note",
             format!("{identity} waits on {addressee}: a relayed claim is not the owner's answer and does not close it. The question stays open; present it to the owner, or record the claim as this session's own with settle --what"),
         ));
     }
-    if let Some((ground, by)) = reserved_ground(&h, i.session)? {
-        return Err(Failure::refused(
-            "ground",
-            format!("{identity} carries the ground {ground}, recorded by {by} at or below {}: that ground reserves the question for the owner, so {} does not settle it. Pass it up (shirabe question pass-up {identity} --in {} --ground {ground} --attempt <its own undecided attempt>)", i.session, i.session, i.session),
-        )
-        .with("ground", json!(ground))
-        .with("recorded_by", json!(by)));
+    // A ground reserves the choice for the owner. A moot close makes no
+    // choice, so it is not stopped by one.
+    if !i.moot {
+        if let Some((ground, by)) = reserved_ground(&h, i.session)? {
+            let moot = moot_command(identity, i.session);
+            return Err(Failure::refused(
+                "ground",
+                format!("{identity} carries the ground {ground}, recorded by {by} at or below {}: that ground reserves the question for the owner, so {} does not settle it. Pass it up (shirabe question pass-up {identity} --in {} --ground {ground} --attempt <its own undecided attempt>). If the person ruled the question moot, close it choosing no option: {moot}", i.session, i.session, i.session),
+            )
+            .with("ground", json!(ground))
+            .with("recorded_by", json!(by))
+            .with("moot_command", json!(moot)));
+        }
     }
     check_owner_basis(i.session, i.basis)?;
     let outcome = if i.session == raiser {
@@ -620,9 +796,10 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
     } else {
         "answered"
     };
-    let recorded_text = match i.owner_note {
-        Some(n) => relayed_text(chosen, n),
-        None => chosen.to_string(),
+    let recorded_text = match (i.moot, i.owner_note) {
+        (true, Some(n)) => moot_text(n),
+        (false, Some(n)) => relayed_text(chosen, n),
+        (_, None) => chosen.to_string(),
     };
     let mut args: Vec<String> = vec![
         "decisions".into(),
@@ -651,6 +828,7 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
         "id": id,
         "kind": "answer",
         "outcome": outcome,
+        "moot": i.moot,
         "text": recorded_text,
         "basis": i.basis,
     }))
