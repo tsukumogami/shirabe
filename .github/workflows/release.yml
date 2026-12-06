@@ -280,7 +280,8 @@ jobs:
       # the list line names it ("test.yml: Unit Tests") and ref is still at
       # the release commit. A run that records on another commit never
       # counts. A check it can't run, or one that fails again, refuses the
-      # release and is named.
+      # release and is named. A dry run only reads: it names what the release
+      # would wait for, re-run or dispatch, and refuses without starting a run.
       # The gate, the runner and the shared reader are shirabe's own scripts,
       # fetched at this workflow's commit into RUNNER_TEMP rather than checked
       # out, so nothing lands in the work tree the version commit adds with
@@ -296,6 +297,7 @@ jobs:
           REF: ${{ inputs.ref }}
           GATE_REPO: ${{ job.workflow_repository }}
           GATE_SHA: ${{ job.workflow_sha }}
+          REQUIRED_CHECKS_READ_ONLY: ${{ inputs.dry-run && '1' || '0' }}
         run: |
           if [ -z "$(printf '%s' "$REQUIRED" | tr -d '[:space:]')" ]; then
             echo "::warning::No required-checks were given, so the release commit's checks are not read"
@@ -328,6 +330,8 @@ jobs:
             done <"$GATE_DIR/out"
             if [ "$RC" -eq 1 ]; then
               echo "::error::The release commit $COMMIT does not have every required check green; nothing was tagged or pushed"
+            elif [ "$RC" -eq 2 ]; then
+              echo "::error::The required-checks gate was called wrongly (exit 2: a bad ref, list or setting, or a gate file missing); nothing was tagged or pushed"
             else
               echo "::error::The required checks on $COMMIT could not be read (exit $RC); nothing was tagged or pushed"
             fi

@@ -596,10 +596,10 @@ never dispatch an input the workflow doesn't declare, and never fall back to
 releasing the branch tip.
 
 **The required-checks gate.** A caller workflow that passes `required-checks`
-to the reusable `release.yml` (one check name per line) makes the release
+to the reusable `release.yml` (one entry per line: a check name, or `<file>.yml: <check name>` to let the release dispatch it) makes the release
 refuse unless every named check is green on the exact release commit. The
 step runs once the commit resolves and before the version is stamped, in a
-dry run too. It reads each name's newest result on that commit through
+dry run too, where it only reads: a dry run names what it would wait for, re-run or dispatch, and refuses without starting anything. It reads each name's newest result on that commit through
 `scripts/signoff-read.sh`, via `skills/release/scripts/required-checks.sh`.
 A check that already passed on the commit is reused as it stands, and when
 every one has, the release runs and waits on nothing. A check passes only
@@ -784,7 +784,7 @@ When `--dry-run` is passed:
 | 4 | Draft creation fails | Check `gh auth status`; the notes are still in `work/notes.md`. Close the session `abandoned` and run again |
 | 5 | The workspace gate refuses the workflow dispatch | The run stopped, closed its session `abandoned`, and printed the gate's reason. The draft stands; a person dispatches the workflow, never through the REST endpoint as a way around the gate |
 | 5 | Dispatch fails | Check workflow exists and permissions |
-| 6 | Workflow fails at "Check required checks on the release commit" | A required check isn't green on the release commit and the release couldn't supply it; the error lines name each check and why: one that can't be run (a commit status, or missing with no workflow on its line), a token without `actions: write`, a check that failed again after the release ran it, `ref` moved off the release commit, or a wait past three hours. Fix that cause (a failed check is a real failure once it fails twice), then dispatch again. The draft stands and no version commit was made |
+| 6 | Workflow fails at "Check required checks on the release commit" | A required check isn't green on the release commit and the release couldn't supply it; the error lines name each check and why: one that can't be run (a commit status, or missing with no workflow on its line), a token without `actions: write`, a check that failed again after the release ran it, `ref` moved off the release commit (release `ref`'s tip instead, or get the checks onto the commit another way), a dispatched run that finished without the check, a wait past three hours, or a dry run, which names what it would run and starts nothing. Fix that cause (a failed check is a real failure once it fails twice), then dispatch again. The draft stands and no version commit was made |
 | 6 | Workflow fails | `gh run view <id> --log-failed` |
 | 6 | Timeout | Check URL printed at timeout |
 | 7 | `plan` prints `published=no reason=wait-ran-out` | The release is still a draft after 30 minutes; a later workflow may still publish it. Once it is published, run each command it named from the repository root with `RELEASE_VERSION` set |

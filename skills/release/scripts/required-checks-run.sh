@@ -50,6 +50,13 @@
 #                                     10800 (three hours)
 #   REQUIRED_CHECKS_FIND_SECONDS      how long to look for a dispatched run;
 #                                     default 120
+#   REQUIRED_CHECKS_READ_ONLY         1 for a dry run: it reads, names what
+#                                     it would wait for, re-run or dispatch,
+#                                     and refuses without starting anything;
+#                                     default 0
+#
+# The pending states (queued, in_progress, waiting, requested, pending) are
+# listed here twice and in required-checks.sh; a new one goes in all three.
 #
 # The token (GH_TOKEN) needs actions: write to re-run or dispatch, and
 # checks: read and statuses: read to read. A refused call names the
@@ -92,6 +99,8 @@ GATE=${REQUIRED_CHECKS_GATE:-$HERE/required-checks.sh}
 POLL=${REQUIRED_CHECKS_POLL_SECONDS:-30}
 MAX_WAIT=${REQUIRED_CHECKS_MAX_WAIT_SECONDS:-10800}
 FIND=${REQUIRED_CHECKS_FIND_SECONDS:-120}
+READ_ONLY=${REQUIRED_CHECKS_READ_ONLY:-0}
+case "$READ_ONLY" in 0|1) ;; *) usage ;; esac
 for v in "$POLL" "$MAX_WAIT" "$FIND"; do
     case "$v" in ''|*[!0-9]*) usage ;; esac
 done
@@ -165,6 +174,7 @@ base_of() {
 # Classify each refused check. Nothing starts until every one is suppliable.
 RERUN_NAMES=""
 DISPATCH_WFS=""
+DISPATCHED=""
 WAITING=""
 UNSUPPLIED=""
 while IFS= read -r l; do
@@ -197,6 +207,15 @@ done <<<"$OUT"
 if [ -n "$UNSUPPLIED" ]; then
     while IFS= read -r u; do say "cannot run: $u"; done <<<"$UNSUPPLIED"
     refuse "a required check can't be run by the release; nothing was started"
+fi
+
+# A dry run starts nothing on the repository: it says what the release would
+# run and refuses, so its answer is the gate's own read.
+if [ "$READ_ONLY" = 1 ]; then
+    [ -z "$WAITING" ] || while IFS= read -r n; do say "dry run: would wait for $n"; done <<<"$WAITING"
+    [ -z "$RERUN_NAMES" ] || while IFS= read -r n; do say "dry run: would re-run the failed jobs behind $n"; done <<<"$RERUN_NAMES"
+    [ -z "$DISPATCH_WFS" ] || while IFS= read -r w; do say "dry run: would dispatch $w on $REF"; done <<<"$DISPATCH_WFS"
+    refuse "a dry run doesn't wait, re-run or dispatch; nothing was started"
 fi
 
 # A check pending at the gate's read that ended red before the baseline was
@@ -301,6 +320,8 @@ if [ -n "$DISPATCH_WFS" ]; then
             refuse "the dispatched run $id of $wf is on $head, not the release commit $SHA: $REF moved during the release. Its results don't count for $SHA"
         fi
         say "dispatched run $id of $wf is on $SHA"
+        DISPATCHED="$DISPATCHED$wf $id
+"
     done <<<"$DISPATCH_WFS"
 fi
 
@@ -327,9 +348,28 @@ while :; do
                 queued|in_progress|waiting|requested|pending) ;;
                 *)
                     if [ "$state $at" != "$(base_of "$name")" ]; then
-                        refuse "$name concluded $state on $SHA after the release ran it; nothing was tagged or pushed"
+                        refuse "$name concluded $state on $SHA while the release waited; nothing was tagged or pushed"
                     fi ;;
             esac
+        elif [ "$kind" = none ]; then
+            # Still missing: once the run dispatched for it has finished, the
+            # check will never arrive (the line names the wrong workflow, or a
+            # job condition skips it on a dispatch).
+            wf=$(wf_of "$name")
+            did=$(printf '%s' "$DISPATCHED" | awk -v w="$wf" '$1 == w { print $2; exit }')
+            if [ -n "$did" ]; then
+                if ! rs=$(gh api "repos/$REPO/actions/runs/$did" | jq -r '.status // empty'); then
+                    echo "required-checks-run: reading workflow run $did failed" >&2
+                    exit 3
+                fi
+                if [ "$rs" = completed ]; then
+                    refuse "the dispatched run $did of $wf finished without a $name check on $SHA; nothing was tagged or pushed"
+                fi
+            fi
+        elif [ "$kind" = status ]; then
+            # A commit status never stands in for a check run, and nothing the
+            # release started will replace it.
+            refuse "$name is a commit status ($state) on $SHA, not a check run; nothing was tagged or pushed"
         fi
         open="$open${open:+, }$name"
     done <<<"$RES"

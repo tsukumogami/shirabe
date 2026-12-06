@@ -34,10 +34,14 @@
 # dispatches anything. The release workflow calls it through
 # required-checks-run.sh, which does those things for a check the commit
 # lacks and then asks this gate again; this gate's last answer decides.
+# required-checks-run.sh parses the pass/missing/pending/failed lines above,
+# so a change to their wording must change it too (its tests run this gate).
 #
 # Usage: required-checks.sh <owner/repo> <full sha>
 #   The required names arrive on stdin, one per line, as a YAML block scalar
-#   gives them: surrounding spaces are trimmed and blank lines skipped.
+#   gives them: surrounding spaces are trimmed and blank lines skipped. Bare
+#   names only: required-checks-run.sh strips a caller's "test.yml: " prefix
+#   before it calls this gate, so a list with prefixes goes through it.
 #
 # Environment:
 #   SIGNOFF_READ   the reader; default scripts/signoff-read.sh of the

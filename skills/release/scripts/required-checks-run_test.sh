@@ -79,7 +79,11 @@ if [ "$method" = POST ]; then
 fi
 SHA_ARG=$(printf '%s\n' "$path" | sed -n 's|^repos/[^/]*/[^/]*/commits/\([0-9a-f]*\)/.*|\1|p')
 case "$path" in
-    */statuses*) echo '[]' ;;
+    */statuses*)
+        # The reader asks for statuses before check runs, so this read's
+        # phase is one past the reads counted so far.
+        sf="$FIX/$SHA_ARG.statuses.$(( $(cat "$FIX/reads" 2>/dev/null || echo 0) + 1 )).json"
+        if [ -f "$sf" ]; then cat "$sf"; else echo '[]'; fi ;;
     */check-runs*)
         if [ -n "$name" ]; then
             f=$(phase_file "$(cat "$FIX/reads" 2>/dev/null || echo 1)")
@@ -98,6 +102,11 @@ case "$path" in
         if [ -f "$FIX/posted" ] && [ -f "$FIX/runs.after.json" ]; then cat "$FIX/runs.after.json"
         elif [ -f "$FIX/runs.json" ]; then cat "$FIX/runs.json"
         else echo '{"workflow_runs":[]}'; fi ;;
+    */actions/runs/*)
+        id=${path##*/}
+        st=in_progress
+        [ -f "$FIX/run.$id.status" ] && st=$(cat "$FIX/run.$id.status")
+        jq -cn --arg s "$st" '{status: $s}' ;;
     *) echo "stub gh: unexpected call: $*" >&2; exit 9 ;;
 esac
 exit 0
@@ -209,7 +218,7 @@ new_case rerun-red
 check 1 lint completed failure "$OLD" 77
 check 3 lint completed failure "$NEW" 77
 MAX_WAIT=100000 run_it "lint"
-if [ "$RC" -eq 1 ] && out_has 'lint concluded failure on .* after the release ran it' \
+if [ "$RC" -eq 1 ] && out_has 'lint concluded failure on .* while the release waited' \
         && [ "$(reads)" -le 4 ]; then
     pass "a required check that fails again after its re-run refuses at once"
 else
@@ -243,6 +252,40 @@ if [ "$RC" -eq 0 ] && has_line "pass: Unit Tests" \
     pass "a missing check whose line names its workflow dispatches that workflow once and passes when green"
 else
     fail "dispatch: rc=$RC out=[$OUT] err=[$(cat "$FIX/stderr")] log=[$(cat "$FIX/gh.log")]"
+fi
+
+# The dispatched run finishes without the check (a job condition skips it on
+# a dispatch, or the line names the wrong workflow): refused once it ends.
+new_case dispatch-no-check
+runs runs.after.json 11 "$SHA"
+echo completed >"$FIX/run.11.status"
+MAX_WAIT=100000 run_it "test.yml: Unit Tests"
+if [ "$RC" -eq 1 ] && out_has 'dispatched run 11 of test.yml finished without a Unit Tests check' \
+        && [ "$(posts)" -eq 1 ]; then
+    pass "a dispatched run that finishes without the check refuses at once, not at the wait cap"
+else
+    fail "dispatch no check: rc=$RC out=[$OUT] err=[$(cat "$FIX/stderr")]"
+fi
+
+# A dry run reads and names what it would run, and starts nothing.
+new_case dry-run
+check 1 build completed success "$OLD" 70
+check 1 lint completed failure "$OLD" 77
+check 1 docs in_progress "" "$OLD" 78
+REQUIRED_CHECKS_READ_ONLY=1
+export REQUIRED_CHECKS_READ_ONLY
+run_it "build
+lint
+docs
+test.yml: Unit Tests"
+unset REQUIRED_CHECKS_READ_ONLY
+if [ "$RC" -eq 1 ] && out_has 'dry run: would wait for docs' \
+        && out_has 'dry run: would re-run the failed jobs behind lint' \
+        && out_has 'dry run: would dispatch test.yml on main' \
+        && [ "$(posts)" -eq 0 ] && ! grep -q -e 'actions/' -e 'git/ref' "$FIX/gh.log"; then
+    pass "a dry run names what it would wait for, re-run and dispatch, and starts nothing"
+else
+    fail "dry run: rc=$RC out=[$OUT] err=[$(cat "$FIX/stderr")] log=[$(cat "$FIX/gh.log")]"
 fi
 
 # Skipped (a path filter or a change-detection job skipped it) is run the same way.
@@ -356,6 +399,20 @@ if [ "$RC" -eq 1 ] && out_has 'build ended failure' && [ "$(posts)" -eq 0 ] && [
     pass "a check that ends red between the gate's read and the baseline refuses at once"
 else
     fail "pending red before baseline: rc=$RC reads=$(reads) out=[$OUT]"
+fi
+
+# A commit status that becomes a name's newest result during the wait can't
+# be replaced by anything the release started: it refuses at once.
+new_case pending-then-status
+check 1 build in_progress "" "$OLD"
+carry 1 2
+carry 1 3
+echo '[{"context":"build","state":"success","created_at":"2026-01-01T13:00:00Z","description":"posted","creator":{"login":"someone","type":"User"}}]' >"$FIX/$SHA.statuses.3.json"
+MAX_WAIT=100000 run_it "build"
+if [ "$RC" -eq 1 ] && out_has 'build is a commit status (success)' && [ "$(posts)" -eq 0 ]; then
+    pass "a commit status that becomes a waited check's newest result refuses at once"
+else
+    fail "pending then status: rc=$RC reads=$(reads) out=[$OUT] err=[$(cat "$FIX/stderr")]"
 fi
 
 new_case timeout
