@@ -721,7 +721,56 @@ Then, from `skills/coordinate/scripts`, run `compute` twice on each new fixture 
 
 ### Step 7: A maintainer on another machine can read a lineage
 
-A reference page under skills/coordinate/references/ holds, beside the field table, the backend queries for a lineage's day, one cut's breakdown, read-in by part per role, and the before-and-after comparison that shows one changed read moving only its own source.
+**Goal**: A reference page, `skills/coordinate/references/cut-records.md`, lets a maintainer on any machine read a lineage's cut records. It holds the DESIGN's field table and four queries: a lineage's day, one cut's breakdown, read-in by part per role, and the before-and-after comparison that shows one changed read moving only its own source. A test runs every query on the cut fixtures' records, so a query that misreads the record's shape fails the build.
+
+Each query appears in two forms that name the same fields:
+
+- **The backend form**: a log search filter on `@cut.lineage` (or `@cut.id`) and a SQL query over the matching events in the backend's log analytics, written in the same way as the query in `docs/guides/offload-live-canary.md`.
+- **The record form**: a jq program over records as the capture sends them, one flat JSON object per line (the shape of every `expected.ndjson`). It runs on any machine, on records exported from the backend or on the fixtures. The page gives one jq line that turns an exported event's nested `cut` attributes back into that flat shape.
+
+The record form is the one the test runs. Nothing can run the backend form yet: no released shirabe sends a cut, so the backend holds no records to run it against. The test does check that both forms of each query name the same set of `cut.*` fields, and that every field they name is in `scripts/emit-event.sh`'s `coordinator-cut` table. A wrong field name or a form that drifts from the other fails the build either way. The page says the backend form hasn't been run against live records yet. Once a released shirabe sends cuts, the first maintainer to run each query updates that line.
+
+Every query keeps one record per `cut.id`. Step 6 leaves one residual risk: a kill during a send can send a cut twice, and the two records carry one `cut.id`.
+
+Amended from the DESIGN: five of the DESIGN's fields aren't sent yet. `compute` doesn't write `cut.role`, or the interval timing fields `cut.started_at`, `cut.wall_s`, `cut.ticks` and `cut.turns`. Each is in the sender's table, but no step computes it. The read-in query still groups by `cut.role`, so records without it fall under the group `none`. The lineage's day lists timing from `cut.at` alone: the interval between consecutive cuts, and the median of those intervals. The page's field table marks the five fields "not sent yet", and the queries don't read the four timing fields. Adding them means changing `cut-capture.sh` and `cut-breakdown.jq`, which is outside this step: #2556 tracks `cut.role` and #2593 the four timing fields.
+
+This step changes nothing that runs. No coordinator loads the page: its row in `reference-files.tsv` says so, and that file needs a row for every reference.
+
+**Acceptance Criteria**:
+
+- [ ] `skills/coordinate/references/cut-records.md` exists, with the DESIGN's field table (every field `scripts/emit-event.sh` accepts for scope `coordinator-cut`, kind `cut`, each with its shape and meaning). The five fields no step computes are marked "not sent yet", citing #2556 and #2593.
+- [ ] The page holds four queries, each with a backend form (a search filter plus SQL) and a record form (jq over one record per line):
+  - **A lineage's day**: for one `cut.lineage` and a time window, one row per cut in `cut.at` order with its id, session, cause, form, capture, `cut.at`, the seconds since the previous cut, `cut.context_before`, `cut.context_after` (absent shows as null), `cut.breakdown` and `cut.idle_share_ppm`. Then the count of cuts by cause and the median minutes between consecutive cuts. Then each class's tokens at each cut beside the previous cut's.
+  - **One cut's breakdown**: for one `cut.id`, each class with its tokens and its share of `cut.context_before`, a check that the classes and `cut.class.unattributed` sum to `cut.context_before`, the `read-in` parts, and the items in rank order with class, label and tokens.
+  - **Read-in by part per role**: over a time window, for each record that carries `cut.readin_total`, the median of `cut.readin_total` and of each `cut.readin_end.*` part, grouped by `cut.role` (`none` when absent), with the record count per group.
+  - **Before and after**: for two cut ids, one before a change and one after, each class's tokens in both, the difference, and the difference as a share of the before figure, plus the same for `cut.context_before`.
+- [ ] Every query keeps one record per `cut.id`.
+- [ ] Each form carries a machine-readable name, one HTML comment `<!-- cut-query: <name> <form> -->` on the line above its fence, where the name is one of `lineage-day`, `cut-breakdown`, `readin-by-role` or `before-after`, and the form is `sql` or `jq`. The flattening line carries `<!-- cut-query: flatten jq -->`.
+- [ ] `skills/coordinate/scripts/cut-records_test.sh` reads the page and, for each query:
+  - fails when either form is missing, or when the two forms name different sets of `cut.*` fields;
+  - fails when a named field isn't in `ee_shape_cut`'s table (it sources `scripts/emit-event.sh` and asks `ee_shape coordinator-cut <field>`);
+  - runs the record form on the records below and compares its output byte for byte with the expected output.
+- [ ] Record-form checks on the fixtures' records:
+  - `lineage-day` on `crash-reap/expected.ndjson` with each line repeated twice (a duplicate sent) prints three cuts, `:1`, `:2` and `:3`, with causes `compaction`, `compaction` and `crash`, gaps null, 6 and 3 seconds, counts `compaction` 2 and `crash` 1, and median minutes 0.075. Its class rows show `:2` and `:3` beside `:1` and `:2`.
+  - `cut-breakdown` on `compaction/expected.ndjson`'s `:1` prints classes summing to 26400 with the sum check true, and its four items in rank order.
+  - `readin-by-role` over every fixture's records prints one group, `none`, whose count is the number of distinct `cut.id`s that carry `cut.readin_total`, with medians equal to a hand computation over those records. The test computes that figure from the fixtures and doesn't hard-code it.
+  - `before-after` with `compaction/expected.ndjson`'s `:2` as before and `compaction-one-read/expected.ndjson`'s `:2` as after prints `pr_and_doc_read` 4320 to 10320 (+6000) and `context_before` 20000 to 26000 (+6000), and a difference of 0 for every other class.
+  - `flatten` on a nested copy of `compaction/expected.ndjson` (each dotted key split into nested objects under an exported event's `attributes`) prints the original lines.
+- [ ] `skills/coordinate/references/reference-files.tsv` has a row for the page with `when` "never: a maintainer reads it off the host", and `scripts/rule-files_test.sh` passes.
+- [ ] `skills/coordinate/check-skill.tsv` has a `cost` row for the new suite.
+- [ ] The page names no host, account, instance or person, and its queries name only `cut.*` fields and the backend's standard columns.
+
+**Check**: From the repository root:
+
+```bash
+bash skills/coordinate/scripts/cut-records_test.sh
+bash skills/coordinate/scripts/rule-files_test.sh
+scripts/check-skill.sh --changed coordinate
+```
+
+**Dependencies**: Step 5
+
+**Files**: `skills/coordinate/references/cut-records.md` (new), `skills/coordinate/scripts/cut-records_test.sh` (new), `skills/coordinate/references/reference-files.tsv`, `skills/coordinate/check-skill.tsv`
 
 ## Implementation Sequence
 
