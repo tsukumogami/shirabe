@@ -801,19 +801,29 @@ exec_dir_of() { head -n 1 "$(koto session dir "$1")/koto-$1.state.jsonl" | jq -r
 reap_as() {
     (cd "$WD" && NIWA_SESSION_ID=$1 NIWA_INSTANCE_PATH=$2 bash "$HERE/cut-capture.sh" reap >"$T/reap.out" 2>&1)
 }
-# settle <max> <command...>: <command> again until a run of it sends nothing
-# new, at most <max> times, its last status in SETTLE_RC. A pass on a slow
-# host may stop after its first cut, so a case asserting what a capture
-# sends in all asserts it after settle, which holds at any speed.
+# settle <max> [--out <file>] <command...>: <command> again until a run of it
+# sends nothing new, at most <max> times. SETTLE_RC is the first nonzero
+# status of any run, else 0, and with --out each run's <file> is appended to
+# <file>.all, so a case checks every pass's status and output, not only the
+# last one's. A pass on a slow host may stop after its first cut, so a case
+# asserting what a capture sends in all asserts it after settle, which holds
+# at any speed.
 settle() {
-    local max=$1 i=0 before
+    local max=$1 i=0 before rc out=
     shift
+    if [ "$1" = --out ]; then
+        out=$2
+        shift 2
+        : >"$out.all"
+    fi
     SETTLE_RC=0
     while [ "$i" -lt "$max" ]; do
         i=$((i + 1))
         before=$(sent_count)
         "$@"
-        SETTLE_RC=$?
+        rc=$?
+        [ "$SETTLE_RC" -ne 0 ] || SETTLE_RC=$rc
+        [ -z "$out" ] || cat "$out" >>"$out.all" 2>/dev/null
         [ "$(sent_count)" -gt "$before" ] || return 0
     done
 }
@@ -851,9 +861,9 @@ if dead_open cut-reap "$P_ID" "$P_ID:1 1795946403"$'\n'; then
     A_LINE=$(hdr_of "$A")
     EX=$(exec_dir_of "$A")
     INST=${EX%/*}
-    settle 3 reap_as "$P_ID" "$INST"
-    eq "13: reap exits 0" 0 "$SETTLE_RC"
-    eq "13: reap prints nothing" "" "$(cat "$T/reap.out")"
+    settle 3 --out "$T/reap.out" reap_as "$P_ID" "$INST"
+    eq "13: every reap exits 0" 0 "$SETTLE_RC"
+    eq "13: no reap prints anything" "" "$(cat "$T/reap.out.all")"
     eq "13: the reaps send P:2 and the crash P:3, in order" "$P_ID:2 $P_ID:3" "$(sent_ids)"
     eq "13: P:2 is crash-reap's second record" "$(fx_line "$FXR" 2)" "$(sent_by_id "$P_ID:2" | jq -c -S 'del(."cut.lineage")')"
     eq "13: P:3 is crash-reap's crash" "$(fx_line "$FXR" 3)" "$(sent_by_id "$P_ID:3" | jq -c -S 'del(."cut.lineage")')"
@@ -1024,8 +1034,8 @@ if dead_open cut-stale-b "$Q_ID" && B=$S && dead_open cut-stale-c "$F_ID"; then
     : >"$WD/workspace-context.md"
     # stale_pass: one gate pass with the stale check due.
     stale_pass() { stale_back "$C"; gate_from "$WD" "$F_ID" "$C"; }
-    settle 4 stale_pass
-    eq "17: the gate exits 0 and prints nothing" "0 " "$SETTLE_RC $(cat "$T/gate.out")"
+    settle 4 --out "$T/gate.out" stale_pass
+    eq "17: every gate pass exits 0 and prints nothing" "0 " "$SETTLE_RC $(cat "$T/gate.out.all")"
     eq "17: the passes send B's Q:1, Q:2 and the crash Q:3, in order" "$Q_ID:1 $Q_ID:2 $Q_ID:3" "$(sent_ids)"
     eq "17: each under capture stale, Q:3 a crash" "stale stale stale crash" \
         "$(for i in 1 2 3; do sent_by_id "$Q_ID:$i" | jq -r '."cut.capture"'; done | tr '\n' ' ' | sed 's/ $//') $(sent_by_id "$Q_ID:3" | jq -r '."cut.cause"')"
