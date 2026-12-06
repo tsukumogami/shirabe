@@ -1045,7 +1045,9 @@ gate reads the same way: `/shirabe:release`'s `release.yml` refuses a release
 unless each check its caller names in `required-checks` has a green check
 run as its newest result on the release commit, read through this script by
 `skills/release/scripts/required-checks.sh`. There a local sign-off status
-doesn't count: only a check run passes.
+doesn't count: only a check run passes. A check the commit lacks is run by
+the release itself (`skills/release/scripts/required-checks-run.sh`), and
+its result counts only when it records on the release commit.
 
 ## Seeing a change verified once
 

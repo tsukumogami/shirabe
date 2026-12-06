@@ -22,6 +22,10 @@ scripts/release-koto-reader_test.sh
 # stubbed gh behind the real scripts/signoff-read.sh; its repo-file cases
 # skip without mikefarah yq and python3. Needs only bash and jq.
 skills/release/scripts/required-checks_test.sh
+# The release's run of the required checks its commit lacks (re-runs,
+# dispatches, the wait), through the real gate and reader behind a stubbed
+# gh. Needs only bash and jq.
+skills/release/scripts/required-checks-run_test.sh
 # The release check that runs the macOS floor on the release commit,
 # against a stubbed gh and a throwaway git origin. It runs the real
 # scripts/macos-floor-verdict.sh behind the stub, which is what covers

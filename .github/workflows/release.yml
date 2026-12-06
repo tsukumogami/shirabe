@@ -21,7 +21,7 @@ on:
         type: string
         default: ''
       required-checks:
-        description: 'Check names that must be green on the release commit, one per line. Empty skips the check'
+        description: 'Check names that must be green on the release commit, one per line, optionally as "<workflow file>: <name>" so a missing one can be dispatched. Empty skips the check'
         required: false
         type: string
         default: ''
@@ -68,7 +68,7 @@ on:
         type: string
         default: ''
       required-checks:
-        description: 'Check names that must be green on the release commit, one per line. Empty skips the check'
+        description: 'Check names that must be green on the release commit, one per line, optionally as "<workflow file>: <name>" so a missing one can be dispatched. Empty skips the check'
         required: false
         type: string
         default: ''
@@ -269,22 +269,31 @@ jobs:
 
       # The release commit's required checks must be green before anything
       # is stamped, tagged or pushed, in dry-run too. Results already recorded
-      # on the commit are reused: this step only reads them, never re-runs or
-      # dispatches a check, and never waits on one still running. For each
-      # name it takes the newest result on exactly the release commit, across
-      # every event (push, schedule, dispatch), so an older green run never
-      # hides a newer red one; a check that is missing, pending, or concluded
-      # anything but success refuses the release and is named.
-      # The gate and the shared reader are shirabe's own scripts, fetched at
-      # this workflow's commit into RUNNER_TEMP rather than checked out, so
-      # nothing lands in the work tree the version commit adds with git add -A.
-      # github.token reads them and the commit's check runs and statuses
-      # (checks: read and statuses: read, which a read-all default token has).
+      # on the commit are reused: when every one is green this step only
+      # reads them, and runs and waits on nothing. For each name it takes the
+      # newest result on exactly the release commit, across every event
+      # (push, schedule, dispatch), so an older green run never hides a newer
+      # red one. The release then runs only what the commit lacks
+      # (skills/release/scripts/required-checks-run.sh): it waits for a check
+      # still running, re-runs the failed jobs of a check that failed, and
+      # dispatches the workflow of a check that is missing or skipped, when
+      # the list line names it ("test.yml: Unit Tests") and ref is still at
+      # the release commit. A run that records on another commit never
+      # counts. A check it can't run, or one that fails again, refuses the
+      # release and is named.
+      # The gate, the runner and the shared reader are shirabe's own scripts,
+      # fetched at this workflow's commit into RUNNER_TEMP rather than checked
+      # out, so nothing lands in the work tree the version commit adds with
+      # git add -A. github.token reads the commit's check runs and statuses
+      # (checks: read and statuses: read, which a read-all default token has)
+      # and, to re-run or dispatch, needs actions: write from the caller;
+      # without it a check the commit lacks refuses the release, as before.
       - name: Check required checks on the release commit
         env:
           GH_TOKEN: ${{ github.token }}
           REQUIRED: ${{ inputs.required-checks }}
           COMMIT: ${{ steps.resolve.outputs.commit }}
+          REF: ${{ inputs.ref }}
           GATE_REPO: ${{ job.workflow_repository }}
           GATE_SHA: ${{ job.workflow_sha }}
         run: |
@@ -295,7 +304,7 @@ jobs:
           set -o pipefail
           GATE_DIR="$RUNNER_TEMP/release-gate"
           mkdir -p "$GATE_DIR"
-          for f in skills/release/scripts/required-checks.sh scripts/signoff-read.sh; do
+          for f in skills/release/scripts/required-checks.sh skills/release/scripts/required-checks-run.sh scripts/signoff-read.sh; do
             if ! gh api -H "Accept: application/vnd.github.raw" \
                 "repos/$GATE_REPO/contents/$f?ref=$GATE_SHA" >"$GATE_DIR/$(basename "$f")"; then
               echo "::error::Could not fetch $f from $GATE_REPO at $GATE_SHA; nothing was tagged or pushed"
@@ -305,12 +314,16 @@ jobs:
           RC=0
           printf '%s\n' "$REQUIRED" \
             | SIGNOFF_READ="$GATE_DIR/signoff-read.sh" \
-              bash "$GATE_DIR/required-checks.sh" "$GITHUB_REPOSITORY" "$COMMIT" \
+              REQUIRED_CHECKS_GATE="$GATE_DIR/required-checks.sh" \
+              bash "$GATE_DIR/required-checks-run.sh" "$GITHUB_REPOSITORY" "$COMMIT" "$REF" \
             | tee "$GATE_DIR/out" || RC=$?
           if [ "$RC" -ne 0 ]; then
+            # Each read's refusals, and the runner's own lines: what it ran
+            # and why it stopped.
             while IFS= read -r LINE; do
               case "$LINE" in
                 missing:*|pending:*|failed:*) echo "::error::Required check $LINE" ;;
+                "required-checks-run: "*) echo "::error::${LINE#required-checks-run: }" ;;
               esac
             done <"$GATE_DIR/out"
             if [ "$RC" -eq 1 ]; then

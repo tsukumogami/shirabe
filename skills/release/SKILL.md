@@ -600,16 +600,25 @@ to the reusable `release.yml` (one check name per line) makes the release
 refuse unless every named check is green on the exact release commit. The
 step runs once the commit resolves and before the version is stamped, in a
 dry run too. It reads each name's newest result on that commit through
-`scripts/signoff-read.sh`, via `skills/release/scripts/required-checks.sh`,
-and re-runs nothing: a check that already passed on the commit is reused as
-it stands. A check passes only when its newest result is a check run that
-concluded `success`. Missing, pending, failed, or a commit status in place of
-a check run refuses, and the run's error lines name each check that refused.
-A result recorded on another commit never counts. With no `required-checks`
-the step warns and skips, so a caller that hasn't added the list yet releases
-as before. List only checks that run on the release commit itself: on a
-squash-merge commit that means push, schedule and dispatch jobs, never a pull
-request's own checks.
+`scripts/signoff-read.sh`, via `skills/release/scripts/required-checks.sh`.
+A check that already passed on the commit is reused as it stands, and when
+every one has, the release runs and waits on nothing. A check passes only
+when its newest result is a check run that concluded `success`. The release
+then runs only what the commit lacks, through
+`skills/release/scripts/required-checks-run.sh`: it waits for a check still
+running, re-runs the failed jobs of a check that failed, and dispatches the
+workflow of a check that is missing or skipped when its line names the
+workflow (`test.yml: Unit Tests`) and `ref` is still at the release commit.
+That needs `actions: write` from the caller, and a `workflow_dispatch`
+trigger on a workflow it dispatches. A commit status in place of a check run,
+a missing check whose line names no workflow, a check that fails again, a
+dispatched run that records on another commit (`ref` moved), or a wait past
+three hours refuses, and the run's error lines name each check and the
+reason. A result recorded on another commit never counts. With no
+`required-checks` the step warns and skips, so a caller that hasn't added the
+list yet releases as before. List only checks that run on the release commit
+itself: on a squash-merge commit that means push, schedule and dispatch jobs,
+never a pull request's own checks.
 
 Once the dispatch succeeds, record it, so Phase 7 knows this run dispatched
 this version and nothing else can start its installs:
@@ -775,7 +784,7 @@ When `--dry-run` is passed:
 | 4 | Draft creation fails | Check `gh auth status`; the notes are still in `work/notes.md`. Close the session `abandoned` and run again |
 | 5 | The workspace gate refuses the workflow dispatch | The run stopped, closed its session `abandoned`, and printed the gate's reason. The draft stands; a person dispatches the workflow, never through the REST endpoint as a way around the gate |
 | 5 | Dispatch fails | Check workflow exists and permissions |
-| 6 | Workflow fails at "Check required checks on the release commit" | A required check isn't green on the release commit; the error lines name each one as `missing`, `pending` or `failed`. Wait for a pending check, re-run a failed one on that commit, or, for a missing job a declared release check puts on the commit (shirabe's macOS floor), run that check again. Then dispatch again. The draft stands and no version commit was made |
+| 6 | Workflow fails at "Check required checks on the release commit" | A required check isn't green on the release commit and the release couldn't supply it; the error lines name each check and why: one that can't be run (a commit status, or missing with no workflow on its line), a token without `actions: write`, a check that failed again after the release ran it, `ref` moved off the release commit, or a wait past three hours. Fix that cause (a failed check is a real failure once it fails twice), then dispatch again. The draft stands and no version commit was made |
 | 6 | Workflow fails | `gh run view <id> --log-failed` |
 | 6 | Timeout | Check URL printed at timeout |
 | 7 | `plan` prints `published=no reason=wait-ran-out` | The release is still a draft after 30 minutes; a later workflow may still publish it. Once it is published, run each command it named from the repository root with `RELEASE_VERSION` set |
