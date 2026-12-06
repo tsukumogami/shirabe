@@ -392,6 +392,15 @@ gate_again() {
         [ "$(sent_count)" -gt "$before" ] || return 0
     done
 }
+retries_of() { key_of "$1" telemetry/cut-retries; }   # retries_of <session>
+# first_progress <label> <cut id> <session>: the pass just run sent <cut id>
+# first or counted a try for it on <session>'s retry record. A pass's first
+# compute always runs, so this holds at any speed, and it shows the pass ran
+# the capture before any repeat does.
+first_progress() {
+    { [ "$(sent_ids | cut -d' ' -f1)" = "$2" ] || [ "$(retries_of "$3")" = "$2 1" ]; } \
+        && ok "$1" || bad "$1" "sent [$(sent_ids)]; retries [$(retries_of "$3")]"
+}
 sent_ids() { # the received cuts' ids, in order
     local n=1 c ids=
     c=$(sent_count)
@@ -475,6 +484,7 @@ if needs_takeover "5: a handover sent at the successor's reconcile_pass"; then
             eq "5: B's record/meta.sessions is [P, S]" "[\"$P_ID\",\"$S_ID\"]" "$(meta_of "$B" '.sessions')"
             eq "5: B ticks through reconcile_pass to reconcile" reconcile "$(settle)"
             from_to reconcile_pass reconcile && ok "5: reconcile_pass took its reconcile transition" || bad "5: reconcile_pass took its reconcile transition"
+            first_progress "5: reconcile_pass's own gate sends P:2 or counts a try for it" "$P_ID:2" "$B"
             gate_again 3 "$T/again5.out" "$S_ID" "$B" --capture takeover
             eq "5: the takeover's passes send P:2 and P:3, once each" "$P_ID:2 $P_ID:3" "$(sent_ids)"
             eq "5: P:2 is the fixture's second record" "$(fx_line "$FXH" 2)" "$(sent_by_id "$P_ID:2" | jq -c -S 'del(."cut.lineage")')"
@@ -570,6 +580,7 @@ if [ "$R7" = reconcile ]; then
     export CLAUDE_CODE_SESSION_ID=$P_ID
     eq "7: reconcile goes on to pick" pick "$(at --with-data '{"reconciled":"reported"}')"
     eq "7: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
+    first_progress "7: the loop's own gate sends P:1 or counts a try for it" "$P_ID:1" "$S"
     gate_again 3 "$T/again7.out" "$P_ID" "$S"
     eq "7: the loop's passes send P:1 and P:2" "$P_ID:1 $P_ID:2" "$(sent_ids)"
     eq "7: end goes to rotation_end" rotation_end "$(at --with-data '{"event":"end"}')"
@@ -696,6 +707,7 @@ if needs_takeover "10: a takeover whose successor's transcript isn't there yet";
             eq "10: still nothing sent" 0 "$(sent_count)"
             cp "$FXH/after.jsonl" "$HOME/.claude/projects/$S_ID.jsonl"
             eq "10: moved goes back through reconcile_pass to reconcile" reconcile "$(settle --with-data '{"event":"moved"}')"
+            first_progress "10: reconcile_pass's own gate sends P:2 or counts a try for it" "$P_ID:2" "$B"
             gate_again 3 "$T/again10.out" "$S_ID" "$B" --capture takeover
             eq "10: the later passes send P:2 and P:3, once each" "$P_ID:2 $P_ID:3" "$(sent_ids)"
             eq "10: exactly one handover record, P:3 to S" "1 $P_ID:3 $S_ID" "$(handovers)"
@@ -991,8 +1003,11 @@ if dead_open cut-reap-record "$P_ID" "$P_ID:1 1795946403"$'\n'; then
     eq "16: a record refused for its reap key sends nothing" 0 "$(sent_count)"
     record_as "$T/record-q" "$Q_ID" r_dispatch_16
     eq "16: a record for a session with no run sends nothing" 0 "$(sent_count)"
+    record_as "$T/record-p" "$P_ID" r_dispatch_16
+    cp "$T/record-p" "$T/record-p1"
+    first_progress "16: the first record's reap sends P:2 or counts a try for it" "$P_ID:2" "$A"
     settle 3 record_as "$T/record-p" "$P_ID" r_dispatch_16
-    eq "16: record's output and exit code are what they are with no run to reap" "$(cat "$T/record-q")" "$(cat "$T/record-p")"
+    eq "16: the first record's output and exit code are what they are with no run to reap" "$(cat "$T/record-q")" "$(cat "$T/record-p1")"
     eq "16: the records' reaps send case 13's records, P:2 and the crash P:3" "$P_ID:2 $P_ID:3" "$(sent_ids)"
     eq "16: P:3 is crash-reap's crash" "$(fx_line "$FXR" 3)" "$(sent_by_id "$P_ID:3" | jq -c -S 'del(."cut.lineage")')"
     [ ! -e "$T/state16" ] && ok "16: record makes no removals directory" || bad "16: record makes no removals directory"
@@ -1187,7 +1202,6 @@ pids_detail() {
     [ -s "$1/pids" ] || { printf 'never started (no pid recorded)'; return 0; }
     printf 'at the check: %s' "$(tr '\n' ';' <"$1/seen" 2>/dev/null)"
 }
-retries_of() { key_of "$1" telemetry/cut-retries; }   # retries_of <session>
 FIRST='"base":0,'                                      # the window of a session's first cut
 
 echo "== 20. a 100 MB transcript: each pass ends in time and every cut is sent once =="
