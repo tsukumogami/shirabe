@@ -17,6 +17,8 @@
 #   a message file: --subject and --body-file for squash and
 #   merge, ignored for rebase; a malformed file refused         (message cases)
 #   a failing merge call is not retried                         (row 18)
+#   a dispatched session merges only holding merge-pr; one
+#   outside niwa dispatch merges as before                      (grant cases)
 #   merge-called is never read as merged                        (end to end)
 #   no merge call carries --admin, --auto, or --delete-branch
 #   `gh pr merge` appears on exactly one non-comment line in the repository
@@ -497,6 +499,112 @@ if GIT_CEILING_DIRECTORIES="$WORK" merge_sites "$WORK/not-a-repo" "$WORK/fix-sit
     fail "merge_sites read a directory that is not a repository"
 else
     pass "merge_sites fails where git can't list files"
+fi
+
+# ---------------------------------------------------------------------------
+# The session's grant: a dispatched session merges only holding merge-pr
+# ---------------------------------------------------------------------------
+#
+# A stub niwa on PATH answers `niwa authority check` from $CASE/niwa.out and
+# logs its arguments. PATH otherwise holds only the gh stub, jq, bash and the
+# system directories, so the host's own niwa is never found, and NIWA_BIN is
+# dropped from the environment.
+
+GTOOLS="$WORK/grant-tools"
+NIWA_STUB="$WORK/niwa-stub"
+mkdir -p "$GTOOLS" "$NIWA_STUB"
+ln -s "$(command -v jq)" "$GTOOLS/jq"
+ln -s "$(command -v bash)" "$GTOOLS/bash"
+cat > "$NIWA_STUB/niwa" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$GH_FIX/niwa.calls"
+[ -f "$GH_FIX/niwa.out" ] && cat "$GH_FIX/niwa.out"
+rc=0
+[ -f "$GH_FIX/niwa.rc" ] && rc=$(cat "$GH_FIX/niwa.rc")
+exit "$rc"
+STUB
+chmod +x "$NIWA_STUB/niwa"
+SID=5b1e0c9a-2d7f-4e3a-9c41-7a0e8f6d2b13
+
+# niwa_answer <grant json array> -- a bound answer at level autonomous whose
+# merge-pr point the session settles.
+niwa_answer() {
+    jq -n --argjson g "$1" --arg sid "$SID" '{
+        schema: "niwa.authority.check/v1", state: "bound", binding: "mapping",
+        dispatch_id: "3c803591-4c01-486f-a927-f96ec399d6a7",
+        session: {session_id: $sid, instance: "ws+worker"},
+        grant: $g, level: "autonomous", level_source: "workspace",
+        grant_ceiling_source: "workspace",
+        points: [{point: "merge-pr", decider: "session", author_exclusion: "off", source: "workspace"}]
+    }' > "$CASE/niwa.out"
+}
+
+# run_grant <dispatch mode, or "" for none> <with-niwa|no-niwa> [args...]
+run_grant() {
+    local mode="$1" which="$2" p="$BIN:$GTOOLS:/usr/bin:/bin"
+    shift 2
+    [ "$which" = with-niwa ] && p="$NIWA_STUB:$p"
+    if [ -n "$mode" ]; then
+        OUT=$(env -u NIWA_BIN GH_FIX="$CASE" CLAUDE_CODE_SESSION_ID="$SID" NIWA_DISPATCH_MODE="$mode" \
+            PATH="$p" bash "$EXEC" "$@" </dev/null 2>"$CASE/stderr")
+    else
+        OUT=$(env -u NIWA_BIN -u NIWA_DISPATCH_MODE GH_FIX="$CASE" CLAUDE_CODE_SESSION_ID="$SID" \
+            PATH="$p" bash "$EXEC" "$@" </dev/null 2>"$CASE/stderr")
+    fi
+    RC=$?
+    ERR=$(cat "$CASE/stderr")
+}
+
+new_case grant-none
+niwa_answer '[]'
+run_grant auto with-niwa o/r 7 "$HEAD"
+if [ "$RC" -eq 0 ] && [ "$OUT" = "merge-refused:grant:merge-pr" ] && [ "$(merge_calls)" -eq 0 ] \
+    && grep -q 'merge-pr' <<<"$ERR" && grep -qi 'coordinator' <<<"$ERR"; then
+    pass "grant: a dispatched session holding no grant is refused, naming merge-pr and its coordinator"
+else
+    fail "grant: a grant-none session can merge through merge-exec.sh: got [$OUT] exit $RC, merge calls $(merge_calls); stderr: $ERR"
+fi
+if [ -s "$CASE/niwa.calls" ] && grep -q -- "--session $SID" "$CASE/niwa.calls" \
+    && grep -q -- '--point merge-pr' "$CASE/niwa.calls"; then
+    pass "grant: niwa is asked about this session's merge-pr point"
+else
+    fail "grant: niwa was not asked about the session's merge-pr point: [$(cat "$CASE/niwa.calls" 2>/dev/null)]"
+fi
+
+new_case grant-held
+niwa_answer '[{"authority": "merge-pr", "sources": ["role:coordinator"]}]'
+run_grant auto with-niwa o/r 7 "$HEAD"
+if [ "$RC" -eq 0 ] && [ "$OUT" = "merge-called:squash:$HEAD" ] && [ "$(merge_calls)" -eq 1 ]; then
+    pass "grant: a dispatched session holding merge-pr merges"
+else
+    fail "grant: a session holding merge-pr did not merge: got [$OUT] exit $RC; stderr: $ERR"
+fi
+
+new_case grant-no-answer
+run_grant auto no-niwa o/r 7 "$HEAD"
+if [ "$RC" -eq 0 ] && [ "$OUT" = "merge-refused:grant:merge-pr" ] && [ "$(merge_calls)" -eq 0 ]; then
+    pass "grant: a dispatched session with no niwa answer is refused"
+else
+    fail "grant: a dispatched session with no readable grant merged: got [$OUT] exit $RC, merge calls $(merge_calls); stderr: $ERR"
+fi
+
+new_case grant-outside-niwa
+run_grant "" no-niwa o/r 7 "$HEAD"
+if [ "$RC" -eq 0 ] && [ "$OUT" = "merge-called:squash:$HEAD" ] && [ "$(merge_calls)" -eq 1 ]; then
+    pass "grant: a session outside niwa dispatch merges as before"
+else
+    fail "grant: a session outside niwa dispatch did not merge: got [$OUT] exit $RC; stderr: $ERR"
+fi
+
+new_case grant-person-in-instance
+jq -n --arg sid "$SID" '{schema: "niwa.authority.check/v1", state: "not-dispatched", reason: "no-mapping",
+    session: {session_id: $sid, instance: "ws+main"}, grant: [],
+    points: [{point: "merge-pr", decider: "person", author_exclusion: "on", source: "default"}]}' > "$CASE/niwa.out"
+run_grant "" with-niwa o/r 7 "$HEAD"
+if [ "$RC" -eq 0 ] && [ "$OUT" = "merge-called:squash:$HEAD" ] && [ "$(merge_calls)" -eq 1 ]; then
+    pass "grant: a person's session niwa answers not-dispatched for merges as before"
+else
+    fail "grant: a person's session in an instance did not merge: got [$OUT] exit $RC; stderr: $ERR"
 fi
 
 # ---------------------------------------------------------------------------
