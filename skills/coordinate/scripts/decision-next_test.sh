@@ -292,6 +292,33 @@ to pick; log_evidence "$S" pick '{"choice":"hold","rationale":"nothing to start"
 to decision_raise; to decision_next
 eq "after a later pick with another choice, a raise is judged by its stamp again" "unrecorded-raise" "$(word)"
 
+echo "== a park from pick named by a dispatch topic is judged on the unit parked (shirabe#2629) =="
+# topic_parked_run <pick-unit> <work-json>: as parked_run, with pick's facts
+# (coord/pick.json) listing Feature 2 and Feature 3, and pick naming the unit
+# it parks as <pick-unit>. The record writers take a decision row only for a
+# unit pick lists, so a pick that named a dispatch topic (ed2-freshness) can
+# only ever be parked under the unit's tag.
+topic_parked_run() {
+    build
+    put_record "$(record_json discipline ci | jq -c --argjson e "[$(E 5 escalated "$ESC")]" --argjson w "$2" \
+        '.decisions = {next: 20, entries: $e} | .work = $w')"
+    jq -nc '{scope: "discipline", units: [{unit: "Feature 2", title: "Freshness"}, {unit: "Feature 3", title: "Search"}]}' \
+        | koto context add "$S" coord/pick.json
+    to pick; log_evidence "$S" pick "$(jq -nc --arg u "$1" '{choice: "await_decision", unit: $u, rationale: "waits on a person"}')"
+    to decision_raise; to decision_next
+}
+topic_parked_run ed2-freshness "$(wrow "Feature 2" "decision 5")"
+eq "pick named a topic, the unit is parked under its tag: the raise is done" "clear" "$(word)"
+eq "  ... and it blocks neither pick nor dispatch" "none none" "$(owed pick) $(owed dispatch)"
+topic_parked_run ed2-freshness '[]'
+eq "pick named a topic and nothing is parked: the raise is still owed" "unrecorded-raise" "$(word)"
+topic_parked_run ed2-freshness "$(wrow "Feature 2" "decision 5" "2026-09-26T09:59Z")"
+eq "pick named a topic and the only row predates the pick: still owed" "unrecorded-raise" "$(word)"
+topic_parked_run "Feature 2" "$(wrow "Feature 3" "decision 5")"
+eq "pick named a unit it lists: another unit's row still doesn't park it" "unrecorded-raise" "$(word)"
+topic_parked_run "Feature 2" "$(wrow "Feature 2" "decision 5")"
+eq "pick named a unit it lists, and that unit is parked: done" "clear" "$(word)"
+
 echo "== routing: the koto calls don't grow with the entries (shirabe#1315) =="
 # The routing gets the sections it reads, each directly, and never lists
 # record/, which names every entry: the same run on a record with a few
