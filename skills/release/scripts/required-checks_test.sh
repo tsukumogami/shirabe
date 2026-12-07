@@ -11,9 +11,11 @@
 # The last cases read the repository's own files: the release workflow's gate
 # step and shirabe's caller, prepare-release.yml, every one of whose lines
 # must name its workflow and a job of that workflow, which must have a
-# workflow_dispatch trigger, with the macOS floor's jobs listed exactly. A renamed job or a floor suite folded away without updating the list
-# would refuse every release, so these cases fail on that change, and two of
-# them show it on copies of the workflows. They need mikefarah yq v4 and
+# workflow_dispatch trigger, with the macOS floor's jobs listed exactly. A
+# renamed job, a floor suite folded away, a lost dispatch trigger or a job
+# listed under the wrong file would refuse every release, so these cases fail
+# on that change, and four of them show it on copies of the workflows or the
+# list. They need mikefarah yq v4 and
 # python3, as scripts/check-macos-floor-setup.sh does, and are skipped without
 # them unless REQUIRED_CHECKS_REQUIRE_YQ is set, as the static-checks entry
 # sets it.
