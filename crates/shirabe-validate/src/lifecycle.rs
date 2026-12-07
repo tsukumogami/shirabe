@@ -809,6 +809,17 @@ struct Walk {
     errors: Vec<ValidationError>,
 }
 
+/// Whether a PLAN's `execution_mode` takes the multi-pr postures.
+///
+/// `coordinated` lands its work across several pull requests just as
+/// `multi-pr` does, so it follows the same posture and chain rules here, as
+/// it follows the same section-shape rule in
+/// `checks::plan_is_outline_shaped`. Every other mode, including an empty
+/// one, takes the single-pr shape.
+fn follows_multi_pr_rules(execution_mode: &str) -> bool {
+    matches!(execution_mode, "multi-pr" | "coordinated")
+}
+
 /// Infer the posture from the root doc's frontmatter.
 ///
 /// PLAN docs use a unified Draft -> Active -> Done -> DELETED
@@ -830,7 +841,8 @@ fn infer_posture_from(root: &IndexedDoc) -> Posture {
             _ => Posture::MultiPrInFlight,
         };
     }
-    // PLAN root. An issueless (outline-shaped) multi-pr PLAN is excluded
+    // PLAN root. `coordinated` takes the multi-pr postures too (see
+    // `follows_multi_pr_rules`). An issueless (outline-shaped) multi-pr PLAN is excluded
     // deliberately: it has no materialized issues for the multi-pr postures
     // to track, and like a single-pr PLAN it is authored at `Active` and
     // lands through the cascade, so it takes the single-pr shape below.
@@ -838,7 +850,7 @@ fn infer_posture_from(root: &IndexedDoc) -> Posture {
     // or `plan/v2`, a multi-pr posture instead (see
     // `pull_request_posture`); the chain-targeted run the cascade uses
     // keeps this shape, so the cascade still fires on it.
-    if root.execution_mode == "multi-pr" && !root.outline_shaped {
+    if follows_multi_pr_rules(&root.execution_mode) && !root.outline_shaped {
         return match root.status.as_str() {
             "Done" => Posture::MultiPrWorkCompleting,
             // Active or Draft both bucket to in-flight; the
@@ -969,7 +981,7 @@ type ObligationMap = BTreeMap<PathBuf, BTreeMap<PassingState, Imposers>>;
 /// chain at, or `None` for every other chain root.
 ///
 /// The whole-tree run is the pull-request gate. An outline-shaped PLAN in
-/// `multi-pr` mode -- a `plan/v2` step plan, or an issueless `plan/v1` PLAN
+/// `multi-pr` or `coordinated` mode -- a `plan/v2` step plan, or an issueless `plan/v1` PLAN
 /// -- lands each step or outline in its own pull request after its scoping
 /// PR merges, so that gate holds it to the multi-pr postures, as it does an
 /// issue-carrying PLAN, rather than to the single-pr at-merge row a ready
@@ -978,7 +990,10 @@ type ObligationMap = BTreeMap<PathBuf, BTreeMap<PassingState, Imposers>>;
 /// runs that mode at ready posture and relies on a present PLAN failing
 /// there to know it has work to do.
 fn pull_request_posture(root: &IndexedDoc) -> Option<Posture> {
-    if root.format != "Plan" || !root.outline_shaped || root.execution_mode != "multi-pr" {
+    if root.format != "Plan"
+        || !root.outline_shaped
+        || !follows_multi_pr_rules(&root.execution_mode)
+    {
         return None;
     }
     Some(match root.status.as_str() {
@@ -5688,5 +5703,179 @@ mod tests {
             ReviewPosture::Draft,
         );
         assert!(codes(&errors, "L10").is_empty(), "{:?}", errors);
+    }
+
+    // ---- coordinated PLANs follow the multi-pr rules ----
+
+    /// A chain whose PLAN is issue-carrying and at `status` in `mode`, with
+    /// its DESIGN at `Planned` and its BRIEF and PRD still `Accepted`: the
+    /// shape of a chain whose later pull requests have not landed.
+    fn in_flight_chain(status: &str, mode: &str) -> PathBuf {
+        build_tree(&[
+            (
+                "docs/briefs/BRIEF-foo.md",
+                &make_brief("Accepted", ""),
+                &body_for("BRIEF", "Accepted"),
+            ),
+            (
+                "docs/prds/PRD-foo.md",
+                &make_prd("Accepted", "docs/briefs/BRIEF-foo.md"),
+                &prd_body("Accepted"),
+            ),
+            (
+                "docs/designs/DESIGN-foo.md",
+                &make_design("Planned", "docs/prds/PRD-foo.md"),
+                &design_body("Planned"),
+            ),
+            (
+                "docs/plans/PLAN-foo.md",
+                &make_plan(status, mode, "docs/designs/DESIGN-foo.md"),
+                &plan_body(status),
+            ),
+        ])
+    }
+
+    #[test]
+    fn coordinated_in_flight_passes_in_both_modes() {
+        for mode in ["multi-pr", "coordinated"] {
+            let root = in_flight_chain("Active", mode);
+            for review in [ReviewPosture::Draft, ReviewPosture::Ready] {
+                let errors = run_lifecycle_check(&root, &Config::default(), review);
+                assert!(
+                    errors.is_empty(),
+                    "expected {mode} in-flight pass at {review:?}, got {errors:?}"
+                );
+            }
+        }
+        // The guard: a single-pr chain in the same state still owes the
+        // at-merge states on a ready PR.
+        let single = in_flight_chain("Active", "single-pr");
+        let errors = run_lifecycle_check(&single, &Config::default(), ReviewPosture::Ready);
+        assert!(
+            codes(&errors, "L01")
+                .iter()
+                .any(|e| e.message.contains("single-pr at-merge")),
+            "a single-pr chain at ready still owes the at-merge states; got {errors:?}"
+        );
+    }
+
+    #[test]
+    fn present_draft_coordinated_plan_fails() {
+        let root = in_flight_chain("Draft", "coordinated");
+        let errors = run_lifecycle_check(&root, &Config::default(), ReviewPosture::Draft);
+        assert!(
+            codes(&errors, "L01")
+                .iter()
+                .any(|e| e.file.contains("PLAN-foo.md") && e.message.contains("multi-pr in-flight")),
+            "expected L01 on a Draft coordinated PLAN at multi-pr in-flight, got {errors:?}"
+        );
+    }
+
+    #[test]
+    fn coordinated_work_completing_fails_in_both_modes() {
+        let root = build_tree(&[
+            (
+                "docs/briefs/BRIEF-foo.md",
+                &make_brief("Done", ""),
+                &body_for("BRIEF", "Done"),
+            ),
+            (
+                "docs/prds/PRD-foo.md",
+                &make_prd("Done", "docs/briefs/BRIEF-foo.md"),
+                &prd_body("Done"),
+            ),
+            (
+                "docs/designs/DESIGN-foo.md",
+                &make_design("Planned", "docs/prds/PRD-foo.md"),
+                &design_body("Planned"),
+            ),
+            (
+                "docs/plans/PLAN-foo.md",
+                &make_plan("Done", "coordinated", "docs/designs/DESIGN-foo.md"),
+                &plan_body("Done"),
+            ),
+        ]);
+        for review in [ReviewPosture::Draft, ReviewPosture::Ready] {
+            let errors = run_lifecycle_check(&root, &Config::default(), review);
+            let l01 = codes(&errors, "L01");
+            assert!(
+                l01.iter().any(|e| e.file.contains("PLAN-foo.md")
+                    && e.message.contains("multi-pr work-completing")),
+                "expected L01 deleting a Done coordinated PLAN at {review:?}, got {errors:?}"
+            );
+            assert!(
+                l01.iter().any(|e| e.file.contains("DESIGN-foo.md")),
+                "expected L01 on the DESIGN still at Planned at {review:?}, got {errors:?}"
+            );
+        }
+    }
+
+    /// An issueless `coordinated` PLAN (`tracking_level: none`) carrying
+    /// unticked outline criteria, under a DESIGN at `Planned`.
+    fn issueless_coordinated_tree(status: &str) -> PathBuf {
+        let mut fm = make_plan(status, "coordinated", "docs/designs/DESIGN-foo.md");
+        fm.push_str("tracking_level: none\n");
+        build_tree(&[
+            (
+                "docs/designs/DESIGN-foo.md",
+                &make_design("Planned", ""),
+                &design_body("Planned"),
+            ),
+            (
+                "docs/plans/PLAN-foo.md",
+                &fm,
+                &single_pr_plan_body("- [ ] alpha\n"),
+            ),
+        ])
+    }
+
+    /// An outline-shaped coordinated PLAN takes the multi-pr in-flight
+    /// posture in the whole-tree run, as an outline-shaped multi-pr PLAN
+    /// does: a ready PR that lands one of its groups is not held to the
+    /// single-pr at-merge states, and the criteria of groups not yet built
+    /// are not findings.
+    #[test]
+    fn issueless_coordinated_plan_is_in_flight_at_ready() {
+        let root = issueless_coordinated_tree("Active");
+        let errors = run_lifecycle_check(&root, &Config::default(), ReviewPosture::Ready);
+        assert!(
+            errors.is_empty(),
+            "expected a clean ready run; got {errors:?}"
+        );
+
+        // The chain-targeted run the completion cascade uses keeps the
+        // single-pr shape, so a present PLAN still fails there at ready.
+        let chain_errors = run_lifecycle_chain_check(
+            &root.join("docs/plans/PLAN-foo.md"),
+            &Config::default(),
+            ReviewPosture::Ready,
+        );
+        assert!(
+            codes(&chain_errors, "L01")
+                .iter()
+                .any(|e| e.message.contains("single-pr at-merge")),
+            "the chain-targeted run must still fail a present coordinated PLAN at ready; got {chain_errors:?}"
+        );
+
+        // Once the PLAN is Done it is work-completing and must go.
+        let done = issueless_coordinated_tree("Done");
+        let errors = run_lifecycle_check(&done, &Config::default(), ReviewPosture::Ready);
+        assert!(
+            codes(&errors, "L01")
+                .iter()
+                .any(|e| e.file.contains("PLAN-foo.md")
+                    && e.message.contains("multi-pr work-completing")),
+            "a Done coordinated PLAN must be deleted; got {errors:?}"
+        );
+    }
+
+    #[test]
+    fn coordinated_step_plan_is_in_flight_at_ready() {
+        let root = v2_scoping_tree("coordinated");
+        let errors = run_lifecycle_check(&root, &Config::default(), ReviewPosture::Ready);
+        assert!(
+            errors.is_empty(),
+            "expected a clean ready run; got {errors:?}"
+        );
     }
 }
