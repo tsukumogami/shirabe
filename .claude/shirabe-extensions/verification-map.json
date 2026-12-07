@@ -519,10 +519,68 @@
      "reason": "The status-word check's suite, then the check on the tree: git grep, sed and awk over the tracked files under skills/ and crates/ for a milestone status word compared outside the shared readers. Text only, in portable forms."}
   ],
   "tools": {
-    "jq": {"version": "1.7", "probe": ["jq", "--version"]},
-    "python3": {"version": "3.12.3", "probe": ["python3", "--version"]},
-    "rustc": {"version": "1.95.0", "probe": ["rustc", "+1.95.0", "--version"]},
-    "yq": {"version": "4.47.1", "probe": ["yq", "--version"]}
+    "jq": {
+      "version": "1.7",
+      "probe": ["jq", "--version"],
+      "provision": {
+        "linux-x86_64": {
+          "url": "https://github.com/jqlang/jq/releases/download/jq-1.7/jq-linux-amd64",
+          "sha256": "2f312b9587b1c1eddf3a53f9a0b7d276b9b7b94576c85bda22808ca950569716"
+        },
+        "darwin-arm64": {
+          "url": "https://github.com/jqlang/jq/releases/download/jq-1.7/jq-macos-arm64",
+          "sha256": "b8d313fd4f3bd8a0b338b9ddd1c006fccf9312dc609a20d2d6e4bad964aa99f9"
+        },
+        "darwin-x86_64": {
+          "url": "https://github.com/jqlang/jq/releases/download/jq-1.7/jq-macos-amd64",
+          "sha256": "4b4568fb5c6cbb8f1a8f640ff601c6d2bbecf9fa8f2cf796c7482e7054a01c41"
+        }
+      }
+    },
+    "python3": {
+      "version": "3.15.2",
+      "probe": ["python3", "--version"],
+      "provision": {
+        "linux-x86_64": {
+          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.15.2+20261201-x86_64-unknown-linux-gnu-install_only.tar.gz",
+          "sha256": "cf892429024476896c5493734be893cef607b0e71b76dde28a84dbad83b1d574",
+          "bin": "python/bin"
+        },
+        "darwin-arm64": {
+          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.15.2+20261201-aarch64-apple-darwin-install_only.tar.gz",
+          "sha256": "f29fe3f13c4f939806e1c28bf3da86068b91c93f5dc9c27811cda8371d43f354",
+          "bin": "python/bin"
+        },
+        "darwin-x86_64": {
+          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.15.2+20261201-x86_64-apple-darwin-install_only.tar.gz",
+          "sha256": "805c76fab7b344179da0c77f8ce8fd9f95a774f0dc5de4178c12d50d667290bc",
+          "bin": "python/bin"
+        }
+      }
+    },
+    "rustc": {
+      "version": "1.95.0",
+      "probe": ["rustc", "+1.95.0", "--version"],
+      "provision": {"rustup": {"toolchain": "1.95.0"}}
+    },
+    "yq": {
+      "version": "4.47.1",
+      "probe": ["yq", "--version"],
+      "provision": {
+        "linux-x86_64": {
+          "url": "https://github.com/mikefarah/yq/releases/download/v4.47.1/yq_linux_amd64",
+          "sha256": "0fb28c6680193c41b364193d0c0fc4a03177aecde51cfc04d506b1517158c2fb"
+        },
+        "darwin-arm64": {
+          "url": "https://github.com/mikefarah/yq/releases/download/v4.47.1/yq_darwin_arm64",
+          "sha256": "99aae3a7c9ddfe76bb339f0e7acd8224324b6527436fb6a5d890079bf5fcc590"
+        },
+        "darwin-x86_64": {
+          "url": "https://github.com/mikefarah/yq/releases/download/v4.47.1/yq_darwin_amd64",
+          "sha256": "a9b5ca36f7750576c6ace3cc7193349cd676b3a6bf30193fb2773ff45f5af5c2"
+        }
+      }
+    }
   },
   "local_ci": {
     "repository": "tsukumogami/shirabe",

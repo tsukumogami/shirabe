@@ -272,12 +272,16 @@ and the unit's own setup:
   list: it changes nothing the unit sees, and when it fails, the hosted job
   fails where the local run passed.
   `skills/work-on/references/verification-map.md` has the list and the
-  reason for each entry;
+  reason for each entry. A setup action there asks for exactly the map's
+  pin of its tool (`python-version: '3.15.2'`, not `3.12` or `3.x`, which
+  install whichever release is newest), since the local run provisions the
+  pin itself;
 - a local action is a finding, since the check doesn't read its steps, with
   one exception: `./.github/actions/setup-suites` before the unit, given no
   input but `jq` and `yq`. With `yq` it installs yq at the version its
-  `action.yml` names, and the map has to pin yq at that version; the check
-  reads it from the tree under test. jq is not pinned by that action: on the
+  `action.yml` names, and the map has to pin yq at that version, with a
+  `linux-x86_64` download whose sha256 is the action's `YQ_SHA256`; the
+  check reads both from the tree under test. jq is not pinned by that action: on the
   hosted runner it comes from the runner image or apt, as any unpinned tool
   does, and a unit that needs it names the map's `jq` pin. The action may
   also be given `rust`, `cargo-cache` and `koto`, each only for a unit that
@@ -359,7 +363,8 @@ them, and keeping them out of `build-and-test.list` keeps their setup out of
 the job a local run can skip.
 
 When the runner reports such a unit not run here (a platform its class
-doesn't cover, a tool off its pin, no container runtime), `/work-on` runs
+doesn't cover, a tool off its pin that could not be provisioned, no
+container runtime), `/work-on` runs
 the command in the working tree instead, as it did before units went
 through the runner. The exception is a command marked `"signoff_only": true`
 in the map: it exists only so its unit can be signed off locally, and a host
@@ -539,7 +544,7 @@ variables and no others:
 | `TZ` | `UTC`, the hosted runner's time zone, whatever your machine's is |
 | `LANG`, `LC_ALL` | `C.UTF-8` where `locale -a` lists it; `C` on a host that has no `C.UTF-8`, an older macOS for example. The report prints the one used and the record keeps it as `locale` |
 | `HOME`, `TMPDIR`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR` | directories inside the unit's own directory, made empty for each unit |
-| `PATH` | the directory of each pinned tool, then the system directories of the platform |
+| `PATH` | the directory of each tool this run provisioned that the unit names, then the directory of each pinned tool as your search path holds it, then the system directories of the platform |
 | `RUSTUP_HOME`, `CARGO_HOME` | your own value when your shell sets one; otherwise the toolchain manager's default directory under your home when it exists; otherwise unset |
 | `CARGO_BUILD_JOBS` | your own value when your shell sets it to a whole number from 1 to 9999; otherwise unset, with a line on stderr when it held something else |
 | `LOCAL_CI_SHARED_BUILD` | the `--shared-build` directory, only when the option is given |
@@ -557,7 +562,8 @@ map that sets one of those is refused before any unit starts. `GH_CONFIG_DIR`,
 value given there replaces the one in the table.
 
 Nothing else from your shell reaches a unit: not a token variable, not your
-search path beyond the directories of the tools the default branch pins. The exception is the row
+search path beyond the directories of the tools the default branch pins and
+those of the tools the run provisioned. The exception is the row
 above for `RUSTUP_HOME` and `CARGO_HOME`, which carry your shell's values when
 it sets them, so that a unit finds the toolchains you have installed, and the
 row for `CARGO_BUILD_JOBS`, so that a host's limit on parallel compile jobs
@@ -569,11 +575,43 @@ A unit's `tools` names entries of the map's `tools` section, each a pinned
 `version` and a `probe` command that prints the installed version. Before the
 first unit runs, the runner starts the probe of every tool a unit it is about
 to start names, once each, and compares: the version it prints has to equal
-the pin exactly, so a pin of `1.7` is not met by `1.7.1`. A unit whose tool is
-missing or at another version is not run, and its line names the tool, the
-pinned version and what was found. The runner installs nothing and puts no
-other version in the tool's place: install the pinned version yourself and put
-it first on your search path.
+the pin exactly, so a pin of `1.7` is not met by `1.7.1`.
+
+A tool that is missing or at another version is provisioned, the way the
+hosted job's setup installs it, when its pin gives a route for your machine
+in `provision`:
+
+- a download for your platform, keyed `linux-x86_64`, `darwin-arm64` or
+  `darwin-x86_64` (read from `uname`, never from `LOCAL_CI_PLATFORM`): an
+  https URL and the sha256 the file must have, and for an archive the
+  directory inside it that holds the programs (`bin`);
+- for `rustc`, rustup: the runner runs `rustup toolchain install <version>`
+  with the minimal profile, using the rustup on the unit's search path or in
+  `CARGO_HOME/bin`, under the same toolchain homes a unit gets.
+
+A download is fetched once into
+`${XDG_CACHE_HOME:-$HOME/.cache}/shirabe/local-ci/tools/<tool>-<version>-<platform>`
+and kept there only when its sha256 is the pinned one, so a second run
+downloads nothing. Every run copies the cached file into its throwaway
+directory, hashes the copy again and unpacks that copy, so a cached file that
+no longer matches is refused rather than used; it is not downloaded over
+either, and the reason says to remove it. The provisioned copy is then probed
+with its directory first on the search path and has to print exactly the
+pin. That directory goes first on the search path of every unit that names
+the tool, ahead of your own copy, which never stands in for the pin.
+
+When the pin can't be provisioned, the unit is not run, and its line names
+the tool, the pinned version, what your machine has and why provisioning
+failed: no download for your platform, a download that failed, a digest
+other than the pinned one, a provisioned copy whose probe prints another
+version, no rustup, or a cache directory that is a symbolic link or another
+user's. A tool whose pin has no `provision` at all is not run as before:
+install the pinned version yourself and put it first on your search path.
+
+The report prints a line for each tool it probed, saying whether the pin was
+found on your machine or provisioned, the URL (or the rustup command) it came
+from, and whether a cached download was used; the record keeps the same in
+`tools`.
 
 A probe's program is a name found on the unit's search path, or an absolute
 path. A path inside the tree, such as `ci/version.sh`, is refused when the map
@@ -585,7 +623,14 @@ fails, and the unit is not run.
 
 The pins a run checks are the default branch's. A commit that changes a pin
 is not tested under the old one: every unit that names the tool is reported
-as changed, as [above](#a-commit-that-changes-a-unit).
+as changed, as [above](#a-commit-that-changes-a-unit). A provision route is
+not part of the pin: it changes how this run obtains the version, not the
+version, so a commit that adds or edits one changes no unit. Routes are read
+from the default branch's map only, as its units, pins and `local_ci` are: a
+route picks the binary that answers for a pinned tool, and a route chosen by
+the commit under test would let it pick what judges it. So a route the tested
+commit adds or edits is not used. Until it is on the default branch, a tool
+off its pin stays not run as before, and the hosted run covers the unit.
 
 The search path is built from the default branch's tools too. Each pinned
 tool's directory goes ahead of the system directories, with everything else
@@ -602,7 +647,8 @@ and git versions on the unit's search path, and the record keeps them as
 `host_tools`, so a result can be read against them.
 
 A tool entry may carry a `sha256`. The runner checks its shape and compares
-it between the two sides, and doesn't use it for anything else yet.
+it between the two sides, and doesn't use it for anything else yet; a
+download's digest is the one in its `provision` route.
 
 A unit's `setup` lists what its hosted job runs before it: a build, an
 install script. Each entry is one call of a script in the repository with its
@@ -651,7 +697,7 @@ before running again.
 | 10 | the branch has no pushed head |
 | 11 | the local head differs from the pushed head |
 | 12 | the commit conflicts with the default branch |
-| 13 | a unit was not run (a pinned tool is missing or at another version, a container unit has no runtime, its program can't be started, a setup command of its own failed or could not start, its own tree, `HOME` and `TMPDIR` could not be made, or its fields or its `env` could not be read); also when the drift check could not be made. In both cases only when no unit failed (1), none was changed (16) and the drift check has no finding (17) |
+| 13 | a unit was not run (a pinned tool is missing or at another version and could not be provisioned, a container unit has no runtime, its program can't be started, a setup command of its own failed or could not start, its own tree, `HOME` and `TMPDIR` could not be made, or its fields or its `env` could not be read); also when the drift check could not be made. In both cases only when no unit failed (1), none was changed (16) and the drift check has no finding (17) |
 | 14 | no slot became free within the wait |
 | 15 | free disk is below the threshold |
 | 16 | a unit was not run because the tested commit changes its definition or removes it from the map; also when another unit was not run for a reason of exit 13 |
@@ -690,6 +736,7 @@ A unit's own deadline is its `timeout_secs`, 1800 seconds when it names none.
 | What | Where |
 |------|-------|
 | The throwaway directory | `${XDG_CACHE_HOME:-$HOME/.cache}/shirabe/local-ci/runs`, removed when the run ends |
+| Provisioned tools' downloads | `${XDG_CACHE_HOME:-$HOME/.cache}/shirabe/local-ci/tools`, one directory per tool, version and platform, kept between runs |
 | Slots and run records | `${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/local-ci` |
 
 All of them are mode 0700. A directory there that is a symbolic link or
@@ -697,12 +744,13 @@ another user's is refused, and no other place is used instead. What a killed
 run left is removed at the next start. Your home directory and the checkout
 you started the run from are not written to.
 
-A run's throwaway directory has two parts:
+A run's throwaway directory has three parts:
 
 | Part | Holds | Who is given it |
 |------|-------|-----------------|
 | `unit` | the tree, `HOME` and `TMPDIR` of the unit that is running, made before it and removed after it (for a group of units one hosted job runs, made before the first and removed after the last) | the unit: its variables point there, and a container mounts it |
 | `runner` | the repository every tree is cloned from, kept read-only; each unit's log; the tool probes' output | the runner only: no unit's variable points there and no container mounts it |
+| `provisioned` | the tools this run provisioned, each unpacked or installed from a copy of its cached download hashed again for this run | a unit that names one of them: that tool's directory is first on its search path |
 
 What the runner decides from is not read back from a file a unit ran beside.
 Every tool is probed before the first unit starts. A probe's output is
@@ -805,6 +853,11 @@ for the real repository, platform or workflows, and the record says which
 were set (`github_url_overridden`, `platform_override`,
 `drift_check.program_overridden`).
 
+Two more exist for the tests of provisioning: `LOCAL_CI_PROVISION_FILE_URLS=1`
+lets a route's URL be a `file://` one as well as https, and `LOCAL_CI_RUSTUP`
+names a program to run as rustup. A tool provisioned under either says so in
+its report line and its record entry, which name the URL or the program run.
+
 Each run that finishes writes one JSON record, mode 0600. These are all of
 its fields:
 
@@ -827,7 +880,7 @@ its fields:
 | `env_names`, `locale` | the names of the variables every unit got, never their values, and the locale used |
 | `min_free_gb` | the threshold in `gb`, and `from`: `default-branch`, `tested-commit`, `runner-default` or `working-copy` |
 | `host_tools` | the `bash` and `git` versions no unit pins, null for one that is not on the unit's search path |
-| `tools` | for each tool that was probed: `pinned`, the pinned version; `found`, the version found or null; `why`, the reason when none was found, else null |
+| `tools` | for each tool that was probed: `pinned`, the pinned version; `source`, `host` or `provisioned` when the pin was met, null when it was not; `found`, the version the units ran with (your machine's when the pin was not met) or null; `why`, the reason your machine's probe found none, else null; `host_found`, the version on your machine or null; `provisioned_from`, the URL or rustup command provisioning used, null when none was tried; `provision_cached`, true when a cached download was used, false when this run downloaded it, null otherwise; `provision_why`, why provisioning failed, else null |
 | `drift_check` | `outcome`: `agree`, `findings`, `not-run`, or `not-needed` for a run in which no unit is declared; `findings`, each finding as the check printed it; `reason`, why it was not run, else null; `program_overridden`, true when `LOCAL_CI_DRIFT_CHECK` replaced the check |
 | `units` | one entry per unit line; see below |
 | `shared_build` | `used`, and the directory's `path` or null |
@@ -1147,8 +1200,14 @@ are `neutral`:
 | `check-tool-diagnostic-discards` | none |
 | `check-status-words` | none |
 
-It pins `jq` at 1.7, `python3` at 3.12.3 and `yq` at 4.47.1, the versions the
-hosted job has. `shipped-paths` is the diff half of that entry; the half that
+It pins `jq` at 1.7, `python3` at 3.15.2 and `yq` at 4.47.1, the versions the
+hosted job has. Each pin carries downloads for Linux x86-64 and both macOS
+architectures: jq's release binaries, yq's (the Linux one is the file the
+suites setup action installs, and the drift check holds the two checksums
+equal) and python-build-standalone's `install_only` build of CPython 3.15.2.
+So a workstation with another `yq` or `python3` provisions the pinned one
+and runs these units instead of leaving them not run. `rustc` is pinned at
+1.95.0 with a rustup route. `shipped-paths` is the diff half of that entry; the half that
 reads the pull request's description, `shipped-paths@body`, needs the
 description and has no unit. The other hosted checks have no unit yet, so a
 green local run says these pass and nothing about the rest.
