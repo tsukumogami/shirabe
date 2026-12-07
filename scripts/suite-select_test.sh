@@ -259,12 +259,14 @@ HAVE_YQ=0
 case "$(yq --version 2>/dev/null)" in *mikefarah*) HAVE_YQ=1 ;; esac
 if [ "$HAVE_YQ" = 1 ]; then
     J='.jobs["build-and-test-hosted"]'
-    STEPS=$(yq -r "$J.steps[] | ((.name // .uses) + \"\t\" + (.if // \"-\"))" "$WF")
+    # A | between name and condition: yq 4.47.1, the CI pin, keeps \t in a
+    # string literal as two characters, and no name or condition here holds |.
+    STEPS=$(yq -r "$J.steps[] | ((.name // .uses) + \"|\" + (.if // \"-\"))" "$WF")
     first=$(yq -r "$J.steps[1] | [.id, .run, .env.EVENT_NAME, .env.PUSH_BEFORE, (.if // \"-\")] | join(\"|\")" "$WF")
     perms=$(yq -o=json -I=0 "$J.permissions" "$WF")
     bad=""
     n=0
-    while IFS="$(printf '\t')" read -r name cond; do
+    while IFS='|' read -r name cond; do
         n=$((n + 1))
         [ "$n" -gt 2 ] || continue
         if [ "$name" = "Report every suite as not run" ]; then
