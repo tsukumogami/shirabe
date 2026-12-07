@@ -297,8 +297,10 @@ jobs:
           REF: ${{ inputs.ref }}
           GATE_REPO: ${{ job.workflow_repository }}
           GATE_SHA: ${{ job.workflow_sha }}
-          REQUIRED_CHECKS_READ_ONLY: ${{ inputs.dry-run && '1' || '0' }}
+          DRY_RUN: ${{ inputs.dry-run }}
         run: |
+          READ_ONLY=0
+          if [ "$DRY_RUN" = true ]; then READ_ONLY=1; fi
           if [ -z "$(printf '%s' "$REQUIRED" | tr -d '[:space:]')" ]; then
             echo "::warning::No required-checks were given, so the release commit's checks are not read"
             exit 0
@@ -317,6 +319,7 @@ jobs:
           printf '%s\n' "$REQUIRED" \
             | SIGNOFF_READ="$GATE_DIR/signoff-read.sh" \
               REQUIRED_CHECKS_GATE="$GATE_DIR/required-checks.sh" \
+              REQUIRED_CHECKS_READ_ONLY="$READ_ONLY" \
               bash "$GATE_DIR/required-checks-run.sh" "$GITHUB_REPOSITORY" "$COMMIT" "$REF" \
             | tee "$GATE_DIR/out" || RC=$?
           if [ "$RC" -ne 0 ]; then
