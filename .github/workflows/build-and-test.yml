@@ -54,6 +54,10 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The release dispatches this on its ref when the release commit lacks one
+  # of its required checks (prepare-release.yml); a dispatch runs the push
+  # entries, with nothing to diff against, so nothing is path-skipped.
+  workflow_dispatch:
 
 # A newer push to the same pull request supersedes this run, so it is
 # cancelled. The group is this workflow plus the pull request; any other

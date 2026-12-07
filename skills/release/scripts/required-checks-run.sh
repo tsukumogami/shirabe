@@ -116,7 +116,7 @@ while IFS= read -r line || [ -n "$line" ]; do
     [ -n "$line" ] || continue
     # "<file>.yml:<name>" with no space is neither form: refused rather than
     # read as a check name of that spelling, which no job would ever have.
-    if printf '%s\n' "$line" | grep -q '^[A-Za-z0-9._-]*\.ya*ml:[^[:space:]]'; then
+    if grep -q '^[A-Za-z0-9._-]*\.ya*ml:[^[:space:]]' <<<"$line"; then
         echo "required-checks-run: '$line' has no space after the colon; write \"<file>.yml: <check name>\"" >&2
         exit 2
     fi
