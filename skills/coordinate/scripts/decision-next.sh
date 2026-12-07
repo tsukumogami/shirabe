@@ -50,7 +50,11 @@
 #                       no visit to wait between), instead, until the next
 #                       pick: no `decision` Work row
 #                       (state-stored-set.sh --list) parks the unit pick named,
-#                       on a new entry or on one already open
+#                       on a new entry or on one already open. When pick's
+#                       facts (coord/pick.json) list units and pick named none
+#                       of them, such as a dispatch topic, any decision row
+#                       written since that pick parks it, since the record
+#                       writers take a decision row only for a unit pick lists
 #   3 withdraw <n>      an entry owes a withdrawal
 #   4 reply <n>         an entry owes a reply
 #   5 redirect <n> <seq>  a report of this run (its `report <seq>.` stamps) has
@@ -211,7 +215,7 @@ cap_answer RCAP rcap
 # opens nothing; it is judged until the next pick, and the chain can't reach a
 # pick before the row is there. The Work section (state-stored-set.sh, its one
 # reader) is read only while it is judged.
-PARK=false CHAIN=false PARK_UNIT= PARK_SINCE=
+PARK=false CHAIN=false PARK_UNIT= PARK_SINCE= PARK_ANY=false
 if [ "$RAISE_SEQ" -gt 0 ]; then
     PICK_EV=$(ev_json pick --before "$RAISE_SEQ")
     PICK_SEQ=$(printf '%s' "$PICK_EV" | jq -r '.seq // 0')
@@ -227,6 +231,22 @@ if [ "$PARK" = true ]; then
     PARK_UNIT=$(printf '%s' "$PICK_EV" | jq -r '.fields.unit // "" | tostring')
     # The pick's minute: a park row older than the pick is an earlier park.
     PARK_SINCE=$(printf '%s' "$PICK_EV" | jq -r '(.timestamp // "")[0:16]')
+    # The park's name is the unit as pick lists it, the only name the record
+    # writers (state-stored-set.sh, state-write.sh) take for a decision row.
+    # When pick's facts list units and pick's unit names none of them (a
+    # dispatch topic, such as ed2-freshness), no row could ever match it, so
+    # the park is judged by any decision row written since that pick: the
+    # writers hold its item to a unit pick lists (shirabe#2629). With no
+    # facts, or no units in them, pick's unit is matched as written.
+    if "$KOTO" context exists "$SESSION" coord/pick.json 2> /dev/null; then
+        "$KOTO" context get "$SESSION" coord/pick.json > "$T/pick.json" 2> /dev/null || lib_die2 "cannot read coord/pick.json"
+        PARK_LISTED=$(jq -r --arg u "$PARK_UNIT" '((.units // []) | if type == "array" then . else [] end) as $us
+            | .host as $h
+            | if ($us | length) == 0 then "no-units"
+              elif any($us[]; .unit == $u or ($h != null and ($h + .unit) == $u)) then "listed"
+              else "unlisted" end' "$T/pick.json") || lib_die2 "cannot read coord/pick.json"
+        [ "$PARK_LISTED" = unlisted ] && PARK_ANY=true
+    fi
     if [ -n "$PARSED" ]; then
         jq -c -L "$HERE" 'include "state-schema"; state_list' "$PARSED" > "$T/state.json" || lib_die2 "cannot read the Work section"
     else
@@ -246,15 +266,16 @@ NEXT=$(jq -r -L "$HERE" --arg run "$RUN" --argjson carry "$CARRY" --arg qcap "$Q
     --argjson rq "$RQ_SEQ" --argjson op "$OPEN_SEQ" --argjson wt "$WAIT_SEQ" --argjson cls "$CLASSIFY_SEQ" \
     --argjson an "$ANSWER_SEQ" --argjson evs "$EVID_SEQ" --argjson rs "$RAISE_SEQ" \
     --argjson wans "$WAIT_ANS" --argjson tans "$TOOL_ANS" --argjson wevi "$WAIT_EVI" \
-    --argjson park "$PARK" --argjson chain "$CHAIN" --arg pu "$PARK_UNIT" --arg since "$PARK_SINCE" --arg host "$REPO" --slurpfile st "$T/state.json" '
+    --argjson park "$PARK" --argjson chain "$CHAIN" --argjson anyunit "$PARK_ANY" --arg pu "$PARK_UNIT" --arg since "$PARK_SINCE" --arg host "$REPO" --slurpfile st "$T/state.json" '
   include "state-schema";
   .entries as $es
   | (.archived // []) as $archived
   | [d_section_stamps[] | select(.run == $run)] as $mine
   # A raise from pick is done when the unit it named has its decision row,
-  # on a new entry or on one already open, written since that pick.
+  # on a new entry or on one already open, written since that pick; when pick
+  # named no unit it lists ($anyunit), any decision row written since then.
   | ($park and (any(($st[0].work // [])[]; .kind == "decision" and (.updated // "")[0:16] >= $since
-        and (.item == $pu or .item == ($host + $pu) or ($host + .item) == $pu)) | not)) as $unparked
+        and ($anyunit or .item == $pu or .item == ($host + $pu) or ($host + .item) == $pu)) | not)) as $unparked
   | def stamped($k; $s): any($mine[]; .kind == $k and .seq == $s);
     def report_stamped($s): any($mine[]; .kind == "report" and (.seq | split(".")[0]) == $s);
     def lowest(f): [$es[] | select(f) | .decision | tonumber] | min;

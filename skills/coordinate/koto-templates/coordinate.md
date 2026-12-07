@@ -527,7 +527,7 @@ states:
             - {context: coord/pick_slice.json, label: pick_facts, max_bytes: 12000}
       unit:
         type: string
-        description: 'The dispatch topic of the unit picked, when the choice dispatches (lowercase letters, digits and hyphens, such as plugin-api); never the unit''s tag or title from coord/pick.json, such as "Feature 2" or "#12". dispatch_check refuses any other value as unknown-topic, with the reason in coord/dispatch_check.json, and sends you back here. With await_decision, required: the unit as pick lists it ("Feature 2", "#12"), the one you park.'
+        description: 'The dispatch topic of the unit picked, when the choice dispatches (lowercase letters, digits and hyphens, such as plugin-api); never the unit''s tag or title from coord/pick.json, such as "Feature 2" or "#12". dispatch_check refuses any other value as unknown-topic, with the reason in coord/dispatch_check.json, and sends you back here. With await_decision, required, and the other way round: the unit as pick lists it ("Feature 2", "#12"), never a dispatch topic, since nothing is dispatched and dispatch_check is not on that path; it is the name you park the unit under at decision_raise.'
       rationale:
         type: string
         description: Why this choice, especially when it departs from the facts' order.
@@ -3912,7 +3912,8 @@ Open the decision you need made as an entry: run
 pick's `await_decision`, also park the unit on the new entry:
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-stored-set.sh" --session
 {{SESSION_NAME}} --work "<the unit>" --kind decision --who "decision <n>"
---next "<what it starts with once decided>"`.
+--next "<what it starts with once decided>"`, with the unit as pick lists it
+(its tag, such as `Feature 2`), never a dispatch topic.
 
 <!-- details -->
 
