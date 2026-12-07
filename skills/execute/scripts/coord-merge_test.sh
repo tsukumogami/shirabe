@@ -62,6 +62,9 @@
 # Exit codes: 0 all pass, 1 a failure
 
 set -uo pipefail
+# merge-exec.sh checks the session's merge-pr grant (scripts/session-grant.sh).
+# These cases run as CI does: no niwa dispatch marker, no agent session.
+unset NIWA_DISPATCH_MODE NIWA_BIN CLAUDE_CODE_SESSION_ID
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 MERGE="$SCRIPT_DIR/coord-merge.sh"

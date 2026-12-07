@@ -32,6 +32,11 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/macos-floor-watchdog-test.XXXXXX") || exit 1
 cleanup() { [ -n "${T:-}" ] && rm -rf "$T"; return 0; }
 trap cleanup EXIT
 
+# Every case runs as a runner does: no niwa dispatch marker and no agent
+# session, so the close's grant check (scripts/session-grant.sh) allows. The
+# grant cases set their own.
+unset NIWA_DISPATCH_MODE NIWA_BIN CLAUDE_CODE_SESSION_ID
+
 # The scripts wait 2, 5 and 10 seconds between retries of a 5xx; not here.
 export GH_RETRY_DELAYS="0 0 0"
 
@@ -391,6 +396,55 @@ if [ "$RC" -eq 0 ] && did commented && did closed && none dispatched created \
     pass "once a floor run on main completes, the open issue gets a comment naming it and is closed"
 else
     fail "close on recovery (rc=$RC): $OUT"
+fi
+
+# The close is gated on the session's grant. A stub niwa answers for a
+# dispatched session; PATH keeps the host's own niwa out.
+mkdir -p "$T/niwa" "$T/tools"
+ln -s "$(command -v jq)" "$T/tools/jq"
+cat >"$T/niwa/niwa" <<'EOF'
+#!/usr/bin/env bash
+cat "$STUB_DIR/niwa.out"
+EOF
+chmod +x "$T/niwa/niwa"
+niwa_bound() { # niwa_bound <grant json array>: a bound answer with that grant
+    jq -n --argjson g "$1" '{schema: "niwa.authority.check/v1", state: "bound",
+        binding: "mapping", grant: $g, level: "autonomous",
+        points: [{point: "close-issue", decider: "session", author_exclusion: "off"}]}' >"$CASE/niwa.out"
+}
+GPATH="$T/bin:$T/tools:/usr/bin:/bin"
+SID=5b1e0c9a-2d7f-4e3a-9c41-7a0e8f6d2b13
+
+fresh
+add 1 5
+issue 12
+niwa_bound '[]'
+run PATH="$T/niwa:$GPATH" NIWA_DISPATCH_MODE=auto CLAUDE_CODE_SESSION_ID=$SID
+if [ "$RC" -eq 1 ] && none commented closed && has "close-issue"; then
+    pass "a dispatched session without close-issue neither comments on nor closes the issue"
+else
+    fail "grant none (rc=$RC): $OUT"
+fi
+
+fresh
+add 1 5
+issue 12
+run PATH="$GPATH" NIWA_DISPATCH_MODE=auto CLAUDE_CODE_SESSION_ID=$SID
+if [ "$RC" -eq 1 ] && none commented closed && has "close-issue"; then
+    pass "a dispatched session with no niwa answer neither comments on nor closes the issue"
+else
+    fail "grant unreadable (rc=$RC): $OUT"
+fi
+
+fresh
+add 1 5
+issue 12
+niwa_bound '[{"authority": "close-issue"}]'
+run PATH="$T/niwa:$GPATH" NIWA_DISPATCH_MODE=auto CLAUDE_CODE_SESSION_ID=$SID
+if [ "$RC" -eq 0 ] && did commented && did closed; then
+    pass "a dispatched session holding close-issue closes the issue"
+else
+    fail "grant held (rc=$RC): $OUT"
 fi
 
 fresh

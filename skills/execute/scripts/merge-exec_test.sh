@@ -240,9 +240,13 @@ expect_no_merge "merged"
 # head. Row 8 keeps the real script from ever printing this, so the case runs a
 # copy of merge-exec.sh beside a stand-in, which is also what locating the
 # verdict script by directory means.
-SHIM_DIR="$WORK/shim-dir"
-mkdir -p "$SHIM_DIR"
+# The copy sits at the same depth in a stand-in tree with the grant check
+# beside it, since merge-exec.sh finds that by directory too.
+SHIM_DIR="$WORK/shim/skills/execute/scripts"
+mkdir -p "$SHIM_DIR" "$WORK/shim/scripts" "$WORK/shim/skills/coordinate/scripts"
 cp "$EXEC" "$SHIM_DIR/merge-exec.sh"
+cp "$REPO_ROOT/scripts/session-grant.sh" "$WORK/shim/scripts/"
+cp "$REPO_ROOT/skills/coordinate/scripts/dispatch-common.sh" "$WORK/shim/skills/coordinate/scripts/"
 cat > "$SHIM_DIR/merge-verdict.sh" <<EOF
 #!/usr/bin/env bash
 echo "mergeable:squash:$OTHER"
@@ -382,6 +386,7 @@ while IFS= read -r line; do
         merge-called:*)
             grep -qE '^merge-called:(squash|merge|rebase):[0-9a-f]{40}$' <<<"$line" || BAD_OUT="$BAD_OUT [$line]"
             ;;
+        merge-refused:grant:merge-pr) ;;
         merge-refused:*)
             grep -qE -f "$GRAMMAR" <<<"${line#merge-refused:}" || BAD_OUT="$BAD_OUT [$line]"
             ;;
@@ -396,7 +401,8 @@ else
     fail "grammar: outputs outside the grammar:$BAD_OUT"
 fi
 if grep -q '^#   ^merge-called:(squash|merge|rebase):\[0-9a-f\]{40}\$$' "$EXEC" \
-    && grep -q '^#   ^merge-refused:<verdict>\$$' "$EXEC"; then
+    && grep -q '^#   ^merge-refused:<verdict>\$$' "$EXEC" \
+    && grep -q '^#   ^merge-refused:grant:merge-pr\$$' "$EXEC"; then
     pass "grammar: merge-exec.sh's header lists its anchored grammar"
 else
     fail "grammar: merge-exec.sh's header does not list its anchored grammar"
@@ -553,6 +559,8 @@ run_grant() {
     fi
     RC=$?
     ERR=$(cat "$CASE/stderr")
+    [ -n "$OUT" ] && printf '%s\n' "$OUT" >> "$OUTPUT_LOG"
+    return 0
 }
 
 new_case grant-none

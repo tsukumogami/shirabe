@@ -219,6 +219,26 @@ before=$(mbt_writes)
 expect "close --product --dry-run: close=product at the fix's merge time" 0 "close=product merged_at=2026-12-05T09:00:00Z" \
     "$SCRIPT" close --repo "$W" --finding "$F15" --product --dry-run
 [ "$before" = "$(mbt_writes)" ] && ok "close --product --dry-run: writes nothing" || bad "dry run wrote"
+# Closing the issue needs close-issue in a niwa-dispatched session. A stub
+# niwa first on PATH answers: bound with no grant, or nothing at all.
+mkdir -p "$T/niwa" || exit 2
+printf '#!/usr/bin/env bash\n[ -f "%s/niwa.out" ] || exit 1\ncat "%s/niwa.out"\n' "$T" "$T" >"$T/niwa/niwa"
+chmod +x "$T/niwa/niwa"
+as_dispatched() {
+    env PATH="$T/niwa:$PATH" NIWA_DISPATCH_MODE=auto CLAUDE_CODE_SESSION_ID=5b1e0c9a-2d7f-4e3a-9c41-7a0e8f6d2b13 "$@"
+}
+jq -n '{schema: "niwa.authority.check/v1", state: "bound", binding: "mapping", grant: [],
+    level: "autonomous", points: [{point: "close-issue", decider: "session", author_exclusion: "off"}]}' >"$T/niwa.out"
+expect_nowrite "close --product: a dispatched session without close-issue is refused" \
+    "misbehavior.sh: refused: this session may not close here: its grant holds none, not close-issue." \
+    as_dispatched "$SCRIPT" close --repo "$W" --finding "$F15" --product
+rm -f "$T/niwa.out"
+expect_nowrite "close --product: a dispatched session whose grant niwa can't answer is refused" \
+    "misbehavior.sh: refused: this session may not close here: niwa gave no usable grant answer" \
+    as_dispatched "$SCRIPT" close --repo "$W" --finding "$F15" --product
+out=$(as_dispatched "$SCRIPT" close --repo "$W" --finding "$F15" --product 2>/dev/null)
+[ "$out" = "refused=grant niwa gave no usable grant answer for this dispatched session (niwa authority check exited non-zero or ran past 5s)" ] \
+    && ok "close --product: the refusal line names the grant" || bad "close --product: refusal line" "$out"
 expect "close --product: closes on the product check" 0 "close=product merged_at=2026-12-05T09:00:00Z" \
     "$SCRIPT" close --repo "$W" --finding "$F15" --product
 [ "$(state_of "$W" "$F15")" = "ok closed-product" ] && [ "$(jq -r '.state' "$(issue_file "$W" "$F15")")" = closed ] \
@@ -285,6 +305,12 @@ expect "close --local: an answer given before the question was asked" 1 refused=
     as_person close --repo "$G" --finding "$L1" --local --answer anchor-owner/000000000104
 expect "dismiss: a person's choice that isn't dismiss" 1 refused=answer-mismatch \
     as_person dismiss --repo "$G" --finding "$L2" --answer anchor-owner/000000000105
+expect_nowrite "close --local: a dispatched session whose grant niwa can't answer is refused, a person's answer or not" \
+    "misbehavior.sh: refused: this session may not close here" \
+    as_dispatched env PATH="$T/fakekoto:$T/niwa:$PATH" "$SCRIPT" close --repo "$G" --finding "$L1" --local --answer anchor-owner/000000000105
+expect_nowrite "dismiss: a dispatched session whose grant niwa can't answer is refused" \
+    "misbehavior.sh: refused: this session may not close here" \
+    as_dispatched env PATH="$T/fakekoto:$T/niwa:$PATH" "$SCRIPT" dismiss --repo "$G" --finding "$L2" --answer anchor-owner/000000000106
 expect "close --local: a matching person's answer closes it" 0 "close=local answered_at=2099-06-01T10:00:00.000Z" \
     as_person close --repo "$G" --finding "$L1" --local --answer anchor-owner/000000000105
 expect "dismiss: a matching person's answer dismisses it" 0 "dismissed answered_at=2099-06-01T11:00:00.000Z" \

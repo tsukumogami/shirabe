@@ -15,6 +15,12 @@
 # (shirabe#1733). A case that passes a gate as the agent sets its own stand-in
 # id on that call.
 #
+# NIWA_DISPATCH_MODE and NIWA_BIN go for the same reason. niwa sets the first
+# in every session it dispatches, and a script that merges or closes refuses a
+# dispatched session whose grant it can't read (scripts/session-grant.sh), so
+# a suite run from a dispatched session would see refusals CI never does. A
+# case about the grant sets them on its own call.
+#
 # Usage, as the line after the suite's `set` line, with the path to this file
 # written relative to the suite's own directory:
 #
@@ -24,8 +30,8 @@
 #
 #   - KOTO_SESSIONS_BASE, KOTO_TICK_SESSION, KOTO_HOME, KOTO_WORKFLOWS_DIR,
 #     KOTO_WORKFLOWS_HOST_SESSION, KOTO_ANCHOR, KOTO_DISPATCHER_ANCHOR,
-#     CLAUDE_CODE_SESSION_ID, every KOTO_SESSION_* variable and every AWS_*
-#     variable are unset;
+#     CLAUDE_CODE_SESSION_ID, NIWA_DISPATCH_MODE, NIWA_BIN, every
+#     KOTO_SESSION_* variable and every AWS_* variable are unset;
 #   - HOME is a new directory under KOTO_TEST_GUARD_DIR, a directory made
 #     here with mkdir under TMPDIR (not with mktemp, so a suite run under a
 #     failing mktemp still reaches its own mktemp check). It is named
@@ -135,6 +141,7 @@ koto() {
 
 for _ktg_v in KOTO_SESSIONS_BASE KOTO_TICK_SESSION KOTO_HOME KOTO_WORKFLOWS_DIR \
     KOTO_WORKFLOWS_HOST_SESSION KOTO_ANCHOR KOTO_DISPATCHER_ANCHOR CLAUDE_CODE_SESSION_ID \
+    NIWA_DISPATCH_MODE NIWA_BIN \
     $(env | sed -n 's/^\(KOTO_SESSION_[A-Za-z0-9_]*\)=.*/\1/p; s/^\(AWS_[A-Za-z0-9_]*\)=.*/\1/p'); do
     unset "$_ktg_v" || _ktg_fail "$_ktg_v could not be unset"
 done

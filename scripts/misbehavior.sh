@@ -155,8 +155,11 @@
 # close --local and dismiss read the cited answer from this host's koto
 # store and refuse unless a person chose `local-close` (or `dismiss`) in
 # answer to the finding's latest question to a person, after it was asked
-# (`refused=local-needs-person`, `refused=answer-mismatch`). reopen undoes
-# only a local close or a dismissal.
+# (`refused=local-needs-person`, `refused=answer-mismatch`). close and
+# dismiss close the issue, so a niwa-dispatched session that doesn't hold
+# close-issue, or whose grant can't be read, is refused with `refused=grant
+# <why>` before the write (scripts/session-grant.sh). reopen undoes only a
+# local close or a dismissal.
 #
 # Session modes. ask renders the fixed source question from the issue's
 # fields, refusing a behavior line that already holds a Source form, a
@@ -1311,6 +1314,16 @@ mode_fix() {
     written fix
 }
 
+# require_close_grant: closing the finding's issue is a close, so a
+# niwa-dispatched session must hold close-issue (scripts/session-grant.sh has
+# the table). Refuses with `refused=grant <why>` before the write; the
+# message naming the grant goes to stderr.
+require_close_grant() {
+    local line
+    line=$("$BASH" "$HERE/session-grant.sh" --need close-issue --as "$PROG" </dev/null) \
+        || refuse "grant ${line#grant=refuse }"
+}
+
 mode_close_product() {
     local line ok st
     read_for_write
@@ -1320,6 +1333,7 @@ mode_close_product() {
     if [ "$DRY_RUN" = 1 ]; then echo "$line"; exit 0; fi
     st=$(jq -r '.state' "$T/one.json")
     case "$st" in closed-product|closed-local|dismissed) refuse "closed the finding is $st" ;; esac
+    require_close_grant
     append 'mb_record("closed"; $w; $at; {how: "product"})'
     commit_write "$T/new.json" '{"state": "closed", "state_reason": "completed"}'
     echo "$line"
@@ -1350,6 +1364,7 @@ mode_close_local() {
     read_for_write
     require_open
     person_answer "$choice"
+    require_close_grant
     at=$(cat "$T/answered_at")
     if [ "$kind" = closed ]; then
         append 'mb_record("closed"; $w; $at; {how: "local", answer: $id, answer_ref: $ref, answered_at: $t})' \

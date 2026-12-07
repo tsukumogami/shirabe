@@ -31,10 +31,17 @@
 #
 #   ^merge-called:(squash|merge|rebase):[0-9a-f]{40}$
 #   ^merge-refused:<verdict>$
+#   ^merge-refused:grant:merge-pr$
 #
 # `merge-called` means the merge call exited 0 and nothing more; it is never
 # read as merged. The caller confirms with `merge-verdict.sh --confirm`, and
 # only a live read of MERGED there reports `merged`. Refusals:
+#   merge-refused:grant:merge-pr              a niwa-dispatched session that
+#                                             doesn't hold merge-pr, or whose
+#                                             grant can't be read; checked by
+#                                             scripts/session-grant.sh before
+#                                             any gh call, its message naming
+#                                             the grant on stderr
 #   merge-refused:<fresh verdict>             the fresh verdict was not
 #                                             mergeable at <expected-head>
 #   merge-refused:not-merged:merge-call-failed  the merge call exited
@@ -47,6 +54,9 @@
 #   2 — usage error: wrong argument count, a value outside its pattern, or a
 #       message file that isn't a readable regular file with a non-empty
 #       first line. stdout is empty and no gh call was made.
+#
+# Before any gh call, scripts/session-grant.sh --need merge-pr asks niwa
+# (when it's there) whether this session holds merge-pr.
 #
 # Exact gh invocations: those merge-verdict.sh makes with
 # `--repo <repo> --pr <pr> --merge true --expected-head <expected-head>` (its
@@ -102,11 +112,20 @@ SELF_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || {
     exit 0
 }
 VERDICT_SCRIPT="$SELF_DIR/merge-verdict.sh"
+GRANT_SCRIPT="$SELF_DIR/../../../scripts/session-grant.sh"
 
 refuse() {
     printf 'merge-refused:%s\n' "$1"
     exit 0
 }
+
+# The session's grant, before any gh call: a niwa-dispatched session merges
+# only while it holds merge-pr (scripts/session-grant.sh has the table). Run
+# by path through this interpreter, like the verdict script. Its stderr, the
+# refusal message naming the grant, passes through to ours.
+if ! "$BASH" "$GRANT_SCRIPT" --need merge-pr --as "$PROG" </dev/null >/dev/null; then
+    refuse "grant:merge-pr"
+fi
 
 # Run by the interpreter already running this script, from this directory, so
 # neither a merge-verdict.sh nor a bash planted earlier on PATH is ever run.

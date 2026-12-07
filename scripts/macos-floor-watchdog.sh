@@ -61,8 +61,11 @@
 #   WATCHDOG_DRY_RUN    1 to decide and print without writing; default 0
 #   WATCHDOG_NOW        the current time in epoch seconds (the tests)
 #
-# Requires gh (with GH_TOKEN), jq, and scripts/macos-floor-verdict.sh beside
-# this script.
+# Requires gh (with GH_TOKEN), jq, and scripts/macos-floor-verdict.sh and
+# scripts/session-grant.sh beside this script. Before it closes the tracking
+# issue it asks session-grant.sh whether the session may close: a runner
+# (no niwa dispatch) may; a niwa-dispatched session without close-issue is
+# refused, writes nothing to the issue, and exits 1.
 #
 # Exit codes:
 #   0 -- the floor is current, or the gap was flagged
@@ -94,6 +97,8 @@ command -v jq >/dev/null 2>&1 || die "jq is required"
 
 VERDICT="$(cd "$(dirname "$0")" && pwd)/macos-floor-verdict.sh"
 [ -f "$VERDICT" ] || die "macos-floor-verdict.sh is not beside this script"
+GRANT="$(cd "$(dirname "$0")" && pwd)/session-grant.sh"
+[ -f "$GRANT" ] || die "session-grant.sh is not beside this script"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/macos-floor-watchdog.XXXXXX") || die "mktemp failed"
 trap 'rm -rf "$T"' EXIT
@@ -231,6 +236,10 @@ if [ -n "$last_age" ] && [ "$last_age" -lt "$STALE_HOURS" ]; then
         echo "Dry run: would comment on #$number and close it."
         exit 0
     fi
+    # Closing an issue: a niwa-dispatched session must hold close-issue. On a
+    # runner, with no dispatch marker and no session, this allows.
+    "$BASH" "$GRANT" --need close-issue --as macos-floor-watchdog </dev/null >/dev/null \
+        || fail "not closing #$number: this session doesn't hold close-issue"
     printf 'A macOS floor run on main completed: %s. Closing; a later gap opens a new issue.\n' \
         "$last_desc" >"$T/body"
     gh api -X POST "repos/$R/issues/$number/comments" -F body=@"$T/body" >/dev/null \
