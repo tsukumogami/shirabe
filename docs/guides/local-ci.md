@@ -360,7 +360,10 @@ the pinned koto releases, MinIO, the latest released shirabe, a copy of the
 binary outside the checkout) are in `scripts/ci/build-and-test-hosted.list`,
 which the workflow's `build-and-test-hosted` job runs. No unit can stand for
 them, and keeping them out of `build-and-test.list` keeps their setup out of
-the job a local run can skip.
+the job a local run can skip. That job's first step, `scripts/suite-select.sh`,
+selects the list's entries as the runner would; when path skipping leaves none
+of them, the job skips its setup and its suites, and anything the step can't
+decide runs the job as before.
 
 When the runner reports such a unit not run here (a platform its class
 doesn't cover, a tool off its pin that could not be provisioned, no

@@ -4,7 +4,9 @@
 # of the workflow's steps, so it can't stand for these, and keeping them out
 # of build-and-test.list lets a pull request whose every entry there is
 # signed off locally skip that job's setup entirely. This job reads no
-# sign-off and runs every entry its paths select.
+# sign-off and runs every entry its paths select. When its paths select none,
+# its first step (scripts/suite-select.sh) says so and the job skips its setup
+# too.
 #
 #   cargo build --release
 #   bash scripts/run-suites.sh --list scripts/ci/build-and-test-hosted.list

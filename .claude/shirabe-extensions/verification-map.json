@@ -516,7 +516,20 @@
                     {"run": "git config --global user.email ci@example.com\ngit config --global user.name ci"},
                     {"run": "set -euo pipefail\nif [ \"$EVENT_NAME\" = pull_request ]; then\n  base=$(git rev-parse HEAD^1)\nelse\n  base=$PUSH_BEFORE\nfi\necho \"SUITE_BASE=$base\" >> \"$GITHUB_ENV\"\necho \"path skipping compares with ${base:-nothing}\"", "env": {"EVENT_NAME": "${{ github.event_name }}", "PUSH_BEFORE": "${{ github.event.before }}"}}],
      "class": "neutral",
-     "reason": "The status-word check's suite, then the check on the tree: git grep, sed and awk over the tracked files under skills/ and crates/ for a milestone status word compared outside the shared readers. Text only, in portable forms."}
+     "reason": "The status-word check's suite, then the check on the tree: git grep, sed and awk over the tracked files under skills/ and crates/ for a milestone status word compared outside the shared readers. Text only, in portable forms."},
+    {"id": "suite-select",
+     "run": ["scripts/run-suites.sh", "--list", "scripts/ci/static-checks.list", "--only", "suite-select"],
+     "list_setup": [{"run": "bash scripts/signoff-decide.sh scripts/ci/static-checks.list", "env": {"SUITE_SIGNOFF_SHA": "${{ github.event.pull_request.head.sha }}", "SUITE_SIGNOFF_REPO": "${{ github.repository }}", "SUITE_SIGNOFF_TOKEN": "${{ github.token }}"}},
+                    {"run": "git config --global user.email ci@example.com\ngit config --global user.name ci"},
+                    {"run": "set -euo pipefail\nif [ \"$EVENT_NAME\" = pull_request ]; then\n  base=$(git rev-parse HEAD^1)\nelse\n  base=$PUSH_BEFORE\nfi\necho \"SUITE_BASE=$base\" >> \"$GITHUB_ENV\"\necho \"path skipping compares with ${base:-nothing}\"", "env": {"EVENT_NAME": "${{ github.event_name }}", "PUSH_BEFORE": "${{ github.event.before }}"}}],
+     "class": "neutral",
+     "reason": "The selection step's suite: it builds scratch git repositories and runs scripts/suite-select.sh and the suite runner against them with bash and git, then reads the hosted job's steps from the workflow file with the pinned yq. It reads text and git history only, sets every variable the script reads itself, and starts no compiled or platform-specific code, so the operating system can't change the result.",
+     "tools": ["yq"],
+     "paths": ["scripts/suite-select.sh", "scripts/suite-select_test.sh", "scripts/run-suites.sh",
+               "scripts/lib/suite-run.sh", "scripts/lib/suite-slice.sh", ".github/workflows/build-and-test.yml",
+               "scripts/ci/static-checks.list", "scripts/check-skill.sh", "scripts/check-bash-floor.sh",
+               "skills/coordinate/scripts/run-tests.sh", "scripts/ci/skill-paths.tsv",
+               ".github/actions/**", ".github/workflows/**"]}
   ],
   "tools": {
     "jq": {
