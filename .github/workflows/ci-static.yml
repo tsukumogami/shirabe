@@ -43,6 +43,10 @@ on:
     types: [opened, edited, reopened, synchronize]
   push:
     branches: [main]
+  # The release dispatches this on its ref when the release commit lacks one
+  # of its required checks (prepare-release.yml); a dispatch runs the push
+  # entries, with nothing to diff against, so nothing is path-skipped.
+  workflow_dispatch:
 
 # statuses and checks are read to find the local sign-offs on a pull
 # request's head commit (scripts/signoff-check.sh); nothing is written.

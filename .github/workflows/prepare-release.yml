@@ -24,6 +24,15 @@ on:
 
 jobs:
   release:
+    # github.token is used only by the release's required-checks step: it
+    # reads the release commit's check runs and statuses, and re-runs or
+    # dispatches a required check the commit lacks (actions: write). The
+    # tag and push use RELEASE_PAT.
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      statuses: read
     uses: tsukumogami/shirabe/.github/workflows/release.yml@main
     with:
       version: ${{ inputs.version }}
@@ -36,27 +45,34 @@ jobs:
       # filter) and every job of the macOS floor, whose scheduled or dispatched
       # run records on the commit it tested. A pull request's own checks, such
       # as pr-body, never run on the merge commit and can't be listed.
-      # scripts/release-floor-check.sh puts a green floor on the commit before
-      # the release is dispatched. skills/release/scripts/required-checks_test.sh
-      # fails when the floor names here differ from the floor's jobs.
+      # One already green on the commit is reused; one still running is
+      # waited for; a failed one has its failed jobs re-run; a missing one has
+      # the workflow its line names dispatched on ref, which happens only
+      # while ref's tip is the release commit. Each workflow named here has a
+      # workflow_dispatch trigger for that. scripts/release-floor-check.sh can
+      # still put a green floor on the commit before the release is
+      # dispatched, so the release reuses it rather than waiting on macOS
+      # runners. skills/release/scripts/required-checks_test.sh fails when a
+      # line stops naming a job of its workflow, when that workflow can't be
+      # dispatched, or when the floor names here differ from the floor's jobs.
       required-checks: |
-        build-and-test
-        build-and-test-hosted
-        static-checks
-        check-skill-requires
-        macOS floor: check-skill
-        macOS floor: coordinate
-        macOS floor: coordinate-reconcile
-        macOS floor: execute
-        macOS floor: hooks
-        macOS floor: plan
-        macOS floor: preflight
-        macOS floor: rule-registry
-        macOS floor: scope
-        macOS floor: skill-gate
-        macOS floor: smoke
-        macOS floor: work-on
-        macOS floor (folded)
+        build-and-test.yml: build-and-test
+        build-and-test.yml: build-and-test-hosted
+        ci-static.yml: static-checks
+        check-skill-requires.yml: check-skill-requires
+        macos-floor.yml: macOS floor: check-skill
+        macos-floor.yml: macOS floor: coordinate
+        macos-floor.yml: macOS floor: coordinate-reconcile
+        macos-floor.yml: macOS floor: execute
+        macos-floor.yml: macOS floor: hooks
+        macos-floor.yml: macOS floor: plan
+        macos-floor.yml: macOS floor: preflight
+        macos-floor.yml: macOS floor: rule-registry
+        macos-floor.yml: macOS floor: scope
+        macos-floor.yml: macOS floor: skill-gate
+        macos-floor.yml: macOS floor: smoke
+        macos-floor.yml: macOS floor: work-on
+        macos-floor.yml: macOS floor (folded)
     secrets:
       token: ${{ secrets.RELEASE_PAT }}
 

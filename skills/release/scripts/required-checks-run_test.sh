@@ -261,10 +261,75 @@ runs runs.after.json 11 "$SHA"
 echo completed >"$FIX/run.11.status"
 MAX_WAIT=100000 run_it "test.yml: Unit Tests"
 if [ "$RC" -eq 1 ] && out_has 'dispatched run 11 of test.yml finished without a Unit Tests check' \
-        && [ "$(posts)" -eq 1 ]; then
+        && [ "$(posts)" -eq 1 ] && [ "$(reads)" -le 5 ]; then
     pass "a dispatched run that finishes without the check refuses at once, not at the wait cap"
 else
     fail "dispatch no check: rc=$RC out=[$OUT] err=[$(cat "$FIX/stderr")]"
+fi
+
+# A check skipped before the release whose dispatched run finishes without a
+# new result (a path filter or a job condition skipped it again on the
+# dispatch) keeps its old result, which isn't new red; it refuses once the
+# run has finished, not at the wait cap.
+new_case dispatch-skipped-again
+check 1 "Unit Tests" completed skipped "$OLD" 50
+runs runs.after.json 11 "$SHA"
+echo completed >"$FIX/run.11.status"
+MAX_WAIT=100000 run_it "test.yml: Unit Tests"
+if [ "$RC" -eq 1 ] && out_has 'dispatched run 11 of test.yml finished without a new Unit Tests result' \
+        && out_has 'still the skipped from before the release' && [ "$(posts)" -eq 1 ] \
+        && [ "$(reads)" -le 5 ]; then
+    pass "a skipped check its finished dispatch didn't run again refuses at once, not at the wait cap"
+else
+    fail "dispatch skipped again: rc=$RC reads=$(reads) out=[$OUT] err=[$(cat "$FIX/stderr")]"
+fi
+
+# The dispatched run is already complete at the first read that sees its
+# check unchanged, and the check's new result lands at the next read: a run
+# seen completed for the first time is only noted, so the result counts.
+# Reads 1 and 2 are the gate's and the baseline's; read 3, the first poll,
+# sees the run completed for the first time; read 4 brings the result.
+new_case dispatch-late-result
+check 1 "Unit Tests" completed skipped "$OLD" 50
+runs runs.after.json 11 "$SHA"
+echo completed >"$FIX/run.11.status"
+carry 1 3
+check 4 "Unit Tests" completed success "$NEW" 11
+MAX_WAIT=100000 run_it "test.yml: Unit Tests"
+if [ "$RC" -eq 0 ] && has_line "pass: Unit Tests"; then
+    pass "a result the dispatched run wrote as it finished still counts"
+else
+    fail "dispatch late result: rc=$RC reads=$(reads) out=[$OUT] err=[$(cat "$FIX/stderr")]"
+fi
+
+# Two checks of one dispatched run, both results landing at the read after
+# the run is first seen completed: seeing the run completed for the first
+# check doesn't make the second, read in the same poll, look finished.
+new_case dispatch-late-two
+check 1 "Unit Tests" completed skipped "$OLD" 50
+check 1 "Lint Tests" completed skipped "$OLD" 50
+runs runs.after.json 11 "$SHA"
+echo completed >"$FIX/run.11.status"
+carry 1 3
+check 4 "Unit Tests" completed success "$NEW" 11
+check 4 "Lint Tests" completed success "$NEW" 11
+MAX_WAIT=100000 run_it "test.yml: Unit Tests
+test.yml: Lint Tests"
+if [ "$RC" -eq 0 ] && has_line "pass: Unit Tests" && has_line "pass: Lint Tests" \
+        && [ "$(grep -c 'actions/runs/11$' "$FIX/gh.log")" -eq 1 ]; then
+    pass "two checks of one finished run both count when their results land a poll late, the run read once"
+else
+    fail "dispatch late two: rc=$RC reads=$(reads) out=[$OUT] err=[$(cat "$FIX/stderr")] log=[$(cat "$FIX/gh.log")]"
+fi
+
+# "test.yml:Unit Tests", no space: neither form, so a usage error before any
+# read, never a check named that.
+new_case no-space
+run_it "test.yml:Unit Tests"
+if [ "$RC" -eq 2 ] && grep -q "no space after the colon" "$FIX/stderr" && [ ! -s "$FIX/gh.log" ]; then
+    pass "a workflow prefix with no space after its colon is a usage error, read nowhere"
+else
+    fail "no space: rc=$RC err=[$(cat "$FIX/stderr")] log=[$(cat "$FIX/gh.log")]"
 fi
 
 # A dry run reads and names what it would run, and starts nothing.

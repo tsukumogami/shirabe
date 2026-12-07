@@ -9,11 +9,13 @@
 # commit is simply absent from the commit asked about. Nothing reaches GitHub.
 #
 # The last cases read the repository's own files: the release workflow's gate
-# step and shirabe's caller, prepare-release.yml, every one of whose required
-# names must be a job some workflow defines, with the macOS floor's jobs listed
-# exactly. A renamed job or a floor suite folded away without updating the list
-# would refuse every release, so these cases fail on that change, and two of
-# them show it on copies of the workflows. They need mikefarah yq v4 and
+# step and shirabe's caller, prepare-release.yml, every one of whose lines
+# must name its workflow and a job of that workflow, which must have a
+# workflow_dispatch trigger, with the macOS floor's jobs listed exactly. A
+# renamed job, a floor suite folded away, a lost dispatch trigger or a job
+# listed under the wrong file would refuse every release, so these cases fail
+# on that change, and four of them show it on copies of the workflows or the
+# list. They need mikefarah yq v4 and
 # python3, as scripts/check-macos-floor-setup.sh does, and are skipped without
 # them unless REQUIRED_CHECKS_REQUIRE_YQ is set, as the static-checks entry
 # sets it.
@@ -329,10 +331,19 @@ fi
 # suite) would refuse every release as missing, so a change that renames a job
 # without updating prepare-release.yml fails here first.
 #
-# required_names <prepare-release.yml>: the names, trimmed, blank lines dropped.
-required_names() {
+# required_lines <prepare-release.yml>: the list's lines, trimmed, blank lines
+# dropped.
+required_lines() {
     yq -r '.jobs.release.with["required-checks"] // ""' "$1" 2>/dev/null \
-        | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s/^[A-Za-z0-9._-]*\.ya*ml:[[:space:]]*//' | sed '/^$/d'
+        | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | sed '/^$/d'
+}
+# The split required-checks-run.sh makes: a workflow file, a colon, at least
+# one space, then the check name. A line without that space is no prefix.
+PREFIX_RE='^[A-Za-z0-9._-]*\.ya*ml:[[:space:]][[:space:]]*'
+# required_names <prepare-release.yml>: the check names, any workflow prefix
+# taken off.
+required_names() {
+    required_lines "$1" | sed "s/$PREFIX_RE//"
 }
 # floor_names <workflows dir> <suites, space-separated>: the macOS floor's job
 # names: "macOS floor: <suite>" for each suite with a job of its own, and
@@ -357,13 +368,36 @@ job_names() {
         yq -r '.jobs // {} | to_entries[] | (.value.name // .key)' "$f" 2>/dev/null
     done | grep -v -e '^---$' -e '\${{'
 }
-# undefined <prepare-release.yml> <workflows dir> <suites>: each required name
-# no job defines, one per line; nothing when every name is defined.
+# file_names <workflows dir> <file> <suites>: the check names of one workflow
+# file's jobs, the macOS floor's included when the file is macos-floor.yml.
+file_names() {
+    local one
+    one=$(mktemp -d "$T/one.XXXXXX") || return 1
+    cp "$1/$2" "$one/" || return 1
+    job_names "$one"
+    [ "$2" != macos-floor.yml ] || floor_names "$1" "$3"
+}
+# undefined <prepare-release.yml> <workflows dir> <suites>: each required line
+# no job matches, one per line; nothing when every line matches. A bare name
+# is any job's; a "<file>: <name>" line is a job of <file>, which the release
+# can dispatch only when it has a workflow_dispatch trigger.
 undefined() {
-    local defined
+    local defined wf n
     defined=$( { job_names "$2"; floor_names "$2" "$3"; } | LC_ALL=C sort -u)
-    required_names "$1" | while IFS= read -r n; do
-        grep -qxF -- "$n" <<<"$defined" || echo "$n"
+    required_lines "$1" | while IFS= read -r l; do
+        # The file part of a prefix holds no colon, so it ends at the first.
+        wf=""
+        if grep -q -e "$PREFIX_RE" <<<"$l"; then wf=${l%%:*}; fi
+        if [ -z "$wf" ]; then
+            grep -qxF -- "$l" <<<"$defined" || echo "$l"
+            continue
+        fi
+        n=$(printf '%s\n' "$l" | sed "s/$PREFIX_RE//")
+        if [ ! -f "$2/$wf" ] \
+                || [ "$(yq -r '.on | has("workflow_dispatch")' "$2/$wf" 2>/dev/null)" != true ] \
+                || ! grep -qxF -- "$n" <<<"$(file_names "$2" "$wf" "$3")"; then
+            echo "$l"
+        fi
     done
 }
 
@@ -400,7 +434,7 @@ $have"
     mkdir -p "$COPY" && cp "$WF"/*.yml "$COPY/"
     sed 's/^  check-skill-requires:$/  skill-requires-renamed:/' "$WF/check-skill-requires.yml" >"$COPY/check-skill-requires.yml"
     missing=$(undefined "$COPY/prepare-release.yml" "$COPY" "$suites")
-    if [ "$missing" = "check-skill-requires" ]; then
+    if [ "$missing" = "check-skill-requires.yml: check-skill-requires" ]; then
         pass "a renamed required job, the list unchanged, is reported by name"
     else
         fail "the renamed job check-skill-requires was not reported alone: [$missing]"
@@ -409,15 +443,74 @@ $have"
     # shellcheck disable=SC2086  # the suites split into one per line
     fewer=$(printf '%s\n' $suites | grep -vx 'plan' | tr '\n' ' ')
     missing=$(undefined "$PREPARE_YML" "$WF" "$fewer")
-    if [ "$missing" = "macOS floor: plan" ]; then
+    if [ "$missing" = "macos-floor.yml: macOS floor: plan" ]; then
         pass "a floor suite that no longer has its own job, the list unchanged, is reported by name"
     else
         fail "the floor suite plan was not reported alone: [$missing]"
+    fi
+
+    # Every line names its workflow, so the release can dispatch any check the
+    # commit lacks.
+    bare=$(required_lines "$PREPARE_YML" | grep -v -e "$PREFIX_RE" || true)
+    if [ -z "$bare" ]; then
+        pass "every line of prepare-release.yml names the workflow its check comes from"
+    else
+        fail "prepare-release.yml has lines the release could not dispatch for:
+$bare"
+    fi
+
+    # A workflow the list names that loses its workflow_dispatch trigger can't
+    # be dispatched by the release: reported, each of its lines.
+    COPY="$T/workflows-undispatchable"
+    mkdir -p "$COPY" && cp "$WF"/*.yml "$COPY/"
+    yq 'del(.on.workflow_dispatch)' "$WF/ci-static.yml" >"$COPY/ci-static.yml"
+    missing=$(undefined "$COPY/prepare-release.yml" "$COPY" "$suites")
+    if [ "$missing" = "ci-static.yml: static-checks" ]; then
+        pass "a listed workflow with no workflow_dispatch trigger is reported"
+    else
+        fail "ci-static.yml without workflow_dispatch was not reported alone: [$missing]"
+    fi
+
+    # A job of another workflow, named under the wrong file, is reported.
+    COPY="$T/workflows-wrongfile"
+    mkdir -p "$COPY" && cp "$WF"/*.yml "$COPY/"
+    sed 's|^        ci-static.yml: static-checks$|        build-and-test.yml: static-checks|' "$PREPARE_YML" >"$COPY/prepare-release.yml"
+    missing=$(undefined "$COPY/prepare-release.yml" "$COPY" "$suites")
+    if [ "$missing" = "build-and-test.yml: static-checks" ]; then
+        pass "a job listed under a workflow that doesn't define it is reported"
+    else
+        fail "static-checks under build-and-test.yml was not reported alone: [$missing]"
+    fi
+
+    # "<file>.yml:<name>" with no space is no prefix, as in
+    # required-checks-run.sh, which refuses it: the whole line is read as a
+    # check name, which no job has, and reported.
+    COPY="$T/workflows-nospace"
+    mkdir -p "$COPY" && cp "$WF"/*.yml "$COPY/"
+    sed 's|^        ci-static.yml: static-checks$|        ci-static.yml:static-checks|' "$PREPARE_YML" >"$COPY/prepare-release.yml"
+    missing=$(undefined "$COPY/prepare-release.yml" "$COPY" "$suites")
+    if [ "$missing" = "ci-static.yml:static-checks" ]; then
+        pass "a workflow prefix with no space after its colon is not read as a prefix"
+    else
+        fail "ci-static.yml:static-checks was not reported alone: [$missing]"
     fi
 elif [ -n "${REQUIRED_CHECKS_REQUIRE_YQ:-}" ]; then
     fail "the required-name checks need mikefarah yq v4 and python3, and REQUIRED_CHECKS_REQUIRE_YQ is set"
 else
     echo "SKIP: the required-name checks need mikefarah yq v4 and python3"
+fi
+
+# The runner refuses the line the required-name check above reads as no
+# prefix, so the two read it alike. Needs neither yq nor python3.
+# gh is a stub that fails, so a regression never reaches GitHub.
+mkdir -p "$T/nogh" && printf '#!/bin/sh\nexit 9\n' >"$T/nogh/gh" && chmod +x "$T/nogh/gh"
+printf '%s\n' "ci-static.yml:static-checks" | env PATH="$T/nogh:$PATH" GH_TOKEN=test-token \
+    bash "$SCRIPT_DIR/required-checks-run.sh" acme/widget 1111111111111111111111111111111111111111 main >/dev/null 2>&1
+rc=$?
+if [ "$rc" -eq 2 ]; then
+    pass "required-checks-run.sh refuses the same line as usage, so the two read it alike"
+else
+    fail "required-checks-run.sh did not refuse a prefix with no space as usage (exit $rc)"
 fi
 
 echo

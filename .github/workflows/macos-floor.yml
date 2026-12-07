@@ -68,12 +68,15 @@ run-name: macOS floor on ${{ inputs.ref || github.ref_name }}
 on:
   schedule:
     - cron: '17 6 * * *'
+  # The release dispatches this with no inputs on its ref when the release
+  # commit lacks a floor check (prepare-release.yml). The empty default makes
+  # that run test the commit it records on, the ref's tip, rather than main.
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Branch, tag or commit to run every macOS floor suite on'
+        description: 'Branch, tag or commit to run every macOS floor suite on; empty runs the commit dispatched on'
         required: false
-        default: 'main'
+        default: ''
 
 # One group per run: nothing cancels this run, and no later run replaces it
 # while it waits. A floor workflow's own concurrency group can't reach it,
