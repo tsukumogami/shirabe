@@ -1320,8 +1320,11 @@ mode_fix() {
 # message naming the grant goes to stderr.
 require_close_grant() {
     local line
-    line=$("$BASH" "$HERE/session-grant.sh" --need close-issue --as "$PROG" </dev/null) \
-        || refuse "grant ${line#grant=refuse }"
+    if ! line=$("$BASH" "$HERE/session-grant.sh" --need close-issue --as "$PROG" </dev/null); then
+        # A helper that couldn't run (missing, usage) prints no line; still refuse.
+        [ -n "$line" ] || line="grant=refuse the grant check could not run"
+        refuse "grant ${line#grant=refuse }"
+    fi
 }
 
 mode_close_product() {

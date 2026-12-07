@@ -15,17 +15,25 @@
 #
 #   niwa authority check --json --session <CLAUDE_CODE_SESSION_ID> -C <cwd> --point <need>
 #
+# The bound is longer than posture-read.sh's 3 seconds because a lookup that
+# runs past it refuses a dispatched session's merge, where posture-read only
+# falls back to a cautious posture; 5 seconds leaves a slow niwa room while
+# still keeping a hung one from holding the merge.
+#
 # niwa is the one on PATH, else an executable $NIWA_BIN. The answer counts
 # only when niwa exits 0 and prints a niwa.authority.check/v1 document whose
-# state, authorities, level, decider and author exclusion are inside niwa's
-# vocabularies, the check skills/coordinate/scripts/posture-read.sh makes.
+# state, level, decider and author exclusion are inside niwa's vocabularies
+# and whose grant entries each name an authority as a string, the check
+# skills/coordinate/scripts/posture-read.sh makes. Authority names aren't
+# checked against a list: an unknown name simply isn't the one needed.
 # A session is dispatched when NIWA_DISPATCH_MODE is set, which niwa does for
 # every session it launches. Then:
 #
 #   bound, <need> held, decider session, author exclusion off    allow
 #   bound, anything else (not held, decided by the dispatcher
 #     or a person, author exclusion on)                          refuse
-#   record-unusable                                              refuse
+#   record-unusable (marker or not: niwa found a dispatch
+#     record for this session and can't read it)                 refuse
 #   not-dispatched, or no usable answer, in a dispatched session refuse
 #   not-dispatched, or no usable answer, in any other session    allow
 #

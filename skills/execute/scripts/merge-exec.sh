@@ -122,7 +122,9 @@ refuse() {
 # The session's grant, before any gh call: a niwa-dispatched session merges
 # only while it holds merge-pr (scripts/session-grant.sh has the table). Run
 # by path through this interpreter, like the verdict script. Its stderr, the
-# refusal message naming the grant, passes through to ours.
+# refusal message naming the grant, passes through to ours. Any exit but 0
+# refuses, a missing helper (127) or a usage error (64) included: a check that
+# can't run never lets a merge through, and its own stderr says why.
 if ! "$BASH" "$GRANT_SCRIPT" --need merge-pr --as "$PROG" </dev/null >/dev/null; then
     refuse "grant:merge-pr"
 fi

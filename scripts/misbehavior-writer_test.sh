@@ -239,8 +239,15 @@ expect_nowrite "close --product: a dispatched session whose grant niwa can't ans
 out=$(as_dispatched "$SCRIPT" close --repo "$W" --finding "$F15" --product 2>/dev/null)
 [ "$out" = "refused=grant niwa gave no usable grant answer for this dispatched session (niwa authority check exited non-zero or ran past 5s)" ] \
     && ok "close --product: the refusal line names the grant" || bad "close --product: refusal line" "$out"
-expect "close --product: closes on the product check" 0 "close=product merged_at=2026-12-05T09:00:00Z" \
-    "$SCRIPT" close --repo "$W" --finding "$F15" --product
+# The close itself runs as a dispatched session holding close-issue; the
+# session cases below (close --local, dismiss) run with no dispatch marker.
+jq -n '{schema: "niwa.authority.check/v1", state: "bound", binding: "mapping",
+    grant: [{authority: "close-issue"}], level: "autonomous",
+    points: [{point: "close-issue", decider: "session", author_exclusion: "off"}]}' >"$T/niwa.out"
+expect "close --product: a dispatched session holding close-issue closes on the product check" 0 \
+    "close=product merged_at=2026-12-05T09:00:00Z" \
+    as_dispatched "$SCRIPT" close --repo "$W" --finding "$F15" --product
+rm -f "$T/niwa.out"
 [ "$(state_of "$W" "$F15")" = "ok closed-product" ] && [ "$(jq -r '.state' "$(issue_file "$W" "$F15")")" = closed ] \
     && ok "close --product: step 1 reads the finding as closed-product" || bad "close --product: state" "$(state_of "$W" "$F15")"
 expect "close --product: a closed finding isn't closed again" 1 "refused=closed the finding is closed-product" \
