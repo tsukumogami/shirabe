@@ -609,7 +609,8 @@ then runs only what the commit lacks, through
 running, re-runs the failed jobs of a check that failed, and dispatches the
 workflow of a check that is missing or skipped when its line names the
 workflow (`test.yml: Unit Tests`) and `ref` is still at the release commit.
-That needs `actions: write` from the caller, and a `workflow_dispatch`
+That needs `actions: write`, `checks: read`, `contents: read` and
+`statuses: read` on the caller's release job, and a `workflow_dispatch`
 trigger on a workflow it dispatches. A commit status in place of a check run,
 a missing check whose line names no workflow, a check that fails again, a
 dispatched run that records on another commit (`ref` moved), a dispatched

@@ -9,9 +9,9 @@
 # commit is simply absent from the commit asked about. Nothing reaches GitHub.
 #
 # The last cases read the repository's own files: the release workflow's gate
-# step and shirabe's caller, prepare-release.yml, every one of whose required
-# names must be a job some workflow defines, with the macOS floor's jobs listed
-# exactly. A renamed job or a floor suite folded away without updating the list
+# step and shirabe's caller, prepare-release.yml, every one of whose lines
+# must name its workflow and a job of that workflow, which must have a
+# workflow_dispatch trigger, with the macOS floor's jobs listed exactly. A renamed job or a floor suite folded away without updating the list
 # would refuse every release, so these cases fail on that change, and two of
 # them show it on copies of the workflows. They need mikefarah yq v4 and
 # python3, as scripts/check-macos-floor-setup.sh does, and are skipped without
@@ -383,7 +383,9 @@ undefined() {
     local defined wf n
     defined=$( { job_names "$2"; floor_names "$2" "$3"; } | LC_ALL=C sort -u)
     required_lines "$1" | while IFS= read -r l; do
-        wf=$(printf '%s\n' "$l" | sed -n "s/\($PREFIX_RE\).*/\1/p" | sed 's/:[[:space:]]*$//')
+        # The file part of a prefix holds no colon, so it ends at the first.
+        wf=""
+        if grep -q -e "$PREFIX_RE" <<<"$l"; then wf=${l%%:*}; fi
         if [ -z "$wf" ]; then
             grep -qxF -- "$l" <<<"$defined" || echo "$l"
             continue
@@ -490,18 +492,23 @@ $bare"
     else
         fail "ci-static.yml:static-checks was not reported alone: [$missing]"
     fi
-    if printf '%s\n' "ci-static.yml:static-checks" | bash "$SCRIPT_DIR/required-checks-run.sh" acme/widget \
-            1111111111111111111111111111111111111111 main >/dev/null 2>&1; then
-        fail "required-checks-run.sh accepted a prefix with no space"
-    elif [ $? -eq 2 ]; then
-        pass "required-checks-run.sh refuses the same line as usage, so the two read it alike"
-    else
-        fail "required-checks-run.sh did not refuse a prefix with no space as usage"
-    fi
 elif [ -n "${REQUIRED_CHECKS_REQUIRE_YQ:-}" ]; then
     fail "the required-name checks need mikefarah yq v4 and python3, and REQUIRED_CHECKS_REQUIRE_YQ is set"
 else
     echo "SKIP: the required-name checks need mikefarah yq v4 and python3"
+fi
+
+# The runner refuses the line the required-name check above reads as no
+# prefix, so the two read it alike. Needs neither yq nor python3.
+# gh is a stub that fails, so a regression never reaches GitHub.
+mkdir -p "$T/nogh" && printf '#!/bin/sh\nexit 9\n' >"$T/nogh/gh" && chmod +x "$T/nogh/gh"
+printf '%s\n' "ci-static.yml:static-checks" | env PATH="$T/nogh:$PATH" GH_TOKEN=test-token \
+    bash "$SCRIPT_DIR/required-checks-run.sh" acme/widget 1111111111111111111111111111111111111111 main >/dev/null 2>&1
+rc=$?
+if [ "$rc" -eq 2 ]; then
+    pass "required-checks-run.sh refuses the same line as usage, so the two read it alike"
+else
+    fail "required-checks-run.sh did not refuse a prefix with no space as usage (exit $rc)"
 fi
 
 echo

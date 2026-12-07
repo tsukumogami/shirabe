@@ -31,8 +31,10 @@
 # It then polls the commit, through scripts/signoff-read.sh, until every
 # required check is green. A required check whose result changes from the
 # one read before anything started, to anything but success, refuses at
-# once; one supply is all a release gets. The wait is capped at REQUIRED_CHECKS_MAX_WAIT_SECONDS. The
-# last word is the gate's own read of the commit.
+# once; one supply is all a release gets. A check whose dispatched run has
+# finished without giving it a new result refuses too, since none will come.
+# The wait is capped at REQUIRED_CHECKS_MAX_WAIT_SECONDS. The last word is the
+# gate's own read of the commit.
 #
 # Usage: required-checks-run.sh <owner/repo> <full sha> <ref>
 #   The list arrives on stdin, one entry per line, as a YAML block scalar
@@ -116,6 +118,8 @@ while IFS= read -r line || [ -n "$line" ]; do
     [ -n "$line" ] || continue
     # "<file>.yml:<name>" with no space is neither form: refused rather than
     # read as a check name of that spelling, which no job would ever have.
+    # skills/release/scripts/required-checks_test.sh copies this split as
+    # PREFIX_RE; change both together.
     if grep -q '^[A-Za-z0-9._-]*\.ya*ml:[^[:space:]]' <<<"$line"; then
         echo "required-checks-run: '$line' has no space after the colon; write \"<file>.yml: <check name>\"" >&2
         exit 2
@@ -339,8 +343,13 @@ fi
 # seen completed at an earlier poll, so the results just read were read after
 # it finished; 1 otherwise; 3 when the run can't be read. Seeing a run
 # completed for the first time only records it: a result it wrote just before
-# finishing may have missed this poll's read.
+# finishing may have missed this poll's read. The wait loop sets PREV_DONE to
+# DONE_SEEN at the top of each poll, so a run first seen completed for one
+# check is not taken as finished for another check of the same run in that
+# poll; READ_NOW holds the runs already read this poll, each read once.
 DONE_SEEN=""
+PREV_DONE=""
+READ_NOW=""
 finished_dispatch() {
     local rs
     FD_WF=$(wf_of "$1")
@@ -348,11 +357,13 @@ finished_dispatch() {
     [ -n "$FD_WF" ] || return 1
     FD_ID=$(printf '%s' "$DISPATCHED" | awk -v w="$FD_WF" '$1 == w { print $2; exit }')
     [ -n "$FD_ID" ] || return 1
-    if grep -qxF -- "$FD_ID" <<<"$DONE_SEEN"; then return 0; fi
+    if grep -qxF -- "$FD_ID" <<<"$PREV_DONE"; then return 0; fi
+    if grep -qxF -- "$FD_ID" <<<"$READ_NOW"; then return 1; fi
     if ! rs=$(gh api "repos/$REPO/actions/runs/$FD_ID" | jq -r '.status // empty'); then
         echo "required-checks-run: reading workflow run $FD_ID failed" >&2
         return 3
     fi
+    READ_NOW=$(add_once "$READ_NOW" "$FD_ID")
     [ "$rs" = completed ] && DONE_SEEN=$(add_once "$DONE_SEEN" "$FD_ID")
     return 1
 }
@@ -364,12 +375,16 @@ finished_dispatch() {
 waited=0
 last_note=0
 while :; do
+    PREV_DONE=$DONE_SEEN
+    READ_NOW=""
     if ! RES=$(bash "$READER" "$REPO" "$SHA" "${NAMES[@]}"); then
         echo "required-checks-run: the results of $SHA could not be read" >&2
         exit 3
     fi
     green=0
     open=""
+    # Read from a here-string, not a pipe: finished_dispatch's DONE_SEEN and
+    # READ_NOW must outlive each line, which a piped loop's subshell drops.
     while IFS="$TAB" read -r name kind state _login _type at _desc; do
         [ -n "$name" ] || continue
         if [ "$kind" = check-run ] && [ "$state" = success ]; then

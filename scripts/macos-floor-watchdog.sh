@@ -105,8 +105,11 @@ SERVER=${GITHUB_SERVER_URL:-https://github.com}
 # are a few a day, so the last completed one is well inside them. A run's
 # updated_at stands for when it finished, since the API gives no completed_at.
 # Only a run titled "macOS floor on main" is a verdict on main; a release
-# dispatch, titled after its commit, still counts as unfinished and as created,
-# so it holds a dispatch back while it runs.
+# floor check's dispatch, titled after its commit, still counts as unfinished
+# and as created, so it holds a dispatch back while it runs. The release
+# gate's own dispatch passes no ref, so it is titled "macOS floor on main"
+# when the release is from main, and is a verdict on main's tip, which it
+# tests.
 gh api -X GET "repos/$R/actions/workflows/$FLOOR_WORKFLOW/runs" \
     -f branch=main -f per_page=100 --jq '.workflow_runs' >"$T/runs" \
     || fail "could not list the $FLOOR_WORKFLOW runs on main"
