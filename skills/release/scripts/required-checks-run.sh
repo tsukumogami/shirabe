@@ -38,7 +38,8 @@
 #   The list arrives on stdin, one entry per line, as a YAML block scalar
 #   gives it: "<check name>" or "<workflow file>: <check name>", surrounding
 #   spaces trimmed and blank lines skipped. The workflow file is a name in
-#   .github/workflows, such as test.yml.
+#   .github/workflows, such as test.yml, and at least one space follows its
+#   colon; "test.yml:Name" is a usage error (exit 2), never a check name.
 #
 # Environment:
 #   REQUIRED_CHECKS_GATE              the gate; default required-checks.sh
@@ -65,7 +66,8 @@
 # Exit codes:
 #   0  every required check is green on the commit
 #   1  a required check is refused and could not be supplied, failed after
-#      it was supplied, or did not finish in time; or <ref> moved
+#      it was supplied, got no new result from the run dispatched for it,
+#      or did not finish in time; or <ref> moved
 #   2  usage
 #   3  a read failed; never read it as green
 #
@@ -112,6 +114,12 @@ WFS=()
 while IFS= read -r line || [ -n "$line" ]; do
     line=$(printf '%s' "$line" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
     [ -n "$line" ] || continue
+    # "<file>.yml:<name>" with no space is neither form: refused rather than
+    # read as a check name of that spelling, which no job would ever have.
+    if printf '%s\n' "$line" | grep -q '^[A-Za-z0-9._-]*\.ya*ml:[^[:space:]]'; then
+        echo "required-checks-run: '$line' has no space after the colon; write \"<file>.yml: <check name>\"" >&2
+        exit 2
+    fi
     wf=$(printf '%s\n' "$line" | sed -n 's/^\([A-Za-z0-9._-]*\.ya*ml\):[[:space:]][[:space:]]*.*$/\1/p')
     if [ -n "$wf" ]; then
         name=$(printf '%s\n' "$line" | sed 's/^[A-Za-z0-9._-]*\.ya*ml:[[:space:]]*//')
@@ -325,9 +333,34 @@ if [ -n "$DISPATCH_WFS" ]; then
     done <<<"$DISPATCH_WFS"
 fi
 
+# finished_dispatch <name>: whether this release dispatched the name's
+# workflow and that run has completed, as of a read made after the results
+# were read. Sets FD_WF and FD_ID. Returns 0 when it completed and was already
+# seen completed at an earlier poll, so the results just read were read after
+# it finished; 1 otherwise; 3 when the run can't be read. Seeing a run
+# completed for the first time only records it: a result it wrote just before
+# finishing may have missed this poll's read.
+DONE_SEEN=""
+finished_dispatch() {
+    local rs
+    FD_WF=$(wf_of "$1")
+    FD_ID=""
+    [ -n "$FD_WF" ] || return 1
+    FD_ID=$(printf '%s' "$DISPATCHED" | awk -v w="$FD_WF" '$1 == w { print $2; exit }')
+    [ -n "$FD_ID" ] || return 1
+    if grep -qxF -- "$FD_ID" <<<"$DONE_SEEN"; then return 0; fi
+    if ! rs=$(gh api "repos/$REPO/actions/runs/$FD_ID" | jq -r '.status // empty'); then
+        echo "required-checks-run: reading workflow run $FD_ID failed" >&2
+        return 3
+    fi
+    [ "$rs" = completed ] && DONE_SEEN=$(add_once "$DONE_SEEN" "$FD_ID")
+    return 1
+}
+
 # Wait until every required check is green on the commit. A check that
 # concludes red with a result other than its baseline is this release's run
-# of it: refuse at once.
+# of it: refuse at once. One whose dispatched run finished without giving it
+# a new result never will: refuse then too, rather than wait out the cap.
 waited=0
 last_note=0
 while :; do
@@ -349,23 +382,25 @@ while :; do
                 *)
                     if [ "$state $at" != "$(base_of "$name")" ]; then
                         refuse "$name concluded $state on $SHA while the release waited; nothing was tagged or pushed"
-                    fi ;;
+                    fi
+                    # Still the result from before the release: once the run
+                    # dispatched for it has finished, no new one is coming (a
+                    # path filter or a job condition skipped it again).
+                    finished_dispatch "$name"
+                    case $? in
+                        0) refuse "the dispatched run $FD_ID of $FD_WF finished without a new $name result on $SHA (its newest is still the $state from before the release); nothing was tagged or pushed" ;;
+                        3) exit 3 ;;
+                    esac ;;
             esac
         elif [ "$kind" = none ]; then
             # Still missing: once the run dispatched for it has finished, the
             # check will never arrive (the line names the wrong workflow, or a
             # job condition skips it on a dispatch).
-            wf=$(wf_of "$name")
-            did=$(printf '%s' "$DISPATCHED" | awk -v w="$wf" '$1 == w { print $2; exit }')
-            if [ -n "$did" ]; then
-                if ! rs=$(gh api "repos/$REPO/actions/runs/$did" | jq -r '.status // empty'); then
-                    echo "required-checks-run: reading workflow run $did failed" >&2
-                    exit 3
-                fi
-                if [ "$rs" = completed ]; then
-                    refuse "the dispatched run $did of $wf finished without a $name check on $SHA; nothing was tagged or pushed"
-                fi
-            fi
+            finished_dispatch "$name"
+            case $? in
+                0) refuse "the dispatched run $FD_ID of $FD_WF finished without a $name check on $SHA; nothing was tagged or pushed" ;;
+                3) exit 3 ;;
+            esac
         elif [ "$kind" = status ]; then
             # A commit status never stands in for a check run, and nothing the
             # release started will replace it.
