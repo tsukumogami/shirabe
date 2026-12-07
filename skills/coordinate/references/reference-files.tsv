@@ -19,6 +19,7 @@ references/state-keys.md	every record and close-out state, and the verdict and r
 references/landing-milestone-roadmap.md	`merge_confirm` and `merged_facts`, when the run's `ROADMAP_FORM` names a milestone roadmap
 references/landing-feature-roadmap.md	`merge_confirm` and `merged_facts`, when the run's `ROADMAP_FORM` names a feature roadmap
 references/teardown-agent.md	teardown, as the brief of the local teardown agent the coordinator starts
+references/cut-records.md	never: a maintainer reads it off the host, to read a lineage's cut records back
 references/unit-cost.md	teardown, for the unit's `cost` entry the pass writes before the destroy, and reading cost entries back
 references/entry-points.tsv	dispatch: the entry point a unit's brief may name and whether its worker reports on a leg; read by the dispatch scripts
 references/decision-phrasings.tsv	never directly: the scripts that show text to a person or read a worker's report match against it

@@ -224,6 +224,8 @@ cost	coordinate-question-leg_engine_test.sh	40
 cost	cut-capture_test.sh	20
 cost	cut-capture_engine_test.sh	100
 cost	cut-capture_perf_test.sh	30
+# cut-records_test.sh measured alone on an idle host, under a second.
+cost	cut-records_test.sh	1
 # standing-cite_engine_test.sh carries an estimate, the cost of the nearest
 # comparable suite (standing-rule-write), until its first measured run.
 cost	standing-cite_engine_test.sh	45
