@@ -14,7 +14,10 @@ name: Build and Test
 #                          that need what only this job's setup provides
 #                          (tsuku, niwa, the pinned koto releases, MinIO, a
 #                          released shirabe, a copy of the binary outside the
-#                          checkout). It reads no sign-off.
+#                          checkout). It reads no sign-off. It first runs
+#                          scripts/suite-select.sh, and when path skipping
+#                          leaves none of its entries to run it skips its
+#                          setup and suites.
 #
 # Either list runs from a checkout with
 #
@@ -32,6 +35,14 @@ name: Build and Test
 # starts, and each runner skips an entry none of whose paths changed,
 # reporting it `skipped`. A change to a list, the runner, a composite action
 # or a workflow file skips nothing.
+#
+# The hosted job's early exit. Its first step after the checkout,
+# scripts/suite-select.sh, picks the base and selects the hosted list's
+# entries as the runner would. When the selection works and leaves no entry,
+# every later step is skipped, so the job spends no time on setup only to
+# report each entry `skipped`, and the job's summary says so. Anything it
+# can't decide (no base, a list it can't read, a base the clone lacks, a
+# change that skips nothing) runs the job as before.
 #
 # Setup goes through .github/actions/setup-suites, then the release build and,
 # in the hosted job, the pinned tools. When a setup step fails, the runner
@@ -216,12 +227,26 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Before any setup: does path skipping leave any entry of the list to
+      # run? It picks the base as "Choose the base for path skipping" below
+      # does and selects as the runner would. It never fails the job, and
+      # anything it can't decide says the job runs. When no entry is left,
+      # every later step is skipped and the summary says why.
+      - name: Look for an entry to run
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: bash scripts/suite-select.sh scripts/ci/build-and-test-hosted.list
+
       - uses: actions/setup-python@v5
+        if: steps.select.outputs.any_selected != 'false'
         with:
           python-version: '3.15.2'
 
       # As in build-and-test.
       - name: Set up the tools, the toolchain and the newest koto
+        if: steps.select.outputs.any_selected != 'false'
         uses: ./.github/actions/setup-suites
         with:
           jq: 'true'
@@ -234,6 +259,7 @@ jobs:
       # probe does not run a binary that resolves under the directory it was
       # invoked from, so test-preflight-scripts needs a copy elsewhere.
       - name: Cargo build (release)
+        if: steps.select.outputs.any_selected != 'false'
         run: |
           set -euo pipefail
           cargo build --release --locked
@@ -247,6 +273,7 @@ jobs:
       # The bare name is ambiguous in tsuku's registry, so it's named by its
       # recipe source.
       - name: Install niwa
+        if: steps.select.outputs.any_selected != 'false'
         env:
           TSUKU_TELEMETRY: "0"
           GITHUB_TOKEN: ${{ github.token }}
@@ -266,6 +293,7 @@ jobs:
       # linked as $SHIRABE_KOTO_PINS/<release>/koto once it reports exactly
       # its release. tsuku verifies each download as it always did.
       - name: Install the pinned koto releases
+        if: steps.select.outputs.any_selected != 'false'
         env:
           TSUKU_TELEMETRY: "0"
           GITHUB_TOKEN: ${{ github.token }}
@@ -308,6 +336,7 @@ jobs:
       # the release it came from; a floor with no entry fails until one is
       # added. The asset is public, so the download takes no token.
       - name: Download koto at the repository floor
+        if: steps.select.outputs.any_selected != 'false'
         run: |
           set -euo pipefail
           KOTO_FLOOR_RELEASE=$(scripts/assert-koto-floor.sh --print-floor)
@@ -346,6 +375,7 @@ jobs:
       # goes into a tsuku home of its own, so the released binary never
       # shadows the one this job built.
       - name: Install the latest released shirabe (best effort)
+        if: steps.select.outputs.any_selected != 'false'
         continue-on-error: true
         env:
           TSUKU_TELEMETRY: "0"
@@ -358,12 +388,14 @@ jobs:
 
       # Some suites commit in scratch repositories.
       - name: Give git an identity
+        if: steps.select.outputs.any_selected != 'false'
         run: |
           git config --global user.email ci@example.com
           git config --global user.name ci
 
       # As in build-and-test.
       - name: Choose the base for path skipping
+        if: steps.select.outputs.any_selected != 'false'
         env:
           EVENT_NAME: ${{ github.event_name }}
           PUSH_BEFORE: ${{ github.event.before }}
@@ -379,13 +411,15 @@ jobs:
 
       - name: Run the suites
         id: suites
+        if: steps.select.outputs.any_selected != 'false'
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           CI_BASE_REF: ${{ github.base_ref }}
           REPO_VISIBILITY: ${{ github.repository_visibility }}
         run: bash scripts/run-suites.sh --list scripts/ci/build-and-test-hosted.list
 
-      # As in build-and-test.
+      # As in build-and-test. A skip by the selection step is no failure, so
+      # this step doesn't run then.
       - name: Report every suite as not run
         if: failure() && steps.suites.outcome == 'skipped'
         run: bash scripts/run-suites.sh --list scripts/ci/build-and-test-hosted.list --report-not-run
