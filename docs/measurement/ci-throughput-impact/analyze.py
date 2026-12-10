@@ -358,7 +358,6 @@ def report(repos):
         for j in sh.run_jobs(r):
             if j["name"] != "build-and-test-hosted" or not started(j) or not j["completed_at"]:
                 continue
-            steps = {s["name"]: s["conclusion"] for s in j.get("steps") or []}
             if j["created_at"] >= EARLY_EXIT_FROM:
                 if (ended_early(j, "Look for an entry to run")):
                     skipped.append(minutes(j))
@@ -385,7 +384,6 @@ def report(repos):
         if r["created_at"] < SIGNOFF_FROM:
             continue
         for j in sh.run_jobs(r):
-            steps = {s["name"]: s["conclusion"] for s in j.get("steps") or []}
             if ended_early(j, "Look for local sign-offs"):
                 whole += 1
     print("| Measure | Count |")

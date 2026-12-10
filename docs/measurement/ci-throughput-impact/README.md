@@ -232,12 +232,21 @@ makes no API call.
   the branch is deleted, so two pull requests from one reused branch name in a
   window count as one. A job is macOS when a runner label contains `macos`.
 - The floor's wall time runs from the run's latest attempt starting to its
-  last job completing, so a run that was re-run shows the re-run's time. Floor runs on main include scheduled, pushed and
+  last job completing, so a run that was re-run shows the re-run's time.
+  Its job counts read the latest attempt too, while its macOS minutes add up
+  every attempt's jobs. Floor runs on main include scheduled, pushed and
   dispatched runs.
 - An early exit is a successful build-and-test-hosted job whose step
   `Look for an entry to run` passed and whose `Run the suites` was skipped.
   A sign-off skip is a successful job whose step `Look for local sign-offs`
-  passed and whose `Run the suites` was skipped.
+  passed and whose `Run the suites` was skipped. A sign-off is a commit
+  status whose context starts with `local-ci/`; the heads read are every
+  shirabe pull-request head pushed after the sign-off skip merged, the CI-test
+  pull requests' heads included.
+- These, and the over-limit table's job names, are matched by name. A renamed
+  job or step would read as zero, or drop its row, rather than fail, so the
+  two zero results above were checked by hand against the jobs' step lists:
+  the names are present and the steps ran.
 
 **Exclusions.**
 
@@ -257,7 +266,9 @@ makes no API call.
 
 **Running it again.** The scripts need `gh` signed in with read access to the
 four repositories. The windows and the merge times they count from are
-constants at the top of both scripts. Runs, jobs and pull requests can change
+constants at the top of the scripts, and the copies in both must match.
+`collect.py`'s docstring describes the cache layout `analyze.py` reads.
+`--counts` prints the raw counts table above. Runs, jobs and pull requests can change
 after the fact (a re-run adds attempts, a deleted branch drops links), so a
 later read may differ slightly.
 
