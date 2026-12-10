@@ -234,28 +234,32 @@ def counts(repos):
 
 def report(repos):
     print("## Jobs started per pull-request push\n")
-    print("| Repository | Window | Pushes counted | Median | 90th percentile |")
-    print("|---|---|---|---|---|")
+    print("| Repository | Window | Pushes counted | Median | 90th percentile | Every push: count | Every push: median | Every push: 90th percentile |")
+    print("|---|---|---|---|---|---|---|---|")
     for rp in repos:
         for w in WINDOWS:
             f = [rp.push_figures(p) for p in rp.window_pushes(w)]
             v = [x["jobs"] for x in f if not x["cancelled"]]
+            a = [x["jobs"] for x in f]
             if not f:
-                print(f"| {rp.name} | {w} | 0 | no pull-request pushes | no pull-request pushes |")
+                print(f"| {rp.name} | {w} | 0 | no pull-request pushes | no pull-request pushes | 0 | | |")
                 continue
-            print(f"| {rp.name} | {w} | {len(v)} | {fmt(med(v))} | {fmt(pct(v, 90))} |")
+            print(f"| {rp.name} | {w} | {len(v)} | {fmt(med(v))} | {fmt(pct(v, 90))} | "
+                  f"{len(a)} | {fmt(med(a))} | {fmt(pct(a, 90))} |")
 
     print("\n## Push to all checks finished (minutes)\n")
-    print("| Repository | Window | Pushes counted | Median | 90th percentile |")
-    print("|---|---|---|---|---|")
+    print("| Repository | Window | Pushes counted | Median | 90th percentile | Every push: count | Every push: median | Every push: 90th percentile |")
+    print("|---|---|---|---|---|---|---|---|")
     for rp in repos:
         for w in WINDOWS:
             f = [rp.push_figures(p) for p in rp.window_pushes(w)]
             v = [x["finish"] for x in f if not x["cancelled"] and x["finish"] is not None]
+            a = [x["finish"] for x in f if x["finish"] is not None]
             if not f:
-                print(f"| {rp.name} | {w} | 0 | no pull-request pushes | no pull-request pushes |")
+                print(f"| {rp.name} | {w} | 0 | no pull-request pushes | no pull-request pushes | 0 | | |")
                 continue
-            print(f"| {rp.name} | {w} | {len(v)} | {fmt(med(v))} | {fmt(pct(v, 90))} |")
+            print(f"| {rp.name} | {w} | {len(v)} | {fmt(med(v))} | {fmt(pct(v, 90))} | "
+                  f"{len(a)} | {fmt(med(a))} | {fmt(pct(a, 90))} |")
 
     print("\n## Queue time per started job (seconds)\n")
     print("| Repository | Window | Jobs | Median | 90th percentile | Max |")
@@ -389,6 +393,9 @@ def report(repos):
     print(f"| Pull-request heads read | {len(heads)} |")
     print(f"| Heads carrying any local-ci/ sign-off status | {signed} |")
     print(f"| Jobs that ended early on a sign-off | {whole} |")
+    # With no job ended early nothing was saved; any other count would need a
+    # comparison set, which this report doesn't define.
+    print(f"| Minutes saved | {0 if whole == 0 else 'not computed'} |")
     print(f"\nRun records whose jobs were not read: {sum(len(x.missing) for x in repos)}")
 
 

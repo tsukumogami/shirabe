@@ -3,24 +3,28 @@
 This page compares GitHub Actions in shirabe, koto, niwa and bunki over two
 seven-day windows: before the CI throughput work (2026-11-24 to 2026-11-30)
 and after it (2026-12-03 to 2026-12-09). It was produced on 2026-12-10 for
-shirabe#2497. Every figure comes from the GitHub REST API through the two
-scripts beside this page, and the method section says how to run them again.
+shirabe#2497; that day was still running, so the after window stops at the
+end of 2026-12-09 and both windows hold seven full days. Every figure comes
+from the GitHub REST API through the two scripts beside this page, and the
+method section says how to run them again.
 
 ## What changed and what didn't
 
-In shirabe, a pull-request push now starts fewer than half the jobs it did (median
-53 before, 25 after; 90th percentile 86 to 36), and the time from a push to its
-last check finishing halved too (median 62 to 30 minutes, 90th percentile 168
-to 58). Jobs mostly stopped waiting for a runner: the median queue time fell
-from 764 seconds to 2 in shirabe and from 480 to 2 in koto. The longest waits
-shrank but didn't vanish; shirabe's 90th percentile is still 601 seconds.
+In shirabe, a pull-request push now starts fewer than half the jobs it did
+(median 53 before, 25 after; 90th percentile 86 to 36), and the time from a
+push to its last check finishing halved too (median 62 to 30 minutes, 90th
+percentile 168 to 58). Jobs mostly stopped waiting for a runner: the median
+queue time fell from 764 seconds to 2 in shirabe and from 480 to 2 in koto.
+The longest waits shrank but didn't vanish; shirabe's 90th percentile is
+still 601 seconds.
 
-koto went from 33 jobs per push to 11 and its 90th percentile push finished in
-31 minutes instead of 129. niwa's job count stayed at a median of 5; its
-macOS minutes per pull request went up (median 20 to 37), all from
-`test.yml`, while it ran more than twice as many pull requests. bunki had four
-pull-request pushes before and none after, so it has no after figures to
-compare.
+koto went from 33 jobs per push to 11. Its median push finished a little
+sooner (27 to 23 minutes) and its 90th percentile much sooner (129 to 31),
+though the after window holds only 13 koto pushes. niwa's job count stayed at
+a median of 5; its macOS minutes per pull request went up (median 20 to 37),
+all from `test.yml`, while it ran more than twice as many pull requests.
+bunki had four pull-request pushes before and none after, so it has no after
+figures to compare.
 
 macOS use moved rather than ending. shirabe's pull-request macOS minutes fell
 from 21,567 to 14,558, and the after window's are almost all
@@ -35,10 +39,16 @@ is now under 2 minutes.
 
 The two newest pieces haven't been exercised yet. No shirabe pull-request head
 pushed after the local sign-off skip merged carries a sign-off, so nothing was
-skipped on one. And after build-and-test-hosted's early exit merged on
-2026-12-07, one pull-request job ran, and it ran its setup: the early exit
-saved 0 minutes in this window. shirabe's pull-request activity largely
-stopped after 2026-12-07, which is part of why.
+skipped on one and no minutes were saved. After build-and-test-hosted's early
+exit merged on 2026-12-07, one pull-request job of it ran, and it ran its
+setup, so the early exit saved 0 minutes in this window. One job is too few
+to say what the early exit will save.
+
+These figures compare two weeks; they don't separate one change from
+another. The move to the larger runner limits landed before the after window,
+along with the job reductions, so the queue-time drop can't be split between
+them from these numbers. The before window also includes the US Thanksgiving
+holiday.
 
 ## Figures
 
@@ -47,29 +57,32 @@ in UTC. Percentiles are nearest-rank.
 
 ### Jobs started per pull-request push
 
-| Repository | Window | Pushes counted | Median | 90th percentile |
-|---|---|---|---|---|
-| shirabe | before | 193 | 53.0 | 86.0 |
-| shirabe | after | 124 | 25.0 | 36.0 |
-| koto | before | 100 | 33.0 | 39.0 |
-| koto | after | 13 | 11.0 | 13.0 |
-| niwa | before | 38 | 5.0 | 7.0 |
-| niwa | after | 60 | 5.0 | 12.0 |
-| bunki | before | 4 | 1.0 | 1.0 |
-| bunki | after | 0 | no pull-request pushes | no pull-request pushes |
+The first three columns leave out pushes with a cancelled run (see the
+method); the last three count every push, to show what that rule changes.
+
+| Repository | Window | Pushes counted | Median | 90th percentile | Every push: count | Every push: median | Every push: 90th percentile |
+|---|---|---|---|---|---|---|---|
+| shirabe | before | 193 | 53.0 | 86.0 | 337 | 54.0 | 89.0 |
+| shirabe | after | 124 | 25.0 | 36.0 | 202 | 24.0 | 36.0 |
+| koto | before | 100 | 33.0 | 39.0 | 103 | 33.0 | 39.0 |
+| koto | after | 13 | 11.0 | 13.0 | 16 | 11.0 | 15.0 |
+| niwa | before | 38 | 5.0 | 7.0 | 38 | 5.0 | 7.0 |
+| niwa | after | 60 | 5.0 | 12.0 | 86 | 5.0 | 12.0 |
+| bunki | before | 4 | 1.0 | 1.0 | 4 | 1.0 | 1.0 |
+| bunki | after | 0 | no pull-request pushes | no pull-request pushes | 0 | | |
 
 ### Push to all checks finished (minutes)
 
-| Repository | Window | Pushes counted | Median | 90th percentile |
-|---|---|---|---|---|
-| shirabe | before | 193 | 62.4 | 167.6 |
-| shirabe | after | 124 | 30.0 | 57.9 |
-| koto | before | 100 | 26.6 | 129.1 |
-| koto | after | 13 | 22.9 | 30.9 |
-| niwa | before | 38 | 11.2 | 29.4 |
-| niwa | after | 60 | 12.5 | 15.2 |
-| bunki | before | 4 | 0.2 | 0.2 |
-| bunki | after | 0 | no pull-request pushes | no pull-request pushes |
+| Repository | Window | Pushes counted | Median | 90th percentile | Every push: count | Every push: median | Every push: 90th percentile |
+|---|---|---|---|---|---|---|---|
+| shirabe | before | 193 | 62.4 | 167.6 | 337 | 66.8 | 164.4 |
+| shirabe | after | 124 | 30.0 | 57.9 | 197 | 28.9 | 62.5 |
+| koto | before | 100 | 26.6 | 129.1 | 103 | 27.5 | 129.1 |
+| koto | after | 13 | 22.9 | 30.9 | 16 | 23.6 | 30.9 |
+| niwa | before | 38 | 11.2 | 29.4 | 38 | 11.2 | 29.4 |
+| niwa | after | 60 | 12.5 | 15.2 | 86 | 12.1 | 15.3 |
+| bunki | before | 4 | 0.2 | 0.2 | 4 | 0.2 | 0.2 |
+| bunki | after | 0 | no pull-request pushes | no pull-request pushes | 0 | | |
 
 ### Queue time per started job (seconds)
 
@@ -154,6 +167,7 @@ Counted from shirabe#2490's merge at 2026-12-03T21:44:42Z.
 | Pull-request heads read | 137 |
 | Heads carrying any `local-ci/` sign-off status | 0 |
 | Jobs that ended early on a sign-off | 0 |
+| Minutes saved | 0 |
 
 ## Raw counts
 
@@ -200,7 +214,10 @@ makes no API call.
   came from a later event on the pull request (marked ready for review, its
   body edited, reopened); they are left out of the two push figures and kept
   in queue time and runner minutes. The raw counts list them as later-event
-  runs.
+  runs. Five minutes is a judgment: the runs a push starts are created within
+  seconds of each other, and the later events seen here (a body edit, ready for
+  review) came at least five minutes after; the cut is in `analyze.py` as
+  `PUSH_EVENT_SPAN`.
 - A job started when the API gives it a runner. Jobs skipped by a condition,
   and jobs cancelled before they got a runner, did not start.
 - Push to all checks finished runs from the push's first run being created
@@ -209,10 +226,12 @@ makes no API call.
   with `needs`, `created_at` is when its dependencies finished, so the figure
   is time spent waiting for a runner only.
 - Runner minutes are each started job's `completed_at` minus `started_at`,
-  unrounded, summed per pull request (its head branch) within the window. A
-  job is macOS when a runner label contains `macos`.
+  unrounded, summed per pull request within the window. A pull request is
+  identified by its head branch, since a run's pull-request link is gone once
+  the branch is deleted, so two pull requests from one reused branch name in a
+  window count as one. A job is macOS when a runner label contains `macos`.
 - The floor's wall time runs from the run's latest attempt starting to its
-  last job completing. Floor runs on main include scheduled, pushed and
+  last job completing, so a run that was re-run shows the re-run's time. Floor runs on main include scheduled, pushed and
   dispatched runs.
 - An early exit is a successful build-and-test-hosted job whose step
   `Look for an entry to run` passed and whose `Run the suites` was skipped.
@@ -231,10 +250,15 @@ makes no API call.
   started jobs still count in queue time and runner minutes.
 - Re-runs (attempt 2 or later) are left out of the two push figures and kept
   in queue time and runner minutes. A re-run of failed jobs lists the jobs it
-  kept under the new attempt with the same name and times; each of those is
-  counted once.
+  kept under the new attempt with a new id but the same name, start and end;
+  two jobs can't run the same name to the second at both ends, so each of
+  those is counted once.
 
-**Running it again.**
+**Running it again.** The scripts need `gh` signed in with read access to the
+four repositories. The windows and the merge times they count from are
+constants at the top of both scripts. Runs, jobs and pull requests can change
+after the fact (a re-run adds attempts, a deleted branch drops links), so a
+later read may differ slightly.
 
 ```bash
 python3 docs/measurement/ci-throughput-impact/collect.py <cache-dir>
