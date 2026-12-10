@@ -108,6 +108,7 @@ def minutes(job):
 class Repo:
     def __init__(self, cache, name):
         self.name = name
+        self.cache = cache
         self.runs, self.jobs, self.pulls = load(cache, name)
         self.excluded_branches = {p["head"]["ref"]: p["number"]
                                   for p in self.pulls if is_ci_test_pr(p)}
@@ -372,7 +373,7 @@ def report(repos):
     print(f"| Every run in the after window before the merge | {len(ran_before)} | {fmt(med(ran_before))} | {fmt(sum(ran_before))} |")
 
     print("\n## shirabe: local sign-off, from shirabe#2490's merge\n")
-    sdir = os.path.join(sys.argv[1], "shirabe", "statuses")
+    sdir = os.path.join(repos[0].cache, "shirabe", "statuses")
     heads = [f for f in os.listdir(sdir) if f.endswith(".json")] if os.path.isdir(sdir) else []
     signed = 0
     for f in heads:
@@ -398,7 +399,15 @@ def report(repos):
 
 
 def main():
-    cache = sys.argv[1]
+    args = [a for a in sys.argv[1:] if a != "--counts"]
+    if len(args) != 1 or args[0].startswith("-"):
+        sys.exit("usage: analyze.py <cache-dir> [--counts]")
+    cache = args[0]
+    missing = [os.path.join(r, f"runs-{w}.jsonl") for r in REPOS for w in WINDOWS
+               if not os.path.isfile(os.path.join(cache, r, f"runs-{w}.jsonl"))]
+    if missing:
+        sys.exit(f"analyze.py: {cache} is not a complete collect.py cache; "
+                 f"missing {missing[0]} (run collect.py first)")
     repos = [Repo(cache, r) for r in REPOS]
     if "--counts" in sys.argv:
         counts(repos)

@@ -195,9 +195,28 @@ def fetch_pulls(cache, repo):
     os.rename(out + ".tmp", out)
 
 
+def usage(problem):
+    sys.exit(f"collect.py: {problem}\n" + __doc__.split("\n\n")[1])
+
+
 def main():
-    if sys.argv[1:2] == ["--statuses"]:
-        cache = sys.argv[2]
+    args = sys.argv[1:]
+    statuses = args[:1] == ["--statuses"]
+    if statuses:
+        args = args[1:]
+    # Check every argument before any call: a stray flag taken as the cache
+    # directory would start a multi-hour read into the wrong place.
+    if not args:
+        usage("no cache directory given")
+    if any(a.startswith("-") for a in args):
+        usage(f"unknown option {next(a for a in args if a.startswith('-'))}")
+    if statuses and len(args) > 1:
+        usage("--statuses takes only the cache directory")
+    unknown = [r for r in args[1:] if r not in REPOS]
+    if unknown:
+        usage(f"unknown repository {unknown[0]}; choose from {', '.join(REPOS)}")
+    if statuses:
+        cache = args[0]
         repo = "shirabe"
         os.makedirs(os.path.join(cache, repo, "statuses"), exist_ok=True)
         runs = list_runs(cache, repo, "after")
@@ -206,8 +225,8 @@ def main():
         with ThreadPoolExecutor(WORKERS) as ex:
             list(ex.map(lambda s: fetch_statuses(cache, repo, s), shas))
         return
-    cache = sys.argv[1]
-    repos = sys.argv[2:] or REPOS
+    cache = args[0]
+    repos = args[1:] or REPOS
     for repo in repos:
         os.makedirs(os.path.join(cache, repo, "jobs"), exist_ok=True)
         fetch_pulls(cache, repo)
