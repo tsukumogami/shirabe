@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   A test run on a contributor's machine can't predict what hosted CI will say
   about a pushed commit in koto or shirabe. The local check lists reach a small
@@ -22,13 +22,20 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-local-signoff](docs/briefs/BRIEF-local-signoff.md); carried in Absorbed Brief.
 
 Amended during design: R25 now sends a pull request that changes the gate's
 own files to the full hosted run, and R26, R27 and R29 say that the stricter
 required check applies only once the gate is enabled.
+
+Closed partly delivered. shirabe's equality layer shipped (shirabe#2348 and
+shirabe#2398). koto's equality layer and the koto signoff gate (R21 to R33)
+were not built: after the CI throughput work koto's pull-request CI waits a
+median 2 seconds for a runner, too little for a gate to cut (see
+[the impact report](../measurement/ci-throughput-impact/README.md) and the
+design's Implementation Record).
 
 ## Absorbed Brief
 
