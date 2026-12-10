@@ -214,10 +214,11 @@ makes no API call.
   came from a later event on the pull request (marked ready for review, its
   body edited, reopened); they are left out of the two push figures and kept
   in queue time and runner minutes. The raw counts list them as later-event
-  runs. Five minutes is a judgment: the runs a push starts are created within
-  seconds of each other, and the later events seen here (a body edit, ready for
-  review) came at least five minutes after; the cut is in `analyze.py` as
-  `PUSH_EVENT_SPAN`.
+  runs. Five minutes is a judgment, not a clean boundary: most runs a push
+  starts are created within a minute of each other, but some came up to about
+  five minutes later, and some runs fall between five and ten minutes after,
+  where a slow push and an early later event can't be told apart. The cut is
+  in `analyze.py` as `PUSH_EVENT_SPAN`.
 - A job started when the API gives it a runner. Jobs skipped by a condition,
   and jobs cancelled before they got a runner, did not start.
 - Push to all checks finished runs from the push's first run being created
