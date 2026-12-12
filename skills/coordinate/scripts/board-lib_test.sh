@@ -164,6 +164,16 @@ eq "a merge the grant denies now is denied" deny \
 eq "a workspace reading still takes the stricter of start and now" confirm \
     "$(merge_posture 'readable merge:confirm close:confirm teardown:confirm release:confirm sealed:1:x' \
         'readable merge:permit close:permit teardown:permit release:permit' workspace)"
+eq "a deny sealed at start isn't lifted by a grant reading now" deny \
+    "$(merge_posture 'readable merge:deny close:confirm teardown:confirm release:confirm sealed:1:x' \
+        'readable merge:permit close:permit teardown:confirm release:permit' grant)"
+# With a second argument the fresh read's detail is handed back.
+eq "the fresh detail is copied to the file given" grant \
+    "$( (HERE="$T/pr"; bl_capture() { printf 'readable merge:confirm close:confirm teardown:confirm release:confirm sealed:1:x\n'; }
+        bl_human_holds_merge() { return 1; }
+        printf 'readable merge:permit close:permit teardown:confirm release:permit\n' > "$T/now"
+        jq -nc '{steps: {merge: {source: "grant"}}}' > "$T/now.json"
+        bl_merge_posture s "$T/out.json" >/dev/null; jq -r .steps.merge.source "$T/out.json") )"
 
 printf '\nboard-lib: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -34,8 +34,10 @@
 # `addressee: reports-to` to say the fallback was taken. A lookup that
 # answered anything but bound (not dispatched), or no reports-to row with a
 # name, is a root coordinator, and the step is reserved for a person as
-# before. A teardown is the workspace's, not the grant's, and stays reserved
-# for a person.
+# before; when the lookup was skipped or failed with niwa present, the cell
+# says so (`..., reserved for a person (the grant lookup was skipped)`).
+# A teardown is the workspace's, not the grant's, and stays reserved for a
+# person.
 #
 # Verdicts (sealed to this visit): `accepted <kind> keyseal:<seq>:<sha256>`,
 # or `refused`. Exit codes: 0 a verdict was printed; 2 a read failed; 64 usage.
@@ -106,6 +108,13 @@ case "$KIND" in
                 RT=$(reports_to_name) || RT=""
                 if [[ $RT =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$ ]]; then
                     CELL="$2 $3, for $RT (reports-to)" ADDRESSEE=reports-to
+                else
+                    # Still a person's, but say the grant was never read, so a
+                    # reservation can be told from a lookup that didn't run.
+                    case "$(printf '%s' "$GC" | jq -r 'if .niwa == "absent" or ((.why // "") | tostring | startswith("no niwa")) then "" else (.lookup // "" | strings) end' 2>/dev/null)" in
+                        skipped) CELL="$CELL (the grant lookup was skipped)" ;;
+                        failed) CELL="$CELL (the grant lookup failed)" ;;
+                    esac
                 fi
             fi
         fi

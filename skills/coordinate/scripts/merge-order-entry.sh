@@ -104,6 +104,13 @@ fi
 printf '%s' "$DETAIL" | jq -e '.evidence.status == "ok" and (.message | type) == "string"' >/dev/null \
     || { echo "$PROG: coord/land.json carries no evidence or message; the land check didn't reach them; $RECOVER" >&2; exit 2; }
 
+# A reservation read while the grant lookup didn't run is worded as that, not
+# as the workspace's decision alone (land-check.sh's posture_lookup).
+case "$1:$(printf '%s' "$DETAIL" | jq -r '.posture_lookup // "" | strings')" in
+    confirm:skipped|deny:skipped) WHY="$WHY; the coordinator's grant lookup was skipped, so this may not be a real reservation" ;;
+    confirm:failed|deny:failed) WHY="$WHY; the coordinator's grant lookup failed, so this may not be a real reservation" ;;
+esac
+
 printf '%s' "$DETAIL" | jq -r --arg pr "$PR" --arg repo "$REPO" --arg why "$WHY" '
     "**[#\($pr)](https://github.com/\($repo)/pull/\($pr))**, \($why)\n",
     "- Review: \(.evidence.passes) of \(.evidence.count) seats pass (\([.evidence.seats[].seat] | join(", "))) at \(.evidence.reviewed_head), "

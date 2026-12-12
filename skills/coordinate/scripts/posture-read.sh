@@ -50,6 +50,18 @@
 # (anchor-<id>, or anchor-<id>-s<n>): koto runs this script as an action and
 # a gate in a cleared environment, and the coordinate template passes both
 # names through (pass_env). grant_check.session_from records which it was.
+# The anchor's name is used rather than the harness value koto's question
+# records carry because it is present from the run's first tick, in the
+# environment koto already hands the script; a question record exists only
+# once the run has raised a question, and reading one costs a koto call.
+# shirabe's question commands don't consult KOTO_ANCHOR because a stale value
+# can name a replaced anchor; that doesn't apply here, since every anchor of a
+# harness session (anchor-<id> and each -s<n> successor) names the same <id>.
+# A lookup that didn't run for any reason but niwa's absence leaves
+# grant_check.lookup `skipped` or `failed`; land-check and need-check carry
+# that to whoever is shown the step, so a person can tell a reservation from
+# a lookup that never ran. With niwa absent (grant_check.niwa `absent`) there
+# is no grant to miss.
 #
 # The coordinator's own grant. When niwa is found (on PATH, else an
 # executable $NIWA_BIN), a session id is found and an instance root was
@@ -79,8 +91,16 @@
 #   anything else    (not-dispatched, a failed lookup, no lookup) every step
 #                    reads as below, as it did before the grant existed.
 # The grant never lifts a deny or an ask rule: Claude Code's own permissions
-# still apply to a command the gate allows. Without niwa nothing here changes:
-# niwa is asked only where it is found.
+# still apply to a command the gate allows. It does lift defaultMode's
+# confirm. This reading answers whose step it is, the coordinator's or a
+# person's, not whether Claude Code shows a prompt before running a command:
+# a step read as confirm is handed to a person and never attempted. A default
+# mode is settings saying nothing about the step, and a session acts on its
+# grant unless something narrows it by saying so; the grant's own deny (not
+# held, a person or dispatcher decides) still reads as deny. If Claude Code
+# does prompt for the command in an attended session, that prompt is its own
+# safeguard and still applies when the step runs. Without niwa nothing here
+# changes: niwa is asked only where it is found.
 #
 # The launch mode. A session launched with --permission-mode carries its mode
 # on the command line, not in a settings file. Claude Code records the mode in
@@ -117,7 +137,8 @@ set -uo pipefail
 
 PROG=posture-read
 HERE=$(cd "$(dirname "$0")" && pwd)
-SESSION= IROOT= WROOT= DETAIL_OUT=
+SESSION= IROOT= WROOT=
+DETAIL_OUT=
 NO_SEAL=0 GIVEN=0
 
 usage() { sed -n '/^# Usage:/,/^# Exit codes:/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
@@ -445,7 +466,7 @@ sed -e 's/\\ / /g' -e 's/\\s[+*]\{0,1\}/ /g' -e 's/\[\[:space:\]\][+*]\{0,1\}/ /
 # empty when there was no usable answer; $T/grant holds "step<TAB>verdict<TAB>why"
 # for the steps a bound answer decides.
 GRANT_STATE=
-CHECK_JSON='{"lookup": "skipped", "why": "no niwa on PATH or in NIWA_BIN"}'
+CHECK_JSON='{"lookup": "skipped", "why": "no niwa on PATH or in NIWA_BIN", "niwa": "absent"}'
 : > "$T/grant"
 find_niwa() {
     local p

@@ -383,7 +383,11 @@ eq "an ask rule on gh issue close still confirms the close" \
     "readable merge:permit close:confirm teardown:permit release:permit" "$(read_grant)"
 # Settings silent on a step (no rule naming it, a default mode that isn't
 # bypassPermissions) leave a step the grant covers to the session: only an
-# explicit deny or ask rule narrows it.
+# explicit deny or ask rule narrows it. This replaces the case that read the
+# default mode's confirm as Claude Code's own and kept it over the grant: the
+# posture says whose step it is, and a default mode says nothing about that.
+# The cases below keep what still narrows a grant (an ask rule, a deny rule,
+# an unparseable settings file) and the grant's own deny.
 gate_fixture default; answer "$(bound_doc "$ALL3" autonomous)"
 eq "under the default mode with no rule, a bound grant decides merge, close and release" \
     "readable merge:permit close:permit teardown:confirm release:permit" "$(read_grant)"

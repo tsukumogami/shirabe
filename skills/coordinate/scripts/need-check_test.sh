@@ -127,13 +127,19 @@ eq "lookup failed, a reports-to row: the release goes there too" "release #40, f
 checkr - "director at director-a" "reserved-step close #34"
 eq "no posture key, a reports-to row: the close goes there" "close #34, for director (reports-to)" "$(cell)"
 checkr "$SKIPPED" - "reserved-step merge #12"
-eq "lookup skipped, no reports-to row: a person's" "merge #12, reserved for a person" "$(cell)"
+eq "lookup skipped, no reports-to row: a person's, saying the lookup was skipped" \
+    "merge #12, reserved for a person (the grant lookup was skipped)" "$(cell)"
+checkr '{"grant_check":{"lookup":"failed","why":"niwa authority check exited non-zero or ran past its bound"}}' - "reserved-step close #34"
+eq "lookup failed, no reports-to row: a person's, saying the lookup failed" \
+    "close #34, reserved for a person (the grant lookup failed)" "$(cell)"
+checkr '{"grant_check":{"lookup":"skipped","why":"no niwa on PATH or in NIWA_BIN","niwa":"absent"}}' - "reserved-step close #34"
+eq "niwa absent, no reports-to row: a person's, with nothing about a lookup" "close #34, reserved for a person" "$(cell)"
 checkr "$SKIPPED" "director at director-a" "reserved-step teardown #12"
 eq "lookup skipped: a teardown stays a person's" "teardown #12, reserved for a person" "$(cell)"
 checkr '{"grant_check":{"lookup":"answered","state":"not-dispatched","reason":"no-mapping","grant":[]}}' "director at director-a" "reserved-step merge #12"
 eq "an answered not-dispatched lookup is a root coordinator: a person's" "merge #12, reserved for a person" "$(cell)"
 checkr "$SKIPPED" "../x; rm at y" "reserved-step merge #12"
-eq "a reports-to name that isn't one: a person's" "merge #12, reserved for a person" "$(cell)"
+eq "a reports-to name that isn't one: a person's" "merge #12, reserved for a person (the grant lookup was skipped)" "$(cell)"
 
 tokens_ok need-check
 done_tests need-check

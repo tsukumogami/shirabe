@@ -4372,9 +4372,10 @@ Never ask the human for a step the workspace already permits once its review is 
 Where niwa dispatched you and `niwa authority check` reports your session
 bound to that dispatch, the merge posture comes from your own grant, not from
 the hooks' text: each step reads as the workspace's gate would decide it for
-that grant, never wider than the permission lists allow. Anywhere else (no
-niwa, a failed lookup, a session niwa didn't dispatch) it is read from the
-settings. Read a settings file for the keys you need and never print one
+that grant. Settings silent on the step leave it to the grant; only a deny or
+ask rule naming the step narrows it. Anywhere else (no niwa, a failed lookup,
+a session niwa didn't dispatch) it is read from the settings, and a merge or
+need handed to a person while the lookup didn't run says so. Read a settings file for the keys you need and never print one
 whole: its env block can hold credentials.
 
 **Review comes before every merge.** Work is reviewed by whoever dispatched

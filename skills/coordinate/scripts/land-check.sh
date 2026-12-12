@@ -395,7 +395,16 @@ case "$ROLE" in
         unready role-unreadable ;;
 esac
 
-P=$(bl_merge_posture "$SESSION") || exit 2
+P=$(bl_merge_posture "$SESSION" "$MS.posture") || exit 2
+# A merge the posture keeps from this coordinator, read while the grant lookup
+# didn't run (niwa present), says so in the detail: merge-order-entry.sh words
+# it for the person, who can then tell a reservation from a missing lookup.
+case "$P" in
+    confirm|deny)
+        LK=$(jq -r 'if (.grant_check | type) == "object" and .grant_check.niwa != "absent" and (((.grant_check.why // "") | tostring | startswith("no niwa")) | not)
+                    then (.grant_check.lookup // "" | strings) else "" end' "$MS.posture" 2>/dev/null)
+        case "$LK" in skipped|failed) detail '.posture_lookup = $l' --arg l "$LK" ;; esac ;;
+esac
 
 # milestone_evidence: step 9. Prints the milestone detail as JSON, nothing
 # when there is none to add; returns 1 with the reason on stdout when the

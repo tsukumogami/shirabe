@@ -210,19 +210,22 @@ bl_human_holds_merge() {
 # fresh value stands, since the grant is the dispatch's own answer and a start
 # value sealed from settings silent on the merge is no decision against it;
 # an explicit deny or ask rule keeps the step the workspace's, so it still
-# narrows. Returns 0 printed; 2 the fresh read failed.
+# narrows. A start deny is never lifted this way. With a second argument, the
+# fresh read's detail is also copied to that file, for a caller that reports
+# its grant lookup. Returns 0 printed; 2 the fresh read failed.
 bl_merge_posture() {
-    local s=$1 start start_v start_known=1 now now_v eff rs rn d src
+    local s=$1 out=${2:-} start start_v start_known=1 now now_v eff rs rn d src
     start=$(bl_capture "$s" POSTURE start_posture 2>/dev/null)
     start_v=$(bl_posture_merge "$start")
     case "$start_v" in permit|deny|confirm|unread) ;; *) start_v=unread; start_known=0 ;; esac
     d=$(mktemp -d "${TMPDIR:-/tmp}/board-posture.XXXXXX") || return 2
     now=$(bash "$HERE/posture-read.sh" --session "$s" --no-seal --detail "$d/detail.json") || { rm -rf "$d"; echo "$PROG: the posture re-read failed" >&2; return 2; }
     src=$(jq -r '.steps.merge.source // "" | strings' "$d/detail.json" 2>/dev/null)
+    [ -z "$out" ] || cp "$d/detail.json" "$out" 2>/dev/null || : > "$out"
     rm -rf "$d"
     now_v=$(bl_posture_merge "$now")
     case "$now_v" in permit|deny|confirm|unread) ;; *) echo "$PROG: the posture re-read printed [$now]" >&2; return 2 ;; esac
-    if [ "$src" = grant ]; then
+    if [ "$src" = grant ] && [ "$start_v" != deny ]; then
         case "$now_v" in permit|deny|confirm) printf '%s\n' "$now_v"; return 0 ;; esac
     fi
     rs=$(bl_posture_rank "$start_v"); rn=$(bl_posture_rank "$now_v")
