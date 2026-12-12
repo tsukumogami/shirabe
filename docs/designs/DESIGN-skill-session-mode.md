@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   shirabe decides auto or interactive separately in each skill invocation:
   eleven skills resolve it in prose from a flag and a CLAUDE.md header, and
@@ -39,7 +39,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
