@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A shirabe skill's auto or interactive mode lives only in the flags of one
   invocation. It's lost on compaction, resume and handover, the session
@@ -23,7 +23,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-skill-session-mode](docs/briefs/BRIEF-skill-session-mode.md); carried in Absorbed Brief.
 
