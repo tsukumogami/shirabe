@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   shirabe decides auto or interactive separately in each skill invocation:
   eleven skills resolve it in prose from a flag and a CLAUDE.md header, and
@@ -39,7 +39,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Accepted
+Planned
 
 Amended after acceptance, during planning: under koto's final say the read
 takes the workspace's mode answer from niwa's session facts, as niwa's own
