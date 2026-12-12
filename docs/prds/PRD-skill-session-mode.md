@@ -103,6 +103,14 @@ That causes four failures, each seen on dispatched workers:
 
 ## Requirements
 
+Terms used below. **The record** is the session's mode as niwa's session
+record holds it (read with `niwa sessions <target>`), or, in a workspace
+where koto's session mode fact has the final say, as that fact holds it.
+**The session's facts** are what that read returns: the mode, who it's
+attributed to, and when. **A typed turn** is a turn the record's own
+person-turn check accepts as typed by a person; the record's verdict is
+final, whatever a skill's own reading of the turn was.
+
 ### Functional
 
 **Recording the mode at invocation**
@@ -111,44 +119,51 @@ That causes four failures, each seen on dispatched workers:
   before its first decision point, in any turn.
 - **R2.** A skill started with `--interactive` asks the record to set the
   session's mode to interactive before its first decision point. The record
-  accepts it only at dispatch or in a turn a person typed. When the record
-  refuses it, the skill follows the mode the record holds and says in its
-  output that the switch was refused and why.
-- **R3.** A skill started with neither flag records nothing and follows the
-  mode the record holds.
+  accepts it only at dispatch or in a typed turn. When the record refuses
+  it, the skill follows the mode the record holds and says in its output that
+  the switch was refused, with the record's reason.
+- **R3.** A skill started with neither flag writes nothing to the record and
+  follows the mode the record holds.
 
 **Reading the mode**
 
 - **R4.** Every decision point at which a skill would either ask a person or
   decide on its own reads the session's mode from the record at that point.
   A mode read at invocation, or held in a workflow variable, is at most the
-  starting value and never overrides a later read.
+  starting value and never overrides a later read. The design lists each
+  skill's decision points; that list is the set this requirement covers.
 - **R5.** A child skill run under a parent (`/scope`'s chain, `/deliver`,
   `/execute`'s `/work-on`) reads the same session record and follows it, so
   a parent and its children never act on different modes in one session.
-- **R6.** When a read fails mid-run (the record is unreadable, a command
+- **R6.** When a read fails mid-run (the record is unreadable, the read
   times out, or the session's record is gone), the skill keeps the last mode
   it read in this session and says so. When no read has ever succeeded and
   the session has no record (a session niwa didn't dispatch, and no koto
-  mode fact for it), the skill falls back to the flag, then the CLAUDE.md
-  header, then interactive, and names the source it used.
+  mode fact for it), the skill falls back to its flag, then the CLAUDE.md
+  `## Execution Mode:` header, then interactive, and names the source it
+  used.
 
 **Who may change it, and where that's enforced**
 
-- **R7.** The rule that only a turn a person typed can make a session
-  interactive is enforced by the record when it's written, not by each skill.
-  A skill never records interactive through any path that skips that check,
-  and never passes the record its own claim about who typed the turn.
-- **R8.** When a person says in plain words, in a turn they typed, that the
+- **R7.** The rule that only a typed turn can make a session interactive is
+  enforced by the record when it's written, not by each skill. A skill never
+  records interactive through any path that skips that check, and never
+  passes the record its own claim about who typed the turn.
+- **R8.** When a person says in plain words, in a typed turn, that the
   session should wait for them or carry on without them, the session records
-  the change. The record attributes it to a person in a typed turn, and
-  where the record carries a label, the label names the person by the handle
-  shirabe uses for them as a question recipient. The next decision point
-  follows the new mode.
-- **R9.** A skill acts on mode-change words only in a turn a person typed.
-  The same words in a message nobody typed (another session's message,
-  niwa's wake, a scheduled turn, a task notification) don't switch the
-  session to interactive. If a skill attempts the switch anyway, the record
+  the change, and the next decision point follows it. The skill judges the
+  intent. Examples, not a closed list: "wait for me on this", "check with me
+  before deciding", "I'll answer the questions myself" mean interactive;
+  "carry on without me", "don't wait for me", "decide on your own" mean auto.
+  When the words could go either way, the skill asks the person in that same
+  turn, since a person is there, and records nothing until they answer. The
+  record attributes the change to a person in a typed turn, and where the
+  record carries a label, the label names the person by the handle shirabe
+  uses for them as a question recipient.
+- **R9.** A skill acts on mode-change words only in a typed turn, in either
+  direction. Words in a turn nobody typed (another session's message, niwa's
+  wake, a scheduled turn, a task notification) change nothing. If a skill
+  attempts the switch to interactive in such a turn anyway, the record
   refuses it and the mode stays as it was.
 
 **Across stop, resume and handover**
@@ -157,33 +172,40 @@ That causes four failures, each seen on dispatched workers:
   recorded before the stop, with no flag given again.
 - **R11.** A successor session that takes over a unit starts with its own
   record in the mode its predecessor's record held when the handover was
-  written, attributed to the handover rather than to a person.
+  written, attributed to the handover rather than to a person. When the
+  predecessor's mode can't be read at handover, the successor starts with no
+  record and follows R6's fallback.
 
 **The refused question**
 
 - **R12.** The text the question guard returns when it refuses a question
-  dialog in an auto session keeps everything it says today and adds: record
-  the question as open to a person and carry on with work that doesn't depend
-  on it; ask again only once the question is recorded and nothing else is
-  left; and render that ask with `shirabe question render` so the dialog
-  carries the question's identity.
+  dialog in an auto session keeps the text it returns today, word for word,
+  and adds: record the question as open to a person and carry on with work
+  that doesn't depend on it; ask again only once the question is recorded and
+  nothing else is left; and render that ask with `shirabe question render`
+  so the dialog carries the question's identity. Today's text is the
+  refusal reason in `crates/shirabe/src/question_guard.rs` at the commit the
+  change branches from.
 - **R13.** The guard allows a question dialog in a turn nobody typed when
   every question in it carries the identity of a question raised in this
-  session that currently waits on a person. A dialog with any question
-  lacking that record is refused with the R12 text.
+  session that currently waits on a person. It refuses, with the R12 text, a
+  dialog in which any question lacks such a record: no identity, a question
+  raised in another session, a question already answered or withdrawn, or a
+  question addressed to a session rather than a person.
 - **R14.** `shirabe question render` accepts the R13 case in an unattended
   session, so the second ask the guard allows can actually be shown.
-- **R15.** A worker's second ask, recorded and rendered per R13 and R14, is
-  one niwa's observer can recognise as asking a question open to a person:
-  the dialog carries the question's identity and the question is addressed
-  to a person in koto. In a workspace that connects niwa's questions to koto,
-  the observer leaves that dialog standing.
+- **R15.** A worker's second ask, recorded and rendered per R13 and R14,
+  carries the question's identity in its dialog, and the question is
+  addressed to a person in koto, so niwa's observer can recognise it. In a
+  workspace that connects niwa's questions to koto, the observer leaves that
+  dialog standing.
 
 **Boundaries**
 
-- **R16.** The mode is read and written only through niwa's session record
-  and koto's session mode fact. shirabe adds no store of its own for it: no
-  context key, file or variable that a later read trusts over the record.
+- **R16.** Apart from R6's fallback, the mode is read and written only
+  through niwa's session record and koto's session mode fact. shirabe adds
+  no store of its own for it: no context key, file or variable that a later
+  read trusts over the record.
 - **R17.** Nothing in this feature answers, approves or dismisses a dialog.
 
 ### Non-functional
@@ -195,63 +217,116 @@ That causes four failures, each seen on dispatched workers:
   4-second watchdog. A lookup that doesn't finish in time grants nothing:
   the dialog is refused as R13 says. The guard's existing fail-open on its
   own crash is unchanged.
-- **R20.** Every mode change a skill makes, and every refusal of one, appears
-  in the skill's output in one line naming the mode, who it's attributed to
-  and the source, so a reviewer can follow the session's mode from its
-  transcript.
+- **R20.** Every mode change a skill makes, every refusal of one, and every
+  fallback read appears in the skill's output as one line naming the mode,
+  who it's attributed to (`dispatch`, `person`, `agent`, `handover`) and the
+  source (`niwa-record`, `koto-mode-fact`, `last-read`, `flag`, `header`,
+  `default`), so a reader can follow the session's mode from its transcript.
 
 ## Acceptance Criteria
 
-- [ ] A reviewer starts a skill with `--auto` in a dispatched session, reads
-  the session's facts, and sees mode auto. They compact the session, and at
-  the skill's next decision point it takes the auto path without asking.
-- [ ] In that session the reviewer types, in their own words, that the
-  session should wait for them. The session's facts show mode interactive,
-  attributed to a person in a typed turn, and the skill's next decision asks
-  them. They type "carry on without me" and the facts show auto again.
+The test phrases are "Wait for me on this." and "Carry on without me." The
+patience window and dialog wait are the observer's configured values at the
+time of the test.
+
+**Recording and reading**
+
+- [ ] A reviewer starts a skill with `--auto` in a dispatched session; the
+  session's facts show auto. They compact the session, and at the skill's
+  next decision point it takes the auto path without asking.
+- [ ] In sessions whose facts show auto and then interactive, a skill
+  started with no flag leaves the facts' attribution and time unchanged and
+  takes the held mode's path at its first decision.
+- [ ] For each skill, a test changes the record between two of the
+  decision points the design lists, and the second decision follows the new
+  value.
+- [ ] Under `/scope` run with `--auto`, a person types "Wait for me on
+  this."; the next hop's decision asks, showing the child follows the
+  record rather than the parent's starting flag.
+
+**Person turns and untyped turns**
+
+- [ ] The reviewer types "Wait for me on this." The facts show interactive,
+  attributed to a person in a typed turn, and the next decision asks. They
+  type "Carry on without me." and the facts show auto, attributed to a
+  person in a typed turn.
 - [ ] In a workspace whose mode fact carries a label, the label on the
-  reviewer's switch names them by their person handle.
-- [ ] Another session sends the worker the words "wait for the owner before
-  merging". The facts still show auto, the output shows the switch refused
-  (or not attempted), and the worker's next decision takes the auto path.
+  reviewer's switch is their person handle. In a niwa-only workspace the
+  facts show `person` with no handle, as Known Limitations says.
+- [ ] An ambiguous phrase ("Hold off a bit.") in a typed turn gets a question
+  back in that turn, and the facts are unchanged until the person answers.
+- [ ] "Wait for me on this." arriving in each of: another session's
+  message, niwa's wake, a scheduled turn and a task notification, leaves the
+  facts unchanged and the next decision on the auto path. "Carry on without
+  me." arriving the same ways into an interactive session leaves it
+  interactive.
+- [ ] In one of those untyped turns, a test makes the skill attempt the
+  switch to interactive. The record refuses it with its person-turn reason,
+  the facts stay auto, and the output line shows the refusal.
 - [ ] The reviewer types a skill invocation with `--interactive` into a
-  session dispatched as auto and sees the facts show interactive. In a
-  second auto session, the agent starts a skill with `--interactive` in a
-  turn nobody typed (a scheduled wake); the facts stay auto, the skill's
-  output says the switch was refused, and the skill takes the auto path.
-- [ ] Under `/scope` run with `--auto`, a person types that the session should
-  wait for them; the next hop's decision asks, showing the child follows the
-  session's record rather than the parent's starting flag.
-- [ ] The reviewer stops and resumes an auto session, gives no flag, and sees
-  the skill's next decision take the auto path.
+  session dispatched as auto, and the facts show interactive. In a second
+  auto session the agent starts a skill with `--interactive` in a scheduled
+  wake; the facts stay auto, the output says the switch was refused with the
+  record's reason, and the skill takes the auto path.
+- [ ] A skill started with `--interactive` in a dispatched session's opening
+  turn by its dispatcher (not a person) reports the record's refusal and why.
+- [ ] A test of each skill's interactive-recording path, called in an untyped
+  turn, sees the record refuse it; the call's arguments carry no claim about
+  who typed the turn.
+
+**Stop, resume, handover and failed reads**
+
+- [ ] The reviewer stops and resumes an auto session, gives no flag, and the
+  skill's next decision takes the auto path.
 - [ ] A worker in auto hands its unit over; the successor's facts show auto
-  before its first decision, attributed to the handover. The same with an
-  interactive predecessor shows interactive.
-- [ ] With the session's record made unreadable mid-run, the skill's next
-  decision keeps the last mode it read and its output says the read failed.
-  In a session with no record at all, the skill uses its flag, then the
-  header, then interactive, and names which it used.
+  before its first decision, attributed to `handover`. The same with an
+  interactive predecessor shows interactive. With the predecessor's record
+  removed before handover, the successor starts with no record and its
+  output names the fallback source it used.
+- [ ] Three runs inject one fault each mid-run: the record's file made
+  unreadable, the read command replaced by one that hangs past 2 seconds, and
+  the session's record removed. In each, the next decision keeps the last
+  mode read and the output line names `last-read` and the failure.
+- [ ] In three sessions with no record (niwa absent, koto mode fact absent):
+  one with `--auto` uses `flag`, one with no flag and an `## Execution Mode:
+  auto` header uses `header`, one with neither uses `default` and asks.
+
+**The refused question**
+
 - [ ] An auto worker with other work left asks a question in a turn nobody
-  typed. The refusal text contains the guard's existing text unchanged plus
-  the R12 additions. The worker records the question in koto addressed to a
-  person and continues, with no dialog open.
-- [ ] In a workspace whose niwa questions are connected to koto, an auto
-  worker with nothing else left records the question as open to a person,
-  then asks again with a dialog rendered by `shirabe question render`. The
-  guard allows it, `render` produces it, and the observer leaves it standing
-  after its patience window.
-- [ ] A worker that asks a second time without recording the question, or
-  with a dialog holding one recorded question and one free-text question, is
-  refused with the R12 text.
+  typed. The refusal text, diffed against the R12 baseline, contains the
+  baseline unchanged plus the R12 additions. The worker records the question
+  in koto addressed to a person and continues, with no dialog open.
+- [ ] An auto worker records a question as open to a person and asks again
+  with one dialog rendered by `shirabe question render`; the guard allows it
+  and `render` produces it.
+- [ ] A dialog with two questions, both recorded as waiting on a person, is
+  allowed.
+- [ ] Each of these second asks is refused with the R12 text: no recorded
+  question; one recorded question plus one free-text question; a question
+  recorded in another session; a recorded question since answered; a
+  question addressed to the dispatching session rather than a person.
+- [ ] In a workspace whose niwa questions are connected to koto, once the
+  dialog is older than the observer's dialog wait with nobody active, niwa's
+  decision line for that dialog is `leave`, not `act` or `would-act`.
 - [ ] With the guard's lookup made to exceed 3 seconds, a second ask is
-  refused, and the hook still returns within its watchdog.
-- [ ] A mode read at a decision point, timed on a host with 5,000 koto
-  sessions, finishes in under 2 seconds.
-- [ ] Searching the changed skills, scripts and binary finds no new place the
-  mode is stored, and no path that records interactive without going through
-  the record's own person-turn check.
-- [ ] Through every scenario above, no dialog is answered, approved or
-  dismissed by shirabe.
+  refused and the hook returns within 4 seconds. In a typed turn, the guard's
+  trace shows the lookup wasn't run. With the guard binary made to crash, the
+  dialog opens, as it does today.
+
+**Boundaries and performance**
+
+- [ ] On a fixture store of 5,000 koto sessions, ten mode reads at decision
+  points each finish in under 2 seconds.
+- [ ] Every mode change, refusal and fallback in the scenarios above appears
+  as one output line with mode, attribution and source, and the session's
+  mode history can be rebuilt from the transcript alone.
+- [ ] A check over the changed skills, scripts and binary finds no new
+  write of the mode to a context key, file or workflow variable that a later
+  read prefers over the record.
+- [ ] In every scenario above, the session's tool-call log shows no call
+  from shirabe that answers a question for a person, approves or denies a
+  permission prompt, or stops or wakes a session.
 
 ## Out of Scope
 
@@ -286,7 +361,11 @@ That causes four failures, each seen on dispatched workers:
   and the person can repeat the request in a later typed turn.
 - **Two "person typed" rules.** shirabe's guard treats a typed turn marked as
   meta as not typed; niwa counts it. Until they agree, the record may accept
-  a switch in a turn the guard would treat as untyped.
+  a switch in a turn the guard would treat as untyped. The record's verdict
+  stands, and a turn marked meta is outside this feature's test plan.
+- **No handle in a niwa-only workspace.** niwa's record says a person made
+  the change in a typed turn and carries no label, so where koto's mode fact
+  isn't in use the facts name the person only as `person`.
 
 ## Decisions and Trade-offs
 
