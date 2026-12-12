@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A shirabe skill's auto or interactive mode lives only in the flags of one
   invocation. It's lost on compaction, resume and handover, the session
@@ -22,7 +22,7 @@ upstream: docs/briefs/BRIEF-skill-session-mode.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
