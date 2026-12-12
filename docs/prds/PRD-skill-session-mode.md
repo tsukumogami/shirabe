@@ -15,7 +15,8 @@ goals: |
   turn can make a session interactive. An auto worker that needs a person
   records the question and keeps working, and with nothing else left it asks
   once more on a dialog that stays up for the person.
-upstream: docs/briefs/BRIEF-skill-session-mode.md
+absorbed:
+  - docs/briefs/BRIEF-skill-session-mode.md
 ---
 
 # PRD: skill-session-mode
@@ -23,6 +24,26 @@ upstream: docs/briefs/BRIEF-skill-session-mode.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-skill-session-mode](docs/briefs/BRIEF-skill-session-mode.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because a session's mode lives nowhere the session, its
+successor and niwa's observer can all read back. The brief framed four gaps:
+the mode a skill was started in is lost on compaction, resume and handover;
+it disagrees with the mode niwa records and acts on (tsukumogami/niwa#697,
+tsukumogami/niwa#696), and with the fact koto is drafting
+(tsukumogami/koto#926); a person can't change it by saying so, while words
+nobody typed must never make a session interactive; and an auto worker whose
+question is refused can carry on but can't wait on purpose. The outcome it
+asked for is a mode set once, at dispatch or in a person's own words, that
+every skill in the session follows through its whole life, and an auto
+worker that waits on a recorded question on a dialog left standing for the
+person, with nothing answered or approved on anyone's behalf. Its journeys
+are this document's User Stories, and its scope line is the Requirements and
+Out of Scope below: koto's store, niwa's workspace answers, the observer's
+own rule, a gone parent and a new store all sit outside it.
 
 ## Problem Statement
 
@@ -375,8 +396,7 @@ time of the test.
   turn, and where a label exists it holds the person handle shirabe already
   uses for question recipients. A name field in niwa's record was the
   alternative; it would need a niwa change for little gain, since a
-  dispatched session answers to one owner. This closes the brief's first
-  open question.
+  dispatched session answers to one owner.
 - **Enforcement at the writer, not the skill.** Each skill could check the
   turn's origin itself before recording interactive. Rejected: niwa and koto
   already check the transcript when the record is written, and a check in
@@ -396,8 +416,7 @@ time of the test.
   the question is answered, and it's refused in a session that has
   dispatched others. The koto-connected path is the one the observer's
   design already builds toward.
-- **How a successor learns its predecessor's mode** (the brief's second open
-  question) is a design choice between carrying it in the handover and
+- **How a successor learns its predecessor's mode** is a design choice between carrying it in the handover and
   reading the predecessor's record. R11 fixes the outcome either way.
 
 ## Downstream Artifacts
