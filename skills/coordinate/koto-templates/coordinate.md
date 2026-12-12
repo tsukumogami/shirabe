@@ -153,6 +153,13 @@ description: >
   including a write that didn't land.
 initial_state: start
 
+# koto runs gates and actions in a cleared environment. posture-read.sh (at
+# start_posture, and inside land-check.sh's re-read at land) needs the agent
+# session's id to ask niwa for the coordinator's grant and to read the
+# session's launch mode: CLAUDE_CODE_SESSION_ID, else the koto anchor named
+# for it, and CLAUDE_CONFIG_DIR when Claude Code keeps its files elsewhere.
+pass_env: [CLAUDE_CODE_SESSION_ID, KOTO_ANCHOR, CLAUDE_CONFIG_DIR]
+
 variables:
   SCOPE:
     description: The scope kind, roadmap or discipline, set by coordinate-open.sh from the invocation.
@@ -2751,9 +2758,13 @@ re-read it before acting, so a posture tightened during the run applies at once.
 
 Where niwa reports this session bound to the dispatch that launched it, the
 merge, close and release steps come from your own grant instead of the hooks'
-text, as the workspace's gate decides them for that grant, and never wider than
-the permission lists allow. The same answer, kept in `coord/posture.json`, is
-the grant a successor gets and the dispatcher a need names.
+text, as the workspace's gate decides them for that grant. Settings silent on a
+step leave it to the grant; only a deny or ask rule naming the step narrows it,
+and the posture names that rule. Teardown reads the mode this session was
+launched in, when Claude Code records it, ahead of the settings' default mode,
+so a session launched in bypass mode tears down the workers it dispatched. The
+same answer, kept in `coord/posture.json`, is the grant a successor gets and the
+dispatcher a need names.
 
 Read a settings file for the keys you need (its permission lists and hooks) and
 never print one whole: its `env` block can hold credentials, and whatever a

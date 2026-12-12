@@ -438,7 +438,7 @@ eq "with only the koto anchor, a bound grant still decides merge, close and rele
 eq "  ... and the lookup asks for the anchor's session" "--session $SID" \
     "$(grep -o -- "--session [^ ]*" "$T/niwa.calls" 2>/dev/null)"
 eq "a successor anchor names the same session" "--session $SID" \
-    "$(read_anchor "anchor-$SID-s2" >/dev/null; grep -o -- "--session [^ ]*" "$T/niwa.calls" 2>/dev/null)"
+    "$(rm -f "$T/niwa.calls"; read_anchor "anchor-$SID-s2" >/dev/null; grep -o -- "--session [^ ]*" "$T/niwa.calls" 2>/dev/null)"
 eq "an anchor of another shape gives no lookup" "readable merge:confirm close:confirm teardown:confirm release:confirm" "$(read_anchor "not-an-anchor")"
 S=coordinate-plugin-system-20260926T080200Z
 log_new "$S" "$(roadmap_vars plugin-system)"

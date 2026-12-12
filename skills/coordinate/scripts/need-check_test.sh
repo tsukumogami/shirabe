@@ -104,14 +104,14 @@ eq "an unreadable posture key: a person's, as before" "0 close #34, reserved for
 checkr() {
     N=$((N + 1))
     S="coordinate-roadmap-feat-n$N-20260926T080000Z"
-    log_new "$S" "$(roadmap_vars feat)"
+    found_session "$S" "$(roadmap_vars feat)"
     [ "$1" = - ] || printf '%s' "$1" | koto context add "$S" coord/posture.json
     if [ "$2" = - ]; then
         seed_session "$S" "$(record_json roadmap feat)"
     else
         seed_session "$S" "$(record_json roadmap feat | jq -c --arg v "$2" '.run = [{key: "reports-to", value: $v, set_by: "alice", set: "2026-09-26T08:00Z"}]')"
     fi
-    log_to "$S" start surface
+    log_to "$S" reconcile surface
     log_evidence "$S" surface "$(jq -nc --arg n "$3" '{surfaced: "blocker", need: $n}')"
     log_to "$S" surface surface_check
     OUT=$(bash "$HERE/need-check.sh" --session "$S" 2>"$T/err"); RC=$?
