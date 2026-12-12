@@ -156,9 +156,12 @@ initial_state: start
 # koto runs gates and actions in a cleared environment. posture-read.sh (at
 # start_posture, and inside land-check.sh's re-read at land) needs the agent
 # session's id to ask niwa for the coordinator's grant and to read the
-# session's launch mode: CLAUDE_CODE_SESSION_ID, else the koto anchor named
-# for it, and CLAUDE_CONFIG_DIR when Claude Code keeps its files elsewhere.
-pass_env: [CLAUDE_CODE_SESSION_ID, KOTO_ANCHOR, CLAUDE_CONFIG_DIR]
+# session's launch mode: the koto anchor named for the session, and
+# CLAUDE_CONFIG_DIR when Claude Code keeps its files elsewhere.
+# CLAUDE_CODE_SESSION_ID is deliberately not passed: the record's driver
+# check treats a write that carries no caller id as today's, and a write a
+# gate or action makes must stay one (driver-check_engine_test.sh, D9).
+pass_env: [KOTO_ANCHOR, CLAUDE_CONFIG_DIR]
 
 variables:
   SCOPE:

@@ -48,8 +48,10 @@
 #
 # The session id is CLAUDE_CODE_SESSION_ID, else the one KOTO_ANCHOR names
 # (anchor-<id>, or anchor-<id>-s<n>): koto runs this script as an action and
-# a gate in a cleared environment, and the coordinate template passes both
-# names through (pass_env). grant_check.session_from records which it was.
+# a gate in a cleared environment, and the coordinate template passes only
+# KOTO_ANCHOR through (pass_env), since a gate's record writes must carry no
+# caller id for the driver check. grant_check.session_from records which it
+# was.
 # The anchor's name is used rather than the harness value koto's question
 # records carry because it is present from the run's first tick, in the
 # environment koto already hands the script; a question record exists only
@@ -482,7 +484,7 @@ IROOT_P=$(canon_root "$IROOT")
 # The agent session's id: CLAUDE_CODE_SESSION_ID, else the koto anchor koto's
 # start hook opened for it (anchor-<id>, or anchor-<id>-s<n> for a successor).
 # koto runs this script as an action and a gate in a cleared environment, so
-# under koto the id arrives only through the template's pass_env.
+# under koto the id arrives only as the anchor the template's pass_env names.
 RE_SID='^[A-Za-z0-9_-]{1,128}$'
 HSID='' HSID_FROM=''
 if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
