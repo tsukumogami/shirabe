@@ -41,6 +41,10 @@ decision_provenance: inline-resolved
 
 Accepted
 
+Amended after acceptance, during planning: under koto's final say the read
+takes the workspace's mode answer from niwa's session facts, as niwa's own
+decision does, rather than niwa's record alone (Decision 1).
+
 ## Context and Problem Statement
 
 A session's mode decides whether a skill, at a decision point, asks a person
@@ -141,12 +145,20 @@ at=<time>`; `set <mode>` writes and prints the same line or a refusal. Every
 skill, open script and template gate calls it. It is the only code that runs
 `niwa sessions` or `niwa mode set`.
 
-It reads niwa's record only. koto's fact is never read by shirabe: where a
-workspace turns on koto's final say, niwa's pre-record command writes koto
-on every change and niwa refuses the change when that command fails, so the
-two hold the same value. A koto value newer than niwa's could only come from
-a direct `koto session mode set`, whose `--by person` is the caller's claim,
-and preferring it would let an agent route around niwa's check.
+It has one read path, niwa's session facts, and takes the mode the way
+niwa's own decision does. Without koto's final say that is niwa's record.
+With it, a person can switch the mode through koto, and the pre-record
+command carries only changes made through niwa, so niwa's record can be
+stale; niwa's decision then uses the answer of the workspace's configured
+mode command, and so does `get`. It reads that answer from the session
+facts, where niwa shows it under final say (`source=mode-answer`), and
+never calls koto or the configured command itself. That needs niwa's facts
+to carry the final-say answer, a change raised with niwa's owner; until it
+lands, `get` reads niwa's record and, in a workspace with final say on,
+prints `reason=final-say-answer-unavailable` so a transcript shows the
+read may be stale. shirabe never prefers a koto value on its own: one
+written by a direct `koto session mode set` that niwa's decision doesn't
+use would let an agent route around niwa's check.
 
 Alternatives:
 - *A `shirabe mode` subcommand in the binary.* Rejected: the binary's CLI is
@@ -302,7 +314,9 @@ skill / template gate / guard-free callers
 1. `niwa sessions "$CLAUDE_CODE_SESSION_ID" --json`, taking `.mode.value`,
    `.mode.set_by`, `.mode.via`, `.mode.set_at` and `.mode.reason`. A record
    with `.mode.unreadable` set counts as a failed read.
-2. When niwa answers, its value is the answer (`source=niwa-record`).
+2. When niwa answers, its value is the answer: the final-say answer when
+   the facts carry one (`source=mode-answer`), otherwise the record
+   (`source=niwa-record`), per Decision 1.
 3. niwa didn't answer in time but an earlier `get` in this session did:
    the last value, from `${TMPDIR:-/tmp}/shirabe-mode-$UID/<session-id>`
    (`source=last-read`). Each successful read overwrites it; it is only read
