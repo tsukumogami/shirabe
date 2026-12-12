@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   shirabe decides auto or interactive separately in each skill invocation:
   eleven skills resolve it in prose from a flag and a CLAUDE.md header, and
@@ -11,14 +11,35 @@ problem: |
   words into a recorded change, and the question guard refuses an auto
   worker's second ask even when the question is recorded and waits on a
   person.
+decision: |
+  One plugin script, scripts/session-mode.sh, is the only code that reads or
+  writes the mode. It reads niwa's session record at every decision point,
+  falling back to its last read, then the flag, the CLAUDE.md header and
+  interactive, and writes only through niwa mode set, which checks that a
+  person typed the turn before recording interactive. A flag never
+  overrides a person's interactive. Prose skills follow it through a shared
+  reference; /scope, /deliver and /execute route on a template gate that
+  runs it. A predecessor launches its successor in its own mode. The guard
+  keeps its refusal text, adds how to record and when to ask again, and
+  allows a second ask whose every question is a recorded question waiting
+  on a person, matched by tag and text.
+rationale: |
+  niwa already checks the person's turn at write time, so routing every
+  write through it puts the rule where the record is kept and leaves no
+  skill to trust itself. Reading niwa alone avoids a koto value an agent
+  could write around that check, and niwa's pre-record command keeps koto in
+  step. One script keeps fourteen call sites from drifting, and binding the
+  second ask to the recorded question's text keeps the allowance tied to the
+  record.
 upstream: docs/prds/PRD-skill-session-mode.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Skills take their mode from the session record
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
