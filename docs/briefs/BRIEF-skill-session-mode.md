@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A shirabe skill's auto or interactive mode lives only in the flags of one
   invocation, so it's lost on compaction, resume and handover, and the session
@@ -24,7 +24,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -164,14 +164,6 @@ question is refused again.
   already keep.
 - Answering or approving any dialog on a person's behalf.
 - Building any of it now; this brief and its PRD, design and plan come first.
-
-## Open Questions
-
-- niwa's record says a person set the mode in a session turn but doesn't
-  name the person. Where the person's name is kept (koto's label, or a
-  change to niwa's record) is for the PRD to settle.
-- Whether a successor learns its predecessor's mode from the handover brief
-  or by reading the predecessor's record is for the design to settle.
 
 ## References
 
